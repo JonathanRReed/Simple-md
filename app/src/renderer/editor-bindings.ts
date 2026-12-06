@@ -1,7 +1,7 @@
 import { defaultKeymap, isolateHistory } from "@codemirror/commands";
 import { deleteMarkupBackward, insertNewlineContinueMarkupCommand } from "@codemirror/lang-markdown";
 import { syntaxTree } from "@codemirror/language";
-import { EditorSelection, type EditorState, Prec, type Transaction, type TransactionSpec } from "@codemirror/state";
+import { EditorSelection, EditorState, Prec, type Transaction, type TransactionSpec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { isInMdxRange } from "./mdx-syntax.js";
 import { metadataEnd } from "./metadata.js";
@@ -113,3 +113,18 @@ export const wrapSelectionInput = EditorView.inputHandler.of((view, _from, _to, 
   if (spec) view.dispatch(spec);
   return !!spec;
 });
+
+/**
+ * MDX has no HTML comments: `<!-- -->` is a syntax error there. Comment commands in an MDX document
+ * use a JSX expression comment. Code keeps the comment syntax of its own language.
+ */
+export function mdxCommentTokens(isMdx: () => boolean) {
+  const tokens = [{ commentTokens: { block: { open: "{/*", close: "*/}" } } }];
+  return Prec.highest(EditorState.languageData.of((state, pos) => {
+    if (!isMdx()) return [];
+    for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); node; node = node.parent) {
+      if (node.name === "FencedCode" || node.name === "CodeBlock") return [];
+    }
+    return tokens;
+  }));
+}
