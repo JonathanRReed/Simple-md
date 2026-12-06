@@ -98,6 +98,9 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
   const root = $("picker");
   const input = $<HTMLInputElement>("picker-input");
   const list = $("picker-list");
+  const card = root.querySelector<HTMLElement>(".picker-card")!;
+  const background = [...document.body.children].filter((element): element is HTMLElement =>
+    element instanceof HTMLElement && element !== root && element.id !== "toast" && !element.inert);
   let shown: PickerItem[] = items;
   let active = Math.max(0, items.findIndex(item => item.current));
   let closed = false;
@@ -108,19 +111,25 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
     scopes.textContent = scope === "repo" ? "This repo" : "Everywhere";
     scopes.setAttribute("aria-label", `Search scope: ${scopes.textContent}`);
   };
-  if (search) { setScope(search.scope); input.before(scopes); }
-  function toggleScope(): void { if (search) { setScope(search.toggleScope()); render(); input.focus(); } }
+  if (search) {
+    setScope(search.scope);
+    scopes.setAttribute("aria-keyshortcuts", "Alt+T");
+    scopes.title = "Switch search scope (Alt+T)";
+    input.after(scopes);
+  }
+  function toggleScope(): void { if (search) { setScope(search.toggleScope()); render(); } }
   scopes.addEventListener("click", toggleScope);
 
   const close = (animate = true) => {
-    if (animate) exitChrome(root.querySelector<HTMLElement>(".picker-card")!);
+    if (animate) exitChrome(card);
     closed = true; generation++; scopes.remove();
     closePicker = undefined;
     pickerOpen = false;
     root.hidden = true; input.setAttribute("aria-expanded", "false");
     input.removeEventListener("input", render);
-    input.removeEventListener("keydown", onKey);
+    root.removeEventListener("keydown", onKey);
     root.removeEventListener("mousedown", onBackdrop);
+    for (const element of background) element.inert = false;
     onClose();
   };
 
@@ -218,11 +227,23 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
 
   function onKey(e: KeyboardEvent): void {
     if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === "Tab" && search) { e.preventDefault(); e.stopPropagation(); toggleScope(); }
-    else if (e.key === "Escape") {
+    if (e.key === "Tab") {
+      e.preventDefault();
+      (search && document.activeElement === input ? scopes : input).focus();
+      return;
+    }
+    if (e.key === "Escape") {
       e.preventDefault(); e.stopPropagation();
       close();
-    } else if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
+      return;
+    }
+    if (search && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === "KeyT" || e.key.toLowerCase() === "t")) {
+      e.preventDefault(); e.stopPropagation();
+      toggleScope();
+      return;
+    }
+    if (e.target !== input) return;
+    if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
       e.preventDefault();
       active = Math.max(0, Math.min(shown.length - 1, active + 1));
       mark();
@@ -251,9 +272,13 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
   input.setAttribute("aria-label", placeholder);
   input.setAttribute("aria-expanded", "true");
   root.hidden = false;
-  if (!replacing) enterPanel(root.querySelector<HTMLElement>(".picker-card")!);
+  card.setAttribute("role", "dialog");
+  card.setAttribute("aria-modal", "true");
+  card.setAttribute("aria-label", placeholder);
+  for (const element of background) element.inert = true;
+  if (!replacing) enterPanel(card);
   input.addEventListener("input", render);
-  input.addEventListener("keydown", onKey);
+  root.addEventListener("keydown", onKey);
   root.addEventListener("mousedown", onBackdrop);
   render();
   input.focus();
