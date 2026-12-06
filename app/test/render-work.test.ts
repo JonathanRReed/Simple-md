@@ -61,7 +61,7 @@ test("blocks shared by two open documents stay retained until both close", async
 
 test("the highlighted pass renders only the blocks that contain a fence", async () => {
   const file = "/tmp/render-work/passes.md";
-  const text = Array.from({ length: 50 }, (_, i) => `## Part ${i}\n\nParagraph ${i}.\n\n> Quote ${i}\n` + (i % 5 ? "" : `\n- item\n\n  \`\`\`ts\n  const nested${i} = ${i}\n  \`\`\`\n\n\`\`\`ts\nconst top${i} = ${i}\n\`\`\`\n`)).join("\n");
+  const text = Array.from({ length: 50 }, (_, i) => `## Pass part ${i}\n\nPass paragraph ${i}.\n\n> Pass quote ${i}\n` + (i % 5 ? "" : `\n- pass item\n\n  \`\`\`ts\n  const nested${i} = ${i}\n  \`\`\`\n\n\`\`\`ts\nconst top${i} = ${i}\n\`\`\`\n`)).join("\n");
   const retainedBefore = cacheBudget.retainedBytes;
   const plain = await work(() => renderBlocks(text, file, false));
   expect(plain).toEqual({ blocksRendered: 170, fencesHighlighted: 0 });
