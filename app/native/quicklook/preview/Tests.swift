@@ -1,4 +1,6 @@
 import Foundation
+import CoreGraphics
+import ImageIO
 
 @main
 struct PreviewTests {
@@ -36,13 +38,49 @@ struct PreviewTests {
                 precondition(clipped.bytesRead == PreviewSource.byteLimit)
             }
         }
+        for tail in [[UInt8(0xe0), 0x80, 0x80], [0xf0, 0x9f, 0x41]] {
+            let split = 2
+            var bytes = Data(repeating: 0x61, count: PreviewSource.byteLimit - split)
+            bytes.append(contentsOf: tail)
+            let result = try read(bytes)
+            precondition(result.truncated && result.invalidUtf8 && result.text.hasSuffix("\u{fffd}"), "Malformed boundary must remain invalid")
+        }
+        let fifo = directory.appendingPathComponent("blocked.png")
+        precondition(mkfifo(fifo.path, 0o600) == 0, "Could not create FIFO fixture")
+        do {
+            _ = try PreviewSource.readRegularFile(fifo, limit: 2)
+            fatalError("A FIFO was read as a regular file")
+        } catch { }
+        let fifoSource = try read(Data("![pipe](blocked.png)".utf8))
+        let fifoHTML = try render(fifoSource, file.path)
+        precondition(fifoHTML.contains("Image unavailable: pipe"), "FIFO must produce an image placeholder")
+        let fixturePixels = 3072
+        let bitmap = CGContext(data: nil, width: fixturePixels, height: fixturePixels, bitsPerComponent: 8,
+                               bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let raster = bitmap.makeImage()!
+        for name in ["one.png", "two.png"] {
+            let target = directory.appendingPathComponent(name)
+            let writer = CGImageDestinationCreateWithURL(target as CFURL, "public.png" as CFString, 1, nil)!
+            CGImageDestinationAddImage(writer, raster, nil)
+            precondition(CGImageDestinationFinalize(writer), "Could not write image fixture")
+        }
+        let pictures = try read(Data("![one](one.png)\n\n![two](two.png)".utf8))
+        let pictureHTML = try render(pictures, file.path)
+        precondition(pictureHTML.contains("data:image/png;base64,"), "First image must fit the pixel budget")
+        precondition(pictureHTML.components(separatedBy: "data:image/png;base64,").count == 2, "Second image exceeds the total pixel budget")
+        precondition(pictureHTML.contains("Image unavailable: one") != pictureHTML.contains("Image unavailable: two"),
+                     "Exactly one image must show a placeholder")
+        let expansion = try read(Data(repeating: 0x26, count: PreviewSource.byteLimit + 1))
+        let fallback = StaticRenderer.plainText(expansion)
+        precondition(fallback.utf8.count < 1024 * 1024 && fallback.contains("Showing up to 192 KiB"))
         let hostile = try read(Data("<script>alert('x')</script>\n![image](https://example.com/x.png)".utf8))
         let html = try render(hostile, "/tmp/<file>.md")
         precondition(!html.contains("<script>") && !html.contains("alert("))
         precondition(html.contains("default-src 'none'") && html.contains("prefers-color-scheme: dark"))
         precondition(!html.contains("<img") && html.contains("Image unavailable: image"))
         let largeHTML = StaticRenderer.preview(source: large, filePath: file.path, bundle: bundle)
-        precondition(largeHTML.contains("Showing the first 4 MB"))
+        precondition(largeHTML.contains("Showing the first 4 MB") || largeHTML.contains("Showing up to 192 KiB"))
         precondition(!largeHTML.contains("data:font/woff2"))
         let invalidHTML = try render(invalid, file.path)
         precondition(invalidHTML.contains("Invalid UTF-8 bytes"))
@@ -62,6 +100,18 @@ struct PreviewTests {
             .write(to: broken.appendingPathComponent("Contents/Info.plist"))
         guard let brokenBundle = Bundle(path: broken.path) else { fatalError("Missing test bundle") }
         let script = resources.appendingPathComponent("render-core.js")
+        try Data("globalThis.SimpleMDRenderCore={prepareStaticPreview(){return Promise.resolve({})},staticImageUrls(){return []},embedStaticImages(){return 'é'.repeat(4500000)}}".utf8).write(to: script)
+        let oversized = StaticRenderer.preview(source: hostile, filePath: file.path, bundle: brokenBundle)
+        precondition(oversized.contains("Preview unavailable") && oversized.utf8.count <= StaticRenderer.outputLimit)
+        try Data("""
+            globalThis.SimpleMDRenderCore={
+                prepareStaticPreview(){return Promise.resolve({})},
+                staticImageUrls(){throw Error('optional image stage started near the deadline')},
+                embedStaticImages(){return 'Preview without images'}
+            }
+            """.utf8).write(to: script)
+        let noImages = try StaticRenderer(bundle: brokenBundle, imageReserve: 2).html(source: hostile, filePath: file.path)
+        precondition(noImages == "Preview without images")
         for code in ["throw Error('broken renderer')", "while(true) {}",
                      "globalThis.SimpleMDRenderCore={prepareStaticPreview(){return Promise.resolve().then(()=>{while(true){}})},staticImageUrls(){return []},embedStaticImages(){return ''}}"] {
             try Data(code.utf8).write(to: script)
