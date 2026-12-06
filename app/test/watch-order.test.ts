@@ -26,11 +26,11 @@ function writeOld(file: string, data: string | Buffer, secondsAgo = 5) {
 }
 /** Stands in for the folder watcher: the test decides when an event or the settle time arrives. */
 function events() {
-  const state = { settled() {}, hint() {}, follows: [] as boolean[], opened: 0, closed: 0, refuse: 0 };
+  const state = { settled() {}, hint() {}, fail(_error: unknown) {}, follows: [] as boolean[], opened: 0, closed: 0, refuse: 0 };
   const source: typeof watchDocument = (_file, changed, _delay, options = {}) => {
     if (state.refuse-- > 0) throw new Error("watch refused");
     state.opened++;
-    state.settled = changed; state.hint = () => options.hint?.();
+    state.settled = changed; state.hint = () => options.hint?.(); state.fail = error => options.failed?.(error);
     return { close() { state.closed++; }, follow(on) { state.follows.push(on); } };
   };
   return { state, source };
@@ -206,6 +206,33 @@ test("looking at 50 open documents again costs one stat each and reads only the 
   expect(afterClose.stats).toBeGreaterThanOrEqual(49);
   expect(afterClose.opens).toBe(1);
 });
+
+
+test("a watcher that cannot start or that fails is replaced, and the file is still looked at meanwhile", async () => {
+  const dir = await fs.promises.mkdtemp(path.join(fs.realpathSync(os.tmpdir()), "smd-rearm-")); dirs.push(dir);
+  const file = path.join(dir, "note.md"); writeOld(file, "A");
+  const registry = new DocumentRegistry(); registries.push(registry);
+  const doc = registry.create(file, "A", "read"), changes: DiskChange[] = [], { state, source } = events();
+  const quiet = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    state.refuse = 1;
+    doc.watch(change => changes.push(change), source);
+    await doc.checked();
+    expect(state.opened).toBe(0);
+    // No watcher yet: focus and tab activation still find the change.
+    writeOld(file, "B");
+    registry.revalidate(); await doc.checked();
+    expect(texts(changes)).toEqual(["B"]);
+    await until(() => state.opened === 1);
+    // The running watcher reports an error, as Windows does when the folder goes away.
+    state.fail(new Error("EPERM"));
+    expect(state.closed).toBe(1);
+    writeOld(file, "C");
+    await until(() => state.opened === 2);
+    await until(() => texts(changes).at(-1) === "C");
+    expect(quiet).toHaveBeenCalledTimes(2);
+  } finally { quiet.mockRestore(); }
+}, 20_000);
 
 
 test("the folder watcher hints at any event and settles only for the document's own name, in any case or Unicode form", async () => {

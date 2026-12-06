@@ -246,6 +246,8 @@ export interface WatchOptions {
   /** Called shortly after any event in the folder. Something may have changed, and one stat can tell. */
   hint?: () => void;
   lead?: number;
+  /** A folder watch stopped working. The caller decides when to start another. */
+  failed?: (error: unknown) => void;
 }
 
 // Events carry the name as the volume stores it, which can differ from the opened path in case and Unicode form.
@@ -280,6 +282,7 @@ export function watchDocument(file: string, changed: () => void, delay = 80, opt
         timer = setTimeout(changed, delay);
       });
       watchers.push(watcher);
+      watcher.on("error", (error) => options.failed?.(error));
     }
   } catch (error) { close(); throw error; }
   return {

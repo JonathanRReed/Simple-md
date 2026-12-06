@@ -75,6 +75,7 @@ export class DocumentSession {
   private looks: Promise<void> = Promise.resolve();
   private probeTimer: ReturnType<typeof setTimeout> | undefined;
   private settleTimer: ReturnType<typeof setTimeout> | undefined;
+  private armTimer: ReturnType<typeof setTimeout> | undefined;
   private lastReport = -Infinity;
   private watchGeneration = 0;
   private disposed = false;
@@ -229,12 +230,33 @@ export class DocumentSession {
       }
       this.report(text, readOnlyReason, signature);
     };
-    this.recheck = check;
-    try {
-      this.watcher = this.source(file, () => check(true), PROBE.settle, { hint: () => check(false), lead: PROBE.lead });
-      if (this.following) this.watcher.follow(true);
+    const arm = (attempt: number) => {
+      if (!live()) return;
+      try {
+        this.watcher = this.source(file, () => check(true), PROBE.settle, {
+          hint: () => check(false), lead: PROBE.lead,
+          failed: (error) => {
+            if (!live()) return;
+            console.error("simple-md: note watcher stopped", error);
+            this.watcher?.close(); this.watcher = undefined;
+            rearm(0);
+          },
+        });
+        if (this.following) this.watcher.follow(true);
+      } catch (err) {
+        console.error("simple-md: could not watch note", err);
+        rearm(attempt + 1);
+      }
       this.onWatchersChanged?.();
-    } catch (err) { console.error("simple-md: could not watch note", err); }
+    };
+    // Without a watcher, focus and tab activation still look at the file. Keep trying to get the watcher back.
+    const rearm = (attempt: number) => {
+      clearTimeout(this.armTimer);
+      this.armTimer = setTimeout(() => { arm(attempt); if (this.watcher) check(true); }, Math.min(30_000, 1000 * 2 ** attempt));
+      this.armTimer.unref?.();
+    };
+    this.recheck = check;
+    arm(0);
     check(true);
   }
 
@@ -376,7 +398,7 @@ export class DocumentSession {
 
   stopWatching(): void {
     this.watchGeneration++;
-    for (const timer of [this.probeTimer, this.settleTimer]) clearTimeout(timer);
+    for (const timer of [this.probeTimer, this.settleTimer, this.armTimer]) clearTimeout(timer);
     this.settleTimer = undefined;
     this.recheck = undefined;
     if (!this.watcher) return;
