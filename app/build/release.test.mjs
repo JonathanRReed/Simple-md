@@ -4,9 +4,9 @@ import path from "node:path";
 import os from "node:os";
 import YAML from "yaml";
 import { macReleasePlan } from "./release-mac.mjs";
-import { feed, releaseConfig, releaseVersion } from "./release-config.mjs";
+import { feed, releaseConfig, releaseVersion, windowsReleaseConfig, verifyWindowsPublisher } from "./release-config.mjs";
 import { nativePlan, appDir } from "./native.mjs";
-import { digest, refreshUpdateMetadata, writeChecksums } from "./release-metadata.mjs";
+import { digest, releaseInventory, validateReleaseInventory, refreshUpdateMetadata, writeChecksums } from "./release-metadata.mjs";
 import { generateManifests } from "../../packaging/generate.mjs";
 
 const preflight = { version: "1.0.0", expected: "1.0.0", dirty: "", platform: "darwin", arch: "arm64" };
@@ -49,13 +49,14 @@ test("release workflow requires desktop qualification and explicit signing inten
   expect(qualify.run).toContain("exit 1");
   expect(workflow.on.workflow_dispatch.inputs.allow_unsigned_windows.default).toBe(false);
   const validate = steps.find(step => step.name === "Validate Windows signing configuration");
-  for (const name of ["SIGNPATH_API_TOKEN", "SIGNPATH_ORGANIZATION_ID", "SIGNPATH_PROJECT_SLUG", "SIGNPATH_SIGNING_POLICY_SLUG", "SIGNPATH_ARTIFACT_CONFIGURATION_SLUG"]) expect(validate.run).toContain(name);
+  for (const name of ["SIGNPATH_API_TOKEN", "SIGNPATH_ORGANIZATION_ID", "SIGNPATH_PROJECT_SLUG", "SIGNPATH_SIGNING_POLICY_SLUG", "SIGNPATH_ARTIFACT_CONFIGURATION_SLUG", "SIMPLEMD_WINDOWS_PUBLISHER"]) expect(validate.run).toContain(name);
   expect(validate.run).toContain("throw");
   expect(steps.find(step => step.name === "Sign Windows installer").if).toContain("env.ALLOW_UNSIGNED_WINDOWS_RELEASE != 'true'");
   expect(steps.find(step => step.name === "Report unsigned fallback").if).toContain("env.ALLOW_UNSIGNED_WINDOWS_RELEASE == 'true'");
   const verify = steps.find(step => step.name === "Verify signed Windows installer");
   expect(verify.if).toBe(steps.find(step => step.name === "Sign Windows installer").if);
   expect(verify.run).toContain("Get-AuthenticodeSignature");
+  expect(verify.run).toContain("$actual -cne $publisher");
   expect(verify.run).toContain("$signature.Status -ne 'Valid'");
   expect(verify.run).toContain("$signed.Count -ne 1");
   expect(steps.find(step => step.name === "Sign Windows installer").with["output-artifact-directory"]).toBe("signed-installer");
@@ -63,18 +64,64 @@ test("release workflow requires desktop qualification and explicit signing inten
   expect(steps.findIndex(step => step.name === "Hash final bytes and refresh update metadata")).toBeGreaterThan(steps.indexOf(verify));
   expect(JSON.stringify(workflow)).not.toMatch(/APPLE_|CSC_LINK|notarytool/);
 });
-test("checksums and update metadata describe final signed or stapled bytes", async () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "smd-release-"));
-  try {
-    writeFileSync(path.join(dir, "SimpleMD.exe"), "signed installer");
-    writeFileSync(path.join(dir, "latest.yml"), YAML.stringify({ version: "1.0.0", path: "SimpleMD.exe", sha512: "old", files: [{ url: "SimpleMD.exe", sha512: "old", size: 1 }] }));
-    await refreshUpdateMetadata(dir);
-    await writeChecksums(dir);
-    const metadata = YAML.parse(readFileSync(path.join(dir, "latest.yml"), "utf8"));
-    expect(metadata.sha512).toBe(await digest(path.join(dir, "SimpleMD.exe"), "sha512"));
-    expect(metadata.files[0]).toEqual({ url: "SimpleMD.exe", sha512: metadata.sha512, size: 16 });
-    expect(readFileSync(path.join(dir, "SHA256SUMS"), "utf8")).toContain(`${await digest(path.join(dir, "SimpleMD.exe"), "sha256")}  SimpleMD.exe`);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+test("release inventory requires the exact artifacts and update references for each build", async () => {
+  for (const [platform, arch, artifacts, manifest, updates] of [
+    ["darwin", "arm64", ["SimpleMD-1.0.0-mac-arm64.dmg", "SimpleMD-1.0.0-mac-arm64.zip", "SimpleMD-1.0.0-mac-arm64.zip.blockmap"],
+      "latest-mac.yml", ["SimpleMD-1.0.0-mac-arm64.zip"]],
+    ["win32", "x64", ["SimpleMD-1.0.0-win-x64.exe"], "latest.yml", ["SimpleMD-1.0.0-win-x64.exe"]],
+    ["linux", "x64", ["SimpleMD-1.0.0-linux-x86_64.AppImage", "SimpleMD-1.0.0-linux-amd64.deb"],
+      "latest-linux.yml", ["SimpleMD-1.0.0-linux-x86_64.AppImage", "SimpleMD-1.0.0-linux-amd64.deb"]],
+  ]) {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "smd-release-"));
+    try {
+      const version = "1.0.0";
+      const inventory = releaseInventory(platform, version, arch);
+      const manifestPath = path.join(dir, manifest);
+      const metadata = { version, path: updates[0], sha512: "old", files: updates.map(url => ({ url, sha512: "old", size: 1 })) };
+      writeFileSync(path.join(dir, "SHA256SUMS"), "orphaned checksum");
+      expect(() => validateReleaseInventory(dir, inventory)).toThrow("Missing");
+      for (const name of artifacts) writeFileSync(path.join(dir, name), "signed artifact");
+      expect(() => validateReleaseInventory(dir, inventory)).toThrow(manifest);
+      for (const patch of [
+        { version: "2.0.0" },
+        { path: "../" + updates[0] },
+        { files: [{ url: `https://example.com/${updates[0]}` }] },
+        { files: [{ url: updates[0] }, { url: updates[0] }] },
+        { files: [] },
+      ]) {
+        writeFileSync(manifestPath, YAML.stringify({ ...metadata, ...patch }));
+        expect(() => validateReleaseInventory(dir, inventory)).toThrow("Invalid");
+      }
+      writeFileSync(manifestPath, YAML.stringify(metadata));
+      const foreign = path.join(dir, artifacts[0].replace(/-(?:x64|x86_64|arm64)\./, "-unsupported."));
+      writeFileSync(foreign, "wrong architecture");
+      expect(() => validateReleaseInventory(dir, inventory)).toThrow("Unexpected");
+      rmSync(foreign);
+      await refreshUpdateMetadata(dir, inventory);
+      await writeChecksums(dir, inventory);
+      const checked = YAML.parse(readFileSync(manifestPath, "utf8"));
+      expect(checked.sha512).toBe(await digest(path.join(dir, updates[0]), "sha512"));
+      expect(checked.files[0]).toEqual({ url: updates[0], sha512: checked.sha512, size: 15 });
+      const checksums = readFileSync(path.join(dir, inventory.checksums), "utf8");
+      expect(checksums).toContain(`${await digest(manifestPath, "sha256")}  ${manifest}`);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+test("only signed Windows releases require and package an owner-supplied publisher", () => {
+  const publisher = "CN=Example Test Fixture, O=Example Test Fixture";
+  expect(() => windowsReleaseConfig({})).toThrow("SIMPLEMD_WINDOWS_PUBLISHER");
+  expect(() => windowsReleaseConfig({ SIMPLEMD_WINDOWS_PUBLISHER: "  " })).toThrow("SIMPLEMD_WINDOWS_PUBLISHER");
+  const signed = windowsReleaseConfig({ SIMPLEMD_WINDOWS_PUBLISHER: publisher });
+  expect(signed.win.signtoolOptions.publisherName).toEqual([publisher]);
+  expect(signed.win.signExecutable).toBe(false);
+  const unsigned = windowsReleaseConfig({ ALLOW_UNSIGNED_WINDOWS_RELEASE: "true", SIMPLEMD_WINDOWS_PUBLISHER: publisher });
+  expect(unsigned.win.signtoolOptions).toBeUndefined();
+  expect(unsigned.nsis.differentialPackage).toBe(false);
+  expect(() => verifyWindowsPublisher({ publisherName: [publisher] }, signed)).not.toThrow();
+  expect(() => verifyWindowsPublisher({ publisherName: ["Wrong"] }, signed)).toThrow("publisher");
+  expect(() => verifyWindowsPublisher({}, signed)).toThrow("publisher");
+  expect(() => verifyWindowsPublisher({}, unsigned)).not.toThrow();
 });
 const fakeRelease = () => ({ tag_name: "v1.2.3", draft: false, prerelease: false,
   assets: ["win-x64.exe", "mac-arm64.dmg"].map(suffix => ({
