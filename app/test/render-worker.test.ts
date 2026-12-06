@@ -280,6 +280,34 @@ describe("persistent Node render worker", () => {
     `);
   }, 60_000);
 
+  test("a stream reports its final blocks only when it runs to the end", async () => {
+    await nodeCheck(`
+      const client = new RenderClient();
+      try {
+        const source = '# Cache me\\n\\n~~~ts\\nconst x: number = 1\\n~~~';
+        let completed;
+        const first = await client.startBlocks(source, '/tmp/complete.md', blocks => { completed = blocks; });
+        assert.equal(completed, undefined);
+        assert.ok(!first.blocks.some(b => b.html.includes('shiki')));
+        for (;;) { const update = await client.nextBlocks(first.stream); if (update.kind === 'done') { assert.equal(update.complete, true); break; } }
+        const plain = value => JSON.parse(JSON.stringify(value));
+        assert.deepEqual(plain(completed), plain((await client.renderBlocks(source, '/tmp/complete.md')).blocks));
+        assert.ok(completed.at(-1).html.includes('shiki'));
+
+        const calls = [];
+        const replaced = await client.startBlocks(source + ' replaced', '/tmp/replaced.md', () => calls.push('replaced'));
+        const released = await client.startBlocks(source + ' released', '/tmp/released.md', () => calls.push('released'));
+        assert.deepEqual(await client.nextBlocks(replaced.stream), { kind: 'done' });
+        await client.release('/tmp/released.md');
+        assert.deepEqual(await client.nextBlocks(released.stream), { kind: 'done' });
+        // A document that streams a prefix first is not offered for caching.
+        const huge = await client.startBlocks('# Huge\\n\\n' + 'Paragraph.\\n\\n'.repeat(30000), '/tmp/huge.md', () => calls.push('huge'));
+        for (;;) { const update = await client.nextBlocks(huge.stream); if (update.kind === 'done') break; }
+        assert.deepEqual(calls, []);
+      } finally { await client.dispose(); }
+    `);
+  }, 20_000);
+
   test("plain Markdown and Mermaid do not load Shiki", async () => {
     const chunk = lazyWorkerChunks().find(file => path.basename(file).startsWith("core-"));
     expect(chunk).toBeDefined();

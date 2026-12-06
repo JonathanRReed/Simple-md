@@ -42,6 +42,7 @@ function isResponse(value: unknown): value is RenderResponse {
 export class RenderClient {
   private worker: Worker | undefined;
   private deferredSource: { stream: number; text: string } | undefined;
+  private completion: { stream: number; blocks: RenderedBlocks["blocks"]; done: (blocks: RenderedBlocks["blocks"]) => void } | undefined;
   private retainedBlocks: RenderedBlocks["blocks"] = [];
   private retainedPath: string | null | undefined;
   private sequence = 0;
@@ -64,11 +65,17 @@ export class RenderClient {
     return response.value;
   }
 
-  async startBlocks(text: string, filePath: string | null): Promise<RenderedBlocks> {
+  /**
+   * `complete` receives the final highlighted blocks once the stream runs to its end. It is
+   * never called for a stream that was replaced or released, or for a document that streams
+   * a prefix first: those open faster from the prefix than from a full cached render.
+   */
+  async startBlocks(text: string, filePath: string | null, complete?: (blocks: RenderedBlocks["blocks"]) => void): Promise<RenderedBlocks> {
     const deferred = text.length > 256 * 1024 && !/\.mdx$/i.test(filePath ?? "");
     const response = await this.request({ kind: "stream-start", text: deferred ? text.slice(0, 8192) : text, filePath });
     if (response?.kind !== "blocks") throw new Error("Invalid stream response");
     this.deferredSource = deferred && response.value.stream !== undefined ? { stream: response.value.stream, text } : undefined;
+    this.completion = complete && !deferred && response.value.stream !== undefined ? { stream: response.value.stream, blocks: response.value.blocks, done: complete } : undefined;
     return response.value;
   }
 
@@ -77,6 +84,14 @@ export class RenderClient {
     if (text !== undefined) this.deferredSource = undefined;
     const response = await this.request({ kind: "stream-next", stream, ...(text !== undefined ? { text } : {}) });
     if (response?.kind !== "stream-next") throw new Error("Invalid stream update");
+    const completion = this.completion;
+    if (completion?.stream === stream) {
+      if (response.value.kind !== "done") completion.blocks = applyBlockUpdate(completion.blocks, response.value);
+      else {
+        this.completion = undefined;
+        if (response.value.complete) completion.done(completion.blocks);
+      }
+    }
     return response.value;
   }
 
@@ -228,6 +243,7 @@ export class RenderClient {
     this.retainedBlocks = [];
     this.retainedPath = undefined;
     this.deferredSource = undefined;
+    this.completion = undefined;
     this.active?.reject(error);
     this.active = undefined;
     for (const pending of this.foreground) pending.reject(error);
@@ -253,7 +269,7 @@ export const releaseRender = (filePath: string | null): void => { void client.re
 
 export const mdxRanges = (text: string) => client.mdxRanges(text);
 
-export const startBlocks = (text: string, filePath: string | null) => client.startBlocks(text, filePath);
+export const startBlocks = (text: string, filePath: string | null, complete?: (blocks: RenderedBlocks["blocks"]) => void) => client.startBlocks(text, filePath, complete);
 export const nextBlocks = (stream: number) => client.nextBlocks(stream);
 
 export const blockChanges = (before: string, text: string, filePath: string | null, baselineKey: string) => client.changes(before, text, filePath, baselineKey);

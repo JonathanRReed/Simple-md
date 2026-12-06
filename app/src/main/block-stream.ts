@@ -27,7 +27,7 @@ export class BlockStreams {
   async next(id: number): Promise<BlockUpdate> {
     if (this.active?.id !== id) return { kind: "done" };
     const result = await this.active.updates.next();
-    if (result.done) { this.active = undefined; return { kind: "done" }; }
+    if (result.done) { this.active = undefined; return { kind: "done", complete: true }; }
     return result.value;
   }
 
