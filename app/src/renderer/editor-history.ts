@@ -1,6 +1,8 @@
 import { EditorState } from "@codemirror/state";
 import { history, historyField, redoDepth, undoDepth } from "@codemirror/commands";
+import { foldState } from "@codemirror/language";
 import { byteText } from "./byte-text.js";
+import { mdxRangesField } from "./mdx-syntax.js";
 
 // A depth estimate avoids serializing changes and whole-document text on tab switches.
 const ESTIMATED_EVENT_BYTES = 20_000;
@@ -21,8 +23,11 @@ export function retainEditorState(state: EditorState): EditorState {
     });
   }
   const savedBytes = state.field(byteText);
+  // Folds and MDX ranges are positions in this exact text, kept current through every edit.
+  // A tab that comes back gets them as they were, not none and not ranges parsed from older text.
+  const folds = state.field(foldState, false), mdx = state.field(mdxRangesField, false);
   return EditorState.create({
     doc: state.doc, selection: state.selection,
-    extensions: [history({ minDepth: MAX_HISTORY_DEPTH }), byteText.init(() => savedBytes), historyField.init(() => retained)],
+    extensions: [history({ minDepth: MAX_HISTORY_DEPTH }), byteText.init(() => savedBytes), historyField.init(() => retained), ...(folds?.size ? [foldState.init(() => folds)] : []), ...(mdx ? [mdxRangesField.init(() => mdx)] : [])],
   });
 }

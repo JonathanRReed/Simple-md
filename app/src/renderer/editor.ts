@@ -16,14 +16,14 @@ import { retainEditorState } from "./editor-history.js";
 import { spellingReplacement } from "./spelling.js";
 import type { ContextResult, NativeContext } from "../shared/native-context.js";
 import type { MdxResult } from "../shared/render-core.js";
-import { mdxSyntax, setMdxRanges } from "./mdx-syntax.js";
+import { mdxRangesField, mdxSyntax, setMdxRanges } from "./mdx-syntax.js";
 import { editorMdxRanges } from "./mdx-positions.js";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { history, historyField, historyKeymap, indentWithTab, isolateHistory, redo, undo } from "@codemirror/commands";
 import { html } from "@codemirror/lang-html";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
-import { bracketMatching, ensureSyntaxTree, syntaxTree, indentOnInput, syntaxHighlighting } from "@codemirror/language";
+import { bracketMatching, ensureSyntaxTree, foldState, syntaxTree, indentOnInput, syntaxHighlighting } from "@codemirror/language";
 import { SearchQuery, getSearchQuery, setSearchQuery, openSearchPanel, search, searchKeymap, findNext, findPrevious, gotoLine } from "@codemirror/search";
 import { Compartment, EditorState, Prec, Transaction } from "@codemirror/state";
 import { EditorView, drawSelection, dropCursor, keymap } from "@codemirror/view";
@@ -133,6 +133,8 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
   let notifiedFallback = false;
   const liveFor = (m: EditMode, length: number) => gitCommit ? [] : m === "live" && !livePreviewOff(length, m, gitCommit) ? liveExtension(opts.host) : [codeFont];
 
+  // A returning tab keeps its folds and the MDX ranges its editor had mapped through every edit.
+  const retainedFolds = opts.snapshot?.state.field(foldState, false), retainedMdx = opts.snapshot?.state.field(mdxRangesField, false);
   const view = new EditorView({
     parent,
     scrollTo: opts.snapshot?.scroll,
@@ -153,7 +155,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         EditorState.allowMultipleSelections.of(true),
         search({ top: true }),
         ...(!gitCommit ? [markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false, pasteURLAsLink: false, htmlTagLanguage: html({ autoCloseTags: false, matchClosingTags: false }) }), markdownEditingKeymap, syntaxHighlighting(classHighlighter)] : []),
-        ...(opts.mdx ? [mdxSyntax(editorMdxRanges(opts.text, opts.mdx))] : []),
+        ...(retainedMdx ? [mdxSyntax(retainedMdx.ranges)] : opts.mdx ? [mdxSyntax(editorMdxRanges(opts.text, opts.mdx))] : []),
         frontmatterExtension,
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ "aria-label": "Document", spellcheck: "true", autocapitalize: "sentences" }),
@@ -161,6 +163,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         tableKeymap,
         listKeymap,
         writingFolding,
+        ...(retainedFolds ? [foldState.init(() => retainedFolds)] : []),
         edgeScrollSlot.of([]),
         vimSlot.of([]),
         editableSlot.of([EditorState.readOnly.of(false), EditorView.editable.of(true)]),

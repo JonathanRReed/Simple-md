@@ -797,6 +797,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     // visible so entry cannot restore an old anchor after the reader moves on.
     if (!restoring) ed.restoreAnchor(syncAnchor);
     updateChrome();
+    // The tab may have been left before its last edit was parsed. Split mode renders below and does the same.
+    if (restoring && isMdx() && pane.mode !== "split") schedulePreview();
     if (pane.mode === "split") {
       if (prepared) mountBlocks(previewEl, prepared);
       else await renderPreview();
