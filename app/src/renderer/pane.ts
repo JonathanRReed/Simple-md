@@ -3,7 +3,7 @@ import type { BlockCommand } from "./block-commands.js";
 import type { TableCommand } from "./table-source.js";
 import { selectedSource, selectedReadProse, selectedRenderedBlocks, stripClipboardFileUrls } from "./read-selection.js";
 import { createProseCounter } from "./prose-counter.js";
-import { readerFocus } from "./reader-focus.js";
+import { focusReader, readerFocus } from "./reader-focus.js";
 import { FirstAutosave } from "../shared/first-autosave.js";
 import { showConflictComparison } from "./conflict-comparison.js";
 import { changeTarget, holdReadingPosition } from "./reading-anchor.js";
@@ -886,6 +886,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (!doc.hasDoc || transitioning || (pane.view === "read" && pane.mountedReadText === currentText())) return;
     ++pane.viewSeq;
     ++pane.previewRenderSeq;
+    const previousFocus = document.activeElement;
     const id = pane.documentId;
     const owner = pane;
     const anchor = visibleAnchor();
@@ -898,6 +899,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (pane !== owner || id !== pane.documentId || pane.view !== "read") return;
     readRestoreAnchor = anchor.kind === "start" ? undefined : anchor;
     restoreBlockAnchor(docEl, readScroll, anchor);
+    if (options.active() && (document.activeElement === previousFocus || document.activeElement === document.body)) focusReader(readScroll);
     if (settings.autosave) void saveNow(false, true);
   }
 
@@ -1840,7 +1842,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       }
     },
     load: onDoc, suspend, settings: applySettings, command: handleCommand, saved: onSaved, diskChanged: onDiskChanged,
-    focus() { if (pane.view === "edit") pane.editor?.focus(); else readScroll.focus(); },
+    focus() { if (pane.view === "edit") pane.editor?.focus(); else focusReader(readScroll); },
     get documentId() { return pane.documentId; },
     get meta() { return { ...doc.meta, dirty: doc.dirty }; },
     transition(busy: boolean) {
