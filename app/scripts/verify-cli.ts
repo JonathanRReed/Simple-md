@@ -95,7 +95,8 @@ try {
     closed: async () => { assert.equal(await waiter.done, 0, waiter.errors()); assert.equal(await second.done, 0, second.errors()); },
   });
   // ux-app: reading defaults, Source editor jobs and specific CLI failures.
-  const missing = path.join(root, "missing.md"), binary = path.join(root, "binary.md"), denied = path.join(root, "denied.md");
+  const draft = path.join(root, "new-draft.md"), missing = path.join(root, "missing-folder", "missing.md");
+  const binary = path.join(root, "binary.md"), denied = path.join(root, "denied.md");
   fs.writeFileSync(binary, Buffer.from([0, 255])); fs.writeFileSync(denied, "Private");
   if (process.platform !== "win32") fs.chmodSync(denied, 0);
   await session("ux-open-policy-errors", [
@@ -105,13 +106,16 @@ try {
     evalStep(`await waitFor(() => document.querySelector('.document-pane[data-active="true"] [data-element="edit"]')?.dataset.mode === 'source' && document.querySelector('.document-pane[data-active="true"]')?.dataset.view === 'edit');`),
     { barrier: "commit" }, painted(commitFile),
     evalStep(`assert(document.querySelector('.document-pane[data-active="true"]').dataset.view === 'edit', 'Extensionless editor job opened Read'); assert(document.querySelector('.document-pane[data-active="true"] [data-element="edit"]').dataset.mode === 'source', 'Commit message did not use Source');`),
+    { barrier: "draft" },
+    evalStep(`await waitFor(() => document.querySelector('.document-pane[data-active="true"] [data-element="name"]')?.textContent === 'new-draft.md'); assert(!document.documentElement.dataset.documentPath, 'Draft must remain unsaved');`),
     { barrier: "errors" },
   ], {
     normal: env => ok(env, [file]), line: env => ok(env, [file + ":7"]), commit: env => ok(env, [commitFile]),
+    draft: async env => { await ok(env, [draft]); assert(!fs.existsSync(draft), "Opening a draft must leave the path absent."); },
     errors: async env => {
-      const cases: [string, string][] = [[missing, "File does not exist"], [root, "Cannot open a directory"], [binary, "Binary or invalid UTF-8"], [file + "#not-a-heading", "Heading not found: #not-a-heading"]];
+      const cases: [string, string][] = [[missing, "ENOENT"], [root, "Only regular files can be opened"], [binary, "Binary or invalid UTF-8"], [file + "#not-a-heading", "Heading not found: #not-a-heading"]];
       if (process.platform !== "win32") cases.push([denied, "Permission denied"]);
-      for (const [arg, message] of cases) { const invocation = run(cli, [arg], env); assert.equal(await invocation.done, 1, invocation.errors()); assert(invocation.errors().includes(message), invocation.errors()); }
+      for (const [arg, message] of cases) { const invocation = run(cli, [arg], env); assert.equal(await invocation.done, 1, `${arg}: ${invocation.errors()}`); assert(invocation.errors().includes(message), `${arg}: ${invocation.errors()}`); }
     },
   }, { mode: "live" });
   if (process.platform !== "win32") fs.chmodSync(denied, 0o600);
