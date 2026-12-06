@@ -1,15 +1,9 @@
 import { codeFolding, foldEffect, syntaxTree, unfoldCode, unfoldAll, ensureSyntaxTree } from "@codemirror/language";
-import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+import { metadataFold } from "./metadata.js";
 
-function frontmatter(state: EditorState): { from: number; to: number } | null {
-  if (state.doc.line(1).text !== "---") return null;
-  for (let i = 2; i <= state.doc.lines; i++) {
-    const line = state.doc.line(i);
-    if (line.text === "---" || line.text === "...") return { from: state.doc.line(1).to, to: line.to };
-  }
-  return null;
-}
+// Fold commands read the same metadata boundary as every other editor surface.
+const frontmatter = metadataFold;
 export const writingFolding = codeFolding();
 export type FoldCommand = "fold" | "unfold" | "fold-all" | "unfold-all";
 export function runFold(view: EditorView, command: FoldCommand): void {

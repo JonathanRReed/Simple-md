@@ -4,6 +4,7 @@ import { syntaxTree } from "@codemirror/language";
 import { EditorSelection, type EditorState, Prec, type Transaction, type TransactionSpec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { isInMdxRange } from "./mdx-syntax.js";
+import { metadataEnd } from "./metadata.js";
 import type { SyntaxNode } from "@lezer/common";
 
 // App navigation, formatting, pane layout and change navigation own these keys.
@@ -89,7 +90,7 @@ export const listKeymap = Prec.high(keymap.of([
  */
 export function wrapSelection(state: EditorState, text: string): TransactionSpec | null {
   if (text.length !== 1 || !"`*_~$".includes(text) || state.readOnly || state.selection.ranges.every(range => range.empty)) return null;
-  const frontmatter = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/.exec(state.doc.sliceString(0, 4000))?.[0].length ?? 0;
+  const frontmatter = metadataEnd(state);
   const tree = syntaxTree(state);
   // In code, metadata and JSX a typed character replaces the selection, as it does today.
   for (const range of state.selection.ranges) {

@@ -10,6 +10,7 @@ import { type EditorState, type Extension, type Range, StateEffect, StateField }
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { livePreviewOff } from "../shared/live-preview.js";
+import { metadataEnd, metadataField } from "./metadata.js";
 import { destroyDiagrams, renderDiagrams } from "./diagrams.js";
 
 /** Live Preview hides markdown syntax away from the cursor and renders heavy blocks in place. */
@@ -233,11 +234,6 @@ class InlineMathWidget extends WidgetType {
 const hide = Decoration.replace({});
 const lineDeco = (cls: string, attrs?: Record<string, string>) => Decoration.line({ class: cls, attributes: attrs });
 
-function frontmatterEnd(doc: string): number {
-  const m = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/.exec(doc);
-  return m ? m[0].length : 0;
-}
-
 export function buildLiveDecorations(state: EditorState, host: LiveHost, region?: Region, math?: readonly Region[]): DecorationSet {
   const doc = state.doc;
   if (livePreviewOff(doc.length)) return Decoration.none;
@@ -250,7 +246,7 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
   const sel = state.selection.ranges;
   const touches = (from: number, to: number) => sel.some((r) => r.from <= to && r.to >= from);
   const lineTouches = (from: number, to: number) => touches(doc.lineAt(from).from, doc.lineAt(to).to);
-  const fmEnd = frontmatterEnd(doc.sliceString(0, 4000));
+  const fmEnd = metadataEnd(state);
   const blocked: Array<[number, number]> = getMdxRanges(state).map((range) => [range.start, range.end]); // ranges where inline scanning must not run
 
   const linesOf = (from: number, to: number, cb: (lineFrom: number, index: number) => void) => {
@@ -518,14 +514,16 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
 }
 
 /** Frontmatter is not markdown, so mute it in every mode instead of letting the parser read it as a heading. */
-export const frontmatterExtension = StateField.define<DecorationSet>({
+const frontmatterLines = StateField.define<DecorationSet>({
   create: (state) => frontmatterDecorations(state),
-  update: (deco, tr) => (tr.docChanged ? frontmatterDecorations(tr.state) : deco),
+  // The boundary object is the same until an edit reaches the block, so typing in the body only maps positions.
+  update: (deco, tr) => !tr.docChanged ? deco : tr.state.field(metadataField) === tr.startState.field(metadataField) ? deco.map(tr.changes) : frontmatterDecorations(tr.state),
   provide: (f) => EditorView.decorations.from(f),
 });
+export const frontmatterExtension: Extension = [metadataField, frontmatterLines];
 
 function frontmatterDecorations(state: EditorState): DecorationSet {
-  const end = frontmatterEnd(state.doc.sliceString(0, 4000));
+  const end = metadataEnd(state);
   if (!end) return Decoration.none;
   const lines: Range<Decoration>[] = [];
   const last = state.doc.lineAt(Math.max(0, end - 1)).number;
@@ -540,7 +538,7 @@ export function liveDecorationField(host: LiveHost) {
     create(state) {
       const tree = liveTree(state);
       const markers = mathLines(state);
-      const math = tree ? displayMath(state, tree, markers, frontmatterEnd(state.doc.sliceString(0, 4000))) : [];
+      const math = tree ? displayMath(state, tree, markers, metadataEnd(state)) : [];
       const viewport = { from: 0, to: Math.min(state.doc.length, 12_000) };
       const scope = tree ? expandRegion(state, tree, viewport, math) : viewport;
       return { decorations: buildLiveDecorations(state, host, scope, math), tree, markers, math, viewport };
@@ -557,7 +555,7 @@ export function liveDecorationField(host: LiveHost) {
       if (!tree) return { ...value, decorations: Decoration.none, tree, viewport, markers, math: [] };
       // Before anything asks for the new context: carry the old one across the edit.
       if (tr.docChanged && value.tree) advanceLiveContext(tr.startState, value.tree, tr.state, tree, tr.changes);
-      const fmEnd = frontmatterEnd(tr.state.doc.sliceString(0, 4000));
+      const fmEnd = metadataEnd(tr.state);
       const math = tr.docChanged || mdxChanged || tree !== value.tree ? displayMath(tr.state, tree, markers, fmEnd) : value.math;
       const scope = expandRegion(tr.state, tree, viewport, math);
       const referencesChanged = tr.docChanged && referenceContext(tr.state, tree) !== (value.tree ? referenceContext(tr.startState, value.tree) : "");
@@ -591,8 +589,8 @@ export function liveDecorationField(host: LiveHost) {
           }
           add(region);
         });
-        if (tr.docChanged && fmEnd !== tr.changes.mapPos(frontmatterEnd(tr.startState.doc.sliceString(0, 4000)), 1)) {
-          add({ from: 0, to: Math.max(fmEnd, tr.changes.mapPos(frontmatterEnd(tr.startState.doc.sliceString(0, 4000)), 1)) });
+        if (tr.docChanged && fmEnd !== tr.changes.mapPos(metadataEnd(tr.startState), 1)) {
+          add({ from: 0, to: Math.max(fmEnd, tr.changes.mapPos(metadataEnd(tr.startState), 1)) });
         }
         if (tr.docChanged) {
           const oldMath = value.math.map(r => mapRegion(r, tr.changes));
@@ -695,7 +693,7 @@ export function liveExtension(host: LiveHost): Extension {
   const theme = EditorView.baseTheme({
     ".cm-footnote-ref": { color: "var(--accent)", fontSize: "0.85em", cursor: "pointer" },
   });
-  return [field, viewport, linkClicks, theme];
+  return [metadataField, field, viewport, linkClicks, theme];
 }
 
 export type { SyntaxNode };

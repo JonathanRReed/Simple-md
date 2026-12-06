@@ -34,6 +34,7 @@ import { tableKeymap } from "./tables.js";
 import { codeFont } from "./code-font.js";
 import { editorText } from "./editor-text.js";
 import { byteText, parseByteText, restoreByteText } from "./byte-text.js";
+import { metadataEnd } from "./metadata.js";
 
 export interface EditorSnapshot {
   state: EditorState;
@@ -438,7 +439,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     outlineItems(levels) {
       const headings: OutlineItem<number>[] = [];
       const blocks: OutlineItem<number>[] = [];
-      const frontmatterEnd = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(view.state.doc.sliceString(0, 20_000))?.[0].length ?? 0;
+      const frontmatterEnd = metadataEnd(view.state);
       // Read the existing incremental tree. Unlike the command palette, the rail must never force parsing.
       syntaxTree(view.state).iterate({ enter(ref) {
         if (ref.name === "Document") return;
@@ -459,7 +460,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     headings() {
       const found: Heading[] = [];
       // The closing --- of frontmatter makes the parser see a setext heading; it is not part of the outline.
-      const frontmatterEnd = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(view.state.doc.sliceString(0, 20_000))?.[0].length ?? 0;
+      const frontmatterEnd = metadataEnd(view.state);
       const tree = ensureSyntaxTree(view.state, view.state.doc.length, 100);
       tree?.iterate({
         enter(ref) {

@@ -1,13 +1,13 @@
 import { ensureSyntaxTree } from "@codemirror/language";
 import type { EditorState, TransactionSpec } from "@codemirror/state";
 import { getMdxRanges } from "./mdx-syntax.js";
+import { metadataEnd } from "./metadata.js";
 
 /** URL wrapping is a prose edit, never an edit to code or metadata. */
 export function canPasteLink(state: EditorState): boolean {
   const { from, to, empty } = state.selection.main;
   if (empty || state.readOnly) return false;
-  const frontmatter = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/.exec(state.doc.toString());
-  if (frontmatter && from < frontmatter[0].length) return false;
+  if (from < metadataEnd(state)) return false;
   if (getMdxRanges(state).some(range => range.start < to && range.end > from)) return false;
   const tree = ensureSyntaxTree(state, to, 50);
   if (!tree) return false;
