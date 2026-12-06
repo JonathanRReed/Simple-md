@@ -139,9 +139,12 @@ describe("images", () => {
     expect(out).toContain("https://example.com/a.png");
   });
 
-  test("unsaved documents leave relative paths alone", async () => {
+  test("unsaved documents emit no relative image path", async () => {
+    // With no document folder there is no base to resolve against. A relative path
+    // would otherwise resolve against the app's own page.
     const out = await html("![a](a.png)", null);
-    expect(out).toContain('src="a.png"');
+    expect(out).toContain('alt="a"');
+    expect(out).not.toContain("src=");
   });
 });
 

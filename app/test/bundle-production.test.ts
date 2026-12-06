@@ -26,7 +26,7 @@ test("every bundle of the app is built as production code", () => {
   // All bundles go through one helper, and the helper always applies the define.
   expect(script).toContain("const res = await Bun.build({ ...config, define: { ...production, ...config.define } });");
   expect(script.match(/Bun\.build\(/g)).toHaveLength(1);
-  expect(script.match(/await bundle\(/g)).toHaveLength(4);
+  expect(script.match(/await bundle\(/g)).toHaveLength(5);
 });
 
 test("the production define keeps micromark's development build, its assertions and debug logging out of the bundles", async () => {
