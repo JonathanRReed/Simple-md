@@ -29,3 +29,22 @@ test("the launch document is read and sent to the worker before the app waits to
   // Only an ordinary open of that file takes it: never a CLI open, and never one that replaces a document in place.
   expect(main).toContain("const early = cli || replaced !== undefined ? undefined : launchPrefetch.take(abs, intent);");
 });
+
+test("pinned files load beside the launch and never open ahead of the requested document", () => {
+  // Pins start loading before the app is ready, each on its own.
+  expect(at("pinRestore = { pins: new PinRestore(settings.pinnedPaths, loadPin), restored: [] };")).toBeLessThan(at("void app.whenReady().then("));
+  const ready = at("void app.whenReady().then(");
+  // Only a launch that asked for no document waits for the pins, to put the last one on screen.
+  const guard = at("if (!pendingOpens.size) {", ready);
+  const wait = at("await pinRestore.pins.settled;", guard);
+  const requested = at("await pendingOpens.start();", ready);
+  expect(wait).toBeLessThan(requested);
+  expect(main.slice(guard, requested).match(/openCurrentFile\(/g)).toHaveLength(1);
+  // The pins that were still loading are added after the requested documents have opened.
+  expect(requested).toBeLessThan(at("await finishPinRestore(openedAtLaunch);", ready));
+  // A restored tab is never rendered or sent as a document at launch. Its window asks when the tab is shown.
+  const attach = main.slice(at("function attachRestoredPins("), at("async function finishPinRestore("));
+  expect(attach).toContain("dormant: true");
+  expect(attach).not.toMatch(/await |renderFromDisk|startBlocks|renderBlocks|payloadFor/);
+  expect(main).toContain("if (host.dormant.has(doc.documentId)) return resolve({");
+});

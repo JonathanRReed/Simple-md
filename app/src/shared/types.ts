@@ -59,6 +59,8 @@ export type { RenderedBlock } from "./render-core.js";
 import type { RenderedBlock } from "./render-core.js";
 
 export interface DocPayload {
+  /** A tab that was restored but never shown. It carries a name only: the window asks for the document when the tab is first shown. */
+  dormant?: true;
   firstAutosaveAllowed?: boolean;
   initialMode?: EditMode;
   savedText?: string;

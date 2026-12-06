@@ -102,6 +102,41 @@ function stash(entry: { element: HTMLElement; controller: PaneController }): voi
     tab.payload = { ...tab.payload, text: snapshot.state.readText, revisionId: snapshot.state.revisionId, blocks: [], stream: undefined };
   }
 }
+const waking = new Set<DocumentId>();
+/** Asks main for the document of a restored tab, then shows it if its tab is still the one in a pane. */
+function wake(id: DocumentId): void {
+  if (waking.has(id)) return;
+  waking.add(id);
+  void api.wake(id).then(payload => {
+    waking.delete(id);
+    const tab = documents.get(id);
+    // The tab can close while its document is on the way.
+    if (!tab) return;
+    documents.set(id, { payload, disk: tab.disk });
+    const slot = layout?.panes.find(pane => pane.documentId === id);
+    const entry = slot && panes.get(slot.paneId);
+    if (slot && entry && entry.controller.documentId !== id) { loadTab(entry, slot); syncChrome(); }
+  }, () => { waking.delete(id); });
+}
+/** Puts a tab's document in its pane. */
+function loadTab(entry: { element: HTMLElement; controller: PaneController }, slot: TabLayoutState["panes"][number]): void {
+  const tab = documents.get(slot.documentId);
+  // A restored tab is a name until it is first shown. The document on screen stays until the new one has come.
+  if (tab?.payload.dormant) { wake(slot.documentId); return; }
+  if (entry.element.dataset.documentId !== undefined) stash(entry);
+  if (!tab) return;
+  entry.element.id = `document-${slot.documentId}`;
+  entry.element.setAttribute("role", "tabpanel");
+  entry.element.setAttribute("aria-label", tab.payload.name);
+  void entry.controller.load(tab.payload, tab.retained).then(() => {
+    const disk = tab.disk ?? tab.retained?.disk;
+    if (disk && entry.controller.documentId === slot.documentId) {
+      entry.controller.diskChanged(disk, slot.documentId); tab.disk = undefined;
+      if (tab.retained) tab.retained.disk = undefined;
+    }
+    syncChrome();
+  });
+}
 function mountLayout(next: TabLayoutState): void {
   const bounds = layout && (layout.axis !== next.axis || layout.panes.length !== next.panes.length) ? capturePaneBounds() : new Map();
   closeOverlays();
@@ -143,22 +178,8 @@ function mountLayout(next: TabLayoutState): void {
       controller.settings(settings);
       if (windowTransition) controller.transition(true);
     }
-    if (entry.controller.documentId !== slot.documentId) {
-      if (entry.element.dataset.documentId !== undefined) stash(entry);
-      const tab = documents.get(slot.documentId);
-      if (!tab) continue;
-      entry.element.id = `document-${slot.documentId}`;
-      entry.element.setAttribute("role", "tabpanel");
-      entry.element.setAttribute("aria-label", tab.payload.name);
-      void entry.controller.load(tab.payload, tab.retained).then(() => {
-        const disk = tab.disk ?? tab.retained?.disk;
-        if (disk && entry?.controller.documentId === slot.documentId) {
-          entry.controller.diskChanged(disk, slot.documentId); tab.disk = undefined;
-          if (tab.retained) tab.retained.disk = undefined;
-        }
-        syncChrome();
-      });
-    } else if (entry.element.dataset.documentPainted !== undefined) {
+    if (entry.controller.documentId !== slot.documentId) loadTab(entry, slot);
+    else if (entry.element.dataset.documentPainted !== undefined) {
       const id = slot.documentId;
       delete entry.element.dataset.firstReadable;
       delete entry.element.dataset.documentPainted;

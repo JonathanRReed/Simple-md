@@ -73,6 +73,7 @@ View > Fold and Unfold collapse the heading section, code fence or frontmatter a
 - File > Rename or Move moves the file on disk and keeps the tab, its undo history, scroll position and pin. It saves pending edits first and never replaces an existing file without the dialog's confirmation. If the document has relative links or images and the folder changes, a notice says so; links are not rewritten.
 - File > Reopen Closed Tab brings back the most recently closed saved document. The list lasts until you quit.
 - Right-click a tab for Close Other Tabs and Close Tabs Below (Close Tabs to the Right with top tabs). Pinned tabs stay open.
+- Pinned files reopen on launch without delaying the document you asked for. That document opens first. Each pinned tab loads when it is first shown.
 - Open Quickly also searches the last 100 files you opened and shows when each was last opened. File > Open Recent > Clear Menu clears this history too.
 - Selecting several files in Finder or Explorer opens all of them.
 - A new document suggests the folder of the document you were working in when you save it.
