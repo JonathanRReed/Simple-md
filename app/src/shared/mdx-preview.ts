@@ -11,9 +11,12 @@ export function jsxContentBounds(source: string, range: Extract<MdxRange, { name
   // Skip quoted attributes and parser-delimited expressions when finding the tag end.
   let quote = "";
   let end = range.start;
+  // One pass over the spans instead of a search of all of them at every character of the tag.
+  const expressions = new Map<number, number>();
+  for (const span of range.syntax) if (span.kind === "expression" && !expressions.has(span.start)) expressions.set(span.start, span.end);
   for (; end < range.end; end++) {
-    const expression = range.syntax.find((span) => span.kind === "expression" && span.start === end);
-    if (expression) { end = expression.end - 1; continue; }
+    const expressionEnd = expressions.get(end);
+    if (expressionEnd !== undefined) { end = expressionEnd - 1; continue; }
     const char = source[end]!;
     if (quote) { if (char === quote) quote = ""; }
     else if (char === '"' || char === "'") quote = char;
@@ -55,8 +58,13 @@ export async function mapMdxPreview(
       for (const _ of text.matchAll(/\r\n|[\r\n]/g)) lineMap.push(++originalLine);
     };
     let cursor = from;
-    for (const range of children) {
+    for (let index = 0; index < children.length; index++) {
+      const range = children[index]!;
       if (range.start < cursor || range.start < from || range.end > to) continue;
+      // Ranges are ordered by start, so everything inside this one follows it directly. The
+      // loop resumes after that run: each range is visited once per level, not once per sibling.
+      let after = index + 1;
+      while (after < children.length && children[after]!.start < range.end) after++;
       append(source.slice(cursor, range.start));
       const raw = source.slice(range.start, range.end);
       let node: RenderNode | undefined;
@@ -68,7 +76,7 @@ export async function mapMdxPreview(
         if (range.name !== "script" && range.name !== "style") {
           const { end, innerEnd, selfClosing } = jsxContentBounds(source, range);
           const attributesAsSource = range.syntax.filter((span) => span.kind === "expression" && span.start < end).map((span) => expression(source.slice(span.start, span.end)));
-          const nested = children.filter((child) => child !== range && child.start >= end && child.end <= innerEnd);
+          const nested = children.slice(index + 1, after).filter((child) => child.start >= end && child.end <= innerEnd);
           const child = await render(await section(end, innerEnd, nested, depth + 1), range.kind === "jsx-text");
           if (range.capitalized) {
             const tag = range.kind === "jsx-text" ? "span" : "div";
@@ -77,12 +85,16 @@ export async function mapMdxPreview(
             node = child;
           } else {
             // Keep static author attributes only. DOMPurify applies the same policy as .md.
+            // Sticky matches at the attribute, bounded by the tag end, instead of a copy of the rest of the tag.
+            const quoted = /\s*=\s*("[^"]*"|'[^']*')/y;
+            const assigned = /\s*=/y;
             const attributes = range.syntax.filter((span) => span.kind === "attribute" && span.start < end).map((span) => {
               const name = source.slice(span.start, span.end);
               if (name === "className") return ""; // Author classes are forbidden by policy.
-              const value = /^\s*=\s*("[^"]*"|'[^']*')/.exec(source.slice(span.end, end));
-              if (value) return ` ${name}=${value[1]}`;
-              if (/^\s*=/.test(source.slice(span.end, end))) return "";
+              quoted.lastIndex = assigned.lastIndex = span.end;
+              const value = quoted.exec(source);
+              if (value && quoted.lastIndex <= end) return ` ${name}=${value[1]}`;
+              if (assigned.test(source) && assigned.lastIndex <= end) return "";
               return ` ${name}=""`;
             }).join("");
             node = { kind: "author", parts: [`<${range.name}${attributes}>`, ...attributesAsSource, child, selfClosing ? "" : `</${range.name}>`] };
@@ -98,6 +110,7 @@ export async function mapMdxPreview(
       // so multiline inline JSX cannot introduce paragraph breaks in surrounding text.
       originalLine = lineAt(range.end);
       cursor = range.end;
+      index = after - 1;
     }
     append(source.slice(cursor, to));
     return { text: parts.join(""), nodes, lineMap, endLine: lineAt(Math.max(from, to - 1)) + 1 };
