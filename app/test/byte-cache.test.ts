@@ -35,3 +35,40 @@ test('thread owners reserve against the same cap and shutdown releases their res
   owner.release(); owner.release();
   expect(parent.bytes).toBe(0);
 });
+
+test('a reservation that can never fit fails without evicting the owner that asked', () => {
+  const parent = new CacheBudget(2000);
+  const owner = parent.claimOwner();
+  const worker = new CacheBudget(2000, owner.data.buffer, owner.data.owner);
+  const mainCache = new ByteCache<string>(parent);
+  const workerCache = new ByteCache<string>(worker);
+  mainCache.set('main', 'main', 1000);
+  workerCache.set('kept', 'kept', 200);
+  // The parent holds 1256 of 2000, so 856 more can never fit by evicting worker entries.
+  workerCache.set('large', 'large', 600);
+  expect(workerCache.get('large')).toBeUndefined();
+  expect(workerCache.get('kept')).toBe('kept');
+  expect(mainCache.get('main')).toBe('main');
+  expect(parent.bytes).toBe(1712);
+  // A value that fits once this owner's own entry is evicted still evicts it.
+  workerCache.set('fits', 'fits', 400);
+  expect(workerCache.get('fits')).toBe('fits');
+  expect(workerCache.get('kept')).toBeUndefined();
+  owner.release();
+});
+
+test('retained bytes are counted beside the evictable total and released with their owner', () => {
+  const parent = new CacheBudget(1000);
+  const owner = parent.claimOwner();
+  const worker = new CacheBudget(1000, owner.data.buffer, owner.data.owner);
+  worker.retain(5000);
+  expect(parent.retainedBytes).toBe(5000);
+  expect(parent.bytes).toBe(0);
+  const cache = new ByteCache<string>(parent);
+  cache.set('a', 'a', 100);
+  expect(cache.get('a')).toBe('a');
+  worker.retain(-2000);
+  expect(worker.retainedBytes).toBe(3000);
+  owner.release();
+  expect(parent.retainedBytes).toBe(0);
+});

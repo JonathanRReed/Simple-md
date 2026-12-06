@@ -68,6 +68,10 @@ export class CacheBudget {
     if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > this.maxBytes) return false;
     for (;;) {
       const used = this.bytes;
+      // Only this owner's entries can be evicted here. When the other owners hold too much
+      // for the value to ever fit, fail before evicting everything this owner has.
+      const own = this.ledger ? Atomics.load(this.ledger, this.owner) : used;
+      if (used - own + bytes > this.maxBytes) return false;
       if (used + bytes <= this.maxBytes) {
         if (this.ledger) {
           if (Atomics.compareExchange(this.ledger, 0, used, used + bytes) !== used) continue;
