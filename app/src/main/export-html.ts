@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import path from "node:path";
 import { containedLocalFile } from "./document-urls.js";
 import { readRegularFile } from "./files.js";
@@ -10,24 +11,65 @@ const IMAGE_MIME: Record<string, string> = {
 };
 
 export const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+const EXPORT_IMAGE_BYTES = 64 * 1024 * 1024;
+const EXPORT_ENCODED_IMAGE_BYTES = 128 * 1024 * 1024;
+const IMAGE_CONCURRENCY = 4;
 
-export async function embedLocalImages(sources: string[], context: UrlContext, warn: (message: string) => void = console.warn): Promise<string[]> {
-  return Promise.all(sources.map(async (source) => {
-    if (!source.startsWith("file:")) return source;
-    try {
-      const file = await containedLocalFile(source, context);
-      const mime = IMAGE_MIME[path.extname(file).toLowerCase()];
-      if (!mime) throw new Error(`Cannot embed this image format: ${path.extname(file)}`);
-      const fragment = /#gh-(?:light|dark)-mode-only$/.exec(source)?.[0] ?? "";
-      return `data:${mime};base64,${(await readRegularFile(file, MAX_IMAGE_BYTES)).toString("base64")}${fragment}`;
-    } catch (error) {
-      warn(`simplemd: skipped export image: ${source}: ${error instanceof Error ? error.message : String(error)}`);
-      return source;
-    }
-  }));
+export async function embedLocalImages(sources: string[], context: UrlContext, warn: (message: string) => void = console.warn,
+  { maxBytes = EXPORT_IMAGE_BYTES, read = readRegularFile }: { maxBytes?: number; read?: typeof readRegularFile } = {},
+): Promise<string[]> {
+  const local = [...new Set(sources.filter(source => /^file:/i.test(source)))];
+  const bySource = new Map<string, string>();
+  const byFile = new Map<string, Promise<string | null>>();
+  let remaining = maxBytes;
+  const skipped = (source: string, error: unknown) => {
+    warn(`simplemd: skipped export image: ${source}: ${error instanceof Error ? error.message : String(error)}`);
+  };
+  for (let offset = 0; offset < local.length; offset += IMAGE_CONCURRENCY) {
+    const group = await Promise.all(local.slice(offset, offset + IMAGE_CONCURRENCY).map(async source => {
+      try {
+        const file = await containedLocalFile(source, context);
+        const ext = path.extname(file).toLowerCase();
+        const mime = IMAGE_MIME[ext];
+        if (!mime) throw new Error(`Cannot embed this image format: ${ext}`);
+        const info = await stat(file);
+        if (!info.isFile()) throw new Error("Only regular files can be opened.");
+        if (info.size > MAX_IMAGE_BYTES) throw new Error("File exceeds the 25 MB read limit.");
+        return { source, file, mime, size: info.size };
+      } catch (error) {
+        skipped(source, error);
+        return null;
+      }
+    }));
+    await Promise.all(group.map(async asset => {
+      if (!asset) return;
+      const { source, file, mime, size } = asset;
+      let pending = byFile.get(file);
+      if (!pending) {
+        if (size > remaining) {
+          skipped(source, "The 64 MiB aggregate export image budget was exceeded.");
+          pending = Promise.resolve(null);
+        } else {
+          remaining -= size;
+          pending = read(file, size, true).then(bytes => {
+            remaining += size - bytes.byteLength;
+            return `data:${mime};base64,${bytes.toString("base64")}`;
+          }, error => {
+            remaining += size;
+            skipped(source, error);
+            return null;
+          });
+        }
+        byFile.set(file, pending);
+      }
+      const data = await pending;
+      if (data) bySource.set(source, data + (/#gh-(?:light|dark)-mode-only$/.exec(source)?.[0] ?? ""));
+    }));
+  }
+  return sources.map(source => bySource.get(source) ?? source);
 }
 
-export async function rewriteExportMedia(html: string, context: UrlContext, allowRemote: boolean, warn?: (message: string) => void) {
+export async function rewriteExportMedia(html: string, context: UrlContext, allowRemote: boolean, warn: (message: string) => void = console.warn) {
   const fragment = parseFragment(html);
   const stack = [...fragment.childNodes].reverse();
   const images: P.Element[] = [];
@@ -52,17 +94,24 @@ export async function rewriteExportMedia(html: string, context: UrlContext, allo
   const embedded = await embedLocalImages(urls, context, warn);
   const replacements = new Map(urls.map((url, i) => [url, embedded[i]!]));
   let remoteImages = false;
+  let encodedBytes = 0;
+  let omitted = 0;
   for (const { node, attribute, candidates } of resources) {
     const values: string[] = [];
     for (const { url, descriptor } of candidates) {
       const source = replacements.get(url) ?? "";
       const remote = /^https?:\/\//i.test(source);
       if (!/^data:image\//i.test(source) && !(allowRemote && remote)) continue;
+      if (!remote) {
+        if (encodedBytes + source.length > EXPORT_ENCODED_IMAGE_BYTES) { omitted++; continue; }
+        encodedBytes += source.length;
+      }
       remoteImages ||= remote;
       values.push(descriptor ? `${source} ${descriptor}` : source);
     }
     if (values.length) node.attrs.push({ name: attribute, value: values.join(", ") });
   }
+  if (omitted) warn(`simplemd: skipped ${omitted} export image candidate(s): the 128 MiB encoded image budget was exceeded.`);
   for (const image of images) {
     if (image.attrs.some(attr => attr.name === "src" || attr.name === "srcset")) continue;
     const parent = image.parentNode;

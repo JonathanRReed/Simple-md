@@ -62,3 +62,53 @@ test("HTML export retains theme fragments and responsive candidates without disk
     expect(disabled.remoteImages).toBe(false);
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
+
+test("export embeds canonical aliases once and accounts for unique image bytes", async () => {
+  const { embedLocalImages } = await import("../src/main/export-html");
+  const { readRegularFile } = await import("../src/main/files");
+  const fs = await import("node:fs/promises");
+  const { pathToFileURL } = await import("node:url");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "smd-export-budget-"));
+  try {
+    const baseUrl = pathToFileURL(dir + path.sep).href;
+    const sources = ["first.png", "alias.png#gh-dark-mode-only", "first.png#gh-light-mode-only", "second.png", "third.png"].map(name => new URL(name, baseUrl).href);
+    await fs.writeFile(path.join(dir, "first.png"), "1234");
+    await fs.symlink(path.join(dir, "first.png"), path.join(dir, "alias.png"));
+    await fs.writeFile(path.join(dir, "second.png"), "5678");
+    await fs.writeFile(path.join(dir, "third.png"), "90");
+    const reads: string[] = [];
+    const warnings: string[] = [];
+    const result = await embedLocalImages(sources, { baseUrl }, value => warnings.push(value), {
+      maxBytes: 8,
+      read: (file, max) => { reads.push(path.basename(file)); return readRegularFile(file, max); },
+    });
+    expect(reads).toEqual(["first.png", "second.png"]);
+    expect(result).toEqual(["data:image/png;base64,MTIzNA==", "data:image/png;base64,MTIzNA==#gh-dark-mode-only", "data:image/png;base64,MTIzNA==#gh-light-mode-only", "data:image/png;base64,NTY3OA==", sources[4]!]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("aggregate export image budget");
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test("export starts at most four physical image reads at once", async () => {
+  const { embedLocalImages } = await import("../src/main/export-html");
+  const fs = await import("node:fs/promises");
+  const { pathToFileURL } = await import("node:url");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "smd-export-concurrency-"));
+  try {
+    const baseUrl = pathToFileURL(dir + path.sep).href;
+    const names = Array.from({ length: 9 }, (_, i) => `${i}.png`);
+    await Promise.all(names.map(name => fs.writeFile(path.join(dir, name), "x")));
+    let active = 0;
+    let maxActive = 0;
+    const result = await embedLocalImages(names.map(name => new URL(name, baseUrl).href), { baseUrl }, () => {}, {
+      read: async () => {
+        maxActive = Math.max(maxActive, ++active);
+        await Bun.sleep(25);
+        active--;
+        return Buffer.from("x");
+      },
+    });
+    expect(maxActive).toBe(4);
+    expect(result).toEqual(names.map(() => "data:image/png;base64,eA=="));
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});

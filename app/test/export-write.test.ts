@@ -64,3 +64,27 @@ test("a writer winning after preflight gets a clear no-clobber error", async () 
     expect(await fs.readdir(dir)).toEqual(["out.html"]);
   } finally { link.mockRestore(); await fs.rm(dir, { recursive: true, force: true }); }
 });
+
+test("a save dialog keeps the requested document and revision through the write", async () => {
+  const { captureExportSource, saveDocumentExport } = await import("../src/main/export-write");
+  const { makeDocumentId, makeRevisionId } = await import("../src/shared/types");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "smd-export-snapshot-"));
+  try {
+    const requested = { path: path.join(dir, "first.mdx"), name: "first.mdx", text: "First text", documentId: makeDocumentId(1), revisionId: makeRevisionId(3) };
+    const snapshot = captureExportSource(requested);
+    const target = path.join(dir, "output.html");
+    await saveDocumentExport(snapshot, "html", async name => {
+      expect(name).toBe("first.html");
+      requested.path = path.join(dir, "second.md");
+      requested.name = "second.md";
+      requested.text = "Second text";
+      requested.revisionId = makeRevisionId(4);
+      return target;
+    }, async source => {
+      expect(source).toBe(snapshot);
+      expect(source).toEqual({ path: path.join(dir, "first.mdx"), name: "first.mdx", text: "First text", documentId: makeDocumentId(1), revisionId: makeRevisionId(3) });
+      return source.text;
+    });
+    expect(await fs.readFile(target, "utf8")).toBe("First text");
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});

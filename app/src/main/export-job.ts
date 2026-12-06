@@ -7,9 +7,10 @@ import { makeDocumentId, makePaneId, makeRevisionId, type DocPayload, type Setti
 import { urlContext } from "./document-urls.js";
 import { embedKatexFonts, rewriteExportMedia, EXPORT_LIGHT_THEME } from "./export-html.js";
 
+import type { ExportSource } from "./export-write.js";
+
 perfMark("export-module-loaded");
 
-export interface ExportSource { path: string | null; name: string; text: string }
 export const printWaiters = new Map<number, (error?: string) => void>();
 
 export function createExportJobs(here: string, getSettings: () => Settings, renderBlocks: typeof import("./render-client.js")["renderBlocks"]) {
@@ -17,7 +18,7 @@ export function createExportJobs(here: string, getSettings: () => Settings, rend
   async function withPrintWindow<T>(source: ExportSource, use: (w: BrowserWindow, doc: DocPayload, settings: Settings) => Promise<T>, mode = "1"): Promise<T> {
     const settings = getSettings();
     const rendered = await renderBlocks(source.text, source.path, /\.mdx$/i.test(source.name));
-    const doc: DocPayload = { ...rendered, documentId: makeDocumentId(0), paneId: makePaneId(0), revisionId: makeRevisionId(0), path: source.path, name: source.name, text: source.text, intent: "read", baseUrl: null };
+    const doc: DocPayload = { ...rendered, documentId: source.documentId ?? makeDocumentId(0), paneId: makePaneId(0), revisionId: source.revisionId ?? makeRevisionId(0), path: source.path, name: source.name, text: source.text, intent: "read", baseUrl: null };
     const pw = new BrowserWindow({
       show: false,
       title: doc.title,

@@ -62,7 +62,7 @@ import type {
 import { ENCODING_NOTICE, isMarkdown, readDocument, saveImageNextTo } from "./files.js";
 import { DocumentQueue, openPreparedDocument, quitAfterSettle, settleDocument, saveChangesPrompt, canOpenWindow, settleAllWindows as settleWindows, releaseQuitWindows as releaseWindows, prepareQuit as cleanupForQuit } from "./lifecycle.js";
 import { writeConflictCopy } from "./conflict-copy.js";
-import { checkExportDestination, writeExportAtomic } from "./export-write.js";
+import { captureExportSource, checkExportDestination, saveDocumentExport, suggestExportName, writeExportAtomic, type ExportSource } from "./export-write.js";
 import { runDriver } from "./driver.js";
 import { perfMark } from "./perf.js";
 import { blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, renderBlocks, renderFragment } from "./render-client.js";
@@ -945,19 +945,6 @@ async function getExportJobs() {
   exportModule ??= await import("./export-job.js");
   return exportJobs ??= exportModule.createExportJobs(here, () => settings, renderBlocks);
 }
-const exportSource = (text: string, current = currentSession()) => ({ path: current.path, name: current.name, text });
-async function makePdf(text: string, current = currentSession()) {
-  const source = exportSource(text, current);
-  return (await getExportJobs()).makePdf(source);
-}
-async function makeHtml(text: string, current = currentSession()) {
-  const source = exportSource(text, current);
-  return (await getExportJobs()).makeHtml(source);
-}
-async function withPrintWindow<T>(text: string, use: (w: BrowserWindow, doc: DocPayload) => Promise<T>, current = currentSession()) {
-  const source = exportSource(text, current);
-  return (await getExportJobs()).withPrintWindow(source, use);
-}
 let dragExports: DragExports | undefined;
 async function getDragExports() {
   if (dragExports) return dragExports;
@@ -965,43 +952,28 @@ async function getDragExports() {
   return dragExports ??= new DragExports();
 }
 
-// M6a can unify this adapter with its shared export job without changing drag lifetime.
-async function exportDocumentBytes(doc: DocumentSession, text: string, format: ExportFormat): Promise<Buffer> {
-  return format === "pdf" ? makePdf(text, doc) : Buffer.from(await makeHtml(text, doc));
+async function exportDocumentBytes(source: ExportSource, format: ExportFormat): Promise<Buffer> {
+  const jobs = await getExportJobs();
+  return format === "pdf" ? jobs.makePdf(source) : Buffer.from(await jobs.makeHtml(source));
 }
 
-async function exportName(text: string, current: DocumentSession, format: ExportFormat): Promise<string> {
-  const { documentTitle, exportFilename } = await import("../shared/document-title.js");
-  return exportFilename(await documentTitle(text, current.name), format);
+async function saveExport(source: ExportSource, format: ExportFormat): Promise<void> {
+  const win = context().win;
+  const result = await saveDocumentExport(source, format, async filename => {
+    const answer = await dialog.showSaveDialog(win, {
+      defaultPath: path.join(source.path ? path.dirname(source.path) : app.getPath("documents"), filename),
+      filters: [{ name: format.toUpperCase(), extensions: [format] }],
+    });
+    return answer.canceled ? undefined : answer.filePath;
+  }, snapshot => exportDocumentBytes(snapshot, format));
+  if (result) shell.showItemInFolder(result);
 }
 
-async function exportPdf(text: string): Promise<void> {
-  const current = currentSession();
-  const res = await dialog.showSaveDialog(context().win, {
-    defaultPath: path.join(current.path ? path.dirname(current.path) : app.getPath("documents"), await exportName(text, current, "pdf")),
-    filters: [{ name: "PDF", extensions: ["pdf"] }],
-  });
-  if (res.canceled || !res.filePath) return;
-  await writeExportAtomic(res.filePath, await makePdf(text), true);
-  shell.showItemInFolder(res.filePath);
-}
-
-async function exportHtml(text: string): Promise<void> {
-  const current = currentSession();
-  const res = await dialog.showSaveDialog(context().win, {
-    defaultPath: path.join(current.path ? path.dirname(current.path) : app.getPath("documents"), await exportName(text, current, "html")),
-    filters: [{ name: "HTML", extensions: ["html"] }],
-  });
-  if (res.canceled || !res.filePath) return;
-  await writeExportAtomic(res.filePath, await makeHtml(text), true);
-  shell.showItemInFolder(res.filePath);
-}
-
-
-async function printDoc(text: string): Promise<void> {
-  await withPrintWindow(
-    text,
-    (pw) => new Promise<void>((resolve, reject) => pw.webContents.print({ printBackground: true, pageSize: paperSize(settings.paperSize, app.getSystemLocale()) }, (ok, reason) => ok ? resolve() : reject(new Error(reason || "Printing was cancelled.")))),
+async function printDoc(source: ExportSource): Promise<void> {
+  const jobs = await getExportJobs();
+  await jobs.withPrintWindow(
+    source,
+    (pw, _doc, settings) => new Promise<void>((resolve, reject) => pw.webContents.print({ printBackground: true, pageSize: paperSize(settings.paperSize, app.getSystemLocale()) }, (ok, reason) => ok ? resolve() : reject(new Error(reason || "Printing was cancelled.")))),
   );
 }
 
@@ -1403,7 +1375,9 @@ function registerIpc(): void {
     const doc = ipcSession(id);
     const revisionId = ipcRevision(doc, revision);
     if (text !== doc.text || (format !== "html" && format !== "pdf")) throw new TypeError("Invalid export source or format.");
-    return documents.run(() => doc.render(revisionId, async () => (await getDragExports()).prepare(doc.documentId, revisionId, await exportName(text, doc, format), format, () => exportDocumentBytes(doc, text, format))));
+    const source = captureExportSource(doc, text);
+    return documents.run(() => doc.render(revisionId, async () =>
+      (await getDragExports()).prepare(doc.documentId, revisionId, await suggestExportName(source, format), format, () => exportDocumentBytes(source, format))));
   });
   on("smd:start-drag-export", (event, id, revision, token) => {
     try {
@@ -1419,20 +1393,13 @@ function registerIpc(): void {
       }).catch(error => console.warn("simplemd: could not start export drag", error));
     } catch (error) { console.warn("simplemd: drag export unavailable", error); }
   });
-  handle("smd:export-pdf", (value, id) => {
-    const text = ipcText(value);
-    const documentId = ipcDocument(id);
-    return documents.run(() => { ipcDocument(documentId); return exportPdf(text); });
-  });
-  handle("smd:export-html", (value, id) => {
-    const text = ipcText(value);
-    const documentId = ipcDocument(id);
-    return documents.run(() => { ipcDocument(documentId); return exportHtml(text); });
+  for (const format of ["pdf", "html"] as const) handle(`smd:export-${format}`, (value, id) => {
+    const source = captureExportSource(ipcSession(id), ipcText(value));
+    return documents.run(() => saveExport(source, format));
   });
   handle("smd:print", (value, id) => {
-    const text = ipcText(value);
-    const documentId = ipcDocument(id);
-    return documents.run(() => { ipcDocument(documentId); return printDoc(text); });
+    const source = captureExportSource(ipcSession(id), ipcText(value));
+    return documents.run(() => printDoc(source));
   });
   ipcMain.on("smd:print-ready", (e, error: unknown) => {
     if (e.senderFrame === e.sender.mainFrame) exportModule?.printWaiters.get(e.sender.id)?.(typeof error === "string" ? error : undefined);
@@ -1686,12 +1653,14 @@ if (!app.requestSingleInstanceLock()) {
         await context().loaded;
         const outcome = await runDriver(context().win, drive, async (target) => {
           const flushed = await requestFlush();
-          if (!flushed) throw new Error("The renderer did not provide export text.");
-          await fs.promises.writeFile(target, await makePdf(flushed.text));
+          const doc = flushed && registry.get(flushed.documentId);
+          if (!doc) throw new Error("The renderer did not provide export text.");
+          await fs.promises.writeFile(target, await exportDocumentBytes(captureExportSource(doc, flushed.text), "pdf"));
         }, async (target) => {
           const flushed = await requestFlush();
-          if (!flushed) throw new Error("The renderer did not provide export text.");
-          await fs.promises.writeFile(target, await makeHtml(flushed.text));
+          const doc = flushed && registry.get(flushed.documentId);
+          if (!doc) throw new Error("The renderer did not provide export text.");
+          await fs.promises.writeFile(target, await exportDocumentBytes(captureExportSource(doc, flushed.text), "html"));
         }, () => app.quit(), async () => {
           const flushed = await requestFlush();
           if (!flushed || !(await documents.run(() => saveText(flushed.text, false, flushed.documentId)))) {
