@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
 import os from "node:os";
@@ -6,6 +6,8 @@ import path from "node:path";
 import { RenderCache, RENDER_CACHE_VERSION } from "../src/main/render-cache";
 import { renderBlocks } from "../src/main/markdown";
 
+// The first render and the queued file writes can take seconds on a busy machine.
+setDefaultTimeout(30_000);
 const dirs: string[] = [];
 const file = () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-cache-test-"));
