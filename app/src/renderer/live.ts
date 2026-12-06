@@ -1,5 +1,5 @@
 import { inlineMath } from "../shared/github-math.js";
-import { referenceContext } from "./reference-context.js";
+import { advanceLiveContext, referenceContext } from "./reference-context.js";
 import { cellSourceOffset } from "./tables.js";
 import { getMdxRanges, isInMdxRange, setMdxRanges } from "./mdx-syntax.js";
 import { type RenderedHtml } from "../shared/render-tree.js";
@@ -500,6 +500,8 @@ export function liveDecorationField(host: LiveHost) {
       // Keep delimiter positions current while parsing is incomplete or Live is
       // suspended. A missing tree forces a fresh visible set when it recovers.
       if (!tree) return { ...value, decorations: Decoration.none, tree, viewport, markers, math: [] };
+      // Before anything asks for the new context: carry the old one across the edit.
+      if (tr.docChanged && value.tree) advanceLiveContext(tr.startState, value.tree, tr.state, tree, tr.changes);
       const fmEnd = frontmatterEnd(tr.state.doc.sliceString(0, 4000));
       const math = tr.docChanged || mdxChanged || tree !== value.tree ? displayMath(tr.state, tree, markers, fmEnd) : value.math;
       const scope = expandRegion(tr.state, tree, viewport, math);
