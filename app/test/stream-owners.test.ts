@@ -1,0 +1,78 @@
+import { expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import { StreamOwners, type StreamOwner } from "../src/main/stream-owners";
+
+// Two windows as main sees them: each IPC event names the webContents that sent it.
+const windowA = { id: 11 }, windowB = { id: 12 };
+const owner = (sender: { id: number }, documentId: number, revisionId = 0): StreamOwner => ({ sender: sender.id, documentId, revisionId });
+
+test("only the window, document and revision that opened a stream can continue it", () => {
+  const owners = new StreamOwners();
+  const token = owners.open(7, owner(windowA, 1, 3));
+  expect(() => owners.claim(token, owner(windowB, 1, 3))).toThrow("belongs to another document");
+  expect(() => owners.claim(token, owner(windowA, 2, 3))).toThrow("belongs to another document");
+  expect(() => owners.claim(token)).toThrow("belongs to another document");
+  // A refused claim changes nothing: the owner still continues the same worker stream.
+  expect(owners.stream).toBe(7);
+  expect(owners.claim(token, owner(windowA, 1, 3))).toBe(7);
+  expect(owners.claim(token, owner(windowA, 1, 3))).toBe(7);
+});
+
+test("a stream ends for good when its document leaves the revision it was opened for", () => {
+  const owners = new StreamOwners();
+  const token = owners.open(1, owner(windowA, 1, 3));
+  expect(owners.claim(token, owner(windowA, 1, 4))).toBeUndefined();
+  expect(owners.stream).toBeUndefined();
+  expect(owners.claim(token, owner(windowA, 1, 3))).toBeUndefined();
+});
+
+test("a stream number is never used twice, also after the worker starts counting again", () => {
+  const owners = new StreamOwners();
+  const first = owners.open(1, owner(windowA, 1));
+  owners.reset();
+  expect(owners.claim(first, owner(windowA, 1))).toBeUndefined();
+  // The new worker calls its first stream 1 as well. The old number does not reach it.
+  const second = owners.open(1, owner(windowB, 2));
+  expect(second).not.toBe(first);
+  expect(owners.claim(first, owner(windowA, 1))).toBeUndefined();
+  expect(owners.claim(second, owner(windowB, 2))).toBe(1);
+  // A newer stream replaces the live one, as it does in the worker.
+  const third = owners.open(2, owner(windowA, 1));
+  expect(owners.claim(second, owner(windowB, 2))).toBeUndefined();
+  expect(owners.claim(third, owner(windowA, 1))).toBe(2);
+});
+
+test("closing or moving a document ends its stream and no other", () => {
+  const owners = new StreamOwners();
+  const token = owners.open(4, owner(windowA, 1));
+  owners.release(2);
+  expect(owners.claim(token, owner(windowA, 1))).toBe(4);
+  owners.release(1);
+  expect(owners.claim(token, owner(windowA, 1))).toBeUndefined();
+  // The end of an older worker stream does not end the live one.
+  const next = owners.open(5, owner(windowA, 3));
+  owners.finish(4);
+  expect(owners.claim(next, owner(windowA, 3))).toBe(5);
+  owners.finish(5);
+  expect(owners.claim(next, owner(windowA, 3))).toBeUndefined();
+});
+
+test("a stream opened without an owner is continued without one", () => {
+  const owners = new StreamOwners();
+  const token = owners.open(1);
+  expect(() => owners.claim(token, owner(windowA, 1))).toThrow("belongs to another document");
+  expect(owners.claim(token)).toBe(1);
+});
+
+test("main names the sending window, the document and its revision for every stream call", () => {
+  const main = fs.readFileSync(path.resolve(import.meta.dir, "../src/main/main.ts"), "utf8");
+  // The wrappers main imports require an owner, so the type check covers each call. These are the values it passes.
+  expect(main).toContain("const owner = () => ({ sender: host.win.webContents.id, documentId: doc.documentId, revisionId: doc.revisionId });");
+  expect(main).toContain("return nextBlocks(stream, { sender: context().win.webContents.id, documentId: doc.documentId, revisionId: doc.revisionId });");
+  expect(main.match(/startBlocks\(text, file, owner[,)]/g)).toHaveLength(2);
+  expect(main.match(/startBlocks\(/g)).toHaveLength(2);
+  // A document that leaves the registry or moves to another window loses its stream.
+  expect(main).toContain("new DocumentRegistry(id => { cliWaiters.closed(id); releaseStream(id); })");
+  expect(main).toMatch(/origin\.layout\.remove\(doc\.documentId\);\n\s*releaseStream\(doc\.documentId\);/);
+});

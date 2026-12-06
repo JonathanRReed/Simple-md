@@ -280,6 +280,72 @@ describe("persistent Node render worker", () => {
     `);
   }, 60_000);
 
+  test("a stream is continued only by the window, document and revision that opened it", async () => {
+    await nodeCheck(`
+      const client = new RenderClient();
+      const owner = (sender, documentId, revisionId = 0) => ({ sender, documentId, revisionId });
+      const drain = async (stream, by) => { const kinds = []; for (;;) { const update = await client.nextBlocks(stream, by); kinds.push(update.kind); if (update.kind === 'done') return { kinds, complete: update.complete }; } };
+      try {
+        const source = '# Owned\\n\\n~~~ts\\nconst owned: number = 1\\n~~~';
+        const completed = [];
+        const first = await client.startBlocks(source, '/tmp/owned.md', () => completed.push('first'), () => owner(11, 1));
+        // Another window, another document of the same window, and a caller without an owner are refused.
+        await assert.rejects(client.nextBlocks(first.stream, owner(12, 1)), /belongs to another document/);
+        await assert.rejects(client.nextBlocks(first.stream, owner(11, 2)), /belongs to another document/);
+        await assert.rejects(client.nextBlocks(first.stream), /belongs to another document/);
+        // Nothing was taken from the stream: its owner still receives the highlighting patch and the end.
+        assert.deepEqual(await drain(first.stream, owner(11, 1)), { kinds: ['patch', 'done'], complete: true });
+        assert.deepEqual(completed, ['first']);
+
+        // A document too large to send at once: a refused caller does not use up the held-back source.
+        const large = '# Large owned\\n\\n' + 'Owned paragraph.\\n\\n'.repeat(20000);
+        const second = await client.startBlocks(large, '/tmp/owned-large.md', undefined, () => owner(11, 3, 5));
+        assert.ok(second.blocks.length < 1000);
+        await assert.rejects(client.nextBlocks(second.stream, owner(12, 3, 5)), /belongs to another document/);
+        let blocks = 0;
+        for (;;) { const update = await client.nextBlocks(second.stream, owner(11, 3, 5)); if (update.kind === 'done') { assert.equal(update.complete, true); break; } blocks = update.kind === 'replace' ? update.blocks.length : blocks + update.blocks.length; }
+        assert.equal(blocks, 20001);
+
+        // The document moved to another revision: the stream ends and stays ended.
+        const third = await client.startBlocks(source + ' third', '/tmp/owned-third.md', () => completed.push('third'), () => owner(11, 4, 1));
+        assert.deepEqual(await client.nextBlocks(third.stream, owner(11, 4, 2)), { kind: 'done' });
+        assert.deepEqual(await client.nextBlocks(third.stream, owner(11, 4, 1)), { kind: 'done' });
+
+        // The document closed or moved to another window.
+        const fourth = await client.startBlocks(source + ' fourth', '/tmp/owned-fourth.md', () => completed.push('fourth'), () => owner(11, 5));
+        client.releaseStream(6);
+        client.releaseStream(5);
+        assert.deepEqual(await client.nextBlocks(fourth.stream, owner(11, 5)), { kind: 'done' });
+        assert.deepEqual(completed, ['first']);
+      } finally { await client.dispose(); }
+    `);
+  }, 30_000);
+
+  test("a stream number from before a worker restart does not reach the new worker's stream", async () => {
+    const restarting = worker("restarting-stream-worker.mjs", `
+      import { parentPort } from "node:worker_threads";
+      parentPort.on("message", request => {
+        // Every worker calls its first stream 1.
+        if (request.kind === "stream-start") parentPort.postMessage({ id: request.id, kind: "blocks", value: { title: request.text, blocks: [], stream: 1 } });
+        else if (request.kind === "stream-next") parentPort.postMessage({ id: request.id, kind: "stream-next", value: { kind: "append", blocks: [] } });
+        else process.exit(1);
+      });
+    `);
+    await nodeCheck(`
+      const client = new RenderClient(new URL(${JSON.stringify(restarting)}));
+      try {
+        const before = await client.startBlocks('Before', '/tmp/before.md', undefined, () => ({ sender: 11, documentId: 1, revisionId: 0 }));
+        assert.equal((await client.nextBlocks(before.stream, { sender: 11, documentId: 1, revisionId: 0 })).kind, 'append');
+        await assert.rejects(client.warmUp(), /exited/);
+        const after = await client.startBlocks('After', '/tmp/after.md', undefined, () => ({ sender: 12, documentId: 2, revisionId: 0 }));
+        assert.notEqual(after.stream, before.stream);
+        // The first document still asks with its old number. It gets the end, not the other document's blocks.
+        assert.deepEqual(await client.nextBlocks(before.stream, { sender: 11, documentId: 1, revisionId: 0 }), { kind: 'done' });
+        assert.equal((await client.nextBlocks(after.stream, { sender: 12, documentId: 2, revisionId: 0 })).kind, 'append');
+      } finally { await client.dispose(); }
+    `);
+  });
+
   test("a stream reports its final blocks only when it runs to the end", async () => {
     await nodeCheck(`
       const client = new RenderClient();

@@ -65,7 +65,7 @@ import { writeConflictCopy } from "./conflict-copy.js";
 import { checkExportDestination, writeExportAtomic } from "./export-write.js";
 import { runDriver } from "./driver.js";
 import { perfMark } from "./perf.js";
-import { blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, renderBlocks, renderFragment } from "./render-client.js";
+import { blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, releaseStream, renderBlocks, renderFragment } from "./render-client.js";
 import { getCachedRender, setCachedRender } from "./render-cache.js";
 import { buildMenu } from "./menu.js";
 import { configEntries } from "../shared/config-schema.js";
@@ -97,7 +97,7 @@ let tray: Tray | undefined;
 const cliWaiters = new DocumentWaiters();
 let cliServer: Awaited<ReturnType<typeof startOptionalCliServer>> | undefined;
 let cliStartup: Promise<void> | undefined;
-const registry = new DocumentRegistry(id => cliWaiters.closed(id));
+const registry = new DocumentRegistry(id => { cliWaiters.closed(id); releaseStream(id); });
 const documents = new DocumentQueue();
 const closedTabs = new ClosedTabs();
 const history = new OpenHistory(path.join(app.getPath("userData"), "opened-files.json"));
@@ -498,6 +498,8 @@ async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.tex
   let blocks: DocPayload["blocks"];
   let mdx: DocPayload["mdx"];
   const isMdx = path.extname(file ?? doc.name).toLowerCase() === ".mdx";
+  // Only this window can continue the stream, for this document, at the revision the payload carries.
+  const owner = () => ({ sender: host.win.webContents.id, documentId: doc.documentId, revisionId: doc.revisionId });
   if (!readOnlyReason && intent === "edit" && settings.mode !== "split") {
     title = doc.name;
     blocks = [];
@@ -511,11 +513,11 @@ async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.tex
       ({ title, blocks } = hit);
     } else {
       // A Read open streams its render, so the cache entry is written when the stream completes.
-      ({ title, blocks, mdx, stream } = await (intent === "read" && fromDisk ? startBlocks(text, file, stat ? complete => setCachedRender(file, stat.mtimeMs, stat.size, title, complete, text) : undefined) : renderBlocks(text, file, isMdx)));
+      ({ title, blocks, mdx, stream } = await (intent === "read" && fromDisk ? startBlocks(text, file, owner, stat ? complete => setCachedRender(file, stat.mtimeMs, stat.size, title, complete, text) : undefined) : renderBlocks(text, file, isMdx)));
       if (stat && stream === undefined) setCachedRender(file, stat.mtimeMs, stat.size, title, blocks, text);
     }
   } else {
-    ({ title, blocks, mdx, stream } = await (intent === "read" && fromDisk ? startBlocks(text, file) : renderBlocks(text, file, isMdx)));
+    ({ title, blocks, mdx, stream } = await (intent === "read" && fromDisk ? startBlocks(text, file, owner) : renderBlocks(text, file, isMdx)));
   }
   return {
     documentId: doc.documentId,
@@ -836,6 +838,7 @@ async function moveTabWindow(): Promise<void> {
     reveal();
   });
   origin.layout.remove(doc.documentId);
+  releaseStream(doc.documentId);
   windowScope.run(origin, () => { send("smd:closed", doc.documentId); syncLayout(); });
   if (!origin.layout.state.tabs.length) origin.win.destroy();
 }
@@ -1200,9 +1203,9 @@ function registerIpc(): void {
     ipcSession(id).edit(text, revision, !!owner && context().paneModes.get(owner.paneId) === "read");
   });
   handle("smd:next-blocks", (stream, id) => {
-    ipcSession(id);
+    const doc = ipcSession(id);
     if (typeof stream !== "number" || !Number.isSafeInteger(stream) || stream < 1) throw new TypeError("Expected render stream.");
-    return nextBlocks(stream);
+    return nextBlocks(stream, { sender: context().win.webContents.id, documentId: doc.documentId, revisionId: doc.revisionId });
   });
   handle("smd:render-blocks", async (value, id, revision, known) => {
     const text = ipcText(value);

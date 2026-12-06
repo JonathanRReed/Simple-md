@@ -9,6 +9,7 @@ import { isRenderedBlock, isRenderedHtml, type RenderedHtml } from "../shared/re
 import { isMdxResult } from "../shared/mdx-result.js";
 import type { MdxResult } from "../shared/render-core.js";
 import { perfMark } from "./perf.js";
+import { StreamOwners, type StreamOwner } from "./stream-owners.js";
 import { Worker } from "node:worker_threads";
 import type { RenderedBlocks } from "./markdown.js";
 import type { RenderCommand, RenderRequest, RenderResponse } from "./render-worker.js";
@@ -43,6 +44,7 @@ export class RenderClient {
   private worker: Worker | undefined;
   private deferredSource: { stream: number; text: string } | undefined;
   private completion: { stream: number; blocks: RenderedBlocks["blocks"]; done: (blocks: RenderedBlocks["blocks"]) => void } | undefined;
+  private readonly owners = new StreamOwners();
   private retainedBlocks: RenderedBlocks["blocks"] = [];
   private retainedPath: string | null | undefined;
   // Set while the retained blocks are exactly the worker's last reply, so it can send only what changed since.
@@ -71,17 +73,25 @@ export class RenderClient {
    * `complete` receives the final highlighted blocks once the stream runs to its end. It is
    * never called for a stream that was replaced or released, or for a document that streams
    * a prefix first: those open faster from the prefix than from a full cached render.
+   *
+   * `owner` is read when the stream exists. The returned stream number is the owner's own: the
+   * worker's number is never handed out, because a restarted worker uses the same numbers again.
    */
-  async startBlocks(text: string, filePath: string | null, complete?: (blocks: RenderedBlocks["blocks"]) => void): Promise<RenderedBlocks> {
+  async startBlocks(text: string, filePath: string | null, complete?: (blocks: RenderedBlocks["blocks"]) => void, owner?: () => StreamOwner): Promise<RenderedBlocks> {
     const deferred = text.length > 256 * 1024 && !/\.mdx$/i.test(filePath ?? "");
     const response = await this.request({ kind: "stream-start", text: deferred ? text.slice(0, 8192) : text, filePath });
     if (response?.kind !== "blocks") throw new Error("Invalid stream response");
     this.deferredSource = deferred && response.value.stream !== undefined ? { stream: response.value.stream, text } : undefined;
     this.completion = complete && !deferred && response.value.stream !== undefined ? { stream: response.value.stream, blocks: response.value.blocks, done: complete } : undefined;
-    return response.value;
+    if (response.value.stream === undefined) { this.owners.reset(); return response.value; }
+    return { ...response.value, stream: this.owners.open(response.value.stream, owner?.()) };
   }
 
-  async nextBlocks(stream: number): Promise<BlockUpdate> {
+  /** Continues a stream for the owner that opened it. Anyone else is refused before the stream is touched. */
+  async nextBlocks(token: number, owner?: StreamOwner): Promise<BlockUpdate> {
+    const stream = this.owners.claim(token, owner);
+    this.forgetEndedStream();
+    if (stream === undefined) return { kind: "done" };
     const text = this.deferredSource?.stream === stream ? this.deferredSource.text : undefined;
     if (text !== undefined) this.deferredSource = undefined;
     const response = await this.request({ kind: "stream-next", stream, ...(text !== undefined ? { text } : {}) });
@@ -94,7 +104,21 @@ export class RenderClient {
         if (response.value.complete) completion.done(completion.blocks);
       }
     }
+    if (response.value.kind === "done") this.owners.finish(stream);
     return response.value;
+  }
+
+  /** Ends the stream of a document that closed or moved to another window. */
+  releaseStream(documentId: number): void {
+    this.owners.release(documentId);
+    this.forgetEndedStream();
+  }
+
+  // The source held back for a stream and its completion callback go when the stream can no longer be continued.
+  private forgetEndedStream(): void {
+    const live = this.owners.stream;
+    if (this.deferredSource && this.deferredSource.stream !== live) this.deferredSource = undefined;
+    if (this.completion && this.completion.stream !== live) this.completion = undefined;
   }
 
   async renderFragment(text: string, baseDir: string | undefined): Promise<RenderedHtml> {
@@ -253,6 +277,7 @@ export class RenderClient {
     this.retainedGeneration = undefined;
     this.deferredSource = undefined;
     this.completion = undefined;
+    this.owners.reset();
     this.active?.reject(error);
     this.active = undefined;
     for (const pending of this.foreground) pending.reject(error);
@@ -278,8 +303,9 @@ export const releaseRender = (filePath: string | null): void => { void client.re
 
 export const mdxRanges = (text: string) => client.mdxRanges(text);
 
-export const startBlocks = (text: string, filePath: string | null, complete?: (blocks: RenderedBlocks["blocks"]) => void) => client.startBlocks(text, filePath, complete);
-export const nextBlocks = (stream: number) => client.nextBlocks(stream);
+export const startBlocks = (text: string, filePath: string | null, owner: () => StreamOwner, complete?: (blocks: RenderedBlocks["blocks"]) => void) => client.startBlocks(text, filePath, complete, owner);
+export const nextBlocks = (stream: number, owner: StreamOwner) => client.nextBlocks(stream, owner);
+export const releaseStream = (documentId: number): void => client.releaseStream(documentId);
 
 export const blockChanges = (before: string, text: string, filePath: string | null, baselineKey: string) => client.changes(before, text, filePath, baselineKey);
 
