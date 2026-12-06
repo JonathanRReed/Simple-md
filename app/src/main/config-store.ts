@@ -33,10 +33,25 @@ function readConfigSource(file: string): string {
     throw new Error("Config must be under 1 MB.");
   } finally { fs.closeSync(fd); }
 }
+/**
+ * Names one version of the config file from `stat` alone, or says that there is none. A volume
+ * whose timestamps stop at whole milliseconds cannot tell two quick writes of one size apart.
+ */
+function configVersion(file: string): string {
+  try {
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    if (!stat) return "missing";
+    return stat.mtimeMs % 1 === 0 && stat.ctimeMs % 1 === 0 ? "coarse" : `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  } catch { return "missing"; }
+}
+/** How often a config whose file is missing is looked for again. Nothing runs on a timer while the file exists. */
+const MISSING_RETRY_MS = 2000;
+
 export class ConfigStore {
   document: ConfigDocument;
   private stopWatching?: () => void;
   private timer?: NodeJS.Timeout;
+  private version = "missing";
   constructor(readonly file: string, initial: UserSettings, private report: (issues: ConfigIssue[]) => void = issues => {
     for (const issue of issues) console.error(`simplemd config:${issue.line}: ${issue.message}`);
   }) {
@@ -49,6 +64,8 @@ export class ConfigStore {
     this.report(this.document.issues);
   }
   private read(): ConfigDocument {
+    // Taken before the read: a write that lands in between changes the version and is read again.
+    this.version = configVersion(this.file);
     try { return parseConfig(readConfigSource(this.file)); }
     catch (error) { return { ...parseConfig(""), issues: [{ line: 0, key: "", message: `Cannot read config: ${error instanceof Error ? error.message : String(error)}` }] }; }
   }
@@ -68,24 +85,66 @@ export class ConfigStore {
     this.report(this.document.issues);
     return this.document.settings;
   }
-  watch(onChange: (settings: UserSettings) => void): void {
-    const reload = () => {
-      const next = this.read();
-      if (next.source === this.document.source && JSON.stringify(next.issues) === JSON.stringify(this.document.issues)) return;
-      this.document = next;
-      this.report(next.issues);
-      onChange(next.settings);
-    };
+  /**
+   * Follows the config through its folder, so an edit, an atomic replacement, a deletion and a
+   * re-creation each arrive as an event. Nothing polls while the file exists. While it is
+   * missing its folder may be gone too, so the folder is looked for again every `retryMs`.
+   */
+  watch(onChange: (settings: UserSettings) => void, retryMs = MISSING_RETRY_MS): void {
+    let watchers: fs.FSWatcher[] = [];
+    let armed = "";
+    let retry: NodeJS.Timeout | undefined;
     const changed = () => {
       clearTimeout(this.timer);
       this.timer = setTimeout(reload, 70);
       this.timer.unref();
     };
-    // Stat watching survives atomic replacement and missing files on every platform.
-    fs.watchFile(this.file, { persistent: false, interval: 500 }, changed);
-    this.stopWatching = () => fs.unwatchFile(this.file, changed);
-    // Cover an edit made while the watcher is taking its initial stat snapshot.
-    changed();
+    // The config can be a symlink. Both its own folder and its target's folder are watched.
+    const arm = () => {
+      const targets = new Set([path.resolve(this.file)]);
+      try { targets.add(fs.realpathSync.native(this.file)); } catch { /* A missing file is still followed through its folder. */ }
+      const folders = [...targets].map(target => {
+        const folder = path.dirname(target), stat = fs.statSync(folder, { throwIfNoEntry: false });
+        return { folder, name: path.basename(target), id: stat ? `${stat.dev}:${stat.ino}` : "missing" };
+      });
+      const wanted = JSON.stringify(folders);
+      if (wanted === armed) return;
+      for (const watcher of watchers) watcher.close();
+      watchers = [];
+      armed = wanted;
+      for (const { folder, name, id } of folders) {
+        if (id === "missing") continue;
+        try {
+          // Some systems report the folder itself being moved or removed under the folder's own name.
+          const own = path.basename(folder);
+          const watcher = fs.watch(folder, { persistent: false }, (_event, changedName) => { if (changedName === null || String(changedName) === name || String(changedName) === own) changed(); });
+          // A folder that was removed can end its watcher. The retry below finds the folder again.
+          watcher.on("error", () => { armed = ""; changed(); });
+          watchers.push(watcher);
+        } catch { armed = ""; }
+      }
+    };
+    const reload = () => {
+      arm();
+      const next = this.read();
+      if (this.version === "missing") retry ??= setInterval(() => { arm(); if (configVersion(this.file) !== "missing") changed(); }, retryMs).unref();
+      else { clearInterval(retry); retry = undefined; }
+      if (next.source === this.document.source && JSON.stringify(next.issues) === JSON.stringify(this.document.issues)) return;
+      this.document = next;
+      this.report(next.issues);
+      onChange(next.settings);
+    };
+    arm();
+    // An edit made between the first read and the moment the system starts reporting raised no
+    // event. A stat now and one more shortly after find it, without reading the file a second time.
+    const settle = () => {
+      const current = configVersion(this.file);
+      if (current !== this.version || current === "missing" || current === "coarse") changed();
+    };
+    const settled = setTimeout(settle, 250);
+    settled.unref();
+    this.stopWatching = () => { clearTimeout(settled); clearInterval(retry); for (const watcher of watchers) watcher.close(); watchers = []; };
+    settle();
   }
 
   close(): void { clearTimeout(this.timer); this.stopWatching?.(); }
