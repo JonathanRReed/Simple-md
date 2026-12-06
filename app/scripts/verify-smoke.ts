@@ -1053,7 +1053,8 @@ await test("bytes-in-flight-renders", async () => {
     ...[..."123456789"].map((keyCode): Step => ({ input: { type: "char", keyCode } })),
     evaluate(`await waitFor(() => editorText().endsWith('Tail123456789'), 'Rapid edits did not reach the editor.');
       const outcomes = await Promise.all(window.pendingRenders);
-      assert(outcomes.some(outcome => outcome.includes('Stale document revision')), 'No in-flight render was rejected after typing.');
+      // An unchanged source now renders from the last result at once, so these may all finish before the first key. None may fail any other way.
+      assert(outcomes.every(outcome => outcome === 'rendered' || outcome.includes('Stale document revision')), 'An in-flight render failed for a reason other than a stale revision: ' + outcomes.join(' | '));
       await waitFor(() => document.querySelector('#preview').textContent.includes('Tail123456789'), 'Latest preview did not replace the old revision.');
       const id = Number(document.documentElement.dataset.documentId);
       const revision = Number(document.documentElement.dataset.revisionId);
