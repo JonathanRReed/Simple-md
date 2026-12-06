@@ -49,7 +49,7 @@ The command palette lists every menu command that applies to the current documen
 
 The Format menu holds the writing commands. Each one edits the Markdown source as a single undoable change and leaves the file's line endings and untouched lines alone. They are available while editing, not in Read view or in a read-only file.
 
-- Bold, Italic, Strikethrough, Code and Link wrap the selection.
+- Bold, Italic, Strikethrough, Code and Link wrap the selection. Italic on bold text makes it bold and italic, and Bold on italic text does the same. Code uses a longer run of backticks when the selection already holds one. Link escapes a bracket in the selection that would end the link text early.
 - Heading 1 to 6, Body, Bulleted List, Numbered List, Task List and Block Quote toggle on the current line or the selected lines. Blank lines are skipped.
 - Code Block fences the selection and stays inside a surrounding quote or list item.
 - Horizontal Rule inserts a rule on its own line.
@@ -60,11 +60,25 @@ The Format menu holds the writing commands. Each one edits the Markdown source a
 
 Pasting or dropping an image into a document that has not been saved yet asks you to save first, then inserts the image.
 
+Typing a backtick, asterisk, underscore, tilde or dollar sign over a selection wraps the selection, as brackets and quotes do. Typing the asterisk twice makes it bold. With nothing selected, and in code, frontmatter, link addresses and JSX, the character is typed as usual.
+
+Pasting a web address over selected text makes the selection a link to it. An address with unbalanced parentheses is written between angle brackets so the link stays valid.
+
+In a list, Tab and Shift+Tab move the whole item one level in or out. Enter on an empty item leaves the list.
+
+In an MDX document, Command/Control+/ writes a JSX comment, `{/* */}`. In Markdown it writes an HTML comment.
+
+The spelling checker reads prose. It skips code, frontmatter, link addresses, HTML tags and JSX.
+
+Live preview shows the Markdown source of whatever the cursor is in and renders the rest. It renders reference links that the document defines, bare web addresses, footnote markers, indented code and text struck with one or two tildes. Command/Control-click opens a link, and on a footnote marker it jumps between the reference and its note. Clicking a line of a rendered code block puts the cursor on that line. An image stays on screen while its source is edited, and a new address replaces the picture once it loads.
+
+View > Wrap Source Lines and View > Source Line Numbers change how Source and Side by side show the Markdown text. Lines wrap and there are no numbers unless you change them. The same settings are `source-wrap` and `source-line-numbers` in the config file. Live always wraps and never shows numbers.
+
 Edit > Copy As copies the selection, or the whole document when nothing is selected, as Markdown, as HTML source, or as formatted text for Mail, Slack and documents. Paste as Markdown converts HTML on the clipboard, such as a web page or a chat reply, into Markdown. Ordinary Paste is unchanged.
 
 The pane footer shows words, characters and estimated reading time for the document, and for the selection when there is one. It counts prose only: frontmatter, fenced code, MDX imports, JSX tags, link URLs and HTML tags are left out.
 
-View > Fold and Unfold collapse the heading section, code fence or frontmatter at the cursor. Fold All Sections and Unfold All do the same for the whole document. Folding only changes the view, and Find opens a folded section when a match is inside it.
+View > Fold and Unfold collapse the heading section, code fence or frontmatter at the cursor. Fold All Sections and Unfold All do the same for the whole document. Folding only changes the view, and Find opens a folded section when a match is inside it. Folds stay in place when you switch to another tab and back.
 
 ## Files and tabs
 
