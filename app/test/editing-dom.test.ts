@@ -19,3 +19,7 @@ test("Enter leaves a two-item list and Tab nests an ordered item through the rea
 test("typing a delimiter over a selection wraps it, and plain typing is left alone", async () => {
   expect((await results).wrap).toEqual({ wrapped: true, undone: true, plain: true });
 }, 60_000);
+
+test("Live shows code in link labels, opens bare URLs and jumps to footnotes without changing the source", async () => {
+  expect((await results).fidelity).toEqual({ labelText: true, opened: ["https://y.test/a"], jumped: true, indentedCode: true, source: true });
+}, 60_000);

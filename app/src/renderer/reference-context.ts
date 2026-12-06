@@ -189,3 +189,11 @@ export function referenceContext(state: EditorState, tree: Tree, source?: string
   }
   return [...context.definitions].filter(([label]) => labels.has(label)).map(([, definition]) => definition).join("\n\n");
 }
+
+/** The destination a reference link label resolves to, or null when the document does not define it. */
+export function referenceDestination(state: EditorState, tree: Tree, label: string): string | null {
+  const source = liveContext(state, tree).definitions.get(normalizeLabel(label));
+  if (source === undefined) return null;
+  const match = /^\[(?:\\.|[^\]])+\]:\s*(?:<([^>\n]*)>|(\S+))/.exec(source);
+  return match ? match[1] ?? match[2] ?? null : null;
+}

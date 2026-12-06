@@ -96,6 +96,33 @@ export async function runBatch(input: { html: string; css: string }) {
     results.wrap = { wrapped, undone, plain };
     editor.destroy(); parent.remove();
   }
+
+  // Live fidelity in the real view: code inside a link label, a bare URL that opens, a footnote that jumps, code styling.
+  {
+    const parent = mount();
+    const opened: string[] = [];
+    const text = "See [`code`](https://x.test), https://y.test/a and a note[^1].\n\n    indented\n\n" + "Filler.\n\n".repeat(30) + "[^1]: The note.\n\nEnd";
+    const editor = createEditor(parent, { text, mode: "live", host: { ...host, openLink: href => opened.push(href) }, onChange() {}, onScroll() {}, onImages: async () => null });
+    const view = EditorView.findFromDOM(parent.querySelector(".cm-editor")!)!;
+    editor.focus(); view.dispatch({ selection: { anchor: text.indexOf("Filler") } });
+    await until(() => !!parent.querySelector(".cm-link .cm-inline-code"), "Code inside a link label was not styled");
+    const labelText = view.contentDOM.querySelector(".cm-line")!.textContent!.startsWith("See code, https://y.test/a and a note[^1].");
+    const indentedCode = !!parent.querySelector(".cm-line.cm-codeblock");
+    const bare = [...parent.querySelectorAll<HTMLElement>(".cm-link")].find(link => link.dataset.href === "https://y.test/a");
+    assert(bare, "The bare URL is not a link");
+    bare.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }));
+    const note = parent.querySelector<HTMLElement>(".cm-footnote-ref");
+    assert(note, "The footnote reference is not marked");
+    note.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }));
+    results.fidelity = {
+      labelText,
+      opened,
+      jumped: view.state.doc.lineAt(view.state.selection.main.head).text === "[^1]: The note.",
+      indentedCode,
+      source: editor.getText() === text,
+    };
+    editor.destroy(); parent.remove();
+  }
   return results;
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });
