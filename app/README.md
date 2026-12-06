@@ -6,6 +6,8 @@ This directory contains the Electron app. Bun bundles the TypeScript code; Rust 
 
 Open a Markdown file through File > Open, a file association, or the command line. Switch between Live, Side by side, and Source editing in the View menu or command palette. Live preview switches to source editing above 250,000 characters.
 
+Wide tables in Read, the Side by side preview, and Live scroll inside the table. Tab to the table's scroll region and use the arrow keys. Tab to the Copy button above a code block to copy its code.
+
 The renderer supports Shiki code highlighting, KaTeX math, Mermaid-compatible diagrams through Pele, task lists, footnotes, GitHub alerts, and frontmatter. Author HTML is sanitized. Markdown and MDX are editable. JSX components and expressions never execute.
 
 Settings opens from the toolbar, app menu, or Command/Control+,. It controls appearance, editing defaults, text size, autosave, Vim, spellcheck, and login behavior. Changes apply immediately and persist. Old preview and shortcut settings are ignored on load and removed on the next save.

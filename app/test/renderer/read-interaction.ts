@@ -1,3 +1,6 @@
+import { EditorView } from "@codemirror/view";
+import { createEditor } from "../../src/renderer/editor";
+import { createRenderCore } from "../../src/shared/render-core";
 import { readSearchRanges } from "../../src/renderer/read-search";
 import { openReadFind, closeReadFind } from "../../src/renderer/ui";
 import { createPane } from "../../src/renderer/pane";
@@ -7,7 +10,7 @@ import type { RenderedBlocks } from "../../src/shared/render-core";
 
 const pause = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms));
 
-export async function runBatch(input: { text: string; rendered: RenderedBlocks; html: string; css: string }) {
+export async function runBatch(input: { text: string; table: string; rendered: RenderedBlocks; html: string; css: string }) {
   document.body.innerHTML = new DOMParser().parseFromString(input.html, "text/html").body.innerHTML;
   const style = document.createElement("style"); style.textContent = input.css + "\n#stage .prose > .block { content-visibility: visible; }"; document.head.append(style);
   const template = document.querySelector<HTMLTemplateElement>("#pane-template")!;
@@ -100,6 +103,41 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
   openReadFind(article, () => {}, "endpoint");
   const horizontal = pre.scrollLeft > 0 && span.getBoundingClientRect().right <= pre.getBoundingClientRect().right + 1;
   closeReadFind();
-  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, softBreak, hardBoundaries, horizontal };
+  pre.remove();
+
+  const tableOverflow: number[] = [];
+  let tableRegion = true, tableKeyboard = true;
+  const tables = [...article.querySelectorAll("table")];
+  for (const readingStyle of ["editorial", "github"] as const) {
+    applyDocumentStyle({ ...settings, readingStyle });
+    for (const width of [320, 480, 960]) {
+      stage.style.width = `${width}px`;
+      await pause();
+      tableOverflow.push(scroller.scrollWidth - scroller.clientWidth);
+      const scroll = tables[0]!.closest<HTMLElement>("[role=region]");
+      tableRegion &&= !!scroll?.getAttribute("aria-label") && scroll.tabIndex === 0
+        && tables[0]!.rows[1]?.cells.length === 12 && !tables[1]!.closest("[role=region]");
+      scroll?.focus({ preventScroll: true });
+      if (scroll) scroll.scrollTo({ left: scroll.scrollWidth });
+      tableKeyboard &&= !!scroll && document.activeElement === scroll
+        && tables[0]!.rows[1]!.cells[11]!.getBoundingClientRect().right <= scroll.getBoundingClientRect().right + 1;
+    }
+  }
+  const code = copy.parentElement!.querySelector("pre")!;
+  const codeLayout = copy.getBoundingClientRect().bottom <= code.getBoundingClientRect().top;
+  const core = createRenderCore();
+  const host = document.createElement("div");
+  host.style.width = "320px"; root.append(host);
+  const text = "Before\n\n" + input.table + "\nAfter";
+  const edit = createEditor(host, { mode: "live", text, host: { baseUrl: () => null, openLink() {}, renderFragment: source => core.renderFragment(source, undefined) },
+    onChange() {}, onScroll() {}, onImages: async () => null });
+  const view = EditorView.findFromDOM(host.querySelector(".cm-editor")!)!;
+  view.dispatch({ selection: { anchor: text.length } });
+  await pause(200);
+  const liveRegion = host.querySelector<HTMLElement>(".cm-rendered-table [role=region]");
+  const liveTable = !!liveRegion && liveRegion.scrollWidth > liveRegion.clientWidth && liveRegion.tabIndex === 0;
+  edit.destroy();
+  host.remove();
+  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

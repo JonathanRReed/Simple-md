@@ -1465,7 +1465,33 @@ html[data-ui-motion="off"] #zen-hint { animation: none; }
 @container (max-width: 480px) {
   .pane-status .drag-export-controls { display: none; }
 }
-#stage .prose .code-block[data-lang] pre { padding-top: 34px; }
+@media screen {
+  .document-pane .code-block {
+    display: grid;
+    grid-template: "label copy" auto "code code" auto / minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 8px;
+  }
+  .document-pane .code-block[data-lang]::after {
+    grid-area: label;
+    position: static;
+    margin-inline-start: 12px;
+    opacity: 1;
+  }
+  .document-pane .copy-code {
+    grid-area: copy;
+    position: static;
+    margin: 3px 8px;
+  }
+  .document-pane .code-block pre { grid-area: code; min-width: 0; }
+  .prose smd-table-scroll {
+    display: block;
+    max-inline-size: 100%;
+    overflow-x: auto;
+    margin-block-end: .9em;
+  }
+  #stage .prose smd-table-scroll > table { margin-block-end: 0; }
+}
 
 /* Writing state shares the document theme and stays still. */
 .pane-status [data-element="hint"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }

@@ -1895,6 +1895,26 @@ if (process.platform === "darwin") await test("native-find-pasteboard", async ()
   ]);
 });
 
+await test("read-interaction-keyboard", async () => {
+  const columns = Array.from({ length: 12 }, (_, i) => `HeadingColumn${i + 1}`);
+  const table = [columns, columns.map(() => "---"), columns].map(row => `| ${row.join(" | ")} |`).join("\n");
+  const file = fixture("read-interaction/note.md", "# Read\n\n[Missing](#missing)\n\n" + table + "\n\n```js\nconst value = 42;\n```\n");
+  await launch("read-interaction-keyboard", file, [
+    evaluate(`const scroller = document.querySelector('[data-element=read-scroll]');
+      document.querySelector('a[href$="missing"]').click();
+      assert(document.querySelector('[data-element=nav-back]').hidden && document.querySelector('#toast').classList.contains('show'), 'Missing fragment changed history or gave no notice');
+      await waitFor(() => document.querySelector('smd-table-scroll')?.tabIndex === 0, 'The table did not offer a keyboard scroll region');
+      assert(scroller.scrollWidth <= scroller.clientWidth, 'The table widened the reader');
+      document.querySelector('smd-table-scroll').focus();`),
+    { input: { type: "keyDown", keyCode: "Right" } },
+    { input: { type: "keyUp", keyCode: "Right" } },
+    evaluate(`await waitFor(() => document.querySelector('smd-table-scroll').scrollLeft > 0, 'Arrow key did not scroll the table');
+      const copy = document.querySelector('.copy-code');
+      copy.click();
+      await waitFor(() => document.querySelector('#toast').textContent === 'Copied code.', 'Clipboard success was not announced');`),
+  ]);
+});
+
 // ux-app: native opening policy, active title and edited state. Run only by the owner.
 await test("ux-reader-policy-chrome", async () => {
   const file = fixture("ux-reader/note.md", "# Reader\n\nKeep these bytes.\n");

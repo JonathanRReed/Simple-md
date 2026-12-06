@@ -7,6 +7,7 @@ import { readerFocus } from "./reader-focus.js";
 import { FirstAutosave } from "../shared/first-autosave.js";
 import { showConflictComparison } from "./conflict-comparison.js";
 import { changeTarget, holdReadingPosition } from "./reading-anchor.js";
+import { containRenderedTables } from "./table-scroll.js";
 import type { createOutlineRail } from "./outline-rail.js";
 import { blockAnchor, restoreBlockAnchor, type SourceAnchor } from "./scroll-sync.js";
 import type { HighlightState } from "../shared/change-highlights.js";
@@ -502,6 +503,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         html = true;
       }
       if (html) {
+        containRenderedTables(node);
         node.dataset.fingerprint = fingerprint;
         for (const task of node.querySelectorAll<HTMLElement>(".task-list-item")) task.tabIndex = 0;
         fresh.push(node);
@@ -1403,6 +1405,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         holder.append(node);
       }
     }
+    for (const wrapper of holder.querySelectorAll("smd-table-scroll")) wrapper.replaceWith(...wrapper.childNodes);
     const html = holder.innerHTML;
     if (command === "copy-html") await simplemd.writeClipboard(html);
     else {
