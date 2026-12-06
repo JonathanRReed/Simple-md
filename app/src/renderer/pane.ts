@@ -17,6 +17,7 @@ import { mountRenderedHtml, updateFragments, appendFragments, fragmentTarget } f
 import { makeDocumentId, makeRevisionId, type DiskChange, type DocumentId, type PaneId, type RevisionId, type Command, DEFAULT_SETTINGS, PROSE_COUNT_MAX_CHARS, type DocPayload, type EditMode, type ViewMode, type RenderedBlock, type Settings, type SaveResult } from "../shared/types.js";
 import { bridge } from "./api.js";
 import { destroyDiagrams, renderDiagrams } from "./diagrams.js";
+import { previewDelay } from "./preview-delay.js";
 import { enterPanel, exitChrome } from "./motion.js";
 
 import type { EditorHandle, EditorSnapshot, FormatKind } from "./editor.js";
@@ -262,6 +263,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     editorLoading: Promise<EditorHandle | null> | null;
     mountedReadText: string | null;
     previewTimer?: number;
+    /** What the last finished preview of this document took, from the request to the mounted result. */
+    previewCost?: number;
     autosaveTimer?: number;
     readRenderSeq: number;
     previewRenderSeq: number;
@@ -638,6 +641,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           const revisionId = state.revisionId;
           try {
             const source = targetPane.editor.getText();
+            const started = performance.now();
             if (pane.mode !== "split") {
               const result = await simplemd.mdxRanges(source, id, revisionId);
               if (disposed || seq !== targetPane.previewRenderSeq || id !== activeDocumentId() || revisionId !== state.revisionId || targetPane.view !== "edit" || targetPane.editor?.getText() !== source) continue;
@@ -648,6 +652,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
               if (disposed || seq !== targetPane.previewRenderSeq || id !== activeDocumentId() || revisionId !== state.revisionId || targetPane.view !== "edit" || targetPane.editor?.getText() !== source) continue;
               mountBlocks(previewEl, acceptRender(result, source));
             }
+            targetPane.previewCost = performance.now() - started;
             resyncPreview();
           } catch {
             if (seq === targetPane.previewRenderSeq && id === activeDocumentId() && revisionId === state.revisionId) toast("Couldn't render this preview.");
@@ -663,7 +668,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   function schedulePreview(): void {
     ++pane.previewRenderSeq;
     clearTimeout(pane.previewTimer);
-    pane.previewTimer = window.setTimeout(() => void renderPreview(), isMdx() ? 200 : 110);
+    pane.previewTimer = window.setTimeout(() => void renderPreview(), previewDelay(pane.previewCost, isMdx()));
   }
 
   // ───────── chrome ─────────
