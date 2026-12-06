@@ -97,6 +97,35 @@ export async function readDocument(file: string): Promise<{ text: string; readOn
   return writable ? doc : { ...doc, readOnlyReason: READ_ONLY_NOTICE };
 }
 
+/**
+ * `readDocument` without waiting, for the file named at launch: the event loop does not turn
+ * again until the window is on screen. It looks once. Undefined when the file is larger than
+ * `maxBytes` or changed while it was read, so the ordinary read decides what the user is told.
+ */
+export function readDocumentSync(file: string, maxBytes: number): { text: string; readOnlyReason?: string; signature?: string; stat: fs.Stats } | undefined {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+  let bytes: Buffer;
+  let stat: fs.Stats;
+  try {
+    stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > maxBytes) return undefined;
+    const buffer = Buffer.allocUnsafe(stat.size + 1);
+    let total = 0;
+    while (total < buffer.length) {
+      const bytesRead = fs.readSync(fd, buffer, total, buffer.length - total, null);
+      if (!bytesRead) break;
+      total += bytesRead;
+    }
+    const named = fs.statSync(file, { throwIfNoEntry: false });
+    if (!named || total !== stat.size || !sameFile(stat, fs.fstatSync(fd)) || !sameFile(stat, named)) return undefined;
+    bytes = buffer.subarray(0, total);
+  } finally { fs.closeSync(fd); }
+  const doc = { ...decodeDocument(bytes), signature: fileSignature(stat), stat };
+  if (doc.readOnlyReason) return doc;
+  try { fs.accessSync(file, fs.constants.W_OK); return doc; }
+  catch { return { ...doc, readOnlyReason: READ_ONLY_NOTICE }; }
+}
+
 export async function readDiskText(file: string): Promise<string | null> {
   try {
     const doc = await readDocument(file);

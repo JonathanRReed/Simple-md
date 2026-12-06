@@ -11,6 +11,7 @@ import { writingCommand, paletteCommand, commandDefinitions } from "../shared/co
 import { insertDocumentImage, IMAGE_EXTENSIONS } from "./image-store.js";
 import { paperSize } from "../shared/paper-size.js";
 import { existingPinnedPaths } from "./pinned-tabs.js";
+import { PinRestore } from "./pin-restore.js";
 import { fileOpenIntent, opensInSource } from "../shared/open-policy.js";
 import type { DragExports, ExportFormat } from "./drag-export.js";
 import type { startOptionalCliServer, CliDispatch } from "./cli-server.js";
@@ -59,13 +60,14 @@ import type {
   Settings,
   SaveResult,
 } from "../shared/types.js";
-import { ENCODING_NOTICE, isMarkdown, readDocument, saveImageNextTo, unchangedSince } from "./files.js";
+import { ENCODING_NOTICE, isMarkdown, readDocument, readDocumentSync, saveImageNextTo, unchangedSince } from "./files.js";
 import { DocumentQueue, openPreparedDocument, quitAfterSettle, settleDocument, saveChangesPrompt, canOpenWindow, settleAllWindows as settleWindows, releaseQuitWindows as releaseWindows, prepareQuit as cleanupForQuit } from "./lifecycle.js";
 import { writeConflictCopy } from "./conflict-copy.js";
 import { captureExportSource, checkExportDestination, saveDocumentExport, suggestExportName, writeExportAtomic, type ExportSource } from "./export-write.js";
-import { runDriver } from "./driver.js";
 import { perfMark } from "./perf.js";
-import { blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, releaseStream, renderBlocks, renderFragment } from "./render-client.js";
+import { abandonStream, adoptStream, blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, releaseStream, renderBlocks, renderFragment } from "./render-client.js";
+import type { StreamOwner } from "./stream-owners.js";
+import { LaunchPrefetch } from "./launch-prefetch.js";
 import { getCachedRender, setCachedRender } from "./render-cache.js";
 import { buildMenu } from "./menu.js";
 import { configEntries } from "../shared/config-schema.js";
@@ -108,6 +110,8 @@ interface WindowContext {
   paneModes: Map<ReturnType<typeof makePaneId>, import("../shared/types.js").ViewMode>;
   mainPane: { paneId: ReturnType<typeof makePaneId>; documentId: DocumentId };
   rendererReady: boolean;
+  /** Restored tabs the window has not been sent. Main answers for them until each is first shown. */
+  dormant: Set<DocumentId>;
   quickly?: import("./open-quickly.js").QuicklySearch;
   quicklyGeneration?: number;
   nativeContext?: NativeContext;
@@ -149,7 +153,7 @@ function createDocumentWindow(): WindowContext {
   const host: WindowContext = {
     win: undefined!, layout: new TabLayout(), paneModes: new Map(),
     mainPane: { paneId: makePaneId(0), documentId: empty.documentId },
-    rendererReady: false, loaded, markLoaded,
+    rendererReady: false, dormant: new Set(), loaded, markLoaded,
   };
   host.win = createWindow(host);
   windows.set(host.win.webContents.id, host);
@@ -402,6 +406,7 @@ async function closeTab(id = currentSession().documentId, host = context(), pinn
   if (!doc || !(await transition(() => settle(doc, host), host))) return false;
   if (pinned === "forget" && host.layout.isPinned(id)) pinTab(id, false, host);
   closedTabs.add(doc.path);
+  host.dormant.delete(id);
   host.layout.remove(id);
   registry.remove(id);
   releaseDocumentDelta(id);
@@ -438,6 +443,8 @@ let flushSeq = 0;
 function requestFlush(doc = currentSession(), host = context()): Promise<FlushResult | null> {
   return new Promise((resolve) => {
     if (!doc || !host.rendererReady || host.win.isDestroyed()) return resolve(null);
+    // The window was never sent this document, so it holds no edits. Only a file that went missing needs the user.
+    if (host.dormant.has(doc.documentId)) return resolve({ documentId: doc.documentId, revisionId: doc.revisionId, text: doc.text, dirty: !!doc.unavailableReason, conflict: !!doc.unavailableReason, unavailable: !!doc.unavailableReason });
     const id = makeRequestId(++flushSeq);
     const windowId = host.win.webContents.id;
     const timer = setTimeout(() => {
@@ -504,7 +511,123 @@ async function settle(current = currentSession(), host = context(), preserve: "m
 
 // ───────── documents ─────────
 
-async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.text, intent = doc.intent, host = context()): Promise<DocPayload> {
+type DiskRender = Pick<DocPayload, "title" | "blocks" | "mdx" | "stream">;
+
+/**
+ * Renders a file as it was just read: from the disk cache when it holds this version, otherwise
+ * in the worker. A caller that already holds the file's stat is not made to wait for one, so the
+ * render is on its way to the worker before this function first yields.
+ */
+async function renderFromDisk(file: string, text: string, intent: OpenIntent, owner: () => StreamOwner | undefined, known?: fs.Stats | null): Promise<DiskRender> {
+  const isMdx = path.extname(file).toLowerCase() === ".mdx";
+  if (isMdx) return intent === "read" ? startBlocks(text, file, owner) : renderBlocks(text, file, isMdx);
+  const stat = known !== undefined ? known : await fs.promises.stat(file).catch(() => null);
+  perfMark("read-and-hash-start", { path: file });
+  const hit = stat && getCachedRender(file, stat.mtimeMs, stat.size, text);
+  perfMark("read-and-hash-end", { path: file, diskRenderCache: hit ? "hit" : "miss" });
+  if (hit) return hit;
+  let title = "";
+  // A Read open streams its render, so the cache entry is written when the stream completes.
+  const rendered = await (intent === "read" ? startBlocks(text, file, owner, stat ? complete => setCachedRender(file, stat.mtimeMs, stat.size, title, complete, text) : undefined) : renderBlocks(text, file, isMdx));
+  title = rendered.title;
+  if (stat && rendered.stream === undefined) setCachedRender(file, stat.mtimeMs, stat.size, title, rendered.blocks, text);
+  return rendered;
+}
+
+// The first document of a launch is read here and its render sent to the worker while the window is still being made.
+const LAUNCH_PREFETCH_BYTES = 4 * 1024 * 1024;
+const launchPrefetch = new LaunchPrefetch(
+  (file: string) => readDocumentSync(file, LAUNCH_PREFETCH_BYTES),
+  (file, read, intent) => {
+    perfMark("launch-prefetch", { path: file });
+    // The test payloadFor makes: an editing open outside Side by side shows the source and renders nothing.
+    if (!read.readOnlyReason && intent === "edit" && settings.mode !== "split") return undefined;
+    return renderFromDisk(file, read.text, intent, () => undefined, read.stat);
+  },
+);
+const launchIntent = (file: string): OpenIntent => testProfile && process.env.SMD_INTENT === "edit" ? "edit" : fileOpenIntent(file);
+function prefetchLaunchFile(file: string): void {
+  // SMD_LAUNCH_PREFETCH=0 measures a launch without it. Test profiles only.
+  if (testProfile && process.env.SMD_LAUNCH_PREFETCH === "0") return;
+  if (isMarkdown(file) || opensInSource(file)) launchPrefetch.offer(path.resolve(file), launchIntent(file));
+}
+
+/** A render started before the window existed belongs to nobody. This window takes it, or renders again when its stream is gone. */
+async function claimEarlyRender(early: Promise<DiskRender>, doc: DocumentSession, file: string, intent: OpenIntent, host: WindowContext): Promise<DiskRender> {
+  const owner = () => ({ sender: host.win.webContents.id, documentId: doc.documentId, revisionId: doc.revisionId });
+  const rendered = await early.catch(() => undefined);
+  if (rendered && (rendered.stream === undefined || adoptStream(rendered.stream, owner()))) return rendered;
+  return renderFromDisk(file, doc.text, intent, owner);
+}
+
+// ───────── pinned tabs at launch ─────────
+
+type LoadedPin = Awaited<ReturnType<typeof readDocument>> & { canonical: string };
+async function loadPin(file: string): Promise<LoadedPin | undefined> {
+  if (!(await existingPinnedPaths([file])).length) return undefined;
+  const [read, canonical] = await Promise.all([readDocument(file), fs.promises.realpath(file).catch(() => file)]);
+  return { ...read, canonical };
+}
+// Pinned files load beside the launch, never ahead of the document the user asked for.
+let pinRestore: { pins: PinRestore<LoadedPin>; host?: WindowContext; restored: string[] } | undefined;
+
+/**
+ * Adds the pins that have finished loading as tabs the window has not been sent. Each gets a
+ * name in the tab strip and nothing more: its document is rendered when the tab is first shown.
+ * Nothing here waits. True when a tab was added.
+ */
+function attachRestoredPins(host: WindowContext): boolean {
+  if (!pinRestore || pinRestore.host !== host) return false;
+  const ready = pinRestore.pins.takeReady();
+  if (!ready.length) return false;
+  const canonical = (file: string) => { try { return fs.realpathSync.native(file); } catch { return file; } };
+  const open = new Set([...windows.values()].flatMap(other => other.layout.state.tabs).flatMap(id => {
+    const file = registry.get(id)?.path;
+    return file ? [file, canonical(file)] : [];
+  }));
+  let added = false;
+  for (const { file, value } of ready) {
+    pinRestore.restored.push(file);
+    // The document the user asked for can be one of the pins. It is already a tab.
+    if (open.has(file) || open.has(value.canonical)) continue;
+    const doc = registry.create(file, value.text, "read", value.readOnlyReason);
+    doc.diskSignature = value.signature;
+    host.layout.addBackground(doc.documentId);
+    host.dormant.add(doc.documentId);
+    watch(doc, host);
+    sendTo(host, "smd:doc", {
+      dormant: true, documentId: doc.documentId, revisionId: doc.revisionId, paneId: host.mainPane.paneId, path: doc.path, name: doc.name,
+      text: "", blocks: [], title: doc.name, intent: doc.intent, baseUrl: doc.baseUrl, readOnlyReason: doc.readOnlyReason,
+    } satisfies DocPayload);
+    open.add(file); open.add(value.canonical);
+    added = true;
+  }
+  return added;
+}
+
+/** Adds the pins that were still loading when the launch documents opened, then puts the recent files in their usual order. */
+async function finishPinRestore(opened: readonly string[]): Promise<void> {
+  const restore = pinRestore;
+  const host = restore?.host;
+  if (!restore || !host) { pinRestore = undefined; return; }
+  await restore.pins.settled;
+  await documents.run(async () => {
+    if (host.win.isDestroyed()) return;
+    await host.loaded;
+    const added = attachRestoredPins(host);
+    // The document that was asked for could not be opened, so nothing is on screen. The last pin is shown instead.
+    const idle = !host.layout.active && host.layout.state.tabs.length > 0;
+    if (idle) host.layout.activate(host.layout.state.tabs.at(-1)!);
+    if (added || idle) syncLayout(host);
+  });
+  pinRestore = undefined;
+  // Each pin used to open in turn ahead of the launch documents. Recent files keep that order.
+  const pins = new Set(restore.restored);
+  for (const file of settings.pinnedPaths) if (pins.has(file)) addRecent(file);
+  for (const file of opened) addRecent(file);
+}
+
+async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.text, intent = doc.intent, host = context(), early?: Promise<DiskRender>): Promise<DocPayload> {
   const file = doc.path;
   const readOnlyReason = doc.readOnlyReason;
   let stream: number | undefined;
@@ -518,20 +641,10 @@ async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.tex
     title = doc.name;
     blocks = [];
     if (isMdx) mdx = await mdxRanges(text);
-  } else if (file && fromDisk && path.extname(file).toLowerCase() !== ".mdx") {
-    const stat = await fs.promises.stat(file).catch(() => null);
-    perfMark("read-and-hash-start", { path: file });
-    const hit = stat && getCachedRender(file, stat.mtimeMs, stat.size, text);
-    perfMark("read-and-hash-end", { path: file, diskRenderCache: hit ? "hit" : "miss" });
-    if (hit) {
-      ({ title, blocks } = hit);
-    } else {
-      // A Read open streams its render, so the cache entry is written when the stream completes.
-      ({ title, blocks, mdx, stream } = await (intent === "read" && fromDisk ? startBlocks(text, file, owner, stat ? complete => setCachedRender(file, stat.mtimeMs, stat.size, title, complete, text) : undefined) : renderBlocks(text, file, isMdx)));
-      if (stat && stream === undefined) setCachedRender(file, stat.mtimeMs, stat.size, title, blocks, text);
-    }
+  } else if (file && fromDisk) {
+    ({ title, blocks, mdx, stream } = await (early ?? renderFromDisk(file, text, intent, owner)));
   } else {
-    ({ title, blocks, mdx, stream } = await (intent === "read" && fromDisk ? startBlocks(text, file, owner) : renderBlocks(text, file, isMdx)));
+    ({ title, blocks, mdx, stream } = await renderBlocks(text, file, isMdx));
   }
   return {
     documentId: doc.documentId,
@@ -589,6 +702,8 @@ async function present(payload: DocPayload, host = context(), otherPane = false)
   if (otherPane) host.layout.openOther(payload.documentId);
   else host.layout.add(payload.documentId);
   if (payload.path && settings.pinnedPaths.includes(payload.path)) host.layout.pin(payload.documentId, true);
+  // Pins that have loaded join the tab strip in the same batch of messages as this document.
+  attachRestoredPins(host);
   Object.assign(host.mainPane, host.layout.active);
   payload.paneId = host.mainPane.paneId;
   if (!host.layout.has(previous)) registry.remove(previous);
@@ -658,13 +773,15 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
     return await openPreparedDocument({
       prepare: async () => {
         invalidateUrlContext(path.dirname(abs));
+        // The file named at launch was read, and its render started, before the window existed.
+        const early = cli || replaced !== undefined ? undefined : launchPrefetch.take(abs, intent);
         perfMark("read-start", { path: abs });
-        const { text, readOnlyReason, signature } = await readDocument(abs);
+        const { text, readOnlyReason, signature } = early?.read ?? await readDocument(abs);
         if (cli && readOnlyReason === ENCODING_NOTICE) throw new Error(ENCODING_NOTICE);
         perfMark("read-end", { path: abs });
         prepared = registry.create(abs, text, intent, readOnlyReason);
         prepared.diskSignature = signature;
-        return payloadFor(prepared, true, prepared.text, intent, host);
+        return payloadFor(prepared, true, prepared.text, intent, host, early?.render && claimEarlyRender(early.render, prepared, abs, intent, host));
       },
       transition: operation => transition(operation, host),
       settle: () => replaced !== undefined ? settle(registry.get(replaced), host) : Promise.resolve(true),
@@ -858,6 +975,7 @@ async function moveTabWindow(): Promise<void> {
     await present(await payloadFor(doc));
     reveal();
   });
+  origin.dormant.delete(doc.documentId);
   origin.layout.remove(doc.documentId);
   releaseStream(doc.documentId);
   windowScope.run(origin, () => { send("smd:closed", doc.documentId); syncLayout(); });
@@ -1125,6 +1243,13 @@ function registerIpc(): void {
     context().layout.focus(id); syncLayout();
     return context().layout.active?.documentId;
   });
+  handle("smd:wake", async id => {
+    const host = context(), doc = ipcSession(id);
+    if (!host.dormant.delete(doc.documentId)) throw new Error("This document is already open.");
+    // The same open a document gets when it is asked for: the disk cache first, then a streamed render.
+    try { return await payloadFor(doc, true, doc.text, doc.intent, host); }
+    catch (error) { if (host.layout.has(doc.documentId)) host.dormant.add(doc.documentId); throw error; }
+  });
   handle("smd:close-tab", id => { const host = context(); const doc = ipcSession(id); return documents.run(() => closeTab(doc.documentId, host)); });
   handle("smd:tab-context-menu", async id => {
     const host = context();
@@ -1152,6 +1277,9 @@ function registerIpc(): void {
     trace("renderer-ready");
     sendTo(context(), "smd:performance-tracing", testProfile && process.env.SMD_PERF === "1");
     context().rendererReady = true;
+    // A document that is already prepared is sent as soon as the window counts as loaded, which is
+    // before this reply leaves. The settings go ahead of it, so its pane opens in the saved mode.
+    sendTo(context(), "smd:settings", settings);
     context().markLoaded();
     return { settings, platform: process.platform, accent: systemAccent() };
   });
@@ -1170,7 +1298,7 @@ function registerIpc(): void {
   on("smd:perf-marker", (e, id: unknown, marker: unknown, rendererEpochMs: unknown) => {
     const doc = currentSession();
     if (testProfile && mainSender(e) && doc && id === doc.documentId && typeof marker === "string" &&
-        ["renderer-receive", "renderer-mount", "first-readable", "fully-highlighted", "diagrams-ready", "ready-for-input"].includes(marker)) {
+        ["renderer-receive", "renderer-mount", "first-readable", "fully-highlighted", "diagrams-ready", "ready-for-input", "editor-preload", "editor-ready"].includes(marker)) {
       perfMark(marker, { documentId: id, path: doc.path,
         rendererEpochMs: typeof rendererEpochMs === "number" && Number.isFinite(rendererEpochMs) ? rendererEpochMs : null,
         receiverEpochMs: performance.timeOrigin + performance.now(), windowVisible: context().win.isVisible() });
@@ -1572,8 +1700,16 @@ async function prepareQuit(): Promise<void> {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  const pendingOpens = new OpenRequests(file => openFile(file, testProfile && process.env.SMD_INTENT === "edit" ? "edit" : fileOpenIntent(file)));
-  pendingOpens.add(fileArgs(process.argv));
+  const openedAtLaunch: string[] = [];
+  const pendingOpens = new OpenRequests(async file => {
+    const opened = await openFile(file, launchIntent(file));
+    if (opened && pinRestore) openedAtLaunch.push(path.resolve(file));
+    return opened;
+  });
+  const launchFiles = fileArgs(process.argv);
+  pendingOpens.add(launchFiles);
+  if (launchFiles[0]) prefetchLaunchFile(launchFiles[0]);
+  if (settings.pinnedPaths.length) pinRestore = { pins: new PinRestore(settings.pinnedPaths, loadPin), restored: [] };
   let pendingUrl = process.argv.find(arg => arg.startsWith("simplemd:"));
   let cliReady = false;
   app.on("open-url", (event, value) => { event.preventDefault(); if (cliReady) void openUrl(value); else pendingUrl = value; });
@@ -1590,6 +1726,8 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on("open-file", (e, file) => {
     e.preventDefault();
+    // Finder names the document before the app is ready. The first one starts rendering now.
+    if (!app.isReady() && !pendingOpens.size) prefetchLaunchFile(file);
     pendingOpens.add([file]);
   });
   let quitRequest: Promise<boolean> | undefined;
@@ -1643,18 +1781,30 @@ if (!app.requestSingleInstanceLock()) {
     trace("window-created");
     // A login launch stays invisible until the first file open; a real launch shows its skeleton
     // immediately (backgroundColor, not a white flash) and the first document swaps in over it.
-    const backgroundLaunch =
+    // A launch that names a document always shows its window, so the system is asked about a login launch only when none was named.
+    const backgroundLaunch = !pendingOpens.size && (
       process.argv.includes("--background") ||
-      (process.platform === "darwin" && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin);
-    if (backgroundLaunch && !pendingOpens.size && process.platform === "darwin") app.dock?.hide();
-    if (!backgroundLaunch || pendingOpens.size) reveal();
+      (process.platform === "darwin" && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin));
+    if (backgroundLaunch && process.platform === "darwin") app.dock?.hide();
+    if (!backgroundLaunch) reveal();
     context().win.webContents.once("did-finish-load", () => trace("page-loaded"));
-    if (settings.pinnedPaths.length) {
-      for (const file of await existingPinnedPaths(settings.pinnedPaths)) {
-        await documents.run(() => openCurrentFile(file, "read", false, undefined, context(), false, false, undefined, true));
+    if (pinRestore) {
+      pinRestore.host = context();
+      if (!pendingOpens.size) {
+        // No document was asked for, so the last pin goes on screen, as before. The other pins wait in the tab strip.
+        await pinRestore.pins.settled;
+        const shown = pinRestore.pins.last();
+        if (shown) {
+          pinRestore.pins.skip(shown);
+          pinRestore.restored.push(shown);
+          await documents.run(() => openCurrentFile(shown, "read", false, undefined, context(), false, false, undefined, true));
+        }
       }
     }
     await pendingOpens.start();
+    // A prepared document that no open took leaves a stream nobody may continue.
+    void launchPrefetch.discard()?.then(rendered => { if (rendered.stream !== undefined) abandonStream(rendered.stream); }, () => {});
+    await finishPinRestore(openedAtLaunch);
     createTray();
     refreshMenus();
     trace("tray-ready");
@@ -1677,6 +1827,8 @@ if (!app.requestSingleInstanceLock()) {
     if (drive && !app.isPackaged) {
       try {
         await context().loaded;
+        // The test driver never loads in an installed app.
+        const { runDriver } = await import("./driver.js");
         const outcome = await runDriver(context().win, drive, async (target) => {
           const flushed = await requestFlush();
           const doc = flushed && registry.get(flushed.documentId);

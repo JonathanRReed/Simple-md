@@ -76,8 +76,9 @@ export class RenderClient {
    *
    * `owner` is read when the stream exists. The returned stream number is the owner's own: the
    * worker's number is never handed out, because a restarted worker uses the same numbers again.
+   * A stream whose owner is not known yet can be continued by nobody until `adoptStream` names one.
    */
-  async startBlocks(text: string, filePath: string | null, complete?: (blocks: RenderedBlocks["blocks"]) => void, owner?: () => StreamOwner): Promise<RenderedBlocks> {
+  async startBlocks(text: string, filePath: string | null, complete?: (blocks: RenderedBlocks["blocks"]) => void, owner?: () => StreamOwner | undefined): Promise<RenderedBlocks> {
     const deferred = text.length > 256 * 1024 && !/\.mdx$/i.test(filePath ?? "");
     const response = await this.request({ kind: "stream-start", text: deferred ? text.slice(0, 8192) : text, filePath });
     if (response?.kind !== "blocks") throw new Error("Invalid stream response");
@@ -106,6 +107,15 @@ export class RenderClient {
     }
     if (response.value.kind === "done") this.owners.finish(stream);
     return response.value;
+  }
+
+  /** Binds a stream that was started without an owner. See `StreamOwners.adopt`. */
+  adoptStream(token: number, owner: StreamOwner): boolean { return this.owners.adopt(token, owner); }
+
+  /** Ends a stream that was started for a document nobody opened. */
+  abandonStream(token: number): void {
+    this.owners.abandon(token);
+    this.forgetEndedStream();
   }
 
   /** Ends the stream of a document that closed or moved to another window. */
@@ -297,13 +307,14 @@ export class RenderClient {
 const client = new RenderClient();
 export const renderBlocks = (text: string, filePath: string | null, mdx?: boolean) => client.renderBlocks(text, filePath, mdx);
 export const renderFragment = (text: string, baseDir: string | undefined) => client.renderFragment(text, baseDir);
-export const prefetchBlocks = (text: string, filePath: string | null) => client.prefetchBlocks(text, filePath);
 export const disposeRenderer = (): Promise<void> => client.dispose();
 export const releaseRender = (filePath: string | null): void => { void client.release(filePath).catch(() => {}); };
 
 export const mdxRanges = (text: string) => client.mdxRanges(text);
 
-export const startBlocks = (text: string, filePath: string | null, owner: () => StreamOwner, complete?: (blocks: RenderedBlocks["blocks"]) => void) => client.startBlocks(text, filePath, complete, owner);
+export const startBlocks = (text: string, filePath: string | null, owner: () => StreamOwner | undefined, complete?: (blocks: RenderedBlocks["blocks"]) => void) => client.startBlocks(text, filePath, complete, owner);
+export const adoptStream = (stream: number, owner: StreamOwner): boolean => client.adoptStream(stream, owner);
+export const abandonStream = (stream: number): void => client.abandonStream(stream);
 export const nextBlocks = (stream: number, owner: StreamOwner) => client.nextBlocks(stream, owner);
 export const releaseStream = (documentId: number): void => client.releaseStream(documentId);
 

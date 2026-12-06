@@ -1109,11 +1109,13 @@ await test("settings-config-themes", async () => {
       await waitFor(() => getComputedStyle(document.querySelector('#stage')).backgroundColor === 'rgb(251, 247, 238)', 'Editorial Light did not apply.');`),
     { shot: path.join(artifactDir, "editorial-light.png") },
     evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ${process.platform === "darwin" ? "metaKey" : "ctrlKey"}: true, bubbles: true }));`),
-    { settings: [evaluate(`await waitFor(() => document.querySelector('#reading-font-family option')?.textContent, 'Settings did not list fonts.', 20000);
+    { settings: [evaluate(`assert(document.querySelector('#reading-font-family option')?.textContent, 'Settings waited for the font listing before filling its controls.');
+      // The built-in families are offered at once. The installed ones follow when the system has listed them.
+      await waitFor(() => document.querySelectorAll('#reading-font-family option').length > ${process.platform === "darwin" ? 8 : 0}, 'Settings did not list the installed fonts.', 20000);
       assert(typeof window.simplemd === 'undefined' && typeof require === 'undefined', 'Settings has document or Node access.');
       assert(Object.keys(window.simplemdSettings).sort().join(',') === 'action,get,set,subscribe', 'Settings preload exposes extra APIs.');
       const snapshot = await window.simplemdSettings.get();
-      assert(snapshot.fonts.length > 4 && !snapshot.fontError, 'Installed system fonts were not listed.');
+      assert(snapshot.fonts.length > ${process.platform === "darwin" ? 8 : 4} && !snapshot.fontError, 'Installed system fonts were not listed.');
       const keys = ${quote(configEntries.map(([key]) => key))};
       assert(document.querySelectorAll('select,input').length === keys.length && keys.every(key => document.getElementById(key)?.matches('select,input')), 'Schema controls are missing.');
       const motion = document.querySelector('#ui-motion');
@@ -1538,6 +1540,27 @@ await test("tabs-pinned-relaunch", async () => {
     { nativeMenu: ["View", "Close Pinned Tab"] },
     evaluate(`await waitFor(() => document.querySelectorAll('[role=tab]').length === 1, 'Explicit close retained the pin');`),
   ], "read", undefined, 0, "source", { prepare: profile => fs.writeFileSync(path.join(profile, "settings.json"), state) });
+  // A launch that names a document shows it first. The pins wait in the tab strip, unrendered, until each is shown.
+  const requested = fixture(name + "/requested.md", "# Requested\n\nAsked for at launch.\n");
+  fs.rmSync(path.join(root, name, "electron.log"));
+  await launch(name, requested, [
+    evaluate(`assert(document.documentElement.dataset.documentPath === ${quote(requested)}, 'A pin took the place of the requested document');
+      assert(document.querySelector('.document-pane[data-active="true"] [data-element="doc"] h1')?.textContent === 'Requested', 'The requested document is not on screen');
+      await waitFor(() => document.querySelectorAll('[role=tab]').length === 3, 'Pins did not join the requested document');
+      const tabs = [...document.querySelectorAll('[role=tab]')];
+      assert(tabs.map(tab => tab.title).join('|') === ${quote(a + "|" + b + "|" + requested)}, 'Tab order changed: ' + tabs.map(tab => tab.title).join('|'));
+      assert(tabs.map(tab => tab.dataset.pinned).join('|') === 'true|true|false', 'Pin state changed');
+      assert(tabs[2].getAttribute('aria-selected') === 'true', 'The requested document is not the selected tab');
+      assert(document.querySelectorAll('.document-pane').length === 1, 'A pin opened a pane');
+      tabs[0].click();
+      await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(a)}, 'A pin did not open when shown');
+      assert(document.querySelector('.document-pane[data-active="true"] [data-element="doc"] h1')?.textContent === 'Smoke edit note', 'The pin shows the wrong document');`),
+    { menuQuit: true },
+  ], "read", undefined, 0, "source", { prepare: profile => fs.writeFileSync(path.join(profile, "settings.json"), state) });
+  const launchLog = fs.readFileSync(path.join(root, name, "electron.log"), "utf8");
+  assert(launchLog.includes("doc-sent name=requested.md"), "The requested document was not sent.");
+  // Neither pin was rendered and sent at launch. The one that was shown came through the wake request, the other never left main.
+  assert(!launchLog.includes("doc-sent name=a.md") && !launchLog.includes("doc-sent name=b.md"), "A pin was rendered at launch.");
 });
 
 await test("tab-sidebar-menu-resize-relaunch", async () => {

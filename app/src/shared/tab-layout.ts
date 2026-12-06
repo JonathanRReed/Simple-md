@@ -40,6 +40,10 @@ export class TabLayout {
     if (!this.has(id)) this.state.tabs.push(id);
     this.activate(id);
   }
+  /** Adds a tab without showing it. The visible documents and the active pane stay as they are. */
+  addBackground(id: DocumentId): void {
+    if (!this.has(id)) this.state.tabs.push(id);
+  }
   activate(id: DocumentId): void {
     if (!this.has(id)) return;
     const visible = this.state.panes.find(p => p.documentId === id);

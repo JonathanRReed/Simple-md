@@ -63,6 +63,14 @@ The typing gate measures input to paint with an 8 ms resolution, and `typing-100
 
 For each case it records, in microseconds per typed character, the median and p95 of three state pipelines interleaved in one process: CodeMirror with Markdown and history only (the floor), the fields every mode has, and Live. It also records two counts that do not depend on machine load: the syntax nodes Live enters per key, and whole-document tree walks per key. This receipt is a diagnostic. It is not a gate, and the dense fixture is not part of `perfFixtures()`, so no existing gate changes.
 
+## Diagnostics
+
+The receipt also has a `diagnostics` record. No gate reads it, and it changes no gate.
+
+- `coldStages`: for each cold launch, the app's own markers on the main process clock. `launch-prefetch` and the first `worker-dispatch` should come before `window-created`. `rendererIdleWaitMs` is the time from the renderer's ready call to the arrival of the document. `fullyHighlightedMs` is when the highlighted render was complete. `editorPreloadAfterReadableMs` is never negative.
+- `highlighterMemory`: physical footprint by process in Read mode for a document with no code, the fences fixture, and a document with ten fenced languages. The memory gate opens a document with no code in Live mode, so it never loads the highlighter. Run it alone with `--only=highlight-memory`.
+- `idleHidden`: wakeups per second and CPU of each process over 30 seconds with the window hidden in the tray. Run it alone with `--only=idle`.
+
 ## Where gates run
 
 - Set `SMD_MAX_GUI_LOAD=12` to admit each performance Electron process only when macOS reports a lower one-minute load. Smoke and CLI runs accept the same opt-in guard, using `20`. It reads `sysctl -n vm.loadavg` and waits 60 seconds between checks while the host exceeds the limit. Admission happens before the timed region.

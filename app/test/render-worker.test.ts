@@ -321,6 +321,41 @@ describe("persistent Node render worker", () => {
     `);
   }, 30_000);
 
+  test("the launch render reaches the worker before the caller yields, and only its adopter continues it", async () => {
+    const streaming = worker("launch-stream-worker.mjs", `
+      import { parentPort } from "node:worker_threads";
+      parentPort.on("message", request => {
+        if (request.kind === "stream-start") parentPort.postMessage({ id: request.id, kind: "blocks", value: { title: request.text, blocks: [], stream: 1 } });
+        else if (request.kind === "stream-next") parentPort.postMessage({ id: request.id, kind: "stream-next", value: { kind: "append", blocks: [] } });
+        else process.exit(1);
+      });
+    `);
+    await nodeCheck(`
+      import { Worker } from "node:worker_threads";
+      const post = Worker.prototype.postMessage;
+      const posted = [];
+      Worker.prototype.postMessage = function (message, ...rest) { posted.push(message.kind); return post.call(this, message, ...rest); };
+      const client = new RenderClient(new URL(${JSON.stringify(streaming)}));
+      try {
+        // No window exists yet. The request is with the worker when startBlocks returns, before any await.
+        const pending = client.startBlocks('Launch', '/tmp/launch.md', undefined, () => undefined);
+        assert.deepEqual(posted, ['stream-start']);
+        const launch = await pending;
+        const window = { sender: 21, documentId: 1, revisionId: 0 };
+        await assert.rejects(client.nextBlocks(launch.stream, window), /belongs to another document/);
+        assert.equal(client.adoptStream(launch.stream, window), true);
+        assert.equal(client.adoptStream(launch.stream, { sender: 22, documentId: 1, revisionId: 0 }), false);
+        await assert.rejects(client.nextBlocks(launch.stream, { sender: 22, documentId: 1, revisionId: 0 }), /belongs to another document/);
+        assert.equal((await client.nextBlocks(launch.stream, window)).kind, 'append');
+        // A prepared stream that no document opened is dropped, and nobody can pick it up later.
+        const unused = await client.startBlocks('Unused', '/tmp/unused.md', undefined, () => undefined);
+        client.abandonStream(unused.stream);
+        assert.equal(client.adoptStream(unused.stream, window), false);
+        assert.deepEqual(await client.nextBlocks(unused.stream, window), { kind: 'done' });
+      } finally { await client.dispose(); }
+    `);
+  });
+
   test("a stream number from before a worker restart does not reach the new worker's stream", async () => {
     const restarting = worker("restarting-stream-worker.mjs", `
       import { parentPort } from "node:worker_threads";

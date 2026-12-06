@@ -17,6 +17,8 @@ export interface Bridge {
   activateTab(id: DocumentId): Promise<void>;
   paneMode(id: PaneId, mode: import("../shared/types.js").ViewMode): void;
   focusPane(id: PaneId): Promise<void>;
+  /** The document of a restored tab that this window was only told the name of. */
+  wake(id: DocumentId): Promise<DocPayload>;
   closeTab(id: DocumentId): Promise<boolean>;
   tabContextMenu(id: DocumentId): Promise<void>;
   platform?: string;

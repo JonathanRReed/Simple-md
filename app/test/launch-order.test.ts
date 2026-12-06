@@ -1,0 +1,73 @@
+import { expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+
+const main = fs.readFileSync(path.resolve(import.meta.dir, "../src/main/main.ts"), "utf8");
+const at = (text: string, from = 0) => {
+  const index = main.indexOf(text, from);
+  expect(index).toBeGreaterThanOrEqual(0);
+  return index;
+};
+
+test("the renderer has the saved settings before a prepared document can reach it", () => {
+  // Marking the window loaded lets a waiting document go out at once, ahead of the ready reply.
+  const ready = at('handle("smd:ready"');
+  const settings = at('sendTo(context(), "smd:settings", settings);', ready);
+  const loaded = at("context().markLoaded();", ready);
+  expect(settings).toBeLessThan(loaded);
+  expect(loaded).toBeLessThan(at("return { settings, platform: process.platform, accent: systemAccent() };", ready));
+});
+
+test("the launch document is read and sent to the worker before the app waits to become ready", () => {
+  // Everything up to app.whenReady() runs before the window exists. The offer reads and dispatches inside the call.
+  const offer = at("if (launchFiles[0]) prefetchLaunchFile(launchFiles[0]);");
+  expect(offer).toBeLessThan(at("void app.whenReady().then("));
+  expect(at("if (!app.isReady() && !pendingOpens.size) prefetchLaunchFile(file);")).toBeLessThan(at("void app.whenReady().then("));
+  // The render is started with the stat the read already holds, so nothing waits before the worker has it.
+  expect(main).toContain("return renderFromDisk(file, read.text, intent, () => undefined, read.stat);");
+  expect(main).toContain("const stat = known !== undefined ? known : await fs.promises.stat(file).catch(() => null);");
+  // Only an ordinary open of that file takes it: never a CLI open, and never one that replaces a document in place.
+  expect(main).toContain("const early = cli || replaced !== undefined ? undefined : launchPrefetch.take(abs, intent);");
+});
+
+test("pinned files load beside the launch and never open ahead of the requested document", () => {
+  // Pins start loading before the app is ready, each on its own.
+  expect(at("pinRestore = { pins: new PinRestore(settings.pinnedPaths, loadPin), restored: [] };")).toBeLessThan(at("void app.whenReady().then("));
+  const ready = at("void app.whenReady().then(");
+  // Only a launch that asked for no document waits for the pins, to put the last one on screen.
+  const guard = at("if (!pendingOpens.size) {", ready);
+  const wait = at("await pinRestore.pins.settled;", guard);
+  const requested = at("await pendingOpens.start();", ready);
+  expect(wait).toBeLessThan(requested);
+  expect(main.slice(guard, requested).match(/openCurrentFile\(/g)).toHaveLength(1);
+  // The pins that were still loading are added after the requested documents have opened.
+  expect(requested).toBeLessThan(at("await finishPinRestore(openedAtLaunch);", ready));
+  // A restored tab is never rendered or sent as a document at launch. Its window asks when the tab is shown.
+  const attach = main.slice(at("function attachRestoredPins("), at("async function finishPinRestore("));
+  expect(attach).toContain("dormant: true");
+  expect(attach).not.toMatch(/await |renderFromDisk|startBlocks|renderBlocks|payloadFor/);
+  expect(main).toContain("if (host.dormant.has(doc.documentId)) return resolve({");
+});
+
+test("the editor module is preloaded after the first readable paint, never at boot", () => {
+  const app = fs.readFileSync(path.resolve(import.meta.dir, "../src/renderer/app.ts"), "utf8");
+  // One import of the module, inside the preload, which only a readable document or a second of emptiness starts.
+  expect(app.match(/import\("\.\/editor\.js"\)/g)).toHaveLength(1);
+  expect(app).toContain("if (element?.dataset.firstReadable !== undefined) preloadEditor();");
+  expect(app).toContain("requestIdleCallback(load, { timeout: 2000 })");
+  expect(app).not.toMatch(/setTimeout\(\(\) => void import\("\.\/editor\.js"\), 0\)/);
+});
+
+test("a launch that names a document does not ask the system whether it is a login launch", () => {
+  const ready = at("void app.whenReady().then(");
+  const decision = at("const backgroundLaunch = !pendingOpens.size && (", ready);
+  // The query sits behind the check for a named document, and the window is shown whenever one was named.
+  expect(at("app.getLoginItemSettings().wasOpenedAtLogin));", decision)).toBeGreaterThan(decision);
+  expect(main.match(/getLoginItemSettings\(\)\.wasOpenedAtLogin/g)).toHaveLength(1);
+  expect(at("if (!backgroundLaunch) reveal();", decision)).toBeGreaterThan(decision);
+});
+
+test("the test driver is not part of the bundle an installed app starts with", () => {
+  expect(main).not.toMatch(/^import .*driver\.js";$/m);
+  expect(main).toContain('const { runDriver } = await import("./driver.js");');
+});

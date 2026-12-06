@@ -3,7 +3,7 @@ import { createInterface } from "node:readline";
 import type { BrowserWindow } from "electron";
 
 type NativeStep = { nativeChrome: true } | { nativeMenu: string[] } | { nativeContext: { selector: string; context: import("../shared/native-context.js").NativeContext; labels: string[]; choose?: string } } | { nativeIdentity: { file: string; edited: boolean } } | { nativeFind: string | null } | { nativeAccent: true };
-export type DriverStep = NativeStep | { nativeMenuState: { path: string[]; enabled: boolean; checked?: boolean; tooltip?: boolean } } | { dragExport: { format: "html" | "pdf"; target: string; receipt: string } } | { nativeMenus: "capture" | "unchanged" | "app-only" | "recents" } | { noSavePrompt: true } | { closeWindow: true } | { settings: DriverStep[] } | { selectWindow: number | string } | { windowCount: number } | { dialog: { response: 0 | 1 | 2; savePath?: string } } | { save: true } | { page: string } | { throttling: boolean } | { diagnostics: string } | { paste: string } | { visibility: boolean } | { barrier: string } | { record: { name: string; eval: string } } | { memory: string } | { debug: { method: string; params: Record<string, unknown> } } | { eval: string } | { assert: string } | { wait: number } | { shot: string } | { pdf: string } | { html: string } | { input: Parameters<BrowserWindow["webContents"]["sendInputEvent"]>[0] } | { quit: true } | { menuQuit: true } | { savePath: string };
+export type DriverStep = NativeStep | { nativeMenuState: { path: string[]; enabled: boolean; checked?: boolean; tooltip?: boolean } } | { dragExport: { format: "html" | "pdf"; target: string; receipt: string } } | { nativeMenus: "capture" | "unchanged" | "app-only" | "recents" } | { noSavePrompt: true } | { closeWindow: true } | { settings: DriverStep[] } | { selectWindow: number | string } | { windowCount: number } | { dialog: { response: 0 | 1 | 2; savePath?: string } } | { save: true } | { page: string } | { throttling: boolean } | { diagnostics: string } | { paste: string } | { visibility: boolean } | { barrier: string } | { record: { name: string; eval: string } } | { memory: string } | { idle: string } | { debug: { method: string; params: Record<string, unknown> } } | { eval: string } | { assert: string } | { wait: number } | { shot: string } | { pdf: string } | { html: string } | { input: Parameters<BrowserWindow["webContents"]["sendInputEvent"]>[0] } | { quit: true } | { menuQuit: true } | { savePath: string };
 
 export async function runDriver(
   win: { isVisible?: () => boolean; getBounds?: BrowserWindow["getBounds"]; webContents: Pick<BrowserWindow["webContents"], "executeJavaScript" | "capturePage" | "sendInputEvent"> & Partial<Pick<BrowserWindow["webContents"], "debugger" | "paste" | "setBackgroundThrottling" | "getBackgroundThrottling" | "loadFile" | "send">> },
@@ -298,6 +298,11 @@ export async function runDriver(
         const { app, screen, powerMonitor } = await import("electron");
         const processes = app.getAppMetrics().map(({ pid, type, name, memory }) => ({ pid, type, name, memory }));
         console.log(`smd-perf ${JSON.stringify({ kind: "memory", name: step.memory, processes, versions: process.versions, displays: screen.getAllDisplays(), thermalState: powerMonitor.getCurrentThermalState(), onBatteryPower: powerMonitor.isOnBatteryPower() })}`);
+      } else if ("idle" in step) {
+        // Electron reports the wakeups of each process as an average since the previous call, so two steps bracket an interval.
+        const { app } = await import("electron");
+        const processes = app.getAppMetrics().map(({ pid, type, name, cpu }) => ({ pid, type, name, cpu }));
+        console.log(`smd-perf ${JSON.stringify({ kind: "idle", name: step.idle, at: performance.now(), processes })}`);
       } else if ("debug" in step) {
         if (!win.webContents.debugger) throw new Error("Debugger is unavailable.");
         if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach("1.3");
