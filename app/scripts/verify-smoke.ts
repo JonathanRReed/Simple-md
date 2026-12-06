@@ -470,6 +470,94 @@ await test("streamed-large-export", async () => {
   assert.equal(fs.readFileSync(file, 'utf8'), source, 'Streaming export changed the source.');
 });
 
+await test("document-resource-modes", async () => {
+  const name = "document-resource-modes";
+  const source = '# Resource modes\n\n![Local](assets/pixel.png)\n\n![Public](/images/pixel.png)\n\n![Reference][ref]\n\n[ref]: assets/pixel.png\n\n<picture><source srcset="assets/pixel.png 1x"><img alt="Picture"></picture>\n\n![Climb](../../outside.png)\n\n' +
+    (process.platform === "win32" ? "" : "![Escape](escape.png)\n");
+  const file = fixture(`${name}/project/docs/note.md`, source);
+  fixture(`${name}/project/astro.config.mjs`, "");
+  const local = fixture(`${name}/project/docs/assets/pixel.png`, "");
+  const publicImage = fixture(`${name}/project/public/images/pixel.png`, "");
+  const outside = fixture(`${name}/outside.png`, "");
+  for (const image of [local, publicImage, outside]) fs.writeFileSync(image, png);
+  if (process.platform !== "win32") fs.symlinkSync(outside, path.join(path.dirname(file), "escape.png"));
+  const pdf = path.join(root, name, "output.pdf");
+  const html = path.join(root, name, "output.html");
+  const loaded = (scope: string, alts: string[]) => alts.map(alt =>
+    `document.querySelector('${scope} img[alt="${alt}"]')?.naturalWidth === 1`).join(" && ");
+  const blocked = (scope: string) => process.platform === "win32" ? "" :
+    `const escape = document.querySelector('${scope} img[alt="Escape"]'); await escape.decode().catch(() => {}); assert(escape.naturalWidth === 0, 'Symlink image loaded');`;
+  await launch(name, file, [
+    evaluate(`await waitFor(() => ${loaded("#doc", ["Local", "Public", "Reference", "Picture"])}, 'Read images did not load');
+      ${blocked("#doc")}
+      assert(!document.querySelector('#doc img[alt="Climb"]').hasAttribute('src'), 'A climbing image kept its URL');
+      assert((await navigator.permissions.query({ name: 'geolocation' })).state === 'denied', 'Geolocation permission was not denied');
+      assert(typeof window.require === 'undefined' && !window.simplemd.onPrintDoc, 'Document renderer exposes extra capabilities');
+      window.simplemd.command('mode-live');`),
+    evaluate(`await waitFor(() => ${loaded("#edit", ["Local", "Public", "Reference"])}, 'Live widgets did not load');
+      ${process.platform === "win32" ? "" : "await waitFor(() => [...document.querySelectorAll('#edit .cm-image-missing')].some(node => node.textContent === 'Escape'), 'Live widget did not refuse the symlink');"}
+      window.simplemd.command('mode-split');`),
+    evaluate(`await waitFor(() => ${loaded("#preview", ["Local", "Public", "Reference", "Picture"])}, 'Side by side images did not load');
+      ${blocked("#preview")}`),
+    { pdf }, { html },
+    evaluate(`window.simplemd.command('new');
+      await waitFor(() => document.documentElement.dataset.documentPainted === '', 'Untitled editor did not open');
+      window.simplemd.command('mode-source');
+      await waitFor(() => document.querySelector('#edit').dataset.mode === 'source' && document.querySelector('#edit .cm-content')?.getAttribute('contenteditable') === 'true', 'Untitled editor is not ready');
+      document.querySelector('#edit .cm-content').focus();`),
+    { paste: "![Untitled](assets/pixel.png)" },
+    evaluate(`await waitFor(() => editorText().includes('assets/pixel.png'), 'Untitled image source was not entered');
+      window.simplemd.command('mode-read');
+      await waitFor(() => document.querySelector('#doc img[alt="Untitled"]'), 'Untitled image was not displayed');
+      assert(!document.querySelector('#doc img[alt="Untitled"]').hasAttribute('src'), 'Untitled image resolves against the app');`),
+    { noSavePrompt: true },
+  ]);
+  assert(fs.readFileSync(pdf).includes("/Subtype /Image"), "PDF did not contain a local image.");
+  const exported = fs.readFileSync(html, "utf8");
+  assert(exported.includes("data:image/png;base64," + png.toString("base64")), "HTML did not embed the local images.");
+  assert(!exported.includes("file:"), "HTML export retained a local file URL.");
+  assert.equal(fs.readFileSync(file, "utf8"), source);
+});
+
+await test("document-resource-remote", async () => {
+  const name = "document-resource-remote";
+  const hits = new Set<string>();
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch(request) {
+      hits.add(new URL(request.url).pathname);
+      return new Response(new Uint8Array(png), { headers: { "Content-Type": "image/png", "Cache-Control": "no-store" } });
+    },
+  });
+  try {
+    const roots = ["http://", "Http://", "HTTP://", "hTtP://", "http:/", "HTTP:/", "http:", "HTTP:", "http:///", "http:////"];
+    const text = roots.map((scheme, i) => {
+      const url = `${scheme}127.0.0.1:${server.port}/${i}.png`;
+      return i % 3 === 0 ? `![Remote ${i}](${url})`
+        : i % 3 === 1 ? `<img alt="Remote ${i}" src="${url}">`
+        : `<picture><source srcset="${url} 1x"><img alt="Remote ${i}"></picture>`;
+    }).join("\n\n");
+    const file = fixture(`${name}/note.md`, text);
+    const html = path.join(root, name, "offline.html");
+    const pdf = path.join(root, name, "offline.pdf");
+    await launch(name + "-off", file, [evaluate(`
+      await waitFor(() => document.querySelectorAll('#doc img').length === ${roots.length}, 'Remote fixtures did not render');
+      assert(!document.querySelector('#doc img[src], #doc source[srcset]'), 'A disabled remote resource retained a URL');
+    `), { pdf }, { html }], "read", undefined, 0, "source", {
+      prepare: profile => fs.writeFileSync(path.join(profile, "config"), "remote-images = false\n"),
+    });
+    assert.equal(hits.size, 0, "A remote request reached the server with remote images off.");
+    assert(!fs.readFileSync(html, "utf8").includes("127.0.0.1"), "Offline HTML export retained a remote resource.");
+    await launch(name + "-on", file, [evaluate(`
+      await waitFor(() => {
+        const images = [...document.querySelectorAll('#doc img')];
+        return images.length === ${roots.length} && images.every(image => image.naturalWidth === 1);
+      }, 'One or more enabled remote spellings did not load');
+    `)]);
+    assert.equal(hits.size, roots.length, "One or more remote URLs never reached the server.");
+  } finally { server.stop(true); }
+});
+
 await test("security-export", async () => {
   const file = fixture("security-export/project/note.md", '# Export containment\n\n[Local](next.md)\n\n<picture><source srcset="pixel.png 1x"><img src="pixel.png"></picture>\n\n![Missing](missing.png)\n\n![Unsupported](image.tiff)\n\n![Escape](escape.png)\n');
   const dir = path.dirname(file);
