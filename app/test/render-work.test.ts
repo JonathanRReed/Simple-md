@@ -2,15 +2,16 @@ import { expect, test } from "bun:test";
 import { cacheBudget } from "../src/main/cache-budget";
 import { releaseDocument, renderBlocks, renderWork } from "../src/main/markdown";
 
-// The render bench document: 6000 sections, 24000 blocks, 6000 fences, about 2 MB.
-// Its rendered blocks need more than the whole evictable budget.
+// The shape of the render bench document: 6000 sections, 24000 blocks, 6000 fences, about 2 MB.
+// Its rendered blocks need more than the whole evictable budget. The wording is its own, so
+// no other test file in this process has cached any of its blocks.
 function benchDocument(): string {
   const parts: string[] = [];
   for (let i = 0; i < 6000; i++) {
     parts.push(
-      `## Section ${i}\n\nSome *text* with \`code\` and a [link](http://x.com/${i}). ` +
+      `## Work section ${i}\n\nSome *text* with \`code\` and a [link](http://work.example/${i}). ` +
         "lorem ipsum ".repeat(20) +
-        `\n\n- item a\n- item b\n\n\`\`\`ts\nconst x${i} = ${i}\n\`\`\`\n`,
+        `\n\n- work item a\n- work item b\n\n\`\`\`ts\nconst work${i} = ${i}\n\`\`\`\n`,
     );
   }
   return parts.join("\n");
@@ -88,7 +89,7 @@ test("an unchanged render does no block or highlight work and one edit renders o
   expect(await work(() => renderBlocks(text, file))).toEqual({ blocksRendered: 0, fencesHighlighted: 0 });
   // Fingerprints stay with the cached blocks. They are not hashed again for an unchanged block.
   expect(renderWork().fingerprintsHashed).toBe(fingerprints);
-  expect(await work(() => renderBlocks(text.replace("## Section 3000", "## Section 3000 edited"), file))).toEqual({ blocksRendered: 1, fencesHighlighted: 0 });
+  expect(await work(() => renderBlocks(text.replace("## Work section 3000", "## Work section 3000 edited"), file))).toEqual({ blocksRendered: 1, fencesHighlighted: 0 });
   expect(await work(() => renderBlocks(text, file))).toEqual({ blocksRendered: 0, fencesHighlighted: 0 });
   releaseDocument(file);
   releaseDocument("/tmp/render-work/other.md");

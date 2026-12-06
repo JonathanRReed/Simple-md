@@ -3,7 +3,7 @@ import type { ProseCounts } from "../shared/prose-count-result.js";
 import type { SourceSelection } from "../renderer/source-edit.js";
 import type { BlockChanges } from "../shared/change-highlights.js";
 import { IncrementalBlocks } from "./incremental-blocks.js";
-import { blockDelta, type BlockDelta } from "../shared/block-delta.js";
+import { resyncDelta, type BlockDelta } from "../shared/block-delta.js";
 import { BlockStreams } from "./block-stream.js";
 import type { BlockUpdate } from "../shared/block-update.js";
 import { type RenderedHtml } from "../shared/render-tree.js";
@@ -15,7 +15,8 @@ import { releaseDocument, renderFragment, type RenderedBlocks } from "./markdown
 export type RenderCommand =
   | { kind: "counts"; documentId: number; revision: number; text: string; selection?: SourceSelection; mdx: boolean; selectedText?: string }
   | { kind: "changes"; before: string; text: string; filePath: string | null; baselineKey: string }
-  | { kind: "blocks"; text: string; filePath: string | null; mdx?: boolean; known?: { key: string; fingerprint?: string }[] }
+  // `generation` names the reply the sender last applied. Without it, `known` lists the blocks it holds.
+  | { kind: "blocks"; text: string; filePath: string | null; mdx?: boolean; generation?: number; known?: { key: string; fingerprint?: string }[] }
   | { kind: "fragment"; text: string; baseDir: string | undefined }
   | { kind: "mdx-ranges"; text: string }
   | { kind: "stream-start"; text: string; filePath: string | null }
@@ -29,7 +30,7 @@ export type RenderResponse =
   | { id: number; kind: "counts"; value: ProseCounts }
   | { id: number; kind: "changes"; value: BlockChanges }
   | { id: number; kind: "blocks"; value: RenderedBlocks }
-  | { id: number; kind: "blocks-delta"; value: BlockDelta }
+  | { id: number; kind: "blocks-delta"; value: BlockDelta; generation: number }
   | { id: number; kind: "fragment"; value: RenderedHtml }
   | { id: number; kind: "mdx-ranges"; value: MdxResult }
   | { id: number; kind: "stream-next"; value: BlockUpdate }
@@ -42,7 +43,8 @@ let countProse: ReturnType<typeof import("../shared/prose-count.js").createProse
 const port = parentPort;
 if (!port) throw new Error("The render worker requires a parent port");
 
-let incremental: { filePath: string | null; mdx: boolean; blocks: IncrementalBlocks } | undefined;
+let incremental: { filePath: string | null; mdx: boolean; blocks: IncrementalBlocks; generation?: number } | undefined;
+let generations = 0;
 const streams = new BlockStreams((text, filePath, result) => {
   incremental = { filePath, mdx: /\.mdx$/i.test(filePath ?? ""), blocks: new IncrementalBlocks() };
   incremental.blocks.seed(text, result);
@@ -76,10 +78,12 @@ port.on("message", async (request: RenderRequest) => {
       case "blocks": {
         const mdx = request.mdx ?? /\.mdx$/i.test(request.filePath ?? "");
         if (!incremental || incremental.filePath !== request.filePath || incremental.mdx !== mdx) incremental = { filePath: request.filePath, mdx, blocks: new IncrementalBlocks() };
-        const { result } = await incremental.blocks.render(request.text, request.filePath, mdx);
-        const known = new Map(request.known?.map(block => [block.key, block.fingerprint]));
-        const delta = blockDelta(result.blocks.filter(block => block.fingerprint !== undefined && known.get(block.key) === block.fingerprint), result);
-        response = { id: request.id, kind: "blocks-delta", value: delta };
+        const { result, delta } = await incremental.blocks.render(request.text, request.filePath, mdx);
+        // The delta is against this thread's previous render. It fits a sender that holds exactly
+        // that render. Any other sender gets every placement and the blocks it does not list.
+        const synced = request.generation !== undefined && request.generation === incremental.generation;
+        incremental.generation = ++generations;
+        response = { id: request.id, kind: "blocks-delta", generation: incremental.generation, value: synced ? delta : request.known ? resyncDelta(request.known, result) : { ...resyncDelta([], result), reset: true } };
         break;
       }
       case "fragment":

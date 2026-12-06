@@ -29,7 +29,7 @@ function isResponse(value: unknown): value is RenderResponse {
   if (!("value" in value)) return false;
   if (value.kind === "counts") return isProseCounts(value.value);
   if (value.kind === "changes") return isBlockChanges(value.value);
-  if (value.kind === "blocks-delta") return isBlockDelta(value.value);
+  if (value.kind === "blocks-delta") return isBlockDelta(value.value) && "generation" in value && typeof value.generation === "number" && Number.isSafeInteger(value.generation);
   if (value.kind === "stream-next") return isBlockUpdate(value.value);
   if (value.kind === "mdx-ranges") return isMdxResult(value.value);
   if (value.kind === "fragment") return isRenderedHtml(value.value);
@@ -45,6 +45,8 @@ export class RenderClient {
   private completion: { stream: number; blocks: RenderedBlocks["blocks"]; done: (blocks: RenderedBlocks["blocks"]) => void } | undefined;
   private retainedBlocks: RenderedBlocks["blocks"] = [];
   private retainedPath: string | null | undefined;
+  // Set while the retained blocks are exactly the worker's last reply, so it can send only what changed since.
+  private retainedGeneration: number | undefined;
   private sequence = 0;
   private active: Pending | undefined;
   private foreground: Pending[] = [];
@@ -193,6 +195,7 @@ export class RenderClient {
             try {
               const result = applyBlockDelta(this.retainedBlocks, validResponse.value);
               this.retainedBlocks = result.blocks;
+              this.retainedGeneration = validResponse.generation;
               if (this.active.request.kind === "blocks") this.retainedPath = this.active.request.filePath;
               validResponse = { id: validResponse.id, kind: "blocks", value: result };
             } catch (error) {
@@ -203,14 +206,19 @@ export class RenderClient {
           if (this.active.request.kind === "stream-start" && validResponse.kind === "blocks") {
             this.retainedBlocks = validResponse.value.blocks;
             this.retainedPath = this.active.request.filePath;
+            this.retainedGeneration = undefined;
           }
           // Requests run in order, so no reply for this document can still be pending here.
           if (this.active.request.kind === "release" && validResponse.kind === "release" && this.retainedPath === this.active.request.filePath) {
             this.retainedBlocks = [];
             this.retainedPath = undefined;
+            this.retainedGeneration = undefined;
             this.deferredSource = undefined;
           }
-          if (validResponse.kind === "stream-next") this.retainedBlocks = applyBlockUpdate(this.retainedBlocks, validResponse.value);
+          if (validResponse.kind === "stream-next" && validResponse.value.kind !== "done") {
+            this.retainedBlocks = applyBlockUpdate(this.retainedBlocks, validResponse.value);
+            this.retainedGeneration = undefined;
+          }
           clearTimeout(this.timer);
           const active = this.active;
           this.active = undefined;
@@ -228,9 +236,9 @@ export class RenderClient {
       this.worker.ref();
       this.timer = setTimeout(() => this.fail(new Error("Render worker request timed out")), this.timeoutMs);
       perfMark("worker-dispatch", { requestId: pending.request.id });
-      this.worker.postMessage(pending.request.kind === "blocks"
-        ? { ...pending.request, known: this.retainedBlocks.map(({ key, fingerprint }) => ({ key, fingerprint })) }
-        : pending.request);
+      this.worker.postMessage(pending.request.kind !== "blocks" ? pending.request
+        : this.retainedGeneration !== undefined ? { ...pending.request, generation: this.retainedGeneration }
+        : { ...pending.request, known: this.retainedBlocks.map(({ key, fingerprint }) => ({ key, fingerprint })) });
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error(String(error)));
     }
@@ -242,6 +250,7 @@ export class RenderClient {
     this.worker = undefined;
     this.retainedBlocks = [];
     this.retainedPath = undefined;
+    this.retainedGeneration = undefined;
     this.deferredSource = undefined;
     this.completion = undefined;
     this.active?.reject(error);
