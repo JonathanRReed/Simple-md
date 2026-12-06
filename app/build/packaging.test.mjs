@@ -277,7 +277,7 @@ test("Linux CLI hooks retain builder launcher and sandbox setup and clean their 
 
 test("release CLI contains no test-only environment overrides", () => {
   const binary = readFileSync(currentNativePlan().cliBinary);
-  for (const name of ["SMD_CLI_RUNTIME", "SMD_CLI_APP", "SMD_CLI_APP_ROOT"]) expect(binary.includes(Buffer.from(name))).toBe(false);
+  for (const name of ["SMD_CLI_RUNTIME", "SMD_CLI_APP", "SMD_CLI_APP_ROOT", "SMD_CLI_STARTUP_MS"]) expect(binary.includes(Buffer.from(name))).toBe(false);
 });
 
 describe("Windows preview packaging", () => {
@@ -390,4 +390,27 @@ test("macOS ships the arm64 default-app helper built with Command Line Tools", (
   expect(helper).toContain('--query');
   expect(helper).toContain('supported.contains(type.identifier) && type.isDeclared');
   expect(helper).toContain('extensions.contains(ext) && type.isDynamic');
+});
+
+test.skipIf(process.platform !== "linux")("Linux CLI hooks preserve a foreign command and manage their own link", () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "smd-deb-hook-"));
+  const command = path.join(directory, "simplemd");
+  const target = "/opt/SimpleMD/resources/native/simplemd";
+  const hook = name => {
+    const script = readFileSync(path.join(appDir, "build", `linux-after-${name}.sh`), "utf8")
+      .replaceAll("/usr/bin/simplemd", command);
+    return spawnSync("sh", ["-c", script], { encoding: "utf8" });
+  };
+  try {
+    writeFileSync(command, "foreign");
+    expect(hook("install").status).toBe(0);
+    expect(hook("remove").status).toBe(0);
+    expect(readFileSync(command, "utf8")).toBe("foreign");
+    rmSync(command);
+    expect(hook("install").status).toBe(0);
+    expect(spawnSync("readlink", [command], { encoding: "utf8" }).stdout.trim()).toBe(target);
+    expect(hook("install").status).toBe(0);
+    expect(hook("remove").status).toBe(0);
+    expect(spawnSync("readlink", [command], { encoding: "utf8" }).status).not.toBe(0);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });

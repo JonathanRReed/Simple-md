@@ -1,12 +1,15 @@
-use std::io;
+use std::{io, path::Path};
 
-pub fn run(source: &str, target: &str) -> io::Result<()> {
+pub fn run(source: &Path, target: &Path) -> io::Result<()> {
     copy(source, target)
 }
 
 #[cfg(target_os = "macos")]
-fn copy(source: &str, target: &str) -> io::Result<()> {
-    use std::ffi::{CString, c_char, c_int, c_void};
+fn copy(source: &Path, target: &Path) -> io::Result<()> {
+    use std::{
+        ffi::{CString, c_char, c_int, c_void},
+        os::unix::ffi::OsStrExt,
+    };
     unsafe extern "C" {
         fn copyfile(
             source: *const c_char,
@@ -15,8 +18,8 @@ fn copy(source: &str, target: &str) -> io::Result<()> {
             flags: u32,
         ) -> c_int;
     }
-    let source = CString::new(source)?;
-    let target = CString::new(target)?;
+    let source = CString::new(source.as_os_str().as_bytes())?;
+    let target = CString::new(target.as_os_str().as_bytes())?;
     // COPYFILE_ACL | COPYFILE_XATTR | COPYFILE_NOFOLLOW.
     // Copy only ACLs and xattrs to the caller's temp file, never data or BSD flags.
     let result = unsafe {
@@ -35,7 +38,7 @@ fn copy(source: &str, target: &str) -> io::Result<()> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn copy(_source: &str, _target: &str) -> io::Result<()> {
+fn copy(_source: &Path, _target: &Path) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "macOS metadata copy only",

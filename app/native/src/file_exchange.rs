@@ -1,7 +1,7 @@
 use std::{io, path::Path};
 
 #[cfg(unix)]
-pub fn sync_file(path: &str) -> io::Result<()> {
+pub fn sync_file(path: &Path) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     let file = std::fs::File::open(path)?;
     // Match the app's fsync, rather than Rust's stronger macOS F_FULLFSYNC.
@@ -13,7 +13,7 @@ pub fn sync_file(path: &str) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-pub fn sync_file(path: &str) -> io::Result<()> {
+pub fn sync_file(path: &Path) -> io::Result<()> {
     std::fs::File::open(path)?.sync_all()
 }
 
@@ -74,8 +74,8 @@ mod tests {
         let target = dir.join("target.md");
         std::fs::write(&source, b"new\r\n").unwrap();
         std::fs::write(&target, b"old").unwrap();
-        sync_file(source.to_str().unwrap()).unwrap();
-        assert!(sync_file(dir.join("missing").to_str().unwrap()).is_err());
+        sync_file(&source).unwrap();
+        assert!(sync_file(&dir.join("missing")).is_err());
         exchange(&source, &target).unwrap();
         assert_eq!(std::fs::read(&source).unwrap(), b"old");
         assert_eq!(std::fs::read(&target).unwrap(), b"new\r\n");
