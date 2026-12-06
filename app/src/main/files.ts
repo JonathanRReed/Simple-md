@@ -236,16 +236,19 @@ async function keepForRecovery(tmp: string, target: string): Promise<string> {
   return renameNoReplace(tmp, recovery).then(() => recovery, () => tmp);
 }
 
+// Events carry the name as the volume stores it, which can differ from the opened path in case and Unicode form.
+const foldName = (name: string) => name.normalize("NFC").toLowerCase();
+
 export function watchDocument(file: string, changed: () => void, delay = 80): { close(): void } {
   const targets = new Set([path.resolve(file)]);
   try {
-    targets.add(fs.realpathSync(file));
+    targets.add(fs.realpathSync.native(file));
   } catch {
     // The directory watcher also handles a file recreated after deletion.
   }
   let timer: NodeJS.Timeout | undefined;
   const watchers = [...targets].map((target) => fs.watch(path.dirname(target), (_event, name) => {
-    if (name !== null && String(name) !== path.basename(target)) return;
+    if (name !== null && foldName(String(name)) !== foldName(path.basename(target))) return;
     clearTimeout(timer);
     timer = setTimeout(changed, delay);
   }));
