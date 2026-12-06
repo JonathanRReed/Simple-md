@@ -1,5 +1,5 @@
 import { inlineMath } from "../shared/github-math.js";
-import { referenceContext } from "./reference-context.js";
+import { advanceLiveContext, referenceContext, referenceDestination } from "./reference-context.js";
 import { cellSourceOffset } from "./tables.js";
 import { getMdxRanges, isInMdxRange, setMdxRanges } from "./mdx-syntax.js";
 import { type RenderedHtml } from "../shared/render-tree.js";
@@ -330,18 +330,51 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
           }
           const marks = node.getChildren("LinkMark");
           const url = node.getChild("URL");
-          if (marks.length < 4 || !url) return;
-          const open = marks[0]!;
-          const close = marks[1]!;
-          const rawHref = doc.sliceString(url.from, url.to);
-          const href = rawHref.startsWith("<") && rawHref.endsWith(">") ? rawHref.slice(1, -1) : rawHref;
-          if (touches(from, to)) {
+          const open = marks[0], close = marks[1];
+          if (!open || !close) return;
+          let href: string;
+          if (marks.length >= 4 && url) {
+            const rawHref = doc.sliceString(url.from, url.to);
+            href = rawHref.startsWith("<") && rawHref.endsWith(">") ? rawHref.slice(1, -1) : rawHref;
+          } else {
+            if (marks.length !== 2 || url) return;
+            const label = node.getChild("LinkLabel"), text = doc.sliceString(open.to, close.from);
+            if (!label && text.startsWith("^") && text.length > 1) {
+              // A footnote reference or the label of its note. Lezer has no footnote node.
+              out.push(Decoration.mark({ class: "cm-footnote-ref", attributes: { "data-footnote": text.slice(1) } }).range(from, to));
+              return false;
+            }
+            // Brackets are a link only when the document defines the label.
+            const defined = referenceDestination(state, tree, label && label.to - label.from > 2 ? doc.sliceString(label.from + 1, label.to - 1) : text);
+            if (defined === null) return;
+            href = defined;
+          }
+          // An empty label has nothing to show once its syntax hides, and a mark may not be empty.
+          if (touches(from, to) || open.to === close.from) {
             out.push(Decoration.mark({ class: "cm-link-source" }).range(from, to));
             return;
           }
           out.push(hide.range(open.from, open.to));
           out.push(Decoration.mark({ class: "cm-link", attributes: { "data-href": href, title: href } }).range(open.to, close.from));
           out.push(hide.range(close.from, to));
+          // Keep going: emphasis and code inside the label are styled like anywhere else.
+          return;
+        }
+        case "Autolink": {
+          const url = node.getChild("URL");
+          if (!url || url.from === url.to) return false;
+          const target = doc.sliceString(url.from, url.to);
+          const href = /^[a-z][a-z0-9+.-]*:/i.test(target) ? target : target.includes("@") ? "mailto:" + target : target;
+          if (!touches(from, to)) { out.push(hide.range(from, url.from)); out.push(hide.range(url.to, to)); }
+          out.push(Decoration.mark({ class: "cm-link", attributes: { "data-href": href, title: href } }).range(url.from, url.to));
+          return false;
+        }
+        case "URL": {
+          // A bare URL in prose. Destinations inside links, images and definitions never reach this case as links.
+          if (from === to || /^(?:Link|Image|LinkReference|Autolink)$/.test(node.parent?.name ?? "")) return false;
+          const target = doc.sliceString(from, to);
+          const href = /^[a-z][a-z0-9+.-]*:/i.test(target) ? target : target.includes("@") && !target.startsWith("www.") ? "mailto:" + target : "http://" + target;
+          out.push(Decoration.mark({ class: "cm-link", attributes: { "data-href": href, title: href } }).range(from, to));
           return false;
         }
         case "Image": {
@@ -417,6 +450,16 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
           }
           return false;
         }
+        case "CodeBlock": {
+          // Indented code has no fence to hide and no language. Give its lines the code look.
+          blocked.push([from, to]);
+          const last = doc.lineAt(to).number;
+          linesOf(from, to, (lf, i) => {
+            const n = doc.lineAt(lf).number;
+            out.push(lineDeco(`cm-codeblock${i === 0 ? " cm-codeblock-first" : ""}${n === last ? " cm-codeblock-last" : ""}`).range(lf));
+          });
+          return false;
+        }
         case "HTMLBlock":
         case "CommentBlock": {
           linesOf(from, to, (lf) => out.push(lineDeco("cm-html").range(lf)));
@@ -439,8 +482,21 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
     } else block(range.from, range.to, "math", doc.sliceString(range.from, range.to));
   }
 
+  const inCode = (pos: number) => {
+    for (let inner: SyntaxNode | null = tree.resolveInner(pos, 1); inner; inner = inner.parent) {
+      if (["InlineCode", "FencedCode", "CodeBlock", "URL", "HTMLTag", "HTMLBlock"].includes(inner.name)) return true;
+    }
+    return false;
+  };
   for (let n = doc.lineAt(scope.from).number; n <= doc.lineAt(scope.to).number; n++) {
     const line = doc.line(n);
+    // GitHub strikes text between single tildes. The parser only knows the double form.
+    if (line.text.includes("~") && !inBlocked(line.from)) for (const m of line.text.matchAll(/(?<![~\\])~(?![~\s])([^~\n]*?)(?<![\s~])~(?!~)/g)) {
+      const from = line.from + m.index, to = from + m[0].length;
+      if (isInMdxRange(state, from) || blocked.some(([a, b]) => a < to && b > from) || inCode(from) || inCode(to - 1)) continue;
+      out.push(Decoration.mark({ class: "cm-strike" }).range(from, to));
+      if (!touches(from, to)) { out.push(hide.range(from, from + 1)); out.push(hide.range(to - 1, to)); }
+    }
     if (!line.text.includes("$") || inBlocked(line.from)) continue;
     for (const m of inlineMath(line.text)) {
       const from = line.from + m.from;
@@ -499,6 +555,8 @@ export function liveDecorationField(host: LiveHost) {
       // Keep delimiter positions current while parsing is incomplete or Live is
       // suspended. A missing tree forces a fresh visible set when it recovers.
       if (!tree) return { ...value, decorations: Decoration.none, tree, viewport, markers, math: [] };
+      // Before anything asks for the new context: carry the old one across the edit.
+      if (tr.docChanged && value.tree) advanceLiveContext(tr.startState, value.tree, tr.state, tree, tr.changes);
       const fmEnd = frontmatterEnd(tr.state.doc.sliceString(0, 4000));
       const math = tr.docChanged || mdxChanged || tree !== value.tree ? displayMath(tr.state, tree, markers, fmEnd) : value.math;
       const scope = expandRegion(tr.state, tree, viewport, math);
@@ -608,7 +666,21 @@ export function liveExtension(host: LiveHost): Extension {
   });
 
   const linkClicks = EditorView.domEventHandlers({
-    click(event) {
+    click(event, view) {
+      const note = (event.target as HTMLElement).closest<HTMLElement>(".cm-footnote-ref");
+      if (note?.dataset.footnote && (event.metaKey || event.ctrlKey)) {
+        // Jump between a reference and its note. The note is the line that starts with the label and a colon.
+        const marker = `[^${note.dataset.footnote}]`, here = view.state.doc.lineAt(view.posAtDOM(note));
+        const isNote = (text: string) => new RegExp(`^ {0,3}${marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:`).test(text);
+        for (let n = 1; n <= view.state.doc.lines; n++) {
+          const line = n === here.number ? null : view.state.doc.line(n), at = line?.text.indexOf(marker) ?? -1;
+          if (!line || at < 0 || isNote(line.text) === isNote(here.text)) continue;
+          event.preventDefault();
+          view.dispatch({ selection: { anchor: line.from + at + marker.length }, scrollIntoView: true });
+          return true;
+        }
+        return false;
+      }
       const link = (event.target as HTMLElement).closest<HTMLElement>(".cm-link");
       const href = link?.dataset.href;
       if (!href) return false;
@@ -620,7 +692,10 @@ export function liveExtension(host: LiveHost): Extension {
     },
   });
 
-  return [field, viewport, linkClicks];
+  const theme = EditorView.baseTheme({
+    ".cm-footnote-ref": { color: "var(--accent)", fontSize: "0.85em", cursor: "pointer" },
+  });
+  return [field, viewport, linkClicks, theme];
 }
 
 export type { SyntaxNode };

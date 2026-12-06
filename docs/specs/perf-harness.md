@@ -57,6 +57,12 @@ Memory uses the medium fixture in Live mode. After five seconds, record 30 obser
 
 Typing runs also cover burst input, selection movement, backspace, undo, paste and IME composition, and they verify the final saved bytes.
 
+### Typing CPU receipt
+
+The typing gate measures input to paint with an 8 ms resolution, and `typing-100k.md` is 25 plain paragraphs. Neither can show editor work that grows with the amount of Markdown syntax. `bun scripts/perf-typing-cpu.ts` (from `app/`) fills that gap without a GUI. It types into `typing-100k.md` and into a README-shaped 100k document (`typingDenseFixture()` in `scripts/perf-fixtures.ts`: a heading, emphasis, code, a link, bold, a footnote and a list in every section) at the top, middle and end, and writes `.audit/typing-cpu.json`.
+
+For each case it records, in microseconds per typed character, the median and p95 of three state pipelines interleaved in one process: CodeMirror with Markdown and history only (the floor), the fields every mode has, and Live. It also records two counts that do not depend on machine load: the syntax nodes Live enters per key, and whole-document tree walks per key. This receipt is a diagnostic. It is not a gate, and the dense fixture is not part of `perfFixtures()`, so no existing gate changes.
+
 ## Where gates run
 
 - Set `SMD_MAX_GUI_LOAD=12` to admit each performance Electron process only when macOS reports a lower one-minute load. Smoke and CLI runs accept the same opt-in guard, using `20`. It reads `sysctl -n vm.loadavg` and waits 60 seconds between checks while the host exceeds the limit. Admission happens before the timed region.

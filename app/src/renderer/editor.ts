@@ -1,13 +1,13 @@
 import { livePreviewOff } from "../shared/live-preview.js";
 import { inlineTransaction, type FormatKind } from "./inline-commands.js";
 export type { FormatKind } from "./inline-commands.js";
-import { writingDefaultKeymap } from "./editor-bindings.js";
+import { listKeymap, markdownEditingKeymap, wrapSelectionInput, writingDefaultKeymap } from "./editor-bindings.js";
 import { blockEdit, type BlockCommand } from "./block-commands.js";
 import { tableEdit, type TableCommand } from "./table-source.js";
 import { sourceTransaction, sourceSelection, sourcePosition } from "./source-transaction.js";
 import { writingFolding, runFold, type FoldCommand } from "./folding.js";
 import { insertSource, type SourceSelection } from "./source-edit.js";
-import { canPasteLink } from "./paste-context.js";
+import { pasteLink } from "./paste-context.js";
 import { deriveOutline, type OutlineItem } from "./outline-model.js";
 import type { SourceAnchor } from "./scroll-sync.js";
 import { changeMarks, setChangeMarks } from "./change-marks.js";
@@ -25,7 +25,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
 import { bracketMatching, ensureSyntaxTree, syntaxTree, indentOnInput, syntaxHighlighting } from "@codemirror/language";
 import { SearchQuery, getSearchQuery, setSearchQuery, openSearchPanel, search, searchKeymap, findNext, findPrevious, gotoLine } from "@codemirror/search";
-import { Compartment, EditorState, Transaction } from "@codemirror/state";
+import { Compartment, EditorState, Prec, Transaction } from "@codemirror/state";
 import { EditorView, drawSelection, dropCursor, keymap } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { type EditMode } from "../shared/types.js";
@@ -148,15 +148,17 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         indentOnInput(),
         bracketMatching(),
         closeBrackets(),
+        wrapSelectionInput,
         EditorState.allowMultipleSelections.of(true),
         search({ top: true }),
-        ...(!gitCommit ? [markdown({ base: markdownLanguage, codeLanguages: languages, pasteURLAsLink: false, htmlTagLanguage: html({ autoCloseTags: false, matchClosingTags: false }) }), syntaxHighlighting(classHighlighter)] : []),
+        ...(!gitCommit ? [markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false, pasteURLAsLink: false, htmlTagLanguage: html({ autoCloseTags: false, matchClosingTags: false }) }), markdownEditingKeymap, syntaxHighlighting(classHighlighter)] : []),
         ...(opts.mdx ? [mdxSyntax(editorMdxRanges(opts.text, opts.mdx))] : []),
         frontmatterExtension,
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ "aria-label": "Document", spellcheck: "true", autocapitalize: "sentences" }),
         keymap.of([...closeBracketsKeymap, ...writingDefaultKeymap, ...historyKeymap, ...searchKeymap.filter(binding => binding.key !== "Mod-f" && binding.key !== "Mod-g" && binding.key !== "Mod-Shift-g" && binding.key !== "Mod-Alt-g"), indentWithTab]),
         tableKeymap,
+        listKeymap,
         writingFolding,
         edgeScrollSlot.of([]),
         vimSlot.of([]),
@@ -229,15 +231,11 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
               void importImages(images, null);
               return true;
             }
-            const text = data.getData("text/plain").trim();
-            const sel = v.state.selection.main;
-            if (canPasteLink(v.state) && /^https?:\/\/\S+$/.test(text)) {
-              event.preventDefault();
-              const label = v.state.sliceDoc(sel.from, sel.to);
-              v.dispatch({ changes: { from: sel.from, to: sel.to, insert: `[${label}](${text})` }, userEvent: "input.paste" });
-              return true;
-            }
-            return false;
+            const link = pasteLink(v.state, data.getData("text/plain").trim());
+            if (!link) return false;
+            event.preventDefault();
+            v.dispatch(link);
+            return true;
           },
           drop(event, v) {
             if (v.state.readOnly) return false;
@@ -303,8 +301,16 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
       view.dispatch({ effects: vimSlot.reconfigure([]) });
       return;
     }
-    void import("@replit/codemirror-vim").then(({ vim }) => {
-      if (!destroyed && seq === vimSeq) view.dispatch({ effects: vimSlot.reconfigure(vim()) });
+    void import("@replit/codemirror-vim").then(({ vim, getCM }) => {
+      // Vim reads keys in a DOM handler. Without the highest precedence the editor keymaps answer first,
+      // and normal-mode Enter, Backspace and the macOS Control keys edit the file. Keys Vim leaves
+      // unmapped outside insert mode (Tab, Control-K) must not fall through to those keymaps either.
+      const guard = EditorView.domEventHandlers({ keydown(event, v) {
+        const state = getCM(v)?.state.vim;
+        if (!state || state.insertMode || event.metaKey || event.altKey || event.isComposing) return false;
+        return ["Enter", "Backspace", "Delete", "Tab"].includes(event.key) || /Mac/.test(navigator.platform) && event.ctrlKey && event.key.length === 1;
+      } });
+      if (!destroyed && seq === vimSeq) view.dispatch({ effects: vimSlot.reconfigure(Prec.highest([vim(), guard])) });
     });
   }
   if (vimOn) configureVim(true);

@@ -1,5 +1,6 @@
 import { ChangeSet, EditorSelection, type EditorState, type TransactionSpec } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
+import { labelEscapes } from "./paste-context.js";
 
 export type FormatKind = "bold" | "italic" | "code" | "strike" | "link";
 const marks: Record<Exclude<FormatKind, "link">, string> = { bold: "**", italic: "*", code: "`", strike: "~~" };
@@ -13,10 +14,39 @@ export function inlineTransaction(state: EditorState, kind: FormatKind): Transac
     while (to > from && state.sliceDoc(to - 1, to) === "\n") to--;
     if (!range.empty && to === from) return { changes: [], range };
     if (kind === "link") {
-      const url = from + (to - from) + 3;
-      return { changes: [{ from, insert: "[" }, { from: to, insert: "](url)" }], range: EditorSelection.range(url, url + 3) };
+      // A bracket with no partner would end the label early.
+      const escapes = labelEscapes(state.sliceDoc(from, to)), inside = escapes.filter(at => at < to - from);
+      const url = to + 1 + escapes.length + 2;
+      return { changes: [{ from, insert: "[" }, ...inside.map(at => ({ from: from + at, insert: "\\" })), { from: to, insert: (inside.length < escapes.length ? "\\" : "") + "](url)" }], range: EditorSelection.range(url, url + 3) };
     }
-    const mark = marks[kind], len = mark.length, text = state.sliceDoc(from, to);
+    const text = state.sliceDoc(from, to);
+    const run = (source: string, char: string, end: boolean) => { let n = 0; while (n < source.length && source[end ? source.length - 1 - n : n] === char) n++; return n; };
+    if (kind === "code") {
+      // A code span is closed by a run of the same length, so the fence must be longer than any run inside.
+      const outside = Math.min(run(state.sliceDoc(Math.max(0, from - 8), from), "`", true), run(state.sliceDoc(to, to + 8), "`", false));
+      const longest = (source: string) => Math.max(0, ...[...source.matchAll(/`+/g)].map(match => match[0].length));
+      const runs = (source: string, length: number) => [...source.matchAll(/`+/g)].some(match => match[0].length === length);
+      if (outside && run(state.sliceDoc(Math.max(0, from - 8), from), "`", true) === run(state.sliceDoc(to, to + 8), "`", false) && !runs(text, outside)) {
+        return { changes: [{ from: from - outside, to: from }, { from: to, to: to + outside }], range: EditorSelection.range(from - outside, to - outside) };
+      }
+      const wrapped = Math.min(run(text, "`", false), run(text, "`", true));
+      if (wrapped && text.length >= wrapped * 2 && !runs(text.slice(wrapped, text.length - wrapped), wrapped)) {
+        return { changes: [{ from, to: from + wrapped }, { from: to - wrapped, to }], range: EditorSelection.range(from, to - wrapped * 2) };
+      }
+      const fence = "`".repeat(longest(text) + 1);
+      const pad = text.startsWith("`") || text.endsWith("`") || text.length > 1 && text.startsWith(" ") && text.endsWith(" ") && text.trim() ? " " : "";
+      return { changes: [{ from, insert: fence + pad }, { from: to, insert: pad + fence }], range: EditorSelection.range(from + fence.length + pad.length, to + fence.length + pad.length) };
+    }
+    const mark = marks[kind], len = mark.length;
+    if (kind === "bold" || kind === "italic") {
+      // One asterisk is italic, two are bold and three are both. Count the run, so Italic on **bold** adds to it.
+      const has = (stars: number) => kind === "italic" ? stars % 2 === 1 : stars >= 2;
+      const outside = Math.min(3, run(state.sliceDoc(Math.max(0, from - 3), from), "*", true), run(state.sliceDoc(to, to + 3), "*", false));
+      if (has(outside)) return { changes: [{ from: from - len, to: from }, { from: to, to: to + len }], range: EditorSelection.range(from - len, to - len) };
+      const wrapped = Math.min(3, run(text, "*", false), run(text, "*", true));
+      if (text.length >= wrapped * 2 && has(wrapped)) return { changes: [{ from, to: from + len }, { from: to - len, to }], range: EditorSelection.range(from, to - len * 2) };
+      return { changes: [{ from, insert: mark }, { from: to, insert: mark }], range: EditorSelection.range(from + len, to + len) };
+    }
     if (state.sliceDoc(from - len, from) === mark && state.sliceDoc(to, to + len) === mark) {
       return { changes: [{ from: from - len, to: from }, { from: to, to: to + len }], range: EditorSelection.range(from - len, to - len) };
     }
