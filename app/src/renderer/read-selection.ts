@@ -1,3 +1,4 @@
+import { parseSrcset } from "../shared/url-resolver.js";
 import { sourceLines, type SourceSelection } from "./source-edit.js";
 
 /** A rendered selection copies the complete source blocks it intersects. */
@@ -51,4 +52,25 @@ export function selectedRenderedBlocks(root: HTMLElement, selection: Selection |
   for (const block of blocks) fragment.append(block.cloneNode(true));
   for (const control of fragment.querySelectorAll("button")) control.remove();
   return fragment;
+}
+
+/** Apply the standalone document rule for local URLs without embedding local image bytes. */
+export function stripClipboardFileUrls(root: HTMLElement): void {
+  const urls = ["href", "src", "longdesc", "cite", "action", "itemtype", "srcset"];
+  const local = (value: string) => /^file:/i.test(value.trim());
+  for (const element of root.querySelectorAll(urls.map(name => `[${name}]`).join(", "))) {
+    for (const name of urls) {
+      const value = element.getAttribute(name);
+      if (value === null) continue;
+      if (name !== "srcset") {
+        if (local(value)) element.removeAttribute(name);
+        continue;
+      }
+      const candidates = parseSrcset(value);
+      const portable = candidates.filter(candidate => !local(candidate.url));
+      if (portable.length === candidates.length) continue;
+      if (portable.length) element.setAttribute(name, portable.map(({ url, descriptor }) => descriptor ? `${url} ${descriptor}` : url).join(", "));
+      else element.removeAttribute(name);
+    }
+  }
 }

@@ -1,4 +1,4 @@
-import { readSearchRanges } from "./read-search.js";
+import { readMatchIndex, readSearchMatches, revealReadMatch, type ReadMatch } from "./read-search.js";
 import { enterPanel, exitChrome } from "./motion.js";
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -55,10 +55,12 @@ export interface PickerItem {
   title?: string;
   hint?: string;
   depth?: number;
+  current?: boolean;
+  copy?(): void;
   labelIndices?: readonly number[];
   parent?: string;
   parentIndices?: readonly number[];
-  run(otherPane?: boolean): void;
+  run(otherPane?: boolean, keyboard?: boolean): void;
 }
 
 /** In-order subsequence match, scored so tighter and earlier matches rank first. */
@@ -97,8 +99,11 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
   const root = $("picker");
   const input = $<HTMLInputElement>("picker-input");
   const list = $("picker-list");
+  const card = root.querySelector<HTMLElement>(".picker-card")!;
+  const background = [...document.body.children].filter((element): element is HTMLElement =>
+    element instanceof HTMLElement && element !== root && element.id !== "toast" && !element.inert);
   let shown: PickerItem[] = items;
-  let active = 0;
+  let active = Math.max(0, items.findIndex(item => item.current));
   let closed = false;
   let generation = 0;
   const scopes = document.createElement("button");
@@ -107,19 +112,25 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
     scopes.textContent = scope === "repo" ? "This repo" : "Everywhere";
     scopes.setAttribute("aria-label", `Search scope: ${scopes.textContent}`);
   };
-  if (search) { setScope(search.scope); input.before(scopes); }
-  function toggleScope(): void { if (search) { setScope(search.toggleScope()); render(); input.focus(); } }
+  if (search) {
+    setScope(search.scope);
+    scopes.setAttribute("aria-keyshortcuts", "Alt+T");
+    scopes.title = "Switch search scope (Alt+T)";
+    input.after(scopes);
+  }
+  function toggleScope(): void { if (search) { setScope(search.toggleScope()); render(); } }
   scopes.addEventListener("click", toggleScope);
 
   const close = (animate = true) => {
-    if (animate) exitChrome(root.querySelector<HTMLElement>(".picker-card")!);
+    if (animate) exitChrome(card);
     closed = true; generation++; scopes.remove();
     closePicker = undefined;
     pickerOpen = false;
     root.hidden = true; input.setAttribute("aria-expanded", "false");
     input.removeEventListener("input", render);
-    input.removeEventListener("keydown", onKey);
+    root.removeEventListener("keydown", onKey);
     root.removeEventListener("mousedown", onBackdrop);
+    for (const element of background) element.inert = false;
     onClose();
   };
 
@@ -161,6 +172,11 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
         const li = document.createElement("li");
         li.id = `picker-opt-${i}`;
         li.setAttribute("role", "option");
+        if (item.current) li.setAttribute("aria-current", "location");
+        if (item.copy) {
+          li.setAttribute("aria-keyshortcuts", "Alt+C");
+          li.title = "Alt+C to copy heading link";
+        }
         li.setAttribute("aria-selected", String(i === active));
         li.style.paddingInlineStart = `${14 + (item.depth ?? 0) * 14}px`;
         const label = document.createElement("span");
@@ -207,20 +223,37 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
     input.setAttribute("aria-activedescendant", shown.length ? `picker-opt-${active}` : "");
   }
 
-  function choose(i: number, otherPane = false): void {
+  function choose(i: number, otherPane = false, keyboard = false): void {
     const item = shown[i];
     if (!item) return;
     close();
-    item.run(otherPane);
+    item.run(otherPane, keyboard);
   }
 
   function onKey(e: KeyboardEvent): void {
     if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === "Tab" && search) { e.preventDefault(); e.stopPropagation(); toggleScope(); }
-    else if (e.key === "Escape") {
+    if (e.key === "Tab") {
+      e.preventDefault();
+      (search && document.activeElement === input ? scopes : input).focus();
+      return;
+    }
+    if (e.key === "Escape") {
       e.preventDefault(); e.stopPropagation();
       close();
-    } else if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
+      return;
+    }
+    if (search && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === "KeyT" || e.key.toLowerCase() === "t")) {
+      e.preventDefault(); e.stopPropagation();
+      toggleScope();
+      return;
+    }
+    if (e.target !== input) return;
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === "KeyC" || e.key.toLowerCase() === "c") && shown[active]?.copy) {
+      e.preventDefault();
+      shown[active]?.copy?.();
+      return;
+    }
+    if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
       e.preventDefault();
       active = Math.max(0, Math.min(shown.length - 1, active + 1));
       mark();
@@ -232,7 +265,7 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
       list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
     } else if (e.key === "Enter") {
       e.preventDefault();
-      choose(active, document.body.dataset.platform === "darwin" ? e.metaKey : e.ctrlKey);
+      choose(active, document.body.dataset.platform === "darwin" ? e.metaKey : e.ctrlKey, true);
     }
   }
 
@@ -249,9 +282,13 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
   input.setAttribute("aria-label", placeholder);
   input.setAttribute("aria-expanded", "true");
   root.hidden = false;
-  if (!replacing) enterPanel(root.querySelector<HTMLElement>(".picker-card")!);
+  card.setAttribute("role", "dialog");
+  card.setAttribute("aria-modal", "true");
+  card.setAttribute("aria-label", placeholder);
+  for (const element of background) element.inert = true;
+  if (!replacing) enterPanel(card);
   input.addEventListener("input", render);
-  input.addEventListener("keydown", onKey);
+  root.addEventListener("keydown", onKey);
   root.addEventListener("mousedown", onBackdrop);
   render();
   input.focus();
@@ -263,23 +300,35 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
 let closeFind: (() => void) | undefined;
 let findOpen = false;
 let moveFind: ((backwards: boolean) => void) | undefined;
-export function moveReadFind(backwards = false): boolean {
-  if (!moveFind) return false;
-  moveFind(backwards);
-  return true;
+let lastMatch: { scope: HTMLElement; documentId?: number; query: string; match: ReadMatch } | undefined;
+
+export function moveReadFind(scope: HTMLElement, backwards: boolean, documentId: number): void {
+  if (moveFind) { moveFind(backwards); return; }
+  const query = $<HTMLInputElement>("find-input").value;
+  if (!query) return;
+  const matches = readSearchMatches(scope, query);
+  const previous = lastMatch?.scope === scope && lastMatch.documentId === documentId && lastMatch.query === query ? lastMatch.match : undefined;
+  const index = readMatchIndex(matches, previous);
+  const match = (index < 0 ? (backwards ? matches.at(-1) : matches[0]) : matches[(index + (backwards ? -1 : 1) + matches.length) % matches.length]);
+  if (!match) { CSS.highlights.delete("read-current"); return; }
+  lastMatch = { scope, documentId, query, match };
+  CSS.highlights.set("read-current", new Highlight(match.range));
+  revealReadMatch(scope, match.range);
 }
 export const isFindOpen = () => findOpen;
 
 export function closeReadFind(): void {
   closeFind?.();
+  CSS.highlights.delete("read-current");
 }
 
 export function closeOverlays(): void {
   closePicker?.();
-  closeFind?.();
+  closeReadFind();
+  lastMatch = undefined;
 }
 
-export function openReadFind(scope: HTMLElement, onClose: () => void, text = ""): void {
+export function openReadFind(scope: HTMLElement, onClose: () => void, text = "", documentId?: number): void {
   closeFind?.();
   const restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
   const bar = $("findbar");
@@ -292,39 +341,41 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "")
   const next = $<HTMLButtonElement>("find-next");
   const closeButton = $("find-close");
   if (text) input.value = text;
-  let ranges: Range[] = [];
+  let matches: ReadMatch[] = [];
+  let refreshFrame = 0;
   let current = 0;
   findOpen = true;
   bar.hidden = false;
 
   function paint(scroll = true): void {
     const all = new Highlight();
-    for (const range of ranges) all.add(range);
+    for (const match of matches) all.add(match.range);
     CSS.highlights.set("read-matches", all);
-    const range = ranges[current];
-    CSS.highlights.set("read-current", new Highlight(...(range ? [range] : [])));
-    count.textContent = `${range ? current + 1 : 0} of ${ranges.length}`;
-    previous.disabled = next.disabled = !ranges.length;
-    if (range && scroll) {
-      let ancestor = range.startContainer.parentElement;
-      while (ancestor && scope.contains(ancestor)) {
-        if (ancestor instanceof HTMLDetailsElement) ancestor.open = true;
-        ancestor = ancestor.parentElement;
-      }
-      const scroller = scope.closest<HTMLElement>(".scroller");
-      const rect = range.getBoundingClientRect();
-      if (scroller) {
-        const bounds = scroller.getBoundingClientRect();
-        if (rect.top < bounds.top || rect.bottom > bounds.bottom) scroller.scrollTop += rect.top - bounds.top - bounds.height / 2;
-      }
-    }
+    const match = matches[current];
+    CSS.highlights.set("read-current", new Highlight(...(match ? [match.range] : [])));
+    count.textContent = `${match ? current + 1 : 0} of ${matches.length}`;
+    previous.disabled = next.disabled = !matches.length;
+    lastMatch = match ? { scope, documentId, query: input.value, match } : undefined;
+    if (match && scroll) revealReadMatch(scope, match.range);
   }
-  function search(): void { ranges = readSearchRanges(scope, input.value); current = 0; paint(); }
+  function refresh(reset: boolean): void {
+    cancelAnimationFrame(refreshFrame);
+    refreshFrame = 0;
+    const previous = reset ? undefined : matches[current];
+    matches = readSearchMatches(scope, input.value);
+    const index = readMatchIndex(matches, previous);
+    current = reset ? 0 : index >= 0 ? index : Math.min(current, Math.max(0, matches.length - 1));
+    paint(reset);
+  }
+  function search(): void { refresh(true); }
   function move(backwards = false): void {
-    current = (current + (backwards ? -1 : 1) + ranges.length) % (ranges.length || 1);
+    if (refreshFrame || observer.takeRecords().length) refresh(false);
+    current = (current + (backwards ? -1 : 1) + matches.length) % (matches.length || 1);
     paint();
   }
-  const observer = new MutationObserver(search);
+  const observer = new MutationObserver(() => {
+    if (!refreshFrame) refreshFrame = requestAnimationFrame(() => refresh(false));
+  });
   observer.observe(scope, { subtree: true, childList: true, characterData: true });
   const close = () => {
     closeFind = undefined;
@@ -333,6 +384,7 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "")
     bar.hidden = true;
     home.append(bar);
     observer.disconnect();
+    cancelAnimationFrame(refreshFrame);
     input.removeEventListener("keydown", onKey);
     input.removeEventListener("input", search);
     previous.removeEventListener("click", backwards);
@@ -341,7 +393,7 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "")
     CSS.highlights.delete("read-matches");
     CSS.highlights.delete("read-current");
     if (restoreFocus?.isConnected) restoreFocus.focus({ preventScroll: true });
-    onClose();
+    if (!restoreFocus || document.activeElement !== restoreFocus) onClose();
   };
   function onKey(e: KeyboardEvent): void {
     if (e.isComposing || e.keyCode === 229) return;

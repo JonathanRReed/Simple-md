@@ -23,7 +23,7 @@ contextBridge.exposeInMainWorld("simplemd", {
   readFindText: () => ipcRenderer.invoke("smd:find-read"),
   writeFindText: (text: string) => ipcRenderer.invoke("smd:find-write", text),
   onContextMenu: (cb: (context: import("./shared/native-context.js").NativeContext) => void) => on("smd:context-request", cb),
-  contextMenu: (context: import("./shared/native-context.js").NativeContext, id: DocumentId) => ipcRenderer.invoke("smd:context-menu", context, id),
+  contextMenu: (context: import("./shared/native-context.js").NativeContext, id: DocumentId, heading?: string) => ipcRenderer.invoke("smd:context-menu", context, id, heading),
   onLayout: (cb: (state: import("./shared/tab-layout.js").TabLayoutState) => void) => on("smd:layout", (state: import("./shared/tab-layout.js").TabLayoutState) => {
     const active = state.panes.find(p => p.paneId === state.activePane);
     if (active) activeDocumentId = active.documentId;
@@ -84,6 +84,7 @@ contextBridge.exposeInMainWorld("simplemd", {
   invokeMenu: (id: string) => ipcRenderer.invoke("smd:invoke-menu", id),
   renderClipboard: (text: string, id: DocumentId, revision: RevisionId) => ipcRenderer.invoke("smd:clipboard-render", text, id, revision),
   pasteMarkdown: (id: DocumentId) => ipcRenderer.invoke("smd:paste-markdown", id),
+  readImageStatus: (url: string, documentId: DocumentId) => ipcRenderer.invoke("smd:read-image-status", url, documentId),
   writeClipboard: (text: string, html?: string) => ipcRenderer.invoke("smd:clipboard-write", text, html),
   pickImage: (id: DocumentId) => ipcRenderer.invoke("smd:pick-image", id),
   saveImage: (bytes: Uint8Array, ext: string, documentId: DocumentId) => ipcRenderer.invoke("smd:save-image", bytes, ext, documentId),
@@ -103,7 +104,7 @@ contextBridge.exposeInMainWorld("simplemd", {
   quicklyOpen: (file: string, otherPane: boolean) => ipcRenderer.invoke("smd:quickly-open", file, otherPane),
   openDialog: () => ipcRenderer.invoke("smd:open-dialog"),
   openPath: (p: string, intent?: "read" | "edit", inPlace = false, documentId = activeDocumentId) => ipcRenderer.invoke("smd:open-path", p, intent, documentId, inPlace),
-  openLink: (href: string, intent?: "read" | "edit", newTab = false, documentId = activeDocumentId) => ipcRenderer.invoke("smd:open-link", href, intent, documentId, newTab),
+  openLink: (href: string, intent?: "read" | "edit", newTab = false, documentId = activeDocumentId, keyboard = false) => ipcRenderer.invoke("smd:open-link", href, intent, documentId, newTab, keyboard),
   setSettings: (patch: unknown) => ipcRenderer.invoke("smd:set-settings", patch),
   command: (cmd: string, documentId = activeDocumentId) => ipcRenderer.send("smd:command", cmd, documentId),
   hide: () => ipcRenderer.send("smd:hide", activeDocumentId),

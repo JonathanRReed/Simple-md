@@ -79,3 +79,7 @@ Prefix author `id` and `name` values once and keep an explicit fragment map. Anc
 Mixed-case tags, entity and control-character URL tricks, malformed tables, SVG and MathML namespace switches, duplicate IDs, `name=doc` clobbering, custom elements, image data URLs, `srcset` edge cases, remote and relative SVG images, wrappers that span blocks, and spoofing of generated classes. Each fixture records the expected sanitized DOM.
 
 Source: `.audit/research/c-fidelity-mdx.md` section 3 (local only).
+
+Clipboard HTML uses a detached clone of the sanitized document. It removes absolute file URLs from links and other resource attributes, including individual picture candidates. Remote URLs, fragment links and visible text are retained.
+
+The reader shows distinct placeholders for missing images, disabled remote images and refused local images. Blocked URL attributes stay removed. The placeholder retains the image's alt text.

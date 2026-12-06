@@ -39,6 +39,8 @@ export interface ContextActions {
   reveal(url: string): void;
   lookup(): void;
   share?: () => void;
+  copyHeading?: () => void;
+  copyRelativeHeading?: () => void;
 }
 export function contextTemplate(c: NativeContext, a: ContextActions, platform = process.platform): MenuItemConstructorOptions[] {
   const items: MenuItemConstructorOptions[] = [];
@@ -46,6 +48,11 @@ export function contextTemplate(c: NativeContext, a: ContextActions, platform = 
     items.push(...c.suggestions.map(word => ({ label: word, click: () => a.replace(word) })));
     if (!c.suggestions.length) items.push({ label: "No Spelling Suggestions", enabled: false });
     items.push({ label: "Add to Dictionary", click: () => a.dictionary(c.misspelledWord) }, { type: "separator" });
+  }
+  if (a.copyHeading) {
+    items.push({ label: "Copy Heading Link", click: a.copyHeading });
+    if (a.copyRelativeHeading) items.push({ label: "Copy Relative Heading Link", click: a.copyRelativeHeading });
+    items.push({ type: "separator" });
   }
   if (c.linkURL) {
     items.push({ label: "Open Link", click: () => a.open(c.linkURL, false) }, { label: "Copy Link", click: () => a.copy(c.linkURL) });

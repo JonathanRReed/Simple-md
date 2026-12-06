@@ -36,12 +36,13 @@ export async function runBatch(input: { text: string; theme: "light" | "dark"; r
   const pane = createPane(root, makePaneId(0), { active: () => false, changed() {}, tabs: () => [] });
   pane.settings(settings);
   await pane.load({ ...input.rendered, documentId: makeDocumentId(1), paneId: makePaneId(0), revisionId: makeRevisionId(0), path: "/tmp/outline.md", name: "Outline.md", baseUrl: "file:///tmp/", text: input.text, intent: "read" });
-  await until(() => root.querySelectorAll(".outline-strip").length === 30, "Read rail did not build");
+  await until(() => root.querySelectorAll(".outline-strip").length >= 30, "Read rail did not build");
   await pause(150);
   const read = root.querySelector<HTMLElement>('[data-element="read"]')!;
   const scroll = root.querySelector<HTMLElement>('[data-element="read-scroll"]')!;
   const rail = read.querySelector<HTMLElement>(".outline-rail")!;
   const buttons = () => [...rail.querySelectorAll<HTMLButtonElement>("button")];
+  assert(buttons().length === 30, "Utility Footnotes heading is in the outline");
   assert(rail.tagName === "NAV" && rail.getAttribute("aria-label") === "Outline", "Outline landmark missing");
   assert(buttons()[0]!.getAttribute("aria-label") === "Heading level 1: Reading <safely> & writing", "Heading label lost text");
   assert(buttons().filter(button => button.tabIndex === 0).length === 1, "Rail is not a single tab stop");
@@ -55,9 +56,36 @@ export async function runBatch(input: { text: string; theme: "light" | "dark"; r
   const heading = root.querySelectorAll<HTMLElement>('[data-element="doc"] :is(h1,h2,h3)')[20]!;
   await until(() => Math.abs(heading.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 16) < 3, "Click did not jump to heading");
   await until(() => buttons()[20]!.dataset.inView === "true" && buttons()[0]!.dataset.inView === "false", "In-view strip state did not follow scrolling");
-  // Reflow can happen after the initial navigation has finished settling.
-  await pause(1000);
+  assert(buttons().filter(button => button.getAttribute("aria-current") === "location").length === 1
+    && buttons()[20]!.getAttribute("aria-current") === "location", "Rail does not expose exactly one current heading");
+  const openOutline = root.querySelector<HTMLButtonElement>("[data-element=heading-picker]")!;
+  assert(openOutline && !openOutline.hidden, "Heading picker has no visible entry point");
+  const utility = root.querySelector(".footnotes .sr-only, h2.sr-only");
+  assert(utility?.textContent === "Footnotes", "Footnotes heading was removed from the reading document");
+  openOutline.focus({ preventScroll: true });
+  openOutline.click();
+  const pickerInput = document.querySelector<HTMLInputElement>("#picker-input")!;
+  const currentHeading = document.querySelector("#picker-list [aria-current=location]");
+  assert(currentHeading?.textContent === "Chapter 21" && ![...document.querySelectorAll("#picker-list [role=option]")].some(row => row.textContent === "Footnotes"), "Picker shows the wrong heading locations");
+  pickerInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  assert(document.activeElement === openOutline, "Outline dismissal did not restore focus");
+  // Distant lazy content must not keep measuring the heading every frame.
   const articleForReflow = root.querySelector<HTMLElement>('[data-element="doc"]')!;
+  const distant = document.createElement("div"); distant.style.marginTop = "3000px";
+  const diagram = document.createElement("pre"); diagram.className = "mermaid";
+  const lazyImage = document.createElement("img"); lazyImage.loading = "lazy"; lazyImage.src = "https://example.invalid/lazy.png";
+  distant.append(diagram, lazyImage); articleForReflow.append(distant);
+  const measure = heading.getBoundingClientRect.bind(heading);
+  let lateMeasures = 0;
+  heading.getBoundingClientRect = () => { lateMeasures++; return measure(); };
+  buttons()[20]!.click();
+  await pause(1000);
+  lateMeasures = 0;
+  for (let i = 0; i < 10; i++) await new Promise(requestAnimationFrame);
+  assert(lateMeasures === 0, `Outline measured the heading ${lateMeasures} times over ten frames after settling`);
+  heading.getBoundingClientRect = measure;
+  distant.remove();
+  // Reflow can happen after the initial navigation has finished settling.
   articleForReflow.style.fontSize = "23px";
   await until(() => Math.abs(heading.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 16) < 3, "Reflow lost the selected heading");
   articleForReflow.style.removeProperty("font-size");

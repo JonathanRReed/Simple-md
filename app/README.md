@@ -6,13 +6,15 @@ This directory contains the Electron app. Bun bundles the TypeScript code; Rust 
 
 Open a Markdown file through File > Open, a file association, or the command line. Switch between Live, Side by side, and Source editing in the View menu or command palette. Live preview switches to source editing above 250,000 characters.
 
+Wide tables in Read, the Side by side preview, and Live scroll inside the table. Tab to the table's scroll region and use the arrow keys. Tab to the Copy button above a code block to copy its code. Read and Side by side show which images are missing or blocked, along with their alt text. If math or a diagram fails to render, Tab to its Copy Source button to copy the source.
+
 The renderer supports Shiki code highlighting, KaTeX math, Mermaid-compatible diagrams through Pele, task lists, footnotes, GitHub alerts, and frontmatter. Author HTML is sanitized. Markdown and MDX are editable. JSX components and expressions never execute.
 
 Settings opens from the toolbar, app menu, or Command/Control+,. It controls appearance, editing defaults, text size, autosave, Vim, spellcheck, and login behavior. Changes apply immediately and persist. Old preview and shortcut settings are ignored on load and removed on the next save.
 
-The app includes find and replace, outline navigation, section folding, Vim mode, spellcheck, table editing, theme and reading-width settings, PDF export, HTML export, and printing. Pasted images are copied to an `assets/` folder beside the document unless `image-folder` says otherwise. Local Markdown links open in the app, with back and forward navigation.
+The app includes find and replace, outline navigation, section folding, Vim mode, spellcheck, table editing, theme and reading-width settings, PDF export, HTML export, and printing. Pasted images are copied to an `assets/` folder beside the document unless `image-folder` says otherwise. Local Markdown links open in the app, with back and forward navigation. Following a heading link reveals any enclosing disclosure. Hover or focus a link to see its destination in the pane footer. Local destinations appear relative to the document. A keyboard jump puts focus on the destination. Tab to a heading's Copy Heading Link button, use the heading's context menu, or press Alt+C on a result in the outline. In a Git repository the heading context menu also offers a repository-relative link.
 
-Autosave is a setting. Check it before editing a file you want to keep unchanged. Clicking task checkboxes edits the note. External file changes require Reload or Keep mine when they conflict with local edits. When another program changes a note you are reading, the passage at the top of the view stays where it is.
+Autosave is a setting. Check it before editing a file you want to keep unchanged. Click a task checkbox, or focus it with Tab and press Space, to toggle the task. External file changes require Reload or Keep mine when they conflict with local edits. When another program changes a note you are reading, the passage at the top of the view stays where it is.
 
 Saves preserve UTF-8 bytes, the BOM, existing line endings and the final newline. New line breaks use the original file's dominant ending, or LF on a tie. Invalid UTF-8 and files containing NUL bytes, including UTF-16, open read-only. Table navigation leaves spacing intact, and task toggles change only the checkbox marker.
 
@@ -33,13 +35,15 @@ Use Command on macOS and Control on Windows and Linux for the common shortcuts:
 - Read or edit: Command/Control+E
 - Command palette: Command/Control+Shift+P
 - Find: Command/Control+F
-- Open Quickly: Command/Control+Shift+O
-- Outline: Command/Control+Alt+Shift+O
+- Find Next and Find Previous: Command/Control+G and Command/Control+Shift+G. In Read, these reuse the last query after closing Find.
+- Open Quickly: Command/Control+Shift+O. Tab moves to the scope button. Alt+T switches scope.
+- Outline: Command/Control+Alt+Shift+O, or Outline in the pane footer. The picker marks the current heading.
 - Editing modes: Command/Control+Alt+1, 2, or 3
 
 - Find and Replace: Command+Option+F on macOS, Control+H elsewhere
 - Go to Line: Control+G on macOS, Control+Alt+G elsewhere
 - Reopen Closed Tab: Command/Control+Shift+T
+- Switch to Last Active Tab: Command/Control+Shift+F6.
 - Headings 1 to 6 and Body: Control+Command+1 to 6 and 0 on macOS, Control+Shift+1 to 6 and 0 elsewhere
 - Toggle Task: Command/Control+L. This replaces the editor's Select Line binding.
 
@@ -74,7 +78,7 @@ Live preview shows the Markdown source of whatever the cursor is in and renders 
 
 View > Wrap Source Lines and View > Source Line Numbers change how Source and Side by side show the Markdown text. Lines wrap and there are no numbers unless you change them. The same settings are `source-wrap` and `source-line-numbers` in the config file. Live always wraps and never shows numbers.
 
-Edit > Copy As copies the selection, or the whole document when nothing is selected, as Markdown, as HTML source, or as formatted text for Mail, Slack and documents. Paste as Markdown converts HTML on the clipboard, such as a web page or a chat reply, into Markdown. Ordinary Paste is unchanged.
+Edit > Copy As copies the selection, or the whole document when nothing is selected, as Markdown, as HTML source, or as formatted text for Mail, Slack and documents. Paste as Markdown converts HTML on the clipboard, such as a web page or a chat reply, into Markdown. Ordinary Paste is unchanged. Copy as HTML and Copy as Formatted remove absolute local URLs from the clipboard HTML.
 
 The pane footer shows words, characters and estimated reading time for the document, and for the selection when there is one. It counts prose only: frontmatter, fenced code, MDX imports, JSX tags, link URLs and HTML tags are left out.
 

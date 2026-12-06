@@ -1,12 +1,16 @@
+import { resolveAuthorUrl } from "../shared/url-resolver.js";
+import { FRAGMENT_PREFIX } from "../shared/sanitizer-policy.js";
 import { commandDefinition, commandAccelerator, shortcutHint } from "../shared/commands.js";
 import type { BlockCommand } from "./block-commands.js";
 import type { TableCommand } from "./table-source.js";
-import { selectedSource, selectedReadProse, selectedRenderedBlocks } from "./read-selection.js";
+import { selectedSource, selectedReadProse, selectedRenderedBlocks, stripClipboardFileUrls } from "./read-selection.js";
 import { createProseCounter } from "./prose-counter.js";
 import { readerFocus } from "./reader-focus.js";
 import { FirstAutosave } from "../shared/first-autosave.js";
 import { showConflictComparison } from "./conflict-comparison.js";
 import { changeTarget, holdReadingPosition } from "./reading-anchor.js";
+import { containRenderedTables } from "./table-scroll.js";
+import { renderedHeadings } from "./outline-model.js";
 import type { createOutlineRail } from "./outline-rail.js";
 import { blockAnchor, restoreBlockAnchor, type SourceAnchor } from "./scroll-sync.js";
 import type { HighlightState } from "../shared/change-highlights.js";
@@ -14,10 +18,10 @@ import { applyBlockUpdate } from "../shared/block-update.js";
 import type { MdxResult, RenderedBlocks } from "../shared/render-core.js";
 import { moveReadFind } from "./ui.js";
 import { inputHistory } from "./text-focus.js";
-import { mountRenderedHtml, updateFragments, appendFragments, fragmentTarget } from "./author-html.js";
+import { mountRenderedHtml, updateFragments, appendFragments, fragmentTarget, prepareReadImages } from "./author-html.js";
 import { makeDocumentId, makeRevisionId, type DiskChange, type DocumentId, type PaneId, type RevisionId, type Command, DEFAULT_SETTINGS, PROSE_COUNT_MAX_CHARS, type DocPayload, type EditMode, type ViewMode, type RenderedBlock, type Settings, type SaveResult } from "../shared/types.js";
 import { bridge } from "./api.js";
-import { destroyDiagrams, renderDiagrams } from "./diagrams.js";
+import { destroyDiagrams, prepareFailedMath, renderDiagrams } from "./diagrams.js";
 import { previewDelay } from "./preview-delay.js";
 import { enterPanel, exitChrome } from "./motion.js";
 
@@ -179,12 +183,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           items: () => renderedOutline(content, settings.outlineRailLevels),
           offset: element => element.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop,
           element: element => element,
+          jump: (element, keyboard) => navigateRenderedTarget(element, keyboard, true),
           navigate: () => { readRestoreAnchor = undefined; scrollDriver = "preview"; },
         }));
       }
     }
   }
   let navigatingLink = false;
+  let linkOrigin: { documentId: DocumentId; anchor: SourceAnchor } | undefined;
   let pendingDisk: DormantDocument["disk"];
   let closeComparison: (() => void) | undefined;
   let highlights: HighlightState = { kind: null, generation: 0, changes: { changed: [], deleted: [] } };
@@ -508,8 +514,21 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         html = true;
       }
       if (html) {
+        if (/<img\b/i.test(block.html)) {
+          const id = pane.documentId;
+          prepareReadImages(node, url => simplemd.readImageStatus?.(url, id) ?? Promise.resolve("missing"));
+        }
+        if (block.html.includes("katex-error")) prepareFailedMath(node);
+        containRenderedTables(node);
+        for (const heading of renderedHeadings(node)) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "copy-heading";
+          button.setAttribute("aria-label", "Copy Heading Link");
+          button.title = "Copy Heading Link";
+          heading.append(button);
+        }
         node.dataset.fingerprint = fingerprint;
-        for (const task of node.querySelectorAll<HTMLElement>(".task-list-item")) task.tabIndex = 0;
         fresh.push(node);
         sameNodes = false;
       }
@@ -550,7 +569,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       tasksLocked = locked;
       for (const scope of everyBox ? [el] : fresh) for (const box of scope.querySelectorAll<HTMLInputElement>("input.task-list-item-checkbox")) {
         box.disabled = locked;
-        box.setAttribute("aria-label", box.checked ? "Mark task incomplete" : "Mark task complete");
+        const item = box.closest("li");
+        if (!item) continue;
+        const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+        const labels: string[] = [];
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (node.parentElement?.closest("li") === item && !node.parentElement.closest("button, [hidden], .katex-mathml")) labels.push(node.textContent ?? "");
+        }
+        box.setAttribute("aria-label", labels.join("").replace(/\s+/g, " ").trim() || "Task");
       }
     }
     blockEls.set(el, next);
@@ -688,7 +714,76 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     return { key: `${pane.documentId}:${doc.revisionId}:${isMdx()}`, text, mdx: isMdx(), selection: pane.view === "edit" ? pane.editor?.sourceSelection() : undefined,
       selectedText: pane.view === "read" ? selectedReadProse(docEl, window.getSelection()) : undefined };
   }, source => simplemd.proseCounts(source.text, source.selection, source.mdx, pane.documentId, doc.revisionId, source.selectedText));
-  const selectionChanged = () => { if (options.active()) updateHint(); };
+  const linkDestination = $("link-destination");
+  const linkSelector = "a[href], .cm-link[data-href]";
+  let hoveredLink: Element | null = null;
+  let focusedLink: Element | null = null;
+  let caretLink: string | null = null;
+  let linkSequence = 0;
+  const linkElement = (target: EventTarget | null) => target instanceof Element ? target.closest(linkSelector) : null;
+
+  function displayDestination(href: string): string {
+    if (!href.startsWith("file:")) return href.startsWith("#" + FRAGMENT_PREFIX) ? "#" + href.slice(1 + FRAGMENT_PREFIX.length) : href;
+    try {
+      if (!doc.meta.baseUrl) return "";
+      const target = new URL(href), base = new URL(doc.meta.baseUrl);
+      if (target.host !== base.host) return "";
+      const from = decodeURIComponent(base.pathname).split("/").filter(Boolean);
+      const to = decodeURIComponent(target.pathname).split("/").filter(Boolean);
+      let common = 0;
+      while (common < from.length && from[common] === to[common]) common++;
+      return "../".repeat(from.length - common) + to.slice(common).join("/") + target.search + target.hash;
+    } catch { return ""; }
+  }
+  function showLinkDestination(): void {
+    const link = [hoveredLink, focusedLink].find(element => element && container.contains(element) && !element.closest("[hidden]"));
+    const href = link?.getAttribute("href") ?? null;
+    const raw = link?.getAttribute("data-href") ?? caretLink;
+    const safe = href ?? (raw ? resolveAuthorUrl(raw, "anchor", doc.lastGoodBlocks?.[0]?.urls ?? { baseUrl: doc.meta.baseUrl ?? undefined }) : null);
+    const label = safe ? displayDestination(safe) : "";
+    if (linkDestination.textContent !== label) linkDestination.textContent = label;
+    if (linkDestination.hidden !== !label) linkDestination.hidden = !label;
+  }
+  function liveCaretDestination(): void {
+    const seq = ++linkSequence;
+    const selection = window.getSelection();
+    const focus = selection?.focusNode?.parentElement;
+    const editor = focus?.closest<HTMLElement>(".cm-editor");
+    const href = focus?.closest(".cm-link[data-href]")?.getAttribute("data-href");
+    caretLink = href ?? null;
+    showLinkDestination();
+    if (!(pane.view === "edit" && pane.mode === "live" && editor && editorHost.contains(editor) && focus?.closest(".cm-link-source"))) return;
+    void import("./reader-link.js").then(({ liveLinkAtCaret }) => {
+      if (seq !== linkSequence || disposed || pane.view !== "edit" || pane.mode !== "live" || !editorHost.contains(editor)) return;
+      caretLink = liveLinkAtCaret(editor);
+      showLinkDestination();
+    });
+  }
+  const selectionChanged = () => {
+    if (!options.active()) return;
+    updateHint();
+    if (pane.view === "edit" && pane.mode === "live") liveCaretDestination();
+  };
+  container.addEventListener("pointerover", event => {
+    const link = linkElement(event.target);
+    if (link !== hoveredLink) { hoveredLink = link; showLinkDestination(); }
+  });
+  container.addEventListener("pointerout", event => {
+    if (linkElement(event.target) === hoveredLink && linkElement(event.relatedTarget) !== hoveredLink) {
+      hoveredLink = null;
+      showLinkDestination();
+    }
+  });
+  container.addEventListener("focusin", event => {
+    focusedLink = linkElement(event.target);
+    showLinkDestination();
+  });
+  container.addEventListener("focusout", event => {
+    focusedLink = linkElement(event.relatedTarget);
+    caretLink = null;
+    ++linkSequence;
+    showLinkDestination();
+  });
   document.addEventListener("selectionchange", selectionChanged);
   function updateHint(): void {
     hintEl.hidden = !doc.hasDoc;
@@ -709,6 +804,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     editBtn.hidden = true;
     $("reader-options").hidden = !doc.hasDoc;
     $("nav-back").hidden = !navBack.length;
+    $("heading-picker").hidden = !doc.hasDoc;
     const overridden = settings.readingStyle === "github";
     $("reading-size").textContent = `${overridden ? 16 : settings.readingFontSize}px`;
     $<HTMLButtonElement>("reading-smaller").disabled = overridden || settings.readingFontSize <= 10;
@@ -722,6 +818,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     editPane.hidden = pane.view !== "edit";
     editPane.dataset.mode = pane.mode;
     previewPane.hidden = pane.mode !== "split";
+    if (pane.view !== "edit" || pane.mode !== "live") { caretLink = null; ++linkSequence; }
+    showLinkDestination();
     updateHint();
     paintChanges();
     options.changed();
@@ -1256,7 +1354,9 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const source = pane.mountedReadText;
     if (source === null || source !== doc.readText || pane.readWork || pane.readPending) return;
     const boxes = docEl.querySelectorAll(".task-list-item-checkbox");
-    const index = Array.prototype.indexOf.call(boxes, item.querySelector(".task-list-item-checkbox"));
+    const box = item.querySelector(".task-list-item-checkbox");
+    const index = Array.prototype.indexOf.call(boxes, box);
+    const restoreFocus = box === document.activeElement;
     if (index < 0) return;
     const id = pane.documentId;
     const matchesMountedSource = () => id === pane.documentId && !transitioning && pane.view === "read"
@@ -1277,7 +1377,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     setDirty(doc.readText !== doc.savedText);
     await renderRead(doc.readText, true);
     if (disposed || id !== pane.documentId) return;
-    if (!disposed && id === pane.documentId) scheduleAutosave();
+    if (restoreFocus && options.active() && pane.view === "read" && document.activeElement === document.body) {
+      docEl.querySelectorAll<HTMLInputElement>(".task-list-item-checkbox")[index]?.focus({ preventScroll: true });
+    }
+    scheduleAutosave();
   }
 
   // Back/forward through notes opened by sibling links, staying in the current view.
@@ -1319,25 +1422,37 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const text = await simplemd.readFindText();
     if (disposed || pane.documentId !== id) return;
     if (pane.view === "edit") pane.editor?.find(text);
-    else openReadFind(docEl, () => readScroll.focus({ preventScroll: true }), text);
+    else openReadFind(docEl, () => readScroll.focus({ preventScroll: true }), text, id);
   }
 
   function openOutline(): void {
     const items: PickerItem[] = [];
-    if (pane.view === "edit" && pane.editor) {
+    const previous = document.activeElement;
+    if (pane.view === "edit" && pane.mode !== "split" && pane.editor) {
       for (const h of pane.editor.headings()) {
         items.push({ label: h.text, depth: h.level - 1, run: () => pane.editor?.goTo(h.pos) });
       }
     } else {
-      for (const h of docEl.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")) {
-        items.push({ label: h.textContent ?? "", depth: Number(h.tagName[1]) - 1, run: () => h.scrollIntoView({ block: "start" }) });
-      }
+      const headings = renderedHeadings(pane.view === "read" ? docEl : previewEl);
+      const top = (pane.view === "read" ? readScroll : previewScroll).getBoundingClientRect().top;
+      const current = Math.max(0, headings.findLastIndex(heading => heading.getBoundingClientRect().top <= top + 17));
+      items.push(...headings.map<PickerItem>((heading, index) => ({
+        label: heading.textContent?.trim() || "Untitled heading", depth: Number(heading.tagName[1]) - 1, current: index === current,
+        copy: () => copyHeading(heading),
+        run: (_otherPane, keyboard) => navigateRenderedTarget(heading, !!keyboard, true),
+      })));
     }
     if (!items.length) {
       toast("No headings in this note.");
       return;
     }
-    openPicker("Go to heading…", items, () => (pane.view === "edit" ? pane.editor?.focus() : undefined));
+    openPicker("Go to heading…", items, () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+      if (document.activeElement !== previous) {
+        if (pane.view === "edit") pane.editor?.focus();
+        else readScroll.focus({ preventScroll: true });
+      }
+    });
   }
 
   async function openPalette(): Promise<void> {
@@ -1365,8 +1480,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (pane.view === "edit" && pane.editor) {
       items.push(...pane.editor.headings().map(heading => ({ label: heading.text, hint: "Heading", run: () => pane.editor?.goTo(heading.pos) })));
     } else {
-      for (const heading of docEl.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")) {
-        items.push({ label: heading.textContent ?? "", hint: "Heading", run: () => heading.scrollIntoView({ block: "start" }) });
+      for (const heading of renderedHeadings(docEl)) {
+        items.push({ label: heading.textContent ?? "", hint: "Heading", run: (_otherPane, keyboard) => navigateRenderedTarget(heading, !!keyboard, true) });
       }
     }
     openPicker("Search commands, tabs, recent files and headings…", items, () => (pane.view === "edit" ? pane.editor?.focus() : undefined));
@@ -1409,6 +1524,13 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         holder.append(node);
       }
     }
+    for (const wrapper of holder.querySelectorAll("smd-table-scroll")) wrapper.replaceWith(...wrapper.childNodes);
+    for (const status of holder.querySelectorAll("[data-reader-image-status], [data-reader-math-status]")) status.remove();
+    for (const image of holder.querySelectorAll<HTMLImageElement>("img[data-reader-image-error]")) {
+      image.hidden = false;
+      delete image.dataset.readerImageError;
+    }
+    stripClipboardFileUrls(holder);
     const html = holder.innerHTML;
     if (command === "copy-html") await simplemd.writeClipboard(html);
     else {
@@ -1485,7 +1607,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         break;
       case "find-next":
       case "find-previous":
-        if (!moveReadFind(cmd === "find-previous") && pane.view === "edit") pane.editor?.findNext(cmd === "find-previous");
+        if (pane.view === "edit") pane.editor?.findNext(cmd === "find-previous");
+        else { readRestoreAnchor = undefined; moveReadFind(docEl, cmd === "find-previous", pane.documentId); }
         break;
       case "find":
         findInView();
@@ -1507,10 +1630,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         void navigate("forward");
         break;
       case "undo":
-        if (!inputHistory("undo")) pane.editor?.undo();
+        if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("undo")) pane.editor?.undo();
         break;
       case "redo":
-        if (!inputHistory("redo")) pane.editor?.redo();
+        if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("redo")) pane.editor?.redo();
         break;
       case "export-pdf":
         void simplemd.exportPdf(currentText(), pane.documentId);
@@ -1543,7 +1666,29 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   // ───────── events ─────────
 
-  function scrollToFragment(href: string): void {
+  function recordHeadingDeparture(anchor: SourceAnchor): void {
+    if (!doc.meta.path) return;
+    navBack.push({ path: doc.meta.path, anchor });
+    navForward.length = 0;
+  }
+
+  function navigateRenderedTarget(target: Element, keyboard: boolean, history: boolean): void {
+    if (history) recordHeadingDeparture(visibleAnchor());
+    for (const rail of outlines.values()) rail.release();
+    readRestoreAnchor = undefined;
+    scrollDriver = "preview";
+    for (let ancestor = target.parentElement; ancestor && ancestor !== container; ancestor = ancestor.parentElement) {
+      if (ancestor instanceof HTMLDetailsElement && !ancestor.open) ancestor.open = true;
+    }
+    target.scrollIntoView({ block: "start", inline: "nearest" });
+    if (keyboard && target instanceof HTMLElement) {
+      if (!target.hasAttribute("tabindex") && target.tabIndex < 0) target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+    }
+    if (history) updateChrome();
+  }
+
+  function resolveFragment(href: string, keyboard = false): (() => void) | null {
     if (pane.view === "edit" && pane.mode !== "split" && pane.editor) {
       const source = pane.editor.getText();
       const scope = document.createElement("div");
@@ -1555,48 +1700,79 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       }
       updateFragments(scope);
       const target = fragmentTarget(scope, href)?.closest<HTMLElement>("[data-source-start]");
-      if (target) {
-        const line = Number(target.dataset.sourceStart);
-        const breaks = [...source.matchAll(/\r\n|[\r\n]/g)];
-        const previous = breaks[line - 1];
-        pane.editor.goTo(previous ? previous.index + previous[0].length : 0);
-      }
-      return;
+      if (!target) return null;
+      const editor = pane.editor;
+      const line = Number(target.dataset.sourceStart);
+      const previous = [...source.matchAll(/\r\n|[\r\n]/g)][line - 1];
+      return () => editor.goTo(previous ? previous.index + previous[0].length : 0);
     }
     const scope = pane.view === "read" ? docEl : previewEl;
-    fragmentTarget(scope, href)?.scrollIntoView({ block: "start" });
+    const target = fragmentTarget(scope, href);
+    return target ? () => navigateRenderedTarget(target, keyboard, false) : null;
   }
 
-  async function navigateLink(href: string, newTab = false): Promise<void> {
+  async function navigateLink(href: string, newTab = false, keyboard = false): Promise<void> {
     if (href.startsWith("#")) {
-      if (!newTab && doc.meta.path) { navBack.push({ path: doc.meta.path, anchor: visibleAnchor() }); navForward.length = 0; }
+      const jump = resolveFragment(href, keyboard && !newTab);
+      if (!jump) { toast("Couldn't find that heading."); return; }
+      if (!newTab) recordHeadingDeparture(visibleAnchor());
       readRestoreAnchor = undefined;
-      scrollToFragment(href); updateChrome(); return;
+      jump(); updateChrome(); return;
     }
-    const fragment = href.includes("#") ? href.slice(href.indexOf("#")) : "";
-    const from = doc.meta.path ? { path: doc.meta.path, anchor: visibleAnchor() } : undefined;
     const id = pane.documentId;
+    const from = !newTab && href.includes("#") && doc.meta.path ? { documentId: id, anchor: visibleAnchor() } : undefined;
+    linkOrigin = from;
     navigatingLink = !newTab;
     try {
-      const opened = await simplemd.openLink(href, pane.view === "read" ? "read" : "edit", newTab, id);
+      const opened = await simplemd.openLink(href, pane.view === "read" ? "read" : "edit", newTab, id, keyboard && !newTab);
       if (!opened && !/^(https?:|mailto:)/i.test(href)) toast("No local document found for this link.");
-      if (opened && fragment && !newTab) {
-        if (pane.documentId === id && from) { navBack.push(from); navForward.length = 0; }
-        readRestoreAnchor = undefined;
-        scrollToFragment(fragment); updateChrome();
-      }
-    } finally { navigatingLink = false; }
+    } finally {
+      if (linkOrigin === from) linkOrigin = undefined;
+      navigatingLink = false;
+    }
   }
+
+  function headingLink(heading: Element | null): string | undefined {
+    if (!heading?.id.startsWith(FRAGMENT_PREFIX) || !(docEl.contains(heading) || previewEl.contains(heading)) || heading.classList.contains("sr-only")) return;
+    return "#" + heading.id.slice(FRAGMENT_PREFIX.length).replace(/[%#\s]/g, character => encodeURIComponent(character));
+  }
+
+  function copyHeading(heading: Element | null): void {
+    const link = headingLink(heading);
+    if (link === undefined) return;
+    void simplemd.writeClipboard(link).then(
+      () => toast("Copied heading link."),
+      () => toast("Couldn't copy the heading link."),
+    );
+  }
+
+  const headingSelector = "h1,h2,h3,h4,h5,h6";
+  let contextHeading: string | undefined;
+  container.addEventListener("contextmenu", event => {
+    contextHeading = event.target instanceof Element ? headingLink(event.target.closest(headingSelector)) : undefined;
+  });
 
   container.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
+    if (target.closest(".copy-heading")) {
+      copyHeading(target.closest(headingSelector));
+      return;
+    }
+    const failure = target.closest<HTMLButtonElement>(".copy-render-source");
+    if (failure?.dataset.renderSource !== undefined) {
+      void simplemd.writeClipboard(failure.dataset.renderSource).then(
+        () => toast("Copied source."),
+        () => toast("Couldn't copy the source."),
+      );
+      return;
+    }
     const copy = target.closest<HTMLButtonElement>(".copy-code");
     if (copy) {
       const code = copy.closest(".code-block")?.querySelector("pre")?.textContent ?? "";
-      void navigator.clipboard.writeText(code.replace(/\n$/, "")).then(() => {
-        copy.textContent = "Copied";
-        setTimeout(() => (copy.textContent = "Copy"), 1200);
-      });
+      void simplemd.writeClipboard(code.replace(/\n$/, "")).then(
+        () => toast("Copied code."),
+        () => toast("Couldn't copy the code."),
+      );
       return;
     }
     const checkbox = target.closest<HTMLInputElement>("input.task-list-item-checkbox");
@@ -1616,7 +1792,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     // The page itself must never navigate, including to a fragment.
     e.preventDefault();
     if (e.button !== 0 || e.shiftKey || e.altKey) return;
-    void navigateLink(href, e.metaKey || e.ctrlKey);
+    void navigateLink(href, e.metaKey || e.ctrlKey, e.detail === 0 && document.activeElement === a);
   });
 
   container.addEventListener("keydown", (e) => {
@@ -1661,6 +1837,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       else pane.editor?.focus();
     }
   }
+  $("heading-picker").addEventListener("click", openOutline);
   $("nav-back").addEventListener("click", () => void navigate("back"));
   for (const [id, delta] of [["reading-smaller", -2], ["reading-larger", 2]] as const) {
     $(id).addEventListener("click", () => { if (settings.readingStyle !== "github") void simplemd.setSettings({ readingFontSize: Math.max(10, Math.min(40, settings.readingFontSize + delta)) }); });
@@ -1771,8 +1948,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   return {
     async contextMenu(context: import("../shared/native-context.js").NativeContext) {
       const id = pane.documentId;
+      const heading = contextHeading;
+      contextHeading = undefined;
       const request = async () => {
-        const result = await simplemd.contextMenu(context, id);
+        const result = await simplemd.contextMenu(context, id, heading);
         if (disposed || pane.documentId !== id) return null;
         if (result?.kind === "fragment") { await navigateLink(result.href); return null; }
         return result;
@@ -1783,6 +1962,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     activeChanged,
     async navigate(target: import("../shared/types.js").DocumentLocation) {
       const id = pane.documentId;
+      const from = linkOrigin?.documentId === id ? linkOrigin.anchor : undefined;
       if (target.kind === "start") return;
       if (target.kind === "line") {
         if (pane.mode !== "source") setMode("source");
@@ -1803,7 +1983,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           if (pane.view === "read") { ++pane.readRenderSeq; mountBlocks(docEl, rendered.blocks); }
           else if (pane.mode === "split") mountBlocks(previewEl, rendered.blocks);
         }
-        scrollToFragment("#" + encodeURIComponent(target.heading));
+        const jump = resolveFragment("#" + encodeURIComponent(target.heading), target.focus === true && options.active());
+        if (!jump) { toast("Couldn't find that heading."); return; }
+        if (from) recordHeadingDeparture(from);
+        readRestoreAnchor = undefined;
+        jump();
+        if (from) updateChrome();
       } else if (pane.editor && pane.view === "edit") {
         const text = currentText(); let offset = 0; let line = 1;
         for (const match of text.matchAll(/\r\n|[\r\n]/g)) { if (line++ >= target.line) break; offset = match.index + match[0].length; }

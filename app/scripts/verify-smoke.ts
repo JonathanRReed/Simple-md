@@ -1694,6 +1694,26 @@ await test("tabs-keyboard-focus", async () => {
   ], "edit");
 });
 
+await test("tabs-last-active-switch", async () => {
+  const a = fixture("tabs-last-active/a.md", "# A\n");
+  const b = fixture("tabs-last-active/b.md", "# B\n");
+  const c = fixture("tabs-last-active/c.md", "# C\n");
+  const active = (file: string) => evaluate(`await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(file)}, 'Wrong tab was activated');`);
+  await launch("tabs-last-active-switch", a, [
+    evaluate(`await window.simplemd.openPath(${quote(b)}); await window.simplemd.openPath(${quote(c)}); await window.simplemd.openPath(${quote(a)});`),
+    { input: { type: "keyDown", keyCode: "F6", modifiers: [mod, "shift"] } },
+    { input: { type: "keyUp", keyCode: "F6", modifiers: [mod, "shift"] } },
+    active(c),
+    { nativeMenu: ["View", "Switch to Last Active Tab"] },
+    active(a),
+    { nativeMenu: ["View", "Next Tab"] },
+    active(b),
+    { input: { type: "keyDown", keyCode: "Tab", modifiers: ["control"] } },
+    { input: { type: "keyUp", keyCode: "Tab", modifiers: ["control"] } },
+    active(c),
+  ]);
+});
+
 await test("tabs-sibling-command-click", async () => {
   const a = fixture("tabs-links/a.md", "# Link A\n\n[Sibling](b.md)\n"), b = fixture("tabs-links/b.md", "# Link B\n");
   await launch("tabs-links", a, [
@@ -1749,8 +1769,11 @@ await test("open-quickly-shortcut-scope-tab-pane", async () => {
     evaluate(`await waitFor(() => !document.querySelector('#picker').hidden && document.querySelector('#picker .picker-scope') && document.activeElement.id === 'picker-input', 'Open Quickly shortcut failed.');
       assert(document.querySelector('#picker .picker-scope').textContent === 'This repo', 'Initial scope differs.');`),
     ...key("Tab"),
-    evaluate(`assert(document.querySelector('#picker .picker-scope').textContent === 'Everywhere', 'Tab did not change scope.');`),
-    ...key("Tab"),
+    evaluate(`assert(document.activeElement.matches('#picker .picker-scope') && document.activeElement.textContent === 'This repo', 'Tab did not focus the scope switch.');`),
+    ...key("Tab", ["shift"]),
+    ...key("T", ["alt"]),
+    evaluate(`assert(document.querySelector('#picker .picker-scope').textContent === 'Everywhere', 'Alt+T did not change scope.');`),
+    ...key("T", ["alt"]),
     evaluate(`const input = document.querySelector('#picker-input'); input.value = 'unique-quickly-guide'; input.dispatchEvent(new Event('input'));
       await waitFor(() => [...document.querySelectorAll('#picker-list [role=option]')].some(row => row.title === ${quote(b)}), 'Folder result missing.');`),
     ...key("Enter"),
@@ -1915,6 +1938,26 @@ if (process.platform === "darwin") await test("native-find-pasteboard", async ()
     evaluate(`await waitFor(() => document.querySelector('#find-input').value === 'find this word', 'Read find did not read system pasteboard'); document.querySelector('#find-input').dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true})); window.simplemd.command('toggle-edit'); await waitFor(() => document.querySelector('.cm-content'), 'Editor did not open');`),
     { nativeMenu: ["Edit", "Find…"] },
     evaluate(`await waitFor(() => document.querySelector('.cm-search input[name=search]')?.value === 'find this word', 'Editor find did not read system pasteboard');`),
+  ]);
+});
+
+await test("read-interaction-keyboard", async () => {
+  const columns = Array.from({ length: 12 }, (_, i) => `HeadingColumn${i + 1}`);
+  const table = [columns, columns.map(() => "---"), columns].map(row => `| ${row.join(" | ")} |`).join("\n");
+  const file = fixture("read-interaction/note.md", "# Read\n\n[Missing](#missing)\n\n" + table + "\n\n```js\nconst value = 42;\n```\n");
+  await launch("read-interaction-keyboard", file, [
+    evaluate(`const scroller = document.querySelector('[data-element=read-scroll]');
+      document.querySelector('a[href$="missing"]').click();
+      assert(document.querySelector('[data-element=nav-back]').hidden && document.querySelector('#toast').classList.contains('show'), 'Missing fragment changed history or gave no notice');
+      await waitFor(() => document.querySelector('smd-table-scroll')?.tabIndex === 0, 'The table did not offer a keyboard scroll region');
+      assert(scroller.scrollWidth <= scroller.clientWidth, 'The table widened the reader');
+      document.querySelector('smd-table-scroll').focus();`),
+    { input: { type: "keyDown", keyCode: "Right" } },
+    { input: { type: "keyUp", keyCode: "Right" } },
+    evaluate(`await waitFor(() => document.querySelector('smd-table-scroll').scrollLeft > 0, 'Arrow key did not scroll the table');
+      const copy = document.querySelector('.copy-code');
+      copy.click();
+      await waitFor(() => document.querySelector('#toast').textContent === 'Copied code.', 'Clipboard success was not announced');`),
   ]);
 });
 

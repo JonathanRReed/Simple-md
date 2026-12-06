@@ -6,7 +6,7 @@ import { renderBlocks } from "../src/main/markdown";
 
 for (const variant of ["light", "dark", "forced-colors"]) test(`outline rail hidden DOM behavior and ${variant} screenshot`, async () => {
   const theme = variant === "dark" ? "dark" : "light";
-  const text = Array.from({ length: 30 }, (_, i) => `${"#".repeat(i % 3 + 1)} ${i === 0 ? "Reading &lt;safely&gt; & writing" : `Chapter ${i + 1}`}\n\n${"A paragraph about reading and writing. ".repeat(24)}\n\n`).join("");
+  const text = Array.from({ length: 30 }, (_, i) => `${"#".repeat(i % 3 + 1)} ${i === 0 ? "Reading &lt;safely&gt; & writing" : `Chapter ${i + 1}`}\n\n${"A paragraph about reading and writing. ".repeat(24)}\n\n`).join("") + "Footnote reference.[^note]\n\n[^note]: A note.\n";
   const directory = process.env.SMD_OUTLINE_SCREENSHOTS ?? "/tmp/simplemd-outline-rail";
   await mkdir(directory, { recursive: true });
   expect(await runDom(path.join(import.meta.dir, "renderer/outline.ts"), {

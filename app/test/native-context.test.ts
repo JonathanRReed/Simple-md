@@ -40,6 +40,8 @@ test("native templates contain link, image, editor and spelling actions", () => 
   expect(spelling.map(i => i.label)).toContain("Add to Dictionary");
   expect(spelling.map(i => i.role)).toEqual(expect.arrayContaining(["cut", "copy", "paste", "pasteAndMatchStyle", "selectAll"]));
   expect(contextTemplate(empty, actions).map(i => i.role)).toEqual(["copy", "selectAll"]);
+  const headings = contextTemplate(empty, { ...actions, copyHeading: noop, copyRelativeHeading: noop });
+  expect(headings.map(item => item.label).filter(Boolean)).toEqual(["Copy Heading Link", "Copy Relative Heading Link"]);
   expect(contextTemplate(empty, { ...actions, share: noop }, "darwin").map(i => i.label)).toContain("Share");
   for (const platform of ["win32", "linux"]) expect(contextTemplate({ ...empty, selectionPresent: true }, { ...actions, share: noop }, platform).map(i => i.label)).not.toContain("Share");
 });

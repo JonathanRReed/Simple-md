@@ -9,7 +9,7 @@ export interface Bridge {
   readFindText(): Promise<string>;
   writeFindText(text: string): Promise<void>;
   onContextMenu(cb: (context: import("../shared/native-context.js").NativeContext) => void): void;
-  contextMenu(context: import("../shared/native-context.js").NativeContext, id: DocumentId): Promise<import("../shared/native-context.js").ContextResult>;
+  contextMenu(context: import("../shared/native-context.js").NativeContext, id: DocumentId, heading?: string): Promise<import("../shared/native-context.js").ContextResult>;
   onLayout(cb: (layout: TabLayoutState) => void): void;
   onNavigate(cb: (id: DocumentId, target: import("../shared/types.js").DocumentLocation) => void): void;
   onClosed(cb: (id: DocumentId) => void): void;
@@ -54,6 +54,7 @@ export interface Bridge {
   invokeMenu(id: string): Promise<void>;
   renderClipboard(text: string, id: DocumentId, revision: RevisionId): Promise<import("../shared/types.js").RenderedBlock[]>;
   pasteMarkdown(documentId: DocumentId): Promise<string>;
+  readImageStatus(url: string, documentId: DocumentId): Promise<"missing" | "blocked">;
   writeClipboard(text: string, html?: string): Promise<void>;
   pickImage(documentId: DocumentId): Promise<string | null>;
   saveImage(bytes: Uint8Array, ext: string, documentId: DocumentId): Promise<string | null>;
@@ -68,7 +69,7 @@ export interface Bridge {
   quicklyOpen(path: string, otherPane: boolean): Promise<boolean>;
   openDialog(): Promise<void>;
   openPath(p: string, intent?: "read" | "edit", inPlace?: boolean, documentId?: DocumentId): Promise<boolean>;
-  openLink(href: string, intent?: "read" | "edit", newTab?: boolean, documentId?: DocumentId): Promise<boolean>;
+  openLink(href: string, intent?: "read" | "edit", newTab?: boolean, documentId?: DocumentId, keyboard?: boolean): Promise<boolean>;
   setSettings(patch: Partial<Settings>): Promise<void>;
   command(cmd: Command, documentId?: DocumentId): void;
   hide(): void;

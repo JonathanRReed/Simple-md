@@ -18,6 +18,7 @@ export interface MenuActions {
   hasDocumentPath(): boolean;
   tabPinned(): boolean;
   canReopen(): boolean;
+  canSwitchToLastActive?(): boolean;
   quit(): void;
   installCli(): void;
   checkUpdates(): void;
@@ -192,6 +193,7 @@ export function buildMenu(a: MenuActions): void {
         cmd("focus-pane"),
         cmd("next-tab"),
         cmd("previous-tab"),
+        { ...cmd("last-active-tab"), enabled: a.canSwitchToLastActive?.() ?? false },
         { id: "toggle-head-changes", type: "checkbox", ...changes, click: item => { item.checked = changes.checked; a.command("toggle-head-changes"); } },
         cmd("mark-seen"),
         cmd("next-change"),

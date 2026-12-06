@@ -7,6 +7,9 @@ import GithubSlugger from "github-slugger";
 const purifier = createDOMPurify(window);
 const originals = new WeakMap<Element, Map<string, string>>();
 const generatedIds = new WeakMap<Element, Map<string, string>>();
+type ImageProblem = "missing" | "remote" | "blocked";
+const imageProblems = new WeakMap<Node, ImageProblem>();
+const authorImages = new WeakSet<Node>();
 const fragmentMaps = new WeakMap<Node, Map<string, string>>();
 interface AuthorOptions { urls?: UrlContext; remoteImages?: boolean }
 
@@ -17,6 +20,7 @@ export function sanitizeAuthorHtml(html: string, options: AuthorOptions = {}, sl
   purifier.addHook("uponSanitizeAttribute", (node, data) => {
     const tag = node.nodeName.toLowerCase();
     const attr = data.attrName;
+    if (tag === "img") authorImages.add(node);
     if (!globalAttrs.includes(attr) && !perTag[tag]?.includes(attr)) {
       data.keepAttr = false;
       return;
@@ -31,6 +35,10 @@ export function sanitizeAuthorHtml(html: string, options: AuthorOptions = {}, sl
         ? resolveSrcset(data.attrValue, options.urls, options.remoteImages)
         : resolveAuthorUrl(data.attrValue, tag === "a" && attr === "href" ? "anchor" : "resource", options.urls, options.remoteImages);
       data.keepAttr = false;
+      if (value === null && data.attrValue.trim() && (tag === "img" && attr === "src" || tag === "source" && attr === "srcset")) {
+        const allowed = attr === "srcset" ? resolveSrcset(data.attrValue, options.urls) : resolveAuthorUrl(data.attrValue, "resource", options.urls);
+        imageProblems.set(node, allowed && options.remoteImages === false ? "remote" : "blocked");
+      }
       if (value === null && tag === "a" && attr === "href") blocked.add(node);
       if (value !== null) {
         const attrs = resolved.get(node) ?? new Map<string, string>();
@@ -96,10 +104,44 @@ export function mountRenderedHtml(root: HTMLElement, rendered: RenderedHtml, rem
     // These nodes are generated Markdown, not author HTML. Local URLs have already
     // been minted by the shared resolver in the worker.
     for (const image of fragment.querySelectorAll("img, source, video")) {
-      for (const attr of ["src", "srcset"]) if (/^(?:https?:)?\/\//i.test(image.getAttribute(attr) ?? "")) image.removeAttribute(attr);
+      for (const attr of ["src", "srcset"]) if (/^(?:https?:)?\/\//i.test(image.getAttribute(attr) ?? "")) {
+        imageProblems.set(image, "remote");
+        image.removeAttribute(attr);
+      }
     }
   }
   root.replaceChildren(fragment);
+}
+
+/** Add reader feedback after sanitization, before the changed block is painted. */
+export function prepareReadImages(root: HTMLElement, localFailure: (url: string) => Promise<"missing" | "blocked">): void {
+  for (const image of root.querySelectorAll<HTMLImageElement>("img")) {
+    if (image.hidden) continue;
+    const picture = image.closest("picture");
+    const show = (problem: ImageProblem) => {
+      if (!root.contains(image) || image.hidden) return;
+      const label = problem === "remote" ? "Remote image blocked" : problem === "blocked" ? "Local image blocked" : "Image not found";
+      const status = document.createElement("span");
+      status.dataset.readerImageStatus = "";
+      status.className = "read-image-status";
+      status.setAttribute("role", "img");
+      status.setAttribute("aria-label", image.alt ? `${label}: ${image.alt}` : label);
+      status.textContent = status.getAttribute("aria-label");
+      image.hidden = true;
+      image.dataset.readerImageError = "";
+      (picture ?? image).after(status);
+    };
+    if (!image.getAttribute("src") && !picture?.querySelector("source[srcset]")) {
+      const source = picture?.querySelector("source");
+      show(imageProblems.get(image) ?? (source && imageProblems.get(source)) ?? (authorImages.has(image) ? "missing" : "blocked"));
+      continue;
+    }
+    image.addEventListener("error", () => {
+      const url = image.currentSrc || image.getAttribute("src") || "";
+      if (url.startsWith("file:")) void localFailure(url).then(show, () => show("missing"));
+      else show("missing");
+    }, { once: true });
+  }
 }
 
 // What one pass over a root decided. A later pass over nodes appended to that root continues from it.
@@ -119,13 +161,25 @@ function setAttr(element: Element, attr: string, value: string): void {
   if (element.getAttribute(attr) !== value) element.setAttribute(attr, value);
 }
 
+function headingText(heading: Element): string {
+  if (!heading.querySelector(".katex, [data-reader-image-status], [data-reader-math-status]")) return heading.textContent ?? "";
+  // The slug generator uses the math token's TeX. KaTeX puts both typeset
+  // text and its accessible counterpart in the heading DOM.
+  const text = heading.cloneNode(true) as Element;
+  for (const status of text.querySelectorAll("[data-reader-image-status], [data-reader-math-status]")) status.remove();
+  for (const math of text.querySelectorAll(".katex")) {
+    math.replaceWith(math.querySelector('annotation[encoding="application/x-tex"]')?.textContent ?? math.textContent ?? "");
+  }
+  return text.textContent ?? "";
+}
+
 /** Gives the headings and named elements under `scope` their ids. Returns the names that became known. */
 function assignIds(scope: HTMLElement | DocumentFragment, state: FragmentState): string[] {
   const { slugger, map, used, nextSuffix } = state;
   const added: string[] = [];
   for (const heading of scope.querySelectorAll("h1,h2,h3,h4,h5,h6")) {
     if (heading.closest("section.footnotes")) continue;
-    const slug = slugger.slug(heading.textContent ?? "");
+    const slug = slugger.slug(headingText(heading));
     if (!originals.get(heading)?.has("id")) {
       const id = "user-content-" + slug;
       setAttr(heading, "id", id);

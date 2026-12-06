@@ -1,5 +1,6 @@
 import { inlineMath } from "../shared/github-math.js";
 import { advanceLiveContext, referenceContext, referenceDestination } from "./reference-context.js";
+import { containRenderedTables } from "./table-scroll.js";
 import { cellSourceOffset } from "./tables.js";
 import { getMdxRanges, isInMdxRange, setMdxRanges } from "./mdx-syntax.js";
 import { type RenderedHtml } from "../shared/render-tree.js";
@@ -137,6 +138,7 @@ class RenderedBlock extends WidgetType {
       if (disposed.has(el) || imageEdits.get(el)?.sequence) return;
       destroyDiagrams(el);
       mountRenderedHtml(el, html, this.host.remoteImages?.() ?? true);
+      if (this.kind === "table") containRenderedTables(el);
       updateFragments(el);
       if (this.kind === "html-inline" && el.firstElementChild?.tagName === "P" && el.children.length === 1) {
         el.replaceChildren(...el.firstElementChild.childNodes);
@@ -194,7 +196,7 @@ class RenderedBlock extends WidgetType {
     }
     el.addEventListener("mousedown", (e) => {
       const target = e.target as HTMLElement;
-      if (target.closest("a, button")) return;
+      if (target.closest("a, button") || target.matches("smd-table-scroll")) return;
       e.preventDefault();
       let anchor = view.posAtDOM(el);
       const cell = target.closest<HTMLTableCellElement>("td, th");

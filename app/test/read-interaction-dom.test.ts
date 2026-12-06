@@ -1,0 +1,24 @@
+import { expect, test } from "bun:test";
+import path from "node:path";
+import { renderBlocks } from "../src/main/markdown";
+import { runDom } from "./dom-runner";
+
+test("Read history, Find and code copy survive interaction with a mounted document", async () => {
+  const columns = Array.from({ length: 12 }, (_, i) => `HeadingColumn${i + 1}`);
+  const wide = [columns, columns.map(() => "---"), columns.map(name => `Value${name}`)].map(row => `| ${row.join(" | ")} |`).join("\n");
+  const table = wide + "\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+  const text = "# Start\n\n[Missing](#not-a-heading) [Destination](#destination)\n\nneedle first\n\n"
+    + "A paragraph about reading. ".repeat(180)
+    + "\n\n# Destination\n\nneedle second\n\n```js\nconst value = 42;\n\n```\n\n"
+    + "A paragraph about reading. ".repeat(180) + "\n\n" + table
+    + '\n[Local note](next.md) [Remote note](https://example.test/remote) [Heading](#destination) ![Local alt](local.png)\n\n'
+    + '<picture><source srcset="local.png 1x, https://example.test/remote.png 2x"><img src="local.png" alt="Picture alt"></picture>\n\n'
+    + '[Jump to math](#café-x2)\n\n<details><summary>Closed disclosure</summary>\n\n## Café $x^2$\n\n[After heading](#start)\n\n</details>\n\n## Répété\n\nFirst\n\n## Répété\n\nSecond\n\n![Absent](missing.png) ![Remote](https://example.test/blocked.png) ![Outside](../outside.png)\n\nBad math $\\frac{$.\n\n```mermaid\ninvalid diagram content\n```\n';
+  const result = await runDom(path.join(import.meta.dir, "renderer/read-interaction.ts"), {
+    text, table, rendered: await renderBlocks(text, "/simplemd-fixture/read-interaction.md"),
+    html: await Bun.file(path.join(import.meta.dir, "../src/renderer/index.html")).text(),
+    css: await Bun.file(path.join(import.meta.dir, "../src/renderer/style.css")).text(),
+  });
+  expect(result).toEqual({ missing: true, forward: true, match: "3 of 3", scrollChanges: 0, focus: true, copied: true, denied: true,
+    closedNext: true, closedPrevious: true, softBreak: true, hardBoundaries: true, horizontal: true, tableOverflow: [0, 0, 0, 0, 0, 0], tableRegion: true, tableKeyboard: true, liveTable: true, codeLayout: true, clipboardHTML: true, clipboardFormatted: true, disclosed: true, keyboardAnchor: true, mathAnchor: true, headingCopy: true, outlineCopy: true, imagePlaceholders: true, mathFailure: true, diagramFailure: true, relativeDestination: true, remoteDestination: true, restoredDestination: true, splitDestination: true, liveDestination: true });
+}, 60_000);

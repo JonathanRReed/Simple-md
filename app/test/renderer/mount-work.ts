@@ -112,8 +112,8 @@ export async function runBatch(input: Input) {
   const streamed = html();
   const ids = [...docEl.querySelectorAll("[id]")].map(node => node.id);
   const boxes = [...docEl.querySelectorAll<HTMLInputElement>("input.task-list-item-checkbox")];
-  const labelled = boxes.every(box => box.getAttribute("aria-label") === (box.checked ? "Mark task incomplete" : "Mark task complete") && !box.disabled);
-  const focusable = [...docEl.querySelectorAll<HTMLElement>(".task-list-item")].every(task => task.tabIndex === 0);
+  const labelled = boxes.every((box, index) => box.getAttribute("aria-label") === `${index % 2 ? "done" : "open"} task ${Math.floor(index / 2)}` && !box.disabled);
+  const focusable = [...docEl.querySelectorAll<HTMLElement>(".task-list-item")].every(task => task.tabIndex === -1 && task.querySelector("input")?.tabIndex === 0);
 
   // Links, labels and table headers that name elements arriving in later batches, mounted at once and one block at a time.
   await show(input.links);
