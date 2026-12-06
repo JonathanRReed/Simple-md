@@ -11,7 +11,7 @@
     "build": "bun run build.ts",
     "start": "bun run build.ts && electron .",
     "typecheck": "bun check -p tsconfig.json",
-    "lint": "bun lint --no-script",
+    "lint": "bun build/lint.mjs",
     "test": "bun test",
     "test:corpus": "SIMPLEMD_CORPUS_GATE=1 bun test test/corpus.test.ts",
     "build:native": "bun run build/native.mjs",

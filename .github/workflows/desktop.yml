@@ -19,12 +19,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      # bun lint ships in canary builds only; builds and tests stay on stable.
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: canary
+      # Keep the lint build in sync with app/build/lint.mjs.
       - name: Lint
-        run: bun run lint
+        run: npm exec --yes --package=bun@1.4.5-canary.20261205.1 -- bun run lint
 
   windows-preview:
     name: Windows preview and installer
