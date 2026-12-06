@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -55,4 +55,38 @@ test("accepting a change the disk no longer has hands the renderer the current t
   expect(await doc.acceptDisk("C")).toBe(true);
   expect(doc.conflict).toBe(false);
   expect(doc.diskText).toBe("C");
+});
+
+test("a save whose directory sync outlasts the watcher is never reported as an external change", async () => {
+  if (process.platform === "win32") return;
+  const { dir, file, doc, changes } = await fixture("old");
+  await Bun.sleep(150);
+  const open = fs.promises.open.bind(fs.promises);
+  let synced = false;
+  // A slow volume: the file is already published while the directory sync is still running.
+  const hook = spyOn(fs.promises, "open").mockImplementation((async (...args: Parameters<typeof open>) => {
+    const handle = await open(...args);
+    if (String(args[0]) === dir) {
+      const sync = handle.sync.bind(handle);
+      spyOn(handle, "sync").mockImplementationOnce(async () => { await Bun.sleep(400); synced = true; return sync(); });
+    }
+    return handle;
+  }) as typeof fs.promises.open);
+  try {
+    expect(doc.edit("mine v1", makeRevisionId(1))).toBe(true);
+    const saving = doc.save(file, doc.revisionId);
+    // The user keeps typing while the save is still syncing.
+    await Bun.sleep(200);
+    expect(synced).toBe(false);
+    expect(doc.conflict).toBe(false);
+    expect(await saving).not.toBeNull();
+    expect(synced).toBe(true);
+    await Bun.sleep(300);
+    expect(changes).toEqual([]);
+    expect(doc.conflict).toBe(false);
+    expect(doc.diskText).toBe("mine v1");
+    // A real external change afterwards is still reported.
+    await fs.promises.writeFile(file, "theirs");
+    await until(() => texts(changes).includes("theirs"));
+  } finally { hook.mockRestore(); }
 });

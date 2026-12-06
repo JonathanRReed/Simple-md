@@ -33,6 +33,7 @@ export class DocumentSession {
   private recoveryNotice: string | undefined;
   /** The text of a disk change the renderer was told about and has not accepted yet. */
   private reported: string | undefined;
+  private saving = 0;
 
   constructor(
     readonly documentId: DocumentId,
@@ -92,6 +93,12 @@ export class DocumentSession {
       const sequence = ++checkSequence;
       void readDocument(file).then(({ text, readOnlyReason }) => {
         if (generation !== this.watchGeneration || sequence !== checkSequence) return;
+        // A save publishes its file before it returns, and the saved text only becomes the known disk text then.
+        // Compare after it has finished, so the document's own save is never taken for another program's change.
+        if (this.saving) {
+          void this.saves.run(async () => {}).then(() => { if (generation === this.watchGeneration && sequence === checkSequence) check(); });
+          return;
+        }
         const permissionsChanged = readOnlyReason !== this.readOnlyReason;
         this.readOnlyReason = readOnlyReason;
         if (text === this.diskText && !this.unavailableReason) {
@@ -164,45 +171,51 @@ export class DocumentSession {
     return this.saves.run(async () => {
       if (!this.isCurrent(revisionId) || this.readOnlyReason || (this.conflict && !force && !recreate)) return null;
       if (recreate && (target !== this.path || !this.unavailableReason)) return null;
-      const text = this.text;
-      const unavailableSequence = this.unavailableSequence;
-      let metadataCopyFailed: boolean;
-      try {
-        const expected = recreate || target === this.draftPath && !force ? null : target === this.path ? this.diskText : await readDiskText(target);
-        ({ metadataCopyFailed } = await writeAtomic(target, text, expected));
-      } catch (err) {
-        if (target !== this.path) throw err;
-        const racing = (error: unknown) => error instanceof FileChangedDuringReadError;
-        const external = await readDocument(target).catch((error: unknown) => {
-          // A file that is mid-write is a conflict, not a missing file. The watcher delivers its text once it settles.
-          if (racing(error)) this.conflict = true;
-          else this.unavailable(error);
-          return null;
-        });
-        if (!external) { if (recreate) throw err; return null; }
-        if (!(err instanceof FileConflictError) && !racing(err)) throw err;
-        if (err instanceof FileConflictError && err.recoveryPath) this.recoveryNotice = err.message;
-        this.report(external.text, external.readOnlyReason);
-        return null;
-      }
-      const moved = target !== this.path;
-      if (moved) {
-        this.markSeen();
-        this.gitStatus = { available: true, active: false };
-      }
-      this.path = target;
-      this.draftPath = undefined;
-      this.firstAutosave.confirm();
-      this.diskText = text;
-      this.reported = undefined;
-      this.recoveryNotice = undefined;
-      // A watcher read that began before this save published can report the file missing after it. Believe the disk.
-      if (moved || unavailableSequence === this.unavailableSequence || await exists(target)) this.unavailableReason = undefined;
-      this.conflict = !!this.unavailableReason;
-      this.dirty = !!this.unavailableReason || this.text !== text;
-      if (moved && this.onDiskChanged) this.watch(this.onDiskChanged);
-      return { documentId: this.documentId, revisionId, path: target, name: this.name, baseUrl: this.baseUrl!, text, metadataCopyFailed, unavailableReason: this.unavailableReason };
+      this.saving++;
+      try { return await this.publish(target, revisionId, force, recreate); }
+      finally { this.saving--; }
     });
+  }
+
+  private async publish(target: string, revisionId: RevisionId, force: boolean, recreate: boolean): Promise<SaveResult | null> {
+    const text = this.text;
+    const unavailableSequence = this.unavailableSequence;
+    let metadataCopyFailed: boolean;
+    try {
+      const expected = recreate || target === this.draftPath && !force ? null : target === this.path ? this.diskText : await readDiskText(target);
+      ({ metadataCopyFailed } = await writeAtomic(target, text, expected));
+    } catch (err) {
+      if (target !== this.path) throw err;
+      const racing = (error: unknown) => error instanceof FileChangedDuringReadError;
+      const external = await readDocument(target).catch((error: unknown) => {
+        // A file that is mid-write is a conflict, not a missing file. The watcher delivers its text once it settles.
+        if (racing(error)) this.conflict = true;
+        else this.unavailable(error);
+        return null;
+      });
+      if (!external) { if (recreate) throw err; return null; }
+      if (!(err instanceof FileConflictError) && !racing(err)) throw err;
+      if (err instanceof FileConflictError && err.recoveryPath) this.recoveryNotice = err.message;
+      this.report(external.text, external.readOnlyReason);
+      return null;
+    }
+    const moved = target !== this.path;
+    if (moved) {
+      this.markSeen();
+      this.gitStatus = { available: true, active: false };
+    }
+    this.path = target;
+    this.draftPath = undefined;
+    this.firstAutosave.confirm();
+    this.diskText = text;
+    this.reported = undefined;
+    this.recoveryNotice = undefined;
+    // A watcher read that began before this save published can report the file missing after it. Believe the disk.
+    if (moved || unavailableSequence === this.unavailableSequence || await exists(target)) this.unavailableReason = undefined;
+    this.conflict = !!this.unavailableReason;
+    this.dirty = !!this.unavailableReason || this.text !== text;
+    if (moved && this.onDiskChanged) this.watch(this.onDiskChanged);
+    return { documentId: this.documentId, revisionId, path: target, name: this.name, baseUrl: this.baseUrl!, text, metadataCopyFailed, unavailableReason: this.unavailableReason };
   }
 
   move(target: string, expected: Destination): Promise<SaveResult> {
