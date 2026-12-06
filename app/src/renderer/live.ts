@@ -527,7 +527,7 @@ function frontmatterDecorations(state: EditorState): DecorationSet {
   if (!end) return Decoration.none;
   const lines: Range<Decoration>[] = [];
   const last = state.doc.lineAt(Math.max(0, end - 1)).number;
-  for (let n = 1; n <= last; n++) lines.push(lineDeco("cm-frontmatter").range(state.doc.line(n).from));
+  for (let n = 1; n <= last; n++) lines.push(lineDeco("cm-frontmatter", { spellcheck: "false" }).range(state.doc.line(n).from));
   return Decoration.set(lines);
 }
 

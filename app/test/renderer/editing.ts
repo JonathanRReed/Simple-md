@@ -105,7 +105,8 @@ export async function runBatch(input: { html: string; css: string }) {
     const editor = createEditor(parent, { text, mode: "live", host: { ...host, openLink: href => opened.push(href) }, onChange() {}, onScroll() {}, onImages: async () => null });
     const view = EditorView.findFromDOM(parent.querySelector(".cm-editor")!)!;
     editor.focus(); view.dispatch({ selection: { anchor: text.indexOf("Filler") } });
-    await until(() => !!parent.querySelector(".cm-link .cm-inline-code"), "Code inside a link label was not styled");
+    // CodeMirror does not define which of two marks on the same range is the outer element.
+    await until(() => !!parent.querySelector(".cm-link .cm-inline-code, .cm-inline-code .cm-link"), "Code inside a link label was not styled");
     const labelText = view.contentDOM.querySelector(".cm-line")!.textContent!.startsWith("See code, https://y.test/a and a note[^1].");
     const indentedCode = !!parent.querySelector(".cm-line.cm-codeblock");
     const bare = [...parent.querySelectorAll<HTMLElement>(".cm-link")].find(link => link.dataset.href === "https://y.test/a");
@@ -121,6 +122,29 @@ export async function runBatch(input: { html: string; css: string }) {
       indentedCode,
       source: editor.getText() === text,
     };
+    editor.destroy(); parent.remove();
+  }
+
+  // Spelling: the checker's scope in the real DOM, in Source and in Live.
+  for (const mode of ["source", "live"] as const) {
+    const parent = mount();
+    const text = "---\ntitel: Front\n---\n\nProse with a mispeling and `cod spn` and https://exampel.test/pth here.\n\n```js\nconst mispeled = 1\n```\n\nLast prose line.\n";
+    const editor = createEditor(parent, { text, mode, host, onChange() {}, onScroll() {}, onImages: async () => null });
+    const view = EditorView.findFromDOM(parent.querySelector(".cm-editor")!)!;
+    editor.focus(); view.dispatch({ selection: { anchor: text.length } });
+    await until(() => !!parent.querySelector('.cm-line [spellcheck="false"]'), "No spelling exemptions were drawn");
+    // Whether the checker reads a word: it must be editable text, and the nearest element that sets spellcheck decides.
+    // A fence that Live has rendered is a widget that is not editable, so the checker never sees it.
+    const checked = (needle: string) => {
+      const walker = document.createTreeWalker(view.contentDOM, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const element = node.parentElement!;
+        if (!node.textContent!.includes(needle) || element.closest('[contenteditable="false"]')) continue;
+        return element.closest("[spellcheck]")!.getAttribute("spellcheck") === "true";
+      }
+      return false;
+    };
+    results[`spelling-${mode}`] = { prose: checked("mispeling"), last: checked("Last prose"), frontmatter: checked("titel"), code: checked("cod spn"), url: checked("exampel"), fence: checked("mispeled"), source: editor.getText() === text };
     editor.destroy(); parent.remove();
   }
   return results;

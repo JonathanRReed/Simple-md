@@ -23,3 +23,9 @@ test("typing a delimiter over a selection wraps it, and plain typing is left alo
 test("Live shows code in link labels, opens bare URLs and jumps to footnotes without changing the source", async () => {
   expect((await results).fidelity).toEqual({ labelText: true, opened: ["https://y.test/a"], jumped: true, indentedCode: true, source: true });
 }, 60_000);
+
+test("the spelling checker reads prose and skips front matter, code and addresses in Source and Live", async () => {
+  const expected = { prose: true, last: true, frontmatter: false, code: false, url: false, fence: false, source: true };
+  expect((await results)["spelling-source"]).toEqual(expected);
+  expect((await results)["spelling-live"]).toEqual(expected);
+}, 60_000);

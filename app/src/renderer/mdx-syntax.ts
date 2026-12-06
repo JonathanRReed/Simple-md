@@ -13,7 +13,8 @@ interface MdxSyntaxState {
 
 function syntaxState(ranges: readonly MdxRange[], mapped?: DecorationSet): MdxSyntaxState {
   const marks = mapped ?? Decoration.set(ranges.flatMap((range) => range.syntax.map((span) =>
-    Decoration.mark({ class: `cm-mdx-${span.kind}`, inclusive: true }).range(span.start, span.end),
+    // JSX, expressions and imports are code. The spelling checker skips them and still reads the Markdown inside elements.
+    Decoration.mark({ class: `cm-mdx-${span.kind}`, inclusive: true, attributes: { spellcheck: "false" } }).range(span.start, span.end),
   )), true);
   const protectedRanges: MdxSyntaxState["protected"] = [];
   for (const range of [...ranges].sort((a, b) => a.start - b.start)) {

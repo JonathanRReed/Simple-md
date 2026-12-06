@@ -13,7 +13,7 @@ import type { SourceAnchor } from "./scroll-sync.js";
 import { changeMarks, setChangeMarks } from "./change-marks.js";
 import type { BlockChanges } from "../shared/change-highlights.js";
 import { retainEditorState } from "./editor-history.js";
-import { spellingReplacement } from "./spelling.js";
+import { spellingReplacement, spellingScope } from "./spelling.js";
 import type { ContextResult, NativeContext } from "../shared/native-context.js";
 import type { MdxResult } from "../shared/render-core.js";
 import { mdxRangesField, mdxSyntax, setMdxRanges } from "./mdx-syntax.js";
@@ -160,6 +160,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         mdxCommentTokens(() => opts.isMdx?.() ?? /\.mdx$/i.test(opts.filename ?? "")),
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ "aria-label": "Document", spellcheck: "true", autocapitalize: "sentences" }),
+        spellingScope,
         keymap.of([...closeBracketsKeymap, ...writingDefaultKeymap, ...historyKeymap, ...searchKeymap.filter(binding => binding.key !== "Mod-f" && binding.key !== "Mod-g" && binding.key !== "Mod-Shift-g" && binding.key !== "Mod-Alt-g"), indentWithTab]),
         tableKeymap,
         listKeymap,
