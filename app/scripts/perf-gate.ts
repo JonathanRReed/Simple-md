@@ -116,6 +116,69 @@ export function residentTiming(events: DriverEvent[], start: number, file: strin
   const deliveryMs = arrival.elapsedMs - start;
   return { ms: externalMs, externalMs, deliveryMs, afterArrivalMs: externalMs - deliveryMs };
 }
+const markerAt = (events: DriverEvent[], marker: string): number | null => {
+  const at = events.find(({ data }) => data.marker === marker)?.data.at;
+  return typeof at === "number" ? at : null;
+};
+/**
+ * Diagnostic only: where one cold launch spent its time, on the app's own clock. The renderer
+ * waits between its ready call and the arrival of the document. No gate reads this.
+ */
+export function coldStages(events: DriverEvent[]) {
+  const readable = events.find(({ data }) => data.marker === "first-readable" && typeof data.at === "number" && typeof data.rendererEpochMs === "number" && typeof data.receiverEpochMs === "number");
+  if (!readable) return null;
+  const file = readable.data.path;
+  // Renderer markers carry the renderer's wall clock. The marker that main received last ties it to main's clock.
+  const skew = Number(readable.data.receiverEpochMs) - Number(readable.data.at);
+  const renderer = (marker: string): number | null => {
+    const stamp = events.find(({ data }) => data.marker === marker && data.path === file)?.data.rendererEpochMs;
+    return typeof stamp === "number" ? stamp - skew : null;
+  };
+  const ready = markerAt(events, "renderer-ready"), received = renderer("renderer-receive"), created = markerAt(events, "window-created"), dispatched = markerAt(events, "worker-dispatch");
+  const firstReadable = renderer("first-readable"), preload = renderer("editor-preload");
+  return {
+    launchPrefetchMs: markerAt(events, "launch-prefetch"), firstWorkerDispatchMs: dispatched, appReadyMs: markerAt(events, "app-ready"), windowCreatedMs: created,
+    rendererReadyMs: ready, rendererReceiveMs: received, firstReadableMs: firstReadable,
+    rendererIdleWaitMs: ready !== null && received !== null ? received - ready : null,
+    renderDispatchedBeforeWindow: dispatched !== null && created !== null ? dispatched < created : null,
+    editorPreloadAfterReadableMs: preload !== null && firstReadable !== null ? preload - firstReadable : null,
+  };
+}
+/** Diagnostic only: the median physical footprint of each process type over the observations of one run, in decimal MB. */
+export function footprintByProcess(samples: { processes: { metrics: unknown; measured: ProcessMemory[] }; physicalBytes: number }[]) {
+  if (!samples.length) return null;
+  const byType = new Map<string, number[]>();
+  for (const sample of samples) {
+    const types = new Map<number, string>();
+    if (Array.isArray(sample.processes.metrics)) for (const metric of sample.processes.metrics as unknown[]) {
+      if (typeof metric === "object" && metric !== null && "pid" in metric && typeof metric.pid === "number" && "type" in metric && typeof metric.type === "string") types.set(metric.pid, metric.type);
+    }
+    const sums = new Map<string, number>();
+    for (const measured of sample.processes.measured) sums.set(types.get(measured.pid) ?? "unknown", (sums.get(types.get(measured.pid) ?? "unknown") ?? 0) + measured.physicalBytes);
+    for (const [type, bytes] of sums) byType.set(type, [...(byType.get(type) ?? []), bytes / 1_000_000]);
+  }
+  return { observations: samples.length, totalMB: percentile(samples.map(sample => sample.physicalBytes / 1_000_000), 0.5), processesMB: Object.fromEntries([...byType].map(([type, values]) => [type, percentile(values, 0.5)])) };
+}
+/** Diagnostic only: wakeups per second and CPU of each process between the "start" and "end" idle observations of one run. */
+export function idleSummary(events: DriverEvent[]) {
+  const observation = (name: string) => events.find(({ data }) => data.kind === "idle" && data.name === name)?.data;
+  const start = observation("start"), end = observation("end");
+  if (!start || !end || typeof start.at !== "number" || typeof end.at !== "number" || !Array.isArray(start.processes) || !Array.isArray(end.processes)) return null;
+  const seconds = (end.at - start.at) / 1000;
+  const cpuOf = (list: unknown[], pid: unknown) => {
+    const found = list.find(item => typeof item === "object" && item !== null && "pid" in item && item.pid === pid);
+    return typeof found === "object" && found !== null && "cpu" in found && typeof found.cpu === "object" && found.cpu !== null ? found.cpu as { cumulativeCPUUsage?: number; idleWakeupsPerSecond?: number } : undefined;
+  };
+  const processes = (end.processes as unknown[]).flatMap(item => {
+    if (typeof item !== "object" || item === null || !("pid" in item) || !("type" in item) || typeof item.type !== "string") return [];
+    const before = cpuOf(start.processes as unknown[], item.pid), after = cpuOf(end.processes as unknown[], item.pid);
+    // A process that started inside the interval has no earlier CPU total to subtract.
+    const cpuSeconds = before?.cumulativeCPUUsage !== undefined && after?.cumulativeCPUUsage !== undefined ? after.cumulativeCPUUsage - before.cumulativeCPUUsage : null;
+    return [{ type: item.type, wakeupsPerSecond: after?.idleWakeupsPerSecond ?? null, cpuSeconds, percentOfOneCore: cpuSeconds === null || seconds <= 0 ? null : 100 * cpuSeconds / seconds }];
+  });
+  const total = (pick: (process: typeof processes[number]) => number | null) => processes.some(process => pick(process) === null) ? null : processes.reduce((sum, process) => sum + pick(process)!, 0);
+  return { seconds, processes, wakeupsPerSecond: total(process => process.wakeupsPerSecond), cpuSeconds: total(process => process.cpuSeconds), percentOfOneCore: total(process => process.percentOfOneCore) };
+}
 export function assertDocument(file: string, text: string): DriverStep {
   const heading = /^# (.+)$/m.exec(text.replace(/^\uFEFF/, ""))?.[1];
   return evaluate(`${waitFor}
@@ -153,7 +216,7 @@ export async function perfGate(): Promise<void> {
   if (!Number.isSafeInteger(count) || count < 2) throw new Error("At least two samples are required");
   const only = process.argv.find(arg => arg.startsWith("--only="))?.split("=")[1];
   const includes = (name: string) => !only || only.split(",").includes(name);
-  if (only && only.split(",").some(name => !["cold", "resident-cli", "resident-visible", "resident-hidden", "resident-closed", "resident-new-file-miss", "A-to-B-to-A", "memory", "typing", "tab-switch-100k"].includes(name))) throw new Error("Unknown performance subset");
+  if (only && only.split(",").some(name => !["cold", "resident-cli", "resident-visible", "resident-hidden", "resident-closed", "resident-new-file-miss", "A-to-B-to-A", "memory", "typing", "tab-switch-100k", "highlight-memory", "idle"].includes(name))) throw new Error("Unknown performance subset");
   const typingCases = process.argv.find(arg => arg.startsWith("--typing-cases="))?.slice("--typing-cases=".length).split(",");
   if (typingCases?.some(value => !/^(live|source|split)\/(top|middle|end)\/(native|cdp)$/.test(value))) throw new Error("Unknown typing case");
   const typingPaneCounts = process.argv.includes("--two-panes") ? [2] : [1, 2];
@@ -202,6 +265,8 @@ export async function perfGate(): Promise<void> {
     runs, samples, failedSamples, typing, tabSwitch, memory, failures, gates: {} as Record<string, unknown>, loadAverageEnd: [] as number[],
     // The render bench lines under Bun and under the app's Node. They are a record only: no gate reads them.
     render: null as object | null,
+    // Cold-launch stages, memory with the highlighter loaded, and idle wakeups while hidden. A record only: no gate reads them.
+    diagnostics: {} as Record<string, unknown>,
   };
   function profile(name: string, mode = "source") {
     const directory = path.join(root, name);
@@ -297,6 +362,7 @@ export async function perfGate(): Promise<void> {
     console.log(`perf: ${name}`);
     try { await operation(); } catch (error) { failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`); console.error(failures.at(-1)); }
   }
+  const highlightRuns: { name: string; file: string; text: string }[] = [];
   try {
     if (!receipt.dist) throw new Error("Build dist before running perf:gate");
     if (process.platform !== "darwin" && process.platform !== "win32") throw new Error("Absolute memory gate requires macOS or Windows");
@@ -385,6 +451,33 @@ export async function perfGate(): Promise<void> {
         `),
         { wait: 5000 }, ...Array.from({ length: 30 }, (_, i): DriverStep[] => [{ memory: `observation-${i}` }, { wait: 1000 }]).flat(),
       ], "edit");
+    });
+    // The memory gate opens a document with no code in Live mode, so it never loads the highlighter. These runs record what it costs.
+    if (includes("highlight-memory")) {
+      const languages = ["js", "ts", "python", "bash", "json", "rust", "go", "html", "css", "yaml"];
+      const text = "# Perf languages\n\n" + languages.map(language => `\`\`\`${language}\nconst answer = 42;\nfunction add(a, b) { return a + b; }\n// A comment and a "string".\n\`\`\`\n\n`).join("");
+      const file = path.join(fixtureDirectory, "highlight-ten-languages.md");
+      fs.writeFileSync(file, text);
+      highlightRuns.push(
+        { name: "highlight-memory-plain", file: path.join(fixtureDirectory, "medium.md"), text: fixtureText["medium.md"]! },
+        { name: "highlight-memory-fences", file: path.join(fixtureDirectory, "fences.md"), text: fixtureText["fences.md"]! },
+        { name: "highlight-memory-ten-languages", file, text },
+      );
+      for (const run of highlightRuns) await attempt(run.name, async () => {
+        await launch(run.name, run.file, profile(`${run.name}-profile`), [
+          assertDocument(run.file, run.text),
+          evaluate(`if (${quote(run.name !== "highlight-memory-plain")} && !document.querySelector('.document-pane[data-active="true"] [data-element="doc"] .shiki')) throw new Error('The highlighter did not run');`),
+          { wait: 5000 }, ...Array.from({ length: 5 }, (_, i): DriverStep[] => [{ memory: `observation-${i}` }, { wait: 1000 }]).flat(),
+        ]);
+      });
+    }
+    // A resident app should be close to idle while hidden. This records how often its processes wake over 30 seconds.
+    if (includes("idle")) await attempt("idle-hidden", async () => {
+      const file = path.join(fixtureDirectory, "medium.md");
+      await launch("idle-hidden", file, profile("idle-profile"), [
+        assertDocument(file, fixtureText["medium.md"]!), evaluate("window.simplemd.hide();"), { visibility: false }, { wait: 5000 },
+        { idle: "start" }, { wait: 30_000 }, { idle: "end" },
+      ]);
     });
     if (includes("tab-switch-100k")) for (const mode of ["read", "live"] as const) await attempt(`tab-switch-100k-${mode}`, async () => {
       const text = fixtureText["typing-100k.md"]!;
@@ -597,6 +690,14 @@ export async function perfGate(): Promise<void> {
   receipt.gates.correctness = { status: failures.length ? "fail" : "pass", failures };
   receipt.loadAverageEnd = os.loadavg();
   // Taken after every gate has its samples, so it cannot disturb them. A subset run leaves it out.
+  const coldRuns = [...runResults].filter(([name]) => name.startsWith("process-cold-")).flatMap(([name, result]) => { const stages = coldStages(result.events); return stages ? [{ run: name, ...stages }] : []; });
+  const idleWaits = coldRuns.flatMap(run => run.rendererIdleWaitMs === null ? [] : [run.rendererIdleWaitMs]);
+  const highlightMemory = Object.fromEntries(highlightRuns.map(run => [run.name.replace("highlight-memory-", ""), footprintByProcess(memory.filter(sample => sample.run === run.name))]));
+  receipt.diagnostics = {
+    coldStages: coldRuns.length ? { rendererIdleWaitMs: { median: percentile(idleWaits, 0.5), p95: percentile(idleWaits, 0.95), count: idleWaits.length }, renderDispatchedBeforeWindow: coldRuns.filter(run => run.renderDispatchedBeforeWindow).length, runs: coldRuns } : null,
+    highlighterMemory: highlightRuns.length ? { unit: "MB decimal, median of five observations in Read mode after highlighting finished", ...highlightMemory } : null,
+    idleHidden: runResults.has("idle-hidden") ? idleSummary(runResults.get("idle-hidden")!.events) : null,
+  };
   if (!only) receipt.render = await renderReceipt(path.join(appRoot, "bench.ts"));
   const output = path.join(root, "receipt.json");
   fs.writeFileSync(output, JSON.stringify(receipt, null, 2) + "\n");
