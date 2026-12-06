@@ -112,8 +112,14 @@ export function resolveSrcset(input: string, context: UrlContext = {}, remoteIma
   return resolved.length ? resolved.join(", ") : null;
 }
 
-export function resolveFragment(fragment: string, fragments: ReadonlyMap<string, string> = new Map()): string {
+/** The element id or name a fragment link names. */
+export function fragmentId(fragment: string): string {
   let id = fragment.replace(/^#/, "");
   try { id = decodeURIComponent(id); } catch { /* Keep malformed escapes literal. */ }
+  return id;
+}
+
+export function resolveFragment(fragment: string, fragments: ReadonlyMap<string, string> = new Map()): string {
+  const id = fragmentId(fragment);
   return "#" + (fragments.get(id) ?? prefixFragment(id));
 }

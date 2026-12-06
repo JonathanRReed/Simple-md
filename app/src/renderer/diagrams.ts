@@ -164,6 +164,8 @@ export function renderDiagrams(root: HTMLElement, options: { eager?: boolean } =
   const existing = mountedByRoot.get(root);
   if (existing) return existing.ready;
   const nodes = [...root.querySelectorAll<HTMLElement>("pre.mermaid")];
+  // Most roots have no diagram. They need no observer and leave nothing to clean up.
+  if (!nodes.length) return Promise.resolve();
   const owner: DiagramRoot = { jobs: new Set(), ready: Promise.resolve(), disposed: false };
   mountedByRoot.set(root, owner);
   const byNode = new Map<Element, Job>();

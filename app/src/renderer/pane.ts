@@ -14,10 +14,11 @@ import { applyBlockUpdate } from "../shared/block-update.js";
 import type { MdxResult, RenderedBlocks } from "../shared/render-core.js";
 import { moveReadFind } from "./ui.js";
 import { inputHistory } from "./text-focus.js";
-import { mountRenderedHtml, updateFragments, fragmentTarget } from "./author-html.js";
+import { mountRenderedHtml, updateFragments, appendFragments, fragmentTarget } from "./author-html.js";
 import { makeDocumentId, makeRevisionId, type DiskChange, type DocumentId, type PaneId, type RevisionId, type Command, DEFAULT_SETTINGS, PROSE_COUNT_MAX_CHARS, type DocPayload, type EditMode, type ViewMode, type RenderedBlock, type Settings, type SaveResult } from "../shared/types.js";
 import { bridge } from "./api.js";
 import { destroyDiagrams, renderDiagrams } from "./diagrams.js";
+import { previewDelay } from "./preview-delay.js";
 import { enterPanel, exitChrome } from "./motion.js";
 
 import type { EditorHandle, EditorSnapshot, FormatKind } from "./editor.js";
@@ -263,6 +264,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     editorLoading: Promise<EditorHandle | null> | null;
     mountedReadText: string | null;
     previewTimer?: number;
+    /** What the last finished preview of this document took, from the request to the mounted result. */
+    previewCost?: number;
     autosaveTimer?: number;
     readRenderSeq: number;
     previewRenderSeq: number;
@@ -335,6 +338,13 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   // Retained blocks stay attached so diagrams and browser selections survive unchanged renders.
   const blockEls = new WeakMap<HTMLElement, Map<string, HTMLElement>>();
+  // What each block element was last given, so a render that brings the same block again writes nothing.
+  const mountedBlocks = new WeakMap<HTMLElement, { fingerprint: string; start: number; end: number; items: RenderedBlock["itemRanges"] }>();
+  // Diagrams that have not finished, for the blocks of one container.
+  const diagramWaits = new WeakMap<Map<string, HTMLElement>, Map<HTMLElement, Promise<void>>>();
+  let tasksLocked: boolean | undefined;
+  const sameRanges = (a: RenderedBlock["itemRanges"], b: RenderedBlock["itemRanges"]) =>
+    a === b || (!!a && !!b && a.length === b.length && a.every(([start, end], index) => start === b[index]![0] && end === b[index]![1]));
 
   let paintedChanges = false;
   function paintChanges(): void {
@@ -460,55 +470,96 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (next) updateHint();
   }
 
+  // A render brings every block of the document again, and almost all of them are unchanged. The
+  // work below is for the blocks that are new, changed or moved: an unchanged block costs a lookup.
   function mountBlocks(el: HTMLElement, blocks: RenderedBlock[], append = false): void {
-    const prev = blockEls.get(el) ?? new Map<string, HTMLElement>();
+    const tracked = blockEls.get(el);
+    const prev = tracked ?? new Map<string, HTMLElement>();
     const next = append ? prev : new Map<string, HTMLElement>();
+    const waits = diagramWaits.get(prev) ?? new Map<HTMLElement, Promise<void>>();
     const pending = document.createDocumentFragment();
+    const fresh: HTMLElement[] = [];
     let cursor = append ? null : el.firstChild;
+    // Whether the element children of `el` are still the ones its last fragment pass saw, in that order.
+    let sameNodes = !!tracked, onlyAdded = !!tracked && append;
     for (const block of blocks) {
       let node = prev.get(block.key);
-      if (node && node.dataset.fingerprint !== (block.fingerprint ?? block.key)) {
+      const fingerprint = block.fingerprint ?? block.key;
+      let state = node && mountedBlocks.get(node);
+      let html = false;
+      if (node && (state ? state.fingerprint : node.dataset.fingerprint) !== fingerprint) {
         destroyDiagrams(node);
+        waits.delete(node);
         mountRenderedHtml(node, block, settings.remoteImages);
+        html = true;
       }
-      if (!node) {
+      if (node) onlyAdded = false;
+      else {
         node = document.createElement("div");
         node.className = "block";
         mountRenderedHtml(node, block, settings.remoteImages);
+        node.dataset.blockKey = block.key;
+        html = true;
       }
-      node.dataset.blockKey = block.key;
-      node.dataset.fingerprint = block.fingerprint ?? block.key;
-      node.dataset.sourceStart = String(block.sourceRange[0]);
-      node.dataset.sourceEnd = String(block.sourceRange[1]);
-      for (const task of node.querySelectorAll<HTMLElement>(".task-list-item")) task.tabIndex = 0;
-      const items = node.querySelectorAll<HTMLElement>("li");
-      block.itemRanges?.forEach(([start, end], index) => {
-        const item = items[index];
-        if (item) { item.dataset.sourceStart = String(start); item.dataset.sourceEnd = String(end); }
-      });
+      if (html) {
+        node.dataset.fingerprint = fingerprint;
+        for (const task of node.querySelectorAll<HTMLElement>(".task-list-item")) task.tabIndex = 0;
+        fresh.push(node);
+        sameNodes = false;
+      }
+      const [start, end] = block.sourceRange;
+      if (html || !state || state.start !== start || state.end !== end) {
+        node.dataset.sourceStart = String(start);
+        node.dataset.sourceEnd = String(end);
+      }
+      if (block.itemRanges && (html || !state || !sameRanges(state.items, block.itemRanges))) {
+        const items = node.querySelectorAll<HTMLElement>("li");
+        block.itemRanges.forEach(([start, end], index) => {
+          const item = items[index];
+          if (item) { item.dataset.sourceStart = String(start); item.dataset.sourceEnd = String(end); }
+        });
+      }
+      if (state) { state.fingerprint = fingerprint; state.start = start; state.end = end; state.items = block.itemRanges; }
+      else mountedBlocks.set(node, state = { fingerprint, start, end, items: block.itemRanges });
       prev.delete(block.key);
       next.set(block.key, node);
       if (node === cursor) {
-        if (pending.childNodes.length) el.insertBefore(pending, cursor);
+        if (pending.childNodes.length) { el.insertBefore(pending, cursor); sameNodes = false; }
         cursor = cursor.nextSibling;
       } else pending.append(node);
     }
-    if (pending.childNodes.length) el.insertBefore(pending, cursor);
+    // Blocks that only add to the end continue the last fragment pass. They are still outside the document here.
+    const continued = onlyAdded && pending.childNodes.length > 0 && appendFragments(el, pending);
+    if (pending.childNodes.length) { el.insertBefore(pending, cursor); sameNodes = false; }
     for (const stale of append ? [] : prev.values()) {
       destroyDiagrams(stale);
+      waits.delete(stale);
       stale.remove();
+      sameNodes = false;
     }
-    if (el === docEl) for (const box of el.querySelectorAll<HTMLInputElement>("input.task-list-item-checkbox")) {
-      box.disabled = isReadOnly() || !!doc.mdx?.error || !doc.meta.path;
-      box.setAttribute("aria-label", box.checked ? "Mark task incomplete" : "Mark task complete");
+    if (el === docEl) {
+      // A task box changes only with its block, or when the whole document becomes editable or not.
+      const locked = isReadOnly() || !!doc.mdx?.error || !doc.meta.path;
+      const everyBox = !tracked || locked !== tasksLocked;
+      tasksLocked = locked;
+      for (const scope of everyBox ? [el] : fresh) for (const box of scope.querySelectorAll<HTMLInputElement>("input.task-list-item-checkbox")) {
+        box.disabled = locked;
+        box.setAttribute("aria-label", box.checked ? "Mark task incomplete" : "Mark task complete");
+      }
     }
     blockEls.set(el, next);
+    diagramWaits.set(next, waits);
     paintChanges();
-    updateFragments(el);
+    if (!continued && !sameNodes) updateFragments(el);
     scheduleOutlines();
-    // renderDiagrams is idempotent per block, so retained blocks only rejoin the readiness wait.
+    // Only a block with a diagram is watched. A retained block that is still waiting stays in the readiness wait.
+    for (const node of fresh) if (node.querySelector("pre.mermaid")) {
+      const ready = renderDiagrams(node);
+      waits.set(node, ready);
+      void ready.then(() => { if (waits.get(node) === ready) waits.delete(node); });
+    }
     const id = pane.documentId;
-    void Promise.all([...next.values()].map((node) => renderDiagrams(node))).then(() => {
+    void Promise.all(waits.values()).then(() => {
       if (!disposed && id === pane.documentId && blockEls.get(el) === next && blocks.length) { simplemd.perfMarker(id, "diagrams-ready"); resyncPreview(); }
     });
   }
@@ -519,6 +570,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const state = doc;
     const targetPane = pane;
     let blocks = payload.blocks;
+    // The payload's own list is never changed. Once an update has made a new list, later batches are added to it.
+    let own = false;
     const seq = targetPane.readRenderSeq;
     const live = () => pane === targetPane && id === targetPane.documentId && seq === targetPane.readRenderSeq && targetPane.view === "read";
     try {
@@ -532,7 +585,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           root.dataset.renderComplete = payload.path ?? "";
           return;
         }
-        blocks = applyBlockUpdate(blocks, update);
+        if (own && update.kind === "append") for (const block of update.blocks) blocks.push(block);
+        else { blocks = applyBlockUpdate(blocks, update); own = true; }
         mountBlocks(docEl, update.kind === "append" ? update.blocks : blocks, update.kind === "append");
         await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
       }
@@ -589,6 +643,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           const revisionId = state.revisionId;
           try {
             const source = targetPane.editor.getText();
+            const started = performance.now();
             if (pane.mode !== "split") {
               const result = await simplemd.mdxRanges(source, id, revisionId);
               if (disposed || seq !== targetPane.previewRenderSeq || id !== activeDocumentId() || revisionId !== state.revisionId || targetPane.view !== "edit" || targetPane.editor?.getText() !== source) continue;
@@ -599,6 +654,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
               if (disposed || seq !== targetPane.previewRenderSeq || id !== activeDocumentId() || revisionId !== state.revisionId || targetPane.view !== "edit" || targetPane.editor?.getText() !== source) continue;
               mountBlocks(previewEl, acceptRender(result, source));
             }
+            targetPane.previewCost = performance.now() - started;
             resyncPreview();
           } catch {
             if (seq === targetPane.previewRenderSeq && id === activeDocumentId() && revisionId === state.revisionId) toast("Couldn't render this preview.");
@@ -614,7 +670,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   function schedulePreview(): void {
     ++pane.previewRenderSeq;
     clearTimeout(pane.previewTimer);
-    pane.previewTimer = window.setTimeout(() => void renderPreview(), isMdx() ? 200 : 110);
+    pane.previewTimer = window.setTimeout(() => void renderPreview(), previewDelay(pane.previewCost, isMdx()));
   }
 
   // ───────── chrome ─────────
@@ -920,7 +976,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     docEl.hidden = false;
     mountBlocks(previewEl, []);
     const sourceEdit = (retained ? retained.view === "edit" : payload.intent === "edit") && !isReadOnly();
-    mountBlocks(docEl, sourceEdit ? [] : doc.lastGoodBlocks ?? (retained?.readBlocks.length ? retained.readBlocks : payload.blocks));
+    // The blocks kept for a returning tab stand in until its render arrives. They are forced visible
+    // below, which lays them out without their margins, and the reading position was measured with
+    // the margins. So they take keys of their own and the render replaces them instead of keeping them.
+    const standIns = retained?.readBlocks.length ? retained.readBlocks.map(block => ({ ...block, key: `dormant:${block.key}` })) : undefined;
+    mountBlocks(docEl, sourceEdit ? [] : doc.lastGoodBlocks ?? standIns ?? payload.blocks);
     pane.mountedReadText = sourceEdit || retained ? null : payload.text;
     readScroll.scrollTop = 0;
     pane.view = sourceEdit ? "edit" : "read";

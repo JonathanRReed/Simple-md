@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { renderBlocks } from "./src/main/markdown";
+import { bunRenderSamples, nodeRenderSamples, note, renderSample, summarizeRender } from "./scripts/render-sample";
 
 let failures = 0;
 
@@ -13,21 +13,6 @@ function budget(name: string, ms: number, limit: number): void {
   console.log(`${ok ? "pass" : "FAIL"}  ${name}: ${ms.toFixed(1)}ms (budget ${limit}ms)`);
 }
 
-// A large synthetic document: 6000 sections with code fences, ~2MB.
-function bigDoc(): string {
-  const parts: string[] = [];
-  for (let i = 0; i < 6000; i++) {
-    parts.push(
-      `## Section ${i}\n\nSome *text* with \`code\` and a [link](http://x.com/${i}). ` +
-        "lorem ipsum ".repeat(20) +
-        `\n\n- item a\n- item b\n\n\`\`\`ts\nconst x${i} = ${i}\n\`\`\`\n`,
-    );
-  }
-  return parts.join("\n");
-}
-
-const note = `# Small note\n\nSome **text** and a [link](https://example.com).\n\n\`\`\`ts\nconst a = 1\n\`\`\`\n\n$$\nE=mc^2\n$$\n`;
-
 const RENDER_BUDGETS = [
   { key: "cold", name: "cold first render including Shiki", limit: 400 },
   { key: "small", name: "warm small render, each sample averages 50 renders", limit: 5 },
@@ -36,65 +21,24 @@ const RENDER_BUDGETS = [
   { key: "edit", name: "one heading edited in 2MB", limit: 130 },
 ] as const;
 
-type RenderSample = Record<(typeof RENDER_BUDGETS)[number]["key"], number>;
-
-function isRenderSample(value: unknown): value is RenderSample {
-  if (typeof value !== "object" || value === null) return false;
-  return RENDER_BUDGETS.every(({ key }) => {
-    const field: unknown = Object.getOwnPropertyDescriptor(value, key)?.value;
-    return typeof field === "number" && Number.isFinite(field) && field >= 0;
-  });
-}
-
-async function renderSample(): Promise<RenderSample> {
-  let t = performance.now();
-  await renderBlocks(note, null);
-  const cold = performance.now() - t;
-  t = performance.now();
-  for (let i = 0; i < 50; i++) await renderBlocks(note, null);
-  const small = (performance.now() - t) / 50;
-  const text = bigDoc();
-  t = performance.now();
-  const first = await renderBlocks(text, "/tmp/bench/big.md");
-  const big = performance.now() - t;
-  t = performance.now();
-  await renderBlocks(text, "/tmp/bench/big.md");
-  const unchanged = performance.now() - t;
-  t = performance.now();
-  const second = await renderBlocks(text.replace("## Section 3000", "## Section 3000 edited"), "/tmp/bench/big.md");
-  const edit = performance.now() - t;
-  if (first.blocks.length !== second.blocks.length) throw new Error("Block count drifted after one heading edit");
-  const changed = first.blocks.filter((block, index) => block.key !== second.blocks[index]!.key).length;
-  if (changed !== 1) throw new Error(`One heading edit changed ${changed} blocks`);
-  return { cold, small, big, unchanged, edit };
-}
-
 async function renderBench(): Promise<void> {
-  const samples: RenderSample[] = [];
-  for (let sample = 0; sample < 5; sample++) {
-    const child = spawn(process.execPath, [import.meta.filename, "--render-sample"], {
-      cwd: import.meta.dirname, env: process.env, stdio: ["ignore", "pipe", "pipe"],
-    });
-    let output = "";
-    let errors = "";
-    child.stdout.on("data", (data: Buffer) => { output += data.toString(); });
-    child.stderr.on("data", (data: Buffer) => { errors += data.toString(); });
-    const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
-    const code = await new Promise<number | null>((resolve, reject) => {
-      child.once("error", reject);
-      child.once("close", resolve);
-    }).finally(() => clearTimeout(timer));
-    if (code !== 0) throw new Error(`Render sample failed with exit ${code}\n${errors}`);
-    const result: unknown = JSON.parse(output);
-    if (!isRenderSample(result)) throw new Error("Render sample returned invalid timings");
-    samples.push(result);
-  }
+  const samples = await bunRenderSamples(import.meta.filename);
   for (const { key, name, limit } of RENDER_BUDGETS) {
     const values = samples.map((sample) => sample[key]).sort((a, b) => a - b);
     budget(`${name}, median of 5`, values[2]!, limit);
     console.log(`info  range: ${values[0]!.toFixed(1)}-${values[4]!.toFixed(1)}ms`);
   }
   console.log("info  rendering samples use fresh processes and exclude process startup; exactly one block changes per heading edit");
+  // The app renders on Node, not on Bun. These lines are for the record and have no budget.
+  try {
+    const node = await nodeRenderSamples();
+    console.log(`info  the same samples in the app's runtime (${node.runtime}), no budget:`);
+    for (const { name, median, min, max } of Object.values(summarizeRender(node.samples))) {
+      console.log(`info  ${name}, median of 5: ${median.toFixed(1)}ms, range ${min.toFixed(1)}-${max.toFixed(1)}ms`);
+    }
+  } catch (error) {
+    console.log(`info  render samples in the app's runtime were not taken: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
+  }
 }
 
 export async function measureStartup(options: {

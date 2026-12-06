@@ -1,6 +1,6 @@
 import createDOMPurify from "dompurify";
 import { authorPolicy, globalAttrs, perTag, prefixFragment } from "../shared/sanitizer-policy.js";
-import { BLOCKED_LINK_TITLE, resolveAuthorUrl, resolveSrcset, resolveFragment, type UrlContext } from "../shared/url-resolver.js";
+import { BLOCKED_LINK_TITLE, fragmentId, resolveAuthorUrl, resolveSrcset, resolveFragment, type UrlContext } from "../shared/url-resolver.js";
 import type { RenderedHtml, RenderNode } from "../shared/render-tree.js";
 import GithubSlugger from "github-slugger";
 
@@ -102,22 +102,37 @@ export function mountRenderedHtml(root: HTMLElement, rendered: RenderedHtml, rem
   root.replaceChildren(fragment);
 }
 
-// Rebuild after block reuse, so duplicate IDs and references remain document-scoped.
-export function updateFragments(root: HTMLElement | DocumentFragment): void {
-  const slugger = new GithubSlugger();
-  for (const heading of root.querySelectorAll("h1,h2,h3,h4,h5,h6")) {
+// What one pass over a root decided. A later pass over nodes appended to that root continues from it.
+interface FragmentState {
+  slugger: GithubSlugger;
+  map: Map<string, string>;
+  used: Set<string>;
+  nextSuffix: Map<string, number>;
+  /** References that named an id no element had yet, by that id. Built when the first nodes are appended. */
+  waiting?: Map<string, [Element, string][]>;
+}
+const fragmentStates = new WeakMap<Node, FragmentState>();
+const REFERENCES = "[href], [for], [headers], [usemap]";
+
+// An attribute that already has its value is left alone, so a pass over unchanged nodes writes nothing.
+function setAttr(element: Element, attr: string, value: string): void {
+  if (element.getAttribute(attr) !== value) element.setAttribute(attr, value);
+}
+
+/** Gives the headings and named elements under `scope` their ids. Returns the names that became known. */
+function assignIds(scope: HTMLElement | DocumentFragment, state: FragmentState): string[] {
+  const { slugger, map, used, nextSuffix } = state;
+  const added: string[] = [];
+  for (const heading of scope.querySelectorAll("h1,h2,h3,h4,h5,h6")) {
     if (heading.closest("section.footnotes")) continue;
     const slug = slugger.slug(heading.textContent ?? "");
     if (!originals.get(heading)?.has("id")) {
       const id = "user-content-" + slug;
-      heading.setAttribute("id", id);
+      setAttr(heading, "id", id);
       generatedIds.set(heading, new Map([["id", id]]));
     }
   }
-  const map = new Map<string, string>();
-  const used = new Set<string>();
-  const nextSuffix = new Map<string, number>();
-  for (const element of root.querySelectorAll("[id], [name]")) {
+  for (const element of scope.querySelectorAll("[id], [name]")) {
     const original = originals.get(element);
     const generated = generatedIds.get(element) ?? new Map<string, string>();
     generatedIds.set(element, generated);
@@ -132,26 +147,86 @@ export function updateFragments(root: HTMLElement | DocumentFragment): void {
       while (used.has(id)) id = `${base}-${suffix++}`;
       nextSuffix.set(base, suffix);
       used.add(id);
-      if (!map.has(source)) map.set(source, id);
-      if (!map.has(base)) map.set(base, id);
-      element.setAttribute(attr, id);
+      if (!map.has(source)) { map.set(source, id); added.push(source); }
+      if (!map.has(base)) { map.set(base, id); added.push(base); }
+      if (value !== id) element.setAttribute(attr, id);
     }
   }
-  fragmentMaps.set(root, map);
-  for (const element of root.querySelectorAll("[href], [for], [headers], [usemap]")) {
+  return added;
+}
+
+/** Points one attribute at the ids the document uses. With `waiting`, it notes each id the attribute names that no element has yet. */
+function resolveReference(element: Element, attrs: Map<string, string>, attr: string, state: FragmentState, waiting: FragmentState["waiting"]): void {
+  const value = attrs.get(attr) ?? element.getAttribute(attr);
+  if (value === null) return;
+  attrs.set(attr, value);
+  const wait = (id: string) => {
+    if (!waiting || state.map.has(id)) return;
+    const list = waiting.get(id);
+    if (list) list.push([element, attr]);
+    else waiting.set(id, [[element, attr]]);
+  };
+  if (attr === "href" || attr === "usemap") {
+    if (value.startsWith("#")) {
+      wait(fragmentId(value));
+      setAttr(element, attr, resolveFragment(value, state.map));
+    }
+  } else {
+    setAttr(element, attr, value.split(/\s+/).map((id) => { wait(id); return state.map.get(id) ?? prefixFragment(id); }).join(" "));
+  }
+}
+
+function resolveReferences(scope: HTMLElement | DocumentFragment, state: FragmentState): void {
+  for (const element of scope.querySelectorAll(REFERENCES)) {
     const attrs = originals.get(element) ?? new Map<string, string>();
     originals.set(element, attrs);
-    for (const attr of ["href", "for", "headers", "usemap"]) {
-      const value = attrs.get(attr) ?? element.getAttribute(attr);
-      if (value === null) continue;
-      attrs.set(attr, value);
-      if (attr === "href" || attr === "usemap") {
-        if (value.startsWith("#")) {
-          element.setAttribute(attr, resolveFragment(value, map));
+    for (const attr of ["href", "for", "headers", "usemap"]) resolveReference(element, attrs, attr, state, state.waiting);
+  }
+}
+
+// Rebuild after block reuse, so duplicate IDs and references remain document-scoped.
+export function updateFragments(root: HTMLElement | DocumentFragment): void {
+  const state: FragmentState = { slugger: new GithubSlugger(), map: new Map(), used: new Set(), nextSuffix: new Map() };
+  assignIds(root, state);
+  fragmentMaps.set(root, state.map);
+  fragmentStates.set(root, state);
+  resolveReferences(root, state);
+}
+
+/**
+ * The same result as `updateFragments(root)` after `added` is appended to `root`, for the cost of
+ * the added nodes. `root` must be as its last pass left it. Returns false when it has had no pass.
+ */
+export function appendFragments(root: HTMLElement, added: DocumentFragment): boolean {
+  const state = fragmentStates.get(root);
+  if (!state) return false;
+  if (!state.waiting) {
+    // An earlier reference changes only when an added element takes the name it was waiting for.
+    state.waiting = new Map();
+    for (const element of root.querySelectorAll(REFERENCES)) {
+      const original = originals.get(element);
+      for (const attr of ["href", "for", "headers", "usemap"]) {
+        const value = original?.get(attr);
+        if (value === undefined) continue;
+        for (const id of attr === "href" || attr === "usemap" ? value.startsWith("#") ? [fragmentId(value)] : [] : value.split(/\s+/)) {
+          if (state.map.has(id)) continue;
+          const list = state.waiting.get(id);
+          if (list) list.push([element, attr]);
+          else state.waiting.set(id, [[element, attr]]);
         }
-      } else element.setAttribute(attr, value.split(/\s+/).map((id) => map.get(id) ?? prefixFragment(id)).join(" "));
+      }
     }
   }
+  const names = assignIds(added, state);
+  resolveReferences(added, state);
+  for (const name of names) {
+    const references = state.waiting.get(name);
+    if (!references) continue;
+    state.waiting.delete(name);
+    // The name is known now, so resolving again does not wait for it. Other names in the same attribute still wait.
+    for (const [element, attr] of references) resolveReference(element, originals.get(element)!, attr, state, undefined);
+  }
+  return true;
 }
 
 export function fragmentTarget(root: HTMLElement, fragment: string): Element | null {

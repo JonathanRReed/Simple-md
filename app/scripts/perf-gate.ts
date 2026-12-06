@@ -11,6 +11,7 @@ import { measureDriverRun, type DriverEvent } from "../bench";
 import type { DriverStep } from "../src/main/driver";
 import { cliRuntime } from "../src/main/cli-runtime";
 import { perfFixtures, sha256, writePerfFixtures } from "./perf-fixtures";
+import { renderReceipt } from "./render-sample";
 
 type State = "process-cold-fresh-profile" | "process-cold-reused-profile" | "resident-cli" | "resident-visible" | "resident-hidden" | "resident-closed" | "resident-new-file-miss" | "A-to-B-to-A";
 export function percentile(values: number[], fraction: number): number | null {
@@ -199,6 +200,8 @@ export async function perfGate(): Promise<void> {
     },
     limits: ["Parent stdout receipt timestamps include IPC and pipe scheduling. Double rAF marks a paint opportunity, not physical display scanout.", "First-readable does not await diagrams, fonts, deferred highlighting or streamed remainder blocks. Final assertions wait for the complete stream.", "Typing Event Timing has a 16 ms reporting floor and 8 ms quantization. Sub-threshold events are censored, never treated as zero. beforeinput support and trusted counts are recorded separately.", "Editor tokenization has no fully-highlighted completion signal. That marker applies to read and split previews only; CodeMirror background parsing is not timed.", "CDP IME is a composition-path exercise, not a physical keyboard or native input-method qualification.", "ASAR packaging and Windows runtime are not measured by a development macOS run."],
     runs, samples, failedSamples, typing, tabSwitch, memory, failures, gates: {} as Record<string, unknown>, loadAverageEnd: [] as number[],
+    // The render bench lines under Bun and under the app's Node. They are a record only: no gate reads them.
+    render: null as object | null,
   };
   function profile(name: string, mode = "source") {
     const directory = path.join(root, name);
@@ -593,6 +596,8 @@ export async function perfGate(): Promise<void> {
   };
   receipt.gates.correctness = { status: failures.length ? "fail" : "pass", failures };
   receipt.loadAverageEnd = os.loadavg();
+  // Taken after every gate has its samples, so it cannot disturb them. A subset run leaves it out.
+  if (!only) receipt.render = await renderReceipt(path.join(appRoot, "bench.ts"));
   const output = path.join(root, "receipt.json");
   fs.writeFileSync(output, JSON.stringify(receipt, null, 2) + "\n");
   const failed = Object.values(receipt.gates).some((gate) => typeof gate === "object" && gate !== null && "status" in gate && gate.status === "fail");
