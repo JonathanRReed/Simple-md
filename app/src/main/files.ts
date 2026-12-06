@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { syncDirectory } from "./sync-directory.js";
+import { siblingPath } from "./sibling-path.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { copyMetadata, exchangeFiles, renameNoReplace } from "./file-metadata.js";
@@ -115,7 +116,7 @@ export async function writeAtomic(file: string, text: string, expectedText?: str
   });
   const target = entry?.isSymbolicLink() ? await fs.promises.realpath(file) : file;
   const stat = entry?.isSymbolicLink() ? await fs.promises.stat(target) : entry;
-  const tmp = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
+  const tmp = siblingPath(target, ".", `.${randomUUID()}.tmp`);
   const written = Buffer.from(text, "utf8");
   let displaced = false;
   try {
@@ -192,7 +193,7 @@ export async function writeAtomic(file: string, text: string, expectedText?: str
             // A second writer replaced our published file before rollback.
             // Put that newer version back and retain everything else as a sibling.
             if (!(await exchangeFiles(tmp, target)).exchanged) throw new Error("Could not restore the newer file.");
-            const recovery = path.join(path.dirname(target), `${path.basename(target)}.simplemd-conflict-${randomUUID()}`);
+            const recovery = siblingPath(target, "", `.simplemd-conflict-${randomUUID()}`);
             await renameNoReplace(tmp, recovery);
             displaced = false;
             await syncDirectory(target);
@@ -232,7 +233,7 @@ export async function writeAtomic(file: string, text: string, expectedText?: str
 
 /** Gives bytes that cannot be accounted for a visible name beside the document, so they are not lost in a hidden file. */
 async function keepForRecovery(tmp: string, target: string): Promise<string> {
-  const recovery = path.join(path.dirname(target), `${path.basename(target)}.simplemd-conflict-${randomUUID()}`);
+  const recovery = siblingPath(target, "", `.simplemd-conflict-${randomUUID()}`);
   return renameNoReplace(tmp, recovery).then(() => recovery, () => tmp);
 }
 

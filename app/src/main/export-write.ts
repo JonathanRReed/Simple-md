@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { syncDirectory } from "./sync-directory.js";
+import { siblingPath } from "./sibling-path.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -16,7 +17,7 @@ export async function checkExportDestination(target: string, overwrite: boolean)
 }
 
 export async function writeExportAtomic(target: string, data: Buffer | string, overwrite: boolean): Promise<void> {
-  const temporary = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
+  const temporary = siblingPath(target, ".", `.${randomUUID()}.tmp`);
   try {
     const stat = await checkExportDestination(target, overwrite);
     const handle = await fs.promises.open(temporary, "wx", 0o666);
