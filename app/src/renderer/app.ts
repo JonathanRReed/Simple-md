@@ -139,7 +139,15 @@ function mountLayout(next: TabLayoutState): void {
         tabs: () => (layout?.tabs ?? []).map(id => ({ id, ...tabMetaForPalette(id) })),
       });
       entry = { element, controller }; panes.set(slot.paneId, entry);
-      new MutationObserver(syncChrome).observe(element, { attributes: true, attributeFilter: ["data-document-path", "data-document-painted", "data-first-readable", "data-fully-highlighted", "data-render-complete", "data-document-id", "data-revision-id"] });
+      new MutationObserver(records => {
+        // Every typed key changes the revision and nothing else. The title, the tabs and the pane controls
+        // do not depend on it, so only the copy of the revision on the root element is brought up to date.
+        if (records.some(record => record.attributeName !== "data-revision-id")) syncChrome();
+        else if (layout && panes.get(layout.activePane)?.element === element) {
+          if (element.dataset.revisionId === undefined) delete document.documentElement.dataset.revisionId;
+          else document.documentElement.dataset.revisionId = element.dataset.revisionId;
+        }
+      }).observe(element, { attributes: true, attributeFilter: ["data-document-path", "data-document-painted", "data-first-readable", "data-fully-highlighted", "data-render-complete", "data-document-id", "data-revision-id"] });
       controller.settings(settings);
       if (windowTransition) controller.transition(true);
     }
