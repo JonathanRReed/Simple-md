@@ -162,11 +162,11 @@ function setAttr(element: Element, attr: string, value: string): void {
 }
 
 function headingText(heading: Element): string {
-  if (!heading.querySelector(".katex, [data-reader-image-status]")) return heading.textContent ?? "";
+  if (!heading.querySelector(".katex, [data-reader-image-status], [data-reader-math-status]")) return heading.textContent ?? "";
   // The slug generator uses the math token's TeX. KaTeX puts both typeset
   // text and its accessible counterpart in the heading DOM.
   const text = heading.cloneNode(true) as Element;
-  for (const status of text.querySelectorAll("[data-reader-image-status]")) status.remove();
+  for (const status of text.querySelectorAll("[data-reader-image-status], [data-reader-math-status]")) status.remove();
   for (const math of text.querySelectorAll(".katex")) {
     math.replaceWith(math.querySelector('annotation[encoding="application/x-tex"]')?.textContent ?? math.textContent ?? "");
   }

@@ -204,6 +204,18 @@ export async function runBatch(input: { text: string; table: string; rendered: R
   const labels = [...article.querySelectorAll("[data-reader-image-status]")].map(node => node.getAttribute("aria-label"));
   const imagePlaceholders = labels.includes("Image not found: Absent")
     && labels.includes("Remote image blocked: Remote") && labels.includes("Local image blocked: Outside");
-  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor, headingCopy, outlineCopy, imagePlaceholders };
+  article.querySelector("pre.mermaid")?.scrollIntoView({ block: "center" });
+  for (let attempt = 0; attempt < 25 && !article.querySelector(".diagram-error"); attempt++) await pause();
+  const mathCopy = article.querySelector<HTMLButtonElement>(".math-error .copy-render-source");
+  mathCopy?.click();
+  await pause();
+  const mathFailure = !!article.querySelector(".math-error")?.textContent?.includes("Unable to render math")
+    && writes.at(-1) === "\\frac{";
+  const diagramCopy = article.querySelector<HTMLButtonElement>(".diagram-error .copy-render-source");
+  diagramCopy?.click();
+  await pause();
+  const diagramFailure = !!article.querySelector(".diagram-error")?.textContent?.includes("Unable to render diagram")
+    && writes.at(-1) === "invalid diagram content";
+  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor, headingCopy, outlineCopy, imagePlaceholders, mathFailure, diagramFailure };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

@@ -1468,6 +1468,15 @@ html[data-ui-motion="off"] #zen-hint { animation: none; }
   .pane-status .drag-export-controls { display: none; }
 }
 @media screen {
+  .math-error { margin-inline-start: .45em; color: var(--muted); font: .85em var(--sans); }
+  .copy-render-source {
+    padding: 2px 6px;
+    border: 1px solid var(--control-border);
+    border-radius: 4px;
+    background: var(--bg);
+    color: var(--fg);
+    font: 12px var(--sans);
+  }
   .read-image-status {
     display: inline-block;
     max-inline-size: 100%;

@@ -5,7 +5,7 @@ export interface ReadMatch {
 }
 
 const blockSelector = "address, article, aside, blockquote, dd, details, div, dl, dt, figcaption, figure, footer, h1, h2, h3, h4, h5, h6, header, li, main, nav, p, pre, section, summary, td, th";
-const hiddenSelector = "[hidden], [data-reader-image-status], script, style, button, svg, .katex-mathml";
+const hiddenSelector = "[hidden], [data-reader-image-status], [data-reader-math-status], script, style, button, svg, .katex-mathml";
 const whitespace = /[\t\n\f\r ]+/g;
 const literal = (query: string) => new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
 

@@ -52,11 +52,33 @@ function sanitizeSvg(svg: string): Node {
   });
 }
 
+function copySourceButton(source: string, kind: "math" | "diagram"): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "copy-render-source";
+  button.textContent = "Copy Source";
+  button.setAttribute("aria-label", `Copy ${kind} source`);
+  button.dataset.renderSource = source;
+  return button;
+}
+
+export function prepareFailedMath(root: HTMLElement): void {
+  for (const math of root.querySelectorAll<HTMLElement>(".katex-error")) {
+    const feedback = document.createElement("span");
+    feedback.className = "math-error";
+    feedback.dataset.readerMathStatus = "";
+    feedback.append("Unable to render math. ", copySourceButton(math.textContent ?? "", "math"));
+    math.after(feedback);
+  }
+}
+
 function errorBlock(message: string, source: string): HTMLElement {
   const box = document.createElement("div");
   box.className = "diagram-error";
   const msg = document.createElement("p");
-  msg.textContent = `Unable to render diagram: ${message}`;
+  const print = document.body.classList.contains("print");
+  msg.textContent = print ? `Unable to render diagram: ${message}` : "Unable to render diagram.";
+  if (!print) msg.append(" ", copySourceButton(source, "diagram"));
   const pre = document.createElement("pre");
   pre.textContent = source;
   box.append(msg, pre);

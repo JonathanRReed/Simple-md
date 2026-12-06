@@ -46,7 +46,7 @@ When a mode or pane transfers focus to the reader, the reader shows a focus indi
 
 A Read task has one checkbox tab stop named by the task text. Focus stays on the checkbox when it is toggled.
 
-Wide tables scroll within their own region. Only overflowing tables add a tab stop. Code labels and copy controls sit above the code.
+Wide tables scroll within their own region. Only overflowing tables add a tab stop. Code labels and copy controls sit above the code. Failed math and diagrams show a Copy Source button in the interactive view.
 
 All eight document themes keep neutral chrome and system-accent focus. Increased contrast and forced colors add selection outlines. No fonts or assets were added. Selection scrolling is deferred. Read mode reuses an already-mounted, unchanged document so revisits do not restart lazy diagrams. First-readable markers keep their existing meaning. Performance qualification requires a receipt from the full gate.
 
