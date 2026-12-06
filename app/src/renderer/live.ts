@@ -335,7 +335,8 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
           const close = marks[1]!;
           const rawHref = doc.sliceString(url.from, url.to);
           const href = rawHref.startsWith("<") && rawHref.endsWith(">") ? rawHref.slice(1, -1) : rawHref;
-          if (touches(from, to)) {
+          // An empty label has nothing to show once its syntax hides, and a mark may not be empty.
+          if (touches(from, to) || open.to === close.from) {
             out.push(Decoration.mark({ class: "cm-link-source" }).range(from, to));
             return;
           }

@@ -76,3 +76,21 @@ test("a definition edit invalidates only the widgets that use it", () => {
   expect(after[1]!.widget.references).toBe('[two]: ./two.png');
   expect(after[2]!.widget.references).toBe('[site]: https://site.test');
 });
+
+test("an empty link label stays visible source and the caret can leave it", () => {
+  for (const text of ['Intro\n\nSee [](https://example.com) here.\n\nEnd', 'Intro\n\n[](#anchor)\n\nEnd', 'Intro\n\n[]()\n\nEnd']) {
+    const decorations = buildLiveDecorations(stateFor(text, false), host);
+    const at = text.indexOf('[](');
+    let hidden = false;
+    decorations.between(at, at + 3, (_from, _to, value) => { if (!value.spec.class && !value.spec.widget) hidden = true; });
+    expect(hidden).toBe(false);
+  }
+  const text = 'Intro\n\nSee [](url) here.\n\nEnd';
+  const field = liveDecorationField(host);
+  // The Link command leaves "url" selected. Moving away must be an ordinary selection change.
+  let state = EditorState.create({ doc: text, selection: { anchor: text.indexOf('url'), head: text.indexOf('url') + 3 }, extensions: [markdown({ base: markdownLanguage }), field] });
+  state = state.update({ selection: { anchor: 0 } }).state;
+  expect(state.selection.main.head).toBe(0);
+  state = state.update({ changes: { from: 0, insert: 'x' } }).state;
+  expect(state.doc.sliceString(0, 6)).toBe('xIntro');
+});
