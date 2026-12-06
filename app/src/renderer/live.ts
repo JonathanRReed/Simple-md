@@ -23,6 +23,8 @@ export interface LiveHost {
 
 
 const disposed = new WeakSet<HTMLElement>();
+// Per image element: the latest source being loaded, and the text to show if it failed and the caret has left.
+const imageEdits = new WeakMap<HTMLElement, { sequence: number; failed: string | null }>();
 
 const blockCache = new Map<string, { html: RenderedHtml; height: number }>();
 const BLOCK_CACHE_LIMIT = 200;
@@ -65,13 +67,57 @@ class RenderedBlock extends WidgetType {
     readonly kind: string,
     readonly host: LiveHost,
     readonly references = "",
+    /** An image whose source is on screen for editing. The picture stays up while the source changes. */
+    readonly editing = false,
   ) {
     super();
     this.base = host.baseUrl();
   }
 
   eq(other: RenderedBlock): boolean {
-    return other.base === this.base && other.kind === this.kind && other.source === this.source && other.references === this.references;
+    return other.base === this.base && other.kind === this.kind && other.source === this.source && other.references === this.references && other.editing === this.editing;
+  }
+
+  /**
+   * Keep an image's element when the caret enters or leaves its source and while the source is typed in.
+   * A new address replaces the picture only once it has loaded. One that fails is shown as missing when
+   * the caret leaves, so a half-typed address never blanks the picture and moves the text below it.
+   */
+  updateDOM(dom: HTMLElement, view: EditorView, from?: WidgetType): boolean {
+    if (this.kind !== "image" || !(from instanceof RenderedBlock) || from.kind !== "image" || from.base !== this.base || disposed.has(dom)) return false;
+    const state = imageEdits.get(dom) ?? { sequence: 0, failed: null };
+    imageEdits.set(dom, state);
+    const settle = () => {
+      if (this.editing || state.failed === null) return;
+      dom.textContent = state.failed; dom.className = "cm-image-missing";
+      state.failed = null;
+      view.requestMeasure();
+    };
+    if (from.source === this.source && from.references === this.references) { settle(); return true; }
+    // Only the image being typed in keeps its element across a change of source. Any other pair is two different images.
+    if (!this.editing || !from.editing) return false;
+    const sequence = ++state.sequence, key = this.key();
+    const current = () => !disposed.has(dom) && imageEdits.get(dom)?.sequence === sequence;
+    void this.host.renderFragment(this.source + (this.references ? "\n\n" + this.references : "")).then(html => {
+      if (!current()) return;
+      const holder = document.createElement("span");
+      mountRenderedHtml(holder, html, this.host.remoteImages?.() ?? true);
+      const next = holder.querySelector("img"), shown = dom.querySelector("img");
+      const fail = () => { if (current()) { state.failed = next?.alt || "Image not found"; settle(); } };
+      if (!next?.getAttribute("src")) { state.failed = next?.alt || "Image"; settle(); return; }
+      const done = () => {
+        if (!current()) return;
+        state.failed = null;
+        if (blockCache.size >= BLOCK_CACHE_LIMIT && !blockCache.has(key)) blockCache.delete(blockCache.keys().next().value!);
+        blockCache.set(key, { html, height: this.estimatedHeight });
+        view.requestMeasure();
+      };
+      if (shown && shown.getAttribute("src") === next.getAttribute("src")) { shown.alt = next.alt; if (next.title) shown.title = next.title; else shown.removeAttribute("title"); done(); return; }
+      next.className = "cm-image";
+      next.addEventListener("load", () => { if (current()) { dom.className = "cm-image"; dom.replaceChildren(next); done(); } }, { once: true });
+      next.addEventListener("error", fail, { once: true });
+    }).catch(() => { if (current()) { state.failed = "Image not found"; settle(); } });
+    return true;
   }
 
   get estimatedHeight(): number {
@@ -87,7 +133,8 @@ class RenderedBlock extends WidgetType {
     el.className = this.kind === "image" ? "cm-image" : `cm-rendered cm-rendered-${this.kind} prose`;
     const key = this.key();
     const show = (html: RenderedHtml) => {
-      if (disposed.has(el)) return;
+      // A later edit of this image's source owns the element now.
+      if (disposed.has(el) || imageEdits.get(el)?.sequence) return;
       destroyDiagrams(el);
       mountRenderedHtml(el, html, this.host.remoteImages?.() ?? true);
       updateFragments(el);
@@ -407,8 +454,13 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
           return false;
         }
         case "Image": {
-          if (touches(from, to)) return;
-          out.push(Decoration.replace({ widget: new RenderedBlock(doc.sliceString(from, to), "image", host, references(doc.sliceString(from, to))) }).range(from, to));
+          const source = doc.sliceString(from, to);
+          if (touches(from, to)) {
+            // The source is shown for editing and the picture stays after it, so nothing below moves by a picture's height.
+            out.push(Decoration.widget({ widget: new RenderedBlock(source, "image", host, references(source), true), side: 1 }).range(to));
+            return;
+          }
+          out.push(Decoration.replace({ widget: new RenderedBlock(source, "image", host, references(source)) }).range(from, to));
           return false;
         }
         case "Blockquote": {

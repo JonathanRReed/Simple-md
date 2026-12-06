@@ -186,6 +186,60 @@ export async function runBatch(input: { html: string; css: string }) {
     };
     editor.destroy(); parent.remove();
   }
+
+  // An image stays on screen while the caret is in its source and while the source is typed in.
+  {
+    const parent = mount();
+    const picture = (color: string) => { const canvas = document.createElement("canvas"); canvas.width = 200; canvas.height = 120; const context = canvas.getContext("2d")!; context.fillStyle = color; context.fillRect(0, 0, 200, 120); return canvas.toDataURL(); };
+    const pictures: Record<string, string> = { "one.png": picture("#c33"), "two.png": picture("#36c") };
+    // The address decides the picture. An unknown file gets an address that cannot load.
+    const imageHost = { ...host, renderFragment: async (text: string) => {
+      const match = /!\[([^\]]*)\]\(([^)\s]*)\)/.exec(text);
+      return { html: match ? `<p><img src="${pictures[match[2]!] ?? "data:image/png;base64,AAAA"}" alt="${match[1]}"></p>` : "", urls: {} };
+    } };
+    let text = "Intro.\n\n![alt](one.png)\n\nAfter paragraph.\n\nEnd";
+    const editor = createEditor(parent, { text, mode: "live", host: imageHost, onChange(next) { text = next; }, onScroll() {}, onImages: async () => null });
+    const view = EditorView.findFromDOM(parent.querySelector(".cm-editor")!)!;
+    editor.focus(); view.dispatch({ selection: { anchor: text.length } });
+    const img = () => parent.querySelector<HTMLImageElement>("img.cm-image");
+    await until(() => !!img()?.naturalHeight, "The image did not load");
+    const first = img()!;
+    const afterTop = () => view.coordsAtPos(view.state.doc.toString().indexOf("After"))!.top;
+    const settled = async () => { await pause(60); await new Promise(resolve => requestAnimationFrame(resolve)); };
+    await settled();
+    const top = afterTop();
+    // Every check: the same picture element is on screen, loaded, and the paragraph below is where it was.
+    const steady = () => img() === first && first.isConnected && first.naturalHeight > 0 && Math.abs(afterTop() - top) <= 2;
+    const steps: Record<string, boolean> = {};
+    view.dispatch({ selection: { anchor: text.indexOf("alt") + 1 } });
+    await settled();
+    steps.enter = steady() && view.contentDOM.textContent!.includes("![alt](one.png)");
+    view.dispatch({ changes: { from: text.indexOf("alt") + 3, insert: "s" }, userEvent: "input.type" });
+    await until(() => first.alt === "alts", "The alt text was not updated").catch(() => undefined);
+    steps.alt = steady() && first.alt === "alts";
+    // A half-typed address does not load. The picture that was there stays.
+    view.dispatch({ changes: { from: text.indexOf("one.png"), to: text.indexOf("one.png") + 3, insert: "tw" }, userEvent: "input.type" });
+    await settled(); await settled();
+    steps.typing = steady() && first.src === pictures["one.png"];
+    view.dispatch({ changes: { from: text.indexOf("tw.png") + 2, insert: "o" }, userEvent: "input.type" });
+    await until(() => img()?.src === pictures["two.png"], "The new picture did not replace the old one").catch(() => undefined);
+    await settled();
+    steps.replaced = img()?.src === pictures["two.png"] && img()!.naturalHeight > 0 && Math.abs(afterTop() - top) <= 2;
+    // Leave with a good address: the picture is still there. Leave with a bad one: it is reported as missing.
+    view.dispatch({ selection: { anchor: text.length } });
+    await settled();
+    steps.leave = img()?.src === pictures["two.png"] && !view.contentDOM.textContent!.includes("two.png");
+    view.dispatch({ selection: { anchor: text.indexOf("two.png") } });
+    await settled();
+    view.dispatch({ changes: { from: text.indexOf("two.png"), insert: "x" }, userEvent: "input.type" });
+    await settled();
+    steps.badWhileEditing = img()?.src === pictures["two.png"] && Math.abs(afterTop() - top) <= 2;
+    view.dispatch({ selection: { anchor: text.length } });
+    await until(() => !!parent.querySelector(".cm-image-missing"), "A missing image was not reported after the caret left").catch(() => undefined);
+    steps.badAfterLeaving = !img() && parent.querySelector(".cm-image-missing")?.textContent === "alts";
+    results.imageEditing = { ...steps, source: text === "Intro.\n\n![alts](xtwo.png)\n\nAfter paragraph.\n\nEnd" };
+    editor.destroy(); parent.remove();
+  }
   return results;
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

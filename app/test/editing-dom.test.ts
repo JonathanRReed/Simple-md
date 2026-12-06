@@ -33,3 +33,7 @@ test("the spelling checker reads prose and skips front matter, code and addresse
 test("a click in a rendered code block puts the caret on the clicked line and keeps the line in place", async () => {
   expect((await results).codeClick).toEqual({ line: "const line40 = 40;", column: true, stayed: true, source: true });
 }, 60_000);
+
+test("an image stays on screen and nothing below it moves while its source is edited in Live", async () => {
+  expect((await results).imageEditing).toEqual({ enter: true, alt: true, typing: true, replaced: true, leave: true, badWhileEditing: true, badAfterLeaving: true, source: true });
+}, 60_000);
