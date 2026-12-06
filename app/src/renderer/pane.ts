@@ -1,3 +1,4 @@
+import { resolveAuthorUrl } from "../shared/url-resolver.js";
 import { FRAGMENT_PREFIX } from "../shared/sanitizer-policy.js";
 import { commandDefinition, commandAccelerator, shortcutHint } from "../shared/commands.js";
 import type { BlockCommand } from "./block-commands.js";
@@ -707,7 +708,76 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     return { key: `${pane.documentId}:${doc.revisionId}:${isMdx()}`, text, mdx: isMdx(), selection: pane.view === "edit" ? pane.editor?.sourceSelection() : undefined,
       selectedText: pane.view === "read" ? selectedReadProse(docEl, window.getSelection()) : undefined };
   }, source => simplemd.proseCounts(source.text, source.selection, source.mdx, pane.documentId, doc.revisionId, source.selectedText));
-  const selectionChanged = () => { if (options.active()) updateHint(); };
+  const linkDestination = $("link-destination");
+  const linkSelector = "a[href], .cm-link[data-href]";
+  let hoveredLink: Element | null = null;
+  let focusedLink: Element | null = null;
+  let caretLink: string | null = null;
+  let linkSequence = 0;
+  const linkElement = (target: EventTarget | null) => target instanceof Element ? target.closest(linkSelector) : null;
+
+  function displayDestination(href: string): string {
+    if (!href.startsWith("file:")) return href.startsWith("#" + FRAGMENT_PREFIX) ? "#" + href.slice(1 + FRAGMENT_PREFIX.length) : href;
+    try {
+      if (!doc.meta.baseUrl) return "";
+      const target = new URL(href), base = new URL(doc.meta.baseUrl);
+      if (target.host !== base.host) return "";
+      const from = decodeURIComponent(base.pathname).split("/").filter(Boolean);
+      const to = decodeURIComponent(target.pathname).split("/").filter(Boolean);
+      let common = 0;
+      while (common < from.length && from[common] === to[common]) common++;
+      return "../".repeat(from.length - common) + to.slice(common).join("/") + target.search + target.hash;
+    } catch { return ""; }
+  }
+  function showLinkDestination(): void {
+    const link = [hoveredLink, focusedLink].find(element => element && container.contains(element) && !element.closest("[hidden]"));
+    const href = link?.getAttribute("href") ?? null;
+    const raw = link?.getAttribute("data-href") ?? caretLink;
+    const safe = href ?? (raw ? resolveAuthorUrl(raw, "anchor", doc.lastGoodBlocks?.[0]?.urls ?? { baseUrl: doc.meta.baseUrl ?? undefined }) : null);
+    const label = safe ? displayDestination(safe) : "";
+    if (linkDestination.textContent !== label) linkDestination.textContent = label;
+    if (linkDestination.hidden !== !label) linkDestination.hidden = !label;
+  }
+  function liveCaretDestination(): void {
+    const seq = ++linkSequence;
+    const selection = window.getSelection();
+    const focus = selection?.focusNode?.parentElement;
+    const editor = focus?.closest<HTMLElement>(".cm-editor");
+    const href = focus?.closest(".cm-link[data-href]")?.getAttribute("data-href");
+    caretLink = href ?? null;
+    showLinkDestination();
+    if (!(pane.view === "edit" && pane.mode === "live" && editor && editorHost.contains(editor) && focus?.closest(".cm-link-source"))) return;
+    void import("./reader-link.js").then(({ liveLinkAtCaret }) => {
+      if (seq !== linkSequence || disposed || pane.view !== "edit" || pane.mode !== "live" || !editorHost.contains(editor)) return;
+      caretLink = liveLinkAtCaret(editor);
+      showLinkDestination();
+    });
+  }
+  const selectionChanged = () => {
+    if (!options.active()) return;
+    updateHint();
+    if (pane.view === "edit" && pane.mode === "live") liveCaretDestination();
+  };
+  container.addEventListener("pointerover", event => {
+    const link = linkElement(event.target);
+    if (link !== hoveredLink) { hoveredLink = link; showLinkDestination(); }
+  });
+  container.addEventListener("pointerout", event => {
+    if (linkElement(event.target) === hoveredLink && linkElement(event.relatedTarget) !== hoveredLink) {
+      hoveredLink = null;
+      showLinkDestination();
+    }
+  });
+  container.addEventListener("focusin", event => {
+    focusedLink = linkElement(event.target);
+    showLinkDestination();
+  });
+  container.addEventListener("focusout", event => {
+    focusedLink = linkElement(event.relatedTarget);
+    caretLink = null;
+    ++linkSequence;
+    showLinkDestination();
+  });
   document.addEventListener("selectionchange", selectionChanged);
   function updateHint(): void {
     hintEl.hidden = !doc.hasDoc;
@@ -742,6 +812,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     editPane.hidden = pane.view !== "edit";
     editPane.dataset.mode = pane.mode;
     previewPane.hidden = pane.mode !== "split";
+    if (pane.view !== "edit" || pane.mode !== "live") { caretLink = null; ++linkSequence; }
+    showLinkDestination();
     updateHint();
     paintChanges();
     options.changed();

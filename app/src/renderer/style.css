@@ -1528,7 +1528,8 @@ html[data-ui-motion="off"] #zen-hint { animation: none; }
 }
 
 /* Writing state shares the document theme and stays still. */
-.pane-status [data-element="hint"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }
+.pane-status:has([data-element="link-destination"]:not([hidden])) [data-element="hint"] { display: none; }
+.pane-status :is([data-element="hint"], [data-element="link-destination"]) { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }
 .cm-editor .cm-gutters { background: transparent; color: var(--muted); border: 0; }
 .cm-editor .cm-foldGutter .cm-gutterElement { padding: 0 4px; cursor: pointer; }
 .cm-editor .cm-foldPlaceholder { color: var(--muted); background: transparent; border: 1px solid var(--rule); border-radius: 3px; padding: 0 3px; }

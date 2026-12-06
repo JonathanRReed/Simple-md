@@ -20,5 +20,5 @@ test("Read history, Find and code copy survive interaction with a mounted docume
     css: await Bun.file(path.join(import.meta.dir, "../src/renderer/style.css")).text(),
   });
   expect(result).toEqual({ missing: true, forward: true, match: "3 of 3", scrollChanges: 0, focus: true, copied: true, denied: true,
-    closedNext: true, closedPrevious: true, softBreak: true, hardBoundaries: true, horizontal: true, tableOverflow: [0, 0, 0, 0, 0, 0], tableRegion: true, tableKeyboard: true, liveTable: true, codeLayout: true, clipboardHTML: true, clipboardFormatted: true, disclosed: true, keyboardAnchor: true, mathAnchor: true, headingCopy: true, outlineCopy: true, imagePlaceholders: true, mathFailure: true, diagramFailure: true });
+    closedNext: true, closedPrevious: true, softBreak: true, hardBoundaries: true, horizontal: true, tableOverflow: [0, 0, 0, 0, 0, 0], tableRegion: true, tableKeyboard: true, liveTable: true, codeLayout: true, clipboardHTML: true, clipboardFormatted: true, disclosed: true, keyboardAnchor: true, mathAnchor: true, headingCopy: true, outlineCopy: true, imagePlaceholders: true, mathFailure: true, diagramFailure: true, relativeDestination: true, remoteDestination: true, restoredDestination: true, splitDestination: true, liveDestination: true });
 }, 60_000);

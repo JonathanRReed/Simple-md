@@ -216,6 +216,32 @@ export async function runBatch(input: { text: string; table: string; rendered: R
   await pause();
   const diagramFailure = !!article.querySelector(".diagram-error")?.textContent?.includes("Unable to render diagram")
     && writes.at(-1) === "invalid diagram content";
-  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor, headingCopy, outlineCopy, imagePlaceholders, mathFailure, diagramFailure };
+  const local = [...article.querySelectorAll("a")].find(anchor => anchor.textContent === "Local note")!;
+  const remote = [...article.querySelectorAll("a")].find(anchor => anchor.textContent === "Remote note")!;
+  local.focus({ preventScroll: true });
+  local.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  const footerLabel = () => root.querySelector<HTMLElement>("[data-element=link-destination]")?.textContent;
+  const relativeDestination = footerLabel() === "next.md";
+  remote.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  const remoteDestination = footerLabel() === "https://example.test/remote" && document.activeElement === local;
+  remote.dispatchEvent(new PointerEvent("pointerout", { bubbles: true }));
+  const restoredDestination = footerLabel() === "next.md";
+  pane.command("mode-split");
+  for (let attempt = 0; attempt < 20 && !root.querySelector("#preview a"); attempt++) await pause();
+  const splitLink = [...root.querySelectorAll<HTMLAnchorElement>("#preview a")].find(anchor => anchor.textContent === "Local note");
+  splitLink?.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  const splitDestination = footerLabel() === "next.md";
+  splitLink?.dispatchEvent(new PointerEvent("pointerout", { bubbles: true }));
+  pane.command("mode-live");
+  await pause();
+  const liveView = EditorView.findFromDOM(root.querySelector(".cm-editor")!)!;
+  liveView.focus();
+  liveView.dispatch({ selection: { anchor: input.text.indexOf("Local note") + 4 }, scrollIntoView: true });
+  for (let attempt = 0; attempt < 20 && footerLabel() !== "next.md"; attempt++) {
+    document.dispatchEvent(new Event("selectionchange"));
+    await pause();
+  }
+  const liveDestination = footerLabel() === "next.md";
+  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor, headingCopy, outlineCopy, imagePlaceholders, mathFailure, diagramFailure, relativeDestination, remoteDestination, restoredDestination, splitDestination, liveDestination };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });
