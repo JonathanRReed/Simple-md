@@ -38,3 +38,61 @@ test("inline commands leave read-only state and newline-only selections alone", 
   const state = EditorState.create({ doc: parsed.text, extensions: [byteText.init(() => parsed.format), editorText, EditorState.readOnly.of(true)] });
   for (const kind of ["bold", "italic", "strike", "code", "link"] satisfies FormatKind[]) expect(inlineTransaction(state, kind)).toBeNull();
 });
+
+const applied = (text: string, kind: FormatKind, anchor: number, head: number) => {
+  let state = stateFor(text, anchor, head);
+  const spec = inlineTransaction(state, kind);
+  if (spec) state = state.update(spec).state;
+  return { text: exactText(state), selected: state.sliceDoc(state.selection.main.from, state.selection.main.to), state };
+};
+test("Italic and Bold count the asterisks instead of trading one style for the other", () => {
+  for (const [text, kind, anchor, head, expected] of [
+    ["**word**", "italic", 2, 6, "***word***"],
+    ["**word**", "italic", 0, 8, "***word***"],
+    ["*word*", "bold", 1, 5, "***word***"],
+    ["*word*", "bold", 0, 6, "***word***"],
+    ["***word***", "italic", 3, 7, "**word**"],
+    ["***word***", "bold", 3, 7, "*word*"],
+    ["***word***", "italic", 0, 10, "**word**"],
+    ["***word***", "bold", 0, 10, "*word*"],
+    ["*word*", "italic", 1, 5, "word"],
+    ["**word**", "bold", 2, 6, "word"],
+    ["*word*", "italic", 0, 6, "word"],
+    ["**word**", "bold", 0, 8, "word"],
+    ["word", "italic", 0, 4, "*word*"],
+    ["- item", "bold", 2, 6, "- **item**"],
+    ["* item", "italic", 2, 6, "* *item*"],
+  ] satisfies [string, FormatKind, number, number, string][]) {
+    const result = applied(text, kind, anchor, head);
+    expect(result.text).toBe(expected);
+    expect(undoDepth(result.state)).toBe(1);
+  }
+  // Each pair of toggles returns to the start.
+  for (const kind of ["bold", "italic"] satisfies FormatKind[]) {
+    const once = applied("a word here", kind, 2, 6);
+    const twice = inlineTransaction(once.state, kind)!;
+    expect(exactText(once.state.update(twice).state)).toBe("a word here");
+  }
+});
+test("Code picks a fence longer than any backtick run inside and toggles back", () => {
+  for (const [text, expected] of [["a`b", "``a`b``"], ["`a", "`` `a ``"], ["a``b`c", "```a``b`c```"], ["plain", "`plain`"], [" both ", "`  both  `"]] as const) {
+    const once = applied(text, "code", 0, text.length);
+    expect(once.text).toBe(expected);
+    expect(once.selected).toBe(text);
+    if (!text.startsWith("`") && !text.startsWith(" ")) expect(exactText(once.state.update(inlineTransaction(once.state, "code")!).state)).toBe(text);
+  }
+  expect(applied("``a`b``", "code", 0, 7).text).toBe("a`b");
+  expect(applied("", "code", 0, 0).text).toBe("``");
+  expect(applied("``", "code", 1, 1).text).toBe("");
+});
+test("Link escapes a bracket that would end the label and still selects the URL", () => {
+  for (const [text, expected] of [["a]b", "[a\\]b](url)"], ["a[b", "[a\\[b](url)"], ["[x] y", "[[x] y](url)"], ["tail\\", "[tail\\\\](url)"], ["code `]` ok", "[code `]` ok](url)"], ["plain", "[plain](url)"], ["", "[](url)"]] as const) {
+    const result = applied(text, "link", 0, text.length);
+    expect(result.text).toBe(expected);
+    expect(result.selected).toBe("url");
+    expect(undoDepth(result.state)).toBe(1);
+    let state = result.state;
+    undo({ state, dispatch(tr) { state = tr.state; } });
+    expect(exactText(state)).toBe(text);
+  }
+});
