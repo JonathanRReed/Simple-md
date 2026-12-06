@@ -2,7 +2,7 @@ import { livePreviewOff } from "../shared/live-preview.js";
 import { inlineTransaction, type FormatKind } from "./inline-commands.js";
 export type { FormatKind } from "./inline-commands.js";
 import { listKeymap, markdownEditingKeymap, mdxCommentTokens, wrapSelectionInput, writingDefaultKeymap } from "./editor-bindings.js";
-import { blockEdit, type BlockCommand } from "./block-commands.js";
+import type { BlockCommand } from "./block-commands.js";
 import { tableEdit, type TableCommand } from "./table-source.js";
 import { sourceTransaction, sourceSelection, sourcePosition } from "./source-transaction.js";
 import { writingFolding, runFold, type FoldCommand } from "./folding.js";
@@ -35,6 +35,14 @@ import { codeFont } from "./code-font.js";
 import { editorText } from "./editor-text.js";
 import { byteText, parseByteText, restoreByteText } from "./byte-text.js";
 import { metadataEnd } from "./metadata.js";
+
+// Block commands parse with markdown-it and the MDX parser, about two fifths of this module's code.
+// Opening and typing in a document need neither, so they load with the first block command.
+let blockCommands: typeof import("./block-commands.js") | undefined;
+let blockCommandsLoading: Promise<typeof import("./block-commands.js")> | undefined;
+export function loadBlockCommands(): Promise<typeof import("./block-commands.js")> {
+  return blockCommandsLoading ??= import("./block-commands.js").then(module => blockCommands = module);
+}
 
 export interface EditorSnapshot {
   state: EditorState;
@@ -417,10 +425,15 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     },
     block(command) {
       if (view.state.readOnly || view.root.activeElement !== view.contentDOM) return;
-      const selection = sourceSelection(view.state);
-      if (command === "footnote") selection.from = selection.to = sourcePosition(view.state, view.state.selection.main.head);
-      const spec = sourceTransaction(view.state, blockEdit(view.state.field(editorText).text, selection, command, opts.isMdx?.() ?? /\.mdx$/i.test(opts.filename ?? "")));
-      if (spec) { view.dispatch(spec); view.focus(); }
+      const run = ({ blockEdit }: typeof import("./block-commands.js")) => {
+        const selection = sourceSelection(view.state);
+        if (command === "footnote") selection.from = selection.to = sourcePosition(view.state, view.state.selection.main.head);
+        const spec = sourceTransaction(view.state, blockEdit(view.state.field(editorText).text, selection, command, opts.isMdx?.() ?? /\.mdx$/i.test(opts.filename ?? "")));
+        if (spec) { view.dispatch(spec); view.focus(); }
+      };
+      if (blockCommands) run(blockCommands);
+      // The first command waits for the parser to load, then applies to the document as it is at that moment.
+      else void loadBlockCommands().then(module => { if (!destroyed && !view.state.readOnly && view.root.activeElement === view.contentDOM) run(module); });
     },
     table(command) {
       if (view.state.readOnly || view.root.activeElement !== view.contentDOM || command !== "insert-table" && !inTable()) return;

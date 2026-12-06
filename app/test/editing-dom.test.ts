@@ -41,3 +41,7 @@ test("an image stays on screen and nothing below it moves while its source is ed
 test("the first frame of Live shows no raw Markdown on a returning tab or after switching from Source", async () => {
   expect((await results).liveFirstFrame).toEqual({ tabReturn: { deep: true, lines: true, raw: 0, later: 0 }, modeSwitch: { deep: true, lines: true, raw: 0, later: 0 } });
 }, 60_000);
+
+test("the first block command waits for its parser and then edits the current document", async () => {
+  expect((await results).lazyBlock).toEqual({ waited: true, first: "## Title line\n\nBody typed", second: "Title line\n\nBody typed", undone: true });
+}, 60_000);

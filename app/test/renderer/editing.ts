@@ -26,6 +26,25 @@ export async function runBatch(input: { html: string; css: string }) {
   const mount = () => { const parent = document.createElement("div"); parent.style.cssText = "width:600px;height:480px"; document.body.append(parent); return parent; };
   const results: Record<string, unknown> = {};
 
+  // Block commands load their parser on first use. This is the first block command in this page:
+  // it applies once the parser is there, to the document as it is by then, and later ones run at once.
+  {
+    const parent = mount();
+    const editor = createEditor(parent, { text: "Title line\n\nBody", mode: "source", host, onChange() {}, onScroll() {}, onImages: async () => null });
+    const view = EditorView.findFromDOM(parent.querySelector(".cm-editor")!)!;
+    editor.focus(); view.dispatch({ selection: { anchor: 3 } });
+    editor.block("heading-2");
+    const waited = editor.getText() === "Title line\n\nBody";
+    view.dispatch({ changes: { from: view.state.doc.length, insert: " typed" } });
+    await until(() => editor.getText().startsWith("## "), "The first block command never ran");
+    const first = editor.getText();
+    editor.block("heading-2");
+    const second = editor.getText();
+    editor.undo(); editor.undo();
+    results.lazyBlock = { waited, first, second, undone: editor.getText() === "Title line\n\nBody typed" };
+    editor.destroy(); parent.remove();
+  }
+
   // Vim: normal-mode keys are motions, and insert mode still reaches the Markdown keymap.
   {
     const parent = mount();
