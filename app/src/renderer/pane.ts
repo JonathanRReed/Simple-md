@@ -505,7 +505,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       if (html) {
         containRenderedTables(node);
         node.dataset.fingerprint = fingerprint;
-        for (const task of node.querySelectorAll<HTMLElement>(".task-list-item")) task.tabIndex = 0;
         fresh.push(node);
         sameNodes = false;
       }
@@ -546,7 +545,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       tasksLocked = locked;
       for (const scope of everyBox ? [el] : fresh) for (const box of scope.querySelectorAll<HTMLInputElement>("input.task-list-item-checkbox")) {
         box.disabled = locked;
-        box.setAttribute("aria-label", box.checked ? "Mark task incomplete" : "Mark task complete");
+        const item = box.closest("li");
+        if (!item) continue;
+        const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+        const labels: string[] = [];
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (node.parentElement?.closest("li") === item && !node.parentElement.closest("button, [hidden], .katex-mathml")) labels.push(node.textContent ?? "");
+        }
+        box.setAttribute("aria-label", labels.join("").replace(/\s+/g, " ").trim() || "Task");
       }
     }
     blockEls.set(el, next);
@@ -1252,7 +1258,9 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const source = pane.mountedReadText;
     if (source === null || source !== doc.readText || pane.readWork || pane.readPending) return;
     const boxes = docEl.querySelectorAll(".task-list-item-checkbox");
-    const index = Array.prototype.indexOf.call(boxes, item.querySelector(".task-list-item-checkbox"));
+    const box = item.querySelector(".task-list-item-checkbox");
+    const index = Array.prototype.indexOf.call(boxes, box);
+    const restoreFocus = box === document.activeElement;
     if (index < 0) return;
     const id = pane.documentId;
     const matchesMountedSource = () => id === pane.documentId && !transitioning && pane.view === "read"
@@ -1273,7 +1281,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     setDirty(doc.readText !== doc.savedText);
     await renderRead(doc.readText, true);
     if (disposed || id !== pane.documentId) return;
-    if (!disposed && id === pane.documentId) scheduleAutosave();
+    if (restoreFocus && options.active() && pane.view === "read" && document.activeElement === document.body) {
+      docEl.querySelectorAll<HTMLInputElement>(".task-list-item-checkbox")[index]?.focus({ preventScroll: true });
+    }
+    scheduleAutosave();
   }
 
   // Back/forward through notes opened by sibling links, staying in the current view.
@@ -1506,10 +1517,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         void navigate("forward");
         break;
       case "undo":
-        if (!inputHistory("undo")) pane.editor?.undo();
+        if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("undo")) pane.editor?.undo();
         break;
       case "redo":
-        if (!inputHistory("redo")) pane.editor?.redo();
+        if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("redo")) pane.editor?.redo();
         break;
       case "export-pdf":
         void simplemd.exportPdf(currentText(), pane.documentId);
