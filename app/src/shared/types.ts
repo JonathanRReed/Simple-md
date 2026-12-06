@@ -108,7 +108,6 @@ export interface SaveResult {
 export type Command =
   | "share" | "copy-path" | "copy-relative-path" | "duplicate-file" | "rename-move"
   | "reopen-closed-tab" | "close-other-tabs" | "close-tabs-below" | "default-markdown-app"
-  // Writing commands.
   | "find-replace"
   | "go-to-line"
   | "block-heading-1"
