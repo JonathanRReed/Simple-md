@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DocumentRegistry } from "../src/main/document-registry";
-import { PROBE, probeAction, type ProbeInput } from "../src/main/document-session";
+import { PROBE, probeAction, type DocumentSession, type ProbeInput } from "../src/main/document-session";
 import { ENCODING_NOTICE, readDocument, watchDocument } from "../src/main/files";
 import type { DiskChange } from "../src/shared/types";
 
@@ -173,6 +173,40 @@ test("rapid rewrites end on the final text and never report a text that was not 
   expect(reported.length).toBeLessThanOrEqual(40);
   expect(changes.every(change => change.kind === "text" && !change.readOnlyReason)).toBe(true);
 });
+
+test("looking at 50 open documents again costs one stat each and reads only the one that changed", async () => {
+  const dir = await fs.promises.mkdtemp(path.join(fs.realpathSync(os.tmpdir()), "smd-fifty-")); dirs.push(dir);
+  const registry = new DocumentRegistry(); registries.push(registry);
+  const docs: { file: string; doc: DocumentSession; changes: DiskChange[]; state: ReturnType<typeof events>["state"] }[] = [];
+  for (let i = 0; i < 50; i++) {
+    const file = path.join(dir, `note-${i}.md`); writeOld(file, `note ${i}`);
+    const opened = await readDocument(file);
+    const doc = registry.create(file, opened.text, "read"), changes: DiskChange[] = [], { state, source } = events();
+    doc.diskSignature = opened.signature;
+    docs.push({ file, doc, changes, state });
+    if (i === 0 && opened.signature === undefined) return; // Whole-millisecond timestamps: every look reads, as before.
+    // Opening already read the file. Starting to watch it does not read it again.
+    const started = await counting([file], async () => { doc.watch(change => changes.push(change), source); await doc.checked(); });
+    expect(started).toMatchObject({ opens: 0, stats: 1 });
+  }
+  const files = docs.map(entry => entry.file), settle = () => Promise.all(docs.map(entry => entry.doc.checked()));
+  await Bun.sleep(150); await settle(); // Let the look that follows the last watcher start pass.
+  const unchanged = await counting(files, async () => { registry.revalidate(); await settle(); });
+  expect(unchanged).toMatchObject({ opens: 0, stats: 50 });
+  expect(docs.every(entry => entry.changes.length === 0)).toBe(true);
+  // An event for one file was lost. The next look finds it.
+  writeOld(docs[17]!.file, "rewritten while no one was told");
+  const healed = await counting(files, async () => { registry.revalidate(); await settle(); });
+  expect(healed).toMatchObject({ opens: 1, stats: 51 });
+  expect(docs.map(entry => entry.changes.length).reduce((a, b) => a + b, 0)).toBe(1);
+  expect(texts(docs[17]!.changes)).toEqual(["rewritten while no one was told"]);
+  // Closing one watcher can cost the others an event, so every remaining document is looked at again shortly after.
+  writeOld(docs[3]!.file, "changed as another tab closed");
+  const afterClose = await counting(files, async () => { registry.remove(docs[40]!.doc.documentId); await until(() => docs[3]!.changes.length === 1); await settle(); });
+  expect(afterClose.stats).toBeGreaterThanOrEqual(49);
+  expect(afterClose.opens).toBe(1);
+});
+
 
 test("the folder watcher hints at any event and settles only for the document's own name, in any case or Unicode form", async () => {
   const dir = await fs.promises.mkdtemp(path.join(fs.realpathSync(os.tmpdir()), "smd-names-")); dirs.push(dir);

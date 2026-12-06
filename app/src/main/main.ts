@@ -132,6 +132,8 @@ function syncLayout(host = context()): void {
   if (active) Object.assign(host.mainPane, active);
   sendTo(host, "smd:layout", host.layout.state);
   if (active) updateTitle(host);
+  // A document on screen has its file looked at again, in case an event was lost while it was hidden.
+  for (const pane of host.layout.state.panes) registry.get(pane.documentId)?.revalidate();
   refreshMenus();
 }
 function createDocumentWindow(): WindowContext {
@@ -330,7 +332,13 @@ function createWindow(host: WindowContext): BrowserWindow {
       applySettings({ bounds: w.getBounds() });
     }, 400);
   };
-  w.on("focus", () => { frontmost = windows.get(w.webContents.id) ?? frontmost; trace("win-focus"); if (!quitting) refreshMenus(); });
+  w.on("focus", () => {
+    frontmost = windows.get(w.webContents.id) ?? frontmost; trace("win-focus");
+    if (quitting) return;
+    refreshMenus();
+    // Events can be lost, and some volumes send none. Coming back to the app looks at every open file again.
+    registry.revalidate();
+  });
   w.on("blur", () => trace("win-blur"));
   w.on("hide", () => { host.quickly?.close(); host.quickly = undefined; host.quicklyGeneration = (host.quicklyGeneration ?? 0) + 1; trace("win-hide"); });
   w.on("show", () => trace("win-show"));
