@@ -149,6 +149,27 @@ test("dirty and explicit conflict reloads do not start watch highlights", async 
   expect(doc.baseline).toBeNull();
 });
 
+test("reading the same HEAD text again keeps the baseline and its generation", async () => {
+  const dir = await directory(), file = path.join(dir, "note.md");
+  await fs.writeFile(file, "Current");
+  const doc = registry().create(file, "Current");
+  doc.setHeadBaseline("Committed");
+  const baseline = doc.baseline, generation = doc.baselineGeneration;
+  doc.setHeadBaseline("Committed");
+  expect(doc.baseline).toBe(baseline);
+  expect(doc.baselineGeneration).toBe(generation);
+  doc.setHeadBaseline("Committed again");
+  expect(doc.baseline).toEqual({ kind: "head", text: "Committed again" });
+  expect(doc.baselineGeneration).toBe(generation + 1);
+  // A watch baseline with the same text is still replaced by the commit baseline.
+  doc.markSeen();
+  doc.baseline = { kind: "watch", text: "Committed again" };
+  const watched = doc.baselineGeneration;
+  doc.setHeadBaseline("Committed again");
+  expect(doc.baseline).toEqual({ kind: "head", text: "Committed again" });
+  expect(doc.baselineGeneration).toBe(watched + 1);
+});
+
 test("Save As clears the baseline associated with the previous file", async () => {
   const dir = await directory(), file = path.join(dir, "old.md");
   await fs.writeFile(file, "Current");

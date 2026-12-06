@@ -300,7 +300,12 @@ export class DocumentSession {
 
   markSeen(): void { this.baselinePath = undefined; this.baseline = null; this.baselineGeneration++; }
 
-  setHeadBaseline(text: string): void { this.baselinePath ??= this.path ?? undefined; this.baseline = { kind: "head", text }; this.baselineGeneration++; }
+  setHeadBaseline(text: string): void {
+    this.baselinePath ??= this.path ?? undefined;
+    // HEAD is read again on every focus. The same text keeps its generation, so its parsed blocks stay cached.
+    if (this.baseline?.kind === "head" && this.baseline.text === text) return;
+    this.baseline = { kind: "head", text }; this.baselineGeneration++;
+  }
 
   async acceptDisk(text: string, highlight = false): Promise<boolean> {
     if (!this.path) return false;

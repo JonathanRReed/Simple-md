@@ -168,3 +168,38 @@ test("Git failures name untracked files, missing HEAD, repository absence and th
   await fs.writeFile(file, "x".repeat(25 * 1024 * 1024 + 1)); git("add", "note.md"); git("commit", "-m", "large");
   expect(await readGitBaseline(file)).toEqual({ available: false, reason: "The HEAD version exceeds the 25 MB Git read limit." });
 }, 15_000);
+
+test("a tracked file's HEAD version costs one Git process, from any folder of the repository", async () => {
+  const { dir, git } = await repository();
+  git("config", "core.autocrlf", "false");
+  const nested = path.join(dir, "docs", "deep"); await fs.mkdir(nested, { recursive: true });
+  const file = path.join(nested, "a: b $(x) [1].md"), top = path.join(dir, "top.md");
+  await fs.writeFile(file, "Nested\r\n"); await fs.writeFile(top, "Top"); git("add", "."); git("commit", "-m", "fixture");
+  await fs.writeFile(file, "Working tree");
+  const link = path.join(await directory(), "link.md"); await fs.symlink(file, link);
+  const run = spyOn(runner, "git");
+  try {
+    expect(await readGitBaseline(file)).toEqual({ available: true, text: "Nested\r\n" });
+    expect(await readGitBaseline(top)).toEqual({ available: true, text: "Top" });
+    expect(await readGitBaseline(link)).toEqual({ available: true, text: "Nested\r\n" });
+    expect(run).toHaveBeenCalledTimes(3);
+    for (const call of run.mock.calls) expect(call[0]![0]).toBe("show");
+  } finally { run.mockRestore(); }
+});
+
+test("the single read refuses a folder outside the work tree, a file inside the Git folder and a name that is not in HEAD", async () => {
+  const { dir, git } = await repository();
+  const file = path.join(dir, "note.md");
+  await fs.writeFile(file, "Committed"); git("add", "."); git("commit", "-m", "fixture");
+  // The same name, deeper in the tree, has no HEAD version of its own.
+  await fs.mkdir(path.join(dir, "sub")); await fs.writeFile(path.join(dir, "sub", "note.md"), "Other");
+  expect(await readGitBaseline(path.join(dir, "sub", "note.md"))).toEqual({ available: false, reason: "This file is untracked." });
+  await fs.writeFile(path.join(dir, ".git", "note.md"), "Inside");
+  expect((await readGitBaseline(path.join(dir, ".git", "note.md"))).available).toBe(false);
+  // A repository whose work tree is another folder does not cover the folder it sits in.
+  const elsewhere = await fs.realpath(await directory());
+  git("config", "core.worktree", elsewhere);
+  expect((await readGitBaseline(file)).available).toBe(false);
+  await fs.writeFile(path.join(elsewhere, "note.md"), "Working tree");
+  expect(await readGitBaseline(path.join(elsewhere, "note.md"))).toEqual({ available: false, reason: "This file is not in a Git repository." });
+});

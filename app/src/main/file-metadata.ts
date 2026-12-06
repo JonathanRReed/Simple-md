@@ -45,20 +45,63 @@ async function exclusiveRename(source: string, target: string): Promise<void> {
   }
 }
 
-export async function renameNoReplace(source: string, target: string, io = { exclusive: exclusiveRename, rename: fs.promises.rename }): Promise<void> {
+const coded = (error: unknown, codes: string[]) => error instanceof Error && "code" in error && codes.includes(String(error.code));
+const sameEntry = (a: fs.Stats, b: fs.Stats | null) => !!b && a.dev === b.dev && a.ino === b.ino;
+
+/**
+ * Moves `source` to `target` only when nothing has that name. Each way of adding the name is
+ * exclusive inside the kernel, so a file another program put there is never replaced.
+ */
+export async function renameNoReplace(source: string, target: string, io = { exclusive: exclusiveRename, link: fs.promises.link }): Promise<void> {
   try { await io.exclusive(source, target); return; }
   catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "NOEXCL")) throw error;
+    if (!coded(error, ["NOEXCL"])) throw error;
   }
-  const reserved = await fs.promises.open(target, "wx", 0o600);
-  const identity = await reserved.stat();
-  try {
-    await reserved.close();
-    await io.rename(source, target);
-  } catch (error) {
-    await reserved.close().catch(() => {});
-    const current = await fs.promises.lstat(target).catch(() => null);
-    if (current?.dev === identity.dev && current.ino === identity.ino) await fs.promises.unlink(target);
+  // The volume has no exclusive rename. A hard link also refuses an existing name, and it is the same file under a second name.
+  const entry = await fs.promises.lstat(source);
+  if (!entry.isFile()) throw Object.assign(new Error("This volume cannot move this item without the risk of replacing another one."), { code: "ENOTSUP" });
+  try { await io.link(source, target); }
+  catch (error) {
+    if (!coded(error, ["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EMLINK"])) throw error;
+    return copyExclusive(source, target, entry);
+  }
+  try { await fs.promises.unlink(source); }
+  catch (error) {
+    // The file now has both names. Take back the one this call added.
+    if (sameEntry(entry, await fs.promises.lstat(target).catch(() => null))) await fs.promises.unlink(target).catch(() => {});
     throw error;
   }
+}
+
+/**
+ * For volumes with neither an exclusive rename nor hard links: create the name exclusively and
+ * write the bytes through that handle. Nothing is replaced. If another program takes the name or
+ * writes to the new file meanwhile, its bytes stay and so does the source.
+ */
+async function copyExclusive(source: string, target: string, entry: fs.Stats): Promise<void> {
+  const bytes = await fs.promises.readFile(source);
+  const created = await fs.promises.open(target, "wx+", entry.mode & 0o7777);
+  let identity: fs.Stats | undefined, foreign = false;
+  try {
+    identity = await created.stat();
+    await created.writeFile(bytes);
+    await created.utimes(entry.atime, entry.mtime);
+    await created.sync();
+    const check = Buffer.alloc(bytes.length + 1);
+    let total = 0;
+    while (total < check.length) {
+      const { bytesRead } = await created.read(check, total, check.length - total, total);
+      if (!bytesRead) break;
+      total += bytesRead;
+    }
+    foreign = !check.subarray(0, total).equals(bytes) || !sameEntry(identity, await fs.promises.lstat(target).catch(() => null));
+    if (foreign) throw Object.assign(new Error("The destination changed while it was being written."), { code: "EEXIST" });
+    // A rename would have carried tags and other attributes along. Losing them must not fail the move.
+    if (process.platform === "darwin") await copyMetadata(source, target).catch(() => {});
+    await fs.promises.unlink(source);
+  } catch (error) {
+    // Remove only the file this call created, and only while it holds nothing but this call's bytes.
+    if (identity && !foreign && sameEntry(identity, await fs.promises.lstat(target).catch(() => null))) await fs.promises.unlink(target).catch(() => {});
+    throw error;
+  } finally { await created.close().catch(() => {}); }
 }

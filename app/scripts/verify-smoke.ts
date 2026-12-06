@@ -198,11 +198,12 @@ await test("m6b-watch-highlights", async () => {
   const marker = path.join(root, "m6b-watch-highlights", "armed.png");
   const audit = path.resolve(appRoot, "../.audit/m6b"); fs.mkdirSync(audit, { recursive: true });
   await launch("m6b-watch-highlights", file, [
-    evaluate(`window.watchFocus = document.activeElement; window.watchScroll = document.querySelector('#read-scroll').scrollTop;`),
+    evaluate(`await waitFor(() => document.querySelector('#doc > .block'), 'The note did not render.');
+      window.watchFocus = document.activeElement; window.watchPassage = document.querySelector('#doc > .block'); window.watchTop = window.watchPassage.getBoundingClientRect().top;`),
     { shot: marker },
     evaluate(`await waitFor(() => document.querySelector('#doc .change-highlight'), 'Clean rewrite did not show highlights.');
       assert(document.activeElement === window.watchFocus, 'Watch reload stole focus.');
-      assert(document.querySelector('#read-scroll').scrollTop === window.watchScroll, 'Watch reload scrolled.');
+      assert(window.watchPassage.isConnected && Math.abs(window.watchPassage.getBoundingClientRect().top - window.watchTop) <= 1, 'Watch reload moved the passage being read.');
       assert(document.querySelector('#doc .change-highlight').textContent.includes('image containment'), 'Wrong block highlighted.');
       assert(document.querySelectorAll('#doc .change-highlight').length === 1, 'Unchanged blocks highlighted.');
       assert(document.querySelector('#change-count').textContent === '1 change', 'Wrong change count.');

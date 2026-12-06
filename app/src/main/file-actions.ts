@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readRegularFile, writeAtomic, FileConflictError } from "./files.js";
 import { copyMetadata, renameNoReplace } from "./file-metadata.js";
 import { syncDirectory } from "./sync-directory.js";
+import { siblingPath } from "./sibling-path.js";
 import { git } from "./git-runner.js";
 
 export function saveSuggestion(name: string, folder: string): string {
@@ -65,7 +66,7 @@ export async function moveDocumentFile(source: string, target: string, text: str
       const entries = sameFolder ? await fs.promises.readdir(path.dirname(source)) : [];
       if (!sameFolder || name === renamed || name.toLowerCase() !== renamed.toLowerCase() || entries.includes(renamed)) throw new Error("Choose a different file.");
       // A case-insensitive filesystem names the same entry through both paths.
-      const temporary = path.join(path.dirname(source), `.${name}.${randomUUID()}.rename`);
+      const temporary = siblingPath(source, ".", `.${randomUUID()}.rename`);
       await io.rename(source, temporary);
       try { await io.rename(temporary, target); }
       catch (error) {
@@ -78,8 +79,8 @@ export async function moveDocumentFile(source: string, target: string, text: str
     }
   }
   await checkDestination(target, expected);
-  const backup = expected.kind === "existing" ? path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.backup`) : null;
-  const temporary = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.move`);
+  const backup = expected.kind === "existing" ? siblingPath(target, ".", `.${randomUUID()}.backup`) : null;
+  const temporary = siblingPath(target, ".", `.${randomUUID()}.move`);
   let published = false, originalMoved = false, backedUp = false;
   try {
     if (backup) { await io.rename(target, backup); backedUp = true; }
