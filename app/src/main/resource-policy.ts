@@ -21,7 +21,7 @@ interface ResourceWindow {
 
 export class DocumentResourcePolicy {
   private readonly windows = new Map<number, ResourceWindow>();
-  constructor(private readonly rendererDirectory: string) {}
+  constructor(private readonly rendererDirectory: string, private readonly remoteImages: () => boolean) {}
 
   track(contents: WebContents, paths: ResourceWindow["paths"]): void {
     const id = contents.id;
@@ -30,9 +30,10 @@ export class DocumentResourcePolicy {
   }
 
   install(session: Session): void {
-    session.webRequest.onBeforeRequest({ urls: ["file:///*"], types: ["image", "media"] }, (request, callback) => {
+    session.webRequest.onBeforeRequest({ urls: ["file:///*", "http://*/*", "https://*/*"], types: ["image", "media"] }, (request, callback) => {
       const owner = request.webContentsId === undefined ? undefined : this.windows.get(request.webContentsId);
       if (!owner) { callback({}); return; }
+      if (!request.url.startsWith("file:")) { callback({ cancel: !this.remoteImages() }); return; }
       void this.local(request.url, owner).then(callback, () => callback({ cancel: true }));
     });
   }

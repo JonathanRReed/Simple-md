@@ -94,7 +94,7 @@ else app.setPath("userData", path.join(app.getPath("appData"), app.name));
 const recentOS = testProfile ? isolatedRecents() : app;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const INDEX = path.join(here, "renderer", "index.html");
-const resourcePolicy = new DocumentResourcePolicy(path.dirname(INDEX));
+const resourcePolicy = new DocumentResourcePolicy(path.dirname(INDEX), () => settings.remoteImages);
 
 let settings: Settings = { ...loadSettings() };
 let tray: Tray | undefined;

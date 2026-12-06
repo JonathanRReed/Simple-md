@@ -3,7 +3,7 @@ import { parse, parseFragment, serialize, defaultTreeAdapter as tree, html as ht
   type DefaultTreeAdapterTypes as P } from "parse5";
 import GithubSlugger from "github-slugger";
 import { authorPolicy, globalAttrs, perTag, prefixFragment } from "./sanitizer-policy.js";
-import { BLOCKED_LINK_TITLE, resolveAuthorUrl, resolveSrcset, resolveFragment, type UrlContext } from "./url-resolver.js";
+import { BLOCKED_LINK_TITLE, isRemoteResource, withoutRemoteSrcset, resolveAuthorUrl, resolveSrcset, resolveFragment, type UrlContext } from "./url-resolver.js";
 import type { RenderNode, RenderedHtml } from "./render-tree.js";
 
 export interface StaticAuthorOptions { urls?: UrlContext; remoteImages?: boolean }
@@ -233,7 +233,14 @@ export function renderStaticFragment(rendered: RenderedHtml, options: StaticAuth
     // Generated Markdown images use their own path, just as mountRenderedHtml
     // filters them after inserting generated nodes in the renderer.
     if (options.remoteImages === false && ["img", "source", "video"].includes(node.tagName)) {
-      node.attrs = node.attrs.filter(({ name, value }) => !["src", "srcset"].includes(name) || !/^(?:https?:)?\/\//i.test(value));
+      node.attrs = node.attrs.filter(attribute => {
+        if (attribute.name === "src") return !isRemoteResource(attribute.value);
+        if (attribute.name !== "srcset") return true;
+        const local = withoutRemoteSrcset(attribute.value);
+        if (local === null) return false;
+        attribute.value = local;
+        return true;
+      });
     }
     if (!preview) continue;
     node.attrs = node.attrs.filter(({ name, value }) => {

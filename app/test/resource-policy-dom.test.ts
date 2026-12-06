@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import electron from "electron";
 
-test("Electron confines local document and print image requests to their open roots", async () => {
+test("Electron checks document and print image requests against local roots and remote settings", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "smd-resource-policy-"));
   try {
     const result = await Bun.build({

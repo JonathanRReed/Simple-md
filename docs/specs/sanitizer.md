@@ -67,7 +67,7 @@ An `uponSanitizeAttribute` hook enforces per-tag attributes (global attributes p
 - One URL resolver handles Markdown links, HTML `href`, `src` and `srcset`, Astro `public/` root paths, and fragments.
 - Resources (`img`, `source`, `video`) allow `https:`, `http:` and relative URLs only. No `data:` or `file:` from author content. Parse each `srcset` candidate properly; never split blindly at commas. Validate again after resolution.
 - Anchors also allow `mailto:`. The main-process opener keeps accepting only HTTP, HTTPS and mailto for external navigation.
-- Remote images load by default. Config key `remote-images = true | false`. The CSP adds `media-src` for `<video>`.
+- Remote images load by default. Config key `remote-images = true | false`. The resolver classifies remote URLs by their parsed scheme. When disabled, document and print windows block HTTP and HTTPS image and media requests, including redirects. External links remain available.
 - Desktop document and print windows check local image and media requests against the canonical roots of their open documents. A resource must resolve to a regular file in a detected Git or Astro project, a detected `public/` folder, or the document folder when there is no project root. Relative resources in untitled documents have no local URL. Author `file:` URLs are rejected.
 
 ## IDs and fragments

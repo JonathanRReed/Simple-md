@@ -28,6 +28,15 @@ export function isContainedFileUrl(input: string, context: UrlContext): boolean 
   return containedFileRoot(input, context) !== null;
 }
 
+function isHttpUrl(url: URL): boolean {
+  return url.protocol === "http:" || url.protocol === "https:";
+}
+
+export function isRemoteResource(input: string): boolean {
+  try { return isHttpUrl(input.startsWith("//") ? new URL("https:" + input) : new URL(input)); }
+  catch { return false; }
+}
+
 export const BLOCKED_LINK_TITLE = "Link blocked: unsupported URL or path outside the document root.";
 
 // Input is decoded by the Markdown or HTML parser before reaching this boundary.
@@ -37,16 +46,18 @@ export function resolveAuthorUrl(input: string, kind: UrlKind, context: UrlConte
   if (!value || /[\u0000-\u0020\u007f-\u009f\\]/.test(value.replace(/ /g, ""))) return null;
   if (value.startsWith("#")) return kind === "anchor" ? value : null;
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(value)?.[1]?.toLowerCase();
-  const remote = (url: URL) => (url.protocol === "https:" || url.protocol === "http:") && (kind === "anchor" || remoteImages);
+  const remote = (url: URL) => isHttpUrl(url) && (kind === "anchor" || remoteImages);
   if (scheme || value.startsWith("//")) {
     if (scheme !== undefined && scheme !== "http" && scheme !== "https" && !(kind === "anchor" && scheme === "mailto")) return null;
     try {
-      const url = new URL(value, "https://relative.invalid/");
+      const url = value.startsWith("//") ? new URL("https:" + value) : new URL(value);
       if (kind === "resource" && remote(url) && url.hostname === "github.com" && /^\/[^/]+\/[^/]+\/blob\//.test(url.pathname)) {
         url.pathname = url.pathname.replace(/^(\/[^/]+\/[^/]+)\/blob\//, "$1/raw/");
         return url.href;
       }
-      return remote(url) || (kind === "anchor" && url.protocol === "mailto:") ? (value.startsWith("//") ? url.href : value) : null;
+      if (!remote(url) && !(kind === "anchor" && url.protocol === "mailto:")) return null;
+      // Keep existing conventional URLs byte-for-byte, including query and theme fragments.
+      return value.startsWith("//") || kind === "resource" && !/^https?:\/\/(?!\/)/.test(value) ? url.href : value;
     } catch { return null; }
   }
   const base = value.startsWith("/") ? context.publicUrl ?? context.rootUrl ?? context.baseUrl : context.baseUrl;
@@ -103,6 +114,13 @@ export function parseSrcset(input: string): SrcsetCandidate[] {
     if (validDescriptors(descriptor)) candidates.push({ url, descriptor });
   }
   return candidates;
+}
+
+export function withoutRemoteSrcset(input: string): string | null {
+  const candidates = parseSrcset(input);
+  const local = candidates.filter(({ url }) => !isRemoteResource(url));
+  if (local.length === candidates.length) return input;
+  return local.length ? local.map(({ url, descriptor }) => url + (descriptor ? ` ${descriptor}` : "")).join(", ") : null;
 }
 
 export function resolveSrcset(input: string, context: UrlContext = {}, remoteImages = true): string | null {

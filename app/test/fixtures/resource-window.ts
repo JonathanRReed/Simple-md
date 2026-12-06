@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { writeFile, mkdir, symlink } from "node:fs/promises";
 import path from "node:path";
+import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, session } from "electron";
 import { DocumentResourcePolicy } from "../../src/main/resource-policy";
@@ -37,7 +38,8 @@ async function run() {
   assert.equal(resolveAuthorUrl("bundled.svg", "resource", urlContext(undefined)), null);
   const page = path.join(renderer, "index.html");
   await writeFile(page, '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src file: http: https:; media-src file: http: https:"><main></main>');
-  const policy = new DocumentResourcePolicy(renderer);
+  let allowRemote = false;
+  const policy = new DocumentResourcePolicy(renderer, () => allowRemote);
   policy.install(session.defaultSession);
   const failures = new Map<number, Set<string>>();
   session.defaultSession.webRequest.onErrorOccurred({ urls: ["file:///*", "http://*/*", "https://*/*"] }, request => {
@@ -77,6 +79,65 @@ async function run() {
       if (!file) assert(blocked?.has(localUrl), mode);
     } finally { win.destroy(); }
   }
+
+  // This server sees only requests that reached the network layer.
+  const hits: string[] = [];
+  const server = createServer((request, response) => {
+    const url = request.url ?? "";
+    hits.push(url);
+    if (url === "/redirect") {
+      allowRemote = false;
+      response.writeHead(302, { Location: "/target.svg" }).end();
+    } else {
+      response.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" }).end(svg);
+    }
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    assert(address && typeof address === "object");
+    const host = `127.0.0.1:${address.port}`;
+    const origins = ["http://", "HTTP://", "Http://", "hTtP://", "http:/", "HTTP:/", "http:", "HTTP:", "http:///", "http:////"];
+    for (const mode of ["document", "print"]) {
+      const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+      try {
+        policy.track(win.webContents, () => [path.join(docs, "note.md")]);
+        await win.loadFile(page, { query: mode === "print" ? { print: "1" } : {} });
+        const widths = (urls: string[]) => win.webContents.executeJavaScript(`(async () => {
+          const host = document.querySelector("main");
+          host.replaceChildren();
+          return Promise.all(${JSON.stringify(urls)}.map(async (url, index) => {
+            const image = document.createElement("img");
+            if (index % 2) {
+              const picture = document.createElement("picture");
+              const source = document.createElement("source");
+              source.srcset = url + " 1x";
+              picture.append(source, image);
+              host.append(picture);
+            } else {
+              image.src = url;
+              host.append(image);
+            }
+            try { await image.decode(); } catch {}
+            return image.naturalWidth;
+          }));
+        })()`);
+        const spellings = origins.map((origin, i) => `${origin}${host}/${mode}/${i}.svg`);
+        allowRemote = false;
+        hits.length = 0;
+        assert.deepEqual(await widths(spellings), origins.map(() => 0));
+        assert.equal(hits.length, 0);
+        assert.equal(failures.get(win.webContents.id)?.size, origins.length);
+        allowRemote = true;
+        assert.deepEqual(await widths(spellings), origins.map(() => 2));
+        assert.equal(hits.length, origins.length);
+        hits.length = 0;
+        assert.deepEqual(await widths([`http://${host}/redirect`]), [0]);
+        assert.deepEqual(hits, ["/redirect"]);
+        assert(failures.get(win.webContents.id)?.has(`http://${host}/target.svg`));
+      } finally { win.destroy(); }
+    }
+  } finally { server.close(); }
 }
 
 void run().then(() => app.exit(0), error => { console.error(error); app.exit(1); });
