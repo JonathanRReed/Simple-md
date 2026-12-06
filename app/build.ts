@@ -4,8 +4,12 @@ const out = "dist";
 await rm(out, { recursive: true, force: true });
 await mkdir(`${out}/renderer`, { recursive: true });
 
+// Packages with a "development" export, micromark among them, ship assertions and debug logging there.
+// Every bundle of the app resolves the production code instead.
+const production = { "process.env.NODE_ENV": '"production"' };
+
 async function bundle(config: Parameters<typeof Bun.build>[0]) {
-  const res = await Bun.build(config);
+  const res = await Bun.build({ ...config, define: { ...production, ...config.define } });
   if (!res.success) {
     for (const log of res.logs) console.error(log);
     process.exit(1);
