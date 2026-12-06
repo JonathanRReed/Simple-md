@@ -69,6 +69,19 @@ export async function runBatch(input: { rendered: Record<string, RenderedBlocks>
   // It is an ordinary tab from here on: leaving and returning asks nothing more.
   await show([pin, one, two], one);
   await show([pin, one, two], pin);
-  return { modeBeforeReady, names, askedBeforeShown, whileWaiting, asked, afterWake, returned: heading(), askedAfterReturn: woken.length };
+  const returned = heading();
+
+  // Every split makes a pane and every return to one pane removes it. The KaTeX stylesheet is linked once.
+  const pane1 = makePaneId(1), pane2 = makePaneId(2);
+  const katexLinks = () => document.querySelectorAll('link[href="katex.min.css"]').length;
+  const linksWithOnePane = katexLinks();
+  const split = async (other: ReturnType<typeof makePaneId>) => {
+    onLayout!({ tabs: [pin, one, two], pinned: [pin], panes: [{ paneId: pane0, documentId: pin }, { paneId: other, documentId: one }], activePane: pane0, axis: "horizontal" });
+    await until(() => document.querySelectorAll(".document-pane").length === 2, "The second pane did not open");
+    onLayout!({ tabs: [pin, one, two], pinned: [pin], panes: [{ paneId: pane0, documentId: pin }], activePane: pane0, axis: "horizontal" });
+    await until(() => document.querySelectorAll(".document-pane").length === 1, "The second pane did not close");
+  };
+  await split(pane1); await split(pane2);
+  return { modeBeforeReady, names, askedBeforeShown, whileWaiting, asked, afterWake, returned, askedAfterReturn: woken.length, linksWithOnePane, linksAfterSplits: katexLinks() };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

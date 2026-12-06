@@ -77,6 +77,21 @@ export interface DormantDocument {
   seenOnReturn?: RevisionId;
 }
 interface NavigationEntry { path: string; anchor: SourceAnchor }
+// KaTeX styles are loaded from JS because the CSP forbids inline onload handlers, and without
+// blocking the first paint because math is rare enough to not deserve render-blocking CSS.
+// The document gets one link, however many panes are made and removed.
+let katexStyles: Promise<void> | undefined;
+function loadKatexStyles(): Promise<void> {
+  return katexStyles ??= new Promise<void>((resolve) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "katex.min.css";
+    link.onload = () => resolve();
+    link.onerror = () => resolve();
+    document.head.appendChild(link);
+  });
+}
+
 export function createPane(container: HTMLElement, paneId: PaneId, options: {
   active(): boolean;
   changed(): void;
@@ -323,16 +338,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   const activeDocumentId = () => pane.documentId;
   const currentText = () => (pane.editor ? pane.editor.getText() : doc.readText);
 
-  // KaTeX styles are loaded from JS because the CSP forbids inline onload handlers, and loaded
-  // after first paint because math is rare enough to not deserve render-blocking CSS.
-  const katexCss = new Promise<void>((resolve) => {
-    const link = document.createElement("link");
-    link.rel = "stylesheet";
-    link.href = "katex.min.css";
-    link.onload = () => resolve();
-    link.onerror = () => resolve();
-    document.head.appendChild(link);
-  });
+  const katexCss = loadKatexStyles();
 
   // ───────── rendering ─────────
 

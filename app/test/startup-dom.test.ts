@@ -3,7 +3,7 @@ import path from "node:path";
 import { renderBlocks } from "../src/main/markdown";
 import { runDom } from "./dom-runner";
 
-test("a prepared launch document opens with the saved settings, and a restored pin renders only when shown", async () => {
+test("a prepared launch document opens with the saved settings, a restored pin renders only when shown, and panes share one KaTeX stylesheet", async () => {
   const rendered = Object.fromEntries(await Promise.all(["one", "two", "pin"].map(async name => [name, await renderBlocks(`# ${name}\n\nText of ${name}.\n`, `/tmp/${name}.md`)] as const)));
   expect(await runDom(path.join(import.meta.dir, "renderer/startup.ts"), {
     rendered,
@@ -19,5 +19,8 @@ test("a prepared launch document opens with the saved settings, and a restored p
     afterWake: "pin",
     returned: "pin",
     askedAfterReturn: 1,
+    // Two more panes were made and removed. The document still links the KaTeX stylesheet once.
+    linksWithOnePane: 1,
+    linksAfterSplits: 1,
   });
 }, 120_000);
