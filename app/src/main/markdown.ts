@@ -1,6 +1,6 @@
 import { cacheBudget } from "./cache-budget.js";
 import { ByteCache } from "../shared/byte-cache.js";
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
 import { perfMark } from "./perf.js";
 import { urlContext } from "./document-urls.js";
 import type { Token } from "markdown-it";
@@ -57,13 +57,17 @@ async function prepareHighlighting(tokens: Token[]): Promise<void> {
 // Capped by bytes, not entries: a count cap below a document's fence count thrashes
 // (every insert evicts a block the same render still needs), which is worse than no cache.
 const highlightCache = new ByteCache<string>(cacheBudget);
+let fencesHighlighted = 0;
 
 function highlight(code: string, lang: string): string {
   const key = `${lang}\0${code}`;
   const hit = highlightCache.get(key);
   if (hit !== undefined) return hit;
   perfMark("highlight-start");
-  const html = highlighter!.codeToHtml(code, { lang, theme: "simplemd" });
+  // Without a limit. A line that times out on a busy machine keeps the last colour to its end,
+  // and that result would stay in the caches and on disk. Fence size is bounded above.
+  const html = highlighter!.codeToHtml(code, { lang, theme: "simplemd", tokenizeTimeLimit: 0 });
+  fencesHighlighted++;
   perfMark("highlight-end");
   const bytes = Buffer.byteLength(key) + Buffer.byteLength(html);
   highlightCache.set(key, html, 2 * bytes);
@@ -74,14 +78,17 @@ function highlight(code: string, lang: string): string {
 export const createWorkerRenderCore = () => createRenderCore({
   cacheBudget,
   prepareHighlighting,
-  hash: (text) => createHash("sha256").update(text).digest("hex"),
+  // One call per block. It returns the same digest as a createHash chain at less than half the cost.
+  hash: (text) => hash("sha256", text, "hex"),
   highlight: (code, lang) => highlighter?.getLoadedLanguages().includes(lang) ? highlight(code, lang) : "",
   urls: urlContext,
   mark: perfMark,
   byteLength: Buffer.byteLength,
 });
 const core = createWorkerRenderCore();
-export const { renderBlocks, renderBlockBatches, renderMarkdown, renderFragment } = core;
+export const { renderBlocks, renderBlockBatches, renderMarkdown, renderFragment, releaseDocument } = core;
+/** Deterministic work counts for the shared worker core. Tests and the bench read them. */
+export const renderWork = () => ({ ...core.work, fencesHighlighted });
 export type { RenderedBlocks, RenderedDoc, RenderedBlock } from "../shared/render-core.js";
 
 export { urlContext } from "./document-urls.js";

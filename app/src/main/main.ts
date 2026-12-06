@@ -65,7 +65,7 @@ import { writeConflictCopy } from "./conflict-copy.js";
 import { captureExportSource, checkExportDestination, saveDocumentExport, suggestExportName, writeExportAtomic, type ExportSource } from "./export-write.js";
 import { runDriver } from "./driver.js";
 import { perfMark } from "./perf.js";
-import { blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, renderBlocks, renderFragment } from "./render-client.js";
+import { blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, renderBlocks, renderFragment } from "./render-client.js";
 import { getCachedRender, setCachedRender } from "./render-cache.js";
 import { buildMenu } from "./menu.js";
 import { configEntries } from "../shared/config-schema.js";
@@ -391,6 +391,7 @@ async function closeTab(id = currentSession().documentId, host = context(), pinn
   host.layout.remove(id);
   registry.remove(id);
   releaseDocumentDelta(id);
+  releaseRender(doc.path);
   sendTo(host, "smd:closed", id);
   syncLayout(host);
   if (!host.layout.state.tabs.length) {
@@ -509,7 +510,8 @@ async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.tex
     if (hit) {
       ({ title, blocks } = hit);
     } else {
-      ({ title, blocks, mdx, stream } = await (intent === "read" && fromDisk ? startBlocks(text, file) : renderBlocks(text, file, isMdx)));
+      // A Read open streams its render, so the cache entry is written when the stream completes.
+      ({ title, blocks, mdx, stream } = await (intent === "read" && fromDisk ? startBlocks(text, file, stat ? complete => setCachedRender(file, stat.mtimeMs, stat.size, title, complete, text) : undefined) : renderBlocks(text, file, isMdx)));
       if (stat && stream === undefined) setCachedRender(file, stat.mtimeMs, stat.size, title, blocks, text);
     }
   } else {

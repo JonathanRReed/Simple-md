@@ -3,7 +3,8 @@ import { isRenderedBlock } from "./render-tree.js";
 
 export type BlockUpdate =
   | { kind: "replace" | "append" | "patch"; blocks: RenderedBlock[] }
-  | { kind: "done" };
+  /** `complete` is set only when the stream ran to its end, not when it was replaced or released. */
+  | { kind: "done"; complete?: boolean };
 
 export function isBlockUpdate(value: unknown): value is BlockUpdate {
   return typeof value === "object" && value !== null && "kind" in value &&

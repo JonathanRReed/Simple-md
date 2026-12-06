@@ -15,6 +15,11 @@ export class BlockStreams {
     return { ...readable, stream: id };
   }
 
+  /** Drops a stream whose document closed, so its source and blocks can be collected. */
+  release(filePath: string | null): void {
+    if (this.active?.filePath === filePath) this.active = undefined;
+  }
+
   resume(id: number, text: string): void {
     if (this.active?.id === id) this.active.updates = this.enrich(text, this.active.filePath, this.active.readable);
   }
@@ -22,7 +27,7 @@ export class BlockStreams {
   async next(id: number): Promise<BlockUpdate> {
     if (this.active?.id !== id) return { kind: "done" };
     const result = await this.active.updates.next();
-    if (result.done) { this.active = undefined; return { kind: "done" }; }
+    if (result.done) { this.active = undefined; return { kind: "done", complete: true }; }
     return result.value;
   }
 
@@ -32,7 +37,7 @@ export class BlockStreams {
       let replace = true;
       const plain = [];
       for await (const batch of renderBlockBatches(text, filePath, false)) {
-        if (needsHighlight) plain.push(...batch.blocks);
+        if (needsHighlight) for (const block of batch.blocks) plain.push(block);
         yield { kind: replace ? "replace" : "append", blocks: batch.blocks };
         replace = false;
       }

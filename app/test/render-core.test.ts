@@ -55,3 +55,16 @@ test("a concurrent plain render cannot disable a pending fragment highlighter", 
   release();
   expect((await fragment).html).toContain('class="highlighted"');
 });
+
+test("a block with more tokens than a call can take as arguments still renders", async () => {
+  const { createRenderCore } = await import("../src/shared/render-core");
+  const core = createRenderCore();
+  const table = "| a | b | c |\n| - | - | - |\n" + "| 1 | 2 | 3 |\n".repeat(60_000);
+  const rendered = await core.renderBlocks(table, "/tmp/giant-table.md");
+  expect(rendered.blocks).toHaveLength(1);
+  expect(rendered.blocks[0]!.sourceRange).toEqual([0, 60_002]);
+  const list = await core.renderBlocks("- a\n".repeat(300_000), "/tmp/giant-list.md");
+  expect(list.blocks).toHaveLength(1);
+  expect(list.blocks[0]!.itemRanges).toHaveLength(300_000);
+  expect(list.blocks[0]!.itemRanges!.at(-1)).toEqual([299_999, 300_000]);
+}, 60_000);

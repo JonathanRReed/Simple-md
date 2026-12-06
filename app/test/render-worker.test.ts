@@ -6,10 +6,11 @@ import { pathToFileURL } from "node:url";
 
 let dir: string;
 let clientUrl: string;
+let budgetUrl: string;
 beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-worker-test-"));
   const result = await Bun.build({
-    entrypoints: [path.join(import.meta.dirname, "../src/main/render-client.ts"), path.join(import.meta.dirname, "../src/main/render-worker.ts")],
+    entrypoints: [path.join(import.meta.dirname, "../src/main/render-client.ts"), path.join(import.meta.dirname, "../src/main/render-worker.ts"), path.join(import.meta.dirname, "../src/main/cache-budget.ts")],
     outdir: dir,
     target: "node",
     format: "esm",
@@ -18,6 +19,7 @@ beforeAll(async () => {
   });
   if (!result.success) throw new Error(result.logs.join("\n"));
   clientUrl = pathToFileURL(path.join(dir, "render-client.mjs")).href;
+  budgetUrl = pathToFileURL(path.join(dir, "cache-budget.mjs")).href;
 });
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -217,6 +219,94 @@ describe("persistent Node render worker", () => {
       } finally { await client.dispose(); }
     `);
   });
+
+  test("closing a document releases what the worker and main retain for it", async () => {
+    await nodeCheck(`
+      const { cacheBudget } = await import(${JSON.stringify(budgetUrl)});
+      const client = new RenderClient();
+      try {
+        // Without a worker there is nothing to release, and none is started for it.
+        await client.release('/tmp/never-opened.md');
+        assert.equal(cacheBudget.retainedBytes, 0);
+        const source = '# Closing\\n\\n' + 'Paragraph **bold**.\\n\\n'.repeat(400) + '~~~ts\\nconst final = 42;\\n~~~';
+        const first = await client.startBlocks(source, '/tmp/closing.md');
+        // The stream is abandoned half way, as a tab closed during enrichment does.
+        const open = cacheBudget.retainedBytes;
+        assert.ok(open > 0);
+        const other = await client.renderBlocks('# Other\\n\\nStill open.', '/tmp/other.md');
+        const both = cacheBudget.retainedBytes;
+        assert.ok(both > open);
+        await client.release('/tmp/closing.md');
+        assert.equal(cacheBudget.retainedBytes, both - open);
+        assert.equal((await client.nextBlocks(first.stream)).kind, 'done');
+        // The document that stayed open keeps its delta state. A reopened one starts again.
+        assert.deepEqual((await client.renderBlocks('# Other\\n\\nStill open.', '/tmp/other.md')).blocks, other.blocks);
+        const reopened = await client.renderBlocks(source, '/tmp/closing.md');
+        assert.equal(reopened.blocks.length, 402);
+        assert.ok(reopened.blocks.at(-1).html.includes('shiki'));
+        await client.release('/tmp/closing.md');
+        await client.release('/tmp/other.md');
+        assert.equal(cacheBudget.retainedBytes, 0);
+      } finally { await client.dispose(); }
+    `);
+  });
+
+  test("one huge list or table renders as a single block in every path", async () => {
+    await nodeCheck(`
+      const client = new RenderClient();
+      try {
+        // Each case has more tokens in one block than a worker call can take as spread arguments.
+        const cases = [
+          ['list', '- a\\n'.repeat(100000), 100000, '<li>a</li>'],
+          ['table', '| a | b | c |\\n| - | - | - |\\n' + '| 1 | 2 | 3 |\\n'.repeat(60000), 60002, '<td>1</td>'],
+        ];
+        for (const [name, source, lines, cell] of cases) {
+          const full = await client.renderBlocks(source, '/tmp/giant-' + name + '.md');
+          assert.equal(full.blocks.length, 1);
+          assert.deepEqual(full.blocks[0].sourceRange, [0, lines]);
+          assert.ok(full.blocks[0].html.includes(cell));
+          const first = await client.startBlocks(source, '/tmp/giant-' + name + '.md');
+          let blocks = first.blocks;
+          for (;;) {
+            const update = await client.nextBlocks(first.stream);
+            if (update.kind === 'done') break;
+            if (update.kind === 'replace') blocks = update.blocks;
+            else if (update.kind === 'append') blocks = [...blocks, ...update.blocks];
+          }
+          assert.deepEqual(blocks.map(b => b.html), full.blocks.map(b => b.html));
+          await client.release('/tmp/giant-' + name + '.md');
+        }
+      } finally { await client.dispose(); }
+    `);
+  }, 60_000);
+
+  test("a stream reports its final blocks only when it runs to the end", async () => {
+    await nodeCheck(`
+      const client = new RenderClient();
+      try {
+        const source = '# Cache me\\n\\n~~~ts\\nconst x: number = 1\\n~~~';
+        let completed;
+        const first = await client.startBlocks(source, '/tmp/complete.md', blocks => { completed = blocks; });
+        assert.equal(completed, undefined);
+        assert.ok(!first.blocks.some(b => b.html.includes('shiki')));
+        for (;;) { const update = await client.nextBlocks(first.stream); if (update.kind === 'done') { assert.equal(update.complete, true); break; } }
+        const plain = value => JSON.parse(JSON.stringify(value));
+        assert.deepEqual(plain(completed), plain((await client.renderBlocks(source, '/tmp/complete.md')).blocks));
+        assert.ok(completed.at(-1).html.includes('shiki'));
+
+        const calls = [];
+        const replaced = await client.startBlocks(source + ' replaced', '/tmp/replaced.md', () => calls.push('replaced'));
+        const released = await client.startBlocks(source + ' released', '/tmp/released.md', () => calls.push('released'));
+        assert.deepEqual(await client.nextBlocks(replaced.stream), { kind: 'done' });
+        await client.release('/tmp/released.md');
+        assert.deepEqual(await client.nextBlocks(released.stream), { kind: 'done' });
+        // A document that streams a prefix first is not offered for caching.
+        const huge = await client.startBlocks('# Huge\\n\\n' + 'Paragraph.\\n\\n'.repeat(30000), '/tmp/huge.md', () => calls.push('huge'));
+        for (;;) { const update = await client.nextBlocks(huge.stream); if (update.kind === 'done') break; }
+        assert.deepEqual(calls, []);
+      } finally { await client.dispose(); }
+    `);
+  }, 20_000);
 
   test("plain Markdown and Mermaid do not load Shiki", async () => {
     const chunk = lazyWorkerChunks().find(file => path.basename(file).startsWith("core-"));
