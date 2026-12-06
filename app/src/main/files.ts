@@ -41,7 +41,22 @@ function sameFile(a: fs.Stats, b: fs.Stats): boolean {
   return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 }
 
-export async function readRegularFile(file: string, maxBytes = MAX_DOCUMENT_BYTES, noFollow = false): Promise<Buffer> {
+/**
+ * Names one version of a file from `stat` alone. Two equal signatures mean the same bytes.
+ * Volumes whose timestamps stop at whole milliseconds or seconds cannot tell two quick writes of
+ * one size apart, so they get no signature and are always read.
+ */
+export function fileSignature(stat: fs.Stats | null): string | undefined {
+  if (!stat || (stat.mtimeMs % 1 === 0 && stat.ctimeMs % 1 === 0)) return undefined;
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+}
+
+/** True only when the file provably still holds the bytes that produced `signature`. */
+export async function unchangedSince(file: string, signature: string | undefined): Promise<boolean> {
+  return signature !== undefined && fileSignature(await fs.promises.stat(file).catch(() => null)) === signature;
+}
+
+export async function readStableFile(file: string, maxBytes = MAX_DOCUMENT_BYTES, noFollow = false): Promise<{ bytes: Buffer; stat: fs.Stats }> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const handle = await fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | (noFollow ? fs.constants.O_NOFOLLOW : 0));
     try {
@@ -49,29 +64,32 @@ export async function readRegularFile(file: string, maxBytes = MAX_DOCUMENT_BYTE
       if (stat.isDirectory()) throw Object.assign(new Error("Cannot open a directory. Choose a text file."), { code: "EISDIR" });
       if (!stat.isFile()) throw new Error("Only regular files can be opened.");
       if (stat.size > maxBytes) throw new Error(`File exceeds the ${maxBytes / 1024 / 1024} MB read limit.`);
-      const chunks: Buffer[] = [];
+      // One buffer sized from stat, with one spare byte so growth during the read is noticed.
+      const buffer = Buffer.allocUnsafe(stat.size + 1);
       let total = 0;
-      while (true) {
-        const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes - total + 1));
-        const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      while (total < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null);
         if (!bytesRead) break;
         total += bytesRead;
-        if (total > maxBytes) throw new Error(`File exceeds the ${maxBytes / 1024 / 1024} MB read limit.`);
-        chunks.push(chunk.subarray(0, bytesRead));
       }
       const after = await handle.stat();
       const named = await fs.promises.stat(file).catch((err: unknown) => {
         if (err instanceof Error && "code" in err && err.code === "ENOENT") return null;
         throw err;
       });
-      if (named && total === stat.size && sameFile(stat, after) && sameFile(after, named)) return Buffer.concat(chunks, total);
+      if (named && total === stat.size && sameFile(stat, after) && sameFile(after, named)) return { bytes: buffer.subarray(0, total), stat };
     } finally { await handle.close(); }
   }
   throw new FileChangedDuringReadError();
 }
 
-export async function readDocument(file: string) {
-  const doc = decodeDocument(await readRegularFile(file));
+export async function readRegularFile(file: string, maxBytes = MAX_DOCUMENT_BYTES, noFollow = false): Promise<Buffer> {
+  return (await readStableFile(file, maxBytes, noFollow)).bytes;
+}
+
+export async function readDocument(file: string): Promise<{ text: string; readOnlyReason?: string; signature?: string }> {
+  const { bytes, stat } = await readStableFile(file);
+  const doc = { ...decodeDocument(bytes), signature: fileSignature(stat) };
   if (doc.readOnlyReason) return doc;
   // macOS access(W_OK) rejects UF_IMMUTABLE and SF_IMMUTABLE, as well as permissions.
   const writable = await fs.promises.access(file, fs.constants.W_OK).then(() => true, () => false);
@@ -218,20 +236,69 @@ async function keepForRecovery(tmp: string, target: string): Promise<string> {
   return renameNoReplace(tmp, recovery).then(() => recovery, () => tmp);
 }
 
-export function watchDocument(file: string, changed: () => void, delay = 80): { close(): void } {
+export interface DocumentWatcher {
+  close(): void;
+  /** Also watches the file itself, because a program that keeps it open while writing sends its folder nothing until it closes. Calling it again follows whichever file now has the name. */
+  follow(on: boolean): void;
+}
+
+export interface WatchOptions {
+  /** Called shortly after any event in the folder. Something may have changed, and one stat can tell. */
+  hint?: () => void;
+  lead?: number;
+  /** A folder watch stopped working. The caller decides when to start another. */
+  failed?: (error: unknown) => void;
+}
+
+// Events carry the name as the volume stores it, which can differ from the opened path in case and Unicode form.
+const foldName = (name: string) => name.normalize("NFC").toLowerCase();
+
+export function watchDocument(file: string, changed: () => void, delay = 80, options: WatchOptions = {}): DocumentWatcher {
   const targets = new Set([path.resolve(file)]);
   try {
-    targets.add(fs.realpathSync(file));
+    targets.add(fs.realpathSync.native(file));
   } catch {
     // The directory watcher also handles a file recreated after deletion.
   }
   let timer: NodeJS.Timeout | undefined;
-  const watchers = [...targets].map((target) => fs.watch(path.dirname(target), (_event, name) => {
-    if (name !== null && String(name) !== path.basename(target)) return;
-    clearTimeout(timer);
-    timer = setTimeout(changed, delay);
-  }));
-  return { close() { clearTimeout(timer); watchers.forEach((watcher) => watcher.close()); } };
+  let leading: NodeJS.Timeout | undefined;
+  let followed: fs.FSWatcher | undefined;
+  const hint = () => {
+    if (options.hint) leading ??= setTimeout(() => { leading = undefined; options.hint?.(); }, options.lead ?? 10);
+  };
+  const watchers: fs.FSWatcher[] = [];
+  const close = () => {
+    clearTimeout(timer); clearTimeout(leading);
+    for (const watcher of watchers.splice(0)) watcher.close();
+    followed?.close(); followed = undefined;
+  };
+  try {
+    for (const target of targets) {
+      const name = foldName(path.basename(target));
+      const watcher = fs.watch(path.dirname(target), (_event, changedName) => {
+        hint();
+        if (changedName !== null && foldName(String(changedName)) !== name) return;
+        clearTimeout(timer);
+        timer = setTimeout(changed, delay);
+      });
+      watchers.push(watcher);
+      watcher.on("error", (error) => options.failed?.(error));
+    }
+  } catch (error) { close(); throw error; }
+  return {
+    close,
+    follow(on) {
+      followed?.close(); followed = undefined;
+      if (!on) return;
+      try {
+        const watcher = fs.watch(file, hint);
+        followed = watcher;
+        watcher.on("error", () => { watcher.close(); if (followed === watcher) followed = undefined; });
+      } catch {
+        // A missing file is reported through its folder.
+      }
+    },
+  };
 }
 
 // Kept as the existing import point for callers and byte-level tests.

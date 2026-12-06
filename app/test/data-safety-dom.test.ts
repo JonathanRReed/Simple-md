@@ -3,7 +3,7 @@ import path from "node:path";
 import { renderBlocks } from "../src/main/markdown";
 import { runDom } from "./dom-runner";
 
-for (const scenarios of [["retained source", "Reload", "Keep mine"], ["metadata notice"], ["permissions"], ["missing recreate"], ["missing Save As"]]) test(`file safety: ${scenarios.join(", ")}`, async () => {
+for (const scenarios of [["retained source", "Reload", "Keep mine"], ["metadata notice"], ["permissions"], ["missing recreate"], ["missing Save As"], ["reverted clean", "reverted dirty"]]) test(`file safety: ${scenarios.join(", ")}`, async () => {
   for (const scenario of scenarios) {
     const text = "\uFEFF# Original\r\nold line\nlast";
     const incoming = "\uFEFF# Incoming\r\nnew line\nend";

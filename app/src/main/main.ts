@@ -59,7 +59,7 @@ import type {
   Settings,
   SaveResult,
 } from "../shared/types.js";
-import { ENCODING_NOTICE, isMarkdown, readDocument, saveImageNextTo } from "./files.js";
+import { ENCODING_NOTICE, isMarkdown, readDocument, saveImageNextTo, unchangedSince } from "./files.js";
 import { DocumentQueue, openPreparedDocument, quitAfterSettle, settleDocument, saveChangesPrompt, canOpenWindow, settleAllWindows as settleWindows, releaseQuitWindows as releaseWindows, prepareQuit as cleanupForQuit } from "./lifecycle.js";
 import { writeConflictCopy } from "./conflict-copy.js";
 import { captureExportSource, checkExportDestination, saveDocumentExport, suggestExportName, writeExportAtomic, type ExportSource } from "./export-write.js";
@@ -132,7 +132,15 @@ function syncLayout(host = context()): void {
   if (active) Object.assign(host.mainPane, active);
   sendTo(host, "smd:layout", host.layout.state);
   if (active) updateTitle(host);
+  // A document on screen has its file looked at again, in case an event was lost while it was hidden.
+  for (const pane of host.layout.state.panes) registry.get(pane.documentId)?.revalidate();
+  followVisible(host);
   refreshMenus();
+}
+/** Only a document someone can see follows a file while it is still being written. */
+function followVisible(host: WindowContext): void {
+  const shown = !host.win.isDestroyed() && host.win.isVisible();
+  for (const id of host.layout.state.tabs) registry.get(id)?.follow(shown && host.layout.state.panes.some(pane => pane.documentId === id));
 }
 function createDocumentWindow(): WindowContext {
   let markLoaded!: () => void;
@@ -330,10 +338,16 @@ function createWindow(host: WindowContext): BrowserWindow {
       applySettings({ bounds: w.getBounds() });
     }, 400);
   };
-  w.on("focus", () => { frontmost = windows.get(w.webContents.id) ?? frontmost; trace("win-focus"); if (!quitting) refreshMenus(); });
+  w.on("focus", () => {
+    frontmost = windows.get(w.webContents.id) ?? frontmost; trace("win-focus");
+    if (quitting) return;
+    refreshMenus();
+    // Events can be lost, and some volumes send none. Coming back to the app looks at every open file again.
+    registry.revalidate();
+  });
   w.on("blur", () => trace("win-blur"));
-  w.on("hide", () => { host.quickly?.close(); host.quickly = undefined; host.quicklyGeneration = (host.quicklyGeneration ?? 0) + 1; trace("win-hide"); });
-  w.on("show", () => trace("win-show"));
+  w.on("hide", () => { host.quickly?.close(); host.quickly = undefined; host.quicklyGeneration = (host.quicklyGeneration ?? 0) + 1; trace("win-hide"); if (!quitting) followVisible(host); });
+  w.on("show", () => { trace("win-show"); if (!quitting) followVisible(host); });
   w.on("resize", rememberBounds);
   w.on("move", rememberBounds);
 
@@ -643,20 +657,27 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
       prepare: async () => {
         invalidateUrlContext(path.dirname(abs));
         perfMark("read-start", { path: abs });
-        const { text, readOnlyReason } = await readDocument(abs);
+        const { text, readOnlyReason, signature } = await readDocument(abs);
         if (cli && readOnlyReason === ENCODING_NOTICE) throw new Error(ENCODING_NOTICE);
         perfMark("read-end", { path: abs });
         prepared = registry.create(abs, text, intent, readOnlyReason);
+        prepared.diskSignature = signature;
         return payloadFor(prepared, true, prepared.text, intent, host);
       },
       transition: operation => transition(operation, host),
       settle: () => replaced !== undefined ? settle(registry.get(replaced), host) : Promise.resolve(true),
       refresh: async (payload) => {
+        // When stat proves the file is the one just read, the same bytes are not read a second time.
+        if (await unchangedSince(abs, prepared?.diskSignature)) return payload;
         const latest = await readDocument(abs);
         if (cli && latest.readOnlyReason === ENCODING_NOTICE) throw new Error(ENCODING_NOTICE);
-        if (latest.text === payload.text && latest.readOnlyReason === payload.readOnlyReason) return payload;
+        if (latest.text === payload.text && latest.readOnlyReason === payload.readOnlyReason) {
+          if (prepared) prepared.diskSignature = latest.signature;
+          return payload;
+        }
         if (prepared) registry.remove(prepared.documentId);
         prepared = registry.create(abs, latest.text, intent, latest.readOnlyReason);
+        prepared.diskSignature = latest.signature;
         return payloadFor(prepared, true, prepared.text, intent, host);
       },
       present: async (payload) => {

@@ -1149,6 +1149,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     };
     // Compare text, not the dirty flag: a missing-file notice marks an untouched note dirty.
     if (!change.message && (text === observedText || observedText === doc.savedText)) void accept(true, true);
+    // The disk is back to the text these edits started from, so there is nothing to choose between.
+    else if (!change.message && text === doc.savedText) void accept(false).then(done => { if (!done && !disposed && id === pane.documentId && seq === doc.diskSeq) offerChoice(); });
     else offerChoice();
   }
 
@@ -1645,6 +1647,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     closeComparison?.();
     invalidateExport();
     doc.readText = currentText();
+    // A clean buffer that was still taking a disk change keeps it pending for its return, without holding the tab open.
+    if (pendingDisk?.kind === "text" && !pendingDisk.message && !doc.unavailableReason && doc.readText === doc.savedText) doc.diskConflict = false;
     if (settings.autosave && doc.firstAutosave.allowed && doc.dirty && doc.meta.path && !doc.diskConflict && !isReadOnly()) {
       const retained = doc;
       const id = pane.documentId;
