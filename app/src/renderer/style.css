@@ -979,6 +979,7 @@ details.frontmatter pre {
   }
   .prose :is(pre, p) { orphans: 2; widows: 2; }
   .prose :is(table, pre, .code-block) { break-inside: auto; }
+  .prose table { width: 100%; table-layout: fixed; }
   .prose thead { display: table-header-group; break-inside: avoid; }
   .prose :is(tr, .diagram, img) { break-inside: avoid; }
   .prose img { max-height: var(--printable-height, 9.8in); max-width: 100%; width: auto; height: auto; object-fit: contain; }

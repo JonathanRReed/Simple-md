@@ -621,6 +621,7 @@ FileHandle.standardOutput.write(try JSONEncoder().encode(pages))
       assert(text.includes(marker), `${size}: missing or clipped ${marker}.`);
     }
     assert(pages.every(page => page.trim()), `${size}: empty page.`);
+    assert(pages.length <= 10, `${size}: narrow table columns caused excessive pagination.`);
     assert(fs.readFileSync(pdf).includes("https://example.org/print-target"), `${size}: link annotation missing.`);
   }
 });
