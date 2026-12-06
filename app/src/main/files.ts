@@ -41,7 +41,22 @@ function sameFile(a: fs.Stats, b: fs.Stats): boolean {
   return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 }
 
-export async function readRegularFile(file: string, maxBytes = MAX_DOCUMENT_BYTES, noFollow = false): Promise<Buffer> {
+/**
+ * Names one version of a file from `stat` alone. Two equal signatures mean the same bytes.
+ * Volumes whose timestamps stop at whole milliseconds or seconds cannot tell two quick writes of
+ * one size apart, so they get no signature and are always read.
+ */
+export function fileSignature(stat: fs.Stats | null): string | undefined {
+  if (!stat || (stat.mtimeMs % 1 === 0 && stat.ctimeMs % 1 === 0)) return undefined;
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+}
+
+/** True only when the file provably still holds the bytes that produced `signature`. */
+export async function unchangedSince(file: string, signature: string | undefined): Promise<boolean> {
+  return signature !== undefined && fileSignature(await fs.promises.stat(file).catch(() => null)) === signature;
+}
+
+export async function readStableFile(file: string, maxBytes = MAX_DOCUMENT_BYTES, noFollow = false): Promise<{ bytes: Buffer; stat: fs.Stats }> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const handle = await fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | (noFollow ? fs.constants.O_NOFOLLOW : 0));
     try {
@@ -49,29 +64,32 @@ export async function readRegularFile(file: string, maxBytes = MAX_DOCUMENT_BYTE
       if (stat.isDirectory()) throw Object.assign(new Error("Cannot open a directory. Choose a text file."), { code: "EISDIR" });
       if (!stat.isFile()) throw new Error("Only regular files can be opened.");
       if (stat.size > maxBytes) throw new Error(`File exceeds the ${maxBytes / 1024 / 1024} MB read limit.`);
-      const chunks: Buffer[] = [];
+      // One buffer sized from stat, with one spare byte so growth during the read is noticed.
+      const buffer = Buffer.allocUnsafe(stat.size + 1);
       let total = 0;
-      while (true) {
-        const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes - total + 1));
-        const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      while (total < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null);
         if (!bytesRead) break;
         total += bytesRead;
-        if (total > maxBytes) throw new Error(`File exceeds the ${maxBytes / 1024 / 1024} MB read limit.`);
-        chunks.push(chunk.subarray(0, bytesRead));
       }
       const after = await handle.stat();
       const named = await fs.promises.stat(file).catch((err: unknown) => {
         if (err instanceof Error && "code" in err && err.code === "ENOENT") return null;
         throw err;
       });
-      if (named && total === stat.size && sameFile(stat, after) && sameFile(after, named)) return Buffer.concat(chunks, total);
+      if (named && total === stat.size && sameFile(stat, after) && sameFile(after, named)) return { bytes: buffer.subarray(0, total), stat };
     } finally { await handle.close(); }
   }
   throw new FileChangedDuringReadError();
 }
 
-export async function readDocument(file: string) {
-  const doc = decodeDocument(await readRegularFile(file));
+export async function readRegularFile(file: string, maxBytes = MAX_DOCUMENT_BYTES, noFollow = false): Promise<Buffer> {
+  return (await readStableFile(file, maxBytes, noFollow)).bytes;
+}
+
+export async function readDocument(file: string): Promise<{ text: string; readOnlyReason?: string; signature?: string }> {
+  const { bytes, stat } = await readStableFile(file);
+  const doc = { ...decodeDocument(bytes), signature: fileSignature(stat) };
   if (doc.readOnlyReason) return doc;
   // macOS access(W_OK) rejects UF_IMMUTABLE and SF_IMMUTABLE, as well as permissions.
   const writable = await fs.promises.access(file, fs.constants.W_OK).then(() => true, () => false);
