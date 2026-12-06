@@ -94,7 +94,6 @@ try {
     saved: async () => { assert.equal(waiter.child.exitCode, null); assert.equal(second.child.exitCode, null); },
     closed: async () => { assert.equal(await waiter.done, 0, waiter.errors()); assert.equal(await second.done, 0, second.errors()); },
   });
-  // ux-app: reading defaults, Source editor jobs and specific CLI failures.
   const missing = path.join(root, "missing.md"), binary = path.join(root, "binary.md"), denied = path.join(root, "denied.md");
   fs.writeFileSync(binary, Buffer.from([0, 255])); fs.writeFileSync(denied, "Private");
   if (process.platform !== "win32") fs.chmodSync(denied, 0);

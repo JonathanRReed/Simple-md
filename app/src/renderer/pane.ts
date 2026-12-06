@@ -330,8 +330,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     document.head.appendChild(link);
   });
 
-  // ───────── rendering ─────────
-
   // Retained blocks stay attached so diagrams and browser selections survive unchanged renders.
   const blockEls = new WeakMap<HTMLElement, Map<string, HTMLElement>>();
 
@@ -615,8 +613,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     pane.previewTimer = window.setTimeout(() => void renderPreview(), isMdx() ? 200 : 110);
   }
 
-  // ───────── chrome ─────────
-
   const counter = createProseCounter(hintEl, () => {
     if (disposed || !doc.hasDoc) return null;
     const text = currentText();
@@ -697,8 +693,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     dirtyEl.hidden = !doc.dirty;
     options.changed();
   }
-
-  // ───────── editor lifecycle ─────────
 
   function ensureEditor(): Promise<EditorHandle | null> {
     if (pane.editor) return Promise.resolve(pane.editor);
@@ -827,8 +821,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     restoreBlockAnchor(docEl, readScroll, anchor);
     if (settings.autosave) void saveNow(false, true);
   }
-
-  // ───────── documents ─────────
 
   async function onDoc(payload: DocPayload, retained?: DormantDocument): Promise<void> {
     const previousAnchor = visibleAnchor();
@@ -1173,8 +1165,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     return lines.length ? lines.join("\n") : null;
   }
 
-  // ───────── commands & palette ─────────
-
   // Only generated task inputs can edit the source. Their order includes relocated footnotes.
   async function toggleTask(item: HTMLElement): Promise<void> {
     if (!doc.hasDoc || pane.view !== "read" || transitioning || isReadOnly() || doc.mdx?.error) return;
@@ -1464,8 +1454,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         simplemd.command(cmd, pane.documentId);
     }
   }
-
-  // ───────── events ─────────
 
   function scrollToFragment(href: string): void {
     if (pane.view === "edit" && pane.mode !== "split" && pane.editor) {
