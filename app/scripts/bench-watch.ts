@@ -60,6 +60,31 @@ try {
           missed, events: seen.length, duplicateEvents: seen.length - new Set(seen).size, torn, finalTextSeen: seen.at(-1) === wanted,
         };
       }
+      // A writer that keeps the file open while it writes, as a redirect or a streaming program does.
+      result.stream = {};
+      for (const follow of [false, true]) {
+        const file = path.join(root, 'stream-' + follow + '.md'); fs.writeFileSync(file, 'start\\n');
+        const registry = new DocumentRegistry(); const doc = registry.create(file, 'start\\n', 'read');
+        const at = []; const zero = performance.now(); let bad = 0;
+        doc.watch(change => {
+          if (change.kind !== 'text') return;
+          if (change.readOnlyReason || change.text.includes('\\uFFFD')) bad++;
+          at.push(performance.now() - zero); void doc.acceptDisk(change.text, true);
+        });
+        doc.follow?.(follow);
+        await sleep(400);
+        const fd = fs.openSync(file, 'a'); const from = performance.now() - zero;
+        for (let i = 0; i < 75; i++) { fs.writeSync(fd, 'caf\\u00e9 line ' + i + '\\n'); await sleep(40); }
+        const to = performance.now() - zero; fs.closeSync(fd);
+        await sleep(600);
+        const during = at.filter(t => t > from && t < to);
+        const gaps = during.slice(1).map((t, i) => t - during[i]);
+        result.stream[follow ? 'followed' : 'hidden'] = {
+          streamMs: Math.round(to - from), updatesDuring: during.length, medianGap: gaps.length ? round(quantile(gaps, 0.5)) : null,
+          updatesAfter: at.filter(t => t >= to).length, tornOrUnreadable: bad, finalText: doc.diskText === fs.readFileSync(file, 'utf8'),
+        };
+        registry.dispose();
+      }
       // Reading a large document, as an open does.
       result.read = {};
       for (const [label, size] of [['100 KB', 100e3], ['2 MB', 2e6], ['20 MB', 20e6]]) {

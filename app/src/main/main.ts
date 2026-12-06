@@ -134,7 +134,13 @@ function syncLayout(host = context()): void {
   if (active) updateTitle(host);
   // A document on screen has its file looked at again, in case an event was lost while it was hidden.
   for (const pane of host.layout.state.panes) registry.get(pane.documentId)?.revalidate();
+  followVisible(host);
   refreshMenus();
+}
+/** Only a document someone can see follows a file while it is still being written. */
+function followVisible(host: WindowContext): void {
+  const shown = !host.win.isDestroyed() && host.win.isVisible();
+  for (const id of host.layout.state.tabs) registry.get(id)?.follow(shown && host.layout.state.panes.some(pane => pane.documentId === id));
 }
 function createDocumentWindow(): WindowContext {
   let markLoaded!: () => void;
@@ -340,8 +346,8 @@ function createWindow(host: WindowContext): BrowserWindow {
     registry.revalidate();
   });
   w.on("blur", () => trace("win-blur"));
-  w.on("hide", () => { host.quickly?.close(); host.quickly = undefined; host.quicklyGeneration = (host.quicklyGeneration ?? 0) + 1; trace("win-hide"); });
-  w.on("show", () => trace("win-show"));
+  w.on("hide", () => { host.quickly?.close(); host.quickly = undefined; host.quicklyGeneration = (host.quicklyGeneration ?? 0) + 1; trace("win-hide"); if (!quitting) followVisible(host); });
+  w.on("show", () => { trace("win-show"); if (!quitting) followVisible(host); });
   w.on("resize", rememberBounds);
   w.on("move", rememberBounds);
 

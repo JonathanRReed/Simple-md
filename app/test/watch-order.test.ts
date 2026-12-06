@@ -174,6 +174,63 @@ test("rapid rewrites end on the final text and never report a text that was not 
   expect(changes.every(change => change.kind === "text" && !change.readOnlyReason)).toBe(true);
 });
 
+test("a hidden document waits for a streaming writer and a visible one follows it without torn text", async () => {
+  PROBE.settle = 60_000;
+  const { file, doc, changes, state } = await fixture("start\n");
+  const line = Buffer.from("café \u{1F600} stream\n");
+  const fd = fs.openSync(file, "a");
+  // Every look comes 5 ms behind the writer: the file never looks quiet.
+  const clock = spyOn(Date, "now").mockImplementation(() => Math.ceil(fs.fstatSync(fd).mtimeMs) + 5);
+  try {
+    const stream = async (milliseconds: number) => {
+      for (const end = performance.now() + milliseconds; performance.now() < end;) {
+        // Each line arrives in two writes that split a multibyte character.
+        fs.writeSync(fd, line.subarray(0, 4)); state.hint(); await Bun.sleep(4);
+        fs.writeSync(fd, line.subarray(4)); state.hint(); await Bun.sleep(4);
+      }
+    };
+    await stream(400);
+    await doc.checked();
+    expect(changes).toEqual([]);
+    doc.follow(true);
+    expect(state.follows).toEqual([true]);
+    await stream(900);
+    await doc.checked();
+    const during = texts(changes);
+    expect(during.length).toBeGreaterThanOrEqual(2);
+    // Updates are spaced by the maximum wait, not one per write.
+    expect(during.length).toBeLessThanOrEqual(12);
+    const whole = fs.readFileSync(file);
+    for (const [index, change] of changes.entries()) {
+      expect(change.kind === "text" && change.readOnlyReason).toBeFalsy();
+      const bytes = Buffer.from(during[index]!, "utf8");
+      expect(during[index]!.includes("�")).toBe(false);
+      expect(whole.subarray(0, bytes.length).equals(bytes)).toBe(true);
+      if (index) expect(bytes.length).toBeGreaterThan(Buffer.byteLength(during[index - 1]!));
+    }
+    doc.follow(false);
+    expect(state.follows).toEqual([true, false]);
+  } finally { clock.mockRestore(); fs.closeSync(fd); }
+  // The writer is done. The last look reports the complete file.
+  const at = Date.now() / 1000 - 5; fs.utimesSync(file, at, at);
+  state.hint();
+  await until(() => texts(changes).at(-1) === fs.readFileSync(file, "utf8"));
+});
+
+test("a followed document follows the file that takes over its name", async () => {
+  if (process.platform === "win32") return;
+  const { file, doc, changes, state } = await fixture();
+  doc.follow(true);
+  writeOld(file, "B"); state.hint(); await doc.checked();
+  expect(state.follows).toEqual([true]);
+  writeOld(`${file}.swap`, "C"); fs.renameSync(`${file}.swap`, file);
+  state.hint();
+  // The second report keeps its distance from the first, so it arrives a moment later.
+  await until(() => texts(changes).length === 2);
+  expect(texts(changes)).toEqual(["B", "C"]);
+  expect(state.follows).toEqual([true, true]);
+});
+
 test("looking at 50 open documents again costs one stat each and reads only the one that changed", async () => {
   const dir = await fs.promises.mkdtemp(path.join(fs.realpathSync(os.tmpdir()), "smd-fifty-")); dirs.push(dir);
   const registry = new DocumentRegistry(); registries.push(registry);
@@ -207,7 +264,6 @@ test("looking at 50 open documents again costs one stat each and reads only the 
   expect(afterClose.opens).toBe(1);
 });
 
-
 test("a watcher that cannot start or that fails is replaced, and the file is still looked at meanwhile", async () => {
   const dir = await fs.promises.mkdtemp(path.join(fs.realpathSync(os.tmpdir()), "smd-rearm-")); dirs.push(dir);
   const file = path.join(dir, "note.md"); writeOld(file, "A");
@@ -233,7 +289,6 @@ test("a watcher that cannot start or that fails is replaced, and the file is sti
     expect(quiet).toHaveBeenCalledTimes(2);
   } finally { quiet.mockRestore(); }
 }, 20_000);
-
 
 test("the folder watcher hints at any event and settles only for the document's own name, in any case or Unicode form", async () => {
   const dir = await fs.promises.mkdtemp(path.join(fs.realpathSync(os.tmpdir()), "smd-names-")); dirs.push(dir);
