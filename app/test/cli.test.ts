@@ -276,3 +276,26 @@ test.skipIf(process.platform === "win32")("startup includes a slow launcher and 
     expect(fs.existsSync(marker)).toBe(false);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }, 180_000);
+
+test.skipIf(process.platform !== "linux")("Linux cold launch finds the packaged app or names the required fallback", async () => {
+  const binary = await testCli();
+  const root = fs.mkdtempSync("/tmp/smd-linux-launch-");
+  try {
+    const native = path.join(root, "resources/native"), runtime = path.join(root, "runtime");
+    fs.mkdirSync(native, { recursive: true });
+    const installedCli = path.join(native, "simplemd"), installedApp = path.join(root, "simplemd-app");
+    fs.copyFileSync(binary, installedCli);
+    fs.chmodSync(installedCli, 0o700);
+    const marker = path.join(root, "started");
+    fs.writeFileSync(installedApp, `#!/bin/sh\n[ "$1" = "--background" ] && printf started > "${marker}"\n`, { mode: 0o700 });
+    const env = { ...process.env, PATH: root, SMD_CLI_RUNTIME: runtime, SMD_CLI_STARTUP_MS: "1100" };
+    const packaged = Bun.spawnSync([installedCli, "note.md"], { env, timeout: 3600 });
+    expect(packaged.exitCode).toBe(1);
+    expect(packaged.stderr.toString()).toContain("startup timed out");
+    expect(fs.readFileSync(marker, "utf8")).toBe("started");
+    fs.unlinkSync(installedApp);
+    const standalone = Bun.spawnSync([installedCli, "note.md"], { env, timeout: 3600 });
+    expect(standalone.exitCode).toBe(1);
+    expect(standalone.stderr.toString()).toContain("Could not launch SimpleMD with gtk-launch");
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+}, 180_000);
