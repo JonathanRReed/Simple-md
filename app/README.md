@@ -33,6 +33,7 @@ Use Command on macOS and Control on Windows and Linux for the common shortcuts:
 - Read or edit: Command/Control+E
 - Command palette: Command/Control+Shift+P
 - Find: Command/Control+F
+- Find Next and Find Previous: Command/Control+G and Command/Control+Shift+G. In Read, these reuse the last query after closing Find.
 - Open Quickly: Command/Control+Shift+O
 - Outline: Command/Control+Alt+Shift+O
 - Editing modes: Command/Control+Alt+1, 2, or 3

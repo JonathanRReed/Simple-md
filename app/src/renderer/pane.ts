@@ -1313,7 +1313,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const text = await simplemd.readFindText();
     if (disposed || pane.documentId !== id) return;
     if (pane.view === "edit") pane.editor?.find(text);
-    else openReadFind(docEl, () => readScroll.focus({ preventScroll: true }), text);
+    else openReadFind(docEl, () => readScroll.focus({ preventScroll: true }), text, id);
   }
 
   function openOutline(): void {
@@ -1479,7 +1479,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         break;
       case "find-next":
       case "find-previous":
-        if (!moveReadFind(cmd === "find-previous") && pane.view === "edit") pane.editor?.findNext(cmd === "find-previous");
+        if (pane.view === "edit") pane.editor?.findNext(cmd === "find-previous");
+        else { readRestoreAnchor = undefined; moveReadFind(docEl, cmd === "find-previous", pane.documentId); }
         break;
       case "find":
         findInView();

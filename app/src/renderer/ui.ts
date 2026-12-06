@@ -1,4 +1,4 @@
-import { readSearchMatches, type ReadMatch } from "./read-search.js";
+import { readMatchIndex, readSearchMatches, revealReadMatch, type ReadMatch } from "./read-search.js";
 import { enterPanel, exitChrome } from "./motion.js";
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -263,23 +263,35 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
 let closeFind: (() => void) | undefined;
 let findOpen = false;
 let moveFind: ((backwards: boolean) => void) | undefined;
-export function moveReadFind(backwards = false): boolean {
-  if (!moveFind) return false;
-  moveFind(backwards);
-  return true;
+let lastMatch: { scope: HTMLElement; documentId?: number; query: string; match: ReadMatch } | undefined;
+
+export function moveReadFind(scope: HTMLElement, backwards: boolean, documentId: number): void {
+  if (moveFind) { moveFind(backwards); return; }
+  const query = $<HTMLInputElement>("find-input").value;
+  if (!query) return;
+  const matches = readSearchMatches(scope, query);
+  const previous = lastMatch?.scope === scope && lastMatch.documentId === documentId && lastMatch.query === query ? lastMatch.match : undefined;
+  const index = readMatchIndex(matches, previous);
+  const match = (index < 0 ? (backwards ? matches.at(-1) : matches[0]) : matches[(index + (backwards ? -1 : 1) + matches.length) % matches.length]);
+  if (!match) { CSS.highlights.delete("read-current"); return; }
+  lastMatch = { scope, documentId, query, match };
+  CSS.highlights.set("read-current", new Highlight(match.range));
+  revealReadMatch(scope, match.range);
 }
 export const isFindOpen = () => findOpen;
 
 export function closeReadFind(): void {
   closeFind?.();
+  CSS.highlights.delete("read-current");
 }
 
 export function closeOverlays(): void {
   closePicker?.();
-  closeFind?.();
+  closeReadFind();
+  lastMatch = undefined;
 }
 
-export function openReadFind(scope: HTMLElement, onClose: () => void, text = ""): void {
+export function openReadFind(scope: HTMLElement, onClose: () => void, text = "", documentId?: number): void {
   closeFind?.();
   const restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
   const bar = $("findbar");
@@ -302,35 +314,20 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "")
     const all = new Highlight();
     for (const match of matches) all.add(match.range);
     CSS.highlights.set("read-matches", all);
-    const range = matches[current]?.range;
-    CSS.highlights.set("read-current", new Highlight(...(range ? [range] : [])));
-    count.textContent = `${range ? current + 1 : 0} of ${matches.length}`;
+    const match = matches[current];
+    CSS.highlights.set("read-current", new Highlight(...(match ? [match.range] : [])));
+    count.textContent = `${match ? current + 1 : 0} of ${matches.length}`;
     previous.disabled = next.disabled = !matches.length;
-    if (range && scroll) {
-      let ancestor = range.startContainer.parentElement;
-      while (ancestor && scope.contains(ancestor)) {
-        if (ancestor instanceof HTMLDetailsElement) ancestor.open = true;
-        ancestor = ancestor.parentElement;
-      }
-      const scroller = scope.closest<HTMLElement>(".scroller");
-      const rect = range.getBoundingClientRect();
-      if (scroller) {
-        const bounds = scroller.getBoundingClientRect();
-        if (rect.top < bounds.top || rect.bottom > bounds.bottom) scroller.scrollTop += rect.top - bounds.top - bounds.height / 2;
-      }
-    }
+    lastMatch = match ? { scope, documentId, query: input.value, match } : undefined;
+    if (match && scroll) revealReadMatch(scope, match.range);
   }
   function refresh(reset: boolean): void {
     cancelAnimationFrame(refreshFrame);
     refreshFrame = 0;
     const previous = reset ? undefined : matches[current];
     matches = readSearchMatches(scope, input.value);
-    const key = previous?.block.getAttribute("data-block-key");
-    const index = previous ? matches.findIndex(match => match.range.startContainer === previous.range.startContainer
-      && match.range.startOffset === previous.range.startOffset) : -1;
-    const offsetIndex = previous && index < 0 ? matches.findIndex(match => match.offset === previous.offset
-      && (match.block === previous.block || (key !== null && match.block.getAttribute("data-block-key") === key))) : -1;
-    current = reset ? 0 : index >= 0 ? index : offsetIndex >= 0 ? offsetIndex : Math.min(current, Math.max(0, matches.length - 1));
+    const index = readMatchIndex(matches, previous);
+    current = reset ? 0 : index >= 0 ? index : Math.min(current, Math.max(0, matches.length - 1));
     paint(reset);
   }
   function search(): void { refresh(true); }

@@ -1,3 +1,5 @@
+import { readSearchRanges } from "../../src/renderer/read-search";
+import { openReadFind, closeReadFind } from "../../src/renderer/ui";
 import { createPane } from "../../src/renderer/pane";
 import { applyDocumentStyle } from "../../src/renderer/document-style";
 import { DEFAULT_SETTINGS, makeDocumentId, makePaneId, makeRevisionId } from "../../src/shared/types";
@@ -69,6 +71,35 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
   copy.click();
   await pause();
   const denied = writes.length === 1 && /couldn.t copy/i.test(toast.textContent ?? "");
-  return { missing, forward, match, scrollChanges, focus, copied, denied };
+  pane.command("find-next");
+  const closedRange = [...(CSS.highlights.get("read-current") ?? [])][0];
+  const closedNext = closedRange?.startContainer.parentElement?.textContent === "needle inserted"
+    && $("#findbar").hidden && document.activeElement === destination;
+  pane.command("find-previous");
+  const closedPrevious = [...(CSS.highlights.get("read-current") ?? [])][0]?.startContainer.parentElement?.textContent === "needle second";
+
+  const article = $("#doc");
+  const fixture = document.createElement("section");
+  const paragraph = document.createElement("p");
+  const emphasis = document.createElement("em");
+  emphasis.textContent = "gamma";
+  paragraph.append("alpha\n  beta ", emphasis, document.createElement("br"), "delta");
+  const separate = document.createElement("div");
+  separate.append("not", document.createElement("div"), "joined");
+  fixture.append(paragraph, separate);
+  const softBreak = readSearchRanges(fixture, "alpha beta gamma")[0]?.toString() === "alpha\n  beta gamma";
+  const hardBoundaries = readSearchRanges(fixture, "gammadelta").length === 0
+    && readSearchRanges(fixture, "gamma delta").length === 0
+    && readSearchRanges(fixture, "notjoined").length === 0;
+
+  const pre = document.createElement("pre");
+  const span = document.createElement("span");
+  span.textContent = "endpoint";
+  pre.append("a".repeat(320), span);
+  article.append(pre);
+  openReadFind(article, () => {}, "endpoint");
+  const horizontal = pre.scrollLeft > 0 && span.getBoundingClientRect().right <= pre.getBoundingClientRect().right + 1;
+  closeReadFind();
+  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, softBreak, hardBoundaries, horizontal };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

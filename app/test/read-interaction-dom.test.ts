@@ -13,5 +13,6 @@ test("Read history, Find and code copy survive interaction with a mounted docume
     html: await Bun.file(path.join(import.meta.dir, "../src/renderer/index.html")).text(),
     css: await Bun.file(path.join(import.meta.dir, "../src/renderer/style.css")).text(),
   });
-  expect(result).toEqual({ missing: true, forward: true, match: "3 of 3", scrollChanges: 0, focus: true, copied: true, denied: true });
+  expect(result).toEqual({ missing: true, forward: true, match: "3 of 3", scrollChanges: 0, focus: true, copied: true, denied: true,
+    closedNext: true, closedPrevious: true, softBreak: true, hardBoundaries: true, horizontal: true });
 }, 60_000);

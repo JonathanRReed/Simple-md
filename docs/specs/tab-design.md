@@ -34,6 +34,8 @@ Pinned paths and order live in app state, `settings.json`, never user config. La
 
 View > Zen Mode uses Command-Shift-J or Control-Shift-J. Zen is a session toggle and resets on relaunch. The retired `zen-mode` config key is ignored. Escape exits after dismissing any open popover or Find bar. A brief entry hint shows the exit shortcut. Zen hides tabs, toolbar and footer. Hovering the top edge or focusing controls reveals chrome without moving the document. Native window titles and represented filenames remain accessible. macOS traffic lights follow reveal; Windows and Linux retain native caption controls.
 
+Read Find keeps the current match when the document updates and restores focus on Escape. Find Next and Find Previous keep working when the bar is closed.
+
 All eight document themes keep neutral chrome and system-accent focus. Increased contrast and forced colors add selection outlines. No fonts or assets were added. Selection scrolling is deferred. Read mode reuses an already-mounted, unchanged document so revisits do not restart lazy diagrams. First-readable markers keep their existing meaning. Performance qualification requires a receipt from the full gate.
 
 ## Chrome motion
