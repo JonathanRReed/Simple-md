@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
-import { EditorState, type Transaction } from "@codemirror/state";
+import { EditorSelection, EditorState, type Transaction } from "@codemirror/state";
 import { history, undo } from "@codemirror/commands";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { byteText, exactText, parseByteText } from "../src/renderer/byte-text";
 import { editorText } from "../src/renderer/editor-text";
-import { continueMarkup, indentListItem, outdentListItem } from "../src/renderer/editor-bindings";
+import { continueMarkup, indentListItem, outdentListItem, wrapSelection } from "../src/renderer/editor-bindings";
+import { mdxSyntax } from "../src/renderer/mdx-syntax";
+import { findMdxRanges } from "../src/shared/mdx-ranges";
 
 type Command = (target: { state: EditorState; dispatch(tr: Transaction): void }) => boolean;
 function editor(source: string, anchor: number, head = anchor) {
@@ -86,4 +88,43 @@ test("list Tab declines where there is nothing to nest under, so the default bin
   const readOnly = EditorState.create({ doc: "1. a\n2. b", selection: { anchor: 8 }, extensions: [markdown({ base: markdownLanguage }), EditorState.readOnly.of(true)] });
   ensureSyntaxTree(readOnly, 9, 5000);
   expect(indentListItem({ state: readOnly, dispatch() { throw new Error("A read-only buffer changed"); } })).toBe(false);
+});
+
+test("typing a Markdown delimiter over a selection wraps it in one undo step and touches nothing else", () => {
+  const source = "\uFEFFIntro\r\n\r\nBefore word and\nmore after.\r\nEnd\r";
+  for (const char of ["`", "*", "_", "~", "$"]) {
+    const from = parseByteText(source).text.indexOf("word"), to = parseByteText(source).text.indexOf(" after");
+    const e = editor(source, from, to);
+    const spec = wrapSelection(e.state(), char)!;
+    e.run(target => { target.dispatch(target.state.update(spec)); return true; });
+    expect(e.text()).toBe(`\uFEFFIntro\r\n\r\nBefore ${char}word and\nmore${char} after.\r\nEnd\r`);
+    // The selection stays on the text, so a second asterisk makes it bold.
+    expect(e.state().sliceDoc(e.state().selection.main.from, e.state().selection.main.to)).toBe("word and\nmore");
+    expect(e.undo()).toBe(true); expect(e.text()).toBe(source);
+  }
+  const twice = editor("a word b", 2, 6);
+  for (let i = 0; i < 2; i++) { const spec = wrapSelection(twice.state(), "*")!; twice.run(target => { target.dispatch(target.state.update(spec)); return true; }); }
+  expect(twice.text()).toBe("a **word** b");
+});
+test("the wrap declines with no selection, for other characters, and in code, metadata and JSX", () => {
+  expect(wrapSelection(editor("a word b", 3).state(), "*")).toBeNull();
+  for (const char of ["a", "(", "**", "#", "\n"]) expect(wrapSelection(editor("a word b", 2, 6).state(), char)).toBeNull();
+  for (const [text, word] of [["```\nlet word = 1\n```", "word"], ["Use `word` here", "word"], ["---\ntitle: word\n---\n\nBody", "word"], ["    word in code\n", "word"], ["<div title=\"word\">\n\n</div>", "word"], ["[label](https://word.test)", "word"]] as const) {
+    const at = text.indexOf(word);
+    expect(wrapSelection(editor(text, at, at + word.length).state(), "*")).toBeNull();
+  }
+  const mdx = '<Card title="word" />\n\nValue {word}';
+  for (const at of [mdx.indexOf("word"), mdx.lastIndexOf("word")]) {
+    const state = EditorState.create({ doc: mdx, selection: { anchor: at, head: at + 4 }, extensions: [markdown({ base: markdownLanguage }), mdxSyntax(findMdxRanges(mdx))] });
+    ensureSyntaxTree(state, state.doc.length, 5000);
+    expect(wrapSelection(state, "*")).toBeNull();
+  }
+  const readOnly = EditorState.create({ doc: "a word b", selection: { anchor: 2, head: 6 }, extensions: [markdown({ base: markdownLanguage }), EditorState.readOnly.of(true)] });
+  expect(wrapSelection(readOnly, "*")).toBeNull();
+});
+test("with several cursors, each selection is wrapped and each empty cursor types the character", () => {
+  let state = EditorState.create({ doc: "one two three", selection: EditorSelection.create([EditorSelection.range(0, 3), EditorSelection.cursor(7), EditorSelection.range(8, 13)]), extensions: [markdown({ base: markdownLanguage }), EditorState.allowMultipleSelections.of(true)] });
+  ensureSyntaxTree(state, state.doc.length, 5000);
+  state = state.update(wrapSelection(state, "_")!).state;
+  expect(state.doc.toString()).toBe("_one_ two_ _three_");
 });

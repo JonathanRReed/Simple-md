@@ -1,7 +1,7 @@
 import { livePreviewOff } from "../shared/live-preview.js";
 import { inlineTransaction, type FormatKind } from "./inline-commands.js";
 export type { FormatKind } from "./inline-commands.js";
-import { listKeymap, markdownEditingKeymap, writingDefaultKeymap } from "./editor-bindings.js";
+import { listKeymap, markdownEditingKeymap, wrapSelectionInput, writingDefaultKeymap } from "./editor-bindings.js";
 import { blockEdit, type BlockCommand } from "./block-commands.js";
 import { tableEdit, type TableCommand } from "./table-source.js";
 import { sourceTransaction, sourceSelection, sourcePosition } from "./source-transaction.js";
@@ -148,6 +148,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         indentOnInput(),
         bracketMatching(),
         closeBrackets(),
+        wrapSelectionInput,
         EditorState.allowMultipleSelections.of(true),
         search({ top: true }),
         ...(!gitCommit ? [markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false, pasteURLAsLink: false, htmlTagLanguage: html({ autoCloseTags: false, matchClosingTags: false }) }), markdownEditingKeymap, syntaxHighlighting(classHighlighter)] : []),

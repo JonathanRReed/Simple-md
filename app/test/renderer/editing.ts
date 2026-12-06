@@ -76,6 +76,26 @@ export async function runBatch(input: { html: string; css: string }) {
     };
     editor.destroy(); parent.remove();
   }
+
+  // Typed input reaches the wrap handler the way CodeMirror delivers it, and plain typing is not intercepted.
+  {
+    const parent = mount();
+    const editor = createEditor(parent, { text: "a word b", mode: "live", host, onChange() {}, onScroll() {}, onImages: async () => null });
+    const view = EditorView.findFromDOM(parent.querySelector(".cm-editor")!)!;
+    editor.focus();
+    const input = (text: string) => {
+      const { from, to } = view.state.selection.main;
+      return view.state.facet(EditorView.inputHandler).some(handler => handler(view, from, to, text, () => view.state.update({ changes: { from, to, insert: text } })));
+    };
+    view.dispatch({ selection: { anchor: 2, head: 6 } });
+    const wrapped = input("*") && input("*") && editor.getText() === "a **word** b";
+    editor.undo(); editor.undo();
+    const undone = editor.getText() === "a word b";
+    view.dispatch({ selection: { anchor: 3 } });
+    const plain = ["*", "`", "_", "~", "$"].every(char => !input(char)) && editor.getText() === "a word b";
+    results.wrap = { wrapped, undone, plain };
+    editor.destroy(); parent.remove();
+  }
   return results;
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

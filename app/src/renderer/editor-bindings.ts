@@ -1,8 +1,9 @@
-import { defaultKeymap } from "@codemirror/commands";
+import { defaultKeymap, isolateHistory } from "@codemirror/commands";
 import { deleteMarkupBackward, insertNewlineContinueMarkupCommand } from "@codemirror/lang-markdown";
 import { syntaxTree } from "@codemirror/language";
-import { type EditorState, Prec, type Transaction } from "@codemirror/state";
-import { keymap } from "@codemirror/view";
+import { EditorSelection, type EditorState, Prec, type Transaction, type TransactionSpec } from "@codemirror/state";
+import { EditorView, keymap } from "@codemirror/view";
+import { isInMdxRange } from "./mdx-syntax.js";
 import type { SyntaxNode } from "@lezer/common";
 
 // App navigation, formatting, pane layout and change navigation own these keys.
@@ -81,3 +82,33 @@ export const listKeymap = Prec.high(keymap.of([
   { key: "Tab", run: indentListItem },
   { key: "Shift-Tab", run: outdentListItem },
 ]));
+
+/**
+ * Typing a Markdown delimiter over a selection wraps it, as brackets and quotes already do.
+ * Only insertions, one undo step. With nothing selected the character is typed as usual.
+ */
+export function wrapSelection(state: EditorState, text: string): TransactionSpec | null {
+  if (text.length !== 1 || !"`*_~$".includes(text) || state.readOnly || state.selection.ranges.every(range => range.empty)) return null;
+  const frontmatter = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/.exec(state.doc.sliceString(0, 4000))?.[0].length ?? 0;
+  const tree = syntaxTree(state);
+  // In code, metadata and JSX a typed character replaces the selection, as it does today.
+  for (const range of state.selection.ranges) {
+    if (range.empty) continue;
+    if (range.from < frontmatter || isInMdxRange(state, range.from) || isInMdxRange(state, range.to - 1)) return null;
+    for (let node: SyntaxNode | null = tree.resolveInner(range.from, 1); node; node = node.parent) {
+      if (/^(?:FencedCode|CodeBlock|InlineCode|HTMLBlock|HTMLTag|CommentBlock|URL)$/.test(node.name)) return null;
+    }
+  }
+  return {
+    ...state.changeByRange(range => range.empty
+      ? { changes: { from: range.from, insert: text }, range: EditorSelection.cursor(range.from + 1) }
+      : { changes: [{ from: range.from, insert: text }, { from: range.to, insert: text }], range: EditorSelection.range(range.anchor + 1, range.head + 1) }),
+    annotations: isolateHistory.of("full"), userEvent: "input.type", scrollIntoView: true,
+  };
+}
+export const wrapSelectionInput = EditorView.inputHandler.of((view, _from, _to, text) => {
+  if (view.composing) return false;
+  const spec = wrapSelection(view.state, text);
+  if (spec) view.dispatch(spec);
+  return !!spec;
+});
