@@ -64,8 +64,45 @@ test("an unchanged render does no block or highlight work and one edit renders o
   const first = await work(() => renderBlocks(text, file));
   // The 6000 identical lists share one cached block.
   expect(first).toEqual({ blocksRendered: 18001, fencesHighlighted: 6000 });
+  // Another document in between, so the next render cannot simply return the last result:
+  // it parses again and must find every block retained.
+  await renderBlocks("# Other\n", "/tmp/render-work/other.md");
   expect(await work(() => renderBlocks(text, file))).toEqual({ blocksRendered: 0, fencesHighlighted: 0 });
   expect(await work(() => renderBlocks(text.replace("## Section 3000", "## Section 3000 edited"), file))).toEqual({ blocksRendered: 1, fencesHighlighted: 0 });
   expect(await work(() => renderBlocks(text, file))).toEqual({ blocksRendered: 0, fencesHighlighted: 0 });
   releaseDocument(file);
+  releaseDocument("/tmp/render-work/other.md");
 }, 60_000);
+
+test("rendering the same source again returns the last result without parsing", async () => {
+  const { createRenderCore } = await import("../src/shared/render-core");
+  const context = { baseUrl: "file:///tmp/memo/" };
+  let parses = 0;
+  const core = createRenderCore({ urls: () => ({ ...context }), mark: name => { if (name === "parse-start") parses++; } });
+  const text = "# Memo\n\nSame [link](./a.md).\n";
+  const first = await core.renderBlocks(text, "/tmp/memo/a.md");
+  const again = await core.renderBlocks(text, "/tmp/memo/a.md");
+  expect(parses).toBe(1);
+  expect(again).toEqual(first);
+  // The caller owns the array it receives.
+  again.blocks.length = 0;
+  expect((await core.renderBlocks(text, "/tmp/memo/a.md")).blocks).toEqual(first.blocks);
+  expect(parses).toBe(1);
+  // Each of these is a different render and must parse.
+  await core.renderBlocks(text, "/tmp/memo/a.md", false);
+  await core.renderBlocks(text, "/tmp/memo/b.md");
+  await core.renderBlocks(text + "\nMore.\n", "/tmp/memo/b.md");
+  expect(parses).toBe(4);
+  // Links resolve against the URL context, so a changed context is a different render too.
+  const before = await core.renderBlocks(text, "/tmp/memo/a.md");
+  context.baseUrl = "file:///tmp/moved/";
+  const moved = await core.renderBlocks(text, "/tmp/memo/a.md");
+  expect(parses).toBe(6);
+  expect(before.blocks[1]!.html).toContain("file:///tmp/memo/a.md");
+  expect(moved.blocks[1]!.html).toContain("file:///tmp/moved/a.md");
+  await core.renderBlocks(text, "/tmp/memo/a.md");
+  expect(parses).toBe(6);
+  core.releaseDocument("/tmp/memo/a.md");
+  await core.renderBlocks(text, "/tmp/memo/a.md");
+  expect(parses).toBe(7);
+});

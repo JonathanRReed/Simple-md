@@ -398,16 +398,34 @@ export function createRenderCore(services: RenderServices = {}) {
     if (blocks.length || !balancedGroups.length) yield result();
   }
 
-  function releaseDocument(filePath: string | null): void { retainDocument(filePath ?? "", undefined); }
+  function releaseDocument(filePath: string | null): void {
+    retainDocument(filePath ?? "", undefined);
+    if (last?.filePath === filePath) last = undefined;
+  }
+
+  // Mode switches, exports and copies render the text that was just rendered. The last result
+  // is returned as it is when the source, the mode and the URL context are all the same.
+  let last: { src: string; filePath: string | null; highlighted: boolean; isMdx: boolean; urls: string; result: RenderedBlocks } | undefined;
+  const urlState = (filePath: string | null) => {
+    const baseDir = filePath ? filePath.replace(/[/\\][^/\\]*$/, "") : undefined;
+    return JSON.stringify([services.urls?.(baseDir, false) ?? {}, services.urls?.(baseDir, true) ?? {}]);
+  };
 
   async function renderBlocks(src: string, filePath: string | null, highlighted = true, isMdx = /\.mdx$/i.test(filePath ?? "")): Promise<RenderedBlocks> {
+    const urls = urlState(filePath);
+    if (last && last.src === src && last.filePath === filePath && last.highlighted === highlighted && last.isMdx === isMdx && last.urls === urls) {
+      return { ...last.result, blocks: last.result.blocks.slice() };
+    }
     let result: RenderedBlocks = { title: "Untitled", blocks: [] };
     const blocks: RenderedBlock[] = [];
     for await (const batch of renderBlockBatches(src, filePath, highlighted, isMdx)) {
       result = batch;
       for (const block of batch.blocks) blocks.push(block);
     }
-    return { ...result, blocks };
+    result = { ...result, blocks };
+    // The URL context is read again: discovering a project root during the render can change it.
+    last = { src, filePath, highlighted, isMdx, urls: urlState(filePath), result };
+    return { ...result, blocks: blocks.slice() };
   }
 
   async function renderBody(text: string, baseDir: string | undefined): Promise<RenderedHtml> {
