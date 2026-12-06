@@ -12,7 +12,7 @@ Settings opens from the toolbar, app menu, or Command/Control+,. It controls app
 
 The app includes find and replace, outline navigation, section folding, Vim mode, spellcheck, table editing, theme and reading-width settings, PDF export, HTML export, and printing. Pasted images are copied to an `assets/` folder beside the document unless `image-folder` says otherwise. Local Markdown links open in the app, with back and forward navigation.
 
-Autosave is a setting. Check it before editing a file you want to keep unchanged. Clicking task checkboxes edits the note. External file changes require Reload or Keep mine when they conflict with local edits.
+Autosave is a setting. Check it before editing a file you want to keep unchanged. Clicking task checkboxes edits the note. External file changes require Reload or Keep mine when they conflict with local edits. When another program changes a note you are reading, the passage at the top of the view stays where it is.
 
 Saves preserve UTF-8 bytes, the BOM, existing line endings and the final newline. New line breaks use the original file's dominant ending, or LF on a tie. Invalid UTF-8 and files containing NUL bytes, including UTF-16, open read-only. Table navigation leaves spacing intact, and task toggles change only the checkbox marker.
 

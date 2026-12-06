@@ -6,6 +6,7 @@ import { createProseCounter } from "./prose-counter.js";
 import { readerFocus } from "./reader-focus.js";
 import { FirstAutosave } from "../shared/first-autosave.js";
 import { showConflictComparison } from "./conflict-comparison.js";
+import { changeTarget, holdReadingPosition } from "./reading-anchor.js";
 import type { createOutlineRail } from "./outline-rail.js";
 import { blockAnchor, restoreBlockAnchor, type SourceAnchor } from "./scroll-sync.js";
 import type { HighlightState } from "../shared/change-highlights.js";
@@ -444,8 +445,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const line = lines[changeIndex]!;
     if (pane.view === "edit") pane.editor?.scrollToLine(line);
     else {
-      const blocks = [...docEl.querySelectorAll<HTMLElement>(":scope > .block, :scope > .change-deleted")];
-      (blocks.find(block => Number(block.dataset.sourceStart) >= line) ?? blocks.at(-1))?.scrollIntoView({ block: "center" });
+      changeTarget(docEl, line)?.scrollIntoView({ block: "center" });
     }
   }
   function activeChanged(next: boolean): void {
@@ -555,10 +555,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           try {
             const result = await simplemd.renderBlocks(request.text, request.id, request.revisionId);
             if (request.seq !== targetPane.readRenderSeq || disposed || request.id !== activeDocumentId() || request.revisionId !== state.revisionId) continue;
+            // Keep the passage under the top edge where it is, even when text above it changed.
+            const hold = request.keepScroll && !readRestoreAnchor ? holdReadingPosition(docEl, readScroll) : undefined;
             mountBlocks(docEl, acceptRender(result, request.text));
             targetPane.mountedReadText = request.text;
             if (readRestoreAnchor) restoreBlockAnchor(docEl, readScroll, readRestoreAnchor);
-            else if (top !== undefined) readScroll.scrollTop = top;
+            else if (!hold?.() && top !== undefined) readScroll.scrollTop = top;
             updateHint();
           } catch {
             if (request.seq === targetPane.readRenderSeq && request.id === activeDocumentId() && request.revisionId === state.revisionId) toast("Couldn't render this note.");

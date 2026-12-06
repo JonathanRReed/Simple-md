@@ -1,0 +1,23 @@
+import { expect, test } from "bun:test";
+import path from "node:path";
+import { renderBlocks } from "../src/main/markdown";
+import { runDom } from "./dom-runner";
+
+test("a reload holds the passage being read, and Next Change shows the changed list item", async () => {
+  const paragraphs = Array.from({ length: 80 }, (_, i) => `Paragraph ${i} with enough words to fill a line or two of the reading column.`);
+  const inserted = Array.from({ length: 30 }, (_, i) => `Inserted ${i} above the passage by another program.`);
+  const versions = {
+    original: paragraphs.join("\n\n") + "\n",
+    inserted: [...paragraphs.slice(0, 5), ...inserted, ...paragraphs.slice(5)].join("\n\n") + "\n",
+    replaced: [...paragraphs.slice(0, 5), ...inserted.slice(0, 10), ...paragraphs.slice(5, 40), "Rewritten passage that used to be forty.", ...paragraphs.slice(41)].join("\n\n") + "\n",
+    unrelated: Array.from({ length: 80 }, (_, i) => `Unrelated ${i} text that shares nothing with the document before it.`).join("\n\n") + "\n",
+  };
+  const list = "- first\n- second\n- third\n\nAfter\n", changed = list.replace("second", "second, changed");
+  const file = "/tmp/note.md";
+  expect(await runDom(path.join(import.meta.dir, "renderer/reading-anchor.ts"), {
+    html: await Bun.file(path.join(import.meta.dir, "../src/renderer/index.html")).text(),
+    css: await Bun.file(path.join(import.meta.dir, "../src/renderer/style.css")).text(),
+    versions: Object.fromEntries(await Promise.all(Object.entries(versions).map(async ([name, text]) => [name, { text, rendered: await renderBlocks(text, file) }]))),
+    list: { text: list, changed, rendered: await renderBlocks(list, file), updated: await renderBlocks(changed, file), line: 1 },
+  })).toEqual({ heldAboveInsert: true, heldBySurvivor: true, topStays: true, fullRewriteKeepsOffset: true, nextChangeItem: true, focusKept: true });
+}, 120_000);
