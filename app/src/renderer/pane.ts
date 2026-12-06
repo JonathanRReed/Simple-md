@@ -1,7 +1,7 @@
 import { commandDefinition, commandAccelerator, shortcutHint } from "../shared/commands.js";
 import type { BlockCommand } from "./block-commands.js";
 import type { TableCommand } from "./table-source.js";
-import { selectedSource, selectedReadProse, selectedRenderedBlocks } from "./read-selection.js";
+import { selectedSource, selectedReadProse, selectedRenderedBlocks, stripClipboardFileUrls } from "./read-selection.js";
 import { createProseCounter } from "./prose-counter.js";
 import { readerFocus } from "./reader-focus.js";
 import { FirstAutosave } from "../shared/first-autosave.js";
@@ -1406,6 +1406,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       }
     }
     for (const wrapper of holder.querySelectorAll("smd-table-scroll")) wrapper.replaceWith(...wrapper.childNodes);
+    stripClipboardFileUrls(holder);
     const html = holder.innerHTML;
     if (command === "copy-html") await simplemd.writeClipboard(html);
     else {

@@ -10,12 +10,14 @@ test("Read history, Find and code copy survive interaction with a mounted docume
   const text = "# Start\n\n[Missing](#not-a-heading) [Destination](#destination)\n\nneedle first\n\n"
     + "A paragraph about reading. ".repeat(180)
     + "\n\n# Destination\n\nneedle second\n\n```js\nconst value = 42;\n\n```\n\n"
-    + "A paragraph about reading. ".repeat(180) + "\n\n" + table;
+    + "A paragraph about reading. ".repeat(180) + "\n\n" + table
+    + '\n[Local note](next.md) [Remote note](https://example.test/remote) [Heading](#destination) ![Local alt](local.png)\n\n'
+    + '<picture><source srcset="local.png 1x, https://example.test/remote.png 2x"><img src="local.png" alt="Picture alt"></picture>\n';
   const result = await runDom(path.join(import.meta.dir, "renderer/read-interaction.ts"), {
-    text, table, rendered: await renderBlocks(text, "/read-interaction.md"),
+    text, table, rendered: await renderBlocks(text, "/simplemd-fixture/read-interaction.md"),
     html: await Bun.file(path.join(import.meta.dir, "../src/renderer/index.html")).text(),
     css: await Bun.file(path.join(import.meta.dir, "../src/renderer/style.css")).text(),
   });
   expect(result).toEqual({ missing: true, forward: true, match: "3 of 3", scrollChanges: 0, focus: true, copied: true, denied: true,
-    closedNext: true, closedPrevious: true, softBreak: true, hardBoundaries: true, horizontal: true, tableOverflow: [0, 0, 0, 0, 0, 0], tableRegion: true, tableKeyboard: true, liveTable: true, codeLayout: true });
+    closedNext: true, closedPrevious: true, softBreak: true, hardBoundaries: true, horizontal: true, tableOverflow: [0, 0, 0, 0, 0, 0], tableRegion: true, tableKeyboard: true, liveTable: true, codeLayout: true, clipboardHTML: true, clipboardFormatted: true });
 }, 60_000);

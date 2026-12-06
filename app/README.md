@@ -77,7 +77,7 @@ Live preview shows the Markdown source of whatever the cursor is in and renders 
 
 View > Wrap Source Lines and View > Source Line Numbers change how Source and Side by side show the Markdown text. Lines wrap and there are no numbers unless you change them. The same settings are `source-wrap` and `source-line-numbers` in the config file. Live always wraps and never shows numbers.
 
-Edit > Copy As copies the selection, or the whole document when nothing is selected, as Markdown, as HTML source, or as formatted text for Mail, Slack and documents. Paste as Markdown converts HTML on the clipboard, such as a web page or a chat reply, into Markdown. Ordinary Paste is unchanged.
+Edit > Copy As copies the selection, or the whole document when nothing is selected, as Markdown, as HTML source, or as formatted text for Mail, Slack and documents. Paste as Markdown converts HTML on the clipboard, such as a web page or a chat reply, into Markdown. Ordinary Paste is unchanged. Copy as HTML and Copy as Formatted remove absolute local URLs from the clipboard HTML.
 
 The pane footer shows words, characters and estimated reading time for the document, and for the selection when there is one. It counts prose only: frontmatter, fenced code, MDX imports, JSX tags, link URLs and HTML tags are left out.
 

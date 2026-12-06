@@ -23,18 +23,23 @@ export async function runBatch(input: { text: string; table: string; rendered: R
   applyDocumentStyle(settings);
   const writes: string[] = [];
   let deny = false;
+  const clipboard: { text: string; html?: string }[] = [];
   Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => {} } });
   Object.assign(window, { simplemd: {
     writingContext() {}, proseCounts: async () => ({ document: { words: 0, characters: 0 }, minutes: 1 }),
     perfMarker() {}, documentReady() {}, paneMode() {}, releaseView() {}, editing() {}, setDirty() {},
     changes: async () => ({ kind: null, generation: 0, changes: { changed: [], deleted: [] } }),
     readFindText: async () => "needle",
-    writeClipboard: async (text: string) => { if (deny) throw new Error("Clipboard denied"); writes.push(text); },
+    renderClipboard: async () => input.rendered.blocks,
+    writeClipboard: async (text: string, html?: string) => {
+      if (deny) throw new Error("Clipboard denied");
+      writes.push(text); clipboard.push({ text, html });
+    },
   } });
   const pane = createPane(root, makePaneId(0), { active: () => true, changed() {}, tabs: () => [] });
   pane.settings(settings);
   await pane.load({ ...input.rendered, documentId: makeDocumentId(1), paneId: makePaneId(0), revisionId: makeRevisionId(0),
-    path: "/read-interaction.md", name: "read-interaction.md", baseUrl: "file:///", text: input.text, intent: "read" });
+    path: "/simplemd-fixture/read-interaction.md", name: "read-interaction.md", baseUrl: "file:///simplemd-fixture/", text: input.text, intent: "read" });
   const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
   const scroller = $<HTMLElement>("#read-scroll");
   scroller.style.overflowAnchor = "none";
@@ -138,6 +143,29 @@ export async function runBatch(input: { text: string; table: string; rendered: R
   const liveTable = !!liveRegion && liveRegion.scrollWidth > liveRegion.clientWidth && liveRegion.tabIndex === 0;
   edit.destroy();
   host.remove();
-  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout };
+  deny = false;
+  const selection = window.getSelection()!;
+  selection.selectAllChildren(article);
+  pane.command("copy-html");
+  await pause();
+  const copiedHTML = clipboard.at(-1)!.text;
+  selection.removeAllRanges();
+  pane.command("copy-formatted");
+  await pause();
+  const formatted = clipboard.at(-1)!;
+  const safeMarkup = (markup: string) => {
+    const dom = new DOMParser().parseFromString(markup, "text/html");
+    const links = [...dom.querySelectorAll("a")];
+    return !markup.includes("file:") && links.find(link => link.textContent === "Local note")?.getAttribute("href") === null
+      && links.some(link => link.textContent === "Remote note" && link.getAttribute("href") === "https://example.test/remote")
+      && links.some(link => link.textContent === "Heading" && link.getAttribute("href")?.startsWith("#"))
+      && dom.querySelector("source")?.getAttribute("srcset") === "https://example.test/remote.png 2x"
+      && dom.querySelector("img[alt='Local alt']")?.getAttribute("src") === null
+      && dom.querySelector("picture img")?.getAttribute("alt") === "Picture alt";
+  };
+  const clipboardHTML = safeMarkup(copiedHTML);
+  const clipboardFormatted = !!formatted.html && safeMarkup(formatted.html)
+    && formatted.text.includes("Local note Remote note Heading Local alt") && formatted.text.includes("Picture alt");
+  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout, clipboardHTML, clipboardFormatted };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });
