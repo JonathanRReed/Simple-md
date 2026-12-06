@@ -1,4 +1,4 @@
-import { readSearchRanges } from "./read-search.js";
+import { readSearchMatches, type ReadMatch } from "./read-search.js";
 import { enterPanel, exitChrome } from "./motion.js";
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -292,19 +292,20 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "")
   const next = $<HTMLButtonElement>("find-next");
   const closeButton = $("find-close");
   if (text) input.value = text;
-  let ranges: Range[] = [];
+  let matches: ReadMatch[] = [];
+  let refreshFrame = 0;
   let current = 0;
   findOpen = true;
   bar.hidden = false;
 
   function paint(scroll = true): void {
     const all = new Highlight();
-    for (const range of ranges) all.add(range);
+    for (const match of matches) all.add(match.range);
     CSS.highlights.set("read-matches", all);
-    const range = ranges[current];
+    const range = matches[current]?.range;
     CSS.highlights.set("read-current", new Highlight(...(range ? [range] : [])));
-    count.textContent = `${range ? current + 1 : 0} of ${ranges.length}`;
-    previous.disabled = next.disabled = !ranges.length;
+    count.textContent = `${range ? current + 1 : 0} of ${matches.length}`;
+    previous.disabled = next.disabled = !matches.length;
     if (range && scroll) {
       let ancestor = range.startContainer.parentElement;
       while (ancestor && scope.contains(ancestor)) {
@@ -319,12 +320,28 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "")
       }
     }
   }
-  function search(): void { ranges = readSearchRanges(scope, input.value); current = 0; paint(); }
+  function refresh(reset: boolean): void {
+    cancelAnimationFrame(refreshFrame);
+    refreshFrame = 0;
+    const previous = reset ? undefined : matches[current];
+    matches = readSearchMatches(scope, input.value);
+    const key = previous?.block.getAttribute("data-block-key");
+    const index = previous ? matches.findIndex(match => match.range.startContainer === previous.range.startContainer
+      && match.range.startOffset === previous.range.startOffset) : -1;
+    const offsetIndex = previous && index < 0 ? matches.findIndex(match => match.offset === previous.offset
+      && (match.block === previous.block || (key !== null && match.block.getAttribute("data-block-key") === key))) : -1;
+    current = reset ? 0 : index >= 0 ? index : offsetIndex >= 0 ? offsetIndex : Math.min(current, Math.max(0, matches.length - 1));
+    paint(reset);
+  }
+  function search(): void { refresh(true); }
   function move(backwards = false): void {
-    current = (current + (backwards ? -1 : 1) + ranges.length) % (ranges.length || 1);
+    if (refreshFrame || observer.takeRecords().length) refresh(false);
+    current = (current + (backwards ? -1 : 1) + matches.length) % (matches.length || 1);
     paint();
   }
-  const observer = new MutationObserver(search);
+  const observer = new MutationObserver(() => {
+    if (!refreshFrame) refreshFrame = requestAnimationFrame(() => refresh(false));
+  });
   observer.observe(scope, { subtree: true, childList: true, characterData: true });
   const close = () => {
     closeFind = undefined;
@@ -333,6 +350,7 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "")
     bar.hidden = true;
     home.append(bar);
     observer.disconnect();
+    cancelAnimationFrame(refreshFrame);
     input.removeEventListener("keydown", onKey);
     input.removeEventListener("input", search);
     previous.removeEventListener("click", backwards);
@@ -341,7 +359,7 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "")
     CSS.highlights.delete("read-matches");
     CSS.highlights.delete("read-current");
     if (restoreFocus?.isConnected) restoreFocus.focus({ preventScroll: true });
-    onClose();
+    if (!restoreFocus || document.activeElement !== restoreFocus) onClose();
   };
   function onKey(e: KeyboardEvent): void {
     if (e.isComposing || e.keyCode === 229) return;

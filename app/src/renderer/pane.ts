@@ -1537,7 +1537,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   // ───────── events ─────────
 
-  function scrollToFragment(href: string): void {
+  function resolveFragment(href: string): (() => void) | null {
     if (pane.view === "edit" && pane.mode !== "split" && pane.editor) {
       const source = pane.editor.getText();
       const scope = document.createElement("div");
@@ -1549,23 +1549,24 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       }
       updateFragments(scope);
       const target = fragmentTarget(scope, href)?.closest<HTMLElement>("[data-source-start]");
-      if (target) {
-        const line = Number(target.dataset.sourceStart);
-        const breaks = [...source.matchAll(/\r\n|[\r\n]/g)];
-        const previous = breaks[line - 1];
-        pane.editor.goTo(previous ? previous.index + previous[0].length : 0);
-      }
-      return;
+      if (!target) return null;
+      const editor = pane.editor;
+      const line = Number(target.dataset.sourceStart);
+      const previous = [...source.matchAll(/\r\n|[\r\n]/g)][line - 1];
+      return () => editor.goTo(previous ? previous.index + previous[0].length : 0);
     }
     const scope = pane.view === "read" ? docEl : previewEl;
-    fragmentTarget(scope, href)?.scrollIntoView({ block: "start" });
+    const target = fragmentTarget(scope, href);
+    return target ? () => target.scrollIntoView({ block: "start" }) : null;
   }
 
   async function navigateLink(href: string, newTab = false): Promise<void> {
     if (href.startsWith("#")) {
+      const jump = resolveFragment(href);
+      if (!jump) { toast("Couldn't find that heading."); return; }
       if (!newTab && doc.meta.path) { navBack.push({ path: doc.meta.path, anchor: visibleAnchor() }); navForward.length = 0; }
       readRestoreAnchor = undefined;
-      scrollToFragment(href); updateChrome(); return;
+      jump(); updateChrome(); return;
     }
     const fragment = href.includes("#") ? href.slice(href.indexOf("#")) : "";
     const from = doc.meta.path ? { path: doc.meta.path, anchor: visibleAnchor() } : undefined;
@@ -1577,7 +1578,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       if (opened && fragment && !newTab) {
         if (pane.documentId === id && from) { navBack.push(from); navForward.length = 0; }
         readRestoreAnchor = undefined;
-        scrollToFragment(fragment); updateChrome();
+        resolveFragment(fragment)?.(); updateChrome();
       }
     } finally { navigatingLink = false; }
   }
@@ -1587,10 +1588,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const copy = target.closest<HTMLButtonElement>(".copy-code");
     if (copy) {
       const code = copy.closest(".code-block")?.querySelector("pre")?.textContent ?? "";
-      void navigator.clipboard.writeText(code.replace(/\n$/, "")).then(() => {
-        copy.textContent = "Copied";
-        setTimeout(() => (copy.textContent = "Copy"), 1200);
-      });
+      void simplemd.writeClipboard(code.replace(/\n$/, "")).then(
+        () => toast("Copied code."),
+        () => toast("Couldn't copy the code."),
+      );
       return;
     }
     const checkbox = target.closest<HTMLInputElement>("input.task-list-item-checkbox");
@@ -1797,7 +1798,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           if (pane.view === "read") { ++pane.readRenderSeq; mountBlocks(docEl, rendered.blocks); }
           else if (pane.mode === "split") mountBlocks(previewEl, rendered.blocks);
         }
-        scrollToFragment("#" + encodeURIComponent(target.heading));
+        resolveFragment("#" + encodeURIComponent(target.heading))?.();
       } else if (pane.editor && pane.view === "edit") {
         const text = currentText(); let offset = 0; let line = 1;
         for (const match of text.matchAll(/\r\n|[\r\n]/g)) { if (line++ >= target.line) break; offset = match.index + match[0].length; }
