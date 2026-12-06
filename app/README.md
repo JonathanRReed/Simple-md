@@ -43,7 +43,7 @@ Use Command on macOS and Control on Windows and Linux for the common shortcuts:
 - Find and Replace: Command+Option+F on macOS, Control+H elsewhere
 - Go to Line: Control+G on macOS, Control+Alt+G elsewhere
 - Reopen Closed Tab: Command/Control+Shift+T
-- Switch to Last Active Tab: Control+Tab.
+- Switch to Last Active Tab: Command/Control+Shift+F6.
 - Headings 1 to 6 and Body: Control+Command+1 to 6 and 0 on macOS, Control+Shift+1 to 6 and 0 elsewhere
 - Toggle Task: Command/Control+L. This replaces the editor's Select Line binding.
 

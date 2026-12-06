@@ -29,7 +29,7 @@ export const commandDefinitions: readonly CommandDefinition[] = [
   {id: "focus-pane", label: "Focus Other Pane", accelerator: "CommandOrControl+Alt+Right"},
   {id: "next-tab", label: "Next Tab", accelerator: "CommandOrControl+Shift+]"},
   {id: "previous-tab", label: "Previous Tab", accelerator: "CommandOrControl+Shift+["},
-  {id: "last-active-tab", label: "Switch to Last Active Tab", accelerator: "Control+Tab"},
+  {id: "last-active-tab", label: "Switch to Last Active Tab", accelerator: "CommandOrControl+Shift+F6"},
   {id: "mark-seen", label: "Mark Seen", accelerator: "CommandOrControl+Shift+M"},
   {id: "next-change", label: "Next Change", accelerator: "CommandOrControl+Alt+Down"},
   {id: "previous-change", label: "Previous Change", accelerator: "CommandOrControl+Alt+Up"},

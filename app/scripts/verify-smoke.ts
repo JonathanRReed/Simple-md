@@ -1678,13 +1678,16 @@ await test("tabs-last-active-switch", async () => {
   const active = (file: string) => evaluate(`await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(file)}, 'Wrong tab was activated');`);
   await launch("tabs-last-active-switch", a, [
     evaluate(`await window.simplemd.openPath(${quote(b)}); await window.simplemd.openPath(${quote(c)}); await window.simplemd.openPath(${quote(a)});`),
-    { input: { type: "keyDown", keyCode: "Tab", modifiers: ["control"] } },
-    { input: { type: "keyUp", keyCode: "Tab", modifiers: ["control"] } },
+    { input: { type: "keyDown", keyCode: "F6", modifiers: [mod, "shift"] } },
+    { input: { type: "keyUp", keyCode: "F6", modifiers: [mod, "shift"] } },
     active(c),
     { nativeMenu: ["View", "Switch to Last Active Tab"] },
     active(a),
     { nativeMenu: ["View", "Next Tab"] },
     active(b),
+    { input: { type: "keyDown", keyCode: "Tab", modifiers: ["control"] } },
+    { input: { type: "keyUp", keyCode: "Tab", modifiers: ["control"] } },
+    active(c),
   ]);
 });
 

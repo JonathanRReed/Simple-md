@@ -350,6 +350,7 @@ async function boot(): Promise<void> {
     if (mod && e.shiftKey && !e.altKey && (ready.platform !== "darwin" || !e.ctrlKey) && e.key.toLowerCase() === "j") command = "toggle-zen";
     else if (sidebarShortcut && !e.shiftKey && e.key.toLowerCase() === "s") command = "toggle-tab-sidebar";
     else if (mod && e.shiftKey && e.key.toLowerCase() === "o") command = e.altKey ? "outline" : "open-quickly";
+    else if (mod && e.shiftKey && !e.altKey && e.key === "F6") command = "last-active-tab";
     else if (mod && e.key === ",") command = "preferences";
     else if (mod && e.key.toLowerCase() === "t") command = "new";
     else if (mod && e.key.toLowerCase() === "w") command = "close-tab";
