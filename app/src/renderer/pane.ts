@@ -1647,6 +1647,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     closeComparison?.();
     invalidateExport();
     doc.readText = currentText();
+    // A clean buffer that was still taking a disk change keeps it pending for its return, without holding the tab open.
+    if (pendingDisk?.kind === "text" && !pendingDisk.message && !doc.unavailableReason && doc.readText === doc.savedText) doc.diskConflict = false;
     if (settings.autosave && doc.firstAutosave.allowed && doc.dirty && doc.meta.path && !doc.diskConflict && !isReadOnly()) {
       const retained = doc;
       const id = pane.documentId;

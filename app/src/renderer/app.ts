@@ -246,11 +246,14 @@ async function boot(): Promise<void> {
         else if (!tab.disk) tab.disk = change;
       } else {
         tab.disk = change;
-        if (tab.retained) {
-          tab.retained.state.diskConflict = true;
+        const state = tab.retained?.state;
+        // A hidden tab without unsaved edits has nothing to protect. It takes the new text when it is next shown, and may close.
+        const clean = change.kind === "text" && !change.message && !!state && !state.diskConflict && !state.unavailableReason && state.readText === state.savedText;
+        if (state && !clean) {
+          state.diskConflict = true;
           if (change.kind === "unavailable") {
-            tab.retained.state.unavailableReason = change.message;
-            tab.retained.state.dirty = true;
+            state.unavailableReason = change.message;
+            state.dirty = true;
           }
         }
       }
