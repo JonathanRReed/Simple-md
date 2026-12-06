@@ -20,8 +20,7 @@ class PrintWindow extends EventEmitter {
     executeJavaScript: async (script: string) => {
       const title = /document\.title = ("(?:[^"\\]|\\.)*")/.exec(script)?.[1];
       if (title) this.pageTitle = JSON.parse(title);
-      else if (script.startsWith("Array.from")) return [];
-      else return "<h1>Trip notes</h1>";
+      else return { html: "<h1>Trip notes</h1>", typography: "--reading-size: 20px", lang: "fr-CA" };
     },
     printToPDF: async (options: unknown) => {
       this.pdfOptions = options;
@@ -67,6 +66,8 @@ test("print and HTML/PDF exports use the document title, with tagged PDF and out
     expect(PrintWindow.last.pdfOptions).toMatchObject({ pageSize: "A4" });
     const html = await jobs.makeHtml(source);
     expect(html).toContain("<title>Trip notes</title>");
+    expect(html).toContain('<html lang="fr-CA" data-theme="light"');
+    expect(html).toContain('style="--reading-size: 20px"');
     expect(html).not.toContain("<title>SimpleMD</title>");
     expect(printWaiters.size).toBe(0);
   } finally { await fs.rm(here, { recursive: true, force: true }); }

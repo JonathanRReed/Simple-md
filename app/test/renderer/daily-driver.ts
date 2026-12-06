@@ -6,7 +6,7 @@ import { openQuickly } from "../../src/renderer/open-quickly";
 import { createRenderCore } from "../../src/shared/render-core";
 import { DEFAULT_SETTINGS, LIVE_MAX_CHARS, makeDocumentId, makePaneId, makeRevisionId } from "../../src/shared/types";
 import { applyDocumentStyle } from "../../src/renderer/document-style";
-import { addPrintTitle } from "../../src/renderer/print-title";
+import { addPrintTitle, printLanguage, selectLightPrintPictures } from "../../src/renderer/print-title";
 import { readerFocus } from "../../src/renderer/reader-focus";
 
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
@@ -182,6 +182,16 @@ export async function runBatch(input: { html: string; css: string }) {
   const metadata = await core.renderMarkdown(metadataText, '/tmp/post.md');
   const { mountRenderedHtml } = await import('../../src/renderer/author-html');
   mountRenderedHtml(print, metadata, false);
+  const printMeta = document.createElement("article");
+  printMeta.innerHTML = '<details class="frontmatter"><div class="frontmatter-body"><table><tbody><tr><th>lang</th><td>fr-CA</td></tr></tbody></table></div></details><picture><source media="(prefers-color-scheme: dark)"><source media="(prefers-color-scheme: light) and (min-width: 300px)"><img alt=""></picture>';
+  if (printLanguage(printMeta) !== "fr-CA") throw new Error("French print metadata was not recognized.");
+  printMeta.querySelector("td")!.textContent = "ar";
+  if (printLanguage(printMeta) !== "ar") throw new Error("Arabic print metadata was not recognized.");
+  printMeta.querySelector("td")!.textContent = "not_a_language";
+  if (printLanguage(printMeta) !== undefined) throw new Error("Invalid print language was accepted.");
+  selectLightPrintPictures(printMeta);
+  const printSources = [...printMeta.querySelectorAll("source")].map(source => source.media);
+  if (printSources.join("|") !== "(width < 0px)|(width >= 0px) and (min-width: 300px)") throw new Error("Print picture selection lost its responsive media rule.");
   addPrintTitle(print, { text: metadataText, title: metadata.title });
   assert(print.firstElementChild?.tagName === 'H1' && print.firstElementChild.textContent === 'Printed title', 'Frontmatter title is absent from print');
   addPrintTitle(print, { text: metadataText, title: metadata.title });

@@ -37,3 +37,28 @@ test("installed KaTeX CSS embeds all fonts with closed URL delimiters", async ()
   expect([...embedded.matchAll(/url\(data:font\/[a-z0-9]+;base64,[A-Za-z0-9+/=]+\)/g)].length).toBeGreaterThan(0);
   expect(embedded).not.toMatch(/url\(["']?fonts\//);
 });
+
+test("HTML export retains theme fragments and responsive candidates without disk paths", async () => {
+  const { rewriteExportMedia } = await import("../src/main/export-html");
+  const fs = await import("node:fs/promises");
+  const { pathToFileURL } = await import("node:url");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "smd-responsive-export-"));
+  try {
+    const baseUrl = pathToFileURL(dir + path.sep).href;
+    const light = new URL("light.png", baseUrl).href;
+    const dark = new URL("dark.png", baseUrl).href;
+    await fs.writeFile(path.join(dir, "light.png"), "light");
+    await fs.writeFile(path.join(dir, "dark.png"), "dark");
+    const source = `<picture><source media="(min-width: 300px)" srcset="${light} 1x, ${dark} 2x"><img src="${light}"></picture><img src="${light}#gh-light-mode-only"><img src="${dark}#gh-dark-mode-only"><img alt="Missing chart" src="${baseUrl}missing.png"><a href="${baseUrl}other.md">Other</a><img src="https://example.org/image.png">`;
+    const allowed = await rewriteExportMedia(source, { baseUrl }, true, () => {});
+    expect(allowed.html).toContain('srcset="data:image/png;base64,bGlnaHQ= 1x, data:image/png;base64,ZGFyaw== 2x"');
+    expect(allowed.html).toContain('bGlnaHQ=#gh-light-mode-only');
+    expect(allowed.html).toContain('ZGFyaw==#gh-dark-mode-only');
+    expect(allowed.html).toContain("Image unavailable: Missing chart");
+    expect(allowed.html).not.toContain("file:");
+    expect(allowed.remoteImages).toBe(true);
+    const disabled = await rewriteExportMedia(source, { baseUrl }, false, () => {});
+    expect(disabled.html).not.toContain("https://example.org/image.png");
+    expect(disabled.remoteImages).toBe(false);
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});

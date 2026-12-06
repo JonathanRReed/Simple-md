@@ -77,6 +77,8 @@ Git's `COMMIT_EDITMSG` opens despite having no Markdown extension. Save your mes
 
 ## Export
 
+HTML exports use a light palette with the configured reading typography, embed eligible local images and responsive sources, and retain remote images when enabled. Use a frontmatter `lang` or `language` field such as `fr-CA` to set the document language.
+
 ```sh
 simplemd export file.md --format html -o out.html
 simplemd export file.md --format pdf -o out.pdf
