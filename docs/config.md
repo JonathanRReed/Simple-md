@@ -27,6 +27,8 @@ Settings preserves comments, unknown lines, line endings and ordering. Changing 
 | `writing-font-size` | `17` | 10 to 40 |
 | `writing-line-height` | `1.65` | 1 to 2.5 |
 | `writing-content-width` | `66` | 40 to 160 |
+| `source-wrap` | `true` | true, false |
+| `source-line-numbers` | `false` | true, false |
 | `code-font-family` | `ui-monospace` | Installed font family or CSS generic family |
 | `code-font-size` | `14` | 10 to 40 |
 | `code-line-height` | `1.55` | 1 to 2.5 |
@@ -83,6 +85,8 @@ writing-font-family = system-ui
 writing-font-size = 17
 writing-line-height = 1.65
 writing-content-width = 66
+source-wrap = true
+source-line-numbers = false
 code-font-family = ui-monospace
 code-font-size = 14
 code-line-height = 1.55

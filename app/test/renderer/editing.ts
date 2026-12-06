@@ -300,6 +300,37 @@ export async function runBatch(input: { html: string; css: string }) {
     results.liveFirstFrame = { tabReturn, modeSwitch };
     editor.destroy(); parent.remove();
   }
+
+  // Source layout settings. Defaults are today's layout: wrapped lines and no gutter, in every mode.
+  {
+    const parent = mount();
+    const long = "A long line of source text that has to wrap in a 600 pixel editor. ".repeat(6).trim();
+    const text = `# Title\n\n${long}\n\nShort line.\n`;
+    const editor = createEditor(parent, { text, mode: "source", host, onChange() {}, onScroll() {}, onImages: async () => null });
+    const view = EditorView.findFromDOM(parent.querySelector(".cm-editor")!)!;
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const look = async () => {
+      await frame(); await frame();
+      const lines = [...view.contentDOM.querySelectorAll<HTMLElement>(".cm-line")];
+      const short = lines.find(line => line.textContent === "Short line.")!, wide = lines.find(line => line.textContent === long)!;
+      return {
+        wrapped: wide.getBoundingClientRect().height > short.getBoundingClientRect().height * 1.5,
+        sideways: view.scrollDOM.scrollWidth > view.scrollDOM.clientWidth + 1,
+        numbers: [...view.dom.querySelectorAll(".cm-lineNumbers .cm-gutterElement")].map(element => element.textContent).filter(label => /^[1-5]$/.test(label ?? "")).join(""),
+        // The numbers touch the text column, however wide the editor is.
+        beside: view.dom.querySelector(".cm-gutters") ? Math.abs(view.contentDOM.getBoundingClientRect().left - view.dom.querySelector(".cm-gutters")!.getBoundingClientRect().right) <= 4 : null,
+      };
+    };
+    const layout: Record<string, unknown> = {};
+    layout.defaults = await look();
+    editor.setSourceLayout(true, true); layout.numbers = await look();
+    editor.setSourceLayout(false, true); layout.unwrapped = await look();
+    editor.setMode("live"); layout.live = await look();
+    editor.setMode("split"); layout.split = await look();
+    editor.setSourceLayout(true, false); layout.restored = await look();
+    results.sourceLayout = { ...layout, source: editor.getText() === text };
+    editor.destroy(); parent.remove();
+  }
   return results;
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

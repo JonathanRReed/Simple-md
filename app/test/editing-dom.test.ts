@@ -45,3 +45,17 @@ test("the first frame of Live shows no raw Markdown on a returning tab or after 
 test("the first block command waits for its parser and then edits the current document", async () => {
   expect((await results).lazyBlock).toEqual({ waited: true, first: "## Title line\n\nBody typed", second: "Title line\n\nBody typed", undone: true });
 }, 60_000);
+
+test("Source wrapping and line numbers are optional, and the defaults are the layout as it was", async () => {
+  const plain = { wrapped: true, sideways: false, numbers: "", beside: null };
+  expect((await results).sourceLayout).toEqual({
+    defaults: plain,
+    numbers: { wrapped: true, sideways: false, numbers: "12345", beside: true },
+    unwrapped: { wrapped: false, sideways: true, numbers: "12345", beside: true },
+    // Live is prose: it wraps and has no numbers whatever the settings say.
+    live: plain,
+    split: { wrapped: false, sideways: true, numbers: "12345", beside: true },
+    restored: plain,
+    source: true,
+  });
+}, 60_000);

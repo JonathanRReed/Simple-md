@@ -672,6 +672,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     settings = s;
     if (!s.autosave) clearTimeout(pane.autosaveTimer);
     if (pane.editor && vimChanged) pane.editor.setVim(s.vim);
+    pane.editor?.setSourceLayout(s.sourceWrap, s.sourceLineNumbers);
     if (remoteChanged && doc.hasDoc) {
       blockEls.delete(docEl);
       blockEls.delete(previewEl);
@@ -714,6 +715,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         mdx: doc.mdx,
         mode: pane.mode,
         vim: settings.vim,
+        sourceWrap: settings.sourceWrap,
+        sourceLineNumbers: settings.sourceLineNumbers,
         host: {
           renderFragment: async (text) => {
             // CodeMirror can mount widgets before its change listener publishes the edit.

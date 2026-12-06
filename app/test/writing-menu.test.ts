@@ -41,6 +41,25 @@ test("native labels come from shared definitions and retain dynamic labels", asy
   expect(items.find(item => item.id === 'check-updates')?.label).toBe('Check for Updates: Up to Date');
 });
 
+test("the View menu offers the two Source layout settings, unchanged by default", async () => {
+  const { buildMenu, TestMenu } = await menuModule();
+  expect([DEFAULT_SETTINGS.sourceWrap, DEFAULT_SETTINGS.sourceLineNumbers]).toEqual([true, false]);
+  for (const settings of [DEFAULT_SETTINGS, { ...DEFAULT_SETTINGS, sourceWrap: false, sourceLineNumbers: true }]) {
+    const patches: object[] = [];
+    buildMenu({ settings: () => settings, mode: () => 'source', changesStatus: () => ({ available: false, reason: 'No file' }),
+      command() {}, patch: (patch: object) => patches.push(patch), hasDocumentPath: () => true, tabPinned: () => false, relativePath: () => false, canReopen: () => true,
+      updateMenu: () => ({ checkLabel: 'Check for Updates', checkEnabled: true, installEnabled: false }) });
+    const view = (TestMenu.current.items as (Item & { type?: string; checked?: boolean; click?: () => void })[]).find(item => item.label === 'View')!;
+    const item = (id: string) => (view.submenu!.items as (Item & { type?: string; checked?: boolean; click?: () => void })[]).find(entry => entry.id === id)!;
+    const wrap = item('source-wrap'), numbers = item('source-line-numbers');
+    expect([wrap.label, wrap.type, wrap.checked]).toEqual(['Wrap Source Lines', 'checkbox', settings.sourceWrap]);
+    expect([numbers.label, numbers.type, numbers.checked]).toEqual(['Source Line Numbers', 'checkbox', settings.sourceLineNumbers]);
+    wrap.click!(); numbers.click!();
+    expect(patches).toEqual([{ sourceWrap: !settings.sourceWrap }, { sourceLineNumbers: !settings.sourceLineNumbers }]);
+  }
+  for (const id of ['source-wrap', 'source-line-numbers']) expect(commandDefinitions.some(command => command.id === id)).toBe(true);
+});
+
 test("writing menu items use the existing document and pane state", async () => {
   const source = await mainSource(), start = source.indexOf('function refreshWritingMenu(): void {');
   const body = source.slice(start, source.indexOf('\n}', start) + 2).replace('(): void', '()');

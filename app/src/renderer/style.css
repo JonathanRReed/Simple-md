@@ -1116,6 +1116,17 @@ code,
   flex: 0 1 auto; margin-inline: auto;
 }
 #stage .cm-editor[data-mode="live"] .cm-content { font-family: var(--writing-font, system-ui, sans-serif); }
+/* Optional Source layout. With both settings at their defaults none of these rules match. */
+.cm-editor .cm-gutters { background: transparent; border: 0; color: var(--muted); font: 0.8em/1.7 var(--mono); user-select: none; }
+/* The same line box as the text, so a number sits on the first line of its paragraph. */
+#stage .cm-editor .cm-gutters { font-size: calc(var(--writing-size, 17px) * var(--zoom) * 0.8); line-height: calc(var(--writing-line-height, 1.65) / 0.8); }
+.cm-editor .cm-lineNumbers .cm-gutterElement { padding: 0 10px 0 16px; min-width: 3ch; font-variant-numeric: tabular-nums; }
+/* Numbers sit beside the text column, so the pair is centred together. */
+#stage .cm-editor[data-line-numbers="true"] .cm-gutters { margin-inline-start: auto; }
+#stage .cm-editor[data-line-numbers="true"] .cm-content { margin-inline-start: 0; padding-inline-start: 8px; }
+/* Unwrapped lines run past the text column and the editor scrolls sideways. */
+#stage .cm-editor[data-wrap="off"] .cm-content { width: auto; max-width: none; flex: 1 0 auto; margin-inline: 0; }
+#stage .cm-editor[data-wrap="off"][data-line-numbers="true"] .cm-gutters { margin-inline-start: 0; }
 #stage .cm-panels { --accent: var(--system-accent); }
 :root[data-reading-style="github"] #stage .prose {
   --prose-font: var(--sans); --measure: 980px;

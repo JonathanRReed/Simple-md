@@ -214,6 +214,9 @@ export function buildMenu(a: MenuActions): void {
             ),
           ),
         },
+        // Source and Side by side show the Markdown text itself. Live always wraps and has no line numbers.
+        { id: "source-wrap", label: "Wrap Source Lines", type: "checkbox", checked: s.sourceWrap, click: () => a.patch({ sourceWrap: !s.sourceWrap }) },
+        { id: "source-line-numbers", label: "Source Line Numbers", type: "checkbox", checked: s.sourceLineNumbers, click: () => a.patch({ sourceLineNumbers: !s.sourceLineNumbers }) },
         { type: "separator" },
         {
           label: "Appearance",

@@ -26,7 +26,7 @@ import { languages } from "@codemirror/language-data";
 import { bracketMatching, ensureSyntaxTree, foldState, syntaxTree, indentOnInput, syntaxHighlighting } from "@codemirror/language";
 import { SearchQuery, getSearchQuery, setSearchQuery, openSearchPanel, search, searchKeymap, findNext, findPrevious, gotoLine } from "@codemirror/search";
 import { Compartment, EditorState, Prec, Transaction } from "@codemirror/state";
-import { EditorView, drawSelection, dropCursor, keymap } from "@codemirror/view";
+import { EditorView, drawSelection, dropCursor, keymap, lineNumbers } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { type EditMode } from "../shared/types.js";
 import { type LiveHost, clearLiveCache, frontmatterExtension, liveExtension } from "./live.js";
@@ -59,6 +59,10 @@ export interface EditorOptions {
   mdx?: MdxResult;
   mode: EditMode;
   host: LiveHost;
+  /** Wrap long lines in Source and Side by side. Default on. Live always wraps. */
+  sourceWrap?: boolean;
+  /** Line numbers in Source and Side by side. Default off. Live never shows them. */
+  sourceLineNumbers?: boolean;
   /** Modal vim key bindings; applies in every edit mode. Default off. */
   vim?: boolean;
   onChange(text: string): void;
@@ -87,6 +91,7 @@ export interface EditorHandle {
   setEditable(editable: boolean): void;
   setMode(mode: EditMode): void;
   setVim(on: boolean): void;
+  setSourceLayout(wrap: boolean, lineNumbers: boolean): void;
   focus(): void;
   refreshLayout(): void;
   format(kind: FormatKind): void;
@@ -120,6 +125,14 @@ const IMAGE_TYPES = /^image\/(png|jpe?g|gif|webp|svg\+xml|avif)$/;
 export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHandle {
   const initial = parseByteText(opts.text);
   const liveSlot = new Compartment();
+  const layoutSlot = new Compartment();
+  let sourceWrap = opts.sourceWrap ?? true, sourceLineNumbers = opts.sourceLineNumbers ?? false;
+  // Live is prose: it always wraps and never has line numbers. A commit message keeps its plain layout.
+  const layoutFor = (m: EditMode) => {
+    const source = m !== "live" && !gitCommit;
+    return [...(source && !sourceWrap ? [] : [EditorView.lineWrapping]), ...(source && sourceLineNumbers ? [lineNumbers()] : []),
+      EditorView.editorAttributes.of({ "data-wrap": source && !sourceWrap ? "off" : "on", "data-line-numbers": String(source && sourceLineNumbers) })];
+  };
   const historySlot = new Compartment();
   const vimSlot = new Compartment();
   const editableSlot = new Compartment();
@@ -171,7 +184,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         ...(retainedMdx ? [mdxSyntax(retainedMdx.ranges)] : opts.mdx ? [mdxSyntax(editorMdxRanges(opts.text, opts.mdx))] : []),
         frontmatterExtension,
         mdxCommentTokens(() => opts.isMdx?.() ?? /\.mdx$/i.test(opts.filename ?? "")),
-        EditorView.lineWrapping,
+        layoutSlot.of(layoutFor(mode)),
         EditorView.contentAttributes.of({ "aria-label": "Document", spellcheck: "true", autocapitalize: "sentences" }),
         spellingScope,
         keymap.of([...closeBracketsKeymap, ...writingDefaultKeymap, ...historyKeymap, ...searchKeymap.filter(binding => binding.key !== "Mod-f" && binding.key !== "Mod-g" && binding.key !== "Mod-Shift-g" && binding.key !== "Mod-Alt-g"), indentWithTab]),
@@ -413,12 +426,18 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     setMode(next) {
       mode = next;
       view.dom.dataset.mode = next;
-      view.dispatch({ effects: liveSlot.reconfigure(liveFor(next, view.state.doc.length, view.viewport)) });
+      view.dispatch({ effects: [liveSlot.reconfigure(liveFor(next, view.state.doc.length, view.viewport)), layoutSlot.reconfigure(layoutFor(next))] });
       view.requestMeasure();
     },
     setVim(on) {
       vimOn = on;
       configureVim(on);
+    },
+    setSourceLayout(wrap, numbers) {
+      if (wrap === sourceWrap && numbers === sourceLineNumbers) return;
+      sourceWrap = wrap; sourceLineNumbers = numbers;
+      view.dispatch({ effects: layoutSlot.reconfigure(layoutFor(mode)) });
+      view.requestMeasure();
     },
     focus: () => view.focus(),
     refreshLayout: () => view.requestMeasure(),
