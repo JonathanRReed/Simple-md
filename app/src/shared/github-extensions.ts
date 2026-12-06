@@ -1,6 +1,8 @@
 import type { MarkdownIt, Token } from "markdown-it";
 import { nameToEmoji } from "gemoji";
 
+export const FOOTNOTE_LABEL_ID = "user-content-footnote-label";
+
 export function githubExtensions(md: MarkdownIt): void {
   md.core.ruler.before("inline", "github_image_paragraphs", (state) => {
     state.tokens = state.tokens.flatMap((token) => {
@@ -16,28 +18,32 @@ export function githubExtensions(md: MarkdownIt): void {
       return [open, inline, new state.Token("paragraph_close", "p", -1)];
     });
   });
-  md.core.ruler.before("inline", "github_table_whitespace", (state) => {
-    let row: number | undefined;
-    let column = 0;
+  // The built-in table rule is first in the paragraph chain. Keep its syntax and
+  // cell limits, then restore spaces while its list and quote offsets are active.
+  const table = md.block.ruler.getRules("paragraph")[0]!;
+  md.block.ruler.at("table", (state, line, endLine, silent) => {
+    const firstToken = state.tokens.length;
+    if (!table(state, line, endLine, silent)) return false;
+    if (silent) return true;
     let cells: string[] = [];
-    let lines: string[] | undefined;
-    for (const token of state.tokens) {
+    let column = 0;
+    for (let i = firstToken; i < state.tokens.length; i++) {
+      const token = state.tokens[i]!;
       if (token.type === "tr_open" && token.map) {
-        row = token.map[0];
-        column = 0;
-        lines ??= state.src.split("\n");
-        const line = lines[row]!.replace(/^[ \t]+|[ \t]+$/g, "");
-        // Match markdown-it's escaped-pipe splitting while retaining Unicode spaces.
-        cells = line.split(/(?<!\\)\|/).map((cell) => cell.replace(/\\\|/g, "|"));
+        const row = token.map[0];
+        const text = state.src.slice(state.bMarks[row]! + state.tShift[row]!, state.eMarks[row]!);
+        const trimmed = text.replace(/^[ \t]+|[ \t]+$/g, "");
+        cells = /[^\S \t]/.test(trimmed) ? trimmed.split(/(?<!\\)\|/).map(cell => cell.replace(/\\\|/g, "|")) : [];
         if (cells[0] === "") cells.shift();
         if (cells.at(-1) === "") cells.pop();
-      } else if (token.type === "tr_close") row = undefined;
-      else if (row !== undefined && token.type === "inline") {
+        column = 0;
+      } else if (token.type === "inline" && cells.length) {
         const cell = (cells[column++] ?? "").replace(/^[ \t]+|[ \t]+$/g, "");
         if (cell.trim() === token.content) token.content = cell;
       }
     }
-  });
+    return true;
+  }, { alt: ["paragraph", "reference"] });
   // Keep markdown-it's delimiter pairing, with distinct markers for one and two tildes.
   md.inline.ruler.at("strikethrough", (state, silent) => {
     if (silent || state.src[state.pos] !== "~") return false;
@@ -85,13 +91,13 @@ export function githubExtensions(md: MarkdownIt): void {
   });
   const image = md.renderer.rules.image!;
   md.renderer.rules.image = (tokens, i, options, env, self) => image(tokens, i, options, env, self).replace(/\n/g, " ");
-  md.renderer.rules.footnote_ref = (tokens, i) => {
+  md.renderer.rules.footnote_ref = (tokens, i, _options, env) => {
     const id = Number(tokens[i]!.meta?.id);
     const subId = Number(tokens[i]!.meta?.subId ?? 0);
     const suffix = subId ? `-${subId + 1}` : "";
-    return `<sup><a href="#user-content-fn-${id + 1}" id="user-content-fnref-${id + 1}${suffix}" data-footnote-ref aria-describedby="user-content-footnote-label">${id + 1}</a></sup>`;
+    return `<sup><a href="#user-content-fn-${id + 1}" id="user-content-fnref-${id + 1}${suffix}" data-footnote-ref aria-describedby="${env?.footnoteLabelId ?? FOOTNOTE_LABEL_ID}">${id + 1}</a></sup>`;
   };
-  md.renderer.rules.footnote_block_open = () => '<section class="footnotes" data-footnotes><h2 class="sr-only" id="user-content-footnote-label">Footnotes</h2>\n<ol>\n';
+  md.renderer.rules.footnote_block_open = (_tokens, _i, _options, env) => `<section class="footnotes" data-footnotes><h2 class="sr-only" id="${env?.footnoteLabelId ?? FOOTNOTE_LABEL_ID}">Footnotes</h2>\n<ol>\n`;
   md.renderer.rules.footnote_open = (tokens, i) => `<li id="user-content-fn-${Number(tokens[i]!.meta?.id) + 1}">`;
   md.renderer.rules.footnote_anchor = (tokens, i) => {
     const id = Number(tokens[i]!.meta?.id);

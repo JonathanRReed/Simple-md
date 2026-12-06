@@ -1,4 +1,4 @@
-import type { MarkdownIt, Token } from "markdown-it";
+import type { MarkdownIt, StateInline, Token } from "markdown-it";
 
 export interface InlineMath { from: number; to: number; source: string; raw: string }
 
@@ -55,6 +55,32 @@ export function githubMath(md: MarkdownIt): void {
     // A fresh macro table prevents definitions from leaking into another equation or document.
     macros: {},
   });
+  const escapedCandidates = new WeakMap<StateInline, Map<number, InlineMath>>();
+  md.inline.ruler.before("escape", "github_escaped_dollar_math", (state, silent) => {
+    if (state.src[state.pos] !== "$") return false;
+    let candidates = escapedCandidates.get(state);
+    if (!candidates) {
+      candidates = new Map();
+      if (state.src.includes("\\$")) {
+        const pattern = /(?<![\\\w$])\$(?![\s$`])(?<tex>(?:[^\\$\n]|\\[^\n])+?)(?<!\s)\$(?![\w$])/g;
+        for (const match of state.src.matchAll(pattern)) {
+          const { index: from, 0: raw, groups } = match;
+          const source = groups!.tex!;
+          if (source.includes("\\$")) candidates.set(from, { from, to: from + raw.length, raw, source });
+        }
+      }
+      escapedCandidates.set(state, candidates);
+    }
+    const match = candidates.get(state.pos);
+    if (!match || match.to > state.posMax) return false;
+    if (!silent) {
+      const token = state.push("github_escaped_math", "math", 0);
+      token.content = match.source;
+      token.markup = match.raw;
+    }
+    state.pos = match.to;
+    return true;
+  });
   md.core.ruler.before("text_join", "github_literal_dollars", (state) => {
     for (const token of state.tokens) for (const child of token.children ?? []) {
       if (child.type === "text_special" && child.markup === "\\$" ) child.type = "github_literal";
@@ -85,6 +111,10 @@ export function githubMath(md: MarkdownIt): void {
       codeDepth = 0;
       for (const token of block.children) {
         if (token.type === "html_inline" && /^<\/?(?:code|pre)\b/i.test(token.content)) codeDepth += token.content.startsWith("</") ? -1 : 1;
+        if (token.type === "github_escaped_math") {
+          token.type = codeDepth ? "text" : "math_inline";
+          if (codeDepth) token.content = md.utils.unescapeAll(token.markup);
+        }
         if (codeDepth || token.type !== "text" || !token.content.includes("$")) { result.push(token); continue; }
         let start = 0;
         for (const match of inlineMath(token.content)) {
