@@ -230,7 +230,7 @@ export function createRenderCore(services: RenderServices = {}) {
   const retainedDocuments = new Map<string, Map<string, CacheEntry>>();
   const MAX_RETAINED_DOCUMENTS = 16;
   const ENTRY_BYTES = 256;
-  const work = { blocksRendered: 0, fingerprintsHashed: 0 };
+  const work = { documentsParsed: 0, blocksRendered: 0, fingerprintsHashed: 0 };
 
   function retainDocument(document: string, next: Map<string, CacheEntry> | undefined): void {
     const previous = retainedDocuments.get(document);
@@ -324,6 +324,7 @@ export function createRenderCore(services: RenderServices = {}) {
       sourceLine = (line) => preview.lineMap[line] ?? preview.endLine;
     }
     services.mark?.("parse-start");
+    work.documentsParsed++;
     const tokens = md.parse(text, env);
     services.mark?.("parse-end");
     services.mark?.("highlight-prepare-start");

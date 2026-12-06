@@ -5,7 +5,7 @@ import { cacheBudget } from "./cache-budget.js";
 import { MAX_CHANGE_BYTES, CHANGE_SIZE_NOTE } from "../shared/change-highlights.js";
 import type { BlockChanges } from "../shared/change-highlights.js";
 import type { RenderedBlock } from "../shared/render-core.js";
-import { createWorkerRenderCore } from "./markdown.js";
+import { renderBlocks } from "./markdown.js";
 
 perfMark("block-changes-module-loaded");
 
@@ -70,26 +70,24 @@ function changeBlocks(blocks: RenderedBlock[], text: string, previous?: Map<stri
   });
 }
 
-perfMark("block-changes-core-start");
-const core = createWorkerRenderCore();
-perfMark("block-changes-core-ready");
+// The worker's own core and the same mode as a preview render. The current text has usually just
+// been rendered, so its side of the comparison is the last result and costs nothing.
 export class BlockChangeCalculator {
   private readonly baselines = new ByteCache<{ text: string; blocks: SourceBlock[]; lists: Map<string, string | undefined> }>(cacheBudget);
-  constructor(private readonly render = core.renderBlocks) {}
+  constructor(private readonly render = renderBlocks) {}
   async calculate(before: string, after: string, filePath: string | null, baselineKey = ""): Promise<BlockChanges> {
     if (Buffer.byteLength(before) > MAX_CHANGE_BYTES || Buffer.byteLength(after) > MAX_CHANGE_BYTES) return { changed: [], deleted: [], note: CHANGE_SIZE_NOTE };
     if (before === after) return { changed: [], deleted: [] };
     const key = `${baselineKey}\0${filePath}`;
     let old = baselineKey ? this.baselines.get(key) : undefined;
     if (!old || old.text !== before) {
-      const rendered = await this.render(before, filePath, false);
+      const rendered = await this.render(before, filePath);
       old = { text: before, blocks: changeBlocks(rendered.blocks, before), lists: listFingerprints(before, rendered.blocks) };
       if (baselineKey) this.baselines.set(key, old, 2 * Buffer.byteLength(before) + 2 * Buffer.byteLength(JSON.stringify([old.blocks, [...old.lists]])));
     }
-    const current = await this.render(after, filePath, false);
+    const current = await this.render(after, filePath);
     return diffSourceBlocks(before, old.blocks, after, changeBlocks(current.blocks, after, old.lists));
   }
 }
-export const releaseChangeDocument = (filePath: string | null) => core.releaseDocument(filePath);
 const calculator = new BlockChangeCalculator();
 export const calculateBlockChanges = (before: string, after: string, filePath: string | null, baselineKey = "") => calculator.calculate(before, after, filePath, baselineKey);

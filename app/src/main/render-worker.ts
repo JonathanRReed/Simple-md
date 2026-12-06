@@ -38,7 +38,6 @@ export type RenderResponse =
   | { id: number; kind: "warmup" }
   | { id: number; kind: "error"; message: string };
 
-let changes: typeof import("./block-changes.js") | undefined;
 let countProse: ReturnType<typeof import("../shared/prose-count.js").createProseCountCache> | undefined;
 const port = parentPort;
 if (!port) throw new Error("The render worker requires a parent port");
@@ -63,8 +62,8 @@ port.on("message", async (request: RenderRequest) => {
         break;
       }
       case "changes": {
-        changes ??= await import("./block-changes.js");
-        response = { id: request.id, kind: "changes", value: await changes.calculateBlockChanges(request.before, request.text, request.filePath, request.baselineKey) };
+        const { calculateBlockChanges } = await import("./block-changes.js");
+        response = { id: request.id, kind: "changes", value: await calculateBlockChanges(request.before, request.text, request.filePath, request.baselineKey) };
         break;
       }
       case "stream-start":
@@ -100,7 +99,6 @@ port.on("message", async (request: RenderRequest) => {
         if (incremental?.filePath === request.filePath) incremental = undefined;
         streams.release(request.filePath);
         releaseDocument(request.filePath);
-        changes?.releaseChangeDocument(request.filePath);
         response = { id: request.id, kind: "release" };
         break;
       case "warmup":
