@@ -84,7 +84,10 @@ test("an unchanged render does no block or highlight work and one edit renders o
   // Another document in between, so the next render cannot simply return the last result:
   // it parses again and must find every block retained.
   await renderBlocks("# Other\n", "/tmp/render-work/other.md");
+  const fingerprints = renderWork().fingerprintsHashed;
   expect(await work(() => renderBlocks(text, file))).toEqual({ blocksRendered: 0, fencesHighlighted: 0 });
+  // Fingerprints stay with the cached blocks. They are not hashed again for an unchanged block.
+  expect(renderWork().fingerprintsHashed).toBe(fingerprints);
   expect(await work(() => renderBlocks(text.replace("## Section 3000", "## Section 3000 edited"), file))).toEqual({ blocksRendered: 1, fencesHighlighted: 0 });
   expect(await work(() => renderBlocks(text, file))).toEqual({ blocksRendered: 0, fencesHighlighted: 0 });
   releaseDocument(file);

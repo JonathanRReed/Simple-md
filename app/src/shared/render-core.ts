@@ -221,7 +221,8 @@ export function createRenderCore(services: RenderServices = {}) {
   // Cache resolved tokens, since document context changes heading ids, references and footnotes.
   const cacheBudget = services.cacheBudget ?? new CacheBudget();
   const blockCache = new ByteCache<CacheEntry>(cacheBudget);
-  type CacheEntry = { rendered: RenderedHtml; bytes: number };
+  // The fingerprint covers the URL context, so it is kept with the context it was computed for.
+  type CacheEntry = { rendered: RenderedHtml; bytes: number; htmlBytes: number; fingerprint?: string; fingerprintUrls?: string };
   // A sequential re-render of a document larger than the evictable budget would evict each
   // block just before it is needed. The last completed render of each open document is
   // therefore held here, counted as retained bytes, until the document is released.
@@ -229,7 +230,7 @@ export function createRenderCore(services: RenderServices = {}) {
   const retainedDocuments = new Map<string, Map<string, CacheEntry>>();
   const MAX_RETAINED_DOCUMENTS = 16;
   const ENTRY_BYTES = 256;
-  const work = { blocksRendered: 0 };
+  const work = { blocksRendered: 0, fingerprintsHashed: 0 };
 
   function retainDocument(document: string, next: Map<string, CacheEntry> | undefined): void {
     const previous = retainedDocuments.get(document);
@@ -350,12 +351,14 @@ export function createRenderCore(services: RenderServices = {}) {
     const result = (): RenderedBlocks => ({ ...(mdx ? { mdx } : {}), title, blocks });
     const seenKeys = new Map<string, number>();
     const next = new Map<string, CacheEntry>();
+    // Parsing is over, so the URL context no longer changes during this render.
+    const urlsJson = JSON.stringify(env.urls);
     if (raw !== undefined) {
       const html = await renderFrontmatter(raw);
-      blocks.push({ key: "fm" + hash(raw), fingerprint: hash(html + JSON.stringify(env.urls)), html, urls: env.urls, sourceRange: [0, offset] });
+      blocks.push({ key: "fm" + hash(raw), fingerprint: hash(html + urlsJson), html, urls: env.urls, sourceRange: [0, offset] });
     }
     for (const group of balancedGroups) {
-      const key = hash(JSON.stringify(tokenState(group)) + (hasAuthor(group) ? JSON.stringify(env.urls) : ""));
+      const key = hash(JSON.stringify(tokenState(group)) + (hasAuthor(group) ? urlsJson : ""));
       // Only a fence renders differently with highlighting on. Every other block is shared
       // between the readable pass and the highlighted pass of the same document.
       const cacheKey = group.some((token) => token.type === "fence") ? `${highlighted ? "highlight" : "plain"}:${key}` : key;
@@ -365,11 +368,17 @@ export function createRenderCore(services: RenderServices = {}) {
         work.blocksRendered++;
         const fresh: RenderedHtml = { html, urls: env.urls };
         if (hasAuthor(group)) fresh.content = planSequence(group, env, false);
-        const bytes = byteLength(key) + byteLength(fresh.html) + (fresh.content ? byteLength(JSON.stringify(fresh.content)) : 0);
-        entry = { rendered: fresh, bytes: 2 * bytes };
+        const htmlBytes = byteLength(fresh.html);
+        const bytes = byteLength(key) + htmlBytes + (fresh.content ? byteLength(JSON.stringify(fresh.content)) : 0);
+        entry = { rendered: fresh, bytes: 2 * bytes, htmlBytes };
       }
       next.set(cacheKey, entry);
       const rendered = entry.rendered;
+      if (entry.fingerprint === undefined || entry.fingerprintUrls !== urlsJson) {
+        entry.fingerprint = hash(rendered.html + (rendered.content ? JSON.stringify(rendered.content) : "") + urlsJson);
+        work.fingerprintsHashed++;
+        entry.fingerprintUrls = urlsJson;
+      }
       const seen = seenKeys.get(key) ?? 0;
       seenKeys.set(key, seen + 1);
       let firstLine = Infinity;
@@ -380,10 +389,10 @@ export function createRenderCore(services: RenderServices = {}) {
         if (token.map[1] > lastLine) lastLine = token.map[1];
       }
       const sourceRange: [number, number] = firstLine !== Infinity ? [offset + sourceLine(firstLine), offset + sourceLine(lastLine)] : [offset + lineCount - 1, offset + lineCount - 1];
-      blocks.push({ key: seen ? `${key}~${seen}` : key, fingerprint: hash(rendered.html + (rendered.content ? JSON.stringify(rendered.content) : "") + JSON.stringify(env.urls)), ...rendered, urls: env.urls, sourceRange,
+      blocks.push({ key: seen ? `${key}~${seen}` : key, fingerprint: entry.fingerprint, ...rendered, urls: env.urls, sourceRange,
         ...(group.some(token => token.type === "list_item_open") ? { itemRanges: group.flatMap(token => token.type === "list_item_open" && token.map ? [[offset + sourceLine(token.map[0]), offset + sourceLine(token.map[1])] satisfies [number, number]] : []) } : {}),
       });
-      batchBytes += byteLength(rendered.html);
+      batchBytes += entry.htmlBytes;
       if (batchBytes >= 64 * 1024) {
         yield result();
         blocks = [];
@@ -393,7 +402,7 @@ export function createRenderCore(services: RenderServices = {}) {
     }
     if (mdx?.error) {
       const html = `<div class="mdx-error"><span class="mdx-label">Incomplete MDX</span><pre>${escapeHtml(src.slice(mdx.error.start, mdx.error.end))}</pre></div>`;
-      blocks.push({ key: "mdx-error" + hash(html), fingerprint: hash(html + JSON.stringify(env.urls)), html, urls: env.urls, sourceRange: [mdx.error.startLine - 1, mdx.error.endLine] });
+      blocks.push({ key: "mdx-error" + hash(html), fingerprint: hash(html + urlsJson), html, urls: env.urls, sourceRange: [mdx.error.startLine - 1, mdx.error.endLine] });
     }
     services.mark?.("html-serialize-end");
     retainDocument(filePath ?? "", next);

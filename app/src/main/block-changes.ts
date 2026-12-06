@@ -1,5 +1,5 @@
 import { perfMark } from "./perf.js";
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
 import { ByteCache } from "../shared/byte-cache.js";
 import { cacheBudget } from "./cache-budget.js";
 import { MAX_CHANGE_BYTES, CHANGE_SIZE_NOTE } from "../shared/change-highlights.js";
@@ -13,7 +13,7 @@ type SourceBlock = Pick<RenderedBlock, "sourceRange" | "fingerprint">;
 
 function fingerprints(text: string, blocks: SourceBlock[]): string[] {
   const lines = text.replace(/^\uFEFF/, "").split(/\r\n|[\r\n]/);
-  return blocks.map(block => createHash("sha256").update(lines.slice(...block.sourceRange).join("\n")).update("\0").update(block.fingerprint ?? "").digest("hex"));
+  return blocks.map(block => hash("sha256", lines.slice(...block.sourceRange).join("\n") + "\0" + (block.fingerprint ?? ""), "hex"));
 }
 
 /** Occurrence matching plus an increasing subsequence avoids a quadratic LCS table. */

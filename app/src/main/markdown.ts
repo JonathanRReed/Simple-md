@@ -1,6 +1,6 @@
 import { cacheBudget } from "./cache-budget.js";
 import { ByteCache } from "../shared/byte-cache.js";
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
 import { perfMark } from "./perf.js";
 import { urlContext } from "./document-urls.js";
 import type { Token } from "markdown-it";
@@ -78,7 +78,8 @@ function highlight(code: string, lang: string): string {
 export const createWorkerRenderCore = () => createRenderCore({
   cacheBudget,
   prepareHighlighting,
-  hash: (text) => createHash("sha256").update(text).digest("hex"),
+  // One call per block. It returns the same digest as a createHash chain at less than half the cost.
+  hash: (text) => hash("sha256", text, "hex"),
   highlight: (code, lang) => highlighter?.getLoadedLanguages().includes(lang) ? highlight(code, lang) : "",
   urls: urlContext,
   mark: perfMark,
@@ -87,7 +88,7 @@ export const createWorkerRenderCore = () => createRenderCore({
 const core = createWorkerRenderCore();
 export const { renderBlocks, renderBlockBatches, renderMarkdown, renderFragment, releaseDocument } = core;
 /** Deterministic work counts for the shared worker core. Tests and the bench read them. */
-export const renderWork = () => ({ blocksRendered: core.work.blocksRendered, fencesHighlighted });
+export const renderWork = () => ({ ...core.work, fencesHighlighted });
 export type { RenderedBlocks, RenderedDoc, RenderedBlock } from "../shared/render-core.js";
 
 export { urlContext } from "./document-urls.js";
