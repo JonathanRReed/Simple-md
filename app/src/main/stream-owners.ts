@@ -32,6 +32,19 @@ export class StreamOwners {
     return live.stream;
   }
 
+  /**
+   * Gives a stream opened before its window existed to the window that shows it. False when the
+   * stream ended, was replaced, or already has an owner. Until then nobody can continue it.
+   */
+  adopt(token: number, owner: StreamOwner): boolean {
+    if (this.live?.token !== token || this.live.owner) return false;
+    this.live.owner = owner;
+    return true;
+  }
+
+  /** The stream was opened for a document that was never shown. */
+  abandon(token: number): void { if (this.live?.token === token) this.live = undefined; }
+
   /** The worker reported the end of this stream. */
   finish(stream: number): void { if (this.live?.stream === stream) this.live = undefined; }
 

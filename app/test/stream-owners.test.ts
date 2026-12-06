@@ -65,6 +65,39 @@ test("a stream opened without an owner is continued without one", () => {
   expect(owners.claim(token)).toBe(1);
 });
 
+test("a stream opened before its window exists waits for the window that adopts it", () => {
+  const owners = new StreamOwners();
+  // The launch document starts rendering before any window exists, so its stream has no owner yet.
+  const token = owners.open(1);
+  expect(owners.adopt(token + 1, owner(windowA, 1))).toBe(false);
+  expect(owners.adopt(token, owner(windowA, 1, 2))).toBe(true);
+  // From then on it is an ordinary owned stream: one owner, and no second adoption.
+  expect(owners.adopt(token, owner(windowB, 1, 2))).toBe(false);
+  expect(() => owners.claim(token, owner(windowB, 1, 2))).toThrow("belongs to another document");
+  expect(() => owners.claim(token)).toThrow("belongs to another document");
+  expect(owners.claim(token, owner(windowA, 1, 2))).toBe(1);
+  // A stream that already has an owner is never handed to another one.
+  const owned = owners.open(2, owner(windowA, 3));
+  expect(owners.adopt(owned, owner(windowB, 3))).toBe(false);
+  expect(owners.claim(owned, owner(windowA, 3))).toBe(2);
+});
+
+test("a prepared stream that no document took is abandoned, and a replaced one cannot be adopted", () => {
+  const owners = new StreamOwners();
+  const unused = owners.open(1);
+  owners.abandon(unused + 1);
+  expect(owners.stream).toBe(1);
+  owners.abandon(unused);
+  expect(owners.stream).toBeUndefined();
+  expect(owners.adopt(unused, owner(windowA, 1))).toBe(false);
+  // Another document started a stream first: the prepared one is gone and its open renders again.
+  const prepared = owners.open(2);
+  const other = owners.open(3, owner(windowB, 5));
+  expect(owners.adopt(prepared, owner(windowA, 1))).toBe(false);
+  owners.abandon(prepared);
+  expect(owners.claim(other, owner(windowB, 5))).toBe(3);
+});
+
 test("main names the sending window, the document and its revision for every stream call", () => {
   const main = fs.readFileSync(path.resolve(import.meta.dir, "../src/main/main.ts"), "utf8");
   // The wrappers main imports require an owner, so the type check covers each call. These are the values it passes.
@@ -72,6 +105,10 @@ test("main names the sending window, the document and its revision for every str
   expect(main).toContain("return nextBlocks(stream, { sender: context().win.webContents.id, documentId: doc.documentId, revisionId: doc.revisionId });");
   expect(main.match(/startBlocks\(text, file, owner[,)]/g)).toHaveLength(2);
   expect(main.match(/startBlocks\(/g)).toHaveLength(2);
+  // The one stream started with no owner is the launch document's, and its window adopts it before sending it on.
+  expect(main.match(/, \(\) => undefined,/g)).toHaveLength(1);
+  expect(main).toContain("return renderFromDisk(file, read.text, intent, () => undefined, read.stat);");
+  expect(main).toContain("if (rendered && (rendered.stream === undefined || adoptStream(rendered.stream, owner()))) return rendered;");
   // A document that leaves the registry or moves to another window loses its stream.
   expect(main).toContain("new DocumentRegistry(id => { cliWaiters.closed(id); releaseStream(id); })");
   expect(main).toMatch(/origin\.layout\.remove\(doc\.documentId\);\n\s*releaseStream\(doc\.documentId\);/);

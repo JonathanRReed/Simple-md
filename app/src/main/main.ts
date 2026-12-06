@@ -59,13 +59,15 @@ import type {
   Settings,
   SaveResult,
 } from "../shared/types.js";
-import { ENCODING_NOTICE, isMarkdown, readDocument, saveImageNextTo, unchangedSince } from "./files.js";
+import { ENCODING_NOTICE, isMarkdown, readDocument, readDocumentSync, saveImageNextTo, unchangedSince } from "./files.js";
 import { DocumentQueue, openPreparedDocument, quitAfterSettle, settleDocument, saveChangesPrompt, canOpenWindow, settleAllWindows as settleWindows, releaseQuitWindows as releaseWindows, prepareQuit as cleanupForQuit } from "./lifecycle.js";
 import { writeConflictCopy } from "./conflict-copy.js";
 import { captureExportSource, checkExportDestination, saveDocumentExport, suggestExportName, writeExportAtomic, type ExportSource } from "./export-write.js";
 import { runDriver } from "./driver.js";
 import { perfMark } from "./perf.js";
-import { blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, releaseStream, renderBlocks, renderFragment } from "./render-client.js";
+import { abandonStream, adoptStream, blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, releaseStream, renderBlocks, renderFragment } from "./render-client.js";
+import type { StreamOwner } from "./stream-owners.js";
+import { LaunchPrefetch } from "./launch-prefetch.js";
 import { getCachedRender, setCachedRender } from "./render-cache.js";
 import { buildMenu } from "./menu.js";
 import { configEntries } from "../shared/config-schema.js";
@@ -504,7 +506,56 @@ async function settle(current = currentSession(), host = context(), preserve: "m
 
 // ───────── documents ─────────
 
-async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.text, intent = doc.intent, host = context()): Promise<DocPayload> {
+type DiskRender = Pick<DocPayload, "title" | "blocks" | "mdx" | "stream">;
+
+/**
+ * Renders a file as it was just read: from the disk cache when it holds this version, otherwise
+ * in the worker. A caller that already holds the file's stat is not made to wait for one, so the
+ * render is on its way to the worker before this function first yields.
+ */
+async function renderFromDisk(file: string, text: string, intent: OpenIntent, owner: () => StreamOwner | undefined, known?: fs.Stats | null): Promise<DiskRender> {
+  const isMdx = path.extname(file).toLowerCase() === ".mdx";
+  if (isMdx) return intent === "read" ? startBlocks(text, file, owner) : renderBlocks(text, file, isMdx);
+  const stat = known !== undefined ? known : await fs.promises.stat(file).catch(() => null);
+  perfMark("read-and-hash-start", { path: file });
+  const hit = stat && getCachedRender(file, stat.mtimeMs, stat.size, text);
+  perfMark("read-and-hash-end", { path: file, diskRenderCache: hit ? "hit" : "miss" });
+  if (hit) return hit;
+  let title = "";
+  // A Read open streams its render, so the cache entry is written when the stream completes.
+  const rendered = await (intent === "read" ? startBlocks(text, file, owner, stat ? complete => setCachedRender(file, stat.mtimeMs, stat.size, title, complete, text) : undefined) : renderBlocks(text, file, isMdx));
+  title = rendered.title;
+  if (stat && rendered.stream === undefined) setCachedRender(file, stat.mtimeMs, stat.size, title, rendered.blocks, text);
+  return rendered;
+}
+
+// The first document of a launch is read here and its render sent to the worker while the window is still being made.
+const LAUNCH_PREFETCH_BYTES = 4 * 1024 * 1024;
+const launchPrefetch = new LaunchPrefetch(
+  (file: string) => readDocumentSync(file, LAUNCH_PREFETCH_BYTES),
+  (file, read, intent) => {
+    perfMark("launch-prefetch", { path: file });
+    // The test payloadFor makes: an editing open outside Side by side shows the source and renders nothing.
+    if (!read.readOnlyReason && intent === "edit" && settings.mode !== "split") return undefined;
+    return renderFromDisk(file, read.text, intent, () => undefined, read.stat);
+  },
+);
+const launchIntent = (file: string): OpenIntent => testProfile && process.env.SMD_INTENT === "edit" ? "edit" : fileOpenIntent(file);
+function prefetchLaunchFile(file: string): void {
+  // SMD_LAUNCH_PREFETCH=0 measures a launch without it. Test profiles only.
+  if (testProfile && process.env.SMD_LAUNCH_PREFETCH === "0") return;
+  if (isMarkdown(file) || opensInSource(file)) launchPrefetch.offer(path.resolve(file), launchIntent(file));
+}
+
+/** A render started before the window existed belongs to nobody. This window takes it, or renders again when its stream is gone. */
+async function claimEarlyRender(early: Promise<DiskRender>, doc: DocumentSession, file: string, intent: OpenIntent, host: WindowContext): Promise<DiskRender> {
+  const owner = () => ({ sender: host.win.webContents.id, documentId: doc.documentId, revisionId: doc.revisionId });
+  const rendered = await early.catch(() => undefined);
+  if (rendered && (rendered.stream === undefined || adoptStream(rendered.stream, owner()))) return rendered;
+  return renderFromDisk(file, doc.text, intent, owner);
+}
+
+async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.text, intent = doc.intent, host = context(), early?: Promise<DiskRender>): Promise<DocPayload> {
   const file = doc.path;
   const readOnlyReason = doc.readOnlyReason;
   let stream: number | undefined;
@@ -518,20 +569,10 @@ async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.tex
     title = doc.name;
     blocks = [];
     if (isMdx) mdx = await mdxRanges(text);
-  } else if (file && fromDisk && path.extname(file).toLowerCase() !== ".mdx") {
-    const stat = await fs.promises.stat(file).catch(() => null);
-    perfMark("read-and-hash-start", { path: file });
-    const hit = stat && getCachedRender(file, stat.mtimeMs, stat.size, text);
-    perfMark("read-and-hash-end", { path: file, diskRenderCache: hit ? "hit" : "miss" });
-    if (hit) {
-      ({ title, blocks } = hit);
-    } else {
-      // A Read open streams its render, so the cache entry is written when the stream completes.
-      ({ title, blocks, mdx, stream } = await (intent === "read" && fromDisk ? startBlocks(text, file, owner, stat ? complete => setCachedRender(file, stat.mtimeMs, stat.size, title, complete, text) : undefined) : renderBlocks(text, file, isMdx)));
-      if (stat && stream === undefined) setCachedRender(file, stat.mtimeMs, stat.size, title, blocks, text);
-    }
+  } else if (file && fromDisk) {
+    ({ title, blocks, mdx, stream } = await (early ?? renderFromDisk(file, text, intent, owner)));
   } else {
-    ({ title, blocks, mdx, stream } = await (intent === "read" && fromDisk ? startBlocks(text, file, owner) : renderBlocks(text, file, isMdx)));
+    ({ title, blocks, mdx, stream } = await renderBlocks(text, file, isMdx));
   }
   return {
     documentId: doc.documentId,
@@ -658,13 +699,15 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
     return await openPreparedDocument({
       prepare: async () => {
         invalidateUrlContext(path.dirname(abs));
+        // The file named at launch was read, and its render started, before the window existed.
+        const early = cli || replaced !== undefined ? undefined : launchPrefetch.take(abs, intent);
         perfMark("read-start", { path: abs });
-        const { text, readOnlyReason, signature } = await readDocument(abs);
+        const { text, readOnlyReason, signature } = early?.read ?? await readDocument(abs);
         if (cli && readOnlyReason === ENCODING_NOTICE) throw new Error(ENCODING_NOTICE);
         perfMark("read-end", { path: abs });
         prepared = registry.create(abs, text, intent, readOnlyReason);
         prepared.diskSignature = signature;
-        return payloadFor(prepared, true, prepared.text, intent, host);
+        return payloadFor(prepared, true, prepared.text, intent, host, early?.render && claimEarlyRender(early.render, prepared, abs, intent, host));
       },
       transition: operation => transition(operation, host),
       settle: () => replaced !== undefined ? settle(registry.get(replaced), host) : Promise.resolve(true),
@@ -1575,8 +1618,10 @@ async function prepareQuit(): Promise<void> {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  const pendingOpens = new OpenRequests(file => openFile(file, testProfile && process.env.SMD_INTENT === "edit" ? "edit" : fileOpenIntent(file)));
-  pendingOpens.add(fileArgs(process.argv));
+  const pendingOpens = new OpenRequests(file => openFile(file, launchIntent(file)));
+  const launchFiles = fileArgs(process.argv);
+  pendingOpens.add(launchFiles);
+  if (launchFiles[0]) prefetchLaunchFile(launchFiles[0]);
   let pendingUrl = process.argv.find(arg => arg.startsWith("simplemd:"));
   let cliReady = false;
   app.on("open-url", (event, value) => { event.preventDefault(); if (cliReady) void openUrl(value); else pendingUrl = value; });
@@ -1593,6 +1638,8 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on("open-file", (e, file) => {
     e.preventDefault();
+    // Finder names the document before the app is ready. The first one starts rendering now.
+    if (!app.isReady() && !pendingOpens.size) prefetchLaunchFile(file);
     pendingOpens.add([file]);
   });
   let quitRequest: Promise<boolean> | undefined;
@@ -1658,6 +1705,8 @@ if (!app.requestSingleInstanceLock()) {
       }
     }
     await pendingOpens.start();
+    // A prepared document that no open took leaves a stream nobody may continue.
+    void launchPrefetch.discard()?.then(rendered => { if (rendered.stream !== undefined) abandonStream(rendered.stream); }, () => {});
     createTray();
     refreshMenus();
     trace("tray-ready");
