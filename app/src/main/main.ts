@@ -64,7 +64,6 @@ import { ENCODING_NOTICE, isMarkdown, readDocument, readDocumentSync, saveImageN
 import { DocumentQueue, openPreparedDocument, quitAfterSettle, settleDocument, saveChangesPrompt, canOpenWindow, settleAllWindows as settleWindows, releaseQuitWindows as releaseWindows, prepareQuit as cleanupForQuit } from "./lifecycle.js";
 import { writeConflictCopy } from "./conflict-copy.js";
 import { captureExportSource, checkExportDestination, saveDocumentExport, suggestExportName, writeExportAtomic, type ExportSource } from "./export-write.js";
-import { runDriver } from "./driver.js";
 import { perfMark } from "./perf.js";
 import { abandonStream, adoptStream, blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, releaseStream, renderBlocks, renderFragment } from "./render-client.js";
 import type { StreamOwner } from "./stream-owners.js";
@@ -1827,6 +1826,8 @@ if (!app.requestSingleInstanceLock()) {
     if (drive && !app.isPackaged) {
       try {
         await context().loaded;
+        // The test driver never loads in an installed app.
+        const { runDriver } = await import("./driver.js");
         const outcome = await runDriver(context().win, drive, async (target) => {
           const flushed = await requestFlush();
           const doc = flushed && registry.get(flushed.documentId);

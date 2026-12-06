@@ -57,3 +57,17 @@ test("the editor module is preloaded after the first readable paint, never at bo
   expect(app).toContain("requestIdleCallback(load, { timeout: 2000 })");
   expect(app).not.toMatch(/setTimeout\(\(\) => void import\("\.\/editor\.js"\), 0\)/);
 });
+
+test("a launch that names a document does not ask the system whether it is a login launch", () => {
+  const ready = at("void app.whenReady().then(");
+  const decision = at("const backgroundLaunch = !pendingOpens.size && (", ready);
+  // The query sits behind the check for a named document, and the window is shown whenever one was named.
+  expect(at("app.getLoginItemSettings().wasOpenedAtLogin));", decision)).toBeGreaterThan(decision);
+  expect(main.match(/getLoginItemSettings\(\)\.wasOpenedAtLogin/g)).toHaveLength(1);
+  expect(at("if (!backgroundLaunch) reveal();", decision)).toBeGreaterThan(decision);
+});
+
+test("the test driver is not part of the bundle an installed app starts with", () => {
+  expect(main).not.toMatch(/^import .*driver\.js";$/m);
+  expect(main).toContain('const { runDriver } = await import("./driver.js");');
+});

@@ -307,7 +307,6 @@ export class RenderClient {
 const client = new RenderClient();
 export const renderBlocks = (text: string, filePath: string | null, mdx?: boolean) => client.renderBlocks(text, filePath, mdx);
 export const renderFragment = (text: string, baseDir: string | undefined) => client.renderFragment(text, baseDir);
-export const prefetchBlocks = (text: string, filePath: string | null) => client.prefetchBlocks(text, filePath);
 export const disposeRenderer = (): Promise<void> => client.dispose();
 export const releaseRender = (filePath: string | null): void => { void client.release(filePath).catch(() => {}); };
 
