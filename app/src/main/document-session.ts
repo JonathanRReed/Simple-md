@@ -56,6 +56,7 @@ export class DocumentSession {
   readonly saves = new DocumentQueue();
   suggestedFolder?: string;
   draftPath?: string;
+  logicalPath?: string;
   revisionId = makeRevisionId(0);
   baselinePath?: string;
   baseline: ChangeBaseline | null = null;
@@ -99,7 +100,7 @@ export class DocumentSession {
     this.gitStatus = path ? { available: true, active: false } : { available: false, reason: "Save the file in a Git repository first." };
   }
 
-  get name(): string { return this.path ? path.basename(this.path) : this.displayName; }
+  get name(): string { return this.path ? path.basename(this.logicalPath ?? this.path) : this.displayName; }
   get baseUrl(): string | null { return this.path ? pathToFileURL(path.dirname(this.path)).href.replace(/\/?$/, "/") : null; }
   get encoding(): "utf8" | "unsupported" { return this.readOnlyReason === ENCODING_NOTICE ? "unsupported" : "utf8"; }
   get lineEndings() {
@@ -369,6 +370,7 @@ export class DocumentSession {
     }
     const moved = target !== this.path;
     if (moved) {
+      this.logicalPath = undefined;
       this.markSeen();
       this.gitStatus = { available: true, active: false };
     }
@@ -396,6 +398,7 @@ export class DocumentSession {
       try {
         await moveDocumentFile(previous, target, this.text, expected);
         this.path = target;
+        this.logicalPath = undefined;
         return { moved: true, documentId: this.documentId, revisionId: this.revisionId, path: target, name: this.name, baseUrl: this.baseUrl!, text: this.text };
       } finally { if (this.onDiskChanged) this.watch(this.onDiskChanged); }
     });

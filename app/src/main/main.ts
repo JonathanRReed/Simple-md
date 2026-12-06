@@ -730,13 +730,13 @@ function reveal(host = context()): void {
   host.win.focus();
 }
 
-function openFile(file: string | undefined, intent: OpenIntent, inPlace = false, documentId?: DocumentId, origin = context(), location?: import("../shared/types.js").DocumentLocation): Promise<boolean> {
+function openFile(file: string | undefined, intent: OpenIntent, inPlace = false, documentId?: DocumentId, origin = context(), location?: import("../shared/types.js").DocumentLocation, logicalPath?: string): Promise<boolean> {
   if (!context() || context().win.isDestroyed()) createDocumentWindow();
   const host = inPlace ? origin : frontmost;
-  return windowScope.run(host, () => documents.run(() => openCurrentFile(file, intent, inPlace, documentId, host, false, opensInSource(file ?? ""), undefined, false, location)));
+  return windowScope.run(host, () => documents.run(() => openCurrentFile(file, intent, inPlace, documentId, host, false, opensInSource(file ?? ""), undefined, false, location, logicalPath)));
 }
 
-async function openCurrentFile(file: string | undefined, intent: OpenIntent, inPlace = false, documentId?: DocumentId, host = context(), cli = false, forceSource = opensInSource(file ?? ""), quickly?: { otherPane: boolean }, restoringPins = false, location?: import("../shared/types.js").DocumentLocation): Promise<boolean> {
+async function openCurrentFile(file: string | undefined, intent: OpenIntent, inPlace = false, documentId?: DocumentId, host = context(), cli = false, forceSource = opensInSource(file ?? ""), quickly?: { otherPane: boolean }, restoringPins = false, location?: import("../shared/types.js").DocumentLocation, logicalPath?: string): Promise<boolean> {
   if (!file) {
     reveal(host);
     return true;
@@ -768,7 +768,7 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
   }
   if (!quickly && !restoringPins && !inPlace && settings.openIn === "window" && host.layout.state.tabs.length) {
     const host = createDocumentWindow();
-    return windowScope.run(host, () => openCurrentFile(abs, intent, false, undefined, host, cli, forceSource, undefined, restoringPins, location));
+    return windowScope.run(host, () => openCurrentFile(abs, intent, false, undefined, host, cli, forceSource, undefined, restoringPins, location, logicalPath));
   }
   const replaced = inPlace ? documentId ?? host.mainPane.documentId : undefined;
   perfMark("file-open-arrival", { path: abs });
@@ -784,6 +784,7 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
         if (cli && readOnlyReason === ENCODING_NOTICE) throw new Error(ENCODING_NOTICE);
         perfMark("read-end", { path: abs });
         prepared = registry.create(abs, text, intent, readOnlyReason);
+        prepared.logicalPath = logicalPath;
         prepared.diskSignature = signature;
         return payloadFor(prepared, true, prepared.text, intent, host, early?.render && claimEarlyRender(early.render, prepared, abs, intent, host));
       },
@@ -800,6 +801,7 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
         }
         if (prepared) registry.remove(prepared.documentId);
         prepared = registry.create(abs, latest.text, intent, latest.readOnlyReason);
+        prepared.logicalPath = logicalPath;
         prepared.diskSignature = latest.signature;
         return payloadFor(prepared, true, prepared.text, intent, host);
       },
@@ -943,7 +945,7 @@ async function renameMove(doc: DocumentSession): Promise<void> {
 function openLink(href: string, intent: OpenIntent = "edit", newTab = false, current = currentSession(), host = context()): Promise<boolean> {
   return openDocumentLink(href, intent, newTab, current, {
     external: url => shell.openExternal(url),
-    open: (file, intent, inPlace, id, location) => openFile(file, intent, inPlace, id, host, location),
+    open: (file, intent, inPlace, id, location, logicalPath) => openFile(file, intent, inPlace, id, host, location, logicalPath),
   });
 }
 
