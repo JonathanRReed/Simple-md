@@ -69,3 +69,27 @@ test("a signature follows every kind of change and is withheld for coarse timest
   expect(fileSignature({ ...coarse, mtimeMs: 1_700_000_000_000.25 } as fs.Stats)).toBe("1:2:3:1700000000000.25:1700000001000");
   expect(fileSignature(null)).toBeUndefined();
 });
+
+test("opening a document reads its file once: the refresh and the first watcher look use stat", async () => {
+  const { DocumentRegistry } = await import("../src/main/document-registry");
+  const file = await fixture("# Title\n\ntext\n");
+  await Bun.sleep(30);
+  const registry = new DocumentRegistry();
+  try {
+    // The same steps as an open: read, register, refresh before showing, then watch.
+    const { result, opens } = await countReads(file, async () => {
+      const first = await readDocument(file);
+      const doc = registry.create(file, first.text, "read", first.readOnlyReason);
+      doc.diskSignature = first.signature;
+      const refreshed = await unchangedSince(file, doc.diskSignature);
+      const changes: unknown[] = [];
+      doc.watch(change => changes.push(change), () => ({ close() {}, follow() {} }));
+      await doc.checked();
+      return { signed: first.signature !== undefined, refreshed, changes };
+    });
+    if (!result.signed) return; // Whole-millisecond timestamps: every step reads, as before.
+    expect(result.refreshed).toBe(true);
+    expect(result.changes).toEqual([]);
+    expect(opens).toBe(1);
+  } finally { registry.dispose(); }
+});

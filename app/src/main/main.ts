@@ -59,7 +59,7 @@ import type {
   Settings,
   SaveResult,
 } from "../shared/types.js";
-import { ENCODING_NOTICE, isMarkdown, readDocument, saveImageNextTo } from "./files.js";
+import { ENCODING_NOTICE, isMarkdown, readDocument, saveImageNextTo, unchangedSince } from "./files.js";
 import { DocumentQueue, openPreparedDocument, quitAfterSettle, settleDocument, saveChangesPrompt, canOpenWindow, settleAllWindows as settleWindows, releaseQuitWindows as releaseWindows, prepareQuit as cleanupForQuit } from "./lifecycle.js";
 import { writeConflictCopy } from "./conflict-copy.js";
 import { checkExportDestination, writeExportAtomic } from "./export-write.js";
@@ -655,20 +655,27 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
       prepare: async () => {
         invalidateUrlContext(path.dirname(abs));
         perfMark("read-start", { path: abs });
-        const { text, readOnlyReason } = await readDocument(abs);
+        const { text, readOnlyReason, signature } = await readDocument(abs);
         if (cli && readOnlyReason === ENCODING_NOTICE) throw new Error(ENCODING_NOTICE);
         perfMark("read-end", { path: abs });
         prepared = registry.create(abs, text, intent, readOnlyReason);
+        prepared.diskSignature = signature;
         return payloadFor(prepared, true, prepared.text, intent, host);
       },
       transition: operation => transition(operation, host),
       settle: () => replaced !== undefined ? settle(registry.get(replaced), host) : Promise.resolve(true),
       refresh: async (payload) => {
+        // When stat proves the file is the one just read, the same bytes are not read a second time.
+        if (await unchangedSince(abs, prepared?.diskSignature)) return payload;
         const latest = await readDocument(abs);
         if (cli && latest.readOnlyReason === ENCODING_NOTICE) throw new Error(ENCODING_NOTICE);
-        if (latest.text === payload.text && latest.readOnlyReason === payload.readOnlyReason) return payload;
+        if (latest.text === payload.text && latest.readOnlyReason === payload.readOnlyReason) {
+          if (prepared) prepared.diskSignature = latest.signature;
+          return payload;
+        }
         if (prepared) registry.remove(prepared.documentId);
         prepared = registry.create(abs, latest.text, intent, latest.readOnlyReason);
+        prepared.diskSignature = latest.signature;
         return payloadFor(prepared, true, prepared.text, intent, host);
       },
       present: async (payload) => {
