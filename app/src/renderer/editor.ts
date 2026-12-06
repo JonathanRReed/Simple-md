@@ -7,7 +7,7 @@ import { tableEdit, type TableCommand } from "./table-source.js";
 import { sourceTransaction, sourceSelection, sourcePosition } from "./source-transaction.js";
 import { writingFolding, runFold, type FoldCommand } from "./folding.js";
 import { insertSource, type SourceSelection } from "./source-edit.js";
-import { canPasteLink } from "./paste-context.js";
+import { pasteLink } from "./paste-context.js";
 import { deriveOutline, type OutlineItem } from "./outline-model.js";
 import type { SourceAnchor } from "./scroll-sync.js";
 import { changeMarks, setChangeMarks } from "./change-marks.js";
@@ -230,15 +230,11 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
               void importImages(images, null);
               return true;
             }
-            const text = data.getData("text/plain").trim();
-            const sel = v.state.selection.main;
-            if (canPasteLink(v.state) && /^https?:\/\/\S+$/.test(text)) {
-              event.preventDefault();
-              const label = v.state.sliceDoc(sel.from, sel.to);
-              v.dispatch({ changes: { from: sel.from, to: sel.to, insert: `[${label}](${text})` }, userEvent: "input.paste" });
-              return true;
-            }
-            return false;
+            const link = pasteLink(v.state, data.getData("text/plain").trim());
+            if (!link) return false;
+            event.preventDefault();
+            v.dispatch(link);
+            return true;
           },
           drop(event, v) {
             if (v.state.readOnly) return false;
