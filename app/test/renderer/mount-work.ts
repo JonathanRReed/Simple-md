@@ -127,12 +127,31 @@ export async function runBatch(input: Input) {
   await show([]);
   const diagrams = await measure(() => show(input.diagrams));
 
+  // A reading tab that is left and returned to shows the same place, to the pixel.
+  await show(input.blocks);
+  const readScroll = root.querySelector<HTMLElement>('[data-element="read-scroll"]')!;
+  const heading = () => [...docEl.querySelectorAll("h2")][Math.floor(input.blocks.length / 8)]!;
+  const top = () => heading().getBoundingClientRect().top - readScroll.getBoundingClientRect().top;
+  heading().scrollIntoView({ block: "start" });
+  await new Promise(resolve => setTimeout(resolve, 150));
+  const savedTop = top();
+  const dormant = pane.suspend();
+  next = copy(input.blocks);
+  const returned = createPane(root, makePaneId(0), { active: () => true, changed() {}, tabs: () => [] });
+  returned.settings({ ...DEFAULT_SETTINGS, autosave: false, outlineRail: false });
+  delete root.dataset.renderComplete;
+  await returned.load({ ...payload, documentId: makeDocumentId(documents), text: input.text, blocks: [] }, dormant);
+  await until(() => root.dataset.renderComplete === payload.path && docEl.querySelectorAll(":scope > .block").length === input.blocks.length, "The returning tab did not render");
+  let restoredTop = top();
+  for (let i = 0; i < 100 && Math.abs(restoredTop - savedTop) >= 4; i++) { await new Promise(resolve => setTimeout(resolve, 20)); restoredTop = top(); }
+  const anchor = { scrolled: readScroll.scrollTop > 1000, drift: Math.round(Math.abs(restoredTop - savedTop)), forcedVisible: [...docEl.querySelectorAll<HTMLElement>(":scope > .block")].filter(block => block.style.contentVisibility).length };
+
   mutations.disconnect();
   Element.prototype.querySelectorAll = elementQuery; DocumentFragment.prototype.querySelectorAll = fragmentQuery; window.IntersectionObserver = Observer;
   return {
     blocks: input.blocks.length, batches: input.batches.length, open, edit, insert, streamHalf, streamFull, diagrams, keptNodes,
     mounted, insertedHtml, streamed, lines, items, uniqueIds: ids.length === new Set(ids).size, ids: ids.length,
-    boxes: boxes.length, labelled, focusable, linksAtOnce, linksStreamed, linkIds,
+    boxes: boxes.length, labelled, focusable, linksAtOnce, linksStreamed, linkIds, anchor,
   };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

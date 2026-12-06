@@ -969,7 +969,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     docEl.hidden = false;
     mountBlocks(previewEl, []);
     const sourceEdit = (retained ? retained.view === "edit" : payload.intent === "edit") && !isReadOnly();
-    mountBlocks(docEl, sourceEdit ? [] : doc.lastGoodBlocks ?? (retained?.readBlocks.length ? retained.readBlocks : payload.blocks));
+    // The blocks kept for a returning tab stand in until its render arrives. They are forced visible
+    // below, which lays them out without their margins, and the reading position was measured with
+    // the margins. So they take keys of their own and the render replaces them instead of keeping them.
+    const standIns = retained?.readBlocks.length ? retained.readBlocks.map(block => ({ ...block, key: `dormant:${block.key}` })) : undefined;
+    mountBlocks(docEl, sourceEdit ? [] : doc.lastGoodBlocks ?? standIns ?? payload.blocks);
     pane.mountedReadText = sourceEdit || retained ? null : payload.text;
     readScroll.scrollTop = 0;
     pane.view = sourceEdit ? "edit" : "read";

@@ -46,4 +46,9 @@ test("mounting a render touches the blocks that changed, and a stream costs what
   expect(result.linksAtOnce).toContain('<a href="#user-content-dup-1">dup</a>');
   expect(result.linksAtOnce).toContain('<a href="#user-content-alpha-1">back</a>');
   expect(result.linksAtOnce).toContain('headers="user-content-h1 user-content-late-h user-content-nowhere"');
+
+  // A tab left in Read and returned to is at the same place. The stand-in blocks shown while its
+  // render is on the way are laid out differently, so none of them may stay in the document.
+  expect(result.anchor).toEqual({ scrolled: true, drift: expect.any(Number), forcedVisible: 0 });
+  expect(result.anchor.drift).toBeLessThan(4);
 }, 120_000);
