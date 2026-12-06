@@ -39,7 +39,7 @@ export function createOutlineRail<T>(options: {
   let gesture: { id: number; y: number; top: number; height: number; dragging: boolean } | null = null;
   let suppressedClick = false;
   let navigation: { kind: "heading"; key: string } | { kind: "scrub"; progress: number } | null = null;
-  let settleFrame = 0, stableSince = 0, lastTarget = -1;
+  let settleFrame = 0;
   // Where the rail last put the scroller, and the content height then.
   let heldTop = -1, heldHeight = -1;
   const writeTop = (top: number) => { scroller.scrollTop = top; heldTop = scroller.scrollTop; heldHeight = scroller.scrollHeight; };
@@ -101,19 +101,17 @@ export function createOutlineRail<T>(options: {
       settleFrame = 0;
       if (!navigation || destroyed) return;
       restoreNavigation();
-      const top = scroller.scrollTop;
-      const now = performance.now();
-      if (Math.abs(top - lastTarget) > 0.5) { lastTarget = top; stableSince = now; }
-      const pending = [...content.querySelectorAll("img")].some(image => !image.complete) || document.fonts.status === "loading" || !!content.querySelector("pre.mermaid, .cm-math-inline:not(:has(.katex))");
-      // Stop polling settled layout. Resize events restore the target until the reader moves on.
-      if (!pending && now - stableSince > 600) return;
-      settleNavigation();
     });
   }
-  function startNavigation(): void {
-    stableSince = performance.now(); lastTarget = -1;
-    settleNavigation();
-  }
+  // One initial correction handles layout after the jump. Further corrections are event-driven.
+  document.fonts.addEventListener("loadingdone", settleNavigation, { signal });
+  const imageSettled = (event: Event) => {
+    if (!navigation || !(event.target instanceof HTMLImageElement)) return;
+    const bounds = scroller.getBoundingClientRect();
+    const image = event.target.getBoundingClientRect();
+    if (image.bottom >= bounds.top - bounds.height && image.top <= bounds.bottom + bounds.height) settleNavigation();
+  };
+  for (const event of ["load", "error"]) content.addEventListener(event, imageSettled, { capture: true, signal });
   function jump(index: number): void {
     const item = items[index];
     if (!item) return;
@@ -121,7 +119,7 @@ export function createOutlineRail<T>(options: {
     navigation = { kind: "heading", key: item.key };
     options.navigate();
     writeTop(Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, target - 16)));
-    startNavigation();
+    settleNavigation();
   }
 
   function build(): void {
@@ -236,7 +234,7 @@ export function createOutlineRail<T>(options: {
     activate(outlineIndex(progress, items.length));
     if (!gesture || gesture.id !== event.pointerId) return;
     if (Math.abs(event.clientY - gesture.y) > 3) gesture.dragging = true;
-    if (gesture.dragging) { suppressedClick = true; navigation = { kind: "scrub", progress }; writeTop(scrubTop); startNavigation(); }
+    if (gesture.dragging) { suppressedClick = true; navigation = { kind: "scrub", progress }; writeTop(scrubTop); settleNavigation(); }
   }, { signal });
   rail.addEventListener("pointerup", event => {
     if (!gesture || gesture.id !== event.pointerId) return;
@@ -244,7 +242,7 @@ export function createOutlineRail<T>(options: {
       const progress = outlineProgress(event.clientY, gesture.top, gesture.height);
       navigation = { kind: "scrub", progress };
       writeTop(outlineScroll(progress, scroller.scrollHeight, scroller.clientHeight));
-      startNavigation();
+      settleNavigation();
     }
     gesture = null;
   }, { signal });
