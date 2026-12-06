@@ -8,6 +8,7 @@ import { FirstAutosave } from "../shared/first-autosave.js";
 import { showConflictComparison } from "./conflict-comparison.js";
 import { changeTarget, holdReadingPosition } from "./reading-anchor.js";
 import { containRenderedTables } from "./table-scroll.js";
+import { renderedHeadings } from "./outline-model.js";
 import type { createOutlineRail } from "./outline-rail.js";
 import { blockAnchor, restoreBlockAnchor, type SourceAnchor } from "./scroll-sync.js";
 import type { HighlightState } from "../shared/change-highlights.js";
@@ -711,6 +712,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     editBtn.hidden = true;
     $("reader-options").hidden = !doc.hasDoc;
     $("nav-back").hidden = !navBack.length;
+    $("heading-picker").hidden = !doc.hasDoc;
     const overridden = settings.readingStyle === "github";
     $("reading-size").textContent = `${overridden ? 16 : settings.readingFontSize}px`;
     $<HTMLButtonElement>("reading-smaller").disabled = overridden || settings.readingFontSize <= 10;
@@ -1331,20 +1333,31 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   function openOutline(): void {
     const items: PickerItem[] = [];
+    const previous = document.activeElement;
     if (pane.view === "edit" && pane.editor) {
       for (const h of pane.editor.headings()) {
         items.push({ label: h.text, depth: h.level - 1, run: () => pane.editor?.goTo(h.pos) });
       }
     } else {
-      for (const h of docEl.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")) {
-        items.push({ label: h.textContent ?? "", depth: Number(h.tagName[1]) - 1, run: () => h.scrollIntoView({ block: "start" }) });
-      }
+      const headings = renderedHeadings(docEl);
+      const top = readScroll.getBoundingClientRect().top;
+      const current = Math.max(0, headings.findLastIndex(heading => heading.getBoundingClientRect().top <= top + 17));
+      items.push(...headings.map((heading, index) => ({
+        label: heading.textContent?.trim() || "Untitled heading", depth: Number(heading.tagName[1]) - 1, current: index === current,
+        run: () => heading.scrollIntoView({ block: "start" }),
+      })));
     }
     if (!items.length) {
       toast("No headings in this note.");
       return;
     }
-    openPicker("Go to heading…", items, () => (pane.view === "edit" ? pane.editor?.focus() : undefined));
+    openPicker("Go to heading…", items, () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+      if (document.activeElement !== previous) {
+        if (pane.view === "edit") pane.editor?.focus();
+        else readScroll.focus({ preventScroll: true });
+      }
+    });
   }
 
   async function openPalette(): Promise<void> {
@@ -1372,7 +1385,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (pane.view === "edit" && pane.editor) {
       items.push(...pane.editor.headings().map(heading => ({ label: heading.text, hint: "Heading", run: () => pane.editor?.goTo(heading.pos) })));
     } else {
-      for (const heading of docEl.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")) {
+      for (const heading of renderedHeadings(docEl)) {
         items.push({ label: heading.textContent ?? "", hint: "Heading", run: () => heading.scrollIntoView({ block: "start" }) });
       }
     }
@@ -1672,6 +1685,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       else pane.editor?.focus();
     }
   }
+  $("heading-picker").addEventListener("click", openOutline);
   $("nav-back").addEventListener("click", () => void navigate("back"));
   for (const [id, delta] of [["reading-smaller", -2], ["reading-larger", 2]] as const) {
     $(id).addEventListener("click", () => { if (settings.readingStyle !== "github") void simplemd.setSettings({ readingFontSize: Math.max(10, Math.min(40, settings.readingFontSize + delta)) }); });

@@ -36,6 +36,8 @@ View > Zen Mode uses Command-Shift-J or Control-Shift-J. Zen is a session toggle
 
 Read Find keeps the current match when the document updates and restores focus on Escape. Find Next and Find Previous keep working when the bar is closed.
 
+The pane footer opens the searchable outline. The rail and picker mark one current heading and omit the screen-reader-only Footnotes heading.
+
 A Read task has one checkbox tab stop named by the task text. Focus stays on the checkbox when it is toggled.
 
 Wide tables scroll within their own region. Only overflowing tables add a tab stop. Code labels and copy controls sit above the code.

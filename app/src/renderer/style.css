@@ -1287,6 +1287,8 @@ body[data-tab-style="sidebar"] .tab[data-pane]:not([data-pane=""]) .tab-pane { d
 .pane-toolbar .seg { border-radius: 6px; }
 .pane-toolbar .seg button { padding: 3px 9px; border-radius: 4px; font-size: 11px; }
 .mode-menu { display: none; max-width: 140px; height: 24px; font: 11px system-ui; color: CanvasText; color-scheme: inherit; accent-color: var(--accent); border: 1px solid var(--control-border); border-radius: 5px; background: var(--bg); padding-inline: 5px; }
+.heading-picker { flex: none; border: 0; border-radius: 4px; padding: 2px 4px; background: transparent; color: inherit; font: inherit; }
+.heading-picker:hover { background: var(--code-bg); }
 .pane-status { flex: none; padding: 3px 12px; color: var(--muted); font: 11px/1.5 var(--sans); text-align: end; }
 .pane-status { white-space: nowrap; overflow: hidden; display: flex; align-items: center; gap: 8px; min-height: 26px; }
 

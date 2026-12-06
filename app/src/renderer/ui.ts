@@ -55,6 +55,7 @@ export interface PickerItem {
   title?: string;
   hint?: string;
   depth?: number;
+  current?: boolean;
   labelIndices?: readonly number[];
   parent?: string;
   parentIndices?: readonly number[];
@@ -98,7 +99,7 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
   const input = $<HTMLInputElement>("picker-input");
   const list = $("picker-list");
   let shown: PickerItem[] = items;
-  let active = 0;
+  let active = Math.max(0, items.findIndex(item => item.current));
   let closed = false;
   let generation = 0;
   const scopes = document.createElement("button");
@@ -161,6 +162,7 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
         const li = document.createElement("li");
         li.id = `picker-opt-${i}`;
         li.setAttribute("role", "option");
+        if (item.current) li.setAttribute("aria-current", "location");
         li.setAttribute("aria-selected", String(i === active));
         li.style.paddingInlineStart = `${14 + (item.depth ?? 0) * 14}px`;
         const label = document.createElement("span");

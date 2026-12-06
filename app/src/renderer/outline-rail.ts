@@ -34,6 +34,7 @@ export function createOutlineRail<T>(options: {
   let buttons: HTMLButtonElement[] = [];
   let offsets: number[] = [];
   let active: number | null = null;
+  let location = -1;
   let frame = 0, buildFrame = 0, buildTimer = 0, measureFrame = 0;
   let destroyed = false;
   let gesture: { id: number; y: number; top: number; height: number; dragging: boolean } | null = null;
@@ -55,8 +56,6 @@ export function createOutlineRail<T>(options: {
     const button = buttons[index];
     if (!button || button.dataset.inView === String(inView)) return;
     button.dataset.inView = String(inView);
-    if (inView) button.setAttribute("aria-current", "location");
-    else button.removeAttribute("aria-current");
   }
 
   function activate(index: number | null): void {
@@ -81,6 +80,14 @@ export function createOutlineRail<T>(options: {
     const top = scroller.scrollTop, height = scroller.clientHeight, total = scroller.scrollHeight;
     const position = outlineViewport(top, height, total);
     viewport.style.transform = `translateY(${position.start * 100}%) scaleY(${position.size})`;
+    const intent = navigation;
+    const current = intent?.kind === "heading" ? items.findIndex(item => item.key === intent.key)
+      : Math.max(0, offsets.findLastIndex(offset => offset <= top + 17));
+    if (current !== location && buttons[current]) {
+      buttons[location]?.removeAttribute("aria-current");
+      buttons[current]!.setAttribute("aria-current", "location");
+      location = current;
+    }
     if (!intersection) buttons.forEach((_, index) => markInView(index, offsets[index]! >= top - 1 && offsets[index]! < top + height));
   }
   function scheduleViewport(): void {
@@ -138,6 +145,7 @@ export function createOutlineRail<T>(options: {
     const focus = buttons.findIndex(button => button === document.activeElement);
     if (changed) {
       active = null;
+      location = -1;
       tooltip.hidden = true;
       buttons = items.map((item, index) => {
         const button = document.createElement("button");
