@@ -972,16 +972,20 @@ details.frontmatter pre {
     overflow: visible;
     padding: 0;
   }
-  .prose pre,
-  .prose table,
-  .diagram,
-  .prose img {
+  .prose :is(h1, h2, h3, h4, h5, h6):not(.sr-only),
+  .prose > div:has(> :is(h1, h2, h3, h4, h5, h6):last-child) {
     break-inside: avoid;
+    break-after: avoid;
   }
+  .prose :is(pre, p) { orphans: 2; widows: 2; }
+  .prose :is(table, pre, .code-block) { break-inside: auto; }
+  .prose thead { display: table-header-group; break-inside: avoid; }
+  .prose :is(tr, .diagram, img) { break-inside: avoid; }
   .prose img { max-height: var(--printable-height, 9.8in); max-width: 100%; width: auto; height: auto; object-fit: contain; }
-  .prose pre {
-    white-space: pre-wrap;
-  }
+  .prose :is(td, th, pre, pre code) { overflow-wrap: anywhere; }
+  .prose :is(pre, pre code) { white-space: pre-wrap; overflow: visible; }
+  .prose a { text-decoration: underline; text-underline-offset: .14em; }
+  .code-block[data-lang]::after { display: none; }
 }
 
 /* One wrapper per top-level Markdown block: the unit of incremental re-render and,
@@ -1141,7 +1145,10 @@ code,
 :root[data-reading-style="github"] #stage .prose :is(td, th) { padding: 6px 13px; border: 1px solid var(--rule); }
 :root[data-reading-style="github"] #stage .prose table { font-size: 1em; }
 @media print {
-  #stage { --bg: white; --fg: #111; --muted: #454545; --rule: #ddd; --code-bg: #f5f5f5; --link: #174a8b; background: white; }
+  #stage { --bg: white; --fg: #111; --muted: #454545; --rule: #ddd; --code-bg: #f5f5f5; --link: #174a8b; --measure: none; background: white; }
+  :root #stage .prose,
+  :root[data-reading-style="github"] #stage .prose { max-width: none; }
+  #stage .prose pre { max-width: 100%; }
 }
 
 /* Chrome stays independent of document themes. Empty titlebar space drags the window. */
