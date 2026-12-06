@@ -64,7 +64,9 @@ function highlight(code: string, lang: string): string {
   const hit = highlightCache.get(key);
   if (hit !== undefined) return hit;
   perfMark("highlight-start");
-  const html = highlighter!.codeToHtml(code, { lang, theme: "simplemd" });
+  // Without a limit. A line that times out on a busy machine keeps the last colour to its end,
+  // and that result would stay in the caches and on disk. Fence size is bounded above.
+  const html = highlighter!.codeToHtml(code, { lang, theme: "simplemd", tokenizeTimeLimit: 0 });
   fencesHighlighted++;
   perfMark("highlight-end");
   const bytes = Buffer.byteLength(key) + Buffer.byteLength(html);

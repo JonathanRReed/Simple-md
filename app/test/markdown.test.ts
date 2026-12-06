@@ -224,3 +224,20 @@ describe("block rendering cache", () => {
     expect(next.blocks[2]!.key).toBe(first.blocks[2]!.key);
   });
 });
+
+test("a stalled clock cannot leave truncated highlighting in the caches", async () => {
+  const { renderBlocks, releaseDocument } = await import("../src/main/markdown");
+  const source = (name: string) => "```ts\nconst " + name + ": number = 1; const other = 2\n```";
+  const expected = (await renderBlocks(source("warm"), "/tmp/stalled/warm.md")).blocks[0]!.html.replaceAll("warm", "slow");
+  const now = Date.now;
+  let time = now();
+  // Every clock read is a second later, as on a machine too busy to tokenize a line in time.
+  Date.now = () => (time += 1000);
+  try {
+    expect((await renderBlocks(source("slow"), "/tmp/stalled/slow.md")).blocks[0]!.html).toBe(expected);
+  } finally {
+    Date.now = now;
+    releaseDocument("/tmp/stalled/warm.md");
+    releaseDocument("/tmp/stalled/slow.md");
+  }
+});
