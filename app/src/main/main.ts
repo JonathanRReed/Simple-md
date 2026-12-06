@@ -1781,11 +1781,12 @@ if (!app.requestSingleInstanceLock()) {
     trace("window-created");
     // A login launch stays invisible until the first file open; a real launch shows its skeleton
     // immediately (backgroundColor, not a white flash) and the first document swaps in over it.
-    const backgroundLaunch =
+    // A launch that names a document always shows its window, so the system is asked about a login launch only when none was named.
+    const backgroundLaunch = !pendingOpens.size && (
       process.argv.includes("--background") ||
-      (process.platform === "darwin" && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin);
-    if (backgroundLaunch && !pendingOpens.size && process.platform === "darwin") app.dock?.hide();
-    if (!backgroundLaunch || pendingOpens.size) reveal();
+      (process.platform === "darwin" && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin));
+    if (backgroundLaunch && process.platform === "darwin") app.dock?.hide();
+    if (!backgroundLaunch) reveal();
     context().win.webContents.once("did-finish-load", () => trace("page-loaded"));
     if (pinRestore) {
       pinRestore.host = context();
