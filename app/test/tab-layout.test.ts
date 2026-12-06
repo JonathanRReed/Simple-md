@@ -58,3 +58,25 @@ test("Open Quickly keeps the active file when opening beside it and focuses exis
   expect(layout.active?.documentId).toBe(one);
   expect(layout.state.panes).toHaveLength(2);
 });
+
+test("last active tab toggles across panes and drops closed or replaced tabs", () => {
+  const tabs = new TabLayout();
+  tabs.add(a); tabs.add(b); tabs.add(c);
+  tabs.split("horizontal", a);
+  tabs.activate(a);
+  expect(tabs.canSwitchToLastActive).toBe(true);
+  tabs.switchToLastActive();
+  expect(tabs.active?.documentId).toBe(c);
+  tabs.switchToLastActive();
+  expect(tabs.active?.documentId).toBe(a);
+  tabs.remove(c);
+  expect(tabs.canSwitchToLastActive).toBe(false);
+  tabs.focusOther();
+  expect(tabs.active?.documentId).toBe(b);
+  const d = makeDocumentId(4);
+  tabs.replace(a, d);
+  expect(tabs.canSwitchToLastActive).toBe(false);
+  tabs.switchToLastActive();
+  expect(tabs.active?.documentId).toBe(b);
+  expect(tabs.state.tabs).toEqual([d, b]);
+});

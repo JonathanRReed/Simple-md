@@ -1671,6 +1671,23 @@ await test("tabs-keyboard-focus", async () => {
   ], "edit");
 });
 
+await test("tabs-last-active-switch", async () => {
+  const a = fixture("tabs-last-active/a.md", "# A\n");
+  const b = fixture("tabs-last-active/b.md", "# B\n");
+  const c = fixture("tabs-last-active/c.md", "# C\n");
+  const active = (file: string) => evaluate(`await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(file)}, 'Wrong tab was activated');`);
+  await launch("tabs-last-active-switch", a, [
+    evaluate(`await window.simplemd.openPath(${quote(b)}); await window.simplemd.openPath(${quote(c)}); await window.simplemd.openPath(${quote(a)});`),
+    { input: { type: "keyDown", keyCode: "Tab", modifiers: ["control"] } },
+    { input: { type: "keyUp", keyCode: "Tab", modifiers: ["control"] } },
+    active(c),
+    { nativeMenu: ["View", "Switch to Last Active Tab"] },
+    active(a),
+    { nativeMenu: ["View", "Next Tab"] },
+    active(b),
+  ]);
+});
+
 await test("tabs-sibling-command-click", async () => {
   const a = fixture("tabs-links/a.md", "# Link A\n\n[Sibling](b.md)\n"), b = fixture("tabs-links/b.md", "# Link B\n");
   await launch("tabs-links", a, [

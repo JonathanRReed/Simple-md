@@ -218,7 +218,8 @@ function refreshMenus(): void {
   const activeDoc = registry.get(host?.mainPane.documentId);
   const gitStatus = activeDoc?.gitStatus ?? { available: false as const, reason: "Open a file first." };
   const next = menuState(settings, mode, !!activeDoc?.path, gitStatus, !!host && !!activeDoc && host.layout.isPinned(activeDoc.documentId));
-  next.application += JSON.stringify([closedTabs.size, updates?.menu()]);
+  const lastActiveTab = host?.layout.canSwitchToLastActive ?? false;
+  next.application += JSON.stringify([closedTabs.size, updates?.menu(), lastActiveTab]);
   if (next.application !== lastMenuState?.application) buildMenu({
     settings: () => settings,
     mode: () => mode,
@@ -235,6 +236,7 @@ function refreshMenus(): void {
     share: () => runCommand("share"),
     hasDocumentPath: () => !!activeDoc?.path,
     canReopen: () => closedTabs.size > 0,
+    canSwitchToLastActive: () => lastActiveTab,
     tabPinned: () => !!host && !!activeDoc && host.layout.isPinned(activeDoc.documentId),
     installCli: () => void installCli(),
     updateMenu: () => updates?.menu() ?? updateMenu({ kind: "idle" }, false),
@@ -933,6 +935,7 @@ function runCommand(cmd: Command, target = context().layout.active?.documentId):
     case "move-tab-window": void documents.run(moveTabToWindow); return;
     case "next-tab": context().layout.cycle(1); syncLayout(); return;
     case "previous-tab": context().layout.cycle(-1); syncLayout(); return;
+    case "last-active-tab": if (context().layout.switchToLastActive()) syncLayout(); return;
     case "focus-pane": context().layout.focusOther(); syncLayout(); return;
     case "split-panes":
     case "stack-panes": void documents.run(() => togglePanes(cmd === "split-panes" ? "horizontal" : "vertical")); return;
@@ -1448,7 +1451,7 @@ function registerIpc(): void {
   on("smd:hide", (e, id: unknown) => { if (mainSender(e) && id === context().mainPane.documentId) void hideWindow(); });
   on("smd:command", (e, cmd: unknown, id: unknown) => {
     if (!mainSender(e) || typeof cmd !== "string" || !isDocumentId(id) || (!context().layout.has(id) && context().layout.state.tabs.length)) return;
-    const commands: readonly string[] = ["copy-path", "copy-relative-path", "duplicate-file", "rename-move", "reopen-closed-tab", "close-other-tabs", "close-tabs-below", "default-markdown-app", "share", "open-quickly", "toggle-zen", "toggle-pin-tab", "close-pinned-tab", "toggle-tab-sidebar", "mark-seen", "toggle-head-changes", "next-change", "previous-change", "close-tab", "move-tab-window", "next-tab", "previous-tab", "split-panes", "stack-panes", "focus-pane", "preferences", "new", "save", "save-as", "toggle-edit", "mode-read", "mode-live", "mode-split", "mode-source", "undo", "redo", "find-next", "find-previous", "find", "use-selection-find", "palette", "outline", "zoom-in", "zoom-out", "zoom-reset", "export-pdf", "export-html", "print", "nav-back", "nav-forward", "toggle-task", "reveal", "format-bold", "format-italic", "format-link", "format-code", "format-strike"];
+    const commands: readonly string[] = ["copy-path", "copy-relative-path", "duplicate-file", "rename-move", "reopen-closed-tab", "close-other-tabs", "close-tabs-below", "default-markdown-app", "share", "open-quickly", "toggle-zen", "toggle-pin-tab", "close-pinned-tab", "toggle-tab-sidebar", "mark-seen", "toggle-head-changes", "next-change", "previous-change", "close-tab", "move-tab-window", "next-tab", "previous-tab", "last-active-tab", "split-panes", "stack-panes", "focus-pane", "preferences", "new", "save", "save-as", "toggle-edit", "mode-read", "mode-live", "mode-split", "mode-source", "undo", "redo", "find-next", "find-previous", "find", "use-selection-find", "palette", "outline", "zoom-in", "zoom-out", "zoom-reset", "export-pdf", "export-html", "print", "nav-back", "nav-forward", "toggle-task", "reveal", "format-bold", "format-italic", "format-link", "format-code", "format-strike"];
     if (commands.includes(cmd)) runCommand(cmd as Command, id);
   });
 }

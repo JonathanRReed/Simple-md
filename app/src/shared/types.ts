@@ -161,6 +161,7 @@ export type Command =
   | "move-tab-window"
   | "next-tab"
   | "previous-tab"
+  | "last-active-tab"
   | "split-panes"
   | "stack-panes"
   | "focus-pane"

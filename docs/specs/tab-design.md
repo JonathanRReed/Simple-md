@@ -30,6 +30,8 @@ The command palette and Open Quickly keep keyboard focus inside the picker while
 
 A 28 px search button precedes horizontal tabs. The sidebar has a search field below the traffic lights. Both open Open Quickly; typing in the sidebar carries the query into its picker. Search controls hide in zen mode and when the sidebar collapses. The sidebar extends to the top of the window; its titlebar filename stays hidden while the sidebar is open. Collapsing the sidebar restores the titlebar filename. Pane filenames appear only in split panes.
 
+Control+Tab switches between the current tab and the last active tab in that window. Next Tab and Previous Tab continue to follow tab order.
+
 Pins come first. Horizontal pins are 62 px wide with a short unique filename fragment. Shared long prefixes use numbered fragments. Pins stay outside the ordinary tab scroller. Wheel and trackpad input scroll ordinary tabs, edge fades show overflow, and selection or resizing keeps the active tab visible. Sidebar pins retain full labels, with 9 px extra space before ordinary tabs. Tooltips retain full paths; accessible names include the full label and "pinned". Pins have no close button. Normal close switches away, opening an untitled document if the pin is alone. Menus and the command list offer Unpin and Close Pinned Tab. Dragging reorders or changes sections; the top drop space creates the first pin. Number shortcuts count pins first.
 
 Pinned paths and order live in app state, `settings.json`, never user config. Launch restores existing regular files only. Closing a window retains pins. Explicit close forgets the pin only after accepting the close. Save As moves its path; document links open another tab instead of replacing a pin.
