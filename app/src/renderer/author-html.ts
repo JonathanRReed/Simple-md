@@ -1,6 +1,6 @@
 import createDOMPurify from "dompurify";
 import { authorPolicy, globalAttrs, perTag, prefixFragment } from "../shared/sanitizer-policy.js";
-import { BLOCKED_LINK_TITLE, fragmentId, resolveAuthorUrl, resolveSrcset, resolveFragment, type UrlContext } from "../shared/url-resolver.js";
+import { BLOCKED_LINK_TITLE, fragmentId, isRemoteResource, resolveAuthorUrl, resolveSrcset, resolveFragment, withoutRemoteSrcset, type UrlContext } from "../shared/url-resolver.js";
 import type { RenderedHtml, RenderNode } from "../shared/render-tree.js";
 import GithubSlugger from "github-slugger";
 
@@ -104,9 +104,18 @@ export function mountRenderedHtml(root: HTMLElement, rendered: RenderedHtml, rem
     // These nodes are generated Markdown, not author HTML. Local URLs have already
     // been minted by the shared resolver in the worker.
     for (const image of fragment.querySelectorAll("img, source, video")) {
-      for (const attr of ["src", "srcset"]) if (/^(?:https?:)?\/\//i.test(image.getAttribute(attr) ?? "")) {
+      const src = image.getAttribute("src");
+      if (src !== null && isRemoteResource(src)) {
         imageProblems.set(image, "remote");
-        image.removeAttribute(attr);
+        image.removeAttribute("src");
+      }
+      const srcset = image.getAttribute("srcset");
+      if (srcset !== null) {
+        const local = withoutRemoteSrcset(srcset);
+        if (local === null) {
+          imageProblems.set(image, "remote");
+          image.removeAttribute("srcset");
+        } else if (local !== srcset) image.setAttribute("srcset", local);
       }
     }
   }

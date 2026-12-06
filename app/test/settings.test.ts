@@ -194,3 +194,12 @@ test("no Settings reply waits for the font listing", () => {
   expect(source).not.toContain("snapshot().then(");
   expect(source).toContain("const choices = fonts.now(() => {");
 });
+
+test("oversized settings are ignored and are never copied from a legacy profile", () => {
+  const profile = migrationProfile();
+  fs.mkdirSync(profile.oldData);
+  fs.writeFileSync(profile.oldFile, JSON.stringify({ theme: "dark" }).padEnd(1_000_000));
+  expect(loadSettings(profile.oldFile).theme).toBe("system");
+  migrateSettings(profile);
+  expect(fs.existsSync(profile.newFile)).toBe(false);
+});

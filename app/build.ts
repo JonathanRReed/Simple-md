@@ -44,6 +44,7 @@ await bundle({
   naming: "preload.cjs",
 });
 
+await bundle({ entrypoints: ["src/print-preload.ts"], outdir: out, target: "node", format: "cjs", external: ["electron"], naming: "print-preload.cjs" });
 await bundle({ entrypoints: ["src/settings-preload.ts"], outdir: out, target: "node", format: "cjs", external: ["electron"], naming: "settings-preload.cjs" });
 
 await bundle({

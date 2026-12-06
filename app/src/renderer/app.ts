@@ -14,10 +14,11 @@ import { closeOverlays, openPicker, toast } from "./ui.js";
 import { armMotion, capturePaneBounds, configureMotion, flipPaneBounds } from "./motion.js";
 
 const api = bridge();
-const windowChrome = createWindowChrome(api);
+const printMode = new URLSearchParams(location.search).get("print");
+const windowChrome = printMode === null ? createWindowChrome(api) : undefined;
 const stage = document.querySelector<HTMLElement>("#stage")!;
 const strip = document.querySelector<HTMLElement>("#tabs")!;
-const tabBar = createTabBar(strip, document.querySelector<HTMLElement>("#sidebar-divider")!, api);
+const tabBar = printMode === null ? createTabBar(strip, document.querySelector<HTMLElement>("#sidebar-divider")!, api) : undefined;
 let tabFrame = 0;
 let tabTimer: ReturnType<typeof setTimeout> | undefined;
 const template = document.querySelector<HTMLTemplateElement>("#pane-template")!;
@@ -27,17 +28,12 @@ let firstPane = true;
 const documents = new Map<DocumentId, { payload: DocPayload; retained?: DormantDocument; disk?: DiskChange }>();
 const panes = new Map<PaneId, { element: HTMLElement; controller: PaneController }>();
 let windowTransition = false;
-let contextTarget: PaneController | undefined;
-document.addEventListener("contextmenu", event => {
-  contextTarget = [...panes.values()].find(p => event.target instanceof Node && p.element.contains(event.target))?.controller;
-});
-api.onContextMenu(context => { if (contextTarget) void contextTarget.contextMenu(context).catch(console.error); });
 const active = () => layout ? panes.get(layout.activePane)?.controller : undefined;
 function applyWindowSettings(next: Settings): void {
   configureMotion(next);
   applyDocumentStyle(next);
-  tabBar.configure(next);
-  windowChrome.configure(next);
+  tabBar?.configure(next);
+  windowChrome?.configure(next);
   document.documentElement.style.setProperty("--tab-accent", next.systemAccent ?? "Highlight");
   document.documentElement.dataset.theme = next.theme;
   document.documentElement.style.colorScheme = next.theme === "system" ? "light dark" : next.theme;
@@ -100,7 +96,7 @@ function syncTabs(): void {
     const meta = mounted?.meta ?? tab?.retained?.state.meta ?? tab?.payload ?? { name: "Untitled", path: null };
     return { ...meta, dirty: !!(mounted?.meta.dirty ?? tab?.retained?.state.dirty ?? tab?.payload.dirty) };
   });
-  tabBar.render(tabRows(layout, names));
+  tabBar?.render(tabRows(layout, names));
 }
 function tabMetaForPalette(id: DocumentId) {
   return [...panes.values()].find(p => p.controller.documentId === id)?.controller.meta
@@ -240,7 +236,7 @@ async function printView(): Promise<void> {
       const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "katex.min.css";
       await new Promise<void>(resolve => { css.onload = () => resolve(); css.onerror = () => resolve(); document.head.append(css); });
       await document.fonts.ready;
-      if (new URLSearchParams(location.search).get("print") !== "html") {
+      if (printMode !== "html") {
         let pending = 0;
         const decoding = [...article.querySelectorAll("img")].filter(image =>
           image.hasAttribute("src") || image.currentSrc || image.closest("picture")?.querySelector("source[srcset]")).map(async image => {
@@ -259,7 +255,12 @@ async function printView(): Promise<void> {
   });
 }
 async function boot(): Promise<void> {
-  if (new URLSearchParams(location.search).has("print")) { await printView(); return; }
+  if (printMode !== null) { await printView(); return; }
+  let contextTarget: PaneController | undefined;
+  document.addEventListener("contextmenu", event => {
+    contextTarget = [...panes.values()].find(p => event.target instanceof Node && p.element.contains(event.target))?.controller;
+  });
+  api.onContextMenu(context => { if (contextTarget) void contextTarget.contextMenu(context).catch(console.error); });
   // Panes read the platform when they are created, which can be before the ready reply.
   if (api.platform) document.body.dataset.platform = api.platform;
   api.onNavigate((id, target) => { const pane = [...panes.values()].find(entry => entry.controller.documentId === id); if (pane) void pane.controller.navigate(target).catch(console.error); });

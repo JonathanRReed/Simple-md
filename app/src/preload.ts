@@ -48,7 +48,6 @@ contextBridge.exposeInMainWorld("simplemd", {
   onTransition: (cb: (busy: boolean) => void) => on("smd:transition", cb),
   onSaved: (cb: (result: unknown) => void) => on("smd:saved", cb),
   onFlushRequest: (cb: (id: RequestId, documentId: DocumentId) => void) => on("smd:flush-request", cb),
-  onPrintDoc: (cb: (doc: unknown, settings: unknown) => void) => on("smd:print-doc", cb),
 
   flushResponse: (id: RequestId, result: { dirty: boolean; text: string; documentId: DocumentId; revisionId: RevisionId; conflict: boolean; unavailable?: boolean }) =>
     ipcRenderer.send("smd:flush-response", id, result),
@@ -64,7 +63,6 @@ contextBridge.exposeInMainWorld("simplemd", {
   markSeen: (documentId: DocumentId, revisionId: RevisionId, watchOnly = false) => ipcRenderer.invoke("smd:mark-seen", documentId, revisionId, watchOnly),
   gitStatus: (documentId: DocumentId) => ipcRenderer.invoke("smd:git-status", documentId),
   headChanges: (documentId: DocumentId, enabled: boolean) => ipcRenderer.invoke("smd:head-changes", documentId, enabled),
-  printReady: (error?: string) => ipcRenderer.send("smd:print-ready", error),
 
   mdxRanges: (text: string, documentId: DocumentId, revisionId: RevisionId) => ipcRenderer.invoke("smd:mdx-ranges", text, documentId, revisionId),
   nextBlocks: (stream: number, documentId: DocumentId) => ipcRenderer.invoke("smd:next-blocks", stream, documentId),

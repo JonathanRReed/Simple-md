@@ -59,6 +59,15 @@ test("native image assembly embeds granted raster data and replaces unreadable i
   expect(embedStaticImages(html, { "file:///project/missing.png": "javascript:alert(1)" })).not.toContain("javascript:");
 });
 
+test("static preview removes remote Markdown and picture candidates across URL spellings", async () => {
+  const html = await renderStaticHtml(
+    '![remote](HTTP:/127.0.0.1/markdown.png)\n\n<picture><source srcset="http:127.0.0.1/picture.png 2x"><img alt="local" src="local.png"></picture>\n\n<video src="HtTp:///127.0.0.1/video.mp4"></video>',
+    "/project/note.md",
+  );
+  expect(html).toContain('src="file:///project/local.png"');
+  expect(html).not.toContain("127.0.0.1");
+});
+
 test("standalone HTML preserves generated content and denies active/remote author content", async () => {
   const html = await renderStaticHtml(fixture, "/project/docs/README.md");
   const [result] = await runDom(path.join(import.meta.dir, "sanitizer/static-document-browser.ts"), [html]) as {

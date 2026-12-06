@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { urlContext, renderBlocks } from "../src/main/markdown";
 import { containedLocalFile, invalidateUrlContext } from "../src/main/document-urls";
-import { resolveAuthorUrl, resolveSrcset, parseSrcset } from "../src/shared/url-resolver";
+import { isRemoteResource, resolveAuthorUrl, resolveSrcset, parseSrcset } from "../src/shared/url-resolver";
 
 const context = { baseUrl: "file:///project/docs/", rootUrl: "file:///project/" };
 describe("shared author URL resolver", () => {
@@ -111,4 +111,14 @@ test("Astro sibling links and images resolve through the real project containmen
     expect(html).toContain('title="Link blocked:');
     expect(html).not.toContain('href="../../../../secret.md"');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("remote resource URLs use their parsed protocol and preserve conventional link text", () => {
+  for (const value of ["HTTP://127.0.0.1/pixel.svg", "http:/127.0.0.1/pixel.svg", "http:127.0.0.1/pixel.svg", "http:///127.0.0.1/pixel.svg"]) {
+    expect(isRemoteResource(value)).toBe(true);
+    expect(resolveAuthorUrl(value, "resource")).toBe("http://127.0.0.1/pixel.svg");
+    expect(resolveAuthorUrl(value, "resource", {}, false)).toBeNull();
+    expect(resolveAuthorUrl(value, "anchor", {}, false)).toBe(value);
+  }
+  expect(resolveSrcset("http:/127.0.0.1/pixel.svg 2x, local.svg 1x", context, false)).toBe("file:///project/docs/local.svg 1x");
 });

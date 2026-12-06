@@ -1,3 +1,4 @@
+import { readProfileFile } from "./profile-read.js";
 import { UpdateInstall, installMacUpdate } from "./update-install.js";
 import { updateMenu, type UpdateState } from "../shared/update-state.js";
 import { app, dialog, autoUpdater as nativeUpdater } from "electron";
@@ -17,7 +18,7 @@ export function createUpdater(enabled: () => boolean, beforeInstall: () => Promi
   const stateFile = path.join(app.getPath("userData"), "update-check.json");
   let lastCheck = 0;
   try {
-    const value: unknown = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+    const value: unknown = JSON.parse(readProfileFile(stateFile, 1024).toString("utf8"));
     if (typeof value === "number" && Number.isFinite(value) && value >= 0) lastCheck = value;
   } catch { /* no saved check time yet */ }
   let signed = false;

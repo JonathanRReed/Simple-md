@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DocumentSession } from "../src/main/document-session";
 import { openDocumentLink } from "../src/main/document-links";
 import { makeDocumentId } from "../src/shared/types";
 
@@ -19,5 +20,28 @@ for (const route of [false, true]) for (const newTab of [false, true]) test(`${r
       external: async () => {}, open: async (...args) => { calls.push(args); return true; },
     })).toBe(true);
     expect(calls).toEqual([[route ? routePath : destination, "read", !newTab, doc.documentId, { kind: "heading", heading: "install" }]]);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test.skipIf(process.platform === "win32")("a linked alias uses the checked file and keeps its logical name", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "smd-link-alias-")));
+  try {
+    const real = path.join(root, "destination.md");
+    const alias = path.join(root, "alias.md");
+    const doc = { path: path.join(root, "post.md"), documentId: makeDocumentId(7) };
+    await fs.writeFile(real, "# Destination");
+    await fs.symlink(real, alias);
+    const opened = await openDocumentLink("./alias.md", "read", true, doc, {
+      external: async () => {},
+      open: async (file, intent, _inPlace, id, _location, logicalPath) => {
+        expect(file).toBe(real);
+        expect(logicalPath).toBe(alias);
+        const session = new DocumentSession(id, file, "# Destination", intent);
+        session.logicalPath = logicalPath;
+        expect(session.name).toBe("alias.md");
+        return true;
+      },
+    });
+    expect(opened).toBe(true);
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });

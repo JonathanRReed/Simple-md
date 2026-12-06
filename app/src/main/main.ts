@@ -1,3 +1,5 @@
+import { ipcHref, ipcPath, ipcText, isDocumentText, isImageUpload } from "./ipc-input.js";
+import { validateEditorSettings } from "./settings-store.js";
 import { openDocumentLink } from "./document-links.js";
 import { matchesOpenPath } from "./open-path.js";
 import { applySettings as applySettingsPatch } from "./settings-apply.js";
@@ -30,6 +32,7 @@ import { TabLayout } from "../shared/tab-layout.js";
 import { sidebarToggle } from "../shared/tab-presentation.js";
 import { documentDelta, releaseDocumentDelta } from "./document-delta.js";
 import { containedLocalFile, invalidateUrlContext, urlContext } from "./document-urls.js";
+import { DocumentResourcePolicy } from "./resource-policy.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -93,6 +96,7 @@ else app.setPath("userData", path.join(app.getPath("appData"), app.name));
 const recentOS = testProfile ? isolatedRecents() : app;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const INDEX = path.join(here, "renderer", "index.html");
+const resourcePolicy = new DocumentResourcePolicy(path.dirname(INDEX), () => settings.remoteImages);
 
 let settings: Settings = { ...loadSettings() };
 let tray: Tray | undefined;
@@ -306,6 +310,7 @@ function createWindow(host: WindowContext): BrowserWindow {
       preload: path.join(here, "preload.cjs"),
       sandbox: true,
       contextIsolation: true,
+      nodeIntegration: false,
       // Tray opens must not wait for a throttled renderer round trip.
       backgroundThrottling: false,
     },
@@ -315,6 +320,7 @@ function createWindow(host: WindowContext): BrowserWindow {
     watchWindowTheme(nativeTheme, w, overlayColors);
   }
   if (!settings.bounds) w.center();
+  resourcePolicy.track(w.webContents, () => host.layout.state.tabs.map(id => registry.get(id)?.path));
   void w.loadFile(INDEX);
 
   w.webContents.on("context-menu", (_event, params) => {
@@ -728,13 +734,13 @@ function reveal(host = context()): void {
   host.win.focus();
 }
 
-function openFile(file: string | undefined, intent: OpenIntent, inPlace = false, documentId?: DocumentId, origin = context(), location?: import("../shared/types.js").DocumentLocation): Promise<boolean> {
+function openFile(file: string | undefined, intent: OpenIntent, inPlace = false, documentId?: DocumentId, origin = context(), location?: import("../shared/types.js").DocumentLocation, logicalPath?: string): Promise<boolean> {
   if (!context() || context().win.isDestroyed()) createDocumentWindow();
   const host = inPlace ? origin : frontmost;
-  return windowScope.run(host, () => documents.run(() => openCurrentFile(file, intent, inPlace, documentId, host, false, opensInSource(file ?? ""), undefined, false, location)));
+  return windowScope.run(host, () => documents.run(() => openCurrentFile(file, intent, inPlace, documentId, host, false, opensInSource(file ?? ""), undefined, false, location, logicalPath)));
 }
 
-async function openCurrentFile(file: string | undefined, intent: OpenIntent, inPlace = false, documentId?: DocumentId, host = context(), cli = false, forceSource = opensInSource(file ?? ""), quickly?: { otherPane: boolean }, restoringPins = false, location?: import("../shared/types.js").DocumentLocation): Promise<boolean> {
+async function openCurrentFile(file: string | undefined, intent: OpenIntent, inPlace = false, documentId?: DocumentId, host = context(), cli = false, forceSource = opensInSource(file ?? ""), quickly?: { otherPane: boolean }, restoringPins = false, location?: import("../shared/types.js").DocumentLocation, logicalPath?: string): Promise<boolean> {
   if (!file) {
     reveal(host);
     return true;
@@ -766,7 +772,7 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
   }
   if (!quickly && !restoringPins && !inPlace && settings.openIn === "window" && host.layout.state.tabs.length) {
     const host = createDocumentWindow();
-    return windowScope.run(host, () => openCurrentFile(abs, intent, false, undefined, host, cli, forceSource, undefined, restoringPins, location));
+    return windowScope.run(host, () => openCurrentFile(abs, intent, false, undefined, host, cli, forceSource, undefined, restoringPins, location, logicalPath));
   }
   const replaced = inPlace ? documentId ?? host.mainPane.documentId : undefined;
   perfMark("file-open-arrival", { path: abs });
@@ -782,6 +788,7 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
         if (cli && readOnlyReason === ENCODING_NOTICE) throw new Error(ENCODING_NOTICE);
         perfMark("read-end", { path: abs });
         prepared = registry.create(abs, text, intent, readOnlyReason);
+        prepared.logicalPath = logicalPath;
         prepared.diskSignature = signature;
         return payloadFor(prepared, true, prepared.text, intent, host, early?.render && claimEarlyRender(early.render, prepared, abs, intent, host));
       },
@@ -798,6 +805,7 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
         }
         if (prepared) registry.remove(prepared.documentId);
         prepared = registry.create(abs, latest.text, intent, latest.readOnlyReason);
+        prepared.logicalPath = logicalPath;
         prepared.diskSignature = latest.signature;
         return payloadFor(prepared, true, prepared.text, intent, host);
       },
@@ -941,7 +949,7 @@ async function renameMove(doc: DocumentSession): Promise<void> {
 function openLink(href: string, intent: OpenIntent = "edit", newTab = false, current = currentSession(), host = context(), keyboard = false): Promise<boolean> {
   return openDocumentLink(href, intent, newTab, current, {
     external: url => shell.openExternal(url),
-    open: (file, intent, inPlace, id, location) => openFile(file, intent, inPlace, id, host, keyboard && location?.kind === "heading" ? { ...location, focus: true } : location),
+    open: (file, intent, inPlace, id, location, logicalPath) => openFile(file, intent, inPlace, id, host, keyboard && location?.kind === "heading" ? { ...location, focus: true } : location, logicalPath),
   });
 }
 
@@ -1090,7 +1098,7 @@ let exportModule: typeof import("./export-job.js") | undefined;
 let exportJobs: ReturnType<typeof import("./export-job.js")["createExportJobs"]> | undefined;
 async function getExportJobs() {
   exportModule ??= await import("./export-job.js");
-  return exportJobs ??= exportModule.createExportJobs(here, () => settings, renderBlocks);
+  return exportJobs ??= exportModule.createExportJobs(here, () => settings, renderBlocks, resourcePolicy);
 }
 let dragExports: DragExports | undefined;
 async function getDragExports() {
@@ -1190,11 +1198,6 @@ function createTray(): void {
 
 function mainSender(e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
   return !quitting && !!context().win && !context().win.isDestroyed() && e.sender === context().win.webContents && e.senderFrame === context().win.webContents.mainFrame;
-}
-
-function ipcText(value: unknown): string {
-  if (typeof value !== "string") throw new TypeError("Expected text.");
-  return value;
 }
 
 function ipcSession(value: unknown): DocumentSession {
@@ -1312,7 +1315,7 @@ function registerIpc(): void {
   });
   on("smd:flush-response", (e, id: unknown, r: unknown) => {
     if (!mainSender(e) || !isRequestId(id) || !r || typeof r !== "object") return;
-    if (!("text" in r) || typeof r.text !== "string" || !("dirty" in r) || typeof r.dirty !== "boolean" ||
+    if (!("text" in r) || !isDocumentText(r.text) || !("dirty" in r) || typeof r.dirty !== "boolean" ||
         !("documentId" in r) || !isDocumentId(r.documentId) || !("conflict" in r) || typeof r.conflict !== "boolean" || !("revisionId" in r) || !isRevisionId(r.revisionId)) return;
     flushWaiters.respond(e.sender.id, id, { text: r.text, dirty: r.dirty, documentId: r.documentId, revisionId: r.revisionId, conflict: r.conflict, unavailable: "unavailable" in r && r.unavailable === true });
   });
@@ -1322,7 +1325,7 @@ function registerIpc(): void {
     updateTitle();
   });
   on("smd:edit", (e, text: unknown, id: unknown, revision: unknown) => {
-    if (!mainSender(e) || !isDocumentId(id) || !context().layout.has(id) || typeof text !== "string" || !isRevisionId(revision)) return;
+    if (!mainSender(e) || !isDocumentId(id) || !context().layout.has(id) || !isDocumentText(text) || !isRevisionId(revision)) return;
     const owner = context().layout.state.panes.find(pane => pane.documentId === id);
     ipcSession(id).edit(text, revision, !!owner && context().paneModes.get(owner.paneId) === "read");
   });
@@ -1404,7 +1407,7 @@ function registerIpc(): void {
   handle("smd:prose-counts", (text, selection, mdx, id, revision, selectedText) => {
     const doc = ipcSession(id);
     const revisionId = ipcRevision(doc, revision);
-    if (typeof text !== "string" || text !== doc.text || typeof mdx !== "boolean") throw new TypeError("Invalid count source.");
+    if (!isDocumentText(text) || text !== doc.text || typeof mdx !== "boolean") throw new TypeError("Invalid count source.");
     if (selectedText !== undefined && (typeof selectedText !== "string" || selectedText.length > 50_000_000)) throw new TypeError("Invalid selected prose.");
     let range: { from: number; to: number } | undefined;
     if (selection !== undefined) {
@@ -1461,7 +1464,7 @@ function registerIpc(): void {
   });
   handle("smd:save-image", (bytes, ext, id) => {
     const documentId = ipcDocument(id);
-    if (!(bytes instanceof Uint8Array) || typeof ext !== "string") throw new TypeError("Invalid image.");
+    if (typeof ext !== "string" || !isImageUpload(bytes, ext)) throw new TypeError("Invalid image.");
     return documents.run(() => {
       const doc = ipcSession(documentId);
       return doc.path && !doc.readOnlyReason ? saveImageNextTo(doc.path, bytes, ext, settings.imageFolder) : Promise.resolve(null);
@@ -1485,8 +1488,8 @@ function registerIpc(): void {
   });
   handle("smd:quickly-open", (file, otherPane) => {
     const host = context();
-    const target = ipcText(file);
-    if (!path.isAbsolute(target) || !/\.(md|mdx|markdown|mdown|mkd)$/i.test(target) || target.includes("\0")) throw new TypeError("Invalid Markdown path.");
+    const target = ipcPath(file);
+    if (!isMarkdown(target)) throw new TypeError("Invalid Markdown path.");
     return documents.run(() => openCurrentFile(target, "read", false, undefined, host, false, false, { otherPane: otherPane === true }));
   });
   handle("smd:open-dialog", openDialog);
@@ -1505,8 +1508,8 @@ function registerIpc(): void {
       return path.basename(result.filePath);
     });
   });
-  handle("smd:open-path", (p, intent, id, inPlace) => { if (inPlace === true) ipcDocument(id); return openFile(ipcText(p), ipcIntent(intent), inPlace === true, inPlace === true ? ipcDocument(id) : undefined, context()); });
-  handle("smd:open-link", (href, intent, id, newTab, keyboard) => openLink(ipcText(href), ipcIntent(intent), newTab === true, ipcSession(id), context(), keyboard === true));
+  handle("smd:open-path", (p, intent, id, inPlace) => { if (inPlace === true) ipcDocument(id); return openFile(ipcPath(p), ipcIntent(intent), inPlace === true, inPlace === true ? ipcDocument(id) : undefined, context()); });
+  handle("smd:open-link", (href, intent, id, newTab, keyboard) => openLink(ipcHref(href), ipcIntent(intent), newTab === true, ipcSession(id), context(), keyboard === true));
   handle("smd:find-read", readFindText);
   handle("smd:find-write", text => writeFindText(ipcText(text)));
   handle("smd:context-menu", async (input, id, fragment) => {
@@ -1541,7 +1544,7 @@ function registerIpc(): void {
       menu.popup({ window: host.win, callback: () => resolve(result) });
     });
   });
-  handle("smd:set-settings", patch => applySettingsFromUI(patch));
+  handle("smd:set-settings", patch => applySettingsFromUI(validateEditorSettings(patch)));
   handle("smd:prepare-drag-export", (value, id, revision, format) => {
     const text = ipcText(value);
     const doc = ipcSession(id);
@@ -1585,6 +1588,8 @@ function registerIpc(): void {
 }
 
 function hardenSession(): void {
+  resourcePolicy.install(session.defaultSession);
+  session.defaultSession.setPermissionCheckHandler(() => false);
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   app.on("web-contents-created", (_e, contents) => {
     contents.on("will-attach-webview", (event) => event.preventDefault());

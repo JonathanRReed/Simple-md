@@ -29,7 +29,7 @@ class PrintWindow extends EventEmitter {
       return Buffer.from("PDF boundary");
     },
   });
-  constructor(readonly options: { show: boolean; title: string }) { super(); PrintWindow.last = this; }
+  constructor(readonly options: Electron.BrowserWindowConstructorOptions) { super(); PrintWindow.last = this; }
   async loadFile() {}
   setTitle(title: string) { this.title = title; }
   isDestroyed() { return this.destroyed; }
@@ -53,6 +53,9 @@ test("print and HTML/PDF exports use the document title, with tagged PDF and out
       expect(PrintWindow.last.title).toBe("Trip notes");
       expect(PrintWindow.last.options.show).toBe(false);
       expect(PrintWindow.last.options.title).toBe("Trip notes");
+      expect(PrintWindow.last.options.webPreferences).toEqual({
+        preload: path.join(here, "print-preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false,
+      });
     });
     expect(PrintWindow.last.destroyed).toBe(true);
     const metadataSource = { ...source, text: '---\ntitle: Trip notes\n---\n\nBody without an H1.' };
