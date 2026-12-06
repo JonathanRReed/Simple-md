@@ -101,11 +101,11 @@ describe("performance gate receipts", () => {
     const events = [
       marker("main-bundle-loaded", 90), marker("launch-prefetch", 91, { path: "/note.md" }), marker("worker-dispatch", 92, { requestId: 1 }),
       marker("app-ready", 140), marker("window-created", 215), marker("renderer-ready", 285),
-      fromRenderer("renderer-receive", 291, 300), fromRenderer("renderer-mount", 293, 301), fromRenderer("first-readable", 309, 309), fromRenderer("editor-preload", 330, 331),
+      fromRenderer("renderer-receive", 291, 300), fromRenderer("renderer-mount", 293, 301), fromRenderer("first-readable", 309, 309), fromRenderer("fully-highlighted", 318, 320), fromRenderer("editor-preload", 330, 331),
       marker("worker-dispatch", 310, { requestId: 2 }),
     ];
     expect(coldStages(events)).toEqual({
-      launchPrefetchMs: 91, firstWorkerDispatchMs: 92, appReadyMs: 140, windowCreatedMs: 215, rendererReadyMs: 285, rendererReceiveMs: 291, firstReadableMs: 309,
+      launchPrefetchMs: 91, firstWorkerDispatchMs: 92, appReadyMs: 140, windowCreatedMs: 215, rendererReadyMs: 285, rendererReceiveMs: 291, firstReadableMs: 309, fullyHighlightedMs: 318,
       rendererIdleWaitMs: 6, renderDispatchedBeforeWindow: true, editorPreloadAfterReadableMs: 21,
     });
     // A launch that started its render after the window, as every launch did before, says so.

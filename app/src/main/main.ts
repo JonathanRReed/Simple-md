@@ -975,6 +975,7 @@ async function moveTabWindow(): Promise<void> {
     await present(await payloadFor(doc));
     reveal();
   });
+  origin.dormant.delete(doc.documentId);
   origin.layout.remove(doc.documentId);
   releaseStream(doc.documentId);
   windowScope.run(origin, () => { send("smd:closed", doc.documentId); syncLayout(); });

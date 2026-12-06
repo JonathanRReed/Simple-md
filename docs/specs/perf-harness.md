@@ -67,7 +67,7 @@ For each case it records, in microseconds per typed character, the median and p9
 
 The receipt also has a `diagnostics` record. No gate reads it, and it changes no gate.
 
-- `coldStages`: for each cold launch, the app's own markers on the main process clock. `launch-prefetch` and the first `worker-dispatch` should come before `window-created`. `rendererIdleWaitMs` is the time from the renderer's ready call to the arrival of the document. `editorPreloadAfterReadableMs` is never negative.
+- `coldStages`: for each cold launch, the app's own markers on the main process clock. `launch-prefetch` and the first `worker-dispatch` should come before `window-created`. `rendererIdleWaitMs` is the time from the renderer's ready call to the arrival of the document. `fullyHighlightedMs` is when the highlighted render was complete. `editorPreloadAfterReadableMs` is never negative.
 - `highlighterMemory`: physical footprint by process in Read mode for a document with no code, the fences fixture, and a document with ten fenced languages. The memory gate opens a document with no code in Live mode, so it never loads the highlighter. Run it alone with `--only=highlight-memory`.
 - `idleHidden`: wakeups per second and CPU of each process over 30 seconds with the window hidden in the tray. Run it alone with `--only=idle`.
 

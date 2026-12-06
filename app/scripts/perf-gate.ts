@@ -138,7 +138,7 @@ export function coldStages(events: DriverEvent[]) {
   const firstReadable = renderer("first-readable"), preload = renderer("editor-preload");
   return {
     launchPrefetchMs: markerAt(events, "launch-prefetch"), firstWorkerDispatchMs: dispatched, appReadyMs: markerAt(events, "app-ready"), windowCreatedMs: created,
-    rendererReadyMs: ready, rendererReceiveMs: received, firstReadableMs: firstReadable,
+    rendererReadyMs: ready, rendererReceiveMs: received, firstReadableMs: firstReadable, fullyHighlightedMs: renderer("fully-highlighted"),
     rendererIdleWaitMs: ready !== null && received !== null ? received - ready : null,
     renderDispatchedBeforeWindow: dispatched !== null && created !== null ? dispatched < created : null,
     editorPreloadAfterReadableMs: preload !== null && firstReadable !== null ? preload - firstReadable : null,
