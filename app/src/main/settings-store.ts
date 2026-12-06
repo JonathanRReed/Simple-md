@@ -1,3 +1,4 @@
+import { validateUserPatch } from "../shared/config.js";
 import { configEntries, normalizeConfigValue, validConfigValue } from "../shared/config-schema.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -73,6 +74,15 @@ export function saveSettings(s: Settings, settingsFile: string): void {
   pending = { file: settingsFile, settings: sanitizeSettings(s) };
   timer = setTimeout(flushSettings, 150);
   timer.unref();
+}
+
+export function validateEditorSettings(raw: unknown): Partial<Settings> {
+  if (!record(raw)) throw new TypeError("Expected settings.");
+  const { zenMode, ...preferences } = raw;
+  if (Object.hasOwn(raw, "zenMode") && typeof zenMode !== "boolean") throw new TypeError("Invalid setting: zenMode.");
+  const patch: Partial<Settings> = validateUserPatch(preferences);
+  if (typeof zenMode === "boolean") patch.zenMode = zenMode;
+  return patch;
 }
 
 export function patchSettings(current: Settings, patch: unknown): Settings {

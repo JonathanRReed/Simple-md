@@ -1848,7 +1848,7 @@ await test("native-menu-rebuilds", async () => {
     evaluate(`await waitFor(() => document.querySelector('.document-pane[data-active=true]')?.dataset.documentId, 'No active document');
       await window.simplemd.gitStatus(Number(document.querySelector('.document-pane[data-active=true]').dataset.documentId));`),
     { nativeMenus: "capture" },
-    evaluate(`await window.simplemd.setSettings({ bounds: { x: 100, y: 100, width: 850, height: 700 }, zoom: 1.1 });`),
+    evaluate(`window.simplemd.command('zoom-in');`),
     { nativeMenus: "unchanged" },
     evaluate(`const current = document.querySelector('.document-pane[data-active=true] [data-element=modes] button[aria-pressed=true]')?.dataset.mode;
       window.nextMenuMode = current === 'live' ? 'source' : 'live';

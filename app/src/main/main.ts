@@ -1,3 +1,5 @@
+import { ipcHref, ipcPath, ipcText, isDocumentText, isImageUpload } from "./ipc-input.js";
+import { validateEditorSettings } from "./settings-store.js";
 import { openDocumentLink } from "./document-links.js";
 import { matchesOpenPath } from "./open-path.js";
 import { applySettings as applySettingsPatch } from "./settings-apply.js";
@@ -1195,11 +1197,6 @@ function mainSender(e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boo
   return !quitting && !!context().win && !context().win.isDestroyed() && e.sender === context().win.webContents && e.senderFrame === context().win.webContents.mainFrame;
 }
 
-function ipcText(value: unknown): string {
-  if (typeof value !== "string") throw new TypeError("Expected text.");
-  return value;
-}
-
 function ipcSession(value: unknown): DocumentSession {
   if (!isDocumentId(value) || !context().layout.has(value)) throw new Error("This document has been replaced.");
   const doc = registry.get(value);
@@ -1315,7 +1312,7 @@ function registerIpc(): void {
   });
   on("smd:flush-response", (e, id: unknown, r: unknown) => {
     if (!mainSender(e) || !isRequestId(id) || !r || typeof r !== "object") return;
-    if (!("text" in r) || typeof r.text !== "string" || !("dirty" in r) || typeof r.dirty !== "boolean" ||
+    if (!("text" in r) || !isDocumentText(r.text) || !("dirty" in r) || typeof r.dirty !== "boolean" ||
         !("documentId" in r) || !isDocumentId(r.documentId) || !("conflict" in r) || typeof r.conflict !== "boolean" || !("revisionId" in r) || !isRevisionId(r.revisionId)) return;
     flushWaiters.respond(e.sender.id, id, { text: r.text, dirty: r.dirty, documentId: r.documentId, revisionId: r.revisionId, conflict: r.conflict, unavailable: "unavailable" in r && r.unavailable === true });
   });
@@ -1325,7 +1322,7 @@ function registerIpc(): void {
     updateTitle();
   });
   on("smd:edit", (e, text: unknown, id: unknown, revision: unknown) => {
-    if (!mainSender(e) || !isDocumentId(id) || !context().layout.has(id) || typeof text !== "string" || !isRevisionId(revision)) return;
+    if (!mainSender(e) || !isDocumentId(id) || !context().layout.has(id) || !isDocumentText(text) || !isRevisionId(revision)) return;
     const owner = context().layout.state.panes.find(pane => pane.documentId === id);
     ipcSession(id).edit(text, revision, !!owner && context().paneModes.get(owner.paneId) === "read");
   });
@@ -1407,7 +1404,7 @@ function registerIpc(): void {
   handle("smd:prose-counts", (text, selection, mdx, id, revision, selectedText) => {
     const doc = ipcSession(id);
     const revisionId = ipcRevision(doc, revision);
-    if (typeof text !== "string" || text !== doc.text || typeof mdx !== "boolean") throw new TypeError("Invalid count source.");
+    if (!isDocumentText(text) || text !== doc.text || typeof mdx !== "boolean") throw new TypeError("Invalid count source.");
     if (selectedText !== undefined && (typeof selectedText !== "string" || selectedText.length > 50_000_000)) throw new TypeError("Invalid selected prose.");
     let range: { from: number; to: number } | undefined;
     if (selection !== undefined) {
@@ -1456,7 +1453,7 @@ function registerIpc(): void {
   });
   handle("smd:save-image", (bytes, ext, id) => {
     const documentId = ipcDocument(id);
-    if (!(bytes instanceof Uint8Array) || typeof ext !== "string") throw new TypeError("Invalid image.");
+    if (typeof ext !== "string" || !isImageUpload(bytes, ext)) throw new TypeError("Invalid image.");
     return documents.run(() => {
       const doc = ipcSession(documentId);
       return doc.path && !doc.readOnlyReason ? saveImageNextTo(doc.path, bytes, ext, settings.imageFolder) : Promise.resolve(null);
@@ -1480,8 +1477,8 @@ function registerIpc(): void {
   });
   handle("smd:quickly-open", (file, otherPane) => {
     const host = context();
-    const target = ipcText(file);
-    if (!path.isAbsolute(target) || !/\.(md|mdx|markdown|mdown|mkd)$/i.test(target) || target.includes("\0")) throw new TypeError("Invalid Markdown path.");
+    const target = ipcPath(file);
+    if (!isMarkdown(target)) throw new TypeError("Invalid Markdown path.");
     return documents.run(() => openCurrentFile(target, "read", false, undefined, host, false, false, { otherPane: otherPane === true }));
   });
   handle("smd:open-dialog", openDialog);
@@ -1500,8 +1497,8 @@ function registerIpc(): void {
       return path.basename(result.filePath);
     });
   });
-  handle("smd:open-path", (p, intent, id, inPlace) => { if (inPlace === true) ipcDocument(id); return openFile(ipcText(p), ipcIntent(intent), inPlace === true, inPlace === true ? ipcDocument(id) : undefined, context()); });
-  handle("smd:open-link", (href, intent, id, newTab) => openLink(ipcText(href), ipcIntent(intent), newTab === true, ipcSession(id), context()));
+  handle("smd:open-path", (p, intent, id, inPlace) => { if (inPlace === true) ipcDocument(id); return openFile(ipcPath(p), ipcIntent(intent), inPlace === true, inPlace === true ? ipcDocument(id) : undefined, context()); });
+  handle("smd:open-link", (href, intent, id, newTab) => openLink(ipcHref(href), ipcIntent(intent), newTab === true, ipcSession(id), context()));
   handle("smd:find-read", readFindText);
   handle("smd:find-write", text => writeFindText(ipcText(text)));
   handle("smd:context-menu", async (input, id) => {
@@ -1529,7 +1526,7 @@ function registerIpc(): void {
       menu.popup({ window: host.win, callback: () => resolve(result) });
     });
   });
-  handle("smd:set-settings", patch => applySettingsFromUI(patch));
+  handle("smd:set-settings", patch => applySettingsFromUI(validateEditorSettings(patch)));
   handle("smd:prepare-drag-export", (value, id, revision, format) => {
     const text = ipcText(value);
     const doc = ipcSession(id);
