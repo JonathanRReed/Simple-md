@@ -1,10 +1,4 @@
-/** Focus transfers initiated by the app get the same visible indicator as Tab. */
-export function focusReader(scroller: HTMLElement): void {
-  scroller.focus({ preventScroll: true });
-  if (document.activeElement === scroller) scroller.dataset.keyboardFocus = "true";
-}
-
-/** Record Tab traversal and clear the indicator when focus leaves or pointer input resumes. */
+/** Only keyboard traversal paints the reader ring; opening a document also focuses it. */
 export function readerFocus(scroller: HTMLElement): () => void {
   const events = new AbortController();
   let tabbing = false;

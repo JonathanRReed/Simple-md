@@ -44,8 +44,6 @@ The rendered heading picker, rail and fragment links share one navigation path. 
 
 The pane footer opens the searchable outline. The rail and picker mark one current heading and omit the screen-reader-only Footnotes heading.
 
-When a mode or pane transfers focus to the reader, the reader shows a focus indicator.
-
 A Read task has one checkbox tab stop named by the task text. Focus stays on the checkbox when it is toggled.
 
 Wide tables scroll within their own region. Only overflowing tables add a tab stop. Code labels and copy controls sit above the code. Failed math and diagrams show a Copy Source button in the interactive view.

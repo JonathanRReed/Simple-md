@@ -1934,11 +1934,7 @@ await test("read-interaction-keyboard", async () => {
     evaluate(`await waitFor(() => document.querySelector('smd-table-scroll').scrollLeft > 0, 'Arrow key did not scroll the table');
       const copy = document.querySelector('.copy-code');
       copy.click();
-      await waitFor(() => document.querySelector('#toast').textContent === 'Copied code.', 'Clipboard success was not announced');
-      window.simplemd.command('mode-source');
-      await waitFor(() => document.activeElement?.classList.contains('cm-content'), 'Source mode did not take focus');
-      window.simplemd.command('mode-read');
-      await waitFor(() => document.activeElement?.matches('[data-element=read-scroll]') && getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Read mode focus is not visible');`),
+      await waitFor(() => document.querySelector('#toast').textContent === 'Copied code.', 'Clipboard success was not announced');`),
   ]);
 });
 
