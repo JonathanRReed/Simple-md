@@ -1,7 +1,12 @@
+// Ledger slots: 0 is the evictable total, 1 to 15 are evictable bytes per owner,
+// 16 is the retained total, and 17 to 31 are retained bytes per owner.
+const RETAINED = 16;
+
 /** Retained cache bytes, shared by all cache namespaces and optionally worker threads. */
 export class CacheBudget {
   private readonly ledger: Int32Array<SharedArrayBuffer> | undefined;
   private localBytes = 0;
+  private localRetained = 0;
   private readonly owners = new Set<number>();
   private readonly entries = new Map<object, { bytes: number; evict: () => void }>();
 
@@ -14,13 +19,23 @@ export class CacheBudget {
     return this.ledger.buffer;
   }
   get bytes(): number { return this.ledger ? Atomics.load(this.ledger, 0) : this.localBytes; }
+  /** Bytes pinned by open documents. They are counted here, outside the evictable cap. */
+  get retainedBytes(): number { return this.ledger ? Atomics.load(this.ledger, RETAINED) : this.localRetained; }
+
+  /** Adds or, with a negative value, removes bytes that eviction cannot reclaim. */
+  retain(bytes: number): void {
+    if (this.ledger) {
+      Atomics.add(this.ledger, RETAINED + this.owner, bytes);
+      Atomics.add(this.ledger, RETAINED, bytes);
+    } else this.localRetained += bytes;
+  }
 
   claimOwner(): { data: { buffer: SharedArrayBuffer; owner: number }; release: () => void } {
     const ledger = this.ledger;
     if (!ledger) throw new Error("Shared cache memory is unavailable");
     let owner = 2;
-    while (this.owners.has(owner) && owner < ledger.length) owner++;
-    if (owner >= ledger.length) throw new Error("Too many cache owners");
+    while (this.owners.has(owner) && owner < RETAINED) owner++;
+    if (owner >= RETAINED) throw new Error("Too many cache owners");
     this.owners.add(owner);
     let released = false;
     return { data: { buffer: this.buffer, owner }, release: () => {
@@ -28,6 +43,7 @@ export class CacheBudget {
       released = true;
       const bytes = Atomics.exchange(ledger, owner, 0);
       Atomics.sub(ledger, 0, bytes);
+      Atomics.sub(ledger, RETAINED, Atomics.exchange(ledger, RETAINED + owner, 0));
       this.owners.delete(owner);
     } };
   }

@@ -57,6 +57,7 @@ async function prepareHighlighting(tokens: Token[]): Promise<void> {
 // Capped by bytes, not entries: a count cap below a document's fence count thrashes
 // (every insert evicts a block the same render still needs), which is worse than no cache.
 const highlightCache = new ByteCache<string>(cacheBudget);
+let fencesHighlighted = 0;
 
 function highlight(code: string, lang: string): string {
   const key = `${lang}\0${code}`;
@@ -64,6 +65,7 @@ function highlight(code: string, lang: string): string {
   if (hit !== undefined) return hit;
   perfMark("highlight-start");
   const html = highlighter!.codeToHtml(code, { lang, theme: "simplemd" });
+  fencesHighlighted++;
   perfMark("highlight-end");
   const bytes = Buffer.byteLength(key) + Buffer.byteLength(html);
   highlightCache.set(key, html, 2 * bytes);
@@ -81,7 +83,9 @@ export const createWorkerRenderCore = () => createRenderCore({
   byteLength: Buffer.byteLength,
 });
 const core = createWorkerRenderCore();
-export const { renderBlocks, renderBlockBatches, renderMarkdown, renderFragment } = core;
+export const { renderBlocks, renderBlockBatches, renderMarkdown, renderFragment, releaseDocument } = core;
+/** Deterministic work counts for the shared worker core. Tests and the bench read them. */
+export const renderWork = () => ({ blocksRendered: core.work.blocksRendered, fencesHighlighted });
 export type { RenderedBlocks, RenderedDoc, RenderedBlock } from "../shared/render-core.js";
 
 export { urlContext } from "./document-urls.js";

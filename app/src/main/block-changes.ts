@@ -90,5 +90,6 @@ export class BlockChangeCalculator {
     return diffSourceBlocks(before, old.blocks, after, changeBlocks(current.blocks, after, old.lists));
   }
 }
+export const releaseChangeDocument = (filePath: string | null) => core.releaseDocument(filePath);
 const calculator = new BlockChangeCalculator();
 export const calculateBlockChanges = (before: string, after: string, filePath: string | null, baselineKey = "") => calculator.calculate(before, after, filePath, baselineKey);

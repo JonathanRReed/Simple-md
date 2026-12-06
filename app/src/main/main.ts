@@ -65,7 +65,7 @@ import { writeConflictCopy } from "./conflict-copy.js";
 import { checkExportDestination, writeExportAtomic } from "./export-write.js";
 import { runDriver } from "./driver.js";
 import { perfMark } from "./perf.js";
-import { blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, renderBlocks, renderFragment } from "./render-client.js";
+import { blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, renderBlocks, renderFragment } from "./render-client.js";
 import { getCachedRender, setCachedRender } from "./render-cache.js";
 import { buildMenu } from "./menu.js";
 import { configEntries } from "../shared/config-schema.js";
@@ -391,6 +391,7 @@ async function closeTab(id = currentSession().documentId, host = context(), pinn
   host.layout.remove(id);
   registry.remove(id);
   releaseDocumentDelta(id);
+  releaseRender(doc.path);
   sendTo(host, "smd:closed", id);
   syncLayout(host);
   if (!host.layout.state.tabs.length) {

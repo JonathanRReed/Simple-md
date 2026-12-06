@@ -219,7 +219,41 @@ export function createRenderCore(services: RenderServices = {}) {
   const byteLength = services.byteLength ?? utf8ByteLength;
   // Cache resolved tokens, since document context changes heading ids, references and footnotes.
   const cacheBudget = services.cacheBudget ?? new CacheBudget();
-  const blockCache = new ByteCache<RenderedHtml>(cacheBudget);
+  const blockCache = new ByteCache<CacheEntry>(cacheBudget);
+  type CacheEntry = { rendered: RenderedHtml; bytes: number };
+  // A sequential re-render of a document larger than the evictable budget would evict each
+  // block just before it is needed. The last completed render of each open document is
+  // therefore held here, counted as retained bytes, until the document is released.
+  const retainedBlocks = new Map<string, { entry: CacheEntry; documents: number }>();
+  const retainedDocuments = new Map<string, Map<string, CacheEntry>>();
+  const MAX_RETAINED_DOCUMENTS = 16;
+  const ENTRY_BYTES = 256;
+  const work = { blocksRendered: 0 };
+
+  function retainDocument(document: string, next: Map<string, CacheEntry> | undefined): void {
+    const previous = retainedDocuments.get(document);
+    retainedDocuments.delete(document);
+    if (next) {
+      for (const [key, entry] of next) {
+        const held = retainedBlocks.get(key);
+        if (held) { held.documents++; continue; }
+        blockCache.delete(key);
+        retainedBlocks.set(key, { entry, documents: 1 });
+        cacheBudget.retain(entry.bytes + ENTRY_BYTES);
+      }
+      retainedDocuments.set(document, next);
+    }
+    for (const key of previous?.keys() ?? []) {
+      const held = retainedBlocks.get(key)!;
+      if (--held.documents) continue;
+      retainedBlocks.delete(key);
+      cacheBudget.retain(-(held.entry.bytes + ENTRY_BYTES));
+      // An edited block returns to the evictable cache for undo. A closed document
+      // returns only while it fits, so it cannot evict what open documents use.
+      if (next || cacheBudget.bytes + held.entry.bytes + ENTRY_BYTES <= cacheBudget.maxBytes) blockCache.set(key, held.entry, held.entry.bytes);
+    }
+    if (retainedDocuments.size > MAX_RETAINED_DOCUMENTS) retainDocument(retainedDocuments.keys().next().value!, undefined);
+  }
 
   function defaultHash(s: string): string {
     // Two interleaved 32-bit FNV lanes via Math.imul: all-int32, no BigInt, ~100x faster
@@ -314,6 +348,7 @@ export function createRenderCore(services: RenderServices = {}) {
     const title = await documentTitle(src, filePath, tokens);
     const result = (): RenderedBlocks => ({ ...(mdx ? { mdx } : {}), title, blocks });
     const seenKeys = new Map<string, number>();
+    const next = new Map<string, CacheEntry>();
     if (raw !== undefined) {
       const html = await renderFrontmatter(raw);
       blocks.push({ key: "fm" + hash(raw), fingerprint: hash(html + JSON.stringify(env.urls)), html, urls: env.urls, sourceRange: [0, offset] });
@@ -321,14 +356,17 @@ export function createRenderCore(services: RenderServices = {}) {
     for (const group of balancedGroups) {
       const key = hash(JSON.stringify(tokenState(group)) + (hasAuthor(group) ? JSON.stringify(env.urls) : ""));
       const cacheKey = `${highlighted ? "highlight" : "plain"}:${key}`;
-      let rendered = blockCache.get(cacheKey);
-      if (rendered === undefined) {
+      let entry = next.get(cacheKey) ?? retainedBlocks.get(cacheKey)?.entry ?? blockCache.get(cacheKey);
+      if (entry === undefined) {
         const html = md.renderer.render(group, md.options, env);
-        rendered = { html, urls: env.urls };
-        if (hasAuthor(group)) rendered.content = planSequence(group, env, false);
-        const bytes = byteLength(key) + byteLength(rendered.html) + (rendered.content ? byteLength(JSON.stringify(rendered.content)) : 0);
-        blockCache.set(cacheKey, rendered, 2 * bytes);
+        work.blocksRendered++;
+        const fresh: RenderedHtml = { html, urls: env.urls };
+        if (hasAuthor(group)) fresh.content = planSequence(group, env, false);
+        const bytes = byteLength(key) + byteLength(fresh.html) + (fresh.content ? byteLength(JSON.stringify(fresh.content)) : 0);
+        entry = { rendered: fresh, bytes: 2 * bytes };
       }
+      next.set(cacheKey, entry);
+      const rendered = entry.rendered;
       const seen = seenKeys.get(key) ?? 0;
       seenKeys.set(key, seen + 1);
       const maps = group.flatMap((token) => token.map ? [token.map] : []);
@@ -349,8 +387,11 @@ export function createRenderCore(services: RenderServices = {}) {
       blocks.push({ key: "mdx-error" + hash(html), fingerprint: hash(html + JSON.stringify(env.urls)), html, urls: env.urls, sourceRange: [mdx.error.startLine - 1, mdx.error.endLine] });
     }
     services.mark?.("html-serialize-end");
+    retainDocument(filePath ?? "", next);
     if (blocks.length || !balancedGroups.length) yield result();
   }
+
+  function releaseDocument(filePath: string | null): void { retainDocument(filePath ?? "", undefined); }
 
   async function renderBlocks(src: string, filePath: string | null, highlighted = true, isMdx = /\.mdx$/i.test(filePath ?? "")): Promise<RenderedBlocks> {
     let result: RenderedBlocks = { title: "Untitled", blocks: [] };
@@ -425,6 +466,6 @@ export function createRenderCore(services: RenderServices = {}) {
     }
     return { kind: author ? "author" : "app", parts };
   }
-  return { renderBlocks, renderBlockBatches, renderMarkdown, renderFragment };
+  return { renderBlocks, renderBlockBatches, renderMarkdown, renderFragment, releaseDocument, work };
 
 }

@@ -15,6 +15,11 @@ export class BlockStreams {
     return { ...readable, stream: id };
   }
 
+  /** Drops a stream whose document closed, so its source and blocks can be collected. */
+  release(filePath: string | null): void {
+    if (this.active?.filePath === filePath) this.active = undefined;
+  }
+
   resume(id: number, text: string): void {
     if (this.active?.id === id) this.active.updates = this.enrich(text, this.active.filePath, this.active.readable);
   }

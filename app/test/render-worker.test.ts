@@ -6,10 +6,11 @@ import { pathToFileURL } from "node:url";
 
 let dir: string;
 let clientUrl: string;
+let budgetUrl: string;
 beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-worker-test-"));
   const result = await Bun.build({
-    entrypoints: [path.join(import.meta.dirname, "../src/main/render-client.ts"), path.join(import.meta.dirname, "../src/main/render-worker.ts")],
+    entrypoints: [path.join(import.meta.dirname, "../src/main/render-client.ts"), path.join(import.meta.dirname, "../src/main/render-worker.ts"), path.join(import.meta.dirname, "../src/main/cache-budget.ts")],
     outdir: dir,
     target: "node",
     format: "esm",
@@ -18,6 +19,7 @@ beforeAll(async () => {
   });
   if (!result.success) throw new Error(result.logs.join("\n"));
   clientUrl = pathToFileURL(path.join(dir, "render-client.mjs")).href;
+  budgetUrl = pathToFileURL(path.join(dir, "cache-budget.mjs")).href;
 });
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -214,6 +216,37 @@ describe("persistent Node render worker", () => {
         assert.equal(result.blocks.length, 2);
         assert.match(result.blocks[0].html, /Beta/);
         assert.match(result.blocks[1].html, /Retained beta/);
+      } finally { await client.dispose(); }
+    `);
+  });
+
+  test("closing a document releases what the worker and main retain for it", async () => {
+    await nodeCheck(`
+      const { cacheBudget } = await import(${JSON.stringify(budgetUrl)});
+      const client = new RenderClient();
+      try {
+        // Without a worker there is nothing to release, and none is started for it.
+        await client.release('/tmp/never-opened.md');
+        assert.equal(cacheBudget.retainedBytes, 0);
+        const source = '# Closing\\n\\n' + 'Paragraph **bold**.\\n\\n'.repeat(400) + '~~~ts\\nconst final = 42;\\n~~~';
+        const first = await client.startBlocks(source, '/tmp/closing.md');
+        // The stream is abandoned half way, as a tab closed during enrichment does.
+        const open = cacheBudget.retainedBytes;
+        assert.ok(open > 0);
+        const other = await client.renderBlocks('# Other\\n\\nStill open.', '/tmp/other.md');
+        const both = cacheBudget.retainedBytes;
+        assert.ok(both > open);
+        await client.release('/tmp/closing.md');
+        assert.equal(cacheBudget.retainedBytes, both - open);
+        assert.equal((await client.nextBlocks(first.stream)).kind, 'done');
+        // The document that stayed open keeps its delta state. A reopened one starts again.
+        assert.deepEqual((await client.renderBlocks('# Other\\n\\nStill open.', '/tmp/other.md')).blocks, other.blocks);
+        const reopened = await client.renderBlocks(source, '/tmp/closing.md');
+        assert.equal(reopened.blocks.length, 402);
+        assert.ok(reopened.blocks.at(-1).html.includes('shiki'));
+        await client.release('/tmp/closing.md');
+        await client.release('/tmp/other.md');
+        assert.equal(cacheBudget.retainedBytes, 0);
       } finally { await client.dispose(); }
     `);
   });

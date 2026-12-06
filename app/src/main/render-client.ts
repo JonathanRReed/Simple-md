@@ -24,7 +24,7 @@ const MAX_PREFETCH_BYTES = 256 * 1024;
 function isResponse(value: unknown): value is RenderResponse {
   if (typeof value !== "object" || value === null || !("id" in value) ||
       typeof value.id !== "number" || !Number.isSafeInteger(value.id) || !("kind" in value)) return false;
-  if (value.kind === "warmup") return true;
+  if (value.kind === "warmup" || value.kind === "release") return true;
   if (value.kind === "error") return "message" in value && typeof value.message === "string";
   if (!("value" in value)) return false;
   if (value.kind === "counts") return isProseCounts(value.value);
@@ -43,6 +43,7 @@ export class RenderClient {
   private worker: Worker | undefined;
   private deferredSource: { stream: number; text: string } | undefined;
   private retainedBlocks: RenderedBlocks["blocks"] = [];
+  private retainedPath: string | null | undefined;
   private sequence = 0;
   private active: Pending | undefined;
   private foreground: Pending[] = [];
@@ -109,6 +110,13 @@ export class RenderClient {
     if (response?.kind !== "warmup") throw new Error("Invalid worker warmup response");
   }
 
+  /** Releases what main and the worker retain for a closed document. A missing worker has nothing to release. */
+  async release(filePath: string | null): Promise<void> {
+    if (!this.worker) return;
+    const response = await this.request({ kind: "release", filePath });
+    if (response?.kind !== "release") throw new Error("Invalid release response");
+  }
+
   async prefetchBlocks(text: string, filePath: string | null): Promise<RenderedBlocks | null> {
     if (Buffer.byteLength(text) > MAX_PREFETCH_BYTES || this.foreground.length) return null;
     const response = await this.request({ kind: "blocks", text, filePath }, true);
@@ -170,13 +178,23 @@ export class RenderClient {
             try {
               const result = applyBlockDelta(this.retainedBlocks, validResponse.value);
               this.retainedBlocks = result.blocks;
+              if (this.active.request.kind === "blocks") this.retainedPath = this.active.request.filePath;
               validResponse = { id: validResponse.id, kind: "blocks", value: result };
             } catch (error) {
               this.fail(error instanceof Error ? error : new Error(String(error)));
               return;
             }
           }
-          if (this.active.request.kind === "stream-start" && validResponse.kind === "blocks") this.retainedBlocks = validResponse.value.blocks;
+          if (this.active.request.kind === "stream-start" && validResponse.kind === "blocks") {
+            this.retainedBlocks = validResponse.value.blocks;
+            this.retainedPath = this.active.request.filePath;
+          }
+          // Requests run in order, so no reply for this document can still be pending here.
+          if (this.active.request.kind === "release" && validResponse.kind === "release" && this.retainedPath === this.active.request.filePath) {
+            this.retainedBlocks = [];
+            this.retainedPath = undefined;
+            this.deferredSource = undefined;
+          }
           if (validResponse.kind === "stream-next") this.retainedBlocks = applyBlockUpdate(this.retainedBlocks, validResponse.value);
           clearTimeout(this.timer);
           const active = this.active;
@@ -208,6 +226,7 @@ export class RenderClient {
     const worker = this.worker;
     this.worker = undefined;
     this.retainedBlocks = [];
+    this.retainedPath = undefined;
     this.deferredSource = undefined;
     this.active?.reject(error);
     this.active = undefined;
@@ -230,6 +249,7 @@ export const renderBlocks = (text: string, filePath: string | null, mdx?: boolea
 export const renderFragment = (text: string, baseDir: string | undefined) => client.renderFragment(text, baseDir);
 export const prefetchBlocks = (text: string, filePath: string | null) => client.prefetchBlocks(text, filePath);
 export const disposeRenderer = (): Promise<void> => client.dispose();
+export const releaseRender = (filePath: string | null): void => { void client.release(filePath).catch(() => {}); };
 
 export const mdxRanges = (text: string) => client.mdxRanges(text);
 

@@ -10,7 +10,7 @@ import { type RenderedHtml } from "../shared/render-tree.js";
 import type { MdxResult } from "../shared/render-core.js";
 import { perfMark } from "./perf.js";
 import { parentPort } from "node:worker_threads";
-import { renderFragment, type RenderedBlocks } from "./markdown.js";
+import { releaseDocument, renderFragment, type RenderedBlocks } from "./markdown.js";
 
 export type RenderCommand =
   | { kind: "counts"; documentId: number; revision: number; text: string; selection?: SourceSelection; mdx: boolean; selectedText?: string }
@@ -20,6 +20,7 @@ export type RenderCommand =
   | { kind: "mdx-ranges"; text: string }
   | { kind: "stream-start"; text: string; filePath: string | null }
   | { kind: "stream-next"; stream: number; text?: string }
+  | { kind: "release"; filePath: string | null }
   | { kind: "warmup" };
 
 export type RenderRequest = RenderCommand & { id: number };
@@ -32,9 +33,11 @@ export type RenderResponse =
   | { id: number; kind: "fragment"; value: RenderedHtml }
   | { id: number; kind: "mdx-ranges"; value: MdxResult }
   | { id: number; kind: "stream-next"; value: BlockUpdate }
+  | { id: number; kind: "release" }
   | { id: number; kind: "warmup" }
   | { id: number; kind: "error"; message: string };
 
+let changes: typeof import("./block-changes.js") | undefined;
 let countProse: ReturnType<typeof import("../shared/prose-count.js").createProseCountCache> | undefined;
 const port = parentPort;
 if (!port) throw new Error("The render worker requires a parent port");
@@ -58,8 +61,8 @@ port.on("message", async (request: RenderRequest) => {
         break;
       }
       case "changes": {
-        const { calculateBlockChanges } = await import("./block-changes.js");
-        response = { id: request.id, kind: "changes", value: await calculateBlockChanges(request.before, request.text, request.filePath, request.baselineKey) };
+        changes ??= await import("./block-changes.js");
+        response = { id: request.id, kind: "changes", value: await changes.calculateBlockChanges(request.before, request.text, request.filePath, request.baselineKey) };
         break;
       }
       case "stream-start":
@@ -88,6 +91,14 @@ port.on("message", async (request: RenderRequest) => {
         response = { id: request.id, kind: "mdx-ranges", value: { ranges: [...ranges], error: ranges.error } };
         break;
       }
+      case "release":
+        // A closed document must not keep its source, blocks or stream alive in this thread.
+        if (incremental?.filePath === request.filePath) incremental = undefined;
+        streams.release(request.filePath);
+        releaseDocument(request.filePath);
+        changes?.releaseChangeDocument(request.filePath);
+        response = { id: request.id, kind: "release" };
+        break;
       case "warmup":
         response = { id: request.id, kind: "warmup" };
         break;
