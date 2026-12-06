@@ -58,6 +58,23 @@ test("blocks shared by two open documents stay retained until both close", async
   expect(cacheBudget.retainedBytes).toBe(baseline);
 });
 
+test("the highlighted pass renders only the blocks that contain a fence", async () => {
+  const file = "/tmp/render-work/passes.md";
+  const text = Array.from({ length: 50 }, (_, i) => `## Part ${i}\n\nParagraph ${i}.\n\n> Quote ${i}\n` + (i % 5 ? "" : `\n- item\n\n  \`\`\`ts\n  const nested${i} = ${i}\n  \`\`\`\n\n\`\`\`ts\nconst top${i} = ${i}\n\`\`\`\n`)).join("\n");
+  const retainedBefore = cacheBudget.retainedBytes;
+  const plain = await work(() => renderBlocks(text, file, false));
+  expect(plain).toEqual({ blocksRendered: 170, fencesHighlighted: 0 });
+  const plainBytes = cacheBudget.retainedBytes - retainedBefore;
+  // Ten top-level fences and ten lists that contain one. The other 150 blocks are reused.
+  expect(await work(() => renderBlocks(text, file, true))).toEqual({ blocksRendered: 20, fencesHighlighted: 20 });
+  expect(await work(() => renderBlocks(text, file, false))).toEqual({ blocksRendered: 0, fencesHighlighted: 0 });
+  expect(await work(() => renderBlocks(text, file, true))).toEqual({ blocksRendered: 0, fencesHighlighted: 0 });
+  expect((await renderBlocks(text, file, true)).blocks.filter(block => block.html.includes('class="shiki')).length).toBe(20);
+  expect((await renderBlocks(text, file, false)).blocks.some(block => block.html.includes('class="shiki'))).toBe(false);
+  expect(cacheBudget.retainedBytes - retainedBefore).toBe(plainBytes);
+  releaseDocument(file);
+});
+
 test("an unchanged render does no block or highlight work and one edit renders one block", async () => {
   const file = "/tmp/render-work/big.md";
   const text = benchDocument();

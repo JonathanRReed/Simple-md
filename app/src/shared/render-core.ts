@@ -356,7 +356,9 @@ export function createRenderCore(services: RenderServices = {}) {
     }
     for (const group of balancedGroups) {
       const key = hash(JSON.stringify(tokenState(group)) + (hasAuthor(group) ? JSON.stringify(env.urls) : ""));
-      const cacheKey = `${highlighted ? "highlight" : "plain"}:${key}`;
+      // Only a fence renders differently with highlighting on. Every other block is shared
+      // between the readable pass and the highlighted pass of the same document.
+      const cacheKey = group.some((token) => token.type === "fence") ? `${highlighted ? "highlight" : "plain"}:${key}` : key;
       let entry = next.get(cacheKey) ?? retainedBlocks.get(cacheKey)?.entry ?? blockCache.get(cacheKey);
       if (entry === undefined) {
         const html = md.renderer.render(group, md.options, env);
