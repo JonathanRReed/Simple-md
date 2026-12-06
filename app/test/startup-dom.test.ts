@@ -22,5 +22,7 @@ test("a prepared launch document opens with the saved settings, a restored pin r
     // Two more panes were made and removed. The document still links the KaTeX stylesheet once.
     linksWithOnePane: 1,
     linksAfterSplits: 1,
+    // The editor module was asked for once, after the launch document was readable and never before.
+    preload: { beforeReadable: false, afterReadable: true, once: 1 },
   });
 }, 120_000);

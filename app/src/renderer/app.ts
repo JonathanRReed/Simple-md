@@ -43,11 +43,23 @@ function applyWindowSettings(next: Settings): void {
   document.documentElement.style.colorScheme = next.theme === "system" ? "light dark" : next.theme;
   document.documentElement.style.setProperty("--zoom", String(next.zoom));
 }
+// The editor module is loaded ahead of the first edit, never a dormant editor view. It waits for
+// the first readable paint and then for idle time, so it does not compete with that paint.
+let editorPreloaded = false;
+function preloadEditor(): void {
+  if (editorPreloaded) return;
+  editorPreloaded = true;
+  const mark = (marker: string) => { const id = active()?.documentId; if (id !== undefined) api.perfMarker(id, marker); };
+  const load = () => { mark("editor-preload"); void import("./editor.js").then(() => mark("editor-ready")); };
+  if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 2000 });
+  else setTimeout(load, 200);
+}
 function syncChrome(): void {
   if (!layout) return;
   const controller = active();
   const element = panes.get(layout.activePane)?.element;
   if (element?.dataset.documentPainted !== undefined) armMotion();
+  if (element?.dataset.firstReadable !== undefined) preloadEditor();
   for (const key of ["documentPath", "documentPainted", "firstReadable", "fullyHighlighted", "renderComplete", "documentId", "revisionId"]) {
     if (element?.dataset[key] === undefined) delete document.documentElement.dataset[key];
     else document.documentElement.dataset[key] = element.dataset[key];
@@ -381,7 +393,7 @@ async function boot(): Promise<void> {
     if (handled) return;
     for (const file of e.dataTransfer?.files ?? []) if (!file.type.startsWith("image/")) void api.openPath(api.pathForFile(file));
   });
-  // Preload only the editor module, never a dormant editor view.
-  setTimeout(() => void import("./editor.js"), 0);
+  // A window with no document has no paint to wait for.
+  setTimeout(preloadEditor, 1000);
 }
 void boot();

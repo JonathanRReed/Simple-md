@@ -1298,7 +1298,7 @@ function registerIpc(): void {
   on("smd:perf-marker", (e, id: unknown, marker: unknown, rendererEpochMs: unknown) => {
     const doc = currentSession();
     if (testProfile && mainSender(e) && doc && id === doc.documentId && typeof marker === "string" &&
-        ["renderer-receive", "renderer-mount", "first-readable", "fully-highlighted", "diagrams-ready", "ready-for-input"].includes(marker)) {
+        ["renderer-receive", "renderer-mount", "first-readable", "fully-highlighted", "diagrams-ready", "ready-for-input", "editor-preload", "editor-ready"].includes(marker)) {
       perfMark(marker, { documentId: id, path: doc.path,
         rendererEpochMs: typeof rendererEpochMs === "number" && Number.isFinite(rendererEpochMs) ? rendererEpochMs : null,
         receiverEpochMs: performance.timeOrigin + performance.now(), windowVisible: context().win.isVisible() });

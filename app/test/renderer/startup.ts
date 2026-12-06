@@ -44,6 +44,9 @@ export async function runBatch(input: { rendered: Record<string, RenderedBlocks>
   onDoc!(payload(one, "one"));
   await show([one], one);
   const modeBeforeReady = document.querySelector<HTMLElement>("#edit")!.dataset.mode;
+  // The editor module is not asked for until the document is readable, and then only when the window is idle.
+  const preloadBeforeReadable = markers.slice(0, markers.indexOf("first-readable") + 1).includes("editor-preload");
+  assert(markers.includes("first-readable"), "The launch document never became readable");
   answerReady({ settings: saved, platform: "darwin", accent: "#0055aa" });
   await new Promise(resolve => setTimeout(resolve, 0));
   assert(heading() === "one", "The launch document is not on screen");
@@ -82,6 +85,8 @@ export async function runBatch(input: { rendered: Record<string, RenderedBlocks>
     await until(() => document.querySelectorAll(".document-pane").length === 1, "The second pane did not close");
   };
   await split(pane1); await split(pane2);
-  return { modeBeforeReady, names, askedBeforeShown, whileWaiting, asked, afterWake, returned, askedAfterReturn: woken.length, linksWithOnePane, linksAfterSplits: katexLinks() };
+  await until(() => markers.includes("editor-ready"), "The editor module was never preloaded", 600);
+  const preload = { beforeReadable: preloadBeforeReadable, afterReadable: markers.indexOf("editor-preload") > markers.indexOf("first-readable"), once: markers.filter(marker => marker === "editor-preload").length };
+  return { modeBeforeReady, names, askedBeforeShown, whileWaiting, asked, afterWake, returned, askedAfterReturn: woken.length, linksWithOnePane, linksAfterSplits: katexLinks(), preload };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });
