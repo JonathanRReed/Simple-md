@@ -30,6 +30,7 @@ import { TabLayout } from "../shared/tab-layout.js";
 import { sidebarToggle } from "../shared/tab-presentation.js";
 import { documentDelta, releaseDocumentDelta } from "./document-delta.js";
 import { containedLocalFile, invalidateUrlContext, urlContext } from "./document-urls.js";
+import { DocumentResourcePolicy } from "./resource-policy.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -93,6 +94,7 @@ else app.setPath("userData", path.join(app.getPath("appData"), app.name));
 const recentOS = testProfile ? isolatedRecents() : app;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const INDEX = path.join(here, "renderer", "index.html");
+const resourcePolicy = new DocumentResourcePolicy(path.dirname(INDEX));
 
 let settings: Settings = { ...loadSettings() };
 let tray: Tray | undefined;
@@ -313,6 +315,7 @@ function createWindow(host: WindowContext): BrowserWindow {
     watchWindowTheme(nativeTheme, w, overlayColors);
   }
   if (!settings.bounds) w.center();
+  resourcePolicy.track(w.webContents, () => host.layout.state.tabs.map(id => registry.get(id)?.path));
   void w.loadFile(INDEX);
 
   w.webContents.on("context-menu", (_event, params) => {
@@ -1087,7 +1090,7 @@ let exportModule: typeof import("./export-job.js") | undefined;
 let exportJobs: ReturnType<typeof import("./export-job.js")["createExportJobs"]> | undefined;
 async function getExportJobs() {
   exportModule ??= await import("./export-job.js");
-  return exportJobs ??= exportModule.createExportJobs(here, () => settings, renderBlocks);
+  return exportJobs ??= exportModule.createExportJobs(here, () => settings, renderBlocks, resourcePolicy);
 }
 let dragExports: DragExports | undefined;
 async function getDragExports() {
@@ -1567,6 +1570,7 @@ function registerIpc(): void {
 }
 
 function hardenSession(): void {
+  resourcePolicy.install(session.defaultSession);
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   app.on("web-contents-created", (_e, contents) => {
     contents.on("will-attach-webview", (event) => event.preventDefault());

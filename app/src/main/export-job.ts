@@ -7,13 +7,14 @@ import { makeDocumentId, makePaneId, makeRevisionId, type DocPayload, type Setti
 import { urlContext } from "./document-urls.js";
 import { embedKatexFonts, rewriteExportMedia, EXPORT_LIGHT_THEME } from "./export-html.js";
 
+import type { DocumentResourcePolicy } from "./resource-policy.js";
 import type { ExportSource } from "./export-write.js";
 
 perfMark("export-module-loaded");
 
 export const printWaiters = new Map<number, (error?: string) => void>();
 
-export function createExportJobs(here: string, getSettings: () => Settings, renderBlocks: typeof import("./render-client.js")["renderBlocks"]) {
+export function createExportJobs(here: string, getSettings: () => Settings, renderBlocks: typeof import("./render-client.js")["renderBlocks"], resourcePolicy?: DocumentResourcePolicy) {
   const INDEX = path.join(here, "renderer", "index.html");
   async function withPrintWindow<T>(source: ExportSource, use: (w: BrowserWindow, doc: DocPayload, settings: Settings) => Promise<T>, mode = "1"): Promise<T> {
     const settings = getSettings();
@@ -24,6 +25,7 @@ export function createExportJobs(here: string, getSettings: () => Settings, rend
       title: doc.title,
       webPreferences: { preload: path.join(here, "preload.cjs"), sandbox: true, contextIsolation: true },
     });
+    resourcePolicy?.track(pw.webContents, () => [source.path]);
     pw.webContents.on("will-navigate", (event) => event.preventDefault());
     pw.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     const id = pw.webContents.id;

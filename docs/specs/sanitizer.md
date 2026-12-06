@@ -68,7 +68,7 @@ An `uponSanitizeAttribute` hook enforces per-tag attributes (global attributes p
 - Resources (`img`, `source`, `video`) allow `https:`, `http:` and relative URLs only. No `data:` or `file:` from author content. Parse each `srcset` candidate properly; never split blindly at commas. Validate again after resolution.
 - Anchors also allow `mailto:`. The main-process opener keeps accepting only HTTP, HTTPS and mailto for external navigation.
 - Remote images load by default. Config key `remote-images = true | false`. The CSP adds `media-src` for `<video>`.
-- Relative local images resolve through the app's existing local-file protocol, never by enabling author `file:` URLs.
+- Desktop document and print windows check local image and media requests against the canonical roots of their open documents. A resource must resolve to a regular file in a detected Git or Astro project, a detected `public/` folder, or the document folder when there is no project root. Relative resources in untitled documents have no local URL. Author `file:` URLs are rejected.
 
 ## IDs and fragments
 
