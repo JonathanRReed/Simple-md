@@ -1,0 +1,213 @@
+import { afterEach, expect, spyOn, test } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DocumentRegistry } from "../src/main/document-registry";
+import { PROBE, probeAction, type ProbeInput } from "../src/main/document-session";
+import { ENCODING_NOTICE, readDocument, watchDocument } from "../src/main/files";
+import type { DiskChange } from "../src/shared/types";
+
+const dirs: string[] = [], registries: DocumentRegistry[] = [];
+const timing = { ...PROBE };
+afterEach(async () => {
+  Object.assign(PROBE, timing);
+  for (const registry of registries.splice(0)) registry.dispose();
+  for (const dir of dirs.splice(0)) await fs.promises.rm(dir, { recursive: true, force: true });
+});
+async function until(check: () => boolean, tries = 400) {
+  for (let i = 0; i < tries; i++) { if (check()) return; await Bun.sleep(10); }
+  expect(check()).toBe(true);
+}
+/** Writes a version that was finished a while ago, so the quiet time is not what a test waits for. */
+function writeOld(file: string, data: string | Buffer, secondsAgo = 5) {
+  fs.writeFileSync(file, data);
+  const at = Date.now() / 1000 - secondsAgo - Math.random();
+  fs.utimesSync(file, at, at);
+}
+/** Stands in for the folder watcher: the test decides when an event or the settle time arrives. */
+function events() {
+  const state = { settled() {}, hint() {}, follows: [] as boolean[], opened: 0, closed: 0, refuse: 0 };
+  const source: typeof watchDocument = (_file, changed, _delay, options = {}) => {
+    if (state.refuse-- > 0) throw new Error("watch refused");
+    state.opened++;
+    state.settled = changed; state.hint = () => options.hint?.();
+    return { close() { state.closed++; }, follow(on) { state.follows.push(on); } };
+  };
+  return { state, source };
+}
+async function fixture(text = "A", signed = false) {
+  const dir = await fs.promises.mkdtemp(path.join(fs.realpathSync(os.tmpdir()), "smd-order-")); dirs.push(dir);
+  const file = path.join(dir, "note.md"); writeOld(file, text);
+  const registry = new DocumentRegistry(); registries.push(registry);
+  const doc = registry.create(file, text, "read"), changes: DiskChange[] = [], { state, source } = events();
+  if (signed) doc.diskSignature = (await readDocument(file)).signature;
+  doc.watch(change => changes.push(change), source);
+  await doc.checked();
+  return { dir, file, registry, doc, changes, state };
+}
+const texts = (changes: DiskChange[]) => changes.flatMap(change => change.kind === "text" ? [change.text] : []);
+// Another test file may have left its own spy on the same function. Count on top of it, without calling ourselves.
+const beneath = <T extends (...args: never[]) => unknown>(method: T): T =>
+  (method as T & { getMockImplementation?: () => T | undefined }).getMockImplementation?.() ?? method.bind(fs.promises) as T;
+async function counting<T>(files: string[], work: () => Promise<T>) {
+  const open = beneath(fs.promises.open), stat = beneath(fs.promises.stat), watched = new Set(files);
+  let opens = 0, stats = 0;
+  const openHook = spyOn(fs.promises, "open").mockImplementation(((...args: Parameters<typeof open>) => { if (watched.has(String(args[0]))) opens++; return open(...args); }) as typeof fs.promises.open);
+  const statHook = spyOn(fs.promises, "stat").mockImplementation(((...args: Parameters<typeof stat>) => { if (watched.has(String(args[0]))) stats++; return stat(...args); }) as typeof fs.promises.stat);
+  try { const result = await work(); return { result, opens, stats }; } finally { openHook.mockRestore(); statHook.mockRestore(); }
+}
+
+test("each look at a watched file reads only when it is safe and useful", () => {
+  const look = (input: Partial<ProbeInput>) => probeAction({ settled: false, changed: true, size: 10, previousSize: 10, age: 1000, sinceReport: Infinity, pending: 0, ...input });
+  // Nothing new costs nothing, on either look.
+  expect(look({ changed: false })).toEqual({ read: false });
+  expect(look({ changed: false, settled: true })).toEqual({ read: false });
+  // An early look reads a finished write at once.
+  expect(look({})).toEqual({ read: true, early: true });
+  // A write from moments ago waits out the quiet time, on both looks.
+  expect(look({ age: 5 })).toEqual({ read: false, retry: PROBE.quiet - 5, settled: false });
+  expect(look({ age: 5, settled: true })).toEqual({ read: false, retry: PROBE.quiet - 5, settled: true });
+  expect(look({ age: PROBE.quiet, settled: true })).toEqual({ read: true, early: false });
+  // An emptied file is left to the settled look, which reads whatever is there.
+  expect(look({ size: 0 })).toEqual({ read: false, retry: PROBE.settle, settled: true });
+  expect(look({ size: 0, previousSize: 0 })).toEqual({ read: true, early: true });
+  expect(look({ size: 0, settled: true })).toEqual({ read: true, early: false });
+  // Early reports keep a distance from each other.
+  expect(look({ sinceReport: 40 })).toEqual({ read: false, retry: PROBE.gap - 40, settled: false });
+  // Coarse timestamps cannot show a change, so only the settled look reads, as every look once did.
+  expect(look({ changed: undefined })).toEqual({ read: false });
+  expect(look({ changed: undefined, settled: true, age: 0 })).toEqual({ read: true, early: false });
+  // A clock far ahead of ours cannot time the last write.
+  expect(look({ age: -5000 })).toEqual({ read: false, retry: PROBE.settle, settled: true });
+  expect(look({ age: -5000, settled: true })).toEqual({ read: true, early: false });
+  // A missing file has no last write to wait for: the settled look goes on to find it gone.
+  expect(look({ age: Infinity, size: 0, settled: true })).toEqual({ read: true, early: false });
+  // Live follow: a writer that never pauses is read once the update has waited long enough, and no later.
+  expect(look({ age: 1, maxWait: 120, pending: 119 })).toEqual({ read: false, retry: 1, settled: false });
+  expect(look({ age: 1, maxWait: 120, pending: 120 })).toEqual({ read: true, early: true });
+  expect(look({ age: 1, maxWait: 120, pending: 0 })).toEqual({ read: false, retry: PROBE.quiet - 1, settled: false });
+  expect(look({ age: 1, pending: 5000 })).toEqual({ read: false, retry: PROBE.quiet - 1, settled: false });
+});
+
+test("one write is reported once: the early look reports it and the settled look adds nothing", async () => {
+  const { file, doc, changes, state } = await fixture();
+  writeOld(file, "B");
+  state.hint(); await doc.checked();
+  expect(texts(changes)).toEqual(["B"]);
+  const signed = (await readDocument(file)).signature !== undefined;
+  // The settle time arrives for the same write. Stat proves there is nothing new, so nothing is read or reported.
+  const settled = await counting([file], async () => { state.settled(); await doc.checked(); state.hint(); await doc.checked(); });
+  expect(texts(changes)).toEqual(["B"]);
+  if (signed) expect(settled).toMatchObject({ opens: 0, stats: 2 });
+  // Accepting what the watcher already read needs no second read either.
+  const accepted = await counting([file], () => doc.acceptDisk("B", true));
+  expect(accepted.result).toBe(true);
+  if (signed) expect(accepted.opens).toBe(0);
+  expect(doc.diskText).toBe("B");
+  expect(doc.conflict).toBe(false);
+  // The next write is a new report.
+  writeOld(file, "C");
+  state.settled(); await doc.checked();
+  expect(texts(changes)).toEqual(["B", "C"]);
+});
+
+test("a file written moments ago is not read until it has been quiet", async () => {
+  const { file, doc, changes, state } = await fixture();
+  fs.writeFileSync(file, "half of the new");
+  // Hold the clock just after the last write, as if every look came 5 ms behind the writer.
+  const clock = spyOn(Date, "now").mockImplementation(() => Math.ceil(fs.statSync(file).mtimeMs) + 5);
+  try {
+    const looks = await counting([file], async () => {
+      state.hint(); await doc.checked();
+      state.settled(); await doc.checked();
+      await Bun.sleep(3 * PROBE.quiet); await doc.checked();
+    });
+    expect(changes).toEqual([]);
+    expect(looks.opens).toBe(0);
+    fs.writeFileSync(file, "half of the new text, now complete");
+  } finally { clock.mockRestore(); }
+  await until(() => changes.length > 0);
+  expect(texts(changes)).toEqual(["half of the new text, now complete"]);
+});
+
+test("an emptied file and a half-written character are left to the settled look", async () => {
+  PROBE.settle = 60_000;
+  const { file, doc, changes, state } = await fixture("A");
+  writeOld(file, "");
+  state.hint(); await doc.checked();
+  expect(changes).toEqual([]);
+  // The writer that truncated the file now writes it. The first bytes end inside a multibyte character.
+  const complete = Buffer.from("café \u{1F600} done\n");
+  writeOld(file, complete.subarray(0, 4));
+  state.hint(); await doc.checked();
+  writeOld(file, complete.subarray(0, 8));
+  state.hint(); await doc.checked();
+  expect(changes).toEqual([]);
+  writeOld(file, complete);
+  state.hint(); await doc.checked();
+  expect(changes).toEqual([{ kind: "text", text: complete.toString("utf8"), readOnlyReason: undefined, message: undefined }]);
+  // Only the settled look may conclude that a file is not text, or that it is empty.
+  writeOld(file, complete.subarray(0, 4));
+  state.settled(); await doc.checked();
+  expect(changes.at(-1)).toMatchObject({ kind: "text", readOnlyReason: ENCODING_NOTICE });
+  writeOld(file, "");
+  state.settled(); await doc.checked();
+  expect(changes.at(-1)).toMatchObject({ kind: "text", text: "", readOnlyReason: undefined });
+});
+
+test("rapid rewrites end on the final text and never report a text that was not written", async () => {
+  const { file, doc, changes, state } = await fixture();
+  const written = new Set<string>();
+  for (let i = 0; i < 40; i++) {
+    const text = `revision ${i}\n${"line\n".repeat(i * 20)}`;
+    written.add(text); writeOld(file, text);
+    state.hint();
+    if (i % 7 === 0) await Bun.sleep(1);
+  }
+  state.settled();
+  await until(() => texts(changes).at(-1) === `revision 39\n${"line\n".repeat(780)}`);
+  await doc.checked();
+  const reported = texts(changes);
+  expect(reported.every(text => written.has(text))).toBe(true);
+  expect(new Set(reported).size).toBe(reported.length);
+  expect(reported.length).toBeLessThanOrEqual(40);
+  expect(changes.every(change => change.kind === "text" && !change.readOnlyReason)).toBe(true);
+});
+
+test("the folder watcher hints at any event and settles only for the document's own name, in any case or Unicode form", async () => {
+  const dir = await fs.promises.mkdtemp(path.join(fs.realpathSync(os.tmpdir()), "smd-names-")); dirs.push(dir);
+  const real = path.join(dir, "Café README.md".normalize("NFD")); fs.writeFileSync(real, "a");
+  const sibling = path.join(dir, "other.txt");
+  // The same file as a link or a command line might spell it.
+  const spelled = path.join(dir, "café readme.md".normalize("NFC"));
+  const opened = fs.existsSync(spelled) ? spelled : real;
+  let hints = 0, settles = 0;
+  const watcher = watchDocument(opened, () => settles++, 20, { hint: () => hints++, lead: 5 });
+  try {
+    await Bun.sleep(200); hints = settles = 0;
+    fs.writeFileSync(sibling, "x");
+    await until(() => hints > 0);
+    await Bun.sleep(100);
+    expect(settles).toBe(0);
+    fs.writeFileSync(real, "b");
+    await until(() => settles > 0);
+  } finally { watcher.close(); }
+});
+
+test("real watcher events report each completed write exactly once", async () => {
+  const dir = await fs.promises.mkdtemp(path.join(fs.realpathSync(os.tmpdir()), "smd-real-")); dirs.push(dir);
+  const file = path.join(dir, "note.md"); fs.writeFileSync(file, "start");
+  const registry = new DocumentRegistry(); registries.push(registry);
+  const doc = registry.create(file, "start", "read"), changes: DiskChange[] = [];
+  doc.watch(change => { changes.push(change); if (change.kind === "text") void doc.acceptDisk(change.text, true); });
+  await Bun.sleep(200);
+  const written: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    const text = `revision ${i}`; written.push(text);
+    if (i % 2) { fs.writeFileSync(`${file}.swap`, text); fs.renameSync(`${file}.swap`, file); } else fs.writeFileSync(file, text);
+    await until(() => texts(changes).at(-1) === text);
+    await Bun.sleep(2 * PROBE.settle + 60);
+  }
+  expect(texts(changes)).toEqual(written);
+  expect(doc.conflict).toBe(false);
+});

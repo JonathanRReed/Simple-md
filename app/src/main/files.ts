@@ -236,10 +236,22 @@ async function keepForRecovery(tmp: string, target: string): Promise<string> {
   return renameNoReplace(tmp, recovery).then(() => recovery, () => tmp);
 }
 
+export interface DocumentWatcher {
+  close(): void;
+  /** Also watches the file itself, because a program that keeps it open while writing sends its folder nothing until it closes. Calling it again follows whichever file now has the name. */
+  follow(on: boolean): void;
+}
+
+export interface WatchOptions {
+  /** Called shortly after any event in the folder. Something may have changed, and one stat can tell. */
+  hint?: () => void;
+  lead?: number;
+}
+
 // Events carry the name as the volume stores it, which can differ from the opened path in case and Unicode form.
 const foldName = (name: string) => name.normalize("NFC").toLowerCase();
 
-export function watchDocument(file: string, changed: () => void, delay = 80): { close(): void } {
+export function watchDocument(file: string, changed: () => void, delay = 80, options: WatchOptions = {}): DocumentWatcher {
   const targets = new Set([path.resolve(file)]);
   try {
     targets.add(fs.realpathSync.native(file));
@@ -247,12 +259,43 @@ export function watchDocument(file: string, changed: () => void, delay = 80): { 
     // The directory watcher also handles a file recreated after deletion.
   }
   let timer: NodeJS.Timeout | undefined;
-  const watchers = [...targets].map((target) => fs.watch(path.dirname(target), (_event, name) => {
-    if (name !== null && foldName(String(name)) !== foldName(path.basename(target))) return;
-    clearTimeout(timer);
-    timer = setTimeout(changed, delay);
-  }));
-  return { close() { clearTimeout(timer); watchers.forEach((watcher) => watcher.close()); } };
+  let leading: NodeJS.Timeout | undefined;
+  let followed: fs.FSWatcher | undefined;
+  const hint = () => {
+    if (options.hint) leading ??= setTimeout(() => { leading = undefined; options.hint?.(); }, options.lead ?? 10);
+  };
+  const watchers: fs.FSWatcher[] = [];
+  const close = () => {
+    clearTimeout(timer); clearTimeout(leading);
+    for (const watcher of watchers.splice(0)) watcher.close();
+    followed?.close(); followed = undefined;
+  };
+  try {
+    for (const target of targets) {
+      const name = foldName(path.basename(target));
+      const watcher = fs.watch(path.dirname(target), (_event, changedName) => {
+        hint();
+        if (changedName !== null && foldName(String(changedName)) !== name) return;
+        clearTimeout(timer);
+        timer = setTimeout(changed, delay);
+      });
+      watchers.push(watcher);
+    }
+  } catch (error) { close(); throw error; }
+  return {
+    close,
+    follow(on) {
+      followed?.close(); followed = undefined;
+      if (!on) return;
+      try {
+        const watcher = fs.watch(file, hint);
+        followed = watcher;
+        watcher.on("error", () => { watcher.close(); if (followed === watcher) followed = undefined; });
+      } catch {
+        // A missing file is reported through its folder.
+      }
+    },
+  };
 }
 
 // Kept as the existing import point for callers and byte-level tests.
