@@ -72,3 +72,26 @@ test('retained bytes are counted beside the evictable total and released with th
   owner.release();
   expect(parent.retainedBytes).toBe(0);
 });
+
+test('eviction follows use order through repeated hits, replacements and releases', () => {
+  const budget = new CacheBudget(500);
+  const evicted: string[] = [];
+  const tokens = new Map(['a', 'b', 'c', 'd', 'e'].map(name => [name, {}]));
+  const reserve = (name: string) => budget.reserve(tokens.get(name) ?? tokens.set(name, {}).get(name)!, 100, () => evicted.push(name));
+  for (const name of tokens.keys()) expect(reserve(name)).toBe(true);
+  // Oldest to newest: a b c d e. Hits and a replaced reservation reorder it to d a c b.
+  for (const name of ['a', 'c', 'e', 'a', 'c']) budget.touch(tokens.get(name)!);
+  expect(reserve('b')).toBe(true);
+  budget.release(tokens.get('e')!);
+  budget.touch(tokens.get('e')!);
+  expect(evicted).toEqual([]);
+  expect(budget.bytes).toBe(400);
+  for (const name of ['f', 'g', 'h', 'i', 'j']) expect(reserve(name)).toBe(true);
+  expect(evicted).toEqual(['d', 'a', 'c', 'b']);
+  // A touch of the newest entry and of an evicted token changes nothing.
+  budget.touch(tokens.get('j')!);
+  budget.touch(tokens.get('a')!);
+  expect(reserve('k')).toBe(true);
+  expect(evicted).toEqual(['d', 'a', 'c', 'b', 'f']);
+  expect(budget.bytes).toBe(500);
+});

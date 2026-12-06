@@ -2,15 +2,22 @@
 // 16 is the retained total, and 17 to 31 are retained bytes per owner.
 const RETAINED = 16;
 
+interface Link { older: Link; newer: Link }
+interface Entry extends Link { token: object; bytes: number; evict: () => void }
+
 /** Retained cache bytes, shared by all cache namespaces and optionally worker threads. */
 export class CacheBudget {
   private readonly ledger: Int32Array<SharedArrayBuffer> | undefined;
   private localBytes = 0;
   private localRetained = 0;
   private readonly owners = new Set<number>();
-  private readonly entries = new Map<object, { bytes: number; evict: () => void }>();
+  private readonly entries = new Map<object, Entry>();
+  // Recency is a linked list, oldest first. Moving an entry relinks it and leaves the map alone:
+  // deleting and re-adding a map key on every cache hit was a quarter of a warm large render.
+  private readonly recency: Link = { older: undefined!, newer: undefined! };
 
   constructor(readonly maxBytes = 16 * 1024 * 1024, buffer?: SharedArrayBuffer, private readonly owner = 1) {
+    this.recency.older = this.recency.newer = this.recency;
     this.ledger = typeof SharedArrayBuffer === "function" ? new Int32Array(buffer ?? new SharedArrayBuffer(128)) : undefined;
   }
 
@@ -48,15 +55,28 @@ export class CacheBudget {
     } };
   }
 
+  private unlink(entry: Entry): void {
+    entry.older.newer = entry.newer;
+    entry.newer.older = entry.older;
+  }
+
+  private newest(entry: Entry): void {
+    entry.older = this.recency.older;
+    entry.newer = this.recency;
+    this.recency.older.newer = entry;
+    this.recency.older = entry;
+  }
+
   touch(token: object): void {
     const entry = this.entries.get(token);
-    if (entry) { this.entries.delete(token); this.entries.set(token, entry); }
+    if (entry && entry.newer !== this.recency) { this.unlink(entry); this.newest(entry); }
   }
 
   release(token: object): void {
     const entry = this.entries.get(token);
     if (!entry) return;
     this.entries.delete(token);
+    this.unlink(entry);
     if (this.ledger) {
       Atomics.sub(this.ledger, this.owner, entry.bytes);
       Atomics.sub(this.ledger, 0, entry.bytes);
@@ -77,13 +97,15 @@ export class CacheBudget {
           if (Atomics.compareExchange(this.ledger, 0, used, used + bytes) !== used) continue;
           Atomics.add(this.ledger, this.owner, bytes);
         } else this.localBytes += bytes;
-        this.entries.set(token, { bytes, evict });
+        const entry: Entry = { token, bytes, evict, older: this.recency, newer: this.recency };
+        this.entries.set(token, entry);
+        this.newest(entry);
         return true;
       }
-      const oldest = this.entries.entries().next().value;
-      if (!oldest) return false;
-      this.release(oldest[0]);
-      oldest[1].evict();
+      const oldest = this.recency.newer;
+      if (oldest === this.recency) return false;
+      this.release((oldest as Entry).token);
+      (oldest as Entry).evict();
     }
   }
 }
