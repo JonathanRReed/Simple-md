@@ -10,7 +10,7 @@ The renderer supports Shiki code highlighting, KaTeX math, Mermaid-compatible di
 
 Settings opens from the toolbar, app menu, or Command/Control+,. It controls appearance, editing defaults, text size, autosave, Vim, spellcheck, and login behavior. Changes apply immediately and persist. Old preview and shortcut settings are ignored on load and removed on the next save.
 
-The app includes find and replace, outline navigation, section folding, Vim mode, spellcheck, table editing, theme and reading-width settings, PDF export, HTML export, and printing. Pasted images are copied to an `assets/` folder beside the document unless `image-folder` says otherwise. Local Markdown links open in the app, with back and forward navigation.
+The app includes find and replace, outline navigation, section folding, Vim mode, spellcheck, table editing, theme and reading-width settings, PDF export, HTML export, and printing. Pasted images up to 25 MiB are copied to an `assets/` folder beside the document unless `image-folder` says otherwise. The editor accepts up to 64 MiB of UTF-8 document text. Local Markdown links open in the app, with back and forward navigation.
 
 Autosave is a setting. Check it before editing a file you want to keep unchanged. Clicking task checkboxes edits the note. External file changes require Reload or Keep mine when they conflict with local edits. When another program changes a note you are reading, the passage at the top of the view stays where it is.
 
