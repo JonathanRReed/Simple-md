@@ -13,14 +13,23 @@ export async function readGitBaseline(file: string | null): Promise<GitBaseline>
   if (!file) return { available: false, reason: "Save the file in a Git repository first." };
   try {
     const canonical = await fs.realpath(file);
-    let root: string;
-    try { root = (await git(["rev-parse", "--show-toplevel"], path.dirname(canonical))).trimEnd(); }
-    catch (error) {
+    const unusable = (error: unknown): GitBaseline | undefined => {
       if (error instanceof Error && "code" in error && error.code === "ENOENT") return { available: false, reason: "Git is unavailable." };
       if (error instanceof Error && /unknown option.*no-lazy-fetch/.test(error.message)) return { available: false, reason: "This Git version cannot safely read HEAD. Update Git to use change highlights." };
       if (error instanceof Error && "killed" in error && error.killed) return { available: false, reason: "Git did not respond within 2 seconds." };
-      return { available: false, reason: "This file is not in a Git repository." };
+      return undefined;
+    };
+    // The usual case costs one process. Git finds the repository from the file's own folder and reads the name
+    // literally, relative to that folder. It refuses when the folder is outside the work tree or HEAD is missing,
+    // and the output limit is the size limit. Any failure goes on to the steps below, which name the reason.
+    try { return { available: true, text: await git(["show", `HEAD:./${path.basename(canonical)}`], path.dirname(canonical)) }; }
+    catch (error) {
+      const reason = unusable(error);
+      if (reason) return reason;
     }
+    let root: string;
+    try { root = (await git(["rev-parse", "--show-toplevel"], path.dirname(canonical))).trimEnd(); }
+    catch (error) { return unusable(error) ?? { available: false, reason: "This file is not in a Git repository." }; }
     const relative = path.relative(root, canonical);
     if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return { available: false, reason: "This file is outside the Git repository." };
     try { await git(["rev-parse", "--verify", "HEAD"], root); }
