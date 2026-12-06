@@ -240,6 +240,47 @@ export async function runBatch(input: { html: string; css: string }) {
     results.imageEditing = { ...steps, source: text === "Intro.\n\n![alts](xtwo.png)\n\nAfter paragraph.\n\nEnd" };
     editor.destroy(); parent.remove();
   }
+
+  // The first frame of Live is already Live: on a tab that comes back scrolled deep into a document,
+  // and when Live is switched on from Source. Checked before any animation frame can run.
+  {
+    const parent = mount();
+    const text = Array.from({ length: 900 }, (_, i) => `## Section ${i}\n\nSome **bold** text and a [link](https://x.test/${i}) here.\n\n`).join("");
+    const options = { text, host, onChange() {}, onScroll() {}, onImages: async () => null };
+    const drawn = (view: EditorView) => [...view.contentDOM.querySelectorAll(".cm-line")].filter(line => line.textContent);
+    // Lines that still show Markdown markers. The caret is on the first line of the document, which CodeMirror
+    // keeps drawn and Live shows as source, so that one line does not count.
+    const raw = (view: EditorView) => drawn(view).filter(line => line.textContent !== "## Section 0" && /\*\*|^## |\]\(/.test(line.textContent!)).length;
+    const target = text.indexOf("## Section 600");
+    let editor = createEditor(parent, { ...options, mode: "live" });
+    let view = EditorView.findFromDOM(parent.querySelector(".cm-editor")!)!;
+    view.dispatch({ effects: EditorView.scrollIntoView(target, { y: "start" }) });
+    await until(() => view.viewport.from > 20_000 && view.viewport.from < target && drawn(view).length > 5 && raw(view) === 0, "Live did not settle after scrolling");
+    const snapshot = editor.snapshot();
+    editor.destroy();
+    editor = createEditor(parent, { ...options, mode: "live", snapshot });
+    view = EditorView.findFromDOM(parent.querySelector(".cm-editor")!)!;
+    // A new view starts at the top and moves to its restored position in its first measure. Each callback
+    // here runs after CodeMirror's in the same frame, so it sees what that frame paints.
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const tabReturn = { deep: false, lines: false, raw: -1, later: -1 };
+    for (let i = 0; i < 30 && !tabReturn.deep; i++) {
+      await frame();
+      if (view.viewport.from > 20_000 && view.viewport.to > target) Object.assign(tabReturn, { deep: true, lines: drawn(view).length > 5, raw: raw(view) });
+    }
+    for (let i = 0; i < 3; i++) { await frame(); tabReturn.later = Math.max(tabReturn.later, raw(view)); }
+    editor.destroy();
+
+    editor = createEditor(parent, { ...options, mode: "source" });
+    view = EditorView.findFromDOM(parent.querySelector(".cm-editor")!)!;
+    view.dispatch({ effects: EditorView.scrollIntoView(target, { y: "start" }) });
+    await until(() => view.viewport.from > 20_000 && view.viewport.from < target && raw(view) > 5, "Source did not scroll");
+    editor.setMode("live");
+    const modeSwitch = { deep: view.viewport.from > 20_000, lines: drawn(view).length > 5, raw: raw(view), later: -1 };
+    for (let i = 0; i < 3; i++) { await frame(); modeSwitch.later = Math.max(modeSwitch.later, raw(view)); }
+    results.liveFirstFrame = { tabReturn, modeSwitch };
+    editor.destroy(); parent.remove();
+  }
   return results;
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

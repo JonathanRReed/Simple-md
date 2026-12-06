@@ -39,6 +39,8 @@ import { metadataEnd } from "./metadata.js";
 export interface EditorSnapshot {
   state: EditorState;
   scroll: ReturnType<EditorView["scrollSnapshot"]>;
+  /** The lines that were drawn. Live decorates these first when the tab comes back. */
+  viewport?: { from: number; to: number };
 }
 
 export interface EditorOptions {
@@ -131,7 +133,9 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
 
   const gitCommit = /(?:^|[/\\])(?:COMMIT_EDITMSG|MERGE_MSG|SQUASH_MSG|TAG_EDITMSG|NOTES_EDITMSG)$/.test(opts.filename ?? "");
   let notifiedFallback = false;
-  const liveFor = (m: EditMode, length: number) => gitCommit ? [] : m === "live" && !livePreviewOff(length, m, gitCommit) ? liveExtension(opts.host) : [codeFont];
+  // The measured viewport of the old view and the first one of the new view differ by estimated line heights.
+  const around = (viewport?: { from: number; to: number }) => viewport && { from: Math.max(0, viewport.from - 4000), to: viewport.to + 4000 };
+  const liveFor = (m: EditMode, length: number, viewport?: { from: number; to: number }) => gitCommit ? [] : m === "live" && !livePreviewOff(length, m, gitCommit) ? liveExtension(opts.host, around(viewport)) : [codeFont];
 
   // A returning tab keeps its folds and the MDX ranges its editor had mapped through every edit.
   const retainedFolds = opts.snapshot?.state.field(foldState, false), retainedMdx = opts.snapshot?.state.field(mdxRangesField, false);
@@ -169,7 +173,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         edgeScrollSlot.of([]),
         vimSlot.of([]),
         editableSlot.of([EditorState.readOnly.of(false), EditorView.editable.of(true)]),
-        liveSlot.of(liveFor(mode, opts.snapshot?.state.doc.length ?? initial.text.length)),
+        liveSlot.of(liveFor(mode, opts.snapshot?.state.doc.length ?? initial.text.length, opts.snapshot?.viewport)),
         EditorState.transactionExtender.of(tr => {
           if (!tr.docChanged || livePreviewOff(tr.startState.doc.length, mode, gitCommit) === livePreviewOff(tr.newDoc.length, mode, gitCommit)) return null;
           return { effects: liveSlot.reconfigure(liveFor(mode, tr.newDoc.length)) };
@@ -354,7 +358,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
       }
     },
     snapshot() {
-      return { scroll: view.scrollSnapshot(), state: retainEditorState(view.state) };
+      return { scroll: view.scrollSnapshot(), state: retainEditorState(view.state), viewport: { from: view.viewport.from, to: view.viewport.to } };
     },
     setChanges(changes) { view.dispatch({ effects: setChangeMarks.of(changes) }); },
     scrollToLine(line) { releaseEdgeScroll(); view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.line(Math.min(line + 1, view.state.doc.lines)).from, { y: "center" }) }); },
@@ -397,7 +401,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     setMode(next) {
       mode = next;
       view.dom.dataset.mode = next;
-      view.dispatch({ effects: liveSlot.reconfigure(liveFor(next, view.state.doc.length)) });
+      view.dispatch({ effects: liveSlot.reconfigure(liveFor(next, view.state.doc.length, view.viewport)) });
       view.requestMeasure();
     },
     setVim(on) {

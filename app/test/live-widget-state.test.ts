@@ -175,3 +175,22 @@ test("a click in rendered fenced code maps to the same character of the source",
   // Rendered text that is not the source, such as a diagram, gives no offset.
   expect(fenceOffset("```mermaid\ngraph TD\n```", "something else\n", 3)).toBeNull();
 });
+
+test("the first Live decorations cover the region the view is about to show", () => {
+  const text = Array.from({ length: 900 }, (_, i) => `## Section ${i}\n\nSome **bold** text.\n\n`).join("");
+  const count = (initial?: { from: number; to: number }) => {
+    const field = liveDecorationField(host, initial);
+    const state = EditorState.create({ doc: text, extensions: [markdown({ base: markdownLanguage }), field] });
+    const inside = (from: number, to: number) => { let n = 0; state.field(field).decorations.between(from, to, () => { n++; }); return n; };
+    return { top: inside(0, 8_000), deep: inside(24_000, 26_000), viewport: state.field(field).viewport };
+  };
+  // A document that opens at the top, as before.
+  expect(count().top).toBeGreaterThan(100);
+  expect(count().deep).toBe(0);
+  // A tab that comes back scrolled down.
+  const returning = count({ from: 24_000, to: 26_000 });
+  expect(returning.deep).toBeGreaterThan(50);
+  expect(returning.top).toBe(0);
+  // A region past the end of a shorter document is clipped, not an error.
+  expect(count({ from: 10_000_000, to: 10_002_000 }).viewport).toEqual({ from: text.length, to: text.length });
+});

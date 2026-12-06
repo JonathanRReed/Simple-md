@@ -37,3 +37,7 @@ test("a click in a rendered code block puts the caret on the clicked line and ke
 test("an image stays on screen and nothing below it moves while its source is edited in Live", async () => {
   expect((await results).imageEditing).toEqual({ enter: true, alt: true, typing: true, replaced: true, leave: true, badWhileEditing: true, badAfterLeaving: true, source: true });
 }, 60_000);
+
+test("the first frame of Live shows no raw Markdown on a returning tab or after switching from Source", async () => {
+  expect((await results).liveFirstFrame).toEqual({ tabReturn: { deep: true, lines: true, raw: 0, later: 0 }, modeSwitch: { deep: true, lines: true, raw: 0, later: 0 } });
+}, 60_000);

@@ -618,13 +618,19 @@ function frontmatterDecorations(state: EditorState): DecorationSet {
 
 export const setLiveViewport = StateEffect.define<Region>();
 
-export function liveDecorationField(host: LiveHost) {
+/**
+ * `initial` is where the editor is about to show its first screen: the viewport a returning tab had,
+ * or the one on screen when Live is switched on. Without it the first decorations cover the top of
+ * the document, and a view that opens further down paints one frame of raw Markdown.
+ */
+export function liveDecorationField(host: LiveHost, initial?: Region) {
   return StateField.define({
     create(state) {
       const tree = liveTree(state);
       const markers = mathLines(state);
       const math = tree ? displayMath(state, tree, markers, metadataEnd(state)) : [];
-      const viewport = { from: 0, to: Math.min(state.doc.length, 12_000) };
+      const length = state.doc.length;
+      const viewport = initial ? { from: Math.min(initial.from, length), to: Math.min(initial.to, length) } : { from: 0, to: Math.min(length, 12_000) };
       const scope = tree ? expandRegion(state, tree, viewport, math) : viewport;
       return { decorations: buildLiveDecorations(state, host, scope, math), tree, markers, math, viewport };
     },
@@ -724,13 +730,18 @@ export function liveDecorationField(host: LiveHost) {
   });
 }
 
-export function liveExtension(host: LiveHost): Extension {
-  const field = liveDecorationField(host);
+export function liveExtension(host: LiveHost, initial?: Region): Extension {
+  const field = liveDecorationField(host, initial);
   // Block replacements must come from a state field. Publish the measured viewport
   // after CodeMirror's update, never dispatch recursively from a view update.
   const viewport = ViewPlugin.fromClass(class {
     frame = 0;
-    constructor(readonly view: EditorView) { this.schedule(); }
+    constructor(readonly view: EditorView) {
+      // A new view starts at the top and scrolls to its restored position in its first measure.
+      // Publishing the viewport before that would throw away the decorations made for that position.
+      if (initial) view.requestMeasure({ read() {}, write: () => this.schedule() });
+      else this.schedule();
+    }
     update(update: import("@codemirror/view").ViewUpdate) {
       if (update.viewportChanged || syntaxTree(update.state) !== syntaxTree(update.startState)) this.schedule();
     }
