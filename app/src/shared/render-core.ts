@@ -42,7 +42,8 @@ function groupRawWrappers(groups: Token[][]): Token[][] {
   const voidTags = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
   const rawTextTags = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "plaintext"]);
   for (const group of groups) {
-    pending.push(...group);
+    // A loop, not an argument spread: one huge list or table has more tokens than a call can take.
+    for (const token of group) pending.push(token);
     for (const token of group) {
       if (token.type !== "html_block") continue;
       const tags = /<!--[\s\S]*?(?:-->|$)|<![^>]*(?:>|$)|<\/?([a-z][a-z0-9:-]*)\b(?:[^"'<>]|"[^"]*"|'[^']*')*(?:>|$)/gi;
@@ -369,8 +370,14 @@ export function createRenderCore(services: RenderServices = {}) {
       const rendered = entry.rendered;
       const seen = seenKeys.get(key) ?? 0;
       seenKeys.set(key, seen + 1);
-      const maps = group.flatMap((token) => token.map ? [token.map] : []);
-      const sourceRange: [number, number] = maps.length ? [offset + sourceLine(Math.min(...maps.map((m) => m[0]))), offset + sourceLine(Math.max(...maps.map((m) => m[1])))] : [offset + lineCount - 1, offset + lineCount - 1];
+      let firstLine = Infinity;
+      let lastLine = -Infinity;
+      for (const token of group) {
+        if (!token.map) continue;
+        if (token.map[0] < firstLine) firstLine = token.map[0];
+        if (token.map[1] > lastLine) lastLine = token.map[1];
+      }
+      const sourceRange: [number, number] = firstLine !== Infinity ? [offset + sourceLine(firstLine), offset + sourceLine(lastLine)] : [offset + lineCount - 1, offset + lineCount - 1];
       blocks.push({ key: seen ? `${key}~${seen}` : key, fingerprint: hash(rendered.html + (rendered.content ? JSON.stringify(rendered.content) : "") + JSON.stringify(env.urls)), ...rendered, urls: env.urls, sourceRange,
         ...(group.some(token => token.type === "list_item_open") ? { itemRanges: group.flatMap(token => token.type === "list_item_open" && token.map ? [[offset + sourceLine(token.map[0]), offset + sourceLine(token.map[1])] satisfies [number, number]] : []) } : {}),
       });
@@ -398,7 +405,7 @@ export function createRenderCore(services: RenderServices = {}) {
     const blocks: RenderedBlock[] = [];
     for await (const batch of renderBlockBatches(src, filePath, highlighted, isMdx)) {
       result = batch;
-      blocks.push(...batch.blocks);
+      for (const block of batch.blocks) blocks.push(block);
     }
     return { ...result, blocks };
   }

@@ -37,7 +37,7 @@ export class BlockStreams {
       let replace = true;
       const plain = [];
       for await (const batch of renderBlockBatches(text, filePath, false)) {
-        if (needsHighlight) plain.push(...batch.blocks);
+        if (needsHighlight) for (const block of batch.blocks) plain.push(block);
         yield { kind: replace ? "replace" : "append", blocks: batch.blocks };
         replace = false;
       }

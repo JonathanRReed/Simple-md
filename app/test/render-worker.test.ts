@@ -251,6 +251,35 @@ describe("persistent Node render worker", () => {
     `);
   });
 
+  test("one huge list or table renders as a single block in every path", async () => {
+    await nodeCheck(`
+      const client = new RenderClient();
+      try {
+        // Each case has more tokens in one block than a worker call can take as spread arguments.
+        const cases = [
+          ['list', '- a\\n'.repeat(100000), 100000, '<li>a</li>'],
+          ['table', '| a | b | c |\\n| - | - | - |\\n' + '| 1 | 2 | 3 |\\n'.repeat(60000), 60002, '<td>1</td>'],
+        ];
+        for (const [name, source, lines, cell] of cases) {
+          const full = await client.renderBlocks(source, '/tmp/giant-' + name + '.md');
+          assert.equal(full.blocks.length, 1);
+          assert.deepEqual(full.blocks[0].sourceRange, [0, lines]);
+          assert.ok(full.blocks[0].html.includes(cell));
+          const first = await client.startBlocks(source, '/tmp/giant-' + name + '.md');
+          let blocks = first.blocks;
+          for (;;) {
+            const update = await client.nextBlocks(first.stream);
+            if (update.kind === 'done') break;
+            if (update.kind === 'replace') blocks = update.blocks;
+            else if (update.kind === 'append') blocks = [...blocks, ...update.blocks];
+          }
+          assert.deepEqual(blocks.map(b => b.html), full.blocks.map(b => b.html));
+          await client.release('/tmp/giant-' + name + '.md');
+        }
+      } finally { await client.dispose(); }
+    `);
+  }, 60_000);
+
   test("plain Markdown and Mermaid do not load Shiki", async () => {
     const chunk = lazyWorkerChunks().find(file => path.basename(file).startsWith("core-"));
     expect(chunk).toBeDefined();
