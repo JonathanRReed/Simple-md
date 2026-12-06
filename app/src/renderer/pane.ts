@@ -730,6 +730,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     settings = s;
     if (!s.autosave) clearTimeout(pane.autosaveTimer);
     if (pane.editor && vimChanged) pane.editor.setVim(s.vim);
+    pane.editor?.setSourceLayout(s.sourceWrap, s.sourceLineNumbers);
     if (remoteChanged && doc.hasDoc) {
       blockEls.delete(docEl);
       blockEls.delete(previewEl);
@@ -772,6 +773,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         mdx: doc.mdx,
         mode: pane.mode,
         vim: settings.vim,
+        sourceWrap: settings.sourceWrap,
+        sourceLineNumbers: settings.sourceLineNumbers,
         host: {
           renderFragment: async (text) => {
             // CodeMirror can mount widgets before its change listener publishes the edit.
@@ -855,6 +858,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     // visible so entry cannot restore an old anchor after the reader moves on.
     if (!restoring) ed.restoreAnchor(syncAnchor);
     updateChrome();
+    // The tab may have been left before its last edit was parsed. Split mode renders below and does the same.
+    if (restoring && isMdx() && pane.mode !== "split") schedulePreview();
     if (pane.mode === "split") {
       if (prepared) mountBlocks(previewEl, prepared);
       else await renderPreview();
@@ -1376,6 +1381,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (disposed || id !== pane.documentId || transitioning || isReadOnly()) return null;
     if (!doc.meta.path) { toast("Image not inserted. The note was not saved."); return null; }
     const link = await simplemd.pickImage(id);
+    // The caret goes between the brackets, where the description of the image is typed.
     return link && !disposed && id === pane.documentId ? `![](${link})` : null;
   }
   async function copyAs(command: "copy-markdown" | "copy-html" | "copy-formatted"): Promise<void> {
@@ -1440,7 +1446,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         if (!transitioning && pane.view === "edit") pane.editor?.fold(cmd);
         return;
       case "insert-image":
-        if (!transitioning && !isReadOnly() && pane.view === "edit") void pane.editor?.insertAsync(pickImage).catch(() => toast("Couldn't add the image."));
+        if (!transitioning && !isReadOnly() && pane.view === "edit") void pane.editor?.insertAsync(pickImage, 2).catch(() => toast("Couldn't add the image."));
         return;
       case "copy-markdown": case "copy-html": case "copy-formatted":
         void copyAs(cmd).catch(() => toast("Couldn't copy the selection.")); return;

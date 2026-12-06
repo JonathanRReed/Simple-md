@@ -54,6 +54,8 @@ export const commandDefinitions: readonly CommandDefinition[] = [
   {id: "clear-recents", label: "Clear Menu"},
   {id: "spelling", label: "Spelling and Grammar"},
   {id: "vim", label: "Vim Mode"},
+  {id: "source-wrap", label: "Wrap Source Lines"},
+  {id: "source-line-numbers", label: "Source Line Numbers"},
   {id: "github-style", label: "GitHub Style"},
   {id: "autosave", label: "Autosave"},
   {id: "appearance-system", label: "System"},

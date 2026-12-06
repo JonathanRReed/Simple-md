@@ -1,7 +1,7 @@
 import { countProse, loadProseMdx } from "../../src/shared/prose-count";
 import { EditorView } from "@codemirror/view";
 import { foldedRanges } from "@codemirror/language";
-import { createEditor } from "../../src/renderer/editor";
+import { createEditor, loadBlockCommands } from "../../src/renderer/editor";
 import { createPane } from "../../src/renderer/pane";
 import { createRenderCore } from "../../src/shared/render-core";
 import { DEFAULT_SETTINGS, LIVE_MAX_CHARS, makeDocumentId, makePaneId, makeRevisionId } from "../../src/shared/types";
@@ -48,6 +48,8 @@ export async function runBatch(input: { html: string; css: string }) {
   editor.undo(); assert(editor.getText() === selectedTable, "Column alignment was not one undo step");
   for (const [anchor, head, expected] of [[0, 14, "Selected words[^1]."], [14, 0, "[^1]Selected words."]] satisfies [number, number, string][]) {
     editor.setText("Selected words."); editor.focus(); view.dispatch({ selection: { anchor, head } });
+    // The first block command loads its parser. Later ones run at once.
+    await loadBlockCommands();
     editor.block("footnote"); assert(editor.getText().startsWith(expected), "Footnote did not use the active cursor");
     editor.undo(); assert(editor.getText() === "Selected words.", "Footnote was not one undo step");
   }
@@ -173,6 +175,12 @@ export async function runBatch(input: { html: string; css: string }) {
   assert(imageBytes.join() === "1,2,3" && saveCount === 2, "Pending image bytes were lost");
   pane.command("insert-image");
   await until(() => pane.flush().text.includes("![](project.png)"), "Image chooser did not insert a link");
+  // The caret waits in the empty description, so the next thing typed describes the image.
+  const imageView = EditorView.findFromDOM(root.querySelector(".cm-editor")!)!;
+  const inserted = imageView.state.doc.toString().indexOf("![](project.png)");
+  assert(imageView.state.selection.main.empty && imageView.state.selection.main.head === inserted + 2, `Insert Image left the caret at ${imageView.state.selection.main.head - inserted}, not in the description`);
+  imageView.dispatch(imageView.state.replaceSelection("A chart"));
+  assert(pane.flush().text.includes("![A chart](project.png)"), "Typing after Insert Image did not fill the description");
   pane.suspend(); root.remove();
   return { counter: true, folding: true, copy: true, images: true, panels: true };
 }

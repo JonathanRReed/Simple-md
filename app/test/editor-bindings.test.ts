@@ -1,13 +1,15 @@
 import { expect, test } from "bun:test";
 import { EditorSelection, EditorState, type Transaction } from "@codemirror/state";
-import { history, undo } from "@codemirror/commands";
+import { history, toggleComment, undo } from "@codemirror/commands";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { byteText, exactText, parseByteText } from "../src/renderer/byte-text";
 import { editorText } from "../src/renderer/editor-text";
-import { continueMarkup, indentListItem, outdentListItem, wrapSelection } from "../src/renderer/editor-bindings";
+import { continueMarkup, indentListItem, mdxCommentTokens, outdentListItem, wrapSelection } from "../src/renderer/editor-bindings";
 import { mdxSyntax } from "../src/renderer/mdx-syntax";
 import { findMdxRanges } from "../src/shared/mdx-ranges";
+import { micromark } from "micromark";
+import { mdxjs } from "micromark-extension-mdxjs";
 
 type Command = (target: { state: EditorState; dispatch(tr: Transaction): void }) => boolean;
 function editor(source: string, anchor: number, head = anchor) {
@@ -127,4 +129,41 @@ test("with several cursors, each selection is wrapped and each empty cursor type
   ensureSyntaxTree(state, state.doc.length, 5000);
   state = state.update(wrapSelection(state, "_")!).state;
   expect(state.doc.toString()).toBe("_one_ two_ _three_");
+});
+
+test("the comment command writes valid MDX in an MDX document and HTML comments elsewhere", () => {
+  const toggled = (text: string, anchor: number, head: number, mdx: boolean) => {
+    let state = EditorState.create({ doc: text, selection: { anchor, head }, extensions: [history(), markdown({ base: markdownLanguage, codeLanguages: [] }), mdxCommentTokens(() => mdx)] });
+    ensureSyntaxTree(state, state.doc.length, 5000);
+    const target = { get state() { return state; }, dispatch(tr: Transaction) { state = tr.state; ensureSyntaxTree(state, state.doc.length, 5000); } };
+    const run = () => { expect(toggleComment(target)).toBe(true); return state.doc.toString(); };
+    return { run, undo: () => { undo(target); return state.doc.toString(); } };
+  };
+  const text = "# Title\n\nA paragraph.\n\n<Card />\n\nLast line.\n", at = text.indexOf("A paragraph");
+  // The stock MDX parser, as a site build runs it. SimpleMD's own range finder also accepts HTML comments on purpose.
+  const strict = (source: string) => { try { micromark(source, { extensions: [mdxjs()] }); return null; } catch (error) { return String(error); } };
+  // The HTML comment the command used to write is a syntax error in MDX.
+  const html = text.replace("A paragraph.", "<!-- A paragraph. -->");
+  expect(toggled(text, at, at, false).run()).toBe(html);
+  expect(strict(text)).toBeNull();
+  expect(strict(html)).toContain("Unexpected character `!`");
+  for (const [anchor, head, expected] of [
+    [at, at, text.replace("A paragraph.", "{/* A paragraph. */}")],
+    [0, text.indexOf("\n\n<Card"), "{/* # Title\n\nA paragraph. */}" + text.slice(text.indexOf("\n\n<Card"))],
+    [text.indexOf("Last"), text.indexOf("Last"), text.replace("Last line.", "{/* Last line. */}")],
+  ] as const) {
+    const e = toggled(text, anchor, head, true);
+    const commented = e.run();
+    expect(commented).toBe(expected);
+    expect(strict(commented)).toBeNull();
+    expect(findMdxRanges(commented).error).toBeUndefined();
+    expect(findMdxRanges(commented).some(range => range.kind === "mdx-comment")).toBe(true);
+    // The same command removes it again, and one undo does the same.
+    expect(e.run()).toBe(text);
+    e.run();
+    expect(e.undo()).toBe(text);
+  }
+  // Code in an MDX document is not MDX. The command does not put a JSX comment inside it.
+  const fenced = "```\nplain code\n```\n";
+  expect(toggled(fenced, 6, 6, true).run()).not.toContain("{/*");
 });

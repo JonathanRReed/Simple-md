@@ -8,9 +8,9 @@ export function changesMenuState(hasDocumentPath: boolean, status?: GitChangesSt
   };
 }
 export function menuState(settings: Settings, mode: ViewMode, hasDocumentPath: boolean, gitStatus?: GitChangesStatus, pinned = false) {
-  const { recents, autosave, spellcheck, vim, theme, readingStyle, launchAtLogin, tabStyle, sidebarCollapsed, zenMode } = settings;
+  const { recents, autosave, spellcheck, vim, sourceWrap, sourceLineNumbers, theme, readingStyle, launchAtLogin, tabStyle, sidebarCollapsed, zenMode } = settings;
   return {
-    application: JSON.stringify({ recents, mode, autosave, spellcheck, vim, theme, readingStyle, tabStyle, sidebarCollapsed, zenMode, pinned, hasDocumentPath, changes: changesMenuState(hasDocumentPath, gitStatus) }),
+    application: JSON.stringify({ recents, mode, autosave, spellcheck, vim, sourceWrap, sourceLineNumbers, theme, readingStyle, tabStyle, sidebarCollapsed, zenMode, pinned, hasDocumentPath, changes: changesMenuState(hasDocumentPath, gitStatus) }),
     tray: JSON.stringify({ mode: settings.mode, theme, launchAtLogin }),
     recents: JSON.stringify(recents),
   };

@@ -9,7 +9,7 @@ import { findMdxRanges } from "../src/shared/mdx-ranges";
 // State/decorations only. No DOM, browser, clipboard or Electron is started.
 const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
 Object.defineProperty(globalThis, "window", { value: {}, configurable: true });
-const { buildLiveDecorations, liveDecorationField } = await import("../src/renderer/live");
+const { fenceOffset, buildLiveDecorations, liveDecorationField } = await import("../src/renderer/live");
 if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
 else Reflect.deleteProperty(globalThis, "window");
 const core = createRenderCore();
@@ -146,4 +146,51 @@ test("Live strikes text between single tildes, as Read does", () => {
   expect(shown("A ~gone~ word.\n\nEnd", 4)).toBe(all("cm-strike[2,8]"));
   expect(shown("A ~~gone~~ word.\n\nEnd")).toBe(all("cm-strike[2,10]", "hide[2,4]", "hide[8,10]"));
   for (const text of ["About ~5 and ~10 items.\n\nEnd", "A `~code~` span.\n\nEnd", "```\n~code~\n```\n\nEnd", "Path https://x.test/~user/~x here\n\nEnd", "A \\~not~ struck.\n\nEnd"]) expect(shown(text)).not.toContain("cm-strike");
+});
+
+test("a click in rendered fenced code maps to the same character of the source", () => {
+  // Each case: the source of the block, the text the rendered code shows, and a marker for the clicked character.
+  for (const [source, rendered] of [
+    ["```js\nconst a = 1;\n\n  let b = 2;\n```", "const a = 1;\n\n  let b = 2;\n"],
+    ["~~~~\nplain <b>\n~~~~", "plain <b>\n"],
+    ["```\n\tindented with a tab\n```", "\tindented with a tab\n"],
+    // In a list the fence is indented, and in a quote every line has a marker. The rendered code has neither.
+    ["```sh\n  one\n  two\n  ```", "one\ntwo\n"],
+    ["```\n> quoted\n> \n> last\n> ```", "quoted\n\nlast\n"],
+    // No closing fence yet.
+    ["```\nstill typing", "still typing\n"],
+  ] as const) {
+    for (let at = 0; at < rendered.length; at++) {
+      const offset = fenceOffset(source, rendered, at);
+      if (offset === null) throw new Error(`No offset for ${JSON.stringify(source)} at ${at}`);
+      // The same character, or the end of the same line.
+      if (rendered[at] === "\n") expect(source[offset] ?? "\n").toBe("\n");
+      else expect(source[offset]).toBe(rendered[at]!);
+      expect(source.slice(0, offset).split("\n").length - 1).toBe(rendered.slice(0, at).split("\n").length);
+    }
+    // Below the last line: the end of the last line of code, never the closing fence.
+    const end = fenceOffset(source, rendered, rendered.length)!;
+    expect(source.slice(0, end).split("\n").length - 1).toBe(rendered.split("\n").length - 1);
+  }
+  // Rendered text that is not the source, such as a diagram, gives no offset.
+  expect(fenceOffset("```mermaid\ngraph TD\n```", "something else\n", 3)).toBeNull();
+});
+
+test("the first Live decorations cover the region the view is about to show", () => {
+  const text = Array.from({ length: 900 }, (_, i) => `## Section ${i}\n\nSome **bold** text.\n\n`).join("");
+  const count = (initial?: { from: number; to: number }) => {
+    const field = liveDecorationField(host, initial);
+    const state = EditorState.create({ doc: text, extensions: [markdown({ base: markdownLanguage }), field] });
+    const inside = (from: number, to: number) => { let n = 0; state.field(field).decorations.between(from, to, () => { n++; }); return n; };
+    return { top: inside(0, 8_000), deep: inside(24_000, 26_000), viewport: state.field(field).viewport };
+  };
+  // A document that opens at the top, as before.
+  expect(count().top).toBeGreaterThan(100);
+  expect(count().deep).toBe(0);
+  // A tab that comes back scrolled down.
+  const returning = count({ from: 24_000, to: 26_000 });
+  expect(returning.deep).toBeGreaterThan(50);
+  expect(returning.top).toBe(0);
+  // A region past the end of a shorter document is clipped, not an error.
+  expect(count({ from: 10_000_000, to: 10_002_000 }).viewport).toEqual({ from: text.length, to: text.length });
 });

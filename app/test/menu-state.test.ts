@@ -22,7 +22,7 @@ test("recents rebuild app and OS menus while pane mode only rebuilds the app men
   expect(mode.application).not.toBe(before.application); expect(mode.tray).toBe(before.tray); expect(mode.recents).toBe(before.recents);
   const recent = menuState({ ...DEFAULT_SETTINGS, recents: ["/tmp/file.md"] }, "live", true);
   expect(recent.application).not.toBe(before.application); expect(recent.recents).not.toBe(before.recents); expect(recent.tray).toBe(before.tray);
-  for (const patch of [{ autosave: false }, { vim: true }, { spellcheck: false }, { theme: "dark" as const }, { readingStyle: "github" as const }]) expect(menuState({ ...DEFAULT_SETTINGS, ...patch }, "live", true).application).not.toBe(before.application);
+  for (const patch of [{ autosave: false }, { vim: true }, { spellcheck: false }, { sourceWrap: false }, { sourceLineNumbers: true }, { theme: "dark" as const }, { readingStyle: "github" as const }]) expect(menuState({ ...DEFAULT_SETTINGS, ...patch }, "live", true).application).not.toBe(before.application);
   expect(menuState(DEFAULT_SETTINGS, "live", false).application).not.toBe(before.application);
 });
 test("tab placement and collapse update the View menu; width does not rebuild it", () => {

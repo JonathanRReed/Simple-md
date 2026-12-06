@@ -52,7 +52,8 @@ test("fold commands read the current frontmatter delimiters on demand", () => {
   runFold(view, "fold");
   expect(foldedRanges(view.state).iter().to).toBe(view.state.doc.length);
   runFold(view, "unfold-all");
-  view.dispatch({ changes: { from: 4, insert: "---\n" }, selection: { anchor: 0 } });
+  // The block closes on its first closing line from line 3 on, as Read and Live decide it.
+  view.dispatch({ changes: { from: 4, insert: "a: 1\n---\n" }, selection: { anchor: 0 } });
   runFold(view, "fold");
-  expect(foldedRanges(view.state).iter().to).toBe(7);
+  expect(foldedRanges(view.state).iter().to).toBe(12);
 });

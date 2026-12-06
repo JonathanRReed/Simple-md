@@ -1,6 +1,7 @@
 import type { ChangeDesc, EditorState } from "@codemirror/state";
 import type { Tree } from "@lezer/common";
 import { getMdxRanges } from "./mdx-syntax.js";
+import { metadataEnd } from "./metadata.js";
 
 const IMAGE_HTML = ["img", "picture", "figure", "figcaption", "a", "div", "p"];
 /**
@@ -44,7 +45,6 @@ interface Context extends Omit<Findings, "openCode"> {
   text: string; definitions: Map<string, string>;
 }
 const contexts = new WeakMap<Tree, Context>();
-const frontmatterLength = (state: EditorState) => /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/.exec(state.doc.sliceString(0, 4000))?.[0].length ?? 0;
 
 /**
  * One scan in document order over the top-level blocks that start in [from, to). The whole document is
@@ -109,7 +109,7 @@ function makeContext(state: EditorState, mdx: Context["mdx"], frontmatter: numbe
 
 /** The reference scan with no cache and no reuse. Tests compare the incremental result with this. */
 export function scanLiveContext(state: EditorState, tree: Tree): Context {
-  const ranges = getMdxRanges(state), frontmatter = frontmatterLength(state);
+  const ranges = getMdxRanges(state), frontmatter = metadataEnd(state);
   const found = scan(state, tree, ranges, frontmatter, 0, state.doc.length);
   if (found.openCode !== undefined) found.codeHtml.push({ from: found.openCode, to: state.doc.length });
   return makeContext(state, ranges.length ? ranges : null, frontmatter, found);
@@ -139,7 +139,7 @@ export function advanceLiveContext(before: EditorState, oldTree: Tree, state: Ed
   if (changes.empty || contexts.get(tree)?.doc === state.doc) return;
   const old = contexts.get(oldTree), oldRanges = getMdxRanges(before);
   if (!old || old.doc !== before.doc || old.mdx !== (oldRanges.length ? oldRanges : null)) return;
-  const ranges = getMdxRanges(state), frontmatter = frontmatterLength(state);
+  const ranges = getMdxRanges(state), frontmatter = metadataEnd(state);
   if (changes.mapPos(old.frontmatter, 1) !== frontmatter && (old.frontmatter || frontmatter)) return;
   let fromA = Infinity, toA = 0, toB = 0;
   changes.iterChangedRanges((a, b, _c, d) => { fromA = Math.min(fromA, a); toA = Math.max(toA, b); toB = Math.max(toB, d); });

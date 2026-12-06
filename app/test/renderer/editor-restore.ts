@@ -1,4 +1,7 @@
 import { EditorView } from "@codemirror/view";
+import { foldedRanges } from "@codemirror/language";
+import { getMdxRanges } from "../../src/renderer/mdx-syntax";
+import { findMdxRanges } from "../../src/shared/mdx-ranges";
 import { createPane } from "../../src/renderer/pane";
 import { applyDocumentStyle } from "../../src/renderer/document-style";
 import { DEFAULT_SETTINGS, makeDocumentId, makePaneId, makeRevisionId, type Settings } from "../../src/shared/types";
@@ -56,11 +59,48 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
     for (let i = 0; i < 4; i++) await frame();
     assert(measured, "First editor measurement did not run");
     assert(view.scrollDOM.scrollTop === 500, "Pane entry restored a stale anchor after the reader scrolled");
-    return { measured: true, scrolled: true };
   } finally {
     pane.suspend();
     window.requestAnimationFrame = request;
     window.cancelAnimationFrame = cancel;
   }
+
+  // A tab left right after typing and opened again: its fold is still there, the MDX ranges sit on
+  // the current text, and the text typed since the last parse is parsed once.
+  const text = "# One\n\nBody one.\n\n<Card title=\"a\" />\n\n# Two\n\nBody two.\n\n# Three\n\nEnd.\n";
+  const parsed: string[] = [];
+  const mdx = (source: string) => { const ranges = findMdxRanges(source); return { ranges: [...ranges], ...(ranges.error ? { error: ranges.error } : {}) }; };
+  Object.assign((window as unknown as { simplemd: object }).simplemd, { mdxRanges: async (source: string) => { parsed.push(source); return mdx(source); } });
+  const payload = { title: "note", blocks: [], mdx: mdx(text), documentId: makeDocumentId(2), paneId: makePaneId(0), revisionId: makeRevisionId(0), path: "/tmp/note.mdx", name: "note.mdx", baseUrl: "file:///tmp/", text, intent: "read" as const };
+  await pane.load(payload);
+  pane.command("mode-source");
+  await until(() => !!root.querySelector(".cm-editor"), "The MDX editor did not mount");
+  const first = EditorView.findFromDOM(root.querySelector(".cm-editor")!)!;
+  first.dispatch({ selection: { anchor: text.indexOf("Body two") } });
+  pane.command("fold");
+  const folded = foldedRanges(first.state).iter();
+  assert(folded.value && folded.from === text.indexOf("# Two") + 5, "The section did not fold");
+  const foldedTo = folded.to;
+  const typed = "<New />\n\n";
+  first.dispatch({ changes: { from: 0, insert: typed }, userEvent: "input.type" });
+  const retained = pane.suspend();
+  assert(!parsed.length, "The edit was parsed before the tab was left");
+  await pane.load({ ...payload, text: retained.state.readText, revisionId: retained.state.revisionId }, retained);
+  await until(() => !!root.querySelector(".cm-editor"), "The returning editor did not mount");
+  const second = EditorView.findFromDOM(root.querySelector(".cm-editor")!)!;
+  const now = second.state.doc.toString(), fold = foldedRanges(second.state).iter();
+  const card = getMdxRanges(second.state).find(range => now.slice(range.start, range.end).startsWith("<Card"));
+  const tabReturn = {
+    text: now === typed + text,
+    fold: !!fold.value && fold.from === now.indexOf("# Two") + 5 && fold.to === foldedTo + typed.length && !!root.querySelector(".cm-foldPlaceholder"),
+    rangesOnCurrentText: !!card && card.start === now.indexOf("<Card"),
+    reparsed: false, newTagFound: false,
+  };
+  await until(() => parsed.length > 0, "The returning tab did not parse its current text").catch(() => undefined);
+  tabReturn.reparsed = parsed.length === 1 && parsed[0] === now;
+  await until(() => getMdxRanges(second.state).some(range => range.start === 0), "The new tag was not found").catch(() => undefined);
+  tabReturn.newTagFound = getMdxRanges(second.state).some(range => range.start === 0 && now.slice(range.start, range.end) === "<New />");
+  pane.suspend();
+  return { measured: true, scrolled: true, tabReturn };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

@@ -10,6 +10,7 @@ import { type EditorState, type Extension, type Range, StateEffect, StateField }
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { livePreviewOff } from "../shared/live-preview.js";
+import { metadataEnd, metadataField } from "./metadata.js";
 import { destroyDiagrams, renderDiagrams } from "./diagrams.js";
 
 /** Live Preview hides markdown syntax away from the cursor and renders heavy blocks in place. */
@@ -22,6 +23,8 @@ export interface LiveHost {
 
 
 const disposed = new WeakSet<HTMLElement>();
+// Per image element: the latest source being loaded, and the text to show if it failed and the caret has left.
+const imageEdits = new WeakMap<HTMLElement, { sequence: number; failed: string | null }>();
 
 const blockCache = new Map<string, { html: RenderedHtml; height: number }>();
 const BLOCK_CACHE_LIMIT = 200;
@@ -30,6 +33,33 @@ export const clearLiveCache = () => blockCache.clear();
 
 const mathOptions = { throwOnError: false, trust: false, strict: "ignore", maxSize: 20, maxExpand: 1000 } as const;
 
+/** The source offset under a click in rendered fenced code: one rendered line is one source line. */
+export function fenceOffset(source: string, rendered: string, at: number): number | null {
+  // A click below the last line of code belongs to that line, not to the closing fence.
+  if (at >= rendered.length && rendered.endsWith("\n")) at = rendered.length - 1;
+  const lines = source.split("\n"), shown = rendered.slice(0, at).split("\n");
+  const index = shown.length, line = lines[index], text = rendered.split("\n")[index - 1];
+  // Line 0 is the opening fence. The last line is the closing fence when the block has one.
+  if (line === undefined || text === undefined || !line.endsWith(text)) return null;
+  let offset = 0;
+  for (let i = 0; i < index; i++) offset += lines[i]!.length + 1;
+  // A fence in a list or a quote has a prefix on every source line that the rendered code does not.
+  return offset + line.length - text.length + shown.at(-1)!.length;
+}
+
+function fenceClick(el: HTMLElement, source: string, event: MouseEvent): { offset: number; top: number } | null {
+  const code = el.querySelector("pre > code");
+  const caret = code && document.caretRangeFromPoint(event.clientX, event.clientY);
+  if (!code || !caret || !code.contains(caret.startContainer)) return null;
+  const before = document.createRange();
+  before.setStart(code, 0); before.setEnd(caret.startContainer, caret.startOffset);
+  const offset = fenceOffset(source, code.textContent ?? "", before.toString().length);
+  if (offset === null) return null;
+  // Where the clicked line starts on screen. A collapsed range at the start of a line can have no box.
+  const box = caret.getClientRects()[0], height = parseFloat(getComputedStyle(code).lineHeight) || 20;
+  return { offset, top: box && box.height ? box.top : event.clientY - height / 2 };
+}
+
 class RenderedBlock extends WidgetType {
   readonly base: string | null;
   constructor(
@@ -37,13 +67,57 @@ class RenderedBlock extends WidgetType {
     readonly kind: string,
     readonly host: LiveHost,
     readonly references = "",
+    /** An image whose source is on screen for editing. The picture stays up while the source changes. */
+    readonly editing = false,
   ) {
     super();
     this.base = host.baseUrl();
   }
 
   eq(other: RenderedBlock): boolean {
-    return other.base === this.base && other.kind === this.kind && other.source === this.source && other.references === this.references;
+    return other.base === this.base && other.kind === this.kind && other.source === this.source && other.references === this.references && other.editing === this.editing;
+  }
+
+  /**
+   * Keep an image's element when the caret enters or leaves its source and while the source is typed in.
+   * A new address replaces the picture only once it has loaded. One that fails is shown as missing when
+   * the caret leaves, so a half-typed address never blanks the picture and moves the text below it.
+   */
+  updateDOM(dom: HTMLElement, view: EditorView, from?: WidgetType): boolean {
+    if (this.kind !== "image" || !(from instanceof RenderedBlock) || from.kind !== "image" || from.base !== this.base || disposed.has(dom)) return false;
+    const state = imageEdits.get(dom) ?? { sequence: 0, failed: null };
+    imageEdits.set(dom, state);
+    const settle = () => {
+      if (this.editing || state.failed === null) return;
+      dom.textContent = state.failed; dom.className = "cm-image-missing";
+      state.failed = null;
+      view.requestMeasure();
+    };
+    if (from.source === this.source && from.references === this.references) { settle(); return true; }
+    // Only the image being typed in keeps its element across a change of source. Any other pair is two different images.
+    if (!this.editing || !from.editing) return false;
+    const sequence = ++state.sequence, key = this.key();
+    const current = () => !disposed.has(dom) && imageEdits.get(dom)?.sequence === sequence;
+    void this.host.renderFragment(this.source + (this.references ? "\n\n" + this.references : "")).then(html => {
+      if (!current()) return;
+      const holder = document.createElement("span");
+      mountRenderedHtml(holder, html, this.host.remoteImages?.() ?? true);
+      const next = holder.querySelector("img"), shown = dom.querySelector("img");
+      const fail = () => { if (current()) { state.failed = next?.alt || "Image not found"; settle(); } };
+      if (!next?.getAttribute("src")) { state.failed = next?.alt || "Image"; settle(); return; }
+      const done = () => {
+        if (!current()) return;
+        state.failed = null;
+        if (blockCache.size >= BLOCK_CACHE_LIMIT && !blockCache.has(key)) blockCache.delete(blockCache.keys().next().value!);
+        blockCache.set(key, { html, height: this.estimatedHeight });
+        view.requestMeasure();
+      };
+      if (shown && shown.getAttribute("src") === next.getAttribute("src")) { shown.alt = next.alt; if (next.title) shown.title = next.title; else shown.removeAttribute("title"); done(); return; }
+      next.className = "cm-image";
+      next.addEventListener("load", () => { if (current()) { dom.className = "cm-image"; dom.replaceChildren(next); done(); } }, { once: true });
+      next.addEventListener("error", fail, { once: true });
+    }).catch(() => { if (current()) { state.failed = "Image not found"; settle(); } });
+    return true;
   }
 
   get estimatedHeight(): number {
@@ -59,7 +133,8 @@ class RenderedBlock extends WidgetType {
     el.className = this.kind === "image" ? "cm-image" : `cm-rendered cm-rendered-${this.kind} prose`;
     const key = this.key();
     const show = (html: RenderedHtml) => {
-      if (disposed.has(el)) return;
+      // A later edit of this image's source owns the element now.
+      if (disposed.has(el) || imageEdits.get(el)?.sequence) return;
       destroyDiagrams(el);
       mountRenderedHtml(el, html, this.host.remoteImages?.() ?? true);
       updateFragments(el);
@@ -127,7 +202,13 @@ class RenderedBlock extends WidgetType {
         const row = cell.parentElement;
         if (row instanceof HTMLTableRowElement) anchor += cellSourceOffset(this.source, row.rowIndex, cell.cellIndex);
       }
-      view.dispatch({ selection: { anchor }, scrollIntoView: true });
+      const code = this.kind === "fence" && e instanceof MouseEvent ? fenceClick(el, this.source, e) : null;
+      if (code) {
+        // The source lines replace the rendered block. Scroll so the clicked line stays under the pointer.
+        anchor += code.offset;
+        const margin = Math.max(0, code.top - view.scrollDOM.getBoundingClientRect().top);
+        view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: "start", yMargin: margin }) });
+      } else view.dispatch({ selection: { anchor }, scrollIntoView: true });
       view.focus();
     });
     return el;
@@ -233,11 +314,6 @@ class InlineMathWidget extends WidgetType {
 const hide = Decoration.replace({});
 const lineDeco = (cls: string, attrs?: Record<string, string>) => Decoration.line({ class: cls, attributes: attrs });
 
-function frontmatterEnd(doc: string): number {
-  const m = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/.exec(doc);
-  return m ? m[0].length : 0;
-}
-
 export function buildLiveDecorations(state: EditorState, host: LiveHost, region?: Region, math?: readonly Region[]): DecorationSet {
   const doc = state.doc;
   if (livePreviewOff(doc.length)) return Decoration.none;
@@ -250,7 +326,7 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
   const sel = state.selection.ranges;
   const touches = (from: number, to: number) => sel.some((r) => r.from <= to && r.to >= from);
   const lineTouches = (from: number, to: number) => touches(doc.lineAt(from).from, doc.lineAt(to).to);
-  const fmEnd = frontmatterEnd(doc.sliceString(0, 4000));
+  const fmEnd = metadataEnd(state);
   const blocked: Array<[number, number]> = getMdxRanges(state).map((range) => [range.start, range.end]); // ranges where inline scanning must not run
 
   const linesOf = (from: number, to: number, cb: (lineFrom: number, index: number) => void) => {
@@ -378,8 +454,13 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
           return false;
         }
         case "Image": {
-          if (touches(from, to)) return;
-          out.push(Decoration.replace({ widget: new RenderedBlock(doc.sliceString(from, to), "image", host, references(doc.sliceString(from, to))) }).range(from, to));
+          const source = doc.sliceString(from, to);
+          if (touches(from, to)) {
+            // The source is shown for editing and the picture stays after it, so nothing below moves by a picture's height.
+            out.push(Decoration.widget({ widget: new RenderedBlock(source, "image", host, references(source), true), side: 1 }).range(to));
+            return;
+          }
+          out.push(Decoration.replace({ widget: new RenderedBlock(source, "image", host, references(source)) }).range(from, to));
           return false;
         }
         case "Blockquote": {
@@ -518,30 +599,38 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
 }
 
 /** Frontmatter is not markdown, so mute it in every mode instead of letting the parser read it as a heading. */
-export const frontmatterExtension = StateField.define<DecorationSet>({
+const frontmatterLines = StateField.define<DecorationSet>({
   create: (state) => frontmatterDecorations(state),
-  update: (deco, tr) => (tr.docChanged ? frontmatterDecorations(tr.state) : deco),
+  // The boundary object is the same until an edit reaches the block, so typing in the body only maps positions.
+  update: (deco, tr) => !tr.docChanged ? deco : tr.state.field(metadataField) === tr.startState.field(metadataField) ? deco.map(tr.changes) : frontmatterDecorations(tr.state),
   provide: (f) => EditorView.decorations.from(f),
 });
+export const frontmatterExtension: Extension = [metadataField, frontmatterLines];
 
 function frontmatterDecorations(state: EditorState): DecorationSet {
-  const end = frontmatterEnd(state.doc.sliceString(0, 4000));
+  const end = metadataEnd(state);
   if (!end) return Decoration.none;
   const lines: Range<Decoration>[] = [];
   const last = state.doc.lineAt(Math.max(0, end - 1)).number;
-  for (let n = 1; n <= last; n++) lines.push(lineDeco("cm-frontmatter").range(state.doc.line(n).from));
+  for (let n = 1; n <= last; n++) lines.push(lineDeco("cm-frontmatter", { spellcheck: "false" }).range(state.doc.line(n).from));
   return Decoration.set(lines);
 }
 
 export const setLiveViewport = StateEffect.define<Region>();
 
-export function liveDecorationField(host: LiveHost) {
+/**
+ * `initial` is where the editor is about to show its first screen: the viewport a returning tab had,
+ * or the one on screen when Live is switched on. Without it the first decorations cover the top of
+ * the document, and a view that opens further down paints one frame of raw Markdown.
+ */
+export function liveDecorationField(host: LiveHost, initial?: Region) {
   return StateField.define({
     create(state) {
       const tree = liveTree(state);
       const markers = mathLines(state);
-      const math = tree ? displayMath(state, tree, markers, frontmatterEnd(state.doc.sliceString(0, 4000))) : [];
-      const viewport = { from: 0, to: Math.min(state.doc.length, 12_000) };
+      const math = tree ? displayMath(state, tree, markers, metadataEnd(state)) : [];
+      const length = state.doc.length;
+      const viewport = initial ? { from: Math.min(initial.from, length), to: Math.min(initial.to, length) } : { from: 0, to: Math.min(length, 12_000) };
       const scope = tree ? expandRegion(state, tree, viewport, math) : viewport;
       return { decorations: buildLiveDecorations(state, host, scope, math), tree, markers, math, viewport };
     },
@@ -557,7 +646,7 @@ export function liveDecorationField(host: LiveHost) {
       if (!tree) return { ...value, decorations: Decoration.none, tree, viewport, markers, math: [] };
       // Before anything asks for the new context: carry the old one across the edit.
       if (tr.docChanged && value.tree) advanceLiveContext(tr.startState, value.tree, tr.state, tree, tr.changes);
-      const fmEnd = frontmatterEnd(tr.state.doc.sliceString(0, 4000));
+      const fmEnd = metadataEnd(tr.state);
       const math = tr.docChanged || mdxChanged || tree !== value.tree ? displayMath(tr.state, tree, markers, fmEnd) : value.math;
       const scope = expandRegion(tr.state, tree, viewport, math);
       const referencesChanged = tr.docChanged && referenceContext(tr.state, tree) !== (value.tree ? referenceContext(tr.startState, value.tree) : "");
@@ -591,8 +680,8 @@ export function liveDecorationField(host: LiveHost) {
           }
           add(region);
         });
-        if (tr.docChanged && fmEnd !== tr.changes.mapPos(frontmatterEnd(tr.startState.doc.sliceString(0, 4000)), 1)) {
-          add({ from: 0, to: Math.max(fmEnd, tr.changes.mapPos(frontmatterEnd(tr.startState.doc.sliceString(0, 4000)), 1)) });
+        if (tr.docChanged && fmEnd !== tr.changes.mapPos(metadataEnd(tr.startState), 1)) {
+          add({ from: 0, to: Math.max(fmEnd, tr.changes.mapPos(metadataEnd(tr.startState), 1)) });
         }
         if (tr.docChanged) {
           const oldMath = value.math.map(r => mapRegion(r, tr.changes));
@@ -641,13 +730,18 @@ export function liveDecorationField(host: LiveHost) {
   });
 }
 
-export function liveExtension(host: LiveHost): Extension {
-  const field = liveDecorationField(host);
+export function liveExtension(host: LiveHost, initial?: Region): Extension {
+  const field = liveDecorationField(host, initial);
   // Block replacements must come from a state field. Publish the measured viewport
   // after CodeMirror's update, never dispatch recursively from a view update.
   const viewport = ViewPlugin.fromClass(class {
     frame = 0;
-    constructor(readonly view: EditorView) { this.schedule(); }
+    constructor(readonly view: EditorView) {
+      // A new view starts at the top and scrolls to its restored position in its first measure.
+      // Publishing the viewport before that would throw away the decorations made for that position.
+      if (initial) view.requestMeasure({ read() {}, write: () => this.schedule() });
+      else this.schedule();
+    }
     update(update: import("@codemirror/view").ViewUpdate) {
       if (update.viewportChanged || syntaxTree(update.state) !== syntaxTree(update.startState)) this.schedule();
     }
@@ -695,7 +789,7 @@ export function liveExtension(host: LiveHost): Extension {
   const theme = EditorView.baseTheme({
     ".cm-footnote-ref": { color: "var(--accent)", fontSize: "0.85em", cursor: "pointer" },
   });
-  return [field, viewport, linkClicks, theme];
+  return [metadataField, field, viewport, linkClicks, theme];
 }
 
 export type { SyntaxNode };
