@@ -23,7 +23,7 @@ export function createExportJobs(here: string, getSettings: () => Settings, rend
     const pw = new BrowserWindow({
       show: false,
       title: doc.title,
-      webPreferences: { preload: path.join(here, "preload.cjs"), sandbox: true, contextIsolation: true },
+      webPreferences: { preload: path.join(here, "print-preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     resourcePolicy?.track(pw.webContents, () => [source.path]);
     pw.webContents.on("will-navigate", (event) => event.preventDefault());

@@ -8,6 +8,7 @@ Milestone 1. Applies to every place HTML reaches a DOM: read view, live-preview 
 - Quick Look and the Windows WebView2 handler use `renderStaticHtml()` with the parse5-based `sanitizeAuthorHtmlStatic()`. Both sanitizer implementations enforce the shared author policy. Differential tests compare their output on every sanitizer fixture and the corpus raw HTML. Quick Look runs in JavaScriptCore without a DOM; Windows displays the resulting inert HTML in WebView2.
 - It runs before every HTML insertion. A test fails if any other `innerHTML`, `outerHTML`, `insertAdjacentHTML` or `DOMParser` path inserts author content.
 - A raw HTML wrapper that spans Markdown blocks, such as `<details>` around Markdown content, is sanitized as one balanced unit and becomes one render block. Opening and closing tags are never sanitized separately. Block identities added in milestone 3 must keep this grouping.
+- Desktop document and print windows deny permission checks and requests. Their renderer contexts have no Node integration. The print preload only receives the print document and signals readiness.
 - App-generated markup (Shiki, KaTeX, task checkboxes, alert icons, footnotes, diagram SVG) is added through app-owned render nodes with their own policies. It is never re-sanitized with the author policy. Author `class`, `style`, `data-*`, custom elements, or a fake `class="mermaid"` never gain generated-content privileges.
 
 ## Policy

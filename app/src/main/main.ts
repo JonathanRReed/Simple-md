@@ -306,6 +306,7 @@ function createWindow(host: WindowContext): BrowserWindow {
       preload: path.join(here, "preload.cjs"),
       sandbox: true,
       contextIsolation: true,
+      nodeIntegration: false,
       // Tray opens must not wait for a throttled renderer round trip.
       backgroundThrottling: false,
     },
@@ -1571,6 +1572,7 @@ function registerIpc(): void {
 
 function hardenSession(): void {
   resourcePolicy.install(session.defaultSession);
+  session.defaultSession.setPermissionCheckHandler(() => false);
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   app.on("web-contents-created", (_e, contents) => {
     contents.on("will-attach-webview", (event) => event.preventDefault());
