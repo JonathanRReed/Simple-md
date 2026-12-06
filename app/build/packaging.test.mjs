@@ -277,7 +277,7 @@ test("Linux CLI hooks retain builder launcher and sandbox setup and clean their 
 
 test("release CLI contains no test-only environment overrides", () => {
   const binary = readFileSync(currentNativePlan().cliBinary);
-  for (const name of ["SMD_CLI_RUNTIME", "SMD_CLI_APP", "SMD_CLI_APP_ROOT"]) expect(binary.includes(Buffer.from(name))).toBe(false);
+  for (const name of ["SMD_CLI_RUNTIME", "SMD_CLI_APP", "SMD_CLI_APP_ROOT", "SMD_CLI_STARTUP_MS"]) expect(binary.includes(Buffer.from(name))).toBe(false);
 });
 
 describe("Windows preview packaging", () => {
@@ -390,4 +390,48 @@ test("macOS ships the arm64 default-app helper built with Command Line Tools", (
   expect(helper).toContain('--query');
   expect(helper).toContain('supported.contains(type.identifier) && type.isDeclared');
   expect(helper).toContain('extensions.contains(ext) && type.isDynamic');
+});
+
+test.skipIf(process.platform !== "linux")("Linux CLI hooks preserve a foreign command and manage their own link", () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "smd-deb-hook-"));
+  const command = path.join(directory, "simplemd");
+  const target = "/opt/SimpleMD/resources/native/simplemd";
+  const hook = name => {
+    const script = readFileSync(path.join(appDir, "build", `linux-after-${name}.sh`), "utf8")
+      .replaceAll("/usr/bin/simplemd", command);
+    return spawnSync("sh", ["-c", script], { encoding: "utf8" });
+  };
+  try {
+    writeFileSync(command, "foreign");
+    expect(hook("install").status).toBe(0);
+    expect(hook("remove").status).toBe(0);
+    expect(readFileSync(command, "utf8")).toBe("foreign");
+    rmSync(command);
+    expect(hook("install").status).toBe(0);
+    expect(spawnSync("readlink", [command], { encoding: "utf8" }).stdout.trim()).toBe(target);
+    expect(hook("install").status).toBe(0);
+    expect(hook("remove").status).toBe(0);
+    expect(spawnSync("readlink", [command], { encoding: "utf8" }).status).not.toBe(0);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("desktop CI packages Windows once and gates on packaged and deterministic checks", async () => {
+  const { default: YAML } = await import("yaml");
+  const workflow = YAML.parse(readFileSync(path.join(appDir, "../.github/workflows/desktop.yml"), "utf8"));
+  expect(workflow.permissions).toEqual({ contents: "read" });
+  expect(workflow.env.RUST_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+  const desktop = workflow.jobs.desktop;
+  expect(desktop.strategy.matrix.include.map(lane => lane.os)).toEqual(["macos-15", "ubuntu-24.04"]);
+  const windows = workflow.jobs["windows-preview"].steps;
+  const installer = windows.findIndex(step => step.run === "bun run dist");
+  expect(windows.filter(step => step.run === "bun run dist")).toHaveLength(1);
+  expect(windows.findIndex(step => step.run?.includes("verify-install.ps1"))).toBeGreaterThan(installer);
+  expect(windows.findIndex(step => step.run?.includes("test:asar"))).toBeGreaterThan(installer);
+  expect(desktop.steps.some(step => step.run?.includes("cargo clippy --locked") && step.run.includes("--all-targets -- -D warnings"))).toBe(true);
+  const perf = desktop.steps.find(step => step.name === "Compile and test the performance harness");
+  expect(perf["continue-on-error"]).toBeUndefined();
+  expect(perf.run).toContain("bun build bench.ts");
+  expect(perf.run).toContain("test/performance.test.ts");
+  expect(desktop.steps.some(step => step.run === "bun run test:cli")).toBe(true);
+  expect(desktop.steps.filter(step => step.run?.includes("test:asar"))).toHaveLength(2);
 });

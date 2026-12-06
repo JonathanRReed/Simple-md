@@ -12,6 +12,9 @@ private func clearExecutionLimit(_ group: JSContextGroupRef!)
 
 // Each request owns its context. JavaScript has no host APIs or file callbacks.
 final class StaticRenderer {
+    static let outputLimit = 8 * 1024 * 1024
+    static let imagePixelLimit = 16_777_216
+    private let imageReserve: TimeInterval
     private let deadline: TimeInterval
     private let context: JSContext
     private let render: JSValue
@@ -19,7 +22,8 @@ final class StaticRenderer {
     private let embedImages: JSValue
     private let logger = Logger(subsystem: "com.jonathanreed.simplemd.quicklook", category: "renderer")
 
-    init(bundle: Bundle, timeout: TimeInterval = 1.5) throws {
+    init(bundle: Bundle, timeout: TimeInterval = 1.5, imageReserve: TimeInterval = 0.1) throws {
+        self.imageReserve = imageReserve
         let started = ProcessInfo.processInfo.systemUptime
         deadline = started + timeout
         guard let context = JSContext(),
@@ -44,9 +48,13 @@ final class StaticRenderer {
                 return result;
             })
             """),
-              let core = context.objectForKeyedSubscript("SimpleMDRenderCore"),
-              let imageUrls = core.forProperty("staticImageUrls"),
-              let embedImages = core.forProperty("embedStaticImages"),
+              let imageUrls = context.evaluateScript("(document => SimpleMDRenderCore.staticImageUrls(document).slice(0, 32))"),
+              let embedImages = context.evaluateScript("""
+                  (function(tree, resources, limit) {
+                      const output = SimpleMDRenderCore.embedStaticImages(tree, resources);
+                      return typeof output === 'string' && output.length <= limit ? output : null;
+                  })
+                  """),
               !imageUrls.isUndefined, !embedImages.isUndefined else { throw Self.failure("Missing browser renderer") }
         self.render = render
         self.imageUrls = imageUrls
@@ -63,9 +71,16 @@ final class StaticRenderer {
     }
 
     static func plainText(_ source: PreviewSource) -> String {
-        let escaped = source.text.replacingOccurrences(of: "&", with: "&amp;")
+        let fallbackLimit = 192 * 1024
+        let clipped = source.text.utf8.count > fallbackLimit
+        var end = source.text.utf8.index(source.text.utf8.startIndex, offsetBy: min(source.text.utf8.count, fallbackLimit))
+        while end < source.text.utf8.endIndex && source.text.utf8[end] & 0xc0 == 0x80 {
+            source.text.utf8.formIndex(before: &end)
+        }
+        let escaped = String(decoding: source.text.utf8[..<end], as: UTF8.self)
+            .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
-        let notice = (source.truncated ? " Showing the first 4 MB." : "") +
+        let notice = (clipped ? " Showing up to 192 KiB of source." : source.truncated ? " Showing the first 4 MB." : "") +
             (source.invalidUtf8 ? " Invalid UTF-8 bytes appear as replacement characters." : "")
         return "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><style>body{font:14px system-ui}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><p>Preview unavailable. Showing source.\(notice)</p><pre>\(escaped)</pre>"
     }
@@ -89,37 +104,51 @@ final class StaticRenderer {
             throw Self.failure(context.exception?.toString() ?? resultError() ?? "Static renderer promise did not produce HTML")
         }
         let rendered = ProcessInfo.processInfo.systemUptime
-        try armDeadline()
-        let urls = imageUrls.call(withArguments: [document])?.toArray() as? [String] ?? []
+        var urls: [String] = []
         var resources: [String: String] = [:]
-        var remainingBytes = 8 * 1024 * 1024
-        // Limit both encoded bytes and decoded pixels. Never request a sandbox grant.
-        for address in urls.prefix(32) {
+        var remainingBytes = 4 * 1024 * 1024
+        var remainingPixels = Self.imagePixelLimit
+        if deadline - rendered > imageReserve {
+            try armDeadline()
+            urls = imageUrls.call(withArguments: [document])?.toArray() as? [String] ?? []
+        }
+        // Optional image reads leave time for serialization. Never request a sandbox grant.
+        for address in urls {
+            guard deadline - ProcessInfo.processInfo.systemUptime > imageReserve,
+                  remainingBytes > 0, remainingPixels > 0 else { break }
             guard let url = URL(string: address), url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else { continue }
-            do {
-                let file = try FileHandle(forReadingFrom: url)
-                defer { try? file.close() }
-                let size = try file.seekToEnd()
-                guard size <= UInt64(min(2 * 1024 * 1024, remainingBytes)) else { continue }
-                try file.seek(toOffset: 0)
-                let data = try file.read(upToCount: Int(size)) ?? Data()
-                guard let image = CGImageSourceCreateWithData(data as CFData, nil),
-                      let type = CGImageSourceGetType(image) as String?,
-                      let mime = ["public.png": "image/png", "public.jpeg": "image/jpeg", "com.compuserve.gif": "image/gif", "org.webmproject.webp": "image/webp"][type],
-                      let properties = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
-                      let width = properties[kCGImagePropertyPixelWidth] as? Int,
-                      let height = properties[kCGImagePropertyPixelHeight] as? Int,
-                      width > 0, height > 0, width <= 8192, height <= 8192, width * height <= 16_777_216 else { continue }
-                remainingBytes -= data.count
-                resources[address] = "data:\(mime);base64,\(data.base64EncodedString())"
-            } catch { /* The preview grant often covers only the document, not its siblings. */ }
+            let limit = min(2 * 1024 * 1024, remainingBytes)
+            guard let data = try? PreviewSource.readRegularFile(url, limit: limit + 1), data.count <= limit,
+                  let image = CGImageSourceCreateWithData(data as CFData, nil),
+                  let type = CGImageSourceGetType(image) as String?,
+                  let mime = ["public.png": "image/png", "public.jpeg": "image/jpeg", "com.compuserve.gif": "image/gif", "org.webmproject.webp": "image/webp"][type],
+                  let pixels = Self.decodedPixels(image, limit: remainingPixels) else { continue }
+            remainingBytes -= data.count
+            remainingPixels -= pixels
+            resources[address] = "data:\(mime);base64,\(data.base64EncodedString())"
         }
         try armDeadline()
-        guard let embedded = embedImages.call(withArguments: [document, resources]), context.exception == nil,
-              embedded.isString, let output = embedded.toString() else { throw Self.failure("Image assembly failed") }
+        guard let embedded = embedImages.call(withArguments: [document, resources, Self.outputLimit]), context.exception == nil,
+              embedded.isString, let output = embedded.toString(),
+              output.utf8.count <= Self.outputLimit else { throw Self.failure("Invalid or oversized preview output") }
         let completed = ProcessInfo.processInfo.systemUptime
         logger.notice("Renderer rendered render_ms=\((rendered-started)*1000) images_ms=\((completed-rendered)*1000) images_requested=\(urls.count) images_embedded=\(resources.count)")
         return output
+    }
+
+    private static func decodedPixels(_ image: CGImageSource, limit: Int) -> Int? {
+        let frames = CGImageSourceGetCount(image)
+        guard frames > 0, frames <= 128 else { return nil }
+        var canvas = 0
+        for index in 0..<frames {
+            guard let properties = CGImageSourceCopyPropertiesAtIndex(image, index, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                  width > 0, height > 0, width <= 8192, height <= 8192 else { return nil }
+            canvas = max(canvas, width * height)
+            if canvas > limit / frames { return nil }
+        }
+        return canvas * frames
     }
 
     private static func failure(_ message: String?) -> NSError {

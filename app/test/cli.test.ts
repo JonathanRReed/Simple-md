@@ -5,12 +5,18 @@ import path from "node:path";
 import net from "node:net";
 import { spawn } from "node:child_process";
 import { DocumentWaiters, FRAME_CAP, STDIN_CAP, FrameReader, frame, parseCliRequest, parseOpenUrl } from "../src/main/cli-protocol";
-import { cliRuntime, prepareCliRuntime } from "../src/main/cli-runtime";
+import { cliRuntime, cliSocketEndpoint, prepareCliRuntime } from "../src/main/cli-runtime";
 import { startCliServer, startOptionalCliServer } from "../src/main/cli-server";
 import { DocumentRegistry } from "../src/main/document-registry";
 import { makeRevisionId } from "../src/shared/types";
 const secret = "a".repeat(64);
 const request = { version: 1, id: "test-1", secret, command: "open", path: path.resolve("note.md"), wait: true };
+
+let testBinary: string | undefined;
+async function testCli(): Promise<string> {
+  if (testBinary) return testBinary;
+  return testBinary = (await import("../build/native.mjs")).buildTestCli();
+}
 
 describe("CLI boundary", () => {
   test("validates authentication, version, IDs, paths, commands and stdin lengths", () => {
@@ -65,9 +71,7 @@ describe.skipIf(process.platform === "win32")("private Unix CLI transport", () =
   });
   test("Rust client waits for close, rejects app failure, and disconnect removes its token", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "smd-wire-")); const runtime = cliRuntime(root);
-    // The test CLI enables test-only runtime overrides; build it on demand so a plain `bun test` works.
-    let binary = path.resolve(import.meta.dir, "../native/target/cli-tests/release/simplemd");
-    if (!fs.existsSync(binary)) binary = (await import("../build/native.mjs")).buildTestCli();
+    const binary = await testCli();
     const callbacks = new Set<() => void>();
     let accepted!: () => void; let dispatched = new Promise<void>(resolve => { accepted = resolve; });
     const server = await startCliServer({ binary, profile: root, dispatch: async (_request, _stdin, closed) => { callbacks.add(closed); accepted(); return () => { callbacks.delete(closed); }; } });
@@ -108,7 +112,7 @@ test("Windows URL and CLI paths reject UNC and device names before filesystem ac
 test.skipIf(process.platform === "win32")("runtime uses private user storage and ignores stale PID 1", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "smd-stale-")), runtime = cliRuntime(root);
   try {
-    expect(runtime.startsWith((process.platform === "darwin" ? os.tmpdir() : process.env.XDG_RUNTIME_DIR ?? path.join(os.homedir(), ".cache", "simplemd-cli")) + path.sep)).toBe(true);
+    expect(runtime.startsWith((process.platform === "darwin" ? Bun.spawnSync(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"]).stdout.toString().trim().replace(/\/$/, "") : process.env.XDG_RUNTIME_DIR ?? path.join(os.homedir(), ".cache", "simplemd-cli")) + path.sep)).toBe(true);
     fs.mkdirSync(runtime, { mode: 0o700 });
     fs.writeFileSync(path.join(runtime, "state.json"), JSON.stringify({ pid: 1 }), { mode: 0o600 });
     const prepared = await prepareCliRuntime("unused", root);
@@ -189,7 +193,7 @@ test.skipIf(process.platform === "win32")("a live listener is never reclaimed ev
 
 test.skipIf(process.platform !== "win32")("Windows quit drains closed replies before stopping the private-pipe broker", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "smd-win-quit-")), runtime = cliRuntime(root);
-  const binary = (await import("../build/native.mjs")).buildTestCli();
+  const binary = await testCli();
   const waiters = new DocumentWaiters();
   const registry = new DocumentRegistry(); const doc = registry.create(null, "commit message");
   let dispatched!: () => void;
@@ -205,3 +209,93 @@ test.skipIf(process.platform !== "win32")("Windows quit drains closed replies be
     expect(waiters.size).toBe(0);
   } finally { child.kill(); server.close(); registry.dispose(); fs.rmSync(runtime, { recursive: true, force: true }); fs.rmSync(root, { recursive: true, force: true }); }
 }, 30_000);
+
+test.skipIf(process.platform !== "darwin")("CLI runtime ignores an ambient macOS TMPDIR", () => {
+  const result = Bun.spawnSync([process.execPath, "-e",
+    'import { cliRuntime } from "./src/main/cli-runtime.ts"; console.log(cliRuntime())'], {
+    cwd: path.resolve(import.meta.dir, ".."), env: { ...process.env, TMPDIR: "/tmp/simplemd-custom" },
+  });
+  expect(result.exitCode).toBe(0);
+  const base = Bun.spawnSync(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"]).stdout.toString().trim();
+  expect(result.stdout.toString().trim()).toBe(path.join(base, `smd-${process.getuid?.()}`));
+});
+
+test.skipIf(process.platform === "win32")("CLI sends a literal dash as a file in singleton and batch opens", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "smd-dash-")));
+  const runtime = cliRuntime(root);
+  const binary = await testCli();
+  const received: unknown[] = [];
+  const server = await startCliServer({ binary, profile: root, dispatch: async request => { received.push(request); } });
+  try {
+    for (const args of [["--", "-"], ["note.md", "--", "-"], ["-"]]) {
+      const child = Bun.spawn([binary, ...args], { cwd: root, env: { ...process.env, SMD_CLI_RUNTIME: runtime }, stdin: "ignore", stderr: "pipe" });
+      const message = await new Response(child.stderr).text();
+      expect({ code: await child.exited, message }).toEqual({ code: 0, message: "" });
+    }
+    expect(received).toMatchObject([
+      { command: "open", path: path.join(root, "-") },
+      { command: "open-many", files: [{ path: path.join(root, "note.md") }, { path: path.join(root, "-") }] },
+      { command: "stdin", name: "stdin.md", length: 0 },
+    ]);
+  } finally { server.close(); fs.rmSync(runtime, { recursive: true, force: true }); fs.rmSync(root, { recursive: true, force: true }); }
+}, 180_000);
+
+test.skipIf(process.platform === "win32")("CLI rejects socket paths longer than the platform limit before bind or connect", async () => {
+  const limit = process.platform === "darwin" ? 103 : 107;
+  const dir = "/" + "a".repeat(limit - "/ipc.sock".length - 1);
+  expect(Buffer.byteLength(cliSocketEndpoint(dir))).toBe(limit);
+  expect(() => cliSocketEndpoint(dir + "é")).toThrow("socket path");
+  const binary = await testCli();
+  const result = Bun.spawnSync([binary, "note.md"], {
+    env: { ...process.env, SMD_CLI_RUNTIME: dir + "é", SMD_CLI_APP: "/wrong-launcher" }, timeout: 2000,
+  });
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr.toString()).toContain(`socket path must use at most ${limit} bytes`);
+}, 180_000);
+
+test.skipIf(process.platform === "win32")("startup includes a slow launcher and invalid state never launches the app", async () => {
+  const binary = await testCli();
+  const root = fs.mkdtempSync("/tmp/smd-budget-");
+  try {
+    const runtime = path.join(root, "runtime"), launcher = path.join(root, "launcher");
+    const marker = path.join(root, "started");
+    fs.writeFileSync(launcher, `#!/bin/sh\nprintf started > "${marker}"\nexec /bin/sleep 5\n`, { mode: 0o700 });
+    const env = { ...process.env, SMD_CLI_RUNTIME: runtime, SMD_CLI_APP: launcher, SMD_CLI_STARTUP_MS: "1100" };
+    const started = performance.now();
+    const result = Bun.spawnSync([binary, "note.md"], { env, timeout: 3600 });
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("startup timed out");
+    expect(performance.now() - started).toBeLessThan(3600);
+    expect(fs.readFileSync(marker, "utf8")).toBe("started");
+    fs.unlinkSync(marker);
+    fs.mkdirSync(runtime, { mode: 0o700 });
+    fs.writeFileSync(path.join(runtime, "state.json"), "invalid", { mode: 0o600 });
+    const invalid = Bun.spawnSync([binary, "note.md"], { env, timeout: 3600 });
+    expect(invalid.exitCode).toBe(1);
+    expect(invalid.stderr.toString()).toContain("Invalid CLI runtime");
+    expect(fs.existsSync(marker)).toBe(false);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+}, 180_000);
+
+test.skipIf(process.platform !== "linux")("Linux cold launch finds the packaged app or names the required fallback", async () => {
+  const binary = await testCli();
+  const root = fs.mkdtempSync("/tmp/smd-linux-launch-");
+  try {
+    const native = path.join(root, "resources/native"), runtime = path.join(root, "runtime");
+    fs.mkdirSync(native, { recursive: true });
+    const installedCli = path.join(native, "simplemd"), installedApp = path.join(root, "simplemd-app");
+    fs.copyFileSync(binary, installedCli);
+    fs.chmodSync(installedCli, 0o700);
+    const marker = path.join(root, "started");
+    fs.writeFileSync(installedApp, `#!/bin/sh\n[ "$1" = "--background" ] && printf started > "${marker}"\n`, { mode: 0o700 });
+    const env = { ...process.env, PATH: root, SMD_CLI_RUNTIME: runtime, SMD_CLI_STARTUP_MS: "1100" };
+    const packaged = Bun.spawnSync([installedCli, "note.md"], { env, timeout: 3600 });
+    expect(packaged.exitCode).toBe(1);
+    expect(packaged.stderr.toString()).toContain("startup timed out");
+    expect(fs.readFileSync(marker, "utf8")).toBe("started");
+    fs.unlinkSync(installedApp);
+    const standalone = Bun.spawnSync([installedCli, "note.md"], { env, timeout: 3600 });
+    expect(standalone.exitCode).toBe(1);
+    expect(standalone.stderr.toString()).toContain("Could not launch SimpleMD with gtk-launch");
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+}, 180_000);

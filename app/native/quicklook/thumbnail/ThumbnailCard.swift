@@ -21,21 +21,32 @@ struct ThumbnailCard {
     }
 
     static func parse(_ source: String, filename: String) -> ThumbnailCard {
+        var rest = source.drop(while: { $0 == "\u{FEFF}" })
+        return parse(filename: filename) {
+            guard !rest.isEmpty else { return nil }
+            if let newline = rest.firstIndex(where: { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }) {
+                let line = rest[..<newline]
+                rest = rest[rest.index(after: newline)...]
+                return String(line)
+            }
+            let line = rest.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}"))
+            rest = ""
+            return line
+        }
+    }
+
+    static func parse(filename: String, nextLine: () -> String?) -> ThumbnailCard {
         let isMDX = (filename as NSString).pathExtension.lowercased() == "mdx"
-        let text = source.replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}"))
-        let rawLines = text.components(separatedBy: "\n")
-        var frontmatter = rawLines.first?.trimmingCharacters(in: .whitespaces) == "---"
+        var pending = nextLine()
+        var frontmatter = pending?.trimmingCharacters(in: .whitespaces) == "---"
+        if frontmatter { pending = nextLine() }
         var fence: Character?
         var fenceLength = 0
         var title: String?
         var lines: [Line] = []
-        var index = frontmatter ? 1 : 0
-        while index < rawLines.count {
-            let raw = rawLines[index]
+        while let raw = pending, title == nil || lines.count < 24 {
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
-            index += 1
+            pending = nextLine()
             if frontmatter {
                 if trimmed == "---" || trimmed == "..." { frontmatter = false }
                 continue
@@ -63,10 +74,10 @@ struct ThumbnailCard {
             let hashes = trimmed.prefix { $0 == "#" }.count
             let isATX = (1...6).contains(hashes) &&
                 (trimmed.count == hashes || trimmed.dropFirst(hashes).first?.isWhitespace == true)
-            let next = index < rawLines.count ? rawLines[index].trimmingCharacters(in: .whitespaces) : ""
+            let next = pending?.trimmingCharacters(in: .whitespaces) ?? ""
             let isSetext = !next.isEmpty && (next.allSatisfy { $0 == "=" } || next.allSatisfy { $0 == "-" })
             let plain = inlineText(isATX ? replace(trimmed, #"^#{1,6}\s*|\s+#+\s*$"#, "") : trimmed)
-            if isSetext { index += 1 }
+            if isSetext { pending = nextLine() }
             if title == nil && (isATX || isSetext) && !plain.isEmpty {
                 title = String(plain.prefix(180))
             } else if lines.count < 24 {

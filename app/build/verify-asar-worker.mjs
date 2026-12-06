@@ -103,7 +103,8 @@ app.whenReady().then(() => {
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.NODE_OPTIONS;
-const result = spawnSync(electron, [root], { env, encoding: "utf8", timeout: 35000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 });
+const sandbox = process.platform === "linux" && process.env.CI ? ["--no-sandbox"] : [];
+const result = spawnSync(electron, [...sandbox, root], { env, encoding: "utf8", timeout: 35000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 });
 fs.writeFileSync(path.join(root, "electron.log"), `${result.stdout ?? ""}\n${result.stderr ?? ""}`);
 const receipt = {
   archive, archiveSha256: beforeHash, archiveUnchanged: hash(fs.readFileSync(archive)) === beforeHash,

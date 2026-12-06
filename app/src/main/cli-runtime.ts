@@ -8,9 +8,27 @@ import { execFileSync } from "node:child_process";
 
 perfMark("cli-runtime-module-loaded");
 
+let darwinRuntimeBase: string | undefined;
+
+function macRuntimeBase(): string {
+  if (darwinRuntimeBase) return darwinRuntimeBase;
+  const base = execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], {
+    encoding: "utf8", timeout: 1000, maxBuffer: 4096,
+  }).trimEnd();
+  if (!path.isAbsolute(base)) throw new Error("Cannot locate per-user temporary directory.");
+  return darwinRuntimeBase = base;
+}
+
+export function cliSocketEndpoint(directory: string): string {
+  const endpoint = path.join(directory, "ipc.sock");
+  const limit = process.platform === "darwin" ? 103 : 107;
+  if (Buffer.byteLength(endpoint) > limit) throw new Error(`CLI socket path exceeds ${limit} bytes.`);
+  return endpoint;
+}
+
 export function cliRuntime(profile?: string): string {
   const uid = process.getuid?.() ?? 0;
-  const base = process.platform === "darwin" ? os.tmpdir() :
+  const base = process.platform === "darwin" ? macRuntimeBase() :
     process.env.XDG_RUNTIME_DIR && path.isAbsolute(process.env.XDG_RUNTIME_DIR) ? process.env.XDG_RUNTIME_DIR : path.join(os.homedir(), ".cache", "simplemd-cli");
   return path.join(base, profile ? `smd-${uid}-${createHash("sha256").update(profile).digest("hex").slice(0, 10)}` : `smd-${uid}`);
 }
@@ -40,7 +58,7 @@ export async function prepareCliRuntime(binary: string, profile?: string): Promi
     if (!info || typeof info !== "object" || !("directory" in info) || typeof info.directory !== "string" || !("endpoint" in info) || typeof info.endpoint !== "string") throw new Error("Invalid private pipe runtime.");
     directory = info.directory; endpoint = info.endpoint;
   } else {
-    directory = profile ? cliRuntime(profile) : cliRuntime(); endpoint = path.join(directory, "ipc.sock");
+    directory = profile ? cliRuntime(profile) : cliRuntime(); endpoint = cliSocketEndpoint(directory);
     const parent = path.dirname(directory);
     if (process.platform === "linux" && !(process.env.XDG_RUNTIME_DIR && path.isAbsolute(process.env.XDG_RUNTIME_DIR))) {
       fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
