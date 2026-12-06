@@ -9,6 +9,7 @@ import { createRenderCore } from "../../src/shared/render-core";
 // Native dialogs and PDF generation stay behind this boundary in the unit test.
 class PrintWindow extends EventEmitter {
   static last: PrintWindow;
+  static snapshotHtml = "<h1>Trip notes</h1>";
   title = "SimpleMD";
   pageTitle = "SimpleMD";
   destroyed = false;
@@ -20,7 +21,7 @@ class PrintWindow extends EventEmitter {
     executeJavaScript: async (script: string) => {
       const title = /document\.title = ("(?:[^"\\]|\\.)*")/.exec(script)?.[1];
       if (title) this.pageTitle = JSON.parse(title);
-      else return { html: "<h1>Trip notes</h1>", typography: "--reading-size: 20px", lang: "fr-CA" };
+      else return { html: PrintWindow.snapshotHtml, typography: "--reading-size: 20px", lang: "fr-CA" };
     },
     printToPDF: async (options: unknown) => {
       this.pdfOptions = options;
@@ -69,6 +70,20 @@ test("print and HTML/PDF exports use the document title, with tagged PDF and out
     expect(html).toContain('<html lang="fr-CA" data-theme="light"');
     expect(html).toContain('style="--reading-size: 20px"');
     expect(html).not.toContain("<title>SimpleMD</title>");
+    expect(html).toContain('<meta name="referrer" content="no-referrer"');
+    expect(html).toContain("default-src 'none';");
+    expect(html).toContain("script-src 'none';");
+    expect(html).toContain("style-src 'unsafe-inline';");
+    expect(html).toContain("font-src data:;");
+    expect(html).toContain("img-src data:;");
+    PrintWindow.snapshotHtml += '<img src="https://example.org/image.png"><a href="https://example.org/link">Link</a>';
+    const remoteHtml = await jobs.makeHtml(source);
+    expect(remoteHtml).toContain("img-src data: https: http:;");
+    const offline = createExportJobs(here, () => ({ ...DEFAULT_SETTINGS, remoteImages: false }), (text, file, mdx) => core.renderBlocks(text, file, false, mdx));
+    const offlineHtml = await offline.makeHtml(source);
+    expect(offlineHtml).toContain("img-src data:;");
+    expect(offlineHtml).not.toContain("https://example.org/image.png");
+    expect(offlineHtml).toContain('href="https://example.org/link"');
     expect(printWaiters.size).toBe(0);
   } finally { await fs.rm(here, { recursive: true, force: true }); }
 });

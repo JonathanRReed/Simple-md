@@ -59,7 +59,7 @@ export function createExportJobs(here: string, getSettings: () => Settings, rend
   }
 
   async function makeHtml(source: ExportSource): Promise<string> {
-    const { title, html, typography, lang, readingStyle } = await withPrintWindow(source, async (pw, doc, settings) => {
+    const { title, html, typography, lang, readingStyle, remoteImages, remoteMedia } = await withPrintWindow(source, async (pw, doc, settings) => {
       const snapshot = await pw.webContents.executeJavaScript(`(() => {
         const root = document.documentElement;
         const typography = ['reading-font', 'reading-size', 'reading-line-height', 'reading-width',
@@ -71,8 +71,8 @@ export function createExportJobs(here: string, getSettings: () => Settings, rend
         throw new Error("Invalid export document.");
       }
       const context = source.path ? urlContext(path.dirname(source.path)) : {};
-      const { html } = await rewriteExportMedia(snapshot.html, context, settings.remoteImages);
-      return { title: doc.title, html, typography: snapshot.typography, lang: snapshot.lang, readingStyle: settings.readingStyle };
+      const media = await rewriteExportMedia(snapshot.html, context, settings.remoteImages);
+      return { ...media, title: doc.title, typography: snapshot.typography, lang: snapshot.lang, readingStyle: settings.readingStyle };
     }, "html");
     const dir = path.join(here, "renderer");
     const css = await fs.promises.readFile(path.join(dir, "style.css"), "utf8");
@@ -87,6 +87,8 @@ export function createExportJobs(here: string, getSettings: () => Settings, rend
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="generator" content="SimpleMD" />
+  <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:${remoteImages ? " https: http:" : ""}; media-src ${remoteMedia ? "https: http:" : "'none'"}; base-uri 'none'; form-action 'none'; object-src 'none';" />
   <title>${esc(title)}</title>
   <style>${css}</style>
   <style>${katex}</style>

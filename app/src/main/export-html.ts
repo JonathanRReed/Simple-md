@@ -73,6 +73,7 @@ export async function rewriteExportMedia(html: string, context: UrlContext, allo
   const fragment = parseFragment(html);
   const stack = [...fragment.childNodes].reverse();
   const images: P.Element[] = [];
+  let remoteMedia = false;
   const resources: { node: P.Element; attribute: "src" | "srcset"; candidates: ReturnType<typeof parseSrcset> }[] = [];
   while (stack.length) {
     const node = stack.pop()!;
@@ -87,7 +88,11 @@ export async function rewriteExportMedia(html: string, context: UrlContext, allo
         resources.push({ node, attribute: attr.name, candidates });
         return false;
       }
-      return !/^file:/i.test(attr.value) && (allowRemote || node.tagName !== "video" || attr.name !== "src");
+      if (node.tagName === "video" && attr.name === "src") {
+        if (!allowRemote || !/^https?:\/\//i.test(attr.value)) return false;
+        remoteMedia = true;
+      }
+      return !/^file:/i.test(attr.value);
     });
   }
   const urls = [...new Set(resources.flatMap(({ candidates }) => candidates.map(({ url }) => url)))];
@@ -122,7 +127,7 @@ export async function rewriteExportMedia(html: string, context: UrlContext, allo
     tree.insertTextBefore(parent, alt ? `Image unavailable: ${alt}` : "Image unavailable", image);
     tree.detachNode(image);
   }
-  return { html: serialize(fragment), remoteImages };
+  return { html: serialize(fragment), remoteImages, remoteMedia };
 }
 
 export async function embedKatexFonts(css: string, readFont: (relativePath: string) => Promise<Buffer>): Promise<string> {
