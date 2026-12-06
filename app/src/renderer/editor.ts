@@ -25,7 +25,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
 import { bracketMatching, ensureSyntaxTree, syntaxTree, indentOnInput, syntaxHighlighting } from "@codemirror/language";
 import { SearchQuery, getSearchQuery, setSearchQuery, openSearchPanel, search, searchKeymap, findNext, findPrevious, gotoLine } from "@codemirror/search";
-import { Compartment, EditorState, Transaction } from "@codemirror/state";
+import { Compartment, EditorState, Prec, Transaction } from "@codemirror/state";
 import { EditorView, drawSelection, dropCursor, keymap } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { type EditMode } from "../shared/types.js";
@@ -303,8 +303,16 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
       view.dispatch({ effects: vimSlot.reconfigure([]) });
       return;
     }
-    void import("@replit/codemirror-vim").then(({ vim }) => {
-      if (!destroyed && seq === vimSeq) view.dispatch({ effects: vimSlot.reconfigure(vim()) });
+    void import("@replit/codemirror-vim").then(({ vim, getCM }) => {
+      // Vim reads keys in a DOM handler. Without the highest precedence the editor keymaps answer first,
+      // and normal-mode Enter, Backspace and the macOS Control keys edit the file. Keys Vim leaves
+      // unmapped outside insert mode (Tab, Control-K) must not fall through to those keymaps either.
+      const guard = EditorView.domEventHandlers({ keydown(event, v) {
+        const state = getCM(v)?.state.vim;
+        if (!state || state.insertMode || event.metaKey || event.altKey || event.isComposing) return false;
+        return ["Enter", "Backspace", "Delete", "Tab"].includes(event.key) || /Mac/.test(navigator.platform) && event.ctrlKey && event.key.length === 1;
+      } });
+      if (!destroyed && seq === vimSeq) view.dispatch({ effects: vimSlot.reconfigure(Prec.highest([vim(), guard])) });
     });
   }
   if (vimOn) configureVim(true);
