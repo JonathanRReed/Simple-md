@@ -56,6 +56,26 @@ export async function runBatch(input: { html: string; css: string }) {
     results.vim = { normal, enterMoved, insertContinues };
     editor.destroy(); parent.remove();
   }
+
+  // List keys through the real keymap: Enter leaves a two-item list, Tab nests an ordered item, Tab in a table still moves cells.
+  {
+    const parent = mount();
+    const editor = createEditor(parent, { text: "- a\n- ", mode: "source", host, onChange() {}, onScroll() {}, onImages: async () => null });
+    const view = EditorView.findFromDOM(parent.querySelector(".cm-editor")!)!;
+    editor.focus();
+    const type = async (text: string, anchor: number, name: string, init: KeyboardEventInit = {}) => {
+      editor.setText(text); view.dispatch({ selection: { anchor } }); await pause(40);
+      key(view, name, init); return editor.getText();
+    };
+    results.lists = {
+      enter: await type("- a\n- ", 6, "Enter"),
+      tab: await type("1. a\r\n2. b\r\n", 8, "Tab"),
+      shiftTab: await type("1. a\n   2. b\n", 9, "Tab", { shiftKey: true }),
+      plainTab: await type("plain", 2, "Tab"),
+      tableTab: await type("| a | b |\n| - | - |\n| c | d |", 24, "Tab") === "| a | b |\n| - | - |\n| c | d |" && view.state.sliceDoc(view.state.selection.main.head, view.state.selection.main.head + 1) === "d",
+    };
+    editor.destroy(); parent.remove();
+  }
   return results;
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

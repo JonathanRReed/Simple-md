@@ -11,3 +11,7 @@ test("Vim normal-mode keys never edit the file and insert mode keeps the Markdow
   const unchanged = { Enter: true, Backspace: true, Tab: true, "Ctrl-d": true, "Ctrl-o": true, "Ctrl-k": true, "Ctrl-h": true, "Ctrl-t": true };
   expect((await results).vim).toEqual({ normal: unchanged, enterMoved: true, insertContinues: true });
 }, 60_000);
+
+test("Enter leaves a two-item list and Tab nests an ordered item through the real keymap", async () => {
+  expect((await results).lists).toEqual({ enter: "- a\n", tab: "1. a\r\n   2. b\r\n", shiftTab: "1. a\n2. b\n", plainTab: "  plain", tableTab: true });
+}, 60_000);

@@ -1,6 +1,83 @@
 import { defaultKeymap } from "@codemirror/commands";
+import { deleteMarkupBackward, insertNewlineContinueMarkupCommand } from "@codemirror/lang-markdown";
+import { syntaxTree } from "@codemirror/language";
+import { type EditorState, Prec, type Transaction } from "@codemirror/state";
+import { keymap } from "@codemirror/view";
+import type { SyntaxNode } from "@lezer/common";
 
 // App navigation, formatting, pane layout and change navigation own these keys.
 // Indentation remains on Tab/Shift-Tab and Mod-Alt-\; line movement remains Alt-Up/Down.
 const appKeys = new Set(["Mod-i", "Mod-[", "Mod-]", "Shift-Mod-\\", "Mod-Alt-ArrowUp", "Mod-Alt-ArrowDown"]);
 export const writingDefaultKeymap = defaultKeymap.filter(binding => !appKeys.has(binding.key ?? "") && !appKeys.has(binding.mac ?? "")).map(binding => binding.key === "Alt-ArrowLeft" || binding.key === "Alt-ArrowRight" ? { ...binding, key: undefined } : binding);
+
+/** Enter leaves a list from any empty item, including the second item of a two-item list. */
+export const markdownEditingKeymap = Prec.high(keymap.of([
+  { key: "Enter", run: (view) => continueMarkup(view) },
+  { key: "Backspace", run: deleteMarkupBackward },
+]));
+
+function listItemAt(state: EditorState, lineNumber: number): SyntaxNode | null {
+  const line = state.doc.line(lineNumber);
+  let found: SyntaxNode | null = null;
+  syntaxTree(state).iterate({ from: line.from, to: line.to, enter(ref) {
+    if (found) return false;
+    if (ref.name === "ListItem" && ref.from >= line.from) { found = ref.node; return false; }
+  } });
+  return found;
+}
+// Column where an item's own text starts: a child item must be indented at least this far.
+function contentColumn(state: EditorState, item: SyntaxNode): number | null {
+  const mark = item.getChild("ListMark");
+  if (!mark) return null;
+  const line = state.doc.lineAt(mark.from);
+  const spaces = /^ */.exec(line.text.slice(mark.to - line.from))![0].length;
+  return mark.to - line.from + (spaces >= 1 && spaces <= 4 && mark.to + spaces < line.to ? spaces : 1);
+}
+/**
+ * Tab and Shift-Tab on a list item move the whole item one level, by the width the parent's marker needs.
+ * Two spaces nest a bullet but leave "2." a sibling of "1.". Numbers are never rewritten.
+ */
+function shiftListItem(direction: 1 | -1) {
+  return ({ state, dispatch }: { state: EditorState; dispatch(tr: Transaction): void }): boolean => {
+    if (state.readOnly || state.selection.ranges.length !== 1) return false;
+    const range = state.selection.main;
+    const first = state.doc.lineAt(range.from), last = state.doc.lineAt(range.to);
+    const item = listItemAt(state, first.number);
+    if (!item) return false;
+    const column = item.from - first.from;
+    if (/[^ >]/.test(first.text.slice(0, column))) return false;
+    let amount: number;
+    if (direction > 0) {
+      let previous = item.prevSibling;
+      while (previous?.name === "QuoteMark") previous = previous.prevSibling;
+      const target = previous?.name === "ListItem" ? contentColumn(state, previous) : null;
+      if (target === null) return false;
+      amount = target - column;
+    } else {
+      const parent = item.parent?.parent;
+      if (parent?.name !== "ListItem") return false;
+      amount = column - (parent.from - state.doc.lineAt(parent.from).from);
+      if (first.text.slice(column - amount, column).trim()) return false;
+    }
+    if (amount <= 0) return false;
+    // Move every line of the selected items, so their own continuation lines and children stay inside them.
+    let end = state.doc.lineAt(item.to).number;
+    for (let n = first.number + 1; n <= last.number; n++) { const next = listItemAt(state, n); if (next) end = Math.max(end, state.doc.lineAt(next.to).number); }
+    const changes: { from: number; to?: number; insert?: string }[] = [];
+    for (let n = first.number; n <= Math.max(end, last.number); n++) {
+      const line = state.doc.line(n);
+      if (direction > 0) {
+        if (line.length >= column && !/[^ >]/.test(line.text.slice(0, column)) && line.text.trim()) changes.push({ from: line.from + column, insert: " ".repeat(amount) });
+      } else if (line.length >= column && !line.text.slice(column - amount, column).trim()) changes.push({ from: line.from + column - amount, to: line.from + column });
+    }
+    if (!changes.length) return false;
+    dispatch(state.update({ changes, userEvent: direction > 0 ? "input.indent" : "delete.dedent", scrollIntoView: true }));
+    return true;
+  };
+}
+export const indentListItem = shiftListItem(1), outdentListItem = shiftListItem(-1);
+export const continueMarkup = insertNewlineContinueMarkupCommand({ nonTightLists: false });
+export const listKeymap = Prec.high(keymap.of([
+  { key: "Tab", run: indentListItem },
+  { key: "Shift-Tab", run: outdentListItem },
+]));
