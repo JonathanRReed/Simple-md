@@ -414,3 +414,24 @@ test.skipIf(process.platform !== "linux")("Linux CLI hooks preserve a foreign co
     expect(spawnSync("readlink", [command], { encoding: "utf8" }).status).not.toBe(0);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+test("desktop CI packages Windows once and gates on packaged and deterministic checks", async () => {
+  const { default: YAML } = await import("yaml");
+  const workflow = YAML.parse(readFileSync(path.join(appDir, "../.github/workflows/desktop.yml"), "utf8"));
+  expect(workflow.permissions).toEqual({ contents: "read" });
+  expect(workflow.env.RUST_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+  const desktop = workflow.jobs.desktop;
+  expect(desktop.strategy.matrix.include.map(lane => lane.os)).toEqual(["macos-15", "ubuntu-24.04"]);
+  const windows = workflow.jobs["windows-preview"].steps;
+  const installer = windows.findIndex(step => step.run === "bun run dist");
+  expect(windows.filter(step => step.run === "bun run dist")).toHaveLength(1);
+  expect(windows.findIndex(step => step.run?.includes("verify-install.ps1"))).toBeGreaterThan(installer);
+  expect(windows.findIndex(step => step.run?.includes("test:asar"))).toBeGreaterThan(installer);
+  expect(desktop.steps.some(step => step.run?.includes("cargo clippy --locked") && step.run.includes("--all-targets -- -D warnings"))).toBe(true);
+  const perf = desktop.steps.find(step => step.name === "Compile and test the performance harness");
+  expect(perf["continue-on-error"]).toBeUndefined();
+  expect(perf.run).toContain("bun build bench.ts");
+  expect(perf.run).toContain("test/performance.test.ts");
+  expect(desktop.steps.some(step => step.run === "bun run test:cli")).toBe(true);
+  expect(desktop.steps.filter(step => step.run?.includes("test:asar"))).toHaveLength(2);
+});
