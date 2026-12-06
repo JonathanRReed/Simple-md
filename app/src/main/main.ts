@@ -1152,6 +1152,9 @@ function registerIpc(): void {
     trace("renderer-ready");
     sendTo(context(), "smd:performance-tracing", testProfile && process.env.SMD_PERF === "1");
     context().rendererReady = true;
+    // A document that is already prepared is sent as soon as the window counts as loaded, which is
+    // before this reply leaves. The settings go ahead of it, so its pane opens in the saved mode.
+    sendTo(context(), "smd:settings", settings);
     context().markLoaded();
     return { settings, platform: process.platform, accent: systemAccent() };
   });
