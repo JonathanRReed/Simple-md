@@ -9,6 +9,7 @@ export function createOutlineRail<T>(options: {
   items(): OutlineItem<T>[];
   offset(target: T): number;
   element?(target: T): Element;
+  jump?(target: T, keyboard: boolean): void;
   navigate(): void;
 }) {
   const { host, scroller, content } = options;
@@ -119,13 +120,17 @@ export function createOutlineRail<T>(options: {
     if (image.bottom >= bounds.top - bounds.height && image.top <= bounds.bottom + bounds.height) settleNavigation();
   };
   for (const event of ["load", "error"]) content.addEventListener(event, imageSettled, { capture: true, signal });
-  function jump(index: number): void {
+  function jump(index: number, keyboard: boolean): void {
     const item = items[index];
     if (!item) return;
-    const target = options.offset(item.target);
+    if (options.jump) options.jump(item.target, keyboard);
+    else {
+      options.navigate();
+      writeTop(Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, options.offset(item.target) - 16)));
+    }
     navigation = { kind: "heading", key: item.key };
-    options.navigate();
-    writeTop(Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, target - 16)));
+    heldTop = scroller.scrollTop;
+    heldHeight = scroller.scrollHeight;
     settleNavigation();
   }
 
@@ -161,7 +166,7 @@ export function createOutlineRail<T>(options: {
         button.addEventListener("pointerenter", () => activate(index));
         button.addEventListener("click", event => {
           if (suppressedClick && event.detail > 0) { suppressedClick = false; return; }
-          jump(index);
+          jump(index, event.detail === 0 && document.activeElement === button);
         });
         return button;
       });
@@ -216,7 +221,7 @@ export function createOutlineRail<T>(options: {
   rail.addEventListener("keydown", event => {
     const current = buttons.findIndex(button => button === document.activeElement);
     if (event.key === "Enter" || event.key === " ") {
-      if (current >= 0) { event.preventDefault(); jump(current); }
+      if (current >= 0) { event.preventDefault(); jump(current, true); }
       return;
     }
     if (event.key === "Escape") { event.preventDefault(); activate(null); return; }

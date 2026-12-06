@@ -119,13 +119,24 @@ function setAttr(element: Element, attr: string, value: string): void {
   if (element.getAttribute(attr) !== value) element.setAttribute(attr, value);
 }
 
+function headingText(heading: Element): string {
+  if (!heading.querySelector(".katex")) return heading.textContent ?? "";
+  // The slug generator uses the math token's TeX. KaTeX puts both typeset
+  // text and its accessible counterpart in the heading DOM.
+  const text = heading.cloneNode(true) as Element;
+  for (const math of text.querySelectorAll(".katex")) {
+    math.replaceWith(math.querySelector('annotation[encoding="application/x-tex"]')?.textContent ?? math.textContent ?? "");
+  }
+  return text.textContent ?? "";
+}
+
 /** Gives the headings and named elements under `scope` their ids. Returns the names that became known. */
 function assignIds(scope: HTMLElement | DocumentFragment, state: FragmentState): string[] {
   const { slugger, map, used, nextSuffix } = state;
   const added: string[] = [];
   for (const heading of scope.querySelectorAll("h1,h2,h3,h4,h5,h6")) {
     if (heading.closest("section.footnotes")) continue;
-    const slug = slugger.slug(heading.textContent ?? "");
+    const slug = slugger.slug(headingText(heading));
     if (!originals.get(heading)?.has("id")) {
       const id = "user-content-" + slug;
       setAttr(heading, "id", id);

@@ -12,6 +12,7 @@ const pause = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms));
 
 export async function runBatch(input: { text: string; table: string; rendered: RenderedBlocks; html: string; css: string }) {
   document.body.innerHTML = new DOMParser().parseFromString(input.html, "text/html").body.innerHTML;
+  const base = document.createElement("base"); base.href = "file:///simplemd-fixture/"; document.head.append(base);
   const style = document.createElement("style"); style.textContent = input.css + "\n#stage .prose > .block { content-visibility: visible; }"; document.head.append(style);
   const template = document.querySelector<HTMLTemplateElement>("#pane-template")!;
   const stage = document.querySelector<HTMLElement>("#stage")!;
@@ -166,6 +167,13 @@ export async function runBatch(input: { text: string; table: string; rendered: R
   const clipboardHTML = safeMarkup(copiedHTML);
   const clipboardFormatted = !!formatted.html && safeMarkup(formatted.html)
     && formatted.text.includes("Local note Remote note Heading Local alt") && formatted.text.includes("Picture alt");
-  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout, clipboardHTML, clipboardFormatted };
+  const details = article.querySelector("details")!;
+  const mathHeading = details.querySelector("h2")!;
+  const jump = [...article.querySelectorAll("a")].find(anchor => anchor.textContent === "Jump to math")!;
+  jump.focus({ preventScroll: true }); jump.click();
+  const disclosed = details.open;
+  const keyboardAnchor = document.activeElement === mathHeading && mathHeading.tabIndex === -1;
+  const mathAnchor = mathHeading.id === "user-content-café-x2";
+  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

@@ -102,7 +102,7 @@ contextBridge.exposeInMainWorld("simplemd", {
   quicklyOpen: (file: string, otherPane: boolean) => ipcRenderer.invoke("smd:quickly-open", file, otherPane),
   openDialog: () => ipcRenderer.invoke("smd:open-dialog"),
   openPath: (p: string, intent?: "read" | "edit", inPlace = false, documentId = activeDocumentId) => ipcRenderer.invoke("smd:open-path", p, intent, documentId, inPlace),
-  openLink: (href: string, intent?: "read" | "edit", newTab = false, documentId = activeDocumentId) => ipcRenderer.invoke("smd:open-link", href, intent, documentId, newTab),
+  openLink: (href: string, intent?: "read" | "edit", newTab = false, documentId = activeDocumentId, keyboard = false) => ipcRenderer.invoke("smd:open-link", href, intent, documentId, newTab, keyboard),
   setSettings: (patch: unknown) => ipcRenderer.invoke("smd:set-settings", patch),
   command: (cmd: string, documentId = activeDocumentId) => ipcRenderer.send("smd:command", cmd, documentId),
   hide: () => ipcRenderer.send("smd:hide", activeDocumentId),

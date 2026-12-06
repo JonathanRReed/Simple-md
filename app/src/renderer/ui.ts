@@ -59,7 +59,7 @@ export interface PickerItem {
   labelIndices?: readonly number[];
   parent?: string;
   parentIndices?: readonly number[];
-  run(otherPane?: boolean): void;
+  run(otherPane?: boolean, keyboard?: boolean): void;
 }
 
 /** In-order subsequence match, scored so tighter and earlier matches rank first. */
@@ -218,11 +218,11 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
     input.setAttribute("aria-activedescendant", shown.length ? `picker-opt-${active}` : "");
   }
 
-  function choose(i: number, otherPane = false): void {
+  function choose(i: number, otherPane = false, keyboard = false): void {
     const item = shown[i];
     if (!item) return;
     close();
-    item.run(otherPane);
+    item.run(otherPane, keyboard);
   }
 
   function onKey(e: KeyboardEvent): void {
@@ -255,7 +255,7 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
       list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
     } else if (e.key === "Enter") {
       e.preventDefault();
-      choose(active, document.body.dataset.platform === "darwin" ? e.metaKey : e.ctrlKey);
+      choose(active, document.body.dataset.platform === "darwin" ? e.metaKey : e.ctrlKey, true);
     }
   }
 

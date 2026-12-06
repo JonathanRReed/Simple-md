@@ -166,12 +166,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           items: () => renderedOutline(content, settings.outlineRailLevels),
           offset: element => element.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop,
           element: element => element,
+          jump: (element, keyboard) => navigateRenderedTarget(element, keyboard, true),
           navigate: () => { readRestoreAnchor = undefined; scrollDriver = "preview"; },
         }));
       }
     }
   }
   let navigatingLink = false;
+  let linkOrigin: { documentId: DocumentId; anchor: SourceAnchor } | undefined;
   let pendingDisk: DormantDocument["disk"];
   let closeComparison: (() => void) | undefined;
   let highlights: HighlightState = { kind: null, generation: 0, changes: { changed: [], deleted: [] } };
@@ -1336,17 +1338,17 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   function openOutline(): void {
     const items: PickerItem[] = [];
     const previous = document.activeElement;
-    if (pane.view === "edit" && pane.editor) {
+    if (pane.view === "edit" && pane.mode !== "split" && pane.editor) {
       for (const h of pane.editor.headings()) {
         items.push({ label: h.text, depth: h.level - 1, run: () => pane.editor?.goTo(h.pos) });
       }
     } else {
-      const headings = renderedHeadings(docEl);
-      const top = readScroll.getBoundingClientRect().top;
+      const headings = renderedHeadings(pane.view === "read" ? docEl : previewEl);
+      const top = (pane.view === "read" ? readScroll : previewScroll).getBoundingClientRect().top;
       const current = Math.max(0, headings.findLastIndex(heading => heading.getBoundingClientRect().top <= top + 17));
-      items.push(...headings.map((heading, index) => ({
+      items.push(...headings.map<PickerItem>((heading, index) => ({
         label: heading.textContent?.trim() || "Untitled heading", depth: Number(heading.tagName[1]) - 1, current: index === current,
-        run: () => heading.scrollIntoView({ block: "start" }),
+        run: (_otherPane, keyboard) => navigateRenderedTarget(heading, !!keyboard, true),
       })));
     }
     if (!items.length) {
@@ -1388,7 +1390,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       items.push(...pane.editor.headings().map(heading => ({ label: heading.text, hint: "Heading", run: () => pane.editor?.goTo(heading.pos) })));
     } else {
       for (const heading of renderedHeadings(docEl)) {
-        items.push({ label: heading.textContent ?? "", hint: "Heading", run: () => heading.scrollIntoView({ block: "start" }) });
+        items.push({ label: heading.textContent ?? "", hint: "Heading", run: (_otherPane, keyboard) => navigateRenderedTarget(heading, !!keyboard, true) });
       }
     }
     openPicker("Search commands, tabs, recent files and headings…", items, () => (pane.view === "edit" ? pane.editor?.focus() : undefined));
@@ -1568,7 +1570,29 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   // ───────── events ─────────
 
-  function resolveFragment(href: string): (() => void) | null {
+  function recordHeadingDeparture(anchor: SourceAnchor): void {
+    if (!doc.meta.path) return;
+    navBack.push({ path: doc.meta.path, anchor });
+    navForward.length = 0;
+  }
+
+  function navigateRenderedTarget(target: Element, keyboard: boolean, history: boolean): void {
+    if (history) recordHeadingDeparture(visibleAnchor());
+    for (const rail of outlines.values()) rail.release();
+    readRestoreAnchor = undefined;
+    scrollDriver = "preview";
+    for (let ancestor = target.parentElement; ancestor && ancestor !== container; ancestor = ancestor.parentElement) {
+      if (ancestor instanceof HTMLDetailsElement && !ancestor.open) ancestor.open = true;
+    }
+    target.scrollIntoView({ block: "start", inline: "nearest" });
+    if (keyboard && target instanceof HTMLElement) {
+      if (!target.hasAttribute("tabindex") && target.tabIndex < 0) target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+    }
+    if (history) updateChrome();
+  }
+
+  function resolveFragment(href: string, keyboard = false): (() => void) | null {
     if (pane.view === "edit" && pane.mode !== "split" && pane.editor) {
       const source = pane.editor.getText();
       const scope = document.createElement("div");
@@ -1588,30 +1612,28 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     }
     const scope = pane.view === "read" ? docEl : previewEl;
     const target = fragmentTarget(scope, href);
-    return target ? () => target.scrollIntoView({ block: "start" }) : null;
+    return target ? () => navigateRenderedTarget(target, keyboard, false) : null;
   }
 
-  async function navigateLink(href: string, newTab = false): Promise<void> {
+  async function navigateLink(href: string, newTab = false, keyboard = false): Promise<void> {
     if (href.startsWith("#")) {
-      const jump = resolveFragment(href);
+      const jump = resolveFragment(href, keyboard && !newTab);
       if (!jump) { toast("Couldn't find that heading."); return; }
-      if (!newTab && doc.meta.path) { navBack.push({ path: doc.meta.path, anchor: visibleAnchor() }); navForward.length = 0; }
+      if (!newTab) recordHeadingDeparture(visibleAnchor());
       readRestoreAnchor = undefined;
       jump(); updateChrome(); return;
     }
-    const fragment = href.includes("#") ? href.slice(href.indexOf("#")) : "";
-    const from = doc.meta.path ? { path: doc.meta.path, anchor: visibleAnchor() } : undefined;
     const id = pane.documentId;
+    const from = !newTab && href.includes("#") && doc.meta.path ? { documentId: id, anchor: visibleAnchor() } : undefined;
+    linkOrigin = from;
     navigatingLink = !newTab;
     try {
-      const opened = await simplemd.openLink(href, pane.view === "read" ? "read" : "edit", newTab, id);
+      const opened = await simplemd.openLink(href, pane.view === "read" ? "read" : "edit", newTab, id, keyboard && !newTab);
       if (!opened && !/^(https?:|mailto:)/i.test(href)) toast("No local document found for this link.");
-      if (opened && fragment && !newTab) {
-        if (pane.documentId === id && from) { navBack.push(from); navForward.length = 0; }
-        readRestoreAnchor = undefined;
-        resolveFragment(fragment)?.(); updateChrome();
-      }
-    } finally { navigatingLink = false; }
+    } finally {
+      if (linkOrigin === from) linkOrigin = undefined;
+      navigatingLink = false;
+    }
   }
 
   container.addEventListener("click", (e) => {
@@ -1642,7 +1664,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     // The page itself must never navigate, including to a fragment.
     e.preventDefault();
     if (e.button !== 0 || e.shiftKey || e.altKey) return;
-    void navigateLink(href, e.metaKey || e.ctrlKey);
+    void navigateLink(href, e.metaKey || e.ctrlKey, e.detail === 0 && document.activeElement === a);
   });
 
   container.addEventListener("keydown", (e) => {
@@ -1810,6 +1832,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     activeChanged,
     async navigate(target: import("../shared/types.js").DocumentLocation) {
       const id = pane.documentId;
+      const from = linkOrigin?.documentId === id ? linkOrigin.anchor : undefined;
       if (target.kind === "start") return;
       if (target.kind === "line") {
         if (pane.mode !== "source") setMode("source");
@@ -1830,7 +1853,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           if (pane.view === "read") { ++pane.readRenderSeq; mountBlocks(docEl, rendered.blocks); }
           else if (pane.mode === "split") mountBlocks(previewEl, rendered.blocks);
         }
-        resolveFragment("#" + encodeURIComponent(target.heading))?.();
+        const jump = resolveFragment("#" + encodeURIComponent(target.heading), target.focus === true && options.active());
+        if (!jump) { toast("Couldn't find that heading."); return; }
+        if (from) recordHeadingDeparture(from);
+        readRestoreAnchor = undefined;
+        jump();
+        if (from) updateChrome();
       } else if (pane.editor && pane.view === "edit") {
         const text = currentText(); let offset = 0; let line = 1;
         for (const match of text.matchAll(/\r\n|[\r\n]/g)) { if (line++ >= target.line) break; offset = match.index + match[0].length; }

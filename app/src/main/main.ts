@@ -819,10 +819,10 @@ async function renameMove(doc: DocumentSession): Promise<void> {
 
 // ───────── links & commands ─────────
 
-function openLink(href: string, intent: OpenIntent = "edit", newTab = false, current = currentSession(), host = context()): Promise<boolean> {
+function openLink(href: string, intent: OpenIntent = "edit", newTab = false, current = currentSession(), host = context(), keyboard = false): Promise<boolean> {
   return openDocumentLink(href, intent, newTab, current, {
     external: url => shell.openExternal(url),
-    open: (file, intent, inPlace, id, location) => openFile(file, intent, inPlace, id, host, location),
+    open: (file, intent, inPlace, id, location) => openFile(file, intent, inPlace, id, host, keyboard && location?.kind === "heading" ? { ...location, focus: true } : location),
   });
 }
 
@@ -1367,7 +1367,7 @@ function registerIpc(): void {
     });
   });
   handle("smd:open-path", (p, intent, id, inPlace) => { if (inPlace === true) ipcDocument(id); return openFile(ipcText(p), ipcIntent(intent), inPlace === true, inPlace === true ? ipcDocument(id) : undefined, context()); });
-  handle("smd:open-link", (href, intent, id, newTab) => openLink(ipcText(href), ipcIntent(intent), newTab === true, ipcSession(id), context()));
+  handle("smd:open-link", (href, intent, id, newTab, keyboard) => openLink(ipcText(href), ipcIntent(intent), newTab === true, ipcSession(id), context(), keyboard === true));
   handle("smd:find-read", readFindText);
   handle("smd:find-write", text => writeFindText(ipcText(text)));
   handle("smd:context-menu", async (input, id) => {
