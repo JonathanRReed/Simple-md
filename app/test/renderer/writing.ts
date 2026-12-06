@@ -127,7 +127,7 @@ export async function runBatch(input: { html: string; css: string }) {
   selection.removeAllRanges(); pane.command("undo");
   await until(() => article.querySelector<HTMLInputElement>(".task-list-item .task-list-item input")?.checked === false && pane.flush().text === readText, "Nested Read task undo did not restore its marker");
   const task = article.querySelector<HTMLElement>(".task-list-item")!;
-  task.focus(); pane.command("toggle-task");
+  task.querySelector<HTMLInputElement>("input.task-list-item-checkbox")!.focus(); pane.command("toggle-task");
   await until(() => pane.flush().text === readText.replace("[ ]", "[x]"), "Focused Read task did not toggle exactly its marker");
   pane.command("undo");
   await until(() => pane.flush().text === readText, "Read task edit was not undoable");
