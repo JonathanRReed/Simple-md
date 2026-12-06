@@ -1149,6 +1149,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     };
     // Compare text, not the dirty flag: a missing-file notice marks an untouched note dirty.
     if (!change.message && (text === observedText || observedText === doc.savedText)) void accept(true, true);
+    // The disk is back to the text these edits started from, so there is nothing to choose between.
+    else if (!change.message && text === doc.savedText) void accept(false).then(done => { if (!done && !disposed && id === pane.documentId && seq === doc.diskSeq) offerChoice(); });
     else offerChoice();
   }
 

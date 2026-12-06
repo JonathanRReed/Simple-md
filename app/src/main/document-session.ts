@@ -31,6 +31,8 @@ export class DocumentSession {
   private unavailableSequence = 0;
   private onDiskChanged: ((change: DiskChange) => void) | undefined;
   private recoveryNotice: string | undefined;
+  /** The text of a disk change the renderer was told about and has not accepted yet. */
+  private reported: string | undefined;
 
   constructor(
     readonly documentId: DocumentId,
@@ -80,6 +82,7 @@ export class DocumentSession {
   watch(changed: (change: DiskChange) => void): void {
     this.stopWatching();
     this.onDiskChanged = changed;
+    this.reported = undefined;
     if (!this.path) return;
     const file = this.path;
     const generation = this.watchGeneration;
@@ -92,11 +95,12 @@ export class DocumentSession {
         const permissionsChanged = readOnlyReason !== this.readOnlyReason;
         this.readOnlyReason = readOnlyReason;
         if (text === this.diskText && !this.unavailableReason) {
-          if (permissionsChanged) changed({ kind: "permissions", readOnlyReason });
+          // The renderer may still hold an earlier change that the disk no longer has. Tell it the disk is back.
+          if (this.reported !== undefined && this.reported !== text) this.report(text, readOnlyReason);
+          else if (permissionsChanged) changed({ kind: "permissions", readOnlyReason });
           return;
         }
-        this.conflict = true;
-        changed({ kind: "text", text, readOnlyReason, message: this.recoveryNotice });
+        this.report(text, readOnlyReason);
       }).catch((err) => {
         if (generation !== this.watchGeneration || sequence !== checkSequence) return;
         // Another program is still writing. The file is there, so look again once it has had time to finish.
@@ -110,6 +114,12 @@ export class DocumentSession {
     };
     try { this.watcher = watchDocument(file, check); check(); }
     catch (err) { console.error("simple-md: could not watch note", err); }
+  }
+
+  private report(text: string, readOnlyReason: string | undefined): void {
+    this.reported = text;
+    this.conflict = true;
+    this.onDiskChanged?.({ kind: "text", text, readOnlyReason, message: this.recoveryNotice });
   }
 
   private unavailable(error: unknown): void {
@@ -131,12 +141,18 @@ export class DocumentSession {
       if (err instanceof Error && "code" in err && err.code === "ENOENT") return null;
       throw err;
     });
-    if (!latest || latest.text !== text) return false;
+    if (!latest) return false;
+    if (latest.text !== text) {
+      // Never leave the renderer holding a change it cannot accept: hand it what the disk has now.
+      if (latest.text !== this.reported) this.report(latest.text, latest.readOnlyReason);
+      return false;
+    }
     if (highlight && !this.dirty && !this.baseline && text !== this.text && !latest.readOnlyReason) {
       this.baseline = { kind: "watch", text: this.text };
       this.baselineGeneration++;
     }
     this.diskText = text;
+    this.reported = undefined;
     this.recoveryNotice = undefined;
     this.unavailableReason = undefined;
     this.conflict = false;
@@ -165,9 +181,8 @@ export class DocumentSession {
         });
         if (!external) { if (recreate) throw err; return null; }
         if (!(err instanceof FileConflictError) && !racing(err)) throw err;
-        this.conflict = true;
         if (err instanceof FileConflictError && err.recoveryPath) this.recoveryNotice = err.message;
-        this.onDiskChanged?.({ kind: "text", ...external, message: this.recoveryNotice });
+        this.report(external.text, external.readOnlyReason);
         return null;
       }
       const moved = target !== this.path;
@@ -179,6 +194,7 @@ export class DocumentSession {
       this.draftPath = undefined;
       this.firstAutosave.confirm();
       this.diskText = text;
+      this.reported = undefined;
       this.recoveryNotice = undefined;
       // A watcher read that began before this save published can report the file missing after it. Believe the disk.
       if (moved || unavailableSequence === this.unavailableSequence || await exists(target)) this.unavailableReason = undefined;

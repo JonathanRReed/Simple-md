@@ -2,6 +2,7 @@ import type { EditorView } from "@codemirror/view";
 import { createPane, noticeSaveMetadata } from "../../src/renderer/pane";
 import { DEFAULT_SETTINGS, makeDocumentId, makePaneId, makeRevisionId } from "../../src/shared/types";
 import type { RenderedBlocks } from "../../src/shared/render-core";
+import { settleDocument } from "../../src/main/lifecycle";
 
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 async function until(predicate: () => boolean, message: string) {
@@ -80,6 +81,38 @@ export async function runBatch(input: { scenario: string; text: string; incoming
     await pane.load(payload, retained);
     pane.saved(result); noticeSaveMetadata(result);
     assert(toast.textContent === "cleared", "Metadata warning repeated after tab restore");
+    pane.suspend(); return true;
+  }
+  if (input.scenario.startsWith("reverted")) {
+    // Stands in for the main process: only the text the disk holds can be accepted.
+    let disk = input.text;
+    const saves: string[] = [];
+    Object.assign(api, {
+      acceptDisk: async (text: string) => text === disk,
+      save: async (text: string) => { saves.push(text); disk = text; return { documentId: id, revisionId: pane.flush().revisionId, path: payload.path, name: payload.name, baseUrl: payload.baseUrl, text }; },
+    });
+    const dirty = input.scenario === "reverted dirty";
+    const view = (root.querySelector(".cm-content") as HTMLElement & { cmTile: { root: { view: EditorView } } }).cmTile.root.view;
+    const type = () => view.dispatch({ changes: { from: view.state.doc.length, insert: "!" } });
+    if (dirty) type();
+    const local = pane.flush().text;
+    const banner = root.querySelector<HTMLElement>("[data-element=banner]")!;
+    // Another program wrote the incoming text and restored the original before it was accepted.
+    pane.diskChanged({ kind: "text", text: input.incoming }, id);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert(pane.flush().conflict && banner.hidden !== dirty, "An unaccepted change did not hold its conflict");
+    // The main process then reports what the disk holds now.
+    pane.diskChanged({ kind: "text", text: input.text }, id);
+    await until(() => !pane.flush().conflict, "The restored file left the document in conflict");
+    assert(banner.hidden, "The restored file left a conflict banner");
+    assert(pane.flush().text === local && pane.flush().dirty === dirty, "The restored file changed the buffer");
+    assert(root.querySelector(".cm-content")?.getAttribute("contenteditable") === "true", "The restored file left the editor locked");
+    if (!dirty) type();
+    pane.command("save");
+    await until(() => saves.length === 1 && !pane.flush().dirty, "Saving did not resume");
+    assert(saves[0] === input.text + "!" && disk === saves[0], "Saving wrote the wrong text");
+    // Closing a tab and quitting both ask whether the document settles.
+    assert(await settleDocument({ documentId: id, autosave: false, hasPath: true, flush: async () => pane.flush(), save: async () => false, choose: async () => "cancel" }), "The document cannot close or quit");
     pane.suspend(); return true;
   }
   const edit = async () => { pane.command("mode-source"); await until(() => !!root.querySelector(".cm-content"), "Editor did not mount"); await new Promise(resolve => setTimeout(resolve, 20)); };
