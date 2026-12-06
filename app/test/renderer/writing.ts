@@ -175,6 +175,12 @@ export async function runBatch(input: { html: string; css: string }) {
   assert(imageBytes.join() === "1,2,3" && saveCount === 2, "Pending image bytes were lost");
   pane.command("insert-image");
   await until(() => pane.flush().text.includes("![](project.png)"), "Image chooser did not insert a link");
+  // The caret waits in the empty description, so the next thing typed describes the image.
+  const imageView = EditorView.findFromDOM(root.querySelector(".cm-editor")!)!;
+  const inserted = imageView.state.doc.toString().indexOf("![](project.png)");
+  assert(imageView.state.selection.main.empty && imageView.state.selection.main.head === inserted + 2, `Insert Image left the caret at ${imageView.state.selection.main.head - inserted}, not in the description`);
+  imageView.dispatch(imageView.state.replaceSelection("A chart"));
+  assert(pane.flush().text.includes("![A chart](project.png)"), "Typing after Insert Image did not fill the description");
   pane.suspend(); root.remove();
   return { counter: true, folding: true, copy: true, images: true, panels: true };
 }

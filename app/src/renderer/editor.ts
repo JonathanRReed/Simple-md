@@ -95,7 +95,8 @@ export interface EditorHandle {
   inTable(): boolean;
   fold(command: FoldCommand): void;
   sourceSelection(): SourceSelection;
-  insertAsync(getText: () => Promise<string | null>): Promise<void>;
+  /** `caret` is an offset into the inserted text. Without it the caret goes after the text. */
+  insertAsync(getText: () => Promise<string | null>, caret?: number): Promise<void>;
   replace(): void;
   goToLine(): void;
   selection(): string;
@@ -292,10 +293,10 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
   }
 
   async function importImages(files: File[], at: number | null): Promise<void> {
-    await insertAsync(() => opts.onImages(files), at);
+    await insertAsync(() => opts.onImages(files), undefined, at);
   }
 
-  async function insertAsync(getText: () => Promise<string | null>, at: number | null = null): Promise<void> {
+  async function insertAsync(getText: () => Promise<string | null>, caret?: number, at: number | null = null): Promise<void> {
     if (view.state.readOnly || at === null && view.root.activeElement !== view.contentDOM) return;
     const selection = view.state.selection.main;
     const range = at === null ? { from: selection.from, to: selection.to } : { from: at, to: at };
@@ -305,7 +306,10 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
       if (!text || destroyed || view.state.readOnly) return;
       const source = view.state.field(editorText).text;
       const raw = { from: sourcePosition(view.state, range.from), to: sourcePosition(view.state, range.to) };
-      const transaction = sourceTransaction(view.state, insertSource(source, raw, text));
+      const edit = insertSource(source, raw, text);
+      // Line endings in the inserted text may have been converted, so the offset only applies on its first line.
+      if (caret !== undefined && caret <= text.search(/\r|\n|$/)) edit.selection = { from: edit.changes[0]!.from + caret, to: edit.changes[0]!.from + caret };
+      const transaction = sourceTransaction(view.state, edit);
       if (transaction) view.dispatch({ ...transaction, userEvent: "input.paste" });
       view.focus();
     } finally {

@@ -1314,6 +1314,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (disposed || id !== pane.documentId || transitioning || isReadOnly()) return null;
     if (!doc.meta.path) { toast("Image not inserted. The note was not saved."); return null; }
     const link = await simplemd.pickImage(id);
+    // The caret goes between the brackets, where the description of the image is typed.
     return link && !disposed && id === pane.documentId ? `![](${link})` : null;
   }
   async function copyAs(command: "copy-markdown" | "copy-html" | "copy-formatted"): Promise<void> {
@@ -1378,7 +1379,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         if (!transitioning && pane.view === "edit") pane.editor?.fold(cmd);
         return;
       case "insert-image":
-        if (!transitioning && !isReadOnly() && pane.view === "edit") void pane.editor?.insertAsync(pickImage).catch(() => toast("Couldn't add the image."));
+        if (!transitioning && !isReadOnly() && pane.view === "edit") void pane.editor?.insertAsync(pickImage, 2).catch(() => toast("Couldn't add the image."));
         return;
       case "copy-markdown": case "copy-html": case "copy-formatted":
         void copyAs(cmd).catch(() => toast("Couldn't copy the selection.")); return;
