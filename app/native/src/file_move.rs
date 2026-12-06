@@ -5,8 +5,10 @@ pub fn move_file(source: &Path, target: &Path) -> io::Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let source = CString::new(source.as_os_str().as_bytes())?;
     let target = CString::new(target.as_os_str().as_bytes())?;
+    // SAFETY: Both CStrings are NUL-terminated and live through the syscall.
     #[cfg(target_os = "macos")]
     let result = unsafe { libc::renamex_np(source.as_ptr(), target.as_ptr(), libc::RENAME_EXCL) };
+    // SAFETY: Both CStrings are NUL-terminated. AT_FDCWD makes paths relative to cwd.
     #[cfg(target_os = "linux")]
     let result = unsafe {
         libc::renameat2(

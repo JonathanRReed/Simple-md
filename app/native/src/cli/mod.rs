@@ -315,7 +315,13 @@ fn connect_or_launch(
         unix::validate_runtime(dir)?;
         let state = unix::read_state(dir)?;
         validate_state(&state).map_err(ConnectError::Invalid)?;
-        unix::connect(dir, deadline).map(|stream| (stream, state))
+        unix::connect(
+            dir,
+            deadline,
+            #[cfg(target_os = "macos")]
+            state["pid"].as_u64(),
+        )
+        .map(|stream| (stream, state))
     };
     let mut launcher: Option<std::process::Child> = None;
     let mut first_probe = true;
@@ -337,13 +343,13 @@ fn connect_or_launch(
             launcher = launch()?;
         }
         first_probe = false;
-        if let Some(child) = launcher.as_mut() {
-            if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-                if !status.success() {
-                    return Err(format!("Could not launch SimpleMD: {status}"));
-                }
-                launcher = None;
+        if let Some(child) = launcher.as_mut()
+            && let Some(status) = child.try_wait().map_err(|error| error.to_string())?
+        {
+            if !status.success() {
+                return Err(format!("Could not launch SimpleMD: {status}"));
             }
+            launcher = None;
         }
         thread::sleep(
             Duration::from_millis(25).min(deadline.saturating_duration_since(Instant::now())),

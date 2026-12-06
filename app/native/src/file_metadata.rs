@@ -22,6 +22,7 @@ fn copy(source: &Path, target: &Path) -> io::Result<()> {
     let target = CString::new(target.as_os_str().as_bytes())?;
     // COPYFILE_ACL | COPYFILE_XATTR | COPYFILE_NOFOLLOW.
     // Copy only ACLs and xattrs to the caller's temp file, never data or BSD flags.
+    // SAFETY: The paths are live CStrings. NULL requests internal copyfile state.
     let result = unsafe {
         copyfile(
             source.as_ptr(),

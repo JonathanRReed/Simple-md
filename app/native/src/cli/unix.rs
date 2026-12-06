@@ -140,7 +140,29 @@ pub fn validate_endpoint(dir: &Path) -> Result<(), ConnectError> {
     socket_address(&dir.join("ipc.sock")).map(|_| ())
 }
 
-pub fn connect(dir: &Path, deadline: Instant) -> Result<UnixStream, ConnectError> {
+#[cfg(target_os = "macos")]
+fn listener_error(error: io::Error, owner: Option<u64>) -> ConnectError {
+    // Darwin reports ECONNREFUSED when a live Unix listener's backlog is full.
+    if error.kind() == io::ErrorKind::ConnectionRefused
+        && let Some(pid) = owner
+            .and_then(|pid| libc::pid_t::try_from(pid).ok())
+            .filter(|pid| *pid > 0)
+    {
+        // SAFETY: A positive PID and signal 0 check existence without signaling it.
+        if unsafe { libc::kill(pid, 0) } == 0
+            || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        {
+            return ConnectError::Busy(error);
+        }
+    }
+    socket_error(error)
+}
+
+pub fn connect(
+    dir: &Path,
+    deadline: Instant,
+    #[cfg(target_os = "macos")] owner: Option<u64>,
+) -> Result<UnixStream, ConnectError> {
     let file = dir.join("ipc.sock");
     let (address, len) = socket_address(&file)?;
     let meta = fs::symlink_metadata(&file).map_err(path_error)?;
@@ -165,6 +187,9 @@ pub fn connect(dir: &Path, deadline: Instant) -> Result<UnixStream, ConnectError
     if connected < 0 {
         let error = io::Error::last_os_error();
         if error.raw_os_error() != Some(libc::EINPROGRESS) {
+            #[cfg(target_os = "macos")]
+            return Err(listener_error(error, owner));
+            #[cfg(not(target_os = "macos"))]
             return Err(socket_error(error));
         }
         await_connection(&stream, deadline)?;
@@ -259,6 +284,30 @@ mod tests {
             socket_error(io::ErrorKind::PermissionDenied.into()),
             ConnectError::Invalid(_)
         ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn darwin_full_backlog_is_busy_without_relaunching() {
+        use std::os::unix::net::UnixListener;
+        let dir = PathBuf::from(format!("/tmp/smd-backlog-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let endpoint = dir.join("ipc.sock");
+        let listener = UnixListener::bind(&endpoint).unwrap();
+        // SAFETY: The UnixListener owns a live listening descriptor.
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 1) }, 0);
+        let _queued = UnixStream::connect(&endpoint).unwrap();
+        let deadline = Instant::now() + Duration::from_millis(200);
+        assert!(matches!(
+            connect(&dir, deadline, Some(u64::from(std::process::id()))),
+            Err(ConnectError::Busy(_))
+        ));
+        drop(listener);
+        assert!(matches!(
+            connect(&dir, deadline, None),
+            Err(ConnectError::Absent(_))
+        ));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
