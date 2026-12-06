@@ -6,7 +6,7 @@ import { loginEnabled, linuxLoginFile, readLinuxLogin } from "./login-registrati
 import { fileArgs, OpenRequests } from "./open-requests.js";
 import { ClosedTabs, tabsToClose, closeTabs } from "../shared/closed-tabs.js";
 import { OpenHistory } from "./open-history.js";
-import { saveSuggestion, duplicateSuggestion, duplicateDocumentFile, copyRelativePath, destinationState, hasRelativeResources } from "./file-actions.js";
+import { saveSuggestion, duplicateSuggestion, duplicateDocumentFile, copyRelativePath, relativeGitPath, destinationState, hasRelativeResources } from "./file-actions.js";
 import { writingCommand, paletteCommand, commandDefinitions } from "../shared/commands.js";
 import { insertDocumentImage, IMAGE_EXTENSIONS } from "./image-store.js";
 import { paperSize } from "../shared/paper-size.js";
@@ -1370,13 +1370,15 @@ function registerIpc(): void {
   handle("smd:open-link", (href, intent, id, newTab, keyboard) => openLink(ipcText(href), ipcIntent(intent), newTab === true, ipcSession(id), context(), keyboard === true));
   handle("smd:find-read", readFindText);
   handle("smd:find-write", text => writeFindText(ipcText(text)));
-  handle("smd:context-menu", async (input, id) => {
+  handle("smd:context-menu", async (input, id, fragment) => {
     const host = context();
     const doc = ipcSession(id);
     const native = host.nativeContext;
     host.nativeContext = undefined;
     if (!native || JSON.stringify(input) !== JSON.stringify(native)) throw new Error("Stale context menu request.");
     const c = await validateContext(input, urlContext(doc.path ? path.dirname(doc.path) : undefined));
+    const heading = !c.editable && typeof fragment === "string" && fragment.length <= 8192 && /^#[^\s\u0000-\u001f\u007f]*$/.test(fragment) ? fragment : null;
+    const relative = heading && doc.path ? await relativeGitPath(doc.path) : null;
     if (!host.layout.has(doc.documentId) || host.win.isDestroyed()) return null;
     return new Promise<ContextResult>(resolve => {
       let result: ContextResult = null;
@@ -1388,6 +1390,11 @@ function registerIpc(): void {
           else void windowScope.run(host, () => openLink(url, doc.intent, newTab, doc, host));
         },
         copy: text => { void clipboard.writeText(text); },
+        copyHeading: heading ? () => { void clipboard.writeText(heading); } : undefined,
+        copyRelativeHeading: heading && relative ? () => {
+          const linkPath = relative.replaceAll("\\", "/").replace(/[%#?\s]/g, character => encodeURIComponent(character));
+          void clipboard.writeText(linkPath + heading);
+        } : undefined,
         reveal: url => { void containedLocalFile(url, urlContext(doc.path ? path.dirname(doc.path) : undefined)).then(file => shell.showItemInFolder(file)).catch(() => {}); },
         lookup: () => host.win.webContents.showDefinitionForSelection(),
         share: doc.path ? () => windowScope.run(host, () => runCommand("share", doc.documentId)) : undefined,

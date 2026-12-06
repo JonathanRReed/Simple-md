@@ -38,7 +38,7 @@ View > Zen Mode uses Command-Shift-J or Control-Shift-J. Zen is a session toggle
 
 Read Find keeps the current match when the document updates and restores focus on Escape. Find Next and Find Previous keep working when the bar is closed.
 
-The rendered heading picker, rail and fragment links share one navigation path. It opens enclosing disclosures, records a Back entry after resolving the destination, and moves focus for keyboard activation.
+The rendered heading picker, rail and fragment links share one navigation path. It opens enclosing disclosures, records a Back entry after resolving the destination, and moves focus for keyboard activation. Readers can copy the Markdown-local heading link from a heading or the picker. The native heading menu also offers a repository-relative link for files in Git.
 
 The pane footer opens the searchable outline. The rail and picker mark one current heading and omit the screen-reader-only Footnotes heading.
 

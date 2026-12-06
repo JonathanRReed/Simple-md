@@ -56,6 +56,7 @@ export interface PickerItem {
   hint?: string;
   depth?: number;
   current?: boolean;
+  copy?(): void;
   labelIndices?: readonly number[];
   parent?: string;
   parentIndices?: readonly number[];
@@ -172,6 +173,10 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
         li.id = `picker-opt-${i}`;
         li.setAttribute("role", "option");
         if (item.current) li.setAttribute("aria-current", "location");
+        if (item.copy) {
+          li.setAttribute("aria-keyshortcuts", "Alt+C");
+          li.title = "Alt+C to copy heading link";
+        }
         li.setAttribute("aria-selected", String(i === active));
         li.style.paddingInlineStart = `${14 + (item.depth ?? 0) * 14}px`;
         const label = document.createElement("span");
@@ -243,6 +248,11 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
       return;
     }
     if (e.target !== input) return;
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === "KeyC" || e.key.toLowerCase() === "c") && shown[active]?.copy) {
+      e.preventDefault();
+      shown[active]?.copy?.();
+      return;
+    }
     if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
       e.preventDefault();
       active = Math.max(0, Math.min(shown.length - 1, active + 1));

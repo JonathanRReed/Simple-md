@@ -1,3 +1,4 @@
+import { FRAGMENT_PREFIX } from "../shared/sanitizer-policy.js";
 import { commandDefinition, commandAccelerator, shortcutHint } from "../shared/commands.js";
 import type { BlockCommand } from "./block-commands.js";
 import type { TableCommand } from "./table-source.js";
@@ -507,6 +508,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       }
       if (html) {
         containRenderedTables(node);
+        for (const heading of renderedHeadings(node)) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "copy-heading";
+          button.setAttribute("aria-label", "Copy Heading Link");
+          button.title = "Copy Heading Link";
+          heading.append(button);
+        }
         node.dataset.fingerprint = fingerprint;
         fresh.push(node);
         sameNodes = false;
@@ -1348,6 +1357,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       const current = Math.max(0, headings.findLastIndex(heading => heading.getBoundingClientRect().top <= top + 17));
       items.push(...headings.map<PickerItem>((heading, index) => ({
         label: heading.textContent?.trim() || "Untitled heading", depth: Number(heading.tagName[1]) - 1, current: index === current,
+        copy: () => copyHeading(heading),
         run: (_otherPane, keyboard) => navigateRenderedTarget(heading, !!keyboard, true),
       })));
     }
@@ -1636,8 +1646,32 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     }
   }
 
+  function headingLink(heading: Element | null): string | undefined {
+    if (!heading?.id.startsWith(FRAGMENT_PREFIX) || !(docEl.contains(heading) || previewEl.contains(heading)) || heading.classList.contains("sr-only")) return;
+    return "#" + heading.id.slice(FRAGMENT_PREFIX.length).replace(/[%#\s]/g, character => encodeURIComponent(character));
+  }
+
+  function copyHeading(heading: Element | null): void {
+    const link = headingLink(heading);
+    if (link === undefined) return;
+    void simplemd.writeClipboard(link).then(
+      () => toast("Copied heading link."),
+      () => toast("Couldn't copy the heading link."),
+    );
+  }
+
+  const headingSelector = "h1,h2,h3,h4,h5,h6";
+  let contextHeading: string | undefined;
+  container.addEventListener("contextmenu", event => {
+    contextHeading = event.target instanceof Element ? headingLink(event.target.closest(headingSelector)) : undefined;
+  });
+
   container.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
+    if (target.closest(".copy-heading")) {
+      copyHeading(target.closest(headingSelector));
+      return;
+    }
     const copy = target.closest<HTMLButtonElement>(".copy-code");
     if (copy) {
       const code = copy.closest(".code-block")?.querySelector("pre")?.textContent ?? "";
@@ -1820,8 +1854,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   return {
     async contextMenu(context: import("../shared/native-context.js").NativeContext) {
       const id = pane.documentId;
+      const heading = contextHeading;
+      contextHeading = undefined;
       const request = async () => {
-        const result = await simplemd.contextMenu(context, id);
+        const result = await simplemd.contextMenu(context, id, heading);
         if (disposed || pane.documentId !== id) return null;
         if (result?.kind === "fragment") { await navigateLink(result.href); return null; }
         return result;

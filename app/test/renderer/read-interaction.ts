@@ -174,6 +174,26 @@ export async function runBatch(input: { text: string; table: string; rendered: R
   const disclosed = details.open;
   const keyboardAnchor = document.activeElement === mathHeading && mathHeading.tabIndex === -1;
   const mathAnchor = mathHeading.id === "user-content-café-x2";
-  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor };
+  const secondHeading = article.querySelector<HTMLElement>('[id="user-content-répété-1"]')!;
+  const copyLink = secondHeading.querySelector<HTMLButtonElement>("button[aria-label='Copy Heading Link']");
+  copyLink?.focus({ preventScroll: true });
+  copyLink?.click();
+  await pause();
+  const pasted = writes.at(-1)!;
+  const pastedLink = document.createElement("a"); pastedLink.href = pasted; pastedLink.textContent = "Pasted link";
+  if (pasted === "#répété-1") { article.append(pastedLink); pastedLink.focus(); pastedLink.click(); }
+  const headingCopy = pasted === "#répété-1" && document.activeElement === secondHeading;
+  const writeCount = writes.length;
+  secondHeading.scrollIntoView({ block: "start" });
+  pane.command("outline");
+  const outlineInput = $<HTMLInputElement>("#picker-input");
+  outlineInput.value = "Répété";
+  outlineInput.dispatchEvent(new Event("input"));
+  for (const key of ["ArrowUp", "ArrowDown", "c"]) {
+    outlineInput.dispatchEvent(new KeyboardEvent("keydown", { key, altKey: key === "c", bubbles: true, cancelable: true }));
+  }
+  await pause();
+  const outlineCopy = writes.length === writeCount + 1 && writes.at(-1) === "#répété-1";
+  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor, headingCopy, outlineCopy };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

@@ -1468,6 +1468,19 @@ html[data-ui-motion="off"] #zen-hint { animation: none; }
   .pane-status .drag-export-controls { display: none; }
 }
 @media screen {
+  .copy-heading {
+    margin-inline-start: .45em;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--link);
+    font: .75em var(--sans);
+    opacity: 0;
+  }
+  .copy-heading::before { content: "#"; }
+  .prose :is(h1, h2, h3, h4, h5, h6):is(:hover, :focus-within, :focus) .copy-heading { opacity: 1; }
+  .copy-heading:hover { background: var(--code-bg); }
   .document-pane .code-block {
     display: grid;
     grid-template: "label copy" auto "code code" auto / minmax(0, 1fr) auto;
