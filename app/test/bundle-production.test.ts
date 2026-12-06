@@ -56,3 +56,18 @@ test("the production parser finds the same MDX ranges as the development one", a
     expect(a.error).toEqual(b.error);
   }
 });
+
+test("main and the worker are minified without renaming, so error stacks keep their function names", () => {
+  expect(script).toContain("minify: { whitespace: true, syntax: true, identifiers: false },");
+  // The renderer was already minified in full. Nothing else sets minify.
+  expect(script.match(/minify:/g)).toHaveLength(2);
+});
+
+test("every KaTeX font format stays in the build, because HTML export embeds each one the stylesheet names", () => {
+  expect(script).toContain('await cp("node_modules/katex/dist/fonts", `${out}/renderer/fonts`, { recursive: true });');
+  const katex = path.resolve(import.meta.dir, "../node_modules/katex/dist");
+  const named = new Set([...fs.readFileSync(path.join(katex, "katex.min.css"), "utf8").matchAll(/url\(fonts\/([^)]+)\)/g)].map(match => match[1]!));
+  expect(named.size).toBeGreaterThan(30);
+  expect([...named].filter(font => !fs.existsSync(path.join(katex, "fonts", font)))).toEqual([]);
+  expect([...named].some(font => font.endsWith(".ttf")) && [...named].some(font => font.endsWith(".woff"))).toBe(true);
+});
