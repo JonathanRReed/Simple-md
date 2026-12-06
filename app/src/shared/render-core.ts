@@ -3,6 +3,7 @@ import type { MdxRange, MdxParseError, MdxRanges } from "./mdx-ranges.js";
 import { mapMdxPreview, type MdxPreview } from "./mdx-preview.js";
 import type { Token } from "markdown-it";
 import { createMarkdownParser } from "./markdown-parser.js";
+import { FOOTNOTE_LABEL_ID } from "./github-extensions.js";
 import { prepareMath } from "./github-math.js";
 import { BLOCKED_LINK_TITLE, resolveAuthorUrl, type UrlContext } from "./url-resolver.js";
 import { type RenderedHtml, type RenderNode } from "./render-tree.js";
@@ -145,7 +146,7 @@ export function createRenderCore(services: RenderServices = {}) {
   md.renderer.rules.fence = (tokens, idx, options, env, self) => {
     const html = defaultFence(tokens, idx, options, env, self);
     const lang = resolveLang(tokens[idx]!.info);
-    if (lang === "mermaid" || lang === "math") return html;
+    if (lang === "mermaid" || tokens[idx]!.info.trim() === "math") return html;
     const label = lang ? ` data-lang="${escapeHtml(lang)}"` : "";
     return `<div class="code-block"${label}><button class="copy-code" type="button" aria-label="Copy code">Copy</button>${html}</div>`;
   };
@@ -177,12 +178,18 @@ export function createRenderCore(services: RenderServices = {}) {
 
   md.core.ruler.push("heading_ids", (state) => {
     const slugger = new GithubSlugger();
+    const footnoteLabelIds = new Set<string>();
     state.tokens.forEach((tok, i) => {
       if (tok.type !== "heading_open") return;
       const inline = state.tokens[i + 1];
       const slug = slugger.slug(inline?.children ? inlineText(inline.children) : inline?.content ?? "");
-      tok.attrSet("id", FRAGMENT_PREFIX + slug);
+      const id = FRAGMENT_PREFIX + slug;
+      tok.attrSet("id", id);
+      if (id.startsWith(FOOTNOTE_LABEL_ID)) footnoteLabelIds.add(id);
     });
+    let label = FOOTNOTE_LABEL_ID;
+    for (let suffix = 1; footnoteLabelIds.has(label); suffix++) label = `${FOOTNOTE_LABEL_ID}-${suffix}`;
+    state.env.footnoteLabelId = label;
   });
 
   md.core.ruler.push("urls", (state) => {

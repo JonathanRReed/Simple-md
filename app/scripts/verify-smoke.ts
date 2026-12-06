@@ -582,6 +582,50 @@ await test("render-links-pdf", async () => {
   assert(!/<script\b/i.test(exported), "Static HTML export contains an active script.");
 });
 
+await test("print-pagination", async () => {
+  const name = "print-pagination";
+  const rows = Array.from({ length: 80 }, (_, i) => `ROW${String(i).padStart(3, "0")}`);
+  const lines = Array.from({ length: 120 }, (_, i) => `CODE${String(i).padStart(3, "0")}`);
+  const source = [
+    "# Pagination fixture", ...Array.from({ length: 15 }, (_, i) => `Before heading ${i}.`),
+    "## Keep this heading", "The following paragraph. [Reference link](https://example.org/print-target)",
+    ["| Table heading | Detail |", "| --- | --- |", ...rows.map((row, i) => `| ${row} | ${i === 20 ? "long".repeat(100) + "CELLEND" : "Entry"} |`)].join("\n"),
+    "```text\n" + lines.join("\n") + "\n" + "wide".repeat(130) + "CODEEND\n```", "End of the note.",
+  ].join("\n\n");
+  const pdfText = (file: string) => {
+    const pdftotext = Bun.which("pdftotext");
+    if (pdftotext) return execFileSync(pdftotext, [file, "-"], { encoding: "utf8" }).split("\f").filter(Boolean);
+    assert(process.platform === "darwin" && Bun.which("swift"), "Install pdftotext or use macOS PDFKit to verify pagination.");
+    const reader = fixture(`${name}/read-pdf.swift`, `
+import Foundation
+import PDFKit
+let document = PDFDocument(url: URL(fileURLWithPath: CommandLine.arguments[1]))!
+let pages = (0..<document.pageCount).map { document.page(at: $0)?.string ?? "" }
+FileHandle.standardOutput.write(try JSONEncoder().encode(pages))
+`);
+    return JSON.parse(execFileSync("swift", [reader, file], { encoding: "utf8" })) as string[];
+  };
+  for (const size of ["letter", "a4"]) {
+    const run = `${name}-${size}`;
+    const file = fixture(`${run}/note.md`, source);
+    const pdf = path.join(root, run, "output.pdf");
+    await launch(run, file, [{ pdf }], "read", undefined, 0, "source", {
+      prepare: profile => fs.writeFileSync(path.join(profile, "config"), `paper-size = ${size}\ncontent-width = 40\n`),
+    });
+    const pages = pdfText(pdf).map(page => page.replaceAll(/\s+/g, " "));
+    const heading = pages.find(page => page.includes("Keep this heading"));
+    assert(heading?.includes("The following paragraph."), `${size}: orphan heading.`);
+    assert(pages.filter(page => page.includes("Table heading")).length >= 2, `${size}: table headers did not repeat.`);
+    const text = pages.join(" ");
+    for (const marker of [...rows, ...lines, "CELLEND", "CODEEND", "End of the note."]) {
+      assert(text.includes(marker), `${size}: missing or clipped ${marker}.`);
+    }
+    assert(pages.every(page => page.trim()), `${size}: empty page.`);
+    assert(pages.length <= 10, `${size}: narrow table columns caused excessive pagination.`);
+    assert(fs.readFileSync(pdf).includes("https://example.org/print-target"), `${size}: link annotation missing.`);
+  }
+});
+
 await test("github-theme-images", async () => {
   const name = "github-theme-images";
   fixture(`${name}/dark.svg`, '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13"><rect width="13" height="13" fill="black"/></svg>');

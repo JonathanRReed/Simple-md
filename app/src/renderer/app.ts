@@ -1,5 +1,5 @@
 import { paperSize, printableHeight } from "../shared/paper-size.js";
-import { addPrintTitle } from "./print-title.js";
+import { addPrintTitle, printLanguage, selectLightPrintPictures } from "./print-title.js";
 import { tabRows } from "../shared/tab-presentation.js";
 import { createTabBar } from "./tab-bar.js";
 import { createWindowChrome } from "./window-chrome.js";
@@ -190,6 +190,8 @@ async function printView(): Promise<void> {
       const node = document.createElement("div"); mountRenderedHtml(node, block, s.remoteImages); article.append(node);
     }
     addPrintTitle(article, doc);
+    document.documentElement.lang = printLanguage(article) ?? "en";
+    selectLightPrintPictures(article);
     document.documentElement.style.setProperty("--printable-height", printableHeight(paperSize(s.paperSize, navigator.language)));
     updateFragments(article);
     void (async () => {
@@ -197,10 +199,20 @@ async function printView(): Promise<void> {
       const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "katex.min.css";
       await new Promise<void>(resolve => { css.onload = () => resolve(); css.onerror = () => resolve(); document.head.append(css); });
       await document.fonts.ready;
-      await Promise.all([...article.querySelectorAll("img")].filter(image => image.hasAttribute("src") || image.currentSrc || image.closest("picture")?.querySelector("source[srcset]")).map(async image => {
-        image.loading = "eager";
-        try { await image.decode(); } catch (error) { console.warn("simplemd: skipped print image", error); }
-      }));
+      if (new URLSearchParams(location.search).get("print") !== "html") {
+        let pending = 0;
+        const decoding = [...article.querySelectorAll("img")].filter(image =>
+          image.hasAttribute("src") || image.currentSrc || image.closest("picture")?.querySelector("source[srcset]")).map(async image => {
+          image.loading = "eager";
+          pending++;
+          try { await image.decode(); } catch (error) { console.warn("simplemd: skipped print image", error); }
+          finally { pending--; }
+        });
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([Promise.all(decoding), new Promise<void>(resolve => { deadline = setTimeout(resolve, 2000); })]);
+        clearTimeout(deadline);
+        if (pending) console.warn(`simplemd: print continued with ${pending} image(s) still loading`);
+      }
       api.printReady();
     })().catch(error => api.printReady(String(error)));
   });

@@ -86,3 +86,52 @@ test("frontmatter becomes inert GitHub tables with bounded YAML aliases and esca
   expect(result).not.toContain("<img");
   expect(await html("---\na: &a [*a]\n---\nBody")).toContain("<pre>");
 });
+
+test("plain-delimited TeX preserves escaped currency symbols", async () => {
+  const result = await html(String.raw`$\sqrt{\$4} = 2$ and \$4.`);
+  expect(result).toContain(String.raw`encoding="application/x-tex">\sqrt{\$4} = 2</annotation>`);
+  expect(result).toContain(" and $4.");
+  expect(await html(String.raw`<code>$\sqrt{\$4}$</code>`)).toContain("<code>$\\sqrt{$4}$</code>");
+});
+
+test("bare URLs retain query entities and leave closing quotes outside the anchor", async () => {
+  for (const entity of ["&amp;", "&#38;", "&#x26;"]) {
+    const result = await html(`See https://example.com/?first=1${entity}second=2" now.`);
+    expect(result).toContain('<a href="https://example.com/?first=1&amp;second=2">https://example.com/?first=1&amp;second=2</a>&quot; now.');
+  }
+  expect(await html('See https://example.com/docs" now.')).toContain('href="https://example.com/docs">https://example.com/docs</a>&quot; now.');
+});
+
+test("an unsupported XMPP address stays literal", async () => {
+  const result = await html("xmpp:foo@bar.baz/txt@bin.com and foo@bar.baz");
+  expect(result).toContain("xmpp:foo@bar.baz/txt@bin.com and");
+  expect(result.match(/<a /g)).toHaveLength(1);
+});
+
+test("GFM table cells retain Unicode spaces inside parsed containers", async () => {
+  for (const source of [
+    "> | a | b |\n> | --- | --- |\n> | alpha  | bravo  |",
+    "- > | a | b |\n  > | --- | --- |\n  > | alpha  | bravo  |",
+    "- | a | b |\n  | --- | --- |\n  | alpha  | bravo  |",
+  ]) {
+    const table = await html(source);
+    expect(table).toContain("<td>alpha </td>");
+    expect(table).toContain("<td>bravo </td>");
+  }
+});
+
+test("a heading with the footnote label text keeps a distinct fragment", async () => {
+  const result = await html("# Footnote label\n\nOne[^a].\n\n[^a]: Note.");
+  const label = result.match(/<h2 class="sr-only" id="([^"]+)"/)?.[1];
+  expect(result).toContain('<h1 dir="auto" id="user-content-footnote-label">');
+  expect(label).toBeDefined();
+  expect(label).not.toBe("user-content-footnote-label");
+  expect(result).toContain(`aria-describedby="${label}"`);
+});
+
+test("a math fence with extra info retains its ordinary code controls", async () => {
+  const result = await html("```math extra\nx\n```");
+  expect(result).toContain('class="copy-code"');
+  expect(result).toContain("<pre");
+  expect(result).not.toContain("katex");
+});

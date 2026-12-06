@@ -1,4 +1,4 @@
-import type { MarkdownIt, Token } from "markdown-it";
+import type { MarkdownIt, StateInline, Token } from "markdown-it";
 
 export interface InlineMath { from: number; to: number; source: string; raw: string }
 
@@ -8,14 +8,20 @@ export function inlineMath(source: string): InlineMath[] {
   const code = [...source.matchAll(/(?<![\\\w$])\$(`+)([^\n]*?)\1\$(?![\w$])/g)].map(match => ({
     from: match.index, to: match.index + match[0].length, source: match[2]!, raw: match[0],
   }));
-  const plain = [...source.matchAll(pattern)].filter(match => {
-    if (code.some(range => range.from < match.index + match[0].length && range.to > match.index)) return false;
+  const matches: InlineMath[] = [];
+  let codeIndex = 0;
+  for (const match of source.matchAll(pattern)) {
+    const from = match.index;
+    const to = from + match[0].length;
+    while (codeIndex < code.length && code[codeIndex]!.to <= from) matches.push(code[codeIndex++]!);
+    if (codeIndex < code.length && code[codeIndex]!.from < to) continue;
     const text = match.groups!.source!;
     let slashes = 0;
     for (let i = text.length - 1; i >= 0 && text[i] === "\\"; i--) slashes++;
-    return slashes % 2 === 0;
-  }).map(match => ({ from: match.index, to: match.index + match[0].length, source: match.groups!.source!, raw: match[0] }));
-  return [...code, ...plain].sort((a, b) => a.from - b.from);
+    if (slashes % 2 === 0) matches.push({ from, to, source: text, raw: match[0] });
+  }
+  while (codeIndex < code.length) matches.push(code[codeIndex++]!);
+  return matches;
 }
 
 export function displayMathAt(line: number, endLine: number, getLine: (line: number) => string | null): { end: number; source: string } | null {
@@ -55,6 +61,32 @@ export function githubMath(md: MarkdownIt): void {
     // A fresh macro table prevents definitions from leaking into another equation or document.
     macros: {},
   });
+  const escapedCandidates = new WeakMap<StateInline, Map<number, InlineMath>>();
+  md.inline.ruler.before("escape", "github_escaped_dollar_math", (state, silent) => {
+    if (state.src[state.pos] !== "$") return false;
+    let candidates = escapedCandidates.get(state);
+    if (!candidates) {
+      candidates = new Map();
+      if (state.src.includes("\\$")) {
+        const pattern = /(?<![\\\w$])\$(?![\s$`])(?<tex>(?:[^\\$\n]|\\[^\n])+?)(?<!\s)\$(?![\w$])/g;
+        for (const match of state.src.matchAll(pattern)) {
+          const { index: from, 0: raw, groups } = match;
+          const source = groups!.tex!;
+          if (source.includes("\\$")) candidates.set(from, { from, to: from + raw.length, raw, source });
+        }
+      }
+      escapedCandidates.set(state, candidates);
+    }
+    const match = candidates.get(state.pos);
+    if (!match || match.to > state.posMax) return false;
+    if (!silent) {
+      const token = state.push("github_escaped_math", "math", 0);
+      token.content = match.source;
+      token.markup = match.raw;
+    }
+    state.pos = match.to;
+    return true;
+  });
   md.core.ruler.before("text_join", "github_literal_dollars", (state) => {
     for (const token of state.tokens) for (const child of token.children ?? []) {
       if (child.type === "text_special" && child.markup === "\\$" ) child.type = "github_literal";
@@ -85,6 +117,10 @@ export function githubMath(md: MarkdownIt): void {
       codeDepth = 0;
       for (const token of block.children) {
         if (token.type === "html_inline" && /^<\/?(?:code|pre)\b/i.test(token.content)) codeDepth += token.content.startsWith("</") ? -1 : 1;
+        if (token.type === "github_escaped_math") {
+          token.type = codeDepth ? "text" : "math_inline";
+          if (codeDepth) token.content = md.utils.unescapeAll(token.markup);
+        }
         if (codeDepth || token.type !== "text" || !token.content.includes("$")) { result.push(token); continue; }
         let start = 0;
         for (const match of inlineMath(token.content)) {
