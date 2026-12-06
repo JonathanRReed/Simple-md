@@ -31,6 +31,8 @@ export async function runBatch(input: { text: string; table: string; rendered: R
     perfMarker() {}, documentReady() {}, paneMode() {}, releaseView() {}, editing() {}, setDirty() {},
     changes: async () => ({ kind: null, generation: 0, changes: { changed: [], deleted: [] } }),
     readFindText: async () => "needle",
+    renderBlocks: async () => input.rendered,
+    readImageStatus: async () => "missing",
     renderClipboard: async () => input.rendered.blocks,
     writeClipboard: async (text: string, html?: string) => {
       if (deny) throw new Error("Clipboard denied");
@@ -194,6 +196,14 @@ export async function runBatch(input: { text: string; table: string; rendered: R
   }
   await pause();
   const outlineCopy = writes.length === writeCount + 1 && writes.at(-1) === "#répété-1";
-  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor, headingCopy, outlineCopy };
+  outlineInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  pane.settings({ ...settings, remoteImages: false });
+  await pause();
+  article.querySelector('img[alt="Absent"]')?.dispatchEvent(new Event("error"));
+  await pause();
+  const labels = [...article.querySelectorAll("[data-reader-image-status]")].map(node => node.getAttribute("aria-label"));
+  const imagePlaceholders = labels.includes("Image not found: Absent")
+    && labels.includes("Remote image blocked: Remote") && labels.includes("Local image blocked: Outside");
+  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor, headingCopy, outlineCopy, imagePlaceholders };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

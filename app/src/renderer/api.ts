@@ -52,6 +52,7 @@ export interface Bridge {
   invokeMenu(id: string): Promise<void>;
   renderClipboard(text: string, id: DocumentId, revision: RevisionId): Promise<import("../shared/types.js").RenderedBlock[]>;
   pasteMarkdown(documentId: DocumentId): Promise<string>;
+  readImageStatus(url: string, documentId: DocumentId): Promise<"missing" | "blocked">;
   writeClipboard(text: string, html?: string): Promise<void>;
   pickImage(documentId: DocumentId): Promise<string | null>;
   saveImage(bytes: Uint8Array, ext: string, documentId: DocumentId): Promise<string | null>;

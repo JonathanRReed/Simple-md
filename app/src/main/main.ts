@@ -1307,6 +1307,14 @@ function registerIpc(): void {
     for (const item of await clipboard.read()) if (item.types.includes("text/html")) return htmlToMarkdown(await (await item.getType("text/html")).text());
     return "";
   });
+  handle("smd:read-image-status", async (url, id) => {
+    const doc = ipcSession(id);
+    if (!doc.path || typeof url !== "string" || url.length > 8192 || !url.startsWith("file:")) return "blocked";
+    try { await containedLocalFile(url, urlContext(path.dirname(doc.path))); return "missing"; }
+    catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR" ? "missing" : "blocked";
+    }
+  });
   handle("smd:clipboard-write", (text, html) => {
     if (typeof text !== "string" || text.length > 50_000_000 || html !== undefined && (typeof html !== "string" || html.length > 50_000_000)) throw new TypeError("Invalid clipboard content.");
     if (html === undefined) return clipboard.writeText(text);

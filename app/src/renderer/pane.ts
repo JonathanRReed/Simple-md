@@ -17,7 +17,7 @@ import { applyBlockUpdate } from "../shared/block-update.js";
 import type { MdxResult, RenderedBlocks } from "../shared/render-core.js";
 import { moveReadFind } from "./ui.js";
 import { inputHistory } from "./text-focus.js";
-import { mountRenderedHtml, updateFragments, appendFragments, fragmentTarget } from "./author-html.js";
+import { mountRenderedHtml, updateFragments, appendFragments, fragmentTarget, prepareReadImages } from "./author-html.js";
 import { makeDocumentId, makeRevisionId, type DiskChange, type DocumentId, type PaneId, type RevisionId, type Command, DEFAULT_SETTINGS, PROSE_COUNT_MAX_CHARS, type DocPayload, type EditMode, type ViewMode, type RenderedBlock, type Settings, type SaveResult } from "../shared/types.js";
 import { bridge } from "./api.js";
 import { destroyDiagrams, renderDiagrams } from "./diagrams.js";
@@ -507,6 +507,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         html = true;
       }
       if (html) {
+        if (/<img\b/i.test(block.html)) {
+          const id = pane.documentId;
+          prepareReadImages(node, url => simplemd.readImageStatus?.(url, id) ?? Promise.resolve("missing"));
+        }
         containRenderedTables(node);
         for (const heading of renderedHeadings(node)) {
           const button = document.createElement("button");
@@ -1444,6 +1448,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       }
     }
     for (const wrapper of holder.querySelectorAll("smd-table-scroll")) wrapper.replaceWith(...wrapper.childNodes);
+    for (const status of holder.querySelectorAll("[data-reader-image-status]")) status.remove();
+    for (const image of holder.querySelectorAll<HTMLImageElement>("img[data-reader-image-error]")) {
+      image.hidden = false;
+      delete image.dataset.readerImageError;
+    }
     stripClipboardFileUrls(holder);
     const html = holder.innerHTML;
     if (command === "copy-html") await simplemd.writeClipboard(html);

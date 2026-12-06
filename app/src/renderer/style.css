@@ -1468,6 +1468,16 @@ html[data-ui-motion="off"] #zen-hint { animation: none; }
   .pane-status .drag-export-controls { display: none; }
 }
 @media screen {
+  .read-image-status {
+    display: inline-block;
+    max-inline-size: 100%;
+    padding: .15em .45em;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    color: var(--muted);
+    font: .85em var(--sans);
+    overflow-wrap: anywhere;
+  }
   .copy-heading {
     margin-inline-start: .45em;
     padding: 0 6px;

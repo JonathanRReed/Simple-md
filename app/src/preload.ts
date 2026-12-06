@@ -83,6 +83,7 @@ contextBridge.exposeInMainWorld("simplemd", {
   invokeMenu: (id: string) => ipcRenderer.invoke("smd:invoke-menu", id),
   renderClipboard: (text: string, id: DocumentId, revision: RevisionId) => ipcRenderer.invoke("smd:clipboard-render", text, id, revision),
   pasteMarkdown: (id: DocumentId) => ipcRenderer.invoke("smd:paste-markdown", id),
+  readImageStatus: (url: string, documentId: DocumentId) => ipcRenderer.invoke("smd:read-image-status", url, documentId),
   writeClipboard: (text: string, html?: string) => ipcRenderer.invoke("smd:clipboard-write", text, html),
   pickImage: (id: DocumentId) => ipcRenderer.invoke("smd:pick-image", id),
   saveImage: (bytes: Uint8Array, ext: string, documentId: DocumentId) => ipcRenderer.invoke("smd:save-image", bytes, ext, documentId),
