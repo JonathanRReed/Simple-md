@@ -29,3 +29,7 @@ test("the spelling checker reads prose and skips front matter, code and addresse
   expect((await results)["spelling-source"]).toEqual(expected);
   expect((await results)["spelling-live"]).toEqual(expected);
 }, 60_000);
+
+test("a click in a rendered code block puts the caret on the clicked line and keeps the line in place", async () => {
+  expect((await results).codeClick).toEqual({ line: "const line40 = 40;", column: true, stayed: true, source: true });
+}, 60_000);

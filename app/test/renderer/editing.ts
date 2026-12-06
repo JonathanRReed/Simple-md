@@ -147,6 +147,45 @@ export async function runBatch(input: { html: string; css: string }) {
     results[`spelling-${mode}`] = { prose: checked("mispeling"), last: checked("Last prose"), frontmatter: checked("titel"), code: checked("cod spn"), url: checked("exampel"), fence: checked("mispeled"), source: editor.getText() === text };
     editor.destroy(); parent.remove();
   }
+
+  // A click on a line of a rendered code block puts the caret on that line and leaves the line where it was.
+  {
+    const parent = mount();
+    const code = Array.from({ length: 60 }, (_, i) => `const line${i} = ${i};`).join("\n");
+    const text = "Intro.\n\n" + "Filler paragraph.\n\n".repeat(12) + "```js\n" + code + "\n```\n\n" + "Filler paragraph.\n\n".repeat(30) + "End";
+    const editor = createEditor(parent, { text, mode: "live", host, onChange() {}, onScroll() {}, onImages: async () => null });
+    const view = EditorView.findFromDOM(parent.querySelector(".cm-editor")!)!;
+    editor.focus();
+    await until(() => (parent.querySelector(".cm-rendered-fence code")?.textContent ?? "").includes("line59"), "The code block was not rendered");
+    const rendered = parent.querySelector<HTMLElement>(".cm-rendered-fence code")!;
+    // Scroll so a line deep in the block is in the middle of the editor.
+    const lineHeight = rendered.getBoundingClientRect().height / 61;
+    view.scrollDOM.scrollTop += rendered.getBoundingClientRect().top + 40 * lineHeight - view.scrollDOM.getBoundingClientRect().top - 200;
+    await pause(80);
+    const walker = document.createTreeWalker(rendered, NodeFilter.SHOW_TEXT);
+    let target: Text | null = null, offset = 0;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const at = node.textContent!.indexOf("line40");
+      if (at >= 0) { target = node as Text; offset = at; break; }
+    }
+    assert(target, "Line 40 is not in the rendered code");
+    const range = document.createRange(); range.setStart(target, offset + 2); range.setEnd(target, offset + 3);
+    const box = range.getBoundingClientRect();
+    const init = { bubbles: true, cancelable: true, clientX: box.left + 1, clientY: box.top + box.height / 2, button: 0 };
+    document.elementFromPoint(init.clientX, init.clientY)!.dispatchEvent(new MouseEvent("mousedown", init));
+    await pause(150);
+    const head = view.state.selection.main.head, line = view.state.doc.lineAt(head);
+    const caret = view.coordsAtPos(head);
+    results.codeClick = {
+      line: line.text,
+      column: head - line.from === "const line40".indexOf("ne40"),
+      // The clicked line is still under the pointer, within a few pixels. Source lines and rendered lines
+      // differ in height, so the scroll offset itself is free to change.
+      stayed: caret ? Math.abs(caret.top - box.top) <= 6 : null,
+      source: editor.getText() === text,
+    };
+    editor.destroy(); parent.remove();
+  }
   return results;
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

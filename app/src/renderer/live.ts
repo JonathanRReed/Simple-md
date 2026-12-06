@@ -31,6 +31,33 @@ export const clearLiveCache = () => blockCache.clear();
 
 const mathOptions = { throwOnError: false, trust: false, strict: "ignore", maxSize: 20, maxExpand: 1000 } as const;
 
+/** The source offset under a click in rendered fenced code: one rendered line is one source line. */
+export function fenceOffset(source: string, rendered: string, at: number): number | null {
+  // A click below the last line of code belongs to that line, not to the closing fence.
+  if (at >= rendered.length && rendered.endsWith("\n")) at = rendered.length - 1;
+  const lines = source.split("\n"), shown = rendered.slice(0, at).split("\n");
+  const index = shown.length, line = lines[index], text = rendered.split("\n")[index - 1];
+  // Line 0 is the opening fence. The last line is the closing fence when the block has one.
+  if (line === undefined || text === undefined || !line.endsWith(text)) return null;
+  let offset = 0;
+  for (let i = 0; i < index; i++) offset += lines[i]!.length + 1;
+  // A fence in a list or a quote has a prefix on every source line that the rendered code does not.
+  return offset + line.length - text.length + shown.at(-1)!.length;
+}
+
+function fenceClick(el: HTMLElement, source: string, event: MouseEvent): { offset: number; top: number } | null {
+  const code = el.querySelector("pre > code");
+  const caret = code && document.caretRangeFromPoint(event.clientX, event.clientY);
+  if (!code || !caret || !code.contains(caret.startContainer)) return null;
+  const before = document.createRange();
+  before.setStart(code, 0); before.setEnd(caret.startContainer, caret.startOffset);
+  const offset = fenceOffset(source, code.textContent ?? "", before.toString().length);
+  if (offset === null) return null;
+  // Where the clicked line starts on screen. A collapsed range at the start of a line can have no box.
+  const box = caret.getClientRects()[0], height = parseFloat(getComputedStyle(code).lineHeight) || 20;
+  return { offset, top: box && box.height ? box.top : event.clientY - height / 2 };
+}
+
 class RenderedBlock extends WidgetType {
   readonly base: string | null;
   constructor(
@@ -128,7 +155,13 @@ class RenderedBlock extends WidgetType {
         const row = cell.parentElement;
         if (row instanceof HTMLTableRowElement) anchor += cellSourceOffset(this.source, row.rowIndex, cell.cellIndex);
       }
-      view.dispatch({ selection: { anchor }, scrollIntoView: true });
+      const code = this.kind === "fence" && e instanceof MouseEvent ? fenceClick(el, this.source, e) : null;
+      if (code) {
+        // The source lines replace the rendered block. Scroll so the clicked line stays under the pointer.
+        anchor += code.offset;
+        const margin = Math.max(0, code.top - view.scrollDOM.getBoundingClientRect().top);
+        view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: "start", yMargin: margin }) });
+      } else view.dispatch({ selection: { anchor }, scrollIntoView: true });
       view.focus();
     });
     return el;
