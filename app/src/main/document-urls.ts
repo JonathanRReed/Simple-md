@@ -57,8 +57,19 @@ export async function resourceRoots(baseDir: string): Promise<string[]> {
       if (projectRoot(entries)) { root = ancestor; break; }
     } catch { /* A missing directory may still have a project ancestor. */ }
   }
-  const canonical = await Promise.all((publicDir ? [root, publicDir] : [root]).map(folder => fs.promises.realpath(folder).catch(() => null)));
-  return canonical.filter(folder => folder !== null);
+  const [canonicalRoot, canonicalPublic] = await Promise.all([
+    fs.promises.realpath(root).catch(() => null),
+    publicDir ? canonicalPublicFolder(publicDir) : null,
+  ]);
+  return [canonicalRoot, canonicalPublic].filter(folder => folder !== null);
+}
+
+async function canonicalPublicFolder(folder: string): Promise<string | null> {
+  try {
+    const [parent, publicDir] = await Promise.all([fs.promises.realpath(path.dirname(folder)), fs.promises.realpath(folder)]);
+    // An entry can change between directory discovery and realpath.
+    return path.relative(parent, publicDir) === "public" ? publicDir : null;
+  } catch { return null; }
 }
 
 export function isInsideFolder(folder: string, file: string): boolean {

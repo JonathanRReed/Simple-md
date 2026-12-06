@@ -52,8 +52,10 @@ async function run() {
     const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
     try {
       const file = mode === "untitled" ? null : path.join(docs, "note.md");
-      policy.track(win.webContents, () => [file]);
+      let rootLookups = 0;
+      policy.track(win.webContents, () => { rootLookups++; return [file]; });
       await win.loadFile(page, { query: mode === "print" ? { print: "1" } : {} });
+      assert.equal(rootLookups, 0, "An image-free page consulted document roots.");
       const escapeUrl = pathToFileURL(escape).href;
       const outsideUrl = pathToFileURL(outside).href;
       const aliasUrl = pathToFileURL(alias).href;
