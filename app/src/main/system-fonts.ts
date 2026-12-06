@@ -24,3 +24,23 @@ async function listFonts(): Promise<{ fonts: string[] }> {
   }
   return { fonts: [...new Set(["system-ui", "ui-serif", "serif", "sans-serif", "ui-monospace", ...(process.platform === "darwin" ? ["New York"] : []), ...names.map(name => name.trim()).filter(isTextFont)])].sort((a, b) => a.localeCompare(b)) };
 }
+
+type FontList = { fonts: string[]; fontError?: string };
+/**
+ * The font families to offer right now. Listing the installed ones starts a system tool that
+ * takes a moment, so the built-in families are offered until it answers. `arrived` then runs
+ * once, so the caller can send the full list.
+ */
+export function createFontChoices(list: () => Promise<FontList> = systemFonts, platform: NodeJS.Platform = process.platform) {
+  let listed: FontList | undefined;
+  let listing: Promise<void> | undefined;
+  return {
+    now(arrived?: () => void): FontList {
+      if (listed) return listed;
+      const first = !listing;
+      listing ??= list().then(value => { listed = value; });
+      if (first && arrived) void listing.then(arrived);
+      return { fonts: ["system-ui", "ui-serif", "serif", "sans-serif", "ui-monospace", ...(platform === "darwin" ? ["New York"] : [])] };
+    },
+  };
+}

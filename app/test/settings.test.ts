@@ -161,3 +161,36 @@ test("reading fonts include system serif and New York on macOS", async () => {
   if (process.platform === "darwin") expect(fonts).toContain("New York");
   // Listing fonts starts a system tool that the app allows 15 seconds; after that it falls back to the built-in list.
 }, 20_000);
+
+test("Settings offers the built-in fonts at once and the installed ones when the system has listed them", async () => {
+  const { createFontChoices } = await import("../src/main/system-fonts");
+  let answer!: (value: { fonts: string[]; fontError?: string }) => void;
+  let asked = 0;
+  const choices = createFontChoices(() => { asked++; return new Promise(resolve => { answer = resolve; }); }, "darwin");
+  const arrived: string[] = [];
+  // The listing has not answered. The controls still get a list, without waiting.
+  const first = choices.now(() => arrived.push("first"));
+  expect(first).toEqual({ fonts: ["system-ui", "ui-serif", "serif", "sans-serif", "ui-monospace", "New York"] });
+  // A second snapshot while the system is still listing asks nothing more and schedules no second send.
+  expect(choices.now(() => arrived.push("second")).fonts).toEqual(first.fonts);
+  expect(asked).toBe(1);
+  expect(arrived).toEqual([]);
+  answer({ fonts: ["Charter", "Iowan Old Style", "system-ui"] });
+  await Promise.resolve(); await Promise.resolve();
+  expect(arrived).toEqual(["first"]);
+  expect(choices.now(() => arrived.push("late"))).toEqual({ fonts: ["Charter", "Iowan Old Style", "system-ui"] });
+  expect(arrived).toEqual(["first"]);
+  expect(asked).toBe(1);
+  // A listing that failed keeps its notice.
+  const failing = createFontChoices(async () => ({ fonts: ["system-ui"], fontError: "Installed fonts could not be listed." }), "linux");
+  expect(failing.now().fonts).toEqual(["system-ui", "ui-serif", "serif", "sans-serif", "ui-monospace"]);
+  await Promise.resolve(); await Promise.resolve();
+  expect(failing.now().fontError).toContain("could not be listed");
+});
+
+test("no Settings reply waits for the font listing", () => {
+  const source = fs.readFileSync(path.resolve(import.meta.dir, "../src/main/settings-window.ts"), "utf8");
+  expect(source).not.toMatch(/await (systemFonts|snapshot)\(/);
+  expect(source).not.toContain("snapshot().then(");
+  expect(source).toContain("const choices = fonts.now(() => {");
+});

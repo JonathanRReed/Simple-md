@@ -1109,11 +1109,13 @@ await test("settings-config-themes", async () => {
       await waitFor(() => getComputedStyle(document.querySelector('#stage')).backgroundColor === 'rgb(251, 247, 238)', 'Editorial Light did not apply.');`),
     { shot: path.join(artifactDir, "editorial-light.png") },
     evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ${process.platform === "darwin" ? "metaKey" : "ctrlKey"}: true, bubbles: true }));`),
-    { settings: [evaluate(`await waitFor(() => document.querySelector('#reading-font-family option')?.textContent, 'Settings did not list fonts.', 20000);
+    { settings: [evaluate(`assert(document.querySelector('#reading-font-family option')?.textContent, 'Settings waited for the font listing before filling its controls.');
+      // The built-in families are offered at once. The installed ones follow when the system has listed them.
+      await waitFor(() => document.querySelectorAll('#reading-font-family option').length > ${process.platform === "darwin" ? 8 : 0}, 'Settings did not list the installed fonts.', 20000);
       assert(typeof window.simplemd === 'undefined' && typeof require === 'undefined', 'Settings has document or Node access.');
       assert(Object.keys(window.simplemdSettings).sort().join(',') === 'action,get,set,subscribe', 'Settings preload exposes extra APIs.');
       const snapshot = await window.simplemdSettings.get();
-      assert(snapshot.fonts.length > 4 && !snapshot.fontError, 'Installed system fonts were not listed.');
+      assert(snapshot.fonts.length > ${process.platform === "darwin" ? 8 : 4} && !snapshot.fontError, 'Installed system fonts were not listed.');
       const keys = ${quote(configEntries.map(([key]) => key))};
       assert(document.querySelectorAll('select,input').length === keys.length && keys.every(key => document.getElementById(key)?.matches('select,input')), 'Schema controls are missing.');
       const motion = document.querySelector('#ui-motion');
