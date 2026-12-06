@@ -8,14 +8,20 @@ export function inlineMath(source: string): InlineMath[] {
   const code = [...source.matchAll(/(?<![\\\w$])\$(`+)([^\n]*?)\1\$(?![\w$])/g)].map(match => ({
     from: match.index, to: match.index + match[0].length, source: match[2]!, raw: match[0],
   }));
-  const plain = [...source.matchAll(pattern)].filter(match => {
-    if (code.some(range => range.from < match.index + match[0].length && range.to > match.index)) return false;
+  const matches: InlineMath[] = [];
+  let codeIndex = 0;
+  for (const match of source.matchAll(pattern)) {
+    const from = match.index;
+    const to = from + match[0].length;
+    while (codeIndex < code.length && code[codeIndex]!.to <= from) matches.push(code[codeIndex++]!);
+    if (codeIndex < code.length && code[codeIndex]!.from < to) continue;
     const text = match.groups!.source!;
     let slashes = 0;
     for (let i = text.length - 1; i >= 0 && text[i] === "\\"; i--) slashes++;
-    return slashes % 2 === 0;
-  }).map(match => ({ from: match.index, to: match.index + match[0].length, source: match.groups!.source!, raw: match[0] }));
-  return [...code, ...plain].sort((a, b) => a.from - b.from);
+    if (slashes % 2 === 0) matches.push({ from, to, source: text, raw: match[0] });
+  }
+  while (codeIndex < code.length) matches.push(code[codeIndex++]!);
+  return matches;
 }
 
 export function displayMathAt(line: number, endLine: number, getLine: (line: number) => string | null): { end: number; source: string } | null {
