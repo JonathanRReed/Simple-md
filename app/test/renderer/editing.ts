@@ -325,7 +325,10 @@ export async function runBatch(input: { html: string; css: string }) {
 
   // Source layout settings. Defaults are today's layout: wrapped lines and no gutter, in every mode.
   {
+    const stage = document.querySelector<HTMLElement>("#stage")!;
+    stage.dataset.panes = "1";
     const parent = mount();
+    stage.append(parent);
     const long = "A long line of source text that has to wrap in a 600 pixel editor. ".repeat(6).trim();
     const text = `# Title\n\n${long}\n\nShort line.\n`;
     const editor = createEditor(parent, { text, mode: "source", host, onChange() {}, onScroll() {}, onImages: async () => null });
