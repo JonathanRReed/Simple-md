@@ -80,12 +80,12 @@ export function isInsideFolder(folder: string, file: string): boolean {
 export async function containedLocalFile(url: string, context: UrlContext): Promise<string> {
   const rootUrl = containedFileRoot(url, context);
   if (!rootUrl) throw new Error("Local file is outside the document root.");
+  const folder = fileURLToPath(rootUrl);
   const [file, root] = await Promise.all([
     fs.promises.realpath(fileURLToPath(url)),
-    fs.promises.realpath(fileURLToPath(rootUrl)),
+    rootUrl === context.publicUrl ? canonicalPublicFolder(folder) : fs.promises.realpath(folder),
   ]);
-  const relative = path.relative(root, file);
-  if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) throw new Error("Local file is outside the document root.");
+  if (!root || !isInsideFolder(root, file)) throw new Error("Local file is outside the document root.");
   return file;
 }
 
