@@ -740,6 +740,7 @@ export function liveExtension(host: LiveHost, initial?: Region): Extension {
   // after CodeMirror's update, never dispatch recursively from a view update.
   const viewport = ViewPlugin.fromClass(class {
     frame = 0;
+    destroyed = false;
     constructor(readonly view: EditorView) {
       // A new view starts at the top and scrolls to its restored position in its first measure.
       // Publishing the viewport before that would throw away the decorations made for that position.
@@ -750,7 +751,7 @@ export function liveExtension(host: LiveHost, initial?: Region): Extension {
       if (update.viewportChanged || syntaxTree(update.state) !== syntaxTree(update.startState)) this.schedule();
     }
     schedule() {
-      if (this.frame) return;
+      if (this.destroyed || this.frame) return;
       this.frame = requestAnimationFrame(() => {
         this.frame = 0;
         const { from, to } = this.view.viewport;
@@ -760,7 +761,7 @@ export function liveExtension(host: LiveHost, initial?: Region): Extension {
         }
       });
     }
-    destroy() { cancelAnimationFrame(this.frame); }
+    destroy() { this.destroyed = true; cancelAnimationFrame(this.frame); }
   });
 
   const linkClicks = EditorView.domEventHandlers({
