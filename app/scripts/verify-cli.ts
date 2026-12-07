@@ -94,6 +94,35 @@ try {
     saved: async () => { assert.equal(waiter.child.exitCode, null); assert.equal(second.child.exitCode, null); },
     closed: async () => { assert.equal(await waiter.done, 0, waiter.errors()); assert.equal(await second.done, 0, second.errors()); },
   });
+  const reopen = path.join(root, "reopen.md");
+  fs.writeFileSync(reopen, "# Reopen\n\n## Explicit\n\nLine target.\n\n"
+    + Array.from({length: 140}, (_, i) => `Paragraph ${i}.\n\n`).join(""));
+  const closeScrolled = evalStep(`const scroller = document.querySelector('[data-active=true] [data-element=read-scroll]');
+    const paragraph = [...scroller.querySelectorAll('p')].find(p => p.textContent === 'Paragraph 90.');
+    paragraph.scrollIntoView({block:'start'});
+    assert(scroller.scrollTop > 1000, 'Reopen fixture did not scroll');
+    await window.simplemd.closeTab(Number(document.documentElement.dataset.documentId));`);
+  await session("reopen-explicit-location", [
+    { barrier: "open" }, painted(reopen), closeScrolled,
+    evalStep(`window.farthestReopen = 0;
+      document.addEventListener('scroll', event => {
+        if (event.target.matches?.('[data-element=read-scroll]')) window.farthestReopen = Math.max(window.farthestReopen, event.target.scrollTop);
+      }, true);`),
+    { barrier: "heading" }, painted(reopen),
+    evalStep(`const scope = document.querySelector('[data-active=true]');
+      const heading = scope.querySelector('#user-content-explicit');
+      const scroller = scope.querySelector('[data-element=read-scroll]');
+      await waitFor(() => Math.abs(heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top) < 40);
+      assert(window.farthestReopen < 250, 'Heading open briefly restored the closed tab position');`),
+    closeScrolled,
+    { barrier: "line" },
+    evalStep(`await waitFor(() => document.querySelector('[data-active=true]').dataset.view === 'edit'
+      && document.getSelection()?.anchorNode?.parentElement?.closest('.cm-line')?.textContent === 'Line target.');`),
+  ], {
+    open: env => ok(env, [reopen]),
+    heading: env => ok(env, [reopen + "#explicit"]),
+    line: env => ok(env, [reopen + ":5"]),
+  });
   // ux-app: reading defaults, Source editor jobs and specific CLI failures.
   const draft = path.join(root, "new-draft.md"), missing = path.join(root, "missing-folder", "missing.md");
   const binary = path.join(root, "binary.md"), denied = path.join(root, "denied.md");

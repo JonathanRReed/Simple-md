@@ -1675,7 +1675,10 @@ const dispatchCli: CliDispatch = async (request, stdin, closed, signal) => {
         if (source.readOnlyReason === ENCODING_NOTICE) throw cliFileError(request.path, new Error(ENCODING_NOTICE));
         requireHeading((await renderBlocks(source.text, request.path, /\.mdx$/i.test(request.path))).blocks, request.location.heading);
       }
-      if (!(await openCurrentFile(request.path, fileOpenIntent(request.path, request.wait, request.location), false, undefined, host, true, opensInSource(request.path, request.wait, request.location)))) throw new Error("The file could not be opened.");
+      const location = request.location.kind === "start" ? undefined : request.location;
+      const intent = fileOpenIntent(request.path, request.wait, location);
+      const source = opensInSource(request.path, request.wait, location);
+      if (!(await openCurrentFile(request.path, intent, false, undefined, host, true, source, undefined, false, location))) throw new Error("The file could not be opened.");
       const canonical = await fs.promises.realpath(request.path);
       for (const candidate of windows.values()) {
         for (const id of candidate.layout.state.tabs) {
@@ -1685,7 +1688,6 @@ const dispatchCli: CliDispatch = async (request, stdin, closed, signal) => {
         if (doc) break;
       }
       if (!doc) throw new Error("The document closed before acceptance.");
-      sendTo(host, "smd:navigate", doc.documentId, request.location);
     }
     if (request.wait && !signal.aborted) return cliWaiters.add(doc.documentId, closed);
   });
