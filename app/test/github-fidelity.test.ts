@@ -110,6 +110,14 @@ test("bare URLs retain query entities and leave closing quotes outside the ancho
   expect(await html('See https://example.com/docs" now.')).toContain('href="https://example.com/docs">https://example.com/docs</a>&quot; now.');
 });
 
+test("an encoded equals sign stays in a bare URL query", async () => {
+  for (const entity of ["&#61;", "&#x3D;", "&equals;"]) {
+    const result = await html(`See https://example.com/?a${entity}1&amp;b=2&quot; now.`);
+    expect(result).toContain('<a href="https://example.com/?a=1&amp;b=2">https://example.com/?a=1&amp;b=2</a>&quot; now.');
+  }
+  expect(await html("https://example.com&#61; text")).toContain('<a href="https://example.com">https://example.com</a>= text');
+});
+
 test("an unsupported XMPP address stays literal", async () => {
   const result = await html("xmpp:foo@bar.baz/txt@bin.com and foo@bar.baz");
   expect(result).toContain("xmpp:foo@bar.baz/txt@bin.com and");

@@ -15,7 +15,7 @@ interface CacheEntry extends RenderedBlocks {
   sourceHash: string;
 }
 
-export const RENDER_CACHE_VERSION = 7;
+export const RENDER_CACHE_VERSION = 8;
 const MAX_ENTRIES = 24;
 const MAX_BYTES = 16 * 1024 * 1024;
 const sourceHash = (text: string) => {
