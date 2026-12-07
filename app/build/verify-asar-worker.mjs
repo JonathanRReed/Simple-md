@@ -43,7 +43,8 @@ const inputs = entries.map((name) => {
 assert(inputs.every((input) => input.matchesDist), "ASAR bootstrap, main, or worker differs from current dist. Package the current build first.");
 const packaged = JSON.parse(asar.extractFile(archive, "package.json").toString("utf8"));
 assert.equal(packaged.main, "dist/main.mjs");
-const chunks = asar.listPackage(archive).filter((name) => name.startsWith("/dist/chunks/") && name.endsWith(".mjs"));
+const chunkDir = path.join(path.sep, "dist", "chunks") + path.sep;
+const chunks = asar.listPackage(archive).filter((name) => name.startsWith(chunkDir) && name.endsWith(".mjs"));
 assert(chunks.length > 0, "ASAR has no shared or lazy chunks");
 assert(chunks.every((name) => !asar.statFile(archive, name.slice(1)).unpacked), "Shared and lazy chunks must remain packed for this smoke");
 const chunksMatchDist = chunks.every((name) => {
