@@ -94,6 +94,14 @@ test("plain-delimited TeX preserves escaped currency symbols", async () => {
   expect(await html(String.raw`<code>$\sqrt{\$4}$</code>`)).toContain("<code>$\\sqrt{$4}$</code>");
 });
 
+test("escaped-dollar math cannot consume a Markdown link or code span", async () => {
+  const link = await html(String.raw`[$5](https://example.com/?price=\$5)$`);
+  expect(link).toContain('<a href="https://example.com/?price=$5">$5</a>$');
+  const code = await html(String.raw`$5 and ` + "`a\\$b`" + "$");
+  expect(code).toContain('$5 and <code dir="ltr">a\\$b</code>$');
+  expect(await html(String.raw`$5 and $10 or \$4.`)).toBe('<p dir="auto">$5 and $10 or $4.</p>\n');
+});
+
 test("bare URLs retain query entities and leave closing quotes outside the anchor", async () => {
   for (const entity of ["&amp;", "&#38;", "&#x26;"]) {
     const result = await html(`See https://example.com/?first=1${entity}second=2" now.`);
