@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { DocumentRegistry } from "../src/main/document-registry";
 import { DocumentSession } from "../src/main/document-session";
 import { urlContext } from "../src/main/document-urls";
@@ -78,6 +79,43 @@ for (const first of ["alias", "real"]) test(`a sibling link focuses the existing
     expect(layout.active?.documentId).toBe(original.documentId);
     expect(layout.state.tabs).toEqual([original.documentId, source.documentId]);
     expect(original.displayPath).toBe(originalPath);
+  } finally {
+    registry.dispose();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a sibling link from a symlinked folder opens a tab with the same folder spelling", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "smd-link-folder-")));
+  const realFolder = path.join(root, "real");
+  const openedFolder = path.join(root, "opened");
+  const target = path.join(realFolder, "sibling.md");
+  const registry = new DocumentRegistry();
+  try {
+    await fs.mkdir(realFolder);
+    await fs.symlink(realFolder, openedFolder, "junction");
+    await fs.writeFile(target, "# Sibling");
+    const origin = registry.create(path.join(realFolder, "note.md"), "[Sibling](sibling.md)", "read");
+    origin.logicalPath = path.join(openedFolder, "note.md");
+    const layout = new TabLayout();
+    layout.add(origin.documentId);
+
+    expect(await openDocumentLink(pathToFileURL(target).href, "read", true, origin, {
+      external: async () => {},
+      open: async (file, intent, inPlace, id, _location, logicalPath) => {
+        const destination = registry.create(file, await fs.readFile(file, "utf8"), intent);
+        destination.logicalPath = logicalPath;
+        if (inPlace) layout.replace(id, destination.documentId);
+        layout.add(destination.documentId);
+        return true;
+      },
+    })).toBe(true);
+    expect(layout.state.tabs).toHaveLength(2);
+    expect(layout.state.tabs[0]).toBe(origin.documentId);
+    const destination = registry.get(layout.active!.documentId);
+    expect(destination?.path).toBe(target);
+    expect(destination?.displayPath).toBe(path.join(openedFolder, "sibling.md"));
+    expect(await registry.findOpenPath(layout.state.tabs, target, target)).toBe(destination);
   } finally {
     registry.dispose();
     await fs.rm(root, { recursive: true, force: true });
