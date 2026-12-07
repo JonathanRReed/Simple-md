@@ -44,8 +44,8 @@ function configVersion(file: string): string {
     return stat.mtimeMs % 1 === 0 && stat.ctimeMs % 1 === 0 ? "coarse" : `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
   } catch { return "missing"; }
 }
-/** How often a config whose file is missing is looked for again. Nothing runs on a timer while the file exists. */
-const MISSING_RETRY_MS = 2000;
+/** Retry interval while the config is missing or a required watcher is unavailable. */
+const WATCH_RETRY_MS = 2000;
 
 export class ConfigStore {
   document: ConfigDocument;
@@ -87,16 +87,16 @@ export class ConfigStore {
   }
   /**
    * Follows the config through its folder, so an edit, an atomic replacement, a deletion and a
-   * re-creation each arrive as an event. Nothing polls while the file exists. While it is
-   * missing its folder may be gone too, so the folder is looked for again every `retryMs`.
+   * re-creation each arrive as an event. If the file or a required watch is unavailable,
+   * retry the watch and check for edits every `retryMs`.
    */
-  watch(onChange: (settings: UserSettings) => void, retryMs = MISSING_RETRY_MS): void {
+  watch(onChange: (settings: UserSettings) => void, retryMs = WATCH_RETRY_MS): void {
     let watchers: fs.FSWatcher[] = [];
     let armed = "";
     let retry: NodeJS.Timeout | undefined;
     const changed = () => {
       clearTimeout(this.timer);
-      this.timer = setTimeout(reload, 70);
+      this.timer = setTimeout(() => { this.timer = undefined; reload(); }, 70);
       this.timer.unref();
     };
     // The config can be a symlink. Both its own folder and its target's folder are watched.
@@ -104,8 +104,11 @@ export class ConfigStore {
       const targets = new Set([path.resolve(this.file)]);
       try { targets.add(fs.realpathSync.native(this.file)); } catch { /* A missing file is still followed through its folder. */ }
       const folders = [...targets].map(target => {
-        const folder = path.dirname(target), stat = fs.statSync(folder, { throwIfNoEntry: false });
-        return { folder, name: path.basename(target), id: stat ? `${stat.dev}:${stat.ino}` : "missing" };
+        const folder = path.dirname(target), name = path.basename(target);
+        try {
+          const stat = fs.statSync(folder, { throwIfNoEntry: false });
+          return { folder, name, id: stat ? `${stat.dev}:${stat.ino}` : "" };
+        } catch { return { folder, name, id: "" }; }
       });
       const wanted = JSON.stringify(folders);
       if (wanted === armed) return;
@@ -113,7 +116,7 @@ export class ConfigStore {
       watchers = [];
       armed = wanted;
       for (const { folder, name, id } of folders) {
-        if (id === "missing") continue;
+        if (!id) { armed = ""; continue; }
         try {
           // Some systems report the folder itself being moved or removed under the folder's own name.
           const own = path.basename(folder);
@@ -124,17 +127,27 @@ export class ConfigStore {
         } catch { armed = ""; }
       }
     };
+    const updateRetry = () => {
+      if (!armed || this.version === "missing") retry ??= setInterval(() => {
+        arm();
+        const current = configVersion(this.file);
+        if (current !== this.version || current === "coarse") {
+          if (this.timer === undefined) changed();
+        } else updateRetry();
+      }, retryMs).unref();
+      else { clearInterval(retry); retry = undefined; }
+    };
     const reload = () => {
       arm();
       const next = this.read();
-      if (this.version === "missing") retry ??= setInterval(() => { arm(); if (configVersion(this.file) !== "missing") changed(); }, retryMs).unref();
-      else { clearInterval(retry); retry = undefined; }
+      updateRetry();
       if (next.source === this.document.source && JSON.stringify(next.issues) === JSON.stringify(this.document.issues)) return;
       this.document = next;
       this.report(next.issues);
       onChange(next.settings);
     };
     arm();
+    updateRetry();
     // An edit made between the first read and the moment the system starts reporting raised no
     // event. A stat now and one more shortly after find it, without reading the file a second time.
     const settle = () => {

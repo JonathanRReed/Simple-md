@@ -9,7 +9,7 @@ const output = `# SimpleMD config
 
 Generated from \`app/src/shared/config-schema.ts\`. Regenerate with \`cd app && bun scripts/generate-config-docs.ts\`.
 
-Settings and the config file update each other live. Open Settings from the application menu, the tray, the Read view Aa control or Command/Control-comma.
+Settings and the config file update each other live. If the system stops reporting file changes, SimpleMD checks for edits while it restores the watch. Open Settings from the application menu, the tray, the Read view Aa control or Command/Control-comma.
 
 On macOS and Linux, the file is \`$XDG_CONFIG_HOME/simplemd/config\`, or \`~/.config/simplemd/config\` when XDG_CONFIG_HOME is unset. On Windows it is \`%APPDATA%\\SimpleMD\\config\`. Isolated development profiles use \`$SMD_USER_DATA/config\`.
 
