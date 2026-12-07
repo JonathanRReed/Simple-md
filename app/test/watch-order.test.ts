@@ -382,3 +382,25 @@ test("a hidden tab never opens a valid UTF-8 prefix during a 50 ms truncate-and-
     } finally { clock.mockRestore(); }
   } finally { fs.closeSync(fd); }
 });
+
+test("registry revalidation waits for a recreated hidden file to settle", async () => {
+  const { file, doc, registry, changes, state } = await fixture("original\n", true);
+  fs.unlinkSync(file);
+  state.settled(); await doc.checked();
+  expect(changes.map(change => change.kind)).toEqual(["unavailable"]);
+
+  fs.writeFileSync(file, "# Prefix\n");
+  let now = Math.ceil(fs.statSync(file).mtimeMs) + 50;
+  const clock = spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    const paused = await counting([file], async () => { registry.revalidate(); await doc.checked(); });
+    expect(texts(changes)).toEqual([]);
+    expect(paused.opens).toBe(0);
+
+    fs.appendFileSync(file, "final paragraph\n");
+    now = Math.ceil(fs.statSync(file).mtimeMs) + PROBE.settle + 1;
+    const settled = await counting([file], async () => { registry.revalidate(); await doc.checked(); });
+    expect(texts(changes)).toEqual(["# Prefix\nfinal paragraph\n"]);
+    expect(settled.opens).toBe(1);
+  } finally { clock.mockRestore(); }
+});

@@ -171,21 +171,21 @@ export class DocumentSession {
     const look = async (settled: boolean): Promise<void> => {
       const stat = await fs.promises.stat(file).catch(() => null);
       if (!live()) return;
-      if (this.unavailableReason) {
-        // The buffer already says the file is gone. Only a settled look that finds a file changes that.
-        if (stat) { if (settled) await read(false, stat, settled); else settleLater(); }
-        return;
-      }
       // A replacement can leave a short gap with no file. Let it settle before calling the file missing.
-      if (!stat && !settled) { settleLater(); return; }
+      if (!stat && !settled) { if (!this.unavailableReason) settleLater(); return; }
       const now = Date.now();
       const signature = fileSignature(stat);
       const differs = !stat ? true : signature === undefined ? undefined : signature !== seen;
-      if (differs === false) { pendingSince = undefined; return; }
+      if (differs === false && !this.unavailableReason) { pendingSince = undefined; return; }
       const age = stat ? now - stat.mtimeMs : Infinity;
       if (!this.following) {
         if (!settled) { settleLater(); return; }
         if (age >= 0 && age < PROBE.settle) { settleLater(PROBE.settle - age); return; }
+      }
+      if (this.unavailableReason) {
+        // The buffer already says the file is gone. Only a settled look that finds a file changes that.
+        if (stat) { if (settled) await read(false, stat, settled); else settleLater(); }
+        return;
       }
       pendingSince ??= now;
       const action = probeAction({
