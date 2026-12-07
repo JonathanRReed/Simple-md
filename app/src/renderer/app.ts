@@ -266,7 +266,7 @@ async function printView(): Promise<void> {
         let deadline: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([Promise.all(decoding), new Promise<void>(resolve => { deadline = setTimeout(resolve, 2000); })]);
         clearTimeout(deadline);
-        if (pending) console.warn(`simplemd: print continued with ${pending} image(s) still loading`);
+        if (pending) throw new Error("Timed out waiting for print images to load.");
       }
       api.printReady();
     })().catch(error => api.printReady(String(error)));

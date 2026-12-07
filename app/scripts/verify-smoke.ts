@@ -558,6 +558,37 @@ await test("document-resource-remote", async () => {
   } finally { server.stop(true); }
 });
 
+await test("pdf-image-timeout", async () => {
+  const name = "pdf-image-timeout";
+  let requests = 0;
+  let respond!: () => void;
+  const held = new Promise<void>(resolve => { respond = resolve; });
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0, idleTimeout: 0,
+    async fetch() {
+      requests++;
+      await held;
+      return new Response(new Uint8Array(png), { headers: { "Content-Type": "image/png", "Cache-Control": "no-store" } });
+    },
+  });
+  const text = `# PDF image timeout\n\n![Remote](http://127.0.0.1:${server.port}/slow.png)\n`;
+  const file = fixture(`${name}/note.md`, text);
+  const pdf = path.join(root, name, "output.pdf");
+  try {
+    await launch(name, file, [
+      { savePath: pdf },
+      evaluate(`const id = Number(document.documentElement.dataset.documentId);
+        const error = await window.simplemd.exportPdf(${quote(text)}, id).then(() => '', error => String(error));
+        assert(error.includes('Timed out waiting for print images'), 'PDF export did not report the pending image: ' + error);`),
+    ], "edit");
+    assert(requests > 0, "Print preview never requested the remote image.");
+    assert(!fs.existsSync(pdf), "PDF export published an incomplete file.");
+  } finally {
+    respond();
+    server.stop(true);
+  }
+});
+
 await test("security-export", async () => {
   const file = fixture("security-export/project/note.md", '# Export containment\n\n[Local](next.md)\n\n<picture><source srcset="pixel.png 1x"><img src="pixel.png"></picture>\n\n![Missing](missing.png)\n\n![Unsupported](image.tiff)\n\n![Escape](escape.png)\n');
   const dir = path.dirname(file);
