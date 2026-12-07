@@ -1872,11 +1872,20 @@ await test("tab-sidebar-native-actions-and-live-windows", async () => {
     { selectWindow: c },
     evaluate(`await waitFor(() => document.querySelector('#tabs').getAttribute('aria-orientation') === 'horizontal', 'Top style did not apply to every window');
       await window.simplemd.setSettings({ tabStyle: 'sidebar', sidebarCollapsed: false });
-      await window.simplemd.openPath(${quote(b)});
-      await waitFor(() => document.querySelectorAll('[role=tab]').length === 2, 'Middle click fixture did not open');`),
-    { input: { type: "mouseDown", x: 80, y: 88, button: "middle", clickCount: 1 } },
-    { input: { type: "mouseUp", x: 80, y: 88, button: "middle", clickCount: 1 } },
-    evaluate(`await waitFor(() => document.querySelectorAll('[role=tab]').length === 1, 'Native middle click did not close sidebar row');`),
+      assert(await window.simplemd.openPath(${quote(b)}), 'Middle click fixture did not open');
+      await waitFor(() => {
+        const tabs = document.querySelector('#tabs');
+        return !tabs.hidden && tabs.getAttribute('aria-orientation') === 'vertical'
+          && tabs.querySelector('[aria-selected=true]')?.title === ${quote(b)}
+          && !tabs.getAnimations({ subtree: true }).some(animation => animation.playState === 'running' || animation.pending);
+      }, 'Sidebar did not settle on the intended row');
+      document.querySelector('#tabs').addEventListener('auxclick', event => {
+        window.middleClickTarget = event.isTrusted && event.button === 1 ? event.target.closest('[role=tab]')?.title : null;
+      }, { once: true });`),
+    { middleClick: '#tabs [role=tab][aria-selected=true]' },
+    evaluate(`await waitFor(() => document.querySelectorAll('[role=tab]').length === 1, 'Native middle click did not close sidebar row');
+      assert(window.middleClickTarget === ${quote(b)}, 'Native input did not reach the intended row');
+      assert(document.querySelector('[role=tab]').title === ${quote(c)}, 'Middle click removed the wrong row');`),
   ]);
 });
 
