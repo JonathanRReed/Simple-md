@@ -20,3 +20,18 @@ test("dormant saves retain incoming text and resolve old-path changes after Save
     expect(tab.disk).toEqual(moved ? undefined : incoming);
   }
 });
+
+for (const moved of [false, true]) test(`a never-mounted pin clears its missing notice after ${moved ? "Save As" : "Recreate"}`, async () => {
+  const source = await fs.readFile(new URL("../src/renderer/app.ts", import.meta.url), "utf8");
+  const code = source.slice(source.indexOf("  api.onSaved(result => {"), source.indexOf("  api.onDiskChanged("));
+  const compiled = new Bun.Transpiler({ loader: "ts" }).transformSync(code);
+  const tab = { payload: { dormant: true, path: "/tmp/note.md", name: "note.md", dirty: true, text: "" },
+    disk: { kind: "unavailable", message: "This file is missing or was moved." } as object | undefined };
+  let saved = (_result: object) => {};
+  new Function("api", "documents", "panes", "noticeSaveMetadata", "syncChrome", compiled)(
+    { onSaved: (callback: typeof saved) => { saved = callback; } }, new Map([[1, tab]]), new Map(), () => {}, () => {});
+  const name = moved ? "other.md" : "note.md";
+  saved({ documentId: 1, revisionId: 2, text: "exact text", path: `/tmp/${name}`, name, baseUrl: "file:///tmp/" });
+  expect(tab.disk).toBeUndefined();
+  expect(tab.payload).toMatchObject({ dormant: true, path: `/tmp/${name}`, name, baseUrl: "file:///tmp/", revisionId: 2, dirty: false });
+});

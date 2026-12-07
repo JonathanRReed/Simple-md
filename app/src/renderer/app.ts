@@ -115,14 +115,24 @@ const waking = new Set<DocumentId>();
 function wake(id: DocumentId): void {
   if (waking.has(id)) return;
   waking.add(id);
+  const requested = documents.get(id)?.payload;
   void api.wake(id).then(payload => {
     waking.delete(id);
     const tab = documents.get(id);
     // The tab can close while its document is on the way.
     if (!tab) return;
-    documents.set(id, { payload, disk: tab.disk, pinMountPending: true });
     const slot = layout?.panes.find(pane => pane.documentId === id);
     const entry = slot && panes.get(slot.paneId);
+    if (payload.path !== tab.payload.path) {
+      // Save As changed the path while wake was rendering the old one.
+      if (entry) wake(id);
+      return;
+    }
+    if (tab.payload !== requested) {
+      payload.dirty = tab.payload.dirty;
+      payload.savedText = tab.payload.savedText;
+    }
+    documents.set(id, { payload, disk: tab.disk, pinMountPending: true });
     if (slot && entry && entry.controller.documentId !== id) { loadTab(entry, slot); syncChrome(); }
   }, () => { waking.delete(id); });
 }
@@ -138,6 +148,7 @@ function loadTab(entry: { element: HTMLElement; controller: PaneController }, sl
   entry.element.setAttribute("aria-label", tab.payload.name);
   const loading = entry.controller.load(tab.payload, tab.retained);
   if (tab.pinMountPending && entry.controller.documentId === slot.documentId) {
+    if (tab.disk) { entry.controller.diskChanged(tab.disk, slot.documentId); tab.disk = undefined; }
     tab.pinMountPending = false;
     api.pinMounted(slot.documentId);
   }
@@ -289,6 +300,17 @@ async function boot(): Promise<void> {
       tab.retained.state.savedText = result.text;
       tab.retained.state.dirty = !!tab.retained.state.unavailableReason || tab.retained.state.readText !== result.text;
       tab.retained.state.meta = result;
+    } else if (tab) {
+      const changedPath = tab.payload.path !== result.path;
+      if (changedPath || tab.disk?.kind === "unavailable") {
+        tab.disk = result.unavailableReason ? { kind: "unavailable", message: result.unavailableReason } : undefined;
+      }
+      const dormant = changedPath || tab.payload.dormant ? true : undefined;
+      tab.payload = {
+        ...tab.payload, dormant, path: result.path, name: result.name, baseUrl: result.baseUrl, revisionId: result.revisionId,
+        text: dormant ? "" : result.text, dirty: !!result.unavailableReason, savedText: undefined,
+        blocks: dormant ? [] : tab.payload.blocks, stream: dormant ? undefined : tab.payload.stream,
+      };
     }
     syncChrome();
   });
