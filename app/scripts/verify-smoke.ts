@@ -531,6 +531,33 @@ await test("document-resource-modes", async () => {
   assert.equal(fs.readFileSync(file, "utf8"), source);
 });
 
+if (process.platform !== "win32") await test("document-resource-document-alias", async () => {
+  const name = "document-resource-document-alias";
+  const file = fixture(name + "/project/docs/note.md", "# Alias target\n\nLiteral { brace.\n\n![Pixel](/images/pixel.png)\n");
+  fixture(name + "/project/astro.config.mjs", "");
+  fs.writeFileSync(fixture(name + "/project/public/images/pixel.png", ""), png);
+  const alias = fixture(name + "/aliases/alias.mdx", "");
+  fs.unlinkSync(alias);
+  fs.symlinkSync(path.dirname(file), path.join(path.dirname(alias), "docs"));
+  fs.symlinkSync("docs/note.md", alias);
+  const check = evaluate(`await waitFor(() => document.querySelector('#doc h1')?.textContent === 'Alias target', 'Alias content did not mount');
+    assert(!document.querySelector('#doc .mdx-error'), 'Alias used the wrong parser');
+    assert(document.documentElement.dataset.documentPath === ${quote(alias)}, 'Alias opening changed the display path');
+    await waitFor(() => document.querySelector('#doc img[alt="Pixel"]')?.naturalWidth === 1, 'Alias lost its project image');`);
+  await launch(name, alias, [
+    check,
+    evaluate(`assert(await window.simplemd.openPath(${quote(file)}), 'Opening the target failed');
+      assert(document.querySelectorAll('[role=tab]').length === 1, 'Target opened a second tab');
+      assert(document.documentElement.dataset.documentPath === ${quote(alias)}, 'Target open changed the display path');`),
+  ]);
+  const requested = fixture(name + "/requested.md", "# Requested\n");
+  await launch(name + "-pin", requested, [
+    evaluate(`await waitFor(() => [...document.querySelectorAll('[role=tab]')].some(tab => tab.title === ${quote(alias)}), 'Alias pin did not restore');
+      [...document.querySelectorAll('[role=tab]')].find(tab => tab.title === ${quote(alias)}).click();`),
+    check,
+  ], "read", undefined, 0, "source", { prepare: profile => fs.writeFileSync(path.join(profile, "settings.json"), JSON.stringify({ pinnedPaths: [alias] })) });
+});
+
 await test("document-resource-remote", async () => {
   const name = "document-resource-remote";
   const hits = new Set<string>();

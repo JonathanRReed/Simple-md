@@ -123,6 +123,20 @@ try {
     heading: env => ok(env, [reopen + "#explicit"]),
     line: env => ok(env, [reopen + ":5"]),
   });
+  if (process.platform !== "win32") {
+    const target = path.join(root, "alias-target.md"), alias = path.join(root, "alias.mdx"), html = path.join(root, "alias.html");
+    fs.writeFileSync(target, "# Alias target\n\nLiteral { brace.\n");
+    fs.symlinkSync(target, alias);
+    await session("document-alias", [{ barrier: "export" }, { barrier: "open" }, painted(alias)], {
+      export: async env => {
+        await ok(env, ["export", alias, "--format", "html", "-o", html]);
+        const exported = fs.readFileSync(html, "utf8");
+        assert.match(exported, /<h1[^>]*>Alias target<\/h1>/);
+        assert(!exported.includes('class="mdx-error"'), "Alias selected the MDX parser.");
+      },
+      open: env => ok(env, [alias + "#alias-target"]),
+    });
+  }
   // ux-app: reading defaults, Source editor jobs and specific CLI failures.
   const draft = path.join(root, "new-draft.md"), missing = path.join(root, "missing-folder", "missing.md");
   const binary = path.join(root, "binary.md"), denied = path.join(root, "denied.md");
