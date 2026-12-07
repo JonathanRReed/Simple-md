@@ -2166,6 +2166,37 @@ await test("read-view-image", async () => {
   ]);
 });
 
+await test("read-sticky-table", async () => {
+  const short = "| Short | Value |\n| --- | --- |\n| Row | Short data |\n";
+  const tall = "| Tall | Value |\n| --- | --- |\n" + Array.from({length: 80}, (_, i) => `| Row ${i} | Data ${i} |\n`).join("");
+  const file = fixture("read-sticky-table/note.md", "# Tables\n\n" + short + "\n" + tall);
+  await launch("read-sticky-table", file, [
+    { debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } },
+    { debug: { method: "Emulation.setDeviceMetricsOverride", params: { width: 860, height: 700, deviceScaleFactor: 1, mobile: false } } },
+    evaluate(`const [short, tall] = document.querySelectorAll('#doc table');
+      const region = tall?.parentElement;
+      await waitFor(() => region?.tabIndex === 0 && region.scrollHeight > region.clientHeight, 'Tall table did not expose a keyboard scroll region');
+      assert(short.parentElement.scrollHeight === short.parentElement.clientHeight
+        && getComputedStyle(short.tHead).position === 'static', 'Short table became sticky or scrollable');
+      region.scrollIntoView({block:'start'});
+      region.focus({preventScroll:true});
+      window.tallTableTop = tall.tHead.getBoundingClientRect().top;
+      window.tableReaderTop = document.querySelector('#read-scroll').scrollTop;`),
+    { input: { type: "keyDown", keyCode: "PageDown" } },
+    { input: { type: "keyUp", keyCode: "PageDown" } },
+    evaluate(`const tall = document.querySelectorAll('#doc table')[1];
+      const region = tall.parentElement;
+      await waitFor(() => region.scrollTop > 30, 'Page Down did not scroll the table');
+      const headerShift = tall.tHead.getBoundingClientRect().top - window.tallTableTop;
+      assert(Math.abs(headerShift) <= 1 && document.querySelector('#read-scroll').scrollTop === window.tableReaderTop, 'The tall table header did not stay in place');
+      window.tableGeometry = { view: region.clientHeight, full: region.scrollHeight, scrolled: region.scrollTop, headerShift };`),
+    { record: { name: "sticky-table", eval: "window.tableGeometry" } },
+    { debug: { method: "Emulation.setEmulatedMedia", params: { media: "print" } } },
+    evaluate(`const tall = document.querySelectorAll('#doc table')[1];
+      assert(getComputedStyle(tall.tHead).position === 'static' && getComputedStyle(tall.tHead).display === 'table-header-group'
+        && tall.parentElement.scrollHeight === tall.parentElement.clientHeight && tall.rows.length === 81, 'Print clipped the tall table or lost its repeating header');`),
+  ]);
+});
 await test("read-find-options", async () => {
   const file = fixture("read-find-options/note.md", "# Search\n\nNeedle needle nEEdle.\n\n" + "a".repeat(12000) + "!");
   await launch("read-find-options", file, [

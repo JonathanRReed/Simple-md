@@ -7,7 +7,9 @@ function tableScrollElement(): CustomElementConstructor {
       const table = this.firstElementChild;
       if (!(table instanceof HTMLTableElement) || this.observer) return;
       this.observer = new ResizeObserver(() => {
-        const overflows = this.scrollWidth > this.clientWidth;
+        const tall = table.hasAttribute("data-copy-table") && this.scrollHeight > this.clientHeight;
+        this.toggleAttribute("data-sticky-header", tall);
+        const overflows = tall || this.scrollWidth > this.clientWidth;
         if (table.hasAttribute("data-copy-table")) {
           if (overflows) table.removeAttribute("tabindex");
           else if (table.tabIndex !== 0) table.tabIndex = 0;
@@ -48,7 +50,6 @@ export function containRenderedTables(root: HTMLElement, copyable = false): void
     parent.insertBefore(region, next);
   }
 }
-
 
 /** Use real row and cell boundaries. Flatten line breaks and tabs within each cell. */
 export function renderedTableTSV(table: HTMLTableElement): string {

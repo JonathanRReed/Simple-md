@@ -68,7 +68,7 @@ Read and Split offer View Image for loaded images. The viewer paints from the ex
 
 Three-dash YAML front matter fences can have trailing spaces in Read and in the editor.
 
-Rendered tables offer Copy Table as TSV from the native context menu and Command/Control+Shift+C while the table has focus. Each cell contributes plain text. Embedded tabs and newlines become spaces.
+Rendered tables offer Copy Table as TSV from the native context menu and Command/Control+Shift+C while the table has focus. Each cell contributes plain text. Embedded tabs and newlines become spaces. A tall rendered table with a header scrolls vertically in its existing focusable region and keeps the header visible. Short tables retain their normal height. Print uses normal table pagination and repeating headers.
 
 Footnote references preview a short excerpt on hover and keyboard focus. Escape closes the preview. Activation still jumps to the footnote.
 

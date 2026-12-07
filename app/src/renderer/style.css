@@ -1532,6 +1532,13 @@ html[data-ui-motion="off"] #zen-hint { animation: none; }
     margin-block-end: .9em;
   }
   #stage .prose smd-table-scroll > table { margin-block-end: 0; }
+  .prose smd-table-scroll:has(> table[data-copy-table] > thead) { max-block-size: min(60vh, 32rem); }
+  .prose smd-table-scroll[data-sticky-header] > table > thead {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    background: var(--bg);
+  }
 }
 
 /* Writing state shares the document theme and stays still. */
