@@ -127,3 +127,19 @@ test("rendering the same source again returns the last result without parsing", 
   await core.renderBlocks(text, "/tmp/memo/a.md");
   expect(parses).toBe(7);
 });
+
+test("a URL context change during rendering does not memoize old image URLs", async () => {
+  const { createRenderCore } = await import("../src/shared/render-core");
+  const context = { baseUrl: "file:///project/notes/", publicUrl: "file:///project/public/" };
+  const core = createRenderCore({
+    urls: () => ({ ...context }),
+    prepareHighlighting: async () => { context.publicUrl = "file:///project/notes/public/"; },
+  });
+  const file = "/project/notes/note.md";
+  const text = "![Logo](/logo.png)";
+  const first = await core.renderBlocks(text, file);
+  expect(first.blocks[0]?.html).toContain("file:///project/public/logo.png");
+  expect((await core.renderBlocks(text, file)).blocks[0]?.html).toContain("file:///project/notes/public/logo.png");
+  await core.renderBlocks(text, file);
+  expect(core.work.documentsParsed).toBe(2);
+});

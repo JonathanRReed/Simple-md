@@ -442,8 +442,8 @@ export function createRenderCore(services: RenderServices = {}) {
       for (const block of batch.blocks) blocks.push(block);
     }
     result = { ...result, blocks };
-    // The URL context is read again: discovering a project root during the render can change it.
-    last = { src, filePath, highlighted, isMdx, urls: urlState(filePath), result };
+    // A render that straddled a context change cannot be reused for the new context.
+    if (urls === urlState(filePath)) last = { src, filePath, highlighted, isMdx, urls, result };
     return { ...result, blocks: blocks.slice() };
   }
 
