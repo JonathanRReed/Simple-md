@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { DocumentSession } from "../src/main/document-session";
 import { decodeDocument, MAX_DOCUMENT_BYTES } from "../src/main/files";
 import { FlushWaiters } from "../src/main/flush-waiters";
-import { isDocumentText } from "../src/main/ipc-input";
-import { settleDocument } from "../src/main/lifecycle";
-import { isDocumentId, isRequestId, isRevisionId, makeDocumentId, makeRequestId } from "../src/shared/types";
-import type { FlushResult } from "../src/shared/types";
+import { ipcText, isDocumentText } from "../src/main/ipc-input";
+import { DocumentQueue, settleDocument } from "../src/main/lifecycle";
+import { isDocumentId, isRequestId, isRevisionId, makeDocumentId, makeRequestId, makeRevisionId } from "../src/shared/types";
+import type { DiskChange, FlushResult } from "../src/shared/types";
 
 const main = fs.readFileSync(path.resolve(import.meta.dir, "../src/main/main.ts"), "utf8");
 const at = (text: string, from = 0) => {
@@ -102,10 +103,7 @@ test("main owns the flush while wake is pending or its payload has not mounted",
   expect(host.dormant.has(doc.documentId)).toBe(false);
 });
 
-test("close and quit can settle a clean invalid UTF-8 buffer above the IPC edit limit", async () => {
-  const { text, readOnlyReason } = decodeDocument(Buffer.alloc(Math.floor(MAX_DOCUMENT_BYTES / 3) + 1, 0xff));
-  expect(isDocumentText(text)).toBe(false);
-  const doc = new DocumentSession(makeDocumentId(1), "/note.md", text, "read", readOnlyReason);
+async function settleEncodingReadOnly(doc: DocumentSession, text: string) {
   const host = { dormant: new Set(), rendererReady: true, win: { isDestroyed: () => false, webContents: { id: 1 } } };
   const flush = main.slice(at("const flushWaiters = "), at("/** Saves or discards"));
   const handler = main.slice(at('  on("smd:flush-response"'), at('  on("smd:dirty"'));
@@ -130,6 +128,50 @@ test("close and quit can settle a clean invalid UTF-8 buffer above the IPC edit 
     save: async () => { throw new Error("Cannot save a read-only buffer."); },
     choose: async () => { throw new Error("Clean buffers do not prompt."); },
   });
-  expect(settled).toBe(true);
-  expect(roundTrips).toBe(0);
+  return { settled, roundTrips };
+}
+
+test("close and quit can settle a clean invalid UTF-8 buffer above the IPC edit limit", async () => {
+  const { text, readOnlyReason } = decodeDocument(Buffer.alloc(Math.floor(MAX_DOCUMENT_BYTES / 3) + 1, 0xff));
+  expect(isDocumentText(text)).toBe(false);
+  const doc = new DocumentSession(makeDocumentId(1), "/note.md", text, "read", readOnlyReason);
+  expect(await settleEncodingReadOnly(doc, text)).toEqual({ settled: true, roundTrips: 0 });
+});
+
+test("a watched rewrite above the edit limit is adopted in main and can settle", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-watch-encoding-"));
+  const file = path.join(dir, "note.md");
+  const doc = new DocumentSession(makeDocumentId(1), file, "Original", "read");
+  let change: DiskChange | undefined;
+  try {
+    fs.writeFileSync(file, doc.text);
+    doc.watch(value => { change = value; }, () => ({ close() {}, follow() {} }));
+    await doc.checked();
+    fs.writeFileSync(file, Buffer.alloc(Math.floor(MAX_DOCUMENT_BYTES / 3) + 1, 0xff));
+    fs.utimesSync(file, 1, 1);
+    doc.revalidate();
+    await doc.checked();
+    if (change?.kind !== "text") throw new Error("Expected a disk text change.");
+    expect(isDocumentText(change.text)).toBe(false);
+
+    const source = main.slice(at('  handle("smd:accept-disk"'), at('  handle("smd:changes"'));
+    let accept!: (...args: unknown[]) => Promise<boolean>;
+    new Function("handle", "ipcText", "ipcDocument", "ipcSession", "documents", "isRequestId", "isRevisionId",
+      new Bun.Transpiler({ loader: "ts" }).transformSync(source))(
+      (_channel: string, callback: typeof accept) => { accept = callback; },
+      ipcText, () => doc.documentId, () => doc, new DocumentQueue(), isRequestId, isRevisionId,
+    );
+    const changeId = change.changeId ?? change.text;
+    const revision = makeRevisionId(1);
+    const accepted = await Promise.resolve().then(() => accept(changeId, doc.documentId, true, makeRevisionId(0))).catch(() => false);
+    expect(accepted).toBe(revision);
+    expect(doc.revisionId).toBe(revision);
+    expect(doc.text === change.text && doc.diskText === change.text).toBe(true);
+    expect(await settleEncodingReadOnly(doc, change.text)).toEqual({ settled: true, roundTrips: 0 });
+    expect(await accept(changeId, doc.documentId, true, makeRevisionId(0))).toBe(revision);
+    expect(await accept(changeId, doc.documentId, true, makeRevisionId(2))).toBe(false);
+  } finally {
+    doc.dispose();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

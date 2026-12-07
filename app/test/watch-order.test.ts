@@ -5,7 +5,7 @@ import path from "node:path";
 import { DocumentRegistry } from "../src/main/document-registry";
 import { PROBE, probeAction, type DocumentSession, type ProbeInput } from "../src/main/document-session";
 import { ENCODING_NOTICE, readDocument, watchDocument } from "../src/main/files";
-import type { DiskChange } from "../src/shared/types";
+import { makeRevisionId, type DiskChange } from "../src/shared/types";
 
 const dirs: string[] = [], registries: DocumentRegistry[] = [];
 const timing = { ...PROBE };
@@ -157,6 +157,29 @@ test("an emptied file and a half-written character are left to the settled look"
   writeOld(file, "");
   state.settled(); await doc.checked();
   expect(changes.at(-1)).toMatchObject({ kind: "text", text: "", readOnlyReason: undefined });
+});
+
+test("an encoding snapshot cannot replace local edits automatically or accept a newer write", async () => {
+  const { file, doc, changes, state } = await fixture();
+  doc.edit("My unsaved edit", makeRevisionId(1));
+  writeOld(file, Buffer.from([0xff]));
+  state.settled(); await doc.checked();
+  const first = changes.at(-1);
+  if (first?.kind !== "text" || first.changeId === undefined) throw new Error("Expected an encoding snapshot.");
+  expect(await doc.acceptDisk(first.changeId, true, doc.revisionId)).toBe(false);
+  expect(doc.text).toBe("My unsaved edit");
+  expect(doc.dirty).toBe(true);
+
+  writeOld(file, Buffer.from([0xff, 0xff]));
+  expect(await doc.acceptDisk(first.changeId, false, doc.revisionId)).toBe(false);
+  expect(doc.text).toBe("My unsaved edit");
+  const latest = changes.at(-1);
+  if (latest?.kind !== "text" || latest.changeId === undefined) throw new Error("Expected a newer encoding snapshot.");
+  expect(latest.changeId).not.toBe(first.changeId);
+  expect(await doc.acceptDisk(latest.changeId, false, doc.revisionId)).toBe(makeRevisionId(2));
+  expect(doc.text).toBe("\uFFFD\uFFFD");
+  expect(doc.dirty).toBe(false);
+  expect(fs.readFileSync(file)).toEqual(Buffer.from([0xff, 0xff]));
 });
 
 test("rapid rewrites end on the final text and never report a text that was not written", async () => {

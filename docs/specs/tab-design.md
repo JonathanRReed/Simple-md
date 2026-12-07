@@ -84,7 +84,7 @@ The GUI run must also physically drag empty titlebar space and the trailing grab
 
 ## Incoming changes and first saves
 
-Close and Quit use the main process's buffer for clean encoding-read-only documents. The decoded text can exceed the renderer's edit limit.
+Close and Quit use the main process's buffer for clean encoding-read-only documents. A watched rewrite to invalid UTF-8 is accepted by its snapshot ID, including when the decoded text exceeds the renderer's edit limit. A dirty buffer still requires an explicit choice.
 
 A window remembers reading positions for its 24 most recently closed files. Reopen Closed Tab and ordinary opens can restore the block and its offset. Explicit line and heading requests take priority. Positions live in the renderer and are never saved to disk.
 

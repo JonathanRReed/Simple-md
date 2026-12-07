@@ -22,7 +22,7 @@ import type { MdxResult, RenderedBlocks } from "../shared/render-core.js";
 import { moveReadFind } from "./ui.js";
 import { inputHistory } from "./text-focus.js";
 import { mountRenderedHtml, updateFragments, appendFragments, fragmentTarget, prepareReadImages } from "./author-html.js";
-import { makeDocumentId, makeRevisionId, type DiskChange, type DocumentId, type PaneId, type RevisionId, type Command, DEFAULT_SETTINGS, PROSE_COUNT_MAX_CHARS, type DocPayload, type EditMode, type ViewMode, type RenderedBlock, type Settings, type SaveResult } from "../shared/types.js";
+import { makeDocumentId, makeRevisionId, type DiskChange, type DocumentId, type PaneId, type RevisionId, type Command, DEFAULT_SETTINGS, ENCODING_NOTICE, PROSE_COUNT_MAX_CHARS, type DocPayload, type EditMode, type ViewMode, type RenderedBlock, type Settings, type SaveResult } from "../shared/types.js";
 import { bridge } from "./api.js";
 import { destroyDiagrams, prepareFailedMath, renderDiagrams } from "./diagrams.js";
 import { previewDelay } from "./preview-delay.js";
@@ -321,11 +321,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   let doc = createDocumentState();
   let pane = createPaneState(paneId, makeDocumentId(0));
 
-  function changedText(text: string): void {
+  function changedText(text: string, acceptedRevision?: RevisionId): void {
     if (pane.view === "read" && text !== doc.savedText) doc.firstAutosave.confirm();
-    doc.revisionId = makeRevisionId(doc.revisionId + 1);
+    doc.revisionId = acceptedRevision ?? makeRevisionId(doc.revisionId + 1);
     root.dataset.revisionId = String(doc.revisionId);
-    simplemd.edit(text, pane.documentId, doc.revisionId);
+    if (acceptedRevision === undefined) simplemd.edit(text, pane.documentId, doc.revisionId);
     visibleRevision = undefined;
     invalidateExport();
     if (highlights.kind) scheduleChanges();
@@ -655,7 +655,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           targetPane.readPending = null;
           const top = request.keepScroll ? readScroll.scrollTop : undefined;
           try {
-            const result = await simplemd.renderBlocks(request.text, request.id, request.revisionId);
+            const result = await simplemd.renderBlocks(state.readOnlyReason === ENCODING_NOTICE ? undefined : request.text, request.id, request.revisionId);
             if (request.seq !== targetPane.readRenderSeq || disposed || request.id !== activeDocumentId() || request.revisionId !== state.revisionId) continue;
             // Keep the passage under the top edge where it is, even when text above it changed.
             const hold = request.keepScroll && !readRestoreAnchor ? holdReadingPosition(docEl, readScroll) : undefined;
@@ -693,13 +693,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           try {
             const source = targetPane.editor.getText();
             const started = performance.now();
+            const input = state.readOnlyReason === ENCODING_NOTICE ? undefined : source;
             if (pane.mode !== "split") {
-              const result = await simplemd.mdxRanges(source, id, revisionId);
+              const result = await simplemd.mdxRanges(input, id, revisionId);
               if (disposed || seq !== targetPane.previewRenderSeq || id !== activeDocumentId() || revisionId !== state.revisionId || targetPane.view !== "edit" || targetPane.editor?.getText() !== source) continue;
               state.mdx = result;
               targetPane.editor.setMdx(source, result);
             } else {
-              const result = await simplemd.renderBlocks(source, id, revisionId);
+              const result = await simplemd.renderBlocks(input, id, revisionId);
               if (disposed || seq !== targetPane.previewRenderSeq || id !== activeDocumentId() || revisionId !== state.revisionId || targetPane.view !== "edit" || targetPane.editor?.getText() !== source) continue;
               mountBlocks(previewEl, acceptRender(result, source));
             }
@@ -1229,7 +1230,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     pane.autosaveTimer = window.setTimeout(() => void saveNow(false, true), 900);
   }
 
-  function applyDiskText(text: string): void {
+  function applyDiskText(text: string, acceptedRevision?: RevisionId): void {
     if (text !== currentText()) {
       retainedEditor = undefined;
       retainedReadBlocks = [];
@@ -1244,7 +1245,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     doc.readText = text;
     doc.dirty = false;
     simplemd.setDirty(false, pane.documentId);
-    changedText(text);
+    changedText(text, acceptedRevision);
     pane.editor?.setText(text);
     if (pane.view === "read") void renderRead(text, true);
     else if (pane.mode === "split" || isMdx()) void renderPreview();
@@ -1298,16 +1299,18 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       doc.diskConflict = true;
       clearTimeout(pane.autosaveTimer);
       pane.editor?.setEditable(false);
-      const reload = async () => {
-        if (!(await simplemd.acceptDisk(text, id)) || id !== pane.documentId || seq !== doc.diskSeq) return;
+      const reload = async (automatic = false) => {
+        const accepted = change.changeId === undefined ? await simplemd.acceptDisk(text, id)
+          : await simplemd.acceptDisk(change.changeId, id, automatic, doc.revisionId);
+        if (!accepted || disposed || id !== pane.documentId || seq !== doc.diskSeq) return;
         pendingDisk = undefined;
         doc.unavailableReason = undefined;
         doc.diskConflict = false;
-        applyDiskText(text);
+        applyDiskText(text, typeof accepted === "number" ? accepted : undefined);
         showBanner(reason, []);
       };
-      if (doc.dirty || change.message) showBanner(change.message ? `${reason} ${change.message}` : reason, [{ label: "Reload", run: reload }, saveCopy]);
-      else void reload();
+      if (doc.dirty || change.message) showBanner(change.message ? `${reason} ${change.message}` : reason, [{ label: "Reload", run: () => reload() }, saveCopy]);
+      else void reload(true);
       updateChrome();
       return;
     }

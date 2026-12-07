@@ -31,7 +31,7 @@ export interface Bridge {
   documentReady(documentId: DocumentId): void;
   edit(text: string, documentId: DocumentId, revisionId: RevisionId): void;
   editing(documentId: DocumentId): void;
-  acceptDisk(text: string, documentId: DocumentId, automatic?: boolean): Promise<boolean>;
+  acceptDisk(value: string | number, documentId: DocumentId, automatic?: boolean, revision?: RevisionId): Promise<boolean | RevisionId>;
   changes(documentId: DocumentId, revisionId: RevisionId): Promise<HighlightState>;
   markSeen(documentId: DocumentId, revisionId: RevisionId, watchOnly?: boolean): Promise<boolean>;
   gitStatus(documentId: DocumentId): Promise<GitChangesStatus>;
@@ -44,9 +44,9 @@ export interface Bridge {
   flushResponse(id: RequestId, result: FlushResult): void;
   setDirty(dirty: boolean, documentId: DocumentId): void;
   printReady(error?: string): void;
-  mdxRanges(text: string, documentId: DocumentId, revisionId: RevisionId): Promise<import("../shared/render-core.js").MdxResult>;
+  mdxRanges(text: string | undefined, documentId: DocumentId, revisionId: RevisionId): Promise<import("../shared/render-core.js").MdxResult>;
   nextBlocks(stream: number, documentId: DocumentId): Promise<import("../shared/block-update.js").BlockUpdate>;
-  renderBlocks(text: string, documentId: DocumentId, revisionId: RevisionId): Promise<import("../shared/render-core.js").RenderedBlocks>;
+  renderBlocks(text: string | undefined, documentId: DocumentId, revisionId: RevisionId): Promise<import("../shared/render-core.js").RenderedBlocks>;
   renderFragment(text: string, documentId: DocumentId, revisionId: RevisionId): Promise<RenderedHtml>;
   save(text: string, forceDialog: boolean, documentId: DocumentId, recreate?: boolean): Promise<SaveResult | null>;
   saveCopy(text: string, documentId: DocumentId): Promise<string | null>;

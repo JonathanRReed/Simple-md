@@ -1346,9 +1346,9 @@ function registerIpc(): void {
     return nextBlocks(stream, { sender: context().win.webContents.id, documentId: doc.documentId, revisionId: doc.revisionId });
   });
   handle("smd:render-blocks", async (value, id, revision, known) => {
-    const text = ipcText(value);
     const doc = ipcSession(id);
     const revisionId = ipcRevision(doc, revision);
+    const text = value === undefined && doc.encoding === "unsupported" ? doc.text : ipcText(value);
     if (doc.text !== text) throw new Error("Render source does not match the document revision.");
     const out = await doc.render(revisionId, async () => {
       const result = await renderBlocks(text, doc.path, isMdxDocument(doc));
@@ -1359,9 +1359,9 @@ function registerIpc(): void {
     return documentDelta(doc.documentId, out, known !== true);
   });
   handle("smd:mdx-ranges", async (value, id, revision) => {
-    const text = ipcText(value);
     const doc = ipcSession(id);
     const revisionId = ipcRevision(doc, revision);
+    const text = value === undefined && doc.encoding === "unsupported" ? doc.text : ipcText(value);
     if (doc.text !== text) throw new Error("Render source does not match the document revision.");
     const out = await doc.render(revisionId, () => mdxRanges(text));
     trace("mdx-ranges-done");
@@ -1378,9 +1378,12 @@ function registerIpc(): void {
     const documentId = ipcDocument(id);
     return documents.run(() => saveText(text, forceDialog, documentId, context(), recreate));
   });
-  handle("smd:accept-disk", (value, id, automatic) => {
-    const text = ipcText(value);
+  handle("smd:accept-disk", (value, id, automatic, revision) => {
     const documentId = ipcDocument(id);
+    if (isRequestId(value) && isRevisionId(revision)) {
+      return documents.run(() => ipcSession(documentId).acceptDisk(value, automatic === true, revision));
+    }
+    const text = ipcText(value);
     return documents.run(() => ipcSession(documentId).acceptDisk(text, automatic === true));
   });
   handle("smd:changes", async (id, revision) => {

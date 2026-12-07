@@ -1,3 +1,4 @@
+import { ENCODING_NOTICE } from "../shared/types.js";
 import fs from "node:fs";
 import { syncDirectory } from "./sync-directory.js";
 import { siblingPath } from "./sibling-path.js";
@@ -14,7 +15,7 @@ export class FileConflictError extends Error {
   }
 }
 
-export const ENCODING_NOTICE = "Not a UTF-8 text file. Read only.";
+export { ENCODING_NOTICE };
 
 export class FileEncodingError extends Error {
   constructor() { super(ENCODING_NOTICE); }

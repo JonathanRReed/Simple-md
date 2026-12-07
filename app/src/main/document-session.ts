@@ -85,7 +85,8 @@ export class DocumentSession {
   private onDiskChanged: ((change: DiskChange) => void) | undefined;
   private recoveryNotice: string | undefined;
   /** The disk change the renderer was told about and has not accepted yet. */
-  private reported: { text: string; readOnlyReason?: string; message?: string; signature?: string } | undefined;
+  private reported: { text: string; readOnlyReason?: string; message?: string; signature?: string; changeId?: number; acceptedRevision?: RevisionId } | undefined;
+  private diskChangeId = 0;
   private saving = 0;
 
   constructor(
@@ -292,9 +293,10 @@ export class DocumentSession {
     this.conflict = true;
     // One write is reported once: the renderer already holds exactly this.
     if (this.reported?.text === text && this.reported.readOnlyReason === readOnlyReason && this.reported.message === message) { this.reported.signature = signature; return; }
-    this.reported = { text, readOnlyReason, message, signature };
+    const changeId = readOnlyReason === ENCODING_NOTICE ? ++this.diskChangeId : undefined;
+    this.reported = { text, readOnlyReason, message, signature, changeId };
     this.lastReport = Date.now();
-    this.onDiskChanged?.({ kind: "text", text, readOnlyReason, message });
+    this.onDiskChanged?.({ kind: "text", text, readOnlyReason, message, ...(changeId === undefined ? {} : { changeId }) });
   }
 
   private unavailable(error: unknown): void {
@@ -316,16 +318,27 @@ export class DocumentSession {
     this.baseline = { kind: "head", text }; this.baselineGeneration++;
   }
 
-  async acceptDisk(text: string, highlight = false): Promise<boolean> {
-    if (!this.path) return false;
+  async acceptDisk(value: string | number, highlight = false, revision?: RevisionId): Promise<boolean | RevisionId> {
+    const file = this.path;
+    if (!file || this.disposed) return false;
     const held = this.reported;
+    const byId = typeof value === "number";
+    if (byId) {
+      if (held?.changeId !== value) return false;
+      // A pane can unmount during acceptance and retry the same snapshot on its next mount.
+      if (!this.conflict && held.acceptedRevision === this.revisionId &&
+          (revision === this.revisionId || revision === this.revisionId - 1)) return this.revisionId;
+      if (revision !== this.revisionId || (highlight && this.dirty)) return false;
+    }
+    const text = byId ? held!.text : value;
     // The watcher already read these bytes. When stat proves the file is unchanged since, they need no second read.
-    const latest = held?.text === text && await unchangedSince(this.path, held.signature) ? held : await readDocument(this.path).catch((err: unknown) => {
+    const latest = held?.text === text && await unchangedSince(file, held.signature) ? held : await readDocument(file).catch((err: unknown) => {
       if (err instanceof Error && "code" in err && err.code === "ENOENT") return null;
       throw err;
     });
-    if (!latest) return false;
-    if (latest.text !== text) {
+    if (!latest || this.path !== file || this.disposed) return false;
+    if (byId && (this.reported !== held || revision !== this.revisionId || (highlight && this.dirty))) return false;
+    if (latest.text !== text || (byId && latest.readOnlyReason !== ENCODING_NOTICE)) {
       // Never leave the renderer holding a change it cannot accept: hand it what the disk has now.
       this.report(latest.text, latest.readOnlyReason, latest.signature);
       return false;
@@ -341,6 +354,12 @@ export class DocumentSession {
     this.unavailableReason = undefined;
     this.conflict = false;
     this.readOnlyReason = latest.readOnlyReason;
+    if (byId) {
+      this.edit(text, makeRevisionId(this.revisionId + 1));
+      held!.acceptedRevision = this.revisionId;
+      this.reported = held;
+      return this.revisionId;
+    }
     return true;
   }
 
