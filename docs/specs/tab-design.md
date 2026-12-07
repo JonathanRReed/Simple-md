@@ -76,6 +76,8 @@ The GUI run must also physically drag empty titlebar space and the trailing grab
 
 Close and Quit use the main process's buffer for clean encoding-read-only documents. The decoded text can exceed the renderer's edit limit.
 
+On reload, a scrolled Read view keeps the same rendered passage at its top edge. It can follow a passage that moved to another block position when there is one matching copy. If the passage has no clear match, the view tries its neighbors.
+
 The conflict banner offers View incoming changes alongside Reload, Keep mine and Save mine as. The comparison shows local and incoming disk text in read-only columns with synchronized scrolling. Closing it leaves the conflict unresolved. New disk notifications close the old comparison so it cannot present stale incoming text.
 
 A file opened in Read waits for a deliberate edit before its first autosave. Twelve changed characters, a second edit burst after at least 1.5 seconds, or an explicit Save releases the guard. Tiny edits remain marked Edited, survive tab switches and get the standard save prompt on close. Files opened for editing retain normal autosave. This avoids adding a toast to every first save and also covers closing before the autosave timer runs.
