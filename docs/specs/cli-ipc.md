@@ -24,7 +24,7 @@ A small Rust `simplemd` executable. On a warm start it connects to the running a
 | `simplemd --wait file.md` | Hold a waiter token on the document ID. Saving does not end the wait. Closing the tab, or a confirmed discard, does. A cancelled close keeps waiting. The app staying in the tray does not block completion. Save As and Rename or Move keep the token. With several files, one caller waits until all its document tokens complete. Several callers can wait on one document. App or IPC failure exits nonzero. |
 | `simplemd --wait -` | Like the above, for an unsaved stdin document. Saving needs an explicit destination. |
 | `simplemd export file.md --format html -o out.html` | Shares the export pipeline without a visible editor. Atomic output write. Explicit overwrite policy. Logs go to stderr. |
-| `simplemd export file.md --format pdf -o out.pdf` | Uses Electron's print pipeline in a hidden export job that never swaps the user's active document. Exits once the PDF is written. |
+| `simplemd export file.md --format pdf -o out.pdf` | Uses Electron's print pipeline in a hidden export job that never swaps the user's active document. Exits once the PDF is written. If images are still loading after two seconds, exits with an error and leaves the destination untouched. |
 
 Exit codes: 0 success, 1 operational failure, 2 usage error. A Ctrl-C in the waiting terminal is not document completion.
 

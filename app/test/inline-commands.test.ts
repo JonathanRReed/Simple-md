@@ -79,8 +79,13 @@ test("Code picks a fence longer than any backtick run inside and toggles back", 
     const once = applied(text, "code", 0, text.length);
     expect(once.text).toBe(expected);
     expect(once.selected).toBe(text);
-    if (!text.startsWith("`") && !text.startsWith(" ")) expect(exactText(once.state.update(inlineTransaction(once.state, "code")!).state)).toBe(text);
+    const twice = once.state.update(inlineTransaction(once.state, "code")!).state;
+    expect(exactText(twice)).toBe(text);
+    expect(twice.sliceDoc(twice.selection.main.from, twice.selection.main.to)).toBe(text);
   }
+  const long = "`".repeat(10) + " edge";
+  const once = applied("Before " + long + " after", "code", 7, 7 + long.length);
+  expect(exactText(once.state.update(inlineTransaction(once.state, "code")!).state)).toBe("Before " + long + " after");
   expect(applied("``a`b``", "code", 0, 7).text).toBe("a`b");
   expect(applied("", "code", 0, 0).text).toBe("``");
   expect(applied("``", "code", 1, 1).text).toBe("");

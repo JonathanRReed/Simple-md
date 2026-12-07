@@ -94,12 +94,28 @@ test("plain-delimited TeX preserves escaped currency symbols", async () => {
   expect(await html(String.raw`<code>$\sqrt{\$4}$</code>`)).toContain("<code>$\\sqrt{$4}$</code>");
 });
 
+test("escaped-dollar math cannot consume a Markdown link or code span", async () => {
+  const link = await html(String.raw`[$5](https://example.com/?price=\$5)$`);
+  expect(link).toContain('<a href="https://example.com/?price=$5">$5</a>$');
+  const code = await html(String.raw`$5 and ` + "`a\\$b`" + "$");
+  expect(code).toContain('$5 and <code dir="ltr">a\\$b</code>$');
+  expect(await html(String.raw`$5 and $10 or \$4.`)).toBe('<p dir="auto">$5 and $10 or $4.</p>\n');
+});
+
 test("bare URLs retain query entities and leave closing quotes outside the anchor", async () => {
   for (const entity of ["&amp;", "&#38;", "&#x26;"]) {
     const result = await html(`See https://example.com/?first=1${entity}second=2" now.`);
     expect(result).toContain('<a href="https://example.com/?first=1&amp;second=2">https://example.com/?first=1&amp;second=2</a>&quot; now.');
   }
   expect(await html('See https://example.com/docs" now.')).toContain('href="https://example.com/docs">https://example.com/docs</a>&quot; now.');
+});
+
+test("an encoded equals sign stays in a bare URL query", async () => {
+  for (const entity of ["&#61;", "&#x3D;", "&equals;"]) {
+    const result = await html(`See https://example.com/?a${entity}1&amp;b=2&quot; now.`);
+    expect(result).toContain('<a href="https://example.com/?a=1&amp;b=2">https://example.com/?a=1&amp;b=2</a>&quot; now.');
+  }
+  expect(await html("https://example.com&#61; text")).toContain('<a href="https://example.com">https://example.com</a>= text');
 });
 
 test("an unsupported XMPP address stays literal", async () => {
@@ -127,6 +143,16 @@ test("a heading with the footnote label text keeps a distinct fragment", async (
   expect(label).toBeDefined();
   expect(label).not.toBe("user-content-footnote-label");
   expect(result).toContain(`aria-describedby="${label}"`);
+});
+
+test("warm footnote blocks use the current document's label ID", async () => {
+  const text = "Annotated sentence[^warm].\n\n[^warm]: Warm render.";
+  const before = await html(text);
+  expect(before).toContain('aria-describedby="user-content-footnote-label"');
+  const after = await html("# Footnote label\n\n" + text);
+  expect(after).toContain('aria-describedby="user-content-footnote-label-1"');
+  expect(after).toContain('id="user-content-footnote-label-1">Footnotes</h2>');
+  expect(await html(text)).toBe(before);
 });
 
 test("a math fence with extra info retains its ordinary code controls", async () => {

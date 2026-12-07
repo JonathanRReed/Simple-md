@@ -27,13 +27,17 @@ export async function runBatch(input: Input) {
 
   let next: RenderedBlock[] = input.blocks;
   let renders = 0;
-  let updates: BlockUpdate[] = [];
+  let updates: (BlockUpdate | Error)[] = [];
   Object.assign(window, { simplemd: {
     writingContext() {}, proseCounts: async () => ({ document: { words: 0, characters: 0 }, minutes: 1 }), menuCommands: async () => [], invokeMenu: async () => {},
     perfMarker() {}, documentReady() {}, paneMode() {}, releaseView() {}, editing() {}, setDirty() {}, edit() {},
     changes: async () => ({ kind: null, generation: 0, changes: { changed: [], deleted: [] } }), headChanges: async () => ({ available: false, active: false }),
     renderBlocks: async () => { renders++; return { title: "Work", blocks: next }; },
-    nextBlocks: async () => copy(updates.shift() ?? { kind: "done", complete: true }),
+    nextBlocks: async () => {
+      const update = updates.shift();
+      if (update instanceof Error) throw update;
+      return copy(update ?? { kind: "done", complete: true });
+    },
     relativePath: async () => null, readFindText: async () => "", writeFindText: async () => {}, acceptDisk: async () => true,
   } });
 
@@ -146,12 +150,23 @@ export async function runBatch(input: Input) {
   for (let i = 0; i < 100 && Math.abs(restoredTop - savedTop) >= 4; i++) { await new Promise(resolve => setTimeout(resolve, 20)); restoredTop = top(); }
   const anchor = { scrolled: readScroll.scrollTop > 1000, drift: Math.round(Math.abs(restoredTop - savedTop)), forcedVisible: [...docEl.querySelectorAll<HTMLElement>(":scope > .block")].filter(block => block.style.contentVisibility).length };
 
+  // A replacement stream or a stopped worker leaves only the readable prefix.
+  const recovered: boolean[] = [];
+  next = input.links;
+  for (const lost of [{ kind: "done" } as const, new Error("Render worker exited")]) {
+    updates = [lost];
+    const beforeRecovery = renders;
+    await returned.load({ ...payload, documentId: makeDocumentId(++documents), text: input.text, blocks: input.links.slice(0, 1), stream: 1 });
+    for (let i = 0; i < 8; i++) await frame();
+    recovered.push(renders === beforeRecovery + 1 && root.dataset.renderComplete === payload.path && html() === linksAtOnce);
+  }
+
   mutations.disconnect();
   Element.prototype.querySelectorAll = elementQuery; DocumentFragment.prototype.querySelectorAll = fragmentQuery; window.IntersectionObserver = Observer;
   return {
     blocks: input.blocks.length, batches: input.batches.length, open, edit, insert, streamHalf, streamFull, diagrams, keptNodes,
     mounted, insertedHtml, streamed, lines, items, uniqueIds: ids.length === new Set(ids).size, ids: ids.length,
-    boxes: boxes.length, labelled, focusable, linksAtOnce, linksStreamed, linkIds, anchor,
+    boxes: boxes.length, labelled, focusable, linksAtOnce, linksStreamed, linkIds, anchor, recovered,
   };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

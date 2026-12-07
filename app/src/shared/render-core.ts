@@ -5,7 +5,7 @@ import type { Token } from "markdown-it";
 import { createMarkdownParser } from "./markdown-parser.js";
 import { FOOTNOTE_LABEL_ID } from "./github-extensions.js";
 import { prepareMath } from "./github-math.js";
-import { BLOCKED_LINK_TITLE, resolveAuthorUrl, type UrlContext } from "./url-resolver.js";
+import { BLOCKED_LINK_TITLE, documentRenderDirectory, resolveAuthorUrl, type UrlContext } from "./url-resolver.js";
 import { type RenderedHtml, type RenderNode } from "./render-tree.js";
 import GithubSlugger from "github-slugger";
 import { documentTitle, splitFrontmatter } from "./document-title.js";
@@ -221,7 +221,7 @@ export function createRenderCore(services: RenderServices = {}) {
     visit(state.tokens);
   });
 
-  type RenderEnv = { urls: UrlContext; baseDir?: string; mdxNodes?: Map<string, RenderNode> } & Record<PropertyKey, unknown>;
+  type RenderEnv = { urls: UrlContext; baseDir?: string; footnoteLabelId?: string; mdxNodes?: Map<string, RenderNode> } & Record<PropertyKey, unknown>;
 
   const hash = services.hash ?? defaultHash;
   const byteLength = services.byteLength ?? utf8ByteLength;
@@ -307,7 +307,7 @@ export function createRenderCore(services: RenderServices = {}) {
     const ranges = isMdx ? await cachedMdxRanges(src) : undefined;
     services.mark?.("mdx-parse-end");
     const mdx: MdxResult | undefined = ranges ? { ranges: [...ranges], error: ranges.error } : undefined;
-    const baseDir = filePath ? filePath.replace(/[/\\][^/\\]*$/, "") : undefined;
+    const baseDir = documentRenderDirectory(filePath);
     const env: RenderEnv = { baseDir, urls: services.urls?.(baseDir, false) ?? {} };
     let text = body;
     let sourceLine = (line: number) => line;
@@ -366,7 +366,10 @@ export function createRenderCore(services: RenderServices = {}) {
       blocks.push({ key: "fm" + hash(raw), fingerprint: hash(html + urlsJson), html, urls: env.urls, sourceRange: [0, offset] });
     }
     for (const group of balancedGroups) {
-      const key = hash(JSON.stringify(tokenState(group)) + (hasAuthor(group) ? urlsJson : ""));
+      const footnoteLabel = env.footnoteLabelId !== FOOTNOTE_LABEL_ID && group.some(token =>
+        token.type === "footnote_block_open" || token.children?.some(child => child.type === "footnote_ref"))
+        ? env.footnoteLabelId ?? "" : "";
+      const key = hash(JSON.stringify(tokenState(group)) + (hasAuthor(group) ? urlsJson : "") + footnoteLabel);
       // Only a fence renders differently with highlighting on. Every other block is shared
       // between the readable pass and the highlighted pass of the same document.
       const cacheKey = group.some((token) => token.type === "fence") ? `${highlighted ? "highlight" : "plain"}:${key}` : key;
@@ -426,7 +429,7 @@ export function createRenderCore(services: RenderServices = {}) {
   // is returned as it is when the source, the mode and the URL context are all the same.
   let last: { src: string; filePath: string | null; highlighted: boolean; isMdx: boolean; urls: string; result: RenderedBlocks } | undefined;
   const urlState = (filePath: string | null) => {
-    const baseDir = filePath ? filePath.replace(/[/\\][^/\\]*$/, "") : undefined;
+    const baseDir = documentRenderDirectory(filePath);
     return JSON.stringify([services.urls?.(baseDir, false) ?? {}, services.urls?.(baseDir, true) ?? {}]);
   };
 
@@ -442,8 +445,8 @@ export function createRenderCore(services: RenderServices = {}) {
       for (const block of batch.blocks) blocks.push(block);
     }
     result = { ...result, blocks };
-    // The URL context is read again: discovering a project root during the render can change it.
-    last = { src, filePath, highlighted, isMdx, urls: urlState(filePath), result };
+    // A render that straddled a context change cannot be reused for the new context.
+    if (urls === urlState(filePath)) last = { src, filePath, highlighted, isMdx, urls, result };
     return { ...result, blocks: blocks.slice() };
   }
 

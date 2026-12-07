@@ -598,6 +598,13 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     });
   }
 
+  function finishRead(id: DocumentId): void {
+    const displayPath = doc.meta.logicalPath ?? doc.meta.path ?? "";
+    simplemd.perfMarker(id, "fully-highlighted");
+    root.dataset.fullyHighlighted = displayPath;
+    root.dataset.renderComplete = displayPath;
+  }
+
   async function appendStream(payload: DocPayload, id: DocumentId): Promise<void> {
     const stream = payload.stream;
     if (stream === undefined) return;
@@ -607,16 +614,19 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     // The payload's own list is never changed. Once an update has made a new list, later batches are added to it.
     let own = false;
     const seq = targetPane.readRenderSeq;
-    const live = () => pane === targetPane && id === targetPane.documentId && seq === targetPane.readRenderSeq && targetPane.view === "read";
+    const live = () => !disposed && pane === targetPane && id === targetPane.documentId &&
+      seq === targetPane.readRenderSeq && state.revisionId === payload.revisionId && targetPane.view === "read";
     try {
       while (live()) {
-        const update = await simplemd.nextBlocks(stream, id);
+        const update = await simplemd.nextBlocks(stream, id).catch(() => ({ kind: "done" } as const));
         if (!live()) return;
         if (update.kind === "done") {
+          if (!("complete" in update) || !update.complete) {
+            await renderRead(state.readText, true);
+            return;
+          }
           if (!payload.mdx?.error) state.lastGoodBlocks = blocks;
-          simplemd.perfMarker(id, "fully-highlighted");
-          root.dataset.fullyHighlighted = payload.logicalPath ?? payload.path ?? "";
-          root.dataset.renderComplete = payload.logicalPath ?? payload.path ?? "";
+          finishRead(id);
           return;
         }
         if (own && update.kind === "append") for (const block of update.blocks) blocks.push(block);
@@ -650,6 +660,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
             if (readRestoreAnchor) restoreBlockAnchor(docEl, readScroll, readRestoreAnchor);
             else if (!hold?.() && top !== undefined) readScroll.scrollTop = top;
             updateHint();
+            if (!root.dataset.renderComplete) finishRead(request.id);
           } catch {
             if (request.seq === targetPane.readRenderSeq && request.id === activeDocumentId() && request.revisionId === state.revisionId) toast("Couldn't render this note.");
           }
@@ -1066,7 +1077,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (!retained) {
       doc.readOnlyReason = payload.readOnlyReason;
       doc.mdx = payload.mdx;
-      doc.lastGoodBlocks = payload.mdx?.error || !payload.blocks.length ? null : payload.blocks;
+      doc.lastGoodBlocks = payload.stream !== undefined || payload.mdx?.error || !payload.blocks.length ? null : payload.blocks;
       doc.meta = { path: payload.path, logicalPath: payload.logicalPath, name: payload.name, baseUrl: payload.baseUrl };
     }
     const displayPath = doc.meta.logicalPath ?? doc.meta.path ?? "";
@@ -1114,9 +1125,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const pendingRead = retained && !sourceEdit && !doc.lastGoodBlocks;
     if (pendingRead) void renderRead(doc.readText, false).then(() => {
       if (disposed || pane !== owner || id !== pane.documentId) return;
-      root.dataset.renderComplete = displayPath;
-      root.dataset.fullyHighlighted = displayPath;
-      simplemd.perfMarker(id, "fully-highlighted");
       resyncPreview();
     });
     if (disposed || pane !== owner || id !== pane.documentId) return;

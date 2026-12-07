@@ -15,12 +15,13 @@ export function githubAutolinks(md: MarkdownIt): void {
         if (token.type === "link_close") linkDepth--;
         if (token.type === "html_inline" && /^<\/?(?:a|code|pre)\b/i.test(token.content)) literalDepth += token.content.startsWith("</") ? -1 : 1;
         if (linkDepth || literalDepth || token.type !== "text") { result.push(token); continue; }
-        // Ampersand entities split markdown-it text tokens even inside URL queries.
+        // Markdown entities split text tokens even inside URL queries.
         const parts = [token.content];
         while (block.children[i + 1]?.type === "text_special" && block.children[i + 1]?.info === "entity" &&
-          block.children[i + 1]?.content === "&" && block.children[i + 2]?.type === "text" &&
-          /^[^\s<>"']/.test(block.children[i + 2]!.content)) {
-          parts.push("&", block.children[i + 2]!.content);
+          block.children[i + 2]?.type === "text" && /^[^\s<>"']/.test(block.children[i + 2]!.content)) {
+          const entity = block.children[i + 1]!.content;
+          if (entity !== "&" && (entity !== "=" || !/(?:https?:\/\/|www\.)[^\s<>"']*\?[^\s<>"']*$/i.test(token.content))) break;
+          parts.push(entity, block.children[i + 2]!.content);
           i += 2;
         }
         const content = parts.join("");

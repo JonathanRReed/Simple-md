@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { destinationState } from "../src/main/file-actions";
 import { DocumentRegistry } from "../src/main/document-registry";
 import { ENCODING_NOTICE, readDocument } from "../src/main/files";
 import { makeRevisionId } from "../src/shared/types";
@@ -29,6 +30,31 @@ test("registry retains independent sessions and never reuses a removed identity"
   expect(docs.get(a.documentId)).toBeUndefined();
   expect(docs.get(b.documentId)).toBe(b);
   expect(docs.create(null, "C").documentId).not.toBe(a.documentId);
+});
+
+test("retired render paths are released after replacement, Save As, and Move", async () => {
+  const released: (string | null)[] = [];
+  const docs = new DocumentRegistry(undefined, file => released.push(file));
+  registries.push(docs);
+  const dir = await directory();
+  const old = path.join(dir, "old.md");
+  const original = path.join(dir, "original.md");
+  const copy = path.join(dir, "copy.md");
+  const moved = path.join(dir, "moved.md");
+  const replaced = docs.create(old, "old");
+  const samePath = docs.create(old, "old");
+  const doc = docs.create(original, "body");
+
+  docs.remove(replaced.documentId);
+  expect(released).toEqual([]);
+  docs.remove(samePath.documentId);
+  expect(released).toEqual([old]);
+  await doc.save(copy, doc.revisionId, true);
+  expect(released).toEqual([old, original]);
+  await doc.move(moved, await destinationState(moved));
+  expect(released).toEqual([old, original, copy]);
+  docs.remove(doc.documentId);
+  expect(released).toEqual([old, original, copy, moved]);
 });
 
 test("an old render reply after a newer edit cannot replace the current preview", async () => {

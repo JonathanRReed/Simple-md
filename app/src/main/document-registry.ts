@@ -7,7 +7,10 @@ export class DocumentRegistry {
   private readonly sessions = new Map<DocumentId, DocumentSession>();
   private nextId = 0;
   private revalidation: ReturnType<typeof setTimeout> | undefined;
-  constructor(private readonly removed?: (id: DocumentId) => void) {}
+  constructor(
+    private readonly removed?: (id: DocumentId) => void,
+    private readonly releaseRender?: (file: string | null) => void,
+  ) {}
 
   create(file: string | null, text: string, intent: OpenIntent = "edit", reason?: string): DocumentSession {
     const session = new DocumentSession(makeDocumentId(this.nextId++), file, text, intent, reason);
@@ -17,6 +20,7 @@ export class DocumentRegistry {
       this.revalidation = setTimeout(() => this.revalidate(), 100);
       this.revalidation.unref?.();
     };
+    session.onPathChanged = previous => this.releaseUnusedRender(previous);
     this.sessions.set(session.documentId, session);
     return session;
   }
@@ -29,6 +33,16 @@ export class DocumentRegistry {
   }
   /** Looks at every open file again: one stat each unless a file changed. Lost events and volumes that send none heal here. */
   revalidate(): void { for (const session of this.sessions.values()) session.revalidate(); }
-  remove(id: DocumentId): void { this.sessions.get(id)?.dispose(); this.sessions.delete(id); this.removed?.(id); }
+  remove(id: DocumentId): void {
+    const session = this.sessions.get(id);
+    session?.dispose();
+    this.sessions.delete(id);
+    this.removed?.(id);
+    if (session) this.releaseUnusedRender(session.path);
+  }
+  private releaseUnusedRender(file: string | null): void {
+    for (const session of this.sessions.values()) if (session.path === file) return;
+    this.releaseRender?.(file);
+  }
   dispose(): void { clearTimeout(this.revalidation); for (const session of this.sessions.values()) session.dispose(); this.sessions.clear(); }
 }

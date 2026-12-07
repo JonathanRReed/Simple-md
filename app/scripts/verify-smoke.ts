@@ -558,6 +558,37 @@ await test("document-resource-remote", async () => {
   } finally { server.stop(true); }
 });
 
+await test("pdf-image-timeout", async () => {
+  const name = "pdf-image-timeout";
+  let requests = 0;
+  let respond!: () => void;
+  const held = new Promise<void>(resolve => { respond = resolve; });
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0, idleTimeout: 0,
+    async fetch() {
+      requests++;
+      await held;
+      return new Response(new Uint8Array(png), { headers: { "Content-Type": "image/png", "Cache-Control": "no-store" } });
+    },
+  });
+  const text = `# PDF image timeout\n\n![Remote](http://127.0.0.1:${server.port}/slow.png)\n`;
+  const file = fixture(`${name}/note.md`, text);
+  const pdf = path.join(root, name, "output.pdf");
+  try {
+    await launch(name, file, [
+      { savePath: pdf },
+      evaluate(`const id = Number(document.documentElement.dataset.documentId);
+        const error = await window.simplemd.exportPdf(${quote(text)}, id).then(() => '', error => String(error));
+        assert(error.includes('Timed out waiting for print images'), 'PDF export did not report the pending image: ' + error);`),
+    ], "edit");
+    assert(requests > 0, "Print preview never requested the remote image.");
+    assert(!fs.existsSync(pdf), "PDF export published an incomplete file.");
+  } finally {
+    respond();
+    server.stop(true);
+  }
+});
+
 await test("security-export", async () => {
   const file = fixture("security-export/project/note.md", '# Export containment\n\n[Local](next.md)\n\n<picture><source srcset="pixel.png 1x"><img src="pixel.png"></picture>\n\n![Missing](missing.png)\n\n![Unsupported](image.tiff)\n\n![Escape](escape.png)\n');
   const dir = path.dirname(file);
@@ -1128,25 +1159,27 @@ await test("bytes-in-flight-renders", async () => {
   const file = fixture("bytes-in-flight-renders/note.md", original);
   await launch("bytes-in-flight-renders", file, [
     evaluate(`await window.simplemd.setSettings({ mode: 'split' });
-      await waitFor(() => document.querySelector('#preview h1'), 'Initial preview did not render.');
-      const id = Number(document.documentElement.dataset.documentId);
+      await waitFor(() => document.querySelector('#preview h1'), 'Initial preview did not render.');`),
+    { renderReply: "hold" },
+    evaluate(`const id = Number(document.documentElement.dataset.documentId);
       const revision = Number(document.documentElement.dataset.revisionId);
-      window.pendingRenders = Array.from({ length: 6 }, () => window.simplemd.renderBlocks(${quote(original)}, id, revision)
-        .then(() => 'rendered', error => String(error)));
+      window.pendingRender = window.simplemd.renderBlocks(${quote(original)}, id, revision)
+        .then(() => 'rendered', error => String(error));
       document.querySelector('.cm-content').focus();`),
+    { renderReply: "held" },
     { input: { type: "keyDown", keyCode: "A", modifiers: [mod] } },
     { input: { type: "keyUp", keyCode: "A", modifiers: [mod] } },
     { input: { type: "keyDown", keyCode: "Right" } },
     { input: { type: "keyUp", keyCode: "Right" } },
     ...[..."123456789"].map((keyCode): Step => ({ input: { type: "char", keyCode } })),
     evaluate(`await waitFor(() => editorText().endsWith('Tail123456789'), 'Rapid edits did not reach the editor.');
-      const outcomes = await Promise.all(window.pendingRenders);
-      // An unchanged source now renders from the last result at once, so these may all finish before the first key. None may fail any other way.
-      assert(outcomes.every(outcome => outcome === 'rendered' || outcome.includes('Stale document revision')), 'An in-flight render failed for a reason other than a stale revision: ' + outcomes.join(' | '));
       await waitFor(() => document.querySelector('#preview').textContent.includes('Tail123456789'), 'Latest preview did not replace the old revision.');
+      assert(Number(document.documentElement.dataset.revisionId) >= 9, 'Rapid edits did not advance the document revision.');`),
+    { renderReply: "release" },
+    evaluate(`const outcome = await window.pendingRender;
+      assert(outcome.includes('Stale document revision'), 'Main accepted the old render after the newer revision: ' + outcome);
       const id = Number(document.documentElement.dataset.documentId);
       const revision = Number(document.documentElement.dataset.revisionId);
-      assert(revision >= 9, 'Rapid edits did not advance the document revision.');
       const stale = await window.simplemd.renderBlocks(${quote(original)}, id, revision - 1).then(() => false, () => true);
       assert(stale, 'Main accepted a stale render revision.');`),
     { save: true },

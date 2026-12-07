@@ -8,6 +8,10 @@ export interface UrlContext {
 }
 export type UrlKind = "anchor" | "resource";
 
+export function documentRenderDirectory(filePath: string | null): string | undefined {
+  return filePath ? filePath.replace(/[/\\][^/\\]*$/, "") : undefined;
+}
+
 // Only app-minted file URLs may use this check. Author file: schemes stay forbidden.
 export function containedFileRoot(input: string, context: UrlContext): string | null {
   try {

@@ -435,7 +435,7 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
             return;
           }
           out.push(hide.range(open.from, open.to));
-          out.push(Decoration.mark({ class: "cm-link", attributes: { "data-href": href, title: href } }).range(open.to, close.from));
+          out.push(Decoration.mark({ class: "cm-link", attributes: { "data-href": href, "data-markdown-destination": "", title: href } }).range(open.to, close.from));
           out.push(hide.range(close.from, to));
           // Keep going: emphasis and code inside the label are styled like anywhere else.
           return;
@@ -785,7 +785,12 @@ export function liveExtension(host: LiveHost, initial?: Region): Extension {
       // Plain clicks place the cursor, which reveals the markup for editing.
       if (!(event.metaKey || event.ctrlKey)) return false;
       event.preventDefault();
-      host.openLink(href);
+      if (link.hasAttribute("data-markdown-destination") && /[\\&]/.test(href)) {
+        // Decode once, just as Read does. Keep the parser off the editor's startup path.
+        void import("markdown-it").then(({ default: MarkdownIt }) => {
+          if (view.dom.isConnected) host.openLink(MarkdownIt().utils.unescapeAll(href));
+        });
+      } else host.openLink(href);
       return true;
     },
   });
