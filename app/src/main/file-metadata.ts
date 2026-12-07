@@ -45,20 +45,31 @@ async function exclusiveRename(source: string, target: string): Promise<void> {
   }
 }
 
-export async function renameNoReplace(source: string, target: string, io = { exclusive: exclusiveRename, rename: fs.promises.rename }): Promise<void> {
-  try { await io.exclusive(source, target); return; }
+const coded = (error: unknown, codes: string[]) => error instanceof Error && "code" in error && codes.includes(String(error.code));
+function atomicMoveUnavailable(error: unknown): Error {
+  return Object.assign(new Error("This volume cannot move the file atomically. Save a copy and keep the original.", { cause: error }), { code: "ENOTSUP" });
+}
+
+/** Move a live pathname in one operation. There is no safe check-then-unlink fallback. */
+export async function moveNoReplace(source: string, target: string, rename = exclusiveRename): Promise<void> {
+  try { await rename(source, target); }
   catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "NOEXCL")) throw error;
-  }
-  const reserved = await fs.promises.open(target, "wx", 0o600);
-  const identity = await reserved.stat();
-  try {
-    await reserved.close();
-    await io.rename(source, target);
-  } catch (error) {
-    await reserved.close().catch(() => {});
-    const current = await fs.promises.lstat(target).catch(() => null);
-    if (current?.dev === identity.dev && current.ino === identity.ino) await fs.promises.unlink(target);
+    if (coded(error, ["NOEXCL", "EXDEV"])) throw atomicMoveUnavailable(error);
     throw error;
   }
+}
+
+/** Publish a completed staging file under a name that must not already exist. */
+export async function renameNoReplace(source: string, target: string, io = { exclusive: exclusiveRename, link: fs.promises.link }): Promise<void> {
+  try { await io.exclusive(source, target); return; }
+  catch (error) {
+    if (!coded(error, ["NOEXCL"])) throw error;
+  }
+  try { await io.link(source, target); }
+  catch (error) {
+    if (!coded(error, ["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EMLINK"])) throw error;
+    throw Object.assign(new Error("This volume cannot create the file atomically. Choose a different destination.", { cause: error }), { code: "ENOTSUP" });
+  }
+  // The complete file is already public. A cleanup error must leave that name alone.
+  await fs.promises.unlink(source).catch(error => console.error("simplemd: could not remove staging file", error));
 }

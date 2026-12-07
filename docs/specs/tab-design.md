@@ -26,13 +26,29 @@ Labels use 12 px system text at line height 1.5. `splitTabLabel` retains the las
 
 The active pane owns one trailing toolbar in the top chrome row. Its 28 px buttons use original 17 px outline SVGs, 1.5 px strokes and 7 px corners. Read, Live, Side by side and Source form a segmented icon group, followed by a separator and side-by-side, stacked and sidebar layout toggles. Modes use book, pen, text-column and code glyphs; window splits use separate window frames. Aa stays available in every mode so switching modes keeps the controls in place. Escape and outside clicks dismiss Aa and return focus to its button. Pressed controls use a soft system-accent fill; every button has an accessible name and shortcut tooltip. Tabs reserve trailing drag space before the controls. Narrow windows hide the sidebar toggle and reading options; View commands and shortcuts remain available.
 
+The command palette and Open Quickly keep keyboard focus inside the picker while it is open. In Open Quickly, Tab reaches the scope button. Enter or Space switches scope.
+
 A 28 px search button precedes horizontal tabs. The sidebar has a search field below the traffic lights. Both open Open Quickly; typing in the sidebar carries the query into its picker. Search controls hide in zen mode and when the sidebar collapses. The sidebar extends to the top of the window; its titlebar filename stays hidden while the sidebar is open. Collapsing the sidebar restores the titlebar filename. Pane filenames appear only in split panes.
+
+Command/Control+Shift+F6 switches between the current tab and the last active tab in that window. Next Tab and Previous Tab continue to follow tab order.
 
 Pins come first. Horizontal pins are 62 px wide with a short unique filename fragment. Shared long prefixes use numbered fragments. Pins stay outside the ordinary tab scroller. Wheel and trackpad input scroll ordinary tabs, edge fades show overflow, and selection or resizing keeps the active tab visible. Sidebar pins retain full labels, with 9 px extra space before ordinary tabs. Tooltips retain full paths; accessible names include the full label and "pinned". Pins have no close button. Normal close switches away, opening an untitled document if the pin is alone. Menus and the command list offer Unpin and Close Pinned Tab. Dragging reorders or changes sections; the top drop space creates the first pin. Number shortcuts count pins first.
 
-Pinned paths and order live in app state, `settings.json`, never user config. Launch restores existing regular files only. Closing a window retains pins. Explicit close forgets the pin only after accepting the close. Save As moves its path; document links open another tab instead of replacing a pin.
+Pinned paths and order live in app state, `settings.json`, never user config. Launch restores existing regular files only. Pins retain the opened spelling and use canonical file identity to restore, order, and deduplicate tabs. Closing a window retains pins. Explicit close forgets the pin only after accepting the close. Save As moves its path after atomic publication succeeds. Rename or Move requires an unused destination or a change to the capitalization of the current name. The pin follows after the move succeeds; document links open another tab instead of replacing a pin.
 
 View > Zen Mode uses Command-Shift-J or Control-Shift-J. Zen is a session toggle and resets on relaunch. The retired `zen-mode` config key is ignored. Escape exits after dismissing any open popover or Find bar. A brief entry hint shows the exit shortcut. Zen hides tabs, toolbar and footer. Hovering the top edge or focusing controls reveals chrome without moving the document. Native window titles and represented filenames remain accessible. macOS traffic lights follow reveal; Windows and Linux retain native caption controls.
+
+Tab navigation keeps a visible focus ring on the selected tab. Switching directly from the editor to Read focuses the reading pane without scrolling it.
+
+Read Find keeps the current match when the document updates and restores focus on Escape. Find Next and Find Previous keep working when the bar is closed. Read Find defaults to case-insensitive literal text. The case and regex toggles keep their values when the bar closes. Regex Find shares a 750 ms deadline across DOM preparation, matching in a disposable worker, and highlight creation. The renderer yields during preparation and highlight creation. The search caps the pattern at 512 characters and returns up to 5,000 matches. Its input budget includes text and each visited DOM node, including nodes whose subtrees are excluded.
+
+The rendered heading picker, rail and fragment links share one navigation path. It opens enclosing disclosures, records a Back entry after resolving the destination, and moves focus for keyboard activation. Readers can copy the Markdown-local heading link from a heading or the picker. The native heading menu also offers a repository-relative link for files in Git. Read resolves relative images from the note's folder, including when that folder is a filesystem root.
+
+The pane footer opens the searchable outline. Command/Control+Shift+C copies the selected heading link in the picker. The rail and picker mark one current heading and omit the screen-reader-only Footnotes heading.
+
+A Read task has one checkbox tab stop named by the task text. Focus stays on the checkbox when it is toggled.
+
+Wide tables scroll within their own region. Only overflowing tables add a tab stop. Code labels and copy controls sit above the code. Failed math and diagrams show a Copy Source button in the interactive view.
 
 All eight document themes keep neutral chrome and system-accent focus. Increased contrast and forced colors add selection outlines. No fonts or assets were added. Selection scrolling is deferred. Read mode reuses an already-mounted, unchanged document so revisits do not restart lazy diagrams. First-readable markers keep their existing meaning. Performance qualification requires a receipt from the full gate.
 
@@ -48,6 +64,16 @@ Sidebar toggles and split bounds use 200 ms FLIP. Existing document viewports ke
 
 The palette, Open Quickly and reading options fade and scale from 0.98 over 120 ms, then leave over 100 ms. Exits use inert chrome copies so closing a panel restores focus and removes its interaction immediately. Zen reveals chrome with a 4 px slide and fade. Disabling motion cancels running animations and commits final layout.
 
+Read and Split offer View Image for loaded images. The viewer paints from the existing image and restores focus and both scroll axes when closed. A linked image retains its link and opens the viewer with Alt+Enter.
+
+Read and the editor accept trailing whitespace on three-dash YAML front matter fences. A line of three dots leaves the block open until the next dash fence. Without a closing dash fence, the text is Markdown.
+
+Rendered tables offer Copy Table as TSV from the native context menu and Command/Control+Shift+C while the table has focus. Each cell contributes plain text. Embedded tabs and newlines become spaces. Spanned cells contribute their text in the first column of the first row and empty fields in the positions they cover. A tall rendered table with a header scrolls vertically in its existing focusable region and keeps the header visible. Short tables retain their normal height. Print uses normal table pagination and repeating headers.
+
+Footnote references preview a short excerpt on hover and keyboard focus. Escape closes the preview. Activation still jumps to the footnote.
+
+Bare links preserve encoded equals in queries. Complete equations can contain escaped dollar signs and paired emphasis characters. The pane footer shows the destination of the link under the pointer or keyboard focus, including the link under the Live caret. Local paths are relative to the document.
+
 The active filename or tab carries a secondary-text Edited label. Split headers keep it beside their filename. The sidebar search placeholder uses opaque secondary text in both appearances.
 
 ## Smoke cases
@@ -57,6 +83,14 @@ The smoke script adds `tab-design-titlebar-grab-regions`, `tab-design-zen-native
 The GUI run must also physically drag empty titlebar space and the trailing grab area with overflowing tabs. Confirm tabs remain clickable, macOS traffic lights sit above the sidebar and avoid labels, Windows caption buttons avoid tabs, and zen reveals usable native controls. CSS drag-region assertions do not prove OS dragging.
 
 ## Incoming changes and first saves
+
+Watch highlights clear on return after you leave a tab whose highlighted revision was visible and focused for a continuous second. Switching tabs, putting the window in the background or hiding it resets the reading timer.
+
+Close and Quit use the main process's buffer for clean encoding-read-only documents. A watched rewrite to invalid UTF-8 is accepted by its snapshot ID, including when the decoded text exceeds the renderer's edit limit. A dirty buffer still requires an explicit choice.
+
+A window remembers reading positions for its 24 most recently closed files. Reopen Closed Tab and ordinary opens can restore the block and its offset. Explicit line and heading requests take priority. Positions live in the renderer and are never saved to disk.
+
+On reload, a scrolled Read view keeps the same rendered passage at its top edge. It can follow a passage that moved to another block position when there is one matching copy. If the passage has no clear match, the view tries its neighbors.
 
 The conflict banner offers View incoming changes alongside Reload, Keep mine and Save mine as. The comparison shows local and incoming disk text in read-only columns with synchronized scrolling. Closing it leaves the conflict unresolved. New disk notifications close the old comparison so it cannot present stale incoming text.
 

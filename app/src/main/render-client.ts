@@ -9,6 +9,7 @@ import { isRenderedBlock, isRenderedHtml, type RenderedHtml } from "../shared/re
 import { isMdxResult } from "../shared/mdx-result.js";
 import type { MdxResult } from "../shared/render-core.js";
 import { perfMark } from "./perf.js";
+import { StreamOwners, type StreamOwner } from "./stream-owners.js";
 import { Worker } from "node:worker_threads";
 import type { RenderedBlocks } from "./markdown.js";
 import type { RenderCommand, RenderRequest, RenderResponse } from "./render-worker.js";
@@ -24,12 +25,12 @@ const MAX_PREFETCH_BYTES = 256 * 1024;
 function isResponse(value: unknown): value is RenderResponse {
   if (typeof value !== "object" || value === null || !("id" in value) ||
       typeof value.id !== "number" || !Number.isSafeInteger(value.id) || !("kind" in value)) return false;
-  if (value.kind === "warmup") return true;
+  if (value.kind === "warmup" || value.kind === "release") return true;
   if (value.kind === "error") return "message" in value && typeof value.message === "string";
   if (!("value" in value)) return false;
   if (value.kind === "counts") return isProseCounts(value.value);
   if (value.kind === "changes") return isBlockChanges(value.value);
-  if (value.kind === "blocks-delta") return isBlockDelta(value.value);
+  if (value.kind === "blocks-delta") return isBlockDelta(value.value) && "generation" in value && typeof value.generation === "number" && Number.isSafeInteger(value.generation);
   if (value.kind === "stream-next") return isBlockUpdate(value.value);
   if (value.kind === "mdx-ranges") return isMdxResult(value.value);
   if (value.kind === "fragment") return isRenderedHtml(value.value);
@@ -42,7 +43,13 @@ function isResponse(value: unknown): value is RenderResponse {
 export class RenderClient {
   private worker: Worker | undefined;
   private deferredSource: { stream: number; text: string } | undefined;
+  private completion: { stream: number; blocks: RenderedBlocks["blocks"]; done: (blocks: RenderedBlocks["blocks"]) => void } | undefined;
+  private streamFilePath: string | null | undefined;
+  private readonly owners = new StreamOwners();
   private retainedBlocks: RenderedBlocks["blocks"] = [];
+  private retainedPath: string | null | undefined;
+  // Set while the retained blocks are exactly the worker's last reply, so it can send only what changed since.
+  private retainedGeneration: number | undefined;
   private sequence = 0;
   private active: Pending | undefined;
   private foreground: Pending[] = [];
@@ -57,26 +64,77 @@ export class RenderClient {
     private readonly timeoutMs = 30_000,
   ) {}
 
-  async renderBlocks(text: string, filePath: string | null, mdx = /\.mdx$/i.test(filePath ?? "")): Promise<RenderedBlocks> {
-    const response = await this.request({ kind: "blocks", text, filePath, mdx });
+  async renderBlocks(text: string, filePath: string | null, mdx = /\.mdx$/i.test(filePath ?? ""), refreshUrls = false): Promise<RenderedBlocks> {
+    const response = await this.request({ kind: "blocks", text, filePath, mdx, refreshUrls });
     if (response?.kind !== "blocks") throw new Error("Invalid block render response");
     return response.value;
   }
 
-  async startBlocks(text: string, filePath: string | null): Promise<RenderedBlocks> {
+  /**
+   * `complete` receives the final highlighted blocks once the stream runs to its end. It is
+   * never called for a stream that was replaced or released, or for a document that streams
+   * a prefix first: those open faster from the prefix than from a full cached render.
+   *
+   * `owner` is read when the stream exists. The returned stream number is the owner's own: the
+   * worker's number is never handed out, because a restarted worker uses the same numbers again.
+   * A stream whose owner is not known yet can be continued by nobody until `adoptStream` names one.
+   */
+  async startBlocks(text: string, filePath: string | null, complete?: (blocks: RenderedBlocks["blocks"]) => void, owner?: () => StreamOwner | undefined): Promise<RenderedBlocks> {
     const deferred = text.length > 256 * 1024 && !/\.mdx$/i.test(filePath ?? "");
     const response = await this.request({ kind: "stream-start", text: deferred ? text.slice(0, 8192) : text, filePath });
     if (response?.kind !== "blocks") throw new Error("Invalid stream response");
     this.deferredSource = deferred && response.value.stream !== undefined ? { stream: response.value.stream, text } : undefined;
-    return response.value;
+    this.completion = complete && !deferred && response.value.stream !== undefined ? { stream: response.value.stream, blocks: response.value.blocks, done: complete } : undefined;
+    if (response.value.stream === undefined) { this.owners.reset(); this.forgetEndedStream(); return response.value; }
+    this.streamFilePath = filePath;
+    return { ...response.value, stream: this.owners.open(response.value.stream, owner?.()) };
   }
 
-  async nextBlocks(stream: number): Promise<BlockUpdate> {
+  /** Continues a stream for the owner that opened it. Anyone else is refused before the stream is touched. */
+  async nextBlocks(token: number, owner?: StreamOwner): Promise<BlockUpdate> {
+    const stream = this.owners.claim(token, owner);
+    this.forgetEndedStream();
+    if (stream === undefined) return { kind: "done" };
     const text = this.deferredSource?.stream === stream ? this.deferredSource.text : undefined;
     if (text !== undefined) this.deferredSource = undefined;
     const response = await this.request({ kind: "stream-next", stream, ...(text !== undefined ? { text } : {}) });
     if (response?.kind !== "stream-next") throw new Error("Invalid stream update");
+    const completion = this.completion;
+    if (completion?.stream === stream) {
+      if (response.value.kind !== "done") completion.blocks = applyBlockUpdate(completion.blocks, response.value);
+      else {
+        this.completion = undefined;
+        if (response.value.complete) completion.done(completion.blocks);
+      }
+    }
+    if (response.value.kind === "done") {
+      this.owners.finish(stream);
+      this.forgetEndedStream();
+    }
     return response.value;
+  }
+
+  /** Binds a stream that was started without an owner. See `StreamOwners.adopt`. */
+  adoptStream(token: number, owner: StreamOwner): boolean { return this.owners.adopt(token, owner); }
+
+  /** Ends a stream that was started for a document nobody opened. */
+  abandonStream(token: number): void {
+    this.owners.abandon(token);
+    this.forgetEndedStream();
+  }
+
+  /** Ends the stream of a document that closed or moved to another window. */
+  releaseStream(documentId: number): void {
+    this.owners.release(documentId);
+    this.forgetEndedStream();
+  }
+
+  // The source held back for a stream and its completion callback go when the stream can no longer be continued.
+  private forgetEndedStream(): void {
+    const live = this.owners.stream;
+    if (live === undefined) this.streamFilePath = undefined;
+    if (this.deferredSource && this.deferredSource.stream !== live) this.deferredSource = undefined;
+    if (this.completion && this.completion.stream !== live) this.completion = undefined;
   }
 
   async renderFragment(text: string, baseDir: string | undefined): Promise<RenderedHtml> {
@@ -107,6 +165,13 @@ export class RenderClient {
   async warmUp(): Promise<void> {
     const response = await this.request({ kind: "warmup" });
     if (response?.kind !== "warmup") throw new Error("Invalid worker warmup response");
+  }
+
+  /** Releases what main and the worker retain for a closed document. A missing worker has nothing to release. */
+  async release(filePath: string | null): Promise<void> {
+    if (!this.worker) return;
+    const response = await this.request({ kind: "release", filePath });
+    if (response?.kind !== "release") throw new Error("Invalid release response");
   }
 
   async prefetchBlocks(text: string, filePath: string | null): Promise<RenderedBlocks | null> {
@@ -170,14 +235,36 @@ export class RenderClient {
             try {
               const result = applyBlockDelta(this.retainedBlocks, validResponse.value);
               this.retainedBlocks = result.blocks;
+              this.retainedGeneration = validResponse.generation;
+              if (this.active.request.kind === "blocks") this.retainedPath = this.active.request.filePath;
               validResponse = { id: validResponse.id, kind: "blocks", value: result };
             } catch (error) {
               this.fail(error instanceof Error ? error : new Error(String(error)));
               return;
             }
           }
-          if (this.active.request.kind === "stream-start" && validResponse.kind === "blocks") this.retainedBlocks = validResponse.value.blocks;
-          if (validResponse.kind === "stream-next") this.retainedBlocks = applyBlockUpdate(this.retainedBlocks, validResponse.value);
+          if (this.active.request.kind === "stream-start" && validResponse.kind === "blocks") {
+            this.retainedBlocks = validResponse.value.blocks;
+            this.retainedPath = this.active.request.filePath;
+            this.retainedGeneration = undefined;
+          }
+          // Requests run in order, so no reply for this document can still be pending here.
+          if (this.active.request.kind === "release" && validResponse.kind === "release") {
+            if (this.streamFilePath === this.active.request.filePath) {
+              this.owners.reset();
+              this.forgetEndedStream();
+            }
+            if (this.retainedPath === this.active.request.filePath) {
+              this.retainedBlocks = [];
+              this.retainedPath = undefined;
+              this.retainedGeneration = undefined;
+            }
+          }
+          if (validResponse.kind === "stream-next" && validResponse.value.kind !== "done" &&
+            this.retainedPath === this.streamFilePath && this.retainedGeneration === undefined) {
+            this.retainedBlocks = applyBlockUpdate(this.retainedBlocks, validResponse.value);
+            this.retainedGeneration = undefined;
+          }
           clearTimeout(this.timer);
           const active = this.active;
           this.active = undefined;
@@ -195,9 +282,9 @@ export class RenderClient {
       this.worker.ref();
       this.timer = setTimeout(() => this.fail(new Error("Render worker request timed out")), this.timeoutMs);
       perfMark("worker-dispatch", { requestId: pending.request.id });
-      this.worker.postMessage(pending.request.kind === "blocks"
-        ? { ...pending.request, known: this.retainedBlocks.map(({ key, fingerprint }) => ({ key, fingerprint })) }
-        : pending.request);
+      this.worker.postMessage(pending.request.kind !== "blocks" ? pending.request
+        : this.retainedGeneration !== undefined ? { ...pending.request, generation: this.retainedGeneration }
+        : { ...pending.request, known: this.retainedBlocks.map(({ key, fingerprint }) => ({ key, fingerprint })) });
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error(String(error)));
     }
@@ -208,7 +295,12 @@ export class RenderClient {
     const worker = this.worker;
     this.worker = undefined;
     this.retainedBlocks = [];
+    this.retainedPath = undefined;
+    this.retainedGeneration = undefined;
     this.deferredSource = undefined;
+    this.completion = undefined;
+    this.owners.reset();
+    this.forgetEndedStream();
     this.active?.reject(error);
     this.active = undefined;
     for (const pending of this.foreground) pending.reject(error);
@@ -226,15 +318,18 @@ export class RenderClient {
 }
 
 const client = new RenderClient();
-export const renderBlocks = (text: string, filePath: string | null, mdx?: boolean) => client.renderBlocks(text, filePath, mdx);
+export const renderBlocks = (text: string, filePath: string | null, mdx?: boolean, refreshUrls?: boolean) => client.renderBlocks(text, filePath, mdx, refreshUrls);
 export const renderFragment = (text: string, baseDir: string | undefined) => client.renderFragment(text, baseDir);
-export const prefetchBlocks = (text: string, filePath: string | null) => client.prefetchBlocks(text, filePath);
 export const disposeRenderer = (): Promise<void> => client.dispose();
+export const releaseRender = (filePath: string | null): void => { void client.release(filePath).catch(() => {}); };
 
 export const mdxRanges = (text: string) => client.mdxRanges(text);
 
-export const startBlocks = (text: string, filePath: string | null) => client.startBlocks(text, filePath);
-export const nextBlocks = (stream: number) => client.nextBlocks(stream);
+export const startBlocks = (text: string, filePath: string | null, owner: () => StreamOwner | undefined, complete?: (blocks: RenderedBlocks["blocks"]) => void) => client.startBlocks(text, filePath, complete, owner);
+export const adoptStream = (stream: number, owner: StreamOwner): boolean => client.adoptStream(stream, owner);
+export const abandonStream = (stream: number): void => client.abandonStream(stream);
+export const nextBlocks = (stream: number, owner: StreamOwner) => client.nextBlocks(stream, owner);
+export const releaseStream = (documentId: number): void => client.releaseStream(documentId);
 
 export const blockChanges = (before: string, text: string, filePath: string | null, baselineKey: string) => client.changes(before, text, filePath, baselineKey);
 

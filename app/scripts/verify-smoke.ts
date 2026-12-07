@@ -198,11 +198,12 @@ await test("m6b-watch-highlights", async () => {
   const marker = path.join(root, "m6b-watch-highlights", "armed.png");
   const audit = path.resolve(appRoot, "../.audit/m6b"); fs.mkdirSync(audit, { recursive: true });
   await launch("m6b-watch-highlights", file, [
-    evaluate(`window.watchFocus = document.activeElement; window.watchScroll = document.querySelector('#read-scroll').scrollTop;`),
+    evaluate(`await waitFor(() => document.querySelector('#doc > .block'), 'The note did not render.');
+      window.watchFocus = document.activeElement; window.watchPassage = document.querySelector('#doc > .block'); window.watchTop = window.watchPassage.getBoundingClientRect().top;`),
     { shot: marker },
     evaluate(`await waitFor(() => document.querySelector('#doc .change-highlight'), 'Clean rewrite did not show highlights.');
       assert(document.activeElement === window.watchFocus, 'Watch reload stole focus.');
-      assert(document.querySelector('#read-scroll').scrollTop === window.watchScroll, 'Watch reload scrolled.');
+      assert(window.watchPassage.isConnected && Math.abs(window.watchPassage.getBoundingClientRect().top - window.watchTop) <= 1, 'Watch reload moved the passage being read.');
       assert(document.querySelector('#doc .change-highlight').textContent.includes('image containment'), 'Wrong block highlighted.');
       assert(document.querySelectorAll('#doc .change-highlight').length === 1, 'Unchanged blocks highlighted.');
       assert(document.querySelector('#change-count').textContent === '1 change', 'Wrong change count.');
@@ -230,17 +231,55 @@ for (const away of [false, true]) await test(`m6b-watch-tab-${away ? "unread" : 
   const other = fixture(`m6b-tab-${away}/other.md`, "# Other\n");
   const name = `m6b-watch-tab-${away ? "unread" : "seen"}`;
   const marker = path.join(root, name, "armed.png");
+  const activeNote = (name: string) => `document.querySelector('.document-pane[data-active="true"] [data-element="doc"] h1')?.textContent === ${quote(name)}`;
   await launch(name, file, [
-    ...(away ? [evaluate(`await window.simplemd.openPath(${quote(other)}, 'read');`)] : []),
+    // Keep host app switches from changing whether Chromium regards the note as being read.
+    { debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } },
+    evaluate(`await waitFor(() => ${activeNote("Plan")}, 'Plan did not open.');`),
+    ...(away ? [evaluate(`await window.simplemd.openPath(${quote(other)}, 'read');
+      await waitFor(() => ${activeNote("Other")}, 'Companion did not open.');`)] : []),
     { shot: marker },
     evaluate(away ? `await new Promise(resolve => setTimeout(resolve, 300));
       await window.simplemd.openPath(${quote(file)}, 'read');
-      await waitFor(() => document.querySelector('#doc .change-highlight'), 'An update received while away was marked seen.');`
-      : `await waitFor(() => document.querySelector('#doc .change-highlight'), 'Watch marks did not appear.');
+      await waitFor(() => ${activeNote("Plan")} && document.querySelector('#doc .change-highlight'), 'An update received while away was marked seen.');`
+      : `await waitFor(() => document.hasFocus() && !document.hidden && document.querySelector('#doc .change-highlight'), 'Watch marks did not appear in the focused note.');
       await new Promise(resolve => setTimeout(resolve, 1200));
       await window.simplemd.openPath(${quote(other)}, 'read');
+      await waitFor(() => ${activeNote("Other")}, 'Companion did not open.');
       await window.simplemd.openPath(${quote(file)}, 'read');
-      await waitFor(() => document.querySelector('#changes').hidden, 'Returning after reading did not mark seen.');`),
+      await waitFor(() => ${activeNote("Plan")} && document.querySelector('#changes').hidden && !document.querySelector('#doc .change-highlight'), 'Returning after reading did not mark seen.');`),
+  ], "read", { marker, file, text: "# Plan\n\nAfter\n" });
+});
+
+await test("m6b-watch-tab-background-dwell", async () => {
+  const name = "m6b-watch-tab-background-dwell";
+  const file = fixture(name + "/plan.md", "# Plan\n\nBefore\n");
+  const other = fixture(name + "/other.md", "# Other\n");
+  const marker = path.join(root, name, "armed.png");
+  await launch(name, file, [
+    { debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } },
+    evaluate(`await window.simplemd.openPath(${quote(other)}, 'read');
+      await window.simplemd.openPath(${quote(file)}, 'read');
+      await waitFor(() => document.querySelector('#doc h1')?.textContent === 'Plan', 'Plan did not reopen.');
+      const hasFocus = document.hasFocus.bind(document);
+      window.setWatchFocus = focused => {
+        document.hasFocus = () => focused && hasFocus();
+        window.dispatchEvent(new Event(focused ? 'focus' : 'blur'));
+      };
+      window.setWatchFocus(false);
+      assert(!document.hasFocus() && !document.hidden, 'Plan did not stay visible in the background.');`),
+    { shot: marker },
+    evaluate(`const plan = Number(document.querySelector('.document-pane').dataset.documentId);
+      const other = Number([...document.querySelectorAll('[role=tab]')].find(tab => tab.textContent.includes('other.md')).dataset.documentId);
+      await waitFor(() => document.querySelector('#doc .change-highlight'), 'Watch marks did not appear in the background.');
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      window.setWatchFocus(true);
+      assert(document.hasFocus(), 'Plan did not regain focus.');
+      await window.simplemd.activateTab(other);
+      await waitFor(() => document.querySelector('#doc h1')?.textContent === 'Other', 'Companion did not open.');
+      await window.simplemd.activateTab(plan);
+      await waitFor(() => document.querySelector('#doc h1')?.textContent === 'Plan' && document.querySelector('#doc .change-highlight'),
+        'Time spent in the background marked the change seen.');`),
   ], "read", { marker, file, text: "# Plan\n\nAfter\n" });
 });
 
@@ -304,18 +343,24 @@ for (const paneCount of [1, 2]) await test(`m6b-highlighted-typing-${paneCount}`
   git("init"); git("config", "user.name", "Smoke"); git("config", "user.email", "smoke@example.invalid");
   git("add", "--", file); git("commit", "-m", "fixture"); fs.writeFileSync(file, text);
   const steps: Step[] = [{diagnostics: "environment"}, evaluate(`
-    window.typingId = Number(document.querySelector('.document-pane').dataset.documentId);
+    await waitFor(() => document.querySelector('.document-pane[data-active="true"] .cm-content'), 'Typing editor did not open.');
+    const typingId = Number(document.querySelector('.document-pane[data-active="true"]').dataset.documentId);
+    const typingPane = () => document.querySelector('.document-pane[data-document-id="' + typingId + '"]');
     if (${paneCount} === 2) {
-      await window.simplemd.openPath(${quote(companion)}, 'edit'); await window.simplemd.activateTab(window.typingId);
-      await waitFor(() => document.documentElement.dataset.documentPath === ${quote(file)}, 'Typing tab did not return.');
-      window.simplemd.command('split-panes'); await waitFor(() => document.querySelectorAll('.cm-editor').length === 2, 'Second editor did not open.');
+      await window.simplemd.openPath(${quote(companion)}, 'edit');
+      await waitFor(() => document.querySelector('.document-pane[data-active="true"]')?.dataset.documentPath === ${quote(companion)}, 'Companion tab did not open.');
+      await window.simplemd.activateTab(typingId);
+      await waitFor(() => typingPane()?.dataset.active === 'true' && typingPane().querySelector('.cm-content'), 'Typing tab did not return.');
+      window.simplemd.command('split-panes');
+      await waitFor(() => typingPane()?.querySelector('.cm-content')
+        && [...document.querySelectorAll('.document-pane')].some(p => p.dataset.documentPath === ${quote(companion)} && p.querySelector('.cm-content')), 'Both document editors did not open.');
     }
-    const pane = document.querySelector('.document-pane[data-document-id="' + window.typingId + '"]');
+    const pane = typingPane();
     const content = pane.querySelector('.cm-content'), view = content.cmTile.root.view;
     window.typingView = view;
     assert(view.state.doc.length === 100000, 'Typing fixture is not 100k.');
     await window.simplemd.focusPane(Number(pane.dataset.paneId));
-    await window.simplemd.gitStatus(window.typingId); window.simplemd.command('toggle-head-changes', window.typingId);
+    await window.simplemd.gitStatus(typingId); window.simplemd.command('toggle-head-changes', typingId);
     view.dispatch({selection: {anchor: ${at}}, scrollIntoView: true}); view.focus();
     await waitFor(() => pane.querySelector('.cm-line.change-highlight'), 'Active editor marks did not render.');
     ${typingProbe}
@@ -469,6 +514,152 @@ await test("streamed-large-export", async () => {
   assert.equal(fs.readFileSync(file, 'utf8'), source, 'Streaming export changed the source.');
 });
 
+await test("document-resource-modes", async () => {
+  const name = "document-resource-modes";
+  const source = '# Resource modes\n\n![Local](assets/pixel.png)\n\n![Public](/images/pixel.png)\n\n![Reference][ref]\n\n[ref]: assets/pixel.png\n\n<picture><source srcset="assets/pixel.png 1x"><img alt="Picture"></picture>\n\n![Climb](../../outside.png)\n\n' +
+    (process.platform === "win32" ? "" : "![Escape](escape.png)\n");
+  const file = fixture(`${name}/project/docs/note.md`, source);
+  fixture(`${name}/project/astro.config.mjs`, "");
+  const local = fixture(`${name}/project/docs/assets/pixel.png`, "");
+  const publicImage = fixture(`${name}/project/public/images/pixel.png`, "");
+  const outside = fixture(`${name}/outside.png`, "");
+  for (const image of [local, publicImage, outside]) fs.writeFileSync(image, png);
+  if (process.platform !== "win32") fs.symlinkSync(outside, path.join(path.dirname(file), "escape.png"));
+  const pdf = path.join(root, name, "output.pdf");
+  const html = path.join(root, name, "output.html");
+  const loaded = (scope: string, alts: string[]) => alts.map(alt =>
+    `document.querySelector('${scope} img[alt="${alt}"]')?.naturalWidth === 1`).join(" && ");
+  const blocked = (scope: string) => process.platform === "win32" ? "" :
+    `const escape = document.querySelector('${scope} img[alt="Escape"]'); await escape.decode().catch(() => {}); assert(escape.naturalWidth === 0, 'Symlink image loaded');`;
+  await launch(name, file, [
+    evaluate(`await waitFor(() => ${loaded("#doc", ["Local", "Public", "Reference", "Picture"])}, 'Read images did not load');
+      ${blocked("#doc")}
+      assert(!document.querySelector('#doc img[alt="Climb"]').hasAttribute('src'), 'A climbing image kept its URL');
+      assert((await navigator.permissions.query({ name: 'geolocation' })).state === 'denied', 'Geolocation permission was not denied');
+      assert(typeof window.require === 'undefined' && !window.simplemd.onPrintDoc, 'Document renderer exposes extra capabilities');
+      window.simplemd.command('mode-live');`),
+    evaluate(`await waitFor(() => ${loaded("#edit", ["Local", "Public", "Reference"])}, 'Live widgets did not load');
+      ${process.platform === "win32" ? "" : "await waitFor(() => [...document.querySelectorAll('#edit .cm-image-missing')].some(node => node.textContent === 'Escape'), 'Live widget did not refuse the symlink');"}
+      window.simplemd.command('mode-split');`),
+    evaluate(`await waitFor(() => ${loaded("#preview", ["Local", "Public", "Reference", "Picture"])}, 'Side by side images did not load');
+      ${blocked("#preview")}`),
+    { pdf }, { html },
+    evaluate(`window.simplemd.command('new');
+      await waitFor(() => document.documentElement.dataset.documentPainted === '', 'Untitled editor did not open');
+      window.simplemd.command('mode-source');
+      await waitFor(() => document.querySelector('#edit').dataset.mode === 'source' && document.querySelector('#edit .cm-content')?.getAttribute('contenteditable') === 'true', 'Untitled editor is not ready');
+      document.querySelector('#edit .cm-content').focus();`),
+    { paste: "![Untitled](assets/pixel.png)" },
+    evaluate(`await waitFor(() => editorText().includes('assets/pixel.png'), 'Untitled image source was not entered');
+      window.simplemd.command('mode-read');
+      await waitFor(() => document.querySelector('#doc img[alt="Untitled"]'), 'Untitled image was not displayed');
+      assert(!document.querySelector('#doc img[alt="Untitled"]').hasAttribute('src'), 'Untitled image resolves against the app');`),
+    { noSavePrompt: true },
+  ]);
+  assert(fs.readFileSync(pdf).includes("/Subtype /Image"), "PDF did not contain a local image.");
+  const exported = fs.readFileSync(html, "utf8");
+  assert(exported.includes("data:image/png;base64," + png.toString("base64")), "HTML did not embed the local images.");
+  assert(!exported.includes("file:"), "HTML export retained a local file URL.");
+  assert.equal(fs.readFileSync(file, "utf8"), source);
+});
+
+if (process.platform !== "win32") await test("document-resource-document-alias", async () => {
+  const name = "document-resource-document-alias";
+  const file = fixture(name + "/project/docs/note.md", "# Alias target\n\nLiteral { brace.\n\n![Pixel](/images/pixel.png)\n");
+  fixture(name + "/project/astro.config.mjs", "");
+  fs.writeFileSync(fixture(name + "/project/public/images/pixel.png", ""), png);
+  const alias = fixture(name + "/aliases/alias.mdx", "");
+  fs.unlinkSync(alias);
+  fs.symlinkSync(path.dirname(file), path.join(path.dirname(alias), "docs"));
+  fs.symlinkSync("docs/note.md", alias);
+  const check = evaluate(`await waitFor(() => document.querySelector('#doc h1')?.textContent === 'Alias target', 'Alias content did not mount');
+    assert(!document.querySelector('#doc .mdx-error'), 'Alias used the wrong parser');
+    assert(document.documentElement.dataset.documentPath === ${quote(alias)}, 'Alias opening changed the display path');
+    await waitFor(() => document.querySelector('#doc img[alt="Pixel"]')?.naturalWidth === 1, 'Alias lost its project image');`);
+  await launch(name, alias, [
+    check,
+    evaluate(`assert(await window.simplemd.openPath(${quote(file)}), 'Opening the target failed');
+      assert(document.querySelectorAll('[role=tab]').length === 1, 'Target opened a second tab');
+      assert(document.documentElement.dataset.documentPath === ${quote(alias)}, 'Target open changed the display path');`),
+  ]);
+  const requested = fixture(name + "/requested.md", "# Requested\n");
+  await launch(name + "-pin", requested, [
+    evaluate(`await waitFor(() => [...document.querySelectorAll('[role=tab]')].some(tab => tab.title === ${quote(alias)}), 'Alias pin did not restore');
+      [...document.querySelectorAll('[role=tab]')].find(tab => tab.title === ${quote(alias)}).click();`),
+    check,
+  ], "read", undefined, 0, "source", { prepare: profile => fs.writeFileSync(path.join(profile, "settings.json"), JSON.stringify({ pinnedPaths: [alias] })) });
+});
+
+await test("document-resource-remote", async () => {
+  const name = "document-resource-remote";
+  const hits = new Set<string>();
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch(request) {
+      hits.add(new URL(request.url).pathname);
+      return new Response(new Uint8Array(png), { headers: { "Content-Type": "image/png", "Cache-Control": "no-store" } });
+    },
+  });
+  try {
+    const roots = ["http://", "Http://", "HTTP://", "hTtP://", "http:/", "HTTP:/", "http:", "HTTP:", "http:///", "http:////"];
+    const text = roots.map((scheme, i) => {
+      const url = `${scheme}127.0.0.1:${server.port}/${i}.png`;
+      return i % 3 === 0 ? `![Remote ${i}](${url})`
+        : i % 3 === 1 ? `<img alt="Remote ${i}" src="${url}">`
+        : `<picture><source srcset="${url} 1x"><img alt="Remote ${i}"></picture>`;
+    }).join("\n\n");
+    const file = fixture(`${name}/note.md`, text);
+    const html = path.join(root, name, "offline.html");
+    const pdf = path.join(root, name, "offline.pdf");
+    await launch(name + "-off", file, [evaluate(`
+      await waitFor(() => document.querySelectorAll('#doc img').length === ${roots.length}, 'Remote fixtures did not render');
+      assert(!document.querySelector('#doc img[src], #doc source[srcset]'), 'A disabled remote resource retained a URL');
+    `), { pdf }, { html }], "read", undefined, 0, "source", {
+      prepare: profile => fs.writeFileSync(path.join(profile, "config"), "remote-images = false\n"),
+    });
+    assert.equal(hits.size, 0, "A remote request reached the server with remote images off.");
+    assert(!fs.readFileSync(html, "utf8").includes("127.0.0.1"), "Offline HTML export retained a remote resource.");
+    await launch(name + "-on", file, [evaluate(`
+      await waitFor(() => {
+        const images = [...document.querySelectorAll('#doc img')];
+        return images.length === ${roots.length} && images.every(image => image.naturalWidth === 1);
+      }, 'One or more enabled remote spellings did not load');
+    `)]);
+    assert.equal(hits.size, roots.length, "One or more remote URLs never reached the server.");
+  } finally { server.stop(true); }
+});
+
+await test("pdf-image-timeout", async () => {
+  const name = "pdf-image-timeout";
+  let requests = 0;
+  let respond!: () => void;
+  const held = new Promise<void>(resolve => { respond = resolve; });
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0, idleTimeout: 0,
+    async fetch() {
+      requests++;
+      await held;
+      return new Response(new Uint8Array(png), { headers: { "Content-Type": "image/png", "Cache-Control": "no-store" } });
+    },
+  });
+  const text = `# PDF image timeout\n\n![Remote](http://127.0.0.1:${server.port}/slow.png)\n`;
+  const file = fixture(`${name}/note.md`, text);
+  const pdf = path.join(root, name, "output.pdf");
+  try {
+    await launch(name, file, [
+      { savePath: pdf },
+      evaluate(`const id = Number(document.documentElement.dataset.documentId);
+        const error = await window.simplemd.exportPdf(${quote(text)}, id).then(() => '', error => String(error));
+        assert(error.includes('Timed out waiting for print images'), 'PDF export did not report the pending image: ' + error);`),
+    ], "edit");
+    assert(requests > 0, "Print preview never requested the remote image.");
+    assert(!fs.existsSync(pdf), "PDF export published an incomplete file.");
+  } finally {
+    respond();
+    server.stop(true);
+  }
+});
+
 await test("security-export", async () => {
   const file = fixture("security-export/project/note.md", '# Export containment\n\n[Local](next.md)\n\n<picture><source srcset="pixel.png 1x"><img src="pixel.png"></picture>\n\n![Missing](missing.png)\n\n![Unsupported](image.tiff)\n\n![Escape](escape.png)\n');
   const dir = path.dirname(file);
@@ -582,6 +773,50 @@ await test("render-links-pdf", async () => {
   assert(!/<script\b/i.test(exported), "Static HTML export contains an active script.");
 });
 
+await test("print-pagination", async () => {
+  const name = "print-pagination";
+  const rows = Array.from({ length: 80 }, (_, i) => `ROW${String(i).padStart(3, "0")}`);
+  const lines = Array.from({ length: 120 }, (_, i) => `CODE${String(i).padStart(3, "0")}`);
+  const source = [
+    "# Pagination fixture", ...Array.from({ length: 15 }, (_, i) => `Before heading ${i}.`),
+    "## Keep this heading", "The following paragraph. [Reference link](https://example.org/print-target)",
+    ["| Table heading | Detail |", "| --- | --- |", ...rows.map((row, i) => `| ${row} | ${i === 20 ? "long".repeat(100) + "CELLEND" : "Entry"} |`)].join("\n"),
+    "```text\n" + lines.join("\n") + "\n" + "wide".repeat(130) + "CODEEND\n```", "End of the note.",
+  ].join("\n\n");
+  const pdfText = (file: string) => {
+    const pdftotext = Bun.which("pdftotext");
+    if (pdftotext) return execFileSync(pdftotext, [file, "-"], { encoding: "utf8" }).split("\f").filter(Boolean);
+    assert(process.platform === "darwin" && Bun.which("swift"), "Install pdftotext or use macOS PDFKit to verify pagination.");
+    const reader = fixture(`${name}/read-pdf.swift`, `
+import Foundation
+import PDFKit
+let document = PDFDocument(url: URL(fileURLWithPath: CommandLine.arguments[1]))!
+let pages = (0..<document.pageCount).map { document.page(at: $0)?.string ?? "" }
+FileHandle.standardOutput.write(try JSONEncoder().encode(pages))
+`);
+    return JSON.parse(execFileSync("swift", [reader, file], { encoding: "utf8" })) as string[];
+  };
+  for (const size of ["letter", "a4"]) {
+    const run = `${name}-${size}`;
+    const file = fixture(`${run}/note.md`, source);
+    const pdf = path.join(root, run, "output.pdf");
+    await launch(run, file, [{ pdf }], "read", undefined, 0, "source", {
+      prepare: profile => fs.writeFileSync(path.join(profile, "config"), `paper-size = ${size}\ncontent-width = 40\n`),
+    });
+    const pages = pdfText(pdf).map(page => page.replaceAll(/\s+/g, " "));
+    const heading = pages.find(page => page.includes("Keep this heading"));
+    assert(heading?.includes("The following paragraph."), `${size}: orphan heading.`);
+    assert(pages.filter(page => page.includes("Table heading")).length >= 2, `${size}: table headers did not repeat.`);
+    const text = pages.join(" ");
+    for (const marker of [...rows, ...lines, "CELLEND", "CODEEND", "End of the note."]) {
+      assert(text.includes(marker), `${size}: missing or clipped ${marker}.`);
+    }
+    assert(pages.every(page => page.trim()), `${size}: empty page.`);
+    assert(pages.length <= 10, `${size}: narrow table columns caused excessive pagination.`);
+    assert(fs.readFileSync(pdf).includes("https://example.org/print-target"), `${size}: link annotation missing.`);
+  }
+});
+
 await test("github-theme-images", async () => {
   const name = "github-theme-images";
   fixture(`${name}/dark.svg`, '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13"><rect width="13" height="13" fill="black"/></svg>');
@@ -594,7 +829,7 @@ await test("github-theme-images", async () => {
       await window.simplemd.setSettings({ theme });
       await waitFor(() => document.documentElement.dataset.theme === theme, 'App theme did not update.');
       const picture = document.querySelector('#doc picture img');
-      await waitFor(() => picture.currentSrc.endsWith('/' + theme + '.svg') && picture.naturalWidth === (theme === 'dark' ? 13 : 17), 'Picture did not load the app theme source.');
+      await waitFor(() => picture.currentSrc && new URL(picture.currentSrc).pathname.endsWith('/' + theme + '.svg') && picture.naturalWidth === (theme === 'dark' ? 13 : 17), 'Picture did not load the app theme source.');
       assert((getComputedStyle(document.querySelector('#doc img[alt="dark"]')).display !== 'none') === (theme === 'dark'), 'Dark fragment visibility disagrees with app theme.');
       assert((getComputedStyle(document.querySelector('#doc img[alt="light"]')).display !== 'none') === (theme === 'light'), 'Light fragment visibility disagrees with app theme.');
     }
@@ -995,24 +1230,27 @@ await test("bytes-in-flight-renders", async () => {
   const file = fixture("bytes-in-flight-renders/note.md", original);
   await launch("bytes-in-flight-renders", file, [
     evaluate(`await window.simplemd.setSettings({ mode: 'split' });
-      await waitFor(() => document.querySelector('#preview h1'), 'Initial preview did not render.');
-      const id = Number(document.documentElement.dataset.documentId);
+      await waitFor(() => document.querySelector('#preview h1'), 'Initial preview did not render.');`),
+    { renderReply: "hold" },
+    evaluate(`const id = Number(document.documentElement.dataset.documentId);
       const revision = Number(document.documentElement.dataset.revisionId);
-      window.pendingRenders = Array.from({ length: 6 }, () => window.simplemd.renderBlocks(${quote(original)}, id, revision)
-        .then(() => 'rendered', error => String(error)));
+      window.pendingRender = window.simplemd.renderBlocks(${quote(original)}, id, revision)
+        .then(() => 'rendered', error => String(error));
       document.querySelector('.cm-content').focus();`),
+    { renderReply: "held" },
     { input: { type: "keyDown", keyCode: "A", modifiers: [mod] } },
     { input: { type: "keyUp", keyCode: "A", modifiers: [mod] } },
     { input: { type: "keyDown", keyCode: "Right" } },
     { input: { type: "keyUp", keyCode: "Right" } },
     ...[..."123456789"].map((keyCode): Step => ({ input: { type: "char", keyCode } })),
     evaluate(`await waitFor(() => editorText().endsWith('Tail123456789'), 'Rapid edits did not reach the editor.');
-      const outcomes = await Promise.all(window.pendingRenders);
-      assert(outcomes.some(outcome => outcome.includes('Stale document revision')), 'No in-flight render was rejected after typing.');
       await waitFor(() => document.querySelector('#preview').textContent.includes('Tail123456789'), 'Latest preview did not replace the old revision.');
+      assert(Number(document.documentElement.dataset.revisionId) >= 9, 'Rapid edits did not advance the document revision.');`),
+    { renderReply: "release" },
+    evaluate(`const outcome = await window.pendingRender;
+      assert(outcome.includes('Stale document revision'), 'Main accepted the old render after the newer revision: ' + outcome);
       const id = Number(document.documentElement.dataset.documentId);
       const revision = Number(document.documentElement.dataset.revisionId);
-      assert(revision >= 9, 'Rapid edits did not advance the document revision.');
       const stale = await window.simplemd.renderBlocks(${quote(original)}, id, revision - 1).then(() => false, () => true);
       assert(stale, 'Main accepted a stale render revision.');`),
     { save: true },
@@ -1064,11 +1302,13 @@ await test("settings-config-themes", async () => {
       await waitFor(() => getComputedStyle(document.querySelector('#stage')).backgroundColor === 'rgb(251, 247, 238)', 'Editorial Light did not apply.');`),
     { shot: path.join(artifactDir, "editorial-light.png") },
     evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ${process.platform === "darwin" ? "metaKey" : "ctrlKey"}: true, bubbles: true }));`),
-    { settings: [evaluate(`await waitFor(() => document.querySelector('#reading-font-family option')?.textContent, 'Settings did not list fonts.', 20000);
+    { settings: [evaluate(`assert(document.querySelector('#reading-font-family option')?.textContent, 'Settings waited for the font listing before filling its controls.');
+      // The built-in families are offered at once. The installed ones follow when the system has listed them.
+      await waitFor(() => document.querySelectorAll('#reading-font-family option').length > ${process.platform === "darwin" ? 8 : 0}, 'Settings did not list the installed fonts.', 20000);
       assert(typeof window.simplemd === 'undefined' && typeof require === 'undefined', 'Settings has document or Node access.');
       assert(Object.keys(window.simplemdSettings).sort().join(',') === 'action,get,set,subscribe', 'Settings preload exposes extra APIs.');
       const snapshot = await window.simplemdSettings.get();
-      assert(snapshot.fonts.length > 4 && !snapshot.fontError, 'Installed system fonts were not listed.');
+      assert(snapshot.fonts.length > ${process.platform === "darwin" ? 8 : 4} && !snapshot.fontError, 'Installed system fonts were not listed.');
       const keys = ${quote(configEntries.map(([key]) => key))};
       assert(document.querySelectorAll('select,input').length === keys.length && keys.every(key => document.getElementById(key)?.matches('select,input')), 'Schema controls are missing.');
       const motion = document.querySelector('#ui-motion');
@@ -1175,6 +1415,30 @@ await test("tabs-clean-payload", async () => {
     await window.simplemd.openPath(${quote(b)}, 'edit');
     assert(window.lastPayload.text === ${quote("# Clean payload\n")}, 'Wrong payload text');
     assert(window.lastPayload.savedText === undefined, 'Clean document sent its source twice');`)], "edit");
+});
+
+await test("file-actions-duplicate-rename-move", async () => {
+  const name = "file-actions-duplicate-rename-move";
+  const original = "\uFEFF# File actions\r\n\r\nKeep these bytes.";
+  const source = fixture(`${name}/original.md`, original);
+  const copy = path.join(path.dirname(source), "copy.md");
+  const destination = path.join(path.dirname(source), "renamed.md");
+  await launch(name, source, [
+    { savePath: copy },
+    evaluate(`window.simplemd.command('duplicate-file');
+      await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(copy)}, 'Duplicate did not open.');
+      window.copyId = document.documentElement.dataset.documentId;
+      assert(document.querySelectorAll('[role=tab]').length === 2, 'Duplicate did not keep the original tab.');`),
+    { savePath: destination },
+    evaluate(`window.simplemd.command('rename-move');
+      await waitFor(() => document.querySelector('#name').textContent === 'renamed.md', 'Rename did not update the tab.');
+      assert(document.documentElement.dataset.documentId === window.copyId, 'Rename changed the document identity.');
+      assert(document.querySelectorAll('[role=tab]').length === 2, 'Rename changed the number of tabs.');`),
+  ]);
+  const bytes = Buffer.from(original);
+  assert.deepEqual(fs.readFileSync(source), bytes, "Duplicate changed the original file.");
+  assert.deepEqual(fs.readFileSync(destination), bytes, "Duplicate or rename changed the file bytes.");
+  assert(!fs.existsSync(copy), "Rename left the old path behind.");
 });
 
 await test("tabs-panes", async () => {
@@ -1470,6 +1734,30 @@ await test("r2-chrome-first-autosave-close", async () => {
   assert.equal(fs.readFileSync(file, "utf8"), note, "Guarded first edit overwrote the file");
 });
 
+if (process.platform !== "win32") await test("tabs-pinned-alias-relaunch", async () => {
+  const name = "tabs-pinned-alias-relaunch";
+  const file = fixture(name + "/target.md", "# Pin target\n");
+  const alias = path.join(path.dirname(file), "my-pin.md");
+  fs.symlinkSync(file, alias);
+  await launch(name, alias, [{ nativeMenu: ["View", "Pin Tab"] }, { menuQuit: true }]);
+  const state = fs.readFileSync(path.join(root, name, "profile/settings.json"), "utf8");
+  assert.deepEqual(JSON.parse(state).pinnedPaths, [alias], "Pin saved the target spelling.");
+  const prepare = (profile: string) => fs.writeFileSync(path.join(profile, "settings.json"), state);
+  await launch(name, "", [
+    evaluate(`await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(alias)}, 'Pin did not restore its alias');
+      assert(document.querySelector('[role=tab]').dataset.pinned === 'true', 'Alias restored as an ordinary tab');`),
+  ], "read", undefined, 0, "source", { prepare });
+  await launch(name, file, [
+    evaluate(`await waitFor(() => document.querySelector('[role=tab]').dataset.pinned === 'true', 'Canonical open did not inherit the pin');
+      assert(document.querySelectorAll('[role=tab]').length === 1, 'Alias and target restored as two tabs');
+      assert(document.documentElement.dataset.documentPath === ${quote(file)}, 'Pinned alias replaced the requested spelling');`),
+    { nativeMenu: ["View", "Unpin Tab"] },
+    evaluate(`await waitFor(() => document.querySelector('[role=tab]').dataset.pinned === 'false', 'Unpin left the canonical alias pinned');`),
+    { menuQuit: true },
+  ], "read", undefined, 0, "source", { prepare });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, name, "profile/settings.json"), "utf8")).pinnedPaths, []);
+});
+
 await test("tabs-pinned-relaunch", async () => {
   const name = "tabs-pinned-relaunch", a = fixture(name + "/a.md", note), b = fixture(name + "/b.md", "# B\n"), c = fixture(name + "/missing.md", "# Missing\n");
   await launch(name, a, [
@@ -1493,6 +1781,27 @@ await test("tabs-pinned-relaunch", async () => {
     { nativeMenu: ["View", "Close Pinned Tab"] },
     evaluate(`await waitFor(() => document.querySelectorAll('[role=tab]').length === 1, 'Explicit close retained the pin');`),
   ], "read", undefined, 0, "source", { prepare: profile => fs.writeFileSync(path.join(profile, "settings.json"), state) });
+  // A launch that names a document shows it first. The pins wait in the tab strip, unrendered, until each is shown.
+  const requested = fixture(name + "/requested.md", "# Requested\n\nAsked for at launch.\n");
+  fs.rmSync(path.join(root, name, "electron.log"));
+  await launch(name, requested, [
+    evaluate(`assert(document.documentElement.dataset.documentPath === ${quote(requested)}, 'A pin took the place of the requested document');
+      assert(document.querySelector('.document-pane[data-active="true"] [data-element="doc"] h1')?.textContent === 'Requested', 'The requested document is not on screen');
+      await waitFor(() => document.querySelectorAll('[role=tab]').length === 3, 'Pins did not join the requested document');
+      const tabs = [...document.querySelectorAll('[role=tab]')];
+      assert(tabs.map(tab => tab.title).join('|') === ${quote(a + "|" + b + "|" + requested)}, 'Tab order changed: ' + tabs.map(tab => tab.title).join('|'));
+      assert(tabs.map(tab => tab.dataset.pinned).join('|') === 'true|true|false', 'Pin state changed');
+      assert(tabs[2].getAttribute('aria-selected') === 'true', 'The requested document is not the selected tab');
+      assert(document.querySelectorAll('.document-pane').length === 1, 'A pin opened a pane');
+      tabs[0].click();
+      await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(a)}, 'A pin did not open when shown');
+      assert(document.querySelector('.document-pane[data-active="true"] [data-element="doc"] h1')?.textContent === 'Smoke edit note', 'The pin shows the wrong document');`),
+    { menuQuit: true },
+  ], "read", undefined, 0, "source", { prepare: profile => fs.writeFileSync(path.join(profile, "settings.json"), state) });
+  const launchLog = fs.readFileSync(path.join(root, name, "electron.log"), "utf8");
+  assert(launchLog.includes("doc-sent name=requested.md"), "The requested document was not sent.");
+  // Neither pin was rendered and sent at launch. The one that was shown came through the wake request, the other never left main.
+  assert(!launchLog.includes("doc-sent name=a.md") && !launchLog.includes("doc-sent name=b.md"), "A pin was rendered at launch.");
 });
 
 await test("tab-sidebar-menu-resize-relaunch", async () => {
@@ -1595,11 +1904,20 @@ await test("tab-sidebar-native-actions-and-live-windows", async () => {
     { selectWindow: c },
     evaluate(`await waitFor(() => document.querySelector('#tabs').getAttribute('aria-orientation') === 'horizontal', 'Top style did not apply to every window');
       await window.simplemd.setSettings({ tabStyle: 'sidebar', sidebarCollapsed: false });
-      await window.simplemd.openPath(${quote(b)});
-      await waitFor(() => document.querySelectorAll('[role=tab]').length === 2, 'Middle click fixture did not open');`),
-    { input: { type: "mouseDown", x: 80, y: 88, button: "middle", clickCount: 1 } },
-    { input: { type: "mouseUp", x: 80, y: 88, button: "middle", clickCount: 1 } },
-    evaluate(`await waitFor(() => document.querySelectorAll('[role=tab]').length === 1, 'Native middle click did not close sidebar row');`),
+      assert(await window.simplemd.openPath(${quote(b)}), 'Middle click fixture did not open');
+      await waitFor(() => {
+        const tabs = document.querySelector('#tabs');
+        return !tabs.hidden && tabs.getAttribute('aria-orientation') === 'vertical'
+          && tabs.querySelector('[aria-selected=true]')?.title === ${quote(b)}
+          && !tabs.getAnimations({ subtree: true }).some(animation => animation.playState === 'running' || animation.pending);
+      }, 'Sidebar did not settle on the intended row');
+      document.querySelector('#tabs').addEventListener('auxclick', event => {
+        window.middleClickTarget = event.isTrusted && event.button === 1 ? event.target.closest('[role=tab]')?.title : null;
+      }, { once: true });`),
+    { middleClick: '#tabs [role=tab][aria-selected=true]' },
+    evaluate(`await waitFor(() => document.querySelectorAll('[role=tab]').length === 1, 'Native middle click did not close sidebar row');
+      assert(window.middleClickTarget === ${quote(b)}, 'Native input did not reach the intended row');
+      assert(document.querySelector('[role=tab]').title === ${quote(c)}, 'Middle click removed the wrong row');`),
   ]);
 });
 
@@ -1624,6 +1942,26 @@ await test("tabs-keyboard-focus", async () => {
     { input: { type: "keyDown", keyCode: "Delete" } }, { input: { type: "keyUp", keyCode: "Delete" } },
     evaluate(`await waitFor(() => document.querySelectorAll('[role=tab]').length === 2, 'Delete did not close the focused tab');`),
   ], "edit");
+});
+
+await test("tabs-last-active-switch", async () => {
+  const a = fixture("tabs-last-active/a.md", "# A\n");
+  const b = fixture("tabs-last-active/b.md", "# B\n");
+  const c = fixture("tabs-last-active/c.md", "# C\n");
+  const active = (file: string) => evaluate(`await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(file)}, 'Wrong tab was activated');`);
+  await launch("tabs-last-active-switch", a, [
+    evaluate(`await window.simplemd.openPath(${quote(b)}); await window.simplemd.openPath(${quote(c)}); await window.simplemd.openPath(${quote(a)});`),
+    { input: { type: "keyDown", keyCode: "F6", modifiers: [mod, "shift"] } },
+    { input: { type: "keyUp", keyCode: "F6", modifiers: [mod, "shift"] } },
+    active(c),
+    { nativeMenu: ["View", "Switch to Last Active Tab"] },
+    active(a),
+    { nativeMenu: ["View", "Next Tab"] },
+    active(b),
+    { input: { type: "keyDown", keyCode: "Tab", modifiers: ["control"] } },
+    { input: { type: "keyUp", keyCode: "Tab", modifiers: ["control"] } },
+    active(c),
+  ]);
 });
 
 await test("tabs-sibling-command-click", async () => {
@@ -1681,8 +2019,12 @@ await test("open-quickly-shortcut-scope-tab-pane", async () => {
     evaluate(`await waitFor(() => !document.querySelector('#picker').hidden && document.querySelector('#picker .picker-scope') && document.activeElement.id === 'picker-input', 'Open Quickly shortcut failed.');
       assert(document.querySelector('#picker .picker-scope').textContent === 'This repo', 'Initial scope differs.');`),
     ...key("Tab"),
-    evaluate(`assert(document.querySelector('#picker .picker-scope').textContent === 'Everywhere', 'Tab did not change scope.');`),
-    ...key("Tab"),
+    evaluate(`assert(document.activeElement.matches('#picker .picker-scope') && document.activeElement.textContent === 'This repo', 'Tab did not focus the scope switch.');`),
+    ...key("Enter"),
+    evaluate(`assert(document.querySelector('#picker .picker-scope').textContent === 'Everywhere', 'Enter on the scope button did not change scope.');`),
+    ...key("Space"),
+    evaluate(`assert(document.querySelector('#picker .picker-scope').textContent === 'This repo', 'Space on the scope button did not change scope.');`),
+    ...key("Tab", ["shift"]),
     evaluate(`const input = document.querySelector('#picker-input'); input.value = 'unique-quickly-guide'; input.dispatchEvent(new Event('input'));
       await waitFor(() => [...document.querySelectorAll('#picker-list [role=option]')].some(row => row.title === ${quote(b)}), 'Folder result missing.');`),
     ...key("Enter"),
@@ -1746,6 +2088,33 @@ await test("tabs-scroll-selection-shortcuts", async () => {
   assert.deepEqual(fs.readFileSync(a), Buffer.from(source));
 });
 
+await test("read-reopen-position", async () => {
+  const text = "# Plan\n\n## Explicit\n\n" + Array.from({length: 140}, (_, i) => `Paragraph ${i}.\n\n`).join("");
+  const file = fixture("read-reopen/note.md", text);
+  const other = fixture("read-reopen/other.md", "# Other\n\n[Explicit heading](note.md#explicit)\n");
+  await launch("read-reopen-position", file, [
+    evaluate(`const scroller = document.querySelector('[data-element=read-scroll]');
+      const paragraph = () => [...document.querySelectorAll('[data-element=doc] p')].find(p => p.textContent === 'Paragraph 90.');
+      window.reopenPosition = () => paragraph()?.getBoundingClientRect().top - document.querySelector('[data-element=read-scroll]')?.getBoundingClientRect().top;
+      paragraph().scrollIntoView({block:'start'}); scroller.scrollTop += 7;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      window.reopenOffset = window.reopenPosition();
+      assert(scroller.scrollTop > 1000, 'Fixture has no reading position to restore');
+      await window.simplemd.closeTab(Number(document.querySelector('.document-pane').dataset.documentId));`),
+    evaluate(`window.simplemd.command('reopen-closed-tab');
+      await waitFor(() => Math.abs(window.reopenPosition() - window.reopenOffset) <= 2, 'Reopen Closed Tab lost the reading position');
+      await window.simplemd.closeTab(Number(document.querySelector('.document-pane').dataset.documentId));`),
+    evaluate(`await window.simplemd.openPath(${quote(file)}, 'read');
+      await waitFor(() => Math.abs(window.reopenPosition() - window.reopenOffset) <= 2, 'Opening a recently closed file lost the reading position');
+      await window.simplemd.closeTab(Number(document.querySelector('.document-pane').dataset.documentId));`),
+    evaluate(`await window.simplemd.openPath(${quote(other)}, 'read');
+      await waitFor(() => document.querySelector('[data-element=doc] a'), 'Companion link did not open');
+      const link = document.querySelector('[data-element=doc] a'); link.focus(); link.click();
+      await waitFor(() => document.activeElement.id === 'user-content-explicit' && document.querySelector('[data-element=read-scroll]').scrollTop < 250, 'Saved reading position overrode the explicit heading');`),
+  ]);
+  assert.equal(fs.readFileSync(file, "utf8"), text);
+});
+
 await test("tabs-resident-closed-read-checker", async () => {
   const text = "# Resident reopen\n\nReadable text.\n";
   const file = fixture("tabs-resident-checker/note.md", text);
@@ -1780,7 +2149,7 @@ await test("native-menu-rebuilds", async () => {
     evaluate(`await waitFor(() => document.querySelector('.document-pane[data-active=true]')?.dataset.documentId, 'No active document');
       await window.simplemd.gitStatus(Number(document.querySelector('.document-pane[data-active=true]').dataset.documentId));`),
     { nativeMenus: "capture" },
-    evaluate(`await window.simplemd.setSettings({ bounds: { x: 100, y: 100, width: 850, height: 700 }, zoom: 1.1 });`),
+    evaluate(`window.simplemd.command('zoom-in');`),
     { nativeMenus: "unchanged" },
     evaluate(`const current = document.querySelector('.document-pane[data-active=true] [data-element=modes] button[aria-pressed=true]')?.dataset.mode;
       window.nextMenuMode = current === 'live' ? 'source' : 'live';
@@ -1803,6 +2172,14 @@ await test("native-context-link-image", async () => {
     evaluate(`await waitFor(() => document.querySelector('.document-pane [data-element=read] .scroller')?.scrollTop > 0, 'Context fragment did not scroll');`),
     { nativeContext: { selector: ".prose a", context: { ...contextBase, linkURL: new URL("file://" + sibling).href }, labels: ["Open Link", "Copy Link", "Open in New Tab"], choose: "Open in New Tab" } },
     evaluate(`await waitFor(() => document.querySelectorAll('[role=tab]').length === 2 && document.documentElement.dataset.documentPath === ${quote(sibling)}, 'Context action did not open sibling tab');`),
+  ]);
+});
+await test("native-context-table-tsv", async () => {
+  const file = fixture("native-context-tsv/note.md", "| Name | Notes |\n| --- | --- |\n| **Abby** | First<br>Second |\n");
+  await launch("native-context-table-tsv", file, [
+    evaluate(`await waitFor(() => document.querySelector('#doc td'), 'Table did not render');`),
+    { nativeContext: { selector: "#doc td", context: contextBase, labels: ["Copy Table as TSV"], choose: "Copy Table as TSV" } },
+    evaluate(`await waitFor(() => document.querySelector('#toast').textContent === 'Copied table as TSV.', 'Table copy was not announced');`),
   ]);
 });
 await test("native-context-spelling", async () => {
@@ -1847,6 +2224,246 @@ if (process.platform === "darwin") await test("native-find-pasteboard", async ()
     evaluate(`await waitFor(() => document.querySelector('#find-input').value === 'find this word', 'Read find did not read system pasteboard'); document.querySelector('#find-input').dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true})); window.simplemd.command('toggle-edit'); await waitFor(() => document.querySelector('.cm-content'), 'Editor did not open');`),
     { nativeMenu: ["Edit", "Find…"] },
     evaluate(`await waitFor(() => document.querySelector('.cm-search input[name=search]')?.value === 'find this word', 'Editor find did not read system pasteboard');`),
+  ]);
+});
+
+await test("read-interaction-keyboard", async () => {
+  const columns = Array.from({ length: 12 }, (_, i) => `HeadingColumn${i + 1}`);
+  const table = [columns, columns.map(() => "---"), columns].map(row => `| ${row.join(" | ")} |`).join("\n");
+  const file = fixture("read-interaction/note.md", "# Read\n\n[Missing](#missing)\n\n" + table + "\n\n```js\nconst value = 42;\n```\n");
+  const other = fixture("read-interaction/other.md", "# Other\n");
+  await launch("read-interaction-keyboard", file, [
+    { debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } },
+    evaluate(`const scroller = document.querySelector('[data-element=read-scroll]');
+      document.querySelector('a[href$="missing"]').click();
+      assert(document.querySelector('[data-element=nav-back]').hidden && document.querySelector('#toast').classList.contains('show'), 'Missing fragment changed history or gave no notice');
+      await waitFor(() => document.querySelector('smd-table-scroll')?.tabIndex === 0, 'The table did not offer a keyboard scroll region');
+      assert(scroller.scrollWidth <= scroller.clientWidth, 'The table widened the reader');
+      document.querySelector('smd-table-scroll').focus();`),
+    { input: { type: "keyDown", keyCode: "Right" } },
+    { input: { type: "keyUp", keyCode: "Right" } },
+    evaluate(`await waitFor(() => document.querySelector('smd-table-scroll').scrollLeft > 0, 'Arrow key did not scroll the table');
+      const copy = document.querySelector('.copy-code');
+      copy.click();
+      await waitFor(() => document.querySelector('#toast').textContent === 'Copied code.', 'Clipboard success was not announced');
+      window.simplemd.command('mode-source');
+      await waitFor(() => document.activeElement?.matches('.cm-content'), 'Source mode did not take focus');
+      window.simplemd.command('mode-read');
+      await waitFor(() => document.activeElement?.matches('[data-element=read-scroll]') && getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Read mode focus is not visible');
+      document.querySelector('[data-mode=read]').focus();`),
+    { input: { type: "keyDown", keyCode: "Right" } },
+    { input: { type: "keyUp", keyCode: "Right" } },
+    evaluate(`await waitFor(() => document.querySelector('[data-element=edit]').dataset.mode === 'live', 'Arrow navigation did not open Live');
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      assert(document.activeElement?.matches('[data-mode=live]') && getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Arrow navigation did not visibly focus the mode control');
+      await window.simplemd.openPath(${quote(other)}, 'read');
+      await window.simplemd.openPath(${quote(file)}, 'read');
+      await waitFor(() => document.querySelector('#doc a[href$="missing"]'), 'Read tab did not return');
+      document.querySelector('#doc a[href$="missing"]').focus();
+      window.simplemd.command('next-tab');
+      await waitFor(() => document.querySelector('#doc h1')?.textContent === 'Other', 'Next Tab did not open the companion');
+      assert(document.activeElement?.matches('[data-element=read-scroll]') && getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Next Tab lost visible reader focus');
+      document.querySelector('[role=tab][aria-selected=true]').focus();`),
+    { input: { type: "keyDown", keyCode: "Left" } },
+    { input: { type: "keyUp", keyCode: "Left" } },
+    evaluate(`await waitFor(() => document.activeElement?.matches('[role=tab][aria-selected=true]') && document.activeElement.textContent.includes('note.md'), 'Tab arrow did not move focus');
+      assert(getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Tab arrow moved focus without a visible indicator');`),
+  ]);
+});
+
+await test("read-view-image", async () => {
+  const file = fixture("read-view-image/note.md", "# Start\n\n" + "Keep reading. ".repeat(1000)
+    + "\n\n![Big](large.svg)\n\n[![Linked](large.svg)](#end)\n\n## End\n");
+  const image = fixture("read-view-image/large.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><rect width="1200" height="800" fill="#4060a0"/></svg>');
+  await launch("read-view-image", file, [
+    { debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } },
+    { debug: { method: "Emulation.setDeviceMetricsOverride", params: { width: 860, height: 700, deviceScaleFactor: 1, mobile: false } } },
+    evaluate(`const image = document.querySelector('img[alt=Big]');
+      await waitFor(() => image?.naturalWidth === 1200 && image.tabIndex === 0, 'The loaded image has no keyboard action');
+      image.scrollIntoView({block:'center'}); image.focus({preventScroll:true});
+      window.imageScroll = document.querySelector('#read-scroll').scrollTop;
+      window.imageRequests = performance.getEntriesByName(image.currentSrc).length;
+      assert(window.imageScroll > 0 && document.activeElement === image, 'The loaded image did not take focus below the fold');`),
+    { debug: { method: "Input.dispatchKeyEvent", params: { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 } } },
+    { debug: { method: "Input.dispatchKeyEvent", params: { type: "keyUp", key: "Enter", code: "Enter" } } },
+    evaluate(`const dialog = document.querySelector('dialog[open]'); const canvas = dialog?.querySelector('canvas');
+      assert(canvas?.width === 1200 && canvas.getBoundingClientRect().width < 1200,
+        'Loaded image did not fit in the viewer: ' + JSON.stringify({focus:document.activeElement.outerHTML.slice(0,250), dialog:dialog?.getBoundingClientRect(), actual:canvas?.width, fit:canvas?.getBoundingClientRect().width}));
+      dialog.querySelector('[aria-pressed]').click();
+      assert(canvas.getBoundingClientRect().width === 1200, 'Native-size image was scaled');`),
+    { debug: { method: "Input.dispatchKeyEvent", params: { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 } } },
+    { debug: { method: "Input.dispatchKeyEvent", params: { type: "keyUp", key: "Escape", code: "Escape" } } },
+    evaluate(`const image = document.querySelector('img[alt=Big]');
+      assert(!document.querySelector('dialog[open]') && document.activeElement === image && document.querySelector('#read-scroll').scrollTop === window.imageScroll, 'Escape did not restore focus and scroll');
+      assert(performance.getEntriesByName(image.currentSrc).length === window.imageRequests, 'Viewer requested the image again');
+      const link = document.querySelector('img[alt=Linked]').closest('a');
+      link.scrollIntoView(); link.focus({preventScroll:true});`),
+    { nativeContext: { selector: "img[alt=Linked]", context: { ...contextBase, imageURL: new URL("file://" + image).href, linkURL: "#user-content-end" }, labels: ["View Image", "Open Link"], choose: "View Image" } },
+    evaluate(`await waitFor(() => document.querySelector('dialog[open]'), 'Native View Image action did not open the viewer');
+      document.querySelector('dialog[open] button:last-child').click();
+      document.querySelector('img[alt=Linked]').closest('a').click();`),
+    evaluate(`assert(document.activeElement.id === 'user-content-end' && !document.querySelector('dialog[open]'), 'Linked image lost its link action');`),
+  ]);
+});
+
+await test("read-sticky-table", async () => {
+  const short = "| Short | Value |\n| --- | --- |\n| Row | Short data |\n";
+  const tall = "| Tall | Value |\n| --- | --- |\n" + Array.from({length: 80}, (_, i) => `| Row ${i} | Data ${i} |\n`).join("");
+  const file = fixture("read-sticky-table/note.md", "# Tables\n\n" + short + "\n" + tall);
+  await launch("read-sticky-table", file, [
+    { debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } },
+    { debug: { method: "Emulation.setDeviceMetricsOverride", params: { width: 860, height: 700, deviceScaleFactor: 1, mobile: false } } },
+    evaluate(`const [short, tall] = document.querySelectorAll('#doc table');
+      const region = tall?.parentElement;
+      await waitFor(() => region?.tabIndex === 0 && region.scrollHeight > region.clientHeight, 'Tall table did not expose a keyboard scroll region');
+      assert(short.parentElement.scrollHeight === short.parentElement.clientHeight
+        && getComputedStyle(short.tHead).position === 'static', 'Short table became sticky or scrollable');
+      region.scrollIntoView({block:'start'});
+      region.focus({preventScroll:true});
+      window.tallTableTop = tall.tHead.getBoundingClientRect().top;
+      window.tableReaderTop = document.querySelector('#read-scroll').scrollTop;`),
+    { input: { type: "keyDown", keyCode: "PageDown" } },
+    { input: { type: "keyUp", keyCode: "PageDown" } },
+    evaluate(`const tall = document.querySelectorAll('#doc table')[1];
+      const region = tall.parentElement;
+      await waitFor(() => region.scrollTop > 30, 'Page Down did not scroll the table');
+      const headerShift = tall.tHead.getBoundingClientRect().top - window.tallTableTop;
+      assert(Math.abs(headerShift) <= 1 && document.querySelector('#read-scroll').scrollTop === window.tableReaderTop, 'The tall table header did not stay in place');
+      window.tableGeometry = { view: region.clientHeight, full: region.scrollHeight, scrolled: region.scrollTop, headerShift };`),
+    { record: { name: "sticky-table", eval: "window.tableGeometry" } },
+    { debug: { method: "Emulation.setEmulatedMedia", params: { media: "print" } } },
+    evaluate(`const tall = document.querySelectorAll('#doc table')[1];
+      assert(getComputedStyle(tall.tHead).position === 'static' && getComputedStyle(tall.tHead).display === 'table-header-group'
+        && tall.parentElement.scrollHeight === tall.parentElement.clientHeight && tall.rows.length === 81, 'Print clipped the tall table or lost its repeating header');`),
+  ]);
+});
+await test("read-find-options", async () => {
+  const file = fixture("read-find-options/note.md", "# Search\n\nNeedle needle nEEdle.\n\n" + "a".repeat(12000) + "!");
+  await launch("read-find-options", file, [
+    evaluate(`window.simplemd.command('find');
+      await waitFor(() => !document.querySelector('#findbar').hidden, 'Read Find did not open');
+      const input = document.querySelector('#find-input');
+      window.findQuery = value => { input.value = value; input.dispatchEvent(new Event('input')); };
+      const count = () => document.querySelector('#find-count').textContent;
+      window.findQuery('needle'); assert(count() === '1 of 3', 'Default Find is not case insensitive');
+      const matchCase = document.querySelector('#find-case'), regex = document.querySelector('#find-regex');
+      assert(matchCase && regex, 'Find has no keyboard-accessible search options');
+      matchCase.click();
+      assert(count() === '1 of 1' && matchCase.getAttribute('aria-pressed') === 'true', 'Case-sensitive Find matched different case');
+      regex.click(); window.findQuery('[');
+      await waitFor(() => input.getAttribute('aria-invalid') === 'true' && /invalid/i.test(count()), 'Invalid regex was not explained');
+      window.findQuery('N[eE]+dle');
+      await waitFor(() => count() === '1 of 1' && !input.hasAttribute('aria-invalid'), 'Valid regex did not recover');
+      const started = performance.now();
+      window.findQuery('(a+)+$');
+      await new Promise(resolve => requestAnimationFrame(() => resolve()));
+      const frameMs = performance.now() - started;
+      await waitFor(() => /too long|0 of 0/i.test(count()), 'Expensive regex did not finish or time out', 3500);
+      window.findBudget = { frameMs, elapsedMs: performance.now() - started, status: count() };
+      matchCase.click(); window.findQuery('n[eE]+dle');
+      await waitFor(() => count() === '1 of 3', 'Find could not recover after an expensive regex');
+      regex.focus(); regex.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true, cancelable:true }));
+      assert(document.querySelector('#findbar').hidden, 'Escape from a Find toggle did not dismiss the bar');
+      window.simplemd.command('find-next');
+      await waitFor(() => [...(CSS.highlights.get('read-current') || [])][0]?.toString() === 'needle', 'Find Next lost regex options when the bar closed');`),
+    { record: { name: "regex-find-budget", eval: "window.findBudget" } },
+  ]);
+});
+
+await test("read-find-render-budget", async () => {
+  const name = "read-find-render-budget";
+  const file = fixture(name + "/note.md", "# Search\n");
+  await launch(name, file, [
+    evaluate(`const article = document.querySelector('#doc');
+      const fragment = document.createDocumentFragment();
+      for (let i = 0; i < 5000; i++) {
+        const paragraph = document.createElement('p');
+        paragraph.textContent = 'needle ' + 'plain text '.repeat(31);
+        fragment.append(paragraph);
+      }
+      article.replaceChildren(fragment);
+      window.simplemd.command('find');
+      await waitFor(() => !document.querySelector('#findbar').hidden, 'Read Find did not open');
+      document.querySelector('#find-regex').click();
+      const input = document.querySelector('#find-input');
+      window.startBudgetFind = () => { input.value = 'needle'; input.dispatchEvent(new Event('input')); };
+      const counted = () => document.querySelector('#find-count').textContent;
+      const start = performance.now();
+      const frame = new Promise(resolve => requestAnimationFrame(() => resolve(performance.now() - start)));
+      window.startBudgetFind();
+      const frameMs = await frame;
+      await waitFor(() => counted() === '1 of 5000', 'Find did not report 5,000 matches: ' + counted());
+      assert(CSS.highlights.get('read-matches').size === 5000, 'Find dropped highlight ranges');
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      window.regexFindRender = { frameMs, elapsedMs: performance.now() - start, matches: CSS.highlights.get('read-matches').size };`),
+    { record: { name: "regex-find-render", eval: "window.regexFindRender" } },
+    evaluate(`const realNow = performance.now.bind(performance);
+      const count = () => document.querySelector('#find-count').textContent;
+      for (const method of ['createTreeWalker', 'createRange']) {
+        let advanced = false;
+        const original = document[method];
+        performance.now = () => realNow() + (advanced ? 1000 : 0);
+        document[method] = function (...args) { advanced = true; return original.apply(this, args); };
+        try {
+          window.startBudgetFind();
+          await waitFor(() => count() !== 'Searching…', 'Find did not finish after ' + method);
+          assert(advanced && /too long/.test(count()), method + ' fell outside the regex deadline: ' + count());
+          assert(!CSS.highlights.get('read-matches')?.size, 'An over-budget result painted highlights');
+        } finally { document[method] = original; delete performance.now; }
+      }
+      const excluded = document.createDocumentFragment();
+      for (let i = 0; i < 6500; i++) {
+        const node = document.createElement('span'); node.hidden = true;
+        excluded.append(node);
+      }
+      document.querySelector('#doc').prepend(excluded);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      window.startBudgetFind();
+      await waitFor(() => count() !== 'Searching…', 'Find did not finish after visiting hidden nodes');
+      assert(/too large/.test(count()), 'Hidden elements did not count toward the input budget: ' + count());`),
+  ]);
+});
+
+await test("read-find-closed-render", async () => {
+  const name = "read-find-closed-render";
+  const file = fixture(name + "/note.md", "# Search\n\nA needle.\n");
+  await launch(name, file, [
+    evaluate(`window.simplemd.command('find');
+      await waitFor(() => !document.querySelector('#findbar').hidden, 'Read Find did not open');
+      const input = document.querySelector('#find-input');
+      input.value = 'needle'; input.dispatchEvent(new Event('input'));
+      document.querySelector('#find-regex').click();
+      await waitFor(() => document.querySelector('#find-count').textContent === '1 of 1', 'Regex fixture did not match');
+      document.querySelector('#find-close').click();
+      const OriginalWorker = window.Worker;
+      let reply;
+      window.Worker = class {
+        postMessage({ text }) {
+          const group = text.findIndex(line => line.includes('needle'));
+          reply = () => this.onmessage({ data: { matches: [[group, text[group].indexOf('needle'), 6]] } });
+        }
+        terminate() {}
+      };
+      try {
+        window.simplemd.command('find-next');
+        await waitFor(() => reply, 'Find Next did not start its worker');
+        document.querySelector('#doc').replaceChildren(document.createTextNode('Updated document'));
+        reply();
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        assert(!CSS.highlights.get('read-current')?.size, 'Closed Find highlighted a detached range');
+      } finally { window.Worker = OriginalWorker; }`),
+  ]);
+});
+
+await test("read-cross-note-keyboard-heading", async () => {
+  const file = fixture("read-heading/origin.md", "# Origin\n\n[Jump](target.md#destination)\n");
+  fixture("read-heading/target.md", "# Target\n\n## Destination\n\nTarget text.\n");
+  await launch("read-cross-note-keyboard-heading", file, [
+    evaluate(`document.querySelector('#doc a').focus();`),
+    { input: { type: "keyDown", keyCode: "Enter" } },
+    { input: { type: "keyUp", keyCode: "Enter" } },
+    evaluate(`await waitFor(() => document.querySelector('#doc #user-content-destination'), 'Cross-note heading did not mount');
+      await waitFor(() => document.activeElement.id === 'user-content-destination', 'Keyboard navigation did not focus the cross-note heading');`),
   ]);
 });
 

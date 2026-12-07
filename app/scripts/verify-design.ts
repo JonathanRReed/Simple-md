@@ -4,7 +4,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { DriverStep } from "../src/main/driver";
-
+// Keep the Settings contract independent of the schema that generates the controls.
+const settingsGroups = ["Appearance", "Reading", "Behavior", "Writing", "Code", "Printing", "Tabs", "Advanced"];
+const settingsSwitches = [
+  "auto-update", "autosave", "launch-at-login", "outline-rail", "reading-style", "remote-images",
+  "sidebar-collapsed", "source-line-numbers", "source-wrap", "spellcheck", "ui-motion", "vim",
+];
 const phase = process.argv[2] ?? "after";
 assert(["before", "after"].includes(phase));
 const workspace = path.resolve(import.meta.dir, "../..");
@@ -44,23 +49,35 @@ if (phase === "after") steps.push(evaluate(`
   assert(parseFloat(getComputedStyle(content).paddingLeft) >= 24, 'Editor lost its inset');
   assert(document.querySelector('#tabs').getAttribute('role') === 'tablist', 'Tablist role missing');
   assert([...document.querySelectorAll('.tab')].every(t => t.getBoundingClientRect().width < 240), 'Tabs stretch');
-  assert(getComputedStyle(pane.querySelector('.mode-menu')).display !== 'none', 'Narrow pane has no mode menu');
-  assert(getComputedStyle(pane.querySelector('[data-element="modes"]')).display === 'none', 'Narrow pane still has cramped segments');
+  const modes = [...document.querySelectorAll('.pane-controls [data-element="modes"]')]
+    .filter(control => control.getClientRects().length);
+  assert(modes.length === 1 && pane.contains(modes[0]), 'Expected one mode control owned by the active pane');
+  const buttons = [...modes[0].querySelectorAll('button')];
+  assert(buttons.length === 4 && buttons.every(button => {
+    const rect = button.getBoundingClientRect();
+    return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth;
+  }), 'A document mode button is clipped at 700 px');
+  assert(modes[0].querySelector('[aria-pressed="true"]')?.dataset.mode === 'split', 'Shared toolbar lost the active mode');
   assert(document.documentElement.scrollWidth === innerWidth, 'Window overflows horizontally');
   await new Promise(r => setTimeout(r, 120));
-  assert(document.getAnimations().every(a => a instanceof CSSAnimation && /^cm-blink2?$/.test(a.animationName)), 'Decorative motion remains: ' + JSON.stringify(document.getAnimations().map(a => ({name:a.animationName,property:a.transitionProperty,target:a.effect?.target?.className}))));
+  assert(document.getAnimations().every(a => a instanceof CSSAnimation && /^(cm-blink2?|smd-initial-blink)$/.test(a.animationName)), 'Decorative motion remains: ' + JSON.stringify(document.getAnimations().map(a => ({name:a.animationName,property:a.transitionProperty,target:a.effect?.target?.className}))));
 `));
 steps.push(viewport(860));
 if (phase === "after") {
-  steps.push(evaluate(`
-    document.querySelector('.document-pane[data-active="true"] [data-element="modes"] [aria-checked="true"]').focus();
+  steps.push({ debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } }, evaluate(`
+    document.querySelector('.document-pane[data-active="true"] [data-element="modes"] [aria-pressed="true"]').focus();
   `), { input: { type: "keyDown", keyCode: "Right" } }, { input: { type: "keyUp", keyCode: "Right" } }, evaluate(`
     const pane = document.querySelector('.document-pane[data-active="true"]');
     await waitFor(() => pane.querySelector('[data-element="edit"]').dataset.mode === 'source');
-    assert(document.activeElement.dataset.mode === 'source', 'Radio navigation lost focus');
+    assert(document.activeElement.dataset.mode === 'source', 'Mode navigation lost focus');
     const reading = [...document.querySelectorAll('.tab')].find(t => t.querySelector('.tab-name').textContent === 'reading.md');
     await window.simplemd.closeTab(Number(reading.dataset.documentId));
     await waitFor(() => document.querySelector('#stage').dataset.panes === '1');
+    const viewport = pane.querySelector('.pane-viewport');
+    const paneContent = pane.querySelector('.pane-content');
+    // Pane motion keeps the old half-width content until the transition finishes.
+    await waitFor(() => Math.abs(paneContent.offsetWidth - viewport.clientWidth) < 2
+      && !paneContent.getAnimations().length && !viewport.getAnimations().length);
     assert(document.querySelector('#tabs').hidden, 'One-tab strip is visible');
     assert(document.querySelector('.pane-toolbar').getBoundingClientRect().height === 0, 'Single pane still has a header');
     assert(document.querySelector('.pane-controls').getBoundingClientRect().top < 38, 'Single-pane modes are not in the title bar');
@@ -69,16 +86,33 @@ if (phase === "after") {
       await waitFor(() => document.querySelector('[data-element="edit"]').dataset.mode === mode);
       assert(parseFloat(getComputedStyle(document.querySelector('.cm-content')).paddingLeft) >= 24, mode + ' lost editor padding');
     }
-    window.designOldWidth = getComputedStyle(document.querySelector('.cm-content')).maxWidth;
-    await window.simplemd.setSettings({writingContentWidth:40});
-    await waitFor(() => getComputedStyle(document.querySelector('.cm-content')).maxWidth !== window.designOldWidth);
     const content = document.querySelector('.cm-content');
-    assert(content.getBoundingClientRect().left > document.querySelector('[data-element="editor-host"]').getBoundingClientRect().left + 24, 'Editor measure is not centered');
-    assert(getComputedStyle(content).maxWidth === getComputedStyle(content).width, 'Editor ignored its measure');
-    await new Promise(r => setTimeout(r, 200));
     const view = content.cmTile.root.view;
-    assert(Math.abs(parseFloat(document.querySelector('.cm-cursor-primary').style.left) + view.scrollDOM.getBoundingClientRect().left - view.scrollDOM.scrollLeft - view.coordsAtPos(view.state.selection.main.head).left) < 2, 'Caret stayed at the old content width: ' + JSON.stringify({content:content.getBoundingClientRect().toJSON(), coords:view.coordsAtPos(view.state.selection.main.head), cursors:[...document.querySelectorAll('.cm-cursor-primary')].map(c=>({rect:c.getBoundingClientRect().toJSON(),style:c.style.cssText,layer:c.parentElement.style.cssText})),panes:document.querySelectorAll('.document-pane').length}));
-  `), shot("one-tab-source"));
+    const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await frame();
+    view.focus();
+    view.dispatch({selection: {anchor: 5}});
+    const geometry = () => {
+      const coords = view.coordsAtPos(view.state.selection.main.head);
+      const cursor = view.dom.querySelector('.cm-cursor-primary')?.getBoundingClientRect();
+      assert(document.activeElement === content && cursor?.height > 0, 'Source caret is not visible');
+      assert(coords && Math.abs(cursor.left - coords.left) < 2, 'Caret is misaligned: ' + JSON.stringify({coords,cursor}));
+      return { width: content.getBoundingClientRect().width, caret: cursor.left };
+    };
+    await window.simplemd.setSettings({writingContentWidth:66, sourceWrap:true, sourceLineNumbers:false});
+    await waitFor(() => getComputedStyle(content).getPropertyValue('--writing-width').trim() === '66ch');
+    await frame();
+    const before = geometry();
+    await window.simplemd.setSettings({writingContentWidth:40});
+    await waitFor(() => getComputedStyle(content).getPropertyValue('--writing-width').trim() === '40ch');
+    await frame();
+    const after = geometry();
+    assert(after.width < before.width && after.caret > before.caret + 2, 'Width did not move the caret: ' + JSON.stringify({before,after}));
+    const editor = view.scrollDOM.getBoundingClientRect();
+    const measure = content.getBoundingClientRect();
+    assert(Math.abs(measure.left + measure.right - editor.left - editor.right) < 2, 'Editor measure is not centered: ' + JSON.stringify({editor,measure}));
+    window.designCaret = { before, after };
+  `), { record: {name: "design-caret", eval: "window.designCaret"} }, shot("one-tab-source"));
 }
 steps.push(evaluate(`await window.simplemd.setSettings({writingContentWidth:66}); window.simplemd.command('preferences');`));
 for (const theme of ["light", "dark"]) steps.push({ settings: [
@@ -86,9 +120,9 @@ for (const theme of ["light", "dark"]) steps.push({ settings: [
   { debug: { method: "Emulation.setEmulatedMedia", params: { features: [{ name: "prefers-color-scheme", value: theme }] } } },
   viewport(540, 1600),
   ...(phase === "after" ? [evaluate(`
-    assert([...document.querySelectorAll('legend')].map(l => l.textContent).join(',') === 'Appearance,Reading,Writing,Code,Behavior,Advanced', 'Settings grouping differs');
+    assert([...document.querySelectorAll('legend')].map(l => l.textContent).join(',') === ${JSON.stringify(settingsGroups.join(","))}, 'Settings grouping differs');
     assert(document.querySelector('label[for="appearance"]').textContent === 'Color scheme', 'Duplicate Appearance label');
-    assert(document.querySelectorAll('input[role="switch"]').length === 6, 'Switches missing');
+    assert([...document.querySelectorAll('input[role="switch"]')].map(input => input.id).sort().join(',') === ${JSON.stringify(settingsSwitches.join(","))}, 'Settings switches differ');
     assert([...document.querySelectorAll('input,select')].every(c => c.labels.length && c.tabIndex >= 0), 'Unlabeled or unreachable setting');
   `)] : []),
   shot(`settings-${theme}`),
@@ -106,7 +140,7 @@ const child = spawn(executable, [appRoot, reading], { cwd: appRoot, env, stdio: 
 let logs = "";
 child.stdout.on("data", data => { logs += String(data); });
 child.stderr.on("data", data => { logs += String(data); });
-const timeout = setTimeout(() => child.kill("SIGTERM"), 120000);
+const timeout = setTimeout(() => child.kill("SIGKILL"), 120000);
 try {
   const code = await new Promise<number | null>((resolve, reject) => { child.once("error", reject); child.once("close", resolve); });
   fs.writeFileSync(path.join(output, "electron.log"), logs);
@@ -115,4 +149,4 @@ try {
   assert.equal(fs.readFileSync(reading, "utf8"), text);
   assert.equal(fs.readFileSync(writing, "utf8"), text.replace("A quieter page", "Working draft"));
   console.log(`PASS design ${phase}: ${output}`);
-} finally { clearTimeout(timeout); }
+} finally { clearTimeout(timeout); fs.rmSync(temporary, { recursive: true, force: true }); }

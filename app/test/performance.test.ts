@@ -31,7 +31,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { measureDriverRun } from "../bench";
-import { percentile, readableSample, residentTiming, settledMemory, settledWindow, gatedMemoryMB, summarizeGate, summarizeEventTiming } from "../scripts/perf-gate";
+import { coldStages, footprintByProcess, idleSummary, percentile, readableSample, residentTiming, settledMemory, settledWindow, gatedMemoryMB, summarizeGate, summarizeEventTiming } from "../scripts/perf-gate";
 
 describe("performance gate receipts", () => {
   test("requires a stable final memory window and keeps high plateaus eligible", () => {
@@ -79,6 +79,46 @@ describe("performance gate receipts", () => {
     expect(() => residentTiming(events, 31, "/new.md")).toThrow();
     expect(() => readableSample(events, 5, "/old.md")).toThrow();
     expect(() => readableSample(events, 31, "/new.md")).toThrow();
+  });
+  test("cold-launch stages come from the app's markers and put renderer times on main's clock", () => {
+    const epoch = 1_700_000_000_000;
+    const marker = (name: string, at: number, extra: Record<string, unknown> = {}): { elapsedMs: number; data: Record<string, unknown> } => ({ elapsedMs: at + 40, data: { kind: "marker", marker: name, at, ...extra } });
+    // Renderer markers reach main late. Their own wall-clock stamp says when they happened.
+    const fromRenderer = (name: string, happenedAt: number, receivedAt: number) => marker(name, receivedAt, { path: "/note.md", rendererEpochMs: epoch + happenedAt, receiverEpochMs: epoch + receivedAt });
+    const events = [
+      marker("main-bundle-loaded", 90), marker("launch-prefetch", 91, { path: "/note.md" }), marker("worker-dispatch", 92, { requestId: 1 }),
+      marker("app-ready", 140), marker("window-created", 215), marker("renderer-ready", 285),
+      fromRenderer("renderer-receive", 291, 300), fromRenderer("renderer-mount", 293, 301), fromRenderer("first-readable", 309, 309), fromRenderer("fully-highlighted", 318, 320), fromRenderer("editor-preload", 330, 331),
+      marker("worker-dispatch", 310, { requestId: 2 }),
+    ];
+    expect(coldStages(events)).toEqual({
+      launchPrefetchMs: 91, firstWorkerDispatchMs: 92, appReadyMs: 140, windowCreatedMs: 215, rendererReadyMs: 285, rendererReceiveMs: 291, firstReadableMs: 309, fullyHighlightedMs: 318,
+      rendererIdleWaitMs: 6, renderDispatchedBeforeWindow: true, editorPreloadAfterReadableMs: 21,
+    });
+    // A launch that started its render after the window, as every launch did before, says so.
+    const late = events.filter(event => event.data.marker !== "launch-prefetch" && event.data.requestId !== 1);
+    expect(coldStages(late)).toMatchObject({ launchPrefetchMs: null, firstWorkerDispatchMs: 310, renderDispatchedBeforeWindow: false });
+    expect(coldStages(events.filter(event => event.data.marker !== "first-readable"))).toBeNull();
+  });
+  test("memory diagnostics take the median footprint of each process type and change no gate", () => {
+    const observation = (browser: number, gpu: number, tab: number) => ({
+      physicalBytes: (browser + gpu + tab) * 1_000_000,
+      processes: { metrics: [{ pid: 1, type: "Browser" }, { pid: 2, type: "GPU" }, { pid: 3, type: "Tab" }, { pid: 4, type: "Tab" }], measured: [{ pid: 1, physicalBytes: browser * 1_000_000, rssBytes: 0 }, { pid: 2, physicalBytes: gpu * 1_000_000, rssBytes: 0 }, { pid: 3, physicalBytes: tab * 500_000, rssBytes: 0 }, { pid: 4, physicalBytes: tab * 500_000, rssBytes: 0 }] },
+    });
+    expect(footprintByProcess([observation(60, 30, 50), observation(64, 30, 52), observation(62, 31, 51)])).toEqual({ observations: 3, totalMB: 144, processesMB: { Browser: 62, GPU: 30, Tab: 51 } });
+    expect(footprintByProcess([])).toBeNull();
+  });
+  test("idle diagnostics report wakeups and CPU between the two observations", () => {
+    const idle = (name: string, at: number, browser: [number, number], tab: [number, number]) => ({ elapsedMs: at, data: { kind: "idle", name, at, processes: [
+      { pid: 1, type: "Browser", cpu: { cumulativeCPUUsage: browser[0], idleWakeupsPerSecond: browser[1] } }, { pid: 2, type: "Tab", cpu: { cumulativeCPUUsage: tab[0], idleWakeupsPerSecond: tab[1] } },
+    ] } });
+    const summary = idleSummary([idle("start", 1000, [2, 40], [1, 9]), idle("end", 31_000, [2.06, 2], [1.03, 0.5])])!;
+    expect(summary.seconds).toBe(30);
+    expect(summary.wakeupsPerSecond).toBe(2.5);
+    expect(summary.cpuSeconds).toBeCloseTo(0.09, 10);
+    expect(summary.percentOfOneCore).toBeCloseTo(0.3, 10);
+    expect(summary.processes.map(process => [process.type, process.wakeupsPerSecond])).toEqual([["Browser", 2], ["Tab", 0.5]]);
+    expect(idleSummary([idle("start", 0, [0, 0], [0, 0])])).toBeNull();
   });
   test("keeps censored events in the denominator without inventing zero durations", () => {
     const result = summarizeEventTiming({ counts: { keydown: 40, beforeinput: 40 }, events: [{ name: "keydown", duration: 24 }] });

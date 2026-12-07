@@ -20,6 +20,9 @@ concurrency:
 env:
   CSC_IDENTITY_AUTO_DISCOVERY: 'false'
   CARGO_BUILD_JOBS: '4'
+  RUST_VERSION: '1.98.0'
+  ELECTRON_CACHE: ${{ github.workspace }}/.ci-cache/electron
+  ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.ci-cache/electron-builder
 
 jobs:
   qualify:
@@ -61,6 +64,7 @@ jobs:
       ALLOW_UNSIGNED_WINDOWS_RELEASE: ${{ inputs.allow_unsigned_windows && 'true' || vars.ALLOW_UNSIGNED_WINDOWS_RELEASE || 'false' }}
       SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
       SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+      SIMPLEMD_WINDOWS_PUBLISHER: ${{ vars.SIMPLEMD_WINDOWS_PUBLISHER }}
       SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
       SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
       SIGNPATH_ARTIFACT_CONFIGURATION_SLUG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
@@ -71,7 +75,7 @@ jobs:
         run: |
           if ($env:ALLOW_UNSIGNED_WINDOWS_RELEASE -eq 'true') { exit 0 }
           if ($env:ALLOW_UNSIGNED_WINDOWS_RELEASE -ne 'false') { throw 'ALLOW_UNSIGNED_WINDOWS_RELEASE must be true or false.' }
-          $required = @('SIGNPATH_API_TOKEN', 'SIGNPATH_ORGANIZATION_ID', 'SIGNPATH_PROJECT_SLUG', 'SIGNPATH_SIGNING_POLICY_SLUG', 'SIGNPATH_ARTIFACT_CONFIGURATION_SLUG')
+          $required = @('SIGNPATH_API_TOKEN', 'SIGNPATH_ORGANIZATION_ID', 'SIGNPATH_PROJECT_SLUG', 'SIGNPATH_SIGNING_POLICY_SLUG', 'SIGNPATH_ARTIFACT_CONFIGURATION_SLUG', 'SIMPLEMD_WINDOWS_PUBLISHER')
           foreach ($name in $required) {
             if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
               throw "Missing $name. Configure SignPath or explicitly allow unsigned Windows releases."
@@ -84,7 +88,22 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.4.4'
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - name: Cache dependency downloads and Cargo builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.bun/install/cache
+            .ci-cache/electron
+            .ci-cache/electron-builder
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/native/target
+            app/native/windows-preview/target
+          key: release-${{ runner.os }}-${{ runner.arch }}-bun1.4.4-rust${{ env.RUST_VERSION }}-${{ hashFiles('app/bun.lock', 'app/native/**/Cargo.lock') }}
       - run: bun run setup
       - run: bun run typecheck
       - run: bun run test:release
@@ -123,6 +142,9 @@ jobs:
           }
           $signature = Get-AuthenticodeSignature -LiteralPath $signed[0].FullName
           if ($signature.Status -ne 'Valid') { throw "Invalid installer signature: $($signature.Status)" }
+          $env:SIMPLEMD_WINDOWS_SIGNER_SUBJECT = $signature.SignerCertificate.Subject
+          bun app/build/verify-windows-signer.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'The installer publisher differs from SIMPLEMD_WINDOWS_PUBLISHER.' }
           Copy-Item -LiteralPath $signed[0].FullName -Destination $original[0].FullName -Force
       - name: Report unsigned fallback
         if: runner.os == 'Windows' && env.ALLOW_UNSIGNED_WINDOWS_RELEASE == 'true'

@@ -33,6 +33,24 @@ describe("host-only packaging", () => {
       expect(unsignedConfig(plan).extraResources[0]).toEqual({ from: plan.binary, to: `native/${plan.executable}` });
     });
   }
+  test("local and release packages use the required Electron fuses", () => {
+    for (const [platform, arch, host] of [
+      ["darwin", "arm64", "aarch64-apple-darwin"],
+      ["win32", "x64", "x86_64-pc-windows-msvc"],
+      ["linux", "x64", "x86_64-unknown-linux-gnu"],
+    ]) {
+      const plan = nativePlan(host, platform, arch);
+      const expected = {
+        runAsNode: false,
+        enableNodeOptionsEnvironmentVariable: false,
+        enableNodeCliInspectArguments: false,
+        enableEmbeddedAsarIntegrityValidation: platform !== "linux",
+        onlyLoadAppFromAsar: true,
+      };
+      expect(unsignedConfig(plan).electronFuses).toEqual(expected);
+      expect(releaseConfig(plan, "release").electronFuses).toEqual(expected);
+    }
+  });
   test("rejects mismatched toolchains and unsupported architectures", () => {
     expect(() => nativePlan("x86_64-apple-darwin", "darwin", "arm64")).toThrow("does not match");
     expect(() => nativePlan("i686-pc-windows-msvc", "win32", "ia32")).toThrow("does not match");
@@ -99,6 +117,10 @@ describe("host-only packaging", () => {
     expect(config.dmg.sign).toBe(false);
     expect(config.win.signExecutable).toBe(false);
     expect(config.publish).toBeNull();
+    const noSign = await getConfig(appDir, null, packagingConfig(plan, null));
+    await validateConfiguration(noSign, new DebugLogger(false));
+    expect(noSign.mac.identity).toBeNull();
+    expect(noSign.afterSign).toBeNull();
     expect(createTargets([Platform.MAC], "dir", "arm64").get(Platform.MAC).get(Arch.arm64)).toEqual(["dir"]);
     expect(createTargets([Platform.WINDOWS], null, "x64").get(Platform.WINDOWS).has(Arch.x64)).toBe(true);
     expect(createTargets([Platform.LINUX], null, "x64").get(Platform.LINUX).has(Arch.x64)).toBe(true);
@@ -277,7 +299,7 @@ test("Linux CLI hooks retain builder launcher and sandbox setup and clean their 
 
 test("release CLI contains no test-only environment overrides", () => {
   const binary = readFileSync(currentNativePlan().cliBinary);
-  for (const name of ["SMD_CLI_RUNTIME", "SMD_CLI_APP", "SMD_CLI_APP_ROOT"]) expect(binary.includes(Buffer.from(name))).toBe(false);
+  for (const name of ["SMD_CLI_RUNTIME", "SMD_CLI_APP", "SMD_CLI_APP_ROOT", "SMD_CLI_STARTUP_MS"]) expect(binary.includes(Buffer.from(name))).toBe(false);
 });
 
 describe("Windows preview packaging", () => {
@@ -390,4 +412,61 @@ test("macOS ships the arm64 default-app helper built with Command Line Tools", (
   expect(helper).toContain('--query');
   expect(helper).toContain('supported.contains(type.identifier) && type.isDeclared');
   expect(helper).toContain('extensions.contains(ext) && type.isDynamic');
+});
+
+test.skipIf(process.platform !== "linux")("Linux CLI hooks preserve a foreign command and manage their own link", () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "smd-deb-hook-"));
+  const command = path.join(directory, "simplemd");
+  const target = "/opt/SimpleMD/resources/native/simplemd";
+  const hook = name => {
+    const script = readFileSync(path.join(appDir, "build", `linux-after-${name}.sh`), "utf8")
+      .replaceAll("/usr/bin/simplemd", command);
+    return spawnSync("sh", ["-c", script], { encoding: "utf8" });
+  };
+  try {
+    writeFileSync(command, "foreign");
+    expect(hook("install").status).toBe(0);
+    expect(hook("remove").status).toBe(0);
+    expect(readFileSync(command, "utf8")).toBe("foreign");
+    rmSync(command);
+    expect(hook("install").status).toBe(0);
+    expect(spawnSync("readlink", [command], { encoding: "utf8" }).stdout.trim()).toBe(target);
+    expect(hook("install").status).toBe(0);
+    expect(hook("remove").status).toBe(0);
+    expect(spawnSync("readlink", [command], { encoding: "utf8" }).status).not.toBe(0);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("desktop CI packages Windows once and gates on packaged and deterministic checks", async () => {
+  const { default: YAML } = await import("yaml");
+  const workflow = YAML.parse(readFileSync(path.join(appDir, "../.github/workflows/desktop.yml"), "utf8"));
+  expect(workflow.permissions).toEqual({ contents: "read" });
+  expect(workflow.env.RUST_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+  const desktop = workflow.jobs.desktop;
+  expect(desktop.strategy.matrix.include.map(lane => lane.os)).toEqual(["macos-15", "ubuntu-24.04"]);
+  const windows = workflow.jobs["windows-preview"].steps;
+  const installer = windows.findIndex(step => step.run === "bun run dist");
+  expect(windows.filter(step => step.run === "bun run dist")).toHaveLength(1);
+  expect(windows.findIndex(step => step.run?.includes("verify-install.ps1"))).toBeGreaterThan(installer);
+  expect(windows.findIndex(step => step.run?.includes("test:asar"))).toBeGreaterThan(installer);
+  expect(desktop.steps.some(step => step.run?.includes("cargo clippy --locked") && step.run.includes("--all-targets -- -D warnings"))).toBe(true);
+  const perf = desktop.steps.find(step => step.name === "Compile and test the performance harness");
+  expect(perf["continue-on-error"]).toBeUndefined();
+  expect(perf.run).toContain("bun build bench.ts");
+  expect(perf.run).toContain("test/performance.test.ts");
+  expect(desktop.steps.some(step => step.run === "bun run test:cli")).toBe(true);
+  expect(desktop.steps.filter(step => step.run?.includes("test:asar"))).toHaveLength(2);
+});
+
+test("desktop ASAR checks pass paths relative to the root script's app cwd", async () => {
+  const { default: YAML } = await import("yaml");
+  const workflow = YAML.parse(readFileSync(path.join(appDir, "../.github/workflows/desktop.yml"), "utf8"));
+  const root = JSON.parse(readFileSync(path.join(appDir, "../package.json"), "utf8"));
+  expect(root.scripts["test:asar"]).toBe("bun run --cwd app test:asar");
+  const steps = [...workflow.jobs["windows-preview"].steps, ...workflow.jobs.desktop.steps];
+  expect(steps.flatMap(step => step.run?.match(/bun run test:asar (.+)$/)?.[1] ?? [])).toEqual([
+    "release/win-unpacked/resources/app.asar",
+    "release/mac-arm64/SimpleMD.app/Contents/Resources/app.asar",
+    "release/linux-unpacked/resources/app.asar",
+  ]);
 });

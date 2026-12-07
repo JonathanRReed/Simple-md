@@ -59,8 +59,11 @@ export type { RenderedBlock } from "./render-core.js";
 import type { RenderedBlock } from "./render-core.js";
 
 export interface DocPayload {
+  /** A tab that was restored but never shown. It carries a name only: the window asks for the document when the tab is first shown. */
+  dormant?: true;
   firstAutosaveAllowed?: boolean;
   initialMode?: EditMode;
+  initialLocation?: DocumentLocation;
   savedText?: string;
   dirty?: boolean;
   revisionId: RevisionId;
@@ -70,6 +73,8 @@ export interface DocPayload {
   readOnlyReason?: string;
   documentId: DocumentId;
   path: string | null;
+  /** Original spelling of a link target when path is the checked disk path. */
+  logicalPath?: string;
   name: string;
   text: string;
   blocks: RenderedBlock[];
@@ -79,8 +84,10 @@ export interface DocPayload {
   baseUrl: string | null;
 }
 
+export const ENCODING_NOTICE = "Not a UTF-8 text file. Read only.";
+
 export type DiskChange =
-  | { kind: "text"; text: string; readOnlyReason?: string; message?: string }
+  | { kind: "text"; text: string; changeId?: number; readOnlyReason?: string; message?: string }
   | { kind: "permissions"; readOnlyReason?: string }
   | { kind: "unavailable"; message: string; readOnlyReason?: string };
 
@@ -100,6 +107,7 @@ export interface SaveResult {
   revisionId: RevisionId;
   documentId: DocumentId;
   path: string;
+  logicalPath?: string;
   name: string;
   baseUrl: string;
   text: string;
@@ -160,6 +168,7 @@ export type Command =
   | "move-tab-window"
   | "next-tab"
   | "previous-tab"
+  | "last-active-tab"
   | "split-panes"
   | "stack-panes"
   | "focus-pane"
@@ -201,4 +210,4 @@ export const LIVE_MAX_CHARS = 250_000;
 /** Above this size the footer shows no counts: a count is not worth parsing megabytes of text for. */
 export const PROSE_COUNT_MAX_CHARS = 2_000_000;
 
-export type DocumentLocation = { kind: "line"; line: number } | { kind: "heading"; heading: string } | { kind: "start" };
+export type DocumentLocation = { kind: "line"; line: number } | { kind: "heading"; heading: string; focus?: boolean } | { kind: "start" };

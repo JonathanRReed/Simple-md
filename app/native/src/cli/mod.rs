@@ -82,6 +82,7 @@ fn parse_inner(
     let mut overwrite = false;
     let mut literal = false;
     let mut files = vec![];
+    let mut stdin = false;
     let mut i = usize::from(export);
     while i < args.len() {
         let arg = &args[i];
@@ -102,18 +103,29 @@ fn parse_inner(
                         _ => return Err("Unexpected or repeated option".into()),
                     }
                 }
-                "-" => files.push(arg),
+                "-" if !stdin => stdin = true,
+                "-" => return Err("Stdin requires a single input".into()),
                 v if v.starts_with('-') => return Err(format!("Unknown option: {v}")),
                 _ => files.push(arg),
             }
         }
         i += 1;
     }
+    if stdin {
+        if export || !files.is_empty() {
+            return Err("Stdin requires a single input".into());
+        }
+        let name = name.unwrap_or_else(|| "stdin.md".into());
+        if name.is_empty() || name.len() > 255 || name.contains(['/', '\\', '\0', '\r', '\n']) {
+            return Err("Invalid stdin name".into());
+        }
+        return Ok(Action::Stdin { name, wait });
+    }
     if files.is_empty() || export && files.len() != 1 {
         return Err(HELP.into());
     }
     if files.len() > 1 {
-        if name.is_some() || files.contains(&"-") {
+        if name.is_some() {
             return Err("Stdin requires a single input".into());
         }
         let mut targets = Vec::new();
@@ -158,22 +170,12 @@ fn parse_inner(
         let output = output
             .filter(|v| !v.is_empty())
             .ok_or("Specify -o OUTPUT")?;
-        if file == "-" {
-            return Err("Export requires a file".into());
-        }
         return Ok(Action::Export {
             path: absolute(file, cwd),
             output: absolute(&output, cwd),
             format,
             overwrite,
         });
-    }
-    if file == "-" {
-        let name = name.unwrap_or_else(|| "stdin.md".into());
-        if name.is_empty() || name.len() > 255 || name.contains(['/', '\\', '\0', '\r', '\n']) {
-            return Err("Invalid stdin name".into());
-        }
-        return Ok(Action::Stdin { name, wait });
     }
     if name.is_some() {
         return Err("--stdin-name requires stdin (-)".into());
@@ -245,6 +247,144 @@ fn runtime_dir() -> Result<PathBuf, String> {
     }
     platform::runtime_dir()
 }
+#[cfg(unix)]
+fn launch() -> Result<Option<std::process::Child>, String> {
+    #[cfg(any(debug_assertions, feature = "cli-test-hooks"))]
+    if let Some(executable) = env::var_os("SMD_CLI_APP") {
+        let mut command = Command::new(executable);
+        if let Some(root) = env::var_os("SMD_CLI_APP_ROOT") {
+            command.arg(root);
+        }
+        spawn_launcher(command.arg("--background"), "development app")?;
+        return Ok(None);
+    }
+    #[cfg(target_os = "macos")]
+    let child = spawn_launcher(
+        Command::new("/usr/bin/open").args([
+            "-g",
+            "-b",
+            "com.jonathanreed.simplemd",
+            "--args",
+            "--background",
+        ]),
+        "/usr/bin/open",
+    )?;
+    #[cfg(target_os = "linux")]
+    let child = {
+        let executable = env::current_exe().map_err(|error| error.to_string())?;
+        if let Some(app) = adjacent_linux_app(&executable) {
+            spawn_launcher(
+                Command::new(&app).arg("--background"),
+                &app.display().to_string(),
+            )?;
+            return Ok(None);
+        }
+        spawn_launcher(Command::new("gtk-launch").arg("simplemd"), "gtk-launch")?
+    };
+    Ok(Some(child))
+}
+
+#[cfg(unix)]
+fn spawn_launcher(command: &mut Command, name: &str) -> Result<std::process::Child, String> {
+    command
+        .env_remove("ELECTRON_RUN_AS_NODE")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| format!("Could not launch SimpleMD with {name}: {error}"))
+}
+
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn adjacent_linux_app(cli: &Path) -> Option<PathBuf> {
+    let app = cli.parent()?.parent()?.parent()?.join("simplemd-app");
+    app.is_file().then_some(app)
+}
+
+#[cfg(unix)]
+fn connect_or_launch(
+    dir: &Path,
+    deadline: Instant,
+) -> Result<(std::os::unix::net::UnixStream, Value), String> {
+    use unix::ConnectError;
+    unix::validate_endpoint(dir).map_err(|error| error.to_string())?;
+    let connect = || {
+        if Instant::now() >= deadline {
+            return Err(ConnectError::Busy(io::ErrorKind::TimedOut.into()));
+        }
+        unix::validate_runtime(dir)?;
+        let (state, _metadata) = unix::read_state(dir)?;
+        validate_state(&state).map_err(ConnectError::Invalid)?;
+        unix::connect(
+            dir,
+            deadline,
+            #[cfg(target_os = "macos")]
+            state["pid"].as_u64(),
+            #[cfg(target_os = "macos")]
+            _metadata
+                .modified()
+                .map_err(|error| ConnectError::Invalid(error.to_string()))?,
+        )
+        .map(|stream| (stream, state))
+    };
+    let mut launcher: Option<std::process::Child> = None;
+    let mut launched = false;
+    loop {
+        let error = match connect() {
+            Ok(pair) => return Ok(pair),
+            Err(ConnectError::Invalid(error)) => {
+                return Err(format!("Invalid CLI runtime: {error}"));
+            }
+            Err(error) => error,
+        };
+        if Instant::now() >= deadline {
+            if let Some(mut child) = launcher {
+                let _ = child.kill();
+            }
+            return Err(format!("SimpleMD startup timed out: {error}"));
+        }
+        if !launched && matches!(error, ConnectError::Absent(_)) {
+            launcher = launch()?;
+            launched = true;
+        }
+        if let Some(child) = launcher.as_mut()
+            && let Some(status) = child.try_wait().map_err(|error| error.to_string())?
+        {
+            if !status.success() {
+                return Err(format!("Could not launch SimpleMD: {status}"));
+            }
+            launcher = None;
+        }
+        thread::sleep(
+            Duration::from_millis(25).min(deadline.saturating_duration_since(Instant::now())),
+        );
+    }
+}
+
+#[cfg(unix)]
+fn startup_budget() -> Duration {
+    #[cfg(any(debug_assertions, feature = "cli-test-hooks"))]
+    if let Some(ms) = env::var("SMD_CLI_STARTUP_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+    {
+        return Duration::from_millis(ms);
+    }
+    Duration::from_secs(15)
+}
+
+fn validate_state(state: &Value) -> Result<(), String> {
+    if state["version"] != 1
+        || state["secret"]
+            .as_str()
+            .is_none_or(|value| !secret_matches(value, value))
+    {
+        return Err("Invalid connection state".into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 fn launch() -> Result<(), String> {
     #[cfg(any(debug_assertions, feature = "cli-test-hooks"))]
     if let Some(executable) = env::var_os("SMD_CLI_APP") {
@@ -262,19 +402,6 @@ fn launch() -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         return Ok(());
     }
-    #[cfg(target_os = "macos")]
-    let result = Command::new("/usr/bin/open")
-        .args([
-            "-g",
-            "-b",
-            "com.jonathanreed.simplemd",
-            "--args",
-            "--background",
-        ])
-        .status();
-    #[cfg(target_os = "linux")]
-    let result = Command::new("gtk-launch").arg("simplemd").status();
-    #[cfg(windows)]
     let result = {
         let exe = env::current_exe().map_err(|e| e.to_string())?;
         let app = exe
@@ -330,31 +457,30 @@ fn execute(action: Action) -> Result<(), String> {
         }
         std::str::from_utf8(&stdin).map_err(|_| "Stdin must be UTF-8")?;
     }
-    let connect = || -> Result<_, String> {
-        platform::validate_runtime(&dir)?;
-        let state = platform::read_state(&dir)?;
-        if state["version"] != 1
-            || state["secret"]
-                .as_str()
-                .is_none_or(|v| !secret_matches(v, v))
-        {
-            return Err("Invalid connection state".into());
-        }
-        let stream = platform::connect(&dir)?;
-        Ok((stream, state))
-    };
-    let (mut stream, state) = match connect() {
-        Ok(pair) => pair,
-        Err(_) => {
-            launch()?;
-            let deadline = Instant::now() + Duration::from_secs(15);
-            loop {
-                match connect() {
-                    Ok(pair) => break pair,
-                    Err(error) if Instant::now() >= deadline => {
-                        return Err(format!("Cannot connect to SimpleMD: {error}"));
+    #[cfg(unix)]
+    let (mut stream, state) = connect_or_launch(&dir, Instant::now() + startup_budget())?;
+    #[cfg(windows)]
+    let (mut stream, state) = {
+        let connect = || -> Result<_, String> {
+            platform::validate_runtime(&dir)?;
+            let state = platform::read_state(&dir)?;
+            validate_state(&state)?;
+            let stream = platform::connect(&dir)?;
+            Ok((stream, state))
+        };
+        match connect() {
+            Ok(pair) => pair,
+            Err(_) => {
+                launch()?;
+                let deadline = Instant::now() + Duration::from_secs(15);
+                loop {
+                    match connect() {
+                        Ok(pair) => break pair,
+                        Err(error) if Instant::now() >= deadline => {
+                            return Err(format!("Cannot connect to SimpleMD: {error}"));
+                        }
+                        Err(_) => thread::sleep(Duration::from_millis(40)),
                     }
-                    Err(_) => thread::sleep(Duration::from_millis(40)),
                 }
             }
         }
@@ -450,6 +576,9 @@ fn execute(action: Action) -> Result<(), String> {
     }
 }
 pub fn run() -> Result<(), (i32, String)> {
+    #[cfg(unix)]
+    platform::interrupt_handler().map_err(|error| (1, error))?;
+    #[cfg(windows)]
     platform::interrupt_handler();
     let args: Vec<String> = env::args_os()
         .skip(1)
@@ -516,6 +645,34 @@ mod tests {
                 .contains("regular file")
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linux_launcher_prefers_the_app_beside_bundled_resources() {
+        let dir = env::temp_dir().join(format!("smd-adjacent-app-{}", std::process::id()));
+        let cli = dir.join("resources/native/simplemd");
+        std::fs::create_dir(&dir).unwrap();
+        assert!(adjacent_linux_app(&cli).is_none());
+        std::fs::write(dir.join("simplemd-app"), []).unwrap();
+        assert_eq!(adjacent_linux_app(&cli).unwrap(), dir.join("simplemd-app"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn literal_dash_is_a_file_even_in_a_batch() {
+        let cwd = Path::new("/tmp");
+        let parse_args = |values: &[&str]| parse(&args(values), cwd, |_| true);
+        assert!(matches!(parse_args(&["--", "-"]).unwrap(),
+            Action::Open { path, .. } if path == cwd.join("-")));
+        assert!(matches!(parse_args(&["note.md", "--", "-"]).unwrap(),
+            Action::OpenMany { files, .. } if files.len() == 2 && files[1].path == cwd.join("-")));
+        assert!(matches!(parse_args(&["-"]).unwrap(), Action::Stdin { .. }));
+        assert!(parse_args(&["-", "note.md"]).is_err());
+        assert!(
+            matches!(parse_args(&["export", "--format", "html", "-o", "out", "--", "-"]).unwrap(),
+            Action::Export { path, .. } if path == cwd.join("-"))
+        );
     }
 
     #[test]

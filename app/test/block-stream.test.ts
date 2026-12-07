@@ -25,7 +25,8 @@ test("a replaced stream cannot return old patches", async () => {
   const old = await streams.start('```ts\nconst old = 1\n```', '/tmp/old.md');
   const fresh = await streams.start('# Fresh', '/tmp/new.md');
   expect(await streams.next(old.stream!)).toEqual({ kind: 'done' });
-  expect(await streams.next(fresh.stream!)).toEqual({ kind: 'done' });
+  // Only a stream that ran to its end reports completion.
+  expect(await streams.next(fresh.stream!)).toEqual({ kind: 'done', complete: true });
 });
 
 test("a huge document sends a prefix and bounded block batches before the final oracle", async () => {

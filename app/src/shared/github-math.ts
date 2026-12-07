@@ -8,14 +8,20 @@ export function inlineMath(source: string): InlineMath[] {
   const code = [...source.matchAll(/(?<![\\\w$])\$(`+)([^\n]*?)\1\$(?![\w$])/g)].map(match => ({
     from: match.index, to: match.index + match[0].length, source: match[2]!, raw: match[0],
   }));
-  const plain = [...source.matchAll(pattern)].filter(match => {
-    if (code.some(range => range.from < match.index + match[0].length && range.to > match.index)) return false;
+  const matches: InlineMath[] = [];
+  let codeIndex = 0;
+  for (const match of source.matchAll(pattern)) {
+    const from = match.index;
+    const to = from + match[0].length;
+    while (codeIndex < code.length && code[codeIndex]!.to <= from) matches.push(code[codeIndex++]!);
+    if (codeIndex < code.length && code[codeIndex]!.from < to) continue;
     const text = match.groups!.source!;
     let slashes = 0;
     for (let i = text.length - 1; i >= 0 && text[i] === "\\"; i--) slashes++;
-    return slashes % 2 === 0;
-  }).map(match => ({ from: match.index, to: match.index + match[0].length, source: match.groups!.source!, raw: match[0] }));
-  return [...code, ...plain].sort((a, b) => a.from - b.from);
+    if (slashes % 2 === 0) matches.push({ from, to, source: text, raw: match[0] });
+  }
+  while (codeIndex < code.length) matches.push(code[codeIndex++]!);
+  return matches;
 }
 
 export function displayMathAt(line: number, endLine: number, getLine: (line: number) => string | null): { end: number; source: string } | null {
@@ -54,6 +60,75 @@ export function githubMath(md: MarkdownIt): void {
     displayMode, throwOnError: false, trust: false, strict: "ignore", maxSize: 20, maxExpand: 1000,
     // A fresh macro table prevents definitions from leaking into another equation or document.
     macros: {},
+  });
+  md.core.ruler.before("linkify", "github_escaped_dollar_math", (state) => {
+    const emphasis = (token: Token) => /^(?:em|strong|s)_(?:open|close)$/.test(token.type);
+    const literal = (token: Token) => token.type === "text" || token.type === "text_special" || emphasis(token);
+    const sourceOf = (token: Token) => token.type === "text" ? token.content : token.markup;
+    for (const block of state.tokens) {
+      if (!block.children || !block.content.includes("\\$")) continue;
+      const result: Token[] = [];
+      let codeDepth = 0;
+      for (let i = 0; i < block.children.length;) {
+        const token = block.children[i]!;
+        if (token.type === "html_inline" && /^<\/?(?:code|pre)\b/i.test(token.content)) codeDepth += token.content.startsWith("</") ? -1 : 1;
+        if (codeDepth || !literal(token)) { result.push(token); i++; continue; }
+        // The inline parser has already split links, code and HTML out of this text run.
+        const parts: string[] = [];
+        const markers: { at: number; nesting: number }[] = [];
+        let end = i, length = 0;
+        while (end < block.children.length && literal(block.children[end]!)) {
+          const part = block.children[end++]!;
+          const source = sourceOf(part);
+          if (part.nesting) markers.push({ at: length, nesting: part.nesting });
+          parts.push(source);
+          length += source.length;
+        }
+        const raw = parts.join("");
+        let read = 0, tokenStart = 0;
+        const advance = (to: number, keep: boolean) => {
+          while (read < to) {
+            const current = block.children![i]!;
+            const tokenEnd = tokenStart + sourceOf(current).length;
+            const stop = Math.min(to, tokenEnd);
+            if (keep) {
+              if (read === tokenStart && stop === tokenEnd) result.push(current);
+              else {
+                const text = new state.Token("text", "", 0);
+                text.content = current.content.slice(read - tokenStart, stop - tokenStart);
+                result.push(text);
+              }
+            }
+            read = stop;
+            if (read === tokenEnd) { i++; tokenStart = tokenEnd; }
+          }
+        };
+        const pattern = /(?<![\\\w$])\$(?![\s$`])(?<tex>(?:[^\\$\n]|\\[^\n])+?)(?<!\s)\$(?![\w$])/g;
+        let markerIndex = 0;
+        for (const match of raw.matchAll(pattern)) {
+          const source = match.groups!.tex!;
+          if (!source.includes("\\$")) continue;
+          const to = match.index + match[0].length;
+          // An equation may contain complete emphasis pairs. Leave any pair that crosses its boundary intact.
+          while (markers[markerIndex] && markers[markerIndex]!.at < match.index) markerIndex++;
+          let depth = 0, balanced = true;
+          while (markers[markerIndex] && markers[markerIndex]!.at < to) {
+            depth += markers[markerIndex++]!.nesting;
+            if (depth < 0) balanced = false;
+          }
+          if (!balanced || depth !== 0) continue;
+          advance(match.index, true);
+          const math = new state.Token("math_inline", "math", 0);
+          math.content = source;
+          math.markup = match[0];
+          result.push(math);
+          advance(to, false);
+        }
+        advance(raw.length, true);
+        i = end;
+      }
+      block.children = result;
+    }
   });
   md.core.ruler.before("text_join", "github_literal_dollars", (state) => {
     for (const token of state.tokens) for (const child of token.children ?? []) {

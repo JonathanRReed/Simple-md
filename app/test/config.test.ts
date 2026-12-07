@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -70,6 +70,109 @@ test("watcher follows atomic replacements, deletion and recreation; Settings mer
     await until(() => seen.at(-1) === "github");
   } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+test("the config is followed by events: nothing polls it and an unchanged file is not read again at launch", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "simplemd-config-idle-"));
+  const file = path.join(dir, "config");
+  fs.writeFileSync(file, "reading-style = github\n");
+  // The system can still report a write from a moment ago to a watcher that starts now.
+  await Bun.sleep(400);
+  const store = new ConfigStore(file, configDefaults, () => {});
+  const polled = spyOn(fs, "watchFile"), opened = spyOn(fs, "openSync"), intervals = spyOn(globalThis, "setInterval"), timeouts = spyOn(globalThis, "setTimeout");
+  const seen: string[] = [];
+  try {
+    store.watch(settings => seen.push(settings.readingStyle));
+    // Launch reads the config once, in the constructor. Starting the watch costs a stat now and one more a moment later.
+    expect(polled).not.toHaveBeenCalled();
+    expect(intervals).not.toHaveBeenCalled();
+    expect(timeouts).toHaveBeenCalledTimes(1);
+    await Bun.sleep(700);
+    expect(timeouts).toHaveBeenCalledTimes(1);
+    expect(opened.mock.calls.filter(call => call[0] === file)).toHaveLength(0);
+    expect(intervals).not.toHaveBeenCalled();
+    expect(seen).toEqual([]);
+    // An edit still arrives, as one read.
+    fs.writeFileSync(file, "reading-style = editorial\n");
+    const deadline = Date.now() + 3000;
+    while (seen.at(-1) !== "editorial") { if (Date.now() > deadline) throw new Error("Watcher timed out"); await Bun.sleep(20); }
+    expect(polled).not.toHaveBeenCalled();
+    expect(intervals).not.toHaveBeenCalled();
+  } finally { store.close(); polled.mockRestore(); opened.mockRestore(); intervals.mockRestore(); timeouts.mockRestore(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+test("an edit made between the first read and the start of the watch is not lost", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "simplemd-config-gap-"));
+  const file = path.join(dir, "config");
+  const store = new ConfigStore(file, configDefaults, () => {});
+  const seen: string[] = [];
+  try {
+    fs.writeFileSync(file, "reading-style = github\n# written before the watch began\n");
+    store.watch(settings => seen.push(settings.readingStyle));
+    const deadline = Date.now() + 3000;
+    while (seen.at(-1) !== "github") { if (Date.now() > deadline) throw new Error("Watcher timed out"); await Bun.sleep(20); }
+  } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+test("a symlinked config is followed to its target", async () => {
+  const linked = fs.mkdtempSync(path.join(os.tmpdir(), "simplemd-config-link-"));
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "simplemd-config-target-"));
+  const target = path.join(elsewhere, "dotfiles-config"), link = path.join(linked, "config");
+  fs.writeFileSync(target, "reading-style = editorial\n");
+  fs.symlinkSync(target, link);
+  const store = new ConfigStore(link, configDefaults, () => {});
+  const styles: string[] = [];
+  try {
+    store.watch(settings => styles.push(settings.readingStyle));
+    // The edit happens in the target's folder. Nothing changes in the folder that holds the link.
+    fs.writeFileSync(`${target}.tmp`, "reading-style = github\n");
+    fs.renameSync(`${target}.tmp`, target);
+    const deadline = Date.now() + 3000;
+    while (styles.at(-1) !== "github") { if (Date.now() > deadline) throw new Error("Watcher timed out"); await Bun.sleep(20); }
+  } finally { store.close(); fs.rmSync(linked, { recursive: true, force: true }); fs.rmSync(elsewhere, { recursive: true, force: true }); }
+});
+// The app runs on Node. Its folder watcher reports a removed folder, which the test runner's own does not.
+test("under Node the watch survives its folder being removed and made again, and polls only while the config is missing", async () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "simplemd-config-node-"));
+  try {
+    const built = await Bun.build({ entrypoints: [path.resolve(import.meta.dir, "../src/main/config-store.ts"), path.resolve(import.meta.dir, "../src/shared/config-schema.ts")], outdir: work, target: "node", format: "esm", naming: "[name].mjs" });
+    if (!built.success) throw new Error(built.logs.join("\n"));
+    const harness = path.join(work, "check.mjs");
+    fs.writeFileSync(harness, `
+      import assert from "node:assert/strict";
+      import fs from "node:fs";
+      import path from "node:path";
+      import { ConfigStore } from "./config-store.mjs";
+      import { configDefaults } from "./config-schema.mjs";
+      const dir = path.join(${JSON.stringify(work)}, "simplemd"), file = path.join(dir, "config");
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const until = async (predicate, message) => { const deadline = Date.now() + 5000; while (!predicate()) { if (Date.now() > deadline) throw new Error(message); await sleep(20); } };
+      const store = new ConfigStore(file, configDefaults, () => {});
+      fs.writeFileSync(file, "reading-style = github\\n");
+      await sleep(400);
+      let intervals = 0;
+      const realInterval = globalThis.setInterval;
+      globalThis.setInterval = (...args) => { intervals++; return realInterval(...args); };
+      const seen = [];
+      store.watch(settings => seen.push(settings.readingStyle), 100);
+      await until(() => seen.at(-1) === "github", "The first edit was not seen");
+      assert.equal(intervals, 0);
+      fs.rmSync(dir, { recursive: true });
+      await until(() => seen.at(-1) === "editorial", "The removed folder was not noticed");
+      assert.match(store.document.issues[0]?.message ?? "", /Cannot read config/);
+      // Only now, with the file missing, is anything on a timer.
+      assert.equal(intervals, 1);
+      fs.mkdirSync(dir);
+      fs.writeFileSync(file, "reading-style = github\\nvim = true\\n");
+      await until(() => seen.at(-1) === "github" && store.document.settings.vim === true, "The new folder was not followed");
+      // The new folder is the one being watched: a later edit arrives too, and the timer is gone again.
+      fs.writeFileSync(file, "reading-style = editorial\\n");
+      await until(() => seen.at(-1) === "editorial" && store.document.issues.length === 0, "An edit in the new folder was not seen");
+      assert.equal(intervals, 1);
+      store.close();
+    `);
+    const child = Bun.spawn(["node", harness], { stdout: "pipe", stderr: "pipe" });
+    const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    expect(stderr).toBe("");
+    expect(exitCode).toBe(0);
+  } finally { fs.rmSync(work, { recursive: true, force: true }); }
+}, 30_000);
 test("duplicate keys update together without reordering; an unrelated patch retains invalid values", () => {
   const source = "autosave = true # first\nreading-font-size = wrong\nautosave = false # last";
   const next = serializeConfig(source, { autosave: true });
@@ -145,4 +248,50 @@ test("zen is session-only and old config cannot restore it", async () => {
     expect(JSON.parse(fs.readFileSync(file, "utf8"))).not.toHaveProperty("zenMode");
     expect(sanitizeSettings(JSON.parse(fs.readFileSync(file, "utf8"))).zenMode).toBe(false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+for (const starts of [false, true]) test(`config changes apply and the directory watch recovers after ${starts ? "a runtime failure" : "a startup failure"}`, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "simplemd-config-retry-"));
+  const file = path.join(dir, "config");
+  const store = new ConfigStore(file, configDefaults, () => {});
+  const seen: boolean[] = [];
+  let available = starts;
+  let armed: fs.FSWatcher | undefined;
+  const watch = fs.watch.bind(fs);
+  const fault = spyOn(fs, "watch").mockImplementation(((...args: Parameters<typeof watch>) => {
+    if (!available) throw new Error("injected watcher failure");
+    return armed = watch(...args);
+  }) as typeof fs.watch);
+  const intervals = spyOn(globalThis, "setInterval");
+  const until = async (predicate: () => boolean) => {
+    const deadline = Date.now() + 3000;
+    while (!predicate()) {
+      if (Date.now() > deadline) throw new Error("Config watch recovery timed out");
+      await Bun.sleep(20);
+    }
+  };
+  try {
+    store.watch(settings => seen.push(settings.remoteImages), 100);
+    if (starts) {
+      expect(intervals).not.toHaveBeenCalled();
+      available = false;
+      const attempts = fault.mock.calls.length;
+      armed!.emit("error", new Error("injected watcher failure"));
+      await until(() => fault.mock.calls.length > attempts);
+    }
+    expect(intervals).toHaveBeenCalledTimes(1);
+    fs.writeFileSync(`${file}.new`, "remote-images = false\n");
+    fs.renameSync(`${file}.new`, file);
+    await until(() => seen.at(-1) === false);
+    const previous = armed;
+    available = true;
+    await until(() => !!armed && armed !== previous);
+    fs.writeFileSync(file, "remote-images = true\n");
+    await until(() => seen.at(-1) === true);
+    expect(seen).toEqual([false, true]);
+    expect(intervals).toHaveBeenCalledTimes(1);
+  } finally {
+    store.close(); intervals.mockRestore(); fault.mockRestore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

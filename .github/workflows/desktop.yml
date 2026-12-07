@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+env:
+  RUST_VERSION: '1.98.0'
+  ELECTRON_CACHE: ${{ github.workspace }}/.ci-cache/electron
+  ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.ci-cache/electron-builder
+
 concurrency:
   group: desktop-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -19,17 +24,14 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      # bun lint ships in canary builds only; builds and tests stay on stable.
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: canary
+      # Keep the lint build in sync with app/build/lint.mjs.
       - name: Lint
-        run: bun run lint
+        run: npm exec --yes --package=bun@1.4.5-canary.20261205.1 -- bun run lint
 
   windows-preview:
     name: Windows preview and installer
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CARGO_BUILD_JOBS: "4"
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -41,15 +43,47 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.4"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUST_VERSION }}
           targets: x86_64-pc-windows-msvc
           components: rustfmt, clippy
+      - name: Cache dependency downloads and Cargo builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.bun/install/cache
+            .ci-cache/electron
+            .ci-cache/electron-builder
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/native/target
+            app/native/windows-preview/target
+          key: desktop-${{ runner.os }}-${{ runner.arch }}-bun1.4.4-rust${{ env.RUST_VERSION }}-${{ hashFiles('app/bun.lock', 'app/native/**/Cargo.lock') }}
+      - name: Record the resolved toolchain
+        run: |
+          bun --version
+          node --version
+          rustc -vV
       - name: Install locked dependencies
         run: bun run setup
-      - name: Bundle shared static renderer
-        working-directory: app
-        run: bun run build/windows-preview.mjs
+      - name: Typecheck
+        run: bun run typecheck
+      - name: Check and test the main native crate
+        run: |
+          bun run check:rust
+          bun run test:rust
+      - name: Verify host and unsigned packaging plan
+        run: bun run pack:plan
+      - name: Build NSIS installer
+        run: bun run dist
+      - name: Test the packaged ASAR worker
+        run: bun run test:asar release/win-unpacked/resources/app.asar
+      - name: Test
+        run: bun run test
+      - name: GitHub fidelity corpus
+        run: bun run test:corpus
       - name: Differential static rendering and Jump List tests without Electron
         working-directory: app
         run: bun test test/windows-preview.test.ts test/native-recents.test.ts
@@ -67,10 +101,6 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path preview-diagnostics -Force | Out-Null
           Copy-Item "$env:USERPROFILE/AppData/LocalLow/SimpleMD/Preview/*.log" preview-diagnostics/ -ErrorAction SilentlyContinue
-      - name: Build preview DLL
-        run: cargo build --locked --release --manifest-path app/native/windows-preview/Cargo.toml --target x86_64-pc-windows-msvc
-      - name: Build NSIS installer
-        run: bun run dist
       - name: Check PowerShell syntax
         shell: pwsh
         run: |
@@ -128,8 +158,6 @@ jobs:
         include:
           - name: macOS-arm64
             os: macos-15
-          - name: Windows-x64
-            os: windows-2025
           - name: Linux-x64
             os: ubuntu-24.04
     runs-on: ${{ matrix.os }}
@@ -144,15 +172,33 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.4"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
-          components: rustfmt
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt, clippy
+      - name: Cache dependency downloads and Cargo builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.bun/install/cache
+            .ci-cache/electron
+            .ci-cache/electron-builder
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/native/target
+          key: desktop-${{ runner.os }}-${{ runner.arch }}-bun1.4.4-rust${{ env.RUST_VERSION }}-${{ hashFiles('app/bun.lock', 'app/native/**/Cargo.lock') }}
+      - name: Record the resolved toolchain
+        run: |
+          bun --version
+          node --version
+          rustc -vV
       - name: Install locked dependencies
         run: bun run setup
       - name: Typecheck
         run: bun run typecheck
       - name: Build release CLI and native helper before tests
-        run: bun run build:native
+        run: bun run build:native --test-cli
       - name: Test
         if: runner.os != 'Linux'
         run: bun run test
@@ -171,19 +217,31 @@ jobs:
         run: bun run check:rust
       - name: Test Rust
         run: bun run test:rust
+      - name: Lint the main native crate
+        run: |
+          cargo clippy --locked --manifest-path app/native/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --locked --manifest-path app/native/Cargo.toml --all-targets --features cli-test-hooks -- -D warnings
       - name: Verify host and unsigned packaging plan
         run: bun run pack:plan
       - name: Build and package unsigned artifacts
         run: bun run dist
+      - name: Test the packaged macOS ASAR worker
+        if: runner.os == 'macOS'
+        run: bun run test:asar release/mac-arm64/SimpleMD.app/Contents/Resources/app.asar
+      - name: Test the packaged Linux ASAR worker
+        if: runner.os == 'Linux'
+        run: xvfb-run -a bun run test:asar release/linux-unpacked/resources/app.asar
+      - name: Exercise the macOS CLI against Electron
+        if: runner.os == 'macOS'
+        run: bun run test:cli
       # Hosted macOS does not provide a stable logged-in GUI session or owner-host
       # thresholds. Compile the same entrypoint and run its protocol/statistics tests.
-      - name: Performance harness smoke signal (no absolute thresholds)
+      - name: Compile and test the performance harness
         if: runner.os == 'macOS'
-        continue-on-error: true
         working-directory: app
         run: |
           bun build bench.ts --target=bun --outdir=.perf-ci
-          bun test test/performance.test.ts
+          bun test test/performance.test.ts test/preload-perf.test.ts
       - name: Upload unsigned artifacts
         uses: actions/upload-artifact@v4
         with:

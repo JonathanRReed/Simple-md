@@ -3,6 +3,7 @@ import afterPack, { packagedApp, quickLookIdentity } from "./quicklook.mjs";
 import { verifyQuickLook } from "./quicklook-verify.mjs";
 import { appDir, buildNative, currentNativePlan, run } from "./native.mjs";
 import { nativeResources } from "./native-resources.mjs";
+import { electronFuses } from "./electron-fuses.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -11,6 +12,7 @@ export function unsignedConfig(plan) {
     forceCodeSigning: false,
     publish: null,
     extraResources: nativeResources(plan),
+    electronFuses: electronFuses(plan.platform),
     mac: { identity: "-", notarize: false },
     dmg: { sign: false },
     win: { signExecutable: false },
@@ -19,7 +21,14 @@ export function unsignedConfig(plan) {
 
 export function packagingConfig(plan, identity) {
   const config = unsignedConfig(plan);
-  if (identity) {
+  if (identity === null) {
+    if (plan.platform !== "darwin") throw new Error("--no-sign is for macOS directory packaging.");
+    config.mac.identity = null;
+    // The macOS packager can still emit afterSign when identity is null.
+    config.afterSign = null;
+    config.npmRebuild = false;
+    config.electronDist = path.join(appDir, "node_modules/electron/dist");
+  } else if (identity) {
     if (!identity.startsWith("Developer ID Application: ")) throw new Error("Supply a Developer ID Application identity.");
     config.mac.identity = identity.slice("Developer ID Application: ".length);
     config.forceCodeSigning = true;
@@ -38,9 +47,9 @@ export function localEnvironment(env, identity = "-") {
 }
 
 export function packageMode(args) {
-  const allowed = new Set(["--dir", "--dist", "--dry-run"]);
-  if (args.some((arg) => !allowed.has(arg)) || (args.includes("--dir") && args.includes("--dist"))) {
-    throw new Error("Usage: bun build/local-pack.mjs [--dir | --dist] [--dry-run]. Only the current platform and architecture are supported.");
+  const allowed = new Set(["--dir", "--dist", "--dry-run", "--no-sign"]);
+  if (args.some((arg) => !allowed.has(arg)) || (args.includes("--dist") && (args.includes("--dir") || args.includes("--no-sign")))) {
+    throw new Error("Usage: bun build/local-pack.mjs [--dir | --dist] [--dry-run] [--no-sign]. Only the current platform and architecture are supported.");
   }
   return args.includes("--dist") ? "dist" : "dir";
 }
@@ -57,13 +66,13 @@ if (import.meta.main) {
   const args = process.argv.slice(2);
   const mode = packageMode(args);
   const plan = currentNativePlan();
-  const identity = quickLookIdentity();
+  const identity = args.includes("--no-sign") ? null : quickLookIdentity();
   const config = packagingConfig(plan, identity === "-" ? undefined : identity);
   if (args.includes("--dry-run")) {
     const pkg = JSON.parse(readFileSync(path.join(appDir, "package.json"), "utf8"));
     console.log(JSON.stringify({ productName: pkg.build.productName, platform: process.platform, arch: process.arch, mode, native: plan, config, publish: "never" }, null, 2));
   } else {
-    const clean = localEnvironment(process.env, identity);
+    const clean = localEnvironment(process.env, identity ?? "-");
     for (const key of Object.keys(process.env)) if (!(key in clean)) delete process.env[key];
     Object.assign(process.env, clean);
     run(process.execPath, ["run", "build"]);
@@ -71,7 +80,7 @@ if (import.meta.main) {
     const { build, createTargets, Platform } = await import("electron-builder");
     let finalApp;
     if (process.platform === "darwin") config.afterPack = async context => {
-      await afterPack(context);
+      await afterPack(context, identity);
       finalApp = packagedApp(context);
     };
     const options = {
@@ -80,7 +89,7 @@ if (import.meta.main) {
       config,
       publish: "never",
     };
-    if (process.platform === "darwin") await buildAndVerify(build, options, () => finalApp);
+    if (process.platform === "darwin" && identity !== null) await buildAndVerify(build, options, () => finalApp);
     else if (process.platform === "linux") await withLinuxCliHooks(config, combined => build({ ...options, config: combined }));
     else await build(options);
   }

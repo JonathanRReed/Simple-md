@@ -1,9 +1,13 @@
+import { validateUserPatch } from "../shared/config.js";
 import { configEntries, normalizeConfigValue, validConfigValue } from "../shared/config-schema.js";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { DEFAULT_SETTINGS, ZOOM_MAX, ZOOM_MIN, type Settings } from "../shared/types.js";
 
+import { readProfileFile } from "./profile-read.js";
+
+const SETTINGS_FILE_LIMIT = 1_000_000;
 const record = (raw: unknown): raw is Record<string, unknown> => raw !== null && typeof raw === "object" && !Array.isArray(raw);
 
 export function sanitizeSettings(raw: unknown): Settings {
@@ -27,12 +31,13 @@ export function sanitizeSettings(raw: unknown): Settings {
   return s;
 }
 
+export function loadLegacySettings(settingsFile: string): unknown {
+  try { return JSON.parse(readProfileFile(settingsFile, SETTINGS_FILE_LIMIT).toString("utf8")); }
+  catch { return null; }
+}
+
 export function loadSettings(settingsFile: string): Settings {
-  try {
-    return sanitizeSettings(JSON.parse(fs.readFileSync(settingsFile, "utf8")));
-  } catch {
-    return sanitizeSettings(null);
-  }
+  return sanitizeSettings(loadLegacySettings(settingsFile));
 }
 
 export function migrateSettings({ userData, appData, isolated }: { userData: string; appData: string; isolated: boolean }): void {
@@ -41,9 +46,10 @@ export function migrateSettings({ userData, appData, isolated }: { userData: str
   const target = path.join(userData, "settings.json");
   if (fs.existsSync(target) || !fs.existsSync(source)) return;
   try {
+    const raw = readProfileFile(source, SETTINGS_FILE_LIMIT);
     fs.mkdirSync(userData, { recursive: true });
-    // Recents live in settings.json. Exclusive copy keeps an existing new profile authoritative.
-    fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+    // Recents live in settings.json. Exclusive creation keeps an existing new profile authoritative.
+    fs.writeFileSync(target, raw, { flag: "wx", mode: 0o600 });
   } catch {
     // An unreadable old profile must not prevent startup.
   }
@@ -73,6 +79,15 @@ export function saveSettings(s: Settings, settingsFile: string): void {
   pending = { file: settingsFile, settings: sanitizeSettings(s) };
   timer = setTimeout(flushSettings, 150);
   timer.unref();
+}
+
+export function validateEditorSettings(raw: unknown): Partial<Settings> {
+  if (!record(raw)) throw new TypeError("Expected settings.");
+  const { zenMode, ...preferences } = raw;
+  if (Object.hasOwn(raw, "zenMode") && typeof zenMode !== "boolean") throw new TypeError("Invalid setting: zenMode.");
+  const patch: Partial<Settings> = validateUserPatch(preferences);
+  if (typeof zenMode === "boolean") patch.zenMode = zenMode;
+  return patch;
 }
 
 export function patchSettings(current: Settings, patch: unknown): Settings {

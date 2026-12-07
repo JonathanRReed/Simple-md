@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, mkdtempSync, rmSync, existsSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync, existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { appDir, currentNativePlan, buildNative, run } from "./native.mjs";
@@ -7,7 +7,7 @@ import { localEnvironment } from "./local-pack.mjs";
 import afterPack, { packagedApp } from "./quicklook.mjs";
 import { verifyQuickLook } from "./quicklook-verify.mjs";
 import { releaseConfig, releaseVersion, repository } from "./release-config.mjs";
-import { refreshUpdateMetadata, writeChecksums } from "./release-metadata.mjs";
+import { releaseInventory, validateReleaseInventory, refreshUpdateMetadata, writeChecksums } from "./release-metadata.mjs";
 
 export function macReleasePlan({ version, expected, dirty, platform, arch, identity, keychainProfile = "simplemd-notary" }) {
   releaseVersion(expected);
@@ -15,6 +15,7 @@ export function macReleasePlan({ version, expected, dirty, platform, arch, ident
   if (dirty.trim()) throw new Error("Release requires a clean git tree, including untracked files.");
   if (platform !== "darwin" || arch !== "arm64") throw new Error("Run on an Apple Silicon Mac. Intel Macs are not supported.");
   if (identity && (!identity.startsWith("Developer ID Application: ") || !identity.endsWith("(AJ9VWBRNZN)"))) throw new Error("Use a Developer ID Application identity for team AJ9VWBRNZN.");
+  const inventory = releaseInventory(platform, version, arch);
   return {
     version, arch, identity: identity || "Developer ID Application: <owner identity> (AJ9VWBRNZN)",
     keychainProfile, team: "AJ9VWBRNZN",
@@ -22,7 +23,7 @@ export function macReleasePlan({ version, expected, dirty, platform, arch, ident
     steps: ["Build app, Rust helper and CLI", "Sign Quick Look extensions and app with Developer ID",
       `Notarize app ZIP with --keychain-profile ${keychainProfile} --wait`, "Staple app and verify with spctl and stapler validate",
       "Create DMG and ZIP of stapled app plus latest-mac.yml", "Notarize and staple DMG, verify, refresh hashes and write SHA256SUMS"],
-    upload: `gh release upload v${version} --repo ${repository} <output>/*.dmg <output>/*.zip <output>/*.blockmap <output>/latest-mac.yml <output>/SHA256SUMS-mac-${arch}`,
+    upload: `gh release upload v${version} --repo ${repository} ${[...inventory.artifacts, inventory.manifest, inventory.checksums].map(file => `"<output>/${file}"`).join(" ")}`,
   };
 }
 export async function releaseMac(args) {
@@ -67,13 +68,15 @@ export async function releaseMac(args) {
   };
   const { build, createTargets, Platform } = await import("electron-builder");
   await build({ projectDir: appDir, targets: createTargets([Platform.MAC], null, process.arch), config, publish: "never" });
-  for (const name of readdirSync(plan.output).filter(name => name.endsWith(".dmg"))) {
+  const inventory = releaseInventory("darwin", plan.version, plan.arch);
+  validateReleaseInventory(plan.output, inventory);
+  for (const name of inventory.artifacts.filter(name => name.endsWith(".dmg"))) {
     const dmg = path.join(plan.output, name);
     notarize(dmg); staple(dmg);
     run("spctl", ["--assess", "--type", "open", "--context", "context:primary-signature", "--verbose=2", dmg]);
   }
-  await refreshUpdateMetadata(plan.output);
-  await writeChecksums(plan.output, `SHA256SUMS-mac-${plan.arch}`, { includeMetadata: false });
+  await refreshUpdateMetadata(plan.output, inventory);
+  await writeChecksums(plan.output, inventory);
   console.log(plan.upload.replaceAll("<output>", plan.output));
 }
 if (import.meta.main) await releaseMac(process.argv.slice(2));

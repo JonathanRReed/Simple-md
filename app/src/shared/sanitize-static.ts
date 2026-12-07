@@ -3,7 +3,7 @@ import { parse, parseFragment, serialize, defaultTreeAdapter as tree, html as ht
   type DefaultTreeAdapterTypes as P } from "parse5";
 import GithubSlugger from "github-slugger";
 import { authorPolicy, globalAttrs, perTag, prefixFragment } from "./sanitizer-policy.js";
-import { BLOCKED_LINK_TITLE, resolveAuthorUrl, resolveSrcset, resolveFragment, type UrlContext } from "./url-resolver.js";
+import { BLOCKED_LINK_TITLE, isRemoteResource, withoutRemoteSrcset, resolveAuthorUrl, resolveSrcset, resolveFragment, type UrlContext } from "./url-resolver.js";
 import type { RenderNode, RenderedHtml } from "./render-tree.js";
 
 export interface StaticAuthorOptions { urls?: UrlContext; remoteImages?: boolean }
@@ -194,7 +194,13 @@ export function renderStaticFragment(rendered: RenderedHtml, options: StaticAuth
     if (typeof part === "string") strings.push(part.toLowerCase());
     else pending.push(part);
   }
-  const source = strings.join("");
+  // One pass finds every slot name the strings could collide with. A name collides when the
+  // text has it as a prefix, so each prefix of the digits that follow the stem is taken.
+  // Sixteen digits are more than any sequence number reaches.
+  const taken = new Set<string>();
+  for (const match of strings.join("").matchAll(/simplemd-static-slot-(\d{1,16})/g)) {
+    for (let length = 1; length <= match[1]!.length; length++) taken.add(match[1]!.slice(0, length));
+  }
   let sequence = 0;
   function build(node: RenderNode): P.DocumentFragment {
     const slots = new Map<string, RenderNode>();
@@ -203,7 +209,7 @@ export function renderStaticFragment(rendered: RenderedHtml, options: StaticAuth
       // Collision-free across all author and generated strings, without requiring
       // Web Crypto in JavaScriptCore. Slot names are never accepted from callers.
       let tag: string;
-      do { tag = `simplemd-static-slot-${sequence++}`; } while (source.includes(tag));
+      do { tag = `simplemd-static-slot-${sequence}`; } while (taken.has(String(sequence++)));
       slots.set(tag, part);
       return node.kind === "author" ? `<${tag}></${tag}>` : `<!--${tag}-->`;
     }).join("");
@@ -227,7 +233,14 @@ export function renderStaticFragment(rendered: RenderedHtml, options: StaticAuth
     // Generated Markdown images use their own path, just as mountRenderedHtml
     // filters them after inserting generated nodes in the renderer.
     if (options.remoteImages === false && ["img", "source", "video"].includes(node.tagName)) {
-      node.attrs = node.attrs.filter(({ name, value }) => !["src", "srcset"].includes(name) || !/^(?:https?:)?\/\//i.test(value));
+      node.attrs = node.attrs.filter(attribute => {
+        if (attribute.name === "src") return !isRemoteResource(attribute.value);
+        if (attribute.name !== "srcset") return true;
+        const local = withoutRemoteSrcset(attribute.value);
+        if (local === null) return false;
+        attribute.value = local;
+        return true;
+      });
     }
     if (!preview) continue;
     node.attrs = node.attrs.filter(({ name, value }) => {

@@ -3,23 +3,22 @@ mod file_metadata;
 mod file_move;
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() == 3 && matches!(args[0].as_str(), "--exchange" | "--exchange-with-metadata") {
+    use std::path::Path;
+
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() == 3 && (args[0] == "--exchange" || args[0] == "--exchange-with-metadata") {
         if args[0] == "--exchange-with-metadata" {
-            if let Err(error) = file_metadata::run(&args[2], &args[1]) {
+            if let Err(error) = file_metadata::run(Path::new(&args[2]), Path::new(&args[1])) {
                 println!("METADATA_FAILED");
                 eprintln!("metadata copy: {error}");
             }
             // Persist metadata too, before publishing the completed file.
-            if let Err(error) = file_exchange::sync_file(&args[1]) {
+            if let Err(error) = file_exchange::sync_file(Path::new(&args[1])) {
                 eprintln!("SYNC_FAILED: {error}");
                 std::process::exit(1);
             }
         }
-        if let Err(error) = file_exchange::exchange(
-            std::path::Path::new(&args[1]),
-            std::path::Path::new(&args[2]),
-        ) {
+        if let Err(error) = file_exchange::exchange(Path::new(&args[1]), Path::new(&args[2])) {
             let code = if file_exchange::unsupported(&error) {
                 "NOSWAP"
             } else {
@@ -31,10 +30,7 @@ fn main() {
         return;
     }
     if args.len() == 3 && args[0] == "--move-no-replace" {
-        if let Err(error) = file_move::move_file(
-            std::path::Path::new(&args[1]),
-            std::path::Path::new(&args[2]),
-        ) {
+        if let Err(error) = file_move::move_file(Path::new(&args[1]), Path::new(&args[2])) {
             let code = match error.kind() {
                 #[cfg(unix)]
                 _ if error.raw_os_error() == Some(libc::ENOTSUP)
@@ -55,7 +51,7 @@ fn main() {
         eprintln!("Usage: simplemd-helper --copy-metadata <src> <dst>");
         std::process::exit(1);
     }
-    if let Err(error) = file_metadata::run(&args[1], &args[2]) {
+    if let Err(error) = file_metadata::run(Path::new(&args[1]), Path::new(&args[2])) {
         eprintln!("metadata copy: {error}");
         std::process::exit(1);
     }

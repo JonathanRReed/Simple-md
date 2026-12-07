@@ -3,12 +3,15 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { urlContext } from "../../src/main/document-urls";
 import { DEFAULT_SETTINGS } from "../../src/shared/types";
 import { createRenderCore } from "../../src/shared/render-core";
 
 // Native dialogs and PDF generation stay behind this boundary in the unit test.
 class PrintWindow extends EventEmitter {
   static last: PrintWindow;
+  static snapshotHtml = "<h1>Trip notes</h1>";
   title = "SimpleMD";
   pageTitle = "SimpleMD";
   destroyed = false;
@@ -20,8 +23,7 @@ class PrintWindow extends EventEmitter {
     executeJavaScript: async (script: string) => {
       const title = /document\.title = ("(?:[^"\\]|\\.)*")/.exec(script)?.[1];
       if (title) this.pageTitle = JSON.parse(title);
-      else if (script.startsWith("Array.from")) return [];
-      else return "<h1>Trip notes</h1>";
+      else return { html: PrintWindow.snapshotHtml, typography: "--reading-size: 20px", lang: "fr-CA" };
     },
     printToPDF: async (options: unknown) => {
       this.pdfOptions = options;
@@ -29,7 +31,7 @@ class PrintWindow extends EventEmitter {
       return Buffer.from("PDF boundary");
     },
   });
-  constructor(readonly options: { show: boolean; title: string }) { super(); PrintWindow.last = this; }
+  constructor(readonly options: Electron.BrowserWindowConstructorOptions) { super(); PrintWindow.last = this; }
   async loadFile() {}
   setTitle(title: string) { this.title = title; }
   isDestroyed() { return this.destroyed; }
@@ -53,6 +55,9 @@ test("print and HTML/PDF exports use the document title, with tagged PDF and out
       expect(PrintWindow.last.title).toBe("Trip notes");
       expect(PrintWindow.last.options.show).toBe(false);
       expect(PrintWindow.last.options.title).toBe("Trip notes");
+      expect(PrintWindow.last.options.webPreferences).toEqual({
+        preload: path.join(here, "print-preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false,
+      });
     });
     expect(PrintWindow.last.destroyed).toBe(true);
     const metadataSource = { ...source, text: '---\ntitle: Trip notes\n---\n\nBody without an H1.' };
@@ -67,7 +72,64 @@ test("print and HTML/PDF exports use the document title, with tagged PDF and out
     expect(PrintWindow.last.pdfOptions).toMatchObject({ pageSize: "A4" });
     const html = await jobs.makeHtml(source);
     expect(html).toContain("<title>Trip notes</title>");
+    expect(html).toContain('<html lang="fr-CA" data-theme="light"');
+    expect(html).toContain('style="--reading-size: 20px"');
     expect(html).not.toContain("<title>SimpleMD</title>");
+    expect(html).toContain('<meta name="referrer" content="no-referrer"');
+    expect(html).toContain("default-src 'none';");
+    expect(html).toContain("script-src 'none';");
+    expect(html).toContain("style-src 'unsafe-inline';");
+    expect(html).toContain("font-src data:;");
+    expect(html).toContain("img-src data:;");
+    PrintWindow.snapshotHtml += '<img src="https://example.org/image.png"><a href="https://example.org/link">Link</a>';
+    const remoteHtml = await jobs.makeHtml(source);
+    expect(remoteHtml).toContain("img-src data: https: http:;");
+    const offline = createExportJobs(here, () => ({ ...DEFAULT_SETTINGS, remoteImages: false }), (text, file, mdx) => core.renderBlocks(text, file, false, mdx));
+    const offlineHtml = await offline.makeHtml(source);
+    expect(offlineHtml).toContain("img-src data:;");
+    expect(offlineHtml).not.toContain("https://example.org/image.png");
+    expect(offlineHtml).toContain('href="https://example.org/link"');
     expect(printWaiters.size).toBe(0);
   } finally { await fs.rm(here, { recursive: true, force: true }); }
+});
+
+test("export uses a linked document's target extension even when the tab name differs", async () => {
+  const core = createRenderCore();
+  const jobs = createExportJobs("/test", () => DEFAULT_SETTINGS, (text, file, mdx) => core.renderBlocks(text, file, false, mdx));
+  const text = "# Note\n\nUnmatched { opener";
+  await jobs.withPrintWindow({ path: "/notes/note.md", name: "alias.mdx", text }, async (_window, doc) => {
+    expect(doc.mdx).toBeUndefined();
+    expect(doc.blocks.at(-1)?.html).toContain("Unmatched { opener");
+  });
+  await jobs.withPrintWindow({ path: "/notes/note.mdx", name: "alias.md", text }, async (_window, doc) => {
+    expect(doc.mdx?.error).toBeDefined();
+  });
+});
+
+test("HTML export embeds project media using current roots", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "smd-current-export-root-")));
+  const docs = path.join(root, "docs");
+  const pixel = path.join(root, "pixel.png");
+  const savedHtml = PrintWindow.snapshotHtml;
+  const now = Date.now;
+  try {
+    await fs.mkdir(docs);
+    await fs.mkdir(path.join(root, "renderer"));
+    await fs.writeFile(path.join(root, "renderer/style.css"), "");
+    await fs.writeFile(path.join(root, "renderer/katex.min.css"), "");
+    const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+    await fs.writeFile(pixel, Buffer.from(image, "base64"));
+    Date.now = () => 1000;
+    expect(urlContext(docs).rootUrl).toBeUndefined();
+    await fs.mkdir(path.join(root, ".git"));
+    PrintWindow.snapshotHtml = `<img src="${pathToFileURL(pixel).href}" alt="Pixel">`;
+    const core = createRenderCore();
+    const jobs = createExportJobs(root, () => DEFAULT_SETTINGS, (text, file, mdx) => core.renderBlocks(text, file, false, mdx));
+    const html = await jobs.makeHtml({ path: path.join(docs, "post.md"), name: "post.md", text: "# Post" });
+    expect(html).toContain(`src="data:image/png;base64,${image}"`);
+  } finally {
+    PrintWindow.snapshotHtml = savedHtml;
+    Date.now = now;
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });

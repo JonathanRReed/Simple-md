@@ -1,11 +1,10 @@
 import type { MenuItemConstructorOptions } from "electron";
 import type { NativeContext } from "../shared/native-context.js";
-import type { UrlContext } from "../shared/url-resolver.js";
 import { resolveAuthorUrl } from "../shared/url-resolver.js";
-import { containedLocalFile } from "./document-urls.js";
+import { containedLocalFile, type DocumentUrlContext } from "./document-urls.js";
 import { isMarkdown } from "./files.js";
 
-export async function validateContext(input: unknown, urls: UrlContext): Promise<NativeContext> {
+export async function validateContext(input: unknown, urls: DocumentUrlContext): Promise<NativeContext> {
   if (!input || typeof input !== "object" || !("selectionPresent" in input) || typeof input.selectionPresent !== "boolean" ||
       !("editable" in input) || typeof input.editable !== "boolean" || !("linkURL" in input) || typeof input.linkURL !== "string" ||
       !("imageURL" in input) || typeof input.imageURL !== "string" || !("misspelledWord" in input) || typeof input.misspelledWord !== "string" ||
@@ -39,6 +38,10 @@ export interface ContextActions {
   reveal(url: string): void;
   lookup(): void;
   share?: () => void;
+  copyTable?: () => void;
+  viewImage?: () => void;
+  copyHeading?: () => void;
+  copyRelativeHeading?: () => void;
 }
 export function contextTemplate(c: NativeContext, a: ContextActions, platform = process.platform): MenuItemConstructorOptions[] {
   const items: MenuItemConstructorOptions[] = [];
@@ -47,16 +50,23 @@ export function contextTemplate(c: NativeContext, a: ContextActions, platform = 
     if (!c.suggestions.length) items.push({ label: "No Spelling Suggestions", enabled: false });
     items.push({ label: "Add to Dictionary", click: () => a.dictionary(c.misspelledWord) }, { type: "separator" });
   }
+  if (a.copyHeading) {
+    items.push({ label: "Copy Heading Link", click: a.copyHeading });
+    if (a.copyRelativeHeading) items.push({ label: "Copy Relative Heading Link", click: a.copyRelativeHeading });
+    items.push({ type: "separator" });
+  }
   if (c.linkURL) {
     items.push({ label: "Open Link", click: () => a.open(c.linkURL, false) }, { label: "Copy Link", click: () => a.copy(c.linkURL) });
     if (c.linkURL.startsWith("file:") && isMarkdown(new URL(c.linkURL).pathname)) items.push({ label: "Open in New Tab", click: () => a.open(c.linkURL, true) });
     items.push({ type: "separator" });
   }
+  if (a.viewImage) items.push({ label: "View Image", click: a.viewImage });
   if (c.imageURL) {
     items.push({ label: "Copy Image Address", click: () => a.copy(c.imageURL) });
     if (c.imageURL.startsWith("file:")) items.push({ label: platform === "darwin" ? "Reveal in Finder" : platform === "win32" ? "Reveal in Explorer" : "Show in File Manager", click: () => a.reveal(c.imageURL) });
     items.push({ type: "separator" });
   }
+  if (a.copyTable) items.push({ label: "Copy Table as TSV", click: a.copyTable }, { type: "separator" });
   if (c.editable) items.push({ role: "cut", enabled: c.selectionPresent });
   items.push({ role: "copy", enabled: c.selectionPresent });
   if (c.editable) items.push({ role: "paste" }, { role: "pasteAndMatchStyle", label: "Paste as Plain Text" });

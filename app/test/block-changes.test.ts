@@ -65,3 +65,23 @@ test("reference changes still mark a list whose source text stayed unchanged", a
   const source = "- [Link][target]\n\n[target]: https://before.example\n";
   expect((await calculateBlockChanges(source, source.replace("before", "after"), null)).changed).toEqual([[0, 1]]);
 });
+
+test("the current text is not parsed again when it was just rendered", async () => {
+  const { calculateBlockChanges } = await import("../src/main/block-changes");
+  const { renderBlocks, renderWork, releaseDocument } = await import("../src/main/markdown");
+  const file = "/tmp/changes-shared/note.md";
+  const baseline = "# Shared core\n\nFirst paragraph.\n\n```ts\nconst a = 1\n```\n";
+  const parsed = async (run: () => Promise<unknown>) => { const before = renderWork().documentsParsed; await run(); return renderWork().documentsParsed - before; };
+  let text = baseline.replace("First", "Edited");
+  expect(await parsed(() => renderBlocks(text, file))).toBe(1);
+  // The baseline is parsed once, and the current text once more because the baseline came between.
+  expect(await parsed(async () => expect(await calculateBlockChanges(baseline, text, file, "shared:1")).toEqual({ changed: [[2, 3]], deleted: [] }))).toBe(2);
+  expect(await parsed(() => calculateBlockChanges(baseline, text, file, "shared:1"))).toBe(0);
+  // Typing: each preview render is the only parse. The change calculation that follows reuses it.
+  for (const word of ["Again", "Twice"]) {
+    text = baseline.replace("First", word) + "\nAdded.\n";
+    expect(await parsed(() => renderBlocks(text, file))).toBe(1);
+    expect(await parsed(async () => expect(await calculateBlockChanges(baseline, text, file, "shared:1")).toEqual({ changed: [[2, 3], [8, 9]], deleted: [] }))).toBe(0);
+  }
+  releaseDocument(file);
+});

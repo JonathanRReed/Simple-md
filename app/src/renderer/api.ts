@@ -9,14 +9,17 @@ export interface Bridge {
   readFindText(): Promise<string>;
   writeFindText(text: string): Promise<void>;
   onContextMenu(cb: (context: import("../shared/native-context.js").NativeContext) => void): void;
-  contextMenu(context: import("../shared/native-context.js").NativeContext, id: DocumentId): Promise<import("../shared/native-context.js").ContextResult>;
+  contextMenu(context: import("../shared/native-context.js").NativeContext, id: DocumentId, heading?: string, viewImage?: boolean, copyTable?: boolean): Promise<import("../shared/native-context.js").ContextResult>;
   onLayout(cb: (layout: TabLayoutState) => void): void;
   onNavigate(cb: (id: DocumentId, target: import("../shared/types.js").DocumentLocation) => void): void;
-  onClosed(cb: (id: DocumentId) => void): void;
+  onClosed(cb: (id: DocumentId, remember?: boolean) => void): void;
   releaseView(id: DocumentId): void;
   activateTab(id: DocumentId): Promise<void>;
   paneMode(id: PaneId, mode: import("../shared/types.js").ViewMode): void;
   focusPane(id: PaneId): Promise<void>;
+  /** The document of a restored tab that this window was only told the name of. */
+  wake(id: DocumentId): Promise<DocPayload>;
+  pinMounted(id: DocumentId): void;
   closeTab(id: DocumentId): Promise<boolean>;
   tabContextMenu(id: DocumentId): Promise<void>;
   platform?: string;
@@ -28,7 +31,7 @@ export interface Bridge {
   documentReady(documentId: DocumentId): void;
   edit(text: string, documentId: DocumentId, revisionId: RevisionId): void;
   editing(documentId: DocumentId): void;
-  acceptDisk(text: string, documentId: DocumentId, automatic?: boolean): Promise<boolean>;
+  acceptDisk(value: string | number, documentId: DocumentId, automatic?: boolean, revision?: RevisionId): Promise<boolean | RevisionId>;
   changes(documentId: DocumentId, revisionId: RevisionId): Promise<HighlightState>;
   markSeen(documentId: DocumentId, revisionId: RevisionId, watchOnly?: boolean): Promise<boolean>;
   gitStatus(documentId: DocumentId): Promise<GitChangesStatus>;
@@ -41,9 +44,9 @@ export interface Bridge {
   flushResponse(id: RequestId, result: FlushResult): void;
   setDirty(dirty: boolean, documentId: DocumentId): void;
   printReady(error?: string): void;
-  mdxRanges(text: string, documentId: DocumentId, revisionId: RevisionId): Promise<import("../shared/render-core.js").MdxResult>;
+  mdxRanges(text: string | undefined, documentId: DocumentId, revisionId: RevisionId): Promise<import("../shared/render-core.js").MdxResult>;
   nextBlocks(stream: number, documentId: DocumentId): Promise<import("../shared/block-update.js").BlockUpdate>;
-  renderBlocks(text: string, documentId: DocumentId, revisionId: RevisionId): Promise<import("../shared/render-core.js").RenderedBlocks>;
+  renderBlocks(text: string | undefined, documentId: DocumentId, revisionId: RevisionId): Promise<import("../shared/render-core.js").RenderedBlocks>;
   renderFragment(text: string, documentId: DocumentId, revisionId: RevisionId): Promise<RenderedHtml>;
   save(text: string, forceDialog: boolean, documentId: DocumentId, recreate?: boolean): Promise<SaveResult | null>;
   saveCopy(text: string, documentId: DocumentId): Promise<string | null>;
@@ -52,6 +55,7 @@ export interface Bridge {
   invokeMenu(id: string): Promise<void>;
   renderClipboard(text: string, id: DocumentId, revision: RevisionId): Promise<import("../shared/types.js").RenderedBlock[]>;
   pasteMarkdown(documentId: DocumentId): Promise<string>;
+  readImageStatus(url: string, documentId: DocumentId): Promise<"missing" | "blocked">;
   writeClipboard(text: string, html?: string): Promise<void>;
   pickImage(documentId: DocumentId): Promise<string | null>;
   saveImage(bytes: Uint8Array, ext: string, documentId: DocumentId): Promise<string | null>;
@@ -65,8 +69,8 @@ export interface Bridge {
   quicklyClose(): void;
   quicklyOpen(path: string, otherPane: boolean): Promise<boolean>;
   openDialog(): Promise<void>;
-  openPath(p: string, intent?: "read" | "edit", inPlace?: boolean, documentId?: DocumentId): Promise<boolean>;
-  openLink(href: string, intent?: "read" | "edit", newTab?: boolean, documentId?: DocumentId): Promise<boolean>;
+  openPath(p: string, intent?: "read" | "edit", inPlace?: boolean, documentId?: DocumentId, logicalPath?: string): Promise<boolean>;
+  openLink(href: string, intent?: "read" | "edit", newTab?: boolean, documentId?: DocumentId, keyboard?: boolean): Promise<boolean>;
   setSettings(patch: Partial<Settings>): Promise<void>;
   command(cmd: Command, documentId?: DocumentId): void;
   hide(): void;

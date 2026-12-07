@@ -10,6 +10,15 @@ function sized(title: string, bytes: number): string {
   const body = paragraph.repeat(Math.ceil(bytes / paragraph.length));
   return (prefix + body).slice(0, bytes - 1) + "\n";
 }
+/**
+ * A README-shaped 100k document: a heading, emphasis, code, a link, bold, a footnote and a list in every section.
+ * `typing-100k.md` is 25 plain paragraphs, so it cannot show editor work that grows with syntax. This fixture is
+ * not in `perfFixtures()`, so no existing gate reads it. `scripts/perf-typing-cpu.ts` types into it.
+ */
+export function typingDenseFixture(chars = 100_000): string {
+  const section = "## Heading\n\nSome *emphasis*, `code`, a [link](https://example.test) and **bold** words[^1].\n\n- item one\n- item two\n\n";
+  return "# Perf dense typing\n\n" + section.repeat(Math.ceil(chars / section.length)) + "[^1]: Note.\n";
+}
 const small = "# Perf README\n\nA small synthetic README for the local performance gate.\n\n## Usage\n\nOpen, read, edit, and save.\n\n```ts\nconst answer = 42;\n```\n\n- [ ] Check the result\n";
 export function perfFixtures(): Record<string, string> {
   return {

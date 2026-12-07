@@ -1,32 +1,32 @@
 import { livePreviewOff } from "../shared/live-preview.js";
 import { inlineTransaction, type FormatKind } from "./inline-commands.js";
 export type { FormatKind } from "./inline-commands.js";
-import { writingDefaultKeymap } from "./editor-bindings.js";
-import { blockEdit, type BlockCommand } from "./block-commands.js";
+import { listKeymap, markdownEditingKeymap, mdxCommentTokens, wrapSelectionInput, writingDefaultKeymap } from "./editor-bindings.js";
+import type { BlockCommand } from "./block-commands.js";
 import { tableEdit, type TableCommand } from "./table-source.js";
 import { sourceTransaction, sourceSelection, sourcePosition } from "./source-transaction.js";
 import { writingFolding, runFold, type FoldCommand } from "./folding.js";
 import { insertSource, type SourceSelection } from "./source-edit.js";
-import { canPasteLink } from "./paste-context.js";
+import { pasteLink } from "./paste-context.js";
 import { deriveOutline, type OutlineItem } from "./outline-model.js";
 import type { SourceAnchor } from "./scroll-sync.js";
 import { changeMarks, setChangeMarks } from "./change-marks.js";
 import type { BlockChanges } from "../shared/change-highlights.js";
 import { retainEditorState } from "./editor-history.js";
-import { spellingReplacement } from "./spelling.js";
+import { spellingReplacement, spellingScope } from "./spelling.js";
 import type { ContextResult, NativeContext } from "../shared/native-context.js";
 import type { MdxResult } from "../shared/render-core.js";
-import { mdxSyntax, setMdxRanges } from "./mdx-syntax.js";
+import { mdxRangesField, mdxSyntax, setMdxRanges } from "./mdx-syntax.js";
 import { editorMdxRanges } from "./mdx-positions.js";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { history, historyField, historyKeymap, indentWithTab, isolateHistory, redo, undo } from "@codemirror/commands";
 import { html } from "@codemirror/lang-html";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
-import { bracketMatching, ensureSyntaxTree, syntaxTree, indentOnInput, syntaxHighlighting } from "@codemirror/language";
+import { bracketMatching, ensureSyntaxTree, foldState, syntaxTree, indentOnInput, syntaxHighlighting } from "@codemirror/language";
 import { SearchQuery, getSearchQuery, setSearchQuery, openSearchPanel, search, searchKeymap, findNext, findPrevious, gotoLine } from "@codemirror/search";
-import { Compartment, EditorState, Transaction } from "@codemirror/state";
-import { EditorView, drawSelection, dropCursor, keymap } from "@codemirror/view";
+import { Compartment, EditorState, Prec, Transaction } from "@codemirror/state";
+import { EditorView, drawSelection, dropCursor, keymap, lineNumbers } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { type EditMode } from "../shared/types.js";
 import { type LiveHost, clearLiveCache, frontmatterExtension, liveExtension } from "./live.js";
@@ -34,10 +34,21 @@ import { tableKeymap } from "./tables.js";
 import { codeFont } from "./code-font.js";
 import { editorText } from "./editor-text.js";
 import { byteText, parseByteText, restoreByteText } from "./byte-text.js";
+import { metadataEnd } from "./metadata.js";
+
+// Block commands parse with markdown-it and the MDX parser, about two fifths of this module's code.
+// Opening and typing in a document need neither, so they load with the first block command.
+let blockCommands: typeof import("./block-commands.js") | undefined;
+let blockCommandsLoading: Promise<typeof import("./block-commands.js")> | undefined;
+export function loadBlockCommands(): Promise<typeof import("./block-commands.js")> {
+  return blockCommandsLoading ??= import("./block-commands.js").then(module => blockCommands = module);
+}
 
 export interface EditorSnapshot {
   state: EditorState;
   scroll: ReturnType<EditorView["scrollSnapshot"]>;
+  /** The lines that were drawn. Live decorates these first when the tab comes back. */
+  viewport?: { from: number; to: number };
 }
 
 export interface EditorOptions {
@@ -48,6 +59,10 @@ export interface EditorOptions {
   mdx?: MdxResult;
   mode: EditMode;
   host: LiveHost;
+  /** Wrap long lines in Source and Side by side. Default on. Live always wraps. */
+  sourceWrap?: boolean;
+  /** Line numbers in Source and Side by side. Default off. Live never shows them. */
+  sourceLineNumbers?: boolean;
   /** Modal vim key bindings; applies in every edit mode. Default off. */
   vim?: boolean;
   onChange(text: string): void;
@@ -76,6 +91,7 @@ export interface EditorHandle {
   setEditable(editable: boolean): void;
   setMode(mode: EditMode): void;
   setVim(on: boolean): void;
+  setSourceLayout(wrap: boolean, lineNumbers: boolean): void;
   focus(): void;
   refreshLayout(): void;
   format(kind: FormatKind): void;
@@ -84,7 +100,8 @@ export interface EditorHandle {
   inTable(): boolean;
   fold(command: FoldCommand): void;
   sourceSelection(): SourceSelection;
-  insertAsync(getText: () => Promise<string | null>): Promise<void>;
+  /** `caret` is an offset into the inserted text. Without it the caret goes after the text. */
+  insertAsync(getText: () => Promise<string | null>, caret?: number): Promise<void>;
   replace(): void;
   goToLine(): void;
   selection(): string;
@@ -108,6 +125,14 @@ const IMAGE_TYPES = /^image\/(png|jpe?g|gif|webp|svg\+xml|avif)$/;
 export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHandle {
   const initial = parseByteText(opts.text);
   const liveSlot = new Compartment();
+  const layoutSlot = new Compartment();
+  let sourceWrap = opts.sourceWrap ?? true, sourceLineNumbers = opts.sourceLineNumbers ?? false;
+  // Live is prose: it always wraps and never has line numbers. A commit message keeps its plain layout.
+  const layoutFor = (m: EditMode) => {
+    const source = m !== "live" && !gitCommit;
+    return [...(source && !sourceWrap ? [] : [EditorView.lineWrapping]), ...(source && sourceLineNumbers ? [lineNumbers()] : []),
+      EditorView.editorAttributes.of({ "data-wrap": source && !sourceWrap ? "off" : "on", "data-line-numbers": String(source && sourceLineNumbers) })];
+  };
   const historySlot = new Compartment();
   const vimSlot = new Compartment();
   const editableSlot = new Compartment();
@@ -130,8 +155,12 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
 
   const gitCommit = /(?:^|[/\\])(?:COMMIT_EDITMSG|MERGE_MSG|SQUASH_MSG|TAG_EDITMSG|NOTES_EDITMSG)$/.test(opts.filename ?? "");
   let notifiedFallback = false;
-  const liveFor = (m: EditMode, length: number) => gitCommit ? [] : m === "live" && !livePreviewOff(length, m, gitCommit) ? liveExtension(opts.host) : [codeFont];
+  // The measured viewport of the old view and the first one of the new view differ by estimated line heights.
+  const around = (viewport?: { from: number; to: number }) => viewport && { from: Math.max(0, viewport.from - 4000), to: viewport.to + 4000 };
+  const liveFor = (m: EditMode, length: number, viewport?: { from: number; to: number }) => gitCommit ? [] : m === "live" && !livePreviewOff(length, m, gitCommit) ? liveExtension(opts.host, around(viewport)) : [codeFont];
 
+  // A returning tab keeps its folds and the MDX ranges its editor had mapped through every edit.
+  const retainedFolds = opts.snapshot?.state.field(foldState, false), retainedMdx = opts.snapshot?.state.field(mdxRangesField, false);
   const view = new EditorView({
     parent,
     scrollTo: opts.snapshot?.scroll,
@@ -148,20 +177,25 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         indentOnInput(),
         bracketMatching(),
         closeBrackets(),
+        wrapSelectionInput,
         EditorState.allowMultipleSelections.of(true),
         search({ top: true }),
-        ...(!gitCommit ? [markdown({ base: markdownLanguage, codeLanguages: languages, pasteURLAsLink: false, htmlTagLanguage: html({ autoCloseTags: false, matchClosingTags: false }) }), syntaxHighlighting(classHighlighter)] : []),
-        ...(opts.mdx ? [mdxSyntax(editorMdxRanges(opts.text, opts.mdx))] : []),
+        ...(!gitCommit ? [markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false, pasteURLAsLink: false, htmlTagLanguage: html({ autoCloseTags: false, matchClosingTags: false }) }), markdownEditingKeymap, syntaxHighlighting(classHighlighter)] : []),
+        ...(retainedMdx ? [mdxSyntax(retainedMdx.ranges)] : opts.mdx ? [mdxSyntax(editorMdxRanges(opts.text, opts.mdx))] : []),
         frontmatterExtension,
-        EditorView.lineWrapping,
+        mdxCommentTokens(() => opts.isMdx?.() ?? /\.mdx$/i.test(opts.filename ?? "")),
+        layoutSlot.of(layoutFor(mode)),
         EditorView.contentAttributes.of({ "aria-label": "Document", spellcheck: "true", autocapitalize: "sentences" }),
+        spellingScope,
         keymap.of([...closeBracketsKeymap, ...writingDefaultKeymap, ...historyKeymap, ...searchKeymap.filter(binding => binding.key !== "Mod-f" && binding.key !== "Mod-g" && binding.key !== "Mod-Shift-g" && binding.key !== "Mod-Alt-g"), indentWithTab]),
         tableKeymap,
+        listKeymap,
         writingFolding,
+        ...(retainedFolds ? [foldState.init(() => retainedFolds)] : []),
         edgeScrollSlot.of([]),
         vimSlot.of([]),
         editableSlot.of([EditorState.readOnly.of(false), EditorView.editable.of(true)]),
-        liveSlot.of(liveFor(mode, opts.snapshot?.state.doc.length ?? initial.text.length)),
+        liveSlot.of(liveFor(mode, opts.snapshot?.state.doc.length ?? initial.text.length, opts.snapshot?.viewport)),
         EditorState.transactionExtender.of(tr => {
           if (!tr.docChanged || livePreviewOff(tr.startState.doc.length, mode, gitCommit) === livePreviewOff(tr.newDoc.length, mode, gitCommit)) return null;
           return { effects: liveSlot.reconfigure(liveFor(mode, tr.newDoc.length)) };
@@ -229,15 +263,11 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
               void importImages(images, null);
               return true;
             }
-            const text = data.getData("text/plain").trim();
-            const sel = v.state.selection.main;
-            if (canPasteLink(v.state) && /^https?:\/\/\S+$/.test(text)) {
-              event.preventDefault();
-              const label = v.state.sliceDoc(sel.from, sel.to);
-              v.dispatch({ changes: { from: sel.from, to: sel.to, insert: `[${label}](${text})` }, userEvent: "input.paste" });
-              return true;
-            }
-            return false;
+            const link = pasteLink(v.state, data.getData("text/plain").trim());
+            if (!link) return false;
+            event.preventDefault();
+            v.dispatch(link);
+            return true;
           },
           drop(event, v) {
             if (v.state.readOnly) return false;
@@ -276,10 +306,10 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
   }
 
   async function importImages(files: File[], at: number | null): Promise<void> {
-    await insertAsync(() => opts.onImages(files), at);
+    await insertAsync(() => opts.onImages(files), undefined, at);
   }
 
-  async function insertAsync(getText: () => Promise<string | null>, at: number | null = null): Promise<void> {
+  async function insertAsync(getText: () => Promise<string | null>, caret?: number, at: number | null = null): Promise<void> {
     if (view.state.readOnly || at === null && view.root.activeElement !== view.contentDOM) return;
     const selection = view.state.selection.main;
     const range = at === null ? { from: selection.from, to: selection.to } : { from: at, to: at };
@@ -289,7 +319,10 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
       if (!text || destroyed || view.state.readOnly) return;
       const source = view.state.field(editorText).text;
       const raw = { from: sourcePosition(view.state, range.from), to: sourcePosition(view.state, range.to) };
-      const transaction = sourceTransaction(view.state, insertSource(source, raw, text));
+      const edit = insertSource(source, raw, text);
+      // Line endings in the inserted text may have been converted, so the offset only applies on its first line.
+      if (caret !== undefined && caret <= text.search(/\r|\n|$/)) edit.selection = { from: edit.changes[0]!.from + caret, to: edit.changes[0]!.from + caret };
+      const transaction = sourceTransaction(view.state, edit);
       if (transaction) view.dispatch({ ...transaction, userEvent: "input.paste" });
       view.focus();
     } finally {
@@ -303,8 +336,16 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
       view.dispatch({ effects: vimSlot.reconfigure([]) });
       return;
     }
-    void import("@replit/codemirror-vim").then(({ vim }) => {
-      if (!destroyed && seq === vimSeq) view.dispatch({ effects: vimSlot.reconfigure(vim()) });
+    void import("@replit/codemirror-vim").then(({ vim, getCM }) => {
+      // Vim reads keys in a DOM handler. Without the highest precedence the editor keymaps answer first,
+      // and normal-mode Enter, Backspace and the macOS Control keys edit the file. Keys Vim leaves
+      // unmapped outside insert mode (Tab, Control-K) must not fall through to those keymaps either.
+      const guard = EditorView.domEventHandlers({ keydown(event, v) {
+        const state = getCM(v)?.state.vim;
+        if (!state || state.insertMode || event.metaKey || event.altKey || event.isComposing) return false;
+        return ["Enter", "Backspace", "Delete", "Tab"].includes(event.key) || /Mac/.test(navigator.platform) && event.ctrlKey && event.key.length === 1;
+      } });
+      if (!destroyed && seq === vimSeq) view.dispatch({ effects: vimSlot.reconfigure(Prec.highest([vim(), guard])) });
     });
   }
   if (vimOn) configureVim(true);
@@ -342,7 +383,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
       }
     },
     snapshot() {
-      return { scroll: view.scrollSnapshot(), state: retainEditorState(view.state) };
+      return { scroll: view.scrollSnapshot(), state: retainEditorState(view.state), viewport: { from: view.viewport.from, to: view.viewport.to } };
     },
     setChanges(changes) { view.dispatch({ effects: setChangeMarks.of(changes) }); },
     scrollToLine(line) { releaseEdgeScroll(); view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.line(Math.min(line + 1, view.state.doc.lines)).from, { y: "center" }) }); },
@@ -385,12 +426,18 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     setMode(next) {
       mode = next;
       view.dom.dataset.mode = next;
-      view.dispatch({ effects: liveSlot.reconfigure(liveFor(next, view.state.doc.length)) });
+      view.dispatch({ effects: [liveSlot.reconfigure(liveFor(next, view.state.doc.length, view.viewport)), layoutSlot.reconfigure(layoutFor(next))] });
       view.requestMeasure();
     },
     setVim(on) {
       vimOn = on;
       configureVim(on);
+    },
+    setSourceLayout(wrap, numbers) {
+      if (wrap === sourceWrap && numbers === sourceLineNumbers) return;
+      sourceWrap = wrap; sourceLineNumbers = numbers;
+      view.dispatch({ effects: layoutSlot.reconfigure(layoutFor(mode)) });
+      view.requestMeasure();
     },
     focus: () => view.focus(),
     refreshLayout: () => view.requestMeasure(),
@@ -401,10 +448,15 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     },
     block(command) {
       if (view.state.readOnly || view.root.activeElement !== view.contentDOM) return;
-      const selection = sourceSelection(view.state);
-      if (command === "footnote") selection.from = selection.to = sourcePosition(view.state, view.state.selection.main.head);
-      const spec = sourceTransaction(view.state, blockEdit(view.state.field(editorText).text, selection, command, opts.isMdx?.() ?? /\.mdx$/i.test(opts.filename ?? "")));
-      if (spec) { view.dispatch(spec); view.focus(); }
+      const run = ({ blockEdit }: typeof import("./block-commands.js")) => {
+        const selection = sourceSelection(view.state);
+        if (command === "footnote") selection.from = selection.to = sourcePosition(view.state, view.state.selection.main.head);
+        const spec = sourceTransaction(view.state, blockEdit(view.state.field(editorText).text, selection, command, opts.isMdx?.() ?? /\.mdx$/i.test(opts.filename ?? "")));
+        if (spec) { view.dispatch(spec); view.focus(); }
+      };
+      if (blockCommands) run(blockCommands);
+      // The first command waits for the parser to load, then applies to the document as it is at that moment.
+      else void loadBlockCommands().then(module => { if (!destroyed && !view.state.readOnly && view.root.activeElement === view.contentDOM) run(module); });
     },
     table(command) {
       if (view.state.readOnly || view.root.activeElement !== view.contentDOM || command !== "insert-table" && !inTable()) return;
@@ -432,7 +484,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     outlineItems(levels) {
       const headings: OutlineItem<number>[] = [];
       const blocks: OutlineItem<number>[] = [];
-      const frontmatterEnd = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(view.state.doc.sliceString(0, 20_000))?.[0].length ?? 0;
+      const frontmatterEnd = metadataEnd(view.state);
       // Read the existing incremental tree. Unlike the command palette, the rail must never force parsing.
       syntaxTree(view.state).iterate({ enter(ref) {
         if (ref.name === "Document") return;
@@ -453,7 +505,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     headings() {
       const found: Heading[] = [];
       // The closing --- of frontmatter makes the parser see a setext heading; it is not part of the outline.
-      const frontmatterEnd = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(view.state.doc.sliceString(0, 20_000))?.[0].length ?? 0;
+      const frontmatterEnd = metadataEnd(view.state);
       const tree = ensureSyntaxTree(view.state, view.state.doc.length, 100);
       tree?.iterate({
         enter(ref) {

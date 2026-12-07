@@ -3,7 +3,8 @@ import { createInterface } from "node:readline";
 import type { BrowserWindow } from "electron";
 
 type NativeStep = { nativeChrome: true } | { nativeMenu: string[] } | { nativeContext: { selector: string; context: import("../shared/native-context.js").NativeContext; labels: string[]; choose?: string } } | { nativeIdentity: { file: string; edited: boolean } } | { nativeFind: string | null } | { nativeAccent: true };
-export type DriverStep = NativeStep | { nativeMenuState: { path: string[]; enabled: boolean; checked?: boolean; tooltip?: boolean } } | { dragExport: { format: "html" | "pdf"; target: string; receipt: string } } | { nativeMenus: "capture" | "unchanged" | "app-only" | "recents" } | { noSavePrompt: true } | { closeWindow: true } | { settings: DriverStep[] } | { selectWindow: number | string } | { windowCount: number } | { dialog: { response: 0 | 1 | 2; savePath?: string } } | { save: true } | { page: string } | { throttling: boolean } | { diagnostics: string } | { paste: string } | { visibility: boolean } | { barrier: string } | { record: { name: string; eval: string } } | { memory: string } | { debug: { method: string; params: Record<string, unknown> } } | { eval: string } | { assert: string } | { wait: number } | { shot: string } | { pdf: string } | { html: string } | { input: Parameters<BrowserWindow["webContents"]["sendInputEvent"]>[0] } | { quit: true } | { menuQuit: true } | { savePath: string };
+export type RenderReplyStep = "hold" | "held" | "release";
+export type DriverStep = NativeStep | { renderReply: RenderReplyStep } | { nativeMenuState: { path: string[]; enabled: boolean; checked?: boolean; tooltip?: boolean } } | { dragExport: { format: "html" | "pdf"; target: string; receipt: string } } | { nativeMenus: "capture" | "unchanged" | "app-only" | "recents" } | { noSavePrompt: true } | { closeWindow: true } | { settings: DriverStep[] } | { selectWindow: number | string } | { windowCount: number } | { dialog: { response: 0 | 1 | 2; savePath?: string } } | { save: true } | { page: string } | { throttling: boolean } | { diagnostics: string } | { paste: string } | { visibility: boolean } | { barrier: string } | { record: { name: string; eval: string } } | { memory: string } | { idle: string } | { debug: { method: string; params: Record<string, unknown> } } | { eval: string } | { assert: string } | { wait: number } | { shot: string } | { pdf: string } | { html: string } | { middleClick: string } | { input: Parameters<BrowserWindow["webContents"]["sendInputEvent"]>[0] } | { quit: true } | { menuQuit: true } | { savePath: string };
 
 export async function runDriver(
   win: { isVisible?: () => boolean; getBounds?: BrowserWindow["getBounds"]; webContents: Pick<BrowserWindow["webContents"], "executeJavaScript" | "capturePage" | "sendInputEvent"> & Partial<Pick<BrowserWindow["webContents"], "debugger" | "paste" | "setBackgroundThrottling" | "getBackgroundThrottling" | "loadFile" | "send">> },
@@ -13,6 +14,7 @@ export async function runDriver(
   requestQuit?: () => void,
   save?: () => Promise<void>,
   nestedSteps?: DriverStep[],
+  renderReply?: (action: RenderReplyStep) => Promise<void>,
 ): Promise<"complete" | "menu-quit"> {
   const steps: DriverStep[] = nestedSteps ?? JSON.parse(await fs.readFile(file, "utf8"));
   if (!Array.isArray(steps)) throw new TypeError("Driver steps must be an array.");
@@ -298,10 +300,30 @@ export async function runDriver(
         const { app, screen, powerMonitor } = await import("electron");
         const processes = app.getAppMetrics().map(({ pid, type, name, memory }) => ({ pid, type, name, memory }));
         console.log(`smd-perf ${JSON.stringify({ kind: "memory", name: step.memory, processes, versions: process.versions, displays: screen.getAllDisplays(), thermalState: powerMonitor.getCurrentThermalState(), onBatteryPower: powerMonitor.isOnBatteryPower() })}`);
-      } else if ("debug" in step) {
-        if (!win.webContents.debugger) throw new Error("Debugger is unavailable.");
-        if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach("1.3");
-        await win.webContents.debugger.sendCommand(step.debug.method, step.debug.params);
+      } else if ("idle" in step) {
+        // Electron reports the wakeups of each process as an average since the previous call, so two steps bracket an interval.
+        const { app } = await import("electron");
+        const processes = app.getAppMetrics().map(({ pid, type, name, cpu }) => ({ pid, type, name, cpu }));
+        console.log(`smd-perf ${JSON.stringify({ kind: "idle", name: step.idle, at: performance.now(), processes })}`);
+      } else if ("debug" in step || "middleClick" in step) {
+        const debug = win.webContents.debugger;
+        if (!debug) throw new Error("Debugger is unavailable.");
+        if (!debug.isAttached()) debug.attach("1.3");
+        if ("debug" in step) {
+          await debug.sendCommand(step.debug.method, step.debug.params);
+          continue;
+        }
+        const { x, y } = await win.webContents.executeJavaScript(`(() => {
+          const node = document.querySelector(${JSON.stringify(step.middleClick)});
+          if (!node) throw new Error("Middle-click target is missing.");
+          const bounds = node.getBoundingClientRect();
+          const x = Math.round(bounds.x + bounds.width / 2), y = Math.round(bounds.y + bounds.height / 2);
+          if (!node.contains(document.elementFromPoint(x, y))) throw new Error("Middle-click target is covered.");
+          return { x, y };
+        })()`);
+        // Send trusted input to this renderer even when the desktop gives another window focus.
+        await debug.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "middle", buttons: 4, clickCount: 1 });
+        await debug.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "middle", buttons: 0, clickCount: 1 });
       } else if ("wait" in step) {
         if (!Number.isFinite(step.wait) || step.wait < 0 || step.wait > 60_000) throw new RangeError("Invalid driver wait.");
         await new Promise((resolve) => setTimeout(resolve, step.wait));
@@ -310,6 +332,9 @@ export async function runDriver(
       } else if ("html" in step) {
         if (!toHtml) throw new Error("HTML export is unavailable.");
         await toHtml(step.html);
+      } else if ("renderReply" in step) {
+        if (!renderReply) throw new Error("Render reply control is unavailable.");
+        await renderReply(step.renderReply);
       } else if ("eval" in step) {
         await win.webContents.executeJavaScript(step.eval, true);
       } else if ("assert" in step) {

@@ -1,7 +1,7 @@
 import { countProse, loadProseMdx } from "../../src/shared/prose-count";
 import { EditorView } from "@codemirror/view";
 import { foldedRanges } from "@codemirror/language";
-import { createEditor } from "../../src/renderer/editor";
+import { createEditor, loadBlockCommands } from "../../src/renderer/editor";
 import { createPane } from "../../src/renderer/pane";
 import { createRenderCore } from "../../src/shared/render-core";
 import { DEFAULT_SETTINGS, LIVE_MAX_CHARS, makeDocumentId, makePaneId, makeRevisionId } from "../../src/shared/types";
@@ -48,6 +48,8 @@ export async function runBatch(input: { html: string; css: string }) {
   editor.undo(); assert(editor.getText() === selectedTable, "Column alignment was not one undo step");
   for (const [anchor, head, expected] of [[0, 14, "Selected words[^1]."], [14, 0, "[^1]Selected words."]] satisfies [number, number, string][]) {
     editor.setText("Selected words."); editor.focus(); view.dispatch({ selection: { anchor, head } });
+    // The first block command loads its parser. Later ones run at once.
+    await loadBlockCommands();
     editor.block("footnote"); assert(editor.getText().startsWith(expected), "Footnote did not use the active cursor");
     editor.undo(); assert(editor.getText() === "Selected words.", "Footnote was not one undo step");
   }
@@ -125,7 +127,7 @@ export async function runBatch(input: { html: string; css: string }) {
   selection.removeAllRanges(); pane.command("undo");
   await until(() => article.querySelector<HTMLInputElement>(".task-list-item .task-list-item input")?.checked === false && pane.flush().text === readText, "Nested Read task undo did not restore its marker");
   const task = article.querySelector<HTMLElement>(".task-list-item")!;
-  task.focus(); pane.command("toggle-task");
+  task.querySelector<HTMLInputElement>("input.task-list-item-checkbox")!.focus(); pane.command("toggle-task");
   await until(() => pane.flush().text === readText.replace("[ ]", "[x]"), "Focused Read task did not toggle exactly its marker");
   pane.command("undo");
   await until(() => pane.flush().text === readText, "Read task edit was not undoable");
@@ -155,6 +157,15 @@ export async function runBatch(input: { html: string; css: string }) {
   assert(!/<script|onerror|javascript:/i.test(clipboard.at(-1)!.text), "Clipboard serialization bypassed author HTML sanitization");
   assert(clipboard.at(-1)!.text.includes("<strong>bold</strong>"), "Sanitized copy lost generated Markdown");
 
+  pane.suspend();
+  const draft = "- [ ] Draft task";
+  await pane.load({ ...await core.renderBlocks(draft, null), documentId: makeDocumentId(4), paneId: makePaneId(0), revisionId: makeRevisionId(0), path: null, name: "Untitled.md", baseUrl: null, text: draft, intent: "read" });
+  const draftBox = article.querySelector<HTMLInputElement>(".task-list-item-checkbox")!;
+  draftBox.focus();
+  assert(document.activeElement === draftBox, "Untitled Read task did not accept focus");
+  pane.command("toggle-task");
+  await until(() => pane.flush().text === "- [x] Draft task", "Keyboard toggle did not edit the untitled task");
+
   // The browser File remains alive across Save, and cancellation leaves the source alone.
   pane.suspend();
   const empty = await core.renderBlocks("", null);
@@ -173,6 +184,12 @@ export async function runBatch(input: { html: string; css: string }) {
   assert(imageBytes.join() === "1,2,3" && saveCount === 2, "Pending image bytes were lost");
   pane.command("insert-image");
   await until(() => pane.flush().text.includes("![](project.png)"), "Image chooser did not insert a link");
+  // The caret waits in the empty description, so the next thing typed describes the image.
+  const imageView = EditorView.findFromDOM(root.querySelector(".cm-editor")!)!;
+  const inserted = imageView.state.doc.toString().indexOf("![](project.png)");
+  assert(imageView.state.selection.main.empty && imageView.state.selection.main.head === inserted + 2, `Insert Image left the caret at ${imageView.state.selection.main.head - inserted}, not in the description`);
+  imageView.dispatch(imageView.state.replaceSelection("A chart"));
+  assert(pane.flush().text.includes("![A chart](project.png)"), "Typing after Insert Image did not fill the description");
   pane.suspend(); root.remove();
   return { counter: true, folding: true, copy: true, images: true, panels: true };
 }

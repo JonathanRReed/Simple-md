@@ -73,9 +73,12 @@ describe("images", () => {
     expect(out).toContain("https://example.com/a.png");
   });
 
-  test("unsaved documents leave relative paths alone", async () => {
+  test("unsaved documents emit no relative image path", async () => {
+    // With no document folder there is no base to resolve against. A relative path
+    // would otherwise resolve against the app's own page.
     const out = await html("![a](a.png)", null);
-    expect(out).toContain('src="a.png"');
+    expect(out).toContain('alt="a"');
+    expect(out).not.toContain("src=");
   });
 });
 
@@ -142,4 +145,21 @@ describe("block rendering cache", () => {
     expect(next.blocks[1]!.key).not.toBe(first.blocks[1]!.key);
     expect(next.blocks[2]!.key).toBe(first.blocks[2]!.key);
   });
+});
+
+test("a stalled clock cannot leave truncated highlighting in the caches", async () => {
+  const { renderBlocks, releaseDocument } = await import("../src/main/markdown");
+  const source = (name: string) => "```ts\nconst " + name + ": number = 1; const other = 2\n```";
+  const expected = (await renderBlocks(source("warm"), "/tmp/stalled/warm.md")).blocks[0]!.html.replaceAll("warm", "slow");
+  const now = Date.now;
+  let time = now();
+  // Every clock read is a second later, as on a machine too busy to tokenize a line in time.
+  Date.now = () => (time += 1000);
+  try {
+    expect((await renderBlocks(source("slow"), "/tmp/stalled/slow.md")).blocks[0]!.html).toBe(expected);
+  } finally {
+    Date.now = now;
+    releaseDocument("/tmp/stalled/warm.md");
+    releaseDocument("/tmp/stalled/slow.md");
+  }
 });

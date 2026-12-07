@@ -18,6 +18,7 @@ export interface MenuActions {
   hasDocumentPath(): boolean;
   tabPinned(): boolean;
   canReopen(): boolean;
+  canSwitchToLastActive?(): boolean;
   quit(): void;
   installCli(): void;
   checkUpdates(): void;
@@ -192,6 +193,7 @@ export function buildMenu(a: MenuActions): void {
         cmd("focus-pane"),
         cmd("next-tab"),
         cmd("previous-tab"),
+        { ...cmd("last-active-tab"), enabled: a.canSwitchToLastActive?.() ?? false },
         { id: "toggle-head-changes", type: "checkbox", ...changes, click: item => { item.checked = changes.checked; a.command("toggle-head-changes"); } },
         cmd("mark-seen"),
         cmd("next-change"),
@@ -214,6 +216,9 @@ export function buildMenu(a: MenuActions): void {
             ),
           ),
         },
+        // Source and Side by side show the Markdown text itself. Live always wraps and has no line numbers.
+        { id: "source-wrap", label: "Wrap Source Lines", type: "checkbox", checked: s.sourceWrap, click: () => a.patch({ sourceWrap: !s.sourceWrap }) },
+        { id: "source-line-numbers", label: "Source Line Numbers", type: "checkbox", checked: s.sourceLineNumbers, click: () => a.patch({ sourceLineNumbers: !s.sourceLineNumbers }) },
         { type: "separator" },
         {
           label: "Appearance",

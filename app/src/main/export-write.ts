@@ -1,7 +1,38 @@
 import fs from "node:fs";
 import { syncDirectory } from "./sync-directory.js";
+import { siblingPath } from "./sibling-path.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+
+import type { DocumentId, RevisionId } from "../shared/types.js";
+import type { ExportFormat } from "./drag-export.js";
+
+export interface ExportSource {
+  readonly path: string | null;
+  readonly name: string;
+  readonly text: string;
+  readonly documentId?: DocumentId;
+  readonly revisionId?: RevisionId;
+}
+
+export function captureExportSource(doc: ExportSource, requestedText = doc.text): ExportSource {
+  if (requestedText !== doc.text) throw new Error("Export source does not match the document revision.");
+  const { path, name, text, documentId, revisionId } = doc;
+  return Object.freeze({ path, name, text, documentId, revisionId });
+}
+
+export async function suggestExportName(source: ExportSource, format: ExportFormat): Promise<string> {
+  const { documentTitle, exportFilename } = await import("../shared/document-title.js");
+  return exportFilename(await documentTitle(source.text, source.name), format);
+}
+
+export async function saveDocumentExport(source: ExportSource, format: ExportFormat,
+  choose: (name: string) => Promise<string | undefined>, render: (source: ExportSource) => Promise<Buffer | string>,
+): Promise<string | undefined> {
+  const target = await choose(await suggestExportName(source, format));
+  if (target) await writeExportAtomic(target, await render(source), true);
+  return target;
+}
 
 const existsMessage = (target: string) => `Export destination already exists: ${target}. Use --force to replace it.`;
 
@@ -16,7 +47,7 @@ export async function checkExportDestination(target: string, overwrite: boolean)
 }
 
 export async function writeExportAtomic(target: string, data: Buffer | string, overwrite: boolean): Promise<void> {
-  const temporary = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
+  const temporary = siblingPath(target, ".", `.${randomUUID()}.tmp`);
   try {
     const stat = await checkExportDestination(target, overwrite);
     const handle = await fs.promises.open(temporary, "wx", 0o666);

@@ -1,8 +1,11 @@
 import type { Token } from "markdown-it";
 import { createMarkdownParser } from "./markdown-parser.js";
+import { frontmatterFence } from "./frontmatter-fence.js";
+
+const frontmatter = new RegExp(String.raw`^${frontmatterFence}(?:\r\n|[\r\n])([\s\S]*?)(?:\r\n|[\r\n])${frontmatterFence}(?:(?:\r\n|[\r\n])|$)`);
 
 export function splitFrontmatter(src: string): { body: string; raw?: string } {
-  const m = /^---(?:\r\n|[\r\n])([\s\S]*?)(?:\r\n|[\r\n])---(?:(?:\r\n|[\r\n])|$)/.exec(src);
+  const m = frontmatter.exec(src);
   if (!m) return { body: src };
   return { body: src.slice(m[0].length), raw: m[1] };
 }

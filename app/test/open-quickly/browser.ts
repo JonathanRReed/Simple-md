@@ -1,5 +1,5 @@
 import { openQuickly } from "../../src/renderer/open-quickly";
-import { closeOverlays } from "../../src/renderer/ui";
+import { closeOverlays, openPicker } from "../../src/renderer/ui";
 import { rankQuicklyFiles, type QuicklyFile, type QuicklyMatch } from "../../src/shared/open-quickly";
 
 async function runBatch(): Promise<unknown> {
@@ -30,7 +30,16 @@ async function runBatch(): Promise<unknown> {
   query("guide");
   pending[1]?.(rankQuicklyFiles(files, "rdm")); await Promise.resolve();
   const staleIgnored = document.querySelector('[role="option"] > span')?.textContent;
-  key("Tab"); const scope = document.querySelector(".picker-scope")?.textContent;
+  const scopeButton = document.querySelector<HTMLButtonElement>(".picker-scope")!;
+  key("Tab");
+  const inTabOrder = document.activeElement === scopeButton && scopeButton.textContent === "This repo";
+  scopeButton.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
+  const backwards = document.activeElement === input;
+  document.querySelector<HTMLButtonElement>("#restore")!.focus();
+  const trapped = document.activeElement === input;
+  // Enter or Space on the focused scope button activates it, which browsers deliver as a click.
+  scopeButton.click();
+  const scope = scopeButton.textContent;
   key("Enter", true);
   const restored = document.activeElement?.id;
   pending.at(-1)?.(rankQuicklyFiles(files, "")); await Promise.resolve();
@@ -42,6 +51,12 @@ async function runBatch(): Promise<unknown> {
   const emptyActive = input.getAttribute("aria-activedescendant"); key("Enter");
   const staysOpen = !document.querySelector<HTMLElement>("#picker")!.hidden; key("Escape");
   openQuickly(api, "repo", files); closeOverlays();
-  return { immediate, aria, down, up, highlights, staleIgnored, scope, scopes, opens, restored, hiddenAfterReply, remembered, emptyActive, staysOpen, closes, unsubscribed: listener === undefined };
+  const restoredControl = document.querySelector<HTMLButtonElement>("#restore")!;
+  openPicker("Commands", [], () => restoredControl.focus());
+  restoredControl.focus();
+  key("Tab");
+  const paletteTrapped = document.activeElement === input && document.querySelector("#picker [aria-modal=true]")?.getAttribute("aria-label") === "Commands";
+  closeOverlays();
+  return { inTabOrder, backwards, trapped, paletteTrapped, immediate, aria, down, up, highlights, staleIgnored, scope, scopes, opens, restored, hiddenAfterReply, remembered, emptyActive, staysOpen, closes, unsubscribed: listener === undefined };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

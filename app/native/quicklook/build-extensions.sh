@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 1 || $# -gt 4 ]]; then
-    echo "Usage: $0 new-output-directory [signing-identity-or--] [app-version] [bundle-version]" >&2
+    echo "Usage: $0 new-output-directory [signing-identity-or--|none] [app-version] [bundle-version]" >&2
     exit 2
 fi
 source_dir="$(cd "$(dirname "$0")" && pwd)"
@@ -29,7 +29,7 @@ for kind in Preview Thumbnail; do
         sources=("$source_dir/preview/PreviewProvider.swift" "$source_dir/preview/PreviewSource.swift" "$source_dir/preview/StaticRenderer.swift")
         frameworks=(-framework Cocoa -framework QuickLookUI -framework JavaScriptCore -framework ImageIO)
         mkdir -p "$extension/Contents/Resources"
-        NODE_ENV=production bun build "$source_dir/../../src/shared/render-browser.ts" --target browser --conditions worker --production --format iife \
+        NODE_ENV=production bun build "$source_dir/render-browser.ts" --target browser --conditions worker --production --format iife \
             --outfile "$extension/Contents/Resources/render-core.js"
     else
         cp "$source_dir/thumbnail/Info.plist" "$extension/Contents/Info.plist"
@@ -47,6 +47,7 @@ for kind in Preview Thumbnail; do
     done
     xcrun lipo -create "$scratch/$kind-arm64" "$scratch/$kind-x86_64" \
         -output "$extension/Contents/MacOS/SimpleMDQL$kind"
+    if [[ "$identity" == none ]]; then continue; fi
     timestamp=(--timestamp=none)
     if [[ "$identity" != - ]]; then timestamp=(--timestamp); fi
     codesign --force --sign "$identity" --options runtime "${timestamp[@]}" \

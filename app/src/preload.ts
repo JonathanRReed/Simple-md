@@ -23,14 +23,14 @@ contextBridge.exposeInMainWorld("simplemd", {
   readFindText: () => ipcRenderer.invoke("smd:find-read"),
   writeFindText: (text: string) => ipcRenderer.invoke("smd:find-write", text),
   onContextMenu: (cb: (context: import("./shared/native-context.js").NativeContext) => void) => on("smd:context-request", cb),
-  contextMenu: (context: import("./shared/native-context.js").NativeContext, id: DocumentId) => ipcRenderer.invoke("smd:context-menu", context, id),
+  contextMenu: (context: import("./shared/native-context.js").NativeContext, id: DocumentId, heading?: string, viewImage?: boolean, copyTable?: boolean) => ipcRenderer.invoke("smd:context-menu", context, id, heading, viewImage, copyTable),
   onLayout: (cb: (state: import("./shared/tab-layout.js").TabLayoutState) => void) => on("smd:layout", (state: import("./shared/tab-layout.js").TabLayoutState) => {
     const active = state.panes.find(p => p.paneId === state.activePane);
     if (active) activeDocumentId = active.documentId;
     cb(state);
   }),
   onNavigate: (cb: (id: DocumentId, target: import("./shared/types.js").DocumentLocation) => void) => on("smd:navigate", cb),
-  onClosed: (cb: (id: DocumentId) => void) => on("smd:closed", (id: DocumentId) => { renderStates.delete(id); cb(id); }),
+  onClosed: (cb: (id: DocumentId, remember?: boolean) => void) => on("smd:closed", (id: DocumentId, remember?: boolean) => { renderStates.delete(id); cb(id, remember); }),
   releaseView: (id: DocumentId) => { renderStates.delete(id); viewGenerations.set(id, (viewGenerations.get(id) ?? 0) + 1); ipcRenderer.send("smd:release-view", id); },
   activateTab: async (id: DocumentId) => { await ipcRenderer.invoke("smd:activate-tab", id); activeDocumentId = id; },
   paneMode: (id: number, mode: string) => ipcRenderer.send("smd:pane-mode", id, mode),
@@ -38,6 +38,8 @@ contextBridge.exposeInMainWorld("simplemd", {
     const documentId: unknown = await ipcRenderer.invoke("smd:focus-pane", id);
     if (isDocumentId(documentId)) activeDocumentId = documentId;
   },
+  pinMounted: (id: DocumentId) => ipcRenderer.send("smd:pin-mounted", id),
+  wake: (id: DocumentId) => ipcRenderer.invoke("smd:wake", id),
   closeTab: (id: DocumentId) => ipcRenderer.invoke("smd:close-tab", id),
   tabContextMenu: (id: DocumentId) => ipcRenderer.invoke("smd:tab-context-menu", id),
   onDoc: (cb: (doc: { documentId: DocumentId }) => void) => on("smd:doc", (doc: { documentId: DocumentId }) => { activeDocumentId = doc.documentId; cb(doc); }),
@@ -47,7 +49,6 @@ contextBridge.exposeInMainWorld("simplemd", {
   onTransition: (cb: (busy: boolean) => void) => on("smd:transition", cb),
   onSaved: (cb: (result: unknown) => void) => on("smd:saved", cb),
   onFlushRequest: (cb: (id: RequestId, documentId: DocumentId) => void) => on("smd:flush-request", cb),
-  onPrintDoc: (cb: (doc: unknown, settings: unknown) => void) => on("smd:print-doc", cb),
 
   flushResponse: (id: RequestId, result: { dirty: boolean; text: string; documentId: DocumentId; revisionId: RevisionId; conflict: boolean; unavailable?: boolean }) =>
     ipcRenderer.send("smd:flush-response", id, result),
@@ -58,16 +59,15 @@ contextBridge.exposeInMainWorld("simplemd", {
     if (performanceTracing) ipcRenderer.send("smd:perf-marker", documentId, marker, performance.timeOrigin + performance.now());
   },
   documentReady: (documentId: DocumentId) => ipcRenderer.send("smd:document-ready", documentId),
-  acceptDisk: (text: string, documentId: DocumentId, automatic = false) => ipcRenderer.invoke("smd:accept-disk", text, documentId, automatic),
+  acceptDisk: (value: string | number, documentId: DocumentId, automatic = false, revision?: RevisionId) => ipcRenderer.invoke("smd:accept-disk", value, documentId, automatic, revision),
   changes: (documentId: DocumentId, revisionId: RevisionId) => ipcRenderer.invoke("smd:changes", documentId, revisionId),
   markSeen: (documentId: DocumentId, revisionId: RevisionId, watchOnly = false) => ipcRenderer.invoke("smd:mark-seen", documentId, revisionId, watchOnly),
   gitStatus: (documentId: DocumentId) => ipcRenderer.invoke("smd:git-status", documentId),
   headChanges: (documentId: DocumentId, enabled: boolean) => ipcRenderer.invoke("smd:head-changes", documentId, enabled),
-  printReady: (error?: string) => ipcRenderer.send("smd:print-ready", error),
 
-  mdxRanges: (text: string, documentId: DocumentId, revisionId: RevisionId) => ipcRenderer.invoke("smd:mdx-ranges", text, documentId, revisionId),
+  mdxRanges: (text: string | undefined, documentId: DocumentId, revisionId: RevisionId) => ipcRenderer.invoke("smd:mdx-ranges", text, documentId, revisionId),
   nextBlocks: (stream: number, documentId: DocumentId) => ipcRenderer.invoke("smd:next-blocks", stream, documentId),
-  renderBlocks: async (text: string, documentId: DocumentId, revisionId: RevisionId) => {
+  renderBlocks: async (text: string | undefined, documentId: DocumentId, revisionId: RevisionId) => {
     const generation = viewGenerations.get(documentId) ?? 0;
     const delta: unknown = await ipcRenderer.invoke("smd:render-blocks", text, documentId, revisionId, renderStates.has(documentId));
     if (!isBlockDelta(delta)) throw new Error("Invalid block delta");
@@ -83,6 +83,7 @@ contextBridge.exposeInMainWorld("simplemd", {
   invokeMenu: (id: string) => ipcRenderer.invoke("smd:invoke-menu", id),
   renderClipboard: (text: string, id: DocumentId, revision: RevisionId) => ipcRenderer.invoke("smd:clipboard-render", text, id, revision),
   pasteMarkdown: (id: DocumentId) => ipcRenderer.invoke("smd:paste-markdown", id),
+  readImageStatus: (url: string, documentId: DocumentId) => ipcRenderer.invoke("smd:read-image-status", url, documentId),
   writeClipboard: (text: string, html?: string) => ipcRenderer.invoke("smd:clipboard-write", text, html),
   pickImage: (id: DocumentId) => ipcRenderer.invoke("smd:pick-image", id),
   saveImage: (bytes: Uint8Array, ext: string, documentId: DocumentId) => ipcRenderer.invoke("smd:save-image", bytes, ext, documentId),
@@ -101,8 +102,8 @@ contextBridge.exposeInMainWorld("simplemd", {
   quicklyClose: () => ipcRenderer.send("smd:quickly-close"),
   quicklyOpen: (file: string, otherPane: boolean) => ipcRenderer.invoke("smd:quickly-open", file, otherPane),
   openDialog: () => ipcRenderer.invoke("smd:open-dialog"),
-  openPath: (p: string, intent?: "read" | "edit", inPlace = false, documentId = activeDocumentId) => ipcRenderer.invoke("smd:open-path", p, intent, documentId, inPlace),
-  openLink: (href: string, intent?: "read" | "edit", newTab = false, documentId = activeDocumentId) => ipcRenderer.invoke("smd:open-link", href, intent, documentId, newTab),
+  openPath: (p: string, intent?: "read" | "edit", inPlace = false, documentId = activeDocumentId, logicalPath?: string) => ipcRenderer.invoke("smd:open-path", p, intent, documentId, inPlace, logicalPath),
+  openLink: (href: string, intent?: "read" | "edit", newTab = false, documentId = activeDocumentId, keyboard = false) => ipcRenderer.invoke("smd:open-link", href, intent, documentId, newTab, keyboard),
   setSettings: (patch: unknown) => ipcRenderer.invoke("smd:set-settings", patch),
   command: (cmd: string, documentId = activeDocumentId) => ipcRenderer.send("smd:command", cmd, documentId),
   hide: () => ipcRenderer.send("smd:hide", activeDocumentId),

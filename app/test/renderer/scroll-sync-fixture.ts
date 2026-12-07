@@ -25,7 +25,12 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
     perfMarker() {}, documentReady() {}, paneMode() {}, releaseView() {}, editing() {}, setDirty() {}, edit() {},
     changes: async () => ({ kind: null, generation: 0, changes: { changed: [], deleted: [] } }),
     renderBlocks: async () => input.rendered,
-    openLink: async (href: string) => { const file = href.split("#")[0]!; if (file !== pane.meta.path) { pane.suspend(); await pane.load(payload(file, "read")); } return true; },
+    openLink: async (href: string) => {
+      const [file, heading] = href.split("#");
+      if (file !== pane.meta.path) { pane.suspend(); await pane.load(payload(file!, "read")); }
+      if (heading) await pane.navigate({ kind: "heading", heading });
+      return true;
+    },
     openPath: async (file: string) => { calls.opened.push(file); pane.suspend(); await pane.load(payload(file, "read")); return true; },
     prepareDragExport: async (_text: string, _id: number, _rev: number, format: string) => ({ token: format, name: `long.${format}`, expiresAt: Date.now() + 30000 }),
     exportPdf: async () => { calls.saves.push("pdf"); }, exportHtml: async () => { calls.saves.push("html"); },

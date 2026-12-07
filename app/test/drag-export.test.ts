@@ -23,3 +23,21 @@ test("failed or closing exports never become draggable", async () => {
   await exports.dispose();
   await expect(exports.prepare(id, revision, "note.md", "html", async () => Buffer.from("No"))).rejects.toThrow("closed");
 });
+
+test("a remote image preference change invalidates prepared exports and pending renders", async () => {
+  let policyVersion = 0;
+  const exports = new DragExports(undefined, () => policyVersion);
+  const render = async () => Buffer.from("<p>Export</p>");
+  try {
+    const prepared = await exports.prepare(id, revision, "note.md", "html", render);
+    policyVersion++;
+    expect(() => exports.take(prepared.token, id, revision)).toThrow();
+    const pending = exports.prepare(id, revision, "note.md", "html", async () => {
+      policyVersion++;
+      return render();
+    });
+    await expect(pending).rejects.toThrow("Remote image settings changed");
+    const fresh = await exports.prepare(id, revision, "note.md", "html", render);
+    expect(await fs.exists(exports.take(fresh.token, id, revision))).toBe(true);
+  } finally { await exports.dispose(); }
+});

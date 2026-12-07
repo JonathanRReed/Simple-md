@@ -2,7 +2,10 @@ import { expect, test } from "bun:test";
 import { EditorState } from "@codemirror/state";
 import { history, isolateHistory, redo, undo, undoDepth } from "@codemirror/commands";
 import { byteText, exactText, parseByteText } from "../src/renderer/byte-text";
+import { codeFolding, foldEffect, foldState, foldedRanges } from "@codemirror/language";
 import { retainEditorState, MAX_HISTORY_DEPTH } from "../src/renderer/editor-history";
+import { getMdxRanges, mdxRangesField, mdxSyntax } from "../src/renderer/mdx-syntax";
+import { findMdxRanges } from "../src/shared/mdx-ranges";
 
 function initial(text: string) {
   const parsed = parseByteText(text);
@@ -39,4 +42,22 @@ test("history containing a multi-megabyte deletion keeps undo and redo", () => {
   const target = { get state() { return restored; }, dispatch(tr: import("@codemirror/state").Transaction) { restored = tr.state; } };
   expect(undo(target)).toBe(true); expect(exactText(restored)).toBe(original);
   expect(redo(target)).toBe(true); expect(exactText(restored)).toBe(exactText(state));
+});
+
+test("tab snapshots retain folds and MDX ranges mapped to the current text", () => {
+  const text = "# One\n\nBody.\n\n<Card />\n\n# Two\n";
+  let state = EditorState.create({ doc: text, extensions: [history(), byteText.init(() => parseByteText(text).format), codeFolding(), mdxSyntax([...findMdxRanges(text)])] });
+  expect(retainEditorState(state).field(foldState, false)).toBeUndefined();
+  state = state.update({ effects: foldEffect.of({ from: 5, to: 12 }) }).state;
+  state = state.update({ changes: { from: 0, insert: "New line\n\n" } }).state;
+  const retained = retainEditorState(state);
+  expect(retained.doc).toBe(state.doc);
+  const fold = retained.field(foldState).iter();
+  expect([fold.from, fold.to]).toEqual([15, 22]);
+  expect(retained.field(mdxRangesField)).toBe(state.field(mdxRangesField));
+  // A new editor state built from the snapshot, as createEditor builds it.
+  const restored = EditorState.create({ doc: retained.doc, extensions: [codeFolding(), foldState.init(() => retained.field(foldState)), mdxSyntax(retained.field(mdxRangesField).ranges)] });
+  expect(foldedRanges(restored).iter().from).toBe(15);
+  const card = getMdxRanges(restored)[0]!;
+  expect(restored.sliceDoc(card.start, card.end)).toBe("<Card />");
 });

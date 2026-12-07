@@ -1,32 +1,18 @@
 // Measurement-only helper. It does not run the save-metadata helper.
 #[cfg(target_os = "macos")]
 fn measure(pid: u32) -> Result<(u64, u64), String> {
-    // rusage_info_v0, from sys/resource.h. Flavor 0 has a stable 96-byte ABI.
-    #[repr(C)]
-    #[derive(Default)]
-    struct Usage {
-        uuid: [u8; 16],
-        user_time: u64,
-        system_time: u64,
-        pkg_idle_wakeups: u64,
-        interrupt_wakeups: u64,
-        pageins: u64,
-        wired_size: u64,
-        resident_size: u64,
-        phys_footprint: u64,
-        start_time: u64,
-        exit_time: u64,
-    }
-    #[link(name = "proc")]
-    unsafe extern "C" {
-        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut Usage) -> i32;
-    }
-    const _: [(); 96] = [(); size_of::<Usage>()];
-    let mut usage = Usage::default();
-    if unsafe { proc_pid_rusage(pid as i32, 0, &mut usage) } != 0 {
+    let pid = i32::try_from(pid).map_err(|_| "PID exceeds the macOS range")?;
+    // RUSAGE_INFO_V0 has a stable 96-byte ABI. Assert the SDK type matches it.
+    const _: [(); 96] = [(); size_of::<libc::rusage_info_v0>()];
+    // SAFETY: rusage_info_v0 contains only integer scalars and a byte array.
+    let mut usage: libc::rusage_info_v0 = unsafe { std::mem::zeroed() };
+    // SAFETY: The flavor selects the typed, writable, correctly aligned v0 buffer.
+    let result =
+        unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V0, (&raw mut usage).cast()) };
+    if result != 0 {
         return Err(std::io::Error::last_os_error().to_string());
     }
-    Ok((usage.phys_footprint, usage.resident_size))
+    Ok((usage.ri_phys_footprint, usage.ri_resident_size))
 }
 
 #[cfg(windows)]

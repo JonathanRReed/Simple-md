@@ -44,9 +44,13 @@ export function outlineViewport(top: number, height: number, total: number): { s
   return { start: total > 0 ? clamp(top / total) : 0, size: total > 0 ? clamp(height / total) : 1 };
 }
 
+export function renderedHeadings(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(":is(h1,h2,h3,h4,h5,h6):not(.sr-only, [hidden], [hidden] *)")];
+}
+
 /** Reuse sanitized rendered headings and their existing block identities, never parse Markdown. */
 export function renderedOutline(root: HTMLElement, levels: number): OutlineItem<HTMLElement>[] {
-  const headings = Array.from(root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6"), (element, index) => ({
+  const headings = renderedHeadings(root).map((element, index) => ({
     key: `${element.closest<HTMLElement>("[data-block-key]")?.dataset.blockKey ?? "heading"}:${index}`,
     text: element.textContent?.trim() || "Untitled heading", level: Number(element.tagName[1]), target: element,
   }));

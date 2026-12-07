@@ -31,6 +31,31 @@ test("registry retains independent sessions and never reuses a removed identity"
   expect(docs.create(null, "C").documentId).not.toBe(a.documentId);
 });
 
+test("retired render paths are released after replacement, Save As, and Move", async () => {
+  const released: (string | null)[] = [];
+  const docs = new DocumentRegistry(undefined, file => released.push(file));
+  registries.push(docs);
+  const dir = await directory();
+  const old = path.join(dir, "old.md");
+  const original = path.join(dir, "original.md");
+  const copy = path.join(dir, "copy.md");
+  const moved = path.join(dir, "moved.md");
+  const replaced = docs.create(old, "old");
+  const samePath = docs.create(old, "old");
+  const doc = docs.create(original, "body");
+
+  docs.remove(replaced.documentId);
+  expect(released).toEqual([]);
+  docs.remove(samePath.documentId);
+  expect(released).toEqual([old]);
+  await doc.save(copy, doc.revisionId, true);
+  expect(released).toEqual([old, original]);
+  await doc.move(moved);
+  expect(released).toEqual([old, original, copy]);
+  docs.remove(doc.documentId);
+  expect(released).toEqual([old, original, copy, moved]);
+});
+
 test("an old render reply after a newer edit cannot replace the current preview", async () => {
   const doc = registry().create(null, "old");
   const oldRevision = doc.revisionId, late = deferred<string>();
@@ -149,6 +174,27 @@ test("dirty and explicit conflict reloads do not start watch highlights", async 
   expect(doc.baseline).toBeNull();
 });
 
+test("reading the same HEAD text again keeps the baseline and its generation", async () => {
+  const dir = await directory(), file = path.join(dir, "note.md");
+  await fs.writeFile(file, "Current");
+  const doc = registry().create(file, "Current");
+  doc.setHeadBaseline("Committed");
+  const baseline = doc.baseline, generation = doc.baselineGeneration;
+  doc.setHeadBaseline("Committed");
+  expect(doc.baseline).toBe(baseline);
+  expect(doc.baselineGeneration).toBe(generation);
+  doc.setHeadBaseline("Committed again");
+  expect(doc.baseline).toEqual({ kind: "head", text: "Committed again" });
+  expect(doc.baselineGeneration).toBe(generation + 1);
+  // A watch baseline with the same text is still replaced by the commit baseline.
+  doc.markSeen();
+  doc.baseline = { kind: "watch", text: "Committed again" };
+  const watched = doc.baselineGeneration;
+  doc.setHeadBaseline("Committed again");
+  expect(doc.baseline).toEqual({ kind: "head", text: "Committed again" });
+  expect(doc.baselineGeneration).toBe(watched + 1);
+});
+
 test("Save As clears the baseline associated with the previous file", async () => {
   const dir = await directory(), file = path.join(dir, "old.md");
   await fs.writeFile(file, "Current");
@@ -208,7 +254,7 @@ test("a document edited after settlement explains why Rename cannot proceed", as
   const dir = await directory(), file = path.join(dir, "old.md"), target = path.join(dir, "new.md");
   await fs.writeFile(file, "saved");
   const doc = registry().create(file, "saved"); doc.edit("new edit", makeRevisionId(1));
-  await expect(doc.move(target, { kind: "absent" })).rejects.toThrow("The document changed. Save it and try again.");
+  await expect(doc.move(target)).rejects.toThrow("The document changed. Save it and try again.");
   expect(await fs.readFile(file, "utf8")).toBe("saved");
   expect(await fs.stat(target).catch(() => null)).toBeNull();
   expect(doc.text).toBe("new edit");

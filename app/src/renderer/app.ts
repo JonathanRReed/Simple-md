@@ -1,5 +1,5 @@
 import { paperSize, printableHeight } from "../shared/paper-size.js";
-import { addPrintTitle } from "./print-title.js";
+import { addPrintTitle, printLanguage, selectLightPrintPictures } from "./print-title.js";
 import { tabRows } from "../shared/tab-presentation.js";
 import { createTabBar } from "./tab-bar.js";
 import { createWindowChrome } from "./window-chrome.js";
@@ -14,40 +14,50 @@ import { closeOverlays, openPicker, toast } from "./ui.js";
 import { armMotion, capturePaneBounds, configureMotion, flipPaneBounds } from "./motion.js";
 
 const api = bridge();
-const windowChrome = createWindowChrome(api);
+const printMode = new URLSearchParams(location.search).get("print");
+const windowChrome = printMode === null ? createWindowChrome(api) : undefined;
 const stage = document.querySelector<HTMLElement>("#stage")!;
 const strip = document.querySelector<HTMLElement>("#tabs")!;
-const tabBar = createTabBar(strip, document.querySelector<HTMLElement>("#sidebar-divider")!, api);
+const tabBar = printMode === null ? createTabBar(strip, document.querySelector<HTMLElement>("#sidebar-divider")!, api) : undefined;
 let tabFrame = 0;
 let tabTimer: ReturnType<typeof setTimeout> | undefined;
 const template = document.querySelector<HTMLTemplateElement>("#pane-template")!;
 let settings: Settings = DEFAULT_SETTINGS;
 let layout: TabLayoutState | undefined;
 let firstPane = true;
-const documents = new Map<DocumentId, { payload: DocPayload; retained?: DormantDocument; disk?: DiskChange }>();
+// Closed positions belong to this window and expire with its renderer.
+const closedReadingPositions = new Map<string, import("./scroll-sync.js").SourceAnchor>();
+const documents = new Map<DocumentId, { payload: DocPayload; retained?: DormantDocument; disk?: DiskChange; pinMountPending?: boolean }>();
 const panes = new Map<PaneId, { element: HTMLElement; controller: PaneController }>();
 let windowTransition = false;
-let contextTarget: PaneController | undefined;
-document.addEventListener("contextmenu", event => {
-  contextTarget = [...panes.values()].find(p => event.target instanceof Node && p.element.contains(event.target))?.controller;
-});
-api.onContextMenu(context => { if (contextTarget) void contextTarget.contextMenu(context).catch(console.error); });
 const active = () => layout ? panes.get(layout.activePane)?.controller : undefined;
 function applyWindowSettings(next: Settings): void {
   configureMotion(next);
   applyDocumentStyle(next);
-  tabBar.configure(next);
-  windowChrome.configure(next);
+  tabBar?.configure(next);
+  windowChrome?.configure(next);
   document.documentElement.style.setProperty("--tab-accent", next.systemAccent ?? "Highlight");
   document.documentElement.dataset.theme = next.theme;
   document.documentElement.style.colorScheme = next.theme === "system" ? "light dark" : next.theme;
   document.documentElement.style.setProperty("--zoom", String(next.zoom));
+}
+// The editor module is loaded ahead of the first edit, never a dormant editor view. It waits for
+// the first readable paint and then for idle time, so it does not compete with that paint.
+let editorPreloaded = false;
+function preloadEditor(): void {
+  if (editorPreloaded) return;
+  editorPreloaded = true;
+  const mark = (marker: string) => { const id = active()?.documentId; if (id !== undefined) api.perfMarker(id, marker); };
+  const load = () => { mark("editor-preload"); void import("./editor.js").then(() => mark("editor-ready")); };
+  if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 2000 });
+  else setTimeout(load, 200);
 }
 function syncChrome(): void {
   if (!layout) return;
   const controller = active();
   const element = panes.get(layout.activePane)?.element;
   if (element?.dataset.documentPainted !== undefined) armMotion();
+  if (element?.dataset.firstReadable !== undefined) preloadEditor();
   for (const key of ["documentPath", "documentPainted", "firstReadable", "fullyHighlighted", "renderComplete", "documentId", "revisionId"]) {
     if (element?.dataset[key] === undefined) delete document.documentElement.dataset[key];
     else document.documentElement.dataset[key] = element.dataset[key];
@@ -59,7 +69,7 @@ function syncChrome(): void {
     windowTitle.append(edited);
   }
   document.title = controller?.meta.name ?? "SimpleMD";
-  windowTitle.title = controller?.meta.path ?? "";
+  windowTitle.title = controller?.meta.logicalPath ?? controller?.meta.path ?? "";
   if (settings.tabStyle === "sidebar") {
     // Let the document paint before populating sidebar rows. Coalesce load and dirty notifications.
     if (!tabFrame && tabTimer === undefined) tabFrame = requestAnimationFrame(() => {
@@ -85,14 +95,15 @@ function syncTabs(): void {
   const names = layout.tabs.map(id => {
     const mounted = [...panes.values()].find(p => p.controller.documentId === id)?.controller;
     const tab = documents.get(id);
-    const meta = mounted?.meta ?? tab?.retained?.state.meta ?? tab?.payload ?? { name: "Untitled", path: null };
-    return { ...meta, dirty: !!(mounted?.meta.dirty ?? tab?.retained?.state.dirty ?? tab?.payload.dirty) };
+    const meta = mounted?.meta ?? tab?.retained?.state.meta ?? tab?.payload;
+    return { name: meta?.name ?? "Untitled", path: meta?.logicalPath ?? meta?.path ?? null, dirty: !!(mounted?.meta.dirty ?? tab?.retained?.state.dirty ?? tab?.payload.dirty) };
   });
-  tabBar.render(tabRows(layout, names));
+  tabBar?.render(tabRows(layout, names));
 }
 function tabMetaForPalette(id: DocumentId) {
-  return [...panes.values()].find(p => p.controller.documentId === id)?.controller.meta
-    ?? documents.get(id)?.retained?.state.meta ?? documents.get(id)?.payload ?? { name: "Untitled", path: null };
+  const meta = [...panes.values()].find(p => p.controller.documentId === id)?.controller.meta
+    ?? documents.get(id)?.retained?.state.meta ?? documents.get(id)?.payload;
+  return meta ? { ...meta, path: meta.logicalPath ?? meta.path } : { name: "Untitled", path: null };
 }
 function stash(entry: { element: HTMLElement; controller: PaneController }): void {
   const tab = documents.get(entry.controller.documentId);
@@ -102,10 +113,67 @@ function stash(entry: { element: HTMLElement; controller: PaneController }): voi
     tab.payload = { ...tab.payload, text: snapshot.state.readText, revisionId: snapshot.state.revisionId, blocks: [], stream: undefined };
   }
 }
+const waking = new Set<DocumentId>();
+/** Asks main for the document of a restored tab, then shows it if its tab is still the one in a pane. */
+function wake(id: DocumentId): void {
+  if (waking.has(id)) return;
+  waking.add(id);
+  const requested = documents.get(id)?.payload;
+  void api.wake(id).then(payload => {
+    waking.delete(id);
+    const tab = documents.get(id);
+    // The tab can close while its document is on the way.
+    if (!tab) return;
+    const slot = layout?.panes.find(pane => pane.documentId === id);
+    const entry = slot && panes.get(slot.paneId);
+    if (payload.path !== tab.payload.path) {
+      // Save As changed the path while wake was rendering the old one.
+      if (entry) wake(id);
+      return;
+    }
+    if (tab.payload !== requested) {
+      payload.dirty = tab.payload.dirty;
+      payload.savedText = tab.payload.savedText;
+    }
+    documents.set(id, { payload, disk: tab.disk, pinMountPending: true });
+    if (slot && entry && entry.controller.documentId !== id) { loadTab(entry, slot); syncChrome(); }
+  }, () => { waking.delete(id); });
+}
+/** Puts a tab's document in its pane. */
+function loadTab(entry: { element: HTMLElement; controller: PaneController }, slot: TabLayoutState["panes"][number]): void {
+  const tab = documents.get(slot.documentId);
+  // A restored tab is a name until it is first shown. The document on screen stays until the new one has come.
+  if (tab?.payload.dormant) { wake(slot.documentId); return; }
+  if (entry.element.dataset.documentId !== undefined) stash(entry);
+  if (!tab) return;
+  entry.element.id = `document-${slot.documentId}`;
+  entry.element.setAttribute("role", "tabpanel");
+  entry.element.setAttribute("aria-label", tab.payload.name);
+  const path = tab.retained ? null : tab.payload.path;
+  const anchor = path && tab.payload.intent === "read" && !tab.payload.initialLocation ? closedReadingPositions.get(path) : undefined;
+  if (path) closedReadingPositions.delete(path);
+  const loading = entry.controller.load(tab.payload, tab.retained, anchor);
+  if (tab.pinMountPending && entry.controller.documentId === slot.documentId) {
+    if (tab.disk) { entry.controller.diskChanged(tab.disk, slot.documentId); tab.disk = undefined; }
+    tab.pinMountPending = false;
+    api.pinMounted(slot.documentId);
+  }
+  void loading.then(() => {
+    const disk = tab.disk ?? tab.retained?.disk;
+    if (disk && entry.controller.documentId === slot.documentId) {
+      entry.controller.diskChanged(disk, slot.documentId); tab.disk = undefined;
+      if (tab.retained) tab.retained.disk = undefined;
+    }
+    syncChrome();
+  });
+}
 function mountLayout(next: TabLayoutState): void {
   const bounds = layout && (layout.axis !== next.axis || layout.panes.length !== next.panes.length) ? capturePaneBounds() : new Map();
   closeOverlays();
   const previousActive = layout?.activePane;
+  const previousPane = previousActive === undefined ? undefined : panes.get(previousActive);
+  const previousDocument = previousPane?.controller.documentId;
+  const paneHadFocus = previousPane?.element.contains(document.activeElement);
   for (const [id, entry] of panes) entry.controller.activeChanged(next.activePane === id && next.panes.some(slot => slot.paneId === id && slot.documentId === entry.controller.documentId));
   layout = next;
   stage.dataset.axis = next.axis;
@@ -139,32 +207,27 @@ function mountLayout(next: TabLayoutState): void {
         tabs: () => (layout?.tabs ?? []).map(id => ({ id, ...tabMetaForPalette(id) })),
       });
       entry = { element, controller }; panes.set(slot.paneId, entry);
-      new MutationObserver(syncChrome).observe(element, { attributes: true, attributeFilter: ["data-document-path", "data-document-painted", "data-first-readable", "data-fully-highlighted", "data-render-complete", "data-document-id", "data-revision-id"] });
+      new MutationObserver(records => {
+        // Every typed key changes the revision and nothing else. The title, the tabs and the pane controls
+        // do not depend on it, so only the copy of the revision on the root element is brought up to date.
+        if (records.some(record => record.attributeName !== "data-revision-id")) syncChrome();
+        else if (layout && panes.get(layout.activePane)?.element === element) {
+          if (element.dataset.revisionId === undefined) delete document.documentElement.dataset.revisionId;
+          else document.documentElement.dataset.revisionId = element.dataset.revisionId;
+        }
+      }).observe(element, { attributes: true, attributeFilter: ["data-document-path", "data-document-painted", "data-first-readable", "data-fully-highlighted", "data-render-complete", "data-document-id", "data-revision-id"] });
       controller.settings(settings);
       if (windowTransition) controller.transition(true);
     }
-    if (entry.controller.documentId !== slot.documentId) {
-      if (entry.element.dataset.documentId !== undefined) stash(entry);
-      const tab = documents.get(slot.documentId);
-      if (!tab) continue;
-      entry.element.id = `document-${slot.documentId}`;
-      entry.element.setAttribute("role", "tabpanel");
-      entry.element.setAttribute("aria-label", tab.payload.name);
-      void entry.controller.load(tab.payload, tab.retained).then(() => {
-        const disk = tab.disk ?? tab.retained?.disk;
-        if (disk && entry?.controller.documentId === slot.documentId) {
-          entry.controller.diskChanged(disk, slot.documentId); tab.disk = undefined;
-          if (tab.retained) tab.retained.disk = undefined;
-        }
-        syncChrome();
-      });
-    } else if (entry.element.dataset.documentPainted !== undefined) {
+    if (entry.controller.documentId !== slot.documentId) loadTab(entry, slot);
+    else if (entry.element.dataset.documentPainted !== undefined) {
       const id = slot.documentId;
       delete entry.element.dataset.firstReadable;
       delete entry.element.dataset.documentPainted;
       requestAnimationFrame(() => requestAnimationFrame(() => {
         if (entry?.controller.documentId === id) {
-          const file = documents.get(id)?.payload.path ?? "";
+          const { logicalPath, path } = entry.controller.meta;
+          const file = logicalPath ?? path ?? "";
           entry.element.dataset.firstReadable = file;
           entry.element.dataset.documentPainted = file;
           api.perfMarker(id, "first-readable"); api.documentReady(id);
@@ -174,7 +237,10 @@ function mountLayout(next: TabLayoutState): void {
   }
   syncChrome();
   flipPaneBounds(bounds);
-  if (previousActive !== next.activePane && !strip.contains(document.activeElement)) active()?.focus();
+  const current = active();
+  if ((previousActive !== next.activePane || paneHadFocus && previousDocument !== current?.documentId) && !strip.contains(document.activeElement)) {
+    current?.focus(previousActive !== undefined);
+  }
 }
 
 async function printView(): Promise<void> {
@@ -187,9 +253,11 @@ async function printView(): Promise<void> {
     document.querySelector<HTMLElement>("#empty")!.hidden = true;
     article.hidden = false;
     for (const block of doc.blocks) {
-      const node = document.createElement("div"); mountRenderedHtml(node, block, s.remoteImages); article.append(node);
+      const node = document.createElement("div"); mountRenderedHtml(node, block, s.remoteImages, doc.documentId); article.append(node);
     }
     addPrintTitle(article, doc);
+    document.documentElement.lang = printLanguage(article) ?? "en";
+    selectLightPrintPictures(article);
     document.documentElement.style.setProperty("--printable-height", printableHeight(paperSize(s.paperSize, navigator.language)));
     updateFragments(article);
     void (async () => {
@@ -197,22 +265,50 @@ async function printView(): Promise<void> {
       const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "katex.min.css";
       await new Promise<void>(resolve => { css.onload = () => resolve(); css.onerror = () => resolve(); document.head.append(css); });
       await document.fonts.ready;
-      await Promise.all([...article.querySelectorAll("img")].filter(image => image.hasAttribute("src") || image.currentSrc || image.closest("picture")?.querySelector("source[srcset]")).map(async image => {
-        image.loading = "eager";
-        try { await image.decode(); } catch (error) { console.warn("simplemd: skipped print image", error); }
-      }));
+      if (printMode !== "html") {
+        let pending = 0;
+        const decoding = [...article.querySelectorAll("img")].filter(image =>
+          image.hasAttribute("src") || image.currentSrc || image.closest("picture")?.querySelector("source[srcset]")).map(async image => {
+          image.loading = "eager";
+          pending++;
+          try { await image.decode(); } catch (error) { console.warn("simplemd: skipped print image", error); }
+          finally { pending--; }
+        });
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([Promise.all(decoding), new Promise<void>(resolve => { deadline = setTimeout(resolve, 2000); })]);
+        clearTimeout(deadline);
+        if (pending) throw new Error("Timed out waiting for print images to load.");
+      }
       api.printReady();
     })().catch(error => api.printReady(String(error)));
   });
 }
 async function boot(): Promise<void> {
-  if (new URLSearchParams(location.search).has("print")) { await printView(); return; }
+  if (printMode !== null) { await printView(); return; }
+  let contextTarget: PaneController | undefined;
+  document.addEventListener("contextmenu", event => {
+    contextTarget = [...panes.values()].find(p => event.target instanceof Node && p.element.contains(event.target))?.controller;
+  });
+  api.onContextMenu(context => { if (contextTarget) void contextTarget.contextMenu(context).catch(console.error); });
   // Panes read the platform when they are created, which can be before the ready reply.
   if (api.platform) document.body.dataset.platform = api.platform;
   api.onNavigate((id, target) => { const pane = [...panes.values()].find(entry => entry.controller.documentId === id); if (pane) void pane.controller.navigate(target).catch(console.error); });
   api.onDoc(payload => { documents.set(payload.documentId, { payload }); });
   api.onLayout(mountLayout);
-  api.onClosed(id => { documents.delete(id); });
+  api.onClosed((id, remember) => {
+    if (remember) {
+      const mounted = [...panes.values()].find(entry => entry.controller.documentId === id)?.controller;
+      const tab = documents.get(id);
+      const path = mounted?.meta.path ?? tab?.retained?.state.meta.path ?? tab?.payload.path;
+      const anchor = mounted?.readPosition() ?? tab?.retained?.anchors.read;
+      if (path && anchor) {
+        closedReadingPositions.delete(path);
+        closedReadingPositions.set(path, anchor);
+        if (closedReadingPositions.size > 24) closedReadingPositions.delete(closedReadingPositions.keys().next().value!);
+      }
+    }
+    documents.delete(id);
+  });
   api.onSaved(result => {
     noticeSaveMetadata(result);
     const tab = documents.get(result.documentId);
@@ -230,6 +326,17 @@ async function boot(): Promise<void> {
       tab.retained.state.savedText = result.text;
       tab.retained.state.dirty = !!tab.retained.state.unavailableReason || tab.retained.state.readText !== result.text;
       tab.retained.state.meta = result;
+    } else if (tab) {
+      const changedPath = tab.payload.path !== result.path;
+      if (changedPath || tab.disk?.kind === "unavailable") {
+        tab.disk = result.unavailableReason ? { kind: "unavailable", message: result.unavailableReason } : undefined;
+      }
+      const dormant = changedPath || tab.payload.dormant ? true : undefined;
+      tab.payload = {
+        ...tab.payload, dormant, path: result.path, name: result.name, baseUrl: result.baseUrl, revisionId: result.revisionId,
+        text: dormant ? "" : result.text, dirty: !!result.unavailableReason, savedText: undefined,
+        blocks: dormant ? [] : tab.payload.blocks, stream: dormant ? undefined : tab.payload.stream,
+      };
     }
     syncChrome();
   });
@@ -246,11 +353,14 @@ async function boot(): Promise<void> {
         else if (!tab.disk) tab.disk = change;
       } else {
         tab.disk = change;
-        if (tab.retained) {
-          tab.retained.state.diskConflict = true;
+        const state = tab.retained?.state;
+        // A hidden tab without unsaved edits has nothing to protect. It takes the new text when it is next shown, and may close.
+        const clean = change.kind === "text" && !change.message && !!state && !state.diskConflict && !state.unavailableReason && state.readText === state.savedText;
+        if (state && !clean) {
+          state.diskConflict = true;
           if (change.kind === "unavailable") {
-            tab.retained.state.unavailableReason = change.message;
-            tab.retained.state.dirty = true;
+            state.unavailableReason = change.message;
+            state.dirty = true;
           }
         }
       }
@@ -327,6 +437,7 @@ async function boot(): Promise<void> {
     if (mod && e.shiftKey && !e.altKey && (ready.platform !== "darwin" || !e.ctrlKey) && e.key.toLowerCase() === "j") command = "toggle-zen";
     else if (sidebarShortcut && !e.shiftKey && e.key.toLowerCase() === "s") command = "toggle-tab-sidebar";
     else if (mod && e.shiftKey && e.key.toLowerCase() === "o") command = e.altKey ? "outline" : "open-quickly";
+    else if (mod && e.shiftKey && !e.altKey && e.key === "F6") command = "last-active-tab";
     else if (mod && e.key === ",") command = "preferences";
     else if (mod && e.key.toLowerCase() === "t") command = "new";
     else if (mod && e.key.toLowerCase() === "w") command = "close-tab";
@@ -345,7 +456,7 @@ async function boot(): Promise<void> {
     if (handled) return;
     for (const file of e.dataTransfer?.files ?? []) if (!file.type.startsWith("image/")) void api.openPath(api.pathForFile(file));
   });
-  // Preload only the editor module, never a dormant editor view.
-  setTimeout(() => void import("./editor.js"), 0);
+  // A window with no document has no paint to wait for.
+  setTimeout(preloadEditor, 1000);
 }
 void boot();

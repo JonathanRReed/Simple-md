@@ -56,11 +56,13 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
   assert(edits === 0 && saved === 0 && pane.flush().text === input.text, "Clicking checklist text edited or saved the source");
   const box = item.querySelector<HTMLInputElement>("input")!;
   assert(!box.disabled && getComputedStyle(box).pointerEvents !== "none" && getComputedStyle(box).opacity === "1", "Checkbox has no enabled affordance");
+  assert(item.tabIndex === -1 && box.tabIndex === 0 && box.getAttribute("aria-label") === "Book laptop cart", "Task needs one tab stop named by its text");
   box.focus();
   const focusRule = [...style.sheet!.cssRules].find(rule => rule instanceof CSSStyleRule && rule.selectorText === ".prose .task-list-item-checkbox:focus");
   assert(document.activeElement === box && focusRule instanceof CSSStyleRule && focusRule.style.outline.includes("solid"), "Checkbox lacks focus or its focus ring rule");
   box.click(); await until(() => pane.flush().text.includes("[x] Book"), "Checkbox did not toggle");
   await until(() => !!article.querySelector<HTMLInputElement>("input")?.checked, "Rendered checkbox did not update");
+  assert(document.activeElement === article.querySelector("input"), "Task toggle lost checkbox focus");
   pane.command("undo"); await until(() => pane.flush().text === input.text, "Task toggle was not undoable");
   await pause(100);
   assert(saved === 0, "Autosave-off task changes were saved");
@@ -92,6 +94,10 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
   paneView.dispatch({ changes: { from: 0, insert: "\n" } });
   rejectFragment!();
   await until(() => [...root.querySelectorAll(".cm-rendered-fence pre")].some(pre => pre.textContent?.includes("const retry")), "Stale fragment left a typed fence raw until remount");
+  paneView.contentDOM.focus();
+  pane.command("mode-read");
+  assert(document.activeElement === scroller && getComputedStyle(scroller).outlineStyle === "solid",
+    `Mode command did not visibly focus the reader: ${document.activeElement?.id}, ${scroller.dataset.keyboardFocus}, ${scroller.matches(":focus")}, ${getComputedStyle(scroller).outlineStyle}, ${root.dataset.view}`);
   pane.suspend();
 
   const parent = document.createElement("div"); stage.append(parent);

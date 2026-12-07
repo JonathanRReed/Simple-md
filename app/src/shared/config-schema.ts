@@ -27,6 +27,8 @@ export const configSchema = {
   "writing-font-size": { ...number("writingFontSize", "Size (px)", "Writing", 17, 10, 40, 1), setting: "writingFontSize" },
   "writing-line-height": { ...number("writingLineHeight", "Line height", "Writing", 1.65, 1, 2.5, 0.05), setting: "writingLineHeight" },
   "writing-content-width": { ...number("writingContentWidth", "Width (characters)", "Writing", 66, 40, 160, 1), setting: "writingContentWidth" },
+  "source-wrap": { ...boolean("sourceWrap", "Wrap lines in Source", "Writing", true), setting: "sourceWrap" },
+  "source-line-numbers": { ...boolean("sourceLineNumbers", "Line numbers in Source", "Writing", false), setting: "sourceLineNumbers" },
   "code-font-family": { ...font("codeFontFamily", "Font", "Code", "ui-monospace"), setting: "codeFontFamily" },
   "code-font-size": { ...number("codeFontSize", "Size (px)", "Code", 14, 10, 40, 1), setting: "codeFontSize" },
   "code-line-height": { ...number("codeLineHeight", "Line height", "Code", 1.55, 1, 2.5, 0.05), setting: "codeLineHeight" },

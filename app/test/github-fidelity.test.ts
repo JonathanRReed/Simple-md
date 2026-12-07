@@ -86,3 +86,97 @@ test("frontmatter becomes inert GitHub tables with bounded YAML aliases and esca
   expect(result).not.toContain("<img");
   expect(await html("---\na: &a [*a]\n---\nBody")).toContain("<pre>");
 });
+
+test("plain-delimited TeX preserves escaped currency symbols", async () => {
+  const result = await html(String.raw`$\sqrt{\$4} = 2$ and \$4.`);
+  expect(result).toContain(String.raw`encoding="application/x-tex">\sqrt{\$4} = 2</annotation>`);
+  expect(result).toContain(" and $4.");
+  expect(await html(String.raw`<code>$\sqrt{\$4}$</code>`)).toContain("<code>$\\sqrt{$4}$</code>");
+});
+
+test("escaped-dollar math keeps paired emphasis delimiters as TeX", async () => {
+  const result = await html(String.raw`$\text{*sample* and **bold**} + \$4$ with *literal emphasis*`);
+  expect(result).toContain(String.raw`encoding="application/x-tex">\text{*sample* and **bold**} + \$4</annotation>`);
+  expect(result).toContain("with <em>literal emphasis</em>");
+  const crossing = await html(String.raw`$x *y + \$4$ z*`);
+  expect(crossing).toContain(String.raw`$x <em>y + $4$ z</em>`);
+});
+
+test("escaped-dollar math cannot consume a Markdown link or code span", async () => {
+  const link = await html(String.raw`[$5](https://example.com/?price=\$5)$`);
+  expect(link).toContain('<a href="https://example.com/?price=$5">$5</a>$');
+  const code = await html(String.raw`$5 and ` + "`a\\$b`" + "$");
+  expect(code).toContain('$5 and <code dir="ltr">a\\$b</code>$');
+  expect(await html(String.raw`$5 and $10 or \$4.`)).toBe('<p dir="auto">$5 and $10 or $4.</p>\n');
+});
+
+test("bare URLs retain query entities and leave closing quotes outside the anchor", async () => {
+  for (const entity of ["&amp;", "&#38;", "&#x26;"]) {
+    const result = await html(`See https://example.com/?first=1${entity}second=2" now.`);
+    expect(result).toContain('<a href="https://example.com/?first=1&amp;second=2">https://example.com/?first=1&amp;second=2</a>&quot; now.');
+  }
+  expect(await html('See https://example.com/docs" now.')).toContain('href="https://example.com/docs">https://example.com/docs</a>&quot; now.');
+});
+
+test("an encoded equals sign stays in a bare URL query", async () => {
+  for (const entity of ["&#61;", "&#x3D;", "&equals;"]) {
+    const result = await html(`See https://example.com/?a${entity}1&amp;b=2&quot; now.`);
+    expect(result).toContain('<a href="https://example.com/?a=1&amp;b=2">https://example.com/?a=1&amp;b=2</a>&quot; now.');
+  }
+  expect(await html("https://example.com/?value&#61;")).toContain('<a href="https://example.com/?value=">https://example.com/?value=</a>');
+  expect(await html("https://example.com/?value&#61;&#x3D;1&quot; now")).toContain('<a href="https://example.com/?value==1">https://example.com/?value==1</a>&quot; now');
+  expect(await html("https://example.com/?value&#61;&amp;other&equals;")).toContain('<a href="https://example.com/?value=&amp;other=">');
+  expect(await html("https://example.com&#61; text")).toContain('<a href="https://example.com">https://example.com</a>= text');
+});
+
+test("an unsupported XMPP address stays literal", async () => {
+  const result = await html("xmpp:foo@bar.baz/txt@bin.com and foo@bar.baz");
+  expect(result).toContain("xmpp:foo@bar.baz/txt@bin.com and");
+  expect(result.match(/<a /g)).toHaveLength(1);
+});
+
+test("GFM table cells retain Unicode spaces inside parsed containers", async () => {
+  for (const source of [
+    "> | a | b |\n> | --- | --- |\n> | alpha  | bravo  |",
+    "- > | a | b |\n  > | --- | --- |\n  > | alpha  | bravo  |",
+    "- | a | b |\n  | --- | --- |\n  | alpha  | bravo  |",
+  ]) {
+    const table = await html(source);
+    expect(table).toContain("<td>alpha </td>");
+    expect(table).toContain("<td>bravo </td>");
+  }
+});
+
+test("a heading with the footnote label text keeps a distinct fragment", async () => {
+  const result = await html("# Footnote label\n\nOne[^a].\n\n[^a]: Note.");
+  const label = result.match(/<h2 class="sr-only" id="([^"]+)"/)?.[1];
+  expect(result).toContain('<h1 dir="auto" id="user-content-footnote-label">');
+  expect(label).toBeDefined();
+  expect(label).not.toBe("user-content-footnote-label");
+  expect(result).toContain(`aria-describedby="${label}"`);
+});
+
+test("warm footnote blocks use the current document's label ID", async () => {
+  const text = "Annotated sentence[^warm].\n\n[^warm]: Warm render.";
+  const before = await html(text);
+  expect(before).toContain('aria-describedby="user-content-footnote-label"');
+  const after = await html("# Footnote label\n\n" + text);
+  expect(after).toContain('aria-describedby="user-content-footnote-label-1"');
+  expect(after).toContain('id="user-content-footnote-label-1">Footnotes</h2>');
+  expect(await html(text)).toBe(before);
+});
+
+test("a math fence with extra info retains its ordinary code controls", async () => {
+  const result = await html("```math extra\nx\n```");
+  expect(result).toContain('class="copy-code"');
+  expect(result).toContain("<pre");
+  expect(result).not.toContain("katex");
+});
+
+test("GitHub file previews recognize space-padded frontmatter fences", async () => {
+  const source = "--- \r\ntitle: Metadata title\r\n---   \r\n\r\n# Body heading\r\n";
+  const result = await core.renderBlocks(source, "/project/docs/readme.md");
+  expect(result.title).toBe("Metadata title");
+  expect(result.blocks[0]?.html).toContain("<th>title</th><td>Metadata title</td>");
+  expect(result.blocks[1]?.sourceRange).toEqual([4, 5]);
+});

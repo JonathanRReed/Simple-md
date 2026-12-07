@@ -1,4 +1,4 @@
-import { cacheBudget } from "./cache-budget.js";
+import { urlContext } from "./document-urls.js";
 import { isRenderedBlock } from "../shared/render-tree.js";
 import { perfMark } from "./perf.js";
 import { createHash } from "node:crypto";
@@ -8,15 +8,16 @@ import electron from "electron";
 import type { RenderedBlock, RenderedBlocks } from "./markdown.js";
 
 interface CacheEntry extends RenderedBlocks {
+  version: number;
+  path: string;
   mtimeMs: number;
   size: number;
   sourceHash: string;
 }
 
-export const RENDER_CACHE_VERSION = 6;
+export const RENDER_CACHE_VERSION = 8;
 const MAX_ENTRIES = 24;
 const MAX_BYTES = 16 * 1024 * 1024;
-const ENVELOPE_BYTES = Buffer.byteLength(JSON.stringify({ version: RENDER_CACHE_VERSION, entries: {} }));
 const sourceHash = (text: string) => {
   perfMark("hash-start");
   const hash = createHash("sha256").update(text).digest("hex");
@@ -26,6 +27,8 @@ const sourceHash = (text: string) => {
 
 function isEntry(value: unknown): value is CacheEntry {
   return typeof value === "object" && value !== null &&
+    "version" in value && value.version === RENDER_CACHE_VERSION &&
+    "path" in value && typeof value.path === "string" &&
     "mtimeMs" in value && typeof value.mtimeMs === "number" && Number.isFinite(value.mtimeMs) &&
     "size" in value && typeof value.size === "number" && Number.isFinite(value.size) && value.size >= 0 &&
     "sourceHash" in value && typeof value.sourceHash === "string" && /^[a-f0-9]{64}$/.test(value.sourceHash) &&
@@ -33,89 +36,95 @@ function isEntry(value: unknown): value is CacheEntry {
     "blocks" in value && Array.isArray(value.blocks) && value.blocks.every(isRenderedBlock);
 }
 
+/**
+ * One file per document, so an open reads only its own entry and a write never
+ * rewrites the others. Nothing is held in memory between calls.
+ */
 export class RenderCache {
-  private entries: Map<string, { entry: CacheEntry; bytes: number; token: object }> | undefined;
-  private bytes = ENVELOPE_BYTES;
-  private saveTimer: NodeJS.Timeout | undefined;
+  private writes: Promise<void> = Promise.resolve();
+  private sequence = 0;
+  // Files used by this process, newest last. Older files are ordered by their modification time.
+  private readonly recent = new Map<string, number>();
 
-  constructor(private readonly file: string, private readonly maxBytes = MAX_BYTES) {}
+  constructor(private readonly directory: string, private readonly maxBytes = MAX_BYTES, private readonly maxEntries = MAX_ENTRIES) {}
 
-  private load(): Map<string, { entry: CacheEntry; bytes: number; token: object }> {
-    if (this.entries) return this.entries;
-    this.entries = new Map();
-    try {
-      if (fs.statSync(this.file).size > this.maxBytes) return this.entries;
-      const data: unknown = JSON.parse(fs.readFileSync(this.file, "utf8"));
-      if (typeof data !== "object" || data === null || !("version" in data) ||
-          data.version !== RENDER_CACHE_VERSION || !("entries" in data) ||
-          typeof data.entries !== "object" || data.entries === null || Array.isArray(data.entries)) return this.entries;
-      for (const [key, entry] of Object.entries(data.entries)) {
-        if (!isEntry(entry)) continue;
-        this.insert(key, entry);
-      }
-    } catch {
-      // Cache loss costs one render and must not prevent opening a document.
-    }
-    return this.entries;
+  private name(filePath: string): string {
+    return createHash("sha256").update(filePath).digest("hex").slice(0, 32) + ".json";
   }
 
-  private insert(filePath: string, entry: CacheEntry): void {
-    const map = this.entries!;
-    const previous = map.get(filePath);
-    if (previous) { this.bytes -= previous.bytes; cacheBudget.release(previous.token); }
-    map.delete(filePath);
-    const bytes = Buffer.byteLength(JSON.stringify({ [filePath]: entry })) - 1;
-    if (bytes + ENVELOPE_BYTES > this.maxBytes) return;
-    const token = {};
-    if (!cacheBudget.reserve(token, 2 * bytes, () => {
-      if (map.get(filePath)?.token === token) { map.delete(filePath); this.bytes -= bytes; }
-    })) return;
-    map.set(filePath, { entry, bytes, token });
-    this.bytes += bytes;
-    while (map.size > MAX_ENTRIES || this.bytes > this.maxBytes) {
-      const oldest = map.entries().next();
-      if (oldest.done) break;
-      cacheBudget.release(oldest.value[1].token);
-      this.bytes -= oldest.value[1].bytes;
-      map.delete(oldest.value[0]);
-    }
+  private queue(work: () => Promise<void>): void {
+    // Cache loss costs one render and must not prevent opening a document.
+    this.writes = this.writes.then(work).catch(() => {});
   }
 
   get(filePath: string, mtimeMs: number, size: number, text: string): RenderedBlocks | null {
-    const map = this.load();
-    const hit = map.get(filePath);
-    if (!hit || hit.entry.mtimeMs !== mtimeMs || hit.entry.size !== size || hit.entry.sourceHash !== sourceHash(text)) return null;
-    cacheBudget.touch(hit.token);
-    map.delete(filePath);
-    map.set(filePath, hit);
-    return { title: hit.entry.title, blocks: hit.entry.blocks };
+    const name = this.name(filePath);
+    let entry: unknown;
+    try { entry = JSON.parse(fs.readFileSync(path.join(this.directory, name), "utf8")); }
+    catch { return null; }
+    if (!isEntry(entry) || entry.path !== filePath || entry.mtimeMs !== mtimeMs || entry.size !== size || entry.sourceHash !== sourceHash(text)) return null;
+    if (entry.blocks.length) {
+      // The worker's actual resolution context travels with each block, including streamed updates.
+      const current = urlContext(path.dirname(filePath), true, true);
+      if (entry.blocks.some(({ urls }) => urls.baseUrl !== current.baseUrl || urls.rootUrl !== current.rootUrl ||
+        urls.publicUrl !== current.publicUrl || urls.blockUnbasedResources !== current.blockUnbasedResources)) return null;
+    }
+    this.recent.set(name, ++this.sequence);
+    const now = new Date();
+    this.queue(() => fs.promises.utimes(path.join(this.directory, name), now, now));
+    return { title: entry.title, blocks: entry.blocks };
   }
 
   set(filePath: string, mtimeMs: number, size: number, title: string, blocks: RenderedBlock[], text: string): void {
-    this.load();
-    this.insert(filePath, { mtimeMs, size, title, blocks, sourceHash: sourceHash(text) });
-    clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => this.flush(), 400);
-    this.saveTimer.unref();
+    const entry: CacheEntry = { version: RENDER_CACHE_VERSION, path: filePath, mtimeMs, size, sourceHash: sourceHash(text), title, blocks };
+    const json = JSON.stringify(entry);
+    const name = this.name(filePath);
+    if (Buffer.byteLength(json) > this.maxBytes) {
+      this.queue(() => fs.promises.rm(path.join(this.directory, name), { force: true }));
+      return;
+    }
+    const used = ++this.sequence;
+    this.queue(async () => {
+      await fs.promises.mkdir(this.directory, { recursive: true });
+      const temp = path.join(this.directory, `${name}.tmp`);
+      await fs.promises.writeFile(temp, json);
+      await fs.promises.rename(temp, path.join(this.directory, name));
+      this.recent.set(name, used);
+      await this.prune();
+    });
   }
 
-  flush(): void {
-    clearTimeout(this.saveTimer);
-    if (!this.entries) return;
-    try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const entries = Object.fromEntries([...this.entries].map(([key, value]) => [key, value.entry]));
-      const temp = `${this.file}.tmp`;
-      fs.writeFileSync(temp, JSON.stringify({ version: RENDER_CACHE_VERSION, entries }));
-      fs.renameSync(temp, this.file);
-    } catch {
-      // Read-only profiles can still open and edit documents without a disk cache.
+  private async prune(): Promise<void> {
+    const files: { name: string; bytes: number; order: number }[] = [];
+    for (const name of await fs.promises.readdir(this.directory)) {
+      const file = path.join(this.directory, name);
+      if (!name.endsWith(".json")) { if (name.endsWith(".tmp")) await fs.promises.rm(file, { force: true }); continue; }
+      const stat = await fs.promises.stat(file).catch(() => null);
+      // Files this process has not used sort before every file it has, oldest first.
+      if (stat) files.push({ name, bytes: stat.size, order: this.recent.get(name) ?? stat.mtimeMs - Number.MAX_SAFE_INTEGER });
+    }
+    files.sort((a, b) => b.order - a.order);
+    let bytes = 0;
+    for (const [index, file] of files.entries()) {
+      bytes += file.bytes;
+      if (index < this.maxEntries && bytes <= this.maxBytes) continue;
+      this.recent.delete(file.name);
+      await fs.promises.rm(path.join(this.directory, file.name), { force: true });
     }
   }
+
+  /** Resolves once every queued write has reached the disk. */
+  flush(): Promise<void> { return this.writes; }
 }
 
 let cache: RenderCache | undefined;
-const diskCache = () => cache ??= new RenderCache(path.join(electron.app.getPath("userData"), "render-cache.json"));
+function diskCache(): RenderCache {
+  if (cache) return cache;
+  const userData = electron.app.getPath("userData");
+  // The single-file cache this replaces was rewritten whole on every change.
+  void fs.promises.rm(path.join(userData, "render-cache.json"), { force: true }).catch(() => {});
+  return cache = new RenderCache(path.join(userData, "render-cache"));
+}
 
 export function getCachedRender(filePath: string, mtimeMs: number, size: number, text: string): RenderedBlocks | null {
   return diskCache().get(filePath, mtimeMs, size, text);

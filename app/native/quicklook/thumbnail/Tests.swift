@@ -48,6 +48,16 @@ struct ThumbnailTests {
         let invalid = try ThumbnailCard.read(url)
         precondition(invalid.card.title == "\u{FFFD}\u{FFFD}" && invalid.card.lines[0].text == "A")
         precondition(ThumbnailCard.parse(String(repeating: "text\n", count: 100), filename: "a.md").lines.count == 24)
+        var visited = 0
+        let counted = ThumbnailCard.parse(filename: "bounded.md") {
+            defer { visited += 1 }
+            if visited == 0 { return "# Early title" }
+            precondition(visited <= 25, "Read beyond title, 24 display lines and one setext lookahead")
+            return "Body line \(visited)"
+        }
+        precondition(counted.title == "Early title" && counted.lines.count == 24 && visited == 26)
+        let late = ThumbnailCard.parse(String(repeating: "Body\n", count: 25) + "# Late heading\nignored", filename: "late.md")
+        precondition(late.title == "Late heading" && late.lines.count == 24)
         print("PASS: headings, fallback, frontmatter, MDX, fences, invalid UTF-8, and read/layout bounds")
         for path in CommandLine.arguments.dropFirst() {
             let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil)!
