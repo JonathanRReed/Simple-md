@@ -91,22 +91,27 @@ app.whenReady().then(() => {
         assert.equal(response.kind, 'warmup');
         worker.postMessage({ id: 2, kind: 'blocks', text: '# ASAR worker smoke\\n\\n' + '\x60\x60\x60ts\\nconst answer: number = 42;\\n\x60\x60\x60\\n', filePath: '/tmp/asar-worker-smoke.md' });
       } else if (response.id === 2) {
-        assert.equal(response.kind, 'blocks');
-        assert.equal(response.value.title, 'asar-worker-smoke');
-        const html = response.value.blocks.map(block => block.html).join('');
+        assert.equal(response.kind, 'blocks-delta');
+        assert.equal(response.value.title, 'ASAR worker smoke');
+        assert.equal(response.value.base, 0);
+        assert.equal(response.value.reset, true);
+        const blocks = response.value.changed;
+        assert.deepEqual(blocks.map(block => block.key), response.value.order.map(block => block.key));
+        const html = blocks.map(block => block.html).join('');
         assert.match(html, /ASAR worker smoke/);
         assert.match(html, /shiki/);
         assert.match(html, /<span[^>]*style=/);
         assert.match(html, /answer/);
         fs.writeFileSync(path.join(__dirname, 'blocks.html'), html);
-        details.blocks = response.value.blocks.length;
+        details.blocks = blocks.length;
         worker.postMessage({ id: 3, kind: 'fragment', text: '\x60\x60\x60python\\nprint("asar lazy grammar")\\n\x60\x60\x60\\n' });
       } else if (response.id === 3) {
         assert.equal(response.kind, 'fragment');
-        assert.match(response.value, /shiki/);
-        assert.match(response.value, /<span[^>]*style=/);
-        assert.match(response.value, /asar lazy grammar/);
-        fs.writeFileSync(path.join(__dirname, 'fragment.html'), response.value);
+        const { html } = response.value;
+        assert.match(html, /shiki/);
+        assert.match(html, /<span[^>]*style=/);
+        assert.match(html, /asar lazy grammar/);
+        fs.writeFileSync(path.join(__dirname, 'fragment.html'), html);
         details.highlightedLanguages = ['typescript', 'python'];
         finish();
       } else throw new Error('Unexpected worker response ID');
