@@ -40,7 +40,7 @@ View > Zen Mode uses Command-Shift-J or Control-Shift-J. Zen is a session toggle
 
 Tab navigation keeps a visible focus ring on the selected tab. Switching directly from the editor to Read focuses the reading pane without scrolling it.
 
-Read Find keeps the current match when the document updates and restores focus on Escape. Find Next and Find Previous keep working when the bar is closed. Read Find defaults to case-insensitive literal text. The case and regex toggles keep their values when the bar closes. Regex runs in a disposable worker with a 750 ms deadline, a 512-character pattern limit and a 5,000-match limit. The renderer also caps the text and DOM nodes sent for matching.
+Read Find keeps the current match when the document updates and restores focus on Escape. Find Next and Find Previous keep working when the bar is closed. Read Find defaults to case-insensitive literal text. The case and regex toggles keep their values when the bar closes. Regex Find shares a 750 ms deadline across DOM preparation, matching in a disposable worker, and highlight creation. The renderer yields during preparation and highlight creation. The search caps the pattern at 512 characters and returns up to 5,000 matches. Its input budget includes text and each visited DOM node, including nodes whose subtrees are excluded.
 
 The rendered heading picker, rail and fragment links share one navigation path. It opens enclosing disclosures, records a Back entry after resolving the destination, and moves focus for keyboard activation. Readers can copy the Markdown-local heading link from a heading or the picker. The native heading menu also offers a repository-relative link for files in Git.
 

@@ -2329,6 +2329,60 @@ await test("read-find-options", async () => {
   ]);
 });
 
+await test("read-find-render-budget", async () => {
+  const name = "read-find-render-budget";
+  const file = fixture(name + "/note.md", "# Search\n");
+  await launch(name, file, [
+    evaluate(`const article = document.querySelector('#doc');
+      const fragment = document.createDocumentFragment();
+      for (let i = 0; i < 5000; i++) {
+        const paragraph = document.createElement('p');
+        paragraph.textContent = 'needle ' + 'plain text '.repeat(31);
+        fragment.append(paragraph);
+      }
+      article.replaceChildren(fragment);
+      window.simplemd.command('find');
+      await waitFor(() => !document.querySelector('#findbar').hidden, 'Read Find did not open');
+      document.querySelector('#find-regex').click();
+      const input = document.querySelector('#find-input');
+      window.startBudgetFind = () => { input.value = 'needle'; input.dispatchEvent(new Event('input')); };
+      const counted = () => document.querySelector('#find-count').textContent;
+      const start = performance.now();
+      const frame = new Promise(resolve => requestAnimationFrame(() => resolve(performance.now() - start)));
+      window.startBudgetFind();
+      const frameMs = await frame;
+      await waitFor(() => counted() === '1 of 5000', 'Find did not report 5,000 matches: ' + counted());
+      assert(CSS.highlights.get('read-matches').size === 5000, 'Find dropped highlight ranges');
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      window.regexFindRender = { frameMs, elapsedMs: performance.now() - start, matches: CSS.highlights.get('read-matches').size };`),
+    { record: { name: "regex-find-render", eval: "window.regexFindRender" } },
+    evaluate(`const realNow = performance.now.bind(performance);
+      const count = () => document.querySelector('#find-count').textContent;
+      for (const method of ['createTreeWalker', 'createRange']) {
+        let advanced = false;
+        const original = document[method];
+        performance.now = () => realNow() + (advanced ? 1000 : 0);
+        document[method] = function (...args) { advanced = true; return original.apply(this, args); };
+        try {
+          window.startBudgetFind();
+          await waitFor(() => count() !== 'Searching…', 'Find did not finish after ' + method);
+          assert(advanced && /too long/.test(count()), method + ' fell outside the regex deadline: ' + count());
+          assert(!CSS.highlights.get('read-matches')?.size, 'An over-budget result painted highlights');
+        } finally { document[method] = original; delete performance.now; }
+      }
+      const excluded = document.createDocumentFragment();
+      for (let i = 0; i < 6500; i++) {
+        const node = document.createElement('span'); node.hidden = true;
+        excluded.append(node);
+      }
+      document.querySelector('#doc').prepend(excluded);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      window.startBudgetFind();
+      await waitFor(() => count() !== 'Searching…', 'Find did not finish after visiting hidden nodes');
+      assert(/too large/.test(count()), 'Hidden elements did not count toward the input budget: ' + count());`),
+  ]);
+});
+
 await test("read-find-closed-render", async () => {
   const name = "read-find-closed-render";
   const file = fixture(name + "/note.md", "# Search\n\nA needle.\n");
