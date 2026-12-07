@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as metadata from "../src/main/file-metadata";
-import { destinationState, moveDocumentFile } from "../src/main/file-actions";
+import { moveDocumentFile } from "../src/main/file-actions";
 import { FileConflictError, writeAtomic } from "../src/main/files";
 import { writeExportAtomic } from "../src/main/export-write";
 import { siblingPath } from "../src/main/sibling-path";
@@ -105,7 +105,7 @@ test.skipIf(process.platform === "win32")("moving onto and exporting to the long
   const source = path.join(dir, "source.md"), target = path.join(dir, name);
   await fs.promises.writeFile(source, exact); await fs.promises.writeFile(target, "previous destination");
   // Replacing an existing destination parks it under a backup name first.
-  await moveDocumentFile(source, target, exact, await destinationState(target));
+  await moveDocumentFile(source, target, exact);
   expect(await fs.promises.readFile(target, "utf8")).toBe(exact);
   expect(await fs.promises.readdir(dir)).toEqual([name]);
   const exported = path.join(dir, names["255 ASCII bytes"]);

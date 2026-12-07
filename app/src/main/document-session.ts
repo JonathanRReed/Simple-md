@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { moveDocumentFile, type Destination } from "./file-actions.js";
+import { moveDocumentFile } from "./file-actions.js";
 import { FirstAutosave } from "../shared/first-autosave.js";
 import type { ChangeBaseline, GitChangesStatus } from "../shared/change-highlights.js";
 import path from "node:path";
@@ -399,14 +399,14 @@ export class DocumentSession {
     return { documentId: this.documentId, revisionId, path: target, logicalPath: this.logicalPath, name: this.name, baseUrl: this.baseUrl!, text, metadataCopyFailed, unavailableReason: this.unavailableReason };
   }
 
-  move(target: string, expected: Destination): Promise<SaveResult> {
+  move(target: string): Promise<SaveResult> {
     return this.saves.run(async () => {
       if (!this.path) throw new Error("Save the file before moving it.");
       if (this.dirty || this.conflict || this.unavailableReason) throw new Error("The document changed. Save it and try again.");
       const previous = this.path;
       this.stopWatching();
       try {
-        await moveDocumentFile(previous, target, this.text, expected);
+        await moveDocumentFile(previous, target, this.text);
         this.path = target;
         if (previous !== target) this.onPathChanged?.(previous);
         this.logicalPath = undefined;

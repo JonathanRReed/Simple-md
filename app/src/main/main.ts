@@ -932,12 +932,12 @@ async function renameMove(doc: DocumentSession): Promise<void> {
   if (!doc.path || !await settle(doc, context(), "move")) return;
   const previous = doc.path;
   const previousDisplay = doc.displayPath ?? previous;
-  const result = await dialog.showSaveDialog(context().win, { defaultPath: previous });
+  const result = await dialog.showSaveDialog(context().win, { defaultPath: previous, title: "Rename or Move", buttonLabel: "Move", message: "Choose an unused destination." });
   if (result.canceled || !result.filePath || result.filePath === previous) return;
   const target = path.resolve(result.filePath);
   if (await sameOpenDocument(target, doc.documentId)) { await fileActionError("Close the destination tab first."); return; }
   try {
-    const moved = await doc.move(target, await destinationState(target));
+    const moved = await doc.move(target);
     invalidateUrlContext(path.dirname(previous)); invalidateUrlContext(path.dirname(target));
     history.moved(previousDisplay, target);
     moveRecentDocument(recentOS, process.platform, previousDisplay, target);

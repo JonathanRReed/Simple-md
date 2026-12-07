@@ -92,7 +92,7 @@ Read and the editor accept trailing spaces on three-dash YAML front matter fence
 
 - File > Copy Path and Copy Relative Path. The relative path is from the Git repository root.
 - File > Duplicate saves the current text to a new file and opens it in a new tab.
-- File > Rename or Move moves the file on disk and keeps the tab, its undo history, scroll position and pin. It saves pending edits first and never replaces an existing file without the dialog's confirmation. Move requires an exclusive rename on the same volume. To put the document on another volume, save a copy. If the document has relative links or images and the folder changes, a notice says so; links are not rewritten.
+- File > Rename or Move moves the file on disk and keeps the tab, its undo history, scroll position and pin. It saves pending edits first. Choose an unused destination, or change the capitalization of the current name. Move requires an exclusive rename on the same volume. To put the document on another volume, save a copy. If the document has relative links or images and the folder changes, a notice says so; links are not rewritten.
 - File > Reopen Closed Tab brings back the most recently closed saved document. The list lasts until you quit.
 - Right-click a tab for Close Other Tabs and Close Tabs Below (Close Tabs to the Right with top tabs). Pinned tabs stay open.
 - Pinned files reopen on launch without delaying the document you asked for. That document opens first. Each pinned tab loads when it is first shown.

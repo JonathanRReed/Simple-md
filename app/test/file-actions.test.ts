@@ -30,44 +30,41 @@ test("Copy Relative Path uses the Git root and refuses a non-repository", async 
   execFileSync("git", ["init", "-q", dir]); await fs.mkdir(path.join(dir, "notes"));
   expect(await relativeGitPath(path.join(dir, "notes/note.md"))).toBe(path.join("notes", "note.md"));
 });
-test("move preserves exact bytes and replaces only a confirmed destination", async () => {
+test("move preserves exact bytes at an unused destination", async () => {
   const dir = await directory(), source = path.join(dir, "old.md"), target = path.join(dir, "new.mdx");
-  await fs.writeFile(source, exact); await fs.writeFile(target, "replace confirmed");
-  const state = await destinationState(target);
-  await moveDocumentFile(source, target, exact, state);
+  await fs.writeFile(source, exact);
+  await moveDocumentFile(source, target, exact);
   expect(await fs.readFile(target, "utf8")).toBe(exact); expect(await fs.stat(source).catch(() => null)).toBeNull();
   expect((await fs.readdir(dir)).sort()).toEqual(["new.mdx"]);
 });
 test("move rejects a changed source, changed destination and symlink without losing either file", async () => {
   const dir = await directory(), source = path.join(dir, "old.md"), target = path.join(dir, "new.md");
   await fs.writeFile(source, exact);
-  await expect(moveDocumentFile(source, target, "stale buffer", { kind: "absent" })).rejects.toThrow();
+  await expect(moveDocumentFile(source, target, "stale buffer")).rejects.toThrow();
   await fs.writeFile(target, "unconfirmed");
-  await expect(moveDocumentFile(source, target, exact, { kind: "absent" })).rejects.toThrow();
+  await expect(moveDocumentFile(source, target, exact)).rejects.toThrow();
   expect(await fs.readFile(source, "utf8")).toBe(exact); expect(await fs.readFile(target, "utf8")).toBe("unconfirmed");
   if (process.platform !== "win32") {
     const link = path.join(dir, "link.md"); await fs.symlink(source, link);
-    await expect(moveDocumentFile(link, path.join(dir, "other.md"), exact, { kind: "absent" })).rejects.toThrow("symbolic link");
+    await expect(moveDocumentFile(link, path.join(dir, "other.md"), exact)).rejects.toThrow("symbolic link");
   }
 });
 test("exclusive rename refuses a destination created after dialog validation", async () => {
   const dir = await directory(), source = path.join(dir, "old.md"), target = path.join(dir, "new.md");
   await fs.writeFile(source, exact);
   const rename = async (a: string, b: string) => { await fs.writeFile(target, "arrived later"); await moveNoReplace(a, b); };
-  await expect(moveDocumentFile(source, target, exact, { kind: "absent" }, rename)).rejects.toThrow();
+  await expect(moveDocumentFile(source, target, exact, rename)).rejects.toThrow();
   expect(await fs.readFile(source, "utf8")).toBe(exact); expect(await fs.readFile(target, "utf8")).toBe("arrived later");
 });
-for (const replace of [false, true]) test(`cross-volume move refuses to copy and remove the source (replace: ${replace})`, async () => {
+test("cross-volume move refuses to copy and remove the source", async () => {
   const dir = await directory(), source = path.join(dir, "old.md"), target = path.join(dir, "new.md");
   await fs.writeFile(source, exact);
-  if (replace) await fs.writeFile(target, "original destination");
   const rename = (a: string, b: string) => a === source
     ? moveNoReplace(a, b, async () => { throw Object.assign(new Error("different volume"), { code: "EXDEV" }); })
     : moveNoReplace(a, b);
-  await expect(moveDocumentFile(source, target, exact, await destinationState(target), rename)).rejects.toThrow("cannot move the file atomically");
+  await expect(moveDocumentFile(source, target, exact, rename)).rejects.toThrow("cannot move the file atomically");
   expect(await fs.readFile(source, "utf8")).toBe(exact);
-  expect(await fs.readFile(target, "utf8").catch(() => null)).toBe(replace ? "original destination" : null);
-  expect((await fs.readdir(dir)).sort()).toEqual(replace ? ["new.md", "old.md"] : ["old.md"]);
+  expect(await fs.readdir(dir)).toEqual(["old.md"]);
 });
 test("session move retains identity, baseline, revision and CLI waiters and reattaches its watcher", async () => {
   const dir = await directory(), source = path.join(dir, "old.md"), target = path.join(dir, "new.md"); await fs.writeFile(source, exact);
@@ -75,7 +72,7 @@ test("session move retains identity, baseline, revision and CLI waiters and reat
   const doc = registry.create(source, exact); doc.setHeadBaseline("old baseline"); const baseline = doc.baseline;
   let closed = false; waiters.add(doc.documentId, () => { closed = true; });
   let changed!: () => void; const change = new Promise<void>(resolve => { changed = resolve; }); doc.watch(() => changed());
-  const result = await doc.move(target, await destinationState(target));
+  const result = await doc.move(target);
   expect(result?.moved).toBe(true); expect(doc.path).toBe(target); expect(doc.baseline).toBe(baseline);
   expect(doc.revisionId).toBe(makeRevisionId(0)); expect(closed).toBe(false);
   await fs.writeFile(target, "outside edit"); await Promise.race([change, new Promise((_, reject) => setTimeout(() => reject(new Error("watcher did not follow move")), 2000))]);
@@ -97,17 +94,19 @@ test("a move replaces the native recent path without adding a second stale entry
   expect(os.getRecentDocuments()).toEqual(["/b.md", "/renamed.md"]);
 });
 
-test("rollback preserves external destination edits and reports the replacement backup", async () => {
+test("move preserves an occupied destination even when it is replaced at the rename boundary", async () => {
   const dir = await directory(), source = path.join(dir, "old.md"), target = path.join(dir, "new.md");
+  const replacement = path.join(dir, "replacement.md");
   await fs.writeFile(source, exact); await fs.writeFile(target, "old destination");
+  await fs.writeFile(replacement, "external edit");
+  let renames = 0;
   const rename = async (a: string, b: string) => {
-    if (a === source) await fs.writeFile(target, "external edit");
+    if (renames++ === 0) await fs.rename(replacement, target);
     await moveNoReplace(a, b);
   };
-  await expect(moveDocumentFile(source, target, exact, await destinationState(target), rename)).rejects.toThrow("Restore the previous destination from");
-  expect(await fs.readFile(source, "utf8")).toBe(exact); expect(await fs.readFile(target, "utf8")).toBe("external edit");
-  const backup = (await fs.readdir(dir)).find(file => file.endsWith(".backup")); expect(backup).toBeDefined();
-  expect(await fs.readFile(path.join(dir, backup!), "utf8")).toBe("old destination");
+  const result = await moveDocumentFile(source, target, exact, rename).then(() => "moved", () => "refused");
+  expect([result, renames, await fs.readFile(target, "utf8")]).toEqual(["refused", 0, "old destination"]);
+  expect(await fs.readFile(source, "utf8")).toBe(exact);
 });
 
 test("a clean read-only UTF-8 document can move without writing its contents", async () => {
@@ -115,7 +114,7 @@ test("a clean read-only UTF-8 document can move without writing its contents", a
   await fs.writeFile(source, exact);
   const registry = new DocumentRegistry(); registries.push(registry);
   const doc = registry.create(source, exact, "read", "This file is locked or not writable. Read only.");
-  expect((await doc.move(target, { kind: "absent" }))?.path).toBe(target);
+  expect((await doc.move(target))?.path).toBe(target);
   expect(await fs.readFile(target, "utf8")).toBe(exact);
 });
 
@@ -124,10 +123,10 @@ test.skipIf(process.platform === "linux")("case-only renames work on a case-inse
   await fs.writeFile(source, exact);
   const alias = await destinationState(target);
   if (alias.kind === "absent") return; // A case-sensitive test volume uses the ordinary rename path.
-  await moveDocumentFile(source, target, exact, alias);
+  await moveDocumentFile(source, target, exact);
   expect(await fs.readdir(dir)).toEqual(["Note.md"]); expect(await fs.readFile(target, "utf8")).toBe(exact);
   const rename = async (a: string, b: string) => { if (b === source) throw new Error("rename failed"); await moveNoReplace(a, b); };
-  await expect(moveDocumentFile(target, source, exact, await destinationState(source), rename)).rejects.toThrow("rename failed");
+  await expect(moveDocumentFile(target, source, exact, rename)).rejects.toThrow("rename failed");
   expect(await fs.readdir(dir)).toEqual(["Note.md"]); expect(await fs.readFile(target, "utf8")).toBe(exact);
 });
 

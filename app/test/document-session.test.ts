@@ -2,7 +2,6 @@ import { afterEach, expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { destinationState } from "../src/main/file-actions";
 import { DocumentRegistry } from "../src/main/document-registry";
 import { ENCODING_NOTICE, readDocument } from "../src/main/files";
 import { makeRevisionId } from "../src/shared/types";
@@ -51,7 +50,7 @@ test("retired render paths are released after replacement, Save As, and Move", a
   expect(released).toEqual([old]);
   await doc.save(copy, doc.revisionId, true);
   expect(released).toEqual([old, original]);
-  await doc.move(moved, await destinationState(moved));
+  await doc.move(moved);
   expect(released).toEqual([old, original, copy]);
   docs.remove(doc.documentId);
   expect(released).toEqual([old, original, copy, moved]);
@@ -255,7 +254,7 @@ test("a document edited after settlement explains why Rename cannot proceed", as
   const dir = await directory(), file = path.join(dir, "old.md"), target = path.join(dir, "new.md");
   await fs.writeFile(file, "saved");
   const doc = registry().create(file, "saved"); doc.edit("new edit", makeRevisionId(1));
-  await expect(doc.move(target, { kind: "absent" })).rejects.toThrow("The document changed. Save it and try again.");
+  await expect(doc.move(target)).rejects.toThrow("The document changed. Save it and try again.");
   expect(await fs.readFile(file, "utf8")).toBe("saved");
   expect(await fs.stat(target).catch(() => null)).toBeNull();
   expect(doc.text).toBe("new edit");

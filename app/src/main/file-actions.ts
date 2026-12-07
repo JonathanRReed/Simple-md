@@ -41,47 +41,37 @@ async function checkDestination(file: string, expected: Destination): Promise<vo
   if (latest.kind !== expected.kind || latest.kind === "existing" && expected.kind === "existing" &&
       (latest.dev !== expected.dev || latest.ino !== expected.ino || latest.mtimeMs !== expected.mtimeMs || latest.ctimeMs !== expected.ctimeMs || !latest.bytes.equals(expected.bytes))) throw new FileConflictError();
 }
-/** Keep a rollback copy of a confirmed replacement until the move succeeds. */
-export async function moveDocumentFile(source: string, target: string, text: string, expected: Destination, rename = moveNoReplace): Promise<void> {
+export async function moveDocumentFile(source: string, target: string, text: string, rename = moveNoReplace): Promise<void> {
   if (source === target) return;
   const bytes = await readRegularFile(source);
   if (!bytes.equals(Buffer.from(text, "utf8"))) throw new FileConflictError();
-  if ((await fs.promises.lstat(source)).isSymbolicLink()) throw new Error("Move the original file instead of its symbolic link.");
-  if (expected.kind === "existing") {
-    const stat = await fs.promises.stat(source);
-    if (stat.dev === expected.dev && stat.ino === expected.ino) {
-      const name = path.basename(source), renamed = path.basename(target);
-      const sameFolder = await fs.promises.realpath(path.dirname(source)) === await fs.promises.realpath(path.dirname(target));
-      const entries = sameFolder ? await fs.promises.readdir(path.dirname(source)) : [];
-      if (!sameFolder || name === renamed || name.toLowerCase() !== renamed.toLowerCase() || entries.includes(renamed)) throw new Error("Choose a different file.");
-      // A case-insensitive filesystem names the same entry through both paths.
-      const temporary = siblingPath(source, ".", `.${randomUUID()}.rename`);
-      await rename(source, temporary);
-      try { await rename(temporary, target); }
-      catch (error) {
-        try { await moveNoReplace(temporary, source); }
-        catch (restoreError) { throw new Error(`Restore the original file from ${temporary}.`, { cause: restoreError }); }
-        throw error;
-      }
-      await syncDirectory(target);
-      return;
-    }
-  }
-  await checkDestination(target, expected);
-  const backup = expected.kind === "existing" ? siblingPath(target, ".", `.${randomUUID()}.backup`) : null;
-  let backedUp = false;
-  try {
-    if (backup) { await rename(target, backup); backedUp = true; }
-    await rename(source, target);
-  } catch (error) {
-    if (backedUp && backup) {
-      try { await moveNoReplace(backup, target); }
-      catch (restoreError) { throw new Error(`The original is still at ${source}. Restore the previous destination from ${backup}.`, { cause: restoreError }); }
-    }
+  const stat = await fs.promises.lstat(source);
+  if (stat.isSymbolicLink()) throw new Error("Move the original file instead of its symbolic link.");
+  const destination = await fs.promises.lstat(target).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
     throw error;
+  });
+  if (destination) {
+    const occupied = "The destination already exists. Choose an unused name.";
+    if (stat.dev !== destination.dev || stat.ino !== destination.ino) throw new Error(occupied);
+    const name = path.basename(source), renamed = path.basename(target);
+    const sameFolder = await fs.promises.realpath(path.dirname(source)) === await fs.promises.realpath(path.dirname(target));
+    const entries = sameFolder ? await fs.promises.readdir(path.dirname(source)) : [];
+    if (!sameFolder || name === renamed || name.toLowerCase() !== renamed.toLowerCase() || entries.includes(renamed)) throw new Error(occupied);
+    // A case-insensitive filesystem names the same entry through both paths.
+    const temporary = siblingPath(source, ".", `.${randomUUID()}.rename`);
+    await rename(source, temporary);
+    try { await rename(temporary, target); }
+    catch (error) {
+      try { await moveNoReplace(temporary, source); }
+      catch (restoreError) { throw new Error(`Restore the original file from ${temporary}.`, { cause: restoreError }); }
+      throw error;
+    }
+  } else {
+    await rename(source, target);
+    await syncDirectory(source);
   }
-  if (backup) await fs.promises.rm(backup, { force: true }).catch(error => console.error("simplemd: could not remove move backup", error));
-  await syncDirectory(source); await syncDirectory(target);
+  await syncDirectory(target);
 }
 
 export async function duplicateDocumentFile(target: string, text: string, expected: Destination): Promise<void> {
