@@ -127,13 +127,20 @@ const windowScope = new AsyncLocalStorage<WindowContext>();
 let frontmost: WindowContext;
 function context(): WindowContext { return windowScope.getStore() ?? frontmost; }
 const currentSession = (host = context()) => registry.get(host.mainPane.documentId)!;
+// Persist the user-facing spelling, and order or remove pins by their resolved file.
+const pinTargets = new Map<string, string>();
+const pinTarget = (file: string) => pinTargets.get(file) ?? file;
+function storedPin(doc: DocumentSession): string | undefined {
+  return settings.pinnedPaths.find(file => pinTarget(file) === doc.path || file === doc.displayPath);
+}
 function syncLayout(host = context()): void {
   if (settings.pinnedPaths.length || host.layout.state.pinned?.length) {
-    const order = new Map(settings.pinnedPaths.map((file, index) => [file, index]));
-    const position = (id: DocumentId) => {
-      const doc = registry.get(id);
-      return order.get(doc?.displayPath ?? "") ?? order.get(doc?.path ?? "");
-    };
+    const order = new Map<string, number>();
+    settings.pinnedPaths.forEach((file, index) => {
+      const target = pinTarget(file);
+      if (!order.has(target)) order.set(target, index);
+    });
+    const position = (id: DocumentId) => order.get(registry.get(id)?.path ?? "");
     const pinned = host.layout.state.tabs.filter(id => position(id) !== undefined);
     pinned.sort((a, b) => position(a)! - position(b)!);
     const ids = new Set(pinned);
@@ -190,6 +197,7 @@ function applySettings(patch: unknown, persist = true): Error | undefined {
     commit(next, prev) {
       next.systemAccent = systemAccent();
       settings = next;
+      for (const file of pinTargets.keys()) if (!settings.pinnedPaths.includes(file)) pinTargets.delete(file);
       if (settings.remoteImages !== prev.remoteImages) remoteImagePolicyVersion++;
       if (settings.theme !== prev.theme) nativeTheme.themeSource = settings.theme;
       if (settings.spellcheck !== prev.spellcheck) session.defaultSession.setSpellCheckerEnabled(settings.spellcheck);
@@ -403,9 +411,15 @@ function pinTab(id: DocumentId, pinned: boolean, host = context(), before?: Docu
   const doc = registry.get(id);
   if (!doc || pinned && !doc.path || !host.layout.has(id)) return;
   host.layout.pin(id, pinned, before);
-  const local = host.layout.state.pinned?.flatMap(tab => registry.get(tab)?.path ?? []) ?? [];
+  const local = host.layout.state.pinned?.flatMap(tab => {
+    const doc = registry.get(tab);
+    if (!doc?.path) return [];
+    const file = storedPin(doc) ?? doc.displayPath!;
+    if (file !== doc.path) pinTargets.set(file, doc.path);
+    return [file];
+  }) ?? [];
   const localPaths = new Set(host.layout.state.tabs.flatMap(tab => registry.get(tab)?.path ?? []));
-  applySettings({ pinnedPaths: [...local, ...settings.pinnedPaths.filter(file => !localPaths.has(file))] });
+  applySettings({ pinnedPaths: [...local, ...settings.pinnedPaths.filter(file => !localPaths.has(pinTarget(file)))] });
   syncLayout(host);
 }
 
@@ -591,7 +605,7 @@ let pinRestore: { pins: PinRestore<LoadedPin>; host?: WindowContext; restored: s
 /**
  * Adds the pins that have finished loading as tabs the window has not been sent. Each gets a
  * name in the tab strip and nothing more: its document is rendered when the tab is first shown.
- * Nothing here waits. True when a tab was added.
+ * Nothing here waits. True when there are pins to reconcile in the layout.
  */
 function attachRestoredPins(host: WindowContext): boolean {
   if (!pinRestore || pinRestore.host !== host) return false;
@@ -602,9 +616,9 @@ function attachRestoredPins(host: WindowContext): boolean {
     const file = registry.get(id)?.path;
     return file ? [file, canonical(file)] : [];
   }));
-  let added = false;
   for (const { file, value } of ready) {
     pinRestore.restored.push(file);
+    if (file !== value.canonical) pinTargets.set(file, value.canonical);
     // The document the user asked for can be one of the pins. It is already a tab.
     if (open.has(file) || open.has(value.canonical)) continue;
     const doc = registry.create(value.canonical, value.text, "read", value.readOnlyReason);
@@ -618,9 +632,8 @@ function attachRestoredPins(host: WindowContext): boolean {
       text: "", blocks: [], title: doc.name, intent: doc.intent, baseUrl: doc.baseUrl, logicalPath: doc.logicalPath, readOnlyReason: doc.readOnlyReason,
     } satisfies DocPayload);
     open.add(file); open.add(value.canonical);
-    added = true;
   }
-  return added;
+  return true;
 }
 
 /** Adds the pins that were still loading when the launch documents opened, then puts the recent files in their usual order. */
@@ -720,7 +733,9 @@ async function present(payload: DocPayload, host = context(), otherPane = false)
   const previous = host.mainPane.documentId;
   if (otherPane) host.layout.openOther(payload.documentId);
   else host.layout.add(payload.documentId);
-  if (payload.path && settings.pinnedPaths.includes(payload.path)) host.layout.pin(payload.documentId, true);
+  if (payload.path && payload.logicalPath && settings.pinnedPaths.includes(payload.logicalPath)) {
+    pinTargets.set(payload.logicalPath, payload.path);
+  }
   // Pins that have loaded join the tab strip in the same batch of messages as this document.
   attachRestoredPins(host);
   Object.assign(host.mainPane, host.layout.active);
@@ -882,12 +897,12 @@ async function saveText(text: string, forceDialog: boolean, documentId: Document
     target = res.filePath;
   }
   const previousPath = doc.path;
-  const pinned = host.layout.isPinned(documentId);
+  const pin = host.layout.isPinned(documentId) ? storedPin(doc) : undefined;
   const moved = target !== previousPath;
   try {
     const result = await doc.save(target, revisionId, forceDialog, recreate);
     if (!result) return null;
-    if (moved && pinned) applySettings({ pinnedPaths: settings.pinnedPaths.map(file => file === previousPath ? target : file) });
+    if (moved && pin) applySettings({ pinnedPaths: settings.pinnedPaths.map(file => file === pin ? target : file) });
     if (moved) addRecent(target);
     if (moved) syncLayout(host);
     updateTitle(host);
@@ -949,7 +964,7 @@ async function renameMove(doc: DocumentSession): Promise<void> {
     invalidateUrlContext(path.dirname(previous)); invalidateUrlContext(path.dirname(target));
     history.moved(previousDisplay, target);
     moveRecentDocument(recentOS, process.platform, previousDisplay, target);
-    applySettings({ recents: settings.recents.map(file => file === previousDisplay ? target : file), pinnedPaths: settings.pinnedPaths.map(file => file === previous ? target : file) });
+    applySettings({ recents: settings.recents.map(file => file === previousDisplay ? target : file), pinnedPaths: settings.pinnedPaths.map(file => pinTarget(file) === previous ? target : file) });
     send("smd:saved", moved); syncLayout(); updateTitle();
     if (path.dirname(previous) !== path.dirname(target) && hasRelativeResources(doc.text)) {
       await dialog.showMessageBox(context().win, { type: "info", message: "Relative links and images may need updating in this folder." });

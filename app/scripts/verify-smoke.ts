@@ -1702,6 +1702,30 @@ await test("r2-chrome-first-autosave-close", async () => {
   assert.equal(fs.readFileSync(file, "utf8"), note, "Guarded first edit overwrote the file");
 });
 
+if (process.platform !== "win32") await test("tabs-pinned-alias-relaunch", async () => {
+  const name = "tabs-pinned-alias-relaunch";
+  const file = fixture(name + "/target.md", "# Pin target\n");
+  const alias = path.join(path.dirname(file), "my-pin.md");
+  fs.symlinkSync(file, alias);
+  await launch(name, alias, [{ nativeMenu: ["View", "Pin Tab"] }, { menuQuit: true }]);
+  const state = fs.readFileSync(path.join(root, name, "profile/settings.json"), "utf8");
+  assert.deepEqual(JSON.parse(state).pinnedPaths, [alias], "Pin saved the target spelling.");
+  const prepare = (profile: string) => fs.writeFileSync(path.join(profile, "settings.json"), state);
+  await launch(name, "", [
+    evaluate(`await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(alias)}, 'Pin did not restore its alias');
+      assert(document.querySelector('[role=tab]').dataset.pinned === 'true', 'Alias restored as an ordinary tab');`),
+  ], "read", undefined, 0, "source", { prepare });
+  await launch(name, file, [
+    evaluate(`await waitFor(() => document.querySelector('[role=tab]').dataset.pinned === 'true', 'Canonical open did not inherit the pin');
+      assert(document.querySelectorAll('[role=tab]').length === 1, 'Alias and target restored as two tabs');
+      assert(document.documentElement.dataset.documentPath === ${quote(file)}, 'Pinned alias replaced the requested spelling');`),
+    { nativeMenu: ["View", "Unpin Tab"] },
+    evaluate(`await waitFor(() => document.querySelector('[role=tab]').dataset.pinned === 'false', 'Unpin left the canonical alias pinned');`),
+    { menuQuit: true },
+  ], "read", undefined, 0, "source", { prepare });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, name, "profile/settings.json"), "utf8")).pinnedPaths, []);
+});
+
 await test("tabs-pinned-relaunch", async () => {
   const name = "tabs-pinned-relaunch", a = fixture(name + "/a.md", note), b = fixture(name + "/b.md", "# B\n"), c = fixture(name + "/missing.md", "# Missing\n");
   await launch(name, a, [
