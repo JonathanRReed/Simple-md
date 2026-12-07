@@ -38,6 +38,8 @@ Pinned paths and order live in app state, `settings.json`, never user config. La
 
 View > Zen Mode uses Command-Shift-J or Control-Shift-J. Zen is a session toggle and resets on relaunch. The retired `zen-mode` config key is ignored. Escape exits after dismissing any open popover or Find bar. A brief entry hint shows the exit shortcut. Zen hides tabs, toolbar and footer. Hovering the top edge or focusing controls reveals chrome without moving the document. Native window titles and represented filenames remain accessible. macOS traffic lights follow reveal; Windows and Linux retain native caption controls.
 
+Tab navigation keeps a visible focus ring on the selected tab. Switching directly from the editor to Read focuses the reading pane without scrolling it.
+
 Read Find keeps the current match when the document updates and restores focus on Escape. Find Next and Find Previous keep working when the bar is closed.
 
 The rendered heading picker, rail and fragment links share one navigation path. It opens enclosing disclosures, records a Back entry after resolving the destination, and moves focus for keyboard activation. Readers can copy the Markdown-local heading link from a heading or the picker. The native heading menu also offers a repository-relative link for files in Git.

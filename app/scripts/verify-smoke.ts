@@ -2072,6 +2072,7 @@ await test("read-interaction-keyboard", async () => {
   const table = [columns, columns.map(() => "---"), columns].map(row => `| ${row.join(" | ")} |`).join("\n");
   const file = fixture("read-interaction/note.md", "# Read\n\n[Missing](#missing)\n\n" + table + "\n\n```js\nconst value = 42;\n```\n");
   await launch("read-interaction-keyboard", file, [
+    { debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } },
     evaluate(`const scroller = document.querySelector('[data-element=read-scroll]');
       document.querySelector('a[href$="missing"]').click();
       assert(document.querySelector('[data-element=nav-back]').hidden && document.querySelector('#toast').classList.contains('show'), 'Missing fragment changed history or gave no notice');
@@ -2083,7 +2084,15 @@ await test("read-interaction-keyboard", async () => {
     evaluate(`await waitFor(() => document.querySelector('smd-table-scroll').scrollLeft > 0, 'Arrow key did not scroll the table');
       const copy = document.querySelector('.copy-code');
       copy.click();
-      await waitFor(() => document.querySelector('#toast').textContent === 'Copied code.', 'Clipboard success was not announced');`),
+      await waitFor(() => document.querySelector('#toast').textContent === 'Copied code.', 'Clipboard success was not announced');
+      window.simplemd.command('mode-source');
+      await waitFor(() => document.activeElement?.matches('.cm-content'), 'Source mode did not take focus');
+      window.simplemd.command('mode-read');
+      await waitFor(() => document.activeElement?.matches('[data-element=read-scroll]') && getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Read mode focus is not visible');
+      document.querySelector('[data-mode=read]').focus();`),
+    { input: { type: "keyDown", keyCode: "Right" } },
+    { input: { type: "keyUp", keyCode: "Right" } },
+    evaluate(`assert(document.activeElement?.matches('[data-mode=live]') && getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Arrow navigation did not visibly focus the mode control');`),
   ]);
 });
 

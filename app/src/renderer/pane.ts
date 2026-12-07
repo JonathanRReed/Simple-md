@@ -5,7 +5,7 @@ import type { BlockCommand } from "./block-commands.js";
 import type { TableCommand } from "./table-source.js";
 import { selectedSource, selectedReadProse, selectedRenderedBlocks, stripClipboardFileUrls } from "./read-selection.js";
 import { createProseCounter } from "./prose-counter.js";
-import { readerFocus } from "./reader-focus.js";
+import { focusReader, readerFocus } from "./reader-focus.js";
 import { isMdxDocument } from "../shared/open-policy.js";
 import { FirstAutosave } from "../shared/first-autosave.js";
 import { showConflictComparison } from "./conflict-comparison.js";
@@ -986,12 +986,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     ++pane.previewRenderSeq;
     const id = pane.documentId;
     const owner = pane;
+    const moveFocus = editPane.contains(document.activeElement) || document.activeElement === document.body;
     const anchor = visibleAnchor();
     anchors[modeKey()] = anchor;
     anchors.read = anchor;
     doc.readText = currentText();
     pane.view = "read";
     updateChrome();
+    if (moveFocus && options.active()) focusReader(readScroll);
     await renderRead(doc.readText, false);
     if (pane !== owner || id !== pane.documentId || pane.view !== "read") return;
     readRestoreAnchor = anchor.kind === "start" ? undefined : anchor;
@@ -2005,7 +2007,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       }
     },
     load: onDoc, suspend, settings: applySettings, command: handleCommand, saved: onSaved, diskChanged: onDiskChanged,
-    focus() { if (pane.view === "edit") pane.editor?.focus(); else readScroll.focus(); },
+    focus(showIndicator = true) {
+      if (pane.view === "edit") pane.editor?.focus();
+      else if (showIndicator) focusReader(readScroll);
+      else readScroll.focus({ preventScroll: true });
+    },
     get documentId() { return pane.documentId; },
     get meta() { return { ...doc.meta, dirty: doc.dirty }; },
     transition(busy: boolean) {

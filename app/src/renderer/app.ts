@@ -229,7 +229,7 @@ function mountLayout(next: TabLayoutState): void {
   }
   syncChrome();
   flipPaneBounds(bounds);
-  if (previousActive !== next.activePane && !strip.contains(document.activeElement)) active()?.focus();
+  if (previousActive !== next.activePane && !strip.contains(document.activeElement)) active()?.focus(previousActive !== undefined);
 }
 
 async function printView(): Promise<void> {
