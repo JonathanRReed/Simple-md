@@ -117,6 +117,10 @@ describe("host-only packaging", () => {
     expect(config.dmg.sign).toBe(false);
     expect(config.win.signExecutable).toBe(false);
     expect(config.publish).toBeNull();
+    const noSign = await getConfig(appDir, null, packagingConfig(plan, null));
+    await validateConfiguration(noSign, new DebugLogger(false));
+    expect(noSign.mac.identity).toBeNull();
+    expect(noSign.afterSign).toBeNull();
     expect(createTargets([Platform.MAC], "dir", "arm64").get(Platform.MAC).get(Arch.arm64)).toEqual(["dir"]);
     expect(createTargets([Platform.WINDOWS], null, "x64").get(Platform.WINDOWS).has(Arch.x64)).toBe(true);
     expect(createTargets([Platform.LINUX], null, "x64").get(Platform.LINUX).has(Arch.x64)).toBe(true);

@@ -24,6 +24,8 @@ export function packagingConfig(plan, identity) {
   if (identity === null) {
     if (plan.platform !== "darwin") throw new Error("--no-sign is for macOS directory packaging.");
     config.mac.identity = null;
+    // The macOS packager can still emit afterSign when identity is null.
+    config.afterSign = null;
     config.npmRebuild = false;
     config.electronDist = path.join(appDir, "node_modules/electron/dist");
   } else if (identity) {
