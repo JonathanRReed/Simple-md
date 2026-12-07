@@ -63,6 +63,7 @@ export interface DocPayload {
   dormant?: true;
   firstAutosaveAllowed?: boolean;
   initialMode?: EditMode;
+  initialLocation?: DocumentLocation;
   savedText?: string;
   dirty?: boolean;
   revisionId: RevisionId;

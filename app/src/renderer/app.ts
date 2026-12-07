@@ -25,6 +25,8 @@ const template = document.querySelector<HTMLTemplateElement>("#pane-template")!;
 let settings: Settings = DEFAULT_SETTINGS;
 let layout: TabLayoutState | undefined;
 let firstPane = true;
+// Closed positions belong to this window and expire with its renderer.
+const closedReadingPositions = new Map<string, import("./scroll-sync.js").SourceAnchor>();
 const documents = new Map<DocumentId, { payload: DocPayload; retained?: DormantDocument; disk?: DiskChange; pinMountPending?: boolean }>();
 const panes = new Map<PaneId, { element: HTMLElement; controller: PaneController }>();
 let windowTransition = false;
@@ -147,7 +149,10 @@ function loadTab(entry: { element: HTMLElement; controller: PaneController }, sl
   entry.element.id = `document-${slot.documentId}`;
   entry.element.setAttribute("role", "tabpanel");
   entry.element.setAttribute("aria-label", tab.payload.name);
-  const loading = entry.controller.load(tab.payload, tab.retained);
+  const path = tab.retained ? null : tab.payload.path;
+  const anchor = path && tab.payload.intent === "read" && !tab.payload.initialLocation ? closedReadingPositions.get(path) : undefined;
+  if (path) closedReadingPositions.delete(path);
+  const loading = entry.controller.load(tab.payload, tab.retained, anchor);
   if (tab.pinMountPending && entry.controller.documentId === slot.documentId) {
     if (tab.disk) { entry.controller.diskChanged(tab.disk, slot.documentId); tab.disk = undefined; }
     tab.pinMountPending = false;
@@ -284,7 +289,20 @@ async function boot(): Promise<void> {
   api.onNavigate((id, target) => { const pane = [...panes.values()].find(entry => entry.controller.documentId === id); if (pane) void pane.controller.navigate(target).catch(console.error); });
   api.onDoc(payload => { documents.set(payload.documentId, { payload }); });
   api.onLayout(mountLayout);
-  api.onClosed(id => { documents.delete(id); });
+  api.onClosed((id, remember) => {
+    if (remember) {
+      const mounted = [...panes.values()].find(entry => entry.controller.documentId === id)?.controller;
+      const tab = documents.get(id);
+      const path = mounted?.meta.path ?? tab?.retained?.state.meta.path ?? tab?.payload.path;
+      const anchor = mounted?.readPosition() ?? tab?.retained?.anchors.read;
+      if (path && anchor) {
+        closedReadingPositions.delete(path);
+        closedReadingPositions.set(path, anchor);
+        if (closedReadingPositions.size > 24) closedReadingPositions.delete(closedReadingPositions.keys().next().value!);
+      }
+    }
+    documents.delete(id);
+  });
   api.onSaved(result => {
     noticeSaveMetadata(result);
     const tab = documents.get(result.documentId);

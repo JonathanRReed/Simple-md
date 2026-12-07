@@ -1963,6 +1963,33 @@ await test("tabs-scroll-selection-shortcuts", async () => {
   assert.deepEqual(fs.readFileSync(a), Buffer.from(source));
 });
 
+await test("read-reopen-position", async () => {
+  const text = "# Plan\n\n## Explicit\n\n" + Array.from({length: 140}, (_, i) => `Paragraph ${i}.\n\n`).join("");
+  const file = fixture("read-reopen/note.md", text);
+  const other = fixture("read-reopen/other.md", "# Other\n\n[Explicit heading](note.md#explicit)\n");
+  await launch("read-reopen-position", file, [
+    evaluate(`const scroller = document.querySelector('[data-element=read-scroll]');
+      const paragraph = () => [...document.querySelectorAll('[data-element=doc] p')].find(p => p.textContent === 'Paragraph 90.');
+      window.reopenPosition = () => paragraph()?.getBoundingClientRect().top - document.querySelector('[data-element=read-scroll]')?.getBoundingClientRect().top;
+      paragraph().scrollIntoView({block:'start'}); scroller.scrollTop += 7;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      window.reopenOffset = window.reopenPosition();
+      assert(scroller.scrollTop > 1000, 'Fixture has no reading position to restore');
+      await window.simplemd.closeTab(Number(document.querySelector('.document-pane').dataset.documentId));`),
+    evaluate(`window.simplemd.command('reopen-closed-tab');
+      await waitFor(() => Math.abs(window.reopenPosition() - window.reopenOffset) <= 2, 'Reopen Closed Tab lost the reading position');
+      await window.simplemd.closeTab(Number(document.querySelector('.document-pane').dataset.documentId));`),
+    evaluate(`await window.simplemd.openPath(${quote(file)}, 'read');
+      await waitFor(() => Math.abs(window.reopenPosition() - window.reopenOffset) <= 2, 'Opening a recently closed file lost the reading position');
+      await window.simplemd.closeTab(Number(document.querySelector('.document-pane').dataset.documentId));`),
+    evaluate(`await window.simplemd.openPath(${quote(other)}, 'read');
+      await waitFor(() => document.querySelector('[data-element=doc] a'), 'Companion link did not open');
+      const link = document.querySelector('[data-element=doc] a'); link.focus(); link.click();
+      await waitFor(() => document.activeElement.id === 'user-content-explicit' && document.querySelector('[data-element=read-scroll]').scrollTop < 250, 'Saved reading position overrode the explicit heading');`),
+  ]);
+  assert.equal(fs.readFileSync(file, "utf8"), text);
+});
+
 await test("tabs-resident-closed-read-checker", async () => {
   const text = "# Resident reopen\n\nReadable text.\n";
   const file = fixture("tabs-resident-checker/note.md", text);

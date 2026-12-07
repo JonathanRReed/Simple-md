@@ -420,7 +420,7 @@ async function closeTab(id = currentSession().documentId, host = context(), pinn
   registry.remove(id);
   releaseDocumentDelta(id);
   releaseRender(doc.path);
-  sendTo(host, "smd:closed", id);
+  sendTo(host, "smd:closed", id, true);
   syncLayout(host);
   if (!host.layout.state.tabs.length) {
     finishClosedWindow(host);
@@ -820,6 +820,7 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
           sendTo(host, "smd:closed", replaced);
         }
         if (forceSource) payload.initialMode = "source";
+        payload.initialLocation = location;
         await present(payload, host, quickly?.otherPane);
         addRecent(logicalPath ?? abs);
       },

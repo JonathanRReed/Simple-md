@@ -30,7 +30,7 @@ contextBridge.exposeInMainWorld("simplemd", {
     cb(state);
   }),
   onNavigate: (cb: (id: DocumentId, target: import("./shared/types.js").DocumentLocation) => void) => on("smd:navigate", cb),
-  onClosed: (cb: (id: DocumentId) => void) => on("smd:closed", (id: DocumentId) => { renderStates.delete(id); cb(id); }),
+  onClosed: (cb: (id: DocumentId, remember?: boolean) => void) => on("smd:closed", (id: DocumentId, remember?: boolean) => { renderStates.delete(id); cb(id, remember); }),
   releaseView: (id: DocumentId) => { renderStates.delete(id); viewGenerations.set(id, (viewGenerations.get(id) ?? 0) + 1); ipcRenderer.send("smd:release-view", id); },
   activateTab: async (id: DocumentId) => { await ipcRenderer.invoke("smd:activate-tab", id); activeDocumentId = id; },
   paneMode: (id: number, mode: string) => ipcRenderer.send("smd:pane-mode", id, mode),

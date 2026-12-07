@@ -12,7 +12,7 @@ export interface Bridge {
   contextMenu(context: import("../shared/native-context.js").NativeContext, id: DocumentId, heading?: string, viewImage?: boolean): Promise<import("../shared/native-context.js").ContextResult>;
   onLayout(cb: (layout: TabLayoutState) => void): void;
   onNavigate(cb: (id: DocumentId, target: import("../shared/types.js").DocumentLocation) => void): void;
-  onClosed(cb: (id: DocumentId) => void): void;
+  onClosed(cb: (id: DocumentId, remember?: boolean) => void): void;
   releaseView(id: DocumentId): void;
   activateTab(id: DocumentId): Promise<void>;
   paneMode(id: PaneId, mode: import("../shared/types.js").ViewMode): void;

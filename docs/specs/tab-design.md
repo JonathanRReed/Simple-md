@@ -84,6 +84,8 @@ The GUI run must also physically drag empty titlebar space and the trailing grab
 
 Close and Quit use the main process's buffer for clean encoding-read-only documents. The decoded text can exceed the renderer's edit limit.
 
+A window remembers reading positions for its 24 most recently closed files. Reopen Closed Tab and ordinary opens can restore the block and its offset. Explicit line and heading requests take priority. Positions live in the renderer and are never saved to disk.
+
 On reload, a scrolled Read view keeps the same rendered passage at its top edge. It can follow a passage that moved to another block position when there is one matching copy. If the passage has no clear match, the view tries its neighbors.
 
 The conflict banner offers View incoming changes alongside Reload, Keep mine and Save mine as. The comparison shows local and incoming disk text in read-only columns with synchronized scrolling. Closing it leaves the conflict unresolved. New disk notifications close the old comparison so it cannot present stale incoming text.

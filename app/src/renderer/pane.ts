@@ -1009,7 +1009,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   // ───────── documents ─────────
 
-  async function onDoc(payload: DocPayload, retained?: DormantDocument): Promise<void> {
+  async function onDoc(payload: DocPayload, retained?: DormantDocument, reopened?: SourceAnchor): Promise<void> {
     const previousAnchor = visibleAnchor();
     closeReadFootnote(); closeSplitFootnote();
     closeImageView?.(); closeImageView = undefined;
@@ -1070,7 +1070,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const owner = pane;
     pane.mode = mode;
     retainedEditor = retained?.editor;
-    anchors = retained?.anchors ?? {};
+    anchors = retained?.anchors ?? (reopened ? { read: reopened } : {});
     retainedReadBlocks = retained?.readBlocks ?? [];
     if (navigationAnchor) anchors.read = anchors[mode] = navigationAnchor;
     if (!retained) {
@@ -2047,6 +2047,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       else if (showIndicator) focusReader(readScroll);
       else readScroll.focus({ preventScroll: true });
     },
+    readPosition() { return pane.view === "read" ? visibleAnchor() : anchors.read; },
     get documentId() { return pane.documentId; },
     get meta() { return { ...doc.meta, dirty: doc.dirty }; },
     transition(busy: boolean) {
