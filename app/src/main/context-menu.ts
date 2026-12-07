@@ -1,11 +1,10 @@
 import type { MenuItemConstructorOptions } from "electron";
 import type { NativeContext } from "../shared/native-context.js";
-import type { UrlContext } from "../shared/url-resolver.js";
 import { resolveAuthorUrl } from "../shared/url-resolver.js";
-import { containedLocalFile } from "./document-urls.js";
+import { containedLocalFile, type DocumentUrlContext } from "./document-urls.js";
 import { isMarkdown } from "./files.js";
 
-export async function validateContext(input: unknown, urls: UrlContext): Promise<NativeContext> {
+export async function validateContext(input: unknown, urls: DocumentUrlContext): Promise<NativeContext> {
   if (!input || typeof input !== "object" || !("selectionPresent" in input) || typeof input.selectionPresent !== "boolean" ||
       !("editable" in input) || typeof input.editable !== "boolean" || !("linkURL" in input) || typeof input.linkURL !== "string" ||
       !("imageURL" in input) || typeof input.imageURL !== "string" || !("misspelledWord" in input) || typeof input.misspelledWord !== "string" ||

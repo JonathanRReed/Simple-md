@@ -3,6 +3,8 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { containedFileRoot, type UrlContext } from "../shared/url-resolver.js";
 
+export type DocumentUrlContext = UrlContext & { openedBaseUrl?: string };
+
 const roots = new Map<string, { expires: number; context: UrlContext }>();
 const ROOT_TTL_MS = 2000;
 export function invalidateUrlContext(baseDir: string): void { roots.delete(path.resolve(baseDir)); }
@@ -25,13 +27,14 @@ function publicFolder(folder: string, entries: fs.Dirent[]): string | undefined 
   return entries.some(entry => entry.name === "public" && entry.isDirectory()) ? path.join(folder, "public") : undefined;
 }
 
+function folderUrl(dir: string): string {
+  const url = pathToFileURL(dir);
+  url.pathname = url.pathname.replace(/\/*$/, "/");
+  return url.href;
+}
+
 export function urlContext(baseDir: string | undefined, _discoverRoot = true, refresh = false): UrlContext {
   if (!baseDir) return { blockUnbasedResources: true };
-  const folder = (dir: string) => {
-    const url = pathToFileURL(dir);
-    url.pathname = url.pathname.replace(/\/*$/, "/");
-    return url.href;
-  };
   baseDir = path.resolve(baseDir);
   const cached = roots.get(baseDir);
   if (!refresh && cached && cached.expires > Date.now()) return cached.context;
@@ -44,15 +47,18 @@ export function urlContext(baseDir: string | undefined, _discoverRoot = true, re
       if (projectRoot(entries)) { root = ancestor; break; }
     } catch { /* A missing directory may still have a project ancestor. */ }
   }
-  const context = { baseUrl: folder(baseDir), ...(root ? { rootUrl: folder(root) } : {}), ...(publicDir ? { publicUrl: folder(publicDir) } : {}) };
+  const context = { baseUrl: folderUrl(baseDir), ...(root ? { rootUrl: folderUrl(root) } : {}), ...(publicDir ? { publicUrl: folderUrl(publicDir) } : {}) };
   if (roots.size >= 128) roots.delete(roots.keys().next().value!);
   roots.set(baseDir, { expires: Date.now() + ROOT_TTL_MS, context });
   return context;
 }
 
 /** Resolve current grants for main-process actions that use local files. */
-export function documentAuthorizationContext(file: string | null): UrlContext {
-  return urlContext(file ? path.dirname(file) : undefined, true, true);
+export function documentAuthorizationContext(file: string | null, logicalPath?: string): DocumentUrlContext {
+  const folder = file ? path.dirname(file) : undefined;
+  const urls = urlContext(folder, true, true);
+  const openedFolder = logicalPath ? path.dirname(logicalPath) : undefined;
+  return folder && openedFolder && openedFolder !== folder ? { ...urls, openedBaseUrl: folderUrl(openedFolder) } : urls;
 }
 
 /** The same roots used by the resolver, discovered without blocking an Electron request. */
@@ -86,8 +92,14 @@ export function isInsideFolder(folder: string, file: string): boolean {
   return !!relative && relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
 }
 
-export async function containedLocalFile(url: string, context: UrlContext): Promise<string> {
-  const rootUrl = containedFileRoot(url, context);
+export async function containedLocalFile(url: string, context: DocumentUrlContext): Promise<string> {
+  let rootUrl = containedFileRoot(url, context);
+  const { baseUrl, openedBaseUrl } = context;
+  // An opened folder spelling can address the same directory under the canonical grant.
+  if (!rootUrl && baseUrl && openedBaseUrl && containedFileRoot(url, { baseUrl: openedBaseUrl })) {
+    const openedFolder = await fs.promises.realpath(fileURLToPath(openedBaseUrl));
+    if (openedFolder === path.resolve(fileURLToPath(baseUrl))) rootUrl = containedFileRoot(baseUrl, context);
+  }
   if (!rootUrl) throw new Error("Local file is outside the document root.");
   const folder = fileURLToPath(rootUrl);
   const [file, root] = await Promise.all([

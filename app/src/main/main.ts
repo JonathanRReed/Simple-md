@@ -1584,7 +1584,7 @@ function registerIpc(): void {
     const native = host.nativeContext;
     host.nativeContext = undefined;
     if (!native || JSON.stringify(input) !== JSON.stringify(native)) throw new Error("Stale context menu request.");
-    const c = await validateContext(input, documentAuthorizationContext(doc.path));
+    const c = await validateContext(input, documentAuthorizationContext(doc.path, doc.logicalPath));
     const heading = !c.editable && typeof fragment === "string" && fragment.length <= 8192 && /^#[^\s\u0000-\u001f\u007f]*$/.test(fragment) ? fragment : null;
     const relative = heading && doc.path ? await relativeGitPath(doc.path) : null;
     if (!host.layout.has(doc.documentId) || host.win.isDestroyed()) return null;
@@ -1605,7 +1605,7 @@ function registerIpc(): void {
           const linkPath = relative.replaceAll("\\", "/").replace(/[%#?\s]/g, character => encodeURIComponent(character));
           void clipboard.writeText(linkPath + heading);
         } : undefined,
-        reveal: url => { void containedLocalFile(url, documentAuthorizationContext(doc.path)).then(file => shell.showItemInFolder(file)).catch(() => {}); },
+        reveal: url => { void containedLocalFile(url, documentAuthorizationContext(doc.path, doc.logicalPath)).then(file => shell.showItemInFolder(file)).catch(() => {}); },
         lookup: () => host.win.webContents.showDefinitionForSelection(),
         share: doc.path ? () => windowScope.run(host, () => runCommand("share", doc.documentId)) : undefined,
       }));
