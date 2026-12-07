@@ -94,6 +94,8 @@ export interface PickerSearch {
   search(query: string, update: (items: PickerItem[]) => void): void;
 }
 export function openPicker(placeholder: string, items: PickerItem[], onClose: () => void, search?: PickerSearch): (next: PickerItem[]) => void {
+  const mac = document.body.dataset.platform === "darwin";
+  const copyShortcut = mac ? "Command+Shift+C" : "Control+Shift+C";
   const replacing = pickerOpen;
   closePicker?.(false);
   const root = $("picker");
@@ -114,8 +116,7 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
   };
   if (search) {
     setScope(search.scope);
-    scopes.setAttribute("aria-keyshortcuts", "Alt+T");
-    scopes.title = "Switch search scope (Alt+T)";
+    scopes.title = "Switch search scope";
     input.after(scopes);
   }
   function toggleScope(): void { if (search) { setScope(search.toggleScope()); render(); } }
@@ -174,8 +175,8 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
         li.setAttribute("role", "option");
         if (item.current) li.setAttribute("aria-current", "location");
         if (item.copy) {
-          li.setAttribute("aria-keyshortcuts", "Alt+C");
-          li.title = "Alt+C to copy heading link";
+          li.setAttribute("aria-keyshortcuts", mac ? "Meta+Shift+C" : copyShortcut);
+          li.title = `${copyShortcut} to copy heading link`;
         }
         li.setAttribute("aria-selected", String(i === active));
         li.style.paddingInlineStart = `${14 + (item.depth ?? 0) * 14}px`;
@@ -242,13 +243,14 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
       close();
       return;
     }
-    if (search && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === "KeyT" || e.key.toLowerCase() === "t")) {
-      e.preventDefault(); e.stopPropagation();
-      toggleScope();
+    if (e.target === scopes && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      if (!e.repeat) scopes.click();
       return;
     }
     if (e.target !== input) return;
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === "KeyC" || e.key.toLowerCase() === "c") && shown[active]?.copy) {
+    const copyModifier = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (copyModifier && e.shiftKey && !e.altKey && e.key.toLowerCase() === "c" && shown[active]?.copy) {
       e.preventDefault();
       shown[active]?.copy?.();
       return;
@@ -265,7 +267,7 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
       list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
     } else if (e.key === "Enter") {
       e.preventDefault();
-      choose(active, document.body.dataset.platform === "darwin" ? e.metaKey : e.ctrlKey, true);
+      choose(active, mac ? e.metaKey : e.ctrlKey, true);
     }
   }
 
@@ -378,6 +380,7 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "",
   });
   observer.observe(scope, { subtree: true, childList: true, characterData: true });
   const close = () => {
+    const restore = bar.contains(document.activeElement);
     closeFind = undefined;
     moveFind = undefined;
     findOpen = false;
@@ -392,8 +395,10 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "",
     closeButton.removeEventListener("click", close);
     CSS.highlights.delete("read-matches");
     CSS.highlights.delete("read-current");
-    if (restoreFocus?.isConnected) restoreFocus.focus({ preventScroll: true });
-    if (!restoreFocus || document.activeElement !== restoreFocus) onClose();
+    if (restore) {
+      if (restoreFocus?.isConnected) restoreFocus.focus({ preventScroll: true });
+      if (!restoreFocus || document.activeElement !== restoreFocus) onClose();
+    }
   };
   function onKey(e: KeyboardEvent): void {
     if (e.isComposing || e.keyCode === 229) return;
@@ -409,7 +414,11 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "",
   closeButton.addEventListener("click", close);
   closeFind = close;
   moveFind = move;
-  search();
+  const remembered = lastMatch?.scope === scope && lastMatch.documentId === documentId && lastMatch.query === input.value ? lastMatch.match : undefined;
+  matches = readSearchMatches(scope, input.value);
+  const index = readMatchIndex(matches, remembered);
+  current = Math.max(0, index);
+  paint(index < 0);
   input.focus();
   input.select();
 }

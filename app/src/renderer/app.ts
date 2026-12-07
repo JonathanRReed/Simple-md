@@ -67,7 +67,7 @@ function syncChrome(): void {
     windowTitle.append(edited);
   }
   document.title = controller?.meta.name ?? "SimpleMD";
-  windowTitle.title = controller?.meta.path ?? "";
+  windowTitle.title = controller?.meta.logicalPath ?? controller?.meta.path ?? "";
   if (settings.tabStyle === "sidebar") {
     // Let the document paint before populating sidebar rows. Coalesce load and dirty notifications.
     if (!tabFrame && tabTimer === undefined) tabFrame = requestAnimationFrame(() => {
@@ -93,14 +93,15 @@ function syncTabs(): void {
   const names = layout.tabs.map(id => {
     const mounted = [...panes.values()].find(p => p.controller.documentId === id)?.controller;
     const tab = documents.get(id);
-    const meta = mounted?.meta ?? tab?.retained?.state.meta ?? tab?.payload ?? { name: "Untitled", path: null };
-    return { ...meta, dirty: !!(mounted?.meta.dirty ?? tab?.retained?.state.dirty ?? tab?.payload.dirty) };
+    const meta = mounted?.meta ?? tab?.retained?.state.meta ?? tab?.payload;
+    return { name: meta?.name ?? "Untitled", path: meta?.logicalPath ?? meta?.path ?? null, dirty: !!(mounted?.meta.dirty ?? tab?.retained?.state.dirty ?? tab?.payload.dirty) };
   });
   tabBar?.render(tabRows(layout, names));
 }
 function tabMetaForPalette(id: DocumentId) {
-  return [...panes.values()].find(p => p.controller.documentId === id)?.controller.meta
-    ?? documents.get(id)?.retained?.state.meta ?? documents.get(id)?.payload ?? { name: "Untitled", path: null };
+  const meta = [...panes.values()].find(p => p.controller.documentId === id)?.controller.meta
+    ?? documents.get(id)?.retained?.state.meta ?? documents.get(id)?.payload;
+  return meta ? { ...meta, path: meta.logicalPath ?? meta.path } : { name: "Untitled", path: null };
 }
 function stash(entry: { element: HTMLElement; controller: PaneController }): void {
   const tab = documents.get(entry.controller.documentId);
@@ -217,7 +218,8 @@ function mountLayout(next: TabLayoutState): void {
       delete entry.element.dataset.documentPainted;
       requestAnimationFrame(() => requestAnimationFrame(() => {
         if (entry?.controller.documentId === id) {
-          const file = documents.get(id)?.payload.path ?? "";
+          const { logicalPath, path } = entry.controller.meta;
+          const file = logicalPath ?? path ?? "";
           entry.element.dataset.firstReadable = file;
           entry.element.dataset.documentPainted = file;
           api.perfMarker(id, "first-readable"); api.documentReady(id);
@@ -240,7 +242,7 @@ async function printView(): Promise<void> {
     document.querySelector<HTMLElement>("#empty")!.hidden = true;
     article.hidden = false;
     for (const block of doc.blocks) {
-      const node = document.createElement("div"); mountRenderedHtml(node, block, s.remoteImages); article.append(node);
+      const node = document.createElement("div"); mountRenderedHtml(node, block, s.remoteImages, doc.documentId); article.append(node);
     }
     addPrintTitle(article, doc);
     document.documentElement.lang = printLanguage(article) ?? "en";

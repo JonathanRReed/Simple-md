@@ -69,7 +69,7 @@ export interface Bridge {
   quicklyClose(): void;
   quicklyOpen(path: string, otherPane: boolean): Promise<boolean>;
   openDialog(): Promise<void>;
-  openPath(p: string, intent?: "read" | "edit", inPlace?: boolean, documentId?: DocumentId): Promise<boolean>;
+  openPath(p: string, intent?: "read" | "edit", inPlace?: boolean, documentId?: DocumentId, logicalPath?: string): Promise<boolean>;
   openLink(href: string, intent?: "read" | "edit", newTab?: boolean, documentId?: DocumentId, keyboard?: boolean): Promise<boolean>;
   setSettings(patch: Partial<Settings>): Promise<void>;
   command(cmd: Command, documentId?: DocumentId): void;

@@ -100,7 +100,8 @@ export class DocumentSession {
     this.gitStatus = path ? { available: true, active: false } : { available: false, reason: "Save the file in a Git repository first." };
   }
 
-  get name(): string { return this.path ? path.basename(this.logicalPath ?? this.path) : this.displayName; }
+  get displayPath(): string | null { return this.logicalPath ?? this.path; }
+  get name(): string { return this.displayPath ? path.basename(this.displayPath) : this.displayName; }
   get baseUrl(): string | null { return this.path ? pathToFileURL(path.dirname(this.path)).href.replace(/\/?$/, "/") : null; }
   get encoding(): "utf8" | "unsupported" { return this.readOnlyReason === ENCODING_NOTICE ? "unsupported" : "utf8"; }
   get lineEndings() {
@@ -392,7 +393,7 @@ export class DocumentSession {
     this.conflict = !!this.unavailableReason;
     this.dirty = !!this.unavailableReason || this.text !== text;
     if (moved && this.onDiskChanged) this.watch(this.onDiskChanged);
-    return { documentId: this.documentId, revisionId, path: target, name: this.name, baseUrl: this.baseUrl!, text, metadataCopyFailed, unavailableReason: this.unavailableReason };
+    return { documentId: this.documentId, revisionId, path: target, logicalPath: this.logicalPath, name: this.name, baseUrl: this.baseUrl!, text, metadataCopyFailed, unavailableReason: this.unavailableReason };
   }
 
   move(target: string, expected: Destination): Promise<SaveResult> {

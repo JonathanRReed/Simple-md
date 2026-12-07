@@ -90,3 +90,16 @@ test("print and HTML/PDF exports use the document title, with tagged PDF and out
     expect(printWaiters.size).toBe(0);
   } finally { await fs.rm(here, { recursive: true, force: true }); }
 });
+
+test("export uses a linked document's target extension even when the tab name differs", async () => {
+  const core = createRenderCore();
+  const jobs = createExportJobs("/test", () => DEFAULT_SETTINGS, (text, file, mdx) => core.renderBlocks(text, file, false, mdx));
+  const text = "# Note\n\nUnmatched { opener";
+  await jobs.withPrintWindow({ path: "/notes/note.md", name: "alias.mdx", text }, async (_window, doc) => {
+    expect(doc.mdx).toBeUndefined();
+    expect(doc.blocks.at(-1)?.html).toContain("Unmatched { opener");
+  });
+  await jobs.withPrintWindow({ path: "/notes/note.mdx", name: "alias.md", text }, async (_window, doc) => {
+    expect(doc.mdx?.error).toBeDefined();
+  });
+});

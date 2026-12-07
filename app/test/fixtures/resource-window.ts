@@ -4,10 +4,14 @@ import path from "node:path";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, session } from "electron";
+import { makeDocumentId } from "../../src/shared/types";
+import { scopeDocumentResource } from "../../src/shared/document-resource-url";
 import { DocumentResourcePolicy } from "../../src/main/resource-policy";
-import { resolveAuthorUrl, resolveSrcset } from "../../src/shared/url-resolver";
+import { resolveAuthorUrl } from "../../src/shared/url-resolver";
 import { urlContext } from "../../src/main/document-urls";
 
+const document = makeDocumentId(1);
+const scoped = (url: string) => scopeDocumentResource(url, document);
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>';
 const root = process.argv.at(-1)!;
 app.on("window-all-closed", () => {});
@@ -31,9 +35,11 @@ async function run() {
   ]);
   if (process.platform !== "win32") await Promise.all([symlink(outside, escape), symlink(local, alias)]);
   const ctx = urlContext(docs);
-  const localUrl = resolveAuthorUrl("local.svg", "resource", ctx);
-  const publicSrcset = resolveSrcset("/images/public.svg 1x", ctx);
-  assert(localUrl && publicSrcset);
+  const resolvedLocal = resolveAuthorUrl("local.svg", "resource", ctx);
+  const publicUrl = resolveAuthorUrl("/images/public.svg", "resource", ctx);
+  assert(resolvedLocal && publicUrl);
+  const localUrl = scoped(resolvedLocal);
+  const publicSrcset = scoped(publicUrl) + " 1x";
   assert.equal(resolveAuthorUrl("../../outside.svg", "resource", ctx), null);
   assert.equal(resolveAuthorUrl("bundled.svg", "resource", urlContext(undefined)), null);
   const page = path.join(renderer, "index.html");
@@ -53,17 +59,18 @@ async function run() {
     try {
       const file = mode === "untitled" ? null : path.join(docs, "note.md");
       let rootLookups = 0;
-      policy.track(win.webContents, () => { rootLookups++; return [file]; });
+      policy.track(win.webContents, id => { rootLookups++; return id === document ? file : undefined; });
       await win.loadFile(page, { query: mode === "print" ? { print: "1" } : {} });
       assert.equal(rootLookups, 0, "An image-free page consulted document roots.");
-      const escapeUrl = pathToFileURL(escape).href;
-      const outsideUrl = pathToFileURL(outside).href;
-      const aliasUrl = pathToFileURL(alias).href;
+      const escapeUrl = scoped(pathToFileURL(escape).href);
+      const outsideUrl = scoped(pathToFileURL(outside).href);
+      const aliasUrl = scoped(pathToFileURL(alias).href);
       const images = [
         ["<img src='" + localUrl + "'>", file ? 2 : 0],
         ["<picture><source srcset='" + publicSrcset + "'><img></picture>", file ? 2 : 0],
         ["<img src='" + outsideUrl + "'>", 0],
         ["<img src='./bundled.svg'>", 2],
+        ["<img src='" + resolvedLocal + "'>", 0],
       ];
       if (process.platform !== "win32") images.push(["<img src='" + escapeUrl + "'>", 0], ["<img src='" + aliasUrl + "'>", file ? 2 : 0]);
       const widths = await win.webContents.executeJavaScript(`(async () => {
@@ -103,7 +110,7 @@ async function run() {
     for (const mode of ["document", "print"]) {
       const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
       try {
-        policy.track(win.webContents, () => [path.join(docs, "note.md")]);
+        policy.track(win.webContents, id => id === document ? path.join(docs, "note.md") : undefined);
         await win.loadFile(page, { query: mode === "print" ? { print: "1" } : {} });
         const widths = (urls: string[]) => win.webContents.executeJavaScript(`(async () => {
           const host = document.querySelector("main");

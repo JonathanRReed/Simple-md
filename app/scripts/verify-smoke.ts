@@ -727,7 +727,7 @@ await test("github-theme-images", async () => {
       await window.simplemd.setSettings({ theme });
       await waitFor(() => document.documentElement.dataset.theme === theme, 'App theme did not update.');
       const picture = document.querySelector('#doc picture img');
-      await waitFor(() => picture.currentSrc.endsWith('/' + theme + '.svg') && picture.naturalWidth === (theme === 'dark' ? 13 : 17), 'Picture did not load the app theme source.');
+      await waitFor(() => picture.currentSrc && new URL(picture.currentSrc).pathname.endsWith('/' + theme + '.svg') && picture.naturalWidth === (theme === 'dark' ? 13 : 17), 'Picture did not load the app theme source.');
       assert((getComputedStyle(document.querySelector('#doc img[alt="dark"]')).display !== 'none') === (theme === 'dark'), 'Dark fragment visibility disagrees with app theme.');
       assert((getComputedStyle(document.querySelector('#doc img[alt="light"]')).display !== 'none') === (theme === 'light'), 'Light fragment visibility disagrees with app theme.');
     }
@@ -1883,10 +1883,11 @@ await test("open-quickly-shortcut-scope-tab-pane", async () => {
       assert(document.querySelector('#picker .picker-scope').textContent === 'This repo', 'Initial scope differs.');`),
     ...key("Tab"),
     evaluate(`assert(document.activeElement.matches('#picker .picker-scope') && document.activeElement.textContent === 'This repo', 'Tab did not focus the scope switch.');`),
+    ...key("Enter"),
+    evaluate(`assert(document.querySelector('#picker .picker-scope').textContent === 'Everywhere', 'Enter on the scope button did not change scope.');`),
+    ...key("Space"),
+    evaluate(`assert(document.querySelector('#picker .picker-scope').textContent === 'This repo', 'Space on the scope button did not change scope.');`),
     ...key("Tab", ["shift"]),
-    ...key("T", ["alt"]),
-    evaluate(`assert(document.querySelector('#picker .picker-scope').textContent === 'Everywhere', 'Alt+T did not change scope.');`),
-    ...key("T", ["alt"]),
     evaluate(`const input = document.querySelector('#picker-input'); input.value = 'unique-quickly-guide'; input.dispatchEvent(new Event('input'));
       await waitFor(() => [...document.querySelectorAll('#picker-list [role=option]')].some(row => row.title === ${quote(b)}), 'Folder result missing.');`),
     ...key("Enter"),
@@ -2071,6 +2072,18 @@ await test("read-interaction-keyboard", async () => {
       const copy = document.querySelector('.copy-code');
       copy.click();
       await waitFor(() => document.querySelector('#toast').textContent === 'Copied code.', 'Clipboard success was not announced');`),
+  ]);
+});
+
+await test("read-cross-note-keyboard-heading", async () => {
+  const file = fixture("read-heading/origin.md", "# Origin\n\n[Jump](target.md#destination)\n");
+  fixture("read-heading/target.md", "# Target\n\n## Destination\n\nTarget text.\n");
+  await launch("read-cross-note-keyboard-heading", file, [
+    evaluate(`document.querySelector('#doc a').focus();`),
+    { input: { type: "keyDown", keyCode: "Enter" } },
+    { input: { type: "keyUp", keyCode: "Enter" } },
+    evaluate(`await waitFor(() => document.querySelector('#doc #user-content-destination'), 'Cross-note heading did not mount');
+      await waitFor(() => document.activeElement.id === 'user-content-destination', 'Keyboard navigation did not focus the cross-note heading');`),
   ]);
 });
 

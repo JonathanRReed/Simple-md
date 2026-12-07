@@ -1,6 +1,6 @@
 import { createPane } from "../../src/renderer/pane";
 import { applyDocumentStyle } from "../../src/renderer/document-style";
-import { openReadFind, closeOverlays } from "../../src/renderer/ui";
+import { openPicker, openReadFind, closeOverlays } from "../../src/renderer/ui";
 import { DEFAULT_SETTINGS, makeDocumentId, makePaneId, makeRevisionId } from "../../src/shared/types";
 import type { RenderedBlocks } from "../../src/shared/render-core";
 
@@ -82,6 +82,14 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
   const firstHeading = article.querySelector("h1")!.getBoundingClientRect();
   assert(firstHeading.top - scroll.getBoundingClientRect().top < 30, `Read title has an empty band above it: ${firstHeading.top - scroll.getBoundingClientRect().top}, ${article.innerHTML.slice(0, 400)}`);
 
+  openPicker("Search", [], () => {}, {
+    scope: "repo", toggleScope: () => "everywhere", search: (_query, update) => update([]),
+  });
+  const scopeEntry = document.querySelector<HTMLInputElement>("#picker-input")!.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "†", code: "KeyT", altKey: true, bubbles: true, cancelable: true }),
+  );
+  closeOverlays();
+
   pane.command("palette"); await wait();
   const picker = document.querySelector<HTMLInputElement>("#picker-input")!;
   picker.value = "rdrhd"; picker.dispatchEvent(new Event("input"));
@@ -129,6 +137,6 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
   assert(!document.querySelector<HTMLElement>("#reading-style-note")!.hidden, "Settings override explanation is missing");
   github.checked = false; settings = { ...settings, readingStyle: "editorial" }; github.dispatchEvent(new Event("change")); await wait();
   assert(!document.querySelector<HTMLInputElement>("#reading-font-size")!.disabled, "Switching style did not restore reading controls");
-  return { readFind: true, readerControls: true, deliberateEdit: true, palette: true, editorFind: true, settings: true };
+  return { scopeEntry, readFind: true, readerControls: true, deliberateEdit: true, palette: true, editorFind: true, settings: true };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

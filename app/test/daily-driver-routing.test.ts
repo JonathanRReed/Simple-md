@@ -2,8 +2,10 @@ import { expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DocumentRegistry } from "../src/main/document-registry";
 import { DocumentSession } from "../src/main/document-session";
 import { openDocumentLink } from "../src/main/document-links";
+import { TabLayout } from "../src/shared/tab-layout";
 import { makeDocumentId } from "../src/shared/types";
 
 for (const route of [false, true]) for (const newTab of [false, true]) test(`${route ? "Astro" : "file"} links preserve ${newTab ? "new-tab" : "in-place"} intent and fragment`, async () => {
@@ -39,9 +41,44 @@ test.skipIf(process.platform === "win32")("a linked alias uses the checked file 
         const session = new DocumentSession(id, file, "# Destination", intent);
         session.logicalPath = logicalPath;
         expect(session.name).toBe("alias.md");
+        expect(session.displayPath).toBe(alias);
         return true;
       },
     });
     expect(opened).toBe(true);
   } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+for (const first of ["alias", "real"]) test(`a sibling link focuses the existing tab opened through ${first}`, async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "smd-link-lookup-")));
+  const registry = new DocumentRegistry();
+  try {
+    await fs.mkdir(path.join(root, "real"));
+    await fs.symlink(path.join(root, "real"), path.join(root, "alias"), "junction");
+    const target = path.join(root, "real", "note.md");
+    await fs.writeFile(target, "# Destination");
+    const originalPath = path.join(root, first, "note.md");
+    const original = registry.create(originalPath, await fs.readFile(originalPath, "utf8"), "read");
+    const source = registry.create(path.join(root, "post.md"), "# Origin", "read");
+    const layout = new TabLayout();
+    layout.add(original.documentId);
+    layout.add(source.documentId);
+
+    const other = first === "alias" ? "real" : "alias";
+    expect(await openDocumentLink(`./${other}/note.md`, "read", true, source, {
+      external: async () => {},
+      open: async (file, intent) => {
+        expect(file).toBe(target);
+        const existing = await registry.findOpenPath(layout.state.tabs, file, await fs.realpath(file));
+        layout.add((existing ?? registry.create(file, await fs.readFile(file, "utf8"), intent)).documentId);
+        return true;
+      },
+    })).toBe(true);
+    expect(layout.active?.documentId).toBe(original.documentId);
+    expect(layout.state.tabs).toEqual([original.documentId, source.documentId]);
+    expect(original.displayPath).toBe(originalPath);
+  } finally {
+    registry.dispose();
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });

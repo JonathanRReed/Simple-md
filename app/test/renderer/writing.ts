@@ -157,6 +157,15 @@ export async function runBatch(input: { html: string; css: string }) {
   assert(!/<script|onerror|javascript:/i.test(clipboard.at(-1)!.text), "Clipboard serialization bypassed author HTML sanitization");
   assert(clipboard.at(-1)!.text.includes("<strong>bold</strong>"), "Sanitized copy lost generated Markdown");
 
+  pane.suspend();
+  const draft = "- [ ] Draft task";
+  await pane.load({ ...await core.renderBlocks(draft, null), documentId: makeDocumentId(4), paneId: makePaneId(0), revisionId: makeRevisionId(0), path: null, name: "Untitled.md", baseUrl: null, text: draft, intent: "read" });
+  const draftBox = article.querySelector<HTMLInputElement>(".task-list-item-checkbox")!;
+  draftBox.focus();
+  assert(document.activeElement === draftBox, "Untitled Read task did not accept focus");
+  pane.command("toggle-task");
+  await until(() => pane.flush().text === "- [x] Draft task", "Keyboard toggle did not edit the untitled task");
+
   // The browser File remains alive across Save, and cancellation leaves the source alone.
   pane.suspend();
   const empty = await core.renderBlocks("", null);

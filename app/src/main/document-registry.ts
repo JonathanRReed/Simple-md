@@ -1,5 +1,6 @@
 import { makeDocumentId, type DocumentId, type OpenIntent } from "../shared/types.js";
 import { DocumentSession } from "./document-session.js";
+import { matchesOpenPath } from "./open-path.js";
 
 /** Sessions being prepared coexist with the visible document until opening succeeds. */
 export class DocumentRegistry {
@@ -20,6 +21,12 @@ export class DocumentRegistry {
     return session;
   }
   get(id: DocumentId): DocumentSession | undefined { return this.sessions.get(id); }
+  async findOpenPath(tabs: readonly DocumentId[], absolute: string, canonical: string): Promise<DocumentSession | undefined> {
+    for (const id of tabs) {
+      const session = this.get(id);
+      if (session && await matchesOpenPath(session, absolute, canonical)) return session;
+    }
+  }
   /** Looks at every open file again: one stat each unless a file changed. Lost events and volumes that send none heal here. */
   revalidate(): void { for (const session of this.sessions.values()) session.revalidate(); }
   remove(id: DocumentId): void { this.sessions.get(id)?.dispose(); this.sessions.delete(id); this.removed?.(id); }

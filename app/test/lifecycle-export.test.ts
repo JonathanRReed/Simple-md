@@ -112,3 +112,23 @@ test("export starts at most four physical image reads at once", async () => {
     expect(result).toEqual(names.map(() => "data:image/png;base64,eA=="));
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
+
+test("responsive export accepts a public root only at its detected location", async () => {
+  const { rewriteExportMedia } = await import("../src/main/export-html");
+  const fs = await import("node:fs/promises");
+  const { pathToFileURL } = await import("node:url");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "smd-public-export-"));
+  try {
+    const baseUrl = pathToFileURL(path.join(dir, "docs") + path.sep).href;
+    const image = '<picture><source srcset="IMAGE 1x"><img alt="Chart"></picture>';
+    for (const [folder, expected] of [["public", "data:image/png;base64,Y2hhcnQ="], ["assets", "Image unavailable: Chart"]] as const) {
+      const location = path.join(dir, folder);
+      await fs.mkdir(location);
+      await fs.writeFile(path.join(location, "chart.png"), "chart");
+      const publicUrl = pathToFileURL(location + path.sep).href;
+      const source = image.replace("IMAGE", new URL("chart.png", publicUrl).href);
+      const result = await rewriteExportMedia(source, { baseUrl, publicUrl }, false, () => {});
+      expect(result.html).toContain(expected);
+    }
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});

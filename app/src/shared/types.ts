@@ -72,6 +72,8 @@ export interface DocPayload {
   readOnlyReason?: string;
   documentId: DocumentId;
   path: string | null;
+  /** Original spelling of a link target when path is the checked disk path. */
+  logicalPath?: string;
   name: string;
   text: string;
   blocks: RenderedBlock[];
@@ -102,6 +104,7 @@ export interface SaveResult {
   revisionId: RevisionId;
   documentId: DocumentId;
   path: string;
+  logicalPath?: string;
   name: string;
   baseUrl: string;
   text: string;

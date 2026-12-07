@@ -1,6 +1,7 @@
 import { perfMark } from "./perf.js";
 import fs from "node:fs";
 import path from "node:path";
+import { isMdxDocument } from "../shared/open-policy.js";
 import { paperSize } from "../shared/paper-size.js";
 import { BrowserWindow, app } from "electron";
 import { makeDocumentId, makePaneId, makeRevisionId, type DocPayload, type Settings } from "../shared/types.js";
@@ -18,14 +19,14 @@ export function createExportJobs(here: string, getSettings: () => Settings, rend
   const INDEX = path.join(here, "renderer", "index.html");
   async function withPrintWindow<T>(source: ExportSource, use: (w: BrowserWindow, doc: DocPayload, settings: Settings) => Promise<T>, mode = "1"): Promise<T> {
     const settings = getSettings();
-    const rendered = await renderBlocks(source.text, source.path, /\.mdx$/i.test(source.name));
+    const rendered = await renderBlocks(source.text, source.path, isMdxDocument(source));
     const doc: DocPayload = { ...rendered, documentId: source.documentId ?? makeDocumentId(0), paneId: makePaneId(0), revisionId: source.revisionId ?? makeRevisionId(0), path: source.path, name: source.name, text: source.text, intent: "read", baseUrl: null };
     const pw = new BrowserWindow({
       show: false,
       title: doc.title,
       webPreferences: { preload: path.join(here, "print-preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
-    resourcePolicy?.track(pw.webContents, () => [source.path]);
+    resourcePolicy?.track(pw.webContents, id => id === doc.documentId ? source.path : undefined);
     pw.webContents.on("will-navigate", (event) => event.preventDefault());
     pw.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     const id = pw.webContents.id;
