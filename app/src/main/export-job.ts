@@ -5,7 +5,7 @@ import { isMdxDocument } from "../shared/open-policy.js";
 import { paperSize } from "../shared/paper-size.js";
 import { BrowserWindow, app } from "electron";
 import { makeDocumentId, makePaneId, makeRevisionId, type DocPayload, type Settings } from "../shared/types.js";
-import { urlContext } from "./document-urls.js";
+import { documentAuthorizationContext } from "./document-urls.js";
 import { embedKatexFonts, rewriteExportMedia, EXPORT_LIGHT_THEME } from "./export-html.js";
 
 import type { DocumentResourcePolicy } from "./resource-policy.js";
@@ -73,7 +73,7 @@ export function createExportJobs(here: string, getSettings: () => Settings, rend
       if (!snapshot || typeof snapshot.html !== "string" || typeof snapshot.typography !== "string" || typeof snapshot.lang !== "string") {
         throw new Error("Invalid export document.");
       }
-      const context = source.path ? urlContext(path.dirname(source.path)) : {};
+      const context = documentAuthorizationContext(source.path);
       const media = await rewriteExportMedia(snapshot.html, context, settings.remoteImages);
       return { ...media, title: doc.title, typography: snapshot.typography, lang: snapshot.lang, readingStyle: settings.readingStyle };
     }, "html");

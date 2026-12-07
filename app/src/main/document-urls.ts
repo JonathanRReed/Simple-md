@@ -46,6 +46,11 @@ export function urlContext(baseDir: string | undefined, _discoverRoot = true, re
   return context;
 }
 
+/** Resolve current grants for main-process actions that use local files. */
+export function documentAuthorizationContext(file: string | null): UrlContext {
+  return urlContext(file ? path.dirname(file) : undefined, true, true);
+}
+
 /** The same roots used by the resolver, discovered without blocking an Electron request. */
 export async function resourceRoots(baseDir: string): Promise<string[]> {
   let root = baseDir;

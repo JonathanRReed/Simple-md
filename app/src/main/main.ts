@@ -30,7 +30,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { TabLayout } from "../shared/tab-layout.js";
 import { sidebarToggle } from "../shared/tab-presentation.js";
 import { documentDelta, releaseDocumentDelta } from "./document-delta.js";
-import { containedLocalFile, invalidateUrlContext, urlContext } from "./document-urls.js";
+import { containedLocalFile, invalidateUrlContext, urlContext, documentAuthorizationContext } from "./document-urls.js";
 import { unscopedDocumentResource } from "../shared/document-resource-url.js";
 import { DocumentResourcePolicy } from "./resource-policy.js";
 import fs from "node:fs";
@@ -1550,7 +1550,7 @@ function registerIpc(): void {
     const native = host.nativeContext;
     host.nativeContext = undefined;
     if (!native || JSON.stringify(input) !== JSON.stringify(native)) throw new Error("Stale context menu request.");
-    const c = await validateContext(input, urlContext(doc.path ? path.dirname(doc.path) : undefined));
+    const c = await validateContext(input, documentAuthorizationContext(doc.path));
     const heading = !c.editable && typeof fragment === "string" && fragment.length <= 8192 && /^#[^\s\u0000-\u001f\u007f]*$/.test(fragment) ? fragment : null;
     const relative = heading && doc.path ? await relativeGitPath(doc.path) : null;
     if (!host.layout.has(doc.documentId) || host.win.isDestroyed()) return null;
@@ -1571,7 +1571,7 @@ function registerIpc(): void {
           const linkPath = relative.replaceAll("\\", "/").replace(/[%#?\s]/g, character => encodeURIComponent(character));
           void clipboard.writeText(linkPath + heading);
         } : undefined,
-        reveal: url => { void containedLocalFile(url, urlContext(doc.path ? path.dirname(doc.path) : undefined)).then(file => shell.showItemInFolder(file)).catch(() => {}); },
+        reveal: url => { void containedLocalFile(url, documentAuthorizationContext(doc.path)).then(file => shell.showItemInFolder(file)).catch(() => {}); },
         lookup: () => host.win.webContents.showDefinitionForSelection(),
         share: doc.path ? () => windowScope.run(host, () => runCommand("share", doc.documentId)) : undefined,
       }));
