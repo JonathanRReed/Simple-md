@@ -46,62 +46,30 @@ async function exclusiveRename(source: string, target: string): Promise<void> {
 }
 
 const coded = (error: unknown, codes: string[]) => error instanceof Error && "code" in error && codes.includes(String(error.code));
-const sameEntry = (a: fs.Stats, b: fs.Stats | null) => !!b && a.dev === b.dev && a.ino === b.ino;
+function atomicMoveUnavailable(error: unknown): Error {
+  return Object.assign(new Error("This volume cannot move the file atomically. Save a copy and keep the original.", { cause: error }), { code: "ENOTSUP" });
+}
 
-/**
- * Moves `source` to `target` only when nothing has that name. Each way of adding the name is
- * exclusive inside the kernel, so a file another program put there is never replaced.
- */
+/** Move a live pathname in one operation. There is no safe check-then-unlink fallback. */
+export async function moveNoReplace(source: string, target: string, rename = exclusiveRename): Promise<void> {
+  try { await rename(source, target); }
+  catch (error) {
+    if (coded(error, ["NOEXCL", "EXDEV"])) throw atomicMoveUnavailable(error);
+    throw error;
+  }
+}
+
+/** Publish a completed staging file under a name that must not already exist. */
 export async function renameNoReplace(source: string, target: string, io = { exclusive: exclusiveRename, link: fs.promises.link }): Promise<void> {
   try { await io.exclusive(source, target); return; }
   catch (error) {
     if (!coded(error, ["NOEXCL"])) throw error;
   }
-  // The volume has no exclusive rename. A hard link also refuses an existing name, and it is the same file under a second name.
-  const entry = await fs.promises.lstat(source);
-  if (!entry.isFile()) throw Object.assign(new Error("This volume cannot move this item without the risk of replacing another one."), { code: "ENOTSUP" });
   try { await io.link(source, target); }
   catch (error) {
     if (!coded(error, ["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EMLINK"])) throw error;
-    return copyExclusive(source, target, entry);
+    throw Object.assign(new Error("This volume cannot create the file atomically. Choose a different destination.", { cause: error }), { code: "ENOTSUP" });
   }
-  try { await fs.promises.unlink(source); }
-  catch (error) {
-    // The file now has both names. Take back the one this call added.
-    if (sameEntry(entry, await fs.promises.lstat(target).catch(() => null))) await fs.promises.unlink(target).catch(() => {});
-    throw error;
-  }
-}
-
-/**
- * For volumes with neither an exclusive rename nor hard links: create the name exclusively and
- * write the bytes through that handle. Nothing is replaced. If another program takes the name or
- * writes to the new file meanwhile, its bytes stay and so does the source.
- */
-async function copyExclusive(source: string, target: string, entry: fs.Stats): Promise<void> {
-  const bytes = await fs.promises.readFile(source);
-  const created = await fs.promises.open(target, "wx+", entry.mode & 0o7777);
-  let identity: fs.Stats | undefined, foreign = false;
-  try {
-    identity = await created.stat();
-    await created.writeFile(bytes);
-    await created.utimes(entry.atime, entry.mtime);
-    await created.sync();
-    const check = Buffer.alloc(bytes.length + 1);
-    let total = 0;
-    while (total < check.length) {
-      const { bytesRead } = await created.read(check, total, check.length - total, total);
-      if (!bytesRead) break;
-      total += bytesRead;
-    }
-    foreign = !check.subarray(0, total).equals(bytes) || !sameEntry(identity, await fs.promises.lstat(target).catch(() => null));
-    if (foreign) throw Object.assign(new Error("The destination changed while it was being written."), { code: "EEXIST" });
-    // A rename would have carried tags and other attributes along. Losing them must not fail the move.
-    if (process.platform === "darwin") await copyMetadata(source, target).catch(() => {});
-    await fs.promises.unlink(source);
-  } catch (error) {
-    // Remove only the file this call created, and only while it holds nothing but this call's bytes.
-    if (identity && !foreign && sameEntry(identity, await fs.promises.lstat(target).catch(() => null))) await fs.promises.unlink(target).catch(() => {});
-    throw error;
-  } finally { await created.close().catch(() => {}); }
+  // The complete file is already public. A cleanup error must leave that name alone.
+  await fs.promises.unlink(source).catch(error => console.error("simplemd: could not remove staging file", error));
 }
