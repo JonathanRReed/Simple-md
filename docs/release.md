@@ -38,3 +38,7 @@ The app does not upload document contents. Its default remote-image setting can 
 Release tooling accepts stable `X.Y.Z` versions, including stable 0.x versions. It rejects prerelease suffixes, and the updater ignores prereleases. The plan's separate preview-release channel remains an owner decision. Homebrew and winget files are templates until generated, validated and published by the owner.
 
 Historical qualification reports under `docs/reports/` and native preview evidence folders record their original candidates. Some raw receipts and worktree paths exist only in local archives. The [Quick Look archive record](../app/native/quicklook/SPIKE.md) identifies its retained reports and archive manifest. Those reports do not qualify a new release or reproduce every check from a public clone.
+
+Packaged SimpleMD disables Electron's Node mode, Node options environment variables, and command-line inspector flags. Electron loads the app from its ASAR archive. macOS and Windows packages also validate the embedded ASAR integrity hash. The desktop workflow reads the final fuse settings and runs the ASAR worker smoke.
+
+Use `bun run pack --no-sign` from `app/` to build a macOS directory package for fuse and archive inspection. It uses the installed Electron distribution and skips signing and dependency rebuilds. Use the regular packaging command to produce a launchable macOS bundle.

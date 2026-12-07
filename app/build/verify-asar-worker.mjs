@@ -6,6 +6,8 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { appDir } from "./native.mjs";
+import { verifyElectronFuses } from "./electron-fuses.mjs";
+import { readPlist } from "./quicklook.mjs";
 
 const require = createRequire(import.meta.url);
 const asar = require("@electron/asar");
@@ -16,6 +18,19 @@ const electronDir = path.dirname(require.resolve("electron/package.json"));
 const electron = process.argv[3] ? path.resolve(process.argv[3]) : path.join(electronDir, "dist", fs.readFileSync(path.join(electronDir, "path.txt"), "utf8").trim());
 assert(fs.existsSync(electron), "Electron is missing. Install project dependencies before running this smoke.");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const bundle = path.resolve(archive, "../..");
+const packagedElectron = process.platform === "darwin" ? path.dirname(bundle) : path.join(bundle,
+  process.platform === "win32" ? "SimpleMD.exe" : "simplemd-app");
+const fuses = await verifyElectronFuses(packagedElectron, process.platform);
+if (process.platform === "darwin") {
+  const integrity = readPlist(path.join(bundle, "Info.plist")).ElectronAsarIntegrity?.["Resources/app.asar"];
+  assert.deepEqual(integrity, { algorithm: "SHA256", hash: hash(asar.getRawHeader(archive).headerString) },
+    "Missing or incorrect packaged ASAR header integrity");
+}
+const cli = path.join(path.dirname(archive), "native", process.platform === "win32" ? "simplemd.exe" : "simplemd");
+const cliHelp = spawnSync(cli, ["--help"], { encoding: "utf8", timeout: 5000 });
+assert.equal(cliHelp.status, 0, cliHelp.error?.message ?? cliHelp.stderr);
+assert.match(cliHelp.stdout, /Usage: simplemd/);
 const beforeHash = hash(fs.readFileSync(archive));
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "simple-md-asar-worker-"));
 const entries = ["dist/main.mjs", "dist/main-app.mjs", "dist/render-worker.mjs"];
@@ -108,7 +123,7 @@ const result = spawnSync(electron, [...sandbox, root], { env, encoding: "utf8", 
 fs.writeFileSync(path.join(root, "electron.log"), `${result.stdout ?? ""}\n${result.stderr ?? ""}`);
 const receipt = {
   archive, archiveSha256: beforeHash, archiveUnchanged: hash(fs.readFileSync(archive)) === beforeHash,
-  inputs, chunks: chunks.length, chunksMatchDist, electron, exitCode: result.status, signal: result.signal,
+  inputs, chunks: chunks.length, chunksMatchDist, fuses, packagedCli: cli, electron, exitCode: result.status, signal: result.signal,
   spawnError: result.error?.message, runtime: fs.existsSync(resultFile) ? JSON.parse(fs.readFileSync(resultFile, "utf8")) : null,
 };
 fs.writeFileSync(path.join(root, "receipt.json"), JSON.stringify(receipt, null, 2));

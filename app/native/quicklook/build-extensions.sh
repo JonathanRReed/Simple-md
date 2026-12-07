@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 1 || $# -gt 4 ]]; then
-    echo "Usage: $0 new-output-directory [signing-identity-or--] [app-version] [bundle-version]" >&2
+    echo "Usage: $0 new-output-directory [signing-identity-or--|none] [app-version] [bundle-version]" >&2
     exit 2
 fi
 source_dir="$(cd "$(dirname "$0")" && pwd)"
@@ -47,6 +47,7 @@ for kind in Preview Thumbnail; do
     done
     xcrun lipo -create "$scratch/$kind-arm64" "$scratch/$kind-x86_64" \
         -output "$extension/Contents/MacOS/SimpleMDQL$kind"
+    if [[ "$identity" == none ]]; then continue; fi
     timestamp=(--timestamp=none)
     if [[ "$identity" != - ]]; then timestamp=(--timestamp); fi
     codesign --force --sign "$identity" --options runtime "${timestamp[@]}" \

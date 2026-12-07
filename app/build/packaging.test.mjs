@@ -33,6 +33,24 @@ describe("host-only packaging", () => {
       expect(unsignedConfig(plan).extraResources[0]).toEqual({ from: plan.binary, to: `native/${plan.executable}` });
     });
   }
+  test("local and release packages use the required Electron fuses", () => {
+    for (const [platform, arch, host] of [
+      ["darwin", "arm64", "aarch64-apple-darwin"],
+      ["win32", "x64", "x86_64-pc-windows-msvc"],
+      ["linux", "x64", "x86_64-unknown-linux-gnu"],
+    ]) {
+      const plan = nativePlan(host, platform, arch);
+      const expected = {
+        runAsNode: false,
+        enableNodeOptionsEnvironmentVariable: false,
+        enableNodeCliInspectArguments: false,
+        enableEmbeddedAsarIntegrityValidation: platform !== "linux",
+        onlyLoadAppFromAsar: true,
+      };
+      expect(unsignedConfig(plan).electronFuses).toEqual(expected);
+      expect(releaseConfig(plan, "release").electronFuses).toEqual(expected);
+    }
+  });
   test("rejects mismatched toolchains and unsupported architectures", () => {
     expect(() => nativePlan("x86_64-apple-darwin", "darwin", "arm64")).toThrow("does not match");
     expect(() => nativePlan("i686-pc-windows-msvc", "win32", "ia32")).toThrow("does not match");
