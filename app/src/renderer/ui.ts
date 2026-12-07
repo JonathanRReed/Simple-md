@@ -307,18 +307,26 @@ let cancelClosedSearch: (() => void) | undefined;
 const findOption = (id: string) => $(id).getAttribute("aria-pressed") === "true";
 const findKey = (query: string) => JSON.stringify([query, findOption("find-case"), findOption("find-regex")]);
 
-function searchRead(scope: HTMLElement, query: string, done: (matches: ReadMatch[]) => void, failed: (message: string) => void): (() => void) | undefined {
+function searchRead(scope: HTMLElement, query: string, done: (matches: ReadMatch[]) => void, failed: (message: string) => void, cancelOnUpdate = false): (() => void) | undefined {
   const matchCase = findOption("find-case");
   if (!query || !findOption("find-regex")) {
     done(readSearchMatches(scope, query, matchCase));
     return;
   }
   const controller = new AbortController();
+  // The open bar owns its own observer so it can start a fresh search after a render.
+  const observer = cancelOnUpdate ? new MutationObserver(() => controller.abort()) : undefined;
+  observer?.observe(scope, { subtree: true, childList: true, characterData: true });
+  const current = () => {
+    const changed = observer?.takeRecords().length;
+    observer?.disconnect();
+    return !changed && !controller.signal.aborted && scope.isConnected;
+  };
   void readRegexMatches(scope, query, matchCase, controller.signal).then(
-    matches => { if (!controller.signal.aborted) done(matches); },
-    error => { if (!controller.signal.aborted) failed(String(error.message)); },
+    matches => { if (current()) done(matches); },
+    error => { if (current()) failed(String(error.message)); },
   );
-  return () => controller.abort();
+  return () => { observer?.disconnect(); controller.abort(); };
 }
 
 export function moveReadFind(scope: HTMLElement, backwards: boolean, documentId: number): void {
@@ -335,7 +343,7 @@ export function moveReadFind(scope: HTMLElement, backwards: boolean, documentId:
     lastMatch = { scope, documentId, key, match };
     CSS.highlights.set("read-current", new Highlight(match.range));
     revealReadMatch(scope, match.range);
-  }, toast);
+  }, toast, true);
 }
 export const isFindOpen = () => findOpen;
 

@@ -2329,6 +2329,37 @@ await test("read-find-options", async () => {
   ]);
 });
 
+await test("read-find-closed-render", async () => {
+  const name = "read-find-closed-render";
+  const file = fixture(name + "/note.md", "# Search\n\nA needle.\n");
+  await launch(name, file, [
+    evaluate(`window.simplemd.command('find');
+      await waitFor(() => !document.querySelector('#findbar').hidden, 'Read Find did not open');
+      const input = document.querySelector('#find-input');
+      input.value = 'needle'; input.dispatchEvent(new Event('input'));
+      document.querySelector('#find-regex').click();
+      await waitFor(() => document.querySelector('#find-count').textContent === '1 of 1', 'Regex fixture did not match');
+      document.querySelector('#find-close').click();
+      const OriginalWorker = window.Worker;
+      let reply;
+      window.Worker = class {
+        postMessage({ text }) {
+          const group = text.findIndex(line => line.includes('needle'));
+          reply = () => this.onmessage({ data: { matches: [[group, text[group].indexOf('needle'), 6]] } });
+        }
+        terminate() {}
+      };
+      try {
+        window.simplemd.command('find-next');
+        await waitFor(() => reply, 'Find Next did not start its worker');
+        document.querySelector('#doc').replaceChildren(document.createTextNode('Updated document'));
+        reply();
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        assert(!CSS.highlights.get('read-current')?.size, 'Closed Find highlighted a detached range');
+      } finally { window.Worker = OriginalWorker; }`),
+  ]);
+});
+
 await test("read-cross-note-keyboard-heading", async () => {
   const file = fixture("read-heading/origin.md", "# Origin\n\n[Jump](target.md#destination)\n");
   fixture("read-heading/target.md", "# Target\n\n## Destination\n\nTarget text.\n");
