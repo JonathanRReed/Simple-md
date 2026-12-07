@@ -202,6 +202,21 @@ export async function runBatch(input: { text: string; table: string; rendered: R
   const clipboardHTML = safeMarkup(copiedHTML);
   const clipboardFormatted = !!formatted.html && safeMarkup(formatted.html)
     && formatted.text.includes("Local note Remote note Heading Local alt") && formatted.text.includes("Picture alt");
+  const inline = [...article.querySelectorAll("em")].find(node => node.textContent === "chosen and extra")!;
+  const partial = document.createRange();
+  partial.setStart(inline.firstChild!, 0);
+  partial.setEnd(inline.firstChild!, 7);
+  selection.addRange(partial);
+  pane.command("copy-html"); await pause();
+  const selectedHTML = clipboard.at(-1)!.text;
+  pane.command("copy-formatted"); await pause();
+  const selectedFormatted = clipboard.at(-1)!;
+  pane.command("copy-markdown"); await pause();
+  const exactRichSelection = selectedHTML.includes("<strong><em>chosen </em></strong>")
+    && !/prefix|extra|suffix|Before|after/.test(selectedHTML)
+    && selectedFormatted.html === selectedHTML && selectedFormatted.text === "chosen "
+    && clipboard.at(-1)!.text.includes("Before **prefix *chosen and extra* suffix** after.");
+  selection.removeAllRanges();
   const details = article.querySelector("details")!;
   const mathHeading = details.querySelector("h2")!;
   const jump = [...article.querySelectorAll("a")].find(anchor => anchor.textContent === "Jump to math")!;
@@ -285,6 +300,6 @@ export async function runBatch(input: { text: string; table: string; rendered: R
     await pause();
   }
   const liveDestination = footerLabel() === "next.md";
-  return { footnotePreview, missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, rememberedMatch, retainedTabFocus, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, tableTSV, liveTable, codeLayout, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor, headingCopy, outlineCopy, outlineTextEntry, imagePlaceholders, themedNotices, mathFailure, diagramFailure, relativeDestination, remoteDestination, restoredDestination, splitDestination, liveDestination };
+  return { footnotePreview, missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, rememberedMatch, retainedTabFocus, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, tableTSV, liveTable, codeLayout, exactRichSelection, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor, headingCopy, outlineCopy, outlineTextEntry, imagePlaceholders, themedNotices, mathFailure, diagramFailure, relativeDestination, remoteDestination, restoredDestination, splitDestination, liveDestination };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

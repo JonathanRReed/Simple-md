@@ -3,7 +3,7 @@ import { FRAGMENT_PREFIX } from "../shared/sanitizer-policy.js";
 import { commandDefinition, commandAccelerator, shortcutHint } from "../shared/commands.js";
 import type { BlockCommand } from "./block-commands.js";
 import type { TableCommand } from "./table-source.js";
-import { selectedSource, selectedReadProse, selectedRenderedBlocks, stripClipboardFileUrls } from "./read-selection.js";
+import { cloneReadSelection, selectedSource, selectedReadProse, selectedReadRange, stripClipboardFileUrls } from "./read-selection.js";
 import { createProseCounter } from "./prose-counter.js";
 import { bindFootnotePreview } from "./footnote-preview.js";
 import { showReadImage } from "./read-image-view.js";
@@ -1522,23 +1522,32 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   }
   async function copyAs(command: "copy-markdown" | "copy-html" | "copy-formatted"): Promise<void> {
     const id = pane.documentId, revision = doc.revisionId;
-    const selection = pane.view === "edit" ? pane.editor?.sourceSelection() : undefined;
     const text = currentText();
-    const source = pane.view === "edit" ? selection && selection.from !== selection.to ? text.slice(selection.from, selection.to) : text : selectedSource(docEl, text, window.getSelection());
-    if (command === "copy-markdown") { await simplemd.writeClipboard(source); return; }
-    const holder = document.createElement("div");
-    const renderedSelection = pane.view === "read" && pane.mountedReadText === text ? selectedRenderedBlocks(docEl, window.getSelection()) : null;
-    if (renderedSelection) holder.append(renderedSelection);
-    else {
-      const blocks = await simplemd.renderClipboard(source, id, revision);
-      if (disposed || id !== pane.documentId || revision !== doc.revisionId) return;
-      // Use the document renderer's sanitized author-HTML path, including inert MDX.
-      for (const block of blocks) {
-        const node = document.createElement("div");
-        mountRenderedHtml(node, block, settings.remoteImages, pane.documentId);
-        holder.append(node);
-      }
+    const selection = window.getSelection();
+    const scope = pane.view === "read" ? docEl : pane.mode === "split" ? previewEl : undefined;
+    const renderedRange = scope && selectedReadRange(scope, selection);
+    if (command !== "copy-markdown" && scope && renderedRange) {
+      return copyRenderedClipboard(command, cloneReadSelection(scope, renderedRange), true);
     }
+    const sourceSelection = pane.view === "edit" && !renderedRange ? pane.editor?.sourceSelection() : undefined;
+    const source = scope && (pane.view === "read" || renderedRange) ? selectedSource(scope, text, selection)
+      : sourceSelection && sourceSelection.from !== sourceSelection.to ? text.slice(sourceSelection.from, sourceSelection.to) : text;
+    if (command === "copy-markdown") { await simplemd.writeClipboard(source); return; }
+    const fragment = document.createDocumentFragment();
+    const blocks = await simplemd.renderClipboard(source, id, revision);
+    if (disposed || id !== pane.documentId || revision !== doc.revisionId) return;
+    // Use the document renderer's sanitized author-HTML path, including inert MDX.
+    for (const block of blocks) {
+      const node = document.createElement("div");
+      mountRenderedHtml(node, block, settings.remoteImages, pane.documentId);
+      fragment.append(node);
+    }
+    await copyRenderedClipboard(command, fragment, false);
+  }
+
+  async function copyRenderedClipboard(command: "copy-html" | "copy-formatted", fragment: DocumentFragment, selected: boolean): Promise<void> {
+    const holder = document.createElement("div");
+    holder.append(fragment);
     for (const wrapper of holder.querySelectorAll("smd-table-scroll")) wrapper.replaceWith(...wrapper.childNodes);
     for (const status of holder.querySelectorAll("[data-reader-image-status], [data-reader-math-status]")) status.remove();
     for (const image of holder.querySelectorAll<HTMLImageElement>("img[data-reader-image-error]")) {
@@ -1557,11 +1566,18 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const html = holder.innerHTML;
     if (command === "copy-html") await simplemd.writeClipboard(html);
     else {
-      for (const cell of holder.querySelectorAll("td,th")) cell.append(document.createTextNode("\t"));
       for (const line of holder.querySelectorAll("br")) line.replaceWith(document.createTextNode("\n"));
       for (const image of holder.querySelectorAll("img")) image.replaceWith(document.createTextNode(image.alt));
+      // Keep actual boundary whitespace. The structural separators added below are only for between selected text.
+      const end = selected ? document.createTreeWalker(holder, NodeFilter.SHOW_TEXT).lastChild() : null;
+      for (const cell of holder.querySelectorAll("td,th")) cell.append(document.createTextNode("\t"));
       for (const block of holder.querySelectorAll("p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,tr,hr")) block.append(document.createTextNode("\n"));
-      await simplemd.writeClipboard(holder.textContent?.trim() ?? "", html);
+      if (end) {
+        const plain = document.createRange();
+        plain.setStart(holder, 0);
+        plain.setEnd(end, end.textContent?.length ?? 0);
+        await simplemd.writeClipboard(plain.toString(), html);
+      } else await simplemd.writeClipboard(holder.textContent?.trim() ?? "", html);
     }
   }
 

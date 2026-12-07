@@ -7,7 +7,7 @@ test("Read history, Find and code copy survive interaction with a mounted docume
   const columns = Array.from({ length: 12 }, (_, i) => `HeadingColumn${i + 1}`);
   const wide = [columns, columns.map(() => "---"), columns.map(name => `Value${name}`)].map(row => `| ${row.join(" | ")} |`).join("\n");
   const table = wide + "\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n";
-  const text = "# Start\n\nA note[^one].\n\n[^one]: The footnote has **plain preview text**.\n\n[Missing](#not-a-heading) [Destination](#destination)\n\nneedle first\n\n"
+  const text = "# Start\n\nA note[^one].\n\n[^one]: The footnote has **plain preview text**.\n\n[Missing](#not-a-heading) [Destination](#destination)\n\nneedle first\n\nBefore **prefix *chosen and extra* suffix** after.\n\n"
     + "A paragraph about reading. ".repeat(180)
     + "\n\n# Destination\n\nneedle second\n\n```js\nconst value = 42;\n\n```\n\n"
     + "A paragraph about reading. ".repeat(180) + "\n\n" + table
@@ -20,5 +20,5 @@ test("Read history, Find and code copy survive interaction with a mounted docume
     css: await Bun.file(path.join(import.meta.dir, "../src/renderer/style.css")).text(),
   });
   expect(result).toEqual({ footnotePreview: true, missing: true, forward: true, match: "3 of 3", scrollChanges: 0, focus: true, copied: true, denied: true,
-    closedNext: true, closedPrevious: true, rememberedMatch: true, retainedTabFocus: true, softBreak: true, hardBoundaries: true, horizontal: true, tableOverflow: [0, 0, 0, 0, 0, 0], tableRegion: true, tableKeyboard: true, tableTSV: true, liveTable: true, codeLayout: true, clipboardHTML: true, clipboardFormatted: true, disclosed: true, keyboardAnchor: true, mathAnchor: true, headingCopy: true, outlineCopy: true, outlineTextEntry: true, imagePlaceholders: true, themedNotices: true, mathFailure: true, diagramFailure: true, relativeDestination: true, remoteDestination: true, restoredDestination: true, splitDestination: true, liveDestination: true });
+    closedNext: true, closedPrevious: true, rememberedMatch: true, retainedTabFocus: true, softBreak: true, hardBoundaries: true, horizontal: true, tableOverflow: [0, 0, 0, 0, 0, 0], tableRegion: true, tableKeyboard: true, tableTSV: true, liveTable: true, codeLayout: true, exactRichSelection: true, clipboardHTML: true, clipboardFormatted: true, disclosed: true, keyboardAnchor: true, mathAnchor: true, headingCopy: true, outlineCopy: true, outlineTextEntry: true, imagePlaceholders: true, themedNotices: true, mathFailure: true, diagramFailure: true, relativeDestination: true, remoteDestination: true, restoredDestination: true, splitDestination: true, liveDestination: true });
 }, 60_000);

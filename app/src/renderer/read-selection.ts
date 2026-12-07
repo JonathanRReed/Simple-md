@@ -24,14 +24,20 @@ export function selectedSource(root: HTMLElement, text: string, selection: Selec
   return ranges.length ? ranges.map(range => text.slice(range.from, range.to)).join("") : text;
 }
 
-/** Count the actual selected prose, including partial blocks, from the rendered parser output. */
-export function selectedReadProse(root: HTMLElement, selection: Selection | null): string | undefined {
+export function selectedReadRange(root: HTMLElement, selection: Selection | null): Range | undefined {
   if (!selection || selection.isCollapsed || !selection.rangeCount) return undefined;
   const range = selection.getRangeAt(0).cloneRange();
   if (!range.intersectsNode(root)) return undefined;
   const bounds = document.createRange(); bounds.selectNodeContents(root);
   if (range.compareBoundaryPoints(Range.START_TO_START, bounds) < 0) range.setStart(root, 0);
   if (range.compareBoundaryPoints(Range.END_TO_END, bounds) > 0) range.setEnd(root, root.childNodes.length);
+  return range.collapsed ? undefined : range;
+}
+
+/** Count the actual selected prose, including partial blocks, from the rendered parser output. */
+export function selectedReadProse(root: HTMLElement, selection: Selection | null): string | undefined {
+  const range = selectedReadRange(root, selection);
+  if (!range) return undefined;
   const excluded = "pre,.frontmatter,.mdx-label,.mdx-expression,script,style";
   const parent = range.commonAncestorContainer instanceof Element ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement;
   if (parent?.closest(excluded)) return "";
@@ -42,14 +48,17 @@ export function selectedReadProse(root: HTMLElement, selection: Selection | null
   return fragment.textContent ?? "";
 }
 
-/** Reuse rendered blocks so reference links, footnotes and MDX retain document context. */
-export function selectedRenderedBlocks(root: HTMLElement, selection: Selection | null): DocumentFragment | null {
-  if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
-  const range = selection.getRangeAt(0);
-  const blocks = [...root.querySelectorAll<HTMLElement>(":scope > [data-source-start]")].filter(block => range.intersectsNode(block));
-  if (!blocks.length) return null;
-  const fragment = document.createDocumentFragment();
-  for (const block of blocks) fragment.append(block.cloneNode(true));
+/** Clone the precise boundaries, including inline ancestors shared by both ends. */
+export function cloneReadSelection(root: HTMLElement, range: Range): DocumentFragment {
+  const fragment = range.cloneContents();
+  let ancestor = range.commonAncestorContainer;
+  if (!(ancestor instanceof Element)) ancestor = ancestor.parentElement!;
+  while (ancestor !== root) {
+    const wrapper = ancestor.cloneNode(false);
+    wrapper.appendChild(fragment);
+    fragment.append(wrapper);
+    ancestor = ancestor.parentElement!;
+  }
   for (const control of fragment.querySelectorAll("button")) control.remove();
   return fragment;
 }
