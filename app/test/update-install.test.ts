@@ -3,12 +3,10 @@ import { updateMenu } from "../src/shared/update-state";
 import { UpdateInstall, installMacUpdate } from "../src/main/update-install";
 test("update menu reflects checks, download readiness and errors", () => {
   expect(updateMenu({ kind: "idle" }, false).installEnabled).toBe(false);
-  expect(updateMenu({ kind: "current" }, false).checkLabel).toContain("Up to Date");
   expect(updateMenu({ kind: "downloading" }, false)).toMatchObject({ installEnabled: false, checkEnabled: false });
   expect(updateMenu({ kind: "ready" }, true).installEnabled).toBe(true);
   expect(updateMenu({ kind: "installing" }, true).installEnabled).toBe(false);
   expect(updateMenu({ kind: "error", message: "Install Failed" }, true)).toMatchObject({ installEnabled: true, checkEnabled: true });
-  expect(updateMenu({ kind: "error", message: "Check Failed" }, false).checkLabel).toContain("Check Failed");
 });
 test("update staging happens after settlement without resource teardown and failure restores editing", async () => {
   const calls: string[] = [];

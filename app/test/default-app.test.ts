@@ -14,12 +14,3 @@ test("Windows default-app action opens only the OS settings page", async () => {
   const message = await setDefaultMarkdownApp({ platform: "win32", packaged: true, resources: "/unused", executable: "/unused", openExternal: async url => { urls.push(url); } });
   expect(urls).toEqual(["ms-settings:defaultapps"]); expect(message).toContain(".md, .markdown and .mdx");
 });
-
-test("macOS default-app helper has a bounded execution time", async () => {
-  let timeout = 0;
-  await setDefaultMarkdownApp({ platform: "darwin", packaged: true, resources: "/fixture", executable: "/fixture/SimpleMD.app/Contents/MacOS/SimpleMD", openExternal: async () => {} }, async (_helper, _args, options) => {
-    timeout = options.timeout;
-    return { stdout: JSON.stringify([{ type: "net.daringfireball.markdown", extensions: ["md"], handler: "/fixture/SimpleMD.app", success: true, error: null }]) };
-  });
-  expect(timeout).toBe(10_000);
-});

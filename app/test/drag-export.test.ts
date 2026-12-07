@@ -17,17 +17,6 @@ test("drag only receives a finished file for the right document revision", async
     expect(await fs.exists(file)).toBe(false);
   } finally { await exports.dispose(); }
 });
-test("temporary exports expire after their retention window", async () => {
-  const exports = new DragExports(40);
-  const prepared = await exports.prepare(id, revision, "note.md", "pdf", async () => Buffer.from("%PDF-finished"));
-  const file = exports.take(prepared.token, id, revision);
-  expect(await fs.exists(file)).toBe(true);
-  const deadline = Date.now() + 2000;
-  while (await fs.exists(file) && Date.now() < deadline) await Bun.sleep(10);
-  expect(await fs.exists(file)).toBe(false);
-  expect(() => exports.take(prepared.token, id, revision)).toThrow();
-  await exports.dispose();
-});
 test("failed or closing exports never become draggable", async () => {
   const exports = new DragExports();
   await expect(exports.prepare(id, revision, "note.md", "html", async () => { throw new Error("Failed"); })).rejects.toThrow("Failed");

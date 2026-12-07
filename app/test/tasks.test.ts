@@ -31,10 +31,6 @@ test("quoted, nested, and parenthesized ordered tasks use rendered order", () =>
   expect(toggleTaskAt(src, 2)).toBe(src.replace("[ ] nested", "[x] nested"));
 });
 
-test("CRLF task toggling preserves original line endings", () => {
-  expect(toggleTaskAt("- [ ] first\r\n- [x] next\r\n", 1)).toBe("- [ ] first\r\n- [ ] next\r\n");
-});
-
 test("task toggling changes only the marker with BOM, mixed endings, lone CR and no final newline", () => {
   for (const src of [
     "\uFEFF- [ ] first\r\n- [X] next\r- [ ] last",

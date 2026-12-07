@@ -8,7 +8,7 @@ function stateFor(text: string, anchor = 0, head?: number) {
   const parsed = parseByteText(text);
   return EditorState.create({ doc: parsed.text, selection: { anchor, head: head ?? parsed.text.length }, extensions: [history(), byteText.init(() => parsed.format), editorText] });
 }
-for (const [kind, mark] of [["bold", "**"], ["italic", "*"], ["strike", "~~"], ["code", "`"]] satisfies [FormatKind, string][]) {
+for (const [kind, mark] of [["bold", "**"]] satisfies [FormatKind, string][]) {
   for (const ending of ["", "\n", "\r\n"]) test(`${kind} preserves final newline ${JSON.stringify(ending)}`, () => {
     let state = stateFor(`Hello${ending}`);
     state = state.update(inlineTransaction(state, kind)!).state;

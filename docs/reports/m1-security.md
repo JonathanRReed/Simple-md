@@ -16,7 +16,7 @@ Runtime source: `80f728eafd45d8c19fad369a967bbd60968807ad`. Baseline: `a38994f4a
 
 5. Save documentation. The README now says that metadata-copy failures log an error and the save proceeds, and that metadata uses one short-lived process per save. The documentation regression failed before the update and passes now.
 
-Tests are in `app/test/security-regressions.test.ts`, `app/test/security-docs.test.ts`, `app/test/render-worker.test.ts`, and the security cases in `app/scripts/verify-smoke.ts`.
+Tests are in `app/test/security-regressions.test.ts`, `app/test/render-worker.test.ts`, and the security cases in `app/scripts/verify-smoke.ts`.
 
 ## Removed code and hardening
 

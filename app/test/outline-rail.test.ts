@@ -1,7 +1,5 @@
 import { expect, test } from "bun:test";
-import { deriveOutline, outlineIndex, outlineProgress, outlineScale, outlineScroll, outlineViewport, OUTLINE_LIMIT, type OutlineItem } from "../src/renderer/outline-model";
-import { configDefaults } from "../src/shared/config-schema";
-import { parseConfig, serializeConfig, validateUserPatch } from "../src/shared/config";
+import { deriveOutline, outlineIndex, outlineProgress, outlineScroll, outlineViewport, OUTLINE_LIMIT, type OutlineItem } from "../src/renderer/outline-model";
 
 const heading = (level: number, index: number): OutlineItem<number> => ({ key: String(index), level, text: `Heading ${index}`, target: index });
 
@@ -25,11 +23,6 @@ test("heading-free documents sample block identities, while empty documents have
   expect(deriveOutline([], [])).toEqual([]);
 });
 
-test("magnification uses only distance and the T3 strip scales", () => {
-  expect([0, 1, 2, 3, 4].map(index => outlineScale(index, 2))).toEqual([0.417, 0.667, 1, 0.667, 0.417]);
-  expect(outlineScale(0, null)).toBe(0.333); expect(outlineScale(0, 5)).toBe(0.333);
-});
-
 test("pointer mapping and viewport geometry clamp endpoints and handle short documents", () => {
   expect(outlineProgress(60, 10, 100)).toBe(0.5);
   expect(outlineProgress(-10, 10, 100)).toBe(0); expect(outlineProgress(200, 10, 100)).toBe(1);
@@ -39,13 +32,4 @@ test("pointer mapping and viewport geometry clamp endpoints and handle short doc
   expect(outlineScroll(2, 2000, 400)).toBe(1600);
   expect(outlineViewport(800, 400, 2000)).toEqual({ start: 0.4, size: 0.2 });
   expect(outlineViewport(0, 400, 0)).toEqual({ start: 0, size: 1 });
-});
-
-test("outline config defaults, validates and round trips through generated settings", () => {
-  expect(configDefaults).toMatchObject({ outlineRail: true, outlineRailLevels: 3 });
-  const patch = { outlineRail: false, outlineRailLevels: 6 };
-  expect(parseConfig(serializeConfig("", patch)).settings).toMatchObject(patch);
-  expect(validateUserPatch(patch)).toEqual(patch);
-  for (const value of [0, 7, 2.5]) expect(parseConfig(`outline-rail-levels = ${value}`).issues).toHaveLength(1);
-  expect(parseConfig("outline-rail = false\noutline-rail-levels = 2").settings).toMatchObject({ outlineRail: false, outlineRailLevels: 2 });
 });

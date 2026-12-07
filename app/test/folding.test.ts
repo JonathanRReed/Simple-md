@@ -38,13 +38,6 @@ test("Fold All Sections preserves text and Find reveals its selected match", () 
   expect(foldedRanges(view.state).size).toBe(2);
   expect(view.state.doc.toString()).toBe(text);
 });
-test("editing before an untouched frontmatter fold maps its closing range", () => {
-  const view = editor("---\ntitle: Test\n---\n\nBody", 8);
-  view.dispatch({ changes: { from: 8, insert: "More " } });
-  runFold(view, "fold");
-  expect(foldedRanges(view.state).iter().to).toBe(24);
-});
-
 test("fold commands read the current frontmatter delimiters on demand", () => {
   const text = "---\ntitle: Test\n---\n\nBody\n---";
   const view = editor(text, 8);

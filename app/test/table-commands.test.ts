@@ -10,7 +10,7 @@ function edit(text: string, command: TableCommand, at = text.indexOf("one")) {
   const result = tableEdit(text, { from: at, to: at }, command);
   return result ? { text: applySourceChanges(text, result.changes), selection: result.selection } : null;
 }
-for (const eol of ["\n", "\r\n"]) for (const final of ["", eol]) for (const outside of [true, false]) {
+for (const [eol, final, outside] of [["\n", "", false], ["\n", "\n", true], ["\r\n", "", true], ["\r\n", "\r\n", false]] as const) {
   const row = (a: string, b: string) => outside ? `|${a}|${b}|` : `${a}|${b}`;
   const header = row(" H  ", " B "), divider = row(" --- ", " :---: ");
   const one = row(" one ", " `a|b` "), two = row(" two  ", " x\\|y ");

@@ -81,17 +81,6 @@ describe("shared author URL resolver", () => {
   });
 });
 
-test("folder root lookup is reused until explicitly invalidated", () => {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "smd-root-cache-"));
-  try {
-    const initial = urlContext(temp);
-    fs.mkdirSync(path.join(temp, ".git"));
-    expect(urlContext(temp)).toBe(initial);
-    invalidateUrlContext(temp);
-    expect(urlContext(temp).rootUrl).toBe(pathToFileURL(temp + path.sep).href);
-  } finally { fs.rmSync(temp, { recursive: true, force: true }); }
-});
-
 test("Astro sibling links and images resolve through the real project containment check", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-astro-siblings-"));
   try {

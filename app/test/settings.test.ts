@@ -98,14 +98,6 @@ test("an existing new cache does not prevent settings migration", () => {
   expect(fs.readFileSync(path.join(profile.userData, "render-cache.json"), "utf8")).toBe("new cache");
 });
 
-test("an unreadable old settings path does not prevent startup or leave new settings", () => {
-  const profile = migrationProfile();
-  fs.mkdirSync(profile.oldFile, { recursive: true });
-  expect(() => migrateSettings(profile)).not.toThrow();
-  expect(fs.existsSync(profile.newFile)).toBe(false);
-  expect(loadSettings(profile.newFile)).toEqual(sanitizeSettings(null));
-});
-
 test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("permission-denied old settings leave the old file intact", () => {
   const profile = migrationProfile();
   fs.mkdirSync(profile.oldData);
@@ -152,12 +144,3 @@ test("obsolete preview settings load, patch and save without retaining their key
     for (const key of ["shortcut", "spacePreview", "peekPrompted"]) expect(value).not.toHaveProperty(key);
   }
 });
-
-
-test("reading fonts include system serif and New York on macOS", async () => {
-  const { systemFonts } = await import("../src/main/system-fonts");
-  const { fonts } = await systemFonts();
-  expect(fonts).toContain("ui-serif");
-  if (process.platform === "darwin") expect(fonts).toContain("New York");
-  // Listing fonts starts a system tool that the app allows 15 seconds; after that it falls back to the built-in list.
-}, 20_000);

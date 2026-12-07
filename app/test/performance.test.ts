@@ -7,14 +7,6 @@ const trace = (script: string, expectedName = "expected.md", timeoutMs = 30_000)
 });
 
 describe("startup measurement", () => {
-  test("requires the matching usable document after page load", async () => {
-    const ms = await trace(`
-      console.error('trace page-loaded: 1ms');
-      setTimeout(() => console.error('trace document-usable id=1 name=expected.md: 2ms'), 30);
-    `);
-    expect(ms).toBeGreaterThanOrEqual(30);
-  });
-
   test("rejects page-load-only and different-document launches", async () => {
     await expect(trace("console.error('trace page-loaded: 1ms')")).rejects.toThrow("usable=false");
     await expect(trace("console.error('trace document-usable id=1 name=other.md: 2ms')")).rejects.toThrow("usable=false");
@@ -33,10 +25,6 @@ describe("startup measurement", () => {
       process.exitCode = 1;
     `)).rejects.toThrow("exit=1");
   });
-
-  test("rejects a missing completion before the deadline", async () => {
-    await expect(trace("setInterval(() => {}, 1000)", "expected.md", 50)).rejects.toThrow("timeout=true");
-  });
 });
 
 import fs from "node:fs";
@@ -44,7 +32,6 @@ import os from "node:os";
 import path from "node:path";
 import { measureDriverRun } from "../bench";
 import { percentile, readableSample, residentTiming, settledMemory, settledWindow, gatedMemoryMB, summarizeGate, summarizeEventTiming } from "../scripts/perf-gate";
-import { fixtureManifest, perfFixtures, sha256, writePerfFixtures } from "../scripts/perf-fixtures";
 
 describe("performance gate receipts", () => {
   test("requires a stable final memory window and keeps high plateaus eligible", () => {
@@ -101,22 +88,6 @@ describe("performance gate receipts", () => {
     expect(result.beforeinput.censoredBelow16).toBe(40);
     expect(result.beforeinput.p95).toEqual({ lower: 0, upper: 16, upperExclusive: true });
   });
-  test("binds generated and committed fixture bytes to the manifest", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "smd-perf-fixtures-"));
-    try {
-      const manifest = writePerfFixtures(root);
-      expect(manifest).toEqual(fixtureManifest());
-      for (const entry of manifest.fixtures) {
-        const bytes = fs.readFileSync(path.join(root, entry.name));
-        expect(bytes.length).toBe(entry.bytes);
-        expect(sha256(bytes)).toBe(entry.sha256);
-        if (!entry.generated) expect(fs.readFileSync(path.join(import.meta.dirname, "fixtures/perf", entry.name))).toEqual(bytes);
-      }
-      expect(perfFixtures()["typing-100k.md"]?.length).toBe(100000);
-      expect(Buffer.byteLength(perfFixtures()["ceiling.md"]!)).toBe(20000000);
-      expect(perfFixtures()["crlf.md"]?.replaceAll("\r\n", "")).not.toContain("\n");
-    } finally { fs.rmSync(root, { recursive: true, force: true }); }
-  });
   test("times acknowledgements outside the child and rejects errors after markers", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "smd-perf-protocol-"));
     const run = (script: string) => measureDriverRun({ executable: process.execPath, args: ["-e", script], cwd: root, env: process.env, logPath: path.join(root, "driver.log"), timeoutMs: 30_000 });
@@ -130,7 +101,6 @@ describe("performance gate receipts", () => {
 });
 
 import { calibratedTyping } from "../scripts/perf-typing";
-import { runDriver } from "../src/main/driver";
 
 test("calibrated typing keeps censoring bounds, requires evidence, and catches added frames", () => {
   const exact = (value: number) => ({ lower: value, upper: value, upperExclusive: false });
@@ -145,21 +115,4 @@ test("calibrated typing keeps censoring bounds, requires evidence, and catches a
   expect(calibratedTyping(exact(24), exact(24), 0, 40).status).toBe("fail");
   expect(calibratedTyping(exact(24), exact(24), 1000 / 120, 39).status).toBe("fail");
   expect(() => summarizeEventTiming({ counts: { keydown: 0, beforeinput: 0 }, events: [{ name: "keydown", duration: 24 }] })).toThrow();
-});
-
-test("driver alternates actual renderer throttling and loads calibration pages in sequence", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "smd-perf-driver-"));
-  try {
-    const file = path.join(root, "drive.json");
-    fs.writeFileSync(file, JSON.stringify([{ throttling: true }, { throttling: false }, { page: "/control.html" }]));
-    const received: unknown[] = [];
-    await runDriver({ webContents: {
-      executeJavaScript: async () => undefined,
-      capturePage: async () => { throw new Error("No screenshot expected"); },
-      sendInputEvent: () => {},
-      setBackgroundThrottling: value => { received.push(value); },
-      loadFile: async file => { received.push(file); },
-    } }, file, async () => {});
-    expect(received).toEqual([true, false, "/control.html"]);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

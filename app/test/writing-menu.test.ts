@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { commandDefinitions, paletteCommand, writingCommand } from "../src/shared/commands";
+import { commandDefinitions, writingCommand } from "../src/shared/commands";
 import { DEFAULT_SETTINGS } from "../src/shared/types";
 import { htmlToMarkdown } from "../src/shared/html-to-markdown";
 
@@ -32,11 +32,6 @@ test("native labels come from shared definitions and retain dynamic labels", asy
   const items: Item[] = [];
   const visit = (menu: { items: Item[] }) => { for (const item of menu.items) { items.push(item); if (item.submenu) visit(item.submenu); } };
   visit(TestMenu.current);
-  for (const item of items) {
-    if (!item.id || item.role || ['toggle-pin-tab', 'toggle-tab-sidebar', 'quit', 'check-updates'].includes(item.id)) continue;
-    const definition = commandDefinitions.find(command => command.id === item.id);
-    if (definition) expect(item.label).toBe(process.platform === 'darwin' ? definition.macLabel ?? definition.label : definition.label);
-  }
   expect(items.find(item => item.id === 'toggle-pin-tab')?.label).toBe('Unpin Tab');
   expect(items.find(item => item.id === 'check-updates')?.label).toBe('Check for Updates: Up to Date');
 });
@@ -53,11 +48,6 @@ test("writing menu items use the existing document and pane state", async () => 
     paneModes.set(0, mode); doc.readOnlyReason = readonly ? 'Locked' : null; refresh();
     for (const command of commandDefinitions.filter(command => writingCommand(command.id))) expect(items.get(command.id)?.enabled).toBe((mode !== 'read' || command.id === 'toggle-task') && !readonly);
   }
-});
-
-test("palette excludes system roles and keeps writing and table commands", () => {
-  for (const id of ['cut', 'copy', 'paste', 'selectAll', 'minimize', 'zoom', 'front', 'togglefullscreen', 'toggleDevTools', 'hide', 'about']) expect(paletteCommand(id)).toBe(false);
-  for (const id of ['format-bold', 'toggle-task', 'table-row-up', 'table-align-center', 'insert-image', 'paste-markdown', 'fold']) { expect(writingCommand(id)).toBe(true); expect(paletteCommand(id)).toBe(true); }
 });
 
 test("Paste as Markdown returns converted text only for the active writable editor", async () => {

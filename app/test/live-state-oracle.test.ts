@@ -11,9 +11,12 @@ test("Live invalidation matches full recomputation through edits and selections 
     const browser = Reflect.get(globalThis, "CorpusBrowser") as { runBatch(fixtures: string[]): Promise<unknown> };
     const fixtures = await Promise.all(["small.md", "math.md", "fences.md", "astro.mdx"].map(name => Bun.file(path.join(import.meta.dir, "fixtures/perf", name)).text()));
     fixtures.push('![Logo][logo]\n\n| Link |\n| --- |\n| [Site][site] |\n\n[logo]: ./logo.png\n[site]: https://example.test\n\nBefore <code>$x$</code> after\n\n$`x^2`$ and $$y^2$$\n\nEnd');
+    fixtures.push('---\ntitle: Test\n---\n\n# Heading\n\n![image](./x.png)\n\n| A | B |\n|---|---|\n| x | y |\n\n- [ ] **Task**\n- item $x$\n\n$$\nx\n\ny\n$$\n\n~~~ts\nlet x = 1;\n~~~\n\n<Card>\n\n**MDX** $x$\n\n</Card>\n');
+    fixtures.push('<figure>\n\n<img src="x.png">\n\n<figcaption>Caption</figcaption>\n\n</figure>\n\nOutside <img src="y.png"> text\n');
+    fixtures.push(Array.from({ length: 60 }, (_, i) => `- Item ${i} **bold** $x$\n  - [ ] Nested ${i}\n`).join(""));
     expect(await browser.runBatch(fixtures)).toEqual({ comparisons: fixtures.length * 450 + 1, failures: [] });
   } finally {
     if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow); else Reflect.deleteProperty(globalThis, "window");
     if (previousBrowser) Object.defineProperty(globalThis, "CorpusBrowser", previousBrowser); else Reflect.deleteProperty(globalThis, "CorpusBrowser");
   }
-});
+}, 30_000);

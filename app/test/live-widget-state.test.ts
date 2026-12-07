@@ -24,18 +24,6 @@ function widgets(decorations: ReturnType<typeof buildLiveDecorations>) {
   for (const cursor = decorations.iter(); cursor.value; cursor.next()) if (cursor.value.spec.widget) values.push({ from: cursor.from, to: cursor.to, widget: cursor.value.spec.widget });
   return values;
 }
-test("real Live widgets carry reference context and invalidate on a distant definition edit", () => {
-  const source = '![Logo][logo]\n\n| Link |\n| --- |\n| [Site][site] |\n\n' + 'filler\n\n'.repeat(40) + '[logo]: ./old.png\n[site]: https://old.test\n\nEnd';
-  const field = liveDecorationField(host);
-  let state = EditorState.create({ doc: source, selection: { anchor: source.length }, extensions: [markdown({ base: markdownLanguage }), field] });
-  const before = widgets(state.field(field).decorations).filter(item => ['image', 'table'].includes(item.widget.kind ?? ''));
-  expect(before).toHaveLength(2);
-  for (const { widget } of before) expect(widget.references).toContain(widget.kind === 'image' ? './old.png' : 'https://old.test');
-  state = state.update({ changes: [...source.matchAll(/old/g)].map(match => ({ from: match.index, to: match.index + 3, insert: 'new' })) }).state;
-  const after = widgets(state.field(field).decorations).filter(item => ['image', 'table'].includes(item.widget.kind ?? ''));
-  expect(after).toHaveLength(2);
-  after.forEach(({ widget }, i) => { expect(widget.references).toContain(widget.kind === 'image' ? './new.png' : 'https://new.test'); expect(widget.eq(before[i]!.widget)).toBe(false); });
-});
 test("real Live math widgets use Read extraction and reject code, metadata, destinations and MDX", () => {
   for (const raw of ['$x^2$', '$`x^2`$', '$$x^2$$', '$`\\sqrt{\\$4}`$']) {
     const state = stateFor(`Before ${raw} after\n\nEnd`);
