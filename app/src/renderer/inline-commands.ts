@@ -23,10 +23,16 @@ export function inlineTransaction(state: EditorState, kind: FormatKind): Transac
     const run = (source: string, char: string, end: boolean) => { let n = 0; while (n < source.length && source[end ? source.length - 1 - n : n] === char) n++; return n; };
     if (kind === "code") {
       // A code span is closed by a run of the same length, so the fence must be longer than any run inside.
-      const outside = Math.min(run(state.sliceDoc(Math.max(0, from - 8), from), "`", true), run(state.sliceDoc(to, to + 8), "`", false));
+      const pad = text.startsWith("`") || text.endsWith("`") || text.length > 1 && text.startsWith(" ") && text.endsWith(" ") && text.trim() ? " " : "";
+      const left = state.sliceDoc(state.doc.lineAt(from).from, from);
+      const right = state.sliceDoc(to, state.doc.lineAt(to).to);
+      const padding = pad && left.endsWith(pad) && right.startsWith(pad) ? 1 : 0;
+      const opening = run(left.slice(0, left.length - padding), "`", true);
+      const closing = run(right.slice(padding), "`", false);
       const longest = (source: string) => Math.max(0, ...[...source.matchAll(/`+/g)].map(match => match[0].length));
       const runs = (source: string, length: number) => [...source.matchAll(/`+/g)].some(match => match[0].length === length);
-      if (outside && run(state.sliceDoc(Math.max(0, from - 8), from), "`", true) === run(state.sliceDoc(to, to + 8), "`", false) && !runs(text, outside)) {
+      if (opening && opening === closing && !runs(text, opening)) {
+        const outside = opening + padding;
         return { changes: [{ from: from - outside, to: from }, { from: to, to: to + outside }], range: EditorSelection.range(from - outside, to - outside) };
       }
       const wrapped = Math.min(run(text, "`", false), run(text, "`", true));
@@ -34,7 +40,6 @@ export function inlineTransaction(state: EditorState, kind: FormatKind): Transac
         return { changes: [{ from, to: from + wrapped }, { from: to - wrapped, to }], range: EditorSelection.range(from, to - wrapped * 2) };
       }
       const fence = "`".repeat(longest(text) + 1);
-      const pad = text.startsWith("`") || text.endsWith("`") || text.length > 1 && text.startsWith(" ") && text.endsWith(" ") && text.trim() ? " " : "";
       return { changes: [{ from, insert: fence + pad }, { from: to, insert: pad + fence }], range: EditorSelection.range(from + fence.length + pad.length, to + fence.length + pad.length) };
     }
     const mark = marks[kind], len = mark.length;
