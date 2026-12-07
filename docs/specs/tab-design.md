@@ -72,7 +72,7 @@ Rendered tables offer Copy Table as TSV from the native context menu and Command
 
 Footnote references preview a short excerpt on hover and keyboard focus. Escape closes the preview. Activation still jumps to the footnote.
 
-The pane footer shows the destination of the link under the pointer or keyboard focus, including the link under the Live caret. Local paths are relative to the document.
+Bare links preserve encoded equals in queries. Complete equations can contain escaped dollar signs and paired emphasis characters. The pane footer shows the destination of the link under the pointer or keyboard focus, including the link under the Live caret. Local paths are relative to the document.
 
 The active filename or tab carries a secondary-text Edited label. Split headers keep it beside their filename. The sidebar search placeholder uses opaque secondary text in both appearances.
 

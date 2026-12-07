@@ -8,7 +8,7 @@ Open a Markdown file through File > Open, a file association, or the command lin
 
 Wide tables in Read, the Side by side preview, and Live scroll inside the table. Tab to the table's scroll region and use the arrow keys. Tab to the Copy button above a code block to copy its code. Read and Side by side show which images are missing or blocked, along with their alt text. If math or a diagram fails to render, Tab to its Copy Source button to copy the source.
 
-The renderer supports Shiki code highlighting, KaTeX math, Mermaid-compatible diagrams through Pele, task lists, footnotes, GitHub alerts, and frontmatter. Author HTML is sanitized. Markdown and MDX are editable. JSX components and expressions never execute.
+The renderer supports Shiki code highlighting, KaTeX math, Mermaid-compatible diagrams through Pele, task lists, footnotes, GitHub alerts, and frontmatter. Bare links preserve encoded equals in query strings. Equations containing escaped dollar signs preserve paired emphasis characters. Author HTML is sanitized. Markdown and MDX are editable. JSX components and expressions never execute.
 
 Settings opens from the toolbar, app menu, or Command/Control+,. It controls appearance, editing defaults, text size, autosave, Vim, spellcheck, and login behavior. Changes apply immediately and persist. If the config watch fails, SimpleMD checks for external edits while it restores the watch. Old preview and shortcut settings are ignored on load and removed on the next save.
 
