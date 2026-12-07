@@ -6,27 +6,15 @@ import { resourceDocumentId } from "../shared/document-resource-url.js";
 import type { DocumentId } from "../shared/types.js";
 import { isInsideFolder, resourceRoots } from "./document-urls.js";
 
-const ROOT_TTL_MS = 2_000;
-const MAX_CACHED_PATHS = 512;
-
-interface Roots {
-  expires: number;
-  folders: Promise<string[]>;
-  allowed: Map<string, Promise<boolean>>;
-}
-
-interface ResourceWindow {
-  documentPath: (id: DocumentId) => string | null | undefined;
-  roots: Map<string, Roots>;
-}
+type DocumentPath = (id: DocumentId) => string | null | undefined;
 
 export class DocumentResourcePolicy {
-  private readonly windows = new Map<number, ResourceWindow>();
+  private readonly windows = new Map<number, DocumentPath>();
   constructor(private readonly rendererDirectory: string, private readonly remoteImages: () => boolean) {}
 
-  track(contents: WebContents, documentPath: ResourceWindow["documentPath"]): void {
+  track(contents: WebContents, documentPath: DocumentPath): void {
     const id = contents.id;
-    this.windows.set(id, { documentPath, roots: new Map() });
+    this.windows.set(id, documentPath);
     contents.once("destroyed", () => this.windows.delete(id));
   }
 
@@ -39,31 +27,20 @@ export class DocumentResourcePolicy {
     });
   }
 
-  private async local(value: string, owner: ResourceWindow): Promise<{ cancel?: boolean; redirectURL?: string }> {
+  private async local(value: string, owner: DocumentPath): Promise<{ cancel?: boolean; redirectURL?: string }> {
     const url = new URL(value);
     const original = fileURLToPath(url);
     if (isInsideFolder(this.rendererDirectory, original)) return {};
     const id = resourceDocumentId(url);
-    const documentPath = id === undefined ? null : owner.documentPath(id);
+    const documentPath = id === undefined ? null : owner(id);
     if (id === undefined || !documentPath) return { cancel: true };
-    const directory = path.dirname(documentPath);
-    let roots = owner.roots.get(directory);
-    if (!roots || Date.now() >= roots.expires) {
-      roots = { expires: Date.now() + ROOT_TTL_MS, folders: resourceRoots(directory), allowed: new Map() };
-      if (owner.roots.size >= 2 && !owner.roots.has(directory)) owner.roots.delete(owner.roots.keys().next().value!);
-      owner.roots.set(directory, roots);
-    }
-    // Repeat realpath for each request so retargeting a symlink cannot reuse a cached grant.
     const file = await realpath(original);
-    let allowed = roots.allowed.get(file);
-    if (!allowed) {
-      allowed = roots.folders.then(folders => folders.some(folder => isInsideFolder(folder, file)));
-      if (roots.allowed.size >= MAX_CACHED_PATHS) roots.allowed.delete(roots.allowed.keys().next().value!);
-      roots.allowed.set(file, allowed);
-    }
-    if (!await allowed || !(await lstat(file)).isFile() || owner.documentPath(id) !== documentPath) return { cancel: true };
+    if (!(await lstat(file)).isFile()) return { cancel: true };
+    // Discover grants after resolving the request so a cached project root cannot outlive a change on disk.
+    const roots = await resourceRoots(path.dirname(documentPath));
+    if (owner(id) !== documentPath || !roots.some(folder => isInsideFolder(folder, file))) return { cancel: true };
     if (file === original) return {};
-    // Chromium must open the path that passed containment, including on a cache hit.
+    // Chromium must open the path that passed containment.
     const canonical = pathToFileURL(file);
     canonical.search = url.search;
     canonical.hash = url.hash;
