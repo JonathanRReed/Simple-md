@@ -3,6 +3,8 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { urlContext } from "../../src/main/document-urls";
 import { DEFAULT_SETTINGS } from "../../src/shared/types";
 import { createRenderCore } from "../../src/shared/render-core";
 
@@ -102,4 +104,32 @@ test("export uses a linked document's target extension even when the tab name di
   await jobs.withPrintWindow({ path: "/notes/note.mdx", name: "alias.md", text }, async (_window, doc) => {
     expect(doc.mdx?.error).toBeDefined();
   });
+});
+
+test("HTML export embeds project media using current roots", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "smd-current-export-root-")));
+  const docs = path.join(root, "docs");
+  const pixel = path.join(root, "pixel.png");
+  const savedHtml = PrintWindow.snapshotHtml;
+  const now = Date.now;
+  try {
+    await fs.mkdir(docs);
+    await fs.mkdir(path.join(root, "renderer"));
+    await fs.writeFile(path.join(root, "renderer/style.css"), "");
+    await fs.writeFile(path.join(root, "renderer/katex.min.css"), "");
+    const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+    await fs.writeFile(pixel, Buffer.from(image, "base64"));
+    Date.now = () => 1000;
+    expect(urlContext(docs).rootUrl).toBeUndefined();
+    await fs.mkdir(path.join(root, ".git"));
+    PrintWindow.snapshotHtml = `<img src="${pathToFileURL(pixel).href}" alt="Pixel">`;
+    const core = createRenderCore();
+    const jobs = createExportJobs(root, () => DEFAULT_SETTINGS, (text, file, mdx) => core.renderBlocks(text, file, false, mdx));
+    const html = await jobs.makeHtml({ path: path.join(docs, "post.md"), name: "post.md", text: "# Post" });
+    expect(html).toContain(`src="data:image/png;base64,${image}"`);
+  } finally {
+    PrintWindow.snapshotHtml = savedHtml;
+    Date.now = now;
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });

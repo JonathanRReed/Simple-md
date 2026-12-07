@@ -62,8 +62,9 @@ export function githubMath(md: MarkdownIt): void {
     macros: {},
   });
   md.core.ruler.before("linkify", "github_escaped_dollar_math", (state) => {
-    const literal = (token: Token) => token.type === "text" || token.type === "text_special";
-    const sourceOf = (token: Token) => token.type === "text_special" ? token.markup : token.content;
+    const emphasis = (token: Token) => /^(?:em|strong|s)_(?:open|close)$/.test(token.type);
+    const literal = (token: Token) => token.type === "text" || token.type === "text_special" || emphasis(token);
+    const sourceOf = (token: Token) => token.type === "text" ? token.content : token.markup;
     for (const block of state.tokens) {
       if (!block.children || !block.content.includes("\\$")) continue;
       const result: Token[] = [];
@@ -74,8 +75,15 @@ export function githubMath(md: MarkdownIt): void {
         if (codeDepth || !literal(token)) { result.push(token); i++; continue; }
         // The inline parser has already split links, code and HTML out of this text run.
         const parts: string[] = [];
-        let end = i;
-        while (end < block.children.length && literal(block.children[end]!)) parts.push(sourceOf(block.children[end++]!));
+        const markers: { at: number; nesting: number }[] = [];
+        let end = i, length = 0;
+        while (end < block.children.length && literal(block.children[end]!)) {
+          const part = block.children[end++]!;
+          const source = sourceOf(part);
+          if (part.nesting) markers.push({ at: length, nesting: part.nesting });
+          parts.push(source);
+          length += source.length;
+        }
         const raw = parts.join("");
         let read = 0, tokenStart = 0;
         const advance = (to: number, keep: boolean) => {
@@ -96,15 +104,25 @@ export function githubMath(md: MarkdownIt): void {
           }
         };
         const pattern = /(?<![\\\w$])\$(?![\s$`])(?<tex>(?:[^\\$\n]|\\[^\n])+?)(?<!\s)\$(?![\w$])/g;
+        let markerIndex = 0;
         for (const match of raw.matchAll(pattern)) {
           const source = match.groups!.tex!;
           if (!source.includes("\\$")) continue;
+          const to = match.index + match[0].length;
+          // An equation may contain complete emphasis pairs. Leave any pair that crosses its boundary intact.
+          while (markers[markerIndex] && markers[markerIndex]!.at < match.index) markerIndex++;
+          let depth = 0, balanced = true;
+          while (markers[markerIndex] && markers[markerIndex]!.at < to) {
+            depth += markers[markerIndex++]!.nesting;
+            if (depth < 0) balanced = false;
+          }
+          if (!balanced || depth !== 0) continue;
           advance(match.index, true);
           const math = new state.Token("math_inline", "math", 0);
           math.content = source;
           math.markup = match[0];
           result.push(math);
-          advance(match.index + match[0].length, false);
+          advance(to, false);
         }
         advance(raw.length, true);
         i = end;

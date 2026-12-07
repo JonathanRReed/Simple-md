@@ -180,6 +180,9 @@ export async function runBatch(input: { text: string; table: string; rendered: R
   tables[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "C", metaKey: true, shiftKey: true, bubbles: true, cancelable: true }));
   const tableTSV = document.activeElement === tables[1] && writes.length === tableWrites + 1 && writes.at(-1) === "A\tB\n1\t2 continued";
   tableCell.replaceChildren("2");
+  tables[2]!.focus({ preventScroll: true });
+  tables[2]!.dispatchEvent(new KeyboardEvent("keydown", { key: "C", metaKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+  const spannedTSV = writes.at(-1);
   const selection = window.getSelection()!;
   selection.selectAllChildren(article);
   pane.command("copy-html");
@@ -300,6 +303,6 @@ export async function runBatch(input: { text: string; table: string; rendered: R
     await pause();
   }
   const liveDestination = footerLabel() === "next.md";
-  return { footnotePreview, missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, rememberedMatch, retainedTabFocus, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, tableTSV, liveTable, codeLayout, exactRichSelection, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor, headingCopy, outlineCopy, outlineTextEntry, imagePlaceholders, themedNotices, mathFailure, diagramFailure, relativeDestination, remoteDestination, restoredDestination, splitDestination, liveDestination };
+  return { footnotePreview, missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, rememberedMatch, retainedTabFocus, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, tableTSV, spannedTSV, liveTable, codeLayout, exactRichSelection, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor, headingCopy, outlineCopy, outlineTextEntry, imagePlaceholders, themedNotices, mathFailure, diagramFailure, relativeDestination, remoteDestination, restoredDestination, splitDestination, liveDestination };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

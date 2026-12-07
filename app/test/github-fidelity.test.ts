@@ -94,6 +94,14 @@ test("plain-delimited TeX preserves escaped currency symbols", async () => {
   expect(await html(String.raw`<code>$\sqrt{\$4}$</code>`)).toContain("<code>$\\sqrt{$4}$</code>");
 });
 
+test("escaped-dollar math keeps paired emphasis delimiters as TeX", async () => {
+  const result = await html(String.raw`$\text{*sample* and **bold**} + \$4$ with *literal emphasis*`);
+  expect(result).toContain(String.raw`encoding="application/x-tex">\text{*sample* and **bold**} + \$4</annotation>`);
+  expect(result).toContain("with <em>literal emphasis</em>");
+  const crossing = await html(String.raw`$x *y + \$4$ z*`);
+  expect(crossing).toContain(String.raw`$x <em>y + $4$ z</em>`);
+});
+
 test("escaped-dollar math cannot consume a Markdown link or code span", async () => {
   const link = await html(String.raw`[$5](https://example.com/?price=\$5)$`);
   expect(link).toContain('<a href="https://example.com/?price=$5">$5</a>$');
@@ -115,6 +123,9 @@ test("an encoded equals sign stays in a bare URL query", async () => {
     const result = await html(`See https://example.com/?a${entity}1&amp;b=2&quot; now.`);
     expect(result).toContain('<a href="https://example.com/?a=1&amp;b=2">https://example.com/?a=1&amp;b=2</a>&quot; now.');
   }
+  expect(await html("https://example.com/?value&#61;")).toContain('<a href="https://example.com/?value=">https://example.com/?value=</a>');
+  expect(await html("https://example.com/?value&#61;&#x3D;1&quot; now")).toContain('<a href="https://example.com/?value==1">https://example.com/?value==1</a>&quot; now');
+  expect(await html("https://example.com/?value&#61;&amp;other&equals;")).toContain('<a href="https://example.com/?value=&amp;other=">');
   expect(await html("https://example.com&#61; text")).toContain('<a href="https://example.com">https://example.com</a>= text');
 });
 

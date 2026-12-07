@@ -307,18 +307,26 @@ let cancelClosedSearch: (() => void) | undefined;
 const findOption = (id: string) => $(id).getAttribute("aria-pressed") === "true";
 const findKey = (query: string) => JSON.stringify([query, findOption("find-case"), findOption("find-regex")]);
 
-function searchRead(scope: HTMLElement, query: string, done: (matches: ReadMatch[]) => void, failed: (message: string) => void): (() => void) | undefined {
+function searchRead(scope: HTMLElement, query: string, done: (matches: ReadMatch[], highlights?: Highlight) => void, failed: (message: string) => void, cancelOnUpdate = false): (() => void) | undefined {
   const matchCase = findOption("find-case");
   if (!query || !findOption("find-regex")) {
     done(readSearchMatches(scope, query, matchCase));
     return;
   }
   const controller = new AbortController();
+  // The open bar owns its own observer so it can start a fresh search after a render.
+  const observer = cancelOnUpdate ? new MutationObserver(() => controller.abort()) : undefined;
+  observer?.observe(scope, { subtree: true, childList: true, characterData: true });
+  const current = () => {
+    const changed = observer?.takeRecords().length;
+    observer?.disconnect();
+    return !changed && !controller.signal.aborted && scope.isConnected;
+  };
   void readRegexMatches(scope, query, matchCase, controller.signal).then(
-    matches => { if (!controller.signal.aborted) done(matches); },
-    error => { if (!controller.signal.aborted) failed(String(error.message)); },
+    ({ matches, highlights }) => { if (current()) done(matches, highlights); },
+    error => { if (current()) failed(String(error.message)); },
   );
-  return () => controller.abort();
+  return () => { observer?.disconnect(); controller.abort(); };
 }
 
 export function moveReadFind(scope: HTMLElement, backwards: boolean, documentId: number): void {
@@ -335,7 +343,7 @@ export function moveReadFind(scope: HTMLElement, backwards: boolean, documentId:
     lastMatch = { scope, documentId, key, match };
     CSS.highlights.set("read-current", new Highlight(match.range));
     revealReadMatch(scope, match.range);
-  }, toast);
+  }, toast, true);
 }
 export const isFindOpen = () => findOpen;
 
@@ -367,16 +375,20 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "",
   const closeButton = $("find-close");
   if (text) input.value = text;
   let matches: ReadMatch[] = [];
+  let highlights = new Highlight();
   let refreshFrame = 0;
   let current = 0;
   let cancelSearch: (() => void) | undefined;
   findOpen = true;
   bar.hidden = false;
 
+  function setMatches(found: ReadMatch[], prepared?: Highlight): void {
+    matches = found;
+    highlights = prepared ?? new Highlight();
+    if (!prepared) for (const match of found) highlights.add(match.range);
+  }
   function paint(scroll = true, status?: string): void {
-    const all = new Highlight();
-    for (const match of matches) all.add(match.range);
-    CSS.highlights.set("read-matches", all);
+    CSS.highlights.set("read-matches", highlights);
     const match = matches[current];
     CSS.highlights.set("read-current", new Highlight(...(match ? [match.range] : [])));
     count.textContent = status ?? `${match ? current + 1 : 0} of ${matches.length}`;
@@ -390,19 +402,19 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "",
     cancelSearch?.();
     input.removeAttribute("aria-invalid");
     if (input.value && findOption("find-regex")) {
-      if (reset) { matches = []; paint(false); }
+      if (reset) { setMatches([]); paint(false); }
       count.textContent = "Searching…";
       previous.disabled = next.disabled = true;
     }
-    cancelSearch = searchRead(scope, input.value, found => {
+    cancelSearch = searchRead(scope, input.value, (found, prepared) => {
       cancelSearch = undefined;
-      matches = found;
+      setMatches(found, prepared);
       const index = readMatchIndex(matches, remembered);
       current = index >= 0 ? index : reset ? 0 : Math.min(current, Math.max(0, matches.length - 1));
       paint(reset && index < 0);
     }, message => {
       cancelSearch = undefined;
-      matches = [];
+      setMatches([]);
       input.setAttribute("aria-invalid", "true");
       paint(false, message);
     });

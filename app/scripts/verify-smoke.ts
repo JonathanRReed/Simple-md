@@ -563,6 +563,33 @@ await test("document-resource-modes", async () => {
   assert.equal(fs.readFileSync(file, "utf8"), source);
 });
 
+if (process.platform !== "win32") await test("document-resource-document-alias", async () => {
+  const name = "document-resource-document-alias";
+  const file = fixture(name + "/project/docs/note.md", "# Alias target\n\nLiteral { brace.\n\n![Pixel](/images/pixel.png)\n");
+  fixture(name + "/project/astro.config.mjs", "");
+  fs.writeFileSync(fixture(name + "/project/public/images/pixel.png", ""), png);
+  const alias = fixture(name + "/aliases/alias.mdx", "");
+  fs.unlinkSync(alias);
+  fs.symlinkSync(path.dirname(file), path.join(path.dirname(alias), "docs"));
+  fs.symlinkSync("docs/note.md", alias);
+  const check = evaluate(`await waitFor(() => document.querySelector('#doc h1')?.textContent === 'Alias target', 'Alias content did not mount');
+    assert(!document.querySelector('#doc .mdx-error'), 'Alias used the wrong parser');
+    assert(document.documentElement.dataset.documentPath === ${quote(alias)}, 'Alias opening changed the display path');
+    await waitFor(() => document.querySelector('#doc img[alt="Pixel"]')?.naturalWidth === 1, 'Alias lost its project image');`);
+  await launch(name, alias, [
+    check,
+    evaluate(`assert(await window.simplemd.openPath(${quote(file)}), 'Opening the target failed');
+      assert(document.querySelectorAll('[role=tab]').length === 1, 'Target opened a second tab');
+      assert(document.documentElement.dataset.documentPath === ${quote(alias)}, 'Target open changed the display path');`),
+  ]);
+  const requested = fixture(name + "/requested.md", "# Requested\n");
+  await launch(name + "-pin", requested, [
+    evaluate(`await waitFor(() => [...document.querySelectorAll('[role=tab]')].some(tab => tab.title === ${quote(alias)}), 'Alias pin did not restore');
+      [...document.querySelectorAll('[role=tab]')].find(tab => tab.title === ${quote(alias)}).click();`),
+    check,
+  ], "read", undefined, 0, "source", { prepare: profile => fs.writeFileSync(path.join(profile, "settings.json"), JSON.stringify({ pinnedPaths: [alias] })) });
+});
+
 await test("document-resource-remote", async () => {
   const name = "document-resource-remote";
   const hits = new Set<string>();
@@ -1707,6 +1734,30 @@ await test("r2-chrome-first-autosave-close", async () => {
   assert.equal(fs.readFileSync(file, "utf8"), note, "Guarded first edit overwrote the file");
 });
 
+if (process.platform !== "win32") await test("tabs-pinned-alias-relaunch", async () => {
+  const name = "tabs-pinned-alias-relaunch";
+  const file = fixture(name + "/target.md", "# Pin target\n");
+  const alias = path.join(path.dirname(file), "my-pin.md");
+  fs.symlinkSync(file, alias);
+  await launch(name, alias, [{ nativeMenu: ["View", "Pin Tab"] }, { menuQuit: true }]);
+  const state = fs.readFileSync(path.join(root, name, "profile/settings.json"), "utf8");
+  assert.deepEqual(JSON.parse(state).pinnedPaths, [alias], "Pin saved the target spelling.");
+  const prepare = (profile: string) => fs.writeFileSync(path.join(profile, "settings.json"), state);
+  await launch(name, "", [
+    evaluate(`await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(alias)}, 'Pin did not restore its alias');
+      assert(document.querySelector('[role=tab]').dataset.pinned === 'true', 'Alias restored as an ordinary tab');`),
+  ], "read", undefined, 0, "source", { prepare });
+  await launch(name, file, [
+    evaluate(`await waitFor(() => document.querySelector('[role=tab]').dataset.pinned === 'true', 'Canonical open did not inherit the pin');
+      assert(document.querySelectorAll('[role=tab]').length === 1, 'Alias and target restored as two tabs');
+      assert(document.documentElement.dataset.documentPath === ${quote(file)}, 'Pinned alias replaced the requested spelling');`),
+    { nativeMenu: ["View", "Unpin Tab"] },
+    evaluate(`await waitFor(() => document.querySelector('[role=tab]').dataset.pinned === 'false', 'Unpin left the canonical alias pinned');`),
+    { menuQuit: true },
+  ], "read", undefined, 0, "source", { prepare });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, name, "profile/settings.json"), "utf8")).pinnedPaths, []);
+});
+
 await test("tabs-pinned-relaunch", async () => {
   const name = "tabs-pinned-relaunch", a = fixture(name + "/a.md", note), b = fixture(name + "/b.md", "# B\n"), c = fixture(name + "/missing.md", "# Missing\n");
   await launch(name, a, [
@@ -1853,11 +1904,20 @@ await test("tab-sidebar-native-actions-and-live-windows", async () => {
     { selectWindow: c },
     evaluate(`await waitFor(() => document.querySelector('#tabs').getAttribute('aria-orientation') === 'horizontal', 'Top style did not apply to every window');
       await window.simplemd.setSettings({ tabStyle: 'sidebar', sidebarCollapsed: false });
-      await window.simplemd.openPath(${quote(b)});
-      await waitFor(() => document.querySelectorAll('[role=tab]').length === 2, 'Middle click fixture did not open');`),
-    { input: { type: "mouseDown", x: 80, y: 88, button: "middle", clickCount: 1 } },
-    { input: { type: "mouseUp", x: 80, y: 88, button: "middle", clickCount: 1 } },
-    evaluate(`await waitFor(() => document.querySelectorAll('[role=tab]').length === 1, 'Native middle click did not close sidebar row');`),
+      assert(await window.simplemd.openPath(${quote(b)}), 'Middle click fixture did not open');
+      await waitFor(() => {
+        const tabs = document.querySelector('#tabs');
+        return !tabs.hidden && tabs.getAttribute('aria-orientation') === 'vertical'
+          && tabs.querySelector('[aria-selected=true]')?.title === ${quote(b)}
+          && !tabs.getAnimations({ subtree: true }).some(animation => animation.playState === 'running' || animation.pending);
+      }, 'Sidebar did not settle on the intended row');
+      document.querySelector('#tabs').addEventListener('auxclick', event => {
+        window.middleClickTarget = event.isTrusted && event.button === 1 ? event.target.closest('[role=tab]')?.title : null;
+      }, { once: true });`),
+    { middleClick: '#tabs [role=tab][aria-selected=true]' },
+    evaluate(`await waitFor(() => document.querySelectorAll('[role=tab]').length === 1, 'Native middle click did not close sidebar row');
+      assert(window.middleClickTarget === ${quote(b)}, 'Native input did not reach the intended row');
+      assert(document.querySelector('[role=tab]').title === ${quote(c)}, 'Middle click removed the wrong row');`),
   ]);
 });
 
@@ -2307,6 +2367,91 @@ await test("read-find-options", async () => {
       window.simplemd.command('find-next');
       await waitFor(() => [...(CSS.highlights.get('read-current') || [])][0]?.toString() === 'needle', 'Find Next lost regex options when the bar closed');`),
     { record: { name: "regex-find-budget", eval: "window.findBudget" } },
+  ]);
+});
+
+await test("read-find-render-budget", async () => {
+  const name = "read-find-render-budget";
+  const file = fixture(name + "/note.md", "# Search\n");
+  await launch(name, file, [
+    evaluate(`const article = document.querySelector('#doc');
+      const fragment = document.createDocumentFragment();
+      for (let i = 0; i < 5000; i++) {
+        const paragraph = document.createElement('p');
+        paragraph.textContent = 'needle ' + 'plain text '.repeat(31);
+        fragment.append(paragraph);
+      }
+      article.replaceChildren(fragment);
+      window.simplemd.command('find');
+      await waitFor(() => !document.querySelector('#findbar').hidden, 'Read Find did not open');
+      document.querySelector('#find-regex').click();
+      const input = document.querySelector('#find-input');
+      window.startBudgetFind = () => { input.value = 'needle'; input.dispatchEvent(new Event('input')); };
+      const counted = () => document.querySelector('#find-count').textContent;
+      const start = performance.now();
+      const frame = new Promise(resolve => requestAnimationFrame(() => resolve(performance.now() - start)));
+      window.startBudgetFind();
+      const frameMs = await frame;
+      await waitFor(() => counted() === '1 of 5000', 'Find did not report 5,000 matches: ' + counted());
+      assert(CSS.highlights.get('read-matches').size === 5000, 'Find dropped highlight ranges');
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      window.regexFindRender = { frameMs, elapsedMs: performance.now() - start, matches: CSS.highlights.get('read-matches').size };`),
+    { record: { name: "regex-find-render", eval: "window.regexFindRender" } },
+    evaluate(`const realNow = performance.now.bind(performance);
+      const count = () => document.querySelector('#find-count').textContent;
+      for (const method of ['createTreeWalker', 'createRange']) {
+        let advanced = false;
+        const original = document[method];
+        performance.now = () => realNow() + (advanced ? 1000 : 0);
+        document[method] = function (...args) { advanced = true; return original.apply(this, args); };
+        try {
+          window.startBudgetFind();
+          await waitFor(() => count() !== 'Searching…', 'Find did not finish after ' + method);
+          assert(advanced && /too long/.test(count()), method + ' fell outside the regex deadline: ' + count());
+          assert(!CSS.highlights.get('read-matches')?.size, 'An over-budget result painted highlights');
+        } finally { document[method] = original; delete performance.now; }
+      }
+      const excluded = document.createDocumentFragment();
+      for (let i = 0; i < 6500; i++) {
+        const node = document.createElement('span'); node.hidden = true;
+        excluded.append(node);
+      }
+      document.querySelector('#doc').prepend(excluded);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      window.startBudgetFind();
+      await waitFor(() => count() !== 'Searching…', 'Find did not finish after visiting hidden nodes');
+      assert(/too large/.test(count()), 'Hidden elements did not count toward the input budget: ' + count());`),
+  ]);
+});
+
+await test("read-find-closed-render", async () => {
+  const name = "read-find-closed-render";
+  const file = fixture(name + "/note.md", "# Search\n\nA needle.\n");
+  await launch(name, file, [
+    evaluate(`window.simplemd.command('find');
+      await waitFor(() => !document.querySelector('#findbar').hidden, 'Read Find did not open');
+      const input = document.querySelector('#find-input');
+      input.value = 'needle'; input.dispatchEvent(new Event('input'));
+      document.querySelector('#find-regex').click();
+      await waitFor(() => document.querySelector('#find-count').textContent === '1 of 1', 'Regex fixture did not match');
+      document.querySelector('#find-close').click();
+      const OriginalWorker = window.Worker;
+      let reply;
+      window.Worker = class {
+        postMessage({ text }) {
+          const group = text.findIndex(line => line.includes('needle'));
+          reply = () => this.onmessage({ data: { matches: [[group, text[group].indexOf('needle'), 6]] } });
+        }
+        terminate() {}
+      };
+      try {
+        window.simplemd.command('find-next');
+        await waitFor(() => reply, 'Find Next did not start its worker');
+        document.querySelector('#doc').replaceChildren(document.createTextNode('Updated document'));
+        reply();
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        assert(!CSS.highlights.get('read-current')?.size, 'Closed Find highlighted a detached range');
+      } finally { window.Worker = OriginalWorker; }`),
   ]);
 });
 

@@ -18,33 +18,45 @@ export function readSearchRanges(root: HTMLElement, query: string): Range[] {
 
 type ReadGroup = { block: Element; offset: number; nodes: Text[]; pre: boolean };
 
-function readGroups(root: HTMLElement, bounded = false): ReadGroup[] {
-  const groups: ReadGroup[] = [];
-  let budget = 2_000_000;
+function* readGroups(root: HTMLElement, bounded = false): Generator<ReadGroup | null> {
+  let group: ReadGroup | undefined;
+  let budget = 2_000_000, visited = 0;
   let previousBlock: Element | null = null;
   const offsets = new Map<Element, number>();
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-    acceptNode: node => node instanceof Element && node.matches(hiddenSelector) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
-  });
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (bounded && (budget -= node instanceof Text ? node.length + 16 : 16) < 0) throw new Error("Note is too large for regex Find.");
-    if (node instanceof Element) {
-      if (node.matches(blockSelector) || node.matches("br, hr")) previousBlock = null;
-      continue;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  for (let node = walker.firstChild(); node;) {
+    if (bounded) {
+      budget -= node instanceof Text ? node.length + 16 : 16;
+      if (budget < 0) throw new Error("Note is too large for regex Find.");
+      if (++visited % 128 === 0) yield null;
     }
-    if (!(node instanceof Text) || !node.length) continue;
-    const pre = node.parentElement?.closest("pre");
-    const block = pre ?? node.parentElement?.closest(blockSelector) ?? root;
-    const owner = block.closest("[data-block-key]") ?? root;
-    const offset = offsets.get(owner) ?? 0;
-    if (block !== previousBlock) {
-      groups.push({ block: owner, offset, nodes: [], pre: !!pre });
-      previousBlock = block;
+    const hidden = node instanceof Element && node.matches(hiddenSelector);
+    if (!hidden) {
+      if (node instanceof Element) {
+        if (node.matches(blockSelector) || node.matches("br, hr")) previousBlock = null;
+      } else if (node instanceof Text && node.length) {
+        const pre = node.parentElement?.closest("pre");
+        const block = pre ?? node.parentElement?.closest(blockSelector) ?? root;
+        const owner = block.closest("[data-block-key]") ?? root;
+        const offset = offsets.get(owner) ?? 0;
+        if (!group || block !== previousBlock) {
+          if (group) yield group;
+          group = { block: owner, offset, nodes: [], pre: !!pre };
+          previousBlock = block;
+        }
+        group.nodes.push(node);
+        offsets.set(owner, offset + node.length);
+      }
     }
-    groups.at(-1)!.nodes.push(node);
-    offsets.set(owner, offset + node.length);
+    // Visit each rejected element once, but skip its subtree.
+    let next = hidden ? null : walker.firstChild();
+    while (!next && walker.currentNode !== root) {
+      next = walker.nextSibling();
+      if (!next) walker.parentNode();
+    }
+    node = next;
   }
-  return groups;
+  if (group) yield group;
 }
 
 function normalizeGroup({ nodes, pre }: ReadGroup) {
@@ -88,6 +100,7 @@ export function readSearchMatches(root: HTMLElement, query: string, caseSensitiv
   const prose = literal(query.replace(whitespace, " "), caseSensitive);
   const code = literal(query, caseSensitive);
   for (const group of readGroups(root)) {
+    if (!group) continue;
     const { text, collapsed } = normalizeGroup(group);
     const range = rangeMapper(group, collapsed);
     for (const match of text.matchAll(group.pre ? code : prose)) matches.push(range(match.index, match[0].length));
@@ -95,11 +108,35 @@ export function readSearchMatches(root: HTMLElement, query: string, caseSensitiv
   return matches;
 }
 
-/** A pathological pattern can be interrupted even while the regex engine is inside one match. */
-export async function readRegexMatches(root: HTMLElement, query: string, caseSensitive: boolean, signal: AbortSignal): Promise<ReadMatch[]> {
+/** Budget DOM preparation, worker matching, and highlight creation together. */
+export async function readRegexMatches(root: HTMLElement, query: string, caseSensitive: boolean, signal: AbortSignal): Promise<{ matches: ReadMatch[]; highlights: Highlight }> {
   if (query.length > 512) throw new Error("Use a pattern of 512 characters or fewer.");
-  const groups = readGroups(root, true);
-  const normalized = groups.map(normalizeGroup);
+  const start = performance.now();
+  const deadline = start + 750;
+  let sliceEnd = start + 8;
+  const timeout = () => new Error("Pattern took too long. Try a simpler pattern.");
+  function check() {
+    signal.throwIfAborted();
+    const now = performance.now();
+    if (now >= deadline) throw timeout();
+    return now;
+  }
+  async function yieldTask() {
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    sliceEnd = check() + 8;
+  }
+
+  const groups: ReadGroup[] = [];
+  const normalized: ReturnType<typeof normalizeGroup>[] = [];
+  for (const group of readGroups(root, true)) {
+    if (check() >= sliceEnd) await yieldTask();
+    if (group) {
+      groups.push(group);
+      normalized.push(normalizeGroup(group));
+    }
+  }
+  const text = normalized.map(group => group.text);
+  check();
   const reply = await new Promise<RegexFindReply>((resolve, reject) => {
     const worker = new Worker(new URL("./read-find-worker.js", location.href));
     const finish = () => {
@@ -108,22 +145,31 @@ export async function readRegexMatches(root: HTMLElement, query: string, caseSen
       worker.terminate();
     };
     const abort = () => { finish(); reject(signal.reason); };
-    const timer = setTimeout(() => { finish(); reject(new Error("Pattern took too long. Try a simpler pattern.")); }, 750);
+    const timer = setTimeout(() => { finish(); reject(timeout()); }, deadline - performance.now());
     worker.onmessage = (event: MessageEvent<RegexFindReply>) => { finish(); resolve(event.data); };
     worker.onerror = () => { finish(); reject(new Error("Regex Find could not run.")); };
     signal.addEventListener("abort", abort, { once: true });
-    worker.postMessage({ query, caseSensitive, text: normalized.map(group => group.text) } satisfies RegexFindRequest);
+    worker.postMessage({ query, caseSensitive, text } satisfies RegexFindRequest);
   });
+  check();
   if ("error" in reply) throw new Error(reply.error);
+  sliceEnd = performance.now() + 8;
   const mappers = new Map<number, ReturnType<typeof rangeMapper>>();
-  return reply.matches.map(([group, from, length]) => {
+  const matches: ReadMatch[] = [];
+  const highlights = new Highlight();
+  for (const [group, from, length] of reply.matches) {
+    if (check() >= sliceEnd) await yieldTask();
     let map = mappers.get(group);
     if (!map) {
       map = rangeMapper(groups[group]!, normalized[group]!.collapsed);
       mappers.set(group, map);
     }
-    return map(from, length);
-  });
+    const match = map(from, length);
+    matches.push(match);
+    highlights.add(match.range);
+  }
+  check();
+  return { matches, highlights };
 }
 
 export function readMatchIndex(matches: ReadMatch[], previous?: ReadMatch): number {

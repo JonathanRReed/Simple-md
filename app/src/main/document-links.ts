@@ -1,10 +1,9 @@
 import { stat } from "node:fs/promises";
-import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DocumentId, DocumentLocation, OpenIntent } from "../shared/types.js";
 import { linkLocation } from "../shared/link-location.js";
 import { resolveAuthorUrl } from "../shared/url-resolver.js";
-import { astroRouteFile, containedLocalFile, urlContext } from "./document-urls.js";
+import { astroRouteFile, containedLocalFile, documentAuthorizationContext } from "./document-urls.js";
 import { isMarkdown } from "./files.js";
 
 export async function openDocumentLink(href: string, intent: OpenIntent, newTab: boolean, current: { path: string | null; documentId: DocumentId }, actions: {
@@ -13,7 +12,7 @@ export async function openDocumentLink(href: string, intent: OpenIntent, newTab:
 }): Promise<boolean> {
   if (/^(https?:|mailto:)/i.test(href)) { await actions.external(href); return false; }
   if (!current.path) return false;
-  const urls = urlContext(path.dirname(current.path));
+  const urls = documentAuthorizationContext(current.path);
   const resolved = href.startsWith("file:") ? href : resolveAuthorUrl(href, "anchor", urls);
   if (!resolved || !resolved.startsWith("file:")) return false;
   try {

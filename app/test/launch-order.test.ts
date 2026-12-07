@@ -34,8 +34,9 @@ test("the launch document is read and sent to the worker before the app waits to
   // The render is started with the stat the read already holds, so nothing waits before the worker has it.
   expect(main).toContain("return renderFromDisk(file, read.text, intent, () => undefined, read.stat);");
   expect(main).toContain("const stat = known !== undefined ? known : await fs.promises.stat(file).catch(() => null);");
-  // Only an ordinary open of that file takes it: never a CLI open, and never one that replaces a document in place.
-  expect(main).toContain("const early = cli || replaced !== undefined ? undefined : launchPrefetch.take(abs, intent);");
+  // Both sides use the resolved file. CLI opens and in-place replacements leave the launch render alone.
+  expect(main).toContain("launchPrefetch.offer(fs.realpathSync.native(file), launchIntent(file));");
+  expect(main).toContain("const early = cli || replaced !== undefined ? undefined : launchPrefetch.take(canonical, intent);");
 });
 
 test("pinned files load beside the launch and never open ahead of the requested document", () => {

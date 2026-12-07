@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DocumentRegistry } from "../src/main/document-registry";
 import { DocumentSession } from "../src/main/document-session";
+import { urlContext } from "../src/main/document-urls";
 import { openDocumentLink } from "../src/main/document-links";
 import { TabLayout } from "../src/shared/tab-layout";
 import { makeDocumentId } from "../src/shared/types";
@@ -79,6 +80,30 @@ for (const first of ["alias", "real"]) test(`a sibling link focuses the existing
     expect(original.displayPath).toBe(originalPath);
   } finally {
     registry.dispose();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("opening a project link uses current roots even within the render cache lifetime", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "smd-current-link-root-")));
+  const docs = path.join(root, "docs");
+  const destination = path.join(root, "destination.md");
+  const doc = { path: path.join(docs, "post.md"), documentId: makeDocumentId(7) };
+  const now = Date.now;
+  try {
+    await fs.mkdir(docs);
+    await fs.writeFile(destination, "# Destination");
+    Date.now = () => 1000;
+    expect(urlContext(docs).rootUrl).toBeUndefined();
+    await fs.mkdir(path.join(root, ".git"));
+    const opened: string[] = [];
+    expect(await openDocumentLink("../destination.md", "read", false, doc, {
+      external: async () => {},
+      open: async file => { opened.push(file); return true; },
+    })).toBe(true);
+    expect(opened).toEqual([destination]);
+  } finally {
+    Date.now = now;
     await fs.rm(root, { recursive: true, force: true });
   }
 });

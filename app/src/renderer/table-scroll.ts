@@ -51,7 +51,29 @@ export function containRenderedTables(root: HTMLElement, copyable = false): void
   }
 }
 
-/** Use real row and cell boundaries. Flatten line breaks and tabs within each cell. */
+/** Place each cell at its table column and leave the rest of its span empty. */
 export function renderedTableTSV(table: HTMLTableElement): string {
-  return Array.from(table.rows, row => Array.from(row.cells, cell => cell.innerText.replace(/[\t\r\n]+/g, " ")).join("\t")).join("\n");
+  let group: Element | null = null;
+  let rowEnds: number[] = [];
+  return Array.from(table.rows, (row, index) => {
+    if (row.parentElement !== group) {
+      group = row.parentElement;
+      rowEnds = [];
+    }
+    while (rowEnds.length && (rowEnds.at(-1) ?? 0) <= index) rowEnds.pop();
+    const fields: string[] = [];
+    let column = 0;
+    for (const cell of row.cells) {
+      while ((rowEnds[column] ?? 0) > index) fields[column++] = "";
+      fields[column] = cell.innerText.replace(/[\t\r\n]+/g, " ");
+      const end = cell.rowSpan === 0 ? Infinity : index + cell.rowSpan;
+      const last = column + cell.colSpan;
+      for (; column < last; column++) {
+        fields[column] ??= "";
+        if (end > index + 1) rowEnds[column] = Math.max(rowEnds[column] ?? 0, end);
+      }
+    }
+    for (; column < rowEnds.length; column++) if ((rowEnds[column] ?? 0) > index) fields[column] = "";
+    return fields.join("\t");
+  }).join("\n");
 }

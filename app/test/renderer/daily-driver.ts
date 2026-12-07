@@ -7,7 +7,6 @@ import { createRenderCore } from "../../src/shared/render-core";
 import { DEFAULT_SETTINGS, LIVE_MAX_CHARS, makeDocumentId, makePaneId, makeRevisionId } from "../../src/shared/types";
 import { applyDocumentStyle } from "../../src/renderer/document-style";
 import { addPrintTitle, printLanguage, selectLightPrintPictures } from "../../src/renderer/print-title";
-import { readerFocus } from "../../src/renderer/reader-focus";
 
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 const pause = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
@@ -18,6 +17,8 @@ async function until(check: () => boolean, message: string) {
 const key = (target: HTMLElement, key: string, more: KeyboardEventInit = {}) => target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more }));
 
 export async function runBatch(input: { html: string; css: string }) {
+  const pageErrors: string[] = [];
+  window.addEventListener('error', event => pageErrors.push(event.error?.stack ?? event.message));
   document.body.innerHTML = new DOMParser().parseFromString(input.html, "text/html").body.innerHTML;
   document.body.dataset.platform = "darwin";
   const style = document.createElement("style"); style.textContent = input.css; document.head.append(style);
@@ -154,15 +155,15 @@ export async function runBatch(input: { html: string; css: string }) {
   assert(article.querySelector('#user-content-last'), 'New-tab heading target did not mount');
 
   const scroller = root.querySelector<HTMLElement>('#read-scroll')!;
-  const stopFocus = readerFocus(scroller);
-  query.blur(); scroller.focus();
+  assert(document.activeElement === scroller && getComputedStyle(scroller).outlineStyle === 'solid', 'Explicit move into Read did not show focus');
+  scroller.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  scroller.blur(); scroller.focus();
   // Hidden windows can change activeElement without delivering native focus events.
   scroller.dispatchEvent(new FocusEvent('focus'));
   assert(!scroller.hasAttribute('data-keyboard-focus') && getComputedStyle(scroller).outlineStyle === 'none', 'Programmatic focus restored the page frame');
   scroller.blur(); scroller.dispatchEvent(new FocusEvent('blur'));
   key(document.body, 'Tab'); scroller.focus(); scroller.dispatchEvent(new FocusEvent('focus'));
   assert(scroller.dataset.keyboardFocus === 'true', 'Keyboard traversal lost the reader indicator');
-  stopFocus();
   const footer = root.querySelector<HTMLElement>('.pane-status')!;
   root.querySelector<HTMLElement>('#changes')!.hidden = false;
   root.querySelector<HTMLElement>('#change-count')!.textContent = '12 changes';
@@ -198,6 +199,7 @@ export async function runBatch(input: { html: string; css: string }) {
   assert(print.querySelectorAll('h1').length === 1, 'Print title duplicated an existing H1');
   const imageRule = [...style.sheet!.cssRules].filter(rule => rule instanceof CSSMediaRule && rule.conditionText === 'print').flatMap(rule => [...(rule as CSSMediaRule).cssRules]).find(rule => rule instanceof CSSStyleRule && rule.selectorText === '.prose img');
   assert(imageRule instanceof CSSStyleRule && imageRule.style.maxHeight.includes('--printable-height'), 'Print images have no page-height limit');
+  assert(!pageErrors.length, pageErrors.join('\n'));
   return { editor: true, picker: true, pane: true, layout: true, print: true };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

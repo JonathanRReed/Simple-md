@@ -30,7 +30,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { TabLayout } from "../shared/tab-layout.js";
 import { sidebarToggle } from "../shared/tab-presentation.js";
 import { documentDelta, releaseDocumentDelta } from "./document-delta.js";
-import { containedLocalFile, invalidateUrlContext, urlContext } from "./document-urls.js";
+import { containedLocalFile, invalidateUrlContext, urlContext, documentAuthorizationContext } from "./document-urls.js";
 import { unscopedDocumentResource } from "../shared/document-resource-url.js";
 import { DocumentResourcePolicy } from "./resource-policy.js";
 import fs from "node:fs";
@@ -127,11 +127,22 @@ const windowScope = new AsyncLocalStorage<WindowContext>();
 let frontmost: WindowContext;
 function context(): WindowContext { return windowScope.getStore() ?? frontmost; }
 const currentSession = (host = context()) => registry.get(host.mainPane.documentId)!;
+// Persist the user-facing spelling, and order or remove pins by their resolved file.
+const pinTargets = new Map<string, string>();
+const pinTarget = (file: string) => pinTargets.get(file) ?? file;
+function storedPin(doc: DocumentSession): string | undefined {
+  return settings.pinnedPaths.find(file => pinTarget(file) === doc.path || file === doc.displayPath);
+}
 function syncLayout(host = context()): void {
   if (settings.pinnedPaths.length || host.layout.state.pinned?.length) {
-    const order = new Map(settings.pinnedPaths.map((file, index) => [file, index]));
-    const pinned = host.layout.state.tabs.filter(id => order.has(registry.get(id)?.path ?? ""));
-    pinned.sort((a, b) => order.get(registry.get(a)!.path!)! - order.get(registry.get(b)!.path!)!);
+    const order = new Map<string, number>();
+    settings.pinnedPaths.forEach((file, index) => {
+      const target = pinTarget(file);
+      if (!order.has(target)) order.set(target, index);
+    });
+    const position = (id: DocumentId) => order.get(registry.get(id)?.path ?? "");
+    const pinned = host.layout.state.tabs.filter(id => position(id) !== undefined);
+    pinned.sort((a, b) => position(a)! - position(b)!);
     const ids = new Set(pinned);
     host.layout.state.pinned = pinned;
     host.layout.state.tabs = [...pinned, ...host.layout.state.tabs.filter(id => !ids.has(id))];
@@ -186,6 +197,7 @@ function applySettings(patch: unknown, persist = true): Error | undefined {
     commit(next, prev) {
       next.systemAccent = systemAccent();
       settings = next;
+      for (const file of pinTargets.keys()) if (!settings.pinnedPaths.includes(file)) pinTargets.delete(file);
       if (settings.remoteImages !== prev.remoteImages) remoteImagePolicyVersion++;
       if (settings.theme !== prev.theme) nativeTheme.themeSource = settings.theme;
       if (settings.spellcheck !== prev.spellcheck) session.defaultSession.setSpellCheckerEnabled(settings.spellcheck);
@@ -399,9 +411,15 @@ function pinTab(id: DocumentId, pinned: boolean, host = context(), before?: Docu
   const doc = registry.get(id);
   if (!doc || pinned && !doc.path || !host.layout.has(id)) return;
   host.layout.pin(id, pinned, before);
-  const local = host.layout.state.pinned?.flatMap(tab => registry.get(tab)?.path ?? []) ?? [];
+  const local = host.layout.state.pinned?.flatMap(tab => {
+    const doc = registry.get(tab);
+    if (!doc?.path) return [];
+    const file = storedPin(doc) ?? doc.displayPath!;
+    if (file !== doc.path) pinTargets.set(file, doc.path);
+    return [file];
+  }) ?? [];
   const localPaths = new Set(host.layout.state.tabs.flatMap(tab => registry.get(tab)?.path ?? []));
-  applySettings({ pinnedPaths: [...local, ...settings.pinnedPaths.filter(file => !localPaths.has(file))] });
+  applySettings({ pinnedPaths: [...local, ...settings.pinnedPaths.filter(file => !localPaths.has(pinTarget(file)))] });
   syncLayout(host);
 }
 
@@ -414,7 +432,7 @@ async function closeTab(id = currentSession().documentId, host = context(), pinn
   const doc = registry.get(id);
   if (!doc || !(await transition(() => settle(doc, host), host))) return false;
   if (pinned === "forget" && host.layout.isPinned(id)) pinTab(id, false, host);
-  closedTabs.add(doc.path);
+  closedTabs.add(doc.displayPath);
   host.dormant.delete(id);
   host.layout.remove(id);
   registry.remove(id);
@@ -561,7 +579,9 @@ const launchIntent = (file: string): OpenIntent => testProfile && process.env.SM
 function prefetchLaunchFile(file: string): void {
   // SMD_LAUNCH_PREFETCH=0 measures a launch without it. Test profiles only.
   if (testProfile && process.env.SMD_LAUNCH_PREFETCH === "0") return;
-  if (isMarkdown(file) || opensInSource(file)) launchPrefetch.offer(path.resolve(file), launchIntent(file));
+  if (!isMarkdown(file) && !opensInSource(file)) return;
+  try { launchPrefetch.offer(fs.realpathSync.native(file), launchIntent(file)); }
+  catch { /* The ordinary open reports a missing or unreadable file. */ }
 }
 
 /** A render started before the window existed belongs to nobody. This window takes it, or renders again when its stream is gone. */
@@ -576,9 +596,9 @@ async function claimEarlyRender(early: Promise<DiskRender>, doc: DocumentSession
 
 type LoadedPin = Awaited<ReturnType<typeof readDocument>> & { canonical: string };
 async function loadPin(file: string): Promise<LoadedPin | undefined> {
-  if (!(await existingPinnedPaths([file])).length) return undefined;
-  const [read, canonical] = await Promise.all([readDocument(file), fs.promises.realpath(file).catch(() => file)]);
-  return { ...read, canonical };
+  const canonical = await fs.promises.realpath(file);
+  if (!(await existingPinnedPaths([canonical])).length) return undefined;
+  return { ...await readDocument(canonical), canonical };
 }
 // Pinned files load beside the launch, never ahead of the document the user asked for.
 let pinRestore: { pins: PinRestore<LoadedPin>; host?: WindowContext; restored: string[] } | undefined;
@@ -586,7 +606,7 @@ let pinRestore: { pins: PinRestore<LoadedPin>; host?: WindowContext; restored: s
 /**
  * Adds the pins that have finished loading as tabs the window has not been sent. Each gets a
  * name in the tab strip and nothing more: its document is rendered when the tab is first shown.
- * Nothing here waits. True when a tab was added.
+ * Nothing here waits. True when there are pins to reconcile in the layout.
  */
 function attachRestoredPins(host: WindowContext): boolean {
   if (!pinRestore || pinRestore.host !== host) return false;
@@ -597,24 +617,24 @@ function attachRestoredPins(host: WindowContext): boolean {
     const file = registry.get(id)?.path;
     return file ? [file, canonical(file)] : [];
   }));
-  let added = false;
   for (const { file, value } of ready) {
     pinRestore.restored.push(file);
+    if (file !== value.canonical) pinTargets.set(file, value.canonical);
     // The document the user asked for can be one of the pins. It is already a tab.
     if (open.has(file) || open.has(value.canonical)) continue;
-    const doc = registry.create(file, value.text, "read", value.readOnlyReason);
+    const doc = registry.create(value.canonical, value.text, "read", value.readOnlyReason);
+    if (file !== value.canonical) doc.logicalPath = file;
     doc.diskSignature = value.signature;
     host.layout.addBackground(doc.documentId);
     host.dormant.add(doc.documentId);
     watch(doc, host);
     sendTo(host, "smd:doc", {
       dormant: true, documentId: doc.documentId, revisionId: doc.revisionId, paneId: host.mainPane.paneId, path: doc.path, name: doc.name,
-      text: "", blocks: [], title: doc.name, intent: doc.intent, baseUrl: doc.baseUrl, readOnlyReason: doc.readOnlyReason,
+      text: "", blocks: [], title: doc.name, intent: doc.intent, baseUrl: doc.baseUrl, logicalPath: doc.logicalPath, readOnlyReason: doc.readOnlyReason,
     } satisfies DocPayload);
     open.add(file); open.add(value.canonical);
-    added = true;
   }
-  return added;
+  return true;
 }
 
 /** Adds the pins that were still loading when the launch documents opened, then puts the recent files in their usual order. */
@@ -719,7 +739,9 @@ async function present(payload: DocPayload, host = context(), otherPane = false)
   const previous = host.mainPane.documentId;
   if (otherPane) host.layout.openOther(payload.documentId);
   else host.layout.add(payload.documentId);
-  if (payload.path && settings.pinnedPaths.includes(payload.path)) host.layout.pin(payload.documentId, true);
+  if (payload.path && payload.logicalPath && settings.pinnedPaths.includes(payload.logicalPath)) {
+    pinTargets.set(payload.logicalPath, payload.path);
+  }
   // Pins that have loaded join the tab strip in the same batch of messages as this document.
   attachRestoredPins(host);
   Object.assign(host.mainPane, host.layout.active);
@@ -759,9 +781,9 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
   if (forceSource) intent = "edit";
   if (inPlace && host.layout.isPinned(documentId ?? host.mainPane.documentId)) inPlace = false;
   const abs = path.resolve(file);
-  const canonical = await fs.promises.realpath(abs).catch(() => abs);
+  const resolved = await fs.promises.realpath(abs).catch(() => null);
   for (const host of windows.values()) {
-    const session = await registry.findOpenPath(host.layout.state.tabs, abs, canonical);
+    const session = await registry.findOpenPath(host.layout.state.tabs, abs, resolved ?? abs);
     if (session) return windowScope.run(host, async () => {
       const existing = session.documentId;
       const usable = waitUntilUsable(existing, host);
@@ -785,34 +807,37 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
   perfMark("file-open-arrival", { path: abs });
   let prepared: DocumentSession | undefined;
   try {
+    // A missing file can still have an open tab. New sessions always need a resolved disk path.
+    const canonical = resolved ?? await fs.promises.realpath(abs);
+    const displayAlias = logicalPath ?? (abs === canonical ? undefined : abs);
     const opened = await openPreparedDocument({
       prepare: async () => {
-        invalidateUrlContext(path.dirname(abs));
+        invalidateUrlContext(path.dirname(canonical));
         // The file named at launch was read, and its render started, before the window existed.
-        const early = cli || replaced !== undefined ? undefined : launchPrefetch.take(abs, intent);
+        const early = cli || replaced !== undefined ? undefined : launchPrefetch.take(canonical, intent);
         perfMark("read-start", { path: abs });
-        const { text, readOnlyReason, signature } = early?.read ?? await readDocument(abs);
+        const { text, readOnlyReason, signature } = early?.read ?? await readDocument(canonical);
         if (cli && readOnlyReason === ENCODING_NOTICE) throw new Error(ENCODING_NOTICE);
         perfMark("read-end", { path: abs });
-        prepared = registry.create(abs, text, intent, readOnlyReason);
-        prepared.logicalPath = logicalPath;
+        prepared = registry.create(canonical, text, intent, readOnlyReason);
+        prepared.logicalPath = displayAlias;
         prepared.diskSignature = signature;
-        return payloadFor(prepared, true, prepared.text, intent, host, early?.render && claimEarlyRender(early.render, prepared, abs, intent, host));
+        return payloadFor(prepared, true, prepared.text, intent, host, early?.render && claimEarlyRender(early.render, prepared, canonical, intent, host));
       },
       transition: operation => transition(operation, host),
       settle: () => replaced !== undefined ? settle(registry.get(replaced), host) : Promise.resolve(true),
       refresh: async (payload) => {
         // When stat proves the file is the one just read, the same bytes are not read a second time.
-        if (await unchangedSince(abs, prepared?.diskSignature)) return payload;
-        const latest = await readDocument(abs);
+        if (await unchangedSince(canonical, prepared?.diskSignature)) return payload;
+        const latest = await readDocument(canonical);
         if (cli && latest.readOnlyReason === ENCODING_NOTICE) throw new Error(ENCODING_NOTICE);
         if (latest.text === payload.text && latest.readOnlyReason === payload.readOnlyReason) {
           if (prepared) prepared.diskSignature = latest.signature;
           return payload;
         }
         if (prepared) registry.remove(prepared.documentId);
-        prepared = registry.create(abs, latest.text, intent, latest.readOnlyReason);
-        prepared.logicalPath = logicalPath;
+        prepared = registry.create(canonical, latest.text, intent, latest.readOnlyReason);
+        prepared.logicalPath = displayAlias;
         prepared.diskSignature = latest.signature;
         return payloadFor(prepared, true, prepared.text, intent, host);
       },
@@ -826,7 +851,7 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
         if (forceSource) payload.initialMode = "source";
         payload.initialLocation = location;
         await present(payload, host, quickly?.otherPane);
-        addRecent(logicalPath ?? abs);
+        addRecent(displayAlias ?? canonical);
       },
     });
     // The destination must be interactive before keyboard navigation can focus it.
@@ -880,12 +905,12 @@ async function saveText(text: string, forceDialog: boolean, documentId: Document
     target = res.filePath;
   }
   const previousPath = doc.path;
-  const pinned = host.layout.isPinned(documentId);
+  const pin = host.layout.isPinned(documentId) ? storedPin(doc) : undefined;
   const moved = target !== previousPath;
   try {
     const result = await doc.save(target, revisionId, forceDialog, recreate);
     if (!result) return null;
-    if (moved && pinned) applySettings({ pinnedPaths: settings.pinnedPaths.map(file => file === previousPath ? target : file) });
+    if (moved && pin) applySettings({ pinnedPaths: settings.pinnedPaths.map(file => file === pin ? target : file) });
     if (moved) addRecent(target);
     if (moved) syncLayout(host);
     updateTitle(host);
@@ -947,7 +972,7 @@ async function renameMove(doc: DocumentSession): Promise<void> {
     invalidateUrlContext(path.dirname(previous)); invalidateUrlContext(path.dirname(target));
     history.moved(previousDisplay, target);
     moveRecentDocument(recentOS, process.platform, previousDisplay, target);
-    applySettings({ recents: settings.recents.map(file => file === previousDisplay ? target : file), pinnedPaths: settings.pinnedPaths.map(file => file === previous ? target : file) });
+    applySettings({ recents: settings.recents.map(file => file === previousDisplay ? target : file), pinnedPaths: settings.pinnedPaths.map(file => pinTarget(file) === previous ? target : file) });
     send("smd:saved", moved); syncLayout(); updateTitle();
     if (path.dirname(previous) !== path.dirname(target) && hasRelativeResources(doc.text)) {
       await dialog.showMessageBox(context().win, { type: "info", message: "Relative links and images may need updating in this folder." });
@@ -1037,7 +1062,7 @@ function runCommand(cmd: Command, target = context().layout.active?.documentId):
           const previousTabs = new Set([...windows.values()].flatMap(host => host.layout.state.tabs));
           await openCurrentFile(file, fileOpenIntent(file), false, undefined, context(), false, opensInSource(file), { otherPane: false });
           for (const host of windows.values()) for (const id of host.layout.state.tabs) {
-            if (!previousTabs.has(id) && registry.get(id)?.path === file && host.layout.isPinned(id)) pinTab(id, false, host);
+            if (!previousTabs.has(id) && registry.get(id)?.displayPath === file && host.layout.isPinned(id)) pinTab(id, false, host);
           }
           break;
         }
@@ -1327,7 +1352,7 @@ function registerIpc(): void {
     const doc = currentSession();
     if (testProfile && mainSender(e) && doc && id === doc.documentId && typeof marker === "string" &&
         ["renderer-receive", "renderer-mount", "first-readable", "fully-highlighted", "diagrams-ready", "ready-for-input", "editor-preload", "editor-ready"].includes(marker)) {
-      perfMark(marker, { documentId: id, path: doc.path,
+      perfMark(marker, { documentId: id, path: doc.displayPath,
         rendererEpochMs: typeof rendererEpochMs === "number" && Number.isFinite(rendererEpochMs) ? rendererEpochMs : null,
         receiverEpochMs: performance.timeOrigin + performance.now(), windowVisible: context().win.isVisible() });
     }
@@ -1559,7 +1584,7 @@ function registerIpc(): void {
     const native = host.nativeContext;
     host.nativeContext = undefined;
     if (!native || JSON.stringify(input) !== JSON.stringify(native)) throw new Error("Stale context menu request.");
-    const c = await validateContext(input, urlContext(doc.path ? path.dirname(doc.path) : undefined));
+    const c = await validateContext(input, documentAuthorizationContext(doc.path));
     const heading = !c.editable && typeof fragment === "string" && fragment.length <= 8192 && /^#[^\s\u0000-\u001f\u007f]*$/.test(fragment) ? fragment : null;
     const relative = heading && doc.path ? await relativeGitPath(doc.path) : null;
     if (!host.layout.has(doc.documentId) || host.win.isDestroyed()) return null;
@@ -1580,7 +1605,7 @@ function registerIpc(): void {
           const linkPath = relative.replaceAll("\\", "/").replace(/[%#?\s]/g, character => encodeURIComponent(character));
           void clipboard.writeText(linkPath + heading);
         } : undefined,
-        reveal: url => { void containedLocalFile(url, urlContext(doc.path ? path.dirname(doc.path) : undefined)).then(file => shell.showItemInFolder(file)).catch(() => {}); },
+        reveal: url => { void containedLocalFile(url, documentAuthorizationContext(doc.path)).then(file => shell.showItemInFolder(file)).catch(() => {}); },
         lookup: () => host.win.webContents.showDefinitionForSelection(),
         share: doc.path ? () => windowScope.run(host, () => runCommand("share", doc.documentId)) : undefined,
       }));
@@ -1642,12 +1667,12 @@ function hardenSession(): void {
 const dispatchCli: CliDispatch = async (request, stdin, closed, signal) => {
   if (request.command === "export") {
     await checkExportDestination(request.output, request.overwrite);
-    const { text, readOnlyReason } = await readDocument(request.path);
-    if (readOnlyReason === ENCODING_NOTICE) throw new Error(ENCODING_NOTICE);
     const input = await fs.promises.realpath(request.path);
+    const { text, readOnlyReason } = await readDocument(input);
+    if (readOnlyReason === ENCODING_NOTICE) throw new Error(ENCODING_NOTICE);
     const output = await fs.promises.realpath(request.output).catch(() => path.resolve(request.output));
     if (input === output) throw new Error("Export cannot replace its input.");
-    const source = { path: request.path, name: path.basename(request.path), text };
+    const source = { path: input, name: path.basename(request.path), text };
     const jobs = await getExportJobs();
     const data = request.format === "html" ? await jobs.makeHtml(source) : await jobs.makePdf(source);
     if (signal.aborted) throw new Error("CLI disconnected.");
@@ -1693,9 +1718,10 @@ const dispatchCli: CliDispatch = async (request, stdin, closed, signal) => {
       }
       if (request.location.kind === "heading") {
         const { cliFileError, requireHeading } = await import("./cli-open.js");
-        const source = await readDocument(request.path).catch(error => { throw cliFileError(request.path, error); });
+        const input = await fs.promises.realpath(request.path).catch(error => { throw cliFileError(request.path, error); });
+        const source = await readDocument(input).catch(error => { throw cliFileError(request.path, error); });
         if (source.readOnlyReason === ENCODING_NOTICE) throw cliFileError(request.path, new Error(ENCODING_NOTICE));
-        requireHeading((await renderBlocks(source.text, request.path, /\.mdx$/i.test(request.path))).blocks, request.location.heading);
+        requireHeading((await renderBlocks(source.text, input, /\.mdx$/i.test(input))).blocks, request.location.heading);
       }
       const location = request.location.kind === "start" ? undefined : request.location;
       const intent = fileOpenIntent(request.path, request.wait, location);

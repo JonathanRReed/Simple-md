@@ -17,13 +17,19 @@ export function githubAutolinks(md: MarkdownIt): void {
         if (linkDepth || literalDepth || token.type !== "text") { result.push(token); continue; }
         // Markdown entities split text tokens even inside URL queries.
         const parts = [token.content];
-        while (block.children[i + 1]?.type === "text_special" && block.children[i + 1]?.info === "entity" &&
-          block.children[i + 2]?.type === "text" && /^[^\s<>"']/.test(block.children[i + 2]!.content)) {
+        let inQuery: boolean | undefined;
+        while (block.children[i + 1]?.type === "text_special" && block.children[i + 1]?.info === "entity") {
           const entity = block.children[i + 1]!.content;
-          if (entity !== "&" && (entity !== "=" || !/(?:https?:\/\/|www\.)[^\s<>"']*\?[^\s<>"']*$/i.test(token.content))) break;
-          parts.push(entity, block.children[i + 2]!.content);
-          i += 2;
+          const tail = block.children[i + 2];
+          const joinsText = tail?.type === "text" && /^[^\s<>"']/.test(tail.content);
+          if (entity !== "&" && entity !== "=") break;
+          if ((entity === "=" || !joinsText) && !(inQuery ??= /(?:https?:\/\/|www\.)[^\s<>"']*\?[^\s<>"']*$/i.test(token.content))) break;
+          parts.push(entity);
+          i++;
+          if (joinsText) { parts.push(tail.content); i++; }
         }
+        // Keep the previous boundary for a dangling ampersand entity.
+        while (parts.length > 1 && parts.at(-1) === "&" && block.children[i]!.type === "text_special") { parts.pop(); i--; }
         const content = parts.join("");
         const matches = /xmpp:[a-z0-9._+-]+@[a-z0-9_./@+-]+|(?:https?:\/\/|www\.)[^\s<>]+|(?:mailto:)?[a-z0-9._+-]+@[a-z0-9_-]+(?:\.[a-z0-9_-]+)+/gi;
         let start = 0;
