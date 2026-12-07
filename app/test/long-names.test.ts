@@ -99,12 +99,15 @@ test.skipIf(process.platform === "win32")("a version kept for recovery beside a 
   } finally { swap.mockRestore(); }
 });
 
-test.skipIf(process.platform === "win32")("moving onto and exporting to the longest name work", async () => {
+test.skipIf(process.platform === "win32")("moving and exporting to the longest available name work", async () => {
   const dir = await directory();
   const name = await allowed(dir, names["255 units of four-byte characters"]) ? names["255 units of four-byte characters"] : names["255 bytes of four-byte characters"];
   const source = path.join(dir, "source.md"), target = path.join(dir, name);
   await fs.promises.writeFile(source, exact); await fs.promises.writeFile(target, "previous destination");
-  // Replacing an existing destination parks it under a backup name first.
+  await expect(moveDocumentFile(source, target, exact)).rejects.toThrow("Choose an unused name.");
+  expect(await fs.promises.readFile(source, "utf8")).toBe(exact);
+  expect(await fs.promises.readFile(target, "utf8")).toBe("previous destination");
+  await fs.promises.unlink(target);
   await moveDocumentFile(source, target, exact);
   expect(await fs.promises.readFile(target, "utf8")).toBe(exact);
   expect(await fs.promises.readdir(dir)).toEqual([name]);
