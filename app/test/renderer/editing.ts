@@ -144,6 +144,25 @@ export async function runBatch(input: { html: string; css: string }) {
     editor.destroy(); parent.remove();
   }
 
+  {
+    const parent = mount();
+    const opened: string[] = [];
+    const url = "https://example.test/?q=1&copy;2";
+    const editor = createEditor(parent, { text: "Build notes\n\nTail", mode: "live", host: { ...host, openLink: href => opened.push(href) }, onChange() {}, onScroll() {}, onImages: async () => null });
+    const view = EditorView.findFromDOM(parent.querySelector(".cm-editor")!)!;
+    editor.focus();
+    view.dispatch({ selection: { anchor: 0, head: "Build notes".length } });
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", url);
+    view.contentDOM.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    await until(() => !!parent.querySelector(".cm-link"), "The pasted link was not rendered");
+    parent.querySelector(".cm-link")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }));
+    await until(() => opened.length > 0, "The pasted link did not open");
+    results.pastedHref = opened[0];
+    editor.destroy(); parent.remove();
+  }
+
   // Spelling: the checker's scope in the real DOM, in Source and in Live.
   for (const mode of ["source", "live"] as const) {
     const parent = mount();

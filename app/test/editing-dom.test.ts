@@ -59,3 +59,7 @@ test("Source wrapping and line numbers are optional, and the defaults are the la
     source: true,
   });
 }, 60_000);
+
+test("Command-click opens the original URL pasted over a selection in Live", async () => {
+  expect((await results).pastedHref).toBe("https://example.test/?q=1&copy;2");
+}, 60_000);
