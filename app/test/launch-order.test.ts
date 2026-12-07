@@ -71,3 +71,26 @@ test("the test driver is not part of the bundle an installed app starts with", (
   expect(main).not.toMatch(/^import .*driver\.js";$/m);
   expect(main).toContain('const { runDriver } = await import("./driver.js");');
 });
+
+test("main owns the flush while wake is pending or its payload has not mounted", async () => {
+  const wakeSource = main.slice(at('  handle("smd:wake"'), at('  handle("smd:close-tab"'));
+  const start = main.indexOf('  on("smd:pin-mounted"');
+  const mountSource = start < 0 ? "" : main.slice(start, main.indexOf('  on("smd:document-ready"', start));
+  const doc = { documentId: 7 };
+  const host = { dormant: new Set([doc.documentId]), layout: { has: (id: number) => id === doc.documentId } };
+  let deliver!: (payload: object) => void;
+  const prepare = new Promise<object>(resolve => { deliver = resolve; });
+  const handlers = new Map<string, (...args: unknown[]) => unknown>();
+  const register = (channel: string, cb: (...args: unknown[]) => unknown) => { handlers.set(channel, cb); };
+  new Function("handle", "on", "context", "ipcSession", "payloadFor", "mainSender", "isDocumentId",
+    new Bun.Transpiler({ loader: "ts" }).transformSync(wakeSource + mountSource))(
+    register, register, () => host, () => doc, () => prepare, () => true, Number.isInteger,
+  );
+  const wake = handlers.get("smd:wake")!(doc.documentId);
+  expect(host.dormant.has(doc.documentId)).toBe(true);
+  deliver({ documentId: doc.documentId });
+  await wake;
+  expect(host.dormant.has(doc.documentId)).toBe(true);
+  handlers.get("smd:pin-mounted")!(null, doc.documentId);
+  expect(host.dormant.has(doc.documentId)).toBe(false);
+});

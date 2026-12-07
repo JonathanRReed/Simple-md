@@ -25,7 +25,7 @@ const template = document.querySelector<HTMLTemplateElement>("#pane-template")!;
 let settings: Settings = DEFAULT_SETTINGS;
 let layout: TabLayoutState | undefined;
 let firstPane = true;
-const documents = new Map<DocumentId, { payload: DocPayload; retained?: DormantDocument; disk?: DiskChange }>();
+const documents = new Map<DocumentId, { payload: DocPayload; retained?: DormantDocument; disk?: DiskChange; pinMountPending?: boolean }>();
 const panes = new Map<PaneId, { element: HTMLElement; controller: PaneController }>();
 let windowTransition = false;
 const active = () => layout ? panes.get(layout.activePane)?.controller : undefined;
@@ -120,7 +120,7 @@ function wake(id: DocumentId): void {
     const tab = documents.get(id);
     // The tab can close while its document is on the way.
     if (!tab) return;
-    documents.set(id, { payload, disk: tab.disk });
+    documents.set(id, { payload, disk: tab.disk, pinMountPending: true });
     const slot = layout?.panes.find(pane => pane.documentId === id);
     const entry = slot && panes.get(slot.paneId);
     if (slot && entry && entry.controller.documentId !== id) { loadTab(entry, slot); syncChrome(); }
@@ -136,7 +136,12 @@ function loadTab(entry: { element: HTMLElement; controller: PaneController }, sl
   entry.element.id = `document-${slot.documentId}`;
   entry.element.setAttribute("role", "tabpanel");
   entry.element.setAttribute("aria-label", tab.payload.name);
-  void entry.controller.load(tab.payload, tab.retained).then(() => {
+  const loading = entry.controller.load(tab.payload, tab.retained);
+  if (tab.pinMountPending && entry.controller.documentId === slot.documentId) {
+    tab.pinMountPending = false;
+    api.pinMounted(slot.documentId);
+  }
+  void loading.then(() => {
     const disk = tab.disk ?? tab.retained?.disk;
     if (disk && entry.controller.documentId === slot.documentId) {
       entry.controller.diskChanged(disk, slot.documentId); tab.disk = undefined;

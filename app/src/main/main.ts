@@ -451,7 +451,7 @@ let flushSeq = 0;
 function requestFlush(doc = currentSession(), host = context()): Promise<FlushResult | null> {
   return new Promise((resolve) => {
     if (!doc || !host.rendererReady || host.win.isDestroyed()) return resolve(null);
-    // The window was never sent this document, so it holds no edits. Only a file that went missing needs the user.
+    // The document has never mounted, so the window holds no edits. Only a file that went missing needs the user.
     if (host.dormant.has(doc.documentId)) return resolve({ documentId: doc.documentId, revisionId: doc.revisionId, text: doc.text, dirty: !!doc.unavailableReason, conflict: !!doc.unavailableReason, unavailable: !!doc.unavailableReason });
     const id = makeRequestId(++flushSeq);
     const windowId = host.win.webContents.id;
@@ -1251,10 +1251,9 @@ function registerIpc(): void {
   });
   handle("smd:wake", async id => {
     const host = context(), doc = ipcSession(id);
-    if (!host.dormant.delete(doc.documentId)) throw new Error("This document is already open.");
+    if (!host.dormant.has(doc.documentId)) throw new Error("This document is already open.");
     // The same open a document gets when it is asked for: the disk cache first, then a streamed render.
-    try { return await payloadFor(doc, true, doc.text, doc.intent, host); }
-    catch (error) { if (host.layout.has(doc.documentId)) host.dormant.add(doc.documentId); throw error; }
+    return payloadFor(doc, true, doc.text, doc.intent, host);
   });
   handle("smd:close-tab", id => { const host = context(); const doc = ipcSession(id); return documents.run(() => closeTab(doc.documentId, host)); });
   handle("smd:tab-context-menu", async id => {
@@ -1309,6 +1308,9 @@ function registerIpc(): void {
         rendererEpochMs: typeof rendererEpochMs === "number" && Number.isFinite(rendererEpochMs) ? rendererEpochMs : null,
         receiverEpochMs: performance.timeOrigin + performance.now(), windowVisible: context().win.isVisible() });
     }
+  });
+  on("smd:pin-mounted", (e, id: unknown) => {
+    if (mainSender(e) && isDocumentId(id)) context().dormant.delete(id);
   });
   on("smd:document-ready", (e, id: unknown) => {
     if (mainSender(e) && isDocumentId(id) && id === currentSession()?.documentId) documentWaiters.get(`${e.sender.id}:${id}`)?.forEach(done => done());

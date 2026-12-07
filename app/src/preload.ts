@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld("simplemd", {
     const documentId: unknown = await ipcRenderer.invoke("smd:focus-pane", id);
     if (isDocumentId(documentId)) activeDocumentId = documentId;
   },
+  pinMounted: (id: DocumentId) => ipcRenderer.send("smd:pin-mounted", id),
   wake: (id: DocumentId) => ipcRenderer.invoke("smd:wake", id),
   closeTab: (id: DocumentId) => ipcRenderer.invoke("smd:close-tab", id),
   tabContextMenu: (id: DocumentId) => ipcRenderer.invoke("smd:tab-context-menu", id),
