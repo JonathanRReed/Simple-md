@@ -23,7 +23,7 @@ contextBridge.exposeInMainWorld("simplemd", {
   readFindText: () => ipcRenderer.invoke("smd:find-read"),
   writeFindText: (text: string) => ipcRenderer.invoke("smd:find-write", text),
   onContextMenu: (cb: (context: import("./shared/native-context.js").NativeContext) => void) => on("smd:context-request", cb),
-  contextMenu: (context: import("./shared/native-context.js").NativeContext, id: DocumentId, heading?: string, viewImage?: boolean) => ipcRenderer.invoke("smd:context-menu", context, id, heading, viewImage),
+  contextMenu: (context: import("./shared/native-context.js").NativeContext, id: DocumentId, heading?: string, viewImage?: boolean, copyTable?: boolean) => ipcRenderer.invoke("smd:context-menu", context, id, heading, viewImage, copyTable),
   onLayout: (cb: (state: import("./shared/tab-layout.js").TabLayoutState) => void) => on("smd:layout", (state: import("./shared/tab-layout.js").TabLayoutState) => {
     const active = state.panes.find(p => p.paneId === state.activePane);
     if (active) activeDocumentId = active.documentId;

@@ -68,6 +68,8 @@ Read and Split offer View Image for loaded images. The viewer paints from the ex
 
 Three-dash YAML front matter fences can have trailing spaces in Read and in the editor.
 
+Rendered tables offer Copy Table as TSV from the native context menu and Command/Control+Shift+C while the table has focus. Each cell contributes plain text. Embedded tabs and newlines become spaces.
+
 Footnote references preview a short excerpt on hover and keyboard focus. Escape closes the preview. Activation still jumps to the footnote.
 
 The pane footer shows the destination of the link under the pointer or keyboard focus, including the link under the Live caret. Local paths are relative to the document.

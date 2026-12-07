@@ -7,4 +7,4 @@ export interface NativeContext {
   suggestions: string[];
 }
 
-export type ContextResult = { kind: "spelling"; replacement: string } | { kind: "fragment"; href: string } | { kind: "view-image" } | null;
+export type ContextResult = { kind: "spelling"; replacement: string } | { kind: "fragment"; href: string } | { kind: "view-image" } | { kind: "copy-table" } | null;

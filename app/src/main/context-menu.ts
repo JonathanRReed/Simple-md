@@ -39,6 +39,7 @@ export interface ContextActions {
   reveal(url: string): void;
   lookup(): void;
   share?: () => void;
+  copyTable?: () => void;
   viewImage?: () => void;
   copyHeading?: () => void;
   copyRelativeHeading?: () => void;
@@ -66,6 +67,7 @@ export function contextTemplate(c: NativeContext, a: ContextActions, platform = 
     if (c.imageURL.startsWith("file:")) items.push({ label: platform === "darwin" ? "Reveal in Finder" : platform === "win32" ? "Reveal in Explorer" : "Show in File Manager", click: () => a.reveal(c.imageURL) });
     items.push({ type: "separator" });
   }
+  if (a.copyTable) items.push({ label: "Copy Table as TSV", click: a.copyTable }, { type: "separator" });
   if (c.editable) items.push({ role: "cut", enabled: c.selectionPresent });
   items.push({ role: "copy", enabled: c.selectionPresent });
   if (c.editable) items.push({ role: "paste" }, { role: "pasteAndMatchStyle", label: "Paste as Plain Text" });

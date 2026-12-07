@@ -8,6 +8,10 @@ function tableScrollElement(): CustomElementConstructor {
       if (!(table instanceof HTMLTableElement) || this.observer) return;
       this.observer = new ResizeObserver(() => {
         const overflows = this.scrollWidth > this.clientWidth;
+        if (table.hasAttribute("data-copy-table")) {
+          if (overflows) table.removeAttribute("tabindex");
+          else if (table.tabIndex !== 0) table.tabIndex = 0;
+        }
         if (overflows === this.hasAttribute("tabindex")) return;
         if (overflows) {
           this.tabIndex = 0;
@@ -31,15 +35,22 @@ function tableScrollElement(): CustomElementConstructor {
 }
 
 /** Add a sizing container. Only an overflowing table becomes a named scroll region. */
-export function containRenderedTables(root: HTMLElement): void {
+export function containRenderedTables(root: HTMLElement, copyable = false): void {
   const tables = root.querySelectorAll<HTMLTableElement>("table");
   if (!tables.length) return;
   if (!customElements.get("smd-table-scroll")) customElements.define("smd-table-scroll", tableScrollElement());
   for (const table of tables) {
+    if (copyable) table.dataset.copyTable = "";
     const region = document.createElement("smd-table-scroll");
     const parent = table.parentNode!;
     const next = table.nextSibling;
     region.append(table);
     parent.insertBefore(region, next);
   }
+}
+
+
+/** Use real row and cell boundaries. Flatten line breaks and tabs within each cell. */
+export function renderedTableTSV(table: HTMLTableElement): string {
+  return Array.from(table.rows, row => Array.from(row.cells, cell => cell.innerText.replace(/[\t\r\n]+/g, " ")).join("\t")).join("\n");
 }

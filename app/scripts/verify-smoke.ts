@@ -2049,6 +2049,14 @@ await test("native-context-link-image", async () => {
     evaluate(`await waitFor(() => document.querySelectorAll('[role=tab]').length === 2 && document.documentElement.dataset.documentPath === ${quote(sibling)}, 'Context action did not open sibling tab');`),
   ]);
 });
+await test("native-context-table-tsv", async () => {
+  const file = fixture("native-context-tsv/note.md", "| Name | Notes |\n| --- | --- |\n| **Abby** | First<br>Second |\n");
+  await launch("native-context-table-tsv", file, [
+    evaluate(`await waitFor(() => document.querySelector('#doc td'), 'Table did not render');`),
+    { nativeContext: { selector: "#doc td", context: contextBase, labels: ["Copy Table as TSV"], choose: "Copy Table as TSV" } },
+    evaluate(`await waitFor(() => document.querySelector('#toast').textContent === 'Copied table as TSV.', 'Table copy was not announced');`),
+  ]);
+});
 await test("native-context-spelling", async () => {
   const text = "\ufeffwrod 😀\r\nnext  \rlast\n";
   const file = fixture("native-spelling/note.md", text);

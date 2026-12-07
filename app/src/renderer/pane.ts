@@ -12,7 +12,7 @@ import { isMdxDocument } from "../shared/open-policy.js";
 import { FirstAutosave } from "../shared/first-autosave.js";
 import { showConflictComparison } from "./conflict-comparison.js";
 import { changeTarget, holdReadingPosition } from "./reading-anchor.js";
-import { containRenderedTables } from "./table-scroll.js";
+import { containRenderedTables, renderedTableTSV } from "./table-scroll.js";
 import { renderedHeadings } from "./outline-model.js";
 import type { createOutlineRail } from "./outline-rail.js";
 import { blockAnchor, restoreBlockAnchor, type SourceAnchor } from "./scroll-sync.js";
@@ -525,7 +525,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           prepareReadImages(node, url => simplemd.readImageStatus?.(url, id) ?? Promise.resolve("missing"));
         }
         if (block.html.includes("katex-error")) prepareFailedMath(node);
-        containRenderedTables(node);
+        containRenderedTables(node, true);
         for (const heading of renderedHeadings(node)) {
           const button = document.createElement("button");
           button.type = "button";
@@ -1549,6 +1549,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       for (const attribute of ["data-read-image-view", "tabindex", "role", "aria-label"]) image.removeAttribute(attribute);
     }
     for (const link of holder.querySelectorAll("a[aria-keyshortcuts='Alt+Enter']")) link.removeAttribute("aria-keyshortcuts");
+    for (const table of holder.querySelectorAll("table[data-copy-table]")) {
+      table.removeAttribute("data-copy-table");
+      table.removeAttribute("tabindex");
+    }
     stripClipboardFileUrls(holder);
     const html = holder.innerHTML;
     if (command === "copy-html") await simplemd.writeClipboard(html);
@@ -1775,13 +1779,27 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     closeImageView = showReadImage(image, docEl.contains(image) ? readScroll : previewScroll);
   }
 
+  function readTableTarget(target: Element | null): HTMLTableElement | undefined {
+    const table = target?.closest<HTMLTableElement>("table[data-copy-table]")
+      ?? target?.closest("smd-table-scroll")?.querySelector<HTMLTableElement>(":scope > table[data-copy-table]");
+    return table && (docEl.contains(table) || previewEl.contains(table)) ? table : undefined;
+  }
+  function copyTable(table: HTMLTableElement): void {
+    void simplemd.writeClipboard(renderedTableTSV(table)).then(
+      () => toast("Copied table as TSV."),
+      () => toast("Couldn't copy the table."),
+    );
+  }
+
   const headingSelector = "h1,h2,h3,h4,h5,h6";
   let contextHeading: string | undefined;
   let contextImage: HTMLImageElement | undefined;
+  let contextTable: HTMLTableElement | undefined;
   container.addEventListener("contextmenu", event => {
     const target = event.target instanceof Element ? event.target : null;
     contextHeading = headingLink(target?.closest(headingSelector) ?? null);
     contextImage = readImageTarget(target);
+    contextTable = readTableTarget(target);
   });
 
   container.addEventListener("click", (e) => {
@@ -1832,6 +1850,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (isPickerOpen() || isFindOpen() || e.defaultPrevented || e.isComposing) return;
     const mod = e.metaKey || e.ctrlKey;
     const target = e.target instanceof Element ? e.target : null;
+    if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "c") {
+      const table = readTableTarget(target);
+      if (table) { e.preventDefault(); copyTable(table); return; }
+    }
     if (!mod && !e.shiftKey && ((e.key === "Enter" && e.altKey && target?.matches("a[aria-keyshortcuts='Alt+Enter']"))
       || (["Enter", " "].includes(e.key) && !e.altKey && target?.hasAttribute("data-read-image-view")))) {
       const image = readImageTarget(target);
@@ -1989,11 +2011,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   return {
     async contextMenu(context: import("../shared/native-context.js").NativeContext) {
       const id = pane.documentId;
-      const heading = contextHeading, image = contextImage;
-      contextHeading = contextImage = undefined;
+      const heading = contextHeading, image = contextImage, table = contextTable;
+      contextHeading = contextImage = contextTable = undefined;
       const request = async () => {
-        const result = await simplemd.contextMenu(context, id, heading, !!image);
+        const result = await simplemd.contextMenu(context, id, heading, !!image, !!table);
         if (disposed || pane.documentId !== id) return null;
+        if (result?.kind === "copy-table" && table?.isConnected) { copyTable(table); return null; }
         if (result?.kind === "view-image" && image?.isConnected) { openImageView(image); return null; }
         if (result?.kind === "fragment") { await navigateLink(result.href); return null; }
         return result;
