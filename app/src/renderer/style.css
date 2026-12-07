@@ -1340,6 +1340,7 @@ body.print .document-pane, body.print .pane-viewport, body.print .pane-content {
 #stage .document-pane[data-view="read"] [data-element="doc"] > .block:first-child > :first-child { margin-top: 0; }
 
 #findbar { display: flex; align-items: center; gap: 6px; }
+#findbar button[aria-pressed="true"] { background: var(--selection); border-color: var(--system-accent); }
 #find-count { min-width: 44px; font: 12px var(--sans); color: var(--muted); }
 #findbar button { border: 1px solid var(--control-border); border-radius: 5px; background: var(--code-bg); padding: 2px 7px; font: 13px var(--sans); }
 ::highlight(read-matches) { background-color: light-dark(#ffe69c, #725c20); color: light-dark(#27221a, #fff2c2); }
@@ -1449,6 +1450,12 @@ body[data-zen="true"][data-chrome-revealed="true"] .pane-controls { visibility: 
 }
 
 #findbar #find-input { min-width: 0; width: 100%; }
+@container (max-width: 340px) {
+  #findbar { flex-wrap: wrap; }
+  #findbar #find-input { flex-basis: 100%; }
+  #findbar button { padding-inline: 5px; }
+  #find-count { min-width: 0; flex: 1; }
+}
 #zen-hint { position: fixed; z-index: 8; inset: 48px 0 auto; width: max-content; max-width: 90vw; margin-inline: auto; padding: 6px 12px; border-radius: 7px; background: var(--bg); color: var(--muted); font: 12px var(--sans); pointer-events: none; }
 #zen-hint:not([hidden]) { animation: zen-hint-exit 4s forwards; }
 html[data-ui-motion="off"] #zen-hint { animation: none; }

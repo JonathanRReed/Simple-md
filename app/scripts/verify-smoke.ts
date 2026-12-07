@@ -2166,6 +2166,39 @@ await test("read-view-image", async () => {
   ]);
 });
 
+await test("read-find-options", async () => {
+  const file = fixture("read-find-options/note.md", "# Search\n\nNeedle needle nEEdle.\n\n" + "a".repeat(12000) + "!");
+  await launch("read-find-options", file, [
+    evaluate(`window.simplemd.command('find');
+      await waitFor(() => !document.querySelector('#findbar').hidden, 'Read Find did not open');
+      const input = document.querySelector('#find-input');
+      window.findQuery = value => { input.value = value; input.dispatchEvent(new Event('input')); };
+      const count = () => document.querySelector('#find-count').textContent;
+      window.findQuery('needle'); assert(count() === '1 of 3', 'Default Find is not case insensitive');
+      const matchCase = document.querySelector('#find-case'), regex = document.querySelector('#find-regex');
+      assert(matchCase && regex, 'Find has no keyboard-accessible search options');
+      matchCase.click();
+      assert(count() === '1 of 1' && matchCase.getAttribute('aria-pressed') === 'true', 'Case-sensitive Find matched different case');
+      regex.click(); window.findQuery('[');
+      await waitFor(() => input.getAttribute('aria-invalid') === 'true' && /invalid/i.test(count()), 'Invalid regex was not explained');
+      window.findQuery('N[eE]+dle');
+      await waitFor(() => count() === '1 of 1' && !input.hasAttribute('aria-invalid'), 'Valid regex did not recover');
+      const started = performance.now();
+      window.findQuery('(a+)+$');
+      await new Promise(resolve => requestAnimationFrame(() => resolve()));
+      const frameMs = performance.now() - started;
+      await waitFor(() => /too long|0 of 0/i.test(count()), 'Expensive regex did not finish or time out', 3500);
+      window.findBudget = { frameMs, elapsedMs: performance.now() - started, status: count() };
+      matchCase.click(); window.findQuery('n[eE]+dle');
+      await waitFor(() => count() === '1 of 3', 'Find could not recover after an expensive regex');
+      regex.focus(); regex.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true, cancelable:true }));
+      assert(document.querySelector('#findbar').hidden, 'Escape from a Find toggle did not dismiss the bar');
+      window.simplemd.command('find-next');
+      await waitFor(() => [...(CSS.highlights.get('read-current') || [])][0]?.toString() === 'needle', 'Find Next lost regex options when the bar closed');`),
+    { record: { name: "regex-find-budget", eval: "window.findBudget" } },
+  ]);
+});
+
 await test("read-cross-note-keyboard-heading", async () => {
   const file = fixture("read-heading/origin.md", "# Origin\n\n[Jump](target.md#destination)\n");
   fixture("read-heading/target.md", "# Target\n\n## Destination\n\nTarget text.\n");
