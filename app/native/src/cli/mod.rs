@@ -313,18 +313,22 @@ fn connect_or_launch(
             return Err(ConnectError::Busy(io::ErrorKind::TimedOut.into()));
         }
         unix::validate_runtime(dir)?;
-        let state = unix::read_state(dir)?;
+        let (state, _metadata) = unix::read_state(dir)?;
         validate_state(&state).map_err(ConnectError::Invalid)?;
         unix::connect(
             dir,
             deadline,
             #[cfg(target_os = "macos")]
             state["pid"].as_u64(),
+            #[cfg(target_os = "macos")]
+            _metadata
+                .modified()
+                .map_err(|error| ConnectError::Invalid(error.to_string()))?,
         )
         .map(|stream| (stream, state))
     };
     let mut launcher: Option<std::process::Child> = None;
-    let mut first_probe = true;
+    let mut launched = false;
     loop {
         let error = match connect() {
             Ok(pair) => return Ok(pair),
@@ -339,10 +343,10 @@ fn connect_or_launch(
             }
             return Err(format!("SimpleMD startup timed out: {error}"));
         }
-        if first_probe && matches!(error, ConnectError::Absent(_)) {
+        if !launched && matches!(error, ConnectError::Absent(_)) {
             launcher = launch()?;
+            launched = true;
         }
-        first_probe = false;
         if let Some(child) = launcher.as_mut()
             && let Some(status) = child.try_wait().map_err(|error| error.to_string())?
         {
