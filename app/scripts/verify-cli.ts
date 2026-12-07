@@ -191,7 +191,7 @@ try {
     "stdin-closed": async () => { assert.equal(await waiter.done, 0, waiter.errors()); },
   });
   await session("cancel-and-discard", [
-    { barrier: "dirty" }, evalStep(`await waitFor(() => document.querySelector('.document-pane[data-active="true"] [data-element="name"]')?.textContent === 'discard.md');`),
+    { barrier: "dirty" }, evalStep(`await waitFor(() => document.querySelector('.document-pane[data-active="true"] [data-element="name"]')?.textContent === 'discard.md');`), painted(""),
     { dialog: { response: 2 } }, evalStep(`assert(!(await window.simplemd.closeTab(Number(document.documentElement.dataset.documentId))), 'Cancelled close succeeded');`),
     { barrier: "cancelled" }, { dialog: { response: 1 } }, evalStep(`assert(await window.simplemd.closeTab(Number(document.documentElement.dataset.documentId)), 'Confirmed discard failed');`),
     { barrier: "discarded" },
