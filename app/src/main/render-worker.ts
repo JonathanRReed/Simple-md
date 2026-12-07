@@ -9,7 +9,7 @@ import type { BlockUpdate } from "../shared/block-update.js";
 import { type RenderedHtml } from "../shared/render-tree.js";
 import type { MdxResult } from "../shared/render-core.js";
 import { perfMark } from "./perf.js";
-import path from "node:path";
+import { documentRenderDirectory } from "../shared/url-resolver.js";
 import { invalidateUrlContext } from "./document-urls.js";
 import { parentPort } from "node:worker_threads";
 import { releaseDocument, renderFragment, type RenderedBlocks } from "./markdown.js";
@@ -68,17 +68,22 @@ port.on("message", async (request: RenderRequest) => {
         response = { id: request.id, kind: "changes", value: await calculateBlockChanges(request.before, request.text, request.filePath, request.baselineKey) };
         break;
       }
-      case "stream-start":
-        if (request.filePath) invalidateUrlContext(path.dirname(request.filePath));
+      case "stream-start": {
+        const baseDir = documentRenderDirectory(request.filePath);
+        if (baseDir) invalidateUrlContext(baseDir);
         incremental = undefined;
         response = { id: request.id, kind: "blocks", value: await streams.start(request.text, request.filePath) };
         break;
+      }
       case "stream-next":
         if (request.text !== undefined) streams.resume(request.stream, request.text);
         response = { id: request.id, kind: "stream-next", value: await streams.next(request.stream) };
         break;
       case "blocks": {
-        if (request.refreshUrls && request.filePath) invalidateUrlContext(path.dirname(request.filePath));
+        if (request.refreshUrls) {
+          const baseDir = documentRenderDirectory(request.filePath);
+          if (baseDir) invalidateUrlContext(baseDir);
+        }
         const mdx = request.mdx ?? /\.mdx$/i.test(request.filePath ?? "");
         if (!incremental || incremental.filePath !== request.filePath || incremental.mdx !== mdx) incremental = { filePath: request.filePath, mdx, blocks: new IncrementalBlocks() };
         const { result, delta } = await incremental.blocks.render(request.text, request.filePath, mdx);

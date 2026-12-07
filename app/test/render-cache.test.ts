@@ -51,6 +51,17 @@ describe("disk render cache", () => {
     expect(new RenderCache(target).get(note, 1, text.length, text)).toBeNull();
   });
 
+  test("reuses the worker's context for a file at the filesystem root", async () => {
+    const target = file();
+    const name = "/root-note.md";
+    const text = "# Root note";
+    const rendered = await renderBlocks(text, name);
+    const cache = new RenderCache(target);
+    cache.set(name, 1, text.length, rendered.title, rendered.blocks, text);
+    await cache.flush();
+    expect(cache.get(name, 1, text.length, text)).toEqual(rendered);
+  });
+
   test("persists valid entries and checks source, mtime and size", async () => {
     const target = file();
     const cache = new RenderCache(target);

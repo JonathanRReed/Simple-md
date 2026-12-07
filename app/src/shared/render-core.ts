@@ -5,7 +5,7 @@ import type { Token } from "markdown-it";
 import { createMarkdownParser } from "./markdown-parser.js";
 import { FOOTNOTE_LABEL_ID } from "./github-extensions.js";
 import { prepareMath } from "./github-math.js";
-import { BLOCKED_LINK_TITLE, resolveAuthorUrl, type UrlContext } from "./url-resolver.js";
+import { BLOCKED_LINK_TITLE, documentRenderDirectory, resolveAuthorUrl, type UrlContext } from "./url-resolver.js";
 import { type RenderedHtml, type RenderNode } from "./render-tree.js";
 import GithubSlugger from "github-slugger";
 import { documentTitle, splitFrontmatter } from "./document-title.js";
@@ -307,7 +307,7 @@ export function createRenderCore(services: RenderServices = {}) {
     const ranges = isMdx ? await cachedMdxRanges(src) : undefined;
     services.mark?.("mdx-parse-end");
     const mdx: MdxResult | undefined = ranges ? { ranges: [...ranges], error: ranges.error } : undefined;
-    const baseDir = filePath ? filePath.replace(/[/\\][^/\\]*$/, "") : undefined;
+    const baseDir = documentRenderDirectory(filePath);
     const env: RenderEnv = { baseDir, urls: services.urls?.(baseDir, false) ?? {} };
     let text = body;
     let sourceLine = (line: number) => line;
@@ -429,7 +429,7 @@ export function createRenderCore(services: RenderServices = {}) {
   // is returned as it is when the source, the mode and the URL context are all the same.
   let last: { src: string; filePath: string | null; highlighted: boolean; isMdx: boolean; urls: string; result: RenderedBlocks } | undefined;
   const urlState = (filePath: string | null) => {
-    const baseDir = filePath ? filePath.replace(/[/\\][^/\\]*$/, "") : undefined;
+    const baseDir = documentRenderDirectory(filePath);
     return JSON.stringify([services.urls?.(baseDir, false) ?? {}, services.urls?.(baseDir, true) ?? {}]);
   };
 
