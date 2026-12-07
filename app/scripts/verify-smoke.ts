@@ -2128,7 +2128,9 @@ await test("read-interaction-keyboard", async () => {
       document.querySelector('[data-mode=read]').focus();`),
     { input: { type: "keyDown", keyCode: "Right" } },
     { input: { type: "keyUp", keyCode: "Right" } },
-    evaluate(`assert(document.activeElement?.matches('[data-mode=live]') && getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Arrow navigation did not visibly focus the mode control');
+    evaluate(`await waitFor(() => document.querySelector('[data-element=edit]').dataset.mode === 'live', 'Arrow navigation did not open Live');
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      assert(document.activeElement?.matches('[data-mode=live]') && getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Arrow navigation did not visibly focus the mode control');
       await window.simplemd.openPath(${quote(other)}, 'read');
       await window.simplemd.openPath(${quote(file)}, 'read');
       await waitFor(() => document.querySelector('#doc a[href$="missing"]'), 'Read tab did not return');

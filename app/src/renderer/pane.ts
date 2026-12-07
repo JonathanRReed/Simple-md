@@ -951,7 +951,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     pane.editorLoading = null;
   }
 
-  async function showEdit(initializing = false, prepared?: RenderedBlock[]): Promise<void> {
+  async function showEdit(initializing = false, prepared?: RenderedBlock[], keepModeFocus = false): Promise<void> {
     if (!doc.hasDoc || (transitioning && !initializing) || isReadOnly()) return;
     closeReadFind();
     const anchor = initializing ? anchors[pane.mode] ?? anchors.read ?? { kind: "start" } : visibleAnchor();
@@ -982,7 +982,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     requestAnimationFrame(() => {
       if (pane !== owner || id !== pane.documentId || seq !== pane.viewSeq || pane.view !== "edit" || transitioning) return;
       if (pane.mode === "split") resyncPreview();
-      if (options.active() && (!initializing || !document.activeElement?.closest("#tabs"))) ed.focus();
+      if (!keepModeFocus && options.active() && (!initializing || !document.activeElement?.closest("#tabs"))) ed.focus();
     });
   }
 
@@ -1894,7 +1894,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const next = e.key === "Home" ? modes[0] : e.key === "End" ? modes[3]
       : ["ArrowRight", "ArrowDown"].includes(e.key) ? modes[(index + 1) % modes.length]
       : ["ArrowLeft", "ArrowUp"].includes(e.key) ? modes[(index + modes.length - 1) % modes.length] : undefined;
-    if (next) { e.preventDefault(); selectMode(next); modesEl.querySelector<HTMLButtonElement>(`[data-mode="${next}"]`)?.focus(); }
+    if (next) { e.preventDefault(); selectMode(next, true); modesEl.querySelector<HTMLButtonElement>(`[data-mode="${next}"]`)?.focus(); }
   });
   for (const button of container.querySelectorAll<HTMLButtonElement>(".layout-controls button")) {
     button.addEventListener("click", () => {
@@ -1906,12 +1906,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const mode = modeMenu.value;
     if (mode === "read" || mode === "live" || mode === "split" || mode === "source") selectMode(mode);
   });
-  function selectMode(mode: ViewMode): void {
+  function selectMode(mode: ViewMode, keepModeFocus = false): void {
     if (mode === "read") void showRead();
     else {
       setMode(mode);
-      if (pane.view === "read") void showEdit();
-      else pane.editor?.focus();
+      if (pane.view === "read") void showEdit(false, undefined, keepModeFocus);
+      else if (!keepModeFocus) pane.editor?.focus();
     }
   }
   $("heading-picker").addEventListener("click", openOutline);
