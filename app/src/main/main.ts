@@ -775,10 +775,9 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
   if (forceSource) intent = "edit";
   if (inPlace && host.layout.isPinned(documentId ?? host.mainPane.documentId)) inPlace = false;
   const abs = path.resolve(file);
-  const canonical = await fs.promises.realpath(abs).catch(() => abs);
-  const displayAlias = logicalPath ?? (abs === canonical ? undefined : abs);
+  const resolved = await fs.promises.realpath(abs).catch(() => null);
   for (const host of windows.values()) {
-    const session = await registry.findOpenPath(host.layout.state.tabs, abs, canonical);
+    const session = await registry.findOpenPath(host.layout.state.tabs, abs, resolved ?? abs);
     if (session) return windowScope.run(host, async () => {
       const existing = session.documentId;
       const usable = waitUntilUsable(existing, host);
@@ -802,6 +801,9 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
   perfMark("file-open-arrival", { path: abs });
   let prepared: DocumentSession | undefined;
   try {
+    // A missing file can still have an open tab. New sessions always need a resolved disk path.
+    const canonical = resolved ?? await fs.promises.realpath(abs);
+    const displayAlias = logicalPath ?? (abs === canonical ? undefined : abs);
     const opened = await openPreparedDocument({
       prepare: async () => {
         invalidateUrlContext(path.dirname(canonical));
