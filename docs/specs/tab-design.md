@@ -66,6 +66,8 @@ The palette, Open Quickly and reading options fade and scale from 0.98 over 120 
 
 Read and Split offer View Image for loaded images. The viewer paints from the existing image and restores focus and both scroll axes when closed. A linked image retains its link and opens the viewer with Alt+Enter.
 
+Footnote references preview a short excerpt on hover and keyboard focus. Escape closes the preview. Activation still jumps to the footnote.
+
 The pane footer shows the destination of the link under the pointer or keyboard focus, including the link under the Live caret. Local paths are relative to the document.
 
 The active filename or tab carries a secondary-text Edited label. Split headers keep it beside their filename. The sidebar search placeholder uses opaque secondary text in both appearances.

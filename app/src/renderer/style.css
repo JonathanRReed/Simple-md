@@ -1553,3 +1553,21 @@ html[data-ui-motion="off"] #zen-hint { animation: none; }
   .read-image-view canvas { flex: none; max-width: 100%; max-height: 100%; object-fit: contain; }
   .read-image-view.actual-size canvas { max-width: none; max-height: none; }
 }
+
+
+@media screen {
+  .footnote-preview {
+    position: fixed;
+    z-index: 50;
+    max-width: min(32ch, calc(100vw - 16px));
+    padding: 8px 10px;
+    border: 1px solid var(--rule);
+    border-radius: var(--chrome-radius);
+    background: var(--bg);
+    color: var(--fg);
+    box-shadow: 0 3px 14px #0003;
+    font: 13px / 1.4 var(--sans);
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
+}

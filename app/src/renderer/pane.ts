@@ -5,6 +5,7 @@ import type { BlockCommand } from "./block-commands.js";
 import type { TableCommand } from "./table-source.js";
 import { selectedSource, selectedReadProse, selectedRenderedBlocks, stripClipboardFileUrls } from "./read-selection.js";
 import { createProseCounter } from "./prose-counter.js";
+import { bindFootnotePreview } from "./footnote-preview.js";
 import { showReadImage } from "./read-image-view.js";
 import { focusReader, readerFocus } from "./reader-focus.js";
 import { isMdxDocument } from "../shared/open-policy.js";
@@ -119,6 +120,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   const previewPane = $("preview-pane");
   const previewScroll = $("preview-scroll");
   const previewEl = $("preview");
+  const closeReadFootnote = bindFootnotePreview(docEl);
+  const closeSplitFootnote = bindFootnotePreview(previewEl);
   const nameEl = $("name");
   const dirtyEl = $("dirty");
   const hintEl = $("hint");
@@ -817,6 +820,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       b.setAttribute("aria-pressed", String(b.dataset.mode === viewMode));
       b.tabIndex = b.dataset.mode === viewMode ? 0 : -1;
     }
+    if (pane.view !== "read") closeReadFootnote();
+    if (pane.view !== "edit" || pane.mode !== "split") closeSplitFootnote();
     readPane.hidden = pane.view !== "read";
     editPane.hidden = pane.view !== "edit";
     editPane.dataset.mode = pane.mode;
@@ -1006,6 +1011,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   async function onDoc(payload: DocPayload, retained?: DormantDocument): Promise<void> {
     const previousAnchor = visibleAnchor();
+    closeReadFootnote(); closeSplitFootnote();
     closeImageView?.(); closeImageView = undefined;
     disposed = false;
     hintEl.textContent = "";
@@ -1923,6 +1929,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     updateChrome();
   }
   function suspend(): DormantDocument {
+    closeReadFootnote(); closeSplitFootnote();
     closeImageView?.(); closeImageView = undefined;
     suspendedAnchor = visibleAnchor();
     anchors[modeKey()] = suspendedAnchor;

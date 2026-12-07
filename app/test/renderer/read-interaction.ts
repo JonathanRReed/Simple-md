@@ -48,6 +48,21 @@ export async function runBatch(input: { text: string; table: string; rendered: R
   const scroller = $<HTMLElement>("#read-scroll");
   scroller.style.overflowAnchor = "none";
   const toast = $("#toast");
+  const reference = $<HTMLAnchorElement>("a[data-footnote-ref]");
+  const previewText = () => document.querySelector("[role=tooltip]")?.textContent;
+  reference.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  const hoveredFootnote = previewText() === "The footnote has plain preview text.";
+  reference.dispatchEvent(new PointerEvent("pointerout", { bubbles: true }));
+  const endedHover = !previewText();
+  reference.focus();
+  reference.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  const focusedFootnote = previewText() === "The footnote has plain preview text.";
+  reference.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  const dismissedFootnote = !previewText() && document.activeElement === reference;
+  reference.click();
+  const footnotePreview = hoveredFootnote && endedHover && focusedFootnote && dismissedFootnote
+    && document.activeElement?.id === "user-content-fn-1";
+  pane.command("nav-back");
   const missingLink = $("#doc a[href$='not-a-heading']");
   const destination = $("#doc a[href$='destination']");
   const start = scroller.scrollTop;
@@ -263,6 +278,6 @@ export async function runBatch(input: { text: string; table: string; rendered: R
     await pause();
   }
   const liveDestination = footerLabel() === "next.md";
-  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, rememberedMatch, retainedTabFocus, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor, headingCopy, outlineCopy, outlineTextEntry, imagePlaceholders, themedNotices, mathFailure, diagramFailure, relativeDestination, remoteDestination, restoredDestination, splitDestination, liveDestination };
+  return { footnotePreview, missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, rememberedMatch, retainedTabFocus, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor, headingCopy, outlineCopy, outlineTextEntry, imagePlaceholders, themedNotices, mathFailure, diagramFailure, relativeDestination, remoteDestination, restoredDestination, splitDestination, liveDestination };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });
