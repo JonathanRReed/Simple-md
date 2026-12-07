@@ -464,7 +464,10 @@ test("desktop ASAR checks pass paths relative to the root script's app cwd", asy
   const root = JSON.parse(readFileSync(path.join(appDir, "../package.json"), "utf8"));
   expect(root.scripts["test:asar"]).toBe("bun run --cwd app test:asar");
   const steps = [...workflow.jobs["windows-preview"].steps, ...workflow.jobs.desktop.steps];
-  expect(steps.flatMap(step => step.run?.match(/bun run test:asar (.+)$/)?.[1] ?? [])).toEqual([
+  // The Windows runner does not run Electron's install script, so its ASAR check installs the binary first.
+  const windowsAsar = workflow.jobs["windows-preview"].steps.find(step => step.run?.includes("test:asar"));
+  expect(windowsAsar.run).toContain("node app/node_modules/electron/install.js");
+  expect(steps.flatMap(step => step.run?.match(/bun run test:asar (.+)$/m)?.[1] ?? [])).toEqual([
     "release/win-unpacked/resources/app.asar",
     "release/mac-arm64/SimpleMD.app/Contents/Resources/app.asar",
     "release/linux-unpacked/resources/app.asar",

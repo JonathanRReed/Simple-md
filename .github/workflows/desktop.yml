@@ -79,7 +79,9 @@ jobs:
       - name: Build NSIS installer
         run: bun run dist
       - name: Test the packaged ASAR worker
-        run: bun run test:asar release/win-unpacked/resources/app.asar
+        run: |
+          node app/node_modules/electron/install.js
+          bun run test:asar release/win-unpacked/resources/app.asar
       - name: Test
         run: bun run test
       - name: GitHub fidelity corpus
