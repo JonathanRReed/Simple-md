@@ -1313,6 +1313,30 @@ await test("tabs-clean-payload", async () => {
     assert(window.lastPayload.savedText === undefined, 'Clean document sent its source twice');`)], "edit");
 });
 
+await test("file-actions-duplicate-rename-move", async () => {
+  const name = "file-actions-duplicate-rename-move";
+  const original = "\uFEFF# File actions\r\n\r\nKeep these bytes.";
+  const source = fixture(`${name}/original.md`, original);
+  const copy = path.join(path.dirname(source), "copy.md");
+  const destination = path.join(path.dirname(source), "renamed.md");
+  await launch(name, source, [
+    { savePath: copy },
+    evaluate(`window.simplemd.command('duplicate-file');
+      await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(copy)}, 'Duplicate did not open.');
+      window.copyId = document.documentElement.dataset.documentId;
+      assert(document.querySelectorAll('[role=tab]').length === 2, 'Duplicate did not keep the original tab.');`),
+    { savePath: destination },
+    evaluate(`window.simplemd.command('rename-move');
+      await waitFor(() => document.querySelector('#name').textContent === 'renamed.md', 'Rename did not update the tab.');
+      assert(document.documentElement.dataset.documentId === window.copyId, 'Rename changed the document identity.');
+      assert(document.querySelectorAll('[role=tab]').length === 2, 'Rename changed the number of tabs.');`),
+  ]);
+  const bytes = Buffer.from(original);
+  assert.deepEqual(fs.readFileSync(source), bytes, "Duplicate changed the original file.");
+  assert.deepEqual(fs.readFileSync(destination), bytes, "Duplicate or rename changed the file bytes.");
+  assert(!fs.existsSync(copy), "Rename left the old path behind.");
+});
+
 await test("tabs-panes", async () => {
   const aText = "\uFEFF# Tab A\r\n\r\n[Sibling](b.md)\r\nTail";
   const bText = "# Tab B\n\nSecond document.\n";
