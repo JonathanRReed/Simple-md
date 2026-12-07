@@ -73,6 +73,11 @@ if (phase === "after") {
     const reading = [...document.querySelectorAll('.tab')].find(t => t.querySelector('.tab-name').textContent === 'reading.md');
     await window.simplemd.closeTab(Number(reading.dataset.documentId));
     await waitFor(() => document.querySelector('#stage').dataset.panes === '1');
+    const viewport = pane.querySelector('.pane-viewport');
+    const paneContent = pane.querySelector('.pane-content');
+    // Pane motion keeps the old half-width content until the transition finishes.
+    await waitFor(() => Math.abs(paneContent.offsetWidth - viewport.clientWidth) < 2
+      && !paneContent.getAnimations().length && !viewport.getAnimations().length);
     assert(document.querySelector('#tabs').hidden, 'One-tab strip is visible');
     assert(document.querySelector('.pane-toolbar').getBoundingClientRect().height === 0, 'Single pane still has a header');
     assert(document.querySelector('.pane-controls').getBoundingClientRect().top < 38, 'Single-pane modes are not in the title bar');
