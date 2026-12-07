@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { RenderCache, RENDER_CACHE_VERSION } from "../src/main/render-cache";
+import { urlContext } from "../src/main/document-urls";
 import { renderBlocks } from "../src/main/markdown";
 
 // The first render and the queued file writes can take seconds on a busy machine.
@@ -15,102 +16,120 @@ const file = () => {
   return path.join(dir, "render-cache");
 };
 const entryFile = (target: string, document: string) => path.join(target, createHash("sha256").update(document).digest("hex").slice(0, 32) + ".json");
-const blocks = [{ key: "one", html: "<p>Current</p>", urls: {}, sourceRange: [0, 1] as [number, number] }];
+const blocks = [{ key: "one", html: "<p>Current</p>", urls: urlContext("/docs"), sourceRange: [0, 1] as [number, number] }];
 afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
 
 describe("disk render cache", () => {
   test("preserves a balanced author wrapper and its source range on disk", async () => {
     const text = '<details>\n\n# Inside\n\n</details>';
-    const rendered = await renderBlocks(text, "/note.md");
+    const rendered = await renderBlocks(text, "/docs/note.md");
     expect(rendered.blocks).toHaveLength(1);
     expect(rendered.blocks[0]!.sourceRange).toEqual([0, 5]);
     expect(rendered.blocks[0]!.content?.kind).toBe("author");
     const target = file();
     const cache = new RenderCache(target);
-    cache.set("/note.md", 1, text.length, rendered.title, rendered.blocks, text);
+    cache.set("/docs/note.md", 1, text.length, rendered.title, rendered.blocks, text);
     await cache.flush();
-    expect(new RenderCache(target).get("/note.md", 1, text.length, text)).toEqual(rendered);
+    expect(new RenderCache(target).get("/docs/note.md", 1, text.length, text)).toEqual(rendered);
+  });
+
+  test("rejects a cached image when a nearer public folder appears", async () => {
+    const target = file();
+    const project = path.dirname(target);
+    const folder = path.join(project, "notes");
+    fs.mkdirSync(path.join(project, "public"));
+    fs.mkdirSync(folder);
+    const note = path.join(folder, "note.md");
+    const text = "![Logo](/logo.png)";
+    const rendered = await renderBlocks(text, note);
+    expect(rendered.blocks[0]?.html).toContain("/public/logo.png");
+    const cache = new RenderCache(target);
+    cache.set(note, 1, text.length, rendered.title, rendered.blocks, text);
+    await cache.flush();
+    expect(cache.get(note, 1, text.length, text)).not.toBeNull();
+    fs.mkdirSync(path.join(folder, "public"));
+    expect(new RenderCache(target).get(note, 1, text.length, text)).toBeNull();
   });
 
   test("persists valid entries and checks source, mtime and size", async () => {
     const target = file();
     const cache = new RenderCache(target);
-    cache.set("/note.md", 1, 3, "Note", blocks, "old");
+    cache.set("/docs/note.md", 1, 3, "Note", blocks, "old");
     await cache.flush();
     const reopened = new RenderCache(target);
-    expect(reopened.get("/note.md", 1, 3, "old")).toEqual({ title: "Note", blocks });
-    expect(reopened.get("/note.md", 1, 3, "new")).toBeNull();
-    expect(reopened.get("/note.md", 2, 3, "old")).toBeNull();
-    expect(reopened.get("/note.md", 1, 4, "old")).toBeNull();
+    expect(reopened.get("/docs/note.md", 1, 3, "old")).toEqual({ title: "Note", blocks });
+    expect(reopened.get("/docs/note.md", 1, 3, "new")).toBeNull();
+    expect(reopened.get("/docs/note.md", 2, 3, "old")).toBeNull();
+    expect(reopened.get("/docs/note.md", 1, 4, "old")).toBeNull();
   });
 
   test("ignores legacy, stale, malformed and invalid block entries", () => {
     const sourceHash = createHash("sha256").update("old").digest("hex");
-    const valid = { version: RENDER_CACHE_VERSION, path: "/note.md", mtimeMs: 1, size: 3, sourceHash, title: "Note", blocks };
+    const valid = { version: RENDER_CACHE_VERSION, path: "/docs/note.md", mtimeMs: 1, size: 3, sourceHash, title: "Note", blocks };
     for (const data of [
       { ...valid, version: RENDER_CACHE_VERSION - 1 },
-      { ...valid, path: "/other.md" },
+      { ...valid, path: "/docs/other.md" },
       { ...valid, blocks: [null] },
       { ...valid, sourceHash: "short" },
-      { version: 6, entries: { "/note.md": { mtimeMs: 1, size: 3, sourceHash, title: "Old", blocks } } },
+      { version: 6, entries: { "/docs/note.md": { mtimeMs: 1, size: 3, sourceHash, title: "Old", blocks } } },
       null,
     ]) {
       const target = file();
       fs.mkdirSync(target);
-      fs.writeFileSync(entryFile(target, "/note.md"), JSON.stringify(data));
-      expect(new RenderCache(target).get("/note.md", 1, 3, "old")).toBeNull();
+      fs.writeFileSync(entryFile(target, "/docs/note.md"), JSON.stringify(data));
+      expect(new RenderCache(target).get("/docs/note.md", 1, 3, "old")).toBeNull();
     }
     const target = file();
     fs.mkdirSync(target);
-    fs.writeFileSync(entryFile(target, "/note.md"), "{");
-    expect(new RenderCache(target).get("/note.md", 1, 3, "old")).toBeNull();
-    fs.writeFileSync(entryFile(target, "/note.md"), JSON.stringify(valid));
-    expect(new RenderCache(target).get("/note.md", 1, 3, "old")).toEqual({ title: "Note", blocks });
+    fs.writeFileSync(entryFile(target, "/docs/note.md"), "{");
+    expect(new RenderCache(target).get("/docs/note.md", 1, 3, "old")).toBeNull();
+    fs.writeFileSync(entryFile(target, "/docs/note.md"), JSON.stringify(valid));
+    expect(new RenderCache(target).get("/docs/note.md", 1, 3, "old")).toEqual({ title: "Note", blocks });
   });
 
   test("caps the directory in bytes and refuses an oversized entry", async () => {
     const target = file();
     const cache = new RenderCache(target, 1000);
-    cache.set("/first.md", 1, 1, "Small", blocks, "a");
-    cache.set("/huge.md", 1, 1, "Huge", [{ key: "huge", html: "界".repeat(1000), urls: {}, sourceRange: [0, 1] }], "b");
+    cache.set("/docs/first.md", 1, 1, "Small", blocks, "a");
+    cache.set("/docs/huge.md", 1, 1, "Huge", [{ key: "huge", html: "界".repeat(1000), urls: urlContext("/docs"), sourceRange: [0, 1] }], "b");
     await cache.flush();
-    expect(cache.get("/huge.md", 1, 1, "b")).toBeNull();
-    expect(cache.get("/first.md", 1, 1, "a")).not.toBeNull();
-    for (let i = 0; i < 10; i++) cache.set(`/unicode-${i}.md`, 1, 1, "Unicode", [{ key: "unicode", html: "界".repeat(80), urls: {}, sourceRange: [0, 1] }], "c");
+    expect(cache.get("/docs/huge.md", 1, 1, "b")).toBeNull();
+    expect(cache.get("/docs/first.md", 1, 1, "a")).not.toBeNull();
+    for (let i = 0; i < 10; i++) cache.set(`/docs/unicode-${i}.md`, 1, 1, "Unicode", [{ key: "unicode", html: "界".repeat(80), urls: urlContext("/docs"), sourceRange: [0, 1] }], "c");
     await cache.flush();
     const files = fs.readdirSync(target);
     expect(files.every(name => name.endsWith(".json"))).toBe(true);
     expect(files.reduce((bytes, name) => bytes + fs.statSync(path.join(target, name)).size, 0)).toBeLessThanOrEqual(1000);
-    expect(cache.get("/unicode-9.md", 1, 1, "c")).not.toBeNull();
-    expect(cache.get("/unicode-0.md", 1, 1, "c")).toBeNull();
+    expect(cache.get("/docs/unicode-9.md", 1, 1, "c")).not.toBeNull();
+    expect(cache.get("/docs/unicode-0.md", 1, 1, "c")).toBeNull();
   });
 
   test("retains the most recently read entries at the entry limit", async () => {
     const target = file();
     const cache = new RenderCache(target);
-    for (let i = 0; i < 24; i++) cache.set(`/note-${i}.md`, 1, 1, "Note", blocks, "a");
+    for (let i = 0; i < 24; i++) cache.set(`/docs/note-${i}.md`, 1, 1, "Note", blocks, "a");
     await cache.flush();
-    expect(cache.get("/note-0.md", 1, 1, "a")).not.toBeNull();
-    cache.set("/note-24.md", 1, 1, "Note", blocks, "a");
+    expect(cache.get("/docs/note-0.md", 1, 1, "a")).not.toBeNull();
+    cache.set("/docs/note-24.md", 1, 1, "Note", blocks, "a");
     await cache.flush();
-    expect(cache.get("/note-0.md", 1, 1, "a")).not.toBeNull();
-    expect(cache.get("/note-1.md", 1, 1, "a")).toBeNull();
+    expect(cache.get("/docs/note-0.md", 1, 1, "a")).not.toBeNull();
+    expect(cache.get("/docs/note-1.md", 1, 1, "a")).toBeNull();
     expect(fs.readdirSync(target)).toHaveLength(24);
   });
 
   test("a write touches one entry and leaves the others byte for byte", async () => {
     const target = file();
     const cache = new RenderCache(target);
-    cache.set("/a.md", 1, 1, "A", blocks, "a");
-    cache.set("/b.md", 1, 1, "B", blocks, "b");
+    cache.set("/docs/a.md", 1, 1, "A", blocks, "a");
+    cache.set("/docs/b.md", 1, 1, "B", blocks, "b");
     await cache.flush();
-    const before = fs.statSync(entryFile(target, "/a.md"));
-    cache.set("/b.md", 2, 1, "B again", blocks, "b");
+    const before = fs.statSync(entryFile(target, "/docs/a.md"));
+    cache.set("/docs/b.md", 2, 1, "B again", blocks, "b");
     await cache.flush();
-    const after = fs.statSync(entryFile(target, "/a.md"));
+    const after = fs.statSync(entryFile(target, "/docs/a.md"));
     expect([after.ino, after.mtimeMs, after.size]).toEqual([before.ino, before.mtimeMs, before.size]);
-    expect(cache.get("/b.md", 2, 1, "b")?.title).toBe("B again");
-    expect(cache.get("/b.md", 1, 1, "b")).toBeNull();
+    expect(cache.get("/docs/b.md", 2, 1, "b")?.title).toBe("B again");
+    expect(cache.get("/docs/b.md", 1, 1, "b")).toBeNull();
   });
 
   test("a second process finds the entry the first one wrote", async () => {
@@ -119,7 +138,8 @@ describe("disk render cache", () => {
     const run = async (code: string) => {
       const child = Bun.spawn([process.execPath, "-e", `
         import { RenderCache } from ${JSON.stringify(path.join(import.meta.dir, "../src/main/render-cache.ts"))};
-        import { renderBlocks } from ${JSON.stringify(path.join(import.meta.dir, "../src/main/markdown.ts"))};
+        import { urlContext } from "../src/main/document-urls";
+import { renderBlocks } from ${JSON.stringify(path.join(import.meta.dir, "../src/main/markdown.ts"))};
         const cache = new RenderCache(${JSON.stringify(target)});
         const text = ${JSON.stringify(text)};
         ${code}
@@ -130,32 +150,32 @@ describe("disk render cache", () => {
       return stdout.trim();
     };
     expect(await run(`
-      console.log(cache.get("/restart.md", 5, text.length, text) === null ? "miss" : "hit");
-      const rendered = await renderBlocks(text, "/restart.md");
-      cache.set("/restart.md", 5, text.length, rendered.title, rendered.blocks, text);
+      console.log(cache.get("/docs/restart.md", 5, text.length, text) === null ? "miss" : "hit");
+      const rendered = await renderBlocks(text, "/docs/restart.md");
+      cache.set("/docs/restart.md", 5, text.length, rendered.title, rendered.blocks, text);
       await cache.flush();
     `)).toBe("miss");
-    const second = JSON.parse(await run(`console.log(JSON.stringify(cache.get("/restart.md", 5, text.length, text)));`));
+    const second = JSON.parse(await run(`console.log(JSON.stringify(cache.get("/docs/restart.md", 5, text.length, text)));`));
     expect(second.title).toBe("Restart");
     expect(second.blocks.at(-1).html).toContain('class="shiki');
-    expect(second).toEqual(JSON.parse(JSON.stringify(await renderBlocks(text, "/restart.md"))));
-    expect(await run(`console.log(cache.get("/restart.md", 5, text.length, text + " ") === null ? "miss" : "hit");`)).toBe("miss");
+    expect(second).toEqual(JSON.parse(JSON.stringify(await renderBlocks(text, "/docs/restart.md"))));
+    expect(await run(`console.log(cache.get("/docs/restart.md", 5, text.length, text + " ") === null ? "miss" : "hit");`)).toBe("miss");
   }, 30_000);
 });
 
 
 test("upgrade discards cached lists without item ranges and persists current ranges", async () => {
   const text = "- One\n- Two\n";
-  const rendered = await renderBlocks(text, "/list.md");
+  const rendered = await renderBlocks(text, "/docs/list.md");
   const legacyBlocks = rendered.blocks.map(block => { const copy = { ...block }; delete copy.itemRanges; return copy; });
   const target = file();
   fs.mkdirSync(target);
-  fs.writeFileSync(entryFile(target, "/list.md"), JSON.stringify({
-    ...rendered, blocks: legacyBlocks, version: 5, path: "/list.md", mtimeMs: 1, size: text.length,
+  fs.writeFileSync(entryFile(target, "/docs/list.md"), JSON.stringify({
+    ...rendered, blocks: legacyBlocks, version: 5, path: "/docs/list.md", mtimeMs: 1, size: text.length,
     sourceHash: createHash("sha256").update(text).digest("hex"),
   }));
   const cache = new RenderCache(target);
-  expect(cache.get("/list.md", 1, text.length, text)).toBeNull();
-  cache.set("/list.md", 1, text.length, rendered.title, rendered.blocks, text); await cache.flush();
-  expect(new RenderCache(target).get("/list.md", 1, text.length, text)?.blocks[0]?.itemRanges).toEqual([[0, 1], [1, 2]]);
+  expect(cache.get("/docs/list.md", 1, text.length, text)).toBeNull();
+  cache.set("/docs/list.md", 1, text.length, rendered.title, rendered.blocks, text); await cache.flush();
+  expect(new RenderCache(target).get("/docs/list.md", 1, text.length, text)?.blocks[0]?.itemRanges).toEqual([[0, 1], [1, 2]]);
 });

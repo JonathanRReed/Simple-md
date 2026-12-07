@@ -63,8 +63,8 @@ export class RenderClient {
     private readonly timeoutMs = 30_000,
   ) {}
 
-  async renderBlocks(text: string, filePath: string | null, mdx = /\.mdx$/i.test(filePath ?? "")): Promise<RenderedBlocks> {
-    const response = await this.request({ kind: "blocks", text, filePath, mdx });
+  async renderBlocks(text: string, filePath: string | null, mdx = /\.mdx$/i.test(filePath ?? ""), refreshUrls = false): Promise<RenderedBlocks> {
+    const response = await this.request({ kind: "blocks", text, filePath, mdx, refreshUrls });
     if (response?.kind !== "blocks") throw new Error("Invalid block render response");
     return response.value;
   }
@@ -305,7 +305,7 @@ export class RenderClient {
 }
 
 const client = new RenderClient();
-export const renderBlocks = (text: string, filePath: string | null, mdx?: boolean) => client.renderBlocks(text, filePath, mdx);
+export const renderBlocks = (text: string, filePath: string | null, mdx?: boolean, refreshUrls?: boolean) => client.renderBlocks(text, filePath, mdx, refreshUrls);
 export const renderFragment = (text: string, baseDir: string | undefined) => client.renderFragment(text, baseDir);
 export const disposeRenderer = (): Promise<void> => client.dispose();
 export const releaseRender = (filePath: string | null): void => { void client.release(filePath).catch(() => {}); };

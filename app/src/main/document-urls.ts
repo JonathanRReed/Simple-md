@@ -25,12 +25,12 @@ function publicFolder(folder: string, entries: fs.Dirent[]): string | undefined 
   return entries.some(entry => entry.name === "public" && entry.isDirectory()) ? path.join(folder, "public") : undefined;
 }
 
-export function urlContext(baseDir: string | undefined, _discoverRoot = true): UrlContext {
+export function urlContext(baseDir: string | undefined, _discoverRoot = true, refresh = false): UrlContext {
   if (!baseDir) return { blockUnbasedResources: true };
   const folder = (dir: string) => pathToFileURL(path.resolve(dir) + path.sep).href;
   baseDir = path.resolve(baseDir);
   const cached = roots.get(baseDir);
-  if (cached && cached.expires > Date.now()) return cached.context;
+  if (!refresh && cached && cached.expires > Date.now()) return cached.context;
   let root: string | undefined;
   let publicDir: string | undefined;
   for (const ancestor of ancestors(baseDir)) {

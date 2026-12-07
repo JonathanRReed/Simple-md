@@ -1,3 +1,4 @@
+import { urlContext } from "./document-urls.js";
 import { isRenderedBlock } from "../shared/render-tree.js";
 import { perfMark } from "./perf.js";
 import { createHash } from "node:crypto";
@@ -62,6 +63,12 @@ export class RenderCache {
     try { entry = JSON.parse(fs.readFileSync(path.join(this.directory, name), "utf8")); }
     catch { return null; }
     if (!isEntry(entry) || entry.path !== filePath || entry.mtimeMs !== mtimeMs || entry.size !== size || entry.sourceHash !== sourceHash(text)) return null;
+    if (entry.blocks.length) {
+      // The worker's actual resolution context travels with each block, including streamed updates.
+      const current = urlContext(path.dirname(filePath), true, true);
+      if (entry.blocks.some(({ urls }) => urls.baseUrl !== current.baseUrl || urls.rootUrl !== current.rootUrl ||
+        urls.publicUrl !== current.publicUrl || urls.blockUnbasedResources !== current.blockUnbasedResources)) return null;
+    }
     this.recent.set(name, ++this.sequence);
     const now = new Date();
     this.queue(() => fs.promises.utimes(path.join(this.directory, name), now, now));

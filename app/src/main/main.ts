@@ -541,7 +541,7 @@ async function renderFromDisk(file: string, text: string, intent: OpenIntent, ow
   if (hit) return hit;
   let title = "";
   // A Read open streams its render, so the cache entry is written when the stream completes.
-  const rendered = await (intent === "read" ? startBlocks(text, file, owner, stat ? complete => setCachedRender(file, stat.mtimeMs, stat.size, title, complete, text) : undefined) : renderBlocks(text, file, isMdx));
+  const rendered = await (intent === "read" ? startBlocks(text, file, owner, stat ? complete => setCachedRender(file, stat.mtimeMs, stat.size, title, complete, text) : undefined) : renderBlocks(text, file, isMdx, true));
   title = rendered.title;
   if (stat && rendered.stream === undefined) setCachedRender(file, stat.mtimeMs, stat.size, title, rendered.blocks, text);
   return rendered;
