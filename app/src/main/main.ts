@@ -185,8 +185,6 @@ function sendTo(host: WindowContext, channel: string, ...args: unknown[]): void 
 }
 const send = (channel: string, ...args: unknown[]) => sendTo(context(), channel, ...args);
 
-// ───────── settings ─────────
-
 function applySettings(patch: unknown, persist = true): Error | undefined {
   const error = applySettingsPatch(settings, patch, persist, {
     login: applyLoginItem,
@@ -280,8 +278,6 @@ function addRecent(file: string): void {
   if (process.platform !== "linux") recentOS.addRecentDocument(file);
   applySettings({ recents: [file, ...settings.recents.filter((p) => p !== file)].slice(0, 12) });
 }
-
-// ───────── window ─────────
 
 function restoredBounds(): Partial<Electron.Rectangle> {
   const b = settings.bounds;
@@ -460,8 +456,6 @@ function finishClosedWindow(host: WindowContext): void {
   if (process.platform === "darwin") app.dock?.hide();
 }
 
-// ───────── renderer round trips ─────────
-
 const flushWaiters = new FlushWaiters();
 let flushSeq = 0;
 
@@ -538,8 +532,6 @@ async function settle(current = currentSession(), host = context(), preserve: "m
   return settled;
 }
 
-// ───────── documents ─────────
-
 type DiskRender = Pick<DocPayload, "title" | "blocks" | "mdx" | "stream">;
 
 /**
@@ -591,8 +583,6 @@ async function claimEarlyRender(early: Promise<DiskRender>, doc: DocumentSession
   if (rendered && (rendered.stream === undefined || adoptStream(rendered.stream, owner()))) return rendered;
   return renderFromDisk(file, doc.text, intent, owner);
 }
-
-// ───────── pinned tabs at launch ─────────
 
 type LoadedPin = Awaited<ReturnType<typeof readDocument>> & { canonical: string };
 async function loadPin(file: string): Promise<LoadedPin | undefined> {
@@ -980,8 +970,6 @@ async function renameMove(doc: DocumentSession): Promise<void> {
   } catch (error) { await fileActionError(`Couldn’t move the file. ${String(error)}`); }
 }
 
-// ───────── links & commands ─────────
-
 function openLink(href: string, intent: OpenIntent = "edit", newTab = false, current = currentSession(), host = context(), keyboard = false): Promise<boolean> {
   return openDocumentLink(href, intent, newTab, current, {
     external: url => shell.openExternal(url),
@@ -1128,8 +1116,6 @@ function runCommand(cmd: Command, target = context().layout.active?.documentId):
   }
 }
 
-// ───────── export & print ─────────
-
 let exportModule: typeof import("./export-job.js") | undefined;
 let exportJobs: ReturnType<typeof import("./export-job.js")["createExportJobs"]> | undefined;
 async function getExportJobs() {
@@ -1168,8 +1154,6 @@ async function printDoc(source: ExportSource): Promise<void> {
     (pw, _doc, settings) => new Promise<void>((resolve, reject) => pw.webContents.print({ printBackground: true, pageSize: paperSize(settings.paperSize, app.getSystemLocale()) }, (ok, reason) => ok ? resolve() : reject(new Error(reason || "Printing was cancelled.")))),
   );
 }
-
-// ───────── tray residency ─────────
 
 function actualLoginItem(): boolean {
   if (!app.isPackaged || testProfile) return false;
@@ -1230,8 +1214,6 @@ function createTray(): void {
     else reveal();
   });
 }
-
-// ───────── ipc ─────────
 
 function mainSender(e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
   return !quitting && !!context().win && !context().win.isDestroyed() && e.sender === context().win.webContents && e.senderFrame === context().win.webContents.mainFrame;

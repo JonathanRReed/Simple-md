@@ -137,7 +137,6 @@ try {
       open: env => ok(env, [alias + "#alias-target"]),
     });
   }
-  // ux-app: reading defaults, Source editor jobs and specific CLI failures.
   const draft = path.join(root, "new-draft.md"), missing = path.join(root, "missing-folder", "missing.md");
   const binary = path.join(root, "binary.md"), denied = path.join(root, "denied.md");
   fs.writeFileSync(binary, Buffer.from([0, 255])); fs.writeFileSync(denied, "Private");

@@ -353,8 +353,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   const katexCss = loadKatexStyles();
 
-  // ───────── rendering ─────────
-
   // Retained blocks stay attached so diagrams and browser selections survive unchanged renders.
   const blockEls = new WeakMap<HTMLElement, Map<string, HTMLElement>>();
   // What each block element was last given, so a render that brings the same block again writes nothing.
@@ -733,8 +731,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     pane.previewTimer = window.setTimeout(() => void renderPreview(), previewDelay(pane.previewCost, isMdx()));
   }
 
-  // ───────── chrome ─────────
-
   const counter = createProseCounter(hintEl, () => {
     if (disposed || !doc.hasDoc) return null;
     const text = currentText();
@@ -893,8 +889,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     options.changed();
   }
 
-  // ───────── editor lifecycle ─────────
-
   function ensureEditor(): Promise<EditorHandle | null> {
     if (pane.editor) return Promise.resolve(pane.editor);
     const id = pane.documentId;
@@ -1029,8 +1023,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     restoreBlockAnchor(docEl, readScroll, anchor);
     if (settings.autosave) void saveNow(false, true);
   }
-
-  // ───────── documents ─────────
 
   async function onDoc(payload: DocPayload, retained?: DormantDocument, reopened?: SourceAnchor): Promise<void> {
     const previousAnchor = visibleAnchor();
@@ -1384,8 +1376,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     return lines.length ? lines.join("\n") : null;
   }
 
-  // ───────── commands & palette ─────────
-
   // Only generated task inputs can edit the source. Their order includes relocated footnotes.
   async function toggleTask(item: HTMLElement): Promise<void> {
     if (!doc.hasDoc || pane.view !== "read" || transitioning || isReadOnly() || doc.mdx?.error) return;
@@ -1725,8 +1715,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         simplemd.command(cmd, pane.documentId);
     }
   }
-
-  // ───────── events ─────────
 
   function recordHeadingDeparture(anchor: SourceAnchor): void {
     if (!doc.meta.path) return;
