@@ -47,8 +47,6 @@ export function hideBanner(scope: ParentNode = document): void {
   scope.querySelector<HTMLElement>("[data-element=banner], #banner")!.hidden = true;
 }
 
-// ───────── picker (command palette and outline) ─────────
-
 export interface PickerItem {
   label: string;
   /** Tooltip for a file row. Open Quickly passes the full path, since the row shows a shortened one. */
@@ -257,8 +255,6 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
   input.focus();
   return next => { if (!closed) { items = next; render(); } };
 }
-
-// ───────── find in the read view ─────────
 
 let closeFind: (() => void) | undefined;
 let findOpen = false;
