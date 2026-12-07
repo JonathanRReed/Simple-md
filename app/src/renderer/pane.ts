@@ -3,14 +3,16 @@ import { FRAGMENT_PREFIX } from "../shared/sanitizer-policy.js";
 import { commandDefinition, commandAccelerator, shortcutHint } from "../shared/commands.js";
 import type { BlockCommand } from "./block-commands.js";
 import type { TableCommand } from "./table-source.js";
-import { selectedSource, selectedReadProse, selectedRenderedBlocks, stripClipboardFileUrls } from "./read-selection.js";
+import { cloneReadSelection, selectedSource, selectedReadProse, selectedReadRange, stripClipboardFileUrls } from "./read-selection.js";
 import { createProseCounter } from "./prose-counter.js";
-import { readerFocus } from "./reader-focus.js";
+import { bindFootnotePreview } from "./footnote-preview.js";
+import { showReadImage } from "./read-image-view.js";
+import { focusReader, readerFocus } from "./reader-focus.js";
 import { isMdxDocument } from "../shared/open-policy.js";
 import { FirstAutosave } from "../shared/first-autosave.js";
 import { showConflictComparison } from "./conflict-comparison.js";
 import { changeTarget, holdReadingPosition } from "./reading-anchor.js";
-import { containRenderedTables } from "./table-scroll.js";
+import { containRenderedTables, renderedTableTSV } from "./table-scroll.js";
 import { renderedHeadings } from "./outline-model.js";
 import type { createOutlineRail } from "./outline-rail.js";
 import { blockAnchor, restoreBlockAnchor, type SourceAnchor } from "./scroll-sync.js";
@@ -118,6 +120,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   const previewPane = $("preview-pane");
   const previewScroll = $("preview-scroll");
   const previewEl = $("preview");
+  const closeReadFootnote = bindFootnotePreview(docEl);
+  const closeSplitFootnote = bindFootnotePreview(previewEl);
   const nameEl = $("name");
   const dirtyEl = $("dirty");
   const hintEl = $("hint");
@@ -521,7 +525,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           prepareReadImages(node, url => simplemd.readImageStatus?.(url, id) ?? Promise.resolve("missing"));
         }
         if (block.html.includes("katex-error")) prepareFailedMath(node);
-        containRenderedTables(node);
+        containRenderedTables(node, true);
         for (const heading of renderedHeadings(node)) {
           const button = document.createElement("button");
           button.type = "button";
@@ -827,6 +831,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       b.setAttribute("aria-pressed", String(b.dataset.mode === viewMode));
       b.tabIndex = b.dataset.mode === viewMode ? 0 : -1;
     }
+    if (pane.view !== "read") closeReadFootnote();
+    if (pane.view !== "edit" || pane.mode !== "split") closeSplitFootnote();
     readPane.hidden = pane.view !== "read";
     editPane.hidden = pane.view !== "edit";
     editPane.dataset.mode = pane.mode;
@@ -956,7 +962,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     pane.editorLoading = null;
   }
 
-  async function showEdit(initializing = false, prepared?: RenderedBlock[]): Promise<void> {
+  async function showEdit(initializing = false, prepared?: RenderedBlock[], keepModeFocus = false): Promise<void> {
     if (!doc.hasDoc || (transitioning && !initializing) || isReadOnly()) return;
     closeReadFind();
     const anchor = initializing ? anchors[pane.mode] ?? anchors.read ?? { kind: "start" } : visibleAnchor();
@@ -987,7 +993,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     requestAnimationFrame(() => {
       if (pane !== owner || id !== pane.documentId || seq !== pane.viewSeq || pane.view !== "edit" || transitioning) return;
       if (pane.mode === "split") resyncPreview();
-      if (options.active() && (!initializing || !document.activeElement?.closest("#tabs"))) ed.focus();
+      if (!keepModeFocus && options.active() && (!initializing || !document.activeElement?.closest("#tabs"))) ed.focus();
     });
   }
 
@@ -997,12 +1003,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     ++pane.previewRenderSeq;
     const id = pane.documentId;
     const owner = pane;
+    const moveFocus = editPane.contains(document.activeElement) || document.activeElement === document.body;
     const anchor = visibleAnchor();
     anchors[modeKey()] = anchor;
     anchors.read = anchor;
     doc.readText = currentText();
     pane.view = "read";
     updateChrome();
+    if (moveFocus && options.active()) focusReader(readScroll);
     await renderRead(doc.readText, false);
     if (pane !== owner || id !== pane.documentId || pane.view !== "read") return;
     readRestoreAnchor = anchor.kind === "start" ? undefined : anchor;
@@ -1012,8 +1020,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   // ───────── documents ─────────
 
-  async function onDoc(payload: DocPayload, retained?: DormantDocument): Promise<void> {
+  async function onDoc(payload: DocPayload, retained?: DormantDocument, reopened?: SourceAnchor): Promise<void> {
     const previousAnchor = visibleAnchor();
+    closeReadFootnote(); closeSplitFootnote();
+    closeImageView?.(); closeImageView = undefined;
     disposed = false;
     hintEl.textContent = "";
     document.addEventListener("selectionchange", selectionChanged);
@@ -1071,7 +1081,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const owner = pane;
     pane.mode = mode;
     retainedEditor = retained?.editor;
-    anchors = retained?.anchors ?? {};
+    anchors = retained?.anchors ?? (reopened ? { read: reopened } : {});
     retainedReadBlocks = retained?.readBlocks ?? [];
     if (navigationAnchor) anchors.read = anchors[mode] = navigationAnchor;
     if (!retained) {
@@ -1520,38 +1530,62 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   }
   async function copyAs(command: "copy-markdown" | "copy-html" | "copy-formatted"): Promise<void> {
     const id = pane.documentId, revision = doc.revisionId;
-    const selection = pane.view === "edit" ? pane.editor?.sourceSelection() : undefined;
     const text = currentText();
-    const source = pane.view === "edit" ? selection && selection.from !== selection.to ? text.slice(selection.from, selection.to) : text : selectedSource(docEl, text, window.getSelection());
-    if (command === "copy-markdown") { await simplemd.writeClipboard(source); return; }
-    const holder = document.createElement("div");
-    const renderedSelection = pane.view === "read" && pane.mountedReadText === text ? selectedRenderedBlocks(docEl, window.getSelection()) : null;
-    if (renderedSelection) holder.append(renderedSelection);
-    else {
-      const blocks = await simplemd.renderClipboard(source, id, revision);
-      if (disposed || id !== pane.documentId || revision !== doc.revisionId) return;
-      // Use the document renderer's sanitized author-HTML path, including inert MDX.
-      for (const block of blocks) {
-        const node = document.createElement("div");
-        mountRenderedHtml(node, block, settings.remoteImages, pane.documentId);
-        holder.append(node);
-      }
+    const selection = window.getSelection();
+    const scope = pane.view === "read" ? docEl : pane.mode === "split" ? previewEl : undefined;
+    const renderedRange = scope && selectedReadRange(scope, selection);
+    if (command !== "copy-markdown" && scope && renderedRange) {
+      return copyRenderedClipboard(command, cloneReadSelection(scope, renderedRange), true);
     }
+    const sourceSelection = pane.view === "edit" && !renderedRange ? pane.editor?.sourceSelection() : undefined;
+    const source = scope && (pane.view === "read" || renderedRange) ? selectedSource(scope, text, selection)
+      : sourceSelection && sourceSelection.from !== sourceSelection.to ? text.slice(sourceSelection.from, sourceSelection.to) : text;
+    if (command === "copy-markdown") { await simplemd.writeClipboard(source); return; }
+    const fragment = document.createDocumentFragment();
+    const blocks = await simplemd.renderClipboard(source, id, revision);
+    if (disposed || id !== pane.documentId || revision !== doc.revisionId) return;
+    // Use the document renderer's sanitized author-HTML path, including inert MDX.
+    for (const block of blocks) {
+      const node = document.createElement("div");
+      mountRenderedHtml(node, block, settings.remoteImages, pane.documentId);
+      fragment.append(node);
+    }
+    await copyRenderedClipboard(command, fragment, false);
+  }
+
+  async function copyRenderedClipboard(command: "copy-html" | "copy-formatted", fragment: DocumentFragment, selected: boolean): Promise<void> {
+    const holder = document.createElement("div");
+    holder.append(fragment);
     for (const wrapper of holder.querySelectorAll("smd-table-scroll")) wrapper.replaceWith(...wrapper.childNodes);
     for (const status of holder.querySelectorAll("[data-reader-image-status], [data-reader-math-status]")) status.remove();
     for (const image of holder.querySelectorAll<HTMLImageElement>("img[data-reader-image-error]")) {
       image.hidden = false;
       delete image.dataset.readerImageError;
     }
+    for (const image of holder.querySelectorAll("img[data-read-image-view]")) {
+      for (const attribute of ["data-read-image-view", "tabindex", "role", "aria-label"]) image.removeAttribute(attribute);
+    }
+    for (const link of holder.querySelectorAll("a[aria-keyshortcuts='Alt+Enter']")) link.removeAttribute("aria-keyshortcuts");
+    for (const table of holder.querySelectorAll("table[data-copy-table]")) {
+      table.removeAttribute("data-copy-table");
+      table.removeAttribute("tabindex");
+    }
     stripClipboardFileUrls(holder);
     const html = holder.innerHTML;
     if (command === "copy-html") await simplemd.writeClipboard(html);
     else {
-      for (const cell of holder.querySelectorAll("td,th")) cell.append(document.createTextNode("\t"));
       for (const line of holder.querySelectorAll("br")) line.replaceWith(document.createTextNode("\n"));
       for (const image of holder.querySelectorAll("img")) image.replaceWith(document.createTextNode(image.alt));
+      // Keep actual boundary whitespace. The structural separators added below are only for between selected text.
+      const end = selected ? document.createTreeWalker(holder, NodeFilter.SHOW_TEXT).lastChild() : null;
+      for (const cell of holder.querySelectorAll("td,th")) cell.append(document.createTextNode("\t"));
       for (const block of holder.querySelectorAll("p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,tr,hr")) block.append(document.createTextNode("\n"));
-      await simplemd.writeClipboard(holder.textContent?.trim() ?? "", html);
+      if (end) {
+        const plain = document.createRange();
+        plain.setStart(holder, 0);
+        plain.setEnd(end, end.textContent?.length ?? 0);
+        await simplemd.writeClipboard(plain.toString(), html);
+      } else await simplemd.writeClipboard(holder.textContent?.trim() ?? "", html);
     }
   }
 
@@ -1759,14 +1793,42 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     );
   }
 
+  let closeImageView: (() => void) | undefined;
+  function readImageTarget(target: Element | null): HTMLImageElement | undefined {
+    const image = target instanceof HTMLImageElement ? target : target?.closest("a[href]")?.querySelector("img");
+    return image?.naturalWidth && (docEl.contains(image) || previewEl.contains(image)) ? image : undefined;
+  }
+  function openImageView(image: HTMLImageElement): void {
+    closeImageView?.();
+    closeImageView = showReadImage(image, docEl.contains(image) ? readScroll : previewScroll);
+  }
+
+  function readTableTarget(target: Element | null): HTMLTableElement | undefined {
+    const table = target?.closest<HTMLTableElement>("table[data-copy-table]")
+      ?? target?.closest("smd-table-scroll")?.querySelector<HTMLTableElement>(":scope > table[data-copy-table]");
+    return table && (docEl.contains(table) || previewEl.contains(table)) ? table : undefined;
+  }
+  function copyTable(table: HTMLTableElement): void {
+    void simplemd.writeClipboard(renderedTableTSV(table)).then(
+      () => toast("Copied table as TSV."),
+      () => toast("Couldn't copy the table."),
+    );
+  }
+
   const headingSelector = "h1,h2,h3,h4,h5,h6";
   let contextHeading: string | undefined;
+  let contextImage: HTMLImageElement | undefined;
+  let contextTable: HTMLTableElement | undefined;
   container.addEventListener("contextmenu", event => {
-    contextHeading = event.target instanceof Element ? headingLink(event.target.closest(headingSelector)) : undefined;
+    const target = event.target instanceof Element ? event.target : null;
+    contextHeading = headingLink(target?.closest(headingSelector) ?? null);
+    contextImage = readImageTarget(target);
+    contextTable = readTableTarget(target);
   });
 
   container.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
+    if (target instanceof HTMLImageElement && target.hasAttribute("data-read-image-view")) { openImageView(target); return; }
     if (target.closest(".copy-heading")) {
       copyHeading(target.closest(headingSelector));
       return;
@@ -1811,6 +1873,16 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   container.addEventListener("keydown", (e) => {
     if (isPickerOpen() || isFindOpen() || e.defaultPrevented || e.isComposing) return;
     const mod = e.metaKey || e.ctrlKey;
+    const target = e.target instanceof Element ? e.target : null;
+    if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "c") {
+      const table = readTableTarget(target);
+      if (table) { e.preventDefault(); copyTable(table); return; }
+    }
+    if (!mod && !e.shiftKey && ((e.key === "Enter" && e.altKey && target?.matches("a[aria-keyshortcuts='Alt+Enter']"))
+      || (["Enter", " "].includes(e.key) && !e.altKey && target?.hasAttribute("data-read-image-view")))) {
+      const image = readImageTarget(target);
+      if (image) { e.preventDefault(); openImageView(image); return; }
+    }
     if (mod && !e.altKey && e.key.toLowerCase() === "e") {
       e.preventDefault();
       void (pane.view === "read" ? showEdit() : showRead());
@@ -1830,7 +1902,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const next = e.key === "Home" ? modes[0] : e.key === "End" ? modes[3]
       : ["ArrowRight", "ArrowDown"].includes(e.key) ? modes[(index + 1) % modes.length]
       : ["ArrowLeft", "ArrowUp"].includes(e.key) ? modes[(index + modes.length - 1) % modes.length] : undefined;
-    if (next) { e.preventDefault(); selectMode(next); modesEl.querySelector<HTMLButtonElement>(`[data-mode="${next}"]`)?.focus(); }
+    if (next) { e.preventDefault(); selectMode(next, true); modesEl.querySelector<HTMLButtonElement>(`[data-mode="${next}"]`)?.focus(); }
   });
   for (const button of container.querySelectorAll<HTMLButtonElement>(".layout-controls button")) {
     button.addEventListener("click", () => {
@@ -1842,12 +1914,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const mode = modeMenu.value;
     if (mode === "read" || mode === "live" || mode === "split" || mode === "source") selectMode(mode);
   });
-  function selectMode(mode: ViewMode): void {
+  function selectMode(mode: ViewMode, keepModeFocus = false): void {
     if (mode === "read") void showRead();
     else {
       setMode(mode);
-      if (pane.view === "read") void showEdit();
-      else pane.editor?.focus();
+      if (pane.view === "read") void showEdit(false, undefined, keepModeFocus);
+      else if (!keepModeFocus) pane.editor?.focus();
     }
   }
   $("heading-picker").addEventListener("click", openOutline);
@@ -1903,6 +1975,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     updateChrome();
   }
   function suspend(): DormantDocument {
+    closeReadFootnote(); closeSplitFootnote();
+    closeImageView?.(); closeImageView = undefined;
     suspendedAnchor = visibleAnchor();
     anchors[modeKey()] = suspendedAnchor;
     activeChanged(false);
@@ -1961,11 +2035,13 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   return {
     async contextMenu(context: import("../shared/native-context.js").NativeContext) {
       const id = pane.documentId;
-      const heading = contextHeading;
-      contextHeading = undefined;
+      const heading = contextHeading, image = contextImage, table = contextTable;
+      contextHeading = contextImage = contextTable = undefined;
       const request = async () => {
-        const result = await simplemd.contextMenu(context, id, heading);
+        const result = await simplemd.contextMenu(context, id, heading, !!image, !!table);
         if (disposed || pane.documentId !== id) return null;
+        if (result?.kind === "copy-table" && table?.isConnected) { copyTable(table); return null; }
+        if (result?.kind === "view-image" && image?.isConnected) { openImageView(image); return null; }
         if (result?.kind === "fragment") { await navigateLink(result.href); return null; }
         return result;
       };
@@ -2013,7 +2089,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       }
     },
     load: onDoc, suspend, settings: applySettings, command: handleCommand, saved: onSaved, diskChanged: onDiskChanged,
-    focus() { if (pane.view === "edit") pane.editor?.focus(); else readScroll.focus(); },
+    focus(showIndicator = true) {
+      if (pane.view === "edit") pane.editor?.focus();
+      else if (showIndicator) focusReader(readScroll);
+      else readScroll.focus({ preventScroll: true });
+    },
+    readPosition() { return pane.view === "read" ? visibleAnchor() : anchors.read; },
     get documentId() { return pane.documentId; },
     get meta() { return { ...doc.meta, dirty: doc.dirty }; },
     transition(busy: boolean) {

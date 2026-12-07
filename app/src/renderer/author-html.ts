@@ -158,6 +158,19 @@ export function prepareReadImages(root: HTMLElement, localFailure: (url: string)
       show(imageProblems.get(image) ?? (source && imageProblems.get(source)) ?? (authorImages.has(image) ? "missing" : "blocked"));
       continue;
     }
+    const enableView = () => {
+      if (!image.naturalWidth) return;
+      const link = image.closest("a[href]");
+      if (link) link.setAttribute("aria-keyshortcuts", "Alt+Enter");
+      else {
+        image.tabIndex = 0;
+        image.dataset.readImageView = "";
+        image.setAttribute("role", "button");
+        image.setAttribute("aria-label", image.alt ? `View image: ${image.alt}` : "View image");
+      }
+    };
+    if (image.complete) enableView();
+    image.addEventListener("load", enableView);
     image.addEventListener("error", () => {
       const url = image.currentSrc || image.getAttribute("src") || "";
       if (url.startsWith("file:")) void localFailure(url).then(show, () => show("missing"));

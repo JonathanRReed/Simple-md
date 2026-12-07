@@ -2,7 +2,7 @@ import type { Token } from "markdown-it";
 import { createMarkdownParser } from "./markdown-parser.js";
 
 export function splitFrontmatter(src: string): { body: string; raw?: string } {
-  const m = /^---(?:\r\n|[\r\n])([\s\S]*?)(?:\r\n|[\r\n])---(?:(?:\r\n|[\r\n])|$)/.exec(src);
+  const m = /^---[^\S\r\n]*(?:\r\n|[\r\n])([\s\S]*?)(?:\r\n|[\r\n])---[^\S\r\n]*(?:(?:\r\n|[\r\n])|$)/.exec(src);
   if (!m) return { body: src };
   return { body: src.slice(m[0].length), raw: m[1] };
 }

@@ -64,7 +64,7 @@ if (phase === "after") steps.push(evaluate(`
 `));
 steps.push(viewport(860));
 if (phase === "after") {
-  steps.push(evaluate(`
+  steps.push({ debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } }, evaluate(`
     document.querySelector('.document-pane[data-active="true"] [data-element="modes"] [aria-pressed="true"]').focus();
   `), { input: { type: "keyDown", keyCode: "Right" } }, { input: { type: "keyUp", keyCode: "Right" } }, evaluate(`
     const pane = document.querySelector('.document-pane[data-active="true"]');
@@ -73,6 +73,11 @@ if (phase === "after") {
     const reading = [...document.querySelectorAll('.tab')].find(t => t.querySelector('.tab-name').textContent === 'reading.md');
     await window.simplemd.closeTab(Number(reading.dataset.documentId));
     await waitFor(() => document.querySelector('#stage').dataset.panes === '1');
+    const viewport = pane.querySelector('.pane-viewport');
+    const paneContent = pane.querySelector('.pane-content');
+    // Pane motion keeps the old half-width content until the transition finishes.
+    await waitFor(() => Math.abs(paneContent.offsetWidth - viewport.clientWidth) < 2
+      && !paneContent.getAnimations().length && !viewport.getAnimations().length);
     assert(document.querySelector('#tabs').hidden, 'One-tab strip is visible');
     assert(document.querySelector('.pane-toolbar').getBoundingClientRect().height === 0, 'Single pane still has a header');
     assert(document.querySelector('.pane-controls').getBoundingClientRect().top < 38, 'Single-pane modes are not in the title bar');
@@ -82,18 +87,32 @@ if (phase === "after") {
       assert(parseFloat(getComputedStyle(document.querySelector('.cm-content')).paddingLeft) >= 24, mode + ' lost editor padding');
     }
     const content = document.querySelector('.cm-content');
-    const oldWidth = content.getBoundingClientRect().width;
+    const view = content.cmTile.root.view;
+    const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await frame();
+    view.focus();
+    view.dispatch({selection: {anchor: 5}});
+    const geometry = () => {
+      const coords = view.coordsAtPos(view.state.selection.main.head);
+      const cursor = view.dom.querySelector('.cm-cursor-primary')?.getBoundingClientRect();
+      assert(document.activeElement === content && cursor?.height > 0, 'Source caret is not visible');
+      assert(coords && Math.abs(cursor.left - coords.left) < 2, 'Caret is misaligned: ' + JSON.stringify({coords,cursor}));
+      return { width: content.getBoundingClientRect().width, caret: cursor.left };
+    };
+    await window.simplemd.setSettings({writingContentWidth:66, sourceWrap:true, sourceLineNumbers:false});
+    await waitFor(() => getComputedStyle(content).getPropertyValue('--writing-width').trim() === '66ch');
+    await frame();
+    const before = geometry();
     await window.simplemd.setSettings({writingContentWidth:40});
-    await waitFor(() => content.getBoundingClientRect().width < oldWidth);
-    const editor = content.closest('.cm-scroller').getBoundingClientRect();
+    await waitFor(() => getComputedStyle(content).getPropertyValue('--writing-width').trim() === '40ch');
+    await frame();
+    const after = geometry();
+    assert(after.width < before.width && after.caret > before.caret + 2, 'Width did not move the caret: ' + JSON.stringify({before,after}));
+    const editor = view.scrollDOM.getBoundingClientRect();
     const measure = content.getBoundingClientRect();
     assert(Math.abs(measure.left + measure.right - editor.left - editor.right) < 2, 'Editor measure is not centered: ' + JSON.stringify({editor,measure}));
-    await new Promise(r => setTimeout(r, 200));
-    const view = content.cmTile.root.view;
-    const coords = view.coordsAtPos(view.state.selection.main.head);
-    const cursor = document.querySelector('.cm-cursor-primary').getBoundingClientRect();
-    assert(Math.abs(cursor.left - coords.left) < 2, 'Caret stayed at the old content width: ' + JSON.stringify({coords,cursor}));
-  `), shot("one-tab-source"));
+    window.designCaret = { before, after };
+  `), { record: {name: "design-caret", eval: "window.designCaret"} }, shot("one-tab-source"));
 }
 steps.push(evaluate(`await window.simplemd.setSettings({writingContentWidth:66}); window.simplemd.command('preferences');`));
 for (const theme of ["light", "dark"]) steps.push({ settings: [

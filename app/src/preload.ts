@@ -23,14 +23,14 @@ contextBridge.exposeInMainWorld("simplemd", {
   readFindText: () => ipcRenderer.invoke("smd:find-read"),
   writeFindText: (text: string) => ipcRenderer.invoke("smd:find-write", text),
   onContextMenu: (cb: (context: import("./shared/native-context.js").NativeContext) => void) => on("smd:context-request", cb),
-  contextMenu: (context: import("./shared/native-context.js").NativeContext, id: DocumentId, heading?: string) => ipcRenderer.invoke("smd:context-menu", context, id, heading),
+  contextMenu: (context: import("./shared/native-context.js").NativeContext, id: DocumentId, heading?: string, viewImage?: boolean, copyTable?: boolean) => ipcRenderer.invoke("smd:context-menu", context, id, heading, viewImage, copyTable),
   onLayout: (cb: (state: import("./shared/tab-layout.js").TabLayoutState) => void) => on("smd:layout", (state: import("./shared/tab-layout.js").TabLayoutState) => {
     const active = state.panes.find(p => p.paneId === state.activePane);
     if (active) activeDocumentId = active.documentId;
     cb(state);
   }),
   onNavigate: (cb: (id: DocumentId, target: import("./shared/types.js").DocumentLocation) => void) => on("smd:navigate", cb),
-  onClosed: (cb: (id: DocumentId) => void) => on("smd:closed", (id: DocumentId) => { renderStates.delete(id); cb(id); }),
+  onClosed: (cb: (id: DocumentId, remember?: boolean) => void) => on("smd:closed", (id: DocumentId, remember?: boolean) => { renderStates.delete(id); cb(id, remember); }),
   releaseView: (id: DocumentId) => { renderStates.delete(id); viewGenerations.set(id, (viewGenerations.get(id) ?? 0) + 1); ipcRenderer.send("smd:release-view", id); },
   activateTab: async (id: DocumentId) => { await ipcRenderer.invoke("smd:activate-tab", id); activeDocumentId = id; },
   paneMode: (id: number, mode: string) => ipcRenderer.send("smd:pane-mode", id, mode),

@@ -231,17 +231,23 @@ for (const away of [false, true]) await test(`m6b-watch-tab-${away ? "unread" : 
   const other = fixture(`m6b-tab-${away}/other.md`, "# Other\n");
   const name = `m6b-watch-tab-${away ? "unread" : "seen"}`;
   const marker = path.join(root, name, "armed.png");
+  const activeNote = (name: string) => `document.querySelector('.document-pane[data-active="true"] [data-element="doc"] h1')?.textContent === ${quote(name)}`;
   await launch(name, file, [
-    ...(away ? [evaluate(`await window.simplemd.openPath(${quote(other)}, 'read');`)] : []),
+    // Keep host app switches from changing whether Chromium regards the note as being read.
+    { debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } },
+    evaluate(`await waitFor(() => ${activeNote("Plan")}, 'Plan did not open.');`),
+    ...(away ? [evaluate(`await window.simplemd.openPath(${quote(other)}, 'read');
+      await waitFor(() => ${activeNote("Other")}, 'Companion did not open.');`)] : []),
     { shot: marker },
     evaluate(away ? `await new Promise(resolve => setTimeout(resolve, 300));
       await window.simplemd.openPath(${quote(file)}, 'read');
-      await waitFor(() => document.querySelector('#doc .change-highlight'), 'An update received while away was marked seen.');`
-      : `await waitFor(() => document.querySelector('#doc .change-highlight'), 'Watch marks did not appear.');
+      await waitFor(() => ${activeNote("Plan")} && document.querySelector('#doc .change-highlight'), 'An update received while away was marked seen.');`
+      : `await waitFor(() => document.hasFocus() && !document.hidden && document.querySelector('#doc .change-highlight'), 'Watch marks did not appear in the focused note.');
       await new Promise(resolve => setTimeout(resolve, 1200));
       await window.simplemd.openPath(${quote(other)}, 'read');
+      await waitFor(() => ${activeNote("Other")}, 'Companion did not open.');
       await window.simplemd.openPath(${quote(file)}, 'read');
-      await waitFor(() => document.querySelector('#changes').hidden, 'Returning after reading did not mark seen.');`),
+      await waitFor(() => ${activeNote("Plan")} && document.querySelector('#changes').hidden && !document.querySelector('#doc .change-highlight'), 'Returning after reading did not mark seen.');`),
   ], "read", { marker, file, text: "# Plan\n\nAfter\n" });
 });
 
@@ -305,18 +311,24 @@ for (const paneCount of [1, 2]) await test(`m6b-highlighted-typing-${paneCount}`
   git("init"); git("config", "user.name", "Smoke"); git("config", "user.email", "smoke@example.invalid");
   git("add", "--", file); git("commit", "-m", "fixture"); fs.writeFileSync(file, text);
   const steps: Step[] = [{diagnostics: "environment"}, evaluate(`
-    window.typingId = Number(document.querySelector('.document-pane').dataset.documentId);
+    await waitFor(() => document.querySelector('.document-pane[data-active="true"] .cm-content'), 'Typing editor did not open.');
+    const typingId = Number(document.querySelector('.document-pane[data-active="true"]').dataset.documentId);
+    const typingPane = () => document.querySelector('.document-pane[data-document-id="' + typingId + '"]');
     if (${paneCount} === 2) {
-      await window.simplemd.openPath(${quote(companion)}, 'edit'); await window.simplemd.activateTab(window.typingId);
-      await waitFor(() => document.documentElement.dataset.documentPath === ${quote(file)}, 'Typing tab did not return.');
-      window.simplemd.command('split-panes'); await waitFor(() => document.querySelectorAll('.cm-editor').length === 2, 'Second editor did not open.');
+      await window.simplemd.openPath(${quote(companion)}, 'edit');
+      await waitFor(() => document.querySelector('.document-pane[data-active="true"]')?.dataset.documentPath === ${quote(companion)}, 'Companion tab did not open.');
+      await window.simplemd.activateTab(typingId);
+      await waitFor(() => typingPane()?.dataset.active === 'true' && typingPane().querySelector('.cm-content'), 'Typing tab did not return.');
+      window.simplemd.command('split-panes');
+      await waitFor(() => typingPane()?.querySelector('.cm-content')
+        && [...document.querySelectorAll('.document-pane')].some(p => p.dataset.documentPath === ${quote(companion)} && p.querySelector('.cm-content')), 'Both document editors did not open.');
     }
-    const pane = document.querySelector('.document-pane[data-document-id="' + window.typingId + '"]');
+    const pane = typingPane();
     const content = pane.querySelector('.cm-content'), view = content.cmTile.root.view;
     window.typingView = view;
     assert(view.state.doc.length === 100000, 'Typing fixture is not 100k.');
     await window.simplemd.focusPane(Number(pane.dataset.paneId));
-    await window.simplemd.gitStatus(window.typingId); window.simplemd.command('toggle-head-changes', window.typingId);
+    await window.simplemd.gitStatus(typingId); window.simplemd.command('toggle-head-changes', typingId);
     view.dispatch({selection: {anchor: ${at}}, scrollIntoView: true}); view.focus();
     await waitFor(() => pane.querySelector('.cm-line.change-highlight'), 'Active editor marks did not render.');
     ${typingProbe}
@@ -1984,6 +1996,33 @@ await test("tabs-scroll-selection-shortcuts", async () => {
   assert.deepEqual(fs.readFileSync(a), Buffer.from(source));
 });
 
+await test("read-reopen-position", async () => {
+  const text = "# Plan\n\n## Explicit\n\n" + Array.from({length: 140}, (_, i) => `Paragraph ${i}.\n\n`).join("");
+  const file = fixture("read-reopen/note.md", text);
+  const other = fixture("read-reopen/other.md", "# Other\n\n[Explicit heading](note.md#explicit)\n");
+  await launch("read-reopen-position", file, [
+    evaluate(`const scroller = document.querySelector('[data-element=read-scroll]');
+      const paragraph = () => [...document.querySelectorAll('[data-element=doc] p')].find(p => p.textContent === 'Paragraph 90.');
+      window.reopenPosition = () => paragraph()?.getBoundingClientRect().top - document.querySelector('[data-element=read-scroll]')?.getBoundingClientRect().top;
+      paragraph().scrollIntoView({block:'start'}); scroller.scrollTop += 7;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      window.reopenOffset = window.reopenPosition();
+      assert(scroller.scrollTop > 1000, 'Fixture has no reading position to restore');
+      await window.simplemd.closeTab(Number(document.querySelector('.document-pane').dataset.documentId));`),
+    evaluate(`window.simplemd.command('reopen-closed-tab');
+      await waitFor(() => Math.abs(window.reopenPosition() - window.reopenOffset) <= 2, 'Reopen Closed Tab lost the reading position');
+      await window.simplemd.closeTab(Number(document.querySelector('.document-pane').dataset.documentId));`),
+    evaluate(`await window.simplemd.openPath(${quote(file)}, 'read');
+      await waitFor(() => Math.abs(window.reopenPosition() - window.reopenOffset) <= 2, 'Opening a recently closed file lost the reading position');
+      await window.simplemd.closeTab(Number(document.querySelector('.document-pane').dataset.documentId));`),
+    evaluate(`await window.simplemd.openPath(${quote(other)}, 'read');
+      await waitFor(() => document.querySelector('[data-element=doc] a'), 'Companion link did not open');
+      const link = document.querySelector('[data-element=doc] a'); link.focus(); link.click();
+      await waitFor(() => document.activeElement.id === 'user-content-explicit' && document.querySelector('[data-element=read-scroll]').scrollTop < 250, 'Saved reading position overrode the explicit heading');`),
+  ]);
+  assert.equal(fs.readFileSync(file, "utf8"), text);
+});
+
 await test("tabs-resident-closed-read-checker", async () => {
   const text = "# Resident reopen\n\nReadable text.\n";
   const file = fixture("tabs-resident-checker/note.md", text);
@@ -2043,6 +2082,14 @@ await test("native-context-link-image", async () => {
     evaluate(`await waitFor(() => document.querySelectorAll('[role=tab]').length === 2 && document.documentElement.dataset.documentPath === ${quote(sibling)}, 'Context action did not open sibling tab');`),
   ]);
 });
+await test("native-context-table-tsv", async () => {
+  const file = fixture("native-context-tsv/note.md", "| Name | Notes |\n| --- | --- |\n| **Abby** | First<br>Second |\n");
+  await launch("native-context-table-tsv", file, [
+    evaluate(`await waitFor(() => document.querySelector('#doc td'), 'Table did not render');`),
+    { nativeContext: { selector: "#doc td", context: contextBase, labels: ["Copy Table as TSV"], choose: "Copy Table as TSV" } },
+    evaluate(`await waitFor(() => document.querySelector('#toast').textContent === 'Copied table as TSV.', 'Table copy was not announced');`),
+  ]);
+});
 await test("native-context-spelling", async () => {
   const text = "\ufeffwrod 😀\r\nnext  \rlast\n";
   const file = fixture("native-spelling/note.md", text);
@@ -2092,7 +2139,9 @@ await test("read-interaction-keyboard", async () => {
   const columns = Array.from({ length: 12 }, (_, i) => `HeadingColumn${i + 1}`);
   const table = [columns, columns.map(() => "---"), columns].map(row => `| ${row.join(" | ")} |`).join("\n");
   const file = fixture("read-interaction/note.md", "# Read\n\n[Missing](#missing)\n\n" + table + "\n\n```js\nconst value = 42;\n```\n");
+  const other = fixture("read-interaction/other.md", "# Other\n");
   await launch("read-interaction-keyboard", file, [
+    { debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } },
     evaluate(`const scroller = document.querySelector('[data-element=read-scroll]');
       document.querySelector('a[href$="missing"]').click();
       assert(document.querySelector('[data-element=nav-back]').hidden && document.querySelector('#toast').classList.contains('show'), 'Missing fragment changed history or gave no notice');
@@ -2104,7 +2153,128 @@ await test("read-interaction-keyboard", async () => {
     evaluate(`await waitFor(() => document.querySelector('smd-table-scroll').scrollLeft > 0, 'Arrow key did not scroll the table');
       const copy = document.querySelector('.copy-code');
       copy.click();
-      await waitFor(() => document.querySelector('#toast').textContent === 'Copied code.', 'Clipboard success was not announced');`),
+      await waitFor(() => document.querySelector('#toast').textContent === 'Copied code.', 'Clipboard success was not announced');
+      window.simplemd.command('mode-source');
+      await waitFor(() => document.activeElement?.matches('.cm-content'), 'Source mode did not take focus');
+      window.simplemd.command('mode-read');
+      await waitFor(() => document.activeElement?.matches('[data-element=read-scroll]') && getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Read mode focus is not visible');
+      document.querySelector('[data-mode=read]').focus();`),
+    { input: { type: "keyDown", keyCode: "Right" } },
+    { input: { type: "keyUp", keyCode: "Right" } },
+    evaluate(`await waitFor(() => document.querySelector('[data-element=edit]').dataset.mode === 'live', 'Arrow navigation did not open Live');
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      assert(document.activeElement?.matches('[data-mode=live]') && getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Arrow navigation did not visibly focus the mode control');
+      await window.simplemd.openPath(${quote(other)}, 'read');
+      await window.simplemd.openPath(${quote(file)}, 'read');
+      await waitFor(() => document.querySelector('#doc a[href$="missing"]'), 'Read tab did not return');
+      document.querySelector('#doc a[href$="missing"]').focus();
+      window.simplemd.command('next-tab');
+      await waitFor(() => document.querySelector('#doc h1')?.textContent === 'Other', 'Next Tab did not open the companion');
+      assert(document.activeElement?.matches('[data-element=read-scroll]') && getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Next Tab lost visible reader focus');
+      document.querySelector('[role=tab][aria-selected=true]').focus();`),
+    { input: { type: "keyDown", keyCode: "Left" } },
+    { input: { type: "keyUp", keyCode: "Left" } },
+    evaluate(`await waitFor(() => document.activeElement?.matches('[role=tab][aria-selected=true]') && document.activeElement.textContent.includes('note.md'), 'Tab arrow did not move focus');
+      assert(getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Tab arrow moved focus without a visible indicator');`),
+  ]);
+});
+
+await test("read-view-image", async () => {
+  const file = fixture("read-view-image/note.md", "# Start\n\n" + "Keep reading. ".repeat(1000)
+    + "\n\n![Big](large.svg)\n\n[![Linked](large.svg)](#end)\n\n## End\n");
+  const image = fixture("read-view-image/large.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><rect width="1200" height="800" fill="#4060a0"/></svg>');
+  await launch("read-view-image", file, [
+    { debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } },
+    { debug: { method: "Emulation.setDeviceMetricsOverride", params: { width: 860, height: 700, deviceScaleFactor: 1, mobile: false } } },
+    evaluate(`const image = document.querySelector('img[alt=Big]');
+      await waitFor(() => image?.naturalWidth === 1200 && image.tabIndex === 0, 'The loaded image has no keyboard action');
+      image.scrollIntoView({block:'center'}); image.focus({preventScroll:true});
+      window.imageScroll = document.querySelector('#read-scroll').scrollTop;
+      window.imageRequests = performance.getEntriesByName(image.currentSrc).length;
+      assert(window.imageScroll > 0 && document.activeElement === image, 'The loaded image did not take focus below the fold');`),
+    { debug: { method: "Input.dispatchKeyEvent", params: { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 } } },
+    { debug: { method: "Input.dispatchKeyEvent", params: { type: "keyUp", key: "Enter", code: "Enter" } } },
+    evaluate(`const dialog = document.querySelector('dialog[open]'); const canvas = dialog?.querySelector('canvas');
+      assert(canvas?.width === 1200 && canvas.getBoundingClientRect().width < 1200,
+        'Loaded image did not fit in the viewer: ' + JSON.stringify({focus:document.activeElement.outerHTML.slice(0,250), dialog:dialog?.getBoundingClientRect(), actual:canvas?.width, fit:canvas?.getBoundingClientRect().width}));
+      dialog.querySelector('[aria-pressed]').click();
+      assert(canvas.getBoundingClientRect().width === 1200, 'Native-size image was scaled');`),
+    { debug: { method: "Input.dispatchKeyEvent", params: { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 } } },
+    { debug: { method: "Input.dispatchKeyEvent", params: { type: "keyUp", key: "Escape", code: "Escape" } } },
+    evaluate(`const image = document.querySelector('img[alt=Big]');
+      assert(!document.querySelector('dialog[open]') && document.activeElement === image && document.querySelector('#read-scroll').scrollTop === window.imageScroll, 'Escape did not restore focus and scroll');
+      assert(performance.getEntriesByName(image.currentSrc).length === window.imageRequests, 'Viewer requested the image again');
+      const link = document.querySelector('img[alt=Linked]').closest('a');
+      link.scrollIntoView(); link.focus({preventScroll:true});`),
+    { nativeContext: { selector: "img[alt=Linked]", context: { ...contextBase, imageURL: new URL("file://" + image).href, linkURL: "#user-content-end" }, labels: ["View Image", "Open Link"], choose: "View Image" } },
+    evaluate(`await waitFor(() => document.querySelector('dialog[open]'), 'Native View Image action did not open the viewer');
+      document.querySelector('dialog[open] button:last-child').click();
+      document.querySelector('img[alt=Linked]').closest('a').click();`),
+    evaluate(`assert(document.activeElement.id === 'user-content-end' && !document.querySelector('dialog[open]'), 'Linked image lost its link action');`),
+  ]);
+});
+
+await test("read-sticky-table", async () => {
+  const short = "| Short | Value |\n| --- | --- |\n| Row | Short data |\n";
+  const tall = "| Tall | Value |\n| --- | --- |\n" + Array.from({length: 80}, (_, i) => `| Row ${i} | Data ${i} |\n`).join("");
+  const file = fixture("read-sticky-table/note.md", "# Tables\n\n" + short + "\n" + tall);
+  await launch("read-sticky-table", file, [
+    { debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } },
+    { debug: { method: "Emulation.setDeviceMetricsOverride", params: { width: 860, height: 700, deviceScaleFactor: 1, mobile: false } } },
+    evaluate(`const [short, tall] = document.querySelectorAll('#doc table');
+      const region = tall?.parentElement;
+      await waitFor(() => region?.tabIndex === 0 && region.scrollHeight > region.clientHeight, 'Tall table did not expose a keyboard scroll region');
+      assert(short.parentElement.scrollHeight === short.parentElement.clientHeight
+        && getComputedStyle(short.tHead).position === 'static', 'Short table became sticky or scrollable');
+      region.scrollIntoView({block:'start'});
+      region.focus({preventScroll:true});
+      window.tallTableTop = tall.tHead.getBoundingClientRect().top;
+      window.tableReaderTop = document.querySelector('#read-scroll').scrollTop;`),
+    { input: { type: "keyDown", keyCode: "PageDown" } },
+    { input: { type: "keyUp", keyCode: "PageDown" } },
+    evaluate(`const tall = document.querySelectorAll('#doc table')[1];
+      const region = tall.parentElement;
+      await waitFor(() => region.scrollTop > 30, 'Page Down did not scroll the table');
+      const headerShift = tall.tHead.getBoundingClientRect().top - window.tallTableTop;
+      assert(Math.abs(headerShift) <= 1 && document.querySelector('#read-scroll').scrollTop === window.tableReaderTop, 'The tall table header did not stay in place');
+      window.tableGeometry = { view: region.clientHeight, full: region.scrollHeight, scrolled: region.scrollTop, headerShift };`),
+    { record: { name: "sticky-table", eval: "window.tableGeometry" } },
+    { debug: { method: "Emulation.setEmulatedMedia", params: { media: "print" } } },
+    evaluate(`const tall = document.querySelectorAll('#doc table')[1];
+      assert(getComputedStyle(tall.tHead).position === 'static' && getComputedStyle(tall.tHead).display === 'table-header-group'
+        && tall.parentElement.scrollHeight === tall.parentElement.clientHeight && tall.rows.length === 81, 'Print clipped the tall table or lost its repeating header');`),
+  ]);
+});
+await test("read-find-options", async () => {
+  const file = fixture("read-find-options/note.md", "# Search\n\nNeedle needle nEEdle.\n\n" + "a".repeat(12000) + "!");
+  await launch("read-find-options", file, [
+    evaluate(`window.simplemd.command('find');
+      await waitFor(() => !document.querySelector('#findbar').hidden, 'Read Find did not open');
+      const input = document.querySelector('#find-input');
+      window.findQuery = value => { input.value = value; input.dispatchEvent(new Event('input')); };
+      const count = () => document.querySelector('#find-count').textContent;
+      window.findQuery('needle'); assert(count() === '1 of 3', 'Default Find is not case insensitive');
+      const matchCase = document.querySelector('#find-case'), regex = document.querySelector('#find-regex');
+      assert(matchCase && regex, 'Find has no keyboard-accessible search options');
+      matchCase.click();
+      assert(count() === '1 of 1' && matchCase.getAttribute('aria-pressed') === 'true', 'Case-sensitive Find matched different case');
+      regex.click(); window.findQuery('[');
+      await waitFor(() => input.getAttribute('aria-invalid') === 'true' && /invalid/i.test(count()), 'Invalid regex was not explained');
+      window.findQuery('N[eE]+dle');
+      await waitFor(() => count() === '1 of 1' && !input.hasAttribute('aria-invalid'), 'Valid regex did not recover');
+      const started = performance.now();
+      window.findQuery('(a+)+$');
+      await new Promise(resolve => requestAnimationFrame(() => resolve()));
+      const frameMs = performance.now() - started;
+      await waitFor(() => /too long|0 of 0/i.test(count()), 'Expensive regex did not finish or time out', 3500);
+      window.findBudget = { frameMs, elapsedMs: performance.now() - started, status: count() };
+      matchCase.click(); window.findQuery('n[eE]+dle');
+      await waitFor(() => count() === '1 of 3', 'Find could not recover after an expensive regex');
+      regex.focus(); regex.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true, cancelable:true }));
+      assert(document.querySelector('#findbar').hidden, 'Escape from a Find toggle did not dismiss the bar');
+      window.simplemd.command('find-next');
+      await waitFor(() => [...(CSS.highlights.get('read-current') || [])][0]?.toString() === 'needle', 'Find Next lost regex options when the bar closed');`),
+    { record: { name: "regex-find-budget", eval: "window.findBudget" } },
   ]);
 });
 

@@ -418,7 +418,7 @@ async function closeTab(id = currentSession().documentId, host = context(), pinn
   host.dormant.delete(id);
   host.layout.remove(id);
   registry.remove(id);
-  sendTo(host, "smd:closed", id);
+  sendTo(host, "smd:closed", id, true);
   syncLayout(host);
   if (!host.layout.state.tabs.length) {
     finishClosedWindow(host);
@@ -818,6 +818,7 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
           sendTo(host, "smd:closed", replaced);
         }
         if (forceSource) payload.initialMode = "source";
+        payload.initialLocation = location;
         await present(payload, host, quickly?.otherPane);
         addRecent(logicalPath ?? abs);
       },
@@ -1535,7 +1536,7 @@ function registerIpc(): void {
   handle("smd:open-link", (href, intent, id, newTab, keyboard) => openLink(ipcHref(href), ipcIntent(intent), newTab === true, ipcSession(id), context(), keyboard === true));
   handle("smd:find-read", readFindText);
   handle("smd:find-write", text => writeFindText(ipcText(text)));
-  handle("smd:context-menu", async (input, id, fragment) => {
+  handle("smd:context-menu", async (input, id, fragment, viewImage, copyTable) => {
     const host = context();
     const doc = ipcSession(id);
     const native = host.nativeContext;
@@ -1555,6 +1556,8 @@ function registerIpc(): void {
           else void windowScope.run(host, () => openLink(url, doc.intent, newTab, doc, host));
         },
         copy: text => { void clipboard.writeText(text); },
+        copyTable: !c.editable && copyTable === true ? () => { result = { kind: "copy-table" }; } : undefined,
+        viewImage: !c.editable && viewImage === true ? () => { result = { kind: "view-image" }; } : undefined,
         copyHeading: heading ? () => { void clipboard.writeText(heading); } : undefined,
         copyRelativeHeading: heading && relative ? () => {
           const linkPath = relative.replaceAll("\\", "/").replace(/[%#?\s]/g, character => encodeURIComponent(character));
@@ -1677,7 +1680,10 @@ const dispatchCli: CliDispatch = async (request, stdin, closed, signal) => {
         if (source.readOnlyReason === ENCODING_NOTICE) throw cliFileError(request.path, new Error(ENCODING_NOTICE));
         requireHeading((await renderBlocks(source.text, request.path, /\.mdx$/i.test(request.path))).blocks, request.location.heading);
       }
-      if (!(await openCurrentFile(request.path, fileOpenIntent(request.path, request.wait, request.location), false, undefined, host, true, opensInSource(request.path, request.wait, request.location)))) throw new Error("The file could not be opened.");
+      const location = request.location.kind === "start" ? undefined : request.location;
+      const intent = fileOpenIntent(request.path, request.wait, location);
+      const source = opensInSource(request.path, request.wait, location);
+      if (!(await openCurrentFile(request.path, intent, false, undefined, host, true, source, undefined, false, location))) throw new Error("The file could not be opened.");
       const canonical = await fs.promises.realpath(request.path);
       for (const candidate of windows.values()) {
         for (const id of candidate.layout.state.tabs) {
@@ -1687,7 +1693,6 @@ const dispatchCli: CliDispatch = async (request, stdin, closed, signal) => {
         if (doc) break;
       }
       if (!doc) throw new Error("The document closed before acceptance.");
-      sendTo(host, "smd:navigate", doc.documentId, request.location);
     }
     if (request.wait && !signal.aborted) return cliWaiters.add(doc.documentId, closed);
   });

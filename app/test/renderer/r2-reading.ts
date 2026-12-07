@@ -94,6 +94,10 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
   paneView.dispatch({ changes: { from: 0, insert: "\n" } });
   rejectFragment!();
   await until(() => [...root.querySelectorAll(".cm-rendered-fence pre")].some(pre => pre.textContent?.includes("const retry")), "Stale fragment left a typed fence raw until remount");
+  paneView.contentDOM.focus();
+  pane.command("mode-read");
+  assert(document.activeElement === scroller && getComputedStyle(scroller).outlineStyle === "solid",
+    `Mode command did not visibly focus the reader: ${document.activeElement?.id}, ${scroller.dataset.keyboardFocus}, ${scroller.matches(":focus")}, ${getComputedStyle(scroller).outlineStyle}, ${root.dataset.view}`);
   pane.suspend();
 
   const parent = document.createElement("div"); stage.append(parent);

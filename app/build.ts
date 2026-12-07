@@ -48,7 +48,7 @@ await bundle({ entrypoints: ["src/print-preload.ts"], outdir: out, target: "node
 await bundle({ entrypoints: ["src/settings-preload.ts"], outdir: out, target: "node", format: "cjs", external: ["electron"], naming: "settings-preload.cjs" });
 
 await bundle({
-  entrypoints: ["src/renderer/app.ts", "src/renderer/settings.ts"],
+  entrypoints: ["src/renderer/app.ts", "src/renderer/settings.ts", "src/renderer/read-find-worker.ts"],
   outdir: `${out}/renderer`,
   target: "browser",
   format: "esm",

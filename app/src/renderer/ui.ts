@@ -1,4 +1,4 @@
-import { readMatchIndex, readSearchMatches, revealReadMatch, type ReadMatch } from "./read-search.js";
+import { readMatchIndex, readRegexMatches, readSearchMatches, revealReadMatch, type ReadMatch } from "./read-search.js";
 import { enterPanel, exitChrome } from "./motion.js";
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -302,25 +302,47 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
 let closeFind: (() => void) | undefined;
 let findOpen = false;
 let moveFind: ((backwards: boolean) => void) | undefined;
-let lastMatch: { scope: HTMLElement; documentId?: number; query: string; match: ReadMatch } | undefined;
+let lastMatch: { scope: HTMLElement; documentId?: number; key: string; match: ReadMatch } | undefined;
+let cancelClosedSearch: (() => void) | undefined;
+const findOption = (id: string) => $(id).getAttribute("aria-pressed") === "true";
+const findKey = (query: string) => JSON.stringify([query, findOption("find-case"), findOption("find-regex")]);
+
+function searchRead(scope: HTMLElement, query: string, done: (matches: ReadMatch[]) => void, failed: (message: string) => void): (() => void) | undefined {
+  const matchCase = findOption("find-case");
+  if (!query || !findOption("find-regex")) {
+    done(readSearchMatches(scope, query, matchCase));
+    return;
+  }
+  const controller = new AbortController();
+  void readRegexMatches(scope, query, matchCase, controller.signal).then(
+    matches => { if (!controller.signal.aborted) done(matches); },
+    error => { if (!controller.signal.aborted) failed(String(error.message)); },
+  );
+  return () => controller.abort();
+}
 
 export function moveReadFind(scope: HTMLElement, backwards: boolean, documentId: number): void {
   if (moveFind) { moveFind(backwards); return; }
   const query = $<HTMLInputElement>("find-input").value;
   if (!query) return;
-  const matches = readSearchMatches(scope, query);
-  const previous = lastMatch?.scope === scope && lastMatch.documentId === documentId && lastMatch.query === query ? lastMatch.match : undefined;
-  const index = readMatchIndex(matches, previous);
-  const match = (index < 0 ? (backwards ? matches.at(-1) : matches[0]) : matches[(index + (backwards ? -1 : 1) + matches.length) % matches.length]);
-  if (!match) { CSS.highlights.delete("read-current"); return; }
-  lastMatch = { scope, documentId, query, match };
-  CSS.highlights.set("read-current", new Highlight(match.range));
-  revealReadMatch(scope, match.range);
+  const key = findKey(query);
+  cancelClosedSearch?.();
+  cancelClosedSearch = searchRead(scope, query, matches => {
+    const previous = lastMatch?.scope === scope && lastMatch.documentId === documentId && lastMatch.key === key ? lastMatch.match : undefined;
+    const index = readMatchIndex(matches, previous);
+    const match = (index < 0 ? (backwards ? matches.at(-1) : matches[0]) : matches[(index + (backwards ? -1 : 1) + matches.length) % matches.length]);
+    if (!match) { CSS.highlights.delete("read-current"); return; }
+    lastMatch = { scope, documentId, key, match };
+    CSS.highlights.set("read-current", new Highlight(match.range));
+    revealReadMatch(scope, match.range);
+  }, toast);
 }
 export const isFindOpen = () => findOpen;
 
 export function closeReadFind(): void {
   closeFind?.();
+  cancelClosedSearch?.();
+  cancelClosedSearch = undefined;
   CSS.highlights.delete("read-current");
 }
 
@@ -331,7 +353,7 @@ export function closeOverlays(): void {
 }
 
 export function openReadFind(scope: HTMLElement, onClose: () => void, text = "", documentId?: number): void {
-  closeFind?.();
+  closeReadFind();
   const restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
   const bar = $("findbar");
   const home = bar.parentElement!;
@@ -339,6 +361,7 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "",
   if (pane) pane.append(bar);
   const input = $<HTMLInputElement>("find-input");
   const count = $("find-count");
+  const toggles = [$<HTMLButtonElement>("find-case"), $<HTMLButtonElement>("find-regex")];
   const previous = $<HTMLButtonElement>("find-previous");
   const next = $<HTMLButtonElement>("find-next");
   const closeButton = $("find-close");
@@ -346,36 +369,58 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "",
   let matches: ReadMatch[] = [];
   let refreshFrame = 0;
   let current = 0;
+  let cancelSearch: (() => void) | undefined;
   findOpen = true;
   bar.hidden = false;
 
-  function paint(scroll = true): void {
+  function paint(scroll = true, status?: string): void {
     const all = new Highlight();
     for (const match of matches) all.add(match.range);
     CSS.highlights.set("read-matches", all);
     const match = matches[current];
     CSS.highlights.set("read-current", new Highlight(...(match ? [match.range] : [])));
-    count.textContent = `${match ? current + 1 : 0} of ${matches.length}`;
+    count.textContent = status ?? `${match ? current + 1 : 0} of ${matches.length}`;
     previous.disabled = next.disabled = !matches.length;
-    lastMatch = match ? { scope, documentId, query: input.value, match } : undefined;
+    lastMatch = match ? { scope, documentId, key: findKey(input.value), match } : undefined;
     if (match && scroll) revealReadMatch(scope, match.range);
   }
-  function refresh(reset: boolean): void {
+  function refresh(reset: boolean, remembered = reset ? undefined : matches[current]): void {
     cancelAnimationFrame(refreshFrame);
     refreshFrame = 0;
-    const previous = reset ? undefined : matches[current];
-    matches = readSearchMatches(scope, input.value);
-    const index = readMatchIndex(matches, previous);
-    current = reset ? 0 : index >= 0 ? index : Math.min(current, Math.max(0, matches.length - 1));
-    paint(reset);
+    cancelSearch?.();
+    input.removeAttribute("aria-invalid");
+    if (input.value && findOption("find-regex")) {
+      if (reset) { matches = []; paint(false); }
+      count.textContent = "Searching…";
+      previous.disabled = next.disabled = true;
+    }
+    cancelSearch = searchRead(scope, input.value, found => {
+      cancelSearch = undefined;
+      matches = found;
+      const index = readMatchIndex(matches, remembered);
+      current = index >= 0 ? index : reset ? 0 : Math.min(current, Math.max(0, matches.length - 1));
+      paint(reset && index < 0);
+    }, message => {
+      cancelSearch = undefined;
+      matches = [];
+      input.setAttribute("aria-invalid", "true");
+      paint(false, message);
+    });
   }
   function search(): void { refresh(true); }
+  function toggle(event: Event): void {
+    const control = event.currentTarget as HTMLButtonElement;
+    control.setAttribute("aria-pressed", String(control.getAttribute("aria-pressed") !== "true"));
+    search();
+  }
   function move(backwards = false): void {
     if (refreshFrame || observer.takeRecords().length) refresh(false);
+    if (cancelSearch) return;
     current = (current + (backwards ? -1 : 1) + matches.length) % (matches.length || 1);
     paint();
   }
   const observer = new MutationObserver(() => {
+    cancelSearch?.();
     if (!refreshFrame) refreshFrame = requestAnimationFrame(() => refresh(false));
   });
   observer.observe(scope, { subtree: true, childList: true, characterData: true });
@@ -388,7 +433,9 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "",
     home.append(bar);
     observer.disconnect();
     cancelAnimationFrame(refreshFrame);
-    input.removeEventListener("keydown", onKey);
+    cancelSearch?.();
+    bar.removeEventListener("keydown", onKey);
+    for (const control of toggles) control.removeEventListener("click", toggle);
     input.removeEventListener("input", search);
     previous.removeEventListener("click", backwards);
     next.removeEventListener("click", forwards);
@@ -403,22 +450,20 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "",
   function onKey(e: KeyboardEvent): void {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
-    else if (e.key === "Enter") { e.preventDefault(); move(e.shiftKey); }
+    else if (e.key === "Enter" && e.target === input) { e.preventDefault(); move(e.shiftKey); }
   }
   const backwards = () => move(true);
   const forwards = () => move();
-  input.addEventListener("keydown", onKey);
+  bar.addEventListener("keydown", onKey);
+  for (const control of toggles) control.addEventListener("click", toggle);
   input.addEventListener("input", search);
   previous.addEventListener("click", backwards);
   next.addEventListener("click", forwards);
   closeButton.addEventListener("click", close);
   closeFind = close;
   moveFind = move;
-  const remembered = lastMatch?.scope === scope && lastMatch.documentId === documentId && lastMatch.query === input.value ? lastMatch.match : undefined;
-  matches = readSearchMatches(scope, input.value);
-  const index = readMatchIndex(matches, remembered);
-  current = Math.max(0, index);
-  paint(index < 0);
+  const remembered = lastMatch?.scope === scope && lastMatch.documentId === documentId && lastMatch.key === findKey(input.value) ? lastMatch.match : undefined;
+  refresh(true, remembered);
   input.focus();
   input.select();
 }

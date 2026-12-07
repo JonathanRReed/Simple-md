@@ -38,7 +38,9 @@ Pinned paths and order live in app state, `settings.json`, never user config. La
 
 View > Zen Mode uses Command-Shift-J or Control-Shift-J. Zen is a session toggle and resets on relaunch. The retired `zen-mode` config key is ignored. Escape exits after dismissing any open popover or Find bar. A brief entry hint shows the exit shortcut. Zen hides tabs, toolbar and footer. Hovering the top edge or focusing controls reveals chrome without moving the document. Native window titles and represented filenames remain accessible. macOS traffic lights follow reveal; Windows and Linux retain native caption controls.
 
-Read Find keeps the current match when the document updates and restores focus on Escape. Find Next and Find Previous keep working when the bar is closed.
+Tab navigation keeps a visible focus ring on the selected tab. Switching directly from the editor to Read focuses the reading pane without scrolling it.
+
+Read Find keeps the current match when the document updates and restores focus on Escape. Find Next and Find Previous keep working when the bar is closed. Read Find defaults to case-insensitive literal text. The case and regex toggles keep their values when the bar closes. Regex runs in a disposable worker with a 750 ms deadline, a 512-character pattern limit and a 5,000-match limit. The renderer also caps the text and DOM nodes sent for matching.
 
 The rendered heading picker, rail and fragment links share one navigation path. It opens enclosing disclosures, records a Back entry after resolving the destination, and moves focus for keyboard activation. Readers can copy the Markdown-local heading link from a heading or the picker. The native heading menu also offers a repository-relative link for files in Git.
 
@@ -62,6 +64,14 @@ Sidebar toggles and split bounds use 200 ms FLIP. Existing document viewports ke
 
 The palette, Open Quickly and reading options fade and scale from 0.98 over 120 ms, then leave over 100 ms. Exits use inert chrome copies so closing a panel restores focus and removes its interaction immediately. Zen reveals chrome with a 4 px slide and fade. Disabling motion cancels running animations and commits final layout.
 
+Read and Split offer View Image for loaded images. The viewer paints from the existing image and restores focus and both scroll axes when closed. A linked image retains its link and opens the viewer with Alt+Enter.
+
+Three-dash YAML front matter fences can have trailing spaces in Read and in the editor.
+
+Rendered tables offer Copy Table as TSV from the native context menu and Command/Control+Shift+C while the table has focus. Each cell contributes plain text. Embedded tabs and newlines become spaces. A tall rendered table with a header scrolls vertically in its existing focusable region and keeps the header visible. Short tables retain their normal height. Print uses normal table pagination and repeating headers.
+
+Footnote references preview a short excerpt on hover and keyboard focus. Escape closes the preview. Activation still jumps to the footnote.
+
 The pane footer shows the destination of the link under the pointer or keyboard focus, including the link under the Live caret. Local paths are relative to the document.
 
 The active filename or tab carries a secondary-text Edited label. Split headers keep it beside their filename. The sidebar search placeholder uses opaque secondary text in both appearances.
@@ -75,6 +85,8 @@ The GUI run must also physically drag empty titlebar space and the trailing grab
 ## Incoming changes and first saves
 
 Close and Quit use the main process's buffer for clean encoding-read-only documents. The decoded text can exceed the renderer's edit limit.
+
+A window remembers reading positions for its 24 most recently closed files. Reopen Closed Tab and ordinary opens can restore the block and its offset. Explicit line and heading requests take priority. Positions live in the renderer and are never saved to disk.
 
 On reload, a scrolled Read view keeps the same rendered passage at its top edge. It can follow a passage that moved to another block position when there is one matching copy. If the passage has no clear match, the view tries its neighbors.
 
