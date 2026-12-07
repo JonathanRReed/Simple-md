@@ -29,22 +29,25 @@ const work = async (render: () => Promise<unknown>) => {
 test("retained blocks are counted while a document is open and released when it closes", async () => {
   const file = "/tmp/render-work/retained.md";
   const text = Array.from({ length: 200 }, (_, i) => `## Heading ${i}\n\nParagraph ${i} of a retained document.\n`).join("\n");
-  const baseline = cacheBudget.retainedBytes;
-  const rendered = await renderBlocks(text, file);
-  const retained = cacheBudget.retainedBytes - baseline;
+  const budget = new CacheBudget();
+  const core = createRenderCore({ cacheBudget: budget });
+  const rendered = await core.renderBlocks(text, file);
+  const retained = budget.retainedBytes;
   // Every block is charged twice its UTF-8 bytes plus a fixed entry cost, like evictable entries.
   expect(retained).toBeGreaterThan(2 * rendered.blocks.reduce((sum, block) => sum + block.html.length, 0));
-  expect(cacheBudget.bytes).toBeLessThanOrEqual(cacheBudget.maxBytes);
-  await renderBlocks(text + "\nOne more paragraph.\n", file);
-  expect(cacheBudget.retainedBytes - baseline).toBeGreaterThan(retained);
-  const evictable = cacheBudget.bytes;
-  releaseDocument(file);
-  expect(cacheBudget.retainedBytes).toBe(baseline);
+  expect(budget.bytes).toBeLessThanOrEqual(budget.maxBytes);
+  await core.renderBlocks(text + "\nOne more paragraph.\n", file);
+  expect(budget.retainedBytes).toBeGreaterThan(retained);
+  const evictable = budget.bytes;
+  core.releaseDocument(file);
+  expect(budget.retainedBytes).toBe(0);
   // A closed document moves back to the evictable cache while it fits, so reopening is cheap.
-  expect(cacheBudget.bytes).toBeGreaterThan(evictable);
-  expect(await work(() => renderBlocks(text, file))).toEqual({ blocksRendered: 0, fencesHighlighted: 0 });
-  releaseDocument(file);
-  expect(cacheBudget.retainedBytes).toBe(baseline);
+  expect(budget.bytes).toBeGreaterThan(evictable);
+  const before = core.work.blocksRendered;
+  await core.renderBlocks(text, file);
+  expect(core.work.blocksRendered).toBe(before);
+  core.releaseDocument(file);
+  expect(budget.retainedBytes).toBe(0);
 });
 
 test("blocks shared by two open documents stay retained until both close", async () => {
