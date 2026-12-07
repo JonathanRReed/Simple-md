@@ -69,6 +69,7 @@ export class DocumentSession {
   diskSignature: string | undefined;
   /** Told when this session opens or closes a watcher, which can cost other documents an event. */
   onWatchersChanged: (() => void) | undefined;
+  onPathChanged: ((previous: string | null) => void) | undefined;
   private watcher: DocumentWatcher | undefined;
   private recheck: ((settled: boolean) => void) | undefined;
   private following = false;
@@ -375,13 +376,15 @@ export class DocumentSession {
       this.report(external.text, external.readOnlyReason, external.signature);
       return null;
     }
-    const moved = target !== this.path;
+    const previous = this.path;
+    const moved = target !== previous;
     if (moved) {
       this.logicalPath = undefined;
       this.markSeen();
       this.gitStatus = { available: true, active: false };
     }
     this.path = target;
+    if (moved) this.onPathChanged?.(previous);
     this.draftPath = undefined;
     this.firstAutosave.confirm();
     this.diskText = text;
@@ -405,6 +408,7 @@ export class DocumentSession {
       try {
         await moveDocumentFile(previous, target, this.text, expected);
         this.path = target;
+        if (previous !== target) this.onPathChanged?.(previous);
         this.logicalPath = undefined;
         return { moved: true, documentId: this.documentId, revisionId: this.revisionId, path: target, name: this.name, baseUrl: this.baseUrl!, text: this.text };
       } finally { if (this.onDiskChanged) this.watch(this.onDiskChanged); }

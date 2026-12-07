@@ -103,7 +103,7 @@ let tray: Tray | undefined;
 const cliWaiters = new DocumentWaiters();
 let cliServer: Awaited<ReturnType<typeof startOptionalCliServer>> | undefined;
 let cliStartup: Promise<void> | undefined;
-const registry = new DocumentRegistry(id => { cliWaiters.closed(id); releaseStream(id); });
+const registry = new DocumentRegistry(id => { cliWaiters.closed(id); releaseStream(id); releaseDocumentDelta(id); }, releaseRender);
 const documents = new DocumentQueue();
 const closedTabs = new ClosedTabs();
 const history = new OpenHistory(path.join(app.getPath("userData"), "opened-files.json"));
@@ -418,8 +418,6 @@ async function closeTab(id = currentSession().documentId, host = context(), pinn
   host.dormant.delete(id);
   host.layout.remove(id);
   registry.remove(id);
-  releaseDocumentDelta(id);
-  releaseRender(doc.path);
   sendTo(host, "smd:closed", id);
   syncLayout(host);
   if (!host.layout.state.tabs.length) {
