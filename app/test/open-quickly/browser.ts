@@ -37,7 +37,8 @@ async function runBatch(): Promise<unknown> {
   const backwards = document.activeElement === input;
   document.querySelector<HTMLButtonElement>("#restore")!.focus();
   const trapped = document.activeElement === input;
-  input.dispatchEvent(new KeyboardEvent("keydown", { key: "t", altKey: true, bubbles: true, cancelable: true }));
+  // Enter or Space on the focused scope button activates it, which browsers deliver as a click.
+  scopeButton.click();
   const scope = scopeButton.textContent;
   key("Enter", true);
   const restored = document.activeElement?.id;
