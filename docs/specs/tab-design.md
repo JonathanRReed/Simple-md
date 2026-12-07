@@ -64,6 +64,8 @@ Sidebar toggles and split bounds use 200 ms FLIP. Existing document viewports ke
 
 The palette, Open Quickly and reading options fade and scale from 0.98 over 120 ms, then leave over 100 ms. Exits use inert chrome copies so closing a panel restores focus and removes its interaction immediately. Zen reveals chrome with a 4 px slide and fade. Disabling motion cancels running animations and commits final layout.
 
+Read and Split offer View Image for loaded images. The viewer paints from the existing image and restores focus and both scroll axes when closed. A linked image retains its link and opens the viewer with Alt+Enter.
+
 The pane footer shows the destination of the link under the pointer or keyboard focus, including the link under the Live caret. Local paths are relative to the document.
 
 The active filename or tab carries a secondary-text Edited label. Split headers keep it beside their filename. The sidebar search placeholder uses opaque secondary text in both appearances.

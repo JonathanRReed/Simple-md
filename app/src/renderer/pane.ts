@@ -5,6 +5,7 @@ import type { BlockCommand } from "./block-commands.js";
 import type { TableCommand } from "./table-source.js";
 import { selectedSource, selectedReadProse, selectedRenderedBlocks, stripClipboardFileUrls } from "./read-selection.js";
 import { createProseCounter } from "./prose-counter.js";
+import { showReadImage } from "./read-image-view.js";
 import { focusReader, readerFocus } from "./reader-focus.js";
 import { isMdxDocument } from "../shared/open-policy.js";
 import { FirstAutosave } from "../shared/first-autosave.js";
@@ -1005,6 +1006,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   async function onDoc(payload: DocPayload, retained?: DormantDocument): Promise<void> {
     const previousAnchor = visibleAnchor();
+    closeImageView?.(); closeImageView = undefined;
     disposed = false;
     hintEl.textContent = "";
     document.addEventListener("selectionchange", selectionChanged);
@@ -1537,6 +1539,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       image.hidden = false;
       delete image.dataset.readerImageError;
     }
+    for (const image of holder.querySelectorAll("img[data-read-image-view]")) {
+      for (const attribute of ["data-read-image-view", "tabindex", "role", "aria-label"]) image.removeAttribute(attribute);
+    }
+    for (const link of holder.querySelectorAll("a[aria-keyshortcuts='Alt+Enter']")) link.removeAttribute("aria-keyshortcuts");
     stripClipboardFileUrls(holder);
     const html = holder.innerHTML;
     if (command === "copy-html") await simplemd.writeClipboard(html);
@@ -1753,14 +1759,28 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     );
   }
 
+  let closeImageView: (() => void) | undefined;
+  function readImageTarget(target: Element | null): HTMLImageElement | undefined {
+    const image = target instanceof HTMLImageElement ? target : target?.closest("a[href]")?.querySelector("img");
+    return image?.naturalWidth && (docEl.contains(image) || previewEl.contains(image)) ? image : undefined;
+  }
+  function openImageView(image: HTMLImageElement): void {
+    closeImageView?.();
+    closeImageView = showReadImage(image, docEl.contains(image) ? readScroll : previewScroll);
+  }
+
   const headingSelector = "h1,h2,h3,h4,h5,h6";
   let contextHeading: string | undefined;
+  let contextImage: HTMLImageElement | undefined;
   container.addEventListener("contextmenu", event => {
-    contextHeading = event.target instanceof Element ? headingLink(event.target.closest(headingSelector)) : undefined;
+    const target = event.target instanceof Element ? event.target : null;
+    contextHeading = headingLink(target?.closest(headingSelector) ?? null);
+    contextImage = readImageTarget(target);
   });
 
   container.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
+    if (target instanceof HTMLImageElement && target.hasAttribute("data-read-image-view")) { openImageView(target); return; }
     if (target.closest(".copy-heading")) {
       copyHeading(target.closest(headingSelector));
       return;
@@ -1805,6 +1825,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   container.addEventListener("keydown", (e) => {
     if (isPickerOpen() || isFindOpen() || e.defaultPrevented || e.isComposing) return;
     const mod = e.metaKey || e.ctrlKey;
+    const target = e.target instanceof Element ? e.target : null;
+    if (!mod && !e.shiftKey && ((e.key === "Enter" && e.altKey && target?.matches("a[aria-keyshortcuts='Alt+Enter']"))
+      || (["Enter", " "].includes(e.key) && !e.altKey && target?.hasAttribute("data-read-image-view")))) {
+      const image = readImageTarget(target);
+      if (image) { e.preventDefault(); openImageView(image); return; }
+    }
     if (mod && !e.altKey && e.key.toLowerCase() === "e") {
       e.preventDefault();
       void (pane.view === "read" ? showEdit() : showRead());
@@ -1897,6 +1923,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     updateChrome();
   }
   function suspend(): DormantDocument {
+    closeImageView?.(); closeImageView = undefined;
     suspendedAnchor = visibleAnchor();
     anchors[modeKey()] = suspendedAnchor;
     activeChanged(false);
@@ -1955,11 +1982,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   return {
     async contextMenu(context: import("../shared/native-context.js").NativeContext) {
       const id = pane.documentId;
-      const heading = contextHeading;
-      contextHeading = undefined;
+      const heading = contextHeading, image = contextImage;
+      contextHeading = contextImage = undefined;
       const request = async () => {
-        const result = await simplemd.contextMenu(context, id, heading);
+        const result = await simplemd.contextMenu(context, id, heading, !!image);
         if (disposed || pane.documentId !== id) return null;
+        if (result?.kind === "view-image" && image?.isConnected) { openImageView(image); return null; }
         if (result?.kind === "fragment") { await navigateLink(result.href); return null; }
         return result;
       };

@@ -2096,6 +2096,41 @@ await test("read-interaction-keyboard", async () => {
   ]);
 });
 
+await test("read-view-image", async () => {
+  const file = fixture("read-view-image/note.md", "# Start\n\n" + "Keep reading. ".repeat(1000)
+    + "\n\n![Big](large.svg)\n\n[![Linked](large.svg)](#end)\n\n## End\n");
+  const image = fixture("read-view-image/large.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><rect width="1200" height="800" fill="#4060a0"/></svg>');
+  await launch("read-view-image", file, [
+    { debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } },
+    { debug: { method: "Emulation.setDeviceMetricsOverride", params: { width: 860, height: 700, deviceScaleFactor: 1, mobile: false } } },
+    evaluate(`const image = document.querySelector('img[alt=Big]');
+      await waitFor(() => image?.naturalWidth === 1200 && image.tabIndex === 0, 'The loaded image has no keyboard action');
+      image.scrollIntoView({block:'center'}); image.focus({preventScroll:true});
+      window.imageScroll = document.querySelector('#read-scroll').scrollTop;
+      window.imageRequests = performance.getEntriesByName(image.currentSrc).length;
+      assert(window.imageScroll > 0 && document.activeElement === image, 'The loaded image did not take focus below the fold');`),
+    { debug: { method: "Input.dispatchKeyEvent", params: { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 } } },
+    { debug: { method: "Input.dispatchKeyEvent", params: { type: "keyUp", key: "Enter", code: "Enter" } } },
+    evaluate(`const dialog = document.querySelector('dialog[open]'); const canvas = dialog?.querySelector('canvas');
+      assert(canvas?.width === 1200 && canvas.getBoundingClientRect().width < 1200,
+        'Loaded image did not fit in the viewer: ' + JSON.stringify({focus:document.activeElement.outerHTML.slice(0,250), dialog:dialog?.getBoundingClientRect(), actual:canvas?.width, fit:canvas?.getBoundingClientRect().width}));
+      dialog.querySelector('[aria-pressed]').click();
+      assert(canvas.getBoundingClientRect().width === 1200, 'Native-size image was scaled');`),
+    { debug: { method: "Input.dispatchKeyEvent", params: { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 } } },
+    { debug: { method: "Input.dispatchKeyEvent", params: { type: "keyUp", key: "Escape", code: "Escape" } } },
+    evaluate(`const image = document.querySelector('img[alt=Big]');
+      assert(!document.querySelector('dialog[open]') && document.activeElement === image && document.querySelector('#read-scroll').scrollTop === window.imageScroll, 'Escape did not restore focus and scroll');
+      assert(performance.getEntriesByName(image.currentSrc).length === window.imageRequests, 'Viewer requested the image again');
+      const link = document.querySelector('img[alt=Linked]').closest('a');
+      link.scrollIntoView(); link.focus({preventScroll:true});`),
+    { nativeContext: { selector: "img[alt=Linked]", context: { ...contextBase, imageURL: new URL("file://" + image).href, linkURL: "#user-content-end" }, labels: ["View Image", "Open Link"], choose: "View Image" } },
+    evaluate(`await waitFor(() => document.querySelector('dialog[open]'), 'Native View Image action did not open the viewer');
+      document.querySelector('dialog[open] button:last-child').click();
+      document.querySelector('img[alt=Linked]').closest('a').click();`),
+    evaluate(`assert(document.activeElement.id === 'user-content-end' && !document.querySelector('dialog[open]'), 'Linked image lost its link action');`),
+  ]);
+});
+
 await test("read-cross-note-keyboard-heading", async () => {
   const file = fixture("read-heading/origin.md", "# Origin\n\n[Jump](target.md#destination)\n");
   fixture("read-heading/target.md", "# Target\n\n## Destination\n\nTarget text.\n");

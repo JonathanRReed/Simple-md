@@ -1530,7 +1530,7 @@ function registerIpc(): void {
   handle("smd:open-link", (href, intent, id, newTab, keyboard) => openLink(ipcHref(href), ipcIntent(intent), newTab === true, ipcSession(id), context(), keyboard === true));
   handle("smd:find-read", readFindText);
   handle("smd:find-write", text => writeFindText(ipcText(text)));
-  handle("smd:context-menu", async (input, id, fragment) => {
+  handle("smd:context-menu", async (input, id, fragment, viewImage) => {
     const host = context();
     const doc = ipcSession(id);
     const native = host.nativeContext;
@@ -1550,6 +1550,7 @@ function registerIpc(): void {
           else void windowScope.run(host, () => openLink(url, doc.intent, newTab, doc, host));
         },
         copy: text => { void clipboard.writeText(text); },
+        viewImage: !c.editable && viewImage === true ? () => { result = { kind: "view-image" }; } : undefined,
         copyHeading: heading ? () => { void clipboard.writeText(heading); } : undefined,
         copyRelativeHeading: heading && relative ? () => {
           const linkPath = relative.replaceAll("\\", "/").replace(/[%#?\s]/g, character => encodeURIComponent(character));

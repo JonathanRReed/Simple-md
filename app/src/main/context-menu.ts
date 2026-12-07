@@ -39,6 +39,7 @@ export interface ContextActions {
   reveal(url: string): void;
   lookup(): void;
   share?: () => void;
+  viewImage?: () => void;
   copyHeading?: () => void;
   copyRelativeHeading?: () => void;
 }
@@ -59,6 +60,7 @@ export function contextTemplate(c: NativeContext, a: ContextActions, platform = 
     if (c.linkURL.startsWith("file:") && isMarkdown(new URL(c.linkURL).pathname)) items.push({ label: "Open in New Tab", click: () => a.open(c.linkURL, true) });
     items.push({ type: "separator" });
   }
+  if (a.viewImage) items.push({ label: "View Image", click: a.viewImage });
   if (c.imageURL) {
     items.push({ label: "Copy Image Address", click: () => a.copy(c.imageURL) });
     if (c.imageURL.startsWith("file:")) items.push({ label: platform === "darwin" ? "Reveal in Finder" : platform === "win32" ? "Reveal in Explorer" : "Show in File Manager", click: () => a.reveal(c.imageURL) });

@@ -1533,3 +1533,23 @@ html[data-ui-motion="off"] #zen-hint { animation: none; }
 .cm-editor .cm-gutters { background: transparent; color: var(--muted); border: 0; }
 .cm-editor .cm-foldGutter .cm-gutterElement { padding: 0 4px; cursor: pointer; }
 .cm-editor .cm-foldPlaceholder { color: var(--muted); background: transparent; border: 1px solid var(--rule); border-radius: 3px; padding: 0 3px; }
+
+
+@media screen {
+  [data-read-image-view] { cursor: zoom-in; }
+  .read-image-view {
+    width: calc(100% - 32px);
+    height: calc(100% - 32px);
+    padding: 12px;
+    border: 1px solid var(--rule);
+    border-radius: var(--chrome-radius);
+    background: var(--bg);
+    color: var(--fg);
+  }
+  .read-image-view[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; }
+  .read-image-view::backdrop { background: #0009; }
+  .read-image-view header { display: flex; justify-content: flex-end; gap: 8px; }
+  .read-image-view > div { display: flex; align-items: safe center; justify-content: safe center; overflow: auto; }
+  .read-image-view canvas { flex: none; max-width: 100%; max-height: 100%; object-fit: contain; }
+  .read-image-view.actual-size canvas { max-width: none; max-height: none; }
+}
