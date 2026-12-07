@@ -115,6 +115,9 @@ test("an encoded equals sign stays in a bare URL query", async () => {
     const result = await html(`See https://example.com/?a${entity}1&amp;b=2&quot; now.`);
     expect(result).toContain('<a href="https://example.com/?a=1&amp;b=2">https://example.com/?a=1&amp;b=2</a>&quot; now.');
   }
+  expect(await html("https://example.com/?value&#61;")).toContain('<a href="https://example.com/?value=">https://example.com/?value=</a>');
+  expect(await html("https://example.com/?value&#61;&#x3D;1&quot; now")).toContain('<a href="https://example.com/?value==1">https://example.com/?value==1</a>&quot; now');
+  expect(await html("https://example.com/?value&#61;&amp;other&equals;")).toContain('<a href="https://example.com/?value=&amp;other=">');
   expect(await html("https://example.com&#61; text")).toContain('<a href="https://example.com">https://example.com</a>= text');
 });
 
