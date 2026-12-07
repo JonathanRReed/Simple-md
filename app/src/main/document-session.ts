@@ -104,7 +104,7 @@ export class DocumentSession {
 
   get displayPath(): string | null { return this.logicalPath ?? this.path; }
   get name(): string { return this.displayPath ? path.basename(this.displayPath) : this.displayName; }
-  get baseUrl(): string | null { return this.path ? pathToFileURL(path.dirname(this.path)).href.replace(/\/?$/, "/") : null; }
+  get baseUrl(): string | null { return this.path ? new URL(".", pathToFileURL(this.path)).href : null; }
   get encoding(): "utf8" | "unsupported" { return this.readOnlyReason === ENCODING_NOTICE ? "unsupported" : "utf8"; }
   get lineEndings() {
     const counts = { lf: 0, crlf: 0, cr: 0 };

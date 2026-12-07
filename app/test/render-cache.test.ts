@@ -58,7 +58,7 @@ describe("disk render cache", () => {
     const name = path.join(root, "root-note.md");
     const text = "![Logo](logo.png)";
     const rendered = await renderBlocks(text, name);
-    expect(rendered.blocks[0]?.urls.baseUrl).toBe(pathToFileURL(root).href);
+    expect(rendered.blocks[0]?.urls.baseUrl).toBe(new URL(".", pathToFileURL(name)).href);
     expect(rendered.blocks[0]?.html).toContain(`src="${pathToFileURL(path.join(root, "logo.png")).href}"`);
     const cache = new RenderCache(target);
     cache.set(name, 1, text.length, rendered.title, rendered.blocks, text);
