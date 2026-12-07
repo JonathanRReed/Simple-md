@@ -1,4 +1,5 @@
 import { nativeResources } from "./native-resources.mjs";
+import { electronFuses } from "./electron-fuses.mjs";
 
 export const feed = { provider: "github", owner: "JonathanRReed", repo: "Simple-md" };
 export const repository = `${feed.owner}/${feed.repo}`;
@@ -12,6 +13,7 @@ export function releaseConfig(plan, output) {
     artifactName: "SimpleMD-${version}-${os}-${arch}.${ext}",
     publish: [feed],
     extraResources: nativeResources(plan),
+    electronFuses: electronFuses(plan.platform),
   };
 }
 

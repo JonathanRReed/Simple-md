@@ -299,3 +299,43 @@ test.skipIf(process.platform !== "linux")("Linux cold launch finds the packaged 
     expect(standalone.stderr.toString()).toContain("Could not launch SimpleMD with gtk-launch");
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }, 180_000);
+
+test.skipIf(process.platform !== "darwin")("macOS launches once after PID reuse or a busy listener disappears", async () => {
+  const binary = await testCli();
+  const root = fs.mkdtempSync("/tmp/smd-stale-");
+  try {
+    const launcher = path.join(root, "launcher");
+    const marker = path.join(root, "launches");
+    fs.writeFileSync(launcher, "#!/bin/sh\nprintf 'launch\\n' >> \"$SMD_TEST_LAUNCHES\"\n", { mode: 0o700 });
+    const launches: string[] = [];
+    for (const scenario of ["reused-pid", "busy-then-absent"]) {
+      const runtime = path.join(root, scenario);
+      fs.mkdirSync(runtime, { mode: 0o700 });
+      const endpoint = path.join(runtime, "ipc.sock");
+      const crashed = Bun.spawn([process.execPath, "-e",
+        "Bun.listen({ unix: process.argv[1], socket: { data() {} } }); console.log('ready')", endpoint], { stdout: "pipe" });
+      const reader = crashed.stdout.getReader();
+      try {
+        expect(new TextDecoder().decode((await reader.read()).value)).toBe("ready\n");
+      } finally { crashed.kill("SIGKILL"); await crashed.exited; reader.releaseLock(); }
+      expect(fs.lstatSync(endpoint).isSocket()).toBe(true);
+      const state = path.join(runtime, "state.json");
+      fs.writeFileSync(state, JSON.stringify({ version: 1, pid: process.pid, secret }), { mode: 0o600 });
+      if (scenario === "reused-pid") fs.utimesSync(state, 1, 1);
+      fs.writeFileSync(marker, "");
+      const client = Bun.spawn([binary, "note.md"], {
+        env: { ...process.env, SMD_CLI_RUNTIME: runtime, SMD_CLI_APP: launcher, SMD_CLI_STARTUP_MS: "750", SMD_TEST_LAUNCHES: marker },
+        stderr: "pipe",
+      });
+      if (scenario === "busy-then-absent") {
+        await Bun.sleep(150);
+        expect(fs.readFileSync(marker, "utf8")).toBe("");
+        fs.unlinkSync(endpoint);
+      }
+      expect(await client.exited).toBe(1);
+      expect(await new Response(client.stderr).text()).toContain("startup timed out");
+      launches.push(fs.readFileSync(marker, "utf8"));
+    }
+    expect(launches).toEqual(["launch\n", "launch\n"]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+}, 180_000);

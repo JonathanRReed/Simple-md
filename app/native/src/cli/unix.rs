@@ -90,7 +90,7 @@ pub fn validate_runtime(dir: &Path) -> Result<(), ConnectError> {
     Ok(())
 }
 
-pub fn read_state(dir: &Path) -> Result<serde_json::Value, ConnectError> {
+pub fn read_state(dir: &Path) -> Result<(serde_json::Value, fs::Metadata), ConnectError> {
     let mut file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -110,7 +110,8 @@ pub fn read_state(dir: &Path) -> Result<serde_json::Value, ConnectError> {
             "Oversize CLI connection state".into(),
         ));
     }
-    serde_json::from_slice(&bytes).map_err(|e| ConnectError::Invalid(e.to_string()))
+    let state = serde_json::from_slice(&bytes).map_err(|e| ConnectError::Invalid(e.to_string()))?;
+    Ok((state, meta))
 }
 
 fn socket_address(path: &Path) -> Result<(libc::sockaddr_un, libc::socklen_t), ConnectError> {
@@ -141,27 +142,58 @@ pub fn validate_endpoint(dir: &Path) -> Result<(), ConnectError> {
 }
 
 #[cfg(target_os = "macos")]
-fn listener_error(error: io::Error, owner: Option<u64>) -> ConnectError {
+fn listener_error(
+    error: io::Error,
+    owner: Option<u64>,
+    state_written: std::time::SystemTime,
+) -> ConnectError {
     // Darwin reports ECONNREFUSED when a live Unix listener's backlog is full.
     if error.kind() == io::ErrorKind::ConnectionRefused
         && let Some(pid) = owner
             .and_then(|pid| libc::pid_t::try_from(pid).ok())
             .filter(|pid| *pid > 0)
+        && let Some(started) = process_start(pid)
+        // The server publishes state while it is alive. A later start means the
+        // kernel reused the recorded PID. Use the metadata of the same opened file.
+        && started <= state_written
     {
-        // SAFETY: A positive PID and signal 0 check existence without signaling it.
-        if unsafe { libc::kill(pid, 0) } == 0
-            || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-        {
-            return ConnectError::Busy(error);
-        }
+        return ConnectError::Busy(error);
     }
     socket_error(error)
+}
+
+#[cfg(target_os = "macos")]
+fn process_start(pid: libc::pid_t) -> Option<std::time::SystemTime> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: info has the size and alignment required by PROC_PIDTBSDINFO.
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if read != size {
+        return None;
+    }
+    // SAFETY: proc_pidinfo reported writing the complete structure.
+    let info = unsafe { info.assume_init() };
+    if info.pbi_uid != uid() {
+        return None;
+    }
+    std::time::UNIX_EPOCH.checked_add(
+        Duration::from_secs(info.pbi_start_tvsec) + Duration::from_micros(info.pbi_start_tvusec),
+    )
 }
 
 pub fn connect(
     dir: &Path,
     deadline: Instant,
     #[cfg(target_os = "macos")] owner: Option<u64>,
+    #[cfg(target_os = "macos")] state_written: std::time::SystemTime,
 ) -> Result<UnixStream, ConnectError> {
     let file = dir.join("ipc.sock");
     let (address, len) = socket_address(&file)?;
@@ -188,7 +220,7 @@ pub fn connect(
         let error = io::Error::last_os_error();
         if error.raw_os_error() != Some(libc::EINPROGRESS) {
             #[cfg(target_os = "macos")]
-            return Err(listener_error(error, owner));
+            return Err(listener_error(error, owner, state_written));
             #[cfg(not(target_os = "macos"))]
             return Err(socket_error(error));
         }
@@ -299,12 +331,17 @@ mod tests {
         let _queued = UnixStream::connect(&endpoint).unwrap();
         let deadline = Instant::now() + Duration::from_millis(200);
         assert!(matches!(
-            connect(&dir, deadline, Some(u64::from(std::process::id()))),
+            connect(
+                &dir,
+                deadline,
+                Some(u64::from(std::process::id())),
+                std::time::SystemTime::now(),
+            ),
             Err(ConnectError::Busy(_))
         ));
         drop(listener);
         assert!(matches!(
-            connect(&dir, deadline, None),
+            connect(&dir, deadline, None, std::time::SystemTime::now()),
             Err(ConnectError::Absent(_))
         ));
         fs::remove_dir_all(dir).unwrap();

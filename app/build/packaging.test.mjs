@@ -33,6 +33,24 @@ describe("host-only packaging", () => {
       expect(unsignedConfig(plan).extraResources[0]).toEqual({ from: plan.binary, to: `native/${plan.executable}` });
     });
   }
+  test("local and release packages use the required Electron fuses", () => {
+    for (const [platform, arch, host] of [
+      ["darwin", "arm64", "aarch64-apple-darwin"],
+      ["win32", "x64", "x86_64-pc-windows-msvc"],
+      ["linux", "x64", "x86_64-unknown-linux-gnu"],
+    ]) {
+      const plan = nativePlan(host, platform, arch);
+      const expected = {
+        runAsNode: false,
+        enableNodeOptionsEnvironmentVariable: false,
+        enableNodeCliInspectArguments: false,
+        enableEmbeddedAsarIntegrityValidation: platform !== "linux",
+        onlyLoadAppFromAsar: true,
+      };
+      expect(unsignedConfig(plan).electronFuses).toEqual(expected);
+      expect(releaseConfig(plan, "release").electronFuses).toEqual(expected);
+    }
+  });
   test("rejects mismatched toolchains and unsupported architectures", () => {
     expect(() => nativePlan("x86_64-apple-darwin", "darwin", "arm64")).toThrow("does not match");
     expect(() => nativePlan("i686-pc-windows-msvc", "win32", "ia32")).toThrow("does not match");
@@ -99,6 +117,10 @@ describe("host-only packaging", () => {
     expect(config.dmg.sign).toBe(false);
     expect(config.win.signExecutable).toBe(false);
     expect(config.publish).toBeNull();
+    const noSign = await getConfig(appDir, null, packagingConfig(plan, null));
+    await validateConfiguration(noSign, new DebugLogger(false));
+    expect(noSign.mac.identity).toBeNull();
+    expect(noSign.afterSign).toBeNull();
     expect(createTargets([Platform.MAC], "dir", "arm64").get(Platform.MAC).get(Arch.arm64)).toEqual(["dir"]);
     expect(createTargets([Platform.WINDOWS], null, "x64").get(Platform.WINDOWS).has(Arch.x64)).toBe(true);
     expect(createTargets([Platform.LINUX], null, "x64").get(Platform.LINUX).has(Arch.x64)).toBe(true);

@@ -71,6 +71,19 @@ struct PreviewTests {
         precondition(pictureHTML.components(separatedBy: "data:image/png;base64,").count == 2, "Second image exceeds the total pixel budget")
         precondition(pictureHTML.contains("Image unavailable: one") != pictureHTML.contains("Image unavailable: two"),
                      "Exactly one image must show a placeholder")
+        let repeatedImage = directory.appendingPathComponent("repeated.png")
+        var paddedPng = try Data(contentsOf: directory.appendingPathComponent("one.png"))
+        paddedPng.append(Data(repeating: 0, count: 1_572_864 - paddedPng.count))
+        try paddedPng.write(to: repeatedImage)
+        let repeatedPictures = try read(Data((1...5).map { "![repeated \($0)](repeated.png)" }.joined(separator: "\n\n").utf8))
+        let repeatedHTML = StaticRenderer.preview(source: repeatedPictures, filePath: file.path, bundle: bundle)
+        let embeddedImages = repeatedHTML.components(separatedBy: "data:image/png;base64,").count - 1
+        let missingImages = repeatedHTML.components(separatedBy: "Image unavailable: repeated").count - 1
+        let summary = "Repeated image preview: \(repeatedHTML.utf8.count) bytes, \(embeddedImages) embedded, \(missingImages) placeholders, source fallback: \(repeatedHTML.contains("Preview unavailable"))"
+        FileHandle.standardError.write(Data((summary + "\n").utf8))
+        guard embeddedImages == 3, missingImages == 2, repeatedHTML.utf8.count <= StaticRenderer.outputLimit else {
+            throw NSError(domain: "Repeated images exceeded the preview budget", code: 1)
+        }
         let expansion = try read(Data(repeating: 0x26, count: PreviewSource.byteLimit + 1))
         let fallback = StaticRenderer.plainText(expansion)
         precondition(fallback.utf8.count < 1024 * 1024 && fallback.contains("Showing up to 192 KiB"))

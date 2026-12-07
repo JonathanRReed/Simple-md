@@ -4,11 +4,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { DriverStep } from "../src/main/driver";
-import { configEntries } from "../src/shared/config-schema";
-
-const settingsGroups = [...new Set(configEntries.map(([, setting]) => setting.group)), "Advanced"];
-const settingsSwitches = configEntries.filter(([, setting]) => setting.kind === "boolean" ||
-  setting.setting === "readingStyle" || setting.setting === "uiMotion").map(([key]) => key);
+// Keep the Settings contract independent of the schema that generates the controls.
+const settingsGroups = ["Appearance", "Reading", "Behavior", "Writing", "Code", "Printing", "Tabs", "Advanced"];
+const settingsSwitches = [
+  "auto-update", "autosave", "launch-at-login", "outline-rail", "reading-style", "remote-images",
+  "sidebar-collapsed", "source-line-numbers", "source-wrap", "spellcheck", "ui-motion", "vim",
+];
 const phase = process.argv[2] ?? "after";
 assert(["before", "after"].includes(phase));
 const workspace = path.resolve(import.meta.dir, "../..");
@@ -102,7 +103,7 @@ for (const theme of ["light", "dark"]) steps.push({ settings: [
   ...(phase === "after" ? [evaluate(`
     assert([...document.querySelectorAll('legend')].map(l => l.textContent).join(',') === ${JSON.stringify(settingsGroups.join(","))}, 'Settings grouping differs');
     assert(document.querySelector('label[for="appearance"]').textContent === 'Color scheme', 'Duplicate Appearance label');
-    assert([...document.querySelectorAll('input[role="switch"]')].map(input => input.id).sort().join(',') === ${JSON.stringify(settingsSwitches.sort().join(","))}, 'Settings switches differ');
+    assert([...document.querySelectorAll('input[role="switch"]')].map(input => input.id).sort().join(',') === ${JSON.stringify(settingsSwitches.join(","))}, 'Settings switches differ');
     assert([...document.querySelectorAll('input,select')].every(c => c.labels.length && c.tabIndex >= 0), 'Unlabeled or unreachable setting');
   `)] : []),
   shot(`settings-${theme}`),

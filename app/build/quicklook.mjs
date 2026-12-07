@@ -20,14 +20,14 @@ export function quickLookIdentity(env = process.env) {
   return identity;
 }
 
-export default async function afterPack(context) {
+export default async function afterPack(context, identity) {
   if (context.electronPlatformName !== "darwin") return;
   const scratch = mkdtempSync(path.join(os.tmpdir(), "simplemd-quicklook-"));
   try {
     const output = path.join(scratch, "extensions");
-    const identity = quickLookIdentity();
+    const signing = identity === null ? "none" : identity ?? quickLookIdentity();
     const host = readPlist(path.join(packagedApp(context), "Contents/Info.plist"));
-    run("bash", [path.join(appDir, "native/quicklook/build-extensions.sh"), output, identity,
+    run("bash", [path.join(appDir, "native/quicklook/build-extensions.sh"), output, signing,
       host.CFBundleShortVersionString, host.CFBundleVersion]);
     const plugins = path.join(packagedApp(context), "Contents/PlugIns");
     mkdirSync(plugins, { recursive: true });
