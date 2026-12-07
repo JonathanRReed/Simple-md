@@ -171,6 +171,9 @@ function mountLayout(next: TabLayoutState): void {
   const bounds = layout && (layout.axis !== next.axis || layout.panes.length !== next.panes.length) ? capturePaneBounds() : new Map();
   closeOverlays();
   const previousActive = layout?.activePane;
+  const previousPane = previousActive === undefined ? undefined : panes.get(previousActive);
+  const previousDocument = previousPane?.controller.documentId;
+  const paneHadFocus = previousPane?.element.contains(document.activeElement);
   for (const [id, entry] of panes) entry.controller.activeChanged(next.activePane === id && next.panes.some(slot => slot.paneId === id && slot.documentId === entry.controller.documentId));
   layout = next;
   stage.dataset.axis = next.axis;
@@ -234,7 +237,10 @@ function mountLayout(next: TabLayoutState): void {
   }
   syncChrome();
   flipPaneBounds(bounds);
-  if (previousActive !== next.activePane && !strip.contains(document.activeElement)) active()?.focus(previousActive !== undefined);
+  const current = active();
+  if ((previousActive !== next.activePane || paneHadFocus && previousDocument !== current?.documentId) && !strip.contains(document.activeElement)) {
+    current?.focus(previousActive !== undefined);
+  }
 }
 
 async function printView(): Promise<void> {

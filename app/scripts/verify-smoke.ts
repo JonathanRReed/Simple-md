@@ -2106,6 +2106,7 @@ await test("read-interaction-keyboard", async () => {
   const columns = Array.from({ length: 12 }, (_, i) => `HeadingColumn${i + 1}`);
   const table = [columns, columns.map(() => "---"), columns].map(row => `| ${row.join(" | ")} |`).join("\n");
   const file = fixture("read-interaction/note.md", "# Read\n\n[Missing](#missing)\n\n" + table + "\n\n```js\nconst value = 42;\n```\n");
+  const other = fixture("read-interaction/other.md", "# Other\n");
   await launch("read-interaction-keyboard", file, [
     { debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } },
     evaluate(`const scroller = document.querySelector('[data-element=read-scroll]');
@@ -2127,7 +2128,19 @@ await test("read-interaction-keyboard", async () => {
       document.querySelector('[data-mode=read]').focus();`),
     { input: { type: "keyDown", keyCode: "Right" } },
     { input: { type: "keyUp", keyCode: "Right" } },
-    evaluate(`assert(document.activeElement?.matches('[data-mode=live]') && getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Arrow navigation did not visibly focus the mode control');`),
+    evaluate(`assert(document.activeElement?.matches('[data-mode=live]') && getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Arrow navigation did not visibly focus the mode control');
+      await window.simplemd.openPath(${quote(other)}, 'read');
+      await window.simplemd.openPath(${quote(file)}, 'read');
+      await waitFor(() => document.querySelector('#doc a[href$="missing"]'), 'Read tab did not return');
+      document.querySelector('#doc a[href$="missing"]').focus();
+      window.simplemd.command('next-tab');
+      await waitFor(() => document.querySelector('#doc h1')?.textContent === 'Other', 'Next Tab did not open the companion');
+      assert(document.activeElement?.matches('[data-element=read-scroll]') && getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Next Tab lost visible reader focus');
+      document.querySelector('[role=tab][aria-selected=true]').focus();`),
+    { input: { type: "keyDown", keyCode: "Left" } },
+    { input: { type: "keyUp", keyCode: "Left" } },
+    evaluate(`await waitFor(() => document.activeElement?.matches('[role=tab][aria-selected=true]') && document.activeElement.textContent.includes('note.md'), 'Tab arrow did not move focus');
+      assert(getComputedStyle(document.activeElement).outlineStyle === 'solid', 'Tab arrow moved focus without a visible indicator');`),
   ]);
 });
 
