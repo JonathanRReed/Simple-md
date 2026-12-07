@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { renderBlocks } from "../src/main/markdown";
 import { runDom } from "./dom-runner";
 
@@ -15,8 +16,10 @@ test("Read history, Find and code copy survive interaction with a mounted docume
     + '\n[Local note](next.md) [Remote note](https://example.test/remote) [Heading](#destination) ![Local alt](local.png)\n\n'
     + '<picture><source srcset="local.png 1x, https://example.test/remote.png 2x"><img src="local.png" alt="Picture alt"></picture>\n\n'
     + '[Jump to math](#café-x2)\n\n<details><summary>Closed disclosure</summary>\n\n## Café $x^2$\n\n[After heading](#start)\n\n</details>\n\n## Répété\n\nFirst\n\n## Répété\n\nSecond\n\n![Absent](missing.png) ![Remote](https://example.test/blocked.png) ![Outside](../outside.png) ![Light only](https://example.test/light.png#gh-light-mode-only) ![Dark only](https://example.test/dark.png#gh-dark-mode-only)\n\nBad math $\\frac{$.\n\n```mermaid\ninvalid diagram content\n```\n';
+  const file = path.resolve(path.sep, "simplemd-fixture", "read-interaction.md");
+  const baseUrl = new URL(".", pathToFileURL(file)).href;
   const result = await runDom(path.join(import.meta.dir, "renderer/read-interaction.ts"), {
-    text, table, rendered: await renderBlocks(text, "/simplemd-fixture/read-interaction.md"),
+    text, table, file, baseUrl, rendered: await renderBlocks(text, file),
     html: await Bun.file(path.join(import.meta.dir, "../src/renderer/index.html")).text(),
     css: await Bun.file(path.join(import.meta.dir, "../src/renderer/style.css")).text(),
   });
