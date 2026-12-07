@@ -51,7 +51,7 @@ final class StaticRenderer {
               let imageUrls = context.evaluateScript("(document => SimpleMDRenderCore.staticImageUrls(document).slice(0, 32))"),
               let embedImages = context.evaluateScript("""
                   (function(tree, resources, limit) {
-                      const output = SimpleMDRenderCore.embedStaticImages(tree, resources);
+                      const output = SimpleMDRenderCore.embedStaticImages(tree, resources, limit);
                       return typeof output === 'string' && output.length <= limit ? output : null;
                   })
                   """),
