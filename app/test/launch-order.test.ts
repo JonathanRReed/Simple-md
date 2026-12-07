@@ -90,9 +90,9 @@ test("main owns the flush while wake is pending or its payload has not mounted",
   const prepare = new Promise<object>(resolve => { deliver = resolve; });
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   const register = (channel: string, cb: (...args: unknown[]) => unknown) => { handlers.set(channel, cb); };
-  new Function("handle", "on", "context", "ipcSession", "payloadFor", "mainSender", "isDocumentId",
+  new Function("handle", "on", "context", "ipcSession", "payloadFor", "mainSender", "isDocumentId", "registry",
     new Bun.Transpiler({ loader: "ts" }).transformSync(wakeSource + mountSource))(
-    register, register, () => host, () => doc, () => prepare, () => true, Number.isInteger,
+    register, register, () => host, () => doc, () => prepare, () => true, Number.isInteger, new Map([[doc.documentId, doc]]),
   );
   const wake = handlers.get("smd:wake")!(doc.documentId);
   expect(host.dormant.has(doc.documentId)).toBe(true);
@@ -174,4 +174,35 @@ test("a watched rewrite above the edit limit is adopted in main and can settle",
     doc.dispose();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("closing a pin while Wake waits for stat never queues a render after release", async () => {
+  const disk = main.slice(at("async function renderFromDisk("), at("// The first document of a launch"));
+  const payload = main.slice(at("async function payloadFor("), at("function updateTitle("));
+  const wake = main.slice(at('  handle("smd:wake"'), at('  handle("smd:close-tab"'));
+  const doc = new DocumentSession(makeDocumentId(1), "/note.md", "# Note", "read");
+  const layout = new Set([doc.documentId]);
+  const host = { dormant: new Set(layout), layout, mainPane: { paneId: 0 }, win: { webContents: { id: 1 } } };
+  const registered = new Map([[doc.documentId, doc]]);
+  let resumeStat!: (stat: object) => void;
+  const stat = new Promise<object>(resolve => { resumeStat = resolve; });
+  const events: string[] = [];
+  let runWake!: (id: number) => Promise<object>;
+  new Function("handle", "context", "ipcSession", "fs", "path", "isMdxDocument", "perfMark", "getCachedRender",
+    "startBlocks", "setCachedRender", "registry", "abandonStream",
+    new Bun.Transpiler({ loader: "ts" }).transformSync(disk + payload + wake))(
+    (_channel: string, callback: typeof runWake) => { runWake = callback; }, () => host, () => doc,
+    { promises: { stat: () => stat } }, path, () => false, () => {}, () => null,
+    async () => { events.push("render"); return { title: "Note", blocks: [], stream: 1 }; },
+    () => {}, registered, () => { events.push("abandon"); },
+  );
+  const pending = runWake(doc.documentId).catch(() => null);
+  host.dormant.delete(doc.documentId);
+  layout.delete(doc.documentId);
+  registered.delete(doc.documentId);
+  doc.dispose();
+  events.push("release");
+  resumeStat({ mtimeMs: 1, size: 6 });
+  await pending;
+  expect(events).toEqual(["release"]);
 });

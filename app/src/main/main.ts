@@ -529,10 +529,11 @@ type DiskRender = Pick<DocPayload, "title" | "blocks" | "mdx" | "stream">;
  * in the worker. A caller that already holds the file's stat is not made to wait for one, so the
  * render is on its way to the worker before this function first yields.
  */
-async function renderFromDisk(file: string, text: string, intent: OpenIntent, owner: () => StreamOwner | undefined, known?: fs.Stats | null): Promise<DiskRender> {
+async function renderFromDisk(file: string, text: string, intent: OpenIntent, owner: () => StreamOwner | undefined, known?: fs.Stats | null, ownsFile?: () => boolean): Promise<DiskRender> {
   const isMdx = path.extname(file).toLowerCase() === ".mdx";
   if (isMdx) return intent === "read" ? startBlocks(text, file, owner) : renderBlocks(text, file, isMdx);
   const stat = known !== undefined ? known : await fs.promises.stat(file).catch(() => null);
+  if (ownsFile && !ownsFile()) throw new Error("This document has been replaced.");
   perfMark("read-and-hash-start", { path: file });
   const hit = stat && getCachedRender(file, stat.mtimeMs, stat.size, text);
   perfMark("read-and-hash-end", { path: file, diskRenderCache: hit ? "hit" : "miss" });
@@ -638,7 +639,7 @@ async function finishPinRestore(opened: readonly string[]): Promise<void> {
   for (const file of opened) addRecent(file);
 }
 
-async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.text, intent = doc.intent, host = context(), early?: Promise<DiskRender>): Promise<DocPayload> {
+async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.text, intent = doc.intent, host = context(), early?: Promise<DiskRender>, ownsFile?: () => boolean): Promise<DocPayload> {
   const file = doc.path;
   const readOnlyReason = doc.readOnlyReason;
   let stream: number | undefined;
@@ -647,15 +648,20 @@ async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.tex
   let mdx: DocPayload["mdx"];
   const isMdx = isMdxDocument(doc);
   // Only this window can continue the stream, for this document, at the revision the payload carries.
-  const owner = () => ({ sender: host.win.webContents.id, documentId: doc.documentId, revisionId: doc.revisionId });
+  const sender = host.win.webContents.id;
+  const owner = () => ({ sender, documentId: doc.documentId, revisionId: doc.revisionId });
   if (!readOnlyReason && intent === "edit" && settings.mode !== "split") {
     title = doc.name;
     blocks = [];
     if (isMdx) mdx = await mdxRanges(text);
   } else if (file && fromDisk) {
-    ({ title, blocks, mdx, stream } = await (early ?? renderFromDisk(file, text, intent, owner)));
+    ({ title, blocks, mdx, stream } = await (early ?? renderFromDisk(file, text, intent, owner, undefined, ownsFile)));
   } else {
     ({ title, blocks, mdx, stream } = await renderBlocks(text, file, isMdx));
+  }
+  if (ownsFile && !ownsFile()) {
+    if (stream !== undefined) abandonStream(stream);
+    throw new Error("This document has been replaced.");
   }
   return {
     documentId: doc.documentId,
@@ -1261,8 +1267,16 @@ function registerIpc(): void {
   handle("smd:wake", async id => {
     const host = context(), doc = ipcSession(id);
     if (!host.dormant.has(doc.documentId)) throw new Error("This document is already open.");
-    // The same open a document gets when it is asked for: the disk cache first, then a streamed render.
-    return payloadFor(doc, true, doc.text, doc.intent, host);
+    const ownsTab = () => host.dormant.has(doc.documentId) && host.layout.has(doc.documentId) && registry.get(doc.documentId) === doc;
+    while (ownsTab()) {
+      const file = doc.path;
+      try { return await payloadFor(doc, true, doc.text, doc.intent, host, undefined, () => ownsTab() && doc.path === file); }
+      catch (error) {
+        // Save As can change the path during Wake. Restart only while this window still owns the pin.
+        if (doc.path === file) throw error;
+      }
+    }
+    throw new Error("This document has been replaced.");
   });
   handle("smd:close-tab", id => { const host = context(); const doc = ipcSession(id); return documents.run(() => closeTab(doc.documentId, host)); });
   handle("smd:tab-context-menu", async id => {
