@@ -137,6 +137,16 @@ test("a heading with the footnote label text keeps a distinct fragment", async (
   expect(result).toContain(`aria-describedby="${label}"`);
 });
 
+test("warm footnote blocks use the current document's label ID", async () => {
+  const text = "Annotated sentence[^warm].\n\n[^warm]: Warm render.";
+  const before = await html(text);
+  expect(before).toContain('aria-describedby="user-content-footnote-label"');
+  const after = await html("# Footnote label\n\n" + text);
+  expect(after).toContain('aria-describedby="user-content-footnote-label-1"');
+  expect(after).toContain('id="user-content-footnote-label-1">Footnotes</h2>');
+  expect(await html(text)).toBe(before);
+});
+
 test("a math fence with extra info retains its ordinary code controls", async () => {
   const result = await html("```math extra\nx\n```");
   expect(result).toContain('class="copy-code"');

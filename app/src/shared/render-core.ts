@@ -221,7 +221,7 @@ export function createRenderCore(services: RenderServices = {}) {
     visit(state.tokens);
   });
 
-  type RenderEnv = { urls: UrlContext; baseDir?: string; mdxNodes?: Map<string, RenderNode> } & Record<PropertyKey, unknown>;
+  type RenderEnv = { urls: UrlContext; baseDir?: string; footnoteLabelId?: string; mdxNodes?: Map<string, RenderNode> } & Record<PropertyKey, unknown>;
 
   const hash = services.hash ?? defaultHash;
   const byteLength = services.byteLength ?? utf8ByteLength;
@@ -366,7 +366,10 @@ export function createRenderCore(services: RenderServices = {}) {
       blocks.push({ key: "fm" + hash(raw), fingerprint: hash(html + urlsJson), html, urls: env.urls, sourceRange: [0, offset] });
     }
     for (const group of balancedGroups) {
-      const key = hash(JSON.stringify(tokenState(group)) + (hasAuthor(group) ? urlsJson : ""));
+      const footnoteLabel = env.footnoteLabelId !== FOOTNOTE_LABEL_ID && group.some(token =>
+        token.type === "footnote_block_open" || token.children?.some(child => child.type === "footnote_ref"))
+        ? env.footnoteLabelId ?? "" : "";
+      const key = hash(JSON.stringify(tokenState(group)) + (hasAuthor(group) ? urlsJson : "") + footnoteLabel);
       // Only a fence renders differently with highlighting on. Every other block is shared
       // between the readable pass and the highlighted pass of the same document.
       const cacheKey = group.some((token) => token.type === "fence") ? `${highlighted ? "highlight" : "plain"}:${key}` : key;
