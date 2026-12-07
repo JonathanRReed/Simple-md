@@ -5,6 +5,7 @@ import os from "node:os";
 import YAML from "yaml";
 import { macReleasePlan } from "./release-mac.mjs";
 import { feed, releaseConfig, releaseVersion, windowsReleaseConfig, verifyWindowsPublisher } from "./release-config.mjs";
+import { verifyWindowsSigner } from "./verify-windows-signer.mjs";
 import { nativePlan, appDir } from "./native.mjs";
 import { digest, releaseInventory, validateReleaseInventory, refreshUpdateMetadata, writeChecksums } from "./release-metadata.mjs";
 import { generateManifests } from "../../packaging/generate.mjs";
@@ -56,13 +57,25 @@ test("release workflow requires desktop qualification and explicit signing inten
   const verify = steps.find(step => step.name === "Verify signed Windows installer");
   expect(verify.if).toBe(steps.find(step => step.name === "Sign Windows installer").if);
   expect(verify.run).toContain("Get-AuthenticodeSignature");
-  expect(verify.run).toContain("$actual -cne $publisher");
+  expect(verify.run).toContain('$env:SIMPLEMD_WINDOWS_SIGNER_SUBJECT = $signature.SignerCertificate.Subject');
+  expect(verify.run).toContain("bun app/build/verify-windows-signer.mjs");
+  expect(verify.run).toContain("if ($LASTEXITCODE -ne 0)");
   expect(verify.run).toContain("$signature.Status -ne 'Valid'");
   expect(verify.run).toContain("$signed.Count -ne 1");
   expect(steps.find(step => step.name === "Sign Windows installer").with["output-artifact-directory"]).toBe("signed-installer");
   expect(steps.indexOf(verify)).toBeGreaterThan(steps.findIndex(step => step.name === "Sign Windows installer"));
   expect(steps.findIndex(step => step.name === "Hash final bytes and refresh update metadata")).toBeGreaterThan(steps.indexOf(verify));
   expect(JSON.stringify(workflow)).not.toMatch(/APPLE_|CSC_LINK|notarytool/);
+});
+test("Windows installer publisher uses the updater's DN and common name comparisons", () => {
+  const subject = 'CN=SimpleMD, O="Example, Inc.", C=US';
+  expect(() => verifyWindowsSigner(subject, 'O="Example, Inc.", C=US, CN=SimpleMD')).not.toThrow();
+  expect(() => verifyWindowsSigner(subject, 'O="Example, Inc.", CN=SimpleMD')).not.toThrow();
+  expect(() => verifyWindowsSigner(subject, "SimpleMD")).not.toThrow();
+  for (const publisher of ["simplemd", "CN=SimpleMD, O=Other", "OU=Example", ""]) {
+    expect(() => verifyWindowsSigner(subject, publisher)).toThrow("publisher");
+  }
+  expect(() => verifyWindowsSigner(undefined, "SimpleMD")).toThrow("subject");
 });
 test("release inventory requires the exact artifacts and update references for each build", async () => {
   for (const [platform, arch, artifacts, manifest, updates] of [

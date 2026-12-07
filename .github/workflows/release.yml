@@ -142,11 +142,9 @@ jobs:
           }
           $signature = Get-AuthenticodeSignature -LiteralPath $signed[0].FullName
           if ($signature.Status -ne 'Valid') { throw "Invalid installer signature: $($signature.Status)" }
-          $publisher = $env:SIMPLEMD_WINDOWS_PUBLISHER.Trim()
-          $actual = if ($publisher.Contains('=')) { $signature.SignerCertificate.Subject } else {
-            $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
-          }
-          if ($actual -cne $publisher) { throw 'The installer publisher differs from SIMPLEMD_WINDOWS_PUBLISHER.' }
+          $env:SIMPLEMD_WINDOWS_SIGNER_SUBJECT = $signature.SignerCertificate.Subject
+          bun app/build/verify-windows-signer.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'The installer publisher differs from SIMPLEMD_WINDOWS_PUBLISHER.' }
           Copy-Item -LiteralPath $signed[0].FullName -Destination $original[0].FullName -Force
       - name: Report unsigned fallback
         if: runner.os == 'Windows' && env.ALLOW_UNSIGNED_WINDOWS_RELEASE == 'true'
