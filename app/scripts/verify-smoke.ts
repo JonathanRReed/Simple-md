@@ -1862,7 +1862,8 @@ await test("open-quickly-shortcut-scope-tab-pane", async () => {
     evaluate(`assert(document.activeElement.matches('#picker .picker-scope') && document.activeElement.textContent === 'This repo', 'Tab did not focus the scope switch.');`),
     ...key("Enter"),
     evaluate(`assert(document.querySelector('#picker .picker-scope').textContent === 'Everywhere', 'Enter on the scope button did not change scope.');`),
-    ...key("Enter"),
+    ...key("Space"),
+    evaluate(`assert(document.querySelector('#picker .picker-scope').textContent === 'This repo', 'Space on the scope button did not change scope.');`),
     ...key("Tab", ["shift"]),
     evaluate(`const input = document.querySelector('#picker-input'); input.value = 'unique-quickly-guide'; input.dispatchEvent(new Event('input'));
       await waitFor(() => [...document.querySelectorAll('#picker-list [role=option]')].some(row => row.title === ${quote(b)}), 'Folder result missing.');`),

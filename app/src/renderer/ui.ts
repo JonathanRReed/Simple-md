@@ -243,6 +243,11 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
       close();
       return;
     }
+    if (e.target === scopes && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      if (!e.repeat) scopes.click();
+      return;
+    }
     if (e.target !== input) return;
     const copyModifier = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
     if (copyModifier && e.shiftKey && !e.altKey && e.key.toLowerCase() === "c" && shown[active]?.copy) {
