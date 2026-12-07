@@ -179,10 +179,15 @@ export class DocumentSession {
       const signature = fileSignature(stat);
       const differs = !stat ? true : signature === undefined ? undefined : signature !== seen;
       if (differs === false) { pendingSince = undefined; return; }
+      const age = stat ? now - stat.mtimeMs : Infinity;
+      if (!this.following) {
+        if (!settled) { settleLater(); return; }
+        if (age >= 0 && age < PROBE.settle) { settleLater(PROBE.settle - age); return; }
+      }
       pendingSince ??= now;
       const action = probeAction({
         settled, changed: differs, size: stat?.size ?? 0, previousSize: seenLength,
-        age: stat ? now - stat.mtimeMs : Infinity, sinceReport: now - this.lastReport, pending: now - pendingSince,
+        age, sinceReport: now - this.lastReport, pending: now - pendingSince,
         maxWait: this.following && stat ? Math.min(2000, Math.max(120, stat.size / 2048)) : undefined,
       });
       if (action.read) await read(action.early, stat, settled);
@@ -203,6 +208,7 @@ export class DocumentSession {
         return;
       }
       if (!live()) return;
+      if (early && !this.following) { settleLater(); return; }
       const { text, readOnlyReason, signature } = latest;
       // A save publishes its file before it returns, and the saved text only becomes the known disk text then.
       // Compare after it has finished, so the document's own save is never taken for another program's change.
