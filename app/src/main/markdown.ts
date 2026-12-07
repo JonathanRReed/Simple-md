@@ -1,6 +1,7 @@
 import { cacheBudget } from "./cache-budget.js";
 import { ByteCache } from "../shared/byte-cache.js";
 import { hash } from "node:crypto";
+import path from "node:path";
 import { perfMark } from "./perf.js";
 import { urlContext } from "./document-urls.js";
 import type { Token } from "markdown-it";
@@ -81,6 +82,7 @@ export const createWorkerRenderCore = () => createRenderCore({
   // One call per block. It returns the same digest as a createHash chain at less than half the cost.
   hash: (text) => hash("sha256", text, "hex"),
   highlight: (code, lang) => highlighter?.getLoadedLanguages().includes(lang) ? highlight(code, lang) : "",
+  dirname: path.dirname,
   urls: urlContext,
   mark: perfMark,
   byteLength: Buffer.byteLength,

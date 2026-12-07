@@ -42,7 +42,7 @@ Tab navigation keeps a visible focus ring on the selected tab. Switching directl
 
 Read Find keeps the current match when the document updates and restores focus on Escape. Find Next and Find Previous keep working when the bar is closed. Read Find defaults to case-insensitive literal text. The case and regex toggles keep their values when the bar closes. Regex runs in a disposable worker with a 750 ms deadline, a 512-character pattern limit and a 5,000-match limit. The renderer also caps the text and DOM nodes sent for matching.
 
-The rendered heading picker, rail and fragment links share one navigation path. It opens enclosing disclosures, records a Back entry after resolving the destination, and moves focus for keyboard activation. Readers can copy the Markdown-local heading link from a heading or the picker. The native heading menu also offers a repository-relative link for files in Git.
+The rendered heading picker, rail and fragment links share one navigation path. It opens enclosing disclosures, records a Back entry after resolving the destination, and moves focus for keyboard activation. Readers can copy the Markdown-local heading link from a heading or the picker. The native heading menu also offers a repository-relative link for files in Git. Read resolves relative images from the note's folder, including when that folder is a filesystem root.
 
 The pane footer opens the searchable outline. Command/Control+Shift+C copies the selected heading link in the picker. The rail and picker mark one current heading and omit the screen-reader-only Footnotes heading.
 

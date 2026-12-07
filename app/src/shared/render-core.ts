@@ -16,6 +16,7 @@ export interface RenderServices {
   cacheBudget?: CacheBudget;
   prepareHighlighting?(tokens: Token[]): Promise<void>;
   highlight?(code: string, language: string): string;
+  dirname?(filePath: string): string;
   urls?(baseDir: string | undefined, discoverRoot: boolean): UrlContext;
   hash?(text: string): string;
   byteLength?(text: string): number;
@@ -88,6 +89,8 @@ const escapeHtml = (s: string) =>
 const FRAGMENT_PREFIX = "user-content-";
 
 export function createRenderCore(services: RenderServices = {}) {
+  const directory = (filePath: string | null) =>
+    filePath && services.dirname ? services.dirname(filePath) : documentRenderDirectory(filePath);
   let highlighting = true;
   const md = createMarkdownParser((code, rawLang) => {
     const lang = resolveLang(rawLang);
@@ -307,7 +310,7 @@ export function createRenderCore(services: RenderServices = {}) {
     const ranges = isMdx ? await cachedMdxRanges(src) : undefined;
     services.mark?.("mdx-parse-end");
     const mdx: MdxResult | undefined = ranges ? { ranges: [...ranges], error: ranges.error } : undefined;
-    const baseDir = documentRenderDirectory(filePath);
+    const baseDir = directory(filePath);
     const env: RenderEnv = { baseDir, urls: services.urls?.(baseDir, false) ?? {} };
     let text = body;
     let sourceLine = (line: number) => line;
@@ -429,7 +432,7 @@ export function createRenderCore(services: RenderServices = {}) {
   // is returned as it is when the source, the mode and the URL context are all the same.
   let last: { src: string; filePath: string | null; highlighted: boolean; isMdx: boolean; urls: string; result: RenderedBlocks } | undefined;
   const urlState = (filePath: string | null) => {
-    const baseDir = documentRenderDirectory(filePath);
+    const baseDir = directory(filePath);
     return JSON.stringify([services.urls?.(baseDir, false) ?? {}, services.urls?.(baseDir, true) ?? {}]);
   };
 
