@@ -2051,6 +2051,18 @@ await test("read-interaction-keyboard", async () => {
   ]);
 });
 
+await test("read-cross-note-keyboard-heading", async () => {
+  const file = fixture("read-heading/origin.md", "# Origin\n\n[Jump](target.md#destination)\n");
+  fixture("read-heading/target.md", "# Target\n\n## Destination\n\nTarget text.\n");
+  await launch("read-cross-note-keyboard-heading", file, [
+    evaluate(`document.querySelector('#doc a').focus();`),
+    { input: { type: "keyDown", keyCode: "Enter" } },
+    { input: { type: "keyUp", keyCode: "Enter" } },
+    evaluate(`await waitFor(() => document.querySelector('#doc #user-content-destination'), 'Cross-note heading did not mount');
+      await waitFor(() => document.activeElement.id === 'user-content-destination', 'Keyboard navigation did not focus the cross-note heading');`),
+  ]);
+});
+
 // ux-app: native opening policy, active title and edited state. Run only by the owner.
 await test("ux-reader-policy-chrome", async () => {
   const file = fixture("ux-reader/note.md", "# Reader\n\nKeep these bytes.\n");

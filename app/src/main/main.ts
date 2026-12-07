@@ -780,7 +780,7 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
   perfMark("file-open-arrival", { path: abs });
   let prepared: DocumentSession | undefined;
   try {
-    return await openPreparedDocument({
+    const opened = await openPreparedDocument({
       prepare: async () => {
         invalidateUrlContext(path.dirname(abs));
         // The file named at launch was read, and its render started, before the window existed.
@@ -820,10 +820,12 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
         }
         if (forceSource) payload.initialMode = "source";
         await present(payload, host, quickly?.otherPane);
-        if (location) sendTo(host, "smd:navigate", payload.documentId, location);
         addRecent(abs);
       },
     });
+    // The destination must be interactive before keyboard navigation can focus it.
+    if (opened && prepared && location) sendTo(host, "smd:navigate", prepared.documentId, location);
+    return opened;
   } catch (err) {
     console.error("simple-md: failed to open", abs, err);
     if (cli) { const { cliFileError } = await import("./cli-open.js"); throw cliFileError(abs, err); }
