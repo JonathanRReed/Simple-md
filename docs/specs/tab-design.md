@@ -66,7 +66,7 @@ The palette, Open Quickly and reading options fade and scale from 0.98 over 120 
 
 Read and Split offer View Image for loaded images. The viewer paints from the existing image and restores focus and both scroll axes when closed. A linked image retains its link and opens the viewer with Alt+Enter.
 
-Three-dash YAML front matter fences can have trailing spaces in Read and in the editor.
+Read and the editor accept trailing whitespace on three-dash YAML front matter fences. A line of three dots leaves the block open until the next dash fence. Without a closing dash fence, the text is Markdown.
 
 Rendered tables offer Copy Table as TSV from the native context menu and Command/Control+Shift+C while the table has focus. Each cell contributes plain text. Embedded tabs and newlines become spaces. A tall rendered table with a header scrolls vertically in its existing focusable region and keeps the header visible. Short tables retain their normal height. Print uses normal table pagination and repeating headers.
 

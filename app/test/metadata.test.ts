@@ -7,6 +7,7 @@ import { parseByteText } from "../src/renderer/byte-text";
 import { metadataEnd, metadataField, metadataFold } from "../src/renderer/metadata";
 import { canPasteLink } from "../src/renderer/paste-context";
 import { referenceContext } from "../src/renderer/reference-context";
+import { splitFrontmatter } from "../src/shared/document-title";
 import { runFold, writingFolding } from "../src/renderer/folding";
 
 // State and decorations only. No DOM, browser or Electron is started.
@@ -52,12 +53,13 @@ function surfaces(state: EditorState) {
 }
 
 test("every editor surface puts the end of the metadata block in the same place, at any length", () => {
-  for (const size of [200, 3_900, 4_100, 5_000, 19_000, 21_000, 60_000]) for (const close of ["---", "...", "---  "]) for (const [bom, eol] of [["", "\n"], ["﻿", "\r\n"]] as const) {
-    const source = (bom + "---\n" + yaml(size) + close + "\n" + body).replace(/\n/g, eol);
+  for (const size of [200, 3_900, 4_100, 5_000, 19_000, 21_000, 60_000]) for (const close of ["---", "---  	", "--- "]) for (const [bom, eol] of [["", "\n"], ["﻿", "\r\n"]] as const) {
+    const source = (bom + "---\n" + yaml(size) + "...\n# Still metadata\n" + close + "\n" + body).replace(/\n/g, eol);
     const state = stateFor(source);
     const text = state.doc.toString(), expected = text.indexOf("\n" + close + "\n") + close.length + 2;
     const seen = surfaces(state);
     expect(seen.end).toBe(expected);
+    expect(text.slice(seen.end)).toBe(splitFrontmatter(text).body);
     expect(seen.liveStartsAfter).toBe(true);
     expect(seen.mutedLines).toBe(state.doc.lineAt(expected - 1).number);
     expect(seen.foldTo).toBe(expected - 1);
@@ -70,7 +72,7 @@ test("every editor surface puts the end of the metadata block in the same place,
 });
 
 test("documents without a closed block have no metadata", () => {
-  for (const source of ["# Heading\n\n---\n\nText", "---\ntitle: never closed\n\n# Heading", "---\n---\n\nTwo rules", " ---\ntitle: x\n---\n", "", "---"]) {
+  for (const source of ["# Heading\n\n---\n\nText", "---\ntitle: never closed\n\n# Heading", "---\ntitle: Test\n...\n\n# Heading", "---\n---\n\nTwo rules", " ---\ntitle: x\n---\n", "", "---"]) {
     const state = stateFor(source);
     expect(metadataEnd(state)).toBe(0);
     expect(metadataFold(state)).toBeNull();
@@ -117,10 +119,12 @@ test("the cached boundary equals a fresh scan after every edit, and ordinary typ
   expect(lines).toBe(0);
 });
 
-test("folding still follows the block's delimiters as they change", () => {
-  let state = stateFor("---\ntitle: Test\n...\n\nBody");
-  expect(metadataFold(state)).toEqual({ from: 3, to: 19 });
-  state = state.update({ changes: { from: 16, to: 19, insert: "not" } }).state;
+test("an edited dash fence starts and ends the editor metadata fold", () => {
+  let state = stateFor("---\ntitle: Test\n...\n\n# Body");
+  expect(metadataFold(state)).toBeNull();
+  state = state.update({ changes: { from: 16, to: 19, insert: "---\t" } }).state;
+  expect(metadataFold(state)).toEqual({ from: 3, to: 20 });
+  state = state.update({ changes: { from: 16, to: 20, insert: "..." } }).state;
   expect(metadataFold(state)).toBeNull();
   expect(foldedRanges(state).size).toBe(0);
 });

@@ -86,7 +86,7 @@ Edit > Copy As copies the selection, or the whole document when nothing is selec
 
 The pane footer shows words, characters and estimated reading time for the document, and for the selection when there is one. It counts prose only: frontmatter, fenced code, MDX imports, JSX tags, link URLs and HTML tags are left out.
 
-Read and the editor accept trailing spaces on three-dash YAML front matter fences. View > Fold and Unfold collapse the heading section, code fence or frontmatter at the cursor. Fold All Sections and Unfold All do the same for the whole document. Folding only changes the view, and Find opens a folded section when a match is inside it. Folds stay in place when you switch to another tab and back.
+Read and the editor use three-dash YAML front matter fences with optional trailing whitespace. A line of three dots inside the block leaves it open. View > Fold and Unfold collapse the heading section, code fence or frontmatter at the cursor. Fold All Sections and Unfold All do the same for the whole document. Folding only changes the view, and Find opens a folded section when a match is inside it. Folds stay in place when you switch to another tab and back.
 
 ## Files and tabs
 
