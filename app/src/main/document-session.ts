@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { moveDocumentFile, type Destination } from "./file-actions.js";
+import { moveDocumentFile } from "./file-actions.js";
 import { FirstAutosave } from "../shared/first-autosave.js";
 import type { ChangeBaseline, GitChangesStatus } from "../shared/change-highlights.js";
 import path from "node:path";
@@ -85,7 +85,8 @@ export class DocumentSession {
   private onDiskChanged: ((change: DiskChange) => void) | undefined;
   private recoveryNotice: string | undefined;
   /** The disk change the renderer was told about and has not accepted yet. */
-  private reported: { text: string; readOnlyReason?: string; message?: string; signature?: string } | undefined;
+  private reported: { text: string; readOnlyReason?: string; message?: string; signature?: string; changeId?: number; acceptedRevision?: RevisionId } | undefined;
+  private diskChangeId = 0;
   private saving = 0;
 
   constructor(
@@ -103,7 +104,7 @@ export class DocumentSession {
 
   get displayPath(): string | null { return this.logicalPath ?? this.path; }
   get name(): string { return this.displayPath ? path.basename(this.displayPath) : this.displayName; }
-  get baseUrl(): string | null { return this.path ? pathToFileURL(path.dirname(this.path)).href.replace(/\/?$/, "/") : null; }
+  get baseUrl(): string | null { return this.path ? new URL(".", pathToFileURL(this.path)).href : null; }
   get encoding(): "utf8" | "unsupported" { return this.readOnlyReason === ENCODING_NOTICE ? "unsupported" : "utf8"; }
   get lineEndings() {
     const counts = { lf: 0, crlf: 0, cr: 0 };
@@ -170,21 +171,21 @@ export class DocumentSession {
     const look = async (settled: boolean): Promise<void> => {
       const stat = await fs.promises.stat(file).catch(() => null);
       if (!live()) return;
-      if (this.unavailableReason) {
-        // The buffer already says the file is gone. Only a settled look that finds a file changes that.
-        if (stat) { if (settled) await read(false, stat, settled); else settleLater(); }
-        return;
-      }
       // A replacement can leave a short gap with no file. Let it settle before calling the file missing.
-      if (!stat && !settled) { settleLater(); return; }
+      if (!stat && !settled) { if (!this.unavailableReason) settleLater(); return; }
       const now = Date.now();
       const signature = fileSignature(stat);
       const differs = !stat ? true : signature === undefined ? undefined : signature !== seen;
-      if (differs === false) { pendingSince = undefined; return; }
+      if (differs === false && !this.unavailableReason) { pendingSince = undefined; return; }
       const age = stat ? now - stat.mtimeMs : Infinity;
       if (!this.following) {
         if (!settled) { settleLater(); return; }
         if (age >= 0 && age < PROBE.settle) { settleLater(PROBE.settle - age); return; }
+      }
+      if (this.unavailableReason) {
+        // The buffer already says the file is gone. Only a settled look that finds a file changes that.
+        if (stat) { if (settled) await read(false, stat, settled); else settleLater(); }
+        return;
       }
       pendingSince ??= now;
       const action = probeAction({
@@ -292,9 +293,10 @@ export class DocumentSession {
     this.conflict = true;
     // One write is reported once: the renderer already holds exactly this.
     if (this.reported?.text === text && this.reported.readOnlyReason === readOnlyReason && this.reported.message === message) { this.reported.signature = signature; return; }
-    this.reported = { text, readOnlyReason, message, signature };
+    const changeId = readOnlyReason === ENCODING_NOTICE ? ++this.diskChangeId : undefined;
+    this.reported = { text, readOnlyReason, message, signature, changeId };
     this.lastReport = Date.now();
-    this.onDiskChanged?.({ kind: "text", text, readOnlyReason, message });
+    this.onDiskChanged?.({ kind: "text", text, readOnlyReason, message, ...(changeId === undefined ? {} : { changeId }) });
   }
 
   private unavailable(error: unknown): void {
@@ -316,16 +318,27 @@ export class DocumentSession {
     this.baseline = { kind: "head", text }; this.baselineGeneration++;
   }
 
-  async acceptDisk(text: string, highlight = false): Promise<boolean> {
-    if (!this.path) return false;
+  async acceptDisk(value: string | number, highlight = false, revision?: RevisionId): Promise<boolean | RevisionId> {
+    const file = this.path;
+    if (!file || this.disposed) return false;
     const held = this.reported;
+    const byId = typeof value === "number";
+    if (byId) {
+      if (held?.changeId !== value) return false;
+      // A pane can unmount during acceptance and retry the same snapshot on its next mount.
+      if (!this.conflict && held.acceptedRevision === this.revisionId &&
+          (revision === this.revisionId || revision === this.revisionId - 1)) return this.revisionId;
+      if (revision !== this.revisionId || (highlight && this.dirty)) return false;
+    }
+    const text = byId ? held!.text : value;
     // The watcher already read these bytes. When stat proves the file is unchanged since, they need no second read.
-    const latest = held?.text === text && await unchangedSince(this.path, held.signature) ? held : await readDocument(this.path).catch((err: unknown) => {
+    const latest = held?.text === text && await unchangedSince(file, held.signature) ? held : await readDocument(file).catch((err: unknown) => {
       if (err instanceof Error && "code" in err && err.code === "ENOENT") return null;
       throw err;
     });
-    if (!latest) return false;
-    if (latest.text !== text) {
+    if (!latest || this.path !== file || this.disposed) return false;
+    if (byId && (this.reported !== held || revision !== this.revisionId || (highlight && this.dirty))) return false;
+    if (latest.text !== text || (byId && latest.readOnlyReason !== ENCODING_NOTICE)) {
       // Never leave the renderer holding a change it cannot accept: hand it what the disk has now.
       this.report(latest.text, latest.readOnlyReason, latest.signature);
       return false;
@@ -341,6 +354,12 @@ export class DocumentSession {
     this.unavailableReason = undefined;
     this.conflict = false;
     this.readOnlyReason = latest.readOnlyReason;
+    if (byId) {
+      this.edit(text, makeRevisionId(this.revisionId + 1));
+      held!.acceptedRevision = this.revisionId;
+      this.reported = held;
+      return this.revisionId;
+    }
     return true;
   }
 
@@ -399,14 +418,14 @@ export class DocumentSession {
     return { documentId: this.documentId, revisionId, path: target, logicalPath: this.logicalPath, name: this.name, baseUrl: this.baseUrl!, text, metadataCopyFailed, unavailableReason: this.unavailableReason };
   }
 
-  move(target: string, expected: Destination): Promise<SaveResult> {
+  move(target: string): Promise<SaveResult> {
     return this.saves.run(async () => {
       if (!this.path) throw new Error("Save the file before moving it.");
       if (this.dirty || this.conflict || this.unavailableReason) throw new Error("The document changed. Save it and try again.");
       const previous = this.path;
       this.stopWatching();
       try {
-        await moveDocumentFile(previous, target, this.text, expected);
+        await moveDocumentFile(previous, target, this.text);
         this.path = target;
         if (previous !== target) this.onPathChanged?.(previous);
         this.logicalPath = undefined;

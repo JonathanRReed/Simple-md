@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { RenderCache, RENDER_CACHE_VERSION } from "../src/main/render-cache";
 import { urlContext } from "../src/main/document-urls";
 import { renderBlocks } from "../src/main/markdown";
@@ -53,9 +54,12 @@ describe("disk render cache", () => {
 
   test("reuses the worker's context for a file at the filesystem root", async () => {
     const target = file();
-    const name = "/root-note.md";
-    const text = "# Root note";
+    const root = path.parse(path.resolve("/")).root;
+    const name = path.join(root, "root-note.md");
+    const text = "![Logo](logo.png)";
     const rendered = await renderBlocks(text, name);
+    expect(rendered.blocks[0]?.urls.baseUrl).toBe(new URL(".", pathToFileURL(name)).href);
+    expect(rendered.blocks[0]?.html).toContain(`src="${pathToFileURL(path.join(root, "logo.png")).href}"`);
     const cache = new RenderCache(target);
     cache.set(name, 1, text.length, rendered.title, rendered.blocks, text);
     await cache.flush();

@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { DocumentSession } from "../src/main/document-session";
 import { decodeDocument, MAX_DOCUMENT_BYTES } from "../src/main/files";
 import { FlushWaiters } from "../src/main/flush-waiters";
-import { isDocumentText } from "../src/main/ipc-input";
-import { settleDocument } from "../src/main/lifecycle";
-import { isDocumentId, isRequestId, isRevisionId, makeDocumentId, makeRequestId } from "../src/shared/types";
-import type { FlushResult } from "../src/shared/types";
+import { ipcText, isDocumentText } from "../src/main/ipc-input";
+import { DocumentQueue, settleDocument } from "../src/main/lifecycle";
+import { isDocumentId, isRequestId, isRevisionId, makeDocumentId, makeRequestId, makeRevisionId } from "../src/shared/types";
+import type { DiskChange, FlushResult } from "../src/shared/types";
 
 const main = fs.readFileSync(path.resolve(import.meta.dir, "../src/main/main.ts"), "utf8");
 const at = (text: string, from = 0) => {
@@ -89,9 +90,9 @@ test("main owns the flush while wake is pending or its payload has not mounted",
   const prepare = new Promise<object>(resolve => { deliver = resolve; });
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   const register = (channel: string, cb: (...args: unknown[]) => unknown) => { handlers.set(channel, cb); };
-  new Function("handle", "on", "context", "ipcSession", "payloadFor", "mainSender", "isDocumentId",
+  new Function("handle", "on", "context", "ipcSession", "payloadFor", "mainSender", "isDocumentId", "registry",
     new Bun.Transpiler({ loader: "ts" }).transformSync(wakeSource + mountSource))(
-    register, register, () => host, () => doc, () => prepare, () => true, Number.isInteger,
+    register, register, () => host, () => doc, () => prepare, () => true, Number.isInteger, new Map([[doc.documentId, doc]]),
   );
   const wake = handlers.get("smd:wake")!(doc.documentId);
   expect(host.dormant.has(doc.documentId)).toBe(true);
@@ -102,10 +103,7 @@ test("main owns the flush while wake is pending or its payload has not mounted",
   expect(host.dormant.has(doc.documentId)).toBe(false);
 });
 
-test("close and quit can settle a clean invalid UTF-8 buffer above the IPC edit limit", async () => {
-  const { text, readOnlyReason } = decodeDocument(Buffer.alloc(Math.floor(MAX_DOCUMENT_BYTES / 3) + 1, 0xff));
-  expect(isDocumentText(text)).toBe(false);
-  const doc = new DocumentSession(makeDocumentId(1), "/note.md", text, "read", readOnlyReason);
+async function settleEncodingReadOnly(doc: DocumentSession, text: string) {
   const host = { dormant: new Set(), rendererReady: true, win: { isDestroyed: () => false, webContents: { id: 1 } } };
   const flush = main.slice(at("const flushWaiters = "), at("/** Saves or discards"));
   const handler = main.slice(at('  on("smd:flush-response"'), at('  on("smd:dirty"'));
@@ -130,6 +128,81 @@ test("close and quit can settle a clean invalid UTF-8 buffer above the IPC edit 
     save: async () => { throw new Error("Cannot save a read-only buffer."); },
     choose: async () => { throw new Error("Clean buffers do not prompt."); },
   });
-  expect(settled).toBe(true);
-  expect(roundTrips).toBe(0);
+  return { settled, roundTrips };
+}
+
+test("close and quit can settle a clean invalid UTF-8 buffer above the IPC edit limit", async () => {
+  const { text, readOnlyReason } = decodeDocument(Buffer.alloc(Math.floor(MAX_DOCUMENT_BYTES / 3) + 1, 0xff));
+  expect(isDocumentText(text)).toBe(false);
+  const doc = new DocumentSession(makeDocumentId(1), "/note.md", text, "read", readOnlyReason);
+  expect(await settleEncodingReadOnly(doc, text)).toEqual({ settled: true, roundTrips: 0 });
+});
+
+test("a watched rewrite above the edit limit is adopted in main and can settle", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-watch-encoding-"));
+  const file = path.join(dir, "note.md");
+  const doc = new DocumentSession(makeDocumentId(1), file, "Original", "read");
+  let change: DiskChange | undefined;
+  try {
+    fs.writeFileSync(file, doc.text);
+    doc.watch(value => { change = value; }, () => ({ close() {}, follow() {} }));
+    await doc.checked();
+    fs.writeFileSync(file, Buffer.alloc(Math.floor(MAX_DOCUMENT_BYTES / 3) + 1, 0xff));
+    fs.utimesSync(file, 1, 1);
+    doc.revalidate();
+    await doc.checked();
+    if (change?.kind !== "text") throw new Error("Expected a disk text change.");
+    expect(isDocumentText(change.text)).toBe(false);
+
+    const source = main.slice(at('  handle("smd:accept-disk"'), at('  handle("smd:changes"'));
+    let accept!: (...args: unknown[]) => Promise<boolean>;
+    new Function("handle", "ipcText", "ipcDocument", "ipcSession", "documents", "isRequestId", "isRevisionId",
+      new Bun.Transpiler({ loader: "ts" }).transformSync(source))(
+      (_channel: string, callback: typeof accept) => { accept = callback; },
+      ipcText, () => doc.documentId, () => doc, new DocumentQueue(), isRequestId, isRevisionId,
+    );
+    const changeId = change.changeId ?? change.text;
+    const revision = makeRevisionId(1);
+    const accepted = await Promise.resolve().then(() => accept(changeId, doc.documentId, true, makeRevisionId(0))).catch(() => false);
+    expect(accepted).toBe(revision);
+    expect(doc.revisionId).toBe(revision);
+    expect(doc.text === change.text && doc.diskText === change.text).toBe(true);
+    expect(await settleEncodingReadOnly(doc, change.text)).toEqual({ settled: true, roundTrips: 0 });
+    expect(await accept(changeId, doc.documentId, true, makeRevisionId(0))).toBe(revision);
+    expect(await accept(changeId, doc.documentId, true, makeRevisionId(2))).toBe(false);
+  } finally {
+    doc.dispose();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("closing a pin while Wake waits for stat never queues a render after release", async () => {
+  const disk = main.slice(at("async function renderFromDisk("), at("// The first document of a launch"));
+  const payload = main.slice(at("async function payloadFor("), at("function updateTitle("));
+  const wake = main.slice(at('  handle("smd:wake"'), at('  handle("smd:close-tab"'));
+  const doc = new DocumentSession(makeDocumentId(1), "/note.md", "# Note", "read");
+  const layout = new Set([doc.documentId]);
+  const host = { dormant: new Set(layout), layout, mainPane: { paneId: 0 }, win: { webContents: { id: 1 } } };
+  const registered = new Map([[doc.documentId, doc]]);
+  let resumeStat!: (stat: object) => void;
+  const stat = new Promise<object>(resolve => { resumeStat = resolve; });
+  const events: string[] = [];
+  let runWake!: (id: number) => Promise<object>;
+  new Function("handle", "context", "ipcSession", "fs", "path", "isMdxDocument", "perfMark", "getCachedRender",
+    "startBlocks", "setCachedRender", "registry", "abandonStream",
+    new Bun.Transpiler({ loader: "ts" }).transformSync(disk + payload + wake))(
+    (_channel: string, callback: typeof runWake) => { runWake = callback; }, () => host, () => doc,
+    { promises: { stat: () => stat } }, path, () => false, () => {}, () => null,
+    async () => { events.push("render"); return { title: "Note", blocks: [], stream: 1 }; },
+    () => {}, registered, () => { events.push("abandon"); },
+  );
+  const pending = runWake(doc.documentId).catch(() => null);
+  host.dormant.delete(doc.documentId);
+  layout.delete(doc.documentId);
+  registered.delete(doc.documentId);
+  doc.dispose();
+  events.push("release");
+  resumeStat({ mtimeMs: 1, size: 6 });
+  await pending;
+  expect(events).toEqual(["release"]);
 });

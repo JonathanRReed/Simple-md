@@ -59,15 +59,15 @@ contextBridge.exposeInMainWorld("simplemd", {
     if (performanceTracing) ipcRenderer.send("smd:perf-marker", documentId, marker, performance.timeOrigin + performance.now());
   },
   documentReady: (documentId: DocumentId) => ipcRenderer.send("smd:document-ready", documentId),
-  acceptDisk: (text: string, documentId: DocumentId, automatic = false) => ipcRenderer.invoke("smd:accept-disk", text, documentId, automatic),
+  acceptDisk: (value: string | number, documentId: DocumentId, automatic = false, revision?: RevisionId) => ipcRenderer.invoke("smd:accept-disk", value, documentId, automatic, revision),
   changes: (documentId: DocumentId, revisionId: RevisionId) => ipcRenderer.invoke("smd:changes", documentId, revisionId),
   markSeen: (documentId: DocumentId, revisionId: RevisionId, watchOnly = false) => ipcRenderer.invoke("smd:mark-seen", documentId, revisionId, watchOnly),
   gitStatus: (documentId: DocumentId) => ipcRenderer.invoke("smd:git-status", documentId),
   headChanges: (documentId: DocumentId, enabled: boolean) => ipcRenderer.invoke("smd:head-changes", documentId, enabled),
 
-  mdxRanges: (text: string, documentId: DocumentId, revisionId: RevisionId) => ipcRenderer.invoke("smd:mdx-ranges", text, documentId, revisionId),
+  mdxRanges: (text: string | undefined, documentId: DocumentId, revisionId: RevisionId) => ipcRenderer.invoke("smd:mdx-ranges", text, documentId, revisionId),
   nextBlocks: (stream: number, documentId: DocumentId) => ipcRenderer.invoke("smd:next-blocks", stream, documentId),
-  renderBlocks: async (text: string, documentId: DocumentId, revisionId: RevisionId) => {
+  renderBlocks: async (text: string | undefined, documentId: DocumentId, revisionId: RevisionId) => {
     const generation = viewGenerations.get(documentId) ?? 0;
     const delta: unknown = await ipcRenderer.invoke("smd:render-blocks", text, documentId, revisionId, renderStates.has(documentId));
     if (!isBlockDelta(delta)) throw new Error("Invalid block delta");

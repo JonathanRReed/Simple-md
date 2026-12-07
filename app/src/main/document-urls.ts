@@ -27,7 +27,11 @@ function publicFolder(folder: string, entries: fs.Dirent[]): string | undefined 
 
 export function urlContext(baseDir: string | undefined, _discoverRoot = true, refresh = false): UrlContext {
   if (!baseDir) return { blockUnbasedResources: true };
-  const folder = (dir: string) => pathToFileURL(path.resolve(dir) + path.sep).href;
+  const folder = (dir: string) => {
+    const url = pathToFileURL(dir);
+    url.pathname = url.pathname.replace(/\/*$/, "/");
+    return url.href;
+  };
   baseDir = path.resolve(baseDir);
   const cached = roots.get(baseDir);
   if (!refresh && cached && cached.expires > Date.now()) return cached.context;

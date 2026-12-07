@@ -84,8 +84,10 @@ export interface DocPayload {
   baseUrl: string | null;
 }
 
+export const ENCODING_NOTICE = "Not a UTF-8 text file. Read only.";
+
 export type DiskChange =
-  | { kind: "text"; text: string; readOnlyReason?: string; message?: string }
+  | { kind: "text"; text: string; changeId?: number; readOnlyReason?: string; message?: string }
   | { kind: "permissions"; readOnlyReason?: string }
   | { kind: "unavailable"; message: string; readOnlyReason?: string };
 

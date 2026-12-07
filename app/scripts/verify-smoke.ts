@@ -251,6 +251,38 @@ for (const away of [false, true]) await test(`m6b-watch-tab-${away ? "unread" : 
   ], "read", { marker, file, text: "# Plan\n\nAfter\n" });
 });
 
+await test("m6b-watch-tab-background-dwell", async () => {
+  const name = "m6b-watch-tab-background-dwell";
+  const file = fixture(name + "/plan.md", "# Plan\n\nBefore\n");
+  const other = fixture(name + "/other.md", "# Other\n");
+  const marker = path.join(root, name, "armed.png");
+  await launch(name, file, [
+    { debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } },
+    evaluate(`await window.simplemd.openPath(${quote(other)}, 'read');
+      await window.simplemd.openPath(${quote(file)}, 'read');
+      await waitFor(() => document.querySelector('#doc h1')?.textContent === 'Plan', 'Plan did not reopen.');
+      const hasFocus = document.hasFocus.bind(document);
+      window.setWatchFocus = focused => {
+        document.hasFocus = () => focused && hasFocus();
+        window.dispatchEvent(new Event(focused ? 'focus' : 'blur'));
+      };
+      window.setWatchFocus(false);
+      assert(!document.hasFocus() && !document.hidden, 'Plan did not stay visible in the background.');`),
+    { shot: marker },
+    evaluate(`const plan = Number(document.querySelector('.document-pane').dataset.documentId);
+      const other = Number([...document.querySelectorAll('[role=tab]')].find(tab => tab.textContent.includes('other.md')).dataset.documentId);
+      await waitFor(() => document.querySelector('#doc .change-highlight'), 'Watch marks did not appear in the background.');
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      window.setWatchFocus(true);
+      assert(document.hasFocus(), 'Plan did not regain focus.');
+      await window.simplemd.activateTab(other);
+      await waitFor(() => document.querySelector('#doc h1')?.textContent === 'Other', 'Companion did not open.');
+      await window.simplemd.activateTab(plan);
+      await waitFor(() => document.querySelector('#doc h1')?.textContent === 'Plan' && document.querySelector('#doc .change-highlight'),
+        'Time spent in the background marked the change seen.');`),
+  ], "read", { marker, file, text: "# Plan\n\nAfter\n" });
+});
+
 await test("m6b-git-head-highlights", async () => {
   const committed = "# Delivery plan\n\n## Ready\n\nThe foundation is complete.\n\nAn obsolete step.\n\n## Next\n\nReview the export path.\n";
   const current = committed.replace("An obsolete step.\n\n", "").replace("Review the export path.", "Review the export path and verify image containment.");
