@@ -135,3 +135,11 @@ test("a math fence with extra info retains its ordinary code controls", async ()
   expect(result).toContain("<pre");
   expect(result).not.toContain("katex");
 });
+
+test("GitHub file previews recognize space-padded frontmatter fences", async () => {
+  const source = "--- \r\ntitle: Metadata title\r\n---   \r\n\r\n# Body heading\r\n";
+  const result = await core.renderBlocks(source, "/project/docs/readme.md");
+  expect(result.title).toBe("Metadata title");
+  expect(result.blocks[0]?.html).toContain("<th>title</th><td>Metadata title</td>");
+  expect(result.blocks[1]?.sourceRange).toEqual([4, 5]);
+});
