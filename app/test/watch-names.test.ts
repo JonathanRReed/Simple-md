@@ -49,18 +49,19 @@ test("events that carry the stored name reach a watcher opened under another spe
   const native = fs.realpathSync.native;
   const resolved = spyOn(fs, "realpathSync").mockImplementation(((file: string) => file) as typeof fs.realpathSync);
   fs.realpathSync.native = ((file: string) => file.replace("readme.md", "README.md")) as typeof fs.realpathSync.native;
+  const notes = path.resolve(path.sep, "notes"), drafts = path.resolve(path.sep, "drafts");
   let changes = 0;
   const watchers: { close(): void }[] = [];
   try {
-    watchers.push(watchDocument("/notes/readme.md", () => changes++, 1));
-    listeners.get("/notes")!("change", "README.md");
+    watchers.push(watchDocument(path.join(notes, "readme.md"), () => changes++, 1));
+    listeners.get(notes)!("change", "README.md");
     await until(() => changes === 1);
     // A file that did not exist when the watch began has no stored name yet. Its events still match.
     fs.realpathSync.native = (() => { throw new Error("ENOENT"); }) as typeof fs.realpathSync.native;
-    watchers.push(watchDocument("/drafts/café.md".normalize("NFC"), () => changes++, 1));
-    listeners.get("/drafts")!("rename", "Café.md".normalize("NFD"));
+    watchers.push(watchDocument(path.join(drafts, "café.md".normalize("NFC")), () => changes++, 1));
+    listeners.get(drafts)!("rename", "Café.md".normalize("NFD"));
     await until(() => changes === 2);
-    listeners.get("/drafts")!("change", "other.md");
+    listeners.get(drafts)!("change", "other.md");
     await Bun.sleep(30);
     expect(changes).toBe(2);
   } finally {
