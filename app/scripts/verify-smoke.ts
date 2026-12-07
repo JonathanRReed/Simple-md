@@ -231,17 +231,23 @@ for (const away of [false, true]) await test(`m6b-watch-tab-${away ? "unread" : 
   const other = fixture(`m6b-tab-${away}/other.md`, "# Other\n");
   const name = `m6b-watch-tab-${away ? "unread" : "seen"}`;
   const marker = path.join(root, name, "armed.png");
+  const activeNote = (name: string) => `document.querySelector('.document-pane[data-active="true"] [data-element="doc"] h1')?.textContent === ${quote(name)}`;
   await launch(name, file, [
-    ...(away ? [evaluate(`await window.simplemd.openPath(${quote(other)}, 'read');`)] : []),
+    // Keep host app switches from changing whether Chromium regards the note as being read.
+    { debug: { method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } } },
+    evaluate(`await waitFor(() => ${activeNote("Plan")}, 'Plan did not open.');`),
+    ...(away ? [evaluate(`await window.simplemd.openPath(${quote(other)}, 'read');
+      await waitFor(() => ${activeNote("Other")}, 'Companion did not open.');`)] : []),
     { shot: marker },
     evaluate(away ? `await new Promise(resolve => setTimeout(resolve, 300));
       await window.simplemd.openPath(${quote(file)}, 'read');
-      await waitFor(() => document.querySelector('#doc .change-highlight'), 'An update received while away was marked seen.');`
-      : `await waitFor(() => document.querySelector('#doc .change-highlight'), 'Watch marks did not appear.');
+      await waitFor(() => ${activeNote("Plan")} && document.querySelector('#doc .change-highlight'), 'An update received while away was marked seen.');`
+      : `await waitFor(() => document.hasFocus() && !document.hidden && document.querySelector('#doc .change-highlight'), 'Watch marks did not appear in the focused note.');
       await new Promise(resolve => setTimeout(resolve, 1200));
       await window.simplemd.openPath(${quote(other)}, 'read');
+      await waitFor(() => ${activeNote("Other")}, 'Companion did not open.');
       await window.simplemd.openPath(${quote(file)}, 'read');
-      await waitFor(() => document.querySelector('#changes').hidden, 'Returning after reading did not mark seen.');`),
+      await waitFor(() => ${activeNote("Plan")} && document.querySelector('#changes').hidden && !document.querySelector('#doc .change-highlight'), 'Returning after reading did not mark seen.');`),
   ], "read", { marker, file, text: "# Plan\n\nAfter\n" });
 });
 
@@ -305,18 +311,24 @@ for (const paneCount of [1, 2]) await test(`m6b-highlighted-typing-${paneCount}`
   git("init"); git("config", "user.name", "Smoke"); git("config", "user.email", "smoke@example.invalid");
   git("add", "--", file); git("commit", "-m", "fixture"); fs.writeFileSync(file, text);
   const steps: Step[] = [{diagnostics: "environment"}, evaluate(`
-    window.typingId = Number(document.querySelector('.document-pane').dataset.documentId);
+    await waitFor(() => document.querySelector('.document-pane[data-active="true"] .cm-content'), 'Typing editor did not open.');
+    const typingId = Number(document.querySelector('.document-pane[data-active="true"]').dataset.documentId);
+    const typingPane = () => document.querySelector('.document-pane[data-document-id="' + typingId + '"]');
     if (${paneCount} === 2) {
-      await window.simplemd.openPath(${quote(companion)}, 'edit'); await window.simplemd.activateTab(window.typingId);
-      await waitFor(() => document.documentElement.dataset.documentPath === ${quote(file)}, 'Typing tab did not return.');
-      window.simplemd.command('split-panes'); await waitFor(() => document.querySelectorAll('.cm-editor').length === 2, 'Second editor did not open.');
+      await window.simplemd.openPath(${quote(companion)}, 'edit');
+      await waitFor(() => document.querySelector('.document-pane[data-active="true"]')?.dataset.documentPath === ${quote(companion)}, 'Companion tab did not open.');
+      await window.simplemd.activateTab(typingId);
+      await waitFor(() => typingPane()?.dataset.active === 'true' && typingPane().querySelector('.cm-content'), 'Typing tab did not return.');
+      window.simplemd.command('split-panes');
+      await waitFor(() => typingPane()?.querySelector('.cm-content')
+        && [...document.querySelectorAll('.document-pane')].some(p => p.dataset.documentPath === ${quote(companion)} && p.querySelector('.cm-content')), 'Both document editors did not open.');
     }
-    const pane = document.querySelector('.document-pane[data-document-id="' + window.typingId + '"]');
+    const pane = typingPane();
     const content = pane.querySelector('.cm-content'), view = content.cmTile.root.view;
     window.typingView = view;
     assert(view.state.doc.length === 100000, 'Typing fixture is not 100k.');
     await window.simplemd.focusPane(Number(pane.dataset.paneId));
-    await window.simplemd.gitStatus(window.typingId); window.simplemd.command('toggle-head-changes', window.typingId);
+    await window.simplemd.gitStatus(typingId); window.simplemd.command('toggle-head-changes', typingId);
     view.dispatch({selection: {anchor: ${at}}, scrollIntoView: true}); view.focus();
     await waitFor(() => pane.querySelector('.cm-line.change-highlight'), 'Active editor marks did not render.');
     ${typingProbe}
