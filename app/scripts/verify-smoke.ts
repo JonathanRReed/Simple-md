@@ -23,8 +23,7 @@ const bundled = fs.readdirSync(dist, { recursive: true, encoding: "utf8" }).filt
 assert(bundled.some((file) => fs.readFileSync(path.join(dist, file), "utf8").includes("SMD_USER_DATA")), "Build the app with the isolated SMD_USER_DATA contract before running smoke tests.");
 assert(fs.existsSync(executable), "Local Electron executable is missing.");
 
-// Match the canonical file identities used by document links, including macOS temporary folders.
-const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "simple-md-smoke-")));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "simple-md-smoke-"));
 const results: Result[] = [];
 const filter = process.argv[2];
 const quote = JSON.stringify;

@@ -49,6 +49,7 @@ export function noticeSaveMetadata(result: SaveResult): void {
 
 interface DocMeta {
   path: string | null;
+  logicalPath?: string;
   name: string;
   baseUrl: string | null;
 }
@@ -81,7 +82,7 @@ export interface DormantDocument {
   disk?: DiskChange;
   seenOnReturn?: RevisionId;
 }
-interface NavigationEntry { path: string; anchor: SourceAnchor }
+interface NavigationEntry { path: string; logicalPath?: string; anchor: SourceAnchor }
 // KaTeX styles are loaded from JS because the CSP forbids inline onload handlers, and without
 // blocking the first paint because math is rare enough to not deserve render-blocking CSS.
 // The document gets one link, however many panes are made and removed.
@@ -614,8 +615,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         if (update.kind === "done") {
           if (!payload.mdx?.error) state.lastGoodBlocks = blocks;
           simplemd.perfMarker(id, "fully-highlighted");
-          root.dataset.fullyHighlighted = payload.path ?? "";
-          root.dataset.renderComplete = payload.path ?? "";
+          root.dataset.fullyHighlighted = payload.logicalPath ?? payload.path ?? "";
+          root.dataset.renderComplete = payload.logicalPath ?? payload.path ?? "";
           return;
         }
         if (own && update.kind === "append") for (const block of update.blocks) blocks.push(block);
@@ -794,7 +795,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   function updateChrome(): void {
     nameEl.textContent = doc.meta.name;
     root.dataset.view = pane.view;
-    container.querySelector<HTMLElement>(".pane-toolbar")!.title = doc.meta.path ?? doc.meta.name;
+    container.querySelector<HTMLElement>(".pane-toolbar")!.title = doc.meta.logicalPath ?? doc.meta.path ?? doc.meta.name;
     readScroll.title = isReadOnly() ? "Read only" : "Read document";
     const viewMode = pane.view === "read" ? "read" : pane.mode;
     simplemd.paneMode(pane.paneId, viewMode);
@@ -1041,9 +1042,9 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       const from = navigation.direction === "back" ? navBack : navForward;
       const to = navigation.direction === "back" ? navForward : navBack;
       from.pop();
-      to.push({ path: doc.meta.path, anchor: previousAnchor });
+      to.push({ path: doc.meta.path, logicalPath: doc.meta.logicalPath, anchor: previousAnchor });
     } else if (navigatingLink && doc.meta.path !== null && payload.path !== doc.meta.path) {
-      navBack.push({ path: doc.meta.path, anchor: previousAnchor });
+      navBack.push({ path: doc.meta.path, logicalPath: doc.meta.logicalPath, anchor: previousAnchor });
       navForward.length = 0;
     }
     navigating = null;
@@ -1066,9 +1067,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       doc.readOnlyReason = payload.readOnlyReason;
       doc.mdx = payload.mdx;
       doc.lastGoodBlocks = payload.mdx?.error || !payload.blocks.length ? null : payload.blocks;
-      doc.meta = { path: payload.path, name: payload.name, baseUrl: payload.baseUrl };
+      doc.meta = { path: payload.path, logicalPath: payload.logicalPath, name: payload.name, baseUrl: payload.baseUrl };
     }
-    root.dataset.documentPath = payload.path ?? "";
+    const displayPath = doc.meta.logicalPath ?? doc.meta.path ?? "";
+    root.dataset.documentPath = displayPath;
     delete root.dataset.documentPainted;
     delete root.dataset.firstReadable;
     delete root.dataset.fullyHighlighted;
@@ -1112,8 +1114,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const pendingRead = retained && !sourceEdit && !doc.lastGoodBlocks;
     if (pendingRead) void renderRead(doc.readText, false).then(() => {
       if (disposed || pane !== owner || id !== pane.documentId) return;
-      root.dataset.renderComplete = payload.path ?? "";
-      root.dataset.fullyHighlighted = payload.path ?? "";
+      root.dataset.renderComplete = displayPath;
+      root.dataset.fullyHighlighted = displayPath;
       simplemd.perfMarker(id, "fully-highlighted");
       resyncPreview();
     });
@@ -1128,11 +1130,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (disposed || pane !== owner || id !== pane.documentId) return;
-      root.dataset.firstReadable = payload.path ?? "";
+      root.dataset.firstReadable = displayPath;
       simplemd.perfMarker(id, "first-readable");
       if (!retained && payload.stream !== undefined) void appendStream(payload, id);
       else if (!pendingRead) {
-        root.dataset.renderComplete = payload.path ?? "";
+        root.dataset.renderComplete = displayPath;
         if (payload.intent === "read" || isReadOnly() || pane.mode === "split") simplemd.perfMarker(id, "fully-highlighted");
       }
     }));
@@ -1151,7 +1153,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     }
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (disposed || pane !== owner || id !== pane.documentId) return;
-      root.dataset.documentPainted = payload.path ?? "";
+      root.dataset.documentPainted = displayPath;
       root.dataset.documentId = String(id);
       simplemd.documentReady(id);
     }));
@@ -1165,7 +1167,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       invalidateExport();
       if (!result.moved) void refreshChanges();
     }
-    doc.meta = { path: result.path, name: result.name, baseUrl: result.baseUrl };
+    doc.meta = { path: result.path, logicalPath: result.logicalPath, name: result.name, baseUrl: result.baseUrl };
     if (moved) {
       pane.editor?.setMode(pane.mode);
       if (pane.view === "read") void renderRead(currentText(), true);
@@ -1397,7 +1399,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const target = from.at(-1)!;
     if (target.path === doc.meta.path) {
       const to = direction === "back" ? navForward : navBack;
-      to.push({ path: doc.meta.path, anchor: visibleAnchor() });
+      to.push({ path: doc.meta.path, logicalPath: doc.meta.logicalPath, anchor: visibleAnchor() });
       from.pop();
       if (pane.view === "read") { readRestoreAnchor = target.anchor.kind === "start" ? undefined : target.anchor; restoreBlockAnchor(docEl, readScroll, target.anchor); }
       else pane.editor?.restoreAnchor(target.anchor);
@@ -1408,7 +1410,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const navigation = { target, direction };
     navigating = navigation;
     try {
-      await simplemd.openPath(target.path, pane.view === "read" ? "read" : "edit", true, pane.documentId);
+      await simplemd.openPath(target.path, pane.view === "read" ? "read" : "edit", true, pane.documentId, target.logicalPath);
     } finally {
       if (navigating === navigation) navigating = null;
     }
@@ -1671,7 +1673,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   function recordHeadingDeparture(anchor: SourceAnchor): void {
     if (!doc.meta.path) return;
-    navBack.push({ path: doc.meta.path, anchor });
+    navBack.push({ path: doc.meta.path, logicalPath: doc.meta.logicalPath, anchor });
     navForward.length = 0;
   }
 

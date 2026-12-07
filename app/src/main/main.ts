@@ -1,7 +1,6 @@
 import { ipcHref, ipcPath, ipcText, isDocumentText, isImageUpload } from "./ipc-input.js";
 import { validateEditorSettings } from "./settings-store.js";
 import { openDocumentLink } from "./document-links.js";
-import { matchesOpenPath } from "./open-path.js";
 import { applySettings as applySettingsPatch } from "./settings-apply.js";
 import { updateMenu } from "../shared/update-state.js";
 import { loginEnabled, linuxLoginFile, readLinuxLogin } from "./login-registration.js";
@@ -665,6 +664,7 @@ async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.tex
     paneId: host.mainPane.paneId,
     stream,
     path: file,
+    logicalPath: doc.logicalPath,
     name: doc.name,
     text,
     blocks,
@@ -682,7 +682,7 @@ function updateTitle(host = context()): void {
   host.win.setTitle(process.platform === "darwin" ? current.name : `${current.name}${current.dirty ? " (Edited)" : ""} | SimpleMD`);
   if (process.platform === "darwin") {
     host.win.setDocumentEdited(current.dirty);
-    host.win.setRepresentedFilename(current.path ?? "");
+    host.win.setRepresentedFilename(current.displayPath ?? "");
   }
 }
 
@@ -753,18 +753,15 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
   const abs = path.resolve(file);
   const canonical = await fs.promises.realpath(abs).catch(() => abs);
   for (const host of windows.values()) {
-    let existing: DocumentId | undefined;
-    for (const id of host.layout.state.tabs) {
-      const session = registry.get(id);
-      if (session && await matchesOpenPath(session, abs, canonical)) { existing = id; break; }
-    }
-    if (existing !== undefined) return windowScope.run(host, async () => {
+    const session = await registry.findOpenPath(host.layout.state.tabs, abs, canonical);
+    if (session) return windowScope.run(host, async () => {
+      const existing = session.documentId;
       const usable = waitUntilUsable(existing, host);
       perfMark("file-open-arrival", { path: abs });
       if (quickly?.otherPane) host.layout.openOther(existing);
       else host.layout.activate(existing);
       syncLayout(host); reveal(host);
-      addRecent(abs);
+      addRecent(session.displayPath ?? abs);
       await usable;
       if (forceSource) sendTo(host, "smd:cmd", "mode-source", existing);
       else if (intent === "read") sendTo(host, "smd:cmd", "mode-read", existing);
@@ -820,7 +817,7 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
         }
         if (forceSource) payload.initialMode = "source";
         await present(payload, host, quickly?.otherPane);
-        addRecent(abs);
+        addRecent(logicalPath ?? abs);
       },
     });
     // The destination must be interactive before keyboard navigation can focus it.
@@ -931,6 +928,7 @@ async function fileActionError(message: string): Promise<void> {
 async function renameMove(doc: DocumentSession): Promise<void> {
   if (!doc.path || !await settle(doc, context(), "move")) return;
   const previous = doc.path;
+  const previousDisplay = doc.displayPath ?? previous;
   const result = await dialog.showSaveDialog(context().win, { defaultPath: previous });
   if (result.canceled || !result.filePath || result.filePath === previous) return;
   const target = path.resolve(result.filePath);
@@ -938,9 +936,9 @@ async function renameMove(doc: DocumentSession): Promise<void> {
   try {
     const moved = await doc.move(target, await destinationState(target));
     invalidateUrlContext(path.dirname(previous)); invalidateUrlContext(path.dirname(target));
-    history.moved(previous, target);
-    moveRecentDocument(recentOS, process.platform, previous, target);
-    applySettings({ recents: settings.recents.map(file => file === previous ? target : file), pinnedPaths: settings.pinnedPaths.map(file => file === previous ? target : file) });
+    history.moved(previousDisplay, target);
+    moveRecentDocument(recentOS, process.platform, previousDisplay, target);
+    applySettings({ recents: settings.recents.map(file => file === previousDisplay ? target : file), pinnedPaths: settings.pinnedPaths.map(file => file === previous ? target : file) });
     send("smd:saved", moved); syncLayout(); updateTitle();
     if (path.dirname(previous) !== path.dirname(target) && hasRelativeResources(doc.text)) {
       await dialog.showMessageBox(context().win, { type: "info", message: "Relative links and images may need updating in this folder." });
@@ -1016,7 +1014,7 @@ async function newDocumentWindow(): Promise<void> {
 function runCommand(cmd: Command, target = context().layout.active?.documentId): void {
   const current = target === undefined ? undefined : registry.get(target);
   switch (cmd) {
-    case "copy-path": if (current?.path) clipboard.writeText(current.path); return;
+    case "copy-path": if (current?.displayPath) clipboard.writeText(current.displayPath); return;
     case "copy-relative-path": if (current?.path) void copyRelativePath(current.path, value => clipboard.writeText(value), message => { void dialog.showMessageBox({ type: "info", message }); }); return;
     case "duplicate-file": if (current) void documents.run(() => transition(() => duplicateFile(current))); return;
     case "rename-move": if (current?.path) void documents.run(() => transition(() => renameMove(current))); return;
@@ -1513,7 +1511,16 @@ function registerIpc(): void {
       return path.basename(result.filePath);
     });
   });
-  handle("smd:open-path", (p, intent, id, inPlace) => { if (inPlace === true) ipcDocument(id); return openFile(ipcPath(p), ipcIntent(intent), inPlace === true, inPlace === true ? ipcDocument(id) : undefined, context()); });
+  handle("smd:open-path", async (p, intent, id, inPlace, alias) => {
+    const documentId = inPlace === true ? ipcDocument(id) : undefined;
+    const file = ipcPath(p);
+    const openIntent = ipcIntent(intent);
+    const host = context();
+    const logical = documentId !== undefined && alias !== undefined ? ipcPath(alias) : undefined;
+    // History reopens the checked path. Reuse the original spelling only while it names that file.
+    const logicalPath = logical && await fs.promises.realpath(logical).catch(() => null) === file ? logical : undefined;
+    return openFile(file, openIntent, inPlace === true, documentId, host, undefined, logicalPath);
+  });
   handle("smd:open-link", (href, intent, id, newTab, keyboard) => openLink(ipcHref(href), ipcIntent(intent), newTab === true, ipcSession(id), context(), keyboard === true));
   handle("smd:find-read", readFindText);
   handle("smd:find-write", text => writeFindText(ipcText(text)));
