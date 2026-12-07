@@ -1225,6 +1225,9 @@ function ipcIntent(value: unknown): OpenIntent {
   throw new TypeError("Unsupported open intent.");
 }
 
+// The development driver can hold exactly one render reply before its revision is checked.
+let holdRenderReply: (() => Promise<void>) | undefined;
+
 function registerIpc(): void {
   const handle = (channel: string, use: (...args: unknown[]) => unknown) => {
     ipcMain.handle(channel, (e, ...args: unknown[]) => {
@@ -1346,7 +1349,11 @@ function registerIpc(): void {
     const doc = ipcSession(id);
     const revisionId = ipcRevision(doc, revision);
     if (doc.text !== text) throw new Error("Render source does not match the document revision.");
-    const out = await doc.render(revisionId, () => renderBlocks(text, doc.path, isMdxDocument(doc)));
+    const out = await doc.render(revisionId, async () => {
+      const result = await renderBlocks(text, doc.path, isMdxDocument(doc));
+      if (holdRenderReply) await holdRenderReply();
+      return result;
+    });
     trace("render-done");
     return documentDelta(doc.documentId, out, known !== true);
   });
@@ -1868,6 +1875,8 @@ if (!app.requestSingleInstanceLock()) {
         await context().loaded;
         // The test driver never loads in an installed app.
         const { runDriver } = await import("./driver.js");
+        let renderHeld: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+        let renderResume: ReturnType<typeof Promise.withResolvers<void>> | undefined;
         const outcome = await runDriver(context().win, drive, async (target) => {
           const flushed = await requestFlush();
           const doc = flushed && registry.get(flushed.documentId);
@@ -1883,6 +1892,17 @@ if (!app.requestSingleInstanceLock()) {
           if (!flushed || !(await documents.run(() => saveText(flushed.text, false, flushed.documentId)))) {
             throw new Error("The document could not be saved.");
           }
+        }, undefined, async action => {
+          if (action === "hold") {
+            const held = renderHeld = Promise.withResolvers<void>();
+            const resume = renderResume = Promise.withResolvers<void>();
+            holdRenderReply = () => {
+              holdRenderReply = undefined;
+              held.resolve();
+              return resume.promise;
+            };
+          } else if (action === "held") await renderHeld?.promise;
+          else renderResume?.resolve();
         });
         if (outcome === "menu-quit") return;
         await prepareQuit();
