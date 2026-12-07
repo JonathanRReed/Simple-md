@@ -43,7 +43,7 @@ function shiftListItem(direction: 1 | -1) {
   return ({ state, dispatch }: { state: EditorState; dispatch(tr: Transaction): void }): boolean => {
     if (state.readOnly || state.selection.ranges.length !== 1) return false;
     const range = state.selection.main;
-    const first = state.doc.lineAt(range.from), last = state.doc.lineAt(range.to);
+    const first = state.doc.lineAt(range.from), last = state.doc.lineAt(range.empty ? range.to : range.to - 1);
     const item = listItemAt(state, first.number);
     if (!item) return false;
     const column = item.from - first.from;
@@ -63,8 +63,8 @@ function shiftListItem(direction: 1 | -1) {
     }
     if (amount <= 0) return false;
     // Move every line of the selected items, so their own continuation lines and children stay inside them.
-    let end = state.doc.lineAt(item.to).number;
-    for (let n = first.number + 1; n <= last.number; n++) { const next = listItemAt(state, n); if (next) end = Math.max(end, state.doc.lineAt(next.to).number); }
+    let end = state.doc.lineAt(item.to - 1).number;
+    for (let n = first.number + 1; n <= last.number; n++) { const next = listItemAt(state, n); if (next) end = Math.max(end, state.doc.lineAt(next.to - 1).number); }
     const changes: { from: number; to?: number; insert?: string }[] = [];
     for (let n = first.number; n <= Math.max(end, last.number); n++) {
       const line = state.doc.line(n);

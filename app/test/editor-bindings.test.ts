@@ -76,6 +76,15 @@ test("Tab on several selected items moves them together", () => {
   expect(e.run(indentListItem)).toBe(true);
   expect(e.text()).toBe("1. a\n   2. b\n   3. c\n4. d");
 });
+test("Tab excludes the item at the selection's last column zero", () => {
+  const source = "1. a\r\n2. b\n   continued\r\n3. c";
+  const normalized = parseByteText(source).text;
+  const e = editor(source, normalized.indexOf("2."), normalized.indexOf("3."));
+  expect(e.run(indentListItem)).toBe(true);
+  expect(e.text()).toBe("1. a\r\n   2. b\n      continued\r\n3. c");
+  expect(e.undo()).toBe(true);
+  expect(e.text()).toBe(source);
+});
 test("list Tab declines where there is nothing to nest under, so the default binding still runs", () => {
   for (const [source, at] of [["1. a\n2. b", 2], ["plain text", 3], ["1. a\n   continued", 10], ["1. a\n   2. b", 9]] as const) {
     const e = editor(source, at);
