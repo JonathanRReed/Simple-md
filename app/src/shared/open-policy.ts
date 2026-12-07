@@ -8,3 +8,8 @@ export function opensInSource(file: string, wait = false, location?: DocumentLoc
 export function fileOpenIntent(file: string, wait = false, location?: DocumentLocation): OpenIntent {
   return opensInSource(file, wait, location) ? "edit" : "read";
 }
+
+/** Linked notes keep the alias filename for display and the target path for parsing. */
+export function isMdxDocument({ path, name }: { path: string | null; name: string }): boolean {
+  return /\.mdx$/i.test(path ?? name);
+}

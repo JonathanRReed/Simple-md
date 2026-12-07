@@ -6,6 +6,7 @@ import type { TableCommand } from "./table-source.js";
 import { selectedSource, selectedReadProse, selectedRenderedBlocks, stripClipboardFileUrls } from "./read-selection.js";
 import { createProseCounter } from "./prose-counter.js";
 import { readerFocus } from "./reader-focus.js";
+import { isMdxDocument } from "../shared/open-policy.js";
 import { FirstAutosave } from "../shared/first-autosave.js";
 import { showConflictComparison } from "./conflict-comparison.js";
 import { changeTarget, holdReadingPosition } from "./reading-anchor.js";
@@ -332,7 +333,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   const navForward: NavigationEntry[] = [];
   let navigating: { target: NavigationEntry; direction: "back" | "forward" } | null = null;
 
-  const isMdx = () => /\.mdx$/i.test(doc.meta.path ?? doc.meta.name);
+  const isMdx = () => isMdxDocument(doc.meta);
   const isReadOnly = () => !!doc.readOnlyReason;
 
   function acceptRender(result: RenderedBlocks, source: string): RenderedBlock[] {

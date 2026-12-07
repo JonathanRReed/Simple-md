@@ -14,7 +14,7 @@ import { insertDocumentImage, IMAGE_EXTENSIONS } from "./image-store.js";
 import { paperSize } from "../shared/paper-size.js";
 import { existingPinnedPaths } from "./pinned-tabs.js";
 import { PinRestore } from "./pin-restore.js";
-import { fileOpenIntent, opensInSource } from "../shared/open-policy.js";
+import { fileOpenIntent, isMdxDocument, opensInSource } from "../shared/open-policy.js";
 import type { DragExports, ExportFormat } from "./drag-export.js";
 import type { startOptionalCliServer, CliDispatch } from "./cli-server.js";
 import { DocumentWaiters, parseOpenUrl } from "./cli-protocol.js";
@@ -644,7 +644,7 @@ async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.tex
   let title: string;
   let blocks: DocPayload["blocks"];
   let mdx: DocPayload["mdx"];
-  const isMdx = path.extname(file ?? doc.name).toLowerCase() === ".mdx";
+  const isMdx = isMdxDocument(doc);
   // Only this window can continue the stream, for this document, at the revision the payload carries.
   const owner = () => ({ sender: host.win.webContents.id, documentId: doc.documentId, revisionId: doc.revisionId });
   if (!readOnlyReason && intent === "edit" && settings.mode !== "split") {
@@ -1342,7 +1342,7 @@ function registerIpc(): void {
     const doc = ipcSession(id);
     const revisionId = ipcRevision(doc, revision);
     if (doc.text !== text) throw new Error("Render source does not match the document revision.");
-    const out = await doc.render(revisionId, () => renderBlocks(text, doc.path, /\.mdx$/i.test(doc.name)));
+    const out = await doc.render(revisionId, () => renderBlocks(text, doc.path, isMdxDocument(doc)));
     trace("render-done");
     return documentDelta(doc.documentId, out, known !== true);
   });
@@ -1434,7 +1434,7 @@ function registerIpc(): void {
   });
   handle("smd:clipboard-render", async (value, id, revision) => {
     const text = ipcText(value), doc = ipcSession(id);
-    const rendered = await doc.render(ipcRevision(doc, revision), () => renderBlocks(text, doc.path, /\.mdx$/i.test(doc.name)));
+    const rendered = await doc.render(ipcRevision(doc, revision), () => renderBlocks(text, doc.path, isMdxDocument(doc)));
     return rendered.blocks;
   });
   handle("smd:paste-markdown", async id => {
