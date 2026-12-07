@@ -836,6 +836,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (pane.editor && vimChanged) pane.editor.setVim(s.vim);
     pane.editor?.setSourceLayout(s.sourceWrap, s.sourceLineNumbers);
     if (remoteChanged && doc.hasDoc) {
+      invalidateExport();
       blockEls.delete(docEl);
       blockEls.delete(previewEl);
       destroyDiagrams(docEl);

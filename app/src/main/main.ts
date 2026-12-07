@@ -187,6 +187,7 @@ function applySettings(patch: unknown, persist = true): Error | undefined {
     commit(next, prev) {
       next.systemAccent = systemAccent();
       settings = next;
+      if (settings.remoteImages !== prev.remoteImages) remoteImagePolicyVersion++;
       if (settings.theme !== prev.theme) nativeTheme.themeSource = settings.theme;
       if (settings.spellcheck !== prev.spellcheck) session.defaultSession.setSpellCheckerEnabled(settings.spellcheck);
       saveSettings(settings);
@@ -1102,10 +1103,11 @@ async function getExportJobs() {
   return exportJobs ??= exportModule.createExportJobs(here, () => settings, renderBlocks, resourcePolicy);
 }
 let dragExports: DragExports | undefined;
+let remoteImagePolicyVersion = 0;
 async function getDragExports() {
   if (dragExports) return dragExports;
   const { DragExports } = await import("./drag-export.js");
-  return dragExports ??= new DragExports();
+  return dragExports ??= new DragExports(undefined, () => remoteImagePolicyVersion);
 }
 
 async function exportDocumentBytes(source: ExportSource, format: ExportFormat): Promise<Buffer> {
