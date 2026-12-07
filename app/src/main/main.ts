@@ -451,8 +451,12 @@ let flushSeq = 0;
 function requestFlush(doc = currentSession(), host = context()): Promise<FlushResult | null> {
   return new Promise((resolve) => {
     if (!doc || !host.rendererReady || host.win.isDestroyed()) return resolve(null);
-    // The document has never mounted, so the window holds no edits. Only a file that went missing needs the user.
-    if (host.dormant.has(doc.documentId)) return resolve({ documentId: doc.documentId, revisionId: doc.revisionId, text: doc.text, dirty: !!doc.unavailableReason, conflict: !!doc.unavailableReason, unavailable: !!doc.unavailableReason });
+    // A dormant pin holds no renderer edits. A clean encoding-read-only buffer may exceed the IPC edit limit after decoding.
+    const unavailable = !!doc.unavailableReason;
+    const cleanReadOnly = doc.encoding === "unsupported" && !doc.dirty && !doc.conflict && !unavailable && doc.text === doc.diskText;
+    if (host.dormant.has(doc.documentId) || cleanReadOnly) return resolve({
+      documentId: doc.documentId, revisionId: doc.revisionId, text: doc.text, dirty: unavailable, conflict: unavailable, unavailable,
+    });
     const id = makeRequestId(++flushSeq);
     const windowId = host.win.webContents.id;
     const timer = setTimeout(() => {
