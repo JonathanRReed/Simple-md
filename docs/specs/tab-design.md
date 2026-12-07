@@ -26,7 +26,7 @@ Labels use 12 px system text at line height 1.5. `splitTabLabel` retains the las
 
 The active pane owns one trailing toolbar in the top chrome row. Its 28 px buttons use original 17 px outline SVGs, 1.5 px strokes and 7 px corners. Read, Live, Side by side and Source form a segmented icon group, followed by a separator and side-by-side, stacked and sidebar layout toggles. Modes use book, pen, text-column and code glyphs; window splits use separate window frames. Aa stays available in every mode so switching modes keeps the controls in place. Escape and outside clicks dismiss Aa and return focus to its button. Pressed controls use a soft system-accent fill; every button has an accessible name and shortcut tooltip. Tabs reserve trailing drag space before the controls. Narrow windows hide the sidebar toggle and reading options; View commands and shortcuts remain available.
 
-The command palette and Open Quickly keep keyboard focus inside the picker while it is open. In Open Quickly, Tab reaches the scope button and Alt+T switches scope.
+The command palette and Open Quickly keep keyboard focus inside the picker while it is open. In Open Quickly, Tab reaches the scope button. Enter or Space switches scope.
 
 A 28 px search button precedes horizontal tabs. The sidebar has a search field below the traffic lights. Both open Open Quickly; typing in the sidebar carries the query into its picker. Search controls hide in zen mode and when the sidebar collapses. The sidebar extends to the top of the window; its titlebar filename stays hidden while the sidebar is open. Collapsing the sidebar restores the titlebar filename. Pane filenames appear only in split panes.
 
@@ -42,7 +42,7 @@ Read Find keeps the current match when the document updates and restores focus o
 
 The rendered heading picker, rail and fragment links share one navigation path. It opens enclosing disclosures, records a Back entry after resolving the destination, and moves focus for keyboard activation. Readers can copy the Markdown-local heading link from a heading or the picker. The native heading menu also offers a repository-relative link for files in Git.
 
-The pane footer opens the searchable outline. The rail and picker mark one current heading and omit the screen-reader-only Footnotes heading.
+The pane footer opens the searchable outline. Command/Control+Shift+C copies the selected heading link in the picker. The rail and picker mark one current heading and omit the screen-reader-only Footnotes heading.
 
 A Read task has one checkbox tab stop named by the task text. Focus stays on the checkbox when it is toggled.
 

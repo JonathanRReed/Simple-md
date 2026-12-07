@@ -11,6 +11,8 @@ const originals = new WeakMap<Element, Map<string, string>>();
 const generatedIds = new WeakMap<Element, Map<string, string>>();
 type ImageProblem = "missing" | "remote" | "blocked";
 const imageProblems = new WeakMap<Node, ImageProblem>();
+const imageThemes = new WeakMap<Node, string>();
+const imageTheme = (url: string) => /#gh-(dark|light)-mode-only$/.exec(url)?.[1];
 const authorImages = new WeakSet<Node>();
 const fragmentMaps = new WeakMap<Node, Map<string, string>>();
 interface AuthorOptions { urls?: UrlContext; remoteImages?: boolean }
@@ -40,6 +42,8 @@ export function sanitizeAuthorHtml(html: string, options: AuthorOptions = {}, sl
       if (value === null && data.attrValue.trim() && (tag === "img" && attr === "src" || tag === "source" && attr === "srcset")) {
         const allowed = attr === "srcset" ? resolveSrcset(data.attrValue, options.urls) : resolveAuthorUrl(data.attrValue, "resource", options.urls);
         imageProblems.set(node, allowed && options.remoteImages === false ? "remote" : "blocked");
+        const theme = tag === "img" && allowed && imageTheme(allowed);
+        if (theme) imageThemes.set(node, theme);
       }
       if (value === null && tag === "a" && attr === "href") blocked.add(node);
       if (value !== null) {
@@ -107,6 +111,8 @@ export function mountRenderedHtml(root: HTMLElement, rendered: RenderedHtml, rem
       const src = image.getAttribute("src");
       if (src !== null && !remoteImages && isRemoteResource(src)) {
         imageProblems.set(image, "remote");
+        const theme = imageTheme(src);
+        if (theme) imageThemes.set(image, theme);
         image.removeAttribute("src");
       } else if (src !== null && src.startsWith("file:") && documentId !== undefined) {
         image.setAttribute("src", scopeDocumentResource(src, documentId));
@@ -137,6 +143,8 @@ export function prepareReadImages(root: HTMLElement, localFailure: (url: string)
       const label = problem === "remote" ? "Remote image blocked" : problem === "blocked" ? "Local image blocked" : "Image not found";
       const status = document.createElement("span");
       status.dataset.readerImageStatus = "";
+      const theme = imageThemes.get(image) ?? imageTheme(image.getAttribute("src") ?? "");
+      if (theme) status.dataset.readerImageTheme = theme;
       status.className = "read-image-status";
       status.setAttribute("role", "img");
       status.setAttribute("aria-label", image.alt ? `${label}: ${image.alt}` : label);

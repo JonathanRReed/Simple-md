@@ -565,7 +565,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     }
     if (el === docEl) {
       // A task box changes only with its block, or when the whole document becomes editable or not.
-      const locked = isReadOnly() || !!doc.mdx?.error || !doc.meta.path;
+      const locked = isReadOnly() || !!doc.mdx?.error;
       const everyBox = !tracked || locked !== tasksLocked;
       tasksLocked = locked;
       for (const scope of everyBox ? [el] : fresh) for (const box of scope.querySelectorAll<HTMLInputElement>("input.task-list-item-checkbox")) {

@@ -12,6 +12,7 @@ const pause = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms));
 
 export async function runBatch(input: { text: string; table: string; rendered: RenderedBlocks; html: string; css: string }) {
   document.body.innerHTML = new DOMParser().parseFromString(input.html, "text/html").body.innerHTML;
+  document.body.dataset.platform = "darwin";
   const base = document.createElement("base"); base.href = "file:///simplemd-fixture/"; document.head.append(base);
   const style = document.createElement("style"); style.textContent = input.css + "\n#stage .prose > .block { content-visibility: visible; }"; document.head.append(style);
   const template = document.querySelector<HTMLTemplateElement>("#pane-template")!;
@@ -88,6 +89,16 @@ export async function runBatch(input: { text: string; table: string; rendered: R
     && $("#findbar").hidden && document.activeElement === destination;
   pane.command("find-previous");
   const closedPrevious = [...(CSS.highlights.get("read-current") ?? [])][0]?.startContainer.parentElement?.textContent === "needle second";
+
+  pane.command("find");
+  await pause();
+  const rememberedMatch = $("#find-count").textContent === "3 of 3";
+  const tab = document.createElement("button");
+  document.body.append(tab);
+  tab.focus();
+  closeReadFind();
+  const retainedTabFocus = document.activeElement === tab;
+  tab.remove();
 
   const article = $("#doc");
   const fixture = document.createElement("section");
@@ -191,9 +202,11 @@ export async function runBatch(input: { text: string; table: string; rendered: R
   const outlineInput = $<HTMLInputElement>("#picker-input");
   outlineInput.value = "Répété";
   outlineInput.dispatchEvent(new Event("input"));
-  for (const key of ["ArrowUp", "ArrowDown", "c"]) {
-    outlineInput.dispatchEvent(new KeyboardEvent("keydown", { key, altKey: key === "c", bubbles: true, cancelable: true }));
+  for (const key of ["ArrowUp", "ArrowDown"]) {
+    outlineInput.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   }
+  const outlineTextEntry = outlineInput.dispatchEvent(new KeyboardEvent("keydown", { key: "ç", code: "KeyC", altKey: true, bubbles: true, cancelable: true }));
+  outlineInput.dispatchEvent(new KeyboardEvent("keydown", { key: "C", metaKey: true, shiftKey: true, bubbles: true, cancelable: true }));
   await pause();
   const outlineCopy = writes.length === writeCount + 1 && writes.at(-1) === "#répété-1";
   outlineInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
@@ -204,6 +217,14 @@ export async function runBatch(input: { text: string; table: string; rendered: R
   const labels = [...article.querySelectorAll("[data-reader-image-status]")].map(node => node.getAttribute("aria-label"));
   const imagePlaceholders = labels.includes("Image not found: Absent")
     && labels.includes("Remote image blocked: Remote") && labels.includes("Local image blocked: Outside");
+  document.documentElement.dataset.theme = "light";
+  const isVisible = (alt: string) => {
+    const status = article.querySelector(`[aria-label="Remote image blocked: ${alt}"]`);
+    return !!status && getComputedStyle(status).display !== "none";
+  };
+  const lightNotice = isVisible("Light only") && !isVisible("Dark only");
+  document.documentElement.dataset.theme = "dark";
+  const themedNotices = lightNotice && !isVisible("Light only") && isVisible("Dark only");
   article.querySelector("pre.mermaid")?.scrollIntoView({ block: "center" });
   for (let attempt = 0; attempt < 25 && !article.querySelector(".diagram-error"); attempt++) await pause();
   const mathCopy = article.querySelector<HTMLButtonElement>(".math-error .copy-render-source");
@@ -242,6 +263,6 @@ export async function runBatch(input: { text: string; table: string; rendered: R
     await pause();
   }
   const liveDestination = footerLabel() === "next.md";
-  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor, headingCopy, outlineCopy, imagePlaceholders, mathFailure, diagramFailure, relativeDestination, remoteDestination, restoredDestination, splitDestination, liveDestination };
+  return { missing, forward, match, scrollChanges, focus, copied, denied, closedNext, closedPrevious, rememberedMatch, retainedTabFocus, softBreak, hardBoundaries, horizontal, tableOverflow, tableRegion, tableKeyboard, liveTable, codeLayout, clipboardHTML, clipboardFormatted, disclosed, keyboardAnchor, mathAnchor, headingCopy, outlineCopy, outlineTextEntry, imagePlaceholders, themedNotices, mathFailure, diagramFailure, relativeDestination, remoteDestination, restoredDestination, splitDestination, liveDestination };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

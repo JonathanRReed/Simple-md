@@ -1033,13 +1033,13 @@ code,
 .prose .mdx-error { border-left: 2px solid var(--muted); padding-left: .85em; }
 .prose .mdx-error pre { white-space: pre-wrap; }
 /* GitHub image fragments follow the selected app theme. */
-:root[data-theme="light"] img[src$="#gh-dark-mode-only"],
-:root[data-theme="dark"] img[src$="#gh-light-mode-only"] { display: none; }
+:root[data-theme="light"] :is(img[src$="#gh-dark-mode-only"], [data-reader-image-theme="dark"]),
+:root[data-theme="dark"] :is(img[src$="#gh-light-mode-only"], [data-reader-image-theme="light"]) { display: none; }
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) img[src$="#gh-dark-mode-only"] { display: none; }
+  :root:not([data-theme="dark"]) :is(img[src$="#gh-dark-mode-only"], [data-reader-image-theme="dark"]) { display: none; }
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) img[src$="#gh-light-mode-only"] { display: none; }
+  :root:not([data-theme="light"]) :is(img[src$="#gh-light-mode-only"], [data-reader-image-theme="light"]) { display: none; }
 }
 
 .sr-only {

@@ -12,7 +12,7 @@ The renderer supports Shiki code highlighting, KaTeX math, Mermaid-compatible di
 
 Settings opens from the toolbar, app menu, or Command/Control+,. It controls appearance, editing defaults, text size, autosave, Vim, spellcheck, and login behavior. Changes apply immediately and persist. Old preview and shortcut settings are ignored on load and removed on the next save.
 
-The app includes find and replace, outline navigation, section folding, Vim mode, spellcheck, table editing, theme and reading-width settings, PDF export, HTML export, and printing. Pasted images up to 25 MiB are copied to an `assets/` folder beside the document unless `image-folder` says otherwise. The editor accepts up to 64 MiB of UTF-8 document text. Local Markdown links open in the app, with back and forward navigation. A link through a symlink keeps the alias name in the tab and uses the target’s Markdown or MDX format. Following a heading link reveals any enclosing disclosure. Hover or focus a link to see its destination in the pane footer. Local destinations appear relative to the document. A keyboard jump puts focus on the destination. Tab to a heading's Copy Heading Link button, use the heading's context menu, or press Alt+C on a result in the outline. In a Git repository the heading context menu also offers a repository-relative link.
+Read Find resumes where you left off when you reopen the same query. The app includes find and replace, outline navigation, section folding, Vim mode, spellcheck, table editing, theme and reading-width settings, PDF export, HTML export, and printing. Pasted images up to 25 MiB are copied to an `assets/` folder beside the document unless `image-folder` says otherwise. The editor accepts up to 64 MiB of UTF-8 document text. Local Markdown links open in the app, with back and forward navigation. A link through a symlink keeps the alias name in the tab and uses the target’s Markdown or MDX format. Following a heading link reveals any enclosing disclosure. Hover or focus a link to see its destination in the pane footer. Local destinations appear relative to the document. A keyboard jump puts focus on the destination. Editable tasks can be toggled from Read, including in untitled notes. Tab to a heading's Copy Heading Link button, use the heading's context menu, or press Command/Control+Shift+C on an outline result. In a Git repository the heading context menu also offers a repository-relative link.
 
 Autosave is a setting. Check it before editing a file you want to keep unchanged. Click a task checkbox, or focus it with Tab and press Space, to toggle the task. External file changes require Reload or Keep mine when they conflict with local edits. When another program changes a note you are reading, the passage at the top of the view stays where it is.
 
@@ -36,7 +36,7 @@ Use Command on macOS and Control on Windows and Linux for the common shortcuts:
 - Command palette: Command/Control+Shift+P
 - Find: Command/Control+F
 - Find Next and Find Previous: Command/Control+G and Command/Control+Shift+G. In Read, these reuse the last query after closing Find.
-- Open Quickly: Command/Control+Shift+O. Tab moves to the scope button. Alt+T switches scope.
+- Open Quickly: Command/Control+Shift+O. Tab moves to the scope button. Enter or Space switches scope.
 - Outline: Command/Control+Alt+Shift+O, or Outline in the pane footer. The picker marks the current heading.
 - Editing modes: Command/Control+Alt+1, 2, or 3
 
