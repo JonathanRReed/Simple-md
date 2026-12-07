@@ -32,6 +32,7 @@ import { TabLayout } from "../shared/tab-layout.js";
 import { sidebarToggle } from "../shared/tab-presentation.js";
 import { documentDelta, releaseDocumentDelta } from "./document-delta.js";
 import { containedLocalFile, invalidateUrlContext, urlContext } from "./document-urls.js";
+import { unscopedDocumentResource } from "../shared/document-resource-url.js";
 import { DocumentResourcePolicy } from "./resource-policy.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -320,7 +321,7 @@ function createWindow(host: WindowContext): BrowserWindow {
     watchWindowTheme(nativeTheme, w, overlayColors);
   }
   if (!settings.bounds) w.center();
-  resourcePolicy.track(w.webContents, () => host.layout.state.tabs.map(id => registry.get(id)?.path));
+  resourcePolicy.track(w.webContents, id => host.layout.state.panes.some(pane => pane.documentId === id) ? registry.get(id)?.path : undefined);
   void w.loadFile(INDEX);
 
   w.webContents.on("context-menu", (_event, params) => {
@@ -328,7 +329,7 @@ function createWindow(host: WindowContext): BrowserWindow {
     if (!host) return;
     host.nativeContext = {
       selectionPresent: params.selectionText.length > 0, editable: params.isEditable,
-      linkURL: params.linkURL.startsWith(w.webContents.getURL().split("#")[0] + "#") ? new URL(params.linkURL).hash : params.linkURL, imageURL: params.srcURL,
+      linkURL: params.linkURL.startsWith(w.webContents.getURL().split("#")[0] + "#") ? new URL(params.linkURL).hash : params.linkURL, imageURL: unscopedDocumentResource(params.srcURL),
       misspelledWord: params.misspelledWord, suggestions: params.dictionarySuggestions.slice(0, 32),
     };
     w.webContents.send("smd:context-request", host.nativeContext);

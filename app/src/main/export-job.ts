@@ -25,7 +25,7 @@ export function createExportJobs(here: string, getSettings: () => Settings, rend
       title: doc.title,
       webPreferences: { preload: path.join(here, "print-preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
-    resourcePolicy?.track(pw.webContents, () => [source.path]);
+    resourcePolicy?.track(pw.webContents, id => id === doc.documentId ? source.path : undefined);
     pw.webContents.on("will-navigate", (event) => event.preventDefault());
     pw.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     const id = pw.webContents.id;

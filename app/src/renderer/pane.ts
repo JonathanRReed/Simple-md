@@ -502,14 +502,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       if (node && (state ? state.fingerprint : node.dataset.fingerprint) !== fingerprint) {
         destroyDiagrams(node);
         waits.delete(node);
-        mountRenderedHtml(node, block, settings.remoteImages);
+        mountRenderedHtml(node, block, settings.remoteImages, pane.documentId);
         html = true;
       }
       if (node) onlyAdded = false;
       else {
         node = document.createElement("div");
         node.className = "block";
-        mountRenderedHtml(node, block, settings.remoteImages);
+        mountRenderedHtml(node, block, settings.remoteImages, pane.documentId);
         node.dataset.blockKey = block.key;
         html = true;
       }
@@ -897,6 +897,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           },
           baseUrl: () => doc.meta.baseUrl,
           remoteImages: () => settings.remoteImages,
+          documentId: id,
           openLink: (href) => void navigateLink(href),
         },
         onChange(text) {
@@ -1520,7 +1521,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       // Use the document renderer's sanitized author-HTML path, including inert MDX.
       for (const block of blocks) {
         const node = document.createElement("div");
-        mountRenderedHtml(node, block, settings.remoteImages);
+        mountRenderedHtml(node, block, settings.remoteImages, pane.documentId);
         holder.append(node);
       }
     }
@@ -1695,7 +1696,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       for (const block of doc.lastGoodBlocks ?? []) {
         const element = document.createElement("div");
         element.dataset.sourceStart = String(block.sourceRange[0]);
-        mountRenderedHtml(element, block, settings.remoteImages);
+        mountRenderedHtml(element, block, settings.remoteImages, pane.documentId);
         scope.append(element);
       }
       updateFragments(scope);

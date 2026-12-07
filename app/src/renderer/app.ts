@@ -224,7 +224,7 @@ async function printView(): Promise<void> {
     document.querySelector<HTMLElement>("#empty")!.hidden = true;
     article.hidden = false;
     for (const block of doc.blocks) {
-      const node = document.createElement("div"); mountRenderedHtml(node, block, s.remoteImages); article.append(node);
+      const node = document.createElement("div"); mountRenderedHtml(node, block, s.remoteImages, doc.documentId); article.append(node);
     }
     addPrintTitle(article, doc);
     document.documentElement.lang = printLanguage(article) ?? "en";

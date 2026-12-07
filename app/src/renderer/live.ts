@@ -10,12 +10,14 @@ import { displayMath, expandRegion, imageHtmlRegions, codeHtmlRegions, liveTree,
 import { type EditorState, type Extension, type Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
+import type { DocumentId } from "../shared/types.js";
 import { livePreviewOff } from "../shared/live-preview.js";
 import { metadataEnd, metadataField } from "./metadata.js";
 import { destroyDiagrams, renderDiagrams } from "./diagrams.js";
 
 /** Live Preview hides markdown syntax away from the cursor and renders heavy blocks in place. */
 export interface LiveHost {
+  documentId?: DocumentId;
   renderFragment(text: string): Promise<RenderedHtml>;
   remoteImages?(): boolean;
   baseUrl(): string | null;
@@ -102,7 +104,7 @@ class RenderedBlock extends WidgetType {
     void this.host.renderFragment(this.source + (this.references ? "\n\n" + this.references : "")).then(html => {
       if (!current()) return;
       const holder = document.createElement("span");
-      mountRenderedHtml(holder, html, this.host.remoteImages?.() ?? true);
+      mountRenderedHtml(holder, html, this.host.remoteImages?.() ?? true, this.host.documentId);
       const next = holder.querySelector("img"), shown = dom.querySelector("img");
       const fail = () => { if (current()) { state.failed = next?.alt || "Image not found"; settle(); } };
       if (!next?.getAttribute("src")) { state.failed = next?.alt || "Image"; settle(); return; }
@@ -137,7 +139,7 @@ class RenderedBlock extends WidgetType {
       // A later edit of this image's source owns the element now.
       if (disposed.has(el) || imageEdits.get(el)?.sequence) return;
       destroyDiagrams(el);
-      mountRenderedHtml(el, html, this.host.remoteImages?.() ?? true);
+      mountRenderedHtml(el, html, this.host.remoteImages?.() ?? true, this.host.documentId);
       if (this.kind === "table") containRenderedTables(el);
       updateFragments(el);
       if (this.kind === "html-inline" && el.firstElementChild?.tagName === "P" && el.children.length === 1) {

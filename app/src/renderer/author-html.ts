@@ -1,7 +1,9 @@
 import createDOMPurify from "dompurify";
 import { authorPolicy, globalAttrs, perTag, prefixFragment } from "../shared/sanitizer-policy.js";
-import { BLOCKED_LINK_TITLE, fragmentId, isRemoteResource, resolveAuthorUrl, resolveSrcset, resolveFragment, withoutRemoteSrcset, type UrlContext } from "../shared/url-resolver.js";
+import { BLOCKED_LINK_TITLE, fragmentId, isRemoteResource, parseSrcset, resolveAuthorUrl, resolveSrcset, resolveFragment, withoutRemoteSrcset, type UrlContext } from "../shared/url-resolver.js";
 import type { RenderedHtml, RenderNode } from "../shared/render-tree.js";
+import { scopeDocumentResource } from "../shared/document-resource-url.js";
+import type { DocumentId } from "../shared/types.js";
 import GithubSlugger from "github-slugger";
 
 const purifier = createDOMPurify(window);
@@ -98,24 +100,27 @@ function buildNode(node: RenderNode, options: AuthorOptions): DocumentFragment {
   return fragment;
 }
 
-export function mountRenderedHtml(root: HTMLElement, rendered: RenderedHtml, remoteImages = true): void {
+export function mountRenderedHtml(root: HTMLElement, rendered: RenderedHtml, remoteImages = true, documentId?: DocumentId): void {
   const fragment = buildNode(rendered.content ?? { kind: "app", parts: [rendered.html] }, { urls: rendered.urls, remoteImages });
-  if (!remoteImages) {
-    // These nodes are generated Markdown, not author HTML. Local URLs have already
-    // been minted by the shared resolver in the worker.
+  if (!remoteImages || documentId !== undefined) {
     for (const image of fragment.querySelectorAll("img, source, video")) {
       const src = image.getAttribute("src");
-      if (src !== null && isRemoteResource(src)) {
+      if (src !== null && !remoteImages && isRemoteResource(src)) {
         imageProblems.set(image, "remote");
         image.removeAttribute("src");
+      } else if (src !== null && src.startsWith("file:") && documentId !== undefined) {
+        image.setAttribute("src", scopeDocumentResource(src, documentId));
       }
       const srcset = image.getAttribute("srcset");
-      if (srcset !== null) {
-        const local = withoutRemoteSrcset(srcset);
-        if (local === null) {
-          imageProblems.set(image, "remote");
-          image.removeAttribute("srcset");
-        } else if (local !== srcset) image.setAttribute("srcset", local);
+      if (srcset === null) continue;
+      const allowed = remoteImages ? srcset : withoutRemoteSrcset(srcset);
+      if (allowed === null) {
+        imageProblems.set(image, "remote");
+        image.removeAttribute("srcset");
+      } else {
+        const scoped = documentId === undefined || !allowed.includes("file:") ? allowed : parseSrcset(allowed)
+          .map(({ url, descriptor }) => scopeDocumentResource(url, documentId) + (descriptor ? " " + descriptor : "")).join(", ");
+        if (scoped !== srcset) image.setAttribute("srcset", scoped);
       }
     }
   }

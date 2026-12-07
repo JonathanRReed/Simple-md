@@ -727,7 +727,7 @@ await test("github-theme-images", async () => {
       await window.simplemd.setSettings({ theme });
       await waitFor(() => document.documentElement.dataset.theme === theme, 'App theme did not update.');
       const picture = document.querySelector('#doc picture img');
-      await waitFor(() => picture.currentSrc.endsWith('/' + theme + '.svg') && picture.naturalWidth === (theme === 'dark' ? 13 : 17), 'Picture did not load the app theme source.');
+      await waitFor(() => picture.currentSrc && new URL(picture.currentSrc).pathname.endsWith('/' + theme + '.svg') && picture.naturalWidth === (theme === 'dark' ? 13 : 17), 'Picture did not load the app theme source.');
       assert((getComputedStyle(document.querySelector('#doc img[alt="dark"]')).display !== 'none') === (theme === 'dark'), 'Dark fragment visibility disagrees with app theme.');
       assert((getComputedStyle(document.querySelector('#doc img[alt="light"]')).display !== 'none') === (theme === 'light'), 'Light fragment visibility disagrees with app theme.');
     }
