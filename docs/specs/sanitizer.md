@@ -70,6 +70,7 @@ An `uponSanitizeAttribute` hook enforces per-tag attributes (global attributes p
 - Anchors also allow `mailto:`. The main-process opener keeps accepting only HTTP, HTTPS and mailto for external navigation.
 - Remote images load by default. Config key `remote-images = true | false`. The resolver classifies remote URLs by their parsed scheme. When disabled, document and print windows block HTTP and HTTPS image and media requests, including redirects. External links remain available.
 - Desktop document and print windows check local image and media requests against only the issuing document's canonical roots. A resource must resolve to a regular file in a detected Git or Astro project, a detected `public/` folder, or the document folder when there is no project root. Changing the remote image setting invalidates prepared drag exports. Relative resources in untitled documents have no local URL. Author `file:` URLs are rejected. A linked note uses its canonical target’s extension to choose the parser for preview, clipboard, and export. The checked path is used to read the file, while the tab and recents show the original spelling.
+- A concurrent local attacker who can rename ancestor folders inside the user’s project can change where a checked path points before it is opened.
 
 ## IDs and fragments
 
