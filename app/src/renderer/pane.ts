@@ -206,7 +206,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   let changeWork: Promise<void> | undefined;
   let changePending = false;
   let visibleRevision: RevisionId | undefined;
-  let visibleSince = 0;
+  let visibleSince: number | undefined;
   let seenOnReturn: RevisionId | undefined;
   let active = options.active();
   let syncAnchor: SourceAnchor = { kind: "start" };
@@ -327,6 +327,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     root.dataset.revisionId = String(doc.revisionId);
     if (acceptedRevision === undefined) simplemd.edit(text, pane.documentId, doc.revisionId);
     visibleRevision = undefined;
+    visibleSince = undefined;
     invalidateExport();
     if (highlights.kind) scheduleChanges();
   }
@@ -427,8 +428,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           highlights = state;
           changeIndex = -1;
           visibleRevision = revision;
-          visibleSince = performance.now();
           paintChanges();
+          updateVisibleDwell();
         } catch (error) {
           if (!disposed && owner === pane && revision === doc.revisionId && sequence === changeSequence) console.warn("simplemd: changes unavailable", error);
         }
@@ -476,15 +477,23 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       changeTarget(docEl, line)?.scrollIntoView({ block: "center" });
     }
   }
+  function updateVisibleDwell(): void {
+    const mounted = pane.view === "read" ? pane.mountedReadText === doc.readText : pane.editor !== null;
+    if (active && mounted && highlights.kind === "watch" && visibleRevision === doc.revisionId && !document.hidden && document.hasFocus()) {
+      visibleSince ??= performance.now();
+    } else visibleSince = undefined;
+  }
+
   function activeChanged(next: boolean): void {
     if (next === active) return;
     if (!next) {
-      seenOnReturn = highlights.kind === "watch" && !document.hidden && document.hasFocus() && visibleRevision === doc.revisionId && performance.now() - visibleSince >= 1000 ? doc.revisionId : undefined;
+      seenOnReturn = visibleSince !== undefined && !document.hidden && document.hasFocus() && performance.now() - visibleSince >= 1000 ? doc.revisionId : undefined;
     } else if (seenOnReturn !== undefined) {
       void markSeen(true, seenOnReturn);
       seenOnReturn = undefined;
     }
     active = next;
+    updateVisibleDwell();
     if (next) updateHint();
   }
 
@@ -661,6 +670,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
             const hold = request.keepScroll && !readRestoreAnchor ? holdReadingPosition(docEl, readScroll) : undefined;
             mountBlocks(docEl, acceptRender(result, request.text));
             targetPane.mountedReadText = request.text;
+            updateVisibleDwell();
             if (readRestoreAnchor) restoreBlockAnchor(docEl, readScroll, readRestoreAnchor);
             else if (!hold?.() && top !== undefined) readScroll.scrollTop = top;
             updateHint();
@@ -842,6 +852,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     showLinkDestination();
     updateHint();
     paintChanges();
+    updateVisibleDwell();
     options.changed();
     if (settings.outlineRail) scheduleOutlines();
     else clearOutlines();
@@ -1045,6 +1056,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     active = options.active();
     seenOnReturn = retained?.seenOnReturn;
     visibleRevision = undefined;
+    visibleSince = undefined;
     pendingDisk = undefined;
     const id = payload.documentId;
     const mode = retained?.mode ?? payload.initialMode ?? (doc.hasDoc ? pane.mode : settings.mode);
@@ -1944,6 +1956,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   function bindReaderOptions(): void {
     readerEvents?.abort();
     readerEvents = new AbortController();
+    const { signal } = readerEvents;
+    window.addEventListener("focus", updateVisibleDwell, { signal });
+    window.addEventListener("blur", () => { visibleSince = undefined; }, { signal });
+    document.addEventListener("visibilitychange", updateVisibleDwell, { signal });
     document.addEventListener("pointerdown", event => {
       if (readerOptions.open && event.target instanceof Node && !readerOptions.contains(event.target)) closeReaderOptions();
     }, { capture: true, signal: readerEvents.signal });
