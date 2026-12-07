@@ -75,6 +75,17 @@ export async function runBatch(input: { html: string; css: string; versions: Rec
   await rewrite("unrelated", "Unrelated 5 ");
   assert(scroller.scrollTop === 300, "A full rewrite did not keep the old offset");
 
+  // The incremental renderer can reuse the old block key for the paragraph now at its line.
+  await load(input.versions.original!.text, input.versions.original!.rendered);
+  const passage = blockWith("Paragraph 40 ");
+  scroller.scrollTop += offset(passage) + 7; await paint();
+  const passageOffset = offset(passage);
+  const positionalKey = passage.dataset.blockKey;
+  await rewrite("swapped", "Paragraph 40 ");
+  await until(() => blockWith("Paragraph 41 ").dataset.blockKey === positionalKey, "The swap did not reuse the old key at its source range");
+  const drift = offset(blockWith("Paragraph 40 ")) - passageOffset;
+  assert(Math.abs(drift) <= 1, `Swapping the paragraphs moved the passage by ${drift}px`);
+
   // Next Change lands on the changed list item, not on the paragraph after the list.
   await load(input.list.text, input.list.rendered);
   highlights = { kind: "watch", generation: 1, changes: { changed: [[input.list.line, input.list.line + 1]], deleted: [] } };
@@ -87,6 +98,6 @@ export async function runBatch(input: { html: string; css: string; versions: Rec
   assert(shown.length === 1 && shown[0]!.tagName === "LI" && shown[0]!.textContent!.includes("second, changed"), `Next Change showed ${shown[0]?.tagName}: ${shown[0]?.textContent?.trim().slice(0, 40)}`);
   assert(shown[0] === article.querySelector("li.change-highlight"), "Next Change did not show the marked item");
   pane.suspend();
-  return { heldAboveInsert: true, heldBySurvivor: true, topStays: true, fullRewriteKeepsOffset: true, nextChangeItem: true, focusKept: true };
+  return { heldAboveInsert: true, heldBySurvivor: true, topStays: true, fullRewriteKeepsOffset: true, followedSwappedPassage: true, nextChangeItem: true, focusKept: true };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

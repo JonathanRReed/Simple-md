@@ -13,6 +13,7 @@ test("a prepared launch document opens with the saved settings, a restored pin r
     // The pane was created before the ready reply, with the mode the settings message carried.
     modeBeforeReady: "split",
     names: ["/tmp/pin.md:true", "/tmp/one.md:false", "/tmp/two.md:false"],
+    mountedPins: [3],
     askedBeforeShown: 0,
     whileWaiting: "two",
     asked: [3],

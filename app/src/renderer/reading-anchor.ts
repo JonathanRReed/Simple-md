@@ -18,20 +18,29 @@ export function holdReadingPosition(article: HTMLElement, scroller: HTMLElement)
   }
   if (lo === blocks.length) return undefined;
   // The block under the top edge first, then its neighbors by distance, later ones before earlier ones.
-  const held: { key: string; offset: number }[] = [];
+  const held: { key: string; fingerprint: string; offset: number }[] = [];
   for (let distance = 0; distance <= NEIGHBORS; distance++) {
     for (const index of distance ? [lo + distance, lo - distance] : [lo]) {
-      const key = blocks[index]?.dataset.blockKey;
-      if (key) held.push({ key, offset: blocks[index]!.getBoundingClientRect().top - top });
+      const block = blocks[index];
+      if (!block) continue;
+      const { blockKey: key, fingerprint } = block.dataset;
+      if (key && fingerprint) held.push({ key, fingerprint, offset: block.getBoundingClientRect().top - top });
     }
   }
+  const wanted = new Map(held.map(({ key, fingerprint }) => [key, fingerprint]));
+  const fingerprints = new Set(wanted.values());
   const restore = (): boolean => {
-    const wanted = new Set(held.map(entry => entry.key)), found = new Map<string, HTMLElement>();
+    const byKey = new Map<string, HTMLElement>();
+    const byContent = new Map<string, HTMLElement | null>();
     for (const block of article.children) {
-      if (block instanceof HTMLElement && block.dataset.blockKey && wanted.has(block.dataset.blockKey)) found.set(block.dataset.blockKey, block);
+      if (!(block instanceof HTMLElement)) continue;
+      const { blockKey: key, fingerprint } = block.dataset;
+      if (key && fingerprint && wanted.get(key) === fingerprint) byKey.set(key, block);
+      // A positional key can be reused after a swap. Follow moved content when its match is unique.
+      if (fingerprint && fingerprints.has(fingerprint)) byContent.set(fingerprint, byContent.has(fingerprint) ? null : block);
     }
-    for (const { key, offset } of held) {
-      const block = found.get(key);
+    for (const { key, fingerprint, offset } of held) {
+      const block = byKey.get(key) ?? byContent.get(fingerprint);
       if (!block) continue;
       scroller.scrollTop += block.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset;
       return true;

@@ -19,6 +19,7 @@ export interface Bridge {
   focusPane(id: PaneId): Promise<void>;
   /** The document of a restored tab that this window was only told the name of. */
   wake(id: DocumentId): Promise<DocPayload>;
+  pinMounted(id: DocumentId): void;
   closeTab(id: DocumentId): Promise<boolean>;
   tabContextMenu(id: DocumentId): Promise<void>;
   platform?: string;

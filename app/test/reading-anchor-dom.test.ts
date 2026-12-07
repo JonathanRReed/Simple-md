@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import path from "node:path";
 import { renderBlocks } from "../src/main/markdown";
+import { IncrementalBlocks } from "../src/main/incremental-blocks";
 import { runDom } from "./dom-runner";
 
 test("a reload holds the passage being read, and Next Change shows the changed list item", async () => {
@@ -14,10 +15,17 @@ test("a reload holds the passage being read, and Next Change shows the changed l
   };
   const list = "- first\n- second\n- third\n\nAfter\n", changed = list.replace("second", "second, changed");
   const file = "/tmp/note.md";
+  const swapped = [...paragraphs];
+  [swapped[40], swapped[41]] = [paragraphs[41]!, paragraphs[40]!];
+  const rendered = Object.fromEntries(await Promise.all(Object.entries(versions).map(async ([name, text]) => [name, { text, rendered: await renderBlocks(text, file) }])));
+  const incremental = new IncrementalBlocks();
+  incremental.seed(versions.original, rendered.original!.rendered);
+  const moved = swapped.join("\n\n") + "\n";
+  rendered.swapped = { text: moved, rendered: (await incremental.render(moved, file)).result };
   expect(await runDom(path.join(import.meta.dir, "renderer/reading-anchor.ts"), {
     html: await Bun.file(path.join(import.meta.dir, "../src/renderer/index.html")).text(),
     css: await Bun.file(path.join(import.meta.dir, "../src/renderer/style.css")).text(),
-    versions: Object.fromEntries(await Promise.all(Object.entries(versions).map(async ([name, text]) => [name, { text, rendered: await renderBlocks(text, file) }]))),
+    versions: rendered,
     list: { text: list, changed, rendered: await renderBlocks(list, file), updated: await renderBlocks(changed, file), line: 1 },
-  })).toEqual({ heldAboveInsert: true, heldBySurvivor: true, topStays: true, fullRewriteKeepsOffset: true, nextChangeItem: true, focusKept: true });
+  })).toEqual({ heldAboveInsert: true, heldBySurvivor: true, topStays: true, fullRewriteKeepsOffset: true, followedSwappedPassage: true, nextChangeItem: true, focusKept: true });
 }, 120_000);

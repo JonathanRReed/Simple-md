@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import { DocumentSession } from "../src/main/document-session";
+import { decodeDocument, MAX_DOCUMENT_BYTES } from "../src/main/files";
+import { FlushWaiters } from "../src/main/flush-waiters";
+import { isDocumentText } from "../src/main/ipc-input";
+import { settleDocument } from "../src/main/lifecycle";
+import { isDocumentId, isRequestId, isRevisionId, makeDocumentId, makeRequestId } from "../src/shared/types";
+import type { FlushResult } from "../src/shared/types";
 
 const main = fs.readFileSync(path.resolve(import.meta.dir, "../src/main/main.ts"), "utf8");
 const at = (text: string, from = 0) => {
@@ -46,7 +53,7 @@ test("pinned files load beside the launch and never open ahead of the requested 
   const attach = main.slice(at("function attachRestoredPins("), at("async function finishPinRestore("));
   expect(attach).toContain("dormant: true");
   expect(attach).not.toMatch(/await |renderFromDisk|startBlocks|renderBlocks|payloadFor/);
-  expect(main).toContain("if (host.dormant.has(doc.documentId)) return resolve({");
+  expect(main).toContain("if (host.dormant.has(doc.documentId) || cleanReadOnly) return resolve({");
 });
 
 test("the editor module is preloaded after the first readable paint, never at boot", () => {
@@ -70,4 +77,59 @@ test("a launch that names a document does not ask the system whether it is a log
 test("the test driver is not part of the bundle an installed app starts with", () => {
   expect(main).not.toMatch(/^import .*driver\.js";$/m);
   expect(main).toContain('const { runDriver } = await import("./driver.js");');
+});
+
+test("main owns the flush while wake is pending or its payload has not mounted", async () => {
+  const wakeSource = main.slice(at('  handle("smd:wake"'), at('  handle("smd:close-tab"'));
+  const start = main.indexOf('  on("smd:pin-mounted"');
+  const mountSource = start < 0 ? "" : main.slice(start, main.indexOf('  on("smd:document-ready"', start));
+  const doc = { documentId: 7 };
+  const host = { dormant: new Set([doc.documentId]), layout: { has: (id: number) => id === doc.documentId } };
+  let deliver!: (payload: object) => void;
+  const prepare = new Promise<object>(resolve => { deliver = resolve; });
+  const handlers = new Map<string, (...args: unknown[]) => unknown>();
+  const register = (channel: string, cb: (...args: unknown[]) => unknown) => { handlers.set(channel, cb); };
+  new Function("handle", "on", "context", "ipcSession", "payloadFor", "mainSender", "isDocumentId",
+    new Bun.Transpiler({ loader: "ts" }).transformSync(wakeSource + mountSource))(
+    register, register, () => host, () => doc, () => prepare, () => true, Number.isInteger,
+  );
+  const wake = handlers.get("smd:wake")!(doc.documentId);
+  expect(host.dormant.has(doc.documentId)).toBe(true);
+  deliver({ documentId: doc.documentId });
+  await wake;
+  expect(host.dormant.has(doc.documentId)).toBe(true);
+  handlers.get("smd:pin-mounted")!(null, doc.documentId);
+  expect(host.dormant.has(doc.documentId)).toBe(false);
+});
+
+test("close and quit can settle a clean invalid UTF-8 buffer above the IPC edit limit", async () => {
+  const { text, readOnlyReason } = decodeDocument(Buffer.alloc(Math.floor(MAX_DOCUMENT_BYTES / 3) + 1, 0xff));
+  expect(isDocumentText(text)).toBe(false);
+  const doc = new DocumentSession(makeDocumentId(1), "/note.md", text, "read", readOnlyReason);
+  const host = { dormant: new Set(), rendererReady: true, win: { isDestroyed: () => false, webContents: { id: 1 } } };
+  const flush = main.slice(at("const flushWaiters = "), at("/** Saves or discards"));
+  const handler = main.slice(at('  on("smd:flush-response"'), at('  on("smd:dirty"'));
+  let reply: (event: unknown, id: unknown, result: FlushResult) => void;
+  let roundTrips = 0;
+  const requestFlush = new Function("FlushWaiters", "makeRequestId", "sendTo", "on", "mainSender",
+    "isRequestId", "isDocumentId", "isRevisionId", "isDocumentText", "setTimeout",
+    new Bun.Transpiler({ loader: "ts" }).transformSync(flush + handler + "\nreturn requestFlush;"))(
+    FlushWaiters, makeRequestId, (_host: unknown, _channel: string, id: unknown) => {
+      roundTrips++;
+      reply({ sender: host.win.webContents }, id, { text, documentId: doc.documentId, revisionId: doc.revisionId, dirty: false, conflict: false });
+    },
+    (_channel: string, callback: typeof reply) => { reply = callback; },
+    () => true, isRequestId, isDocumentId, isRevisionId, isDocumentText,
+    (callback: () => void) => setTimeout(callback, 0),
+  ) as (doc: DocumentSession, host: object) => Promise<FlushResult | null>;
+  const settled = await settleDocument({
+    documentId: doc.documentId,
+    autosave: false,
+    hasPath: true,
+    flush: () => requestFlush(doc, host),
+    save: async () => { throw new Error("Cannot save a read-only buffer."); },
+    choose: async () => { throw new Error("Clean buffers do not prompt."); },
+  });
+  expect(settled).toBe(true);
+  expect(roundTrips).toBe(0);
 });

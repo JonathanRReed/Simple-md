@@ -10,7 +10,7 @@ export async function runBatch(input: { rendered: Record<string, RenderedBlocks>
   document.body.innerHTML = new DOMParser().parseFromString(input.html, "text/html").body.innerHTML;
   const style = document.createElement("style"); style.textContent = input.css; document.head.append(style);
   let onDoc: Parameters<Bridge["onDoc"]>[0] | undefined, onLayout: Parameters<Bridge["onLayout"]>[0] | undefined, onSettings: Parameters<Bridge["onSettings"]>[0] | undefined;
-  const markers: string[] = [], ready = new Map<number, number>(), woken: number[] = [];
+  const markers: string[] = [], ready = new Map<number, number>(), woken: number[] = [], mountedPins: number[] = [];
   let answerReady!: (value: { settings: Settings; platform: string; accent: string }) => void;
   let answerWake: ((payload: DocPayload) => void) | undefined;
   const saved: Settings = { ...DEFAULT_SETTINGS, autosave: false, mode: "split", uiMotion: "off" };
@@ -26,6 +26,7 @@ export async function runBatch(input: { rendered: Record<string, RenderedBlocks>
     markSeen: async () => true, gitStatus: async () => ({ available: true, active: false }),
     changes: async () => ({ kind: null, generation: 0, changes: { changed: [], deleted: [] } }),
     renderBlocks: async (text: string) => input.rendered[text.slice(2).trim()]!, mdxRanges: async () => ({ ranges: [] }), acceptDisk: async () => false,
+    pinMounted: (id: number) => { mountedPins.push(id); },
     wake: (id: number) => new Promise<DocPayload>(resolve => { woken.push(id); answerWake = resolve; }),
   } });
   await import("../../src/renderer/app");
@@ -66,7 +67,11 @@ export async function runBatch(input: { rendered: Record<string, RenderedBlocks>
   await until(() => !!answerWake, "The restored tab did not ask for its document");
   const whileWaiting = heading();
   const asked = [...woken];
+  onLayout!({ tabs: [pin, one, two], pinned: [pin], panes: [{ paneId: pane0, documentId: two }], activePane: pane0, axis: "horizontal" });
   answerWake!(payload(pin, "pin"));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert(mountedPins.length === 0 && heading() === "two", "A hidden wake reply must not acknowledge a mount");
+  onLayout!({ tabs: [pin, one, two], pinned: [pin], panes: [{ paneId: pane0, documentId: pin }], activePane: pane0, axis: "horizontal" });
   await until(() => (ready.get(pin) ?? 0) > 0, "The restored tab did not open");
   const afterWake = heading();
   // It is an ordinary tab from here on: leaving and returning asks nothing more.
@@ -87,6 +92,6 @@ export async function runBatch(input: { rendered: Record<string, RenderedBlocks>
   await split(pane1); await split(pane2);
   await until(() => markers.includes("editor-ready"), "The editor module was never preloaded", 600);
   const preload = { beforeReadable: preloadBeforeReadable, afterReadable: markers.indexOf("editor-preload") > markers.indexOf("first-readable"), once: markers.filter(marker => marker === "editor-preload").length };
-  return { modeBeforeReady, names, askedBeforeShown, whileWaiting, asked, afterWake, returned, askedAfterReturn: woken.length, linksWithOnePane, linksAfterSplits: katexLinks(), preload };
+  return { modeBeforeReady, names, mountedPins, askedBeforeShown, whileWaiting, asked, afterWake, returned, askedAfterReturn: woken.length, linksWithOnePane, linksAfterSplits: katexLinks(), preload };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

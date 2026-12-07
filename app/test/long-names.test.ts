@@ -34,7 +34,6 @@ async function allowed(dir: string, name: string): Promise<boolean> {
 }
 const exact = "\ufefffirst\r\nuntouched\nlast", edited = "\ufeffsecond\r\nuntouched\nlast";
 const unsupported = async () => { throw Object.assign(new Error("Operation not supported"), { code: "NOEXCL" }); };
-const noLink = async () => { throw Object.assign(new Error("Operation not supported"), { code: "ENOTSUP" }); };
 
 test("a name beside a document always fits, keeps short names whole and never splits a character", () => {
   expect(path.basename(siblingPath("/notes/note.md", ".", ".1234.tmp"))).toBe(".note.md.1234.tmp");
@@ -55,13 +54,13 @@ test("a name beside a document always fits, keeps short names whole and never sp
   expect(path.dirname(siblingPath("/notes/deep/note.md", ".", ".tmp"))).toBe("/notes/deep");
 });
 
-for (const [label, name] of Object.entries(names)) for (const volume of ["exchange", "no exchange", "no exchange, exclusive rename or hard links"] as const) {
+for (const [label, name] of Object.entries(names)) for (const volume of ["exchange", "no exchange", "no exchange or exclusive rename"] as const) {
   test.skipIf(process.platform === "win32")(`a document named with ${label} is created and saved again (${volume})`, async () => {
     const dir = await directory(), file = path.join(dir, name);
     if (!await allowed(dir, name)) return;
     const hooks = volume === "exchange" ? [] : [spyOn(metadata, "exchangeFiles").mockImplementation(async () => ({ exchanged: false, metadataCopyFailed: false }))];
     const move = metadata.renameNoReplace;
-    if (volume.includes("hard links")) hooks.push(spyOn(metadata, "renameNoReplace").mockImplementation((source, target) => move(source, target, { exclusive: unsupported, link: noLink })) as never);
+    if (volume === "no exchange or exclusive rename") hooks.push(spyOn(metadata, "renameNoReplace").mockImplementation((source, target) => move(source, target, { exclusive: unsupported, link: fs.promises.link })) as never);
     try {
       // A new file is published without replacing anything, then saved over, then saved by a writer that lost a race.
       await writeAtomic(file, exact, null);

@@ -40,6 +40,8 @@ async function fixture(text = "A", signed = false) {
   const file = path.join(dir, "note.md"); writeOld(file, text);
   const registry = new DocumentRegistry(); registries.push(registry);
   const doc = registry.create(file, text, "read"), changes: DiskChange[] = [], { state, source } = events();
+  // This fixture owns the event order. Registry-driven rechecks have their own test.
+  doc.onWatchersChanged = undefined;
   if (signed) doc.diskSignature = (await readDocument(file)).signature;
   doc.watch(change => changes.push(change), source);
   await doc.checked();
@@ -91,6 +93,7 @@ test("each look at a watched file reads only when it is safe and useful", () => 
 
 test("one write is reported once: the early look reports it and the settled look adds nothing", async () => {
   const { file, doc, changes, state } = await fixture();
+  doc.follow(true); await doc.checked();
   writeOld(file, "B");
   state.hint(); await doc.checked();
   expect(texts(changes)).toEqual(["B"]);
@@ -133,6 +136,7 @@ test("a file written moments ago is not read until it has been quiet", async () 
 test("an emptied file and a half-written character are left to the settled look", async () => {
   PROBE.settle = 60_000;
   const { file, doc, changes, state } = await fixture("A");
+  doc.follow(true); await doc.checked();
   writeOld(file, "");
   state.hint(); await doc.checked();
   expect(changes).toEqual([]);
@@ -218,9 +222,10 @@ test("a hidden document waits for a streaming writer and a visible one follows i
     doc.follow(false);
     expect(state.follows).toEqual([true, false]);
   } finally { clock.mockRestore(); fs.closeSync(fd); }
-  // The writer is done. The last look reports the complete file.
+  // The writer is done. The settled look reports the complete file.
+  PROBE.settle = timing.settle;
   const at = Date.now() / 1000 - 5; fs.utimesSync(file, at, at);
-  state.hint();
+  state.settled();
   await until(() => texts(changes).at(-1) === fs.readFileSync(file, "utf8"));
 });
 
@@ -333,4 +338,24 @@ test("real watcher events report each completed write exactly once", async () =>
   }
   expect(texts(changes)).toEqual(written);
   expect(doc.conflict).toBe(false);
+});
+
+test("a hidden tab never opens a valid UTF-8 prefix during a 50 ms truncate-and-write pause", async () => {
+  const { file, doc, changes, state } = await fixture("original\n", true);
+  const fd = fs.openSync(file, "w");
+  try {
+    fs.writeSync(fd, "# Prefix\n");
+    let now = Math.ceil(fs.statSync(file).mtimeMs) + 50;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const paused = await counting([file], async () => { state.hint(); await doc.checked(); });
+      expect(texts(changes)).toEqual([]);
+      expect(paused.opens).toBe(0);
+      fs.writeSync(fd, "final paragraph\n");
+      now = Math.ceil(fs.statSync(file).mtimeMs) + PROBE.settle + 1;
+      const settled = await counting([file], async () => { state.settled(); await doc.checked(); });
+      expect(texts(changes)).toEqual(["# Prefix\nfinal paragraph\n"]);
+      expect(settled.opens).toBe(1);
+    } finally { clock.mockRestore(); }
+  } finally { fs.closeSync(fd); }
 });

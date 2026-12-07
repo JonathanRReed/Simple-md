@@ -34,7 +34,7 @@ Command/Control+Shift+F6 switches between the current tab and the last active ta
 
 Pins come first. Horizontal pins are 62 px wide with a short unique filename fragment. Shared long prefixes use numbered fragments. Pins stay outside the ordinary tab scroller. Wheel and trackpad input scroll ordinary tabs, edge fades show overflow, and selection or resizing keeps the active tab visible. Sidebar pins retain full labels, with 9 px extra space before ordinary tabs. Tooltips retain full paths; accessible names include the full label and "pinned". Pins have no close button. Normal close switches away, opening an untitled document if the pin is alone. Menus and the command list offer Unpin and Close Pinned Tab. Dragging reorders or changes sections; the top drop space creates the first pin. Number shortcuts count pins first.
 
-Pinned paths and order live in app state, `settings.json`, never user config. Launch restores existing regular files only. Closing a window retains pins. Explicit close forgets the pin only after accepting the close. Save As moves its path; document links open another tab instead of replacing a pin.
+Pinned paths and order live in app state, `settings.json`, never user config. Launch restores existing regular files only. Closing a window retains pins. Explicit close forgets the pin only after accepting the close. Save As moves its path after atomic publication succeeds; document links open another tab instead of replacing a pin.
 
 View > Zen Mode uses Command-Shift-J or Control-Shift-J. Zen is a session toggle and resets on relaunch. The retired `zen-mode` config key is ignored. Escape exits after dismissing any open popover or Find bar. A brief entry hint shows the exit shortcut. Zen hides tabs, toolbar and footer. Hovering the top edge or focusing controls reveals chrome without moving the document. Native window titles and represented filenames remain accessible. macOS traffic lights follow reveal; Windows and Linux retain native caption controls.
 
@@ -73,6 +73,10 @@ The smoke script adds `tab-design-titlebar-grab-regions`, `tab-design-zen-native
 The GUI run must also physically drag empty titlebar space and the trailing grab area with overflowing tabs. Confirm tabs remain clickable, macOS traffic lights sit above the sidebar and avoid labels, Windows caption buttons avoid tabs, and zen reveals usable native controls. CSS drag-region assertions do not prove OS dragging.
 
 ## Incoming changes and first saves
+
+Close and Quit use the main process's buffer for clean encoding-read-only documents. The decoded text can exceed the renderer's edit limit.
+
+On reload, a scrolled Read view keeps the same rendered passage at its top edge. It can follow a passage that moved to another block position when there is one matching copy. If the passage has no clear match, the view tries its neighbors.
 
 The conflict banner offers View incoming changes alongside Reload, Keep mine and Save mine as. The comparison shows local and incoming disk text in read-only columns with synchronized scrolling. Closing it leaves the conflict unresolved. New disk notifications close the old comparison so it cannot present stale incoming text.
 

@@ -260,3 +260,49 @@ test("zen is session-only and old config cannot restore it", async () => {
     expect(sanitizeSettings(JSON.parse(fs.readFileSync(file, "utf8"))).zenMode).toBe(false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+for (const starts of [false, true]) test(`config changes apply and the directory watch recovers after ${starts ? "a runtime failure" : "a startup failure"}`, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "simplemd-config-retry-"));
+  const file = path.join(dir, "config");
+  const store = new ConfigStore(file, configDefaults, () => {});
+  const seen: boolean[] = [];
+  let available = starts;
+  let armed: fs.FSWatcher | undefined;
+  const watch = fs.watch.bind(fs);
+  const fault = spyOn(fs, "watch").mockImplementation(((...args: Parameters<typeof watch>) => {
+    if (!available) throw new Error("injected watcher failure");
+    return armed = watch(...args);
+  }) as typeof fs.watch);
+  const intervals = spyOn(globalThis, "setInterval");
+  const until = async (predicate: () => boolean) => {
+    const deadline = Date.now() + 3000;
+    while (!predicate()) {
+      if (Date.now() > deadline) throw new Error("Config watch recovery timed out");
+      await Bun.sleep(20);
+    }
+  };
+  try {
+    store.watch(settings => seen.push(settings.remoteImages), 100);
+    if (starts) {
+      expect(intervals).not.toHaveBeenCalled();
+      available = false;
+      const attempts = fault.mock.calls.length;
+      armed!.emit("error", new Error("injected watcher failure"));
+      await until(() => fault.mock.calls.length > attempts);
+    }
+    expect(intervals).toHaveBeenCalledTimes(1);
+    fs.writeFileSync(`${file}.new`, "remote-images = false\n");
+    fs.renameSync(`${file}.new`, file);
+    await until(() => seen.at(-1) === false);
+    const previous = armed;
+    available = true;
+    await until(() => !!armed && armed !== previous);
+    fs.writeFileSync(file, "remote-images = true\n");
+    await until(() => seen.at(-1) === true);
+    expect(seen).toEqual([false, true]);
+    expect(intervals).toHaveBeenCalledTimes(1);
+  } finally {
+    store.close(); intervals.mockRestore(); fault.mockRestore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
