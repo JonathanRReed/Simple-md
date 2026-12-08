@@ -24,6 +24,7 @@ simplemd new-file.md
 simplemd COMMIT_EDITMSG
 simplemd -- -starts-with-a-dash.md
 simplemd --help
+simplemd --version
 ```
 
 On Windows, CLI and URL opens reject UNC network-share and device paths. Use a local drive path. Windows release installers target x64 only.
@@ -97,7 +98,7 @@ Both formats use the shared export pipeline. PDF uses Electron's print pipeline 
 | 1 | An operational failure, such as a missing parent folder, rejected text, IPC failure, output conflict or Ctrl-C. |
 | 2 | Invalid arguments or options. |
 
-Errors go to stderr and distinguish missing files, directories, binary or invalid UTF-8 files, and permission failures. `--help` writes usage to stdout.
+Errors go to stderr and distinguish missing files, directories, binary or invalid UTF-8 files, and permission failures. `--help`, or no arguments at all, writes usage to stdout. `--version` writes the app version.
 
 ## URL scheme
 
@@ -106,7 +107,7 @@ simplemd://open?path=%2Fabsolute%2Ffile.md&line=42
 simplemd://open?path=%2Fabsolute%2Ffile.md&heading=my-heading
 ```
 
-Percent-encode the absolute path. `open` is the only action. The decoded path must exist, be a regular file, and have a supported Markdown, MDX or text extension. Unknown or duplicate parameters, relative paths, invalid lines and simultaneous line and heading parameters are rejected. URL opens cannot export, write, wait or change configuration. Windows registers `"SimpleMD.exe" -- "%1"`.
+Percent-encode the absolute path. `open` is the only action. The decoded path must exist, be a regular file, and end in `.md`, `.markdown`, `.mdown`, `.mkd` or `.mdx`. Web pages can fire a URL scheme, so it accepts fewer files than the command line. A rejected link shows a short notice. Unknown or duplicate parameters, relative paths, invalid lines and simultaneous line and heading parameters are rejected. URL opens cannot export, write, wait or change configuration. Windows registers `"SimpleMD.exe" -- "%1"`.
 
 [Raycast](../app/integrations/raycast/README.md) and [Alfred](../app/integrations/alfred/README.md) use scripts that call the CLI. No extension packages are included.
 

@@ -255,11 +255,11 @@ export async function runBatch(input: { text: string; table: string; file: strin
   article.querySelector('img[alt="Absent"]')?.dispatchEvent(new Event("error"));
   await pause();
   const labels = [...article.querySelectorAll("[data-reader-image-status]")].map(node => node.getAttribute("aria-label"));
-  const imagePlaceholders = labels.includes("Image not found: Absent")
-    && labels.includes("Remote image blocked: Remote") && labels.includes("Local image blocked: Outside");
+  const imagePlaceholders = labels.includes("Image not found: missing.png (Absent)")
+    && labels.includes("Remote image blocked: example.test (Remote)") && labels.includes("Local image blocked: Outside");
   document.documentElement.dataset.theme = "light";
   const isVisible = (alt: string) => {
-    const status = article.querySelector(`[aria-label="Remote image blocked: ${alt}"]`);
+    const status = article.querySelector(`[aria-label="Remote image blocked: example.test (${alt})"]`);
     return !!status && getComputedStyle(status).display !== "none";
   };
   const lightNotice = isVisible("Light only") && !isVisible("Dark only");

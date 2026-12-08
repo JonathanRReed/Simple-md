@@ -2,6 +2,7 @@ import { commandDefinition, commandAccelerator } from "../shared/commands.js";
 import type { GitChangesStatus } from "../shared/change-highlights.js";
 import { changesMenuState } from "./menu-state.js";
 import path from "node:path";
+import { fileLabels } from "../shared/tab-labels.js";
 import { Menu, app, type MenuItemConstructorOptions } from "electron";
 import type { Command, ViewMode, Settings, ThemeSetting } from "../shared/types.js";
 
@@ -45,9 +46,10 @@ export function buildMenu(a: MenuActions): void {
     click: () => set(value),
   });
 
+  const recentLabels = fileLabels(s.recents);
   const recents: MenuItemConstructorOptions[] = s.recents.length
     ? [
-        ...s.recents.map((p): MenuItemConstructorOptions => ({ label: path.basename(p), sublabel: path.dirname(p), click: () => a.openPath(p) })),
+        ...s.recents.map((p, i): MenuItemConstructorOptions => ({ label: recentLabels[i], sublabel: path.dirname(p), click: () => a.openPath(p) })),
         { type: "separator" },
         { id: "clear-recents", click: a.clearRecents },
       ]
@@ -79,7 +81,8 @@ export function buildMenu(a: MenuActions): void {
     {
       label: "File",
       submenu: [
-        cmd("new"),
+        // New does what New Tab does. It stays for its shortcut and shows once.
+        { ...cmd("new"), visible: false },
         cmd("new-tab"),
         { id: "open", accelerator: "CommandOrControl+O", click: a.openDialog },
         cmd("open-quickly"),

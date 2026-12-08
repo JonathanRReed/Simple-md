@@ -12,6 +12,9 @@ const generatedIds = new WeakMap<Element, Map<string, string>>();
 type ImageProblem = "missing" | "remote" | "blocked";
 const imageProblems = new WeakMap<Node, ImageProblem>();
 const imageThemes = new WeakMap<Node, string>();
+// What a blocked image pointed at, kept for its placeholder after the address is removed.
+const imageSources = new WeakMap<Node, string>();
+const failedImages = new WeakMap<HTMLImageElement, () => void>();
 const imageTheme = (url: string) => /#gh-(dark|light)-mode-only$/.exec(url)?.[1];
 const authorImages = new WeakSet<Node>();
 const fragmentMaps = new WeakMap<Node, Map<string, string>>();
@@ -42,6 +45,7 @@ export function sanitizeAuthorHtml(html: string, options: AuthorOptions = {}, sl
       if (value === null && data.attrValue.trim() && (tag === "img" && attr === "src" || tag === "source" && attr === "srcset")) {
         const allowed = attr === "srcset" ? resolveSrcset(data.attrValue, options.urls) : resolveAuthorUrl(data.attrValue, "resource", options.urls);
         imageProblems.set(node, allowed && options.remoteImages === false ? "remote" : "blocked");
+        imageSources.set(node, data.attrValue.trim());
         const theme = tag === "img" && allowed && imageTheme(allowed);
         if (theme) imageThemes.set(node, theme);
       }
@@ -111,6 +115,7 @@ export function mountRenderedHtml(root: HTMLElement, rendered: RenderedHtml, rem
       const src = image.getAttribute("src");
       if (src !== null && !remoteImages && isRemoteResource(src)) {
         imageProblems.set(image, "remote");
+        imageSources.set(image, src);
         const theme = imageTheme(src);
         if (theme) imageThemes.set(image, theme);
         image.removeAttribute("src");
@@ -133,28 +138,44 @@ export function mountRenderedHtml(root: HTMLElement, rendered: RenderedHtml, rem
   root.replaceChildren(fragment);
 }
 
+// A host for the web, a path from the document's folder for a file. Never a full local path that the author did not write.
+function imageName(src: string, baseUrl?: string | null): string {
+  if (/^(?:data|blob):/i.test(src)) return "";
+  if (/^(?:https?:)?\/\//i.test(src)) {
+    try { return new URL(src, "https://invalid").host; } catch { return ""; }
+  }
+  if (!src.startsWith("file:")) return src;
+  const file = src.split(/[?#]/)[0]!;
+  const near = baseUrl && file.startsWith(baseUrl) ? file.slice(baseUrl.length) : file.slice(file.lastIndexOf("/") + 1);
+  try { return decodeURIComponent(near); } catch { return near; }
+}
+
 /** Add reader feedback after sanitization, before the changed block is painted. */
-export function prepareReadImages(root: HTMLElement, localFailure: (url: string) => Promise<"missing" | "blocked">): void {
+export function prepareReadImages(root: HTMLElement, localFailure: (url: string) => Promise<"missing" | "blocked">, baseUrl?: string | null): void {
   for (const image of root.querySelectorAll<HTMLImageElement>("img")) {
     if (image.hidden) continue;
     const picture = image.closest("picture");
-    const show = (problem: ImageProblem) => {
+    const source = picture?.querySelector("source");
+    const show = (problem: ImageProblem, url = imageSources.get(image) ?? (source && imageSources.get(source)) ?? "") => {
       if (!root.contains(image) || image.hidden) return;
-      const label = problem === "remote" ? "Remote image blocked" : problem === "blocked" ? "Local image blocked" : "Image not found";
+      const name = imageName(url, baseUrl);
+      const web = /^(?:https?:)?\/\//i.test(url);
+      const reason = problem === "remote" ? "Remote image blocked" : problem === "blocked" ? "Local image blocked" : web ? "Couldn’t load from" : "Image not found";
+      const label = !name ? image.alt ? `${reason}: ${image.alt}` : reason
+        : `${reason}${problem === "missing" && web ? "" : ":"} ${name}${image.alt && image.alt !== name ? ` (${image.alt})` : ""}`;
       const status = document.createElement("span");
       status.dataset.readerImageStatus = "";
       const theme = imageThemes.get(image) ?? imageTheme(image.getAttribute("src") ?? "");
       if (theme) status.dataset.readerImageTheme = theme;
       status.className = "read-image-status";
       status.setAttribute("role", "img");
-      status.setAttribute("aria-label", image.alt ? `${label}: ${image.alt}` : label);
-      status.textContent = status.getAttribute("aria-label");
+      status.setAttribute("aria-label", label);
+      status.textContent = label;
       image.hidden = true;
       image.dataset.readerImageError = "";
       (picture ?? image).after(status);
     };
     if (!image.getAttribute("src") && !picture?.querySelector("source[srcset]")) {
-      const source = picture?.querySelector("source");
       show(imageProblems.get(image) ?? (source && imageProblems.get(source)) ?? (authorImages.has(image) ? "missing" : "blocked"));
       continue;
     }
@@ -171,12 +192,33 @@ export function prepareReadImages(root: HTMLElement, localFailure: (url: string)
     };
     if (image.complete) enableView();
     image.addEventListener("load", enableView);
-    image.addEventListener("error", () => {
+    const watch = () => image.addEventListener("error", () => {
       const url = image.currentSrc || image.getAttribute("src") || "";
-      if (url.startsWith("file:")) void localFailure(url).then(show, () => show("missing"));
-      else show("missing");
+      // The file may arrive or the network may return. The placeholder stays until the image loads.
+      failedImages.set(image, () => {
+        const probe = new Image();
+        probe.onload = () => {
+          const src = image.getAttribute("src");
+          if (!src || !failedImages.delete(image)) return;
+          const status = (picture ?? image).nextElementSibling;
+          if (status?.hasAttribute("data-reader-image-status")) status.remove();
+          delete image.dataset.readerImageError;
+          image.hidden = false;
+          watch();
+          image.src = src;
+        };
+        probe.src = url;
+      });
+      if (url.startsWith("file:")) void localFailure(url).then(problem => show(problem, url), () => show("missing", url));
+      else show("missing", url);
     }, { once: true });
+    watch();
   }
+}
+
+/** Try the images that failed to load once more. */
+export function retryReadImages(root: HTMLElement): void {
+  for (const image of root.querySelectorAll<HTMLImageElement>("img[data-reader-image-error]")) failedImages.get(image)?.();
 }
 
 // What one pass over a root decided. A later pass over nodes appended to that root continues from it.

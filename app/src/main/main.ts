@@ -8,12 +8,13 @@ import { openArgs, OpenRequests, urlOpenRequest, type OpenRequest } from "./open
 import { ClosedTabs, tabsToClose, closeTabs } from "../shared/closed-tabs.js";
 import { OpenHistory } from "./open-history.js";
 import { saveSuggestion, duplicateSuggestion, duplicateDocumentFile, copyRelativePath, relativeGitPath, destinationState, hasRelativeResources } from "./file-actions.js";
-import { writingCommand, paletteCommand, commandDefinitions, settingsMenuCommand } from "../shared/commands.js";
+import { writingCommand, paletteCommand, commandDefinition, commandDefinitions, settingsMenuCommand } from "../shared/commands.js";
 import { insertDocumentImage, IMAGE_EXTENSIONS } from "./image-store.js";
 import { paperSize } from "../shared/paper-size.js";
 import { existingPinnedPaths } from "./pinned-tabs.js";
 import { PinRestore } from "./pin-restore.js";
-import { fileOpenIntent, isMdxDocument, opensInSource } from "../shared/open-policy.js";
+import { fileOpenIntent, isMdxDocument, opensAsText, opensInSource, refusedFile } from "../shared/open-policy.js";
+import { fileLabels } from "../shared/tab-labels.js";
 import type { DragExports, ExportFormat } from "./drag-export.js";
 import type { startOptionalCliServer, CliDispatch } from "./cli-server.js";
 import { DocumentWaiters } from "./cli-protocol.js";
@@ -22,7 +23,9 @@ import { FlushWaiters } from "./flush-waiters.js";
 import { menuState } from "./menu-state.js";
 import { watchWindowTheme, windowTheme } from "./window-theme.js";
 import { readFindText, writeFindText } from "./find-pasteboard.js";
-import { recentFiles, isolatedRecents, jumpList, clearNativeRecents, moveRecentDocument } from "./recents.js";
+import { configProblem } from "../shared/config.js";
+import { fileErrorDetail } from "./plain-error.js";
+import { recentFiles, isolatedRecents, jumpList, clearNativeRecents, moveRecentDocument, removeRecentDocument } from "./recents.js";
 import { shareDocument } from "./share.js";
 import { contextTemplate, validateContext } from "./context-menu.js";
 import type { ContextResult, NativeContext } from "../shared/native-context.js";
@@ -206,6 +209,10 @@ function sendTo(host: WindowContext, channel: string, ...args: unknown[]): void 
   if (host.win && !host.win.isDestroyed() && !host.win.webContents.isCrashed()) host.win.webContents.send(channel, ...args);
 }
 const send = (channel: string, ...args: unknown[]) => sendTo(context(), channel, ...args);
+/** A toast in the window the user last used, and only if they can see it. */
+function notify(message: string): void {
+  if (frontmost && !frontmost.win.isDestroyed() && frontmost.win.isVisible()) sendTo(frontmost, "smd:notice", message);
+}
 
 function applySettings(patch: unknown, persist = true): Error | undefined {
   const error = applySettingsPatch(settings, patch, persist, {
@@ -296,9 +303,10 @@ function refreshMenus(): void {
   });
   if (next.tray !== lastMenuState?.tray) tray?.setContextMenu(trayMenu());
   if (next.recents !== lastMenuState?.recents && process.platform === "win32") recentOS.setJumpList(jumpList(process.execPath, app.isPackaged ? undefined : app.getAppPath(), settings.recents));
+  const dockLabels = fileLabels(settings.recents);
   if (next.recents !== lastMenuState?.recents && process.platform === "darwin") app.dock?.setMenu(Menu.buildFromTemplate([
     { label: "New Window", click: () => void newDocumentWindow() },
-    ...settings.recents.map(file => ({ label: path.basename(file), click: () => void openFile(file, fileOpenIntent(file)) })),
+    ...settings.recents.map((file, i) => ({ label: dockLabels[i], click: () => void openFile(file, fileOpenIntent(file)) })),
   ]));
   lastMenuState = next;
   refreshWritingMenu();
@@ -568,21 +576,9 @@ function revealDocument(doc: DocumentSession, host: WindowContext): void {
   reveal(host);
 }
 
-function operationDetail(error: unknown): string {
-  if (error instanceof Error && "code" in error) {
-    if (["EACCES", "EPERM", "EROFS"].includes(String(error.code))) return "You don’t have permission to write to this location.";
-    if (error.code === "ENOSPC") return "This volume is out of space.";
-    if (error.code === "ENOENT") return "The file or folder is missing.";
-    if (error.code === "EIO") return "The volume could not complete the operation.";
-  }
-  if (error instanceof DocumentDeadlineError || error instanceof Error && /^(This file has other hard links|This file is locked|This folder is not writable|Choose a different file|The print preview|The print renderer)/.test(error.message)) return error.message;
-  console.error("simplemd: operation failed", error);
-  return "SimpleMD could not complete the operation. Try again.";
-}
-
 async function showOperationError(host: WindowContext, message: string, error: unknown): Promise<void> {
   if (host.win.isDestroyed()) return;
-  await dialog.showMessageBox(host.win, { type: "error", message, detail: operationDetail(error) });
+  await dialog.showMessageBox(host.win, { type: "error", message, detail: fileErrorDetail(error, "write") });
 }
 
 async function saveDocumentCopy(doc: DocumentSession, host: WindowContext, text = doc.text, useLocalFolder = false): Promise<string | null> {
@@ -642,8 +638,8 @@ async function offerCrashRecovery(host: WindowContext): Promise<void> {
   const drafts = await recovery.readPrevious();
   if (!drafts.length || quitting || host.win.isDestroyed()) return;
   const { response } = await dialog.showMessageBox(host.win, {
-    type: "warning", message: drafts.length === 1 ? "Recover an unsaved note?" : `Recover ${drafts.length} unsaved notes?`,
-    detail: "Recovered text opens in a new unsaved note.", buttons: ["Recover", "Discard"], defaultId: 0, cancelId: 1,
+    type: "warning", message: drafts.length === 1 ? "Recover an unsaved file?" : `Recover ${drafts.length} unsaved files?`,
+    detail: "Recovered text opens in a new unsaved file.", buttons: ["Recover", "Discard"], defaultId: 0, cancelId: 1,
   });
   if (response === 0) {
     await host.loaded;
@@ -773,7 +769,7 @@ async function settle(current = currentSession(), host = context(), preserve: "m
       if (!saveError) return "cancel";
       const response = await ask({
         type: "warning", message: `Couldn’t save “${current.name}”.`,
-        detail: operationDetail(saveError), buttons: ["Save a copy…", "Cancel"], defaultId: 0, cancelId: 1,
+        detail: fileErrorDetail(saveError, "write"), buttons: ["Save a copy…", "Cancel"], defaultId: 0, cancelId: 1,
       });
       if (response !== 0 || !await saveDocumentCopy(current, host, current.text, true)) return "cancel";
       discarded = true;
@@ -1061,7 +1057,10 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
     reveal(host);
     return true;
   }
-  if (!cli && !isMarkdown(file) && !opensInSource(file)) return false;
+  if (!cli && !opensAsText(file)) {
+    void dialog.showMessageBox({ type: "info", message: refusedFile(file) });
+    return false;
+  }
   if (forceSource) intent = "edit";
   if (inPlace && host.layout.isPinned(documentId ?? host.mainPane.documentId)) inPlace = false;
   const abs = path.resolve(file);
@@ -1144,7 +1143,16 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
   } catch (err) {
     console.error("simple-md: failed to open", abs, err);
     if (cli) { const { cliFileError } = await import("./cli-open.js"); throw cliFileError(abs, err); }
-    void dialog.showMessageBox(host.win, { type: "error", message: `Couldn’t open “${path.basename(abs)}”.`, detail: String(err) });
+    const missing = ["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "");
+    const listed = logicalPath ?? abs;
+    void dialog.showMessageBox(host.win, {
+      type: "error", message: `Couldn’t open “${path.basename(abs)}”.`, detail: fileErrorDetail(err, "open"),
+      buttons: missing && settings.recents.includes(listed) ? ["OK", "Remove from Recents"] : ["OK"], defaultId: 0, cancelId: 0,
+    }).then(({ response }) => {
+      if (response !== 1) return;
+      removeRecentDocument(recentOS, process.platform, listed);
+      applySettings({ recents: settings.recents.filter(file => file !== listed) });
+    });
     return false;
   } finally {
     if (prepared && !host.layout.has(prepared.documentId)) registry.remove(prepared.documentId);
@@ -1228,15 +1236,26 @@ async function saveText(text: string, forceDialog: boolean, documentId: Document
   }
 }
 
+const defaultAppTarget = () => ({ platform: process.platform, packaged: app.isPackaged, resources: process.resourcesPath, executable: process.execPath });
+async function defaultAppStatus(): Promise<boolean | null> {
+  const { queryDefaultMarkdownApp } = await import("./default-app.js");
+  return queryDefaultMarkdownApp(defaultAppTarget());
+}
 let defaultAppBusy = false;
 async function makeDefaultApp(): Promise<void> {
   if (defaultAppBusy) return;
   defaultAppBusy = true;
   try {
     const { setDefaultMarkdownApp } = await import("./default-app.js");
-    const message = await setDefaultMarkdownApp({ platform: process.platform, packaged: app.isPackaged, resources: process.resourcesPath, executable: process.execPath, openExternal: url => shell.openExternal(url) });
+    const message = await setDefaultMarkdownApp({ ...defaultAppTarget(), openExternal: url => shell.openExternal(url) });
     await dialog.showMessageBox({ type: "info", message });
-  } catch (error) { await dialog.showMessageBox({ type: "error", message: "Couldn’t change the default Markdown app.", detail: String(error) }); }
+  } catch (error) {
+    console.error("simplemd: default app change failed", error);
+    const byHand = process.platform === "darwin" ? "In Finder, select a .md file, choose Get Info, pick SimpleMD under Open With, then choose Change All."
+      : "Choose SimpleMD for Markdown files in your system’s default apps settings.";
+    await dialog.showMessageBox({ type: "error", message: "Couldn’t change the default Markdown app.",
+      detail: error instanceof Error && error.message.startsWith("Install SimpleMD") ? error.message : byHand });
+  }
   finally { defaultAppBusy = false; }
 }
 
@@ -1251,7 +1270,7 @@ async function duplicateFile(doc: DocumentSession): Promise<void> {
     const expected = await destinationState(target);
     await duplicateDocumentFile(target, doc.text, expected);
     await openCurrentFile(target, "edit", false, undefined, context(), true, opensInSource(target), { otherPane: false });
-  } catch (error) { await fileActionError(String(error)); }
+  } catch (error) { await showOperationError(context(), "Couldn’t duplicate the file.", error); }
 }
 async function sameOpenDocument(target: string, except?: DocumentId): Promise<boolean> {
   const canonical = await fs.promises.realpath(target).catch(() => target);
@@ -1283,12 +1302,20 @@ async function renameMove(doc: DocumentSession): Promise<void> {
     if (path.dirname(previous) !== path.dirname(target) && hasRelativeResources(doc.text)) {
       await dialog.showMessageBox(context().win, { type: "info", message: "Relative links and images may need updating in this folder." });
     }
-  } catch (error) { await fileActionError(`Couldn’t move the file. ${String(error)}`); }
+  } catch (error) { await showOperationError(context(), "Couldn’t move the file.", error); }
 }
 
 function openLink(href: string, intent: OpenIntent = "edit", newTab = false, current = currentSession(), host = context(), keyboard = false): Promise<boolean> {
   return openDocumentLink(href, intent, newTab, current, {
     external: url => shell.openExternal(url),
+    // Reveal only. A link never launches the file it names.
+    unsupported: (file, folder) => {
+      const definition = commandDefinition("reveal")!;
+      void dialog.showMessageBox(host.win, {
+        type: "info", message: folder ? "This link points to a folder." : "SimpleMD can’t open this kind of file.", detail: path.basename(file),
+        buttons: ["OK", process.platform === "darwin" ? definition.macLabel! : definition.label], defaultId: 0, cancelId: 0,
+      }).then(({ response }) => { if (response === 1) shell.showItemInFolder(file); });
+    },
     open: (file, intent, inPlace, id, location, logicalPath) => openFile(file, intent, inPlace, id, host, keyboard && location?.kind === "heading" ? { ...location, focus: true } : location, logicalPath),
   });
 }
@@ -1499,7 +1526,7 @@ async function retryExport(host: WindowContext, message: string, operation: () =
     catch (error) {
       if (host.win.isDestroyed() || quitting) return;
       const { response } = await dialog.showMessageBox(host.win, {
-        type: "error", message, detail: operationDetail(error),
+        type: "error", message, detail: fileErrorDetail(error, "write"),
         buttons: ["Try Again", "Cancel"], defaultId: 0, cancelId: 1,
       });
       if (response !== 0) return;
@@ -1533,12 +1560,12 @@ function trayMenu(): Electron.Menu {
   return Menu.buildFromTemplate([
     { label: "Settings…", click: () => runCommand("preferences") },
     { type: "separator" },
-    { label: "New Note", click: () => runCommand("new") },
+    { label: "New File", click: () => runCommand("new") },
     { label: "Open…", click: () => void openDialog() },
     { type: "separator" },
     {
       label: "Editing Mode",
-      submenu: [radio("Live Preview", "mode", "live"), radio("Split", "mode", "split"), radio("Source", "mode", "source")],
+      submenu: [radio("Live Preview", "mode", "live"), radio("Side by Side", "mode", "split"), radio("Source", "mode", "source")],
     },
     {
       label: "Appearance",
@@ -1549,7 +1576,13 @@ function trayMenu(): Electron.Menu {
       label: "Launch at Login",
       type: "checkbox",
       checked: settings.launchAtLogin,
-      click: (item) => { try { applySettingsFromUI({ launchAtLogin: item.checked }); } catch (error) { void dialog.showMessageBox({ type: "error", message: String(error) }); } },
+      click: (item) => {
+        try { applySettingsFromUI({ launchAtLogin: item.checked }); }
+        catch (error) {
+          console.error("simplemd: launch at login failed", error);
+          void dialog.showMessageBox({ type: "error", message: "Couldn’t change Launch at Login.", detail: "Check your system’s login items settings." });
+        }
+      },
     },
     { label: "Quit SimpleMD", click: () => app.quit() },
   ]);
@@ -1757,7 +1790,7 @@ function registerIpc(): void {
     if (typeof forceDialog !== "boolean" || typeof recreate !== "boolean") throw new TypeError("Expected save option.");
     const documentId = ipcDocument(id);
     return saveText(text, forceDialog, documentId, context(), recreate, true)
-      .catch(error => { throw new Error(operationDetail(error), { cause: error }); });
+      .catch(error => { throw new Error(fileErrorDetail(error, "write"), { cause: error }); });
   });
   handle("smd:accept-disk", async (value, id, automatic, revision) => {
     const doc = ipcSession(id);
@@ -1767,7 +1800,7 @@ function registerIpc(): void {
       const accepted = await runDocumentIo(doc, signal => doc.acceptDisk(change, automatic === true, expected, signal));
       if (accepted) updateRecovery(doc);
       return accepted;
-    } catch (error) { throw new Error(operationDetail(error), { cause: error }); }
+    } catch (error) { throw new Error(fileErrorDetail(error, "write"), { cause: error }); }
   });
   handle("smd:changes", async (id, revision) => {
     const doc = ipcSession(id);
@@ -1817,6 +1850,7 @@ function registerIpc(): void {
     }
     return doc.render(revisionId, () => proseCounts(doc.documentId, revisionId, text, range, mdx, selectedText));
   });
+  handle("smd:default-app-status", () => defaultAppStatus());
   // Writing commands use the current native menu for availability and dispatch.
   handle("smd:menu-commands", () => {
     const menu = Menu.getApplicationMenu();
@@ -2086,8 +2120,15 @@ const dispatchCli: CliDispatch = async (request, stdin, closed, signal) => {
     if (request.wait && !signal.aborted) return cliWaiters.add(doc.documentId, closed);
   });
 };
+let urlRefusalShown = false;
 function rejectedOpenUrl(error: unknown): void {
   console.error("simplemd: rejected open URL", error instanceof Error ? error.message : String(error));
+  // One at a time and then a pause, because a web page can fire this scheme in a loop.
+  if (urlRefusalShown || testProfile) return;
+  urlRefusalShown = true;
+  void app.whenReady()
+    .then(() => dialog.showMessageBox({ type: "info", message: "SimpleMD couldn’t open that link.", detail: "A simplemd link can only open a Markdown file that exists." }))
+    .finally(() => setTimeout(() => { urlRefusalShown = false; }, 10_000));
 }
 
 async function openUrl(target: Extract<OpenRequest, { kind: "url" }>): Promise<boolean> {
@@ -2212,6 +2253,7 @@ if (!app.requestSingleInstanceLock()) {
     settings.systemAccent = systemAccent();
     settingsWindow = createSettingsWindow({ here, config: configStore(), apply: applySettingsFromUI, login: actualLoginItem,
       defaultApp: makeDefaultApp,
+      isDefaultApp: defaultAppStatus,
       openConfig: () => documents.run(async () => {
         const file = configStore().file;
         // Config is deliberately opened as plain source, despite its extensionless name.
@@ -2220,7 +2262,14 @@ if (!app.requestSingleInstanceLock()) {
       }),
       revealConfig: () => shell.showItemInFolder(configStore().file),
     });
-    configStore().watch(value => applySettings(value, false));
+    let lastConfigProblem = "";
+    configStore().watch(value => {
+      applySettings(value, false);
+      // Whoever just saved a bad line hears about it without opening Settings.
+      const problem = configProblem(configStore().document.issues);
+      if (problem && problem !== lastConfigProblem) notify(problem);
+      lastConfigProblem = problem;
+    });
     nativeTheme.on("updated", () => applySettings({}, false));
     if (process.platform === "darwin") {
       const accentSubscription = systemPreferences.subscribeNotification("AppleColorPreferencesChangedNotification", () => { if (!quitting) applySettings({}, false); });
@@ -2276,7 +2325,7 @@ if (!app.requestSingleInstanceLock()) {
         if (!updateQuitting) return;
         updateQuitting = false;
         releaseQuitWindows();
-      }, refreshMenus, prepareQuit);
+      }, refreshMenus, prepareQuit, undefined, notify);
       void updates.check();
     });
     const drive = process.env.SMD_DRIVE;

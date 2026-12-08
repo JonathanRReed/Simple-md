@@ -9,6 +9,8 @@ import { isMarkdown } from "./files.js";
 
 export async function openDocumentLink(href: string, intent: OpenIntent, newTab: boolean, current: { path: string | null; logicalPath?: string; documentId: DocumentId }, actions: {
   external(url: string): Promise<unknown>;
+  /** The link names something real that SimpleMD cannot show. */
+  unsupported?(file: string, folder: boolean): void;
   open(file: string, intent: OpenIntent, inPlace: boolean, id: DocumentId, location?: DocumentLocation, logicalPath?: string): Promise<boolean>;
 }): Promise<boolean> {
   if (/^(https?:|mailto:)/i.test(href)) { await actions.external(href); return false; }
@@ -21,7 +23,13 @@ export async function openDocumentLink(href: string, intent: OpenIntent, newTab:
     if (route) return actions.open(route, intent, !newTab, current.documentId, linkLocation(resolved));
     const canonical = await containedLocalFile(resolved, urls);
     let target = fileURLToPath(resolved);
-    if (!isMarkdown(target) || !isMarkdown(canonical) || !(await stat(canonical)).isFile()) return false;
+    const info = await stat(canonical);
+    // LICENSE and Makefile are text. A dotfile such as .env is not opened from a link.
+    const text = (file: string) => isMarkdown(file) || !path.basename(file).includes(".");
+    if (!info.isFile() || !text(target) || !text(canonical)) {
+      actions.unsupported?.(canonical, info.isDirectory());
+      return !!actions.unsupported;
+    }
     const folder = path.dirname(current.path);
     if (urls.openedBaseUrl && isInsideFolder(folder, target)) {
       const opened = path.join(fileURLToPath(urls.openedBaseUrl), path.relative(folder, target));

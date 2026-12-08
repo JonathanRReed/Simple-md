@@ -5,6 +5,13 @@ export function opensInSource(file: string, wait = false, location?: DocumentLoc
   const name = file.split(/[\\/]/).pop() ?? file;
   return wait || location?.kind === "line" || name === "COMMIT_EDITMSG" || name.lastIndexOf(".") <= 0;
 }
+export function opensAsText(file: string): boolean {
+  return /\.(?:md|markdown|mdown|mkd|mdx|txt)$/i.test(file) || opensInSource(file);
+}
+/** Why a file that is not text cannot open. */
+export function refusedFile(file: string): string {
+  return `SimpleMD can’t open ${/\.[^.\\/]*$/.exec(file)?.[0] ?? "these"} files.`;
+}
 export function fileOpenIntent(file: string, wait = false, location?: DocumentLocation): OpenIntent {
   return opensInSource(file, wait, location) ? "edit" : "read";
 }

@@ -37,6 +37,8 @@ export interface Bridge {
   gitStatus(documentId: DocumentId): Promise<GitChangesStatus>;
   headChanges(documentId: DocumentId, enabled: boolean): Promise<GitChangesStatus>;
   onSettings(cb: (s: Settings) => void): void;
+  /** A line from the app, shown as a toast. Absent in test bridges. */
+  onNotice?(cb: (message: string) => void): void;
   onCommand(cb: (cmd: Command, documentId?: DocumentId) => void): void;
   onDiskChanged(cb: (change: DiskChange, documentId: DocumentId) => void): void;
   onFlushRequest(cb: (id: RequestId, documentId: DocumentId) => void): void;
@@ -73,6 +75,8 @@ export interface Bridge {
   openPath(p: string, intent?: "read" | "edit", inPlace?: boolean, documentId?: DocumentId, logicalPath?: string): Promise<boolean>;
   openLink(href: string, intent?: "read" | "edit", newTab?: boolean, documentId?: DocumentId, keyboard?: boolean): Promise<boolean>;
   setSettings(patch: Partial<Settings>): Promise<void>;
+  /** Whether Markdown files already open here, or null when this copy cannot tell. Absent in test bridges. */
+  defaultAppStatus?(): Promise<boolean | null>;
   command(cmd: Command, documentId?: DocumentId): void;
   hide(): void;
   pathForFile(f: File): string;

@@ -145,3 +145,21 @@ test("opening a project link uses current roots even within the render cache lif
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test.skipIf(process.platform === "win32")("a link to something that is not a note says so, and LICENSE opens", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "smd-link-kind-")));
+  const opened: string[] = [], refused: unknown[][] = [];
+  try {
+    await fs.mkdir(path.join(root, "assets"));
+    for (const name of ["LICENSE", "data.json", ".env"]) await fs.writeFile(path.join(root, name), "x");
+    const doc = { path: path.join(root, "post.md"), documentId: makeDocumentId(7) };
+    const follow = (href: string) => openDocumentLink(href, "read", false, doc, {
+      external: async () => {}, open: async file => { opened.push(file); return true; },
+      unsupported: (file, folder) => { refused.push([file, folder]); },
+    });
+    for (const href of ["LICENSE", "data.json", ".env", "assets/"]) expect(await follow(href)).toBe(true);
+    expect(await follow("missing.md")).toBe(false);
+    expect(opened).toEqual([path.join(root, "LICENSE")]);
+    expect(refused).toEqual([[path.join(root, "data.json"), false], [path.join(root, ".env"), false], [path.join(root, "assets"), true]]);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});

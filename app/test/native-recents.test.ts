@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { isolatedRecents, recentFiles, jumpList, clearNativeRecents } from "../src/main/recents";
+import { isolatedRecents, recentFiles, jumpList, clearNativeRecents, removeRecentDocument } from "../src/main/recents";
 
 test("recents add, deduplicate, respect OS removals and clear", () => {
   const os = isolatedRecents();
@@ -32,4 +32,11 @@ test("Clear Menu never invokes Windows global history clearing", () => {
   expect(cleared).toBe(0);
   clearNativeRecents(os, "darwin");
   expect(cleared).toBe(1);
+});
+
+test("removing one missing file keeps the other macOS recents in order", () => {
+  const os = isolatedRecents();
+  for (const file of ["/c.md", "/gone.md", "/a.md"]) os.addRecentDocument(file);
+  removeRecentDocument(os, "darwin", "/gone.md");
+  expect(recentFiles(os, "darwin", [])).toEqual(["/a.md", "/c.md"]);
 });

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { clampSidebarWidth, configDefaults } from "../src/shared/config-schema";
-import { parseConfig, serializeConfig, validateUserPatch } from "../src/shared/config";
+import { configProblem, parseConfig, serializeConfig, validateUserPatch } from "../src/shared/config";
 import { ConfigStore, configPath } from "../src/main/config-store";
 import { sanitizeSettings } from "../src/main/settings-store";
 
@@ -19,7 +19,7 @@ test("tab settings round trip and sidebar width clamps at every config boundary"
     expect(sanitizeSettings({ sidebarWidth: input! }).sidebarWidth).toBe(expected!);
   }
   expect(clampSidebarWidth(NaN)).toBe(180);
-  expect(parseConfig("tab-style = tree\nsidebar-width = Infinity\nsidebar-collapsed = yes").issues).toHaveLength(3);
+  expect(parseConfig("tab-style = tree\nsidebar-width = Infinity\nsidebar-collapsed = maybe").issues).toHaveLength(3);
   expect(() => validateUserPatch({ sidebarWidth: Infinity })).toThrow();
   expect(() => validateUserPatch({ tabStyle: "tree" })).toThrow();
 });
@@ -33,11 +33,25 @@ test("config preserves comments, unknown lines, order, quotes and CRLF", () => {
   expect(parseConfig(serializeConfig("", configDefaults)).settings).toEqual(configDefaults);
 });
 test("invalid config values report their lines and use defaults", () => {
-  const parsed = parseConfig('autosave = yes\nreading-font-size = 0\nreading-line-height = Infinity\ntheme-light = github-dark\nreading-font-family = "bad\\nfont"\nmissing delimiter\nmode = "unclosed\n');
+  const parsed = parseConfig('autosave = maybe\nreading-font-size = 0\nreading-line-height = Infinity\ntheme-light = github-dark\nreading-font-family = "bad\\nfont"\nmissing delimiter\nmode = "unclosed\n');
   expect(parsed.issues.map(issue => issue.line)).toEqual([1, 2, 3, 4, 5, 6, 7]);
   expect(parsed.settings).toEqual(configDefaults);
   expect(() => validateUserPatch({ contentWidth: -1 })).toThrow();
   expect(() => validateUserPatch({ recents: [] })).toThrow();
+});
+test("the config takes the words people type and says what a bad line needs", () => {
+  const parsed = parseConfig("vim = On\nautosave = no\nappearance = Dark\n");
+  expect(parsed.issues).toEqual([]);
+  expect(parsed.settings).toMatchObject({ vim: true, autosave: false, theme: "dark" });
+  expect(parseConfig("vim = maybe\nappearance = dim\nreading-font-size = 99\nfont-size = 12\ntheme = dark\nspelcheck = true").issues.map(issue => issue.message)).toEqual([
+    "vim must be true or false.",
+    "appearance must be system, light or dark.",
+    "reading-font-size must be a number from 10 to 40.",
+    "Unknown key: font-size. Did you mean reading-font-size?",
+    "Unknown key: theme. Did you mean appearance?",
+    "Unknown key: spelcheck. Did you mean spellcheck?",
+  ]);
+  expect(configProblem(parseConfig("a = 1\nvim = maybe").issues)).toBe("2 problems in the config. Line 1: Unknown key: a.");
 });
 test("paths respect XDG, Windows app data and isolated test profiles", () => {
   const input = { home: "/home/me", appData: "/app-data", env: {} };

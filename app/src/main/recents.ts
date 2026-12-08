@@ -43,6 +43,14 @@ export function jumpList(executable: string, appPath?: string, files: string[] =
   ];
 }
 
+/** macOS keeps its own list, which only clears as a whole. Windows follows the list in settings. */
+export function removeRecentDocument(os: RecentOS, platform: string, file: string): void {
+  if (platform !== "darwin") return;
+  const files = os.getRecentDocuments().filter(other => other !== file);
+  os.clearRecentDocuments();
+  for (const other of files.reverse()) os.addRecentDocument(other);
+}
+
 export function moveRecentDocument(os: RecentOS, platform: string, previous: string, target: string): void {
   if (platform === "darwin") {
     const files = [...new Set(os.getRecentDocuments().map(file => file === previous ? target : file))];

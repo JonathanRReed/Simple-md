@@ -223,7 +223,7 @@ assert(document.querySelector('#preview').textContent === 'revision 4', 'coalesc
 window.simplemd.renderBlocks = async () => {throw new Error('worker stopped')};
 await replaceText('recoverable render error');
 await wait(180);
-assert(document.querySelector('#toast').textContent === "Couldn't render this preview.", 'current render failures produce visible feedback');
+assert(document.querySelector('#toast').textContent === "Couldn’t render this preview. Switch to Source to keep working.", 'current render failures produce visible feedback');
 window.simplemd.renderBlocks = defaultRender;
 await window.simplemd.setSettings({mode:'source'});
 

@@ -8,8 +8,10 @@
   --radius-panel: 12px;
   --radius-pill: 999px;
   --chrome-radius: var(--radius);
-  /* The width of the trailing toolbar: four modes, layout and Aa. */
-  --tools-width: 182px;
+  /* The trailing toolbar: four modes, layout and Aa; or one mode menu, layout and Aa. */
+  --tools-full: 182px;
+  --tools-compact: 104px;
+  --tools-narrow: 70px;
   --bg: light-dark(var(--light-background, #fbf7ee), var(--dark-background, #0a1219));
   --fg: light-dark(var(--light-foreground, #1a2432), var(--dark-foreground, #f6efe1));
   --muted: light-dark(var(--light-muted, #4b5364), var(--dark-muted, #cdbd9c));
@@ -589,6 +591,11 @@ details.frontmatter pre {
   margin: 8px 0 0;
   font: 0.8rem var(--mono);
   white-space: pre-wrap;
+}
+.diagram-error details {
+  margin-block-start: 6px;
+  color: var(--muted);
+  font-family: var(--sans);
 }
 
 /* ───────── editor ───────── */
@@ -1247,7 +1254,10 @@ body[data-tab-style="sidebar"] .tab[data-pane]:not([data-pane=""]) .tab-pane { d
 .welcome-recents span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .welcome-recents .welcome-parent { flex: 0 1000 auto; color: var(--muted); font-size: 12px; }
 .welcome-note { color: var(--muted); font: 12px var(--sans); }
-.welcome-default { border: 0; padding: 4px; background: none; color: var(--link); font: 12px var(--sans); text-decoration: underline; text-underline-offset: 2px; }
+.welcome-offer:not([hidden]) { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 12px; }
+.welcome-offer button { border: 0; padding: 4px; background: none; color: var(--link); font: 12px var(--sans); }
+.welcome-default { text-decoration: underline; text-underline-offset: 2px; }
+.welcome-offer .welcome-dismiss { color: var(--muted); }
 #stage:not([data-panes="0"]) #welcome { display: none; }
 body.print .pane-toolbar, body.print .pane-status, body.print #tabs, body.print #sidebar-divider, body.print #welcome { display: none !important; }
 body.print #workspace { display: block; }
@@ -1373,20 +1383,18 @@ body[data-zen="true"] #tab-search, body[data-tab-style="sidebar"][data-sidebar-c
 /* The active pane owns the one window toolbar; split headers contain filenames only. */
 .tb-title { position: absolute; inset-inline: 130px calc(var(--tools-width) + 36px); max-width: none; }
 .pane-controls { position: fixed; z-index: 5; top: 3px; inset-inline-end: 9px; height: 28px; gap: 2px; color: var(--muted); }
-body[data-nav-back] { --tools-width: 212px; }
+/* Room kept for the toolbar, which the tab strip and title stay clear of. */
+body { --tools-width: var(--tools-full); }
+body[data-nav-back] { --tools-full: 212px; --tools-compact: 134px; --tools-narrow: 100px; }
 .document-pane[data-active="false"] .pane-controls { display: none; }
 .pane-controls svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.pane-controls .seg { display: flex; gap: 2px; border: 0; padding: 0; background: transparent; box-shadow: none; order: 1; }
+.pane-controls .seg { display: flex; gap: 2px; border: 0; padding: 0; background: transparent; box-shadow: none; }
 .pane-controls :is(.seg button, .layout-menu summary, .reader-options summary, [data-element="nav-back"]) { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--chrome-radius); background: transparent; color: var(--muted); box-shadow: none; list-style: none; cursor: default; font: 12px var(--sans); }
 .pane-controls :is(.seg button, .layout-menu summary, .reader-options summary, [data-element="nav-back"]):hover { background: var(--chrome-hover); color: var(--fg); }
 .pane-controls :is(.layout-menu, .reader-options)[open] > summary { background: var(--chrome-fill); color: var(--fg); }
 .pane-controls .seg button[aria-pressed="true"] { background: var(--chrome-fill); color: var(--fg); outline: 2px solid var(--chrome-outline); outline-offset: -2px; }
 .pane-controls :is(button, summary):focus-visible { outline: 2px solid var(--system-accent); outline-offset: -2px; }
-.pane-controls .mode-compact { order: 1; }
-.pane-controls .layout-menu { order: 2; }
-.pane-controls .reader-options { order: 3; }
 .pane-controls .reader-options summary { width: 32px; }
-.pane-controls [data-element="nav-back"] { order: 0; }
 .layout-menu { position: relative; }
 .layout-menu summary::-webkit-details-marker { display: none; }
 .layout-controls { position: absolute; z-index: 10; top: 31px; inset-inline-end: 0; display: flex; flex-direction: column; width: 232px; padding: 4px; background: var(--bg); border: 1px solid var(--rule); border-radius: var(--radius); box-shadow: 0 6px 24px #0002; }
@@ -1413,16 +1421,17 @@ body[data-zen="true"][data-chrome-revealed="true"] .pane-controls { visibility: 
 @media (forced-colors: active) { .pane-controls button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }
 @media (prefers-contrast: more) { .pane-controls button[aria-pressed="true"] { outline: 1px solid var(--fg); outline-offset: -1px; } }
 
-@media (max-width: 600px) {
-  :root, body[data-nav-back] { --tools-width: 104px; }
-  .pane-controls .seg, .pane-controls [data-element="nav-back"] { display: none; }
+/* The room shrinks with the window before the controls change, so widening a window never takes width from the tabs. */
+@media (max-width: 679px) {
+  body { --tools-width: clamp(var(--tools-compact), calc(100vw - 680px + var(--tools-full)), var(--tools-full)); }
+  .pane-controls .seg { display: none; }
   .mode-compact:not(:has(> select[hidden])) { display: block; }
   /* A tab never outgrows the strip, so the selected name keeps both ends. */
   body[data-tab-style="top"] .tab-scroll .tab { max-width: min(225px, 100%); }
 }
 /* The narrowest windows give Aa's room to the tabs. Settings still has the text size. */
-@media (max-width: 480px) {
-  :root, body[data-nav-back] { --tools-width: 70px; }
+@media (max-width: 514px) {
+  body { --tools-width: clamp(var(--tools-narrow), calc(100vw - 515px + var(--tools-compact)), var(--tools-compact)); }
   .pane-controls .reader-options { display: none; }
 }
 

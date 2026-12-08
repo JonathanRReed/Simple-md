@@ -21,16 +21,36 @@ export function defaultAppMessage(results: DefaultAppResult[]): string {
   return [set.length ? `SimpleMD is the default for ${set.map(ext => `.${ext}`).join(", ")}.` : "",
     failed.length ? `macOS did not change: ${failed.map(result => result.type).join(", ")}.` : ""].filter(Boolean).join(" ");
 }
-export async function setDefaultMarkdownApp(options: { platform: NodeJS.Platform; packaged: boolean; resources: string; executable: string; openExternal(url: string): Promise<void> }, runHelper: (file: string, args: string[], options: { timeout: number; maxBuffer: number; killSignal: "SIGKILL" }) => Promise<{ stdout: string }> = run): Promise<string> {
+interface Installed { platform: NodeJS.Platform; packaged: boolean; resources: string; executable: string }
+type RunHelper = (file: string, args: string[], options: { timeout: number; maxBuffer: number; killSignal: "SIGKILL" }) => Promise<{ stdout: string }>;
+const macHelper = (options: Installed) => ({ file: path.join(options.resources, "native/simplemd-default-app"), application: path.resolve(options.executable, "../../..") });
+
+/** Whether Markdown files already open here. Null when this copy cannot tell, or cannot become the default. */
+export async function queryDefaultMarkdownApp(options: Installed, runHelper: RunHelper = run): Promise<boolean | null> {
+  if (!options.packaged) return null;
+  // Windows has no supported way to read the choice, so the offer stands until someone hides it.
+  if (options.platform === "win32") return false;
+  const limits = { timeout: 5000, maxBuffer: 64 * 1024, killSignal: "SIGKILL" } as const;
+  try {
+    if (options.platform === "darwin") {
+      const { file, application } = macHelper(options);
+      const { stdout } = await runHelper(file, ["--query", application], limits);
+      return parseDefaultAppResults(stdout).some(result => result.success && result.extensions.includes("md"));
+    }
+    const { stdout } = await runHelper("xdg-mime", ["query", "default", "text/markdown"], limits);
+    return stdout.trim() === "simplemd.desktop";
+  } catch { return null; }
+}
+
+export async function setDefaultMarkdownApp(options: Installed & { openExternal(url: string): Promise<void> }, runHelper: RunHelper = run): Promise<string> {
   if (options.platform === "win32") {
     await options.openExternal("ms-settings:defaultapps");
     return "Choose SimpleMD for .md, .markdown and .mdx in Default apps.";
   }
   if (options.platform === "darwin") {
     if (!options.packaged) throw new Error("Install SimpleMD in Applications before making it the default app.");
-    const helper = path.join(options.resources, "native/simplemd-default-app");
-    const application = path.resolve(options.executable, "../../..");
-    const { stdout } = await runHelper(helper, ["--set", application], { timeout: 10_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 });
+    const { file, application } = macHelper(options);
+    const { stdout } = await runHelper(file, ["--set", application], { timeout: 10_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 });
     return defaultAppMessage(parseDefaultAppResults(stdout));
   }
   const folders = [process.env.XDG_DATA_HOME || path.join(process.env.HOME ?? "", ".local/share"), ...(process.env.XDG_DATA_DIRS || "/usr/local/share:/usr/share").split(":")];
