@@ -1,12 +1,14 @@
 import fs from "node:fs";
 import { moveDocumentFile } from "./file-actions.js";
 import { FirstAutosave } from "../shared/first-autosave.js";
+import { MAX_EDIT_CHANGES } from "../shared/document-edit.js";
+import { isDocumentText } from "./ipc-input.js";
 import type { ChangeBaseline, GitChangesStatus } from "../shared/change-highlights.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { makeRevisionId, type DiskChange, type DocumentId, type OpenIntent, type RevisionId, type SaveResult } from "../shared/types.js";
 import { DocumentQueue } from "./lifecycle.js";
-import { ENCODING_NOTICE, FileChangedDuringReadError, FileConflictError, documentPermissions, fileSignature, needsFilePolling, readDocument, readDiskText, unchangedSince, watchDocument, writeAtomic, type DocumentWatcher } from "./files.js";
+import { ENCODING_NOTICE, MAX_DOCUMENT_BYTES, FileChangedDuringReadError, FileConflictError, documentPermissions, fileSignature, needsFilePolling, readDocument, readDiskText, unchangedSince, watchDocument, writeAtomic, type DocumentWatcher } from "./files.js";
 
 const missing = (error: unknown): boolean => error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR"].includes(String(error.code));
 const exists = (file: string): Promise<boolean> => fs.promises.stat(file).then(() => true, () => false);
@@ -149,6 +151,27 @@ export class DocumentSession {
     this.revisionId = revisionId;
     this.dirty = !!this.unavailableReason || text !== (this.diskText ?? "");
     return true;
+  }
+
+  editDelta(value: unknown, revisionId: RevisionId, deliberate = false): boolean {
+    if (this.disposed || revisionId !== this.revisionId + 1 ||
+        !value || typeof value !== "object" || !("baseRevision" in value) || value.baseRevision !== this.revisionId ||
+        !("baseLength" in value) || value.baseLength !== this.text.length ||
+        !("changes" in value) || !Array.isArray(value.changes) || !value.changes.length || value.changes.length > MAX_EDIT_CHANGES) return false;
+
+    let text = "", cursor = 0;
+    for (const change of value.changes as unknown[]) {
+      if (!change || typeof change !== "object" || !("from" in change) || !("to" in change) || !("insert" in change)) return false;
+      const { from, to, insert } = change;
+      if (typeof from !== "number" || !Number.isSafeInteger(from) || from < cursor ||
+          typeof to !== "number" || !Number.isSafeInteger(to) || to < from || to > this.text.length ||
+          typeof insert !== "string" || text.length + from - cursor + insert.length > MAX_DOCUMENT_BYTES) return false;
+      text += this.text.slice(cursor, from) + insert;
+      cursor = to;
+    }
+    if (text.length + this.text.length - cursor > MAX_DOCUMENT_BYTES) return false;
+    text += this.text.slice(cursor);
+    return isDocumentText(text) && this.edit(text, revisionId, deliberate);
   }
 
   isCurrent(revisionId: RevisionId): boolean { return !this.disposed && revisionId === this.revisionId; }

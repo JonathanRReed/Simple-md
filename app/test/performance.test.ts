@@ -86,14 +86,17 @@ describe("performance gate receipts", () => {
     // Renderer markers reach main late. Their own wall-clock stamp says when they happened.
     const fromRenderer = (name: string, happenedAt: number, receivedAt: number) => marker(name, receivedAt, { path: "/note.md", rendererEpochMs: epoch + happenedAt, receiverEpochMs: epoch + receivedAt });
     const events = [
-      marker("main-bundle-loaded", 90), marker("launch-prefetch", 91, { path: "/note.md" }), marker("worker-dispatch", 92, { requestId: 1 }),
+      marker("main-bundle-loaded", 90), marker("launch-read-start", 90, { path: "/note.md" }), marker("launch-read-end", 91, { path: "/note.md" }),
+      marker("launch-prefetch", 91, { path: "/note.md" }), marker("worker-dispatch", 92, { requestId: 1 }),
       marker("app-ready", 140), marker("window-created", 215), marker("renderer-ready", 285),
+      marker("read-start", 286), marker("read-end", 286),
       fromRenderer("renderer-receive", 291, 300), fromRenderer("renderer-mount", 293, 301), fromRenderer("first-readable", 309, 309), fromRenderer("fully-highlighted", 318, 320), fromRenderer("editor-preload", 330, 331),
       marker("worker-dispatch", 310, { requestId: 2 }),
     ];
     expect(coldStages(events)).toEqual({
       launchPrefetchMs: 91, firstWorkerDispatchMs: 92, appReadyMs: 140, windowCreatedMs: 215, rendererReadyMs: 285, rendererReceiveMs: 291, firstReadableMs: 309, fullyHighlightedMs: 318,
       rendererIdleWaitMs: 6, renderDispatchedBeforeWindow: true, editorPreloadAfterReadableMs: 21,
+      synchronousPrefetchReadMs: 1, openReadMs: 0, diskRenderCacheReadMs: null,
     });
     // A launch that started its render after the window, as every launch did before, says so.
     const late = events.filter(event => event.data.marker !== "launch-prefetch" && event.data.requestId !== 1);

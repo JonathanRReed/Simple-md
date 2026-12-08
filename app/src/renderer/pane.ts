@@ -12,8 +12,11 @@ import { focusReader, readerFocus } from "./reader-focus.js";
 import { isMdxDocument } from "../shared/open-policy.js";
 import { fileLabels, tabLabel } from "../shared/tab-labels.js";
 import { FirstAutosave } from "../shared/first-autosave.js";
+import type { TextChange } from "../shared/document-edit.js";
+import { publishEdit } from "./edit-sync.js";
 import { showConflictComparison } from "./conflict-comparison.js";
 import { changeTarget, holdReadingPosition } from "./reading-anchor.js";
+import { readTabBlocks } from "./read-tab.js";
 import { containRenderedTables, renderedTableTSV } from "./table-scroll.js";
 import { renderedHeadings } from "./outline-model.js";
 import type { createOutlineRail } from "./outline-rail.js";
@@ -75,6 +78,7 @@ interface DocumentState {
   pendingReloads?: string[];
   saveFailure?: { message: string; count: number; retryAt: number };
   saveQueue: Promise<void>;
+  editSync?: Promise<boolean>;
   revisionId: RevisionId;
   mdx?: MdxResult;
   lastGoodBlocks: RenderedBlock[] | null;
@@ -86,6 +90,9 @@ export interface DormantDocument {
   mode: EditMode;
   anchors: Partial<Record<ViewMode, SourceAnchor>>;
   readBlocks: RenderedBlock[];
+  readComplete: boolean;
+  readPath: string | null;
+  readRevision: RevisionId;
   back: NavigationEntry[];
   forward: NavigationEntry[];
   disk?: DiskChange;
@@ -259,12 +266,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   let layoutFrame = 0;
   const modeKey = (): ViewMode => pane.view === "read" ? "read" : pane.mode;
   const visibleAnchor = (): SourceAnchor => disposed ? suspendedAnchor : pane.view === "read" ? blockAnchor(docEl, readScroll) : pane.editor?.sourceAnchor() ?? syncAnchor;
+  const restoreRenderedAnchor = (article: HTMLElement, scroller: HTMLElement, anchor: SourceAnchor) =>
+    restoreBlockAnchor(article, scroller, anchor, blockEls.get(article));
   function resyncPreview(): void {
     cancelAnimationFrame(layoutFrame);
     layoutFrame = requestAnimationFrame(() => {
       if (disposed) return;
-      if (pane.view === "read" && readRestoreAnchor) restoreBlockAnchor(docEl, readScroll, readRestoreAnchor);
-      else if (pane.view === "edit" && pane.mode === "split") restoreBlockAnchor(previewEl, previewScroll, syncAnchor);
+      if (pane.view === "read" && readRestoreAnchor) restoreRenderedAnchor(docEl, readScroll, readRestoreAnchor);
+      else if (pane.view === "edit" && pane.mode === "split") restoreRenderedAnchor(previewEl, previewScroll, syncAnchor);
     });
   }
   const layoutObserver = new ResizeObserver(resyncPreview);
@@ -372,15 +381,27 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     finally { clearTimeout(timer); }
   }
 
-  function changedText(text: string, acceptedRevision?: RevisionId): void {
+  function changedText(text: string, acceptedRevision?: RevisionId, changes?: readonly TextChange[]): void {
     if (pane.view === "read" && text !== doc.savedText) doc.firstAutosave.confirm();
-    doc.revisionId = acceptedRevision ?? makeRevisionId(doc.revisionId + 1);
+    const state = doc, id = pane.documentId, baseRevision = state.revisionId;
+    const revision = acceptedRevision ?? makeRevisionId(baseRevision + 1);
+    doc.revisionId = revision;
     root.dataset.revisionId = String(doc.revisionId);
-    if (acceptedRevision === undefined) simplemd.edit(text, pane.documentId, doc.revisionId);
+    state.editSync = acceptedRevision === undefined
+      ? publishEdit(change => simplemd.edit(change, id, revision), text, baseRevision, changes, () => state.revisionId === revision)
+      : undefined;
     visibleRevision = undefined;
     visibleSince = undefined;
     invalidateExport();
     if (highlights.kind) scheduleChanges();
+  }
+
+  async function settledEdits(state: DocumentState): Promise<boolean> {
+    for (let pending = state.editSync; pending; pending = state.editSync) {
+      const accepted = await pending;
+      if (pending === state.editSync) return accepted;
+    }
+    return true;
   }
 
   let transitioning = false;
@@ -744,6 +765,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           targetPane.readPending = null;
           const top = request.keepScroll ? readScroll.scrollTop : undefined;
           try {
+            if (!await settledEdits(state) || request.revisionId !== state.revisionId || disposed) continue;
             const result = await simplemd.renderBlocks(state.readOnlyReason === ENCODING_NOTICE ? undefined : request.text, request.id, request.revisionId);
             if (request.seq !== targetPane.readRenderSeq || disposed || request.id !== activeDocumentId() || request.revisionId !== state.revisionId) continue;
             // Keep the passage under the top edge where it is, even when text above it changed.
@@ -751,7 +773,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
             mountBlocks(docEl, acceptRender(result, request.text));
             targetPane.mountedReadText = request.text;
             updateVisibleDwell();
-            if (readRestoreAnchor) restoreBlockAnchor(docEl, readScroll, readRestoreAnchor);
+            if (readRestoreAnchor) restoreRenderedAnchor(docEl, readScroll, readRestoreAnchor);
             else if (!hold?.() && top !== undefined) readScroll.scrollTop = top;
             updateHint();
             if (!root.dataset.renderComplete) finishRead(request.id);
@@ -783,6 +805,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           try {
             const source = targetPane.editor.getText();
             const started = performance.now();
+            if (!await settledEdits(state) || revisionId !== state.revisionId || disposed) continue;
             const input = state.readOnlyReason === ENCODING_NOTICE ? undefined : source;
             if (pane.mode !== "split") {
               const result = await simplemd.mdxRanges(input, id, revisionId);
@@ -819,7 +842,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (text.length > PROSE_COUNT_MAX_CHARS) return null;
     return { key: `${pane.documentId}:${doc.revisionId}:${isMdx()}`, text, mdx: isMdx(), selection: pane.view === "edit" ? pane.editor?.sourceSelection() : undefined,
       selectedText: pane.view === "read" ? selectedReadProse(docEl, window.getSelection()) : undefined };
-  }, source => simplemd.proseCounts(source.text, source.selection, source.mdx, pane.documentId, doc.revisionId, source.selectedText));
+  }, async source => {
+    const state = doc, id = pane.documentId, revision = state.revisionId;
+    if (!await settledEdits(state) || state !== doc || revision !== state.revisionId || disposed) return null;
+    return simplemd.proseCounts(source.text, source.selection, source.mdx, id, revision, source.selectedText);
+  });
   const linkDestination = $("link-destination");
   const linkSelector = "a[href], .cm-link[data-href]";
   let hoveredLink: Element | null = null;
@@ -966,18 +993,18 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   function setDirty(next: boolean): void {
     if (next === doc.dirty) return;
     doc.dirty = next;
-    simplemd.setDirty(doc.dirty, pane.documentId);
+    simplemd.setDirty(doc.dirty, pane.documentId, doc.revisionId);
     dirtyEl.hidden = !doc.dirty;
     options.changed();
   }
 
-  function editorChanged(text: string): void {
+  function editorChanged(text: string, changes?: readonly TextChange[]): void {
     if (disposed || text === doc.readText) return;
     for (const rail of outlines.values()) rail.release();
     if (text !== doc.savedText && text === doc.reloadOriginal) doc.autosaveHeld = true;
     if (text === doc.savedText) doc.autosaveHeld = false;
     doc.firstAutosave.edit(text);
-    changedText(text);
+    changedText(text, undefined, changes);
     doc.readText = text;
     updateHint();
     if (pane.view === "read") void renderRead(text, true);
@@ -999,7 +1026,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         isMdx,
         snapshot: retainedEditor,
         mdx: doc.mdx,
-        parseMdx: source => simplemd.mdxRanges(source, id, doc.revisionId),
+        parseMdx: async source => {
+          const state = doc, revision = doc.revisionId;
+          if (!await settledEdits(state) || state !== doc || revision !== doc.revisionId || disposed) return null;
+          return simplemd.mdxRanges(source, id, revision);
+        },
         onBlockError: () => toast("Couldn’t check the MDX for this edit."),
         mode: pane.mode,
         vim: settings.vim,
@@ -1012,6 +1043,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
             if (id !== pane.documentId) throw new Error("This document has been replaced.");
             for (;;) {
               if (disposed || id !== pane.documentId) throw new Error("This document has been replaced.");
+              if (!await settledEdits(doc) || disposed || id !== pane.documentId) throw new Error("This document has been replaced.");
               const revision = doc.revisionId;
               try { return await simplemd.renderFragment(text, id, revision); }
               catch (error) {
@@ -1026,7 +1058,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           documentId: id,
           openLink: (href) => void navigateLink(href),
         },
-        onChange(text) { if (owner === pane) editorChanged(text); },
+        onChange(text, changes) { if (owner === pane) editorChanged(text, changes); },
         onSelectionChange: updateHint,
         onLiveFallback(off) { if (off) toast("This file is large, so Live Preview is off to keep typing fast."); },
         onOutlineChange: () => { if (pane.mode === "live") scheduleOutlines(180); },
@@ -1115,7 +1147,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     await renderRead(doc.readText, false);
     if (pane !== owner || id !== pane.documentId || pane.view !== "read") return;
     readRestoreAnchor = anchor.kind === "start" ? undefined : anchor;
-    restoreBlockAnchor(docEl, readScroll, anchor);
+    restoreRenderedAnchor(docEl, readScroll, anchor);
     if (settings.autosave) void saveNow(false, true);
   }
 
@@ -1184,7 +1216,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     pane.mode = mode;
     retainedEditor = retained?.editor;
     anchors = retained?.anchors ?? (reopened ? { read: reopened } : {});
-    retainedReadBlocks = retained?.readBlocks ?? [];
+    const cachedRead = retained && retained.readPath === doc.meta.path && retained.readRevision === doc.revisionId;
+    retainedReadBlocks = cachedRead ? retained.readBlocks : [];
     if (navigationAnchor) anchors.read = anchors[mode] = navigationAnchor;
     if (!retained) {
       doc.readOnlyReason = payload.readOnlyReason;
@@ -1214,28 +1247,31 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     docEl.hidden = false;
     mountBlocks(previewEl, []);
     const sourceEdit = (retained ? retained.view === "edit" : payload.intent === "edit") && !isReadOnly();
-    // The blocks kept for a returning tab stand in until its render arrives. They are forced visible
-    // below, which lays them out without their margins, and the reading position was measured with
-    // the margins. So they take keys of their own and the render replaces them instead of keeping them.
-    const standIns = retained?.readBlocks.length ? retained.readBlocks.map(block => ({ ...block, key: `dormant:${block.key}` })) : undefined;
-    mountBlocks(docEl, sourceEdit ? [] : doc.lastGoodBlocks ?? standIns ?? payload.blocks);
-    pane.mountedReadText = sourceEdit || retained ? null : payload.text;
+    const completeRead = cachedRead && retained.readComplete;
+    if (completeRead) doc.lastGoodBlocks = retainedReadBlocks;
+    mountBlocks(docEl, sourceEdit ? [] : retained ? retainedReadBlocks : doc.lastGoodBlocks ?? payload.blocks);
+    pane.mountedReadText = sourceEdit || retained && !completeRead ? null : doc.readText;
     readScroll.scrollTop = 0;
     pane.view = sourceEdit ? "edit" : "read";
     updateChrome();
     const readAnchor = navigationAnchor ?? anchors.read;
-    if (retained && !sourceEdit) for (const block of docEl.children) {
-      if (block instanceof HTMLElement) block.style.contentVisibility = "visible";
-    }
     if (!sourceEdit && readAnchor) {
       readRestoreAnchor = readAnchor.kind === "start" ? undefined : readAnchor;
-      restoreBlockAnchor(docEl, readScroll, readAnchor);
+      if (retained && readRestoreAnchor) {
+        // Give the retained passage real metrics without changing the block's formatting context.
+        for (const node of docEl.querySelectorAll<HTMLElement>(":scope > .block")) {
+          const near = readAnchor.kind === "end" ? node === docEl.lastElementChild
+            : readAnchor.kind === "line" && Number(node.dataset.sourceEnd) >= readAnchor.line - 12 && Number(node.dataset.sourceStart) <= readAnchor.line + 12;
+          if (near) node.classList.add("restore-metrics");
+        }
+      }
+      restoreRenderedAnchor(docEl, readScroll, readAnchor);
     }
     if (sourceEdit) {
       await showEdit(true, retained || !payload.blocks.length ? undefined : payload.blocks);
       if (disposed || pane !== owner || id !== pane.documentId) return;
     }
-    const pendingRead = retained && !sourceEdit && !doc.lastGoodBlocks;
+    const pendingRead = retained && !sourceEdit && !completeRead;
     const current = () => !disposed && pane === owner && id === pane.documentId;
     if (!current()) return;
     const revision = doc.revisionId;
@@ -1250,10 +1286,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       root.dataset.firstReadable = displayPath;
       simplemd.perfMarker(id, "first-readable");
     };
-    if (pendingRead) void renderRead(doc.readText, false).then(() => {
+    if (pendingRead) void renderRead(doc.readText, true).then(() => {
       if (!current()) return;
       resyncPreview();
       void checkReadable();
+    });
+    if (retained && !sourceEdit) requestAnimationFrame(() => {
+      if (!current()) return;
+      for (const node of docEl.querySelectorAll(".restore-metrics")) node.classList.remove("restore-metrics");
     });
     simplemd.perfMarker(id, "renderer-mount");
     setTimeout(() => {
@@ -1270,7 +1310,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       }
     });
     if (navigationAnchor) {
-      if (pane.view === "read") { readRestoreAnchor = navigationAnchor.kind === "start" ? undefined : navigationAnchor; restoreBlockAnchor(docEl, readScroll, navigationAnchor); }
+      if (pane.view === "read") { readRestoreAnchor = navigationAnchor.kind === "start" ? undefined : navigationAnchor; restoreRenderedAnchor(docEl, readScroll, navigationAnchor); }
       else pane.editor?.restoreAnchor(navigationAnchor);
       syncAnchor = navigationAnchor;
       resyncPreview();
@@ -1324,7 +1364,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     }
     doc.savedText = result.text;
     doc.dirty = currentText() !== doc.savedText;
-    simplemd.setDirty(doc.dirty, pane.documentId);
+    simplemd.setDirty(doc.dirty, pane.documentId, doc.revisionId);
     updateChrome();
     scheduleAutosave();
   }
@@ -1370,6 +1410,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const id = pane.documentId, state = doc;
     const save = async () => {
       if (disposed || state !== doc || !doc.hasDoc || id !== pane.documentId || transitioning ||
+          !forceDialog && (isReadOnly() || doc.diskConflict)) return;
+      if (!await settledEdits(state) || disposed || state !== doc || id !== pane.documentId || transitioning ||
           !forceDialog && (isReadOnly() || doc.diskConflict)) return;
       const text = currentText();
       if (automatic && (!doc.firstAutosave.allowed || doc.autosaveHeld || !doc.meta.path ||
@@ -1425,8 +1467,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     doc.autosaveHeld = false;
     doc.autosaveStarted = undefined;
     doc.saveFailure = undefined;
-    simplemd.setDirty(false, pane.documentId);
     changedText(text, acceptedRevision);
+    simplemd.setDirty(false, pane.documentId, doc.revisionId);
     pane.editor?.setText(text, true);
     if (pane.view === "read") void renderRead(text, true);
     else if (pane.mode === "split" || isMdx()) void renderPreview();
@@ -1469,6 +1511,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       setDirty(true);
       const recover = async (saveAs: boolean) => {
         try {
+          if (!await settledEdits(doc) || disposed || id !== pane.documentId || seq !== doc.diskSeq) return false;
           const result = await simplemd.save(currentText(), saveAs, id, !saveAs);
           if (result && id === pane.documentId && seq === doc.diskSeq) onSaved(result);
         } catch { toast("Couldn’t save this file. Your text is still here."); }
@@ -1496,6 +1539,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       clearTimeout(pane.autosaveTimer);
       pane.editor?.setEditable(false);
       const reload = async (automatic = false) => {
+        if (!await settledEdits(doc) || disposed || id !== pane.documentId || seq !== doc.diskSeq) return;
         const accepted = change.changeId === undefined ? await simplemd.acceptDisk(text, id, automatic, doc.revisionId)
           : await simplemd.acceptDisk(change.changeId, id, automatic, doc.revisionId);
         if (!accepted || disposed || id !== pane.documentId || seq !== doc.diskSeq) return;
@@ -1520,6 +1564,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       ...choices,
     ], true);
     const accept = async (reload: boolean, automatic = false) => {
+      if (!await settledEdits(doc) || disposed || id !== pane.documentId || seq !== doc.diskSeq) return false;
       const before = currentText();
       if (!(await simplemd.acceptDisk(text, id, automatic, reload ? doc.revisionId : undefined)) || disposed || id !== pane.documentId || seq !== doc.diskSeq) return false;
       if (reload && currentText() !== before) {
@@ -1627,7 +1672,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       const to = direction === "back" ? navForward : navBack;
       to.push({ path: doc.meta.path, logicalPath: doc.meta.logicalPath, anchor: visibleAnchor() });
       from.pop();
-      if (pane.view === "read") { readRestoreAnchor = target.anchor.kind === "start" ? undefined : target.anchor; restoreBlockAnchor(docEl, readScroll, target.anchor); }
+      if (pane.view === "read") { readRestoreAnchor = target.anchor.kind === "start" ? undefined : target.anchor; restoreRenderedAnchor(docEl, readScroll, target.anchor); }
       else pane.editor?.restoreAnchor(target.anchor);
       syncAnchor = target.anchor;
       resyncPreview(); updateChrome();
@@ -2220,6 +2265,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       const id = pane.documentId;
       const text = retained.readText;
       const save = async () => {
+        if (!await settledEdits(retained) || retained.readText !== text) return;
         const result = await simplemd.save(text, false, id);
         if (!result) return;
         retained.savedText = result.text;
@@ -2231,13 +2277,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     }
     const blocks = doc.lastGoodBlocks ?? retainedReadBlocks;
     const anchor = anchors.read ?? suspendedAnchor;
-    const index = anchor.kind === "end" ? blocks.length - 1 : anchor.kind === "line"
-      ? Math.max(0, blocks.findIndex(block => block.sourceRange[1] > anchor.line)) : 0;
+    const read = readTabBlocks(blocks, anchor, pane.mountedReadText === doc.readText && doc.lastGoodBlocks !== null && !doc.mdx?.error);
     const snapshot: DormantDocument = {
       state: doc, editor: pane.editor?.snapshot() ?? retainedEditor,
       view: pane.view, mode: pane.mode,
       anchors: { ...anchors },
-      readBlocks: blocks.slice(Math.max(0, index - 12), index + 24),
+      readBlocks: read.blocks, readComplete: read.complete, readPath: doc.meta.path, readRevision: doc.revisionId,
       back: [...navBack], forward: [...navForward], disk: pendingDisk, seenOnReturn,
     };
     disposed = true;
@@ -2298,6 +2343,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         const scope = pane.view === "read" ? docEl : previewEl;
         if (!fragmentTarget(scope, "#" + encodeURIComponent(target.heading)) || (pane.view === "edit" && pane.mode !== "split")) {
           const revision = doc.revisionId;
+          if (!await settledEdits(doc) || !current() || doc.revisionId !== revision) return;
           const rendered = await simplemd.renderBlocks(currentText(), id, revision);
           if (!current() || doc.revisionId !== revision) return;
           doc.lastGoodBlocks = rendered.blocks;

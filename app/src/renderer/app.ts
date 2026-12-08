@@ -479,7 +479,5 @@ async function boot(): Promise<void> {
       else void api.openPath(path);
     }
   });
-  // A window with no document has no paint to wait for.
-  setTimeout(preloadEditor, 1000);
 }
 void boot();

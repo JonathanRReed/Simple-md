@@ -10,7 +10,7 @@ import path from "node:path";
 import { measureDriverRun, type DriverEvent } from "../bench";
 import type { DriverStep } from "../src/main/driver";
 import { cliRuntime } from "../src/main/cli-runtime";
-import { perfFixtures, sha256, writePerfFixtures } from "./perf-fixtures";
+import { perfFixtures, sha256, typingDenseFixture, writePerfFixtures } from "./perf-fixtures";
 import { renderReceipt } from "./render-sample";
 import { cpuDelta, cpuSampler, type CpuSnapshot, type CpuWork } from "./perf-cpu";
 
@@ -165,12 +165,19 @@ export function coldStages(events: DriverEvent[]) {
   };
   const ready = markerAt(events, "renderer-ready"), received = renderer("renderer-receive"), created = markerAt(events, "window-created"), dispatched = markerAt(events, "worker-dispatch");
   const firstReadable = renderer("first-readable"), preload = renderer("editor-preload");
+  const duration = (start: string, end: string) => {
+    const a = markerAt(events, start), b = markerAt(events, end);
+    return a === null || b === null || a > b ? null : b - a;
+  };
   return {
     launchPrefetchMs: markerAt(events, "launch-prefetch"), firstWorkerDispatchMs: dispatched, appReadyMs: markerAt(events, "app-ready"), windowCreatedMs: created,
     rendererReadyMs: ready, rendererReceiveMs: received, firstReadableMs: firstReadable, fullyHighlightedMs: renderer("fully-highlighted"),
     rendererIdleWaitMs: ready !== null && received !== null ? received - ready : null,
     renderDispatchedBeforeWindow: dispatched !== null && created !== null ? dispatched < created : null,
     editorPreloadAfterReadableMs: preload !== null && firstReadable !== null ? preload - firstReadable : null,
+    synchronousPrefetchReadMs: duration("launch-read-start", "launch-read-end"),
+    openReadMs: duration("read-start", "read-end"),
+    diskRenderCacheReadMs: duration("read-and-hash-start", "read-and-hash-end"),
   };
 }
 /** Diagnostic only: the median physical footprint of each process type over the observations of one run, in decimal MB. */
@@ -242,13 +249,14 @@ function keys(keyCode: string, modifiers: KeyboardInputEvent["modifiers"] = []):
 export async function perfGate(): Promise<void> {
   const testCli = buildTestCli();
   const smoke = process.argv.includes("--smoke");
+  const coldLaunchPrefetch = !process.argv.includes("--without-launch-prefetch") && process.env.SMD_LAUNCH_PREFETCH !== "0";
   const cpuBaselinePath = process.argv.find(arg => arg.startsWith("--cpu-baseline="))?.slice("--cpu-baseline=".length);
   if (cpuBaselinePath !== undefined && (smoke || !cpuBaselinePath)) throw new Error("A CPU baseline requires a full sample count and a receipt path.");
   const count = Number(process.argv.find(arg => arg.startsWith("--samples="))?.split("=")[1] ?? (smoke ? 2 : 20));
   if (!Number.isSafeInteger(count) || count < 2) throw new Error("At least two samples are required");
   const only = process.argv.find(arg => arg.startsWith("--only="))?.split("=")[1];
   const includes = (name: string) => !only || only.split(",").includes(name);
-  if (only && only.split(",").some(name => !["cold", "resident-cli", "resident-visible", "resident-hidden", "resident-closed", "resident-new-file-miss", "A-to-B-to-A", "memory", "typing", "tab-switch-100k", "highlight-memory", "idle"].includes(name))) throw new Error("Unknown performance subset");
+  if (only && only.split(",").some(name => !["cold", "resident-cli", "resident-visible", "resident-hidden", "resident-closed", "resident-new-file-miss", "A-to-B-to-A", "memory", "typing", "tab-switch-100k", "highlight-memory", "idle", "split-scroll"].includes(name))) throw new Error("Unknown performance subset");
   const typingCases = process.argv.find(arg => arg.startsWith("--typing-cases="))?.slice("--typing-cases=".length).split(",");
   if (typingCases?.some(value => !/^(live|source|split)\/(top|middle|end)\/(native|cdp)$/.test(value))) throw new Error("Unknown typing case");
   const typingPaneCounts = process.argv.includes("--two-panes") ? [2] : [1, 2];
@@ -272,6 +280,7 @@ export async function perfGate(): Promise<void> {
   const memory: { run: string; at: number; processes: { metrics: unknown; measured: ProcessMemory[] }; physicalBytes: number; rssBytes: number; loadAverage: number[] }[] = [];
   const typing: { panes: number; method: InputMethod; controls: { kind: string; eventTiming: ReturnType<typeof summarizeEventTiming>; raw: unknown }[]; frameMs: number; displayFrameMs: number; mode: string; position: string; eventTiming: ReturnType<typeof summarizeEventTiming>; rawEventTiming: unknown; lowerBound: unknown; finalSha256: string; expectedSha256: string }[] = [];
   const tabSwitch: Record<"read" | "live", number[]> = { read: [], live: [] };
+  let splitScroll: { samples: { ms: number; blockReads: number }[]; handlerP95Ms: number | null } | null = null;
   const runs: object[] = [];
   const failures: string[] = [];
   const failedSamples: { state: State; fixture: string; sample: number; run: string; error: string }[] = [];
@@ -282,7 +291,7 @@ export async function perfGate(): Promise<void> {
   const cpuAtReadable = new WeakMap<DriverEvent, CpuSnapshot>();
   const memoryErrors: { run: string; observation: unknown; reason: string }[] = [];
   const receipt = {
-    schemaVersion: 3, subset: only ?? null, typingCases: typingCases ?? null, typingPaneCounts, sampleCount: count, hiddenDwellMs, createdAt: new Date().toISOString(), command: process.argv, reducedSmoke: smoke,
+    schemaVersion: 3, subset: only ?? null, typingCases: typingCases ?? null, typingPaneCounts, sampleCount: count, hiddenDwellMs, coldLaunchPrefetch, createdAt: new Date().toISOString(), command: process.argv, reducedSmoke: smoke,
     revision: command("git", ["rev-parse", "HEAD"]), branch: command("git", ["branch", "--show-current"]), dirtyPatchHash: sourceDirtyHash,
     memoryHelper: { sha256: null as string | null, sourceSha256: sha256(fs.readFileSync(path.join(appRoot, "native/src/bin/perf-memory.rs"))) },
     lockfileHash: sha256(fs.readFileSync(path.join(appRoot, "bun.lock"))), dist: treeHash(path.join(appRoot, "dist")),
@@ -321,6 +330,8 @@ export async function perfGate(): Promise<void> {
     const drive = path.join(directory, "drive.json");
     fs.writeFileSync(drive, JSON.stringify(steps));
     const env: NodeJS.ProcessEnv = { ...process.env, SMD_PERF: "1", SMD_TRACE: "1", SMD_DRIVE: drive, SMD_USER_DATA: userData, SMD_INTENT: intent, NODE_COMPILE_CACHE: path.join(userData, "compile-cache") };
+    if (name.startsWith("process-cold-")) env.SMD_LAUNCH_PREFETCH = coldLaunchPrefetch ? "1" : "0";
+    if (process.argv.includes("--trace-edit-ipc") && name.startsWith("typing-")) env.SMD_PERF_EDIT_IPC = "1";
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.NODE_DISABLE_COMPILE_CACHE;
 
@@ -414,6 +425,7 @@ export async function perfGate(): Promise<void> {
     try { await operation(); } catch (error) { failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`); console.error(failures.at(-1)); }
   }
   const highlightRuns: { name: string; file: string; text: string }[] = [];
+  const closeAllTabs = evaluate(`while (document.querySelectorAll(".document-pane").length) { window.simplemd.command("close-tab"); await new Promise(r => setTimeout(r, 30)); }`);
   try {
     if (!receipt.dist) throw new Error("Build dist before running perf:gate");
     if (process.platform !== "darwin" && process.platform !== "win32") throw new Error("Absolute memory gate requires macOS or Windows");
@@ -449,7 +461,7 @@ export async function perfGate(): Promise<void> {
           }
           const barrier = `${state}-${sample}-${fixture}`;
           if (["resident-hidden", "resident-new-file-miss"].includes(state) && process.argv.includes("--compare-throttling")) steps.push({ throttling: sample % 2 === 0 });
-          if (state === "resident-closed") steps.push(evaluate(`while (document.querySelectorAll(".document-pane").length) { window.simplemd.command("close-tab"); await new Promise(r => setTimeout(r, 30)); }`), { wait: hiddenDwell(sample) }, { visibility: false });
+          if (state === "resident-closed") steps.push(closeAllTabs, { wait: hiddenDwell(sample) }, { visibility: false });
           if (state === "resident-hidden") steps.push(evaluate("window.simplemd.hide();"), { wait: hiddenDwell(sample) }, { visibility: false });
           if (state === "resident-cli") steps.push(evaluate("delete document.documentElement.dataset.firstReadable;"));
           const assertion = assertDocument(file, fixtureText[fixture]!);
@@ -522,6 +534,13 @@ export async function perfGate(): Promise<void> {
       });
     }
     // A resident app should be close to idle while hidden. This records how often its processes wake over 30 seconds.
+    if (includes("resident-closed")) await attempt("resident-closed-memory", async () => {
+      const file = path.join(fixtureDirectory, "medium.md");
+      await launch("resident-closed-memory", file, profile("resident-closed-memory"), [
+        assertDocument(file, fixtureText["medium.md"]!), closeAllTabs, { visibility: false }, { wait: 5000 },
+        ...Array.from({ length: 5 }, (_, i): DriverStep[] => [{ memory: `observation-${i}` }, { wait: 1000 }]).flat(),
+      ]);
+    });
     if (includes("idle")) await attempt("idle-hidden", async () => {
       const file = path.join(fixtureDirectory, "medium.md");
       await launch("idle-hidden", file, profile("idle-profile"), [
@@ -529,17 +548,68 @@ export async function perfGate(): Promise<void> {
         { idle: "start" }, { wait: 30_000 }, { idle: "end" },
       ]);
     });
+    if (only?.split(",").includes("split-scroll")) await attempt("split-scroll", async () => {
+      const file = path.join(fixtureDirectory, "split-scroll.md");
+      fs.writeFileSync(file, typingDenseFixture());
+      const result = await launch("split-scroll", file, profile("split-scroll", "split"), [evaluate(`${waitFor}
+        const selector = '[data-element="preview"]';
+        await waitFor(() => (document.querySelector(selector)?.children.length ?? 0) >= 1000);
+        const article = document.querySelector(selector);
+        const scroller = article.closest('.scroller');
+        if (!scroller) throw new Error('Split preview scroller is missing');
+        const geometry = HTMLElement.prototype.getBoundingClientRect;
+        let blockReads = 0;
+        window.splitScroll = [];
+        HTMLElement.prototype.getBoundingClientRect = function() {
+          if (this.parentElement === article && this.classList.contains('block')) blockReads++;
+          return geometry.call(this);
+        };
+        try {
+          for (let i = 0; i < ${count}; i++) {
+            scroller.dispatchEvent(new WheelEvent('wheel'));
+            const fraction = i % 2 ? 0.8 : 0.9;
+            scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) * fraction;
+            blockReads = 0;
+            const started = performance.now();
+            scroller.dispatchEvent(new Event('scroll'));
+            window.splitScroll.push({ ms: performance.now() - started, blockReads });
+            await new Promise(r => requestAnimationFrame(r));
+          }
+        } finally { HTMLElement.prototype.getBoundingClientRect = geometry; }
+      `), { record: { name: "split-scroll", eval: "window.splitScroll" } }], "edit");
+      const observed = recordValue(result.events, "split-scroll");
+      if (!Array.isArray(observed) || observed.length !== count || observed.some(sample =>
+        !Number.isFinite(sample?.ms) || !Number.isSafeInteger(sample?.blockReads) || sample.blockReads < 1)) throw new Error("Missing Split scroll measurements");
+      splitScroll = { samples: observed, handlerP95Ms: percentile(observed.map(sample => sample.ms), 0.95) };
+    });
     if (includes("tab-switch-100k")) for (const mode of ["read", "live"] as const) await attempt(`tab-switch-100k-${mode}`, async () => {
       const text = fixtureText["typing-100k.md"]!;
       const a = path.join(fixtureDirectory, `tab-${mode}-a.md`), b = path.join(fixtureDirectory, `tab-${mode}-b.md`);
       fs.writeFileSync(a, text); fs.writeFileSync(b, text.replace('typing', 'tab-B!'));
       const steps: DriverStep[] = [{ diagnostics: "environment" }, ...(mode === "read" ? [assertDocument(a, text)] : []), evaluate(`${waitFor}
         window.tabA = Number(document.documentElement.dataset.documentId);
+        if (${quote(mode)} === 'read') {
+          window.readAnchor = () => {
+            const scroller = document.querySelector('[data-element="read-scroll"]');
+            const top = scroller.getBoundingClientRect().top;
+            const block = [...document.querySelectorAll('[data-element="doc"] > .block')].find(node => node.getBoundingClientRect().bottom > top);
+            return block && { line: block.dataset.sourceStart, px: block.getBoundingClientRect().top - top };
+          };
+          window.seedReadAnchor = async (index) => {
+            const scroller = document.querySelector('[data-element="read-scroll"]');
+            const block = document.querySelectorAll('[data-element="doc"] > .block')[index];
+            scroller.scrollTop += block.getBoundingClientRect().top - scroller.getBoundingClientRect().top + 12;
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            return window.readAnchor();
+          };
+          window.anchorA = await window.seedReadAnchor(9);
+        }
         await window.simplemd.openPath(${quote(b)}, ${quote(mode === 'read' ? 'read' : 'edit')});
         await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(b)});
         window.tabB = Number(document.documentElement.dataset.documentId);
       `)];
-      if (mode === "read") steps.push(assertDocument(b, text.replace('typing', 'tab-B!')));
+      if (mode === "read") steps.push(assertDocument(b, text.replace('typing', 'tab-B!')),
+        evaluate("window.anchorB = await window.seedReadAnchor(15); if (!window.anchorA || !window.anchorB || window.anchorA.line === window.anchorB.line) throw new Error('Read anchors did not reach distinct passages');"));
       for (let i = 0; i < count; i++) {
         const file = i % 2 === 0 ? a : b;
         steps.push({ barrier: `tab-switch-${i}` }, evaluate(`${waitFor}
@@ -549,6 +619,8 @@ export async function perfGate(): Promise<void> {
             if (document.querySelectorAll('.cm-editor').length !== 1 || document.querySelector('.cm-content').cmTile.root.view.state.doc.toString() !== ${quote(file === a ? text : text.replace('typing', 'tab-B!'))}) throw new Error('Live tab mount mismatch');
           } else {
             if (document.querySelector('.document-pane').dataset.view !== 'read' || document.querySelectorAll('.cm-editor').length || document.querySelector('#doc h1')?.textContent !== ${quote(file === a ? 'Perf typing' : 'Perf tab-B!')}) throw new Error('Read tab mount mismatch');
+            const expected = ${file === a ? "window.anchorA" : "window.anchorB"}, actual = window.readAnchor();
+            if (!actual || actual.line !== expected.line || Math.abs(actual.px - expected.px) > 2) throw new Error('Read tab lost its passage: ' + JSON.stringify({ expected, actual }));
           }
           if (document.documentElement.dataset.documentPath !== ${quote(file)}) throw new Error('Wrong tab');
         `));
@@ -749,7 +821,7 @@ export async function perfGate(): Promise<void> {
   const cpuIdentity = sha256(JSON.stringify({
     hostname: os.hostname(), model: receipt.host.model, platform: receipt.host.platform, arch: receipt.host.arch, build: receipt.host.macOSBuild,
     electron: receipt.versions.electron, node: receipt.versions.appNode, bun: receipt.versions.bun, lockfile: receipt.lockfileHash, fixtures: manifest,
-    switch: electronSwitch, hiddenDwellMs, compareHiddenDwell: process.argv.includes("--compare-hidden-dwell"),
+    switch: electronSwitch, hiddenDwellMs, compareHiddenDwell: process.argv.includes("--compare-hidden-dwell"), coldLaunchPrefetch,
     compareThrottling: process.argv.includes("--compare-throttling"),
   }));
   type WorkStats = { wall: ReturnType<typeof workStats>; cpuMs: ReturnType<typeof workStats>; instructions: ReturnType<typeof workStats> };
@@ -788,6 +860,17 @@ export async function perfGate(): Promise<void> {
   const highlightMemory = Object.fromEntries(highlightRuns.map(run => [run.name.replace("highlight-memory-", ""), footprintByProcess(memory.filter(sample => sample.run === run.name))]));
   receipt.diagnostics = {
     openCpu: { identity: cpuIdentity, work, baseline: cpuBaselinePath ?? null },
+    closedWindow: includes("resident-closed") ? {
+      reopenTargetMs: 70,
+      byFixture: Object.fromEntries([...new Set(samples.filter(sample => sample.state === "resident-closed").map(sample => sample.fixture))]
+        .map(fixture => [fixture, summarizeGate(samples.filter(sample => sample.state === "resident-closed" && sample.fixture === fixture).map(sample => sample.ms), 70, smoke ? 2 : 20)])),
+      memory: footprintByProcess(memory.filter(sample => sample.run === "resident-closed-memory")),
+    } : null,
+    splitScroll,
+    editIpc: process.argv.includes("--trace-edit-ipc")
+      ? [...runResults].filter(([name]) => name.startsWith("typing-")).map(([run, result]) => ({
+        run, edits: result.events.filter(event => event.data.marker === "edit-ipc").map(event => event.data),
+      })) : null,
     coldStages: coldRuns.length ? { rendererIdleWaitMs: { median: percentile(idleWaits, 0.5), p95: percentile(idleWaits, 0.95), count: idleWaits.length }, renderDispatchedBeforeWindow: coldRuns.filter(run => run.renderDispatchedBeforeWindow).length, runs: coldRuns } : null,
     highlighterMemory: highlightRuns.length ? { unit: "MB decimal, median of five observations in Read mode after highlighting finished", ...highlightMemory } : null,
     idleHidden: runResults.has("idle-hidden") ? idleSummary(runResults.get("idle-hidden")!.events) : null,

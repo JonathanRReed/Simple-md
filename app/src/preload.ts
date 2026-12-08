@@ -1,6 +1,7 @@
 import { isDocumentId, makeDocumentId, type DiskChange, type DocumentId, type RevisionId, type RequestId } from "./shared/types.js";
 import { applyBlockDelta, isBlockDelta } from "./shared/block-delta.js";
 import type { RenderedBlock } from "./shared/render-core.js";
+import type { DocumentEdit } from "./shared/document-edit.js";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 const on = <T extends unknown[]>(channel: string, cb: (...args: T) => void) => {
@@ -53,8 +54,8 @@ contextBridge.exposeInMainWorld("simplemd", {
 
   flushResponse: (id: RequestId, result: { dirty: boolean; text: string; documentId: DocumentId; revisionId: RevisionId; conflict: boolean; unavailable?: boolean }) =>
     ipcRenderer.send("smd:flush-response", id, result),
-  setDirty: (dirty: boolean, documentId: DocumentId) => ipcRenderer.send("smd:dirty", dirty, documentId),
-  edit: (text: string, documentId: DocumentId, revisionId: RevisionId) => ipcRenderer.send("smd:edit", text, documentId, revisionId),
+  setDirty: (dirty: boolean, documentId: DocumentId, revisionId: RevisionId) => ipcRenderer.send("smd:dirty", dirty, documentId, revisionId),
+  edit: (change: DocumentEdit, documentId: DocumentId, revisionId: RevisionId) => ipcRenderer.invoke("smd:edit", change, documentId, revisionId),
   editing: (documentId: DocumentId) => ipcRenderer.send("smd:editing", documentId),
   perfMarker: (documentId: DocumentId, marker: string) => {
     if (performanceTracing) ipcRenderer.send("smd:perf-marker", documentId, marker, performance.timeOrigin + performance.now());
@@ -66,11 +67,11 @@ contextBridge.exposeInMainWorld("simplemd", {
   gitStatus: (documentId: DocumentId) => ipcRenderer.invoke("smd:git-status", documentId),
   headChanges: (documentId: DocumentId, enabled: boolean) => ipcRenderer.invoke("smd:head-changes", documentId, enabled),
 
-  mdxRanges: (text: string | undefined, documentId: DocumentId, revisionId: RevisionId) => ipcRenderer.invoke("smd:mdx-ranges", text, documentId, revisionId),
+  mdxRanges: (_text: string | undefined, documentId: DocumentId, revisionId: RevisionId) => ipcRenderer.invoke("smd:mdx-ranges", documentId, revisionId),
   nextBlocks: (stream: number, documentId: DocumentId) => ipcRenderer.invoke("smd:next-blocks", stream, documentId),
-  renderBlocks: async (text: string | undefined, documentId: DocumentId, revisionId: RevisionId) => {
+  renderBlocks: async (_text: string | undefined, documentId: DocumentId, revisionId: RevisionId) => {
     const generation = viewGenerations.get(documentId) ?? 0;
-    const delta: unknown = await ipcRenderer.invoke("smd:render-blocks", text, documentId, revisionId, renderStates.has(documentId));
+    const delta: unknown = await ipcRenderer.invoke("smd:render-blocks", documentId, revisionId, renderStates.has(documentId));
     if (!isBlockDelta(delta)) throw new Error("Invalid block delta");
     const result = applyBlockDelta(renderStates.get(documentId) ?? [], delta);
     if (generation === (viewGenerations.get(documentId) ?? 0)) renderStates.set(documentId, result.blocks);
@@ -79,7 +80,7 @@ contextBridge.exposeInMainWorld("simplemd", {
   renderFragment: (text: string, documentId: DocumentId, revisionId: RevisionId) => ipcRenderer.invoke("smd:render-fragment", text, documentId, revisionId),
   save: (text: string, forceDialog: boolean, documentId: DocumentId, recreate = false) => ipcRenderer.invoke("smd:save", text, forceDialog, documentId, recreate),
   saveCopy: (text: string, documentId: DocumentId) => ipcRenderer.invoke("smd:save-copy", text, documentId),
-  proseCounts: (text: string, selection: { from: number; to: number } | undefined, mdx: boolean, id: DocumentId, revision: RevisionId, selectedText?: string) => ipcRenderer.invoke("smd:prose-counts", text, selection, mdx, id, revision, selectedText),
+  proseCounts: (_text: string, selection: { from: number; to: number } | undefined, mdx: boolean, id: DocumentId, revision: RevisionId, selectedText?: string) => ipcRenderer.invoke("smd:prose-counts", selection, mdx, id, revision, selectedText),
   menuCommands: () => ipcRenderer.invoke("smd:menu-commands"),
   invokeMenu: (id: string) => ipcRenderer.invoke("smd:invoke-menu", id),
   renderClipboard: (text: string, id: DocumentId, revision: RevisionId) => ipcRenderer.invoke("smd:clipboard-render", text, id, revision),
