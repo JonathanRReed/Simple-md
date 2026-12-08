@@ -60,10 +60,11 @@ test("pinned files load beside the launch and never open ahead of the requested 
 
 test("the editor module is preloaded after the first readable paint, never at boot", () => {
   const app = fs.readFileSync(path.resolve(import.meta.dir, "../src/renderer/app.ts"), "utf8");
-  // One import of the module, inside the preload, which only a readable document or a second of emptiness starts.
+  // An empty window never starts the editor preload.
   expect(app.match(/import\("\.\/editor\.js"\)/g)).toHaveLength(1);
   expect(app).toContain("if (element?.dataset.firstReadable !== undefined) preloadEditor();");
   expect(app).toContain("requestIdleCallback(load, { timeout: 2000 })");
+  expect(app).not.toContain("setTimeout(preloadEditor");
   expect(app).not.toMatch(/setTimeout\(\(\) => void import\("\.\/editor\.js"\), 0\)/);
 });
 

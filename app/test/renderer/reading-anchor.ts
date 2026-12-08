@@ -1,5 +1,6 @@
 import { createPane } from "../../src/renderer/pane";
 import { applyDocumentStyle } from "../../src/renderer/document-style";
+import { cloneReadSelection } from "../../src/renderer/read-selection";
 import { DEFAULT_SETTINGS, makeDocumentId, makePaneId, makeRevisionId } from "../../src/shared/types";
 import type { RenderedBlocks } from "../../src/shared/render-core";
 import type { BlockChanges, HighlightState } from "../../src/shared/change-highlights";
@@ -116,6 +117,11 @@ export async function runBatch(input: { html: string; css: string; versions: Rec
   assert(document.activeElement === deletion && getComputedStyle(deletion, "::after").content.includes("Remove this step."), "The deletion did not appear on focus");
   deletion.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   assert(getComputedStyle(deletion, "::after").content === "none", "Escape did not dismiss the deleted text");
+  const range = document.createRange();
+  range.selectNodeContents(article);
+  const copied = cloneReadSelection(article, range);
+  assert(!copied.querySelector(".change-removal, .change-word"), "Copied HTML included change controls");
+  assert(copied.querySelector("strong")?.textContent === "weekly" && copied.textContent?.includes("Ship on Monday."), "Copy lost changed text or its formatting");
   pane.command("mode-source");
   await until(() => !!root.querySelector(".cm-content .change-word"), "The editor did not paint the changed words");
   const editor = root.querySelector(".cm-content")!;

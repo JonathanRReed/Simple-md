@@ -249,6 +249,9 @@ test.skipIf(process.platform === "win32")("CLI rejects socket paths longer than 
   const result = Bun.spawnSync([binary, "note.md"], {
     env: { ...process.env, SMD_CLI_RUNTIME: dir + "é", SMD_CLI_APP: "/wrong-launcher" }, timeout: 2000,
   });
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr.toString()).toContain(`socket path must use at most ${limit} bytes`);
+}, 180_000);
 
 test("native follow sends UTF-8 before EOF and exits when the app closes an idle stream", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "smd-native-follow-")), runtime = cliRuntime(root);
@@ -275,9 +278,6 @@ test("native follow sends UTF-8 before EOF and exits when the app closes an idle
     expect(await finished.promise).toBe("# Café 🐈\r\n");
   } finally { child.kill(); server.close(); fs.rmSync(runtime, { recursive: true, force: true }); fs.rmSync(root, { recursive: true, force: true }); }
 }, 30_000);
-  expect(result.exitCode).toBe(1);
-  expect(result.stderr.toString()).toContain(`socket path must use at most ${limit} bytes`);
-}, 180_000);
 
 test.skipIf(process.platform === "win32")("startup includes a slow launcher and invalid state never launches the app", async () => {
   const binary = await testCli();

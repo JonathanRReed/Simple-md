@@ -17,7 +17,8 @@ export function wordChanges(before: string, after: string, budget: { remaining: 
   const edits: WordEdit[] = [];
   let changed = 0;
   const append = (a: number, endA: number, b: number, endB: number) => {
-    const removed = before.slice(offset(old, a, before.length), offset(old, endA, before.length));
+    const start = offset(old, a, before.length), end = offset(old, endA, before.length);
+    let removed = before.slice(start, end);
     let from = offset(current, b, after.length), to = offset(current, endB, after.length);
     const added = after.slice(from, to);
     if (removed === added || !removed.trim() && !added.trim()) return;
@@ -26,6 +27,13 @@ export function wordChanges(before: string, after: string, budget: { remaining: 
       from += added.length - added.trimStart().length;
       to -= added.length - added.trimEnd().length;
     } else to = from;
+    // Keep shared punctuation with the surviving sentence when the other one is deleted.
+    const boundary = !added && removed.match(/^[.!?]\s+/)?.[0];
+    if (boundary && before.startsWith(boundary, end) && after.startsWith(boundary, from)) {
+      removed = before.slice(start + boundary.length, end + boundary.length);
+      from += boundary.length;
+      to = from;
+    }
     edits.push({ from, to, ...(removed.trim() ? { removed } : {}) });
   };
   const diff = (a: number, endA: number, b: number, endB: number): boolean => {

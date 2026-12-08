@@ -1,3 +1,5 @@
+import { firstBlockPast } from "./scroll-sync.js";
+
 const NEIGHBORS = 40;
 
 /**
@@ -11,11 +13,7 @@ export function holdReadingPosition(article: HTMLElement, scroller: HTMLElement)
   if (scroller.scrollTop <= 1) return undefined;
   const top = scroller.getBoundingClientRect().top;
   const blocks = [...article.querySelectorAll<HTMLElement>(":scope > .block")];
-  let lo = 0, hi = blocks.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (blocks[mid]!.getBoundingClientRect().bottom > top) hi = mid; else lo = mid + 1;
-  }
+  const lo = firstBlockPast(blocks, top);
   if (lo === blocks.length) return undefined;
   // The block under the top edge first, then its neighbors by distance, later ones before earlier ones.
   const held: { key: string; fingerprint: string; offset: number }[] = [];

@@ -71,8 +71,9 @@ test("quit rejects stdin during settlement and a retry is recoverable before the
     const settling = Promise.withResolvers<void>();
     const { dispatchCli, settleAllWindows, releaseQuitWindows } = new Function("services",
       new Bun.Transpiler({ loader: "ts" }).transformSync(`
-        const { documents, settings, frontmost, context, currentSession, registry, recovery, payloadFor, reveal, present,
+        const { documents, settings, context, currentSession, registry, recovery, payloadFor, reveal, present,
           windows, settleWindows, windowScope, settle, sendTo, trace, releaseWindows } = services;
+        let frontmost = services.frontmost;
         let quitting = false;
         ${update}${dispatch}${quit}
         return { dispatchCli, settleAllWindows, releaseQuitWindows };

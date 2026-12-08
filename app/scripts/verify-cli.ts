@@ -194,25 +194,38 @@ try {
   const more = "**Résumé** 🐈\r\n\r\n";
   const last = "Last line without a newline";
   const savedFollow = path.join(root, "follow-saved.md");
+  const editedFollow = followed + more + last + "!";
   await session("stdin-follow", [
-    painted(first), { barrier: "start" }, { selectWindow: "" },
+    painted(first), evalStep(`window.simplemd.hide();`), { visibility: false }, { barrier: "start" }, { selectWindow: "" },
     evalStep(`const scroller = document.querySelector('[data-element=read-scroll]');
       await waitFor(() => document.querySelector('[data-following] h1')?.textContent === 'Follow this plan' && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 3 && scroller.scrollTop > 100);
       window.originalHeading = document.querySelector('h1');
       scroller.scrollTop = 0;`),
+    { barrier: "open-file" },
+    evalStep(`assert(document.querySelector('[data-following] h1')?.textContent === 'Follow this plan', 'A CLI file open replaced the stream');`),
+    { selectWindow: file }, painted(file), { selectWindow: "" },
     { barrier: "more" },
     evalStep(`await waitFor(() => document.querySelector('[data-following] strong')?.textContent === 'Résumé');
       assert(document.querySelector('[data-element=read-scroll]').scrollTop === 0, 'The stream moved a reader who scrolled up');
       assert(document.querySelector('h1') === window.originalHeading, 'The stream replaced an unchanged block');`),
+    evalStep(`window.streamId = Number(document.documentElement.dataset.documentId);
+      window.simplemd.command('new');
+      await waitFor(() => Number(document.documentElement.dataset.documentId) !== window.streamId && document.querySelector('.cm-content'));`),
     { barrier: "eof" },
+    evalStep(`await window.simplemd.activateTab(window.streamId);`),
     evalStep(`await waitFor(() => !document.querySelector('[data-following]') && document.querySelector('#doc').textContent.includes(${JSON.stringify(last)}));`),
+    evalStep(`window.simplemd.command('mode-source');
+      await waitFor(() => document.querySelector('.cm-content') && document.activeElement === document.querySelector('.cm-content'));`),
+    { input: { type: "keyDown", keyCode: process.platform === "darwin" ? "Down" : "End", modifiers: [process.platform === "darwin" ? "meta" : "control"] } },
+    { debug: { method: "Input.insertText", params: { text: "!" } } },
+    evalStep(`await waitFor(() => [...document.querySelectorAll('.cm-line')].some(line => line.textContent === ${JSON.stringify(last + "!")}));`),
     { savePath: savedFollow },
-    evalStep(`assert(await window.simplemd.save(${JSON.stringify(followed + more + last)}, false, Number(document.documentElement.dataset.documentId)), 'Save after EOF failed');`),
+    evalStep(`assert(await window.simplemd.save(${JSON.stringify(editedFollow)}, false, window.streamId), 'Main did not receive the edit after EOF');`),
     { barrier: "saved" },
-    { closeWindow: true }, { windowCount: 1 }, { selectWindow: first },
+    { closeWindow: true }, { windowCount: 1 }, { selectWindow: file },
     { barrier: "open-idle" }, { selectWindow: "" },
     evalStep(`await waitFor(() => document.querySelector('[data-following] h1')?.textContent === 'Idle stream');`),
-    { noSavePrompt: true }, { closeWindow: true }, { windowCount: 1 }, { selectWindow: first },
+    { noSavePrompt: true }, { closeWindow: true }, { windowCount: 1 }, { selectWindow: file },
     { barrier: "closed" },
     { barrier: "quit-idle" }, { selectWindow: "" },
     evalStep(`await waitFor(() => document.querySelector('[data-following] h1')?.textContent === 'Idle stream');`),
@@ -222,6 +235,7 @@ try {
       waiter = run(cli, ["--follow", "--stdin-name", "follow-plan.md", "-"], env);
       waiter.child.stdin!.write(followed);
     },
+    "open-file": env => ok(env, [file]),
     more: async env => {
       assert.equal(waiter.child.exitCode, null);
       assert.equal(fs.existsSync(savedFollow), false);
@@ -230,7 +244,7 @@ try {
       waiter.child.stdin!.write(more);
     },
     eof: async () => { waiter.child.stdin!.end(last); assert.equal(await waiter.done, 0, waiter.errors()); },
-    saved: async () => { assert(fs.readFileSync(savedFollow).equals(Buffer.from(followed + more + last))); },
+    saved: async () => { assert(fs.readFileSync(savedFollow).equals(Buffer.from(editedFollow))); },
     "open-idle": async env => {
       waiter = run(cli, ["--follow", "-"], env);
       waiter.child.stdin!.write("# Idle stream\r\n");

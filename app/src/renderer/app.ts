@@ -138,6 +138,12 @@ function wake(id: DocumentId): void {
       if (entry) wake(id);
       return;
     }
+    if (tab.payload !== requested && (requested?.readOnlyReason === FOLLOW_NOTICE || payload.readOnlyReason === FOLLOW_NOTICE) &&
+        (tab.payload.revisionId > payload.revisionId ||
+          payload.readOnlyReason === FOLLOW_NOTICE && tab.payload.readOnlyReason !== FOLLOW_NOTICE)) {
+      if (entry) wake(id);
+      return;
+    }
     if (tab.payload !== requested) {
       payload.dirty = tab.payload.dirty;
       payload.savedText = tab.payload.savedText;
@@ -396,7 +402,7 @@ async function boot(): Promise<void> {
       const state = tab.retained.state;
       Object.assign(state, { readOnlyReason, dirty, readText: update.text, revisionId: update.revisionId, lastGoodBlocks: null });
     }
-    if (!mounted && update.done) syncChrome();
+    if (update.done) syncChrome();
   });
   api.onTransition(busy => { windowTransition = busy; for (const pane of panes.values()) pane.controller.transition(busy); });
   let quicklyLoading = false;
@@ -482,7 +488,5 @@ async function boot(): Promise<void> {
     if (handled) return;
     for (const file of e.dataTransfer?.files ?? []) if (!file.type.startsWith("image/")) void api.openPath(api.pathForFile(file));
   });
-  // A window with no document has no paint to wait for.
-  setTimeout(preloadEditor, 1000);
 }
 void boot();

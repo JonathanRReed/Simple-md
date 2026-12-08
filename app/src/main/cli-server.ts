@@ -22,7 +22,7 @@ export async function startCliServer(options: { binary: string; profile?: string
   try {
     const active = new Set<() => void>();
     const pendingClosed = new Set<Promise<void>>();
-    let following = 0;
+    let activeStreams = 0;
     const handle = (send: (value: object) => void, end: () => void) => {
       const controller = new AbortController(); let remove: (() => void) | undefined; let id = "invalid"; let closed = false;
       let follow: FollowInput | undefined;
@@ -32,7 +32,7 @@ export async function startCliServer(options: { binary: string; profile?: string
       const cleanup = () => {
         if (controller.signal.aborted) return;
         controller.abort(); remove?.(); active.delete(cleanup); pendingClosed.delete(closedReply); delivered();
-        if (follow) { following--; follow.end(); }
+        if (follow) { activeStreams--; follow.end(); }
       };
       active.add(cleanup);
       let accepted = false;
@@ -57,8 +57,8 @@ export async function startCliServer(options: { binary: string; profile?: string
         id = request.id;
         try {
           if (request.command === "follow") {
-            if (following >= 4) throw new Error("Close a stdin stream before starting another.");
-            following++;
+            if (activeStreams >= 4) throw new Error("Close a stdin stream before starting another.");
+            activeStreams++;
             follow = new FollowInput(error => error === undefined ? complete() : fail(error));
           }
           remove = await options.dispatch(request, stdin, () => { if (controller.signal.aborted) return; closed = true; pendingClosed.add(closedReply); if (accepted) complete(); }, controller.signal, follow);

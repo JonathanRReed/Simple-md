@@ -34,16 +34,18 @@ export function diffSourceBlocks(before: string, old: SourceBlock[], after: stri
   const compare = (previous: string, text: string) => wordMarks < 512 ? wordChanges(previous, text, budget) : undefined;
   let a = 0, b = 0;
   for (const anchor of anchors) {
+    let nextEdits: ReturnType<typeof compare>;
     while (b < anchor.current) {
       const next = current[b]!, range = next.sourceRange;
       result.changed.push(range);
       if (a < anchor.old) {
         const previous = source(oldLines, old[a]!);
         const text = source(lines, next);
-        let edits = compare(previous, text);
-        if (!edits && anchor.current - b > anchor.old - a &&
-            compare(previous, source(lines, current[b + 1]!))) {
-          b++; continue;
+        let edits = nextEdits ?? compare(previous, text);
+        nextEdits = undefined;
+        if (!edits && anchor.current - b > anchor.old - a) {
+          nextEdits = compare(previous, source(lines, current[b + 1]!));
+          if (nextEdits) { b++; continue; }
         }
         if (!edits && anchor.old - a > anchor.current - b) {
           edits = compare(source(oldLines, old[a + 1]!), text);

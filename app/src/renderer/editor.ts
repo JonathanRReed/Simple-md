@@ -10,6 +10,7 @@ import { insertSource, type SourceOffset, type SourceSelection } from "./source-
 import { pasteLink } from "./paste-context.js";
 import { deriveOutline, type OutlineItem } from "./outline-model.js";
 import type { SourceAnchor } from "./scroll-sync.js";
+import type { TextChange } from "../shared/document-edit.js";
 import { changeMarks, setChangeMarks } from "./change-marks.js";
 import type { BlockChanges } from "../shared/change-highlights.js";
 import { retainEditorState, writingHistory } from "./editor-history.js";
@@ -68,7 +69,7 @@ export interface EditorOptions {
   sourceLineNumbers?: boolean;
   /** Modal vim key bindings; applies in every edit mode. Default off. */
   vim?: boolean;
-  onChange(text: string): void;
+  onChange(text: string, changes?: readonly TextChange[]): void;
   onSelectionChange?(): void;
   onScroll(): void;
   onOutlineChange?(): void;
@@ -217,7 +218,9 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
           if (update.docChanged || update.selectionSet) opts.onSelectionChange?.();
           // Undo can restore line endings without changing CodeMirror's normalized text.
           const text = update.state.field(editorText);
-          if (!silent && text !== update.startState.field(editorText)) opts.onChange(text.text);
+          if (!silent && text !== update.startState.field(editorText)) {
+            opts.onChange(text.text, update.transactions.length === 1 ? text.changes : undefined);
+          }
           if (update.docChanged || syntaxTree(update.startState) !== syntaxTree(update.state) || update.heightChanged) opts.onOutlineChange?.();
         }),
         EditorView.domEventHandlers({

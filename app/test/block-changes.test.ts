@@ -105,6 +105,23 @@ test("an agent rewrite marks replacement words and a deletion inside a retained 
   ] }]);
 });
 
+test("a deleted sentence includes its own final punctuation", async () => {
+  const before = "Keep the **nightly** build. Remove this step. Ship on Friday.\r\n";
+  const after = "Keep the **weekly** build. Ship on Monday.\r\n";
+  const { words } = await calculateBlockChanges(before, after, null);
+  const from = after.indexOf("Ship");
+  expect(words?.[0]?.edits).toContainEqual({ from, to: from, removed: "Remove this step. " });
+});
+
+test("a paragraph inserted before a rewrite does not spend the word budget on the same pair twice", () => {
+  const original = Array.from({ length: 16 }, (_, i) => `${i} ${"x".repeat(8500)} nightly build`);
+  const before = original.flatMap((line, i) => [line, `Anchor ${i}`]);
+  const after = original.flatMap((line, i) => [`Inserted paragraph ${i}`, line.replace("nightly", "weekly"), `Anchor ${i}`]);
+  const blocks = (lines: string[]) => lines.map((_, i) => ({ sourceRange: [i, i + 1] as [number, number] }));
+  const { words } = diffSourceBlocks(before.join("\n"), blocks(before), after.join("\n"), blocks(after));
+  expect(words?.map(({ range }) => range[0])).toEqual(original.map((_, i) => i * 3 + 1));
+});
+
 test("small audit-style rewrites mark their exact source words across a document", async () => {
   const replacements = [
     ["Warm startup takes about OLD milliseconds after first launch.", "seventy", "eighty"],

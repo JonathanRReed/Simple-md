@@ -93,6 +93,7 @@ app.setName("SimpleMD");
 if (process.platform === "win32") app.setAppUserModelId("com.jonathanreed.simplemd");
 
 const testProfile = !app.isPackaged && !!process.env.SMD_USER_DATA;
+const traceEditIpc = testProfile && process.env.SMD_PERF_EDIT_IPC === "1";
 if (testProfile) app.setPath("userData", path.resolve(process.env.SMD_USER_DATA!));
 else app.setPath("userData", path.join(app.getPath("appData"), app.name));
 
@@ -526,7 +527,7 @@ function sessionBuffer(doc: DocumentSession): FlushResult {
 function requestFlush(doc = currentSession(), host = context(), timeout = 1500): Promise<FlushResult | null> {
   return new Promise((resolve) => {
     if (!doc || host.win.isDestroyed()) return resolve(null);
-    if (doc.stdinFollowing || host.needsRestore || host.dormant.has(doc.documentId)) return resolve(sessionBuffer(doc));
+    if (doc.stdinStreaming || host.needsRestore || host.dormant.has(doc.documentId)) return resolve(sessionBuffer(doc));
     if (!host.rendererReady) return resolve(null);
     // A clean encoding-read-only buffer may exceed the IPC edit limit after decoding.
     if (doc.encoding === "unsupported" && !doc.dirty && !doc.conflict) return resolve(sessionBuffer(doc));
@@ -540,7 +541,9 @@ function requestFlush(doc = currentSession(), host = context(), timeout = 1500):
       clearTimeout(timer);
       flushWaiters.delete(windowId, id);
       if (!r && host.needsRestore) return resolve(sessionBuffer(doc));
-      if (r?.documentId !== doc.documentId || !doc.isCurrent(r.revisionId) || !doc.edit(r.text, r.revisionId)) return resolve(null);
+      const revision = doc.revisionId;
+      if (r?.documentId !== doc.documentId || !host.layout.has(doc.documentId) || !doc.edit(r.text, r.revisionId)) return resolve(null);
+      if (revision !== doc.revisionId) updateRecovery(doc);
       const buffer = sessionBuffer(doc);
       resolve({ ...buffer, conflict: buffer.conflict || !doc.conflict && r.conflict });
     });
@@ -691,7 +694,7 @@ async function showRendererProblem(host: WindowContext, crashed: boolean): Promi
 }
 
 async function settle(current = currentSession(), host = context(), preserve: "move" | "share" | false = false): Promise<boolean> {
-  if (!current || current.stdinFollowing) return true;
+  if (!current || current.stdinStreaming) return true;
   let discarded = false;
   let useMainBuffer = false;
   let saveError: unknown;
@@ -818,7 +821,11 @@ async function renderFromDisk(file: string, text: string, intent: OpenIntent, ow
 // The first document of a launch is read here and its render sent to the worker while the window is still being made.
 const LAUNCH_PREFETCH_BYTES = 4 * 1024 * 1024;
 const launchPrefetch = new LaunchPrefetch(
-  (file: string) => readDocumentSync(file, LAUNCH_PREFETCH_BYTES),
+  (file: string) => {
+    perfMark("launch-read-start", { path: file });
+    try { return readDocumentSync(file, LAUNCH_PREFETCH_BYTES); }
+    finally { perfMark("launch-read-end", { path: file }); }
+  },
   (file, read, intent) => {
     perfMark("launch-prefetch", { path: file });
     // The test payloadFor makes: an editing open outside Side by side shows the source and renders nothing.
@@ -932,14 +939,14 @@ async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.tex
     if (stream !== undefined) abandonStream(stream);
     throw new Error("This document has been replaced.");
   }
-  if (doc.stdinFollowing !== undefined && !file && (revision !== doc.revisionId || readOnlyReason !== doc.readOnlyReason)) {
+  if (readOnlyReason === FOLLOW_NOTICE && (revision !== doc.revisionId || readOnlyReason !== doc.readOnlyReason)) {
     return payloadFor(doc, false, doc.text, intent, host, undefined, ownsFile);
   }
   return {
     documentId: doc.documentId,
     firstAutosaveAllowed: doc.firstAutosave.allowed,
     autosaveHeld: doc.autosaveHeld || undefined,
-    savedText: doc.dirty ? doc.diskText ?? "" : undefined,
+    savedText: doc.dirty || readOnlyReason === FOLLOW_NOTICE ? doc.diskText ?? "" : undefined,
     dirty: doc.dirty,
     revisionId: doc.revisionId,
     paneId: host.mainPane.paneId,
@@ -1197,7 +1204,7 @@ async function runDocumentIo<T>(doc: DocumentSession, use: (signal: AbortSignal)
 
 async function saveText(text: string, forceDialog: boolean, documentId: DocumentId, host = context(), recreate = false, reportToCaller = false): Promise<SaveResult | null> {
   const doc = registry.get(documentId);
-  if (!doc || doc.stdinFollowing || doc.text !== text || doc.encoding === "unsupported" || (doc.conflict && !forceDialog && !recreate)) return null;
+  if (!doc || doc.stdinStreaming || doc.text !== text || doc.encoding === "unsupported" || (doc.conflict && !forceDialog && !recreate)) return null;
   const revisionId = doc.revisionId;
   let target = doc.path ?? (!forceDialog ? doc.draftPath : undefined);
   if (!target || forceDialog) {
@@ -1713,27 +1720,47 @@ function registerIpc(): void {
         !("documentId" in r) || !isDocumentId(r.documentId) || !("conflict" in r) || typeof r.conflict !== "boolean" || !("revisionId" in r) || !isRevisionId(r.revisionId)) return;
     flushWaiters.respond(e.sender.id, id, { text: r.text, dirty: r.dirty, documentId: r.documentId, revisionId: r.revisionId, conflict: r.conflict, unavailable: "unavailable" in r && r.unavailable === true });
   });
-  on("smd:dirty", (e, value: unknown, id: unknown) => {
-    if (!mainSender(e) || !isDocumentId(id) || !context().layout.has(id) || typeof value !== "boolean") return;
-    ipcSession(id).dirty = value;
+  on("smd:dirty", (e, value: unknown, id: unknown, revision: unknown) => {
+    if (!mainSender(e) || !isDocumentId(id) || !context().layout.has(id) || typeof value !== "boolean" || !isRevisionId(revision)) return;
+    const doc = ipcSession(id);
+    if (!doc.isCurrent(revision)) return;
+    doc.dirty = value;
     updateTitle();
   });
-  on("smd:edit", (e, text: unknown, id: unknown, revision: unknown) => {
-    if (!mainSender(e) || !isDocumentId(id) || !context().layout.has(id) || !isDocumentText(text) || !isRevisionId(revision)) return;
+  handle("smd:edit", (change, id, revision) => {
+    if (!isDocumentId(id) || !context().layout.has(id) || !isRevisionId(revision)) return false;
     const owner = context().layout.state.panes.find(pane => pane.documentId === id);
     const doc = ipcSession(id);
-    if (!doc.stdinFollowing && doc.edit(text, revision, !!owner && context().paneModes.get(owner.paneId) === "read")) updateRecovery(doc);
+    if (doc.stdinStreaming) return false;
+    const dirty = doc.dirty;
+    const deliberate = !!owner && context().paneModes.get(owner.paneId) === "read";
+    const beforeCpu = traceEditIpc ? process.cpuUsage() : undefined;
+    const accepted = typeof change === "string" ? isDocumentText(change) && doc.edit(change, revision, deliberate)
+      : doc.editDelta(change, revision, deliberate);
+    if (accepted) {
+      updateRecovery(doc);
+      if (dirty !== doc.dirty && doc === currentSession()) updateTitle();
+    }
+    if (beforeCpu) {
+      const cpu = process.cpuUsage(beforeCpu);
+      const snapshot = typeof change === "string";
+      let textBytes = snapshot ? Buffer.byteLength(change) : 0;
+      if (accepted && !snapshot && change && typeof change === "object" && "changes" in change && Array.isArray(change.changes)) {
+        for (const span of change.changes as import("../shared/document-edit.js").TextChange[]) textBytes += Buffer.byteLength(span.insert);
+      }
+      perfMark("edit-ipc", { documentId: id, revisionId: revision, accepted, snapshot, textBytes, mainCpuUs: cpu.user + cpu.system });
+    }
+    return accepted;
   });
   handle("smd:next-blocks", (stream, id) => {
     const doc = ipcSession(id);
     if (typeof stream !== "number" || !Number.isSafeInteger(stream) || stream < 1) throw new TypeError("Expected render stream.");
     return nextBlocks(stream, { sender: context().win.webContents.id, documentId: doc.documentId, revisionId: doc.revisionId });
   });
-  handle("smd:render-blocks", async (value, id, revision, known) => {
+  handle("smd:render-blocks", async (id, revision, known) => {
     const doc = ipcSession(id);
     const revisionId = ipcRevision(doc, revision);
-    const text = value === undefined && doc.encoding === "unsupported" ? doc.text : ipcText(value);
-    if (doc.text !== text) throw new Error("Render source does not match the document revision.");
+    const text = doc.text;
     const out = await doc.render(revisionId, async () => {
       const result = await renderBlocks(text, doc.path, isMdxDocument(doc));
       if (holdRenderReply) await holdRenderReply();
@@ -1742,11 +1769,10 @@ function registerIpc(): void {
     trace("render-done");
     return documentDelta(doc.documentId, out, known !== true);
   });
-  handle("smd:mdx-ranges", async (value, id, revision) => {
+  handle("smd:mdx-ranges", async (id, revision) => {
     const doc = ipcSession(id);
     const revisionId = ipcRevision(doc, revision);
-    const text = value === undefined && doc.encoding === "unsupported" ? doc.text : ipcText(value);
-    if (doc.text !== text) throw new Error("Render source does not match the document revision.");
+    const text = doc.text;
     const out = await doc.render(revisionId, () => mdxRanges(text));
     trace("mdx-ranges-done");
     return out;
@@ -1809,10 +1835,11 @@ function registerIpc(): void {
     refreshMenus();
     return doc.gitStatus;
   });
-  handle("smd:prose-counts", (text, selection, mdx, id, revision, selectedText) => {
+  handle("smd:prose-counts", (selection, mdx, id, revision, selectedText) => {
     const doc = ipcSession(id);
     const revisionId = ipcRevision(doc, revision);
-    if (!isDocumentText(text) || text !== doc.text || typeof mdx !== "boolean") throw new TypeError("Invalid count source.");
+    const text = doc.text;
+    if (!isDocumentText(text) || typeof mdx !== "boolean") throw new TypeError("Invalid count source.");
     if (selectedText !== undefined && (typeof selectedText !== "string" || selectedText.length > 50_000_000)) throw new TypeError("Invalid selected prose.");
     let range: { from: number; to: number } | undefined;
     if (selection !== undefined) {
@@ -1961,7 +1988,7 @@ function registerIpc(): void {
   handle("smd:prepare-drag-export", (value, id, revision, format) => {
     const text = ipcText(value);
     const doc = ipcSession(id);
-    if (doc.stdinFollowing !== undefined && !doc.path) return null;
+    if (!doc.path && (doc.stdinStreaming || doc.stdinBaseline !== undefined)) return null;
     const revisionId = ipcRevision(doc, revision);
     if (text !== doc.text || (format !== "html" && format !== "pdf")) throw new TypeError("Invalid export source or format.");
     const source = captureExportSource(doc, text);
@@ -2044,11 +2071,11 @@ const dispatchCli: CliDispatch = async (request, stdin, closed, signal, follow) 
       const suggested = currentSession(host)?.path;
       if (host.layout.state.tabs.length) {
         host = createDocumentWindow();
-        if (previous.win.isFocused()) frontmost = previous;
+        frontmost = previous;
       }
       const session = registry.create(null, "", "read", FOLLOW_NOTICE);
       const id = session.documentId;
-      session.stdinFollowing = true;
+      session.stdinStreaming = true;
       session.displayName = request.name;
       session.suggestedFolder = suggested ? path.dirname(suggested) : undefined;
       host.win.showInactive();
@@ -2075,7 +2102,8 @@ const dispatchCli: CliDispatch = async (request, stdin, closed, signal, follow) 
           const target = owner();
           if (target && registry.get(id) === session) {
             if (text !== session.text) session.edit(text, makeRevisionId(session.revisionId + 1));
-            session.stdinFollowing = !done;
+            session.stdinStreaming = !done;
+            if (done) session.stdinBaseline = text;
             session.readOnlyReason = done ? undefined : FOLLOW_NOTICE;
             session.dirty = done && !!text;
             sendTo(target, "smd:follow", id, {

@@ -59,7 +59,8 @@ export function cloneReadSelection(root: HTMLElement, range: Range): DocumentFra
     fragment.append(wrapper);
     ancestor = ancestor.parentElement!;
   }
-  for (const control of fragment.querySelectorAll("button")) control.remove();
+  for (const control of fragment.querySelectorAll("button, .change-removal")) control.remove();
+  for (const mark of fragment.querySelectorAll(".change-word")) mark.replaceWith(...mark.childNodes);
   return fragment;
 }
 
