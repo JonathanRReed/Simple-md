@@ -80,6 +80,9 @@ export async function runBatch(input: { scenario: string; text: string; incoming
     assert(reload, "Reappearing read-only file lacks Reload"); reload.click();
     await until(() => !pane.flush().conflict, "Read-only reload did not settle");
     assert(!pane.flush().unavailable && pane.flush().text === input.incoming, "Read-only reload retained missing-file state");
+    pane.command("undo");
+    await until(() => pane.flush().text === input.text, "Undo did not restore the text before the read-only reload");
+    assert(root.querySelector(".cm-content")?.getAttribute("contenteditable") === "false", "Undo unlocked the read-only editor");
     pane.suspend(); return true;
   }
   if (input.scenario === "metadata notice") {

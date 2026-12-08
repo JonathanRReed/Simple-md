@@ -912,6 +912,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     updateHint();
     if (pane.view === "read") void renderRead(text, true);
     setDirty(text !== doc.savedText);
+    if (doc.readOnlyReason && !doc.diskConflict) showReadOnly(doc.readOnlyReason);
     schedulePreview();
     scheduleAutosave();
   }
@@ -1259,7 +1260,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   }
 
   function showReadOnly(message: string): void {
-    const actions = message === ENCODING_NOTICE ? [] : [{ label: "Save As…", run: async () => { await saveNow(true); return false; } }];
+    const actions = message !== ENCODING_NOTICE ? [{ label: "Save As…", run: async () => { await saveNow(true); return false; } }]
+      : doc.autosaveHeld && doc.dirty ? [{ label: "Save a copy…", run: async () => {
+        const copy = await simplemd.saveCopy(currentText(), pane.documentId);
+        if (copy) toast(`Saved ${copy}`);
+        return false;
+      } }] : [];
     showBanner(message, actions);
   }
 
@@ -1344,6 +1350,19 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (pane.view === "read") void renderRead(text, true);
     else if (pane.mode === "split" || isMdx()) void renderPreview();
     updateChrome();
+  }
+
+  async function runEditorHistory(action: "undo" | "redo"): Promise<void> {
+    if (transitioning) return;
+    const readOnly = isReadOnly();
+    if (readOnly && (doc.reloadOriginal === undefined ||
+        (action === "undo" ? currentText() !== doc.savedText : currentText() !== doc.reloadOriginal))) return;
+    const editor = pane.editor ?? (doc.pendingReloads ? await ensureEditor() : null);
+    if (!editor || disposed || pane.editor !== editor || transitioning) return;
+    // This one transaction can retrieve the old text even when the disk version is read-only.
+    if (readOnly) editor.setEditable(true);
+    try { editor[action](); }
+    finally { if (readOnly) editor.setEditable(false); }
   }
 
   function onDiskChanged(change: DiskChange, id: DocumentId): void {
@@ -1782,13 +1801,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         void navigate("forward");
         break;
       case "undo":
-        if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("undo")) {
-          if (pane.editor) pane.editor.undo();
-          else if (doc.pendingReloads) void ensureEditor().then(editor => editor?.undo());
-        }
+        if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("undo")) void runEditorHistory("undo");
         break;
       case "redo":
-        if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("redo")) pane.editor?.redo();
+        if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("redo")) void runEditorHistory("redo");
         break;
       case "export-pdf":
         void runExport(simplemd.exportPdf, "Exporting PDF…");

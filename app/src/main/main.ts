@@ -2194,7 +2194,7 @@ if (!app.requestSingleInstanceLock()) {
     trace("tray-ready");
     cliReady = true;
     if (pendingUrl) await openUrl(pendingUrl);
-    if (process.env.SMD_DRIVE === undefined) void offerCrashRecovery(context()).catch(error =>
+    void offerCrashRecovery(context()).catch(error =>
       showOperationError(context(), "Couldn’t open crash recovery.", error));
     // File and URL opens have painted. Blank and background launches wait for the renderer,
     // then yield an idle tick. CLI imports and runtime probes never gate the first window.
