@@ -42,7 +42,7 @@ test.skipIf(process.platform === "win32")("successful quit drains normal closed 
 
 test("quit cleanup completes waiters and drains transport before closing it", async () => {
   const events: string[] = [];
-  await prepareQuit({ starting: Promise.resolve(), closeRecovery: async () => {}, disposeExports: async () => {},
+  await prepareQuit({ starting: Promise.resolve(), pendingExports: new Set(), closeRecovery: async () => {}, disposeExports: async () => {},
     closeWaiters: () => { events.push("closed frames"); },
     transport: () => ({ drain: async () => { events.push("drain"); }, close: () => { events.push("transport close"); } }),
     disposeRenderer: async () => {}, finish() {}, report() {},
@@ -74,16 +74,17 @@ test.skipIf(process.platform === "win32")("quit completion queued before accepta
   } finally { release(); socket.destroy(); server.close(); fs.rmSync(runtime, { recursive: true, force: true }); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("failed recovery cleanup leaves exports, CLI clients and the renderer running", async () => {
+test("a failed recovery cleanup is reported and quit still shuts everything down", async () => {
   const events: string[] = [];
-  await expect(prepareQuit({ starting: Promise.resolve(),
+  await prepareQuit({ starting: Promise.resolve(), pendingExports: new Set(),
     closeRecovery: async () => { throw new Error("cleanup failed"); },
     disposeExports: async () => { events.push("exports closed"); },
     closeWaiters: () => { events.push("closed frames"); },
     transport: () => ({ drain: async () => {}, close: () => { events.push("transport close"); } }),
-    disposeRenderer: async () => { events.push("disposed"); }, finish() { events.push("destroyed"); }, report() {},
-  })).rejects.toThrow("cleanup failed");
-  expect(events).toEqual([]);
+    disposeRenderer: async () => { events.push("disposed"); }, finish() { events.push("destroyed"); },
+    report: error => { events.push(String(error)); },
+  });
+  expect(events).toEqual(["Error: cleanup failed", "exports closed", "closed frames", "transport close", "disposed", "destroyed"]);
 });
 
 test("a failed CLI drain after recovery cleanup still closes the transport and exits", async () => {
@@ -91,7 +92,7 @@ test("a failed CLI drain after recovery cleanup still closes the transport and e
   expect(await quitAfterSettle({
     settle: async () => true,
     cleanup: () => prepareQuit({
-      closeRecovery: async () => {}, disposeExports: async () => {}, closeWaiters() {},
+      pendingExports: new Set(), closeRecovery: async () => {}, disposeExports: async () => {}, closeWaiters() {},
       transport: () => ({ drain: async () => { throw new Error("drain failed"); }, close: () => { events.push("CLI closed"); } }),
       disposeRenderer: async () => { events.push("renderer closed"); }, finish() {},
       report: error => { events.push(String(error)); },
