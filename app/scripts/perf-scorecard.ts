@@ -2,12 +2,18 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { deepStrictEqual, ok } from "node:assert/strict";
 import { fileURLToPath } from "node:url";
+import { EditorState } from "@codemirror/state";
 import { BlockStreams } from "../src/main/block-stream";
 import { calculateBlockChanges } from "../src/main/block-changes";
 import { renderBlocks, renderWork } from "../src/main/markdown";
 import { BlockAccumulator, type BlockUpdate } from "../src/shared/block-update";
 import type { RenderedBlock } from "../src/shared/render-core";
 import { perfFixtures } from "./perf-fixtures";
+import { byteText, parseByteText } from "../src/renderer/byte-text";
+import { editorText } from "../src/renderer/editor-text";
+import { publishEdit } from "../src/renderer/edit-sync";
+import { DocumentSession } from "../src/main/document-session";
+import { makeDocumentId, makeRevisionId } from "../src/shared/types";
 
 const app = new URL("../", import.meta.url);
 const source = (file: string) => readFileSync(new URL(file, app), "utf8");
@@ -57,11 +63,20 @@ const before = "# Rewrite\n\nA red marker.\n";
 const after = "# Rewrite\n\nA blue marker.\n";
 const changed = await calculateBlockChanges(before, after, "/scorecard/rewrite.md");
 const changedLines = changed.changed.flatMap(([start, end]) => after.split("\n").slice(start, end));
-const editBridge = source("src/preload.ts");
-const editCall = source("src/renderer/pane.ts");
-const editBytes = /ipcRenderer\.send\("smd:edit", text, documentId, revisionId\)/.test(editBridge) &&
-  /simplemd\.edit\(text, pane\.documentId, doc\.revisionId\)/.test(editCall)
-  ? Buffer.byteLength(fixtures["typing-100k.md"]! + "x") : null;
+const typingText = fixtures["typing-100k.md"]!;
+const parsed = parseByteText(typingText);
+const editor = EditorState.create({ doc: parsed.text, extensions: [byteText.init(() => parsed.format), editorText] });
+const update = editor.update({ changes: { from: editor.doc.length, insert: "x" } }).state.field(editorText);
+const session = new DocumentSession(makeDocumentId(1), null, typingText);
+const base = session.revisionId, editRevision = makeRevisionId(base + 1);
+let editBytes = 0;
+const accepted = await publishEdit(async change => {
+  editBytes += typeof change === "string" ? Buffer.byteLength(change)
+    : change.changes.reduce((sum, span) => sum + Buffer.byteLength(span.insert), 0);
+  return typeof change === "string" ? session.edit(change, editRevision) : session.editDelta(change, editRevision);
+}, update.text, base, update.changes, () => true);
+ok(accepted);
+deepStrictEqual(session.text, typingText + "x");
 const distinct = (matches: Iterable<RegExpMatchArray>) => new Set([...matches].map(match => match[1]!.trim().toLowerCase())).size;
 const css = source("src/renderer/style.css");
 const fontFiles = [...new Bun.Glob("*.{woff2,woff,ttf}").scanSync(fileURLToPath(new URL("node_modules/katex/dist/fonts/", app)))];
@@ -87,7 +102,7 @@ const baseline = JSON.parse(readFileSync(baselinePath, "utf8")) as { revision: s
 const rows = [
   ["Distinct serious problems", "Needs manual audit", "0"],
   ["Unsaved text surviving a crash", "Needs perf:gate / crash replay", "100% older than 2 s"],
-  ["Document text sent per keystroke, 100k file", measured.editBytes === null ? "Needs perf:gate / IPC trace" : `${measured.editBytes} UTF-8 bytes on smd:edit`, "95% less"],
+  ["Document text sent per keystroke, 100k file", `${measured.editBytes} UTF-8 bytes on smd:edit`, "95% less"],
   ["Changed text marked after an outside rewrite", JSON.stringify(measured.changedText) + " marked in one rewrite", "95% of changed spans"],
   ["Open after last window closed, p95", "Needs perf:gate", "≤ 70 ms"],
   ["First screen of a 20 MB file, p95", "Needs perf:gate", "≤ 62 ms"],
@@ -102,6 +117,7 @@ console.table(Object.entries(measured).map(([probe, value]) => ({ probe, main: J
 deepStrictEqual(code.blocks, (await renderBlocks(fixtures["fences.md"]!, "/scorecard/fences.md")).blocks);
 
 if (process.argv.includes("--check")) {
+  ok(editBytes <= Buffer.byteLength(update.text) * 0.05);
   deepStrictEqual([measured.priorReferencesRead, measured.codeParses, measured.diagramParses], [0, 1, 1]);
   ok(reference.first.blocks.some(block => block.html.includes("First visible heading")));
 

@@ -321,6 +321,7 @@ export async function perfGate(): Promise<void> {
     const drive = path.join(directory, "drive.json");
     fs.writeFileSync(drive, JSON.stringify(steps));
     const env: NodeJS.ProcessEnv = { ...process.env, SMD_PERF: "1", SMD_TRACE: "1", SMD_DRIVE: drive, SMD_USER_DATA: userData, SMD_INTENT: intent, NODE_COMPILE_CACHE: path.join(userData, "compile-cache") };
+    if (process.argv.includes("--trace-edit-ipc") && name.startsWith("typing-")) env.SMD_PERF_EDIT_IPC = "1";
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.NODE_DISABLE_COMPILE_CACHE;
 
@@ -788,6 +789,10 @@ export async function perfGate(): Promise<void> {
   const highlightMemory = Object.fromEntries(highlightRuns.map(run => [run.name.replace("highlight-memory-", ""), footprintByProcess(memory.filter(sample => sample.run === run.name))]));
   receipt.diagnostics = {
     openCpu: { identity: cpuIdentity, work, baseline: cpuBaselinePath ?? null },
+    editIpc: process.argv.includes("--trace-edit-ipc")
+      ? [...runResults].filter(([name]) => name.startsWith("typing-")).map(([run, result]) => ({
+        run, edits: result.events.filter(event => event.data.marker === "edit-ipc").map(event => event.data),
+      })) : null,
     coldStages: coldRuns.length ? { rendererIdleWaitMs: { median: percentile(idleWaits, 0.5), p95: percentile(idleWaits, 0.95), count: idleWaits.length }, renderDispatchedBeforeWindow: coldRuns.filter(run => run.renderDispatchedBeforeWindow).length, runs: coldRuns } : null,
     highlighterMemory: highlightRuns.length ? { unit: "MB decimal, median of five observations in Read mode after highlighting finished", ...highlightMemory } : null,
     idleHidden: runResults.has("idle-hidden") ? idleSummary(runResults.get("idle-hidden")!.events) : null,

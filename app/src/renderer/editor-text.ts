@@ -1,5 +1,6 @@
 import { type EditorState, StateField, Text } from "@codemirror/state";
 import { byteText, exactText, restoreByteText } from "./byte-text.js";
+import type { TextChange } from "../shared/document-edit.js";
 
 const endings: Record<string, string> = { n: "\n", c: "\r\n", r: "\r" };
 
@@ -16,8 +17,7 @@ function insertedText(state: EditorState, from: number, to: number): string {
   return lines.map((line, index) => line + (index < lines.length - 1 ? endings[breaks.line(first + index).text] ?? "\n" : "")).join("");
 }
 
-/** Keep the existing string callback without serializing every unchanged line per key. */
-export const editorText = StateField.define({
+export const editorText = StateField.define<{ text: string; offsets: Text; changes?: TextChange[] }>({
   create: state => ({ text: exactText(state), offsets: offsets(state) }),
   update(value, tr) {
     if (tr.effects.some(effect => effect.is(restoreByteText))) return { text: exactText(tr.state), offsets: offsets(tr.state) };
@@ -28,7 +28,7 @@ export const editorText = StateField.define({
       const line = old.lineAt(position).number;
       return position + bomLength + value.offsets.line(line).from - (line - 1);
     };
-    const changes: { from: number; to: number; insert: string }[] = [];
+    const changes: TextChange[] = [];
     let nextOffsets = value.offsets;
     let lineDelta = 0;
     tr.changes.iterChanges((a, b, c, d, inserted) => {
@@ -42,7 +42,10 @@ export const editorText = StateField.define({
       lineDelta += inserted.lines - 1 - (last - first);
     });
     let text = value.text;
-    for (const change of changes.reverse()) text = text.slice(0, change.from) + change.insert + text.slice(change.to);
-    return { text, offsets: nextOffsets };
+    for (let i = changes.length - 1; i >= 0; i--) {
+      const { from, to, insert } = changes[i]!;
+      text = text.slice(0, from) + insert + text.slice(to);
+    }
+    return { text, offsets: nextOffsets, changes };
   },
 });
