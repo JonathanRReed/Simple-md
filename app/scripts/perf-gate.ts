@@ -15,6 +15,7 @@ import { renderReceipt } from "./render-sample";
 import { cpuDelta, cpuSampler, type CpuSnapshot, type CpuWork } from "./perf-cpu";
 
 type State = "process-cold-fresh-profile" | "process-cold-reused-profile" | "resident-cli" | "resident-visible" | "resident-hidden" | "resident-closed" | "resident-new-file-miss" | "A-to-B-to-A";
+const largeFixtures = ["huge.md", "ceiling.md", "huge-frontmatter.md", "ceiling-paragraph.md"];
 export function percentile(values: number[], fraction: number): number | null {
   if (!values.length) return null;
   if (values.some((value) => !Number.isFinite(value) || value < 0)) throw new Error("Invalid performance sample");
@@ -209,13 +210,14 @@ export function idleSummary(events: DriverEvent[]) {
 }
 export function assertDocument(file: string, text: string): DriverStep {
   const heading = /^# (.+)$/m.exec(text.replace(/^\uFEFF/, ""))?.[1];
+  const marker = heading ?? text.split(/\r\n|[\r\n]/, 1)[0];
   return evaluate(`${waitFor}
     const file = ${quote(file)};
     await waitFor(() => document.documentElement.dataset.firstReadable === file && document.documentElement.dataset.documentPainted === file && (document.documentElement.dataset.renderComplete === undefined || document.documentElement.dataset.renderComplete === file));
     if (document.documentElement.dataset.documentPath !== file) throw new Error('Wrong perf file');
     const pane = document.querySelector('.document-pane[data-active="true"]');
     const doc = pane?.querySelector('[data-element="doc"]');
-    if (doc?.querySelector('h1')?.textContent !== ${quote(heading)}) throw new Error('Failed perf heading render');
+    if (doc?.querySelector(${quote(heading ? "h1" : "p")})?.textContent !== ${quote(marker)}) throw new Error('Failed perf opening block render');
     // First-readable has already been recorded. Exercise lazy diagrams through
     // real scrolling, keeping diagram correctness outside the timed region.
     const scroller = pane.querySelector('[data-element="read-scroll"]');
@@ -261,6 +263,8 @@ export async function perfGate(): Promise<void> {
   const fixtureDirectory = path.join(root, "fixtures");
   const manifest = writePerfFixtures(fixtureDirectory);
   const fixtureText = perfFixtures();
+  const normalFixtures = smoke ? ["small.md", "unicode.md"] : Object.keys(fixtureText).filter(name => name !== "typing-100k.md" && !largeFixtures.includes(name));
+  const firstScreenFixtures = smoke ? normalFixtures : [...normalFixtures, ...largeFixtures];
   if (fixtureFilter?.some(name => !Object.hasOwn(fixtureText, name))) throw new Error("Unknown performance fixture");
   const executable = path.join(appRoot, "node_modules/electron/dist", fs.readFileSync(path.join(appRoot, "node_modules/electron/path.txt"), "utf8").trim());
   const sourceDirtyHash = dirtyHash();
@@ -428,10 +432,9 @@ export async function perfGate(): Promise<void> {
         addSample(state, fixture, i, result, name, file);
       });
     }
-    const normal = smoke ? ["small.md", "unicode.md"] : Object.keys(fixtureText).filter((name) => !["huge.md", "ceiling.md", "typing-100k.md"].includes(name));
     for (const state of ["resident-cli", "resident-visible", "resident-hidden", "resident-closed", "resident-new-file-miss", "A-to-B-to-A"] as const) {
       if (!includes(state)) continue;
-      const names = state === "resident-new-file-miss" && !smoke ? [...normal, "huge.md", "ceiling.md"] : normal;
+      const names = state === "resident-new-file-miss" ? firstScreenFixtures : normalFixtures;
       for (const fixture of names.filter(name => !fixtureFilter || fixtureFilter.includes(name))) await attempt(`${state}/${fixture}`, async () => {
         const run = `${state}-${fixture}`;
         const scheduled: { file: string; sample: number; barrier: string }[] = [];
@@ -677,11 +680,10 @@ export async function perfGate(): Promise<void> {
     }
   } catch (error) { failures.push(error instanceof Error ? error.message : String(error)); }
   for (const state of ["process-cold-fresh-profile", "process-cold-reused-profile"] as const) receipt.gates[state] = summarizeGate(samples.filter((sample) => sample.state === state).map((sample) => sample.ms), 800, smoke ? 2 : 20);
-  const normalFixtures = smoke ? ["small.md", "unicode.md"] : Object.keys(fixtureText).filter((name) => !["huge.md", "ceiling.md", "typing-100k.md"].includes(name));
   for (const state of ["resident-cli", "resident-visible", "resident-hidden", "resident-closed", "resident-new-file-miss", "A-to-B-to-A"] as const) {
     for (const fixture of normalFixtures) receipt.gates[`${state}/${fixture}`] = summarizeGate(samples.filter((sample) => sample.state === state && sample.fixture === fixture).map((sample) => sample.ms), 150, smoke ? 2 : 20);
   }
-  for (const fixture of smoke ? normalFixtures : [...normalFixtures, "huge.md", "ceiling.md"]) receipt.gates[`first-screen/${fixture}`] = summarizeGate(samples.filter((sample) => sample.state === "resident-new-file-miss" && sample.fixture === fixture).map((sample) => sample.ms), 200, smoke ? 2 : 20);
+  for (const fixture of firstScreenFixtures) receipt.gates[`first-screen/${fixture}`] = summarizeGate(samples.filter((sample) => sample.state === "resident-new-file-miss" && sample.fixture === fixture).map((sample) => sample.ms), 200, smoke ? 2 : 20);
   const oneDocumentMemory = memory.filter(sample => sample.run === "settled-memory");
   const fiveTabMemory = memory.filter(sample => sample.run === "five-tab-memory");
   const fiveTabSettled = settledWindow(fiveTabMemory);
@@ -707,7 +709,7 @@ export async function perfGate(): Promise<void> {
     };
   }
   if (process.argv.includes("--compare-throttling")) {
-    for (const state of ["resident-hidden", "resident-new-file-miss"]) for (const fixture of state === "resident-hidden" ? normalFixtures.filter(name => !fixtureFilter || fixtureFilter.includes(name)) : fixtureFilter ?? [...normalFixtures, "huge.md", "ceiling.md"]) {
+    for (const state of ["resident-hidden", "resident-new-file-miss"]) for (const fixture of state === "resident-hidden" ? normalFixtures.filter(name => !fixtureFilter || fixtureFilter.includes(name)) : fixtureFilter ?? firstScreenFixtures) {
       delete receipt.gates[`${state}/${fixture}`];
       if (state === "resident-new-file-miss") delete receipt.gates[`first-screen/${fixture}`];
       for (const throttled of [true, false]) receipt.gates[`${state}/${fixture}/throttling-${throttled}`] = summarizeGate(samples.filter(sample => sample.state === state && sample.fixture === fixture && "backgroundThrottling" in sample.cache && sample.cache.backgroundThrottling === throttled).map(sample => sample.ms), state === "resident-hidden" ? 150 : 200, smoke ? 2 : 20);

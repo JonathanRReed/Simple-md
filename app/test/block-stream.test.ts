@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { BlockStreams } from "../src/main/block-stream";
-import { applyBlockUpdate } from "../src/shared/block-update";
+import { applyBlockUpdate, streamPrefix } from "../src/shared/block-update";
 import { renderBlocks } from "../src/main/markdown";
 
 test("readable code arrives before highlighting and keyed patches equal a full render", async () => {
@@ -32,10 +32,12 @@ test("a replaced stream cannot return old patches", async () => {
 test("a huge document sends a prefix and bounded block batches before the final oracle", async () => {
   const streams = new BlockStreams();
   const text = '# Huge\n\n' + Array.from({length: 400}, (_, i) => `Paragraph ${i}. ${'text '.repeat(200)}\n\n`).join('');
-  const first = await streams.start(text, '/tmp/huge.md');
+  const file = '/tmp/huge.md';
+  const first = await streams.start(streamPrefix(text, file)!, file);
   expect(first.blocks.map(block => block.html).join('').length).toBeLessThan(20_000);
   let blocks = first.blocks;
   let appends = 0;
+  streams.resume(first.stream!, text);
   for (;;) {
     const update = await streams.next(first.stream!);
     if (update.kind === 'done') break;

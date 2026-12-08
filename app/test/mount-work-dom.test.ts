@@ -51,5 +51,9 @@ test("mounting a render touches the blocks that changed, and a stream costs what
   // render is on the way are laid out differently, so none of them may stay in the document.
   expect(result.anchor).toEqual({ scrolled: true, drift: expect.any(Number), forcedVisible: 0 });
   expect(result.anchor.drift).toBeLessThan(4);
+  expect(result.reopenedDeep).toBe(true);
+  expect(result.visibilityChecks).toBeGreaterThan(0);
+  expect(result.visibilityChecks).toBeLessThan(40);
+  expect(result.prefixMarkers).toEqual([null, "/tmp/mount-work.md"]);
   expect(result.recovered).toEqual([true, true]);
 }, 120_000);

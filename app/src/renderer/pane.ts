@@ -106,17 +106,37 @@ function loadKatexStyles(): Promise<void> {
   });
 }
 
-function hasVisibleText(root: HTMLElement, scroller: HTMLElement): boolean {
+function hasVisibleText(root: HTMLElement, scroller: HTMLElement, read: boolean): boolean {
   const viewport = scroller.getBoundingClientRect();
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  if (!viewport.width || !viewport.height) return false;
   const range = document.createRange();
-  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-    const parent = text.parentElement;
-    if (!/\S/.test(text.textContent ?? "") || !parent || parent.closest("button, script, style, [hidden], .katex-mathml") ||
-      !parent.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) continue;
-    range.selectNodeContents(text);
-    if (Array.from(range.getClientRects()).some(rect => rect.width && rect.height &&
-      rect.bottom > viewport.top && rect.top < viewport.bottom && rect.right > viewport.left && rect.left < viewport.right)) return true;
+  const intersects = (rect: DOMRect) => rect.width && rect.height &&
+    rect.bottom > viewport.top && rect.top < viewport.bottom && rect.right > viewport.left && rect.left < viewport.right;
+  const textIn = (block: Element) => {
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      const parent = text.parentElement;
+      if (!/\S/.test(text.textContent ?? "") || !parent || parent.closest("button, script, style, [hidden], .sr-only, .katex-mathml") ||
+        !parent.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) continue;
+      range.selectNodeContents(text);
+      if (Array.from(range.getClientRects()).some(intersects)) return true;
+    }
+    return false;
+  };
+  // CodeMirror already mounts a viewport of lines. Read mode mounts all its blocks in order.
+  if (!read) return textIn(root);
+  const blocks = root.children;
+  let low = 0, high = blocks.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (blocks[mid]!.getBoundingClientRect().bottom <= viewport.top) low = mid + 1;
+    else high = mid;
+  }
+  for (let i = low; i < blocks.length; i++) {
+    const block = blocks[i]!;
+    const rect = block.getBoundingClientRect();
+    if (rect.top >= viewport.bottom) break;
+    if (intersects(rect) && textIn(block)) return true;
   }
   return false;
 }
@@ -1225,7 +1245,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       await afterFrame();
       await afterFrame();
       if (!current() || doc.revisionId !== revision || sourceEdit !== (pane.view === "edit") ||
-        root.dataset.firstReadable !== undefined || !hasVisibleText(visibleRoot, scroller)) return;
+        root.dataset.firstReadable !== undefined || !hasVisibleText(visibleRoot, scroller, !sourceEdit)) return;
       root.dataset.firstReadable = displayPath;
       simplemd.perfMarker(id, "first-readable");
     };
