@@ -101,6 +101,7 @@ test("Quick Look shows the default themes, with text and links at AA on page and
   expect(root).toContain(`--measure: ${configDefaults.contentWidth}ch`);
   expect(root).toContain(`--serif: ${configDefaults.readingFontFamily},`);
   const { staticCss: generated } = await import("../src/shared/static-assets");
-  expect(generated).toStartWith(staticCss);
+  // The Windows checkout has CRLF; the committed generated string does not.
+  expect(generated).toStartWith(staticCss.replaceAll("\r\n", "\n"));
   expect(generated).toContain(`.prose { font-size: var(--prose-size); line-height: var(--reading-line-height, ${configDefaults.readingLineHeight}); }`);
 });
