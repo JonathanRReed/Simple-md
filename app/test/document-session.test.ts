@@ -69,6 +69,17 @@ test("a missing edit requests the newest exact snapshot and a late edit cannot o
   expect(await fs.readFile(file)).toEqual(Buffer.from(expected));
 });
 
+test("the last edit recovers even if its delta gets no acknowledgment", async () => {
+  const doc = registry().create(null, "old");
+  const revision = makeRevisionId(1);
+  const edit = publishEdit(change => typeof change === "string"
+    ? Promise.resolve(doc.edit(change, revision)) : new Promise<boolean>(() => {}),
+  "older", doc.revisionId, [{ from: 3, to: 3, insert: "er" }], () => true);
+  expect(await Promise.race([edit, Bun.sleep(1750).then(() => false)])).toBe(true);
+  expect(doc.recoveryText).toBe("older");
+  expect(doc.revisionId).toBe(revision);
+});
+
 test("retired render paths are released after replacement, Save As, and Move", async () => {
   const released: (string | null)[] = [];
   const docs = new DocumentRegistry(undefined, file => released.push(file));
