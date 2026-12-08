@@ -992,7 +992,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
             syncAnchor = pane.editor.sourceAnchor(); resyncPreview();
           }
         },
-        onImages: (files) => insertImages(files).catch(() => {
+        onImages: (files, dropped) => insertImages(files, dropped).catch(() => {
           toast("Couldn’t add images.");
           return null;
         }),
@@ -1413,7 +1413,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     else offerChoice();
   }
 
-  async function insertImages(files: File[]): Promise<string | null> {
+  async function insertImages(files: File[], dropped: boolean): Promise<string | null> {
     if (transitioning || isReadOnly()) return null;
     const id = pane.documentId;
     if (!doc.meta.path) {
@@ -1424,10 +1424,13 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const target = pane.editor;
     const lines: string[] = [];
     for (const file of files) {
-      const ext = file.type.split("/")[1]!.replace("jpeg", "jpg").replace("svg+xml", "svg");
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      if (id !== pane.documentId || transitioning) return null;
-      const rel = await simplemd.saveImage(bytes, ext, id);
+      let rel = dropped ? await simplemd.insertDroppedImage(file, id) : undefined;
+      if (rel === undefined) {
+        const ext = file.type.split("/")[1]!.replace("jpeg", "jpg").replace("svg+xml", "svg");
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (id !== pane.documentId || target !== pane.editor || transitioning) return null;
+        rel = await simplemd.saveImage(bytes, ext, id);
+      }
       if (id !== pane.documentId || target !== pane.editor || transitioning) return null;
       if (rel) lines.push(`![](${rel})`);
     }

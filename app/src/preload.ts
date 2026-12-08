@@ -86,6 +86,10 @@ contextBridge.exposeInMainWorld("simplemd", {
   readImageStatus: (url: string, documentId: DocumentId) => ipcRenderer.invoke("smd:read-image-status", url, documentId),
   writeClipboard: (text: string, html?: string) => ipcRenderer.invoke("smd:clipboard-write", text, html),
   pickImage: (id: DocumentId) => ipcRenderer.invoke("smd:pick-image", id),
+  insertDroppedImage: async (file: File, id: DocumentId) => {
+    const image = webUtils.getPathForFile(file);
+    if (image) return ipcRenderer.invoke("smd:drop-image", image, id);
+  },
   saveImage: (bytes: Uint8Array, ext: string, documentId: DocumentId) => ipcRenderer.invoke("smd:save-image", bytes, ext, documentId),
   prepareDragExport: (text: string, documentId: DocumentId, revisionId: RevisionId, format: "html" | "pdf") => ipcRenderer.invoke("smd:prepare-drag-export", text, documentId, revisionId, format),
   startDragExport: (documentId: DocumentId, revisionId: RevisionId, token: string) => ipcRenderer.send("smd:start-drag-export", documentId, revisionId, token),

@@ -45,54 +45,45 @@ jobs:
           fi
 
   build:
-    name: Release ${{ matrix.platform }}
+    name: Release Windows x64
     needs: qualify
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: Windows-x64
-            os: windows-2025
-          - platform: Linux-x64
-            os: ubuntu-24.04
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2025
     timeout-minutes: 40
     permissions:
       contents: read
       actions: read
     env:
       ALLOW_UNSIGNED_WINDOWS_RELEASE: ${{ inputs.allow_unsigned_windows && 'true' || vars.ALLOW_UNSIGNED_WINDOWS_RELEASE || 'false' }}
-      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
-      SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
       SIMPLEMD_WINDOWS_PUBLISHER: ${{ vars.SIMPLEMD_WINDOWS_PUBLISHER }}
       SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
       SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
       SIGNPATH_ARTIFACT_CONFIGURATION_SLUG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
     steps:
       - name: Validate Windows signing configuration
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           if ($env:ALLOW_UNSIGNED_WINDOWS_RELEASE -eq 'true') { exit 0 }
           if ($env:ALLOW_UNSIGNED_WINDOWS_RELEASE -ne 'false') { throw 'ALLOW_UNSIGNED_WINDOWS_RELEASE must be true or false.' }
-          $required = @('SIGNPATH_API_TOKEN', 'SIGNPATH_ORGANIZATION_ID', 'SIGNPATH_PROJECT_SLUG', 'SIGNPATH_SIGNING_POLICY_SLUG', 'SIGNPATH_ARTIFACT_CONFIGURATION_SLUG', 'SIMPLEMD_WINDOWS_PUBLISHER')
+          $required = @('SIGNPATH_PROJECT_SLUG', 'SIGNPATH_SIGNING_POLICY_SLUG', 'SIGNPATH_ARTIFACT_CONFIGURATION_SLUG', 'SIMPLEMD_WINDOWS_PUBLISHER')
           foreach ($name in $required) {
             if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
               throw "Missing $name. Configure SignPath or explicitly allow unsigned Windows releases."
             }
           }
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.4'
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: ${{ env.RUST_VERSION }}
       - name: Cache dependency downloads and Cargo builds
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.bun/install/cache
@@ -111,17 +102,17 @@ jobs:
         working-directory: app
         run: bun build/release-ci.mjs
       - name: Stage installer for SignPath
-        if: runner.os == 'Windows' && env.ALLOW_UNSIGNED_WINDOWS_RELEASE != 'true'
+        if: env.ALLOW_UNSIGNED_WINDOWS_RELEASE != 'true'
         id: unsigned
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: signpath-input
           path: app/release/*.exe
           if-no-files-found: error
           retention-days: 7
       - name: Sign Windows installer
-        if: runner.os == 'Windows' && env.ALLOW_UNSIGNED_WINDOWS_RELEASE != 'true'
-        uses: signpath/github-action-submit-signing-request@v3
+        if: env.ALLOW_UNSIGNED_WINDOWS_RELEASE != 'true'
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
@@ -132,7 +123,7 @@ jobs:
           wait-for-completion: true
           output-artifact-directory: signed-installer
       - name: Verify signed Windows installer
-        if: runner.os == 'Windows' && env.ALLOW_UNSIGNED_WINDOWS_RELEASE != 'true'
+        if: env.ALLOW_UNSIGNED_WINDOWS_RELEASE != 'true'
         shell: pwsh
         run: |
           $original = @(Get-ChildItem app/release/*.exe)
@@ -147,22 +138,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'The installer publisher differs from SIMPLEMD_WINDOWS_PUBLISHER.' }
           Copy-Item -LiteralPath $signed[0].FullName -Destination $original[0].FullName -Force
       - name: Report unsigned fallback
-        if: runner.os == 'Windows' && env.ALLOW_UNSIGNED_WINDOWS_RELEASE == 'true'
-        run: echo "Unsigned Windows release explicitly enabled. Follow README SmartScreen steps."
+        if: env.ALLOW_UNSIGNED_WINDOWS_RELEASE == 'true'
+        run: echo "Unsigned Windows release explicitly enabled. Updates require a manual download."
       - name: Hash final bytes and refresh update metadata
         working-directory: app
         run: bun build/release-metadata.mjs release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: release-${{ matrix.platform }}
+          name: release-Windows-x64
           if-no-files-found: error
           retention-days: 14
           path: |
             app/release/*.exe
-            app/release/*.AppImage
-            app/release/*.deb
-            app/release/latest*.yml
-            app/release/*.blockmap
+            app/release/latest.yml
             app/release/SHA256SUMS
 
   draft:
@@ -172,17 +160,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: release-*
+          name: release-Windows-x64
           path: artifacts
-      - name: Combine checksums
-        run: |
-          cat artifacts/*/SHA256SUMS > artifacts/SHA256SUMS
-          rm artifacts/*/SHA256SUMS
       - name: Create draft with generated notes
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes artifacts/SHA256SUMS artifacts/release-*/*
+        run: gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes artifacts/SHA256SUMS artifacts/*.exe artifacts/latest.yml

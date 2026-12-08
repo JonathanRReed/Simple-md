@@ -58,6 +58,7 @@ export interface Bridge {
   readImageStatus(url: string, documentId: DocumentId): Promise<"missing" | "blocked">;
   writeClipboard(text: string, html?: string): Promise<void>;
   pickImage(documentId: DocumentId): Promise<string | null>;
+  insertDroppedImage(file: File, documentId: DocumentId): Promise<string | null | undefined>;
   saveImage(bytes: Uint8Array, ext: string, documentId: DocumentId): Promise<string | null>;
   prepareDragExport(text: string, documentId: DocumentId, revisionId: RevisionId, format: "html" | "pdf"): Promise<{ token: string; name: string; expiresAt: number }>;
   startDragExport(documentId: DocumentId, revisionId: RevisionId, token: string): void;
