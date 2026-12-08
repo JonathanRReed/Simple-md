@@ -368,9 +368,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   const activeDocumentId = () => pane.documentId;
   const currentText = () => (pane.editor ? pane.editor.getText() : doc.readText);
 
+  // Inline widgets exist before KaTeX fills them; display math arrives as rendered KaTeX.
+  const editorMathSelector = ".cm-math-inline, .katex";
   const editorMath = new MutationObserver(records => {
     for (const record of records) for (const node of record.addedNodes) {
-      if (node instanceof Element && (node.matches(".cm-math-inline") || node.querySelector(".cm-math-inline"))) {
+      if (node instanceof Element && (node.matches(editorMathSelector) || node.querySelector(editorMathSelector))) {
         void loadKatexStyles();
         editorMath.disconnect();
         return;
@@ -997,7 +999,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       });
       retainedEditor = undefined;
       if (!katexStyles) {
-        if (editorHost.querySelector(".cm-math-inline")) void loadKatexStyles();
+        if (editorHost.querySelector(editorMathSelector)) void loadKatexStyles();
         else editorMath.observe(editorHost, { childList: true, subtree: true });
       }
       pane.editor.setEditable(!transitioning && !isReadOnly());
