@@ -14,7 +14,7 @@ export type { RenderedHtml } from "./render-tree.js";
 
 export interface RenderServices {
   cacheBudget?: CacheBudget;
-  prepareHighlighting?(tokens: Token[]): Promise<void>;
+  prepareHighlighting?(tokens: Token[]): Promise<void | ReadonlySet<string>>;
   highlight?(code: string, language: string): string;
   dirname?(filePath: string): string;
   urls?(baseDir: string | undefined, discoverRoot: boolean): UrlContext;
@@ -81,6 +81,16 @@ const resolveLang = (info: string) => {
   const raw = info.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
   return LANGUAGE_ALIASES[raw] ?? raw;
 };
+
+export function highlightLanguage(token: Token): string {
+  if (token.type !== "fence" || token.content.length > MAX_HIGHLIGHT_CHARS || token.info.trim() === "math") return "";
+  const language = resolveLang(token.info);
+  return language === "mermaid" ? "" : language;
+}
+
+const BLOCK_BATCH_BYTES = 64 * 1024;
+type HighlightJob = { fences: Token[]; render(): RenderedBlock | undefined };
+type DeferredHighlight = { jobs: HighlightJob[]; mdxFences: Token[] };
 
 const escapeHtml = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -303,7 +313,29 @@ export function createRenderCore(services: RenderServices = {}) {
     return ranges;
   }
 
-  async function* renderBlockBatches(src: string, filePath: string | null, highlighted = true, isMdx = /\.mdx$/i.test(filePath ?? "")): AsyncGenerator<RenderedBlocks> {
+  function renderEntry(group: Token[], env: RenderEnv, urlsJson: string, cacheKey: string, author: boolean, highlighted: boolean, next?: Map<string, CacheEntry>): CacheEntry {
+    let entry = next?.get(cacheKey) ?? retainedBlocks.get(cacheKey)?.entry ?? blockCache.get(cacheKey);
+    if (entry === undefined) {
+      highlighting = highlighted;
+      const html = md.renderer.render(group, md.options, env);
+      work.blocksRendered++;
+      const rendered: RenderedHtml = { html, urls: env.urls };
+      if (author) rendered.content = planSequence(group, env, false);
+      const htmlBytes = byteLength(rendered.html);
+      const bytes = byteLength(cacheKey) + htmlBytes + (rendered.content ? byteLength(JSON.stringify(rendered.content)) : 0);
+      entry = { rendered, bytes: 2 * bytes, htmlBytes };
+    }
+    if (entry.fingerprint === undefined || entry.fingerprintUrls !== urlsJson) {
+      entry.fingerprint = hash(entry.rendered.html + (entry.rendered.content ? JSON.stringify(entry.rendered.content) : "") + urlsJson);
+      work.fingerprintsHashed++;
+      entry.fingerprintUrls = urlsJson;
+    }
+    if (next) next.set(cacheKey, entry);
+    else if (!retainedBlocks.has(cacheKey)) blockCache.set(cacheKey, entry, entry.bytes);
+    return entry;
+  }
+
+  async function* renderBlockBatches(src: string, filePath: string | null, highlighted = true, isMdx = /\.mdx$/i.test(filePath ?? ""), deferred?: DeferredHighlight): AsyncGenerator<RenderedBlocks> {
     highlighting = highlighted;
     const { body, raw } = splitFrontmatter(src.replace(/^\uFEFF/, ""));
     services.mark?.("mdx-parse-start");
@@ -326,6 +358,8 @@ export function createRenderCore(services: RenderServices = {}) {
         const childTokens = inline ? md.parseInline(preview.text.trim(), childEnv) : md.parse(preview.text, childEnv);
         await prepareMath(childTokens);
         if (highlighted) await services.prepareHighlighting?.(childTokens);
+        else if (deferred) for (const token of childTokens) if (highlightLanguage(token)) deferred.mdxFences.push(token);
+        highlighting = highlighted;
         return planSequence(childTokens, childEnv, false);
       };
       const preview = await mapMdxPreview(validBody, usable, renderChild);
@@ -372,27 +406,11 @@ export function createRenderCore(services: RenderServices = {}) {
       const footnoteLabel = env.footnoteLabelId !== FOOTNOTE_LABEL_ID && group.some(token =>
         token.type === "footnote_block_open" || token.children?.some(child => child.type === "footnote_ref"))
         ? env.footnoteLabelId ?? "" : "";
-      const key = hash(JSON.stringify(tokenState(group)) + (hasAuthor(group) ? urlsJson : "") + footnoteLabel);
-      // Only a fence renders differently with highlighting on. Every other block is shared
-      // between the readable pass and the highlighted pass of the same document.
-      const cacheKey = group.some((token) => token.type === "fence") ? `${highlighted ? "highlight" : "plain"}:${key}` : key;
-      let entry = next.get(cacheKey) ?? retainedBlocks.get(cacheKey)?.entry ?? blockCache.get(cacheKey);
-      if (entry === undefined) {
-        const html = md.renderer.render(group, md.options, env);
-        work.blocksRendered++;
-        const fresh: RenderedHtml = { html, urls: env.urls };
-        if (hasAuthor(group)) fresh.content = planSequence(group, env, false);
-        const htmlBytes = byteLength(fresh.html);
-        const bytes = byteLength(key) + htmlBytes + (fresh.content ? byteLength(JSON.stringify(fresh.content)) : 0);
-        entry = { rendered: fresh, bytes: 2 * bytes, htmlBytes };
-      }
-      next.set(cacheKey, entry);
-      const rendered = entry.rendered;
-      if (entry.fingerprint === undefined || entry.fingerprintUrls !== urlsJson) {
-        entry.fingerprint = hash(rendered.html + (rendered.content ? JSON.stringify(rendered.content) : "") + urlsJson);
-        work.fingerprintsHashed++;
-        entry.fingerprintUrls = urlsJson;
-      }
+      const author = hasAuthor(group);
+      const key = hash(JSON.stringify(tokenState(group)) + (author ? urlsJson : "") + footnoteLabel);
+      const hasFence = group.some(token => token.type === "fence");
+      const cacheKey = hasFence ? `${highlighted ? "highlight" : "plain"}:${key}` : key;
+      const entry = renderEntry(group, env, urlsJson, cacheKey, author, highlighted, next);
       const seen = seenKeys.get(key) ?? 0;
       seenKeys.set(key, seen + 1);
       let firstLine = Infinity;
@@ -403,11 +421,20 @@ export function createRenderCore(services: RenderServices = {}) {
         if (token.map[1] > lastLine) lastLine = token.map[1];
       }
       const sourceRange: [number, number] = firstLine !== Infinity ? [offset + sourceLine(firstLine), offset + sourceLine(lastLine)] : [offset + lineCount - 1, offset + lineCount - 1];
-      blocks.push({ key: seen ? `${key}~${seen}` : key, fingerprint: entry.fingerprint, ...rendered, urls: env.urls, sourceRange,
+      const block = { key: seen ? `${key}~${seen}` : key, fingerprint: entry.fingerprint, ...entry.rendered, urls: env.urls, sourceRange,
         ...(group.some(token => token.type === "list_item_open") ? { itemRanges: group.flatMap(token => token.type === "list_item_open" && token.map ? [[offset + sourceLine(token.map[0]), offset + sourceLine(token.map[1])] satisfies [number, number]] : []) } : {}),
-      });
+      };
+      blocks.push(block);
+      if (deferred && hasFence) {
+        const fences = group.filter(highlightLanguage);
+        if (fences.length) deferred.jobs.push({ fences, render() {
+          const enriched = renderEntry(group, env, urlsJson, `highlight:${key}`, author, true);
+          return enriched.fingerprint === block.fingerprint ? undefined
+            : { ...block, ...enriched.rendered, urls: env.urls, fingerprint: enriched.fingerprint };
+        } });
+      }
       batchBytes += entry.htmlBytes;
-      if (batchBytes >= 64 * 1024) {
+      if (batchBytes >= BLOCK_BATCH_BYTES) {
         yield result();
         blocks = [];
         batchBytes = 0;
@@ -421,6 +448,59 @@ export function createRenderCore(services: RenderServices = {}) {
     services.mark?.("html-serialize-end");
     retainDocument(filePath ?? "", next);
     if (blocks.length || !balancedGroups.length) yield result();
+  }
+
+  function renderStream(src: string, filePath: string | null) {
+    const deferred: DeferredHighlight = { jobs: [], mdxFences: [] };
+    const plain = renderBlockBatches(src, filePath, false, undefined, deferred);
+    async function* patches(mdxPlain: RenderedBlock[]): AsyncGenerator<RenderedBlock[]> {
+      const { jobs, mdxFences } = deferred;
+      // MDX component children are stored as rendered nodes inside their parent tokens.
+      if (mdxFences.length) {
+        const supported = await services.prepareHighlighting?.(mdxFences);
+        if (supported?.size) {
+          const result = await renderBlocks(src, filePath);
+          const changed = result.blocks.flatMap((block, index) => {
+            const before = mdxPlain[index];
+            return before && before.fingerprint !== block.fingerprint ? [{ ...block, key: before.key }] : [];
+          });
+          yield* patchBatches(changed);
+          return;
+        }
+      }
+      // Prepare and render a few groups at a time so the worker can take another
+      // request between batches, including when the fences have unknown languages.
+      for (let start = 0; start < jobs.length; start += 16) {
+        const batch = jobs.slice(start, start + 16);
+        const supported = await services.prepareHighlighting?.(batch.flatMap(job => job.fences));
+        if (supported?.size) yield* patchBatches(highlightJobs(batch, supported));
+      }
+    }
+    return { plain, patches };
+  }
+
+  function* highlightJobs(jobs: HighlightJob[], supported: ReadonlySet<string>): Generator<RenderedBlock> {
+    for (const { fences, render } of jobs) {
+      if (!fences.some(token => supported.has(highlightLanguage(token)))) continue;
+      const block = render();
+      if (block) yield block;
+    }
+  }
+
+  function* patchBatches(blocks: Iterable<RenderedBlock>): Generator<RenderedBlock[]> {
+    let batch: RenderedBlock[] = [];
+    let bytes = 0;
+    for (const block of blocks) {
+      const size = byteLength(block.html) + (block.content ? byteLength(JSON.stringify(block.content)) : 0);
+      if (batch.length && bytes + size > BLOCK_BATCH_BYTES) {
+        yield batch;
+        batch = [];
+        bytes = 0;
+      }
+      batch.push(block);
+      bytes += size;
+    }
+    if (batch.length) yield batch;
   }
 
   function releaseDocument(filePath: string | null): void {
@@ -516,6 +596,6 @@ export function createRenderCore(services: RenderServices = {}) {
     }
     return { kind: author ? "author" : "app", parts };
   }
-  return { renderBlocks, renderBlockBatches, renderMarkdown, renderFragment, releaseDocument, work };
+  return { renderBlocks, renderBlockBatches, renderStream, renderMarkdown, renderFragment, releaseDocument, work };
 
 }

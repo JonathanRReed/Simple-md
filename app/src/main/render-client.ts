@@ -1,10 +1,9 @@
 import { isProseCounts, type ProseCounts } from "../shared/prose-count-result.js";
 import type { SourceSelection } from "../renderer/source-edit.js";
 import { isBlockChanges, type BlockChanges } from "../shared/change-highlights.js";
-import { applyBlockUpdate } from "../shared/block-update.js";
 import { cacheBudget } from "./cache-budget.js";
 import { applyBlockDelta, isBlockDelta } from "../shared/block-delta.js";
-import { isBlockUpdate, type BlockUpdate } from "../shared/block-update.js";
+import { BlockAccumulator, isBlockUpdate, STREAM_PREFIX_THRESHOLD, streamPrefix, type BlockUpdate } from "../shared/block-update.js";
 import { isRenderedBlock, isRenderedHtml, type RenderedHtml } from "../shared/render-tree.js";
 import { isMdxResult } from "../shared/mdx-result.js";
 import type { MdxResult } from "../shared/render-core.js";
@@ -43,10 +42,10 @@ function isResponse(value: unknown): value is RenderResponse {
 export class RenderClient {
   private worker: Worker | undefined;
   private deferredSource: { stream: number; text: string } | undefined;
-  private completion: { stream: number; blocks: RenderedBlocks["blocks"]; done: (blocks: RenderedBlocks["blocks"]) => void } | undefined;
+  private completion: { stream: number; accumulator: BlockAccumulator; done: (blocks: RenderedBlocks["blocks"]) => void } | undefined;
   private streamFilePath: string | null | undefined;
   private readonly owners = new StreamOwners();
-  private retainedBlocks: RenderedBlocks["blocks"] = [];
+  private retained = new BlockAccumulator([]);
   private retainedPath: string | null | undefined;
   // Set while the retained blocks are exactly the worker's last reply, so it can send only what changed since.
   private retainedGeneration: number | undefined;
@@ -80,11 +79,11 @@ export class RenderClient {
    * A stream whose owner is not known yet can be continued by nobody until `adoptStream` names one.
    */
   async startBlocks(text: string, filePath: string | null, complete?: (blocks: RenderedBlocks["blocks"]) => void, owner?: () => StreamOwner | undefined): Promise<RenderedBlocks> {
-    const deferred = text.length > 256 * 1024 && !/\.mdx$/i.test(filePath ?? "");
-    const response = await this.request({ kind: "stream-start", text: deferred ? text.slice(0, 8192) : text, filePath });
+    const prefix = streamPrefix(text, filePath);
+    const response = await this.request({ kind: "stream-start", text: prefix ?? text, filePath });
     if (response?.kind !== "blocks") throw new Error("Invalid stream response");
-    this.deferredSource = deferred && response.value.stream !== undefined ? { stream: response.value.stream, text } : undefined;
-    this.completion = complete && !deferred && response.value.stream !== undefined ? { stream: response.value.stream, blocks: response.value.blocks, done: complete } : undefined;
+    this.deferredSource = prefix !== undefined && response.value.stream !== undefined ? { stream: response.value.stream, text } : undefined;
+    this.completion = complete && text.length <= STREAM_PREFIX_THRESHOLD && response.value.stream !== undefined ? { stream: response.value.stream, accumulator: this.retained, done: complete } : undefined;
     if (response.value.stream === undefined) { this.owners.reset(); this.forgetEndedStream(); return response.value; }
     this.streamFilePath = filePath;
     return { ...response.value, stream: this.owners.open(response.value.stream, owner?.()) };
@@ -100,12 +99,9 @@ export class RenderClient {
     const response = await this.request({ kind: "stream-next", stream, ...(text !== undefined ? { text } : {}) });
     if (response?.kind !== "stream-next") throw new Error("Invalid stream update");
     const completion = this.completion;
-    if (completion?.stream === stream) {
-      if (response.value.kind !== "done") completion.blocks = applyBlockUpdate(completion.blocks, response.value);
-      else {
-        this.completion = undefined;
-        if (response.value.complete) completion.done(completion.blocks);
-      }
+    if (completion?.stream === stream && response.value.kind === "done") {
+      this.completion = undefined;
+      if (response.value.complete) completion.done(completion.accumulator.blocks);
     }
     if (response.value.kind === "done") {
       this.owners.finish(stream);
@@ -208,7 +204,9 @@ export class RenderClient {
 
   private dispatch(): void {
     if (this.active) return;
-    const pending = this.foreground.shift() ?? this.speculative ?? this.counts;
+    // A new open or edit can overtake enrichment between worker batches.
+    const interactive = this.foreground.findIndex(item => item.request.kind !== "stream-next");
+    const pending = (interactive > 0 ? this.foreground.splice(interactive, 1)[0] : this.foreground.shift()) ?? this.speculative ?? this.counts;
     if (!pending) {
       this.worker?.unref();
       return;
@@ -233,8 +231,8 @@ export class RenderClient {
           let validResponse: RenderResponse = response;
           if (validResponse.kind === "blocks-delta") {
             try {
-              const result = applyBlockDelta(this.retainedBlocks, validResponse.value);
-              this.retainedBlocks = result.blocks;
+              const result = applyBlockDelta(this.retained.blocks, validResponse.value);
+              this.retained = new BlockAccumulator(result.blocks);
               this.retainedGeneration = validResponse.generation;
               if (this.active.request.kind === "blocks") this.retainedPath = this.active.request.filePath;
               validResponse = { id: validResponse.id, kind: "blocks", value: result };
@@ -244,7 +242,7 @@ export class RenderClient {
             }
           }
           if (this.active.request.kind === "stream-start" && validResponse.kind === "blocks") {
-            this.retainedBlocks = validResponse.value.blocks;
+            this.retained = new BlockAccumulator(validResponse.value.blocks.slice());
             this.retainedPath = this.active.request.filePath;
             this.retainedGeneration = undefined;
           }
@@ -255,15 +253,16 @@ export class RenderClient {
               this.forgetEndedStream();
             }
             if (this.retainedPath === this.active.request.filePath) {
-              this.retainedBlocks = [];
+              this.retained = new BlockAccumulator([]);
               this.retainedPath = undefined;
               this.retainedGeneration = undefined;
             }
           }
-          if (validResponse.kind === "stream-next" && validResponse.value.kind !== "done" &&
-            this.retainedPath === this.streamFilePath && this.retainedGeneration === undefined) {
-            this.retainedBlocks = applyBlockUpdate(this.retainedBlocks, validResponse.value);
-            this.retainedGeneration = undefined;
+          if (this.active.request.kind === "stream-next" && validResponse.kind === "stream-next" && validResponse.value.kind !== "done") {
+            const completion = this.completion?.stream === this.active.request.stream ? this.completion.accumulator : undefined;
+            const retained = this.retainedPath === this.streamFilePath && this.retainedGeneration === undefined ? this.retained : undefined;
+            retained?.apply(validResponse.value);
+            if (completion !== retained) completion?.apply(validResponse.value);
           }
           clearTimeout(this.timer);
           const active = this.active;
@@ -284,7 +283,7 @@ export class RenderClient {
       perfMark("worker-dispatch", { requestId: pending.request.id });
       this.worker.postMessage(pending.request.kind !== "blocks" ? pending.request
         : this.retainedGeneration !== undefined ? { ...pending.request, generation: this.retainedGeneration }
-        : { ...pending.request, known: this.retainedBlocks.map(({ key, fingerprint }) => ({ key, fingerprint })) });
+        : { ...pending.request, known: this.retained.blocks.map(({ key, fingerprint }) => ({ key, fingerprint })) });
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error(String(error)));
     }
@@ -294,7 +293,7 @@ export class RenderClient {
     clearTimeout(this.timer);
     const worker = this.worker;
     this.worker = undefined;
-    this.retainedBlocks = [];
+    this.retained = new BlockAccumulator([]);
     this.retainedPath = undefined;
     this.retainedGeneration = undefined;
     this.deferredSource = undefined;

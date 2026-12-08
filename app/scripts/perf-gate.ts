@@ -12,6 +12,7 @@ import type { DriverStep } from "../src/main/driver";
 import { cliRuntime } from "../src/main/cli-runtime";
 import { perfFixtures, sha256, writePerfFixtures } from "./perf-fixtures";
 import { renderReceipt } from "./render-sample";
+import { cpuDelta, cpuSampler, type CpuSnapshot, type CpuWork } from "./perf-cpu";
 
 type State = "process-cold-fresh-profile" | "process-cold-reused-profile" | "resident-cli" | "resident-visible" | "resident-hidden" | "resident-closed" | "resident-new-file-miss" | "A-to-B-to-A";
 export function percentile(values: number[], fraction: number): number | null {
@@ -53,6 +54,33 @@ export function gatedMemoryMB(samples: { processes: { measured: ProcessMemory[] 
   const total = (sample: typeof samples[number]) => sample.processes.measured.reduce((sum, process) => sum + process.physicalBytes, 0) / 1_000_000;
   return Math.max(percentile(window.map(total), 0.5)!, total(samples.at(-1)!));
 }
+const MEMORY_OBSERVATIONS = 30;
+
+export function memorySettlement(samples: { processes: { measured: ProcessMemory[] } }[], expected = MEMORY_OBSERVATIONS) {
+  const final = samples.at(-1)?.processes.measured;
+  const finalMB = final ? final.reduce((sum, process) => sum + process.physicalBytes, 0) / 1e6 : null;
+  if (samples.length !== expected) return { physicalMB: null, finalMB, reason: `Received ${samples.length} of ${expected} complete process samples before the deadline.` };
+  const physicalMB = gatedMemoryMB(samples);
+  if (physicalMB !== null) return { physicalMB, finalMB, reason: null };
+  const pids = (processes: ProcessMemory[]) => processes.map(process => process.pid).sort((a, b) => a - b).join(",");
+  const finalPids = pids(final!);
+  if (!samples.slice(-5).every(sample => pids(sample.processes.measured) === finalPids)) {
+    return { physicalMB: null, finalMB, reason: "The process set changed during the final five observations." };
+  }
+  const ranges = final!.map(({ pid }) => {
+    const bytes = samples.slice(-5).map(sample => sample.processes.measured.find(process => process.pid === pid)!.physicalBytes);
+    return [pid, (Math.max(...bytes) - Math.min(...bytes)) / 1e6];
+  });
+  return { physicalMB: null, finalMB, reason: "No recent five-observation window with the final process set stayed within 2 MB per process.", finalFiveRangeMB: Object.fromEntries(ranges) };
+}
+
+export function coefficientOfVariation(values: number[]): number | null {
+  if (values.length < 2) return null;
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+  if (!(mean > 0)) return null;
+  return Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (values.length - 1)) / mean;
+}
+
 type EventQuantile = { lower: number; upper: number; upperExclusive: boolean };
 export function summarizeEventTiming(record: { counts: { keydown: number; beforeinput: number }; events: { name: string; duration: number }[] }) {
   function summarize(name: "keydown" | "beforeinput") {
@@ -212,6 +240,8 @@ function keys(keyCode: string, modifiers: KeyboardInputEvent["modifiers"] = []):
 export async function perfGate(): Promise<void> {
   const testCli = buildTestCli();
   const smoke = process.argv.includes("--smoke");
+  const cpuBaselinePath = process.argv.find(arg => arg.startsWith("--cpu-baseline="))?.slice("--cpu-baseline=".length);
+  if (cpuBaselinePath !== undefined && (smoke || !cpuBaselinePath)) throw new Error("A CPU baseline requires a full sample count and a receipt path.");
   const count = Number(process.argv.find(arg => arg.startsWith("--samples="))?.split("=")[1] ?? (smoke ? 2 : 20));
   if (!Number.isSafeInteger(count) || count < 2) throw new Error("At least two samples are required");
   const only = process.argv.find(arg => arg.startsWith("--only="))?.split("=")[1];
@@ -234,7 +264,7 @@ export async function perfGate(): Promise<void> {
   if (fixtureFilter?.some(name => !Object.hasOwn(fixtureText, name))) throw new Error("Unknown performance fixture");
   const executable = path.join(appRoot, "node_modules/electron/dist", fs.readFileSync(path.join(appRoot, "node_modules/electron/path.txt"), "utf8").trim());
   const sourceDirtyHash = dirtyHash();
-  const samples: { state: State; fixture: string; sample: number; ms: number; externalMs: number; deliveryMs: number; afterArrivalMs: number | null; cache: object; loadAverage: number[]; run: string }[] = [];
+  const samples: { state: State; fixture: string; sample: number; ms: number; externalMs: number; deliveryMs: number; afterArrivalMs: number | null; cpu: CpuWork; cache: object; loadAverage: number[]; run: string }[] = [];
   const memory: { run: string; at: number; processes: { metrics: unknown; measured: ProcessMemory[] }; physicalBytes: number; rssBytes: number; loadAverage: number[] }[] = [];
   const typing: { panes: number; method: InputMethod; controls: { kind: string; eventTiming: ReturnType<typeof summarizeEventTiming>; raw: unknown }[]; frameMs: number; displayFrameMs: number; mode: string; position: string; eventTiming: ReturnType<typeof summarizeEventTiming>; rawEventTiming: unknown; lowerBound: unknown; finalSha256: string; expectedSha256: string }[] = [];
   const tabSwitch: Record<"read" | "live", number[]> = { read: [], live: [] };
@@ -243,8 +273,12 @@ export async function perfGate(): Promise<void> {
   const failedSamples: { state: State; fixture: string; sample: number; run: string; error: string }[] = [];
   const runResults = new Map<string, Awaited<ReturnType<typeof measureDriverRun>>>();
   const loadAtBarrier = new Map<string, number[]>();
+  const sampleCpu = cpuSampler();
+  const cpuAtBarrier = new Map<string, CpuSnapshot>();
+  const cpuAtReadable = new WeakMap<DriverEvent, CpuSnapshot>();
+  const memoryErrors: { run: string; observation: unknown; reason: string }[] = [];
   const receipt = {
-    schemaVersion: 2, subset: only ?? null, typingCases: typingCases ?? null, typingPaneCounts, sampleCount: count, hiddenDwellMs, createdAt: new Date().toISOString(), command: process.argv, reducedSmoke: smoke,
+    schemaVersion: 3, subset: only ?? null, typingCases: typingCases ?? null, typingPaneCounts, sampleCount: count, hiddenDwellMs, createdAt: new Date().toISOString(), command: process.argv, reducedSmoke: smoke,
     revision: command("git", ["rev-parse", "HEAD"]), branch: command("git", ["branch", "--show-current"]), dirtyPatchHash: sourceDirtyHash,
     memoryHelper: { sha256: null as string | null, sourceSha256: sha256(fs.readFileSync(path.join(appRoot, "native/src/bin/perf-memory.rs"))) },
     lockfileHash: sha256(fs.readFileSync(path.join(appRoot, "bun.lock"))), dist: treeHash(path.join(appRoot, "dist")),
@@ -262,7 +296,7 @@ export async function perfGate(): Promise<void> {
       memory: "One medium document in Live mode. Wait 5 seconds, then observe every second for 30 samples. Gate the latest stable five-sample window ending within the final five observations, with the final PID set, using max(window median, final total). All observations, including startup GPU allocations, remain in memory. No forced GC or low-value selection.",
     },
     limits: ["Parent stdout receipt timestamps include IPC and pipe scheduling. Double rAF marks a paint opportunity, not physical display scanout.", "First-readable does not await diagrams, fonts, deferred highlighting or streamed remainder blocks. Final assertions wait for the complete stream.", "Typing Event Timing has a 16 ms reporting floor and 8 ms quantization. Sub-threshold events are censored, never treated as zero. beforeinput support and trusted counts are recorded separately.", "Editor tokenization has no fully-highlighted completion signal. That marker applies to read and split previews only; CodeMirror background parsing is not timed.", "CDP IME is a composition-path exercise, not a physical keyboard or native input-method qualification.", "ASAR packaging and Windows runtime are not measured by a development macOS run."],
-    runs, samples, failedSamples, typing, tabSwitch, memory, failures, gates: {} as Record<string, unknown>, loadAverageEnd: [] as number[],
+    runs, samples, failedSamples, typing, tabSwitch, memory, memoryErrors, failures, gates: {} as Record<string, unknown>, loadAverageEnd: [] as number[],
     // The render bench lines under Bun and under the app's Node. They are a record only: no gate reads them.
     render: null as object | null,
     // Cold-launch stages, memory with the highlighter loaded, and idle wakeups while hidden. A record only: no gate reads them.
@@ -288,9 +322,13 @@ export async function perfGate(): Promise<void> {
 
     const startedLoad = os.loadavg();
     const partialEvents: DriverEvent[] = [];
+    const measureCpu = /^(?:process-cold-|resident-|A-to-B-to-A-)/.test(name);
+    let appPid: number | undefined;
+    const snapshot = (): CpuSnapshot => appPid === undefined ? { reason: "No application PID in the startup marker." } : sampleCpu(appPid);
     let result: Awaited<ReturnType<typeof measureDriverRun>>;
-    try { result = await measureDriverRun({ executable, args: [...(electronSwitch ? [`--${electronSwitch}`] : []), appRoot, file], cwd: appRoot, env, logPath: path.join(directory, "electron.log"), timeoutMs: 600_000,
+    try { result = await measureDriverRun({ executable, args: [...(electronSwitch ? [`--${electronSwitch}`] : []), appRoot, file], cwd: appRoot, env, logPath: path.join(directory, "electron.log"), timeoutMs: /^(?:settled-memory|five-tab-memory)$/.test(name) ? 120_000 : 600_000,
       async onBarrier(name) {
+        if (measureCpu) cpuAtBarrier.set(name, snapshot());
         if (!name.startsWith("resident-cli-")) return;
         const match = /^resident-cli-(\d+)-(.+)$/.exec(name);
         if (!match) throw new Error("Invalid CLI performance barrier");
@@ -301,6 +339,8 @@ export async function perfGate(): Promise<void> {
       },
       onEvent(event) {
         partialEvents.push(event);
+        if (event.data.marker === "main-import-start" && typeof event.data.pid === "number") appPid = event.data.pid;
+        if (measureCpu && event.data.marker === "first-readable") cpuAtReadable.set(event, snapshot());
         if (event.data.kind === "barrier" && typeof event.data.name === "string") loadAtBarrier.set(event.data.name, os.loadavg());
         if (event.data.kind === "record" && event.data.name === "environment") {
           const value = event.data.value;
@@ -318,16 +358,20 @@ export async function perfGate(): Promise<void> {
           return String(value.pid);
         });
         if (new Set(pids).size !== pids.length) throw new Error("Duplicate app metric PID");
-        const measured: unknown = JSON.parse(execFileSync(helper, pids, { encoding: "utf8" }));
-        if (!Array.isArray(measured) || measured.length !== pids.length) throw new Error("Incomplete process memory sample");
-        let physicalBytes = 0, rssBytes = 0;
-        const measuredProcesses: ProcessMemory[] = [];
-        for (const value of measured) {
-          if (typeof value !== "object" || value === null || !("physicalBytes" in value) || typeof value.physicalBytes !== "number" || !("rssBytes" in value) || typeof value.rssBytes !== "number" || !("pid" in value) || typeof value.pid !== "number" || !pids.includes(String(value.pid))) throw new Error("Invalid memory helper result");
-          physicalBytes += value.physicalBytes; rssBytes += value.rssBytes;
-          measuredProcesses.push({ pid: value.pid, physicalBytes: value.physicalBytes, rssBytes: value.rssBytes });
+        try {
+          const measured: unknown = JSON.parse(execFileSync(helper, pids, { encoding: "utf8", timeout: 2_000 }));
+          if (!Array.isArray(measured) || measured.length !== pids.length) throw new Error("Incomplete process memory sample");
+          let physicalBytes = 0, rssBytes = 0;
+          const measuredProcesses: ProcessMemory[] = [];
+          for (const value of measured) {
+            if (typeof value !== "object" || value === null || !("physicalBytes" in value) || typeof value.physicalBytes !== "number" || !("rssBytes" in value) || typeof value.rssBytes !== "number" || !("pid" in value) || typeof value.pid !== "number" || !pids.includes(String(value.pid))) throw new Error("Invalid memory helper result");
+            physicalBytes += value.physicalBytes; rssBytes += value.rssBytes;
+            measuredProcesses.push({ pid: value.pid, physicalBytes: value.physicalBytes, rssBytes: value.rssBytes });
+          }
+          memory.push({ run: name, at: event.elapsedMs, processes: { metrics: processes, measured: measuredProcesses }, physicalBytes, rssBytes, loadAverage: os.loadavg() });
+        } catch (error) {
+          memoryErrors.push({ run: name, observation: event.data.name, reason: String(error) });
         }
-        memory.push({ run: name, at: event.elapsedMs, processes: { metrics: processes, measured: measuredProcesses }, physicalBytes, rssBytes, loadAverage: os.loadavg() });
         const versions = event.data.versions;
         if (typeof versions === "object" && versions !== null && "electron" in versions && "node" in versions) { receipt.versions.electron = versions.electron; receipt.versions.appNode = versions.node; }
         receipt.host.thermalState.electron = event.data.thermalState;
@@ -356,7 +400,10 @@ export async function perfGate(): Promise<void> {
     const start = barrier ? result.barriers[barrier] : 0;
     if (start === undefined) throw new Error(`Missing barrier ${barrier}`);
     const timing = state.startsWith("process-cold") ? { ms: readableSample(result.events, start, file), externalMs: readableSample(result.events, start, file), deliveryMs: 0, afterArrivalMs: null } : residentTiming(result.events, start, file);
-    samples.push({ state, fixture, sample, ...timing, run, loadAverage: barrier ? loadAtBarrier.get(barrier) ?? os.loadavg() : os.loadavg(), cache: { hiddenDwellMs: ["resident-hidden", "resident-closed"].includes(state) ? hiddenDwell(sample) : null, backgroundThrottling: ["resident-hidden", "resident-new-file-miss"].includes(state) && process.argv.includes("--compare-throttling") ? sample % 2 === 0 : "app default", profile: state.includes("fresh") ? "fresh" : "reused", compile: state.includes("fresh") ? "empty at spawn" : "seeded", diskRender: state === "resident-new-file-miss" ? "miss" : "see read-and-hash-end markers", shiki: state.startsWith("process-cold") ? "worker starts on demand; Shiki loads for deferred highlighting" : "resident, languages reused", retainedDOM: state === "resident-visible" || state === "resident-hidden" ? "same-file mount may reuse blocks" : "document replaced" } });
+    const readable = result.events.find(event => event.elapsedMs >= start && event.data.marker === "first-readable" && event.data.path === file);
+    const before = barrier ? cpuAtBarrier.get(barrier) ?? { reason: "No CPU snapshot at the open barrier." } : undefined;
+    const cpu = cpuDelta(readable ? cpuAtReadable.get(readable) : undefined, before);
+    samples.push({ state, fixture, sample, ...timing, cpu, run, loadAverage: barrier ? loadAtBarrier.get(barrier) ?? os.loadavg() : os.loadavg(), cache: { hiddenDwellMs: ["resident-hidden", "resident-closed"].includes(state) ? hiddenDwell(sample) : null, backgroundThrottling: ["resident-hidden", "resident-new-file-miss"].includes(state) && process.argv.includes("--compare-throttling") ? sample % 2 === 0 : "app default", profile: state.includes("fresh") ? "fresh" : "reused", compile: state.includes("fresh") ? "empty at spawn" : "seeded", diskRender: state === "resident-new-file-miss" ? "miss" : "see read-and-hash-end markers", shiki: state.startsWith("process-cold") ? "worker starts on demand; Shiki loads for deferred highlighting" : "resident, languages reused", retainedDOM: state === "resident-visible" || state === "resident-hidden" ? "same-file mount may reuse blocks" : "document replaced" } });
   }
   async function attempt(name: string, operation: () => Promise<void>) {
     console.log(`perf: ${name}`);
@@ -377,7 +424,7 @@ export async function perfGate(): Promise<void> {
         const fixture = coldFiles[i % coldFiles.length]!;
         const file = path.join(fixtureDirectory, fixture);
         const name = `${state}-${i}`;
-        const result = await launch(name, file, state === "process-cold-fresh-profile" ? profile(`fresh-${i}`) : reused, [assertDocument(file, fixtureText[fixture]!), { shot: path.join(root, `${name}.png`) }]);
+        const result = await launch(name, file, state === "process-cold-fresh-profile" ? profile(`fresh-${i}`) : reused, [assertDocument(file, fixtureText[fixture]!), { diagnostics: "environment" }, { shot: path.join(root, `${name}.png`) }]);
         addSample(state, fixture, i, result, name, file);
       });
     }
@@ -433,7 +480,7 @@ export async function perfGate(): Promise<void> {
       const file = path.join(fixtureDirectory, "medium.md");
       await launch("settled-memory", file, profile("memory-profile", "live"), [
         evaluate(`${waitFor} await waitFor(() => document.querySelector('.cm-content[contenteditable="true"]')); if (document.documentElement.dataset.documentPath !== ${quote(file)} || document.querySelector('.cm-content').cmTile.root.view.state.doc.toString() !== ${quote(fixtureText['medium.md'])}) throw new Error('Wrong settled memory document');`),
-        { wait: 5000 }, ...Array.from({ length: 30 }, (_, i): DriverStep[] => [{ memory: `observation-${i}` }, { wait: 1000 }]).flat(),
+        { wait: 5000 }, ...Array.from({ length: MEMORY_OBSERVATIONS }, (_, i): DriverStep[] => [{ memory: `observation-${i}` }, { wait: 1000 }]).flat(),
       ], "edit");
     });
     if (includes("memory")) await attempt("five-tab-memory", async () => {
@@ -449,7 +496,7 @@ export async function perfGate(): Promise<void> {
           await waitFor(() => document.querySelectorAll('[role="tab"]').length === 5 && document.querySelectorAll('.cm-editor').length === 1);
           if (document.querySelectorAll('.document-pane').length !== 1) throw new Error('Five-tab memory requires one visible pane');
         `),
-        { wait: 5000 }, ...Array.from({ length: 30 }, (_, i): DriverStep[] => [{ memory: `observation-${i}` }, { wait: 1000 }]).flat(),
+        { wait: 5000 }, ...Array.from({ length: MEMORY_OBSERVATIONS }, (_, i): DriverStep[] => [{ memory: `observation-${i}` }, { wait: 1000 }]).flat(),
       ], "edit");
     });
     // The memory gate opens a document with no code in Live mode, so it never loads the highlighter. These runs record what it costs.
@@ -639,13 +686,14 @@ export async function perfGate(): Promise<void> {
   const fiveTabMemory = memory.filter(sample => sample.run === "five-tab-memory");
   const fiveTabSettled = settledWindow(fiveTabMemory);
   const settled = settledWindow(oneDocumentMemory) ?? [];
-  const stableMemory = settled.length === 5;
-  const oneDocMB = gatedMemoryMB(oneDocumentMemory);
-  const fiveTabMB = gatedMemoryMB(fiveTabMemory);
+  const oneDoc = memorySettlement(oneDocumentMemory);
+  const fiveTab = memorySettlement(fiveTabMemory);
+  const oneDocMB = oneDoc.physicalMB;
+  const fiveTabMB = fiveTab.physicalMB;
   receipt.gates.memory = { status: oneDocMB !== null && oneDocMB < 200 ? "pass" : "fail", count: settled.length, minimum: 5, target: 200,
-    statistic: "max(window median, final total)", physicalMB: oneDocMB,
-    windowMedianMB: percentile(settled.map(sample => sample.physicalBytes / 1_000_000), 0.5), finalMB: oneDocumentMemory.length ? oneDocumentMemory.at(-1)!.physicalBytes / 1_000_000 : null,
-    windowEnd: settled.at(-1)?.at ?? null, settled: stableMemory, observations: oneDocumentMemory.length, unit: "MB decimal", metric: process.platform === "win32" ? "private working set" : "ri_phys_footprint", rssMB: { median: percentile(settled.map((sample) => sample.rssBytes / 1_000_000), 0.5), p95: percentile(settled.map((sample) => sample.rssBytes / 1_000_000), 0.95) } };
+    statistic: "max(window median, final total)", ...oneDoc,
+    windowMedianMB: percentile(settled.map(sample => sample.physicalBytes / 1_000_000), 0.5),
+    windowEnd: settled.at(-1)?.at ?? null, settled: oneDocMB !== null, observations: oneDocumentMemory.length, unit: "MB decimal", metric: process.platform === "win32" ? "private working set" : "ri_phys_footprint", rssMB: { median: percentile(settled.map((sample) => sample.rssBytes / 1_000_000), 0.5), p95: percentile(settled.map((sample) => sample.rssBytes / 1_000_000), 0.95) } };
   for (const panes of typingPaneCounts) for (const method of ["native", "cdp"] as const) for (const mode of smoke ? ["source"] : ["live", "source", "split"]) for (const position of smoke ? ["top"] : ["top", "middle", "end"]) {
     if (typingCases && !typingCases.includes(`${mode}/${position}/${method}`)) continue;
     const sample = typing.find((value) => value.panes === panes && value.method === method && value.mode === mode && value.position === position);
@@ -683,10 +731,53 @@ export async function perfGate(): Promise<void> {
   };
   if (includes("memory")) receipt.gates["five-tab-memory"] = {
     status: oneDocMB !== null && fiveTabMB !== null && (fiveTabMB - oneDocMB) / 4 <= 25 ? "pass" : "fail", documents: 5, visible: 1,
-    physicalMB: fiveTabMB, extraDocumentMB: oneDocMB !== null && fiveTabMB !== null ? (fiveTabMB - oneDocMB) / 4 : null,
+    ...fiveTab, extraDocumentMB: oneDocMB !== null && fiveTabMB !== null ? (fiveTabMB - oneDocMB) / 4 : null,
     rssMB: percentile((fiveTabSettled ?? []).map(sample => sample.rssBytes / 1_000_000), 0.5),
-    observations: fiveTabMemory.length, target: 25, reason: "At most 25 MB per extra document, using the same final-aware settling rule as one-document memory.",
+    observations: fiveTabMemory.length, target: 25, reason: fiveTab.reason ?? (oneDoc.reason && `One-document baseline: ${oneDoc.reason}`),
   };
+  // CPU comparisons use identical fixture, cache state, settings, runtime and host identity.
+  // A per-fixture group keeps the alternating cold fixtures out of each other's noise estimate.
+  const cpuGroups = new Map<string, typeof samples>();
+  for (const sample of samples) {
+    const key = `${sample.state}/${sample.fixture}/${JSON.stringify(sample.cache)}`;
+    const group = cpuGroups.get(key);
+    if (group) group.push(sample);
+    else cpuGroups.set(key, [sample]);
+  }
+  const cpuIdentity = sha256(JSON.stringify({
+    hostname: os.hostname(), model: receipt.host.model, platform: receipt.host.platform, arch: receipt.host.arch, build: receipt.host.macOSBuild,
+    electron: receipt.versions.electron, node: receipt.versions.appNode, bun: receipt.versions.bun, lockfile: receipt.lockfileHash, fixtures: manifest,
+    switch: electronSwitch, hiddenDwellMs, compareHiddenDwell: process.argv.includes("--compare-hidden-dwell"),
+    compareThrottling: process.argv.includes("--compare-throttling"),
+  }));
+  type WorkStats = { wall: ReturnType<typeof workStats>; cpuMs: ReturnType<typeof workStats>; instructions: ReturnType<typeof workStats> };
+  function workStats(values: (number | null)[]) {
+    const measured = values.filter((value): value is number => value !== null);
+    return { samples: measured.length, p95: percentile(measured, .95), cv: coefficientOfVariation(measured) };
+  }
+  const work = Object.fromEntries([...cpuGroups].map(([key, group]) => [key, {
+    wall: workStats(group.map(sample => sample.ms)), cpuMs: workStats(group.map(sample => sample.cpu.cpuMs)),
+    instructions: workStats(group.map(sample => sample.cpu.instructions)),
+  }]));
+  if (cpuBaselinePath) {
+    try {
+      const baseline = JSON.parse(fs.readFileSync(cpuBaselinePath, "utf8")) as { schemaVersion: number; reducedSmoke: boolean; diagnostics?: { openCpu?: { identity: string; work: Record<string, WorkStats> } } };
+      if (baseline.schemaVersion !== receipt.schemaVersion || baseline.reducedSmoke || baseline.diagnostics?.openCpu?.identity !== cpuIdentity) throw new Error("CPU baseline fixture, runtime, host or settings differ.");
+      if (!cpuGroups.size) throw new Error("No open samples to compare.");
+      for (const [key, current] of Object.entries(work)) {
+        const previous = baseline.diagnostics.openCpu.work[key];
+        const minimum = key.startsWith("process-cold-") ? 10 : 20;
+        const usable = (part: WorkStats["instructions"] | undefined, count: number | undefined) => part !== undefined && part.samples === count && part.samples >= minimum && typeof part.p95 === "number" && Number.isFinite(part.p95) && part.p95 > 0;
+        const metric = usable(current.instructions, current.wall.samples) && usable(previous?.instructions, previous?.wall.samples) ? "instructions" : "cpuMs";
+        const comparable = usable(current[metric], current.wall.samples) && usable(previous?.[metric], previous?.wall.samples);
+        const target = comparable ? previous![metric].p95! * 1.03 : null;
+        receipt.gates[`cpu/${key}`] = {
+          status: comparable && current[metric].p95! <= target! ? "pass" : "fail", metric, target,
+          ...current[metric], reason: comparable ? null : "Missing enough matching complete CPU samples.",
+        };
+      }
+    } catch (error) { failures.push(`CPU baseline: ${String(error)}`); }
+  }
   receipt.gates.correctness = { status: failures.length ? "fail" : "pass", failures };
   receipt.loadAverageEnd = os.loadavg();
   // Taken after every gate has its samples, so it cannot disturb them. A subset run leaves it out.
@@ -694,6 +785,7 @@ export async function perfGate(): Promise<void> {
   const idleWaits = coldRuns.flatMap(run => run.rendererIdleWaitMs === null ? [] : [run.rendererIdleWaitMs]);
   const highlightMemory = Object.fromEntries(highlightRuns.map(run => [run.name.replace("highlight-memory-", ""), footprintByProcess(memory.filter(sample => sample.run === run.name))]));
   receipt.diagnostics = {
+    openCpu: { identity: cpuIdentity, work, baseline: cpuBaselinePath ?? null },
     coldStages: coldRuns.length ? { rendererIdleWaitMs: { median: percentile(idleWaits, 0.5), p95: percentile(idleWaits, 0.95), count: idleWaits.length }, renderDispatchedBeforeWindow: coldRuns.filter(run => run.renderDispatchedBeforeWindow).length, runs: coldRuns } : null,
     highlighterMemory: highlightRuns.length ? { unit: "MB decimal, median of five observations in Read mode after highlighting finished", ...highlightMemory } : null,
     idleHidden: runResults.has("idle-hidden") ? idleSummary(runResults.get("idle-hidden")!.events) : null,
