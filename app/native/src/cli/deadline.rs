@@ -53,6 +53,19 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     #[test]
+    fn cancels_stalled_io_until_acceptance_or_drop() {
+        let (send, receive) = mpsc::channel();
+        let deadline = AcceptanceDeadline::new(Duration::from_millis(10), move || {
+            let _ = send.send(());
+        });
+        receive.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(deadline.expired());
+        receive.recv_timeout(Duration::from_secs(1)).unwrap();
+        deadline.cancel();
+        while receive.try_recv().is_ok() {}
+        assert!(receive.recv_timeout(Duration::from_millis(40)).is_err());
+    }
+    #[test]
     fn accepted_waiters_have_no_deadline() {
         let (send, receive) = mpsc::channel();
         let deadline = AcceptanceDeadline::new(Duration::from_millis(20), move || {

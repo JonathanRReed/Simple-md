@@ -188,4 +188,16 @@ mod tests {
         input.truncated = true;
         assert!(!can_render(&input));
     }
+
+    #[test]
+    fn cancellation_rejects_every_earlier_generation() {
+        let generation = Generation::default();
+        for old in 0..10 {
+            assert!(generation.current(old));
+            generation.cancel();
+            for stale in 0..=old {
+                assert!(!generation.current(stale));
+            }
+        }
+    }
 }
