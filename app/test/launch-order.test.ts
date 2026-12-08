@@ -28,7 +28,7 @@ test("the renderer has the saved settings before a prepared document can reach i
 
 test("the launch document is read and sent to the worker before the app waits to become ready", () => {
   // Everything up to app.whenReady() runs before the window exists. The offer reads and dispatches inside the call.
-  const offer = at("if (launchFiles[0]) prefetchLaunchFile(launchFiles[0]);");
+  const offer = at('if (launchOpens[0]?.kind === "file") prefetchLaunchFile(launchOpens[0].path);');
   expect(offer).toBeLessThan(at("void app.whenReady().then("));
   expect(at("if (!app.isReady() && !pendingOpens.size) prefetchLaunchFile(file);")).toBeLessThan(at("void app.whenReady().then("));
   // The render is started with the stat the read already holds, so nothing waits before the worker has it.
