@@ -77,8 +77,14 @@ export class ConfigStore {
       const temporary = `${target}.${randomUUID()}.tmp`;
       try {
         const mode = fs.existsSync(this.file) ? fs.statSync(this.file).mode & 0o777 : 0o600;
-        fs.writeFileSync(temporary, next, { flag: "wx", mode });
+        fs.writeFileSync(temporary, next, { flag: "wx", mode, flush: true });
         fs.renameSync(temporary, target);
+        if (process.platform !== "win32") {
+          try {
+            const fd = fs.openSync(path.dirname(target), "r");
+            try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+          } catch (error) { console.error("simplemd: could not sync the config directory", error); }
+        }
       } finally { fs.rmSync(temporary, { force: true }); }
     }
     this.document = this.read();

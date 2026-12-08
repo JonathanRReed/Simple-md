@@ -2,7 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { decodeDocument, readDiskText, writeAtomic } from "../src/main/files";
+import { decodeDocument, readDiskText, readDocument, writeAtomic } from "../src/main/files";
 
 const dirs: string[] = [];
 async function fixture() {
@@ -149,13 +149,28 @@ test("atomic save keeps xattrs, Finder tags, permissions and ACLs across repeate
   }
 });
 
-test("saving replaces a hard link while its other names retain the previous bytes", async () => {
-  const dir = await fixture();
-  const file = path.join(dir, "note.md");
-  const link = path.join(dir, "other.md");
-  await fs.writeFile(file, "old");
-  await fs.link(file, link);
-  await writeAtomic(file, "new", "old");
-  expect(await fs.readFile(file, "utf8")).toBe("new");
-  expect(await fs.readFile(link, "utf8")).toBe("old");
+test("a guarded save cannot split an existing hard link", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "smd-links-"));
+  try {
+    const file = path.join(root, "note.md"), alias = path.join(root, "alias.md");
+    await fs.writeFile(file, "before");
+    await fs.link(file, alias);
+    await expect(writeAtomic(file, "edited", "before")).rejects.toThrow("hard links");
+    expect((await fs.stat(file)).ino).toBe((await fs.stat(alias)).ino);
+    expect(await fs.readFile(alias, "utf8")).toBe("before");
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test("a writable note in a read-only folder opens with a reason", async () => {
+  if (process.platform === "win32" || process.getuid?.() === 0) return;
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "smd-read-only-"));
+  try {
+    const file = path.join(root, "note.md");
+    await fs.writeFile(file, "before");
+    await fs.chmod(root, 0o555);
+    expect((await readDocument(file)).readOnlyReason).toContain("folder");
+  } finally {
+    await fs.chmod(root, 0o700);
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });

@@ -1,3 +1,5 @@
+import type { Command } from "./types.js";
+
 export interface CommandDefinition { id: string; label: string; accelerator?: string; mac?: string; macLabel?: string; macOnly?: boolean; table?: boolean }
 // Native menus and palette hints share these labels and accelerators.
 export const commandDefinitions: readonly CommandDefinition[] = [
@@ -140,4 +142,10 @@ export function writingCommand(id: string): boolean {
 }
 export function paletteCommand(id: string): boolean {
   return !["cut", "copy", "paste", "selectAll", "about", "hide", "hideOthers", "unhide", "minimize", "zoom", "front", "togglefullscreen", "toggleDevTools"].includes(id);
+}
+
+
+export function settingsMenuCommand(command: Command): "close" | "run" | "ignore" {
+  if (command === "close-tab") return "close";
+  return command === "new" || command === "preferences" || command === "default-markdown-app" ? "run" : "ignore";
 }

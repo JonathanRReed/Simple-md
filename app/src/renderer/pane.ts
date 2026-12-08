@@ -1,3 +1,4 @@
+import { matchesAccelerator } from "./window-keymap.js";
 import { resolveAuthorUrl } from "../shared/url-resolver.js";
 import { FRAGMENT_PREFIX } from "../shared/sanitizer-policy.js";
 import { commandDefinition, commandAccelerator, shortcutHint } from "../shared/commands.js";
@@ -17,7 +18,7 @@ import { renderedHeadings } from "./outline-model.js";
 import type { createOutlineRail } from "./outline-rail.js";
 import { blockAnchor, restoreBlockAnchor, type SourceAnchor } from "./scroll-sync.js";
 import type { HighlightState } from "../shared/change-highlights.js";
-import { applyBlockUpdate } from "../shared/block-update.js";
+import { BlockAccumulator } from "../shared/block-update.js";
 import type { MdxResult, RenderedBlocks } from "../shared/render-core.js";
 import { moveReadFind } from "./ui.js";
 import { inputHistory } from "./text-focus.js";
@@ -67,6 +68,11 @@ interface DocumentState {
   diskConflict: boolean;
   unavailableReason?: string;
   diskSeq: number;
+  autosaveHeld?: boolean;
+  autosaveStarted?: number;
+  reloadOriginal?: string;
+  pendingReloads?: string[];
+  saveFailure?: { message: string; count: number; retryAt: number };
   saveQueue: Promise<void>;
   revisionId: RevisionId;
   mdx?: MdxResult;
@@ -99,6 +105,23 @@ function loadKatexStyles(): Promise<void> {
     document.head.appendChild(link);
   });
 }
+
+function hasVisibleText(root: HTMLElement, scroller: HTMLElement): boolean {
+  const viewport = scroller.getBoundingClientRect();
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    const parent = text.parentElement;
+    if (!/\S/.test(text.textContent ?? "") || !parent || parent.closest("button, script, style, [hidden], .katex-mathml") ||
+      !parent.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) continue;
+    range.selectNodeContents(text);
+    if (Array.from(range.getClientRects()).some(rect => rect.width && rect.height &&
+      rect.bottom > viewport.top && rect.top < viewport.bottom && rect.right > viewport.left && rect.left < viewport.right)) return true;
+  }
+  return false;
+}
+
+const afterFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
 
 export function createPane(container: HTMLElement, paneId: PaneId, options: {
   active(): boolean;
@@ -273,7 +296,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   exportButton.addEventListener("click", () => {
     const save = exportFormat.value === "pdf" ? simplemd.exportPdf : simplemd.exportHtml;
     exportButton.disabled = true;
-    void save(currentText(), pane.documentId).catch(error => toast(`Export failed: ${String(error)}`)).finally(() => { exportButton.disabled = false; });
+    void runExport(save, "Exporting…").finally(() => { exportButton.disabled = false; });
   });
   exportButton.addEventListener("dragstart", event => {
     event.preventDefault();
@@ -321,6 +344,13 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   let doc = createDocumentState();
   let pane = createPaneState(paneId, makeDocumentId(0));
 
+  async function runExport(use: (text: string, id: DocumentId) => Promise<unknown>, progress: string): Promise<void> {
+    const timer = window.setTimeout(() => toast(progress), 300);
+    try { await use(currentText(), pane.documentId); }
+    catch { toast("SimpleMD couldn’t complete the export or print job."); }
+    finally { clearTimeout(timer); }
+  }
+
   function changedText(text: string, acceptedRevision?: RevisionId): void {
     if (pane.view === "read" && text !== doc.savedText) doc.firstAutosave.confirm();
     doc.revisionId = acceptedRevision ?? makeRevisionId(doc.revisionId + 1);
@@ -351,7 +381,17 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   const activeDocumentId = () => pane.documentId;
   const currentText = () => (pane.editor ? pane.editor.getText() : doc.readText);
 
-  const katexCss = loadKatexStyles();
+  // Inline widgets exist before KaTeX fills them; display math arrives as rendered KaTeX.
+  const editorMathSelector = ".cm-math-inline, .katex";
+  const editorMath = new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes) {
+      if (node instanceof Element && (node.matches(editorMathSelector) || node.querySelector(editorMathSelector))) {
+        void loadKatexStyles();
+        editorMath.disconnect();
+        return;
+      }
+    }
+  });
 
   // Retained blocks stay attached so diagrams and browser selections survive unchanged renders.
   const blockEls = new WeakMap<HTMLElement, Map<string, HTMLElement>>();
@@ -497,24 +537,30 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   // A render brings every block of the document again, and almost all of them are unchanged. The
   // work below is for the blocks that are new, changed or moved: an unchanged block costs a lookup.
-  function mountBlocks(el: HTMLElement, blocks: RenderedBlock[], append = false): void {
+  function mountBlocks(el: HTMLElement, blocks: RenderedBlock[], mode: "replace" | "append" | "patch" = "replace"): void {
+    const append = mode === "append";
+    const patch = mode === "patch";
     const tracked = blockEls.get(el);
     const prev = tracked ?? new Map<string, HTMLElement>();
-    const next = append ? prev : new Map<string, HTMLElement>();
+    const next = mode === "replace" ? new Map<string, HTMLElement>() : prev;
     const waits = diagramWaits.get(prev) ?? new Map<HTMLElement, Promise<void>>();
     const pending = document.createDocumentFragment();
     const fresh: HTMLElement[] = [];
     let cursor = append ? null : el.firstChild;
     // Whether the element children of `el` are still the ones its last fragment pass saw, in that order.
     let sameNodes = !!tracked, onlyAdded = !!tracked && append;
+    const anchorNodes = "h1,h2,h3,h4,h5,h6,[id],[name],[href],[for],[headers],[usemap]";
+    let fragmentsChanged = !patch;
     for (const block of blocks) {
       let node = prev.get(block.key);
+      if (patch && !node) continue;
       const fingerprint = block.fingerprint ?? block.key;
-      let state = node && mountedBlocks.get(node);
+      const state = node && mountedBlocks.get(node);
       let html = false;
       if (node && (state ? state.fingerprint : node.dataset.fingerprint) !== fingerprint) {
         destroyDiagrams(node);
         waits.delete(node);
+        if (patch && node.querySelector(anchorNodes)) fragmentsChanged = true;
         mountRenderedHtml(node, block, settings.remoteImages, pane.documentId);
         html = true;
       }
@@ -531,6 +577,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           const id = pane.documentId;
           prepareReadImages(node, url => simplemd.readImageStatus?.(url, id) ?? Promise.resolve("missing"));
         }
+        if (block.html.includes("katex") && node.querySelector(".katex")) void loadKatexStyles();
         if (block.html.includes("katex-error")) prepareFailedMath(node);
         containRenderedTables(node, true);
         for (const heading of renderedHeadings(node)) {
@@ -544,6 +591,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         node.dataset.fingerprint = fingerprint;
         fresh.push(node);
         sameNodes = false;
+        if (patch && node.querySelector(anchorNodes)) fragmentsChanged = true;
       }
       const [start, end] = block.sourceRange;
       if (html || !state || state.start !== start || state.end !== end) {
@@ -558,8 +606,9 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         });
       }
       if (state) { state.fingerprint = fingerprint; state.start = start; state.end = end; state.items = block.itemRanges; }
-      else mountedBlocks.set(node, state = { fingerprint, start, end, items: block.itemRanges });
-      prev.delete(block.key);
+      else mountedBlocks.set(node, { fingerprint, start, end, items: block.itemRanges });
+      if (patch) continue;
+      if (!append) prev.delete(block.key);
       next.set(block.key, node);
       if (node === cursor) {
         if (pending.childNodes.length) { el.insertBefore(pending, cursor); sameNodes = false; }
@@ -569,7 +618,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     // Blocks that only add to the end continue the last fragment pass. They are still outside the document here.
     const continued = onlyAdded && pending.childNodes.length > 0 && appendFragments(el, pending);
     if (pending.childNodes.length) { el.insertBefore(pending, cursor); sameNodes = false; }
-    for (const stale of append ? [] : prev.values()) {
+    for (const stale of mode === "replace" ? prev.values() : []) {
       destroyDiagrams(stale);
       waits.delete(stale);
       stale.remove();
@@ -595,7 +644,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     blockEls.set(el, next);
     diagramWaits.set(next, waits);
     paintChanges();
-    if (!continued && !sameNodes) updateFragments(el);
+    if (!continued && !sameNodes && fragmentsChanged) updateFragments(el);
     scheduleOutlines();
     // Only a block with a diagram is watched. A retained block that is still waiting stays in the readiness wait.
     for (const node of fresh) if (node.querySelector("pre.mermaid")) {
@@ -616,14 +665,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     root.dataset.renderComplete = displayPath;
   }
 
-  async function appendStream(payload: DocPayload, id: DocumentId): Promise<void> {
+  async function appendStream(payload: DocPayload, id: DocumentId, checkReadable: () => Promise<void>): Promise<void> {
     const stream = payload.stream;
     if (stream === undefined) return;
     const state = doc;
     const targetPane = pane;
-    let blocks = payload.blocks;
-    // The payload's own list is never changed. Once an update has made a new list, later batches are added to it.
-    let own = false;
+    const accumulator = new BlockAccumulator(payload.blocks.slice());
     const seq = targetPane.readRenderSeq;
     const live = () => !disposed && pane === targetPane && id === targetPane.documentId &&
       seq === targetPane.readRenderSeq && state.revisionId === payload.revisionId && targetPane.view === "read";
@@ -634,16 +681,26 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         if (update.kind === "done") {
           if (!("complete" in update) || !update.complete) {
             await renderRead(state.readText, true);
+            await checkReadable();
             return;
           }
-          if (!payload.mdx?.error) state.lastGoodBlocks = blocks;
+          if (!payload.mdx?.error) state.lastGoodBlocks = accumulator.blocks;
           finishRead(id);
           return;
         }
-        if (own && update.kind === "append") for (const block of update.blocks) blocks.push(block);
-        else { blocks = applyBlockUpdate(blocks, update); own = true; }
-        mountBlocks(docEl, update.kind === "append" ? update.blocks : blocks, update.kind === "append");
-        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        accumulator.apply(update);
+        let start = performance.now();
+        for (let index = 0; index < update.blocks.length && live(); index += 32) {
+          const end = index + 32;
+          mountBlocks(docEl, update.blocks.slice(index, end), index && update.kind === "replace" ? "append" : update.kind);
+          if (performance.now() - start >= 6) {
+            await afterFrame();
+            start = performance.now();
+          }
+        }
+        if (update.kind === "replace" && !update.blocks.length) mountBlocks(docEl, []);
+        if (root.dataset.firstReadable === undefined) await checkReadable();
+        else await afterFrame();
       }
     } catch {
       if (pane === targetPane && id === targetPane.documentId && seq === targetPane.readRenderSeq) toast("Couldn't finish this preview.");
@@ -889,6 +946,22 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     options.changed();
   }
 
+  function editorChanged(text: string): void {
+    if (disposed || text === doc.readText) return;
+    for (const rail of outlines.values()) rail.release();
+    if (text !== doc.savedText && text === doc.reloadOriginal) doc.autosaveHeld = true;
+    if (text === doc.savedText) doc.autosaveHeld = false;
+    doc.firstAutosave.edit(text);
+    changedText(text);
+    doc.readText = text;
+    updateHint();
+    if (pane.view === "read") void renderRead(text, true);
+    setDirty(text !== doc.savedText);
+    if (doc.readOnlyReason && !doc.diskConflict) showReadOnly(doc.readOnlyReason);
+    schedulePreview();
+    scheduleAutosave();
+  }
+
   function ensureEditor(): Promise<EditorHandle | null> {
     if (pane.editor) return Promise.resolve(pane.editor);
     const id = pane.documentId;
@@ -896,11 +969,13 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     pane.editorLoading ??= import("./editor.js").then(({ createEditor }) => {
       if (disposed || owner !== pane || id !== pane.documentId) return null;
       pane.editor = createEditor(editorHost, {
-        text: doc.readText,
+        text: doc.pendingReloads?.[0] ?? doc.readText,
         filename: doc.meta.path ?? doc.meta.name,
         isMdx,
         snapshot: retainedEditor,
         mdx: doc.mdx,
+        parseMdx: source => simplemd.mdxRanges(source, id, doc.revisionId),
+        onBlockError: () => toast("Couldn't check the MDX for this edit."),
         mode: pane.mode,
         vim: settings.vim,
         sourceWrap: settings.sourceWrap,
@@ -926,21 +1001,15 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           documentId: id,
           openLink: (href) => void navigateLink(href),
         },
-        onChange(text) {
-          for (const rail of outlines.values()) rail.release();
-          if (disposed || id !== pane.documentId) return;
-          doc.firstAutosave.edit(text);
-          changedText(text);
-          doc.readText = text;
+        onChange(text) { if (owner === pane) editorChanged(text); },
+        onSelectionChange() {
           updateHint();
-          if (pane.view === "read") {
-            void renderRead(text, true);
-          }
-          setDirty(text !== doc.savedText);
-          schedulePreview();
-          scheduleAutosave();
+          // Undo can restore line endings without changing CodeMirror's normalized text.
+          if (doc.reloadOriginal !== undefined) queueMicrotask(() => {
+            const text = owner.editor?.getText();
+            if (text !== undefined && owner === pane) editorChanged(text);
+          });
         },
-        onSelectionChange: updateHint,
         onLiveFallback(off) { if (off) toast("This note is large, so Live Preview is off to keep typing fast."); },
         onOutlineChange: () => { if (pane.mode === "live") scheduleOutlines(180); },
         onScroll() {
@@ -948,12 +1017,18 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
             syncAnchor = pane.editor.sourceAnchor(); resyncPreview();
           }
         },
-        onImages: (files) => insertImages(files).catch(() => {
+        onImages: (files, dropped) => insertImages(files, dropped).catch(() => {
           toast("Couldn’t add images.");
           return null;
         }),
       });
+      for (const text of doc.pendingReloads?.slice(1) ?? []) pane.editor.setText(text, true);
+      doc.pendingReloads = undefined;
       retainedEditor = undefined;
+      if (!katexStyles) {
+        if (editorHost.querySelector(editorMathSelector)) void loadKatexStyles();
+        else editorMath.observe(editorHost, { childList: true, subtree: true });
+      }
       pane.editor.setEditable(!transitioning && !isReadOnly());
       pane.editor.setChanges(highlights.changes);
       return pane.editor;
@@ -962,6 +1037,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   }
 
   function dropEditor(): void {
+    editorMath.disconnect();
     clearOutlines();
     pane.editor?.destroy();
     pane.editor = null;
@@ -987,7 +1063,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     simplemd.editing(pane.documentId);
     // CodeMirror applies this after measuring. Queue it before the editor is
     // visible so entry cannot restore an old anchor after the reader moves on.
-    if (!restoring) ed.restoreAnchor(syncAnchor);
+    if (!restoring) ed.restoreAnchor(syncAnchor, !initializing);
     updateChrome();
     // The tab may have been left before its last edit was parsed. Split mode renders below and does the same.
     if (restoring && isMdx() && pane.mode !== "split") schedulePreview();
@@ -1024,7 +1100,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (settings.autosave) void saveNow(false, true);
   }
 
-  async function onDoc(payload: DocPayload, retained?: DormantDocument, reopened?: SourceAnchor): Promise<void> {
+  async function onDoc(payload: DocPayload & { autosaveHeld?: boolean }, retained?: DormantDocument, reopened?: SourceAnchor): Promise<void> {
     const previousAnchor = visibleAnchor();
     closeReadFootnote(); closeSplitFootnote();
     closeImageView?.(); closeImageView = undefined;
@@ -1091,6 +1167,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (navigationAnchor) anchors.read = anchors[mode] = navigationAnchor;
     if (!retained) {
       doc.readOnlyReason = payload.readOnlyReason;
+      doc.autosaveHeld = payload.autosaveHeld;
       doc.mdx = payload.mdx;
       doc.lastGoodBlocks = payload.stream !== undefined || payload.mdx?.error || !payload.blocks.length ? null : payload.blocks;
       doc.meta = { path: payload.path, logicalPath: payload.logicalPath, name: payload.name, baseUrl: payload.baseUrl };
@@ -1111,7 +1188,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       ++doc.diskSeq;
     }
     hideBanner();
-    if (doc.readOnlyReason) showBanner(doc.readOnlyReason, []);
+    if (doc.readOnlyReason) showReadOnly(doc.readOnlyReason);
+    else if (doc.saveFailure) showSaveFailure();
     docEl.hidden = false;
     mountBlocks(previewEl, []);
     const sourceEdit = (retained ? retained.view === "edit" : payload.intent === "edit") && !isReadOnly();
@@ -1137,41 +1215,51 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       if (disposed || pane !== owner || id !== pane.documentId) return;
     }
     const pendingRead = retained && !sourceEdit && !doc.lastGoodBlocks;
+    const current = () => !disposed && pane === owner && id === pane.documentId;
+    if (!current()) return;
+    const revision = doc.revisionId;
+    const visibleRoot = sourceEdit ? editorHost : docEl;
+    const scroller = sourceEdit ? editorHost.querySelector<HTMLElement>(".cm-scroller") ?? editorHost : readScroll;
+    const checkReadable = async () => {
+      if (!current() || root.dataset.firstReadable !== undefined) return;
+      await afterFrame();
+      await afterFrame();
+      if (!current() || doc.revisionId !== revision || sourceEdit !== (pane.view === "edit") ||
+        root.dataset.firstReadable !== undefined || !hasVisibleText(visibleRoot, scroller)) return;
+      root.dataset.firstReadable = displayPath;
+      simplemd.perfMarker(id, "first-readable");
+    };
     if (pendingRead) void renderRead(doc.readText, false).then(() => {
-      if (disposed || pane !== owner || id !== pane.documentId) return;
+      if (!current()) return;
       resyncPreview();
+      void checkReadable();
     });
-    if (disposed || pane !== owner || id !== pane.documentId) return;
     simplemd.perfMarker(id, "renderer-mount");
     setTimeout(() => {
-      if (disposed || pane !== owner || id !== pane.documentId) return;
+      if (!current()) return;
       if (active && seenOnReturn !== undefined) { void markSeen(true, seenOnReturn); seenOnReturn = undefined; }
       else void refreshChanges().then(refreshHead);
     }, 0);
-    // This marker does not await fonts, highlighting completion checks or diagram work.
-
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (disposed || pane !== owner || id !== pane.documentId) return;
-      root.dataset.firstReadable = displayPath;
-      simplemd.perfMarker(id, "first-readable");
-      if (!retained && payload.stream !== undefined) void appendStream(payload, id);
+    void checkReadable().then(() => {
+      if (!current()) return;
+      if (!retained && payload.stream !== undefined) void appendStream(payload, id, checkReadable);
       else if (!pendingRead) {
         root.dataset.renderComplete = displayPath;
         if (payload.intent === "read" || isReadOnly() || pane.mode === "split") simplemd.perfMarker(id, "fully-highlighted");
       }
-    }));
+    });
     if (navigationAnchor) {
       if (pane.view === "read") { readRestoreAnchor = navigationAnchor.kind === "start" ? undefined : navigationAnchor; restoreBlockAnchor(docEl, readScroll, navigationAnchor); }
       else pane.editor?.restoreAnchor(navigationAnchor);
       syncAnchor = navigationAnchor;
       resyncPreview();
     }
-    const sourceOnly = payload.intent === "edit" && !isReadOnly() && pane.mode === "source";
-    const visibleRoot = payload.intent === "edit" && !isReadOnly() ? pane.mode === "split" ? previewEl : editorHost : docEl;
-    if (!sourceOnly && visibleRoot.querySelector(".katex")) {
-      await katexCss;
+    scheduleAutosave();
+    const mathRoot = sourceEdit && pane.mode === "split" ? previewEl : visibleRoot;
+    if (mathRoot.querySelector(".katex, .cm-math-inline")) {
+      await loadKatexStyles();
       await document.fonts.ready;
-      if (disposed || pane !== owner || id !== pane.documentId) return;
+      if (!current()) return;
     }
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (disposed || pane !== owner || id !== pane.documentId) return;
@@ -1181,7 +1269,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     }));
   }
 
-  function onSaved(result: SaveResult): void {
+  function onSaved(result: SaveResult & { resolvesConflict?: boolean }): void {
     if (result.documentId !== pane.documentId) return;
     const changedPath = doc.meta.path !== result.path;
     const moved = doc.meta.baseUrl !== result.baseUrl;
@@ -1200,28 +1288,82 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       onDiskChanged({ kind: "unavailable", message: result.unavailableReason }, pane.documentId);
       return;
     }
-    if (doc.unavailableReason || changedPath) hideBanner();
+    if (doc.unavailableReason || changedPath || doc.saveFailure || result.resolvesConflict && doc.diskConflict) hideBanner();
     doc.unavailableReason = undefined;
-    if (changedPath || pendingDisk?.kind === "unavailable") { doc.diskConflict = false; pendingDisk = undefined; }
-    doc.firstAutosave.confirm();
+    if (changedPath || pendingDisk?.kind === "unavailable" || result.resolvesConflict) { doc.diskConflict = false; pendingDisk = undefined; }
+    if (!result.moved) {
+      doc.autosaveHeld = false;
+      doc.autosaveStarted = undefined;
+      doc.saveFailure = undefined;
+      doc.firstAutosave.confirm();
+    }
+    if (changedPath && !result.moved) {
+      doc.readOnlyReason = undefined;
+      pane.editor?.setEditable(!transitioning);
+    }
     doc.savedText = result.text;
     doc.dirty = currentText() !== doc.savedText;
     simplemd.setDirty(doc.dirty, pane.documentId);
     updateChrome();
+    scheduleAutosave();
+  }
+
+  function saveError(error: unknown, state = doc): void {
+    const raw = error instanceof Error ? error.message : String(error);
+    const message = raw.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
+    const count = (state.saveFailure?.count ?? 0) + 1;
+    state.saveFailure = {
+      message, count,
+      retryAt: message === "The volume is taking too long to respond." ? Infinity : Date.now() + Math.min(30_000, 1000 * 2 ** count),
+    };
+    if (state === doc && !disposed && !doc.diskConflict) showSaveFailure();
+  }
+
+  function showReadOnly(message: string): void {
+    const actions = message !== ENCODING_NOTICE ? [{ label: "Save As…", run: async () => { await saveNow(true); return false; } }]
+      : doc.autosaveHeld && doc.dirty ? [{ label: "Save a copy…", run: async () => {
+        const copy = await simplemd.saveCopy(currentText(), pane.documentId);
+        if (copy) toast(`Saved ${copy}`);
+        return false;
+      } }] : [];
+    showBanner(message, actions);
+  }
+
+  function showSaveFailure(): void {
+    if (!doc.saveFailure) return;
+    const stalled = doc.saveFailure.retryAt === Infinity;
+    showBanner(`Couldn’t save “${doc.meta.name}”. ${doc.saveFailure.message}`, [
+      { label: "Retry", run: async () => { await saveNow(false); return false; } },
+      { label: stalled ? "Save a copy…" : "Save As…", run: async () => {
+        if (stalled) {
+          const copy = await simplemd.saveCopy(currentText(), pane.documentId);
+          if (copy) toast(`Saved ${copy}`);
+        } else await saveNow(true);
+        return false;
+      } },
+    ]);
   }
 
   function saveNow(forceDialog: boolean, automatic = false): Promise<void> {
     clearTimeout(pane.autosaveTimer);
-    const id = pane.documentId;
+    const id = pane.documentId, state = doc;
     const save = async () => {
-      if (!doc.hasDoc || id !== pane.documentId || isReadOnly() || transitioning || (doc.diskConflict && !forceDialog)) return;
+      if (disposed || state !== doc || !doc.hasDoc || id !== pane.documentId || transitioning ||
+          !forceDialog && (isReadOnly() || doc.diskConflict)) return;
       const text = currentText();
-      if (automatic && (!doc.firstAutosave.allowed || !doc.meta.path || text === doc.savedText)) return;
+      if (automatic && (!doc.firstAutosave.allowed || doc.autosaveHeld || !doc.meta.path ||
+          (doc.saveFailure?.retryAt ?? 0) > Date.now())) return;
       if (!forceDialog && doc.meta.path && text === doc.savedText) return;
-      const result = await simplemd.save(text, forceDialog, id);
-      if (!result || id !== pane.documentId) return;
-      onSaved(result);
-      if (forceDialog) toast(`Saved ${result.name}`);
+      doc.autosaveStarted = undefined;
+      try {
+        const result = await simplemd.save(text, forceDialog, id);
+        if (!result || disposed || state !== doc) return;
+        onSaved(result);
+        if (forceDialog) toast(`Saved ${result.name}`);
+      } catch (error) {
+        saveError(error, state);
+        if (state === doc && !disposed) scheduleAutosave();
+      }
     };
     doc.saveQueue = doc.saveQueue.then(save, save);
     return doc.saveQueue;
@@ -1229,13 +1371,25 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   function scheduleAutosave(): void {
     clearTimeout(pane.autosaveTimer);
-    if (!settings.autosave || !doc.firstAutosave.allowed || !doc.meta.path || !doc.dirty || doc.diskConflict || isReadOnly()) return;
-    pane.autosaveTimer = window.setTimeout(() => void saveNow(false, true), 900);
+    const now = Date.now();
+    if (!doc.dirty) doc.autosaveStarted = undefined;
+    else doc.autosaveStarted ??= now;
+    if (transitioning || !settings.autosave || !doc.firstAutosave.allowed || doc.autosaveHeld ||
+        !doc.meta.path || !doc.dirty || doc.diskConflict || isReadOnly()) return;
+    const retryAt = doc.saveFailure?.retryAt ?? 0;
+    if (retryAt === Infinity) return;
+    const wait = Math.max(0, retryAt - now, Math.min(900, (doc.autosaveStarted ?? now) + 5000 - now));
+    pane.autosaveTimer = window.setTimeout(() => void saveNow(false, true), wait);
   }
 
   function applyDiskText(text: string, acceptedRevision?: RevisionId): void {
-    if (text !== currentText()) {
-      retainedEditor = undefined;
+    const before = currentText();
+    if (text !== before) {
+      doc.reloadOriginal = before;
+      if (!pane.editor) {
+        doc.pendingReloads ??= [before];
+        doc.pendingReloads.push(text);
+      }
       retainedReadBlocks = [];
       doc.lastGoodBlocks = null;
       doc.mdx = undefined;
@@ -1247,12 +1401,28 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     doc.savedText = text;
     doc.readText = text;
     doc.dirty = false;
+    doc.autosaveHeld = false;
+    doc.autosaveStarted = undefined;
+    doc.saveFailure = undefined;
     simplemd.setDirty(false, pane.documentId);
     changedText(text, acceptedRevision);
-    pane.editor?.setText(text);
+    pane.editor?.setText(text, true);
     if (pane.view === "read") void renderRead(text, true);
     else if (pane.mode === "split" || isMdx()) void renderPreview();
     updateChrome();
+  }
+
+  async function runEditorHistory(action: "undo" | "redo"): Promise<void> {
+    if (transitioning) return;
+    const readOnly = isReadOnly();
+    if (readOnly && (doc.reloadOriginal === undefined ||
+        (action === "undo" ? currentText() !== doc.savedText : currentText() !== doc.reloadOriginal))) return;
+    const editor = pane.editor ?? (doc.pendingReloads ? await ensureEditor() : null);
+    if (!editor || disposed || pane.editor !== editor || transitioning) return;
+    // This one transaction can retrieve the old text even when the disk version is read-only.
+    if (readOnly) editor.setEditable(true);
+    try { editor[action](); }
+    finally { if (readOnly) editor.setEditable(false); }
   }
 
   function onDiskChanged(change: DiskChange, id: DocumentId): void {
@@ -1261,7 +1431,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       if (pendingDisk?.kind === "text") { onDiskChanged({ ...pendingDisk, readOnlyReason: change.readOnlyReason }, id); return; }
       doc.readOnlyReason = change.readOnlyReason;
       pane.editor?.setEditable(!transitioning && !isReadOnly());
-      if (change.readOnlyReason && !doc.unavailableReason) showBanner(change.readOnlyReason, []);
+      if (change.readOnlyReason && !doc.unavailableReason) showReadOnly(change.readOnlyReason);
       else if (!doc.diskConflict) { hideBanner(); scheduleAutosave(); }
       updateChrome();
       return;
@@ -1277,8 +1447,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       clearTimeout(pane.autosaveTimer);
       setDirty(true);
       const recover = async (saveAs: boolean) => {
-        const result = await simplemd.save(currentText(), saveAs, id, !saveAs);
-        if (result && id === pane.documentId && seq === doc.diskSeq) onSaved(result);
+        try {
+          const result = await simplemd.save(currentText(), saveAs, id, !saveAs);
+          if (result && id === pane.documentId && seq === doc.diskSeq) onSaved(result);
+        } catch { toast("Couldn’t save this note. Your text is still here."); }
         return false;
       };
       showBanner(change.message + " Your text is still here.", [
@@ -1303,17 +1475,17 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       clearTimeout(pane.autosaveTimer);
       pane.editor?.setEditable(false);
       const reload = async (automatic = false) => {
-        const accepted = change.changeId === undefined ? await simplemd.acceptDisk(text, id)
+        const accepted = change.changeId === undefined ? await simplemd.acceptDisk(text, id, automatic, doc.revisionId)
           : await simplemd.acceptDisk(change.changeId, id, automatic, doc.revisionId);
         if (!accepted || disposed || id !== pane.documentId || seq !== doc.diskSeq) return;
         pendingDisk = undefined;
         doc.unavailableReason = undefined;
         doc.diskConflict = false;
         applyDiskText(text, typeof accepted === "number" ? accepted : undefined);
-        showBanner(reason, []);
+        showReadOnly(reason);
       };
-      if (doc.dirty || change.message) showBanner(change.message ? `${reason} ${change.message}` : reason, [{ label: "Reload", run: () => reload() }, saveCopy]);
-      else void reload(true);
+      if (doc.dirty || change.message) showBanner(change.message ? `${reason} ${change.message}` : reason, [{ label: "Use disk version", run: () => reload() }, saveCopy]);
+      else void reload(true).catch(() => toast("Couldn’t reload this note."));
       updateChrome();
       return;
     }
@@ -1321,14 +1493,15 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     clearTimeout(pane.autosaveTimer);
     doc.diskConflict = true;
     // The comparison offers the same three answers as the banner behind it.
-    const choices = [{ label: "Reload", run: () => accept(true) }, { label: "Keep mine", run: () => accept(false) }, saveCopy];
+    const choices = [{ label: "Use disk version", run: () => accept(true) }, { label: "Keep mine", run: () => accept(false) }, saveCopy];
     const offerChoice = () => showBanner(change.message ?? "This note changed on disk.", [
       { label: "View incoming changes", run: () => { closeComparison = showConflictComparison(currentText(), text, choices); return false; } },
       ...choices,
     ]);
     const accept = async (reload: boolean, automatic = false) => {
-      if (!(await simplemd.acceptDisk(text, id, automatic)) || id !== pane.documentId || seq !== doc.diskSeq) return false;
-      if (automatic && currentText() !== observedText) {
+      const before = currentText();
+      if (!(await simplemd.acceptDisk(text, id, automatic, reload ? doc.revisionId : undefined)) || disposed || id !== pane.documentId || seq !== doc.diskSeq) return false;
+      if (reload && currentText() !== before) {
         offerChoice();
         return false;
       }
@@ -1339,7 +1512,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       doc.readOnlyReason = undefined;
       pane.editor?.setEditable(!transitioning && !isReadOnly());
       hideBanner();
-      if (reload) { applyDiskText(text); void refreshChanges().then(refreshHead); }
+      if (reload) {
+        applyDiskText(text);
+        if (!automatic && text !== before) toast("Undo restores your version.");
+        void refreshChanges().then(refreshHead);
+      }
       else {
         doc.savedText = text;
         setDirty(currentText() !== doc.savedText);
@@ -1347,14 +1524,17 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       }
       return true;
     };
-    // Compare text, not the dirty flag: a missing-file notice marks an untouched note dirty.
-    if (!change.message && (text === observedText || observedText === doc.savedText)) void accept(true, true);
+    const reportFailed = () => {
+      if (!disposed && id === pane.documentId && seq === doc.diskSeq) offerChoice();
+    };
+    if (!change.message && (text === observedText || observedText === doc.savedText)) void accept(true, true)
+      .then(done => { if (!done && currentText() !== observedText) reportFailed(); }, reportFailed);
     // The disk is back to the text these edits started from, so there is nothing to choose between.
-    else if (!change.message && text === doc.savedText) void accept(false).then(done => { if (!done && !disposed && id === pane.documentId && seq === doc.diskSeq) offerChoice(); });
+    else if (!change.message && text === doc.savedText) void accept(false).then(done => { if (!done) reportFailed(); }, reportFailed);
     else offerChoice();
   }
 
-  async function insertImages(files: File[]): Promise<string | null> {
+  async function insertImages(files: File[], dropped: boolean): Promise<string | null> {
     if (transitioning || isReadOnly()) return null;
     const id = pane.documentId;
     if (!doc.meta.path) {
@@ -1365,10 +1545,13 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const target = pane.editor;
     const lines: string[] = [];
     for (const file of files) {
-      const ext = file.type.split("/")[1]!.replace("jpeg", "jpg").replace("svg+xml", "svg");
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      if (id !== pane.documentId || transitioning) return null;
-      const rel = await simplemd.saveImage(bytes, ext, id);
+      let rel = dropped ? await simplemd.insertDroppedImage(file, id) : undefined;
+      if (rel === undefined) {
+        const ext = file.type.split("/")[1]!.replace("jpeg", "jpg").replace("svg+xml", "svg");
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (id !== pane.documentId || target !== pane.editor || transitioning) return null;
+        rel = await simplemd.saveImage(bytes, ext, id);
+      }
       if (id !== pane.documentId || target !== pane.editor || transitioning) return null;
       if (rel) lines.push(`![](${rel})`);
     }
@@ -1473,19 +1656,24 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       toast("No headings in this note.");
       return;
     }
-    openPicker("Go to heading…", items, () => {
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
-      if (document.activeElement !== previous) {
-        if (pane.view === "edit") pane.editor?.focus();
-        else readScroll.focus({ preventScroll: true });
-      }
-    });
+    openPicker("Go to heading…", items, () => restorePickerFocus(previous));
+  }
+
+  function restorePickerFocus(previous: Element | null): void {
+    if (previous instanceof HTMLElement && previous !== document.body && previous.isConnected) {
+      previous.focus({ preventScroll: true });
+      if (document.activeElement === previous) return;
+    }
+    if (pane.view === "edit") pane.editor?.focus();
+    else readScroll.focus({ preventScroll: true });
   }
 
   async function openPalette(): Promise<void> {
+    const previous = document.activeElement;
+    const owner = pane;
     const id = pane.documentId;
     const available = await simplemd.menuCommands();
-    if (disposed || id !== pane.documentId) return;
+    if (disposed || owner !== pane || id !== pane.documentId) return;
     const inTable = pane.view === "edit" && !!pane.editor?.inTable();
     const items: PickerItem[] = available.filter(item => item.enabled && (!commandDefinition(item.id)?.table || inTable)).flatMap(item => {
       const definition = commandDefinition(item.id);
@@ -1511,7 +1699,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         items.push({ label: heading.textContent ?? "", hint: "Heading", run: (_otherPane, keyboard) => navigateRenderedTarget(heading, !!keyboard, true) });
       }
     }
-    openPicker("Search commands, tabs, recent files and headings…", items, () => (pane.view === "edit" ? pane.editor?.focus() : undefined));
+    openPicker("Search commands, tabs, recent files and headings…", items, () => {
+      if (disposed || owner !== pane || id !== pane.documentId || !options.active()) return;
+      restorePickerFocus(previous);
+    });
   }
 
   async function editorPanel(command: "find-replace" | "go-to-line"): Promise<void> {
@@ -1596,7 +1787,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   function handleCommand(cmd: Command): void {
     // Any command means the reader has moved on from the last outline jump.
     for (const rail of outlines.values()) rail.release();
-    if (transitioning && ["toggle-edit", "undo", "redo", "save", "save-as", "format-bold", "format-italic", "format-code", "format-link", "format-strike"].includes(cmd)) return;
+    if (transitioning && ["toggle-edit", "undo", "redo", "save-as", "format-bold", "format-italic", "format-code", "format-link", "format-strike"].includes(cmd)) return;
     // Writing commands stay together for the files-tabs integration.
     if (cmd.startsWith("block-")) {
       if (!transitioning && !isReadOnly() && pane.view === "edit") pane.editor?.block(cmd.slice(6) as BlockCommand);
@@ -1637,7 +1828,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       case "next-change": navigateChange(1); return;
       case "previous-change": navigateChange(-1); return;
       case "save":
-        void saveNow(false);
+        if (isReadOnly()) toast("This file is read only.");
+        else if (doc.diskConflict) toast("Choose which version to keep before saving.");
+        else if (transitioning) toast("Try saving again once the document finishes changing.");
+        else void saveNow(false);
         break;
       case "save-as":
         void saveNow(true);
@@ -1681,19 +1875,19 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         void navigate("forward");
         break;
       case "undo":
-        if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("undo")) pane.editor?.undo();
+        if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("undo")) void runEditorHistory("undo");
         break;
       case "redo":
-        if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("redo")) pane.editor?.redo();
+        if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("redo")) void runEditorHistory("redo");
         break;
       case "export-pdf":
-        void simplemd.exportPdf(currentText(), pane.documentId);
+        void runExport(simplemd.exportPdf, "Exporting PDF…");
         break;
       case "export-html":
-        void simplemd.exportHtml(currentText(), pane.documentId);
+        void runExport(simplemd.exportHtml, "Exporting HTML…");
         break;
       case "print":
-        void simplemd.print(currentText(), pane.documentId);
+        void runExport(simplemd.print, "Preparing to print…");
         break;
       case "format-bold":
         runFormat("bold");
@@ -1739,7 +1933,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   function resolveFragment(href: string, keyboard = false): (() => void) | null {
     if (pane.view === "edit" && pane.mode !== "split" && pane.editor) {
-      const source = pane.editor.getText();
       const scope = document.createElement("div");
       for (const block of doc.lastGoodBlocks ?? []) {
         const element = document.createElement("div");
@@ -1752,8 +1945,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       if (!target) return null;
       const editor = pane.editor;
       const line = Number(target.dataset.sourceStart);
-      const previous = [...source.matchAll(/\r\n|[\r\n]/g)][line - 1];
-      return () => editor.goTo(previous ? previous.index + previous[0].length : 0);
+      return () => editor.goToSourceLine(line + 1);
     }
     const scope = pane.view === "read" ? docEl : previewEl;
     const target = fragmentTarget(scope, href);
@@ -1885,7 +2077,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       const image = readImageTarget(target);
       if (image) { e.preventDefault(); openImageView(image); return; }
     }
-    if (mod && !e.altKey && e.key.toLowerCase() === "e") {
+    if (matchesAccelerator(e, "toggle-edit", mac)) {
       e.preventDefault();
       void (pane.view === "read" ? showEdit() : showRead());
     } else if (pane.view === "edit" && e.key === "Escape") {
@@ -1993,7 +2185,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     doc.readText = currentText();
     // A clean buffer that was still taking a disk change keeps it pending for its return, without holding the tab open.
     if (pendingDisk?.kind === "text" && !pendingDisk.message && !doc.unavailableReason && doc.readText === doc.savedText) doc.diskConflict = false;
-    if (settings.autosave && doc.firstAutosave.allowed && doc.dirty && doc.meta.path && !doc.diskConflict && !isReadOnly()) {
+    if (settings.autosave && doc.firstAutosave.allowed && !doc.autosaveHeld && !doc.saveFailure &&
+        doc.dirty && doc.meta.path && !doc.diskConflict && !isReadOnly()) {
       const retained = doc;
       const id = pane.documentId;
       const text = retained.readText;
@@ -2005,7 +2198,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         retained.dirty = !!result.unavailableReason || retained.readText !== result.text;
         options.changed();
       };
-      retained.saveQueue = retained.saveQueue.then(save, save).catch(error => console.error("simplemd: dormant autosave failed", error));
+      retained.saveQueue = retained.saveQueue.then(save, save).catch(error => saveError(error, retained));
     }
     const blocks = doc.lastGoodBlocks ?? retainedReadBlocks;
     const anchor = anchors.read ?? suspendedAnchor;
@@ -2056,7 +2249,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     },
     activeChanged,
     async navigate(target: import("../shared/types.js").DocumentLocation) {
-      const id = pane.documentId;
+      const owner = pane, id = pane.documentId;
+      const current = () => !disposed && pane === owner;
       const from = linkOrigin?.documentId === id ? linkOrigin.anchor : undefined;
       if (target.kind === "start") return;
       if (target.kind === "line") {
@@ -2064,16 +2258,17 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         if (pane.view === "read" || !pane.editor) await showEdit();
         // An earlier mode command may still be mounting CodeMirror and restoring its anchor.
         await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-        if (pane.documentId !== id || disposed) return;
+        if (!current()) return;
       }
       if (target.kind === "heading") {
         // An already-open target may still be switching from Source to Read.
         await (pane.view === "read" ? pane.readWork : pane.previewWork);
-        if (pane.documentId !== id || disposed) return;
+        if (!current()) return;
         const scope = pane.view === "read" ? docEl : previewEl;
         if (!fragmentTarget(scope, "#" + encodeURIComponent(target.heading)) || (pane.view === "edit" && pane.mode !== "split")) {
-          const rendered = await simplemd.renderBlocks(currentText(), id, doc.revisionId);
-          if (pane.documentId !== id) return;
+          const revision = doc.revisionId;
+          const rendered = await simplemd.renderBlocks(currentText(), id, revision);
+          if (!current() || doc.revisionId !== revision) return;
           doc.lastGoodBlocks = rendered.blocks;
           if (pane.view === "read") { ++pane.readRenderSeq; mountBlocks(docEl, rendered.blocks); }
           else if (pane.mode === "split") mountBlocks(previewEl, rendered.blocks);
@@ -2085,9 +2280,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         jump();
         if (from) updateChrome();
       } else if (pane.editor && pane.view === "edit") {
-        const text = currentText(); let offset = 0; let line = 1;
-        for (const match of text.matchAll(/\r\n|[\r\n]/g)) { if (line++ >= target.line) break; offset = match.index + match[0].length; }
-        pane.editor.goTo(offset);
+        pane.editor.goToSourceLine(target.line);
       } else {
         const scope = pane.view === "read" ? docEl : previewEl;
         const block = [...scope.querySelectorAll<HTMLElement>("[data-source-start]")].filter(node => Number(node.dataset.sourceStart) < target.line).at(-1);

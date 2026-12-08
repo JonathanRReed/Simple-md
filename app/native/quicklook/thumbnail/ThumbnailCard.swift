@@ -14,9 +14,7 @@ struct ThumbnailCard {
     let badge: String
 
     static func read(_ url: URL) throws -> (card: ThumbnailCard, bytesRead: Int) {
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        let data = try file.read(upToCount: byteLimit) ?? Data()
+        let data = try readRegularFile(url, limit: byteLimit)
         return (parse(String(decoding: data, as: UTF8.self), filename: url.lastPathComponent), data.count)
     }
 

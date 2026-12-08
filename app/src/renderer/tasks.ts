@@ -2,13 +2,12 @@ import type { MdxRange } from "../shared/mdx-ranges.js";
 import { jsxContentBounds } from "../shared/mdx-preview.js";
 import { createMarkdownParser } from "../shared/markdown-parser.js";
 
+import { frontmatterBounds } from "../shared/frontmatter-fence.js";
+
 const parser = createMarkdownParser();
 
 export function taskMarkerPositions(text: string, ranges?: readonly MdxRange[]): number[] {
-  const bom = text.startsWith("\uFEFF") ? 1 : 0;
-  const source = text.slice(bom);
-  const frontmatter = /^---(?:\r\n|\r|\n)[\s\S]*?(?:\r\n|\r|\n)---(?:(?:\r\n|\r|\n)|$)/.exec(source)?.[0].length ?? 0;
-  const offset = bom + frontmatter;
+  const offset = frontmatterBounds(text)?.end ?? (text.startsWith("\uFEFF") ? 1 : 0);
   const body = text.slice(offset);
   const starts = [0];
   for (const match of body.matchAll(/\r\n|\r|\n/g)) starts.push(match.index + match[0].length);

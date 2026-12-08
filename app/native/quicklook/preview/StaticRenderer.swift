@@ -118,7 +118,7 @@ final class StaticRenderer {
                   remainingBytes > 0, remainingPixels > 0 else { break }
             guard let url = URL(string: address), url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else { continue }
             let limit = min(2 * 1024 * 1024, remainingBytes)
-            guard let data = try? PreviewSource.readRegularFile(url, limit: limit + 1), data.count <= limit,
+            guard let data = try? readRegularFile(url, limit: limit + 1), data.count <= limit,
                   let image = CGImageSourceCreateWithData(data as CFData, nil),
                   let type = CGImageSourceGetType(image) as String?,
                   let mime = ["public.png": "image/png", "public.jpeg": "image/jpeg", "com.compuserve.gif": "image/gif", "org.webmproject.webp": "image/webp"][type],

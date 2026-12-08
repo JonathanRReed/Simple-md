@@ -1,4 +1,7 @@
-export interface SourceSelection { from: number; to: number }
+declare const sourceOffset: unique symbol;
+export type SourceOffset = number & { readonly [sourceOffset]: true };
+
+export interface SourceSelection<Offset extends number = number> { from: Offset; to: Offset }
 export interface SourceChange { from: number; to: number; insert: string }
 export interface SourceEdit { changes: SourceChange[]; selection: SourceSelection }
 export interface SourceLine { from: number; to: number; end: number; text: string; ending: string }
@@ -42,9 +45,9 @@ export function changedSelection(selection: SourceSelection, changes: SourceChan
 }
 
 /** Deliberate insertions use the document ending and keep its final-newline state. */
-export function insertSource(text: string, selection: SourceSelection, insert: string): SourceEdit {
+export function insertSource(text: string, range: SourceSelection<SourceOffset>, insert: string): SourceEdit {
   const bom = text.startsWith("\uFEFF") ? 1 : 0;
-  selection = { from: Math.max(bom, selection.from), to: Math.max(bom, selection.to) };
+  const selection = { from: Math.max(bom, range.from), to: Math.max(bom, range.to) };
   const eol = dominantEnding(text);
   insert = insert.replace(/\r\n|\r|\n/g, eol);
   const cursor = selection.from + insert.length;

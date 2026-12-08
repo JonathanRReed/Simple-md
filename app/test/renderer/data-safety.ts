@@ -28,6 +28,21 @@ export async function runBatch(input: { scenario: string; text: string; incoming
   pane.settings({ ...DEFAULT_SETTINGS, autosave: false, mode: "source" });
   const payload = { ...input.rendered, documentId: id, paneId, revisionId: makeRevisionId(0), path: "/tmp/note.md", name: "note.md", baseUrl: "file:///tmp/", text: input.text, intent: "edit" as const };
   await pane.load(payload);
+  if (input.scenario === "continuous typing") {
+    const view = (root.querySelector(".cm-content") as HTMLElement & { cmTile: { root: { view: EditorView } } }).cmTile.root.view;
+    const writes: string[] = [];
+    Object.assign(api, { save: async (text: string) => {
+      writes.push(text);
+      return { documentId: id, revisionId: pane.flush().revisionId, path: payload.path, name: payload.name, baseUrl: payload.baseUrl, text };
+    } });
+    pane.settings({ ...DEFAULT_SETTINGS, autosave: true, mode: "source" });
+    for (let i = 0; i < 13 && !writes.length; i++) {
+      view.dispatch({ changes: { from: view.state.doc.length, insert: "!" } });
+      await new Promise(resolve => setTimeout(resolve, 420));
+    }
+    assert(writes.length > 0 && writes[0]!.startsWith(input.text + "!"), "Continuous typing did not autosave");
+    pane.suspend(); return true;
+  }
   if (input.scenario.startsWith("missing")) {
     let attempt = 0;
     const requests: { text: string; saveAs: boolean; recreate: boolean }[] = [];
@@ -61,10 +76,13 @@ export async function runBatch(input: { scenario: string; text: string; incoming
     assert(!pane.flush().conflict, "Permissions introduced a text conflict");
     pane.diskChanged({ kind: "unavailable", message: "This file is missing or was moved." }, id);
     pane.diskChanged({ kind: "text", text: input.incoming, readOnlyReason: "This file is locked or not writable. Read only." }, id);
-    const reload = [...root.querySelectorAll<HTMLButtonElement>("[data-element=banner] button")].find(button => button.textContent === "Reload");
+    const reload = [...root.querySelectorAll<HTMLButtonElement>("[data-element=banner] button")].find(button => button.textContent === "Use disk version");
     assert(reload, "Reappearing read-only file lacks Reload"); reload.click();
     await until(() => !pane.flush().conflict, "Read-only reload did not settle");
     assert(!pane.flush().unavailable && pane.flush().text === input.incoming, "Read-only reload retained missing-file state");
+    pane.command("undo");
+    await until(() => pane.flush().text === input.text, "Undo did not restore the text before the read-only reload");
+    assert(root.querySelector(".cm-content")?.getAttribute("contenteditable") === "false", "Undo unlocked the read-only editor");
     pane.suspend(); return true;
   }
   if (input.scenario === "metadata notice") {
@@ -118,7 +136,7 @@ export async function runBatch(input: { scenario: string; text: string; incoming
   const edit = async () => { pane.command("mode-source"); await until(() => !!root.querySelector(".cm-content"), "Editor did not mount"); await new Promise(resolve => setTimeout(resolve, 20)); };
   const read = async () => { pane.command("mode-read"); await until(() => root.dataset.view === "read", "Read did not mount"); };
   const local = input.text + "!";
-  const explicit = input.scenario === "Reload" || input.scenario === "Keep mine";
+  const explicit = input.scenario === "Use disk version" || input.scenario === "Keep mine";
   if (explicit) {
     const content = root.querySelector(".cm-content") as HTMLElement & { cmTile: { root: { view: EditorView } } };
     const view = content.cmTile.root.view;
@@ -144,12 +162,23 @@ export async function runBatch(input: { scenario: string; text: string; incoming
     assert(pane.flush().dirty, "Keep mine lost the unsaved edit");
     pane.suspend(); return true;
   }
+  const saved: string[] = [];
+  Object.assign(api, { save: async (text: string) => {
+    saved.push(text);
+    return { documentId: id, revisionId: pane.flush().revisionId, path: payload.path, name: payload.name, baseUrl: payload.baseUrl, text };
+  } });
+  pane.settings({ ...DEFAULT_SETTINGS, autosave: true, mode: "source" });
   pane.command("undo");
-  assert(pane.flush().text === input.incoming, "Reload restored old undo history");
+  const original = explicit ? local : input.text;
+  await until(() => pane.flush().dirty && pane.flush().text === original, "Undo did not restore the exact text before reload");
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  assert(saved.length === 0, "Autosave wrote an undone reload to disk");
+  pane.command("redo");
+  await until(() => pane.flush().text === input.incoming && !pane.flush().dirty, "Redo did not restore the disk text");
   await read();
   const after = pane.suspend();
   assert(after.state.readText === input.incoming, "Suspend retained old text");
-  assert(!after.readBlocks.some(block => block.html.includes("Original")), "Suspend retained old read blocks");
+  assert(JSON.stringify(after.readBlocks) === JSON.stringify(input.updated.blocks), "Suspend retained the wrong read blocks");
   // A fresh load, including Back navigation, must discard all previous tab state.
   await pane.load({ ...payload, ...input.updated, text: input.incoming });
   await edit();

@@ -7,7 +7,7 @@ const element = (node: Node): node is Element => "tagName" in node;
 const children = (node: Node): Node[] => "childNodes" in node ? node.childNodes : [];
 const attr = (node: Element, name: string) => node.attrs.find(attribute => attribute.name === name)?.value ?? "";
 const rawText = (node: Node): string => "value" in node ? node.value : children(node).map(rawText).join("");
-const escape = (text: string) => text.replace(/[\\`*_[\]<~$]/g, "\\$&");
+const escape = (text: string) => text.replace(/&(?=(?:#[0-9]+|#x[0-9a-f]+|[a-z][a-z0-9]*);)/gi, "&amp;").replace(/[\\`*_[\]<~$]/g, "\\$&");
 const ignored = new Set(["head", "title", "style", "script", "template"]);
 // Escape punctuation at the actual line start, after joining inline nodes and breaks.
 const proseLines = (text: string) => text.replace(/(^|\n)([ \t]*)(.*)/g, (_all, start: string, _space: string, line: string) => {
@@ -23,6 +23,23 @@ const url = (value: string) => {
 const blocks = new Set(["html", "body", "p", "div", "section", "article", "header", "footer", "main", "figure", "figcaption", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "ul", "ol", "blockquote", "table", "hr"]);
 const trim = (text: string) => text.replace(/^\n+|\n+$/g, "");
 
+function emphasis(node: Element) {
+  const tag = node.tagName, style = attr(node, "style");
+  const weight = /font-weight\s*:\s*([^;]+)/i.exec(style)?.[1]?.trim() ?? "";
+  return {
+    bold: tag === "strong" || tag === "b" && weight !== "normal" && weight !== "400" || weight === "bold" || Number(weight) >= 600,
+    italic: tag === "em" || tag === "i" || /font-style\s*:\s*italic/i.test(style),
+    strike: tag === "s" || tag === "del" || tag === "strike" || /text-decoration(?:-line)?\s*:[^;]*line-through/i.test(style),
+  };
+}
+
+function surround(content: string, wrap: (text: string) => string): string {
+  const text = content.trim();
+  if (!text) return content;
+  const start = content.indexOf(text);
+  return content.slice(0, start) + wrap(text) + content.slice(start + text.length);
+}
+
 function tablePipes(text: string): string {
   return text.replace(/\|/g, (_pipe, at: number) => {
     let slashes = 0;
@@ -33,12 +50,28 @@ function tablePipes(text: string): string {
 
 /** Deliberate HTML paste. No DOM, fetching, execution, or editor dependencies. */
 export function htmlToMarkdown(html: string): string {
-  function inline(node: Node): string {
+  function adjacentText(node: Node, direction: -1 | 1): { char: string; marked?: boolean } {
+    const parent = "parentNode" in node ? node.parentNode : undefined;
+    if (!parent) return { char: "" };
+    const siblings = children(parent);
+    for (let i = siblings.indexOf(node) + direction; i >= 0 && i < siblings.length; i += direction) {
+      const sibling = siblings[i]!;
+      if (element(sibling) && (blocks.has(sibling.tagName) || sibling.tagName === "br")) return { char: "" };
+      if (element(sibling) && ignored.has(sibling.tagName)) continue;
+      const text = rawText(sibling);
+      if (text) return {
+        char: direction < 0 ? text.slice(-1) : text[0]!,
+        marked: element(sibling) && Object.values(emphasis(sibling)).some(Boolean),
+      };
+    }
+    return element(parent) && blocks.has(parent.tagName) ? { char: "" } : adjacentText(parent, direction);
+  }
+  function inline(node: Node, heading = false): string {
     if (element(node) && ignored.has(node.tagName)) return "";
     if ("value" in node) return escape(node.value.replace(/\s+/g, " "));
-    if (!element(node)) return children(node).map(inline).join("");
+    if (!element(node)) return children(node).map(child => inline(child, heading)).join("");
     const tag = node.tagName;
-    if (tag === "br") return "  \n";
+    if (tag === "br") return heading ? " " : "  \n";
     if (tag === "input") return attr(node, "type").toLowerCase() === "checkbox" ? `[${node.attrs.some(attribute => attribute.name === "checked") ? "x" : " "}] ` : "";
     if (tag === "img") {
       const destination = url(attr(node, "src"));
@@ -60,23 +93,26 @@ export function htmlToMarkdown(html: string): string {
       const pad = text.startsWith("`") || text.endsWith("`") || text.startsWith(" ") && text.endsWith(" ") ? " " : "";
       return fence + pad + text + pad + fence;
     }
-    let content = flow(children(node));
+    let content = flow(children(node), { inline: true, heading });
     if (tag === "a") {
       const destination = url(attr(node, "href"));
-      return destination && content.trim() ? `[${content.trim()}](${destination})` : content;
+      return destination ? surround(content, (text) => `[${text}](${destination})`) : content;
     }
-    const style = attr(node, "style");
-    const weight = /font-weight\s*:\s*([^;]+)/i.exec(style)?.[1]?.trim() ?? "";
-    const bold = tag === "strong" || tag === "b" && weight !== "normal" && weight !== "400" || weight === "bold" || Number(weight) >= 600;
-    const italic = tag === "em" || tag === "i" || /font-style\s*:\s*italic/i.test(style);
-    const strike = tag === "s" || tag === "del" || tag === "strike" || /text-decoration(?:-line)?\s*:[^;]*line-through/i.test(style);
-    function wrap(mark: string) {
-      const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(content)!;
-      if (match[2]) content = match[1] + mark + match[2] + mark + match[3];
+    const { bold, italic, strike } = emphasis(node);
+    function wrap(mark: string, tag: "strong" | "em" | "s") {
+      const text = rawText(node);
+      const word = (value: string) => /[^\s\p{P}\p{S}]/u.test(value);
+      const punctuation = (value: string) => /[\p{P}\p{S}]/u.test(value);
+      const before = adjacentText(node, -1), after = adjacentText(node, 1);
+      const needsHtml = punctuation(text[0] ?? "") && word(before.char)
+        || punctuation(text.slice(-1)) && word(after.char)
+        || before.marked && !/\s/.test(before.char + text[0])
+        || after.marked && !/\s/.test(after.char + text.slice(-1));
+      content = surround(content, value => needsHtml ? `<${tag}>${value}</${tag}>` : mark + value + mark);
     }
-    if (bold) wrap("**");
-    if (italic) wrap("*");
-    if (strike) wrap("~~");
+    if (bold) wrap("**", "strong");
+    if (italic) wrap("*", "em");
+    if (strike) wrap("~~", "s");
     return content;
   }
   function list(node: Element): string {
@@ -86,8 +122,8 @@ export function htmlToMarkdown(html: string): string {
       const explicit = Number.parseInt(attr(item, "value"));
       if (ordered && Number.isFinite(explicit)) number = explicit;
       const marker = ordered ? `${number++}. ` : "- ";
-      const text = trim(flow(children(item))).trimStart();
-      return marker + text.split("\n").map((line, i) => i ? " ".repeat(marker.length) + line : line).join("\n");
+      const text = trim(flow(children(item), { listItem: true })).trimStart();
+      return marker + text.split("\n").map((line, i) => i ? (line ? " ".repeat(marker.length) + line : "") : line).join("\n");
     }).join("\n");
   }
   function table(node: Element): string {
@@ -124,20 +160,22 @@ export function htmlToMarkdown(html: string): string {
       const fence = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(match => match[0].length + 1)));
       return `${fence}${language}\n${text}\n${fence}`;
     }
-    const text = trim(flow(children(node))).trim();
-    if (/^h[1-6]$/.test(tag)) return "#".repeat(Number(tag[1])) + " " + text;
+    const heading = /^h[1-6]$/.test(tag);
+    const text = trim(flow(children(node), { heading })).trim();
+    if (heading) return "#".repeat(Number(tag[1])) + " " + text;
     if (tag === "blockquote") return text.split("\n").map(line => line ? "> " + line : ">").join("\n");
     return text;
   }
-  function flow(nodes: Node[]): string {
+  function flow(nodes: Node[], options: { inline?: boolean; heading?: boolean; listItem?: boolean } = {}): string {
     let result = "", pending = "";
-    const flush = () => { result += proseLines(pending); pending = ""; };
+    const flush = () => { result += options.inline ? pending : proseLines(pending); pending = ""; };
     for (const node of nodes) {
       if (element(node) && blocks.has(node.tagName)) {
+        const nested = options.listItem && !!pending.trim() && (node.tagName === "ul" || node.tagName === "ol");
         flush();
         const content = render(node);
-        if (content) result = result.trimEnd() + (result.trim() ? "\n\n" : "") + content + "\n\n";
-      } else pending += inline(node);
+        if (content) result = result.trimEnd() + (result.trim() ? nested ? "\n" : "\n\n" : "") + content + "\n\n";
+      } else pending += inline(node, options.heading);
     }
     flush();
     return result;

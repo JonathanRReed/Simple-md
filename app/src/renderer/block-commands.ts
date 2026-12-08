@@ -1,7 +1,8 @@
 import { createMarkdownParser } from "../shared/markdown-parser.js";
+import { frontmatterClose } from "../shared/frontmatter-fence.js";
 import { taskMarkerPositions } from "./tasks.js";
-import { findMdxRanges } from "../shared/mdx-ranges.js";
-import { changedSelection, dominantEnding, preserveFinalNewline, sourceLines, type SourceEdit, type SourceSelection } from "./source-edit.js";
+import type { MdxResult } from "../shared/render-core.js";
+import { changedSelection, dominantEnding, preserveFinalNewline, sourceLines, type SourceEdit, type SourceOffset, type SourceSelection } from "./source-edit.js";
 
 const markdown = createMarkdownParser();
 
@@ -14,7 +15,17 @@ function prefix(line: string) {
   const mark = /^(?:#{1,6}(?:[ \t]+|$)|(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)/.exec(rest)?.[0] ?? "";
   return { quote, mark, rest };
 }
-function blockEditRaw(text: string, selection: SourceSelection, command: BlockCommand, mdx = false): SourceEdit {
+function columnAfter(text: string, start = 0): number {
+  let column = start;
+  for (const char of text) column += char === "\t" ? 4 - column % 4 : 1;
+  return column;
+}
+
+function listMarkerWidth(mark: string, column: number): number {
+  const marker = /^(?:[-+*]|\d+[.)])[ \t]+/.exec(mark)?.[0] ?? "";
+  return columnAfter(marker, column) - column;
+}
+function blockEditRaw(text: string, selection: SourceSelection, command: BlockCommand, mdx?: MdxResult): SourceEdit {
   const lines = sourceLines(text);
   const first = lines.findIndex(line => selection.from <= line.to);
   const last = lines.findIndex((line, index) => Math.max(selection.from, selection.to - 1) < line.end || index === lines.length - 1);
@@ -23,24 +34,34 @@ function blockEditRaw(text: string, selection: SourceSelection, command: BlockCo
   const unchanged = { changes: [], selection };
   const protectedLines = new Set<number>(), continuations = new Set<number>();
   const fences = new Set<string>(), fencedLines = new Set<number>();
-  if (lines[0]?.text === "---") {
-    const end = lines.findIndex((line, i) => i > 0 && /^(?:---|\.\.\.)$/.test(line.text));
-    for (let i = 0; i <= (end < 0 ? lines.length - 1 : end); i++) protectedLines.add(i);
-  }
-  const ranges = mdx || /^(?:import|export)\s/m.test(text) ? findMdxRanges(text) : undefined;
+  const frontmatter = frontmatterClose(lines.map(line => line.text));
+  if (typeof frontmatter === "number") for (let i = 0; i <= frontmatter; i++) protectedLines.add(i);
+  const ranges = mdx?.ranges;
   if (ranges) for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    if (ranges.some(range => range.kind === "esm" && range.start <= line.to && range.end > line.from) || ranges.error && ranges.error.start <= line.to && ranges.error.end > line.from) protectedLines.add(i);
+    if (ranges.some(range => range.kind === "esm" && range.start <= line.to && range.end > line.from) || mdx?.error && mdx.error.start <= line.to && mdx.error.end > line.from) protectedLines.add(i);
   }
-  for (const token of markdown.parse(text.replace(/^\uFEFF/, ""), {})) {
+  const listNumbers = new Map<number, { next: number }>();
+  const itemEnds = new Map<number, number>();
+  const lists: { next: number }[] = [];
+  const body = typeof frontmatter !== "number" ? text.replace(/^\uFEFF/, "") : "\n".repeat(frontmatter + 1) + text.slice(lines[frontmatter]!.end);
+  for (const token of markdown.parse(body, {})) {
+    if (/^(?:bullet|ordered)_list_open$/.test(token.type)) lists.push({ next: 1 });
+    if (/^(?:bullet|ordered)_list_close$/.test(token.type)) lists.pop();
     if (!token.map) continue;
     const [start, end] = token.map;
     if (token.type === "fence") {
       fences.add(`${start}:${end - 1}`);
       for (let i = start; i < end; i++) fencedLines.add(i);
     }
-    if (token.type === "list_item_open") for (let i = start + 1; i < end; i++) {
-      if (!/^(?:[-+*]|\d+[.)])[ \t]+/.test(prefix(lines[i]!.text).rest)) continuations.add(i);
+    if (token.type === "list_item_open") {
+      if (!itemEnds.has(start)) {
+        listNumbers.set(start, lists.at(-1)!);
+        itemEnds.set(start, end);
+      }
+      for (let i = start + 1; i < end; i++) {
+        if (!/^(?:[-+*]|\d+[.)])[ \t]+/.test(prefix(lines[i]!.text).rest)) continuations.add(i);
+      }
     }
   }
   if (command === "footnote" || command === "rule") {
@@ -93,7 +114,7 @@ function blockEditRaw(text: string, selection: SourceSelection, command: BlockCo
     return changedSelection(selection, positions.sort((a, b) => a - b).filter(at => {
       if (at < from || at > to) return false;
       while (index < last && at > lines[index]!.to) index++;
-      return !protectedLines.has(index) && !fencedLines.has(index) && (!ranges?.error || at < ranges.error.start || at >= ranges.error.end);
+      return !protectedLines.has(index) && !fencedLines.has(index) && (!mdx?.error || at < mdx.error.start || at >= mdx.error.end);
     }).map(at => ({ from: at, to: at + 1, insert: text[at] === " " ? "x" : " " })));
   }
   const matches = (mark: string) => command.startsWith("heading-") ? new RegExp(`^#{${Number(command.slice(-1))}}[ \t]*$`).test(mark)
@@ -109,6 +130,7 @@ function blockEditRaw(text: string, selection: SourceSelection, command: BlockCo
   const remove = editable.every(line => matches(prefix(line.text).mark));
   const unquote = command === "quote" && editable.every(line => /^[ \t]*>/.test(line.text));
   let number = 0;
+  const listCommand = /^(?:bullet|number|task)-list$/.test(command);
   const changes = editable.flatMap(line => {
     const { quote, mark } = prefix(line.text);
     if (command === "quote") {
@@ -116,17 +138,68 @@ function blockEditRaw(text: string, selection: SourceSelection, command: BlockCo
       const at = line.from + (unquote ? match![1]!.length : 0);
       return [{ from: at, to: line.from + (unquote ? match![0].length : 0), insert: unquote ? "" : "> " }];
     }
+    const list = listNumbers.get(indexOf.get(line)!);
     const insert = command === "body" || remove ? "" : command.startsWith("heading-") ? "#".repeat(Number(command.slice(-1))) + " "
-      : command === "bullet-list" ? "- " : command === "number-list" ? `${++number}. ` : "- [ ] ";
+      : command === "bullet-list" ? "- " : command === "number-list" ? `${list ? list.next++ : ++number}. ` : "- [ ] ";
     const next = indexOf.get(line)! + 1;
     return [{ from: line.from + quote.length, to: line.from + quote.length + mark.length, insert },
       ...(underline(next) ? [{ from: line.to, to: lines[next]!.to, insert: "" }] : [])];
   });
+  if (listCommand && !remove) {
+    const shifts = new Map<number, { depth: number; delta: number }[]>();
+    const addShift = (line: number, depth: number, delta: number) => {
+      const at = shifts.get(line) ?? [];
+      at.push({ depth, delta });
+      shifts.set(line, at);
+    };
+    let index = first, lastItem = first;
+    for (const change of changes) {
+      while (change.from > lines[index]!.to) index++;
+      const end = itemEnds.get(index);
+      if (end === undefined || end <= index + 1) continue;
+      const line = lines[index]!;
+      const prefix = text.slice(line.from, change.from);
+      const column = columnAfter(prefix);
+      const delta = listMarkerWidth(change.insert, column) - listMarkerWidth(text.slice(change.from, change.to), column);
+      if (!delta) continue;
+      const depth = prefix.match(/>/g)?.length ?? 0;
+      addShift(index + 1, depth, delta);
+      addShift(end, depth, -delta);
+      lastItem = Math.max(lastItem, end);
+    }
+    const active = new Map<number, number>();
+    for (let i = first + 1; i < lastItem; i++) {
+      for (const { depth, delta } of shifts.get(i) ?? []) {
+        const next = (active.get(depth) ?? 0) + delta;
+        if (next) active.set(depth, next);
+        else active.delete(depth);
+      }
+      const line = lines[i]!;
+      if (!active.size || !line.text.trim()) continue;
+      // An outer list changes indentation before any quotes nested inside it.
+      let column = 0, nextColumn = 0;
+      const padding = /([ \t]*)(>[ \t]?)?/gy;
+      for (let depth = 0; ; depth++) {
+        const part = padding.exec(line.text)!;
+        const spaces = part[1]!, quote = part[2];
+        const after = columnAfter(spaces, column);
+        const delta = active.get(depth) ?? 0;
+        const width = Math.max(0, after - column + delta);
+        if (spaces && columnAfter(spaces, nextColumn) - nextColumn !== width) {
+          changes.push({ from: line.from + part.index, to: line.from + part.index + spaces.length, insert: " ".repeat(width) });
+        }
+        if (!quote) break;
+        column = columnAfter(quote, after);
+        nextColumn = columnAfter(quote, nextColumn + width);
+      }
+    }
+    changes.sort((a, b) => a.from - b.from || a.to - b.to);
+  }
   return changedSelection(selection, changes);
 }
 
-export function blockEdit(text: string, selection: SourceSelection, command: BlockCommand, mdx = false): SourceEdit {
+export function blockEdit(text: string, selection: SourceSelection<SourceOffset>, command: BlockCommand, mdx?: MdxResult): SourceEdit {
   const bom = text.startsWith("\uFEFF") ? 1 : 0;
-  selection = { from: Math.max(bom, selection.from), to: Math.max(bom, selection.to) };
-  return preserveFinalNewline(text, blockEditRaw(text, selection, command, mdx));
+  const bounded = { from: Math.max(bom, selection.from), to: Math.max(bom, selection.to) };
+  return preserveFinalNewline(text, blockEditRaw(text, bounded, command, mdx));
 }

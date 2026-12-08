@@ -1,6 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 import { parser, GFM } from "@lezer/markdown";
-import { changedSelection, dominantEnding, preserveFinalNewline, sourceLines, type SourceEdit, type SourceSelection, type SourceLine } from "./source-edit.js";
+import { changedSelection, dominantEnding, preserveFinalNewline, sourceLines, type SourceEdit, type SourceOffset, type SourceSelection, type SourceLine } from "./source-edit.js";
 
 export interface CellRange { from: number; to: number }
 /** Only escaped pipes are cell contents, including inside code spans. */
@@ -56,6 +56,9 @@ function tableContext(text: string, lines: TableLine[], index: number): { start:
 export function tableAt(lines: readonly string[], index: number): { start: number; end: number } | null {
   const text = lines.join("\n");
   return tableContext(text, sourceLines(text).map(line => ({ ...line, wholeFrom: line.from, prefix: "" })), index);
+}
+export function tableRowContentStart(line: string): number {
+  return /^(?:[ \t]*>[ \t]?)*[ \t]*/.exec(line)![0].length;
 }
 export function continuationPrefix(prefix: string): string {
   return prefix.replace(/(?:[-+*]|\d+[.)])[ \t]+$/, marker => " ".repeat(marker.length));
@@ -164,7 +167,7 @@ function tableEditRaw(text: string, selection: SourceSelection, command: TableCo
   return changedSelection(selection, changes);
 }
 
-export function tableEdit(text: string, selection: SourceSelection, command: TableCommand): SourceEdit | null {
+export function tableEdit(text: string, selection: SourceSelection<SourceOffset>, command: TableCommand): SourceEdit | null {
   const edit = tableEditRaw(text, selection, command);
   return edit ? preserveFinalNewline(text, edit) : null;
 }

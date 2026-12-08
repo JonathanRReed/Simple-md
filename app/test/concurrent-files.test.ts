@@ -71,3 +71,23 @@ test("the disk comparison follows symlink checks immediately before replacement"
     expect(await fs.promises.readFile(file, "utf8")).toBe("agent edit");
   } finally { hook.mockRestore(); }
 });
+
+
+test.skipIf(process.platform === "win32")("a cached baseline still protects bytes written just before the exchange", async () => {
+  const file = await fixture();
+  const { signature } = await readDocument(file);
+  expect(signature).toBeDefined();
+  const open = fs.promises.open.bind(fs.promises);
+  let noteOpened = false;
+  const hook = spyOn(fs.promises, "open").mockImplementation(async (...args) => {
+    if (String(args[0]) === file) noteOpened = true;
+    if (args[1] === "wx") await fs.promises.writeFile(file, "agent edit");
+    return open(...args);
+  });
+  try {
+    await expect(writeAtomic(file, "local", "before", { signature })).rejects.toThrow("changed on disk");
+    expect(await fs.promises.readFile(file, "utf8")).toBe("agent edit");
+    expect(await fs.promises.readdir(path.dirname(file))).toEqual(["note.md"]);
+    if (process.platform === "darwin") expect(noteOpened).toBe(false);
+  } finally { hook.mockRestore(); }
+});

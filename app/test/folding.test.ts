@@ -5,8 +5,8 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { foldedRanges, ensureSyntaxTree } from "@codemirror/language";
 import { SearchQuery, findNext, search, setSearchQuery } from "@codemirror/search";
 import { writingFolding, runFold } from "../src/renderer/folding";
-function editor(text: string, at = 0) {
-  let state = EditorState.create({ doc: text, selection: { anchor: at }, extensions: [markdown({ base: markdownLanguage }), writingFolding, search()] });
+function editor(text: string, at = 0, readOnly = false) {
+  let state = EditorState.create({ doc: text, selection: { anchor: at }, extensions: [markdown({ base: markdownLanguage }), writingFolding, search(), EditorState.readOnly.of(readOnly)] });
   ensureSyntaxTree(state, text.length, 1000);
   const view = { plugin() { return null; }, lineBlockAt(pos: number) { return state.doc.lineAt(pos); }, get state() { return state; }, dispatch(spec: Parameters<EditorState["update"]>[0]) { state = state.update(spec).state; } } as unknown as EditorView;
   return view;
@@ -49,4 +49,13 @@ test("fold commands read the current frontmatter delimiters on demand", () => {
   view.dispatch({ changes: { from: 4, insert: "a: 1\n---\n" }, selection: { anchor: 0 } });
   runFold(view, "fold");
   expect(foldedRanges(view.state).iter().to).toBe(12);
+});
+
+test("read-only source can still fold and unfold", () => {
+  const view = editor("# Title\n\nBody", 0, true);
+  runFold(view, "fold");
+  expect(foldedRanges(view.state).size).toBe(1);
+  runFold(view, "unfold");
+  expect(foldedRanges(view.state).size).toBe(0);
+  expect(view.state.doc.toString()).toBe("# Title\n\nBody");
 });

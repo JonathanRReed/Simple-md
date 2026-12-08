@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { appDir, nativePlan, currentNativePlan } from "./native.mjs";
 import { localEnvironment, packageMode, unsignedConfig, packagingConfig } from "./local-pack.mjs";
 import { releaseConfig } from "./release-config.mjs";
@@ -78,7 +79,6 @@ describe("host-only packaging", () => {
     expect(pkg.build.files).toContain("dist/**/*");
     expect(pkg.license).toBe("MIT");
     expect(pkg.build.extraResources).toContainEqual({ from: "../LICENSE", to: "LICENSE" });
-    expect(pkg.build.linux.executableArgs).toEqual(["%F"]);
     expect(pkg.build.linux.syncDesktopName).toBe(true);
     expect(pkg.build.linux.fileAssociations).toEqual(pkg.build.win.fileAssociations);
     expect(pkg.name).toBe("simplemd");
@@ -147,15 +147,36 @@ test.skipIf(process.platform !== "darwin")("PR packaging permits only credential
 });
 
 describe("Linux launch integration", () => {
-  test("prints a multi-file association and escapes desktop Exec metacharacters", () => {
+  test("portable registration escapes the executable and accepts files and SimpleMD links", () => {
     const entry = desktopEntry('/home/test/My "notes" $cash` %app\\.AppImage');
-    expect(entry).toContain('Exec="/home/test/My \\\\"notes\\\\" \\\\$cash\\\\` %%app\\\\\\\\.AppImage" %F\n');
-    expect(entry).toContain("MimeType=text/markdown;text/x-markdown;");
+    expect(entry).toContain('Exec="/home/test/My \\\\"notes\\\\" \\\\$cash\\\\` %%app\\\\\\\\.AppImage" %U\n');
+    expect(entry).toContain("MimeType=text/markdown;text/x-markdown;x-scheme-handler/simplemd;\n");
     expect(entry).toContain("Name=SimpleMD\n");
     expect(entry).toContain("StartupWMClass=simplemd\n");
     for (const invalid of [undefined, "relative.AppImage", "/tmp/app\nExec=bad", "/tmp/a\r", "/tmp/a\t", "/tmp/a\0", "/tmp/a\x7f"]) {
       expect(() => desktopEntry(invalid)).toThrow("absolute Linux");
     }
+  });
+  test("electron-builder's DEB and AppImage entries accept files and URLs", async () => {
+    const require = createRequire(import.meta.url);
+    const { LinuxTargetHelper } = require("app-builder-lib/out/targets/LinuxTargetHelper.js");
+    const { default: AppImageTarget } = require("app-builder-lib/out/targets/appimage/AppImageTarget.js");
+    const pkg = require("../package.json");
+    const packager = {
+      appInfo: { productName: pkg.productName, sanitizedProductName: pkg.productName, description: pkg.description, buildVersion: pkg.version },
+      config: pkg.build,
+      platformSpecificBuildOptions: structuredClone(pkg.build.linux),
+      executableName: pkg.build.linux.executableName,
+      fileAssociations: pkg.build.linux.fileAssociations,
+      info: { metadata: pkg },
+    };
+    const helper = Object.assign(Object.create(LinuxTargetHelper.prototype), { packager });
+    const appImage = new AppImageTarget(null, packager, helper, "/unused");
+    const deb = await helper.computeDesktopEntry(packager.platformSpecificBuildOptions);
+    const portable = await appImage.desktopEntry.value;
+    expect(deb).toContain("Exec=/opt/SimpleMD/simplemd-app %U\n");
+    expect(portable).toContain("Exec=AppRun %U\n");
+    for (const entry of [deb, portable]) expect(entry).toMatch(/^MimeType=.*x-scheme-handler\/simplemd;/m);
   });
   test.skipIf(process.platform === "win32")("portable wrapper preserves file arguments and clears Electron's Node mode", () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "smd-launcher-"));

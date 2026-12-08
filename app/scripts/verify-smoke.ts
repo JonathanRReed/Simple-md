@@ -1066,8 +1066,8 @@ await test("tasks-source-mapping", async () => {
   assert.equal(fs.readFileSync(file, "utf8"), source.replace("> - [ ] quoted", "> - [x] quoted"), "Clicking the quoted task changed the wrong source text.");
 });
 
-for (const choice of ["Reload", "Keep mine"] as const) {
-  const name = choice === "Reload" ? "conflict-reload" : "conflict-keep-mine";
+for (const choice of ["Use disk version", "Keep mine"] as const) {
+  const name = choice === "Use disk version" ? "conflict-reload" : "conflict-keep-mine";
   await test(name, async () => {
     const file = fixture(`${name}/note.md`, note);
     const marker = path.join(root, name, "dirty.png");
@@ -1082,11 +1082,11 @@ for (const choice of ["Reload", "Keep mine"] as const) {
         assert(button, 'Conflict choice is missing.');
         button.click();
         await waitFor(() => document.querySelector('#banner').hidden, 'Conflict choice did not dismiss the banner.');
-        ${choice === "Reload"
+        ${choice === "Use disk version"
           ? "await waitFor(() => editorText().includes('External atomic replacement'), 'Reload did not adopt disk text.'); assert(document.querySelector('#dirty').hidden, 'Reload left the document dirty.');"
           : "assert(editorText().endsWith('!'), 'Keep mine discarded local text.'); window.simplemd.command('save'); await waitFor(() => document.querySelector('#dirty').hidden, 'Keep mine did not authorize saving local text.');"}`),
     ], "edit", { marker, file, text: external });
-    assert.equal(fs.readFileSync(file, "utf8"), choice === "Reload" ? external : `${note}!`, "Conflict resolution saved the wrong content.");
+    assert.equal(fs.readFileSync(file, "utf8"), choice === "Use disk version" ? external : `${note}!`, "Conflict resolution saved the wrong content.");
   });
 }
 
@@ -1201,7 +1201,7 @@ await test("bytes-external-encoding", async () => {
       assert(!document.querySelector('.cm-content[contenteditable="true"]'), 'External invalid revision left the editor writable.');
       const id = Number(document.documentElement.dataset.documentId);
       assert(await window.simplemd.save('overwrite', false, id) === null, 'Invalid external bytes could be overwritten.');
-      [...document.querySelectorAll('#banner button')].find(button => button.textContent === 'Reload').click();
+      [...document.querySelectorAll('#banner button')].find(button => button.textContent === 'Use disk version').click();
       await waitFor(() => document.querySelector('#dirty').hidden, 'Explicit read-only reload did not settle local edits.');
       await window.simplemd.openPath(${quote(other)}, 'edit');
       await waitFor(() => document.documentElement.dataset.documentPath === ${quote(other)}, 'Read-only reload trapped navigation.');`),

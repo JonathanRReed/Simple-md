@@ -2,7 +2,7 @@ import { syntaxTree } from "@codemirror/language";
 import { Prec } from "@codemirror/state";
 import { type EditorView, keymap } from "@codemirror/view";
 
-import { rowCells, separator, tableAt, columnAt, contentOffset, continuationPrefix } from "./table-source.js";
+import { rowCells, separator, tableAt, columnAt, contentOffset, continuationPrefix, tableRowContentStart } from "./table-source.js";
 export const isTableLine = (line: string): boolean => /^\s*\|/.test(line);
 export const isSeparatorLine = separator;
 export const findTable = tableAt;
@@ -54,9 +54,15 @@ export const tableKeymap = Prec.high(
   ]),
 );
 
+export function tableFragment(source: string): string {
+  return source.split("\n").map(line => line.slice(tableRowContentStart(line))).join("\n");
+}
+
 /** Rendered rows omit the delimiter row; map a clicked cell back to its source. */
 export function cellSourceOffset(source: string, row: number, column: number): number {
   const lines = source.split("\n");
   const index = Math.min(row === 0 ? 0 : row + 1, lines.length - 1);
-  return lines.slice(0, index).reduce((offset, line) => offset + line.length + 1, 0) + cellOffset(lines[index]!, column);
+  const line = lines[index]!;
+  const start = tableRowContentStart(line);
+  return lines.slice(0, index).reduce((offset, line) => offset + line.length + 1, 0) + start + cellOffset(line.slice(start), column);
 }

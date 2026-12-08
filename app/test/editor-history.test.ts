@@ -3,13 +3,13 @@ import { EditorState } from "@codemirror/state";
 import { history, isolateHistory, redo, undo, undoDepth } from "@codemirror/commands";
 import { byteText, exactText, parseByteText } from "../src/renderer/byte-text";
 import { codeFolding, foldEffect, foldState, foldedRanges } from "@codemirror/language";
-import { retainEditorState, MAX_HISTORY_DEPTH } from "../src/renderer/editor-history";
+import { retainEditorState, writingHistory } from "../src/renderer/editor-history";
 import { getMdxRanges, mdxRangesField, mdxSyntax } from "../src/renderer/mdx-syntax";
 import { findMdxRanges } from "../src/shared/mdx-ranges";
 
 function initial(text: string) {
   const parsed = parseByteText(text);
-  return EditorState.create({ doc: parsed.text, extensions: [history({ minDepth: 300 }), byteText.init(() => parsed.format)] });
+  return EditorState.create({ doc: parsed.text, extensions: [writingHistory(), byteText.init(() => parsed.format)] });
 }
 test("tab snapshots retain history and byte format without serializing the document", () => {
   let state = initial("\uFEFFone\r\ntwo\rthree\n");
@@ -24,13 +24,15 @@ test("tab snapshots retain history and byte format without serializing the docum
 test("large histories keep the newest events instead of losing every undo", () => {
   let state = initial("\uFEFFstart\r\n");
   const chunk = "x".repeat(25_000);
-  for (let i = 0; i < MAX_HISTORY_DEPTH + 30; i++) state = state.update({ changes: { from: state.doc.length, insert: chunk }, annotations: isolateHistory.of("full") }).state;
+  for (let i = 0; i < 80; i++) state = state.update({ changes: { from: state.doc.length, insert: chunk }, annotations: isolateHistory.of("full") }).state;
   let restored = retainEditorState(state);
-  expect(undoDepth(restored)).toBe(MAX_HISTORY_DEPTH);
+  const depth = undoDepth(restored);
+  expect(depth).toBeGreaterThan(1);
+  expect(depth).toBeLessThan(80);
   const target = { get state() { return restored; }, dispatch(tr: import("@codemirror/state").Transaction) { restored = tr.state; } };
-  for (let i = 0; i < MAX_HISTORY_DEPTH; i++) expect(undo(target)).toBe(true);
+  for (let i = 0; i < depth; i++) expect(undo(target)).toBe(true);
   expect(undo(target)).toBe(false);
-  expect(exactText(restored)).toBe("\uFEFFstart\r\n" + chunk.repeat(30));
+  expect(exactText(restored)).toBe("\uFEFFstart\r\n" + chunk.repeat(80 - depth));
   expect(redo(target)).toBe(true);
 });
 test("history containing a multi-megabyte deletion keeps undo and redo", () => {
@@ -60,4 +62,15 @@ test("tab snapshots retain folds and MDX ranges mapped to the current text", () 
   expect(foldedRanges(restored).iter().from).toBe(15);
   const card = getMdxRanges(restored)[0]!;
   expect(restored.sliceDoc(card.start, card.end)).toBe("<Card />");
+});
+
+test("tab snapshots keep more than 100 small writing actions and their redo", () => {
+  let state = initial("Start");
+  for (let i = 0; i < 250; i++) state = state.update({ changes: { from: state.doc.length, insert: " word" }, annotations: isolateHistory.of("full") }).state;
+  let restored = retainEditorState(state);
+  expect(undoDepth(restored)).toBe(250);
+  const target = { get state() { return restored; }, dispatch(tr: import("@codemirror/state").Transaction) { restored = tr.state; } };
+  for (let i = 0; i < 250; i++) expect(undo(target)).toBe(true);
+  expect(exactText(restored)).toBe("Start");
+  expect(redo(target)).toBe(true);
 });

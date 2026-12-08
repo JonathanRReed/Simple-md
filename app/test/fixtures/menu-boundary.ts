@@ -1,3 +1,7 @@
+import { acceleratorChord, matchesAccelerator, windowKeyCommand } from "../../src/renderer/window-keymap";
+import { writingKeymap } from "../../src/renderer/editor-bindings";
+import { historyKeymap, selectAll } from "@codemirror/commands";
+import { settingsMenuCommand } from "../../src/shared/commands";
 import { expect, mock, test } from "bun:test";
 import { updateMenu, type UpdateState } from "../../src/shared/update-state";
 import type { MenuActions } from "../../src/main/menu";
@@ -67,4 +71,63 @@ test("file, recovery, default-app and update menu items follow document and syst
       expect(entries(appMenu).some(item => item.label?.includes("Ready to Install"))).toBe(true);
     }
   } finally { Object.defineProperty(process, "platform", { value: platform }); }
+});
+
+test("Electron menu and renderer bindings do not assign the same chord to different commands", () => {
+  const platform = process.platform;
+  try {
+    for (const system of ["darwin", "win32", "linux"] as const) {
+      Object.defineProperty(process, "platform", { value: system });
+      const mac = system === "darwin";
+      buildMenu({ settings: () => DEFAULT_SETTINGS, mode: () => "source", changesStatus: () => ({ available: false, reason: "" }),
+        command() {}, openDialog() {}, openPath() {}, patch() {}, clearRecents() {}, share() {}, hasDocumentPath: () => true,
+        canReopen: () => true, tabPinned: () => false, quit() {}, installCli() {}, checkUpdates() {}, installUpdate() {},
+        updateMenu: () => updateMenu({ kind: "idle" }, false),
+      });
+      const nativeRoles: Record<string, string> = { cut: "Mod+X", copy: "Mod+C", paste: "Mod+V", selectAll: "Mod+A", hide: "Cmd+H", hideOthers: "Cmd+Alt+H", minimize: "Cmd+M" };
+      const menu = new Map<string, string>();
+      const visit = (items: MenuItemConstructorOptions[]) => {
+        for (const item of items) {
+          if (Array.isArray(item.submenu)) visit(item.submenu);
+          const accelerator = item.accelerator ?? (item.role ? nativeRoles[item.role] : undefined);
+          if (!accelerator || !item.id) continue;
+          const chord = acceleratorChord(accelerator, mac);
+          expect(menu.get(chord), `${system} ${chord}: ${item.id}`).toBeUndefined();
+          menu.set(chord, item.id);
+        }
+      };
+      visit(template);
+      for (const binding of writingKeymap) {
+        const key = (mac ? binding.mac : system === "win32" ? binding.win : binding.linux) ?? binding.key;
+        if (!key) continue;
+        const chord = acceleratorChord(key.replace(/-/g, "+"), mac);
+        const hits = [[chord, binding.run], ...(binding.shift ? [[acceleratorChord(chord + "+shift", mac), binding.shift]] : [])] as const;
+        for (const [candidate, run] of hits) {
+          const command = menu.get(candidate as string);
+          if (!command) continue;
+          const equivalent = run === selectAll ? "selectAll" : run === historyKeymap[0]?.run ? "undo"
+            : historyKeymap.slice(1, 3).some(history => history.run === run) ? "redo" : undefined;
+          expect(command, `${system} ${candidate}: ${key}`).toBe(equivalent);
+        }
+      }
+      for (const [chord, command] of menu) {
+        const keys = chord.split("+"), key = keys.find(value => !["cmd", "ctrl", "alt", "shift"].includes(value))!;
+        const event = { key, code: "", isComposing: false, metaKey: keys.includes("cmd"), ctrlKey: keys.includes("ctrl"), altKey: keys.includes("alt"), shiftKey: keys.includes("shift") };
+        const renderer = windowKeyCommand(event, mac) ?? (matchesAccelerator(event, "toggle-edit", mac) ? "toggle-edit" : undefined);
+        if (renderer !== undefined) expect(renderer, `${system} ${chord}`).toBe(command);
+      }
+      const tab = { key: "T", code: "KeyT", isComposing: false, metaKey: mac, ctrlKey: !mac, shiftKey: false, altKey: false };
+      expect(windowKeyCommand(tab, mac)).toBe("new-tab");
+      expect(windowKeyCommand({ ...tab, shiftKey: true }, mac)).toBeUndefined();
+      expect(windowKeyCommand({ ...tab, altKey: true }, mac)).toBeUndefined();
+      expect(windowKeyCommand({ ...tab, key: "W", code: "KeyW", shiftKey: true }, mac)).toBeUndefined();
+      expect(menu.get(acceleratorChord("Mod+Shift+T", mac))).toBe("reopen-closed-tab");
+    }
+  } finally { Object.defineProperty(process, "platform", { value: platform }); }
+});
+
+test("Settings consumes Close and keeps document menu commands out of the background", () => {
+  expect(settingsMenuCommand("close-tab")).toBe("close");
+  for (const command of ["save", "find", "undo", "share", "reopen-closed-tab"] as const) expect(settingsMenuCommand(command)).toBe("ignore");
+  for (const command of ["new", "preferences", "default-markdown-app"] as const) expect(settingsMenuCommand(command)).toBe("run");
 });
