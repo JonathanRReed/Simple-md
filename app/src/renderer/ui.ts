@@ -9,7 +9,8 @@ export function toast(message: string): void {
   el.textContent = message;
   el.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => el.classList.remove("show"), 2200);
+  // Short confirmations keep 2.2s. A long failure stays for as long as it takes to read.
+  toastTimer = window.setTimeout(() => el.classList.remove("show"), Math.min(12_000, Math.max(2200, message.length * 60)));
 }
 
 export interface BannerAction {
@@ -52,6 +53,8 @@ export interface PickerItem {
   /** Tooltip for a file row. Open Quickly passes the full path, since the row shows a shortened one. */
   title?: string;
   hint?: string;
+  /** The hint is a keyboard shortcut, drawn as a keycap. */
+  keys?: boolean;
   depth?: number;
   current?: boolean;
   copy?(): void;
@@ -198,7 +201,8 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
           li.append(parent);
         }
         if (item.hint) {
-          const hint = document.createElement("kbd");
+          const hint = document.createElement(item.keys ? "kbd" : "span");
+          hint.className = "picker-hint";
           hint.textContent = item.hint;
           li.append(hint);
         }

@@ -134,7 +134,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   const $ = <T extends HTMLElement>(id: string) => container.querySelector(`[data-element="${id}"]`) as T;
 
   const docEl = $("doc");
-  const emptyEl = $("empty");
   const readScroll = $("read-scroll");
   readScroll.tabIndex = 0;
   const readPane = $("read");
@@ -158,6 +157,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   const shortcuts = mac ? ["⌘\\", "⌘⇧\\", "⌃⌘S"] : ["Ctrl+\\", "Ctrl+Shift+\\", "Ctrl+Alt+S"];
   for (const [index, button] of [...container.querySelectorAll<HTMLButtonElement>(".layout-controls button")].entries()) {
     button.title = `${button.getAttribute("aria-label")} (${shortcuts[index]})`;
+    button.querySelector("kbd")!.textContent = shortcuts[index]!;
   }
   readScroll.title = "Read document";
 
@@ -1190,7 +1190,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     hideBanner();
     if (doc.readOnlyReason) showReadOnly(doc.readOnlyReason);
     else if (doc.saveFailure) showSaveFailure();
-    emptyEl.hidden = true;
     docEl.hidden = false;
     mountBlocks(previewEl, []);
     const sourceEdit = (retained ? retained.view === "edit" : payload.intent === "edit") && !isReadOnly();
@@ -1493,11 +1492,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const observedText = currentText();
     clearTimeout(pane.autosaveTimer);
     doc.diskConflict = true;
+    // The comparison offers the same three answers as the banner behind it.
+    const choices = [{ label: "Use disk version", run: () => accept(true) }, { label: "Keep mine", run: () => accept(false) }, saveCopy];
     const offerChoice = () => showBanner(change.message ?? "This note changed on disk.", [
-      { label: "View incoming changes", run: () => { closeComparison = showConflictComparison(currentText(), text); return false; } },
-      { label: "Use disk version", run: () => accept(true) },
-      { label: "Keep mine", run: () => accept(false) },
-      saveCopy,
+      { label: "View incoming changes", run: () => { closeComparison = showConflictComparison(currentText(), text, choices); return false; } },
+      ...choices,
     ]);
     const accept = async (reload: boolean, automatic = false) => {
       const before = currentText();
@@ -1678,7 +1677,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const inTable = pane.view === "edit" && !!pane.editor?.inTable();
     const items: PickerItem[] = available.filter(item => item.enabled && (!commandDefinition(item.id)?.table || inTable)).flatMap(item => {
       const definition = commandDefinition(item.id);
-      return definition ? [{ label: item.label ?? (mac ? definition.macLabel ?? definition.label : definition.label), hint: shortcutHint(commandAccelerator(definition, mac), mac), run: () => void simplemd.invokeMenu(item.id) }] : [];
+      return definition ? [{ label: item.label ?? (mac ? definition.macLabel ?? definition.label : definition.label), hint: shortcutHint(commandAccelerator(definition, mac), mac), keys: true, run: () => void simplemd.invokeMenu(item.id) }] : [];
     });
     const set = (patch: Partial<Settings>) => () => void simplemd.setSettings(patch);
     items.push(
@@ -1686,8 +1685,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       { label: settings.tabStyle === "sidebar" ? "Close Tabs Below" : "Close Tabs to the Right", run: () => simplemd.command("close-tabs-below", id) },
       { label: "Reading font: System", run: set({ readingFontFamily: "system-ui" }) },
       { label: "Reading font: Charter", run: set({ readingFontFamily: "Charter" }) },
-      { label: "Width: Narrow", run: set({ contentWidth: 54 }) },
-      { label: "Width: Normal", run: set({ contentWidth: 66 }) },
+      { label: "Width: Narrow", run: set({ contentWidth: 48 }) },
+      { label: "Width: Normal", run: set({ contentWidth: 58 }) },
       { label: "Width: Wide", run: set({ contentWidth: 100 }) },
     );
     items.push(...settings.recents.map((p): PickerItem => ({ label: p.split(/[\\/]/).pop() ?? p, hint: `Recent · ${p}`, run: () => void simplemd.openPath(p) })));

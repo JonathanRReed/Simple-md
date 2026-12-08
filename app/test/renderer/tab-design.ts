@@ -2,6 +2,7 @@ import { createTabBar } from "../../src/renderer/tab-bar";
 import { createWindowChrome } from "../../src/renderer/window-chrome";
 import { applyDocumentStyle } from "../../src/renderer/document-style";
 import { configSchema } from "../../src/shared/config-schema";
+import { documentThemes } from "../../src/shared/themes";
 import { DEFAULT_SETTINGS, makeDocumentId } from "../../src/shared/types";
 import type { TabRow } from "../../src/shared/tab-presentation";
 
@@ -37,19 +38,26 @@ export async function runBatch(input: { html: string; css: string }) {
   assert([...strip.querySelectorAll<HTMLElement>(".tab")].slice(1).every(node => node.getBoundingClientRect().width > 108 && node.getBoundingClientRect().width <= 225), "Overflow changed long-label tab widths");
   scrolling.scrollLeft = 400; await paint(); assert(scrolling.scrollLeft > 0, "Overflow does not scroll");
   assert(row.getBoundingClientRect().top < 34 && strip.getBoundingClientRect().left >= 84, "Horizontal tabs do not share the titlebar safely");
-  const fill = getComputedStyle(row).backgroundColor;
-  for (const themeLight of configSchema["theme-light"].options) {
-    applyDocumentStyle({ ...DEFAULT_SETTINGS, themeLight });
-    assert(getComputedStyle(row).backgroundColor === fill, `Document theme ${themeLight} colored chrome`);
+  const rgb = (hex: string) => `rgb(${[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
+  const forced = matchMedia("(forced-colors: active)").matches;
+  for (const [scheme, key] of [["light", "theme-light"], ["dark", "theme-dark"]] as const) {
+    document.documentElement.style.colorScheme = scheme;
+    for (const id of configSchema[key].options) {
+      applyDocumentStyle({ ...DEFAULT_SETTINGS, themeLight: scheme === "light" ? id : DEFAULT_SETTINGS.themeLight, themeDark: scheme === "dark" ? id : DEFAULT_SETTINGS.themeDark });
+      const theme = documentThemes.find(theme => theme.id === id)!;
+      // The system palette replaces these under forced colors.
+      if (forced) continue;
+      assert(getComputedStyle(document.body).backgroundColor === rgb(theme.background), `${id}: the window is not the document's paper`);
+      assert(getComputedStyle(row).color === rgb(theme.foreground), `${id}: the selected tab is not in the document's ink`);
+      assert((getComputedStyle(row).outlineColor === rgb(theme.foreground)) === id.startsWith("contrast-"), `${id}: only High Contrast outlines the selected tab`);
+    }
   }
-  for (const themeDark of configSchema["theme-dark"].options) {
-    applyDocumentStyle({ ...DEFAULT_SETTINGS, themeDark });
-    assert(getComputedStyle(row).backgroundColor === fill, `Document theme ${themeDark} colored chrome`);
-  }
+  document.documentElement.style.colorScheme = "light";
+  applyDocumentStyle(DEFAULT_SETTINGS);
   for (const platform of ["win32", "linux"]) {
     document.body.dataset.platform = platform;
     assert(!getComputedStyle(document.body).backgroundColor.startsWith("rgba"), `${platform} frame is translucent`);
-    assert(getComputedStyle(row).borderRadius === "6px", `${platform} has the wrong tab radius`);
+    assert(getComputedStyle(row).borderRadius === "5px", `${platform} has the wrong tab radius`);
   }
   document.body.dataset.platform = "darwin";
   bar.configure({ ...DEFAULT_SETTINGS, tabStyle: "sidebar" }); await paint();
@@ -81,7 +89,9 @@ export async function runBatch(input: { html: string; css: string }) {
   assert(stage.getBoundingClientRect().top === 0, "Zen still reserves titlebar space");
   const bounds = stage.getBoundingClientRect();
   const edge = document.querySelector<HTMLElement>("#chrome-reveal")!;
-  edge.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })); await paint();
+  edge.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  assert(document.body.dataset.chromeRevealed === "false", "A pointer passing the top edge flashed the controls");
+  await new Promise(resolve => setTimeout(resolve, 150)); await paint();
   assert(document.body.dataset.chromeRevealed === "true" && nativeVisibility.at(-1) === true, "Top edge does not reveal native and rendered chrome");
   assert(stage.getBoundingClientRect().top === bounds.top && stage.getBoundingClientRect().height === bounds.height, "Reveal moved the document");
   stage.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));

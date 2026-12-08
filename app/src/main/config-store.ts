@@ -13,7 +13,7 @@ export function migrateUserSettings(raw: unknown, legacy: Settings): UserSetting
   const result = Object.fromEntries(configEntries.map(([, def]) => [def.setting, legacy[def.setting]])) as UserSettings;
   if (raw && typeof raw === "object") {
     if ("typeface" in raw) result.readingFontFamily = legacy.typeface === "sans" ? "system-ui" : "Charter";
-    if ("width" in raw) result.contentWidth = { narrow: 54, normal: 66, wide: 100 }[legacy.width];
+    if ("width" in raw) result.contentWidth = { narrow: 54, normal: 58, wide: 100 }[legacy.width];
   }
   return result;
 }

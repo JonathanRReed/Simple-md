@@ -1066,8 +1066,8 @@ await test("tasks-source-mapping", async () => {
   assert.equal(fs.readFileSync(file, "utf8"), source.replace("> - [ ] quoted", "> - [x] quoted"), "Clicking the quoted task changed the wrong source text.");
 });
 
-for (const choice of ["Reload", "Keep mine"] as const) {
-  const name = choice === "Reload" ? "conflict-reload" : "conflict-keep-mine";
+for (const choice of ["Use disk version", "Keep mine"] as const) {
+  const name = choice === "Use disk version" ? "conflict-reload" : "conflict-keep-mine";
   await test(name, async () => {
     const file = fixture(`${name}/note.md`, note);
     const marker = path.join(root, name, "dirty.png");
@@ -1082,11 +1082,11 @@ for (const choice of ["Reload", "Keep mine"] as const) {
         assert(button, 'Conflict choice is missing.');
         button.click();
         await waitFor(() => document.querySelector('#banner').hidden, 'Conflict choice did not dismiss the banner.');
-        ${choice === "Reload"
+        ${choice === "Use disk version"
           ? "await waitFor(() => editorText().includes('External atomic replacement'), 'Reload did not adopt disk text.'); assert(document.querySelector('#dirty').hidden, 'Reload left the document dirty.');"
           : "assert(editorText().endsWith('!'), 'Keep mine discarded local text.'); window.simplemd.command('save'); await waitFor(() => document.querySelector('#dirty').hidden, 'Keep mine did not authorize saving local text.');"}`),
     ], "edit", { marker, file, text: external });
-    assert.equal(fs.readFileSync(file, "utf8"), choice === "Reload" ? external : `${note}!`, "Conflict resolution saved the wrong content.");
+    assert.equal(fs.readFileSync(file, "utf8"), choice === "Use disk version" ? external : `${note}!`, "Conflict resolution saved the wrong content.");
   });
 }
 
@@ -1201,7 +1201,7 @@ await test("bytes-external-encoding", async () => {
       assert(!document.querySelector('.cm-content[contenteditable="true"]'), 'External invalid revision left the editor writable.');
       const id = Number(document.documentElement.dataset.documentId);
       assert(await window.simplemd.save('overwrite', false, id) === null, 'Invalid external bytes could be overwritten.');
-      [...document.querySelectorAll('#banner button')].find(button => button.textContent === 'Reload').click();
+      [...document.querySelectorAll('#banner button')].find(button => button.textContent === 'Use disk version').click();
       await waitFor(() => document.querySelector('#dirty').hidden, 'Explicit read-only reload did not settle local edits.');
       await window.simplemd.openPath(${quote(other)}, 'edit');
       await waitFor(() => document.documentElement.dataset.documentPath === ${quote(other)}, 'Read-only reload trapped navigation.');`),
@@ -1383,7 +1383,7 @@ await test("settings-tabs-panes", async () => {
       await waitFor(() => [...document.querySelectorAll('.document-pane .prose')].every(p => getComputedStyle(p).fontSize === '16px'), 'GitHub style missed a pane.');
       assert(window.semanticHeadings.every(h => h.isConnected), 'Reading style replaced document nodes.');
       const editor = document.querySelector('.cm-content');
-      assert(getComputedStyle(editor).fontSize === '20px' && getComputedStyle(editor).fontFamily.includes('Georgia'), 'Writing typography did not apply.');
+      assert(getComputedStyle(editor).fontSize === '17px' && getComputedStyle(editor).fontFamily.includes('Menlo'), 'Side by side did not use the code font.');
       assert([...document.querySelectorAll('.prose pre code')].every(c => getComputedStyle(c).fontSize === '15px' && getComputedStyle(c).fontFamily.includes('Menlo')), 'Code typography missed a pane.');
       const reading = [...document.querySelectorAll('.document-pane')].find(p => p.querySelector('[data-element="read"]').hidden === false);
       assert(reading, 'Reading pane disappeared.');
@@ -1391,6 +1391,7 @@ await test("settings-tabs-panes", async () => {
       reading.querySelector('[data-element="edit-btn"]').click();
       await waitFor(() => document.querySelectorAll('.cm-editor').length === 2, 'Reading pane did not enter edit mode.');
       window.simplemd.command('mode-live');
+      await waitFor(() => { const live = document.querySelector('.cm-editor[data-mode="live"] .cm-content'); return live && getComputedStyle(live).fontSize === '20px' && getComputedStyle(live).fontFamily.includes('Georgia'); }, 'Writing typography did not apply to Live.');
       await window.simplemd.setSettings({ readingStyle: 'editorial', readingFontFamily: 'Georgia', readingFontSize: 22 });
       await waitFor(() => [...document.querySelectorAll('.prose')].every(p => getComputedStyle(p).fontSize === '22px'), 'Reading typography missed a pane.');
       const modes = [...document.querySelectorAll('[data-element="edit"]')].map(p => p.dataset.mode);
@@ -1403,7 +1404,7 @@ await test("settings-tabs-panes", async () => {
       await window.simplemd.activateTab(window.writingId);
       await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(b)}, 'Dormant tab did not remount.');
       assert(getComputedStyle(document.querySelector('.document-pane')).backgroundColor === 'rgb(0, 43, 54)', 'Remounted tab missed the theme.');
-      assert(getComputedStyle(document.querySelector('.cm-content')).fontSize === '23px', 'Remounted tab missed typography.');
+      assert(getComputedStyle(document.querySelector('.cm-content')).fontSize === '19.55px', 'Remounted tab missed typography.');
       assert(document.querySelectorAll('.cm-editor').length === 1, 'Inactive editor remained mounted.');`),
   ]);
   for (const file of [a, b, c]) assert.equal(fs.readFileSync(file, "utf8"), file === b ? text.replace('A quieter page', 'Working draft') : file === c ? text.replace('A quieter page', 'Another page') : text);

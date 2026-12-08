@@ -89,7 +89,7 @@ export async function runBatch(input: { html: string; css: string; text: string;
       for (const tabStyle of ["top", "sidebar"] as const) {
         bar.configure({ ...settings, tabStyle }); await paint(); visible();
         const chrome = createWindowChrome(api); chrome.configure({ ...settings, tabStyle, zenMode: true });
-        document.querySelector("#chrome-reveal")!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })); await paint(); visible();
+        document.querySelector("#chrome-reveal")!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })); await new Promise(resolve => setTimeout(resolve, 150)); await paint(); visible();
         chrome.configure(settings);
       }
       return { passed: true };
@@ -111,13 +111,23 @@ export async function runBatch(input: { html: string; css: string; text: string;
   aa.open = true; button('[data-element="reading-larger"]').focus();
   stage.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   assert(!aa.open && document.activeElement === summary, "Outside click fails to close Aa or return focus");
-  const positions = [...root.querySelectorAll<HTMLElement>(".seg button, .layout-controls button")].map(node => node.getBoundingClientRect().left);
+  const layout = root.querySelector<HTMLDetailsElement>(".layout-menu")!;
+  const menuChrome = createWindowChrome(api);
+  layout.open = true; button('[data-command="split-panes"]').click();
+  assert(commands.at(-1) === "split-panes" && !layout.open, "Layout menu did not split and close");
+  layout.open = true; button('[data-command="stack-panes"]').focus();
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  assert(!layout.open && document.activeElement === layout.querySelector("summary"), "Layout menu Escape fails to close or return focus");
+  layout.open = true; stage.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  assert(!layout.open, "Outside click leaves the layout menu open");
+  menuChrome.configure(settings); commands.length = 0;
+  const positions = [...root.querySelectorAll<HTMLElement>(".seg button, .layout-menu summary")].map(node => node.getBoundingClientRect().left);
   for (const mode of ["live", "source", "live"]) {
     selected.focus(); button(`[data-mode="${mode}"]`).click();
     await until(() => !!root.querySelector(".cm-content"), "Editor did not mount"); await paint();
     assert(document.activeElement?.classList.contains("cm-content"), `Typing has no editor focus in ${mode}`);
     assert(!aa.hidden, "Aa slot disappeared");
-    assert([...root.querySelectorAll<HTMLElement>(".seg button, .layout-controls button")].every((node, i) => node.getBoundingClientRect().left === positions[i]), "Mode switch moved toolbar icons");
+    assert([...root.querySelectorAll<HTMLElement>(".seg button, .layout-menu summary")].every((node, i) => node.getBoundingClientRect().left === positions[i]), "Mode switch moved toolbar icons");
   }
   button('[data-mode="read"]').click(); await paint();
   rows = rows.map(row => ({ ...row, selected: row.id === id })); bar.render(rows); await paint();
@@ -134,7 +144,7 @@ export async function runBatch(input: { html: string; css: string; text: string;
   }
   const chrome = createWindowChrome(api); chrome.configure({ ...settings, zenMode: true }); await paint();
   assert(document.querySelector<HTMLElement>("#zen-hint")!.textContent!.includes("Esc or ⌘⇧J"), "Zen lacks entry hint");
-  document.querySelector("#chrome-reveal")!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })); await paint();
+  document.querySelector("#chrome-reveal")!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })); await new Promise(resolve => setTimeout(resolve, 150)); await paint();
   for (const target of [button('[data-mode="live"]'), summary]) {
     const rect = target.getBoundingClientRect();
     const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
@@ -179,12 +189,21 @@ export async function runBatch(input: { html: string; css: string; text: string;
   const columns = dialog.querySelectorAll("pre");
   assert(dialog.open && columns[0]!.textContent === local && columns[1]!.textContent === incoming, "Comparison lost local or disk text");
   assert(!dialog.querySelector("script, [contenteditable=true]") && pane.flush().text === local, "Incoming comparison executed or edited content");
+  const marked = [...columns].map(pre => [...pre.querySelectorAll(".differs")].map(node => node.textContent).join(""));
+  assert(marked[0]!.includes("Local decision") && marked[1]!.includes("Incoming decision") && marked[1] !== incoming, "Comparison does not mark what differs");
+  assert([...dialog.querySelectorAll("footer button")].map(node => node.textContent).join() === "Use disk version,Keep mine,Save mine as…", "Comparison cannot resolve the conflict");
   dialog.dispatchEvent(new Event("cancel", { cancelable: true })); await paint();
   assert(!dialog.isConnected && pane.flush().conflict && document.activeElement === compare, "Closing comparison resolved the conflict or lost focus");
   compare.click(); await paint();
   pane.diskChanged({ kind: "text", text: incoming + "newer" }, id); await paint();
   assert(!document.querySelector("dialog"), "A newer disk event left stale incoming text visible");
-  [...banner.querySelectorAll("button")].find(node => node.textContent === "View incoming changes")!.click(); await paint();
+  const view2 = () => [...banner.querySelectorAll("button")].find(node => node.textContent === "View incoming changes")!.click();
+  view2(); await paint();
+  [...document.querySelectorAll<HTMLButtonElement>(".conflict-comparison footer button")].find(node => node.textContent === "Keep mine")!.click();
+  await until(() => !pane.flush().conflict, "Keep mine in the comparison did not resolve the conflict");
+  assert(!document.querySelector("dialog") && pane.flush().text === local, "Resolving from the comparison lost text or stayed open");
+  pane.diskChanged({ kind: "text", text: incoming }, id); await paint();
+  view2(); await paint();
   return { passed: true };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

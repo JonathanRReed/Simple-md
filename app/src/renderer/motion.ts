@@ -9,6 +9,11 @@ const duration = { fast: 120, move: 160, layout: 200, out: 100 };
 const easing = { out: "cubic-bezier(0.2, 0, 0, 1)", spring: "cubic-bezier(0.3, 0.7, 0.2, 1)" };
 
 export const motionEnabled = () => ready && preference === "subtle" && !reduced.matches && !document.body.classList.contains("print");
+// Keyboard actions repeat all day, so what they open or select appears at once. Exits and layout moves still run.
+let keyboard = false;
+addEventListener("keydown", () => { keyboard = true; }, true);
+addEventListener("pointerdown", () => { keyboard = false; }, true);
+export const enterEnabled = () => motionEnabled() && !keyboard;
 function syncPolicy(): void {
   document.documentElement.dataset.uiMotion = motionEnabled() ? "subtle" : "off";
   if (!motionEnabled()) for (const animation of [...running.keys()]) cancelChrome(animation);
@@ -135,8 +140,9 @@ export function flipPaneBounds(before: ReturnType<typeof capturePaneBounds>): vo
     content.style.cssText += `;flex:none;width:${old.width}px;height:${old.height}px;transform-origin:top left`;
     pane.style.overflow = "visible";
     const frames: Keyframe[] = [], counter: Keyframe[] = [];
-    for (let step = 0; step <= 200; step++) {
-      const offset = step / 200, x = sx + (1 - sx) * offset, y = sy + (1 - sy) * offset;
+    // The counter scale is a curve, so it is sampled. 24 steps cover every frame of a 200ms move at 120Hz.
+    for (let step = 0; step <= 24; step++) {
+      const offset = step / 24, x = sx + (1 - sx) * offset, y = sy + (1 - sy) * offset;
       frames.push({ offset, transform: `translate(${(old.bounds.x - bounds.x) * (1 - offset)}px, ${(old.bounds.y - bounds.y) * (1 - offset)}px) scale(${x}, ${y})`, transformOrigin: "top left" });
       counter.push({ offset, transform: `scale(${1 / x}, ${1 / y})` });
     }
@@ -153,5 +159,5 @@ export function flipPaneBounds(before: ReturnType<typeof capturePaneBounds>): vo
 
 export function enterPanel(node: HTMLElement): void {
   for (const animation of node.getAnimations()) cancelChrome(animation);
-  animateChrome(node, [{ opacity: 0, transform: "scale(0.98)" }, { opacity: 1, transform: "none" }], "fast");
+  if (enterEnabled()) animateChrome(node, [{ opacity: 0, transform: "scale(0.98)" }, { opacity: 1, transform: "none" }], "fast");
 }
