@@ -3,10 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { DocumentSession } from "../src/main/document-session";
+import { DocumentDeadlineError, documentDeadline } from "../src/main/document-deadline";
 import { decodeDocument, MAX_DOCUMENT_BYTES } from "../src/main/files";
 import { FlushWaiters } from "../src/main/flush-waiters";
 import { ipcText, isDocumentText } from "../src/main/ipc-input";
-import { DocumentQueue, settleDocument } from "../src/main/lifecycle";
+import { settleDocument } from "../src/main/lifecycle";
 import { isDocumentId, isRequestId, isRevisionId, makeDocumentId, makeRequestId, makeRevisionId } from "../src/shared/types";
 import type { DiskChange, FlushResult } from "../src/shared/types";
 
@@ -55,7 +56,6 @@ test("pinned files load beside the launch and never open ahead of the requested 
   const attach = main.slice(at("function attachRestoredPins("), at("async function finishPinRestore("));
   expect(attach).toContain("dormant: true");
   expect(attach).not.toMatch(/await |renderFromDisk|startBlocks|renderBlocks|payloadFor/);
-  expect(main).toContain("if (host.dormant.has(doc.documentId) || cleanReadOnly) return resolve({");
 });
 
 test("the editor module is preloaded after the first readable paint, never at boot", () => {
@@ -104,8 +104,8 @@ test("main owns the flush while wake is pending or its payload has not mounted",
   expect(host.dormant.has(doc.documentId)).toBe(false);
 });
 
-async function settleEncodingReadOnly(doc: DocumentSession, text: string) {
-  const host = { dormant: new Set(), rendererReady: true, win: { isDestroyed: () => false, webContents: { id: 1 } } };
+async function settleWithoutRenderer(doc: DocumentSession, text: string, dormant = false) {
+  const host = { dormant: new Set(dormant ? [doc.documentId] : []), rendererReady: true, win: { isDestroyed: () => false, webContents: { id: 1 } } };
   const flush = main.slice(at("const flushWaiters = "), at("/** Saves or discards"));
   const handler = main.slice(at('  on("smd:flush-response"'), at('  on("smd:dirty"'));
   let reply: (event: unknown, id: unknown, result: FlushResult) => void;
@@ -132,11 +132,16 @@ async function settleEncodingReadOnly(doc: DocumentSession, text: string) {
   return { settled, roundTrips };
 }
 
+test("closing a dormant pin uses its main-process buffer", async () => {
+  const doc = new DocumentSession(makeDocumentId(1), "/note.md", "Pinned text", "read");
+  expect(await settleWithoutRenderer(doc, doc.text, true)).toEqual({ settled: true, roundTrips: 0 });
+});
+
 test("close and quit can settle a clean invalid UTF-8 buffer above the IPC edit limit", async () => {
   const { text, readOnlyReason } = decodeDocument(Buffer.alloc(Math.floor(MAX_DOCUMENT_BYTES / 3) + 1, 0xff));
   expect(isDocumentText(text)).toBe(false);
   const doc = new DocumentSession(makeDocumentId(1), "/note.md", text, "read", readOnlyReason);
-  expect(await settleEncodingReadOnly(doc, text)).toEqual({ settled: true, roundTrips: 0 });
+  expect(await settleWithoutRenderer(doc, text)).toEqual({ settled: true, roundTrips: 0 });
 });
 
 test("a watched rewrite above the edit limit is adopted in main and can settle", async () => {
@@ -155,20 +160,24 @@ test("a watched rewrite above the edit limit is adopted in main and can settle",
     if (change?.kind !== "text") throw new Error("Expected a disk text change.");
     expect(isDocumentText(change.text)).toBe(false);
 
+    const deadline = main.slice(at("const stalledDocuments = "), at("async function saveText("));
     const source = main.slice(at('  handle("smd:accept-disk"'), at('  handle("smd:changes"'));
     let accept!: (...args: unknown[]) => Promise<boolean>;
-    new Function("handle", "ipcText", "ipcDocument", "ipcSession", "documents", "isRequestId", "isRevisionId",
-      new Bun.Transpiler({ loader: "ts" }).transformSync(source))(
+    const recovered: boolean[] = [];
+    new Function("handle", "ipcText", "ipcSession", "isRequestId", "isRevisionId", "documentDeadline", "DocumentDeadlineError", "updateRecovery",
+      new Bun.Transpiler({ loader: "ts" }).transformSync(deadline + source))(
       (_channel: string, callback: typeof accept) => { accept = callback; },
-      ipcText, () => doc.documentId, () => doc, new DocumentQueue(), isRequestId, isRevisionId,
+      ipcText, () => doc, isRequestId, isRevisionId, documentDeadline, DocumentDeadlineError,
+      (session: DocumentSession) => { recovered.push(session.text !== session.diskText); },
     );
     const changeId = change.changeId ?? change.text;
     const revision = makeRevisionId(1);
-    const accepted = await Promise.resolve().then(() => accept(changeId, doc.documentId, true, makeRevisionId(0))).catch(() => false);
+    const accepted = await accept(changeId, doc.documentId, true, makeRevisionId(0));
     expect(accepted).toBe(revision);
     expect(doc.revisionId).toBe(revision);
     expect(doc.text === change.text && doc.diskText === change.text).toBe(true);
-    expect(await settleEncodingReadOnly(doc, change.text)).toEqual({ settled: true, roundTrips: 0 });
+    expect(recovered).toEqual([false]);
+    expect(await settleWithoutRenderer(doc, change.text)).toEqual({ settled: true, roundTrips: 0 });
     expect(await accept(changeId, doc.documentId, true, makeRevisionId(0))).toBe(revision);
     expect(await accept(changeId, doc.documentId, true, makeRevisionId(2))).toBe(false);
   } finally {

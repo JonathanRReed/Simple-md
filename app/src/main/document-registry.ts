@@ -1,6 +1,7 @@
 import { makeDocumentId, type DocumentId, type OpenIntent } from "../shared/types.js";
 import { DocumentSession } from "./document-session.js";
 import { matchesOpenPath } from "./open-path.js";
+import { refreshMountedVolumes } from "./files.js";
 
 /** Sessions being prepared coexist with the visible document until opening succeeds. */
 export class DocumentRegistry {
@@ -32,7 +33,10 @@ export class DocumentRegistry {
     }
   }
   /** Looks at every open file again: one stat each unless a file changed. Lost events and volumes that send none heal here. */
-  revalidate(): void { for (const session of this.sessions.values()) session.revalidate(); }
+  revalidate(rearm = false): void {
+    if (rearm) refreshMountedVolumes();
+    for (const session of this.sessions.values()) session.revalidate(rearm);
+  }
   remove(id: DocumentId): void {
     const session = this.sessions.get(id);
     session?.dispose();

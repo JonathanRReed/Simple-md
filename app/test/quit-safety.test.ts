@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { quitAfterSettle, settleAllWindows, releaseQuitWindows, canOpenWindow } from "../src/main/lifecycle";
+import { DocumentQueue, quitAfterSettle, settleAllWindows, releaseQuitWindows } from "../src/main/lifecycle";
 
 interface Host { quitFrozen?: boolean; busy: boolean }
 function adapters(settle: (host: Host) => Promise<boolean>) {
@@ -31,8 +31,17 @@ for (const failure of ["cancel", "settle error", "cleanup error"]) test(`quit re
   expect(a.busy).toBe(false); expect(b.busy).toBe(false);
 });
 
-test("New Window cannot create an unfrozen window during quit settlement", () => {
-  expect(canOpenWindow([{ quitFrozen: true }, { quitFrozen: false }])).toBe(false);
-  expect(canOpenWindow([{ quitFrozen: false }])).toBe(true);
-  expect(canOpenWindow([])).toBe(true);
+test("quit waits for opens already underway and admits later opens only after cancellation", async () => {
+  const documents = new DocumentQueue();
+  const tabs: string[] = [];
+  const loading = Promise.withResolvers<void>();
+  const first = documents.run(async () => { await loading.promise; tabs.push("First"); });
+  const ready = documents.pause();
+  const later = documents.run(async () => { tabs.push("Later"); });
+  loading.resolve();
+  await ready;
+  expect(tabs).toEqual(["First"]);
+  documents.resume();
+  await Promise.all([first, later]);
+  expect(tabs).toEqual(["First", "Later"]);
 });

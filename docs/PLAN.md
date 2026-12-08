@@ -33,7 +33,7 @@ Mac first, then Windows. Both ship in v1.0. macOS 13 Ventura or later, Apple Sil
 
 | Area | Decision |
 | --- | --- |
-| Byte preservation | Lines the user did not touch keep their exact bytes, including CRLF, mixed endings, BOM and the final newline. New line breaks use the file's dominant ending, or LF on a tie. Files that are not valid UTF-8 (UTF-8 with BOM is fine) open read-only with a notice. Safe saves keep extended attributes and Finder tags by copying them to the temporary file before the atomic rename. Document hard-link behavior. |
+| Byte preservation | Lines the user did not touch keep their exact bytes, including CRLF, mixed endings, BOM and the final newline. New line breaks use the file's dominant ending, or LF on a tie. Files that are not valid UTF-8 (UTF-8 with BOM is fine) open read-only with a notice. Safe saves keep extended attributes and Finder tags by copying them to the temporary file before the atomic rename. Files with multiple hard links require Save As, so the original links stay intact. |
 | Editing | CodeMirror 6 live preview, Obsidian-style: syntax hides away from the cursor, and images, math and tables render inline. No WYSIWYG document model. |
 | Modes | Read, Live, Source, and Side by side. Finder, double-click, `open`, and CLI opens without `:line` start in Read. Editing starts through the mode control, Command/Control-E or the edit command. `COMMIT_EDITMSG`, files without an extension, `--wait` buffers and `:line` targets start in Source. The `mode` setting chooses the editing view. "Split" means two panes. |
 | MDX | Same editor as `.md`. ESM and JSX are highlighted from parser ranges mapped through edits, and are never hidden or rewritten. Use parse-only `micromark-extension-mdxjs` to find MDX ranges. Never use `@mdx-js/mdx` compile or evaluate, and do not write a custom Lezer MDX grammar. The preview renders the Markdown. Lowercase HTML goes through the sanitizer. Capitalized components render as labeled boxes with their children rendered. Expressions render as inert labeled tokens. `<style>` and `<script>` never apply. While MDX is incomplete or invalid, typing, saving and undo keep working, and the preview keeps the last good render and shows the failing range as escaped source. |
@@ -124,6 +124,8 @@ Every implementer and reviewer brief includes this list.
 - No focus stealing, automatic scroll-to-edit or network link cards.
 - No PDF book production, citation management or TeX installation.
 - No tab tear-off, session restore, nested splits, Raycast or Alfred extension packages, git libraries, TOML libraries, DOM libraries in the worker, mermaid.js or MathJax.
+
+SimpleMD keeps a private crash journal of unsaved text and offers recovery after an unclean exit. Recovered text opens in new untitled notes without restoring the previous tabs or layout.
 
 ## Milestones
 

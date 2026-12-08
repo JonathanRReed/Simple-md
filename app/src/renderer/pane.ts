@@ -68,6 +68,11 @@ interface DocumentState {
   diskConflict: boolean;
   unavailableReason?: string;
   diskSeq: number;
+  autosaveHeld?: boolean;
+  autosaveStarted?: number;
+  reloadOriginal?: string;
+  pendingReloads?: string[];
+  saveFailure?: { message: string; count: number; retryAt: number };
   saveQueue: Promise<void>;
   revisionId: RevisionId;
   mdx?: MdxResult;
@@ -291,7 +296,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   exportButton.addEventListener("click", () => {
     const save = exportFormat.value === "pdf" ? simplemd.exportPdf : simplemd.exportHtml;
     exportButton.disabled = true;
-    void save(currentText(), pane.documentId).catch(error => toast(`Export failed: ${String(error)}`)).finally(() => { exportButton.disabled = false; });
+    void runExport(save, "Exporting…").finally(() => { exportButton.disabled = false; });
   });
   exportButton.addEventListener("dragstart", event => {
     event.preventDefault();
@@ -338,6 +343,13 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   }
   let doc = createDocumentState();
   let pane = createPaneState(paneId, makeDocumentId(0));
+
+  async function runExport(use: (text: string, id: DocumentId) => Promise<unknown>, progress: string): Promise<void> {
+    const timer = window.setTimeout(() => toast(progress), 300);
+    try { await use(currentText(), pane.documentId); }
+    catch { toast("SimpleMD couldn’t complete the export or print job."); }
+    finally { clearTimeout(timer); }
+  }
 
   function changedText(text: string, acceptedRevision?: RevisionId): void {
     if (pane.view === "read" && text !== doc.savedText) doc.firstAutosave.confirm();
@@ -934,6 +946,22 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     options.changed();
   }
 
+  function editorChanged(text: string): void {
+    if (disposed || text === doc.readText) return;
+    for (const rail of outlines.values()) rail.release();
+    if (text !== doc.savedText && text === doc.reloadOriginal) doc.autosaveHeld = true;
+    if (text === doc.savedText) doc.autosaveHeld = false;
+    doc.firstAutosave.edit(text);
+    changedText(text);
+    doc.readText = text;
+    updateHint();
+    if (pane.view === "read") void renderRead(text, true);
+    setDirty(text !== doc.savedText);
+    if (doc.readOnlyReason && !doc.diskConflict) showReadOnly(doc.readOnlyReason);
+    schedulePreview();
+    scheduleAutosave();
+  }
+
   function ensureEditor(): Promise<EditorHandle | null> {
     if (pane.editor) return Promise.resolve(pane.editor);
     const id = pane.documentId;
@@ -941,7 +969,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     pane.editorLoading ??= import("./editor.js").then(({ createEditor }) => {
       if (disposed || owner !== pane || id !== pane.documentId) return null;
       pane.editor = createEditor(editorHost, {
-        text: doc.readText,
+        text: doc.pendingReloads?.[0] ?? doc.readText,
         filename: doc.meta.path ?? doc.meta.name,
         isMdx,
         snapshot: retainedEditor,
@@ -973,21 +1001,15 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           documentId: id,
           openLink: (href) => void navigateLink(href),
         },
-        onChange(text) {
-          for (const rail of outlines.values()) rail.release();
-          if (disposed || id !== pane.documentId) return;
-          doc.firstAutosave.edit(text);
-          changedText(text);
-          doc.readText = text;
+        onChange(text) { if (owner === pane) editorChanged(text); },
+        onSelectionChange() {
           updateHint();
-          if (pane.view === "read") {
-            void renderRead(text, true);
-          }
-          setDirty(text !== doc.savedText);
-          schedulePreview();
-          scheduleAutosave();
+          // Undo can restore line endings without changing CodeMirror's normalized text.
+          if (doc.reloadOriginal !== undefined) queueMicrotask(() => {
+            const text = owner.editor?.getText();
+            if (text !== undefined && owner === pane) editorChanged(text);
+          });
         },
-        onSelectionChange: updateHint,
         onLiveFallback(off) { if (off) toast("This note is large, so Live Preview is off to keep typing fast."); },
         onOutlineChange: () => { if (pane.mode === "live") scheduleOutlines(180); },
         onScroll() {
@@ -1000,6 +1022,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           return null;
         }),
       });
+      for (const text of doc.pendingReloads?.slice(1) ?? []) pane.editor.setText(text, true);
+      doc.pendingReloads = undefined;
       retainedEditor = undefined;
       if (!katexStyles) {
         if (editorHost.querySelector(editorMathSelector)) void loadKatexStyles();
@@ -1076,7 +1100,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (settings.autosave) void saveNow(false, true);
   }
 
-  async function onDoc(payload: DocPayload, retained?: DormantDocument, reopened?: SourceAnchor): Promise<void> {
+  async function onDoc(payload: DocPayload & { autosaveHeld?: boolean }, retained?: DormantDocument, reopened?: SourceAnchor): Promise<void> {
     const previousAnchor = visibleAnchor();
     closeReadFootnote(); closeSplitFootnote();
     closeImageView?.(); closeImageView = undefined;
@@ -1143,6 +1167,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (navigationAnchor) anchors.read = anchors[mode] = navigationAnchor;
     if (!retained) {
       doc.readOnlyReason = payload.readOnlyReason;
+      doc.autosaveHeld = payload.autosaveHeld;
       doc.mdx = payload.mdx;
       doc.lastGoodBlocks = payload.stream !== undefined || payload.mdx?.error || !payload.blocks.length ? null : payload.blocks;
       doc.meta = { path: payload.path, logicalPath: payload.logicalPath, name: payload.name, baseUrl: payload.baseUrl };
@@ -1163,7 +1188,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       ++doc.diskSeq;
     }
     hideBanner();
-    if (doc.readOnlyReason) showBanner(doc.readOnlyReason, []);
+    if (doc.readOnlyReason) showReadOnly(doc.readOnlyReason);
+    else if (doc.saveFailure) showSaveFailure();
     emptyEl.hidden = true;
     docEl.hidden = false;
     mountBlocks(previewEl, []);
@@ -1229,6 +1255,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       syncAnchor = navigationAnchor;
       resyncPreview();
     }
+    scheduleAutosave();
     const mathRoot = sourceEdit && pane.mode === "split" ? previewEl : visibleRoot;
     if (mathRoot.querySelector(".katex, .cm-math-inline")) {
       await loadKatexStyles();
@@ -1243,7 +1270,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     }));
   }
 
-  function onSaved(result: SaveResult): void {
+  function onSaved(result: SaveResult & { resolvesConflict?: boolean }): void {
     if (result.documentId !== pane.documentId) return;
     const changedPath = doc.meta.path !== result.path;
     const moved = doc.meta.baseUrl !== result.baseUrl;
@@ -1262,28 +1289,82 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       onDiskChanged({ kind: "unavailable", message: result.unavailableReason }, pane.documentId);
       return;
     }
-    if (doc.unavailableReason || changedPath) hideBanner();
+    if (doc.unavailableReason || changedPath || doc.saveFailure || result.resolvesConflict && doc.diskConflict) hideBanner();
     doc.unavailableReason = undefined;
-    if (changedPath || pendingDisk?.kind === "unavailable") { doc.diskConflict = false; pendingDisk = undefined; }
-    doc.firstAutosave.confirm();
+    if (changedPath || pendingDisk?.kind === "unavailable" || result.resolvesConflict) { doc.diskConflict = false; pendingDisk = undefined; }
+    if (!result.moved) {
+      doc.autosaveHeld = false;
+      doc.autosaveStarted = undefined;
+      doc.saveFailure = undefined;
+      doc.firstAutosave.confirm();
+    }
+    if (changedPath && !result.moved) {
+      doc.readOnlyReason = undefined;
+      pane.editor?.setEditable(!transitioning);
+    }
     doc.savedText = result.text;
     doc.dirty = currentText() !== doc.savedText;
     simplemd.setDirty(doc.dirty, pane.documentId);
     updateChrome();
+    scheduleAutosave();
+  }
+
+  function saveError(error: unknown, state = doc): void {
+    const raw = error instanceof Error ? error.message : String(error);
+    const message = raw.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
+    const count = (state.saveFailure?.count ?? 0) + 1;
+    state.saveFailure = {
+      message, count,
+      retryAt: message === "The volume is taking too long to respond." ? Infinity : Date.now() + Math.min(30_000, 1000 * 2 ** count),
+    };
+    if (state === doc && !disposed && !doc.diskConflict) showSaveFailure();
+  }
+
+  function showReadOnly(message: string): void {
+    const actions = message !== ENCODING_NOTICE ? [{ label: "Save As…", run: async () => { await saveNow(true); return false; } }]
+      : doc.autosaveHeld && doc.dirty ? [{ label: "Save a copy…", run: async () => {
+        const copy = await simplemd.saveCopy(currentText(), pane.documentId);
+        if (copy) toast(`Saved ${copy}`);
+        return false;
+      } }] : [];
+    showBanner(message, actions);
+  }
+
+  function showSaveFailure(): void {
+    if (!doc.saveFailure) return;
+    const stalled = doc.saveFailure.retryAt === Infinity;
+    showBanner(`Couldn’t save “${doc.meta.name}”. ${doc.saveFailure.message}`, [
+      { label: "Retry", run: async () => { await saveNow(false); return false; } },
+      { label: stalled ? "Save a copy…" : "Save As…", run: async () => {
+        if (stalled) {
+          const copy = await simplemd.saveCopy(currentText(), pane.documentId);
+          if (copy) toast(`Saved ${copy}`);
+        } else await saveNow(true);
+        return false;
+      } },
+    ]);
   }
 
   function saveNow(forceDialog: boolean, automatic = false): Promise<void> {
     clearTimeout(pane.autosaveTimer);
-    const id = pane.documentId;
+    const id = pane.documentId, state = doc;
     const save = async () => {
-      if (!doc.hasDoc || id !== pane.documentId || isReadOnly() || transitioning || (doc.diskConflict && !forceDialog)) return;
+      if (disposed || state !== doc || !doc.hasDoc || id !== pane.documentId || transitioning ||
+          !forceDialog && (isReadOnly() || doc.diskConflict)) return;
       const text = currentText();
-      if (automatic && (!doc.firstAutosave.allowed || !doc.meta.path || text === doc.savedText)) return;
+      if (automatic && (!doc.firstAutosave.allowed || doc.autosaveHeld || !doc.meta.path ||
+          (doc.saveFailure?.retryAt ?? 0) > Date.now())) return;
       if (!forceDialog && doc.meta.path && text === doc.savedText) return;
-      const result = await simplemd.save(text, forceDialog, id);
-      if (!result || id !== pane.documentId) return;
-      onSaved(result);
-      if (forceDialog) toast(`Saved ${result.name}`);
+      doc.autosaveStarted = undefined;
+      try {
+        const result = await simplemd.save(text, forceDialog, id);
+        if (!result || disposed || state !== doc) return;
+        onSaved(result);
+        if (forceDialog) toast(`Saved ${result.name}`);
+      } catch (error) {
+        saveError(error, state);
+        if (state === doc && !disposed) scheduleAutosave();
+      }
     };
     doc.saveQueue = doc.saveQueue.then(save, save);
     return doc.saveQueue;
@@ -1291,13 +1372,25 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   function scheduleAutosave(): void {
     clearTimeout(pane.autosaveTimer);
-    if (!settings.autosave || !doc.firstAutosave.allowed || !doc.meta.path || !doc.dirty || doc.diskConflict || isReadOnly()) return;
-    pane.autosaveTimer = window.setTimeout(() => void saveNow(false, true), 900);
+    const now = Date.now();
+    if (!doc.dirty) doc.autosaveStarted = undefined;
+    else doc.autosaveStarted ??= now;
+    if (transitioning || !settings.autosave || !doc.firstAutosave.allowed || doc.autosaveHeld ||
+        !doc.meta.path || !doc.dirty || doc.diskConflict || isReadOnly()) return;
+    const retryAt = doc.saveFailure?.retryAt ?? 0;
+    if (retryAt === Infinity) return;
+    const wait = Math.max(0, retryAt - now, Math.min(900, (doc.autosaveStarted ?? now) + 5000 - now));
+    pane.autosaveTimer = window.setTimeout(() => void saveNow(false, true), wait);
   }
 
   function applyDiskText(text: string, acceptedRevision?: RevisionId): void {
-    if (text !== currentText()) {
-      retainedEditor = undefined;
+    const before = currentText();
+    if (text !== before) {
+      doc.reloadOriginal = before;
+      if (!pane.editor) {
+        doc.pendingReloads ??= [before];
+        doc.pendingReloads.push(text);
+      }
       retainedReadBlocks = [];
       doc.lastGoodBlocks = null;
       doc.mdx = undefined;
@@ -1309,12 +1402,28 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     doc.savedText = text;
     doc.readText = text;
     doc.dirty = false;
+    doc.autosaveHeld = false;
+    doc.autosaveStarted = undefined;
+    doc.saveFailure = undefined;
     simplemd.setDirty(false, pane.documentId);
     changedText(text, acceptedRevision);
-    pane.editor?.setText(text);
+    pane.editor?.setText(text, true);
     if (pane.view === "read") void renderRead(text, true);
     else if (pane.mode === "split" || isMdx()) void renderPreview();
     updateChrome();
+  }
+
+  async function runEditorHistory(action: "undo" | "redo"): Promise<void> {
+    if (transitioning) return;
+    const readOnly = isReadOnly();
+    if (readOnly && (doc.reloadOriginal === undefined ||
+        (action === "undo" ? currentText() !== doc.savedText : currentText() !== doc.reloadOriginal))) return;
+    const editor = pane.editor ?? (doc.pendingReloads ? await ensureEditor() : null);
+    if (!editor || disposed || pane.editor !== editor || transitioning) return;
+    // This one transaction can retrieve the old text even when the disk version is read-only.
+    if (readOnly) editor.setEditable(true);
+    try { editor[action](); }
+    finally { if (readOnly) editor.setEditable(false); }
   }
 
   function onDiskChanged(change: DiskChange, id: DocumentId): void {
@@ -1323,7 +1432,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       if (pendingDisk?.kind === "text") { onDiskChanged({ ...pendingDisk, readOnlyReason: change.readOnlyReason }, id); return; }
       doc.readOnlyReason = change.readOnlyReason;
       pane.editor?.setEditable(!transitioning && !isReadOnly());
-      if (change.readOnlyReason && !doc.unavailableReason) showBanner(change.readOnlyReason, []);
+      if (change.readOnlyReason && !doc.unavailableReason) showReadOnly(change.readOnlyReason);
       else if (!doc.diskConflict) { hideBanner(); scheduleAutosave(); }
       updateChrome();
       return;
@@ -1339,8 +1448,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       clearTimeout(pane.autosaveTimer);
       setDirty(true);
       const recover = async (saveAs: boolean) => {
-        const result = await simplemd.save(currentText(), saveAs, id, !saveAs);
-        if (result && id === pane.documentId && seq === doc.diskSeq) onSaved(result);
+        try {
+          const result = await simplemd.save(currentText(), saveAs, id, !saveAs);
+          if (result && id === pane.documentId && seq === doc.diskSeq) onSaved(result);
+        } catch { toast("Couldn’t save this note. Your text is still here."); }
         return false;
       };
       showBanner(change.message + " Your text is still here.", [
@@ -1365,17 +1476,17 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       clearTimeout(pane.autosaveTimer);
       pane.editor?.setEditable(false);
       const reload = async (automatic = false) => {
-        const accepted = change.changeId === undefined ? await simplemd.acceptDisk(text, id)
+        const accepted = change.changeId === undefined ? await simplemd.acceptDisk(text, id, automatic, doc.revisionId)
           : await simplemd.acceptDisk(change.changeId, id, automatic, doc.revisionId);
         if (!accepted || disposed || id !== pane.documentId || seq !== doc.diskSeq) return;
         pendingDisk = undefined;
         doc.unavailableReason = undefined;
         doc.diskConflict = false;
         applyDiskText(text, typeof accepted === "number" ? accepted : undefined);
-        showBanner(reason, []);
+        showReadOnly(reason);
       };
-      if (doc.dirty || change.message) showBanner(change.message ? `${reason} ${change.message}` : reason, [{ label: "Reload", run: () => reload() }, saveCopy]);
-      else void reload(true);
+      if (doc.dirty || change.message) showBanner(change.message ? `${reason} ${change.message}` : reason, [{ label: "Use disk version", run: () => reload() }, saveCopy]);
+      else void reload(true).catch(() => toast("Couldn’t reload this note."));
       updateChrome();
       return;
     }
@@ -1384,13 +1495,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     doc.diskConflict = true;
     const offerChoice = () => showBanner(change.message ?? "This note changed on disk.", [
       { label: "View incoming changes", run: () => { closeComparison = showConflictComparison(currentText(), text); return false; } },
-      { label: "Reload", run: () => accept(true) },
+      { label: "Use disk version", run: () => accept(true) },
       { label: "Keep mine", run: () => accept(false) },
       saveCopy,
     ]);
     const accept = async (reload: boolean, automatic = false) => {
-      if (!(await simplemd.acceptDisk(text, id, automatic)) || id !== pane.documentId || seq !== doc.diskSeq) return false;
-      if (automatic && currentText() !== observedText) {
+      const before = currentText();
+      if (!(await simplemd.acceptDisk(text, id, automatic, reload ? doc.revisionId : undefined)) || disposed || id !== pane.documentId || seq !== doc.diskSeq) return false;
+      if (reload && currentText() !== before) {
         offerChoice();
         return false;
       }
@@ -1401,7 +1513,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       doc.readOnlyReason = undefined;
       pane.editor?.setEditable(!transitioning && !isReadOnly());
       hideBanner();
-      if (reload) { applyDiskText(text); void refreshChanges().then(refreshHead); }
+      if (reload) {
+        applyDiskText(text);
+        if (!automatic && text !== before) toast("Undo restores your version.");
+        void refreshChanges().then(refreshHead);
+      }
       else {
         doc.savedText = text;
         setDirty(currentText() !== doc.savedText);
@@ -1409,10 +1525,13 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       }
       return true;
     };
-    // Compare text, not the dirty flag: a missing-file notice marks an untouched note dirty.
-    if (!change.message && (text === observedText || observedText === doc.savedText)) void accept(true, true);
+    const reportFailed = () => {
+      if (!disposed && id === pane.documentId && seq === doc.diskSeq) offerChoice();
+    };
+    if (!change.message && (text === observedText || observedText === doc.savedText)) void accept(true, true)
+      .then(done => { if (!done && currentText() !== observedText) reportFailed(); }, reportFailed);
     // The disk is back to the text these edits started from, so there is nothing to choose between.
-    else if (!change.message && text === doc.savedText) void accept(false).then(done => { if (!done && !disposed && id === pane.documentId && seq === doc.diskSeq) offerChoice(); });
+    else if (!change.message && text === doc.savedText) void accept(false).then(done => { if (!done) reportFailed(); }, reportFailed);
     else offerChoice();
   }
 
@@ -1757,19 +1876,19 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         void navigate("forward");
         break;
       case "undo":
-        if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("undo")) pane.editor?.undo();
+        if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("undo")) void runEditorHistory("undo");
         break;
       case "redo":
-        if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("redo")) pane.editor?.redo();
+        if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("redo")) void runEditorHistory("redo");
         break;
       case "export-pdf":
-        void simplemd.exportPdf(currentText(), pane.documentId);
+        void runExport(simplemd.exportPdf, "Exporting PDF…");
         break;
       case "export-html":
-        void simplemd.exportHtml(currentText(), pane.documentId);
+        void runExport(simplemd.exportHtml, "Exporting HTML…");
         break;
       case "print":
-        void simplemd.print(currentText(), pane.documentId);
+        void runExport(simplemd.print, "Preparing to print…");
         break;
       case "format-bold":
         runFormat("bold");
@@ -2067,7 +2186,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     doc.readText = currentText();
     // A clean buffer that was still taking a disk change keeps it pending for its return, without holding the tab open.
     if (pendingDisk?.kind === "text" && !pendingDisk.message && !doc.unavailableReason && doc.readText === doc.savedText) doc.diskConflict = false;
-    if (settings.autosave && doc.firstAutosave.allowed && doc.dirty && doc.meta.path && !doc.diskConflict && !isReadOnly()) {
+    if (settings.autosave && doc.firstAutosave.allowed && !doc.autosaveHeld && !doc.saveFailure &&
+        doc.dirty && doc.meta.path && !doc.diskConflict && !isReadOnly()) {
       const retained = doc;
       const id = pane.documentId;
       const text = retained.readText;
@@ -2079,7 +2199,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         retained.dirty = !!result.unavailableReason || retained.readText !== result.text;
         options.changed();
       };
-      retained.saveQueue = retained.saveQueue.then(save, save).catch(error => console.error("simplemd: dormant autosave failed", error));
+      retained.saveQueue = retained.saveQueue.then(save, save).catch(error => saveError(error, retained));
     }
     const blocks = doc.lastGoodBlocks ?? retainedReadBlocks;
     const anchor = anchors.read ?? suspendedAnchor;

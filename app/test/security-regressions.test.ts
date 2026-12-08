@@ -74,8 +74,9 @@ test.skipIf(process.platform !== "darwin")("immutable files open read-only and r
   await fs.writeFile(file, "protected");
   expect(Bun.spawnSync(["chflags", "uchg", file]).exitCode).toBe(0);
   try {
-    expect((await readDocument(file)).readOnlyReason).toMatch(/read.only/i);
-    await expect(writeAtomic(file, "replacement")).rejects.toThrow(/read.only/i);
+    const reason = (await readDocument(file)).readOnlyReason;
+    expect(reason).toBeTruthy();
+    await expect(writeAtomic(file, "replacement")).rejects.toThrow(reason!);
     expect(await fs.readdir(dir)).toEqual(["locked.md"]);
     expect(await fs.readFile(file, "utf8")).toBe("protected");
   } finally {
