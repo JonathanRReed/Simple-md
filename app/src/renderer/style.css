@@ -927,6 +927,10 @@ details.frontmatter pre {
   content-visibility: auto;
   contain-intrinsic-size: auto 1.5em;
 }
+.block.restore-metrics {
+  content-visibility: visible;
+  contain: layout style paint;
+}
 
 /* Ligatures would turn => into ⇒ in code, which hides what is actually typed. */
 pre,

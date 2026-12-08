@@ -5,6 +5,7 @@ import path from "node:path";
 import { DocumentRegistry } from "../src/main/document-registry";
 import { ENCODING_NOTICE, readDocument } from "../src/main/files";
 import { makeRevisionId } from "../src/shared/types";
+import { publishEdit } from "../src/renderer/edit-sync";
 
 const registries: DocumentRegistry[] = [];
 const dirs: string[] = [];
@@ -29,6 +30,60 @@ test("registry retains independent sessions and never reuses a removed identity"
   expect(docs.get(a.documentId)).toBeUndefined();
   expect(docs.get(b.documentId)).toBe(b);
   expect(docs.create(null, "C").documentId).not.toBe(a.documentId);
+});
+
+test("a missing edit requests the newest exact snapshot and a late edit cannot overwrite it", async () => {
+  const dir = await directory();
+  const file = path.join(dir, "mixed.md");
+  const original = "\uFEFF# A\r\n😀\rone\ntwo";
+  await fs.writeFile(file, original);
+  const doc = registry().create(file, original);
+  const r0 = makeRevisionId(0), r1 = makeRevisionId(1), r2 = makeRevisionId(2);
+  const first = { baseRevision: r0, baseLength: original.length, changes: [{ from: 4, to: 4, insert: "!" }] };
+  const expected = "\uFEFF# A!\r\n😀\rone\nTWo";
+  const missing = deferred<boolean>();
+  let latest = r1;
+  const delayed = publishEdit(async change => {
+    if (typeof change === "string") throw new Error("A stale sender attempted a reset");
+    return missing.promise;
+  }, "\uFEFF# A!\r\n😀\rone\ntwo", r0, first.changes, () => latest === r1);
+  latest = r2;
+  let snapshots = 0;
+  const accepted = await publishEdit(async change => {
+    if (typeof change === "string") {
+      snapshots++;
+      return doc.edit(change, r2);
+    }
+    expect(doc.editDelta(change, r2)).toBe(false);
+    expect(doc.text).toBe(original);
+    return false;
+  }, expected, r1, [{ from: expected.length - 3, to: expected.length - 1, insert: "TW" }], () => latest === r2);
+  missing.resolve(doc.editDelta(first, r1));
+  expect(await delayed).toBe(false);
+  expect(accepted).toBe(true);
+  expect(snapshots).toBe(1);
+  expect(doc.recoveryText).toBe(expected);
+  expect(doc.editDelta({ baseRevision: r2, baseLength: expected.length, changes: [{ from: 3, to: 6, insert: "" }, { from: 5, to: 7, insert: "" }] }, makeRevisionId(3))).toBe(false);
+  expect(doc.revisionId).toBe(r2);
+  expect(await doc.save(file, r2, false)).not.toBeNull();
+  expect(await fs.readFile(file)).toEqual(Buffer.from(expected));
+});
+
+test("a slow main is not given a second copy, and a delta built on other text is replaced whole", async () => {
+  const doc = registry().create(null, "old");
+  const r1 = makeRevisionId(1), r2 = makeRevisionId(2);
+  const reply = deferred<boolean>();
+  let sends = 0;
+  const slow = publishEdit(() => { sends++; return reply.promise; }, "older", doc.revisionId, [{ from: 3, to: 3, insert: "er" }], () => true);
+  await Bun.sleep(1100);
+  reply.resolve(true);
+  expect(await slow).toBe(true);
+  expect(sends).toBe(1);
+
+  expect(doc.edit("drifted", r1)).toBe(true);
+  expect(await publishEdit(async change => typeof change === "string" ? doc.edit(change, r2) : doc.editDelta(change, r2),
+    "older!", r1, [{ from: 5, to: 5, insert: "!" }], () => true)).toBe(true);
+  expect(doc.text).toBe("older!");
 });
 
 test("retired render paths are released after replacement, Save As, and Move", async () => {

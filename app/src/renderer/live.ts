@@ -14,6 +14,7 @@ import type { DocumentId } from "../shared/types.js";
 import { livePreviewOff } from "../shared/live-preview.js";
 import { metadataEnd, metadataField } from "./metadata.js";
 import { destroyDiagrams, renderDiagrams } from "./diagrams.js";
+import { liveBlockCache as blockCache, rememberLiveBlock } from "./live-block-cache.js";
 
 /** Live Preview hides markdown syntax away from the cursor and renders heavy blocks in place. */
 export interface LiveHost {
@@ -28,9 +29,6 @@ export interface LiveHost {
 const disposed = new WeakSet<HTMLElement>();
 // Per image element: the latest source being loaded, and the text to show if it failed and the caret has left.
 const imageEdits = new WeakMap<HTMLElement, { sequence: number; failed: string | null }>();
-
-const blockCache = new Map<string, { html: RenderedHtml; height: number }>();
-const BLOCK_CACHE_LIMIT = 200;
 
 export const clearLiveCache = () => blockCache.clear();
 
@@ -111,8 +109,7 @@ class RenderedBlock extends WidgetType {
       const done = () => {
         if (!current()) return;
         state.failed = null;
-        if (blockCache.size >= BLOCK_CACHE_LIMIT && !blockCache.has(key)) blockCache.delete(blockCache.keys().next().value!);
-        blockCache.set(key, { html, height: this.estimatedHeight });
+        rememberLiveBlock(key, html, this.estimatedHeight);
         view.requestMeasure();
       };
       if (shown && shown.getAttribute("src") === next.getAttribute("src")) { shown.alt = next.alt; if (next.title) shown.title = next.title; else shown.removeAttribute("title"); done(); return; }
@@ -166,8 +163,8 @@ class RenderedBlock extends WidgetType {
         image.addEventListener("load", () => { if (!disposed.has(el)) view.requestMeasure(); });
       }
       el.style.minHeight = "";
-      if (blockCache.size >= BLOCK_CACHE_LIMIT && !blockCache.has(key)) blockCache.delete(blockCache.keys().next().value!);
-      blockCache.set(key, { html, height: blockCache.get(key)?.height ?? this.estimatedHeight });
+      const prior = blockCache.get(key);
+      if (prior?.html !== html) rememberLiveBlock(key, html, prior?.height ?? this.estimatedHeight);
       view.requestMeasure();
       void renderDiagrams(el).then(() => {
         if (disposed.has(el)) return;
@@ -175,8 +172,8 @@ class RenderedBlock extends WidgetType {
           read: () => disposed.has(el) ? null : el.offsetHeight,
           write: height => {
             if (height === null || disposed.has(el)) return;
-            if (blockCache.size >= BLOCK_CACHE_LIMIT && !blockCache.has(key)) blockCache.delete(blockCache.keys().next().value!);
-            blockCache.set(key, { html, height });
+            const current = blockCache.get(key);
+            if (current?.html === html) current.height = height;
           },
         });
       });
@@ -187,10 +184,7 @@ class RenderedBlock extends WidgetType {
     } else {
       el.style.minHeight = `${this.estimatedHeight}px`;
       const fragment = this.kind === "table" ? tableFragment(this.source) : this.source;
-      void this.host.renderFragment(fragment + (this.references ? "\n\n" + this.references : "")).then((html) => {
-        if (blockCache.size >= BLOCK_CACHE_LIMIT) blockCache.delete(blockCache.keys().next().value!);
-        show(html);
-      }).catch(() => {
+      void this.host.renderFragment(fragment + (this.references ? "\n\n" + this.references : "")).then(show).catch(() => {
         if (disposed.has(el)) return;
         el.textContent = this.source;
         el.style.minHeight = "";

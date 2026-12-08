@@ -2,6 +2,7 @@ import type { HighlightState, GitChangesStatus } from "../shared/change-highligh
 import type { TabLayoutState } from "../shared/tab-layout.js";
 import { type RenderedHtml } from "../shared/render-tree.js";
 import type { DiskChange, DocumentId, PaneId, RevisionId, RequestId, Command, DocPayload, FlushResult, Settings, SaveResult } from "../shared/types.js";
+import type { DocumentEdit } from "../shared/document-edit.js";
 
 export interface Bridge {
   setChromeVisible(visible: boolean): void;
@@ -29,7 +30,7 @@ export interface Bridge {
   onTransition(cb: (busy: boolean) => void): void;
   perfMarker(documentId: DocumentId, marker: string): void;
   documentReady(documentId: DocumentId): void;
-  edit(text: string, documentId: DocumentId, revisionId: RevisionId): void;
+  edit(change: DocumentEdit, documentId: DocumentId, revisionId: RevisionId): Promise<boolean>;
   editing(documentId: DocumentId): void;
   acceptDisk(value: string | number, documentId: DocumentId, automatic?: boolean, revision?: RevisionId): Promise<boolean | RevisionId>;
   changes(documentId: DocumentId, revisionId: RevisionId): Promise<HighlightState>;
@@ -42,7 +43,7 @@ export interface Bridge {
   onFlushRequest(cb: (id: RequestId, documentId: DocumentId) => void): void;
   onPrintDoc(cb: (doc: DocPayload, settings: Settings) => void): void;
   flushResponse(id: RequestId, result: FlushResult): void;
-  setDirty(dirty: boolean, documentId: DocumentId): void;
+  setDirty(dirty: boolean, documentId: DocumentId, revisionId: RevisionId): void;
   printReady(error?: string): void;
   mdxRanges(text: string | undefined, documentId: DocumentId, revisionId: RevisionId): Promise<import("../shared/render-core.js").MdxResult>;
   nextBlocks(stream: number, documentId: DocumentId): Promise<import("../shared/block-update.js").BlockUpdate>;
