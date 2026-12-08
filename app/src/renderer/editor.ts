@@ -1,5 +1,5 @@
 import { livePreviewOff } from "../shared/live-preview.js";
-import { inlineTransaction, type FormatKind } from "./inline-commands.js";
+import { githubStrikethrough, inlinePlaceholders, inlineTransaction, type FormatKind } from "./inline-commands.js";
 export type { FormatKind } from "./inline-commands.js";
 import { listKeymap, markdownEditingKeymap, mdxCommentTokens, wrapSelectionInput, writingKeymap } from "./editor-bindings.js";
 import type { BlockCommand } from "./block-commands.js";
@@ -38,8 +38,7 @@ import { editorText } from "./editor-text.js";
 import { byteText, parseByteText, restoreByteText } from "./byte-text.js";
 import { metadataEnd } from "./metadata.js";
 
-// Block commands parse with markdown-it and the MDX parser, about two fifths of this module's code.
-// Opening and typing in a document need neither, so they load with the first block command.
+// Load markdown-it only when a block command needs it. The render worker parses MDX.
 let blockCommands: typeof import("./block-commands.js") | undefined;
 let blockCommandsLoading: Promise<typeof import("./block-commands.js")> | undefined;
 export function loadBlockCommands(): Promise<typeof import("./block-commands.js")> {
@@ -174,6 +173,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         historySlot.of([writingHistory(), ...(opts.snapshot ? [historyField.init(() => opts.snapshot!.state.field(historyField))] : [])]),
         byteText.init(() => opts.snapshot?.state.field(byteText) ?? initial.format),
         editorText,
+        inlinePlaceholders,
         changeMarks,
         drawSelection(),
         dropCursor(),
@@ -183,7 +183,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         wrapSelectionInput,
         EditorState.allowMultipleSelections.of(true),
         search({ top: true }),
-        ...(!gitCommit ? [markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false, pasteURLAsLink: false, htmlTagLanguage: html({ autoCloseTags: false, matchClosingTags: false }) }), markdownEditingKeymap, syntaxHighlighting(classHighlighter)] : []),
+        ...(!gitCommit ? [markdown({ base: markdownLanguage, extensions: githubStrikethrough, codeLanguages: languages, addKeymap: false, pasteURLAsLink: false, htmlTagLanguage: html({ autoCloseTags: false, matchClosingTags: false }) }), markdownEditingKeymap, syntaxHighlighting(classHighlighter)] : []),
         ...(retainedMdx ? [mdxSyntax(retainedMdx.ranges)] : opts.mdx ? [mdxSyntax(editorMdxRanges(opts.text, opts.mdx))] : []),
         frontmatterExtension,
         mdxCommentTokens(() => opts.isMdx?.() ?? /\.mdx$/i.test(opts.filename ?? "")),

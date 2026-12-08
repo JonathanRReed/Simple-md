@@ -83,7 +83,7 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
   const firstHeading = article.querySelector("h1")!.getBoundingClientRect();
   assert(firstHeading.top - scroll.getBoundingClientRect().top < 30, `Read title has an empty band above it: ${firstHeading.top - scroll.getBoundingClientRect().top}, ${article.innerHTML.slice(0, 400)}`);
 
-  openPicker("Search", [], () => {}, {
+  openPicker("Search", [], () => scroll.focus({ preventScroll: true }), {
     scope: "repo", toggleScope: () => "everywhere", search: (_query, update) => update([]),
   });
   const scopeEntry = document.querySelector<HTMLInputElement>("#picker-input")!.dispatchEvent(
@@ -99,6 +99,7 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
   assert(document.querySelector("#picker-list")!.textContent!.includes("OTHER.md"), "Palette omitted open tabs");
   picker.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   assert(calls.tabs.includes(2), "Palette did not activate a tab");
+  assert(document.activeElement === scroll, "Palette fixture did not start with reader focus");
   pane.command("palette"); await wait(); picker.value = "recent"; picker.dispatchEvent(new Event("input"));
   assert(document.querySelector("#picker-list")!.textContent!.includes("RECENT.md"), "Palette omitted recent files");
   picker.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));

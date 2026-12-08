@@ -587,23 +587,9 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
   }
 
   const inlineBlocked = mergeRegions(blocked);
-  const inBlocked = (pos: number) => intersects(inlineBlocked, pos, pos + 1);
-  const inCode = (pos: number) => {
-    for (let inner: SyntaxNode | null = tree.resolveInner(pos, 1); inner; inner = inner.parent) {
-      if (["InlineCode", "FencedCode", "CodeBlock", "URL", "HTMLTag", "HTMLBlock"].includes(inner.name)) return true;
-    }
-    return false;
-  };
   for (let n = doc.lineAt(scope.from).number; n <= doc.lineAt(scope.to).number; n++) {
     const line = doc.line(n);
-    // GitHub strikes text between single tildes. The parser only knows the double form.
-    if (line.text.includes("~") && !inBlocked(line.from)) for (const m of line.text.matchAll(/(?<![~\\])~(?![~\s])([^~\n]*?)(?<![\s~])~(?!~)/g)) {
-      const from = line.from + m.index, to = from + m[0].length;
-      if (isInMdxRange(state, from) || intersects(inlineBlocked, from, to) || inCode(from) || inCode(to - 1)) continue;
-      out.push(Decoration.mark({ class: "cm-strike" }).range(from, to));
-      if (!touches(from, to)) { out.push(hide.range(from, from + 1)); out.push(hide.range(to - 1, to)); }
-    }
-    if (!line.text.includes("$") || inBlocked(line.from)) continue;
+    if (!line.text.includes("$") || intersects(inlineBlocked, line.from, line.from + 1)) continue;
     for (const m of inlineMath(line.text)) {
       const from = line.from + m.from;
       const to = line.from + m.to;

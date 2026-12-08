@@ -28,10 +28,12 @@ const source = (name: string) => path.join(import.meta.dir, "../src", name);
 
 test("opening the editor does not load markdown-it or the MDX parser", () => {
   const editor = bootClosure(source("renderer/editor.ts"));
-  // The walker sees real edges: CodeMirror is there, and block commands do reach the heavy parsers.
+  // Check that the walker finds the dependencies in the modules that import them.
   expect([...editor.packages]).toContain("@codemirror/view");
   const blocks = bootClosure(source("renderer/block-commands.ts"));
-  expect([...blocks.packages]).toEqual(expect.arrayContaining(["markdown-it", "micromark", "micromark-extension-mdxjs"]));
+  expect([...blocks.packages]).toContain("markdown-it");
+  const mdx = bootClosure(source("shared/mdx-ranges.ts"));
+  expect([...mdx.packages]).toEqual(expect.arrayContaining(["micromark", "micromark-extension-mdxjs"]));
   for (const heavy of ["markdown-it", "micromark", "micromark-extension-mdxjs", "acorn", "yaml"]) expect([...editor.packages]).not.toContain(heavy);
   for (const file of ["renderer/block-commands.ts", "renderer/tasks.ts", "shared/markdown-parser.ts", "shared/mdx-ranges.ts", "shared/render-core.ts"]) expect(editor.files.has(source(file))).toBe(false);
 });
