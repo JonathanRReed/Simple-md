@@ -17,7 +17,7 @@ import { renderedHeadings } from "./outline-model.js";
 import type { createOutlineRail } from "./outline-rail.js";
 import { blockAnchor, restoreBlockAnchor, type SourceAnchor } from "./scroll-sync.js";
 import type { HighlightState } from "../shared/change-highlights.js";
-import { applyBlockUpdate } from "../shared/block-update.js";
+import { BlockAccumulator } from "../shared/block-update.js";
 import type { MdxResult, RenderedBlocks } from "../shared/render-core.js";
 import { moveReadFind } from "./ui.js";
 import { inputHistory } from "./text-focus.js";
@@ -99,6 +99,23 @@ function loadKatexStyles(): Promise<void> {
     document.head.appendChild(link);
   });
 }
+
+function hasVisibleText(root: HTMLElement, scroller: HTMLElement): boolean {
+  const viewport = scroller.getBoundingClientRect();
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    const parent = text.parentElement;
+    if (!/\S/.test(text.textContent ?? "") || !parent || parent.closest("button, script, style, [hidden], .katex-mathml") ||
+      !parent.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) continue;
+    range.selectNodeContents(text);
+    if (Array.from(range.getClientRects()).some(rect => rect.width && rect.height &&
+      rect.bottom > viewport.top && rect.top < viewport.bottom && rect.right > viewport.left && rect.left < viewport.right)) return true;
+  }
+  return false;
+}
+
+const afterFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
 
 export function createPane(container: HTMLElement, paneId: PaneId, options: {
   active(): boolean;
@@ -351,7 +368,17 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   const activeDocumentId = () => pane.documentId;
   const currentText = () => (pane.editor ? pane.editor.getText() : doc.readText);
 
-  const katexCss = loadKatexStyles();
+  // Inline widgets exist before KaTeX fills them; display math arrives as rendered KaTeX.
+  const editorMathSelector = ".cm-math-inline, .katex";
+  const editorMath = new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes) {
+      if (node instanceof Element && (node.matches(editorMathSelector) || node.querySelector(editorMathSelector))) {
+        void loadKatexStyles();
+        editorMath.disconnect();
+        return;
+      }
+    }
+  });
 
   // Retained blocks stay attached so diagrams and browser selections survive unchanged renders.
   const blockEls = new WeakMap<HTMLElement, Map<string, HTMLElement>>();
@@ -497,24 +524,30 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   // A render brings every block of the document again, and almost all of them are unchanged. The
   // work below is for the blocks that are new, changed or moved: an unchanged block costs a lookup.
-  function mountBlocks(el: HTMLElement, blocks: RenderedBlock[], append = false): void {
+  function mountBlocks(el: HTMLElement, blocks: RenderedBlock[], mode: "replace" | "append" | "patch" = "replace"): void {
+    const append = mode === "append";
+    const patch = mode === "patch";
     const tracked = blockEls.get(el);
     const prev = tracked ?? new Map<string, HTMLElement>();
-    const next = append ? prev : new Map<string, HTMLElement>();
+    const next = mode === "replace" ? new Map<string, HTMLElement>() : prev;
     const waits = diagramWaits.get(prev) ?? new Map<HTMLElement, Promise<void>>();
     const pending = document.createDocumentFragment();
     const fresh: HTMLElement[] = [];
     let cursor = append ? null : el.firstChild;
     // Whether the element children of `el` are still the ones its last fragment pass saw, in that order.
     let sameNodes = !!tracked, onlyAdded = !!tracked && append;
+    const anchorNodes = "h1,h2,h3,h4,h5,h6,[id],[name],[href],[for],[headers],[usemap]";
+    let fragmentsChanged = !patch;
     for (const block of blocks) {
       let node = prev.get(block.key);
+      if (patch && !node) continue;
       const fingerprint = block.fingerprint ?? block.key;
-      let state = node && mountedBlocks.get(node);
+      const state = node && mountedBlocks.get(node);
       let html = false;
       if (node && (state ? state.fingerprint : node.dataset.fingerprint) !== fingerprint) {
         destroyDiagrams(node);
         waits.delete(node);
+        if (patch && node.querySelector(anchorNodes)) fragmentsChanged = true;
         mountRenderedHtml(node, block, settings.remoteImages, pane.documentId);
         html = true;
       }
@@ -531,6 +564,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           const id = pane.documentId;
           prepareReadImages(node, url => simplemd.readImageStatus?.(url, id) ?? Promise.resolve("missing"));
         }
+        if (block.html.includes("katex") && node.querySelector(".katex")) void loadKatexStyles();
         if (block.html.includes("katex-error")) prepareFailedMath(node);
         containRenderedTables(node, true);
         for (const heading of renderedHeadings(node)) {
@@ -544,6 +578,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         node.dataset.fingerprint = fingerprint;
         fresh.push(node);
         sameNodes = false;
+        if (patch && node.querySelector(anchorNodes)) fragmentsChanged = true;
       }
       const [start, end] = block.sourceRange;
       if (html || !state || state.start !== start || state.end !== end) {
@@ -558,8 +593,9 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         });
       }
       if (state) { state.fingerprint = fingerprint; state.start = start; state.end = end; state.items = block.itemRanges; }
-      else mountedBlocks.set(node, state = { fingerprint, start, end, items: block.itemRanges });
-      prev.delete(block.key);
+      else mountedBlocks.set(node, { fingerprint, start, end, items: block.itemRanges });
+      if (patch) continue;
+      if (!append) prev.delete(block.key);
       next.set(block.key, node);
       if (node === cursor) {
         if (pending.childNodes.length) { el.insertBefore(pending, cursor); sameNodes = false; }
@@ -569,7 +605,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     // Blocks that only add to the end continue the last fragment pass. They are still outside the document here.
     const continued = onlyAdded && pending.childNodes.length > 0 && appendFragments(el, pending);
     if (pending.childNodes.length) { el.insertBefore(pending, cursor); sameNodes = false; }
-    for (const stale of append ? [] : prev.values()) {
+    for (const stale of mode === "replace" ? prev.values() : []) {
       destroyDiagrams(stale);
       waits.delete(stale);
       stale.remove();
@@ -595,7 +631,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     blockEls.set(el, next);
     diagramWaits.set(next, waits);
     paintChanges();
-    if (!continued && !sameNodes) updateFragments(el);
+    if (!continued && !sameNodes && fragmentsChanged) updateFragments(el);
     scheduleOutlines();
     // Only a block with a diagram is watched. A retained block that is still waiting stays in the readiness wait.
     for (const node of fresh) if (node.querySelector("pre.mermaid")) {
@@ -616,14 +652,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     root.dataset.renderComplete = displayPath;
   }
 
-  async function appendStream(payload: DocPayload, id: DocumentId): Promise<void> {
+  async function appendStream(payload: DocPayload, id: DocumentId, checkReadable: () => Promise<void>): Promise<void> {
     const stream = payload.stream;
     if (stream === undefined) return;
     const state = doc;
     const targetPane = pane;
-    let blocks = payload.blocks;
-    // The payload's own list is never changed. Once an update has made a new list, later batches are added to it.
-    let own = false;
+    const accumulator = new BlockAccumulator(payload.blocks.slice());
     const seq = targetPane.readRenderSeq;
     const live = () => !disposed && pane === targetPane && id === targetPane.documentId &&
       seq === targetPane.readRenderSeq && state.revisionId === payload.revisionId && targetPane.view === "read";
@@ -634,16 +668,26 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         if (update.kind === "done") {
           if (!("complete" in update) || !update.complete) {
             await renderRead(state.readText, true);
+            await checkReadable();
             return;
           }
-          if (!payload.mdx?.error) state.lastGoodBlocks = blocks;
+          if (!payload.mdx?.error) state.lastGoodBlocks = accumulator.blocks;
           finishRead(id);
           return;
         }
-        if (own && update.kind === "append") for (const block of update.blocks) blocks.push(block);
-        else { blocks = applyBlockUpdate(blocks, update); own = true; }
-        mountBlocks(docEl, update.kind === "append" ? update.blocks : blocks, update.kind === "append");
-        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        accumulator.apply(update);
+        let start = performance.now();
+        for (let index = 0; index < update.blocks.length && live(); index += 32) {
+          const end = index + 32;
+          mountBlocks(docEl, update.blocks.slice(index, end), index && update.kind === "replace" ? "append" : update.kind);
+          if (performance.now() - start >= 6) {
+            await afterFrame();
+            start = performance.now();
+          }
+        }
+        if (update.kind === "replace" && !update.blocks.length) mountBlocks(docEl, []);
+        if (root.dataset.firstReadable === undefined) await checkReadable();
+        else await afterFrame();
       }
     } catch {
       if (pane === targetPane && id === targetPane.documentId && seq === targetPane.readRenderSeq) toast("Couldn't finish this preview.");
@@ -954,6 +998,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         }),
       });
       retainedEditor = undefined;
+      if (!katexStyles) {
+        if (editorHost.querySelector(editorMathSelector)) void loadKatexStyles();
+        else editorMath.observe(editorHost, { childList: true, subtree: true });
+      }
       pane.editor.setEditable(!transitioning && !isReadOnly());
       pane.editor.setChanges(highlights.changes);
       return pane.editor;
@@ -962,6 +1010,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   }
 
   function dropEditor(): void {
+    editorMath.disconnect();
     clearOutlines();
     pane.editor?.destroy();
     pane.editor = null;
@@ -1138,41 +1187,50 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       if (disposed || pane !== owner || id !== pane.documentId) return;
     }
     const pendingRead = retained && !sourceEdit && !doc.lastGoodBlocks;
+    const current = () => !disposed && pane === owner && id === pane.documentId;
+    if (!current()) return;
+    const revision = doc.revisionId;
+    const visibleRoot = sourceEdit ? editorHost : docEl;
+    const scroller = sourceEdit ? editorHost.querySelector<HTMLElement>(".cm-scroller") ?? editorHost : readScroll;
+    const checkReadable = async () => {
+      if (!current() || root.dataset.firstReadable !== undefined) return;
+      await afterFrame();
+      await afterFrame();
+      if (!current() || doc.revisionId !== revision || sourceEdit !== (pane.view === "edit") ||
+        root.dataset.firstReadable !== undefined || !hasVisibleText(visibleRoot, scroller)) return;
+      root.dataset.firstReadable = displayPath;
+      simplemd.perfMarker(id, "first-readable");
+    };
     if (pendingRead) void renderRead(doc.readText, false).then(() => {
-      if (disposed || pane !== owner || id !== pane.documentId) return;
+      if (!current()) return;
       resyncPreview();
+      void checkReadable();
     });
-    if (disposed || pane !== owner || id !== pane.documentId) return;
     simplemd.perfMarker(id, "renderer-mount");
     setTimeout(() => {
-      if (disposed || pane !== owner || id !== pane.documentId) return;
+      if (!current()) return;
       if (active && seenOnReturn !== undefined) { void markSeen(true, seenOnReturn); seenOnReturn = undefined; }
       else void refreshChanges().then(refreshHead);
     }, 0);
-    // This marker does not await fonts, highlighting completion checks or diagram work.
-
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (disposed || pane !== owner || id !== pane.documentId) return;
-      root.dataset.firstReadable = displayPath;
-      simplemd.perfMarker(id, "first-readable");
-      if (!retained && payload.stream !== undefined) void appendStream(payload, id);
+    void checkReadable().then(() => {
+      if (!current()) return;
+      if (!retained && payload.stream !== undefined) void appendStream(payload, id, checkReadable);
       else if (!pendingRead) {
         root.dataset.renderComplete = displayPath;
         if (payload.intent === "read" || isReadOnly() || pane.mode === "split") simplemd.perfMarker(id, "fully-highlighted");
       }
-    }));
+    });
     if (navigationAnchor) {
       if (pane.view === "read") { readRestoreAnchor = navigationAnchor.kind === "start" ? undefined : navigationAnchor; restoreBlockAnchor(docEl, readScroll, navigationAnchor); }
       else pane.editor?.restoreAnchor(navigationAnchor);
       syncAnchor = navigationAnchor;
       resyncPreview();
     }
-    const sourceOnly = payload.intent === "edit" && !isReadOnly() && pane.mode === "source";
-    const visibleRoot = payload.intent === "edit" && !isReadOnly() ? pane.mode === "split" ? previewEl : editorHost : docEl;
-    if (!sourceOnly && visibleRoot.querySelector(".katex")) {
-      await katexCss;
+    const mathRoot = sourceEdit && pane.mode === "split" ? previewEl : visibleRoot;
+    if (mathRoot.querySelector(".katex, .cm-math-inline")) {
+      await loadKatexStyles();
       await document.fonts.ready;
-      if (disposed || pane !== owner || id !== pane.documentId) return;
+      if (!current()) return;
     }
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (disposed || pane !== owner || id !== pane.documentId) return;

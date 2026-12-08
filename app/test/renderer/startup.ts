@@ -9,6 +9,11 @@ async function until(fn: () => boolean, message: string, tries = 400) {
 export async function runBatch(input: { rendered: Record<string, RenderedBlocks>; html: string; css: string }) {
   document.body.innerHTML = new DOMParser().parseFromString(input.html, "text/html").body.innerHTML;
   const style = document.createElement("style"); style.textContent = input.css; document.head.append(style);
+  // about:blank cannot resolve the relative stylesheet, so no load event would ever come.
+  new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes)
+      if (node instanceof HTMLLinkElement && node.getAttribute("href") === "katex.min.css") node.dispatchEvent(new Event("load"));
+  }).observe(document.head, { childList: true });
   let onDoc: Parameters<Bridge["onDoc"]>[0] | undefined, onLayout: Parameters<Bridge["onLayout"]>[0] | undefined, onSettings: Parameters<Bridge["onSettings"]>[0] | undefined;
   const markers: string[] = [], ready = new Map<number, number>(), woken: number[] = [], mountedPins: number[] = [];
   let answerReady!: (value: { settings: Settings; platform: string; accent: string }) => void;
