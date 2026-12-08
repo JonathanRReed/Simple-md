@@ -70,7 +70,7 @@ export interface EditorOptions {
   onScroll(): void;
   onOutlineChange?(): void;
   onLiveFallback?(off: boolean): void;
-  onImages(files: File[]): Promise<string | null>;
+  onImages(files: File[], dropped: boolean): Promise<string | null>;
 }
 
 export interface Heading {
@@ -260,7 +260,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
             const images = [...data.files].filter((f) => IMAGE_TYPES.test(f.type));
             if (images.length) {
               event.preventDefault();
-              void importImages(images, null);
+              void importImages(images, null, false);
               return true;
             }
             const link = pasteLink(v.state, data.getData("text/plain").trim());
@@ -274,7 +274,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
             const images = [...(event.dataTransfer?.files ?? [])].filter((f) => IMAGE_TYPES.test(f.type));
             if (!images.length) return false;
             event.preventDefault();
-            void importImages(images, v.posAtCoords({ x: event.clientX, y: event.clientY }));
+            void importImages(images, v.posAtCoords({ x: event.clientX, y: event.clientY }), true);
             return true;
           },
         }),
@@ -305,8 +305,8 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     });
   }
 
-  async function importImages(files: File[], at: number | null): Promise<void> {
-    await insertAsync(() => opts.onImages(files), undefined, at);
+  async function importImages(files: File[], at: number | null, dropped: boolean): Promise<void> {
+    await insertAsync(() => opts.onImages(files, dropped), undefined, at);
   }
 
   async function insertAsync(getText: () => Promise<string | null>, caret?: number, at: number | null = null): Promise<void> {

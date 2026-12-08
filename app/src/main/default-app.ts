@@ -34,14 +34,22 @@ export async function setDefaultMarkdownApp(options: { platform: NodeJS.Platform
     return defaultAppMessage(parseDefaultAppResults(stdout));
   }
   const folders = [process.env.XDG_DATA_HOME || path.join(process.env.HOME ?? "", ".local/share"), ...(process.env.XDG_DATA_DIRS || "/usr/local/share:/usr/share").split(":")];
-  const desktop = folders.map(folder => path.join(folder, "applications/simplemd.desktop")).find(file => fs.existsSync(file));
-  if (!desktop) return "Choose SimpleMD for text/markdown in your system’s Default Applications settings.";
-  try { await run("xdg-mime", ["default", path.basename(desktop), "text/markdown"], { timeout: 5000 }); }
+  const desktop = "simplemd.desktop";
+  const manual = "Choose SimpleMD for text/markdown and text/x-markdown in Default Applications. Check .mdx separately in Open With.";
+  if (!folders.some(folder => fs.existsSync(path.join(folder, "applications", desktop)))) return manual;
+
+  const types = ["text/markdown", "text/x-markdown"];
+  const optionsForMime = { timeout: 5000, maxBuffer: 1024, killSignal: "SIGKILL" } as const;
+  try { await runHelper("xdg-mime", ["default", desktop, ...types], optionsForMime); }
   catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return "Choose SimpleMD for text/markdown in your system’s Default Applications settings.";
-    throw error;
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return manual;
   }
-  const { stdout } = await run("xdg-mime", ["query", "default", "text/markdown"], { timeout: 5000 });
-  if (stdout.trim() !== path.basename(desktop)) throw new Error("The system did not change the default Markdown app.");
-  return "SimpleMD is the default Markdown app.";
+  const verified: string[] = [], unconfirmed: string[] = [];
+  for (const type of types) {
+    const result = await runHelper("xdg-mime", ["query", "default", type], optionsForMime).catch(() => null);
+    (result?.stdout.trim() === desktop ? verified : unconfirmed).push(type);
+  }
+  return [verified.length && `SimpleMD is the default for ${verified.join(" and ")}.`,
+    unconfirmed.length && `Couldn’t confirm SimpleMD as the default for ${unconfirmed.join(" and ")}.`,
+    "Check .mdx separately in Open With if your system assigns it a different file type."].filter(Boolean).join(" ");
 }

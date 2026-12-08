@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { closeTabs, tabsToClose } from "../src/shared/closed-tabs";
 import { makeDocumentId } from "../src/shared/types";
-import { fileArgs, OpenRequests } from "../src/main/open-requests";
-import { parseCliRequest, parseOpenUrl } from "../src/main/cli-protocol";
+import { openArgs, OpenRequests, urlOpenRequest } from "../src/main/open-requests";
+import { DocumentWaiters, parseCliRequest, parseOpenUrl } from "../src/main/cli-protocol";
 import { cliOpenTarget, openCliBatch } from "../src/main/cli-open";
 import { DocumentRegistry } from "../src/main/document-registry";
 import fs from "node:fs/promises";
@@ -15,20 +16,41 @@ test("group close protects pins, respects strip order and stops on cancellation"
   expect(tabsToClose(ids, [], makeDocumentId(999), false)).toEqual([]);
   const closed: number[] = []; await closeTabs(ids, async id => { closed.push(id); return id !== ids[1]; }); expect(closed).toEqual([0, 1]);
 });
-test("argv opens every supported positional file and ignores options, URLs and directories", () => {
-  const args = ["app", "/app", "--background", "a.md", "b.mdx", "COMMIT_EDITMSG", "simplemd://open?path=/x.md", "image.png", "--", "-draft.md"];
-  expect(fileArgs(args, "/work", file => path.basename(file) !== "app")).toEqual(["a.md", "b.mdx", "COMMIT_EDITMSG", "-draft.md"].map(file => path.resolve("/work", file)));
+const fileRequest = (path: string) => ({ kind: "file" as const, path });
+const openUrl = (file: string, query: string) => `simplemd://open?path=${encodeURIComponent(path.resolve(file))}&${query}`;
+test("argv opens mixed paths and local URLs in order, decoding file URLs once", () => {
+  const local = path.resolve("/work", "Café 25% #.md");
+  const url = openUrl("chapter.mdx", "heading=café");
+  const args = ["app", "/app", "--background", "a.md", url, "directory.md", "COMMIT_EDITMSG", pathToFileURL(local).href,
+    "file://remote/path.md", "file:///bad%2Fname.md", "image.png", "--", "-draft.md"];
+  expect(openArgs(args, "/work", error => { throw error; }, file => !["app", "directory.md"].includes(path.basename(file)))).toEqual([
+    fileRequest(path.resolve("/work", "a.md")), { kind: "url", path: path.resolve("chapter.mdx"), location: { kind: "heading", heading: "café" } },
+    fileRequest(path.resolve("/work", "COMMIT_EDITMSG")), fileRequest(local), fileRequest(path.resolve("/work", "-draft.md")),
+  ]);
 });
 test("native file requests preserve pre-ready events and events arriving during drain", async () => {
-  const seen: string[] = [];
-  const queue = new OpenRequests(async file => { seen.push(file); if (file === "a.md") queue.add(["c.md"]); });
-  queue.add(["a.md"]); queue.add(["b.md"]); expect(seen).toEqual([]); expect(queue.size).toBe(2);
-  await queue.start(); expect(seen).toEqual(["a.md", "b.md", "c.md"]);
+  const first = openUrl("a.md", "line=3"), second = openUrl("b.md", "heading=last");
+  const seen: unknown[] = [], failures: unknown[] = [];
+  const failed = (error: unknown) => { failures.push(error); };
+  const queue = new OpenRequests(async request => {
+    seen.push(request);
+    if (request.path === path.resolve("a.md")) queue.add([fileRequest("c.md")]);
+  });
+  queue.add(openArgs(["app", first], process.cwd(), failed));
+  queue.add(urlOpenRequest("simplemd://open", failed));
+  queue.add(urlOpenRequest(second, failed));
+  expect(seen).toEqual([]); expect(queue.size).toBe(2); expect(failures).toHaveLength(1);
+  await queue.start();
+  expect(seen).toEqual([
+    { kind: "url", path: path.resolve("a.md"), location: { kind: "line", line: 3 } },
+    { kind: "url", path: path.resolve("b.md"), location: { kind: "heading", heading: "last" } },
+    fileRequest("c.md"),
+  ]);
 });
 test("failed native open does not prevent subsequent files from opening", async () => {
   const seen: string[] = [], failures: unknown[] = [];
-  const queue = new OpenRequests(async file => { seen.push(file); if (file === "bad") throw new Error("missing"); }, error => { failures.push(error); });
-  queue.add(["a", "bad", "b"]); await queue.start(); expect(seen).toEqual(["a", "bad", "b"]); expect(failures).toHaveLength(1);
+  const queue = new OpenRequests(async ({ path }) => { seen.push(path); if (path === "bad") throw new Error("missing"); }, error => { failures.push(error); });
+  queue.add(["a", "bad", "b"].map(fileRequest)); await queue.start(); expect(seen).toEqual(["a", "bad", "b"]); expect(failures).toHaveLength(1);
 });
 test("CLI batch protocol validates each location, creation flag and request size", () => {
   const secret = "a".repeat(64), file = path.resolve("note.md");
@@ -52,14 +74,29 @@ test("CLI missing-file drafts write nothing, save to their bound path and reject
   } finally { registry.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
-test("a CLI batch waits for every document, including duplicate paths, and detaches all waiters on failure", async () => {
-  const callbacks: (() => void)[] = []; let completed = 0, removed = 0;
-  const cleanup = await openCliBatch(["a", "b", "a"], async (_file, closed) => { callbacks.push(closed); return () => { removed++; }; }, () => { completed++; });
-  callbacks[0]!(); callbacks[1]!(); expect(completed).toBe(0); callbacks[2]!(); expect(completed).toBe(1);
-  cleanup(); expect(removed).toBe(3);
-  const opened: string[] = [];
-  await expect(openCliBatch(["a", "bad", "b"], async file => { opened.push(file); if (file === "bad") throw new Error("bad path"); return () => { removed++; }; }, () => {})).rejects.toThrow("bad path");
-  expect(opened).toEqual(["a", "bad", "b"]); expect(removed).toBe(5);
+test("a CLI batch completes once after the final distinct tab closes, including duplicate targets", async () => {
+  const waiters = new DocumentWaiters();
+  const doc = makeDocumentId(1), draft = makeDocumentId(2);
+  let completed = 0;
+  const register = async (id: typeof doc, closed: () => void) => waiters.add(id, closed);
+  const closed = () => { completed++; };
+  await openCliBatch([doc, doc, draft, draft], register, closed);
+  waiters.closed(doc);
+  expect(completed).toBe(0);
+  waiters.closed(draft);
+  expect(completed).toBe(1);
+  expect(waiters.size).toBe(0);
+
+  const disconnect = await openCliBatch([doc, draft, doc], register, closed);
+  disconnect();
+  expect(waiters.size).toBe(0);
+  await expect(openCliBatch([doc, null, draft], async (id, done) => {
+    if (id === null) throw new Error("bad path");
+    return register(id, done);
+  }, closed)).rejects.toThrow("bad path");
+  expect(waiters.size).toBe(0);
+  waiters.closeAll();
+  expect(completed).toBe(1);
 });
 test("a batch closed during acceptance still sends exactly one final close", async () => {
   let closed = 0;

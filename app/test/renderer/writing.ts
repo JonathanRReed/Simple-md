@@ -72,6 +72,8 @@ export async function runBatch(input: { html: string; css: string }) {
   const clipboard: { text: string; html?: string }[] = [];
   let saved = true, saveCount = 0;
   const imageBytes: number[] = [];
+  let droppedImage: { name: string; documentId: number } | undefined;
+  let finishDrop: ((path: string) => void) | undefined;
   Object.assign(window, { simplemd: {
     perfMarker() {}, documentReady() {}, paneMode() {}, releaseView() {}, editing() {}, setDirty() {}, edit() {}, proseCounts: async (text: string, selection: { from: number; to: number } | undefined, mdx: boolean, _id: number, _revision: number, selectedText?: string) => { if (mdx) await loadProseMdx(); return countProse(text, selection, mdx, selectedText); },
     changes: async () => ({ kind: null, generation: 0, changes: { changed: [], deleted: [] } }),
@@ -87,6 +89,11 @@ export async function runBatch(input: { html: string; css: string }) {
     },
     saveImage: async (bytes: Uint8Array) => { imageBytes.push(...bytes); return "assets/draft-image.png"; },
     pickImage: async () => "project.png",
+    insertDroppedImage: async (file: File, documentId: number) => {
+      droppedImage = { name: file.name, documentId };
+      if (file.name === "project.png") return "project.png";
+      if (file.name === "slow.png") return new Promise<string>(resolve => { finishDrop = resolve; });
+    },
   } });
   const pane = createPane(root, makePaneId(0), { active: () => true, changed() {}, tabs: () => [] });
   pane.settings({ ...DEFAULT_SETTINGS, autosave: false, outlineRail: false });
@@ -190,6 +197,28 @@ export async function runBatch(input: { html: string; css: string }) {
   assert(imageView.state.selection.main.empty && imageView.state.selection.main.head === inserted + 2, `Insert Image left the caret at ${imageView.state.selection.main.head - inserted}, not in the description`);
   imageView.dispatch(imageView.state.replaceSelection("A chart"));
   assert(pane.flush().text.includes("![A chart](project.png)"), "Typing after Insert Image did not fill the description");
+  const drop = (name: string) => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([4])], name, { type: "image/png" }));
+    const line = imageView.contentDOM.querySelector(".cm-line")!.getBoundingClientRect();
+    imageView.contentDOM.dispatchEvent(new DragEvent("drop", {
+      dataTransfer: data, bubbles: true, cancelable: true, clientX: line.left + 1, clientY: line.top + line.height / 2,
+    }));
+  };
+  drop("project.png");
+  await until(() => pane.flush().text.includes("![](project.png)"), "Dropping a local image did not insert the same path as the chooser");
+  assert(droppedImage?.name === "project.png" && droppedImage.documentId === 2, "Drop was sent to the wrong document");
+  assert(imageBytes.join() === "1,2,3", "Dropping a local image also copied its bytes");
+  drop("in-memory.png");
+  await until(() => imageBytes.includes(4), "A drop without a disk path did not save its bytes");
+  drop("slow.png");
+  await until(() => !!finishDrop, "The slow drop did not begin");
+  pane.suspend();
+  const next = "A different document";
+  await pane.load({ ...empty, documentId: makeDocumentId(5), paneId: makePaneId(0), revisionId: makeRevisionId(0), path: "/tmp/next.md", name: "next.md", baseUrl: "file:///tmp/", text: next, intent: "edit" });
+  finishDrop!("slow.png");
+  await pause();
+  assert(pane.flush().text === next, "A drop that finished after a tab switch edited the next document");
   pane.suspend(); root.remove();
   return { counter: true, folding: true, copy: true, images: true, panels: true };
 }

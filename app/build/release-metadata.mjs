@@ -13,21 +13,17 @@ export async function digest(file, algorithm) {
 
 export function releaseInventory(platform, version, arch) {
   releaseVersion(version);
-  const osName = { darwin: "mac", win32: "win", linux: "linux" }[platform];
-  if (!osName || arch !== (platform === "darwin" ? "arm64" : "x64")) throw new Error("Unsupported release platform or architecture.");
+  const mac = platform === "darwin";
+  if (!(mac && arch === "arm64" || platform === "win32" && arch === "x64")) throw new Error("Unsupported release platform or architecture.");
+  const osName = mac ? "mac" : "win";
   const stem = `SimpleMD-${version}-${osName}-${arch}`;
-  // electron-builder's artifact macro uses target-specific Linux architecture names.
-  const artifacts = {
-    darwin: [`${stem}.dmg`, `${stem}.zip`, `${stem}.zip.blockmap`],
-    win32: [`${stem}.exe`],
-    linux: [`SimpleMD-${version}-linux-x86_64.AppImage`, `SimpleMD-${version}-linux-amd64.deb`],
-  }[platform];
+  const artifacts = mac ? [`${stem}.dmg`, `${stem}.zip`, `${stem}.zip.blockmap`] : [`${stem}.exe`];
   return {
     version,
     artifacts,
-    manifest: { darwin: "latest-mac.yml", win32: "latest.yml", linux: "latest-linux.yml" }[platform],
-    updateFiles: platform === "darwin" ? [`${stem}.zip`] : artifacts,
-    checksums: platform === "darwin" ? `SHA256SUMS-mac-${arch}` : "SHA256SUMS",
+    manifest: mac ? "latest-mac.yml" : "latest.yml",
+    updateFiles: mac ? [`${stem}.zip`] : artifacts,
+    checksums: mac ? `SHA256SUMS-mac-${arch}` : "SHA256SUMS",
   };
 }
 

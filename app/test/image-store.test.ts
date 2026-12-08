@@ -33,14 +33,18 @@ test("Astro public folder produces root-relative links", async () => {
   expect(image).toStartWith("/images/posts/My-post-");
   expect(await fs.readFile(path.join(root, "public", image!))).toEqual(Buffer.from([1]));
 });
-test("picker links existing project images and copies outside images", async () => {
+test("file imports link project images and copy outside images once, including through symlinks", async () => {
   const { root, doc } = await project(true);
   const local = path.join(root, "public", "a (b).png"); await fs.writeFile(local, "original");
   expect(await insertDocumentImage(doc, local)).toBe("/a%20%28b%29.png");
+  expect(await fs.readdir(path.join(root, "public"))).toEqual(["a (b).png"]);
   const other = await fs.mkdtemp(path.join(os.tmpdir(), "simplemd-external-image-")); roots.push(other);
   const external = path.join(other, "outside.png"); await fs.writeFile(external, "external");
-  const image = await insertDocumentImage(doc, external, "public/blog");
+  const alias = path.join(root, "public", "alias");
+  await fs.symlink(other, alias, process.platform === "win32" ? "junction" : "dir");
+  const image = await insertDocumentImage(doc, path.join(alias, "outside.png"), "public/blog");
   expect(image).toStartWith("/blog/My-post-");
+  expect(await fs.readdir(path.join(root, "public", "blog"))).toEqual([path.basename(image!)]);
   expect(await fs.readFile(external, "utf8")).toBe("external");
   expect(await fs.readFile(local, "utf8")).toBe("original");
 });

@@ -6,7 +6,8 @@ const root = process.argv[2]!;
 Object.defineProperty(process, "platform", { value: "linux" });
 Object.defineProperty(process, "resourcesPath", { value: root });
 process.env.APPIMAGE = "fixture";
-fs.writeFileSync(path.join(root, "app-update.yml"), "fixture");
+const metadataFile = path.join(root, "app-update.yml");
+fs.writeFileSync(metadataFile, "publisherName: [Example Publisher]\n");
 const notices: string[] = [];
 mock.module("electron", () => ({ app: { isPackaged: true, getPath: () => root }, dialog: { showMessageBox: async (options: { message: string }) => { notices.push(options.message); return { response: 1 }; } }, autoUpdater: new EventEmitter() }));
 const native = new EventEmitter();
@@ -24,6 +25,20 @@ const stateFile = path.join(root, "update-check.json");
 fs.writeFileSync(stateFile, JSON.stringify(Date.now()).padEnd(1024));
 const controller = createUpdater(() => true, async () => { settles++; return true; }, () => { releases++; }, () => {}, async () => { quitStarted++; });
 fs.unlinkSync(stateFile);
+await controller.check();
+await controller.check(true);
+await controller.install();
+if (Number(checks) !== 0 || Number(launches) !== 0 || !notices.some(message => message.includes("unavailable on Linux"))) throw new Error("AppImage updates must be disabled");
+
+Object.defineProperty(process, "platform", { value: "win32" });
+for (const metadata of ["provider: github", "publisherName: []", "publisherName: [' ']", "publisherName: 123", "publisherName: [broken"]) {
+  fs.writeFileSync(metadataFile, metadata);
+  await controller.check();
+  await controller.check(true);
+}
+await controller.install();
+if (Number(checks) !== 0 || Number(launches) !== 0 || !notices.some(message => message.includes("require a signed release"))) throw new Error("Invalid or missing Windows publisher allowed updates");
+fs.writeFileSync(metadataFile, "publisherName: [Example Publisher]\n");
 await controller.check();
 if (fs.existsSync(path.join(root, "update-check.json"))) throw new Error("A failed check consumed the daily allowance");
 await controller.check();

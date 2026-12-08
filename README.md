@@ -14,7 +14,7 @@ Settings and recent documents migrate automatically from the old profile, withou
 
 ## Install
 
-Supported builds target macOS 13 or later on Apple Silicon and Windows 10 or later on x64. Intel Macs and Windows ARM64 are unsupported. The Windows minimum follows [Electron's platform support](https://github.com/electron/electron/blob/main/README.md#platform-support). Linux builds have no runtime qualification yet.
+Supported builds target macOS 13 or later on Apple Silicon and Windows 10 or later on x64. Intel Macs and Windows ARM64 are unsupported. The Windows minimum follows [Electron's platform support](https://github.com/electron/electron/blob/main/README.md#platform-support). Linux builds run in CI. Linux downloads are paused until they pass runtime testing.
 
 When a release is published, choose the installer for your system on [Releases](https://github.com/JonathanRReed/Simple-md/releases). On macOS, open the DMG, move SimpleMD to Applications, then launch it there. On Windows, run the x64 installer for your user account.
 
@@ -89,7 +89,9 @@ Installers will appear on [GitHub Releases](https://github.com/JonathanRReed/Sim
 
 For an unsigned Windows installer, verify its SHA-256 against the release checksums. If SmartScreen blocks it, choose More info, then Run anyway after confirming the source. If that option is unavailable, follow your organization's policy.
 
-Packaged releases with update metadata check for stable updates at most daily and download in the background. Disable them in Settings or with `auto-update = false`. Use Check for Updates in the SimpleMD menu on macOS or Help on Windows/Linux. Restart to Install Update asks for confirmation and settles unsaved edits. Unsigned Mac, development and local packages without `app-update.yml` skip updates; DEB installations use the package manager. Check for Updates reports check failures. Restart to Install Update reports when no update is ready; normal quit never installs an update.
+Signed macOS and Windows releases check for stable updates at most daily and download in the background. Disable automatic checks in Settings or with `auto-update = false`. Use Check for Updates in the SimpleMD menu on macOS or Help on Windows. Restart to Install Update asks for confirmation and settles unsaved edits. Normal quit never installs an update.
+
+Download updates manually for unsigned Windows installs. Linux in-app updates are paused. Manage DEB installations through your package manager.
 
 See the [owner release runbook](docs/release.md) for local macOS signing, Actions builds, and winget/Homebrew manifest generation.
 

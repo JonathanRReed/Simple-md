@@ -1,10 +1,10 @@
 # Linux file opening
 
-Linux has no portable bare-Space preview hook or selected-file lookup in this app. Open a note through File > Open, the file manager's Open With menu, or a command with an explicit file path. Use one note per invocation.
+Open notes through File > Open, the file manager's Open With menu, or the command line. Linux builds stay in CI while public downloads are paused.
 
 ## DEB packages
 
-The package config generates a `simplemd.desktop` entry with `text/markdown` and `text/x-markdown` MIME types. Its unquoted `%F` argument passes all selected local files to the app. The Markdown file association includes `.md`, `.markdown`, `.mdown`, `.mkd`, and `.mdx`. Installing a package registers the handler. Choose SimpleMD in your file manager's Open With menu; the app does not need to become the default.
+The package registers `simplemd.desktop` for `text/markdown`, `text/x-markdown` and `simplemd:` links. Its unquoted `%U` passes multiple local files or SimpleMD links. Choose SimpleMD in your file manager's Open With menu.
 
 Use the file manager's Properties or Open With controls if you want to change a default application. MIME handling varies by desktop and installed MIME database. Check `.mdx` separately because some systems associate it with another type.
 
@@ -26,9 +26,9 @@ install -m 644 /tmp/simplemd.desktop "${XDG_DATA_HOME:-$HOME/.local/share}/appli
 update-desktop-database "${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ```
 
-`update-desktop-database` comes from `desktop-file-utils` on many distributions. If it is unavailable, use the desktop's application registration controls. This entry advertises Markdown MIME types but does not add new MIME extension definitions. A generic text association may require choosing the executable explicitly through Open With.
+`update-desktop-database` comes from `desktop-file-utils` on many distributions. If it is unavailable, use the desktop's application registration controls. This entry registers the same Markdown types and SimpleMD links as the DEB. Choose the executable through Open With for files your desktop treats as generic text.
 
-The generator quotes the executable path and escapes reserved characters according to the [desktop-entry Exec specification](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html). It leaves `%F` outside quotes. Moving the AppImage requires regenerating the entry.
+The generator quotes the executable path and leaves `%U` outside quotes. Regenerate the entry if you move the AppImage. See the [desktop-entry Exec specification](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html).
 
 To remove this user registration, remove the `simplemd.desktop` file you created and refresh the desktop database. Package-managed registrations should be removed through the package manager.
 

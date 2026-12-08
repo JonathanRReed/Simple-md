@@ -206,6 +206,9 @@
       "allowElevation": false,
       "runAfterFinish": false
     },
+    "appImage": {
+      "executableArgs": []
+    },
     "linux": {
       "icon": "../resources/icon2.png",
       "category": "Office",
@@ -219,9 +222,6 @@
       ],
       "executableName": "simplemd-app",
       "syncDesktopName": true,
-      "executableArgs": [
-        "%F"
-      ],
       "desktop": {
         "entry": {
           "Keywords": "Markdown;MDX;Editor;Notes;",
