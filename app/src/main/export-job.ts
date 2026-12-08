@@ -15,6 +15,28 @@ perfMark("export-module-loaded");
 
 export const printWaiters = new Map<number, (error?: string) => void>();
 
+// Serialized into the isolated print window after its image deadline.
+async function replacePendingPrintImages(): Promise<void> {
+  const pending = new Set([...document.querySelectorAll<HTMLImageElement>("#doc img")].filter(image =>
+    !image.hidden && (image.hasAttribute("src") || image.closest("picture")?.querySelector("source[srcset]"))));
+  for (const image of pending) void image.decode().then(() => pending.delete(image), () => {});
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  for (const image of pending) {
+    const picture = image.closest("picture");
+    const status = document.createElement("span");
+    status.className = "read-image-status";
+    status.dataset.readerImageStatus = "";
+    status.setAttribute("role", "img");
+    status.textContent = image.alt ? `Image unavailable: ${image.alt}` : "Image unavailable";
+    status.setAttribute("aria-label", status.textContent);
+    image.hidden = true;
+    image.removeAttribute("src");
+    image.removeAttribute("srcset");
+    for (const source of picture?.querySelectorAll("source") ?? []) source.removeAttribute("srcset");
+    (picture ?? image).after(status);
+  }
+}
+
 export function createExportJobs(here: string, getSettings: () => Settings, renderBlocks: typeof import("./render-client.js")["renderBlocks"], resourcePolicy?: DocumentResourcePolicy) {
   const INDEX = path.join(here, "renderer", "index.html");
   async function withPrintWindow<T>(source: ExportSource, use: (w: BrowserWindow, doc: DocPayload, settings: Settings) => Promise<T>, mode = "1"): Promise<T> {
@@ -41,7 +63,11 @@ export function createExportJobs(here: string, getSettings: () => Settings, rend
       });
       const size = paperSize(settings.paperSize, app.getSystemLocale());
       pw.webContents.send("smd:print-doc", doc, { ...settings, theme: "light", paperSize: size === "A4" ? "a4" : "letter" });
-      await ready;
+      try { await ready; }
+      catch (error) {
+        if (mode === "html" || !(error instanceof Error) || error.message !== "Error: Timed out waiting for print images to load.") throw error;
+        await pw.webContents.executeJavaScript(`(${replacePendingPrintImages.toString()})()`);
+      }
       pw.setTitle(doc.title);
       await pw.webContents.executeJavaScript(`(async () => {
         document.title = ${JSON.stringify(doc.title)};

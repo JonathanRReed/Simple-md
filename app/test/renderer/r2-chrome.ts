@@ -167,7 +167,7 @@ export async function runBatch(input: { html: string; css: string; text: string;
   pane.diskChanged({ kind: "text", text: incoming }, id); await paint();
   const banner = root.querySelector<HTMLElement>('[data-element="banner"]')!;
   const compare = [...banner.querySelectorAll("button")].find(node => node.textContent === "View incoming changes")!;
-  assert(compare && ["Reload", "Keep mine", "Save mine as…"].every(label => banner.textContent!.includes(label)), "Conflict actions missing");
+  assert(compare && ["Use disk version", "Keep mine", "Save mine as…"].every(label => banner.textContent!.includes(label)), "Conflict actions missing");
   const closeLong = showConflictComparison("local\n".repeat(200), "incoming\n".repeat(300)); await paint();
   const longPanes = document.querySelectorAll<HTMLPreElement>(".conflict-comparison pre");
   longPanes[0]!.dispatchEvent(new WheelEvent("wheel")); longPanes[0]!.scrollTop = (longPanes[0]!.scrollHeight - longPanes[0]!.clientHeight) / 2;

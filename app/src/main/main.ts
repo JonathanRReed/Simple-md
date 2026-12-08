@@ -47,6 +47,7 @@ import {
   ipcMain,
   nativeImage,
   nativeTheme,
+  powerMonitor,
   screen,
   session,
   shell,
@@ -66,6 +67,8 @@ import type {
 import { ENCODING_NOTICE, isMarkdown, readDocument, readDocumentSync, saveImageNextTo, unchangedSince } from "./files.js";
 import { DocumentQueue, openPreparedDocument, quitAfterSettle, settleDocument, saveChangesPrompt, canOpenWindow, settleAllWindows as settleWindows, releaseQuitWindows as releaseWindows, prepareQuit as cleanupForQuit } from "./lifecycle.js";
 import { writeConflictCopy } from "./conflict-copy.js";
+import { RecoveryJournal } from "./recovery-journal.js";
+import { DocumentDeadlineError, documentDeadline } from "./document-deadline.js";
 import { captureExportSource, checkExportDestination, saveDocumentExport, suggestExportName, writeExportAtomic, type ExportSource } from "./export-write.js";
 import { perfMark } from "./perf.js";
 import { abandonStream, adoptStream, blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, releaseStream, renderBlocks, renderFragment } from "./render-client.js";
@@ -103,7 +106,19 @@ let tray: Tray | undefined;
 const cliWaiters = new DocumentWaiters();
 let cliServer: Awaited<ReturnType<typeof startOptionalCliServer>> | undefined;
 let cliStartup: Promise<void> | undefined;
-const registry = new DocumentRegistry(id => { cliWaiters.closed(id); releaseStream(id); releaseDocumentDelta(id); }, releaseRender);
+let recoveryWarning = false;
+const recovery = new RecoveryJournal(app.getPath("userData"), error => {
+  console.error("simplemd: could not update recovery", error);
+  if (recoveryWarning || !app.isReady() || quitting) return;
+  recoveryWarning = true;
+  void dialog.showMessageBox({ type: "error", message: "SimpleMD could not update crash recovery.", detail: "Save your changes to protect your current text." });
+});
+const registry = new DocumentRegistry(id => {
+  if (!quitting) recovery.update(id, undefined);
+  cliWaiters.closed(id); releaseStream(id); releaseDocumentDelta(id);
+}, releaseRender);
+const updateRecovery = (doc: DocumentSession) => recovery.update(doc.documentId,
+  doc.text !== (doc.diskText ?? "") ? { text: doc.text, name: doc.name } : undefined);
 const documents = new DocumentQueue();
 const closedTabs = new ClosedTabs();
 const history = new OpenHistory(path.join(app.getPath("userData"), "opened-files.json"));
@@ -114,6 +129,12 @@ interface WindowContext {
   paneModes: Map<ReturnType<typeof makePaneId>, import("../shared/types.js").ViewMode>;
   mainPane: { paneId: ReturnType<typeof makePaneId>; documentId: DocumentId };
   rendererReady: boolean;
+  needsRestore?: boolean;
+  rendererGeneration?: number;
+  lastRendererReload?: number;
+  rendererPrompt?: boolean;
+  closingTabs?: Set<DocumentId>;
+  transitions?: number;
   /** Restored tabs the window has not been sent. Main answers for them until each is first shown. */
   dormant: Set<DocumentId>;
   quickly?: import("./open-quickly.js").QuicklySearch;
@@ -181,7 +202,7 @@ let updateQuitting = false;
 let settingsWindow: ReturnType<typeof createSettingsWindow> | undefined;
 
 function sendTo(host: WindowContext, channel: string, ...args: unknown[]): void {
-  if (host.win && !host.win.isDestroyed()) host.win.webContents.send(channel, ...args);
+  if (host.win && !host.win.isDestroyed() && !host.win.webContents.isCrashed()) host.win.webContents.send(channel, ...args);
 }
 const send = (channel: string, ...args: unknown[]) => sendTo(context(), channel, ...args);
 
@@ -366,6 +387,28 @@ function createWindow(host: WindowContext): BrowserWindow {
     // Events can be lost, and some volumes send none. Coming back to the app looks at every open file again.
     registry.revalidate();
   });
+  w.webContents.on("render-process-gone", () => {
+    if (quitting || w.isDestroyed()) return;
+    host.rendererReady = false;
+    host.needsRestore = true;
+    host.rendererGeneration = (host.rendererGeneration ?? 0) + 1;
+    for (const id of host.layout.state.tabs) {
+      const doc = registry.get(id);
+      if (doc?.interruptReload()) updateRecovery(doc);
+    }
+    flushWaiters.clear(w.webContents.id);
+    void recovery.flush();
+    const now = Date.now();
+    if (!host.lastRendererReload || now - host.lastRendererReload >= 60_000) {
+      host.lastRendererReload = now;
+      void reloadDocumentWindow(host);
+    } else {
+      void showRendererProblem(host, true);
+    }
+  });
+  w.on("unresponsive", () => {
+    if (host.rendererReady && !host.transitions && !host.quitFrozen && !quitting) void showRendererProblem(host, false);
+  });
   w.on("blur", () => trace("win-blur"));
   w.on("hide", () => { host.quickly?.close(); host.quickly = undefined; host.quicklyGeneration = (host.quicklyGeneration ?? 0) + 1; trace("win-hide"); if (!quitting) followVisible(host); });
   w.on("show", () => { trace("win-show"); if (!quitting) followVisible(host); });
@@ -377,7 +420,7 @@ function createWindow(host: WindowContext): BrowserWindow {
     if (quitting) return;
     e.preventDefault();
     if (host.quitFrozen) return;
-    void documents.run(() => closeDocumentWindow(host));
+    void closeDocumentWindow(host).catch(error => showOperationError(host, "Couldn’t close the window.", error));
   });
   const webContentsId = w.webContents.id;
   w.on("closed", () => {
@@ -426,7 +469,13 @@ async function closeTab(id = currentSession().documentId, host = context(), pinn
     return true;
   }
   const doc = registry.get(id);
-  if (!doc || !(await transition(() => settle(doc, host), host))) return false;
+  if (!doc || host.quitFrozen) return false;
+  const closing = host.closingTabs ??= new Set();
+  if (closing.has(id)) return false;
+  closing.add(id);
+  try {
+    if (!(await transition(() => settle(doc, host), host)) || !host.layout.has(id)) return false;
+  } finally { closing.delete(id); }
   if (pinned === "forget" && host.layout.isPinned(id)) pinTab(id, false, host);
   closedTabs.add(doc.displayPath);
   host.dormant.delete(id);
@@ -459,27 +508,33 @@ function finishClosedWindow(host: WindowContext): void {
 const flushWaiters = new FlushWaiters();
 let flushSeq = 0;
 
-function requestFlush(doc = currentSession(), host = context()): Promise<FlushResult | null> {
+function sessionBuffer(doc: DocumentSession): FlushResult {
+  const dirty = doc.text !== (doc.diskText ?? "");
+  const incoming = doc.diskChange;
+  return { documentId: doc.documentId, revisionId: doc.revisionId, text: doc.text, dirty,
+    conflict: doc.conflict && (dirty || incoming?.kind !== "text" || !!incoming.message), unavailable: !!doc.unavailableReason };
+}
+
+function requestFlush(doc = currentSession(), host = context(), timeout = 1500): Promise<FlushResult | null> {
   return new Promise((resolve) => {
-    if (!doc || !host.rendererReady || host.win.isDestroyed()) return resolve(null);
-    // A dormant pin holds no renderer edits. A clean encoding-read-only buffer may exceed the IPC edit limit after decoding.
-    const unavailable = !!doc.unavailableReason;
-    const cleanReadOnly = doc.encoding === "unsupported" && !doc.dirty && !doc.conflict && !unavailable && doc.text === doc.diskText;
-    if (host.dormant.has(doc.documentId) || cleanReadOnly) return resolve({
-      documentId: doc.documentId, revisionId: doc.revisionId, text: doc.text, dirty: unavailable, conflict: unavailable, unavailable,
-    });
+    if (!doc || host.win.isDestroyed()) return resolve(null);
+    if (host.needsRestore || host.dormant.has(doc.documentId)) return resolve(sessionBuffer(doc));
+    if (!host.rendererReady) return resolve(null);
+    // A clean encoding-read-only buffer may exceed the IPC edit limit after decoding.
+    if (doc.encoding === "unsupported" && !doc.dirty && !doc.conflict) return resolve(sessionBuffer(doc));
     const id = makeRequestId(++flushSeq);
     const windowId = host.win.webContents.id;
     const timer = setTimeout(() => {
       flushWaiters.delete(windowId, id);
       resolve(null);
-    }, 1500);
+    }, timeout);
     flushWaiters.set(windowId, id, (r) => {
       clearTimeout(timer);
       flushWaiters.delete(windowId, id);
+      if (!r && host.needsRestore) return resolve(sessionBuffer(doc));
       if (r?.documentId !== doc.documentId || !doc.isCurrent(r.revisionId) || !doc.edit(r.text, r.revisionId)) return resolve(null);
-      if (r.conflict) doc.conflict = true;
-      resolve(r);
+      const buffer = sessionBuffer(doc);
+      resolve({ ...buffer, conflict: buffer.conflict || !doc.conflict && r.conflict });
     });
     sendTo(host, "smd:flush-request", id, doc.documentId);
   });
@@ -487,47 +542,243 @@ function requestFlush(doc = currentSession(), host = context()): Promise<FlushRe
 
 /** Saves or discards pending edits before the window changes document or hides. False means the user cancelled. */
 async function transition<T>(operation: () => Promise<T>, host = context()): Promise<T> {
-  sendTo(host, "smd:transition", true);
+  host.transitions = (host.transitions ?? 0) + 1;
+  if (host.transitions === 1) sendTo(host, "smd:transition", true);
   try {
     return await operation();
   } finally {
-    if (!host.quitFrozen) sendTo(host, "smd:transition", false);
+    if (--host.transitions === 0 && !host.quitFrozen) sendTo(host, "smd:transition", false);
   }
 }
 
+function revealDocument(doc: DocumentSession, host: WindowContext): void {
+  if (host.win.isDestroyed()) return;
+  if (host.layout.has(doc.documentId) && host.layout.active?.documentId !== doc.documentId) {
+    host.layout.activate(doc.documentId);
+    syncLayout(host);
+  }
+  reveal(host);
+}
+
+function operationDetail(error: unknown): string {
+  if (error instanceof Error && "code" in error) {
+    if (["EACCES", "EPERM", "EROFS"].includes(String(error.code))) return "You don’t have permission to write to this location.";
+    if (error.code === "ENOSPC") return "This volume is out of space.";
+    if (error.code === "ENOENT") return "The file or folder is missing.";
+    if (error.code === "EIO") return "The volume could not complete the operation.";
+  }
+  if (error instanceof DocumentDeadlineError || error instanceof Error && /^(This file has other hard links|This file is locked|This folder is not writable|Choose a different file|The print preview|The print renderer)/.test(error.message)) return error.message;
+  console.error("simplemd: operation failed", error);
+  return "SimpleMD could not complete the operation. Try again.";
+}
+
+async function showOperationError(host: WindowContext, message: string, error: unknown): Promise<void> {
+  if (host.win.isDestroyed()) return;
+  await dialog.showMessageBox(host.win, { type: "error", message, detail: operationDetail(error) });
+}
+
+async function saveDocumentCopy(doc: DocumentSession, host: WindowContext, text = doc.text, useLocalFolder = false): Promise<string | null> {
+  const ext = path.extname(doc.name) || ".md";
+  const name = path.basename(doc.name, path.extname(doc.name));
+  const result = await dialog.showSaveDialog(host.win, {
+    defaultPath: path.join(!useLocalFolder && !stalledDocuments.has(doc) && doc.path ? path.dirname(doc.path) : app.getPath("documents"), `${name} copy${ext}`),
+    buttonLabel: "Save copy",
+  });
+  if (result.canceled || !result.filePath) return null;
+  const target = result.filePath;
+  const abort = new AbortController();
+  try {
+    await documentDeadline(writeConflictCopy(doc.path, target, text, abort.signal), abort);
+    return path.basename(target);
+  } catch (error) {
+    await showOperationError(host, `Couldn’t save “${path.basename(target)}”.`, error);
+    return null;
+  }
+}
+
+async function restoreDocumentWindow(host: WindowContext): Promise<void> {
+  const restored = new Set<DocumentId>();
+  const generation = host.rendererGeneration;
+  const live = () => host.needsRestore && host.rendererReady && !host.win.isDestroyed() && generation === host.rendererGeneration;
+  while (live()) {
+    const id = host.layout.state.tabs.find(id => !restored.has(id));
+    if (id === undefined) break;
+    restored.add(id);
+    const doc = registry.get(id);
+    if (!doc) continue;
+    const pane = host.layout.state.panes.find(pane => pane.documentId === id);
+    if (!pane) {
+      host.dormant.add(id);
+      sendTo(host, "smd:doc", {
+        dormant: true, documentId: id, revisionId: doc.revisionId, paneId: host.mainPane.paneId,
+        path: doc.path, logicalPath: doc.logicalPath, name: doc.name, text: "", dirty: doc.dirty,
+        blocks: [], title: doc.name, intent: doc.intent, baseUrl: doc.baseUrl, readOnlyReason: doc.readOnlyReason,
+      } satisfies DocPayload);
+    } else {
+      host.dormant.delete(id);
+      const mode = host.paneModes.get(pane.paneId);
+      const payload = await payloadFor(doc, false, doc.text, mode === "read" ? "read" : "edit", host);
+      if (!host.layout.has(id) || !live()) continue;
+      sendTo(host, "smd:doc", { ...payload, paneId: pane.paneId, initialMode: mode === "read" ? undefined : mode });
+    }
+    const incoming = doc.diskChange;
+    if (incoming) sendTo(host, "smd:disk-changed", incoming, id);
+  }
+  if (!live()) return;
+  sendTo(host, "smd:transition", !!host.quitFrozen || !!host.transitions);
+  syncLayout(host);
+  host.needsRestore = false;
+}
+
+async function offerCrashRecovery(host: WindowContext): Promise<void> {
+  const drafts = await recovery.readPrevious();
+  if (!drafts.length || quitting || host.win.isDestroyed()) return;
+  const { response } = await dialog.showMessageBox(host.win, {
+    type: "warning", message: drafts.length === 1 ? "Recover an unsaved note?" : `Recover ${drafts.length} unsaved notes?`,
+    detail: "Recovered text opens in a new unsaved note.", buttons: ["Recover", "Discard"], defaultId: 0, cancelId: 1,
+  });
+  if (response === 0) {
+    if (host.win.isDestroyed() || quitting || host.quitFrozen) return;
+    await host.loaded;
+    for (const draft of drafts) {
+      const doc = registry.create(null, draft.text, "edit");
+      doc.displayName = draft.name;
+      doc.dirty = true;
+      host.layout.add(doc.documentId);
+      updateRecovery(doc);
+      sendTo(host, "smd:doc", {
+        documentId: doc.documentId, revisionId: doc.revisionId, paneId: host.mainPane.paneId, path: null,
+        name: doc.name, title: doc.name, text: doc.text, savedText: "", dirty: true, intent: "edit",
+        initialMode: "source", blocks: [], baseUrl: null,
+      } satisfies DocPayload);
+    }
+    syncLayout(host);
+    if (!await recovery.flush()) return;
+  }
+  await recovery.consume(drafts);
+}
+
+async function reloadDocumentWindow(host: WindowContext): Promise<void> {
+  try { await host.win.loadFile(INDEX); }
+  catch (error) { await showOperationError(host, "Couldn’t reload the document window.", error); }
+}
+
+async function showRendererProblem(host: WindowContext, crashed: boolean): Promise<void> {
+  if (host.rendererPrompt || host.win.isDestroyed()) return;
+  host.rendererPrompt = true;
+  try {
+    const doc = currentSession(host);
+    const { response } = await dialog.showMessageBox(host.win, {
+      type: "warning",
+      message: crashed ? "The document window closed unexpectedly." : "The document window isn’t responding.",
+      detail: "SimpleMD can reload the window with the last text it received.",
+      buttons: ["Wait", "Reload window", ...(doc?.text ? ["Save a copy…"] : [])],
+      defaultId: 0, cancelId: 0,
+    });
+    if (response === 1) {
+      if (crashed) await reloadDocumentWindow(host);
+      else if (!host.win.isDestroyed()) host.win.webContents.forcefullyCrashRenderer();
+    } else if (response === 2 && doc) await saveDocumentCopy(doc, host);
+  } finally { host.rendererPrompt = false; }
+}
+
 async function settle(current = currentSession(), host = context(), preserve: "move" | "share" | false = false): Promise<boolean> {
-  await host.loaded;
   if (!current) return true;
   let discarded = false;
+  let useMainBuffer = false;
+  let saveError: unknown;
+  const ask = async (options: Electron.MessageBoxOptions) => {
+    revealDocument(current, host);
+    return (await dialog.showMessageBox(host.win, options)).response;
+  };
+  const flush = async (): Promise<FlushResult | null> => {
+    if (useMainBuffer) return sessionBuffer(current);
+    const reply = await requestFlush(current, host);
+    if (reply) return reply;
+    const response = await ask({
+      type: "warning", message: `“${current.name}” is taking too long to respond.`,
+      detail: "You can wait or use the last text SimpleMD received.",
+      buttons: ["Wait", "Use last received text", "Cancel"], defaultId: 0, cancelId: 2,
+    });
+    if (response === 1) { useMainBuffer = true; return sessionBuffer(current); }
+    if (response === 0) {
+      const retry = await requestFlush(current, host, 4000);
+      if (retry) return retry;
+      await ask({ type: "warning", message: `“${current.name}” is still busy.`, buttons: ["OK"] });
+    }
+    return null;
+  };
+  const save = async (text: string, saveAs = false, recreate = false) => {
+    try { return await saveText(text, saveAs, current.documentId, host, recreate, true); }
+    catch (error) { saveError = error; return null; }
+  };
   const settled = await settleDocument({
     documentId: current.documentId,
-    autosave: () => settings.autosave && current.firstAutosave.allowed,
+    autosave: () => settings.autosave && current.canAutosave,
     hasPath: current.path !== null,
     allowDiscard: !preserve,
-    flush: () => requestFlush(current, host),
-    save: async (text) => (await saveText(text, false, current.documentId, host)) !== null,
+    flush,
+    save: async text => !!(await save(text)),
     resolveUnavailable: async () => {
-      reveal(host);
-      const { response } = await dialog.showMessageBox(host.win, {
-        type: "warning",
-        message: `“${current.name}” has not been saved.`,
+      const response = await ask({
+        type: "warning", message: `“${current.name}” has not been saved.`,
         detail: `${current.unavailableReason} Save your text before closing, or discard it.`,
-        buttons: ["Recreate file", "Save As…", "Discard", "Cancel"],
-        defaultId: 1,
-        cancelId: 3,
+        buttons: ["Recreate file", "Save As…", ...(preserve ? [] : ["Discard"]), "Cancel"],
+        defaultId: 1, cancelId: preserve ? 2 : 3,
       });
-      if (response === 2) { discarded = true; return "discard"; }
-      if (response === 3) return "cancel";
-      return await saveText(current.text, response === 1, current.documentId, host, response === 0) ? "saved" : "cancel";
+      if (!preserve && response === 2) { discarded = true; return "discard"; }
+      if (response > 1) return "cancel";
+      if (await save(current.text, response === 1, response === 0)) return "saved";
+      if (saveError) await showOperationError(host, `Couldn’t save “${current.name}”.`, saveError);
+      return "cancel";
+    },
+    resolveConflict: async () => {
+      const text = current.text, revision = current.revisionId;
+      const incoming = current.diskChange;
+      const keep = incoming?.kind === "text" && !incoming.readOnlyReason;
+      const buttons = ["Save mine as…", ...(keep ? ["Keep mine"] : []), ...(preserve ? [] : ["Use disk version"]), "Cancel"];
+      const response = await ask({
+        type: "warning", message: `“${current.name}” changed on disk.`,
+        detail: "Choose which version to keep.", buttons, defaultId: 0, cancelId: buttons.length - 1,
+      });
+      if (!current.isCurrent(revision) || current.diskChange?.kind !== incoming?.kind) return "cancel";
+      switch (buttons[response]) {
+        case "Save mine as…":
+          if (preserve) return await save(text, true) ? "saved" : "cancel";
+          if (await saveDocumentCopy(current, host, text)) { discarded = true; return "copy"; }
+          return "cancel";
+        case "Keep mine":
+          if (incoming?.kind !== "text") return "cancel";
+          try {
+            if (await runDocumentIo(current, signal => current.acceptDisk(incoming.text, false, undefined, signal)) && await save(text)) {
+              useMainBuffer = true;
+              return "saved";
+            }
+          } catch (error) { saveError = error; }
+          await showOperationError(host, `Couldn’t save “${current.name}”.`, saveError);
+          return "cancel";
+        case "Use disk version": discarded = true; return "disk";
+        default: return "cancel";
+      }
+    },
+    resolveSaveFailure: async () => {
+      if (!saveError) return "cancel";
+      const response = await ask({
+        type: "warning", message: `Couldn’t save “${current.name}”.`,
+        detail: operationDetail(saveError), buttons: ["Save a copy…", "Cancel"], defaultId: 0, cancelId: 1,
+      });
+      if (response !== 0 || !await saveDocumentCopy(current, host, current.text, true)) return "cancel";
+      discarded = true;
+      return "copy";
     },
     choose: async () => {
-      reveal(host);
-      const { response } = await dialog.showMessageBox(host.win, saveChangesPrompt(current.name, preserve));
+      const response = await ask(saveChangesPrompt(current.name, preserve));
       if (preserve) return response === 0 ? "save" : "cancel";
       discarded = response === 1;
       return response === 0 ? "save" : response === 1 ? "discard" : "cancel";
     },
   });
+  if (!settled && saveError && preserve) await showOperationError(host, `Couldn’t save “${current.name}”.`, saveError);
   if (settled && discarded && !host.quitFrozen) cliWaiters.closed(current.documentId);
   return settled;
 }
@@ -649,7 +900,7 @@ async function finishPinRestore(opened: readonly string[]): Promise<void> {
   for (const file of opened) addRecent(file);
 }
 
-async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.text, intent = doc.intent, host = context(), early?: Promise<DiskRender>, ownsFile?: () => boolean): Promise<DocPayload> {
+async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.text, intent = doc.intent, host = context(), early?: Promise<DiskRender>, ownsFile?: () => boolean): Promise<DocPayload & { autosaveHeld?: boolean }> {
   const file = doc.path;
   const readOnlyReason = doc.readOnlyReason;
   let stream: number | undefined;
@@ -676,6 +927,7 @@ async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.tex
   return {
     documentId: doc.documentId,
     firstAutosaveAllowed: doc.firstAutosave.allowed,
+    autosaveHeld: doc.autosaveHeld || undefined,
     savedText: doc.dirty ? doc.diskText ?? "" : undefined,
     dirty: doc.dirty,
     revisionId: doc.revisionId,
@@ -705,7 +957,27 @@ function updateTitle(host = context()): void {
 }
 
 function watch(doc: DocumentSession, host = context()): void {
-  doc.watch(change => sendTo(host, "smd:disk-changed", change, doc.documentId));
+  doc.onExternalPathChanged = (previous, previousDisplay) => {
+    const owner = [...windows.values()].find(candidate => candidate.layout.has(doc.documentId)) ?? host;
+    const next = doc.path!;
+    if (doc.logicalPath) pinTargets.set(doc.logicalPath, next);
+    else {
+      moveRecentDocument(recentOS, process.platform, previousDisplay, next);
+      applySettings({
+        recents: settings.recents.map(file => file === previousDisplay ? next : file),
+        pinnedPaths: settings.pinnedPaths.map(file => pinTarget(file) === previous ? next : file),
+      });
+    }
+    sendTo(owner, "smd:saved", {
+      moved: true, documentId: doc.documentId, revisionId: doc.revisionId, text: doc.diskText ?? "",
+      path: next, logicalPath: doc.logicalPath, name: doc.name, baseUrl: doc.baseUrl!,
+    } satisfies SaveResult);
+    syncLayout(owner);
+  };
+  doc.watch(change => {
+    const owner = [...windows.values()].find(candidate => candidate.layout.has(doc.documentId)) ?? host;
+    sendTo(owner, "smd:disk-changed", change, doc.documentId);
+  });
 }
 
 const documentWaiters = new Map<string, Set<() => void>>();
@@ -881,9 +1153,25 @@ function openDialog(): Promise<boolean> {
   });
 }
 
-async function saveText(text: string, forceDialog: boolean, documentId: DocumentId, host = context(), recreate = false): Promise<SaveResult | null> {
+const stalledDocuments = new WeakSet<DocumentSession>();
+async function runDocumentIo<T>(doc: DocumentSession, use: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  if (stalledDocuments.has(doc)) throw new DocumentDeadlineError();
+  const abort = new AbortController();
+  const pending = use(abort.signal);
+  try { return await documentDeadline(pending, abort); }
+  catch (error) {
+    if (abort.signal.aborted) {
+      stalledDocuments.add(doc);
+      const resolved = () => stalledDocuments.delete(doc);
+      void pending.then(resolved, resolved);
+    }
+    throw error;
+  }
+}
+
+async function saveText(text: string, forceDialog: boolean, documentId: DocumentId, host = context(), recreate = false, reportToCaller = false): Promise<SaveResult | null> {
   const doc = registry.get(documentId);
-  if (!doc || doc.text !== text || doc.readOnlyReason || (doc.conflict && !forceDialog && !recreate)) return null;
+  if (!doc || doc.text !== text || doc.encoding === "unsupported" || (doc.conflict && !forceDialog && !recreate)) return null;
   const revisionId = doc.revisionId;
   let target = doc.path ?? (!forceDialog ? doc.draftPath : undefined);
   if (!target || forceDialog) {
@@ -898,16 +1186,19 @@ async function saveText(text: string, forceDialog: boolean, documentId: Document
   const pin = host.layout.isPinned(documentId) ? storedPin(doc) : undefined;
   const moved = target !== previousPath;
   try {
-    const result = await doc.save(target, revisionId, forceDialog, recreate);
+    if (doc.readOnlyReason && target === doc.path) throw new Error(doc.readOnlyReason);
+    const result = await runDocumentIo(doc, signal => doc.save(target, revisionId, forceDialog, recreate, signal));
     if (!result) return null;
+    updateRecovery(doc);
     if (moved && pin) applySettings({ pinnedPaths: settings.pinnedPaths.map(file => file === pin ? target : file) });
     if (moved) addRecent(target);
     if (moved) syncLayout(host);
     updateTitle(host);
-    sendTo(host, "smd:saved", result);
+    sendTo(host, "smd:saved", { ...result, resolvesConflict: !doc.conflict });
     return result;
   } catch (err) {
-    void dialog.showMessageBox(host.win, { type: "error", message: `Couldn’t save “${path.basename(target)}”.`, detail: String(err) });
+    if (reportToCaller) throw err;
+    await showOperationError(host, `Couldn’t save “${path.basename(target)}”.`, err);
     return null;
   }
 }
@@ -1022,7 +1313,9 @@ function releaseQuitWindows(): void {
 
 function settleAllWindows(): Promise<boolean> {
   return settleWindows(windows.values(), (host, value) => sendTo(host, "smd:transition", value), host => windowScope.run(host, async () => {
-    for (const id of host.layout.state.tabs) if (!(await settle(registry.get(id)!, host))) return false;
+    for (const id of [...host.layout.state.tabs]) {
+      if (!(await settle(registry.get(id)!, host))) { trace(`quit-cancelled document=${id}`); return false; }
+    }
     return true;
   }));
 }
@@ -1074,7 +1367,7 @@ function runCommand(cmd: Command, target = context().layout.active?.documentId):
     case "toggle-tab-sidebar": applySettings(sidebarToggle(settings)); return;
     case "close-tab": {
       const host = context();
-      if (host.layout.state.tabs.length && target !== undefined) void documents.run(() => closeTab(target, host));
+      if (host.layout.state.tabs.length && target !== undefined) void closeTab(target, host).catch(error => showOperationError(host, "Couldn’t close the tab.", error));
       else finishClosedWindow(host);
       return;
     }
@@ -1151,8 +1444,23 @@ async function printDoc(source: ExportSource): Promise<void> {
   const jobs = await getExportJobs();
   await jobs.withPrintWindow(
     source,
-    (pw, _doc, settings) => new Promise<void>((resolve, reject) => pw.webContents.print({ printBackground: true, pageSize: paperSize(settings.paperSize, app.getSystemLocale()) }, (ok, reason) => ok ? resolve() : reject(new Error(reason || "Printing was cancelled.")))),
+    (pw, _doc, settings) => new Promise<void>((resolve, reject) => pw.webContents.print({ printBackground: true, pageSize: paperSize(settings.paperSize, app.getSystemLocale()) }, (ok, reason) =>
+      ok || /cancel/i.test(reason) ? resolve() : reject(new Error(reason || "Printing failed.")))),
   );
+}
+
+async function runExport(host: WindowContext, message: string, operation: () => Promise<void>): Promise<void> {
+  for (;;) {
+    try { await operation(); return; }
+    catch (error) {
+      if (host.win.isDestroyed() || quitting) return;
+      const { response } = await dialog.showMessageBox(host.win, {
+        type: "error", message, detail: operationDetail(error),
+        buttons: ["Try Again", "Cancel"], defaultId: 0, cancelId: 1,
+      });
+      if (response !== 0) return;
+    }
+  }
 }
 
 function actualLoginItem(): boolean {
@@ -1277,7 +1585,7 @@ function registerIpc(): void {
     const ownsTab = () => host.dormant.has(doc.documentId) && host.layout.has(doc.documentId) && registry.get(doc.documentId) === doc;
     while (ownsTab()) {
       const file = doc.path;
-      try { return await payloadFor(doc, true, doc.text, doc.intent, host, undefined, () => ownsTab() && doc.path === file); }
+      try { return await payloadFor(doc, !doc.dirty && !doc.conflict, doc.text, doc.intent, host, undefined, () => ownsTab() && doc.path === file); }
       catch (error) {
         // Save As can change the path during Wake. Restart only while this window still owns the pin.
         if (doc.path === file) throw error;
@@ -1285,7 +1593,7 @@ function registerIpc(): void {
     }
     throw new Error("This document has been replaced.");
   });
-  handle("smd:close-tab", id => { const host = context(); const doc = ipcSession(id); return documents.run(() => closeTab(doc.documentId, host)); });
+  handle("smd:close-tab", id => { const host = context(); const doc = ipcSession(id); return closeTab(doc.documentId, host); });
   handle("smd:tab-context-menu", async id => {
     const host = context();
     const doc = ipcSession(id);
@@ -1310,8 +1618,10 @@ function registerIpc(): void {
   });
   handle("smd:ready", () => {
     trace("renderer-ready");
-    sendTo(context(), "smd:performance-tracing", testProfile && process.env.SMD_PERF === "1");
-    context().rendererReady = true;
+    const host = context();
+    sendTo(host, "smd:performance-tracing", testProfile && process.env.SMD_PERF === "1");
+    host.rendererReady = true;
+    if (host.needsRestore) void restoreDocumentWindow(host).catch(error => showOperationError(host, "Couldn’t restore the document window.", error));
     // A document that is already prepared is sent as soon as the window counts as loaded, which is
     // before this reply leaves. The settings go ahead of it, so its pane opens in the saved mode.
     sendTo(context(), "smd:settings", settings);
@@ -1359,7 +1669,8 @@ function registerIpc(): void {
   on("smd:edit", (e, text: unknown, id: unknown, revision: unknown) => {
     if (!mainSender(e) || !isDocumentId(id) || !context().layout.has(id) || !isDocumentText(text) || !isRevisionId(revision)) return;
     const owner = context().layout.state.panes.find(pane => pane.documentId === id);
-    ipcSession(id).edit(text, revision, !!owner && context().paneModes.get(owner.paneId) === "read");
+    const doc = ipcSession(id);
+    if (doc.edit(text, revision, !!owner && context().paneModes.get(owner.paneId) === "read")) updateRecovery(doc);
   });
   handle("smd:next-blocks", (stream, id) => {
     const doc = ipcSession(id);
@@ -1397,15 +1708,18 @@ function registerIpc(): void {
     const text = ipcText(value);
     if (typeof forceDialog !== "boolean" || typeof recreate !== "boolean") throw new TypeError("Expected save option.");
     const documentId = ipcDocument(id);
-    return documents.run(() => saveText(text, forceDialog, documentId, context(), recreate));
+    return saveText(text, forceDialog, documentId, context(), recreate, true)
+      .catch(error => { throw new Error(operationDetail(error), { cause: error }); });
   });
-  handle("smd:accept-disk", (value, id, automatic, revision) => {
-    const documentId = ipcDocument(id);
-    if (isRequestId(value) && isRevisionId(revision)) {
-      return documents.run(() => ipcSession(documentId).acceptDisk(value, automatic === true, revision));
-    }
-    const text = ipcText(value);
-    return documents.run(() => ipcSession(documentId).acceptDisk(text, automatic === true));
+  handle("smd:accept-disk", async (value, id, automatic, revision) => {
+    const doc = ipcSession(id);
+    const expected = isRevisionId(revision) ? revision : undefined;
+    const change = isRequestId(value) && expected !== undefined ? value : ipcText(value);
+    try {
+      const accepted = await runDocumentIo(doc, signal => doc.acceptDisk(change, automatic === true, expected, signal));
+      if (accepted) updateRecovery(doc);
+      return accepted;
+    } catch (error) { throw new Error(operationDetail(error), { cause: error }); }
   });
   handle("smd:changes", async (id, revision) => {
     const doc = ipcSession(id);
@@ -1533,19 +1847,9 @@ function registerIpc(): void {
   });
   handle("smd:open-dialog", openDialog);
   handle("smd:save-copy", (value, id) => {
-    const doc = ipcSession(id), text = ipcText(value), host = context();
+    const doc = ipcSession(id), text = ipcText(value);
     if (text !== doc.text) throw new Error("Stale document text.");
-    return documents.run(async () => {
-      const ext = path.extname(doc.name) || ".md";
-      const name = doc.name.slice(0, doc.name.length - path.extname(doc.name).length);
-      const result = await dialog.showSaveDialog(host.win, {
-        defaultPath: path.join(doc.path ? path.dirname(doc.path) : app.getPath("documents"), `${name} copy${ext}`),
-        buttonLabel: "Save copy",
-      });
-      if (result.canceled || !result.filePath) return null;
-      await writeConflictCopy(doc.path, result.filePath, text);
-      return path.basename(result.filePath);
-    });
+    return saveDocumentCopy(doc, context(), text);
   });
   handle("smd:open-path", async (p, intent, id, inPlace, alias) => {
     const documentId = inPlace === true ? ipcDocument(id) : undefined;
@@ -1615,16 +1919,17 @@ function registerIpc(): void {
       void app.getFileIcon(file, { size: "small" }).then(icon => {
         if (event.sender.isDestroyed() || !doc.isCurrent(revisionId)) return;
         event.sender.startDrag({ file: exports.take(token, doc.documentId, revisionId), icon });
-      }).catch(error => console.warn("simplemd: could not start export drag", error));
-    } catch (error) { console.warn("simplemd: drag export unavailable", error); }
+      }).catch(error => showOperationError(context(), "Couldn’t drag the exported file.", error));
+    } catch (error) { void showOperationError(context(), "Couldn’t drag the exported file.", error); }
   });
   for (const format of ["pdf", "html"] as const) handle(`smd:export-${format}`, (value, id) => {
-    const source = captureExportSource(ipcSession(id), ipcText(value));
-    return documents.run(() => saveExport(source, format));
+    const host = context(), doc = ipcSession(id);
+    return runExport(host, `Couldn’t export “${doc.name}” as ${format.toUpperCase()}.`, () =>
+      saveExport(captureExportSource(doc, ipcText(value)), format));
   });
   handle("smd:print", (value, id) => {
-    const source = captureExportSource(ipcSession(id), ipcText(value));
-    return documents.run(() => printDoc(source));
+    const host = context(), doc = ipcSession(id);
+    return runExport(host, `Couldn’t print “${doc.name}”.`, () => printDoc(captureExportSource(doc, ipcText(value))));
   });
   ipcMain.on("smd:print-ready", (e, error: unknown) => {
     if (e.senderFrame === e.sender.mainFrame) exportModule?.printWaiters.get(e.sender.id)?.(typeof error === "string" ? error : undefined);
@@ -1754,7 +2059,7 @@ async function prepareQuit(): Promise<void> {
     disposeExports: async () => { await dragExports?.dispose(); },
     closeWaiters: () => cliWaiters.closeAll(),
     transport: () => cliServer,
-    disposeRenderer,
+    disposeRenderer: async () => { await disposeRenderer(); await recovery.close(); },
     finish() {
       quitting = true;
       trace("quit-worker-stopped");
@@ -1811,13 +2116,13 @@ if (!app.requestSingleInstanceLock()) {
     if (quitting) return;
     e.preventDefault();
     if (quitRequest || updateQuitting) return;
-    quitRequest = documents.run(() => quitAfterSettle({
+    quitRequest = quitAfterSettle({
       settle: settleAllWindows,
       cleanup: prepareQuit,
       cancel: releaseQuitWindows,
       exit: () => app.exit(0),
-    })).finally(() => { quitRequest = undefined; });
-    void quitRequest.catch((err) => console.error("simple-md: could not quit", err));
+    }).finally(() => { quitRequest = undefined; });
+    void quitRequest.catch(error => showOperationError(context(), "Couldn’t quit SimpleMD.", error));
   });
   app.on("will-quit", () => {
     cliServer?.close();
@@ -1832,6 +2137,9 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(async () => {
     trace("app-ready");
+    const recheckFiles = () => { if (!quitting) registry.revalidate(true); };
+    powerMonitor.on("resume", recheckFiles);
+    powerMonitor.on("unlock-screen", recheckFiles);
     nativeTheme.themeSource = settings.theme;
     session.defaultSession.setSpellCheckerEnabled(settings.spellcheck);
     hardenSession();
@@ -1886,15 +2194,17 @@ if (!app.requestSingleInstanceLock()) {
     trace("tray-ready");
     cliReady = true;
     if (pendingUrl) await openUrl(pendingUrl);
+    if (process.env.SMD_DRIVE === undefined) void offerCrashRecovery(context()).catch(error =>
+      showOperationError(context(), "Couldn’t open crash recovery.", error));
     // File and URL opens have painted. Blank and background launches wait for the renderer,
     // then yield an idle tick. CLI imports and runtime probes never gate the first window.
     void context().loaded.then(scheduleCliServer);
     if (app.isPackaged) void context().loaded.then(async () => {
       const { createUpdater } = await import("./updater.js");
       if (quitting) return;
-      updates = createUpdater(() => settings.autoUpdate, () => documents.run(settleAllWindows), releaseQuitWindows, refreshMenus, async () => {
+      updates = createUpdater(() => settings.autoUpdate, settleAllWindows, releaseQuitWindows, refreshMenus, async () => {
         updateQuitting = true;
-        try { await documents.run(prepareQuit); }
+        try { await prepareQuit(); }
         catch (error) { updateQuitting = false; throw error; }
       });
       void updates.check();

@@ -184,3 +184,21 @@ test("Share and Move name the action and offer only Save and Cancel", async () =
   expect(saveChangesPrompt("note.md", "share")).toMatchObject({ message: "Save “note.md” before sharing?", buttons: ["Save", "Cancel"], cancelId: 1 });
   expect(saveChangesPrompt("note.md").buttons).toEqual(["Save", "Don't Save", "Cancel"]);
 });
+
+test("close reveals a conflict and accepts an explicit disk choice", async () => {
+  let asked = false;
+  const a = {
+    ...actions([{ ...dirty, conflict: true }, { ...dirty, conflict: true }]),
+    resolveConflict: async () => { asked = true; return "disk" as const; },
+  };
+  expect(await settleDocument(a)).toBe(true);
+  expect(asked).toBe(true);
+});
+
+test("close skips the save prompt for an untouched unavailable file", async () => {
+  const a = {
+    ...actions([{ ...dirty, dirty: false, conflict: true, unavailable: true }]),
+    resolveUnavailable: async () => { throw new Error("Unexpected prompt"); },
+  };
+  expect(await settleDocument(a)).toBe(true);
+});

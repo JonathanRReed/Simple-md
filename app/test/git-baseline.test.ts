@@ -184,7 +184,7 @@ test("a tracked file's HEAD version costs one Git process, from any folder of th
     expect(await readGitBaseline(file)).toEqual({ available: true, text: "Nested\r\n" });
     expect(await readGitBaseline(top)).toEqual({ available: true, text: "Top" });
     expect(await readGitBaseline(link)).toEqual({ available: true, text: "Nested\r\n" });
-    expect(run).toHaveBeenCalledTimes(3);
+    expect(run).toHaveBeenCalledTimes(2);
     for (const call of run.mock.calls) expect(call[0]![0]).toBe("show");
   } finally { run.mockRestore(); }
 });
@@ -204,4 +204,22 @@ test("the single read refuses a folder outside the work tree, a file inside the 
   expect((await readGitBaseline(file)).available).toBe(false);
   await fs.writeFile(path.join(elsewhere, "note.md"), "Working tree");
   expect(await readGitBaseline(path.join(elsewhere, "note.md"))).toEqual({ available: false, reason: "This file is not in a Git repository." });
+});
+
+test("focus reuses an unchanged HEAD and a slow refresh keeps its last good text", async () => {
+  const { dir, git } = await repository();
+  const file = path.join(dir, "note.md");
+  await fs.writeFile(file, "First");
+  git("add", "."); git("commit", "-m", "first");
+  expect(await readGitBaseline(file)).toEqual({ available: true, text: "First" });
+  const run = spyOn(runner, "git");
+  try {
+    expect(await readGitBaseline(file)).toEqual({ available: true, text: "First" });
+    expect(run).toHaveBeenCalledTimes(0);
+    await fs.writeFile(file, "Second");
+    git("add", "."); git("commit", "-m", "second");
+    run.mockRejectedValueOnce(Object.assign(new Error("timed out"), { killed: true }));
+    expect(await readGitBaseline(file)).toEqual({ available: true, text: "First" });
+    expect(await readGitBaseline(file)).toEqual({ available: true, text: "Second" });
+  } finally { run.mockRestore(); }
 });

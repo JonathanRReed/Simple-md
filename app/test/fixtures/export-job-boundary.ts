@@ -1,6 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
+import vm from "node:vm";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,6 +13,8 @@ import { createRenderCore } from "../../src/shared/render-core";
 class PrintWindow extends EventEmitter {
   static last: PrintWindow;
   static snapshotHtml = "<h1>Trip notes</h1>";
+  static imageDeadline = false;
+  imageStatus: string[] = [];
   title = "SimpleMD";
   pageTitle = "SimpleMD";
   destroyed = false;
@@ -19,8 +22,21 @@ class PrintWindow extends EventEmitter {
   webContents = Object.assign(new EventEmitter(), {
     id: 1,
     setWindowOpenHandler() {},
-    send: () => printWaiters.get(1)?.(),
+    send: () => printWaiters.get(1)?.(PrintWindow.imageDeadline ? "Error: Timed out waiting for print images to load." : undefined),
     executeJavaScript: async (script: string) => {
+      if (PrintWindow.imageDeadline && script.includes("replacePendingPrintImages")) {
+        const image = (alt: string, decoded: boolean) => ({
+          alt, hidden: false, hasAttribute: () => true, closest: () => null, removeAttribute() {},
+          decode: () => decoded ? Promise.resolve() : new Promise(() => {}),
+          after: (status: { textContent: string }) => this.imageStatus.push(status.textContent),
+        });
+        await vm.runInNewContext(script, {
+          document: { querySelectorAll: () => [image("Slow chart", false), image("Ready chart", true)],
+            createElement: () => ({ dataset: {}, setAttribute() {} }) },
+          requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),
+        });
+        return;
+      }
       const title = /document\.title = ("(?:[^"\\]|\\.)*")/.exec(script)?.[1];
       if (title) this.pageTitle = JSON.parse(title);
       else return { html: PrintWindow.snapshotHtml, typography: "--reading-size: 20px", lang: "fr-CA" };
@@ -132,4 +148,17 @@ test("HTML export embeds project media using current roots", async () => {
     Date.now = now;
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+
+test("the image deadline produces a labelled placeholder and still prints the PDF", async () => {
+  const core = createRenderCore();
+  const jobs = createExportJobs("/test", () => DEFAULT_SETTINGS, (text, file, mdx) => core.renderBlocks(text, file, false, mdx));
+  PrintWindow.imageDeadline = true;
+  try {
+    const bytes = await jobs.makePdf({ path: "/notes/note.md", name: "note.md", text: "# Trip notes" });
+    expect(bytes.toString()).toBe("PDF boundary");
+    expect(PrintWindow.last.imageStatus).toEqual(["Image unavailable: Slow chart"]);
+    expect(PrintWindow.last.destroyed).toBe(true);
+  } finally { PrintWindow.imageDeadline = false; }
 });

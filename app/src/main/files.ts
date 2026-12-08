@@ -4,6 +4,7 @@ import { syncDirectory } from "./sync-directory.js";
 import { siblingPath } from "./sibling-path.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
 import { copyMetadata, exchangeFiles, renameNoReplace } from "./file-metadata.js";
 
 export const MARKDOWN_EXT = new Set([".md", ".markdown", ".mdown", ".mkd", ".mdx", ".txt"]);
@@ -33,7 +34,40 @@ export function decodeDocument(bytes: Uint8Array): { text: string; readOnlyReaso
 
 // The 20 MB rendering gate fits below this hard read limit.
 export const MAX_DOCUMENT_BYTES = 64 * 1024 * 1024;
-export const READ_ONLY_NOTICE = "This file is locked or not writable. Read only.";
+export const READ_ONLY_NOTICE = "This file is locked or not writable.";
+export const FOLDER_READ_ONLY_NOTICE = "This folder is not writable. Use Save As to save a copy.";
+const HARD_LINK_NOTICE = "This file has other hard links. Use Save As to keep them intact.";
+
+export async function documentPermissions(file: string): Promise<string | undefined> {
+  const access = (name: string, mode: number) => fs.promises.access(name, mode).then(() => true, () => false);
+  if (!await access(file, fs.constants.W_OK)) return READ_ONLY_NOTICE;
+  if (!await access(path.dirname(file), fs.constants.W_OK | fs.constants.X_OK)) return FOLDER_READ_ONLY_NOTICE;
+}
+
+let macMounts: { expires: number; entries: Promise<{ folder: string; local: boolean }[]> } | undefined;
+export function refreshMountedVolumes(): void { macMounts = undefined; }
+
+export async function needsFilePolling(file: string): Promise<boolean> {
+  if (process.platform === "win32") return true;
+  if (process.platform === "darwin") {
+    if (!macMounts || macMounts.expires <= Date.now()) {
+      const entries = new Promise<{ folder: string; local: boolean }[]>(resolve => execFile(
+        "/sbin/mount", [], { timeout: 1000, maxBuffer: 1024 * 1024 },
+        (error, stdout) => resolve(error ? [] : stdout.split("\n").flatMap(line => {
+          const item = /^.*? on (.*) \(([^()]*)\)$/.exec(line);
+          return item ? [{ folder: item[1]!, local: item[2]!.split(", ").includes("local") }] : [];
+        }).sort((a, b) => b.folder.length - a.folder.length)),
+      ));
+      macMounts = { entries, expires: Date.now() + 30_000 };
+    }
+    const mount = (await macMounts.entries).find(({ folder }) =>
+      file === folder || file.startsWith(folder === "/" ? folder : folder + "/"));
+    return !mount?.local;
+  }
+  const stat = await fs.promises.statfs(file).catch(() => null);
+  // NFS, SMB, SSHFS/FUSE, 9P and AFS. Where the type is unknown, a visible file is polled.
+  return !stat || [0, 0x6969, 0x517b, 0xff534d42, 0xfe534d42, 0x73757245, 0x65735546, 0x01021997, 0x5346414f].includes(stat.type >>> 0);
+}
 
 export class FileChangedDuringReadError extends Error {
   constructor() { super("This file keeps changing. Try again."); }
@@ -93,9 +127,7 @@ export async function readDocument(file: string): Promise<{ text: string; readOn
   const { bytes, stat } = await readStableFile(file);
   const doc = { ...decodeDocument(bytes), signature: fileSignature(stat) };
   if (doc.readOnlyReason) return doc;
-  // macOS access(W_OK) rejects UF_IMMUTABLE and SF_IMMUTABLE, as well as permissions.
-  const writable = await fs.promises.access(file, fs.constants.W_OK).then(() => true, () => false);
-  return writable ? doc : { ...doc, readOnlyReason: READ_ONLY_NOTICE };
+  return { ...doc, readOnlyReason: await documentPermissions(file) };
 }
 
 /**
@@ -123,8 +155,11 @@ export function readDocumentSync(file: string, maxBytes: number): { text: string
   } finally { fs.closeSync(fd); }
   const doc = { ...decodeDocument(bytes), signature: fileSignature(stat), stat };
   if (doc.readOnlyReason) return doc;
-  try { fs.accessSync(file, fs.constants.W_OK); return doc; }
+  try { fs.accessSync(file, fs.constants.W_OK); }
   catch { return { ...doc, readOnlyReason: READ_ONLY_NOTICE }; }
+  try { fs.accessSync(path.dirname(file), fs.constants.W_OK | fs.constants.X_OK); }
+  catch { return { ...doc, readOnlyReason: FOLDER_READ_ONLY_NOTICE }; }
+  return doc;
 }
 
 export async function readDiskText(file: string): Promise<string | null> {
@@ -138,23 +173,30 @@ export async function readDiskText(file: string): Promise<string | null> {
   }
 }
 
-export async function writeAtomic(file: string, text: string, expectedText?: string | null): Promise<{ metadataCopyFailed: boolean }> {
+export async function writeAtomic(file: string, text: string, expectedText?: string | null,
+  options: { signature?: string; resolvedPath?: string; signal?: AbortSignal } = {},
+): Promise<{ metadataCopyFailed: boolean; signature?: string }> {
   let metadataCopyFailed = false;
   const entry = await fs.promises.lstat(file).catch((err: unknown) => {
     if (err instanceof Error && "code" in err && err.code === "ENOENT") return null;
     throw err;
   });
   const target = entry?.isSymbolicLink() ? await fs.promises.realpath(file) : file;
+  if (options.resolvedPath && target !== options.resolvedPath) throw new FileConflictError();
   const stat = entry?.isSymbolicLink() ? await fs.promises.stat(target) : entry;
+  if (stat && stat.nlink > 1) throw new Error(HARD_LINK_NOTICE);
   const tmp = siblingPath(target, ".", `.${randomUUID()}.tmp`);
   const written = Buffer.from(text, "utf8");
   let displaced = false;
   try {
     // Reject encoded/binary files even if the caller did not supply a disk revision.
-    const baseline = stat ? await readDiskText(target) : null;
+    const canSkipRead = process.platform !== "win32" && typeof expectedText === "string" &&
+      options.signature !== undefined && fileSignature(stat) === options.signature;
+    const baseline = canSkipRead ? expectedText : stat ? await readDiskText(target) : null;
     const expected = expectedText === undefined ? baseline : expectedText;
     if (expectedText !== undefined && baseline !== expectedText) throw new FileConflictError();
     const canExchange = !!stat && expected !== null && process.platform !== "win32";
+    options.signal?.throwIfAborted();
     const handle = await fs.promises.open(tmp, "wx", stat ? stat.mode & 0o7777 : 0o666);
     try {
       await handle.truncate(0);
@@ -166,6 +208,7 @@ export async function writeAtomic(file: string, text: string, expectedText?: str
     } finally {
       await handle.close();
     }
+    const staged = await fs.promises.stat(tmp);
     for (let attempt = 0; ; attempt++) {
       if (entry?.isSymbolicLink() && (await fs.promises.realpath(file)) !== target) throw new FileConflictError();
       if (!entry?.isSymbolicLink()) {
@@ -174,10 +217,12 @@ export async function writeAtomic(file: string, text: string, expectedText?: str
           throw err;
         });
         if (latest?.isSymbolicLink()) throw new FileConflictError();
+        if (latest && latest.nlink > 1) throw new Error(HARD_LINK_NOTICE);
       }
       // Exchange checks the displaced revision itself; only rename needs a
       // second read here. Unsupported exchanges also recheck before falling back.
       if (!canExchange && expectedText !== undefined && (await readDiskText(target)) !== expectedText) throw new FileConflictError();
+      options.signal?.throwIfAborted();
       try {
         if (canExchange) {
           // Even a killed helper may have completed the exchange. Until verified,
@@ -202,7 +247,7 @@ export async function writeAtomic(file: string, text: string, expectedText?: str
           if (result.exchanged) {
             const old = await fs.promises.lstat(tmp).catch(() => null);
             const bytes = old?.isFile() ? await readRegularFile(tmp, MAX_DOCUMENT_BYTES, true).catch(() => null) : null;
-            if (bytes?.equals(Buffer.from(expected, "utf8"))) {
+            if (old?.nlink === 1 && bytes?.equals(Buffer.from(expected, "utf8"))) {
               try {
                 await fs.promises.unlink(tmp);
                 displaced = false;
@@ -232,7 +277,9 @@ export async function writeAtomic(file: string, text: string, expectedText?: str
           displaced = false;
           // Unsupported volumes retain the comparison immediately before rename.
           if ((await readDiskText(target)) !== expected) throw new FileConflictError();
+          if ((await fs.promises.lstat(target)).nlink > 1) throw new Error(HARD_LINK_NOTICE);
         }
+        options.signal?.throwIfAborted();
         if (expectedText === null) {
           // Exclusive publication prevents a new draft from replacing a file that
           // appeared between the revision check and publication.
@@ -247,8 +294,11 @@ export async function writeAtomic(file: string, text: string, expectedText?: str
         await new Promise(resolve => setTimeout(resolve, 10 * 2 ** attempt));
       }
     }
+    const published = await fs.promises.stat(target).catch(() => null);
+    const signature = published && published.dev === staged.dev && published.ino === staged.ino &&
+      published.size === staged.size && published.mtimeMs === staged.mtimeMs ? fileSignature(published) : undefined;
     await syncDirectory(target);
-    return { metadataCopyFailed };
+    return { metadataCopyFailed, signature };
   } catch (err) {
     if (displaced) {
       // Do not assume that an unsuccessful helper invocation did not publish.
@@ -279,6 +329,9 @@ export interface WatchOptions {
   lead?: number;
   /** A folder watch stopped working. The caller decides when to start another. */
   failed?: (error: unknown) => void;
+  /** The already-resolved path, when the caller is watching a symlink. */
+  resolved?: string;
+  renamed?: (file: string) => void;
 }
 
 // Events carry the name as the volume stores it, which can differ from the opened path in case and Unicode form.
@@ -287,7 +340,7 @@ const foldName = (name: string) => name.normalize("NFC").toLowerCase();
 export function watchDocument(file: string, changed: () => void, delay = 80, options: WatchOptions = {}): DocumentWatcher {
   const targets = new Set([path.resolve(file)]);
   try {
-    targets.add(fs.realpathSync.native(file));
+    targets.add(options.resolved ?? fs.realpathSync.native(file));
   } catch {
     // The directory watcher also handles a file recreated after deletion.
   }
@@ -306,7 +359,8 @@ export function watchDocument(file: string, changed: () => void, delay = 80, opt
   try {
     for (const target of targets) {
       const name = foldName(path.basename(target));
-      const watcher = fs.watch(path.dirname(target), (_event, changedName) => {
+      const watcher = fs.watch(path.dirname(target), (event, changedName) => {
+        if (event === "rename" && changedName !== null) options.renamed?.(path.join(path.dirname(target), String(changedName)));
         hint();
         if (changedName !== null && foldName(String(changedName)) !== name) return;
         clearTimeout(timer);

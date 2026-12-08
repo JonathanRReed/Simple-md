@@ -90,3 +90,33 @@ test("a save whose directory sync outlasts the watcher is never reported as an e
     await until(() => texts(changes).includes("theirs"));
   } finally { hook.mockRestore(); }
 });
+
+test("a same-folder rename follows the file without making it dirty", async () => {
+  const { dir, file, doc, changes } = await fixture();
+  await doc.checked();
+  const renamed = path.join(dir, "renamed.md");
+  await fs.promises.rename(file, renamed);
+  await until(() => doc.path === renamed, 100);
+  expect(doc.dirty).toBe(false);
+  expect(changes).toEqual([]);
+});
+
+test("a retargeted symlink follows changes in the new target's folder", async () => {
+  if (process.platform === "win32") return;
+  const { dir, file, doc, changes } = await fixture();
+  const nested = path.join(dir, "nested");
+  const other = path.join(nested, "other.md");
+  const alias = path.join(dir, "alias.md");
+  await fs.promises.mkdir(nested);
+  await fs.promises.writeFile(other, "B");
+  await fs.promises.symlink(file, alias);
+  doc.logicalPath = alias;
+  doc.watch(change => changes.push(change));
+  await doc.checked();
+  await fs.promises.symlink(other, alias + ".tmp");
+  await fs.promises.rename(alias + ".tmp", alias);
+  await until(() => texts(changes).includes("B"), 100);
+  expect(doc.path).toBe(other);
+  await fs.promises.writeFile(other, "C");
+  await until(() => texts(changes).at(-1) === "C", 100);
+});
