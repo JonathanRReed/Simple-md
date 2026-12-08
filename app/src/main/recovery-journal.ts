@@ -144,12 +144,18 @@ export class RecoveryJournal {
   async close(): Promise<void> {
     this.closed = true;
     for (const entry of this.entries.values()) clearTimeout(entry.timer);
-    this.entries.clear();
-    await this.writes;
-    await this.consume([...this.stored.values()].map(file => ({ file })));
-    if ((await this.files()).length === 0) {
-      await fs.rmdir(this.directory).catch(error => { if (!["ENOENT", "ENOTEMPTY"].includes(error.code)) throw error; });
+    try {
+      await this.writes;
+      await this.consume([...this.stored.values()].map(file => ({ file })));
+      if ((await this.files()).length === 0) {
+        await fs.rmdir(this.directory).catch(error => { if (!["ENOENT", "ENOTEMPTY"].includes(error.code)) throw error; });
+      }
+    } catch (error) {
+      this.closed = false;
+      for (const entry of this.entries.values()) this.ready(entry);
+      throw error;
     }
+    this.entries.clear();
   }
 
   private prepare(): Promise<void> {

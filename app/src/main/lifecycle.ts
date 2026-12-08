@@ -1,12 +1,29 @@
 import type { DocumentId, FlushResult } from "../shared/types.js";
 
 export class DocumentQueue {
-  private tail: Promise<unknown> = Promise.resolve();
+  private tail: Promise<void> = Promise.resolve();
+  private resumePending?: () => void;
+
+  get paused(): boolean { return this.resumePending !== undefined; }
 
   run<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.tail.then(operation);
-    this.tail = result.catch(() => {});
+    this.tail = result.then(() => {}, () => {});
     return result;
+  }
+
+  /** Wait for work already queued and hold later work until resume. */
+  pause(): Promise<void> {
+    const ready = this.tail;
+    const gate = Promise.withResolvers<void>();
+    this.resumePending = gate.resolve;
+    this.tail = ready.then(() => gate.promise);
+    return ready;
+  }
+
+  resume(): void {
+    this.resumePending?.();
+    this.resumePending = undefined;
   }
 }
 
@@ -96,25 +113,31 @@ export async function settleAllWindows<T extends QuitWindow>(windows: Iterable<T
   for (const host of hosts) if (!await settle(host)) return false;
   return true;
 }
-export function canOpenWindow(windows: Iterable<QuitWindow>): boolean {
-  return ![...windows].some(host => host.quitFrozen);
-}
 export async function prepareQuit(actions: {
   starting?: Promise<void>;
+  closeRecovery(): Promise<void>;
   disposeExports(): Promise<void>;
   closeWaiters(): void;
   transport(): { drain(): Promise<void>; close(): void } | undefined;
   disposeRenderer(): Promise<void>;
   finish(): void;
+  report(error: unknown): void;
 }): Promise<void> {
   await actions.starting;
-  await actions.disposeExports();
-  actions.closeWaiters();
+  // A recovery error can cancel quit. The remaining services are safe to stop after this point.
+  await actions.closeRecovery();
+  const attempt = async (action: () => void | Promise<void>) => {
+    try { await action(); } catch (error) { actions.report(error); }
+  };
+  await attempt(actions.disposeExports);
+  await attempt(actions.closeWaiters);
   const transport = actions.transport();
-  await transport?.drain();
-  transport?.close();
-  await actions.disposeRenderer();
-  actions.finish();
+  if (transport) {
+    await attempt(() => transport.drain());
+    await attempt(() => transport.close());
+  }
+  await attempt(actions.disposeRenderer);
+  await attempt(actions.finish);
 }
 
 export function saveChangesPrompt(name: string, preserve: "move" | "share" | false = false) {
