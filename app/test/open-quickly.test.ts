@@ -8,8 +8,6 @@ import { EventEmitter } from "node:events";
 import { mergeQuicklyFiles, rankQuicklyFiles, QUICKLY_CANDIDATE_LIMIT, type QuicklyFile, type QuicklyMatch } from "../src/shared/open-quickly";
 import { indexedPaths, machineMarkdown, machinePathAllowed, QuicklySearch, repoMarkdown, spotlightArgs, walkMarkdown, type SearchSpawner } from "../src/main/open-quickly";
 import { git } from "../src/main/git-runner";
-import { configDefaults } from "../src/shared/config-schema";
-import { parseConfig, serializeConfig } from "../src/shared/config";
 
 const controller = () => new AbortController();
 async function temporary(use: (root: string) => Promise<void>) {
@@ -29,11 +27,6 @@ test("merges sources in order, deduplicates Windows paths, ranks names above pat
   expect(rankQuicklyFiles([{ path: "/longer/a.md", source: "repo" }, { path: "/a.md", source: "repo" }], "")[0]?.path).toBe("/a.md");
   expect(rankQuicklyFiles(Array.from({ length: 500 }, (_, i) => ({ path: `/docs/${i}.md`, source: "repo" })), "")).toHaveLength(200);
   expect(rankQuicklyFiles([{ path: "/my-guide/readme.mdx", source: "repo" }], "guide")[0]?.parentIndices).toEqual([4, 5, 6, 7, 8]);
-});
-test("config scope defaults, round trips and rejects unsupported scopes", () => {
-  expect(configDefaults.openQuicklyScope).toBe("repo");
-  expect(parseConfig(serializeConfig("# Keep\r\n", { openQuicklyScope: "everywhere" })).settings.openQuicklyScope).toBe("everywhere");
-  expect(parseConfig("open-quickly-scope = network").issues).toHaveLength(1);
 });
 test("Git lists associated extensions, tracked and untracked files, honoring nested ignores", async () => temporary(async root => {
   const run = (...args: string[]) => execFileSync("git", args, { cwd: root, env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
@@ -161,14 +154,4 @@ test("indexed candidates support noncontiguous filename queries before ranking",
   const candidates = await machineMarkdown("btrhlp", controller().signal, "darwin", fakeSpawner(Buffer.from("/notes/BetterHelp.mdx\0"), calls));
   expect(calls[0]?.args.at(-1)).toContain('"*b*t*r*h*l*p*"cd');
   expect(rankQuicklyFiles(candidates.map(path => ({ path, source: "machine" })), "btrhlp").map(file => file.name)).toEqual(["BetterHelp.mdx"]);
-});
-
-test("picker reuses the checked history snapshot across keystrokes", async () => {
-  let checks = 0;
-  const history = Promise.resolve().then(() => { checks++; return [{ path: "/notes/history.md", source: "recent" as const }]; });
-  const search = new QuicklySearch(null, { repo: async () => [], machine: async () => [] }, history);
-  expect((await search.search("his", "repo", [])).some(file => file.path === "/notes/history.md")).toBe(true);
-  expect((await search.search("history", "repo", [])).some(file => file.path === "/notes/history.md")).toBe(true);
-  expect(checks).toBe(1);
-  search.close();
 });

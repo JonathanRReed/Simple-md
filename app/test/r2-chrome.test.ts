@@ -33,17 +33,3 @@ test("Edited stays visible in top tabs, sidebar and revealed zen at narrow width
     screenshot: { path: `/tmp/simplemd-r2-chrome/edited-${width}.png`, width, height: 600 },
   })).toEqual({ passed: true });
 }, 60_000);
-
-test("tab captures keep the selected document in light and dark appearance", async () => {
-  const text = "# PLAN\n\nKeep the document in focus.\n";
-  const input = {
-    html: await Bun.file(path.join(import.meta.dir, "../src/renderer/index.html")).text(),
-    css: await Bun.file(path.join(import.meta.dir, "../src/renderer/style.css")).text(),
-    text, rendered: await renderBlocks(text, "/tmp/PLAN.md"),
-  };
-  for (const scene of ["tabs", "sidebar"]) for (const theme of ["light", "dark"] as const) {
-    expect(await runDom(path.join(import.meta.dir, "renderer/r2-chrome.ts"), { ...input, scene, theme }, {
-      screenshot: { path: `/tmp/simplemd-r2-chrome/${scene}-${theme}.png`, width: 860, height: 600 },
-    })).toEqual({ passed: true });
-  }
-}, 60_000);

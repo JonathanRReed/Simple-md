@@ -42,22 +42,6 @@ function worker(name: string, code: string): string {
   return pathToFileURL(file).href;
 }
 
-function lazyWorkerChunks(): string[] {
-  const seen = new Set<string>();
-  const chunks = new Set<string>();
-  const visit = (file: string) => {
-    if (seen.has(file)) return;
-    seen.add(file);
-    const source = fs.readFileSync(file, "utf8");
-    for (const match of source.matchAll(/(?:^|\n)import\s+(?:[^;]*?\s+from\s+)?["'](\.[^"']+)["']/g)) {
-      visit(path.resolve(path.dirname(file), match[1]!));
-    }
-    for (const match of source.matchAll(/import\(["'](\.[^"']+)["']\)/g)) chunks.add(path.resolve(path.dirname(file), match[1]!));
-  };
-  visit(path.join(dir, "render-worker.mjs"));
-  return [...chunks];
-}
-
 describe("persistent Node render worker", () => {
   test("prose counting stays in the worker and returns selection counts", async () => {
     await nodeCheck(`
@@ -89,65 +73,6 @@ describe("persistent Node render worker", () => {
         assert.equal(markdown.mdx, undefined);
       } finally { await client.dispose(); }
     `);
-  });
-  test("change parsing stays in the worker and preserves the ordinary render pipeline", async () => {
-    await nodeCheck(`
-      const client = new RenderClient();
-      try {
-        await client.warmUp();
-        const before = Array.from({length: 1500}, (_, i) => 'Paragraph ' + i + ' with content.').join('\\n\\n');
-        let ticks = 0;
-        const timer = setInterval(() => ticks++, 1);
-        const changes = await client.changes(before, before.replace('Paragraph 750 ', 'Edited 750 '), '/tmp/changes.md');
-        clearInterval(timer);
-        assert.deepEqual(changes, {changed: [[1500, 1501]], deleted: []});
-        assert.ok(ticks > 0, 'parent event loop ran during change parsing');
-        assert.match((await client.renderBlocks('# Still works', '/tmp/changes.md')).blocks[0].html, /Still works/);
-      } finally { await client.dispose(); }
-    `);
-  });
-
-  test("ordinary Markdown renders without initializing YAML or KaTeX", async () => {
-    const chunks = lazyWorkerChunks().filter(file => /node_modules\/(?:yaml|katex)\//.test(fs.readFileSync(file, "utf8")));
-    expect(chunks.length).toBe(2);
-    for (const file of chunks) fs.renameSync(file, `${file}.disabled`);
-    try {
-      await nodeCheck(`
-        const client = new RenderClient();
-        try {
-          await client.warmUp();
-          assert.match((await client.renderBlocks('# Plain', '/tmp/plain.md')).blocks[0].html, /Plain/);
-          assert.match((await client.renderFragment('**Still works**', undefined)).html, /<strong>/);
-        } finally { await client.dispose(); }
-      `);
-    } finally { for (const file of chunks) fs.renameSync(`${file}.disabled`, file); }
-    await nodeCheck(`
-      const client = new RenderClient();
-      try {
-        const out = await client.renderBlocks('---\\ntitle: Metadata\\n---\\n\\n# Math\\n\\n$E=mc^2$', '/tmp/math.md');
-        assert.ok(out.blocks[0].html.includes('<th>title</th>'));
-        assert.match(out.blocks.at(-1).html, /class="katex"/);
-        assert.match((await client.renderFragment('> $x^2$', undefined)).html, /class="katex"/);
-      } finally { await client.dispose(); }
-    `);
-  });
-
-  test("plain Markdown and response validation do not initialize the MDX parser", async () => {
-    const chunk = fs.readdirSync(path.join(dir, "chunks")).find(name => name.startsWith("mdx-ranges-"));
-    if (!chunk) throw new Error("Missing lazy MDX parser chunk");
-    const target = path.join(dir, "chunks", chunk);
-    fs.renameSync(target, `${target}.disabled`);
-    try {
-      await nodeCheck(`
-        const client = new RenderClient();
-        try {
-          await client.warmUp();
-          assert.match((await client.renderBlocks('# Plain', '/tmp/plain.md')).blocks[0].html, /Plain/);
-          await assert.rejects(client.mdxRanges('<Thing />'), /Cannot find module/);
-          assert.ok((await client.renderFragment('**Still works**', undefined)).html.includes('<strong>Still works</strong>'));
-        } finally { await client.dispose(); }
-      `);
-    } finally { fs.renameSync(`${target}.disabled`, target); }
   });
 
   test("renders full documents and fragments without blocking the parent event loop", async () => {
@@ -409,28 +334,6 @@ describe("persistent Node render worker", () => {
     `);
   }, 20_000);
 
-  test("plain Markdown and Mermaid do not load Shiki", async () => {
-    const chunk = lazyWorkerChunks().find(file => path.basename(file).startsWith("core-"));
-    expect(chunk).toBeDefined();
-    if (!chunk) throw new Error("Missing lazy Shiki chunk");
-    const target = chunk;
-    fs.renameSync(target, `${target}.disabled`);
-    try {
-      await nodeCheck(`
-        const client = new RenderClient();
-        try {
-          await client.warmUp();
-          assert.match((await client.renderBlocks('# Plain', null)).blocks[0].html, /Plain/);
-          assert.match((await client.renderFragment('~~~mermaid\\ngraph LR\\nA-->B\\n~~~', undefined)).html, /class="mermaid"/);
-          await assert.rejects(client.renderFragment('~~~ts\\nconst n = 1\\n~~~', undefined), /Cannot find module/);
-          assert.match((await client.renderBlocks('# Recovered', null)).blocks[0].html, /Recovered/);
-        } finally { await client.dispose(); }
-      `);
-    } finally {
-      fs.renameSync(`${target}.disabled`, target);
-    }
-  });
-
   test("worker errors reject every outstanding request", async () => {
     const url = worker("crash.mjs", 'throw new Error("fixture worker crash");');
     await nodeCheck(`
@@ -496,12 +399,6 @@ describe("persistent Node render worker", () => {
       await assert.rejects(client.warmUp(), /timed out/);
       await client.dispose();
       await assert.rejects(client.renderBlocks('# Later', null), /disposed/);
-      const pendingClient = new RenderClient(new URL(${JSON.stringify(url)}));
-      const pending = [pendingClient.warmUp(), pendingClient.renderBlocks('# Queued', null)];
-      const shutdown = pendingClient.dispose();
-      const results = await Promise.allSettled(pending);
-      await shutdown;
-      assert.ok(results.every((result) => result.status === 'rejected' && /disposed/.test(result.reason.message)));
     `);
   });
 

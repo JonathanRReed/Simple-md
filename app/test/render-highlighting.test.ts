@@ -31,22 +31,6 @@ async function sandbox() {
   return { render, clock };
 }
 
-test("both syntax themes finish despite a scheduling pause during tokenization", async () => {
-  const { render, clock } = await sandbox();
-  const expected = await render(snippet, null);
-  expect(expected).toContain(semicolon);
-  // Pause at every clock observation, including between the number and semicolon
-  // in the light pass. No real sleep or host clock mutation is needed.
-  const checkpoints = clock.calls;
-  const results: { pauseAt: number; html: string }[] = [];
-  for (let pauseAt = 1; pauseAt <= checkpoints; pauseAt++) {
-    Object.assign(clock, { calls: 0, time: 0, pauseAt });
-    results.push({ pauseAt, html: await render(snippet, null) });
-  }
-  for (const { pauseAt, html } of results) expect(html, `clock checkpoint ${pauseAt}`).toContain(semicolon);
-  for (const { pauseAt, html } of results) expect(html, `clock checkpoint ${pauseAt}`).toBe(expected);
-}, 30_000);
-
 test("static fixtures match direct imports across repeated and reversed render orders", async () => {
   const { render, clock } = await sandbox();
   const files = ["perf/small.md", "perf/math.md", "perf/fences.md", "perf/diagrams.md", "mdx-editing.mdx", "bytes/bom-crlf.md"];

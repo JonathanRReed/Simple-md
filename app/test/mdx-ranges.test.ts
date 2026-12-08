@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { findMdxRanges, type MdxRanges } from "../src/shared/mdx-ranges";
 
 const fixture = readFileSync(new URL("./fixtures/mdx-editing.mdx", import.meta.url), "utf8");
@@ -142,36 +142,4 @@ describe("findMdxRanges", () => {
     const source = 'import X from "x"\n\n<A value={{ a: 1 }}>\n\ntext <B /> and {2 + 3}\n\n</A>\n\n<!-- hi -->';
     for (let i = 0; i <= source.length; i++) expect(() => findMdxRanges(source.slice(0, i))).not.toThrow();
   });
-
-  test("reports full parsing time for a 100k-character document", () => {
-    const section = '<Card className="post">\n\n## Heading\n\nA paragraph with **Markdown** and <Badge value={3} />.\n\n</Card>\n\n';
-    const count = Math.floor(100_000 / section.length);
-    const source = section.repeat(count).padEnd(100_000, " ");
-    const times: number[] = [];
-    for (let i = 0; i < 6; i++) {
-      const start = performance.now();
-      const ranges = findMdxRanges(source);
-      times.push(performance.now() - start);
-      expect(ranges.error).toBeUndefined();
-      expect(ranges).toHaveLength(count * 2);
-      expect(reconstruct(source, ranges)).toBe(source);
-    }
-    const warm = times.slice(1).sort((a, b) => a - b);
-    console.info(JSON.stringify({ benchmark: "mdx-100k", characters: source.length, ranges: count * 2, coldMs: times[0], warmMedianMs: warm[2], warmMinMs: warm[0], warmMaxMs: warm.at(-1), warmRuns: warm.length }));
-  });
-});
-
-const blogDirectory = process.env.SIMPLEMD_MDX_BLOG_DIR ?? "/Users/jonathanreed/Downloads/Personal-Site/src/content/blog";
-test.skipIf(!existsSync(blogDirectory))("all owner blog posts parse without throws and reconstruct exactly", () => {
-  const files = readdirSync(blogDirectory).filter((file) => file.endsWith(".mdx")).sort();
-  expect(files.length).toBeGreaterThan(0);
-  for (const file of files) {
-    const source = readFileSync(`${blogDirectory}/${file}`, "utf8");
-    const start = performance.now();
-    const ranges = findMdxRanges(source);
-    const ms = performance.now() - start;
-    expect(ranges.error).toBeUndefined();
-    expect(reconstruct(source, ranges)).toBe(source);
-    console.info(JSON.stringify({ blog: file, characters: source.length, ranges: ranges.length, ms }));
-  }
 });

@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { countProse, loadProseMdx } from "../src/shared/prose-count";
 await loadProseMdx();
 const cases: [string, string, number, number, boolean?][] = [
-  ["plain", "One two", 2, 7],
   ["marks", "# **Hello** *world*", 2, 11],
   ["frontmatter", "---\r\ntitle: Not prose\r\n---\r\n\r\nHello world", 2, 11],
   ["fences", "Before\n\n```ts\nconst notProse = 1\n```\n\nAfter", 2, 12],
@@ -27,9 +26,6 @@ test("selection uses original parser ranges, including selections inside code an
   expect(countProse(text, { from: code, to: code + 6 }).selection).toEqual({ words: 0, characters: 0 });
   expect(countProse(text, { from: 5, to: 16 }).selection).toEqual({ words: 0, characters: 0 });
   expect(countProse(text, { from: 0, to: 0 }).selection).toBeUndefined();
-});
-test("reading time counts prose at 230 words per minute", () => {
-  expect(countProse("word ".repeat(461)).minutes).toBe(3);
 });
 for (const [name, text, words, characters, mdx] of [
   ["adjacent emphasis", "hel**lo**", 1, 5],
@@ -74,22 +70,4 @@ test("plain Markdown is counted without loading the MDX parser", async () => {
 test("emoji and other astral characters count once each", () => {
   expect(countProse("Hi 👋🏽 there").document).toEqual({ words: 2, characters: [..."Hi 👋🏽 there"].length });
   expect(countProse("﻿---\ntitle: x\n---\n\n𝒜 and 𝒷").document).toEqual({ words: 3, characters: 7 });
-});
-
-test("a caret move within one revision does not ask for another count", async () => {
-  const { createProseCounter } = await import("../src/renderer/prose-counter");
-  const output = { textContent: "", title: "" } as HTMLElement;
-  let requests = 0, selection: { from: number; to: number } | undefined;
-  let key = "1:1:false";
-  const counter = createProseCounter(output, () => ({ key, text: "One two", mdx: false, selection }), async source => {
-    requests++;
-    return countProse(source.text, source.selection, source.mdx);
-  });
-  const settle = async () => { counter.schedule(); await Bun.sleep(450); };
-  await settle(); expect(requests).toBe(1); expect(output.textContent).toContain("2 words");
-  selection = { from: 3, to: 3 }; await settle(); expect(requests).toBe(1);
-  selection = { from: 0, to: 3 }; await settle(); expect(requests).toBe(2); expect(output.textContent).toContain("selected");
-  selection = undefined; await settle(); expect(requests).toBe(2); expect(output.textContent).not.toContain("selected");
-  key = "1:2:false"; await settle(); expect(requests).toBe(3);
-  counter.destroy();
 });

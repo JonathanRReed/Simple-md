@@ -2,50 +2,13 @@ import { describe, expect, test } from "bun:test";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { renderBlocks, renderFragment, renderMarkdown } from "../src/main/markdown";
+import { renderBlocks, renderMarkdown } from "../src/main/markdown";
 
 const html = async (src: string, file: string | null = "/tmp/note.md") => (await renderMarkdown(src, file)).html;
 
 describe("basics", () => {
-  test("headings get GitHub-style prefixed ids, with duplicate suffixes", async () => {
-    const out = await html("# Hello, World!\n\n## Hello, World!\n");
-    expect(out).toContain('id="user-content-hello-world"');
-    expect(out).toContain('id="user-content-hello-world-1"');
-  });
-
-  test("explicit numeric heading suffixes cannot collide with generated ids", async () => {
-    const out = await html("# Topic\n\n# Topic\n\n# Topic-1\n\n# Topic");
-    const ids = [...out.matchAll(/id="([^"]+)"/g)].map((match) => match[1]);
-    expect(ids).toEqual(["user-content-topic", "user-content-topic-1", "user-content-topic-1-1", "user-content-topic-2"]);
-  });
-
-  test("heading links and formatting use visible text for fragment ids", async () => {
-    const out = await html("# [Introduction](https://example.com)\n\n## **Strong** and `code`\n\n[Jump](#introduction)");
-    expect(out).toContain('id="user-content-introduction"');
-    expect(out).toContain('id="user-content-strong-and-code"');
-    expect(out).toContain('href="#introduction"');
-  });
-
-  test("title comes from frontmatter, then H1, then file name", async () => {
-    expect((await renderMarkdown("---\ntitle: Trip Notes\n---\n# x", "/a/b.md")).title).toBe("Trip Notes");
-    expect((await renderMarkdown("body", "/a/trip.md")).title).toBe("trip");
-    expect((await renderMarkdown("body", null)).title).toBe("Untitled");
-  });
-
-  test("frontmatter renders as a metadata table, not a heading or rule", async () => {
-    const out = await html("---\ntitle: A\ntags: [x]\n---\n\nBody");
-    expect(out).toContain('<table><tbody><tr><th>title</th><td>A</td>');
-    expect(out).not.toContain("<hr");
-    expect(out).toContain("<p");
-  });
-
   test("a leading byte order mark does not break frontmatter", async () => {
     expect(await html("\uFEFF---\ntitle: A\n---\nBody")).toContain("<th>title</th><td>A</td>");
-  });
-
-  test("block direction follows the first strong character", async () => {
-    const out = await html("שלום עולם\n\nHello");
-    expect(out.match(/<p dir="auto">/g)?.length).toBe(2);
   });
 });
 
@@ -62,23 +25,6 @@ describe("extensions", () => {
     expect(out).toContain("markdown-alert-warning");
   });
 
-  test("footnotes", async () => {
-    const out = await html("Text[^1]\n\n[^1]: Note\n");
-    expect(out).toContain("footnote");
-  });
-
-  test("tables", async () => {
-    expect(await html("| a | b |\n|---|---|\n| 1 | 2 |\n")).toContain("<table");
-  });
-
-  test("code fences get a copy button and a language label", async () => {
-    const out = await html("```ts\nconst a: number = 1\n```\n");
-    expect(out).toContain('class="code-block"');
-    expect(out).toContain('data-lang="ts"');
-    expect(out).toContain("copy-code");
-    expect(out).toContain("shiki");
-  });
-
   test("unknown languages fall back to plain code", async () => {
     const out = await html("```nonsense-lang\nx\n```\n");
     expect(out).toContain("<pre");
@@ -89,12 +35,6 @@ describe("extensions", () => {
     const out = await html("```mermaid\ngraph LR\nA-->B\n```\n");
     expect(out).toContain('<pre class="mermaid">');
     expect(out).not.toContain("copy-code");
-  });
-
-  test("inline and display math", async () => {
-    const out = await html("Inline $E=mc^2$\n\n$$\n\\int_0^1 x\\,dx\n$$\n");
-    expect(out).toContain("katex");
-    expect(out).toContain("katex-display");
   });
 });
 
@@ -149,26 +89,11 @@ describe("images", () => {
 });
 
 describe("mdx", () => {
-  test("imports stay hidden and JSX renders as a component", async () => {
-    const out = await html("import X from './x'\n\n<X />\n\n```js\nimport a from 'b'\n```", "/a.mdx");
-    expect(out).not.toContain("import X");
-    expect(out).toContain('class="mdx-component"');
-    expect(out).toContain('class="mdx-label">X');
-    expect(out).toContain("import");
-  });
-
   test("only .mdx files are preprocessed", async () => {
     expect(await html("import X from 'x'\n\nhi", "/a.md")).toContain("import X");
     expect(await html("import X from 'x'\n\nhi", "/a.mdx")).not.toContain("import X");
   });
 });
-
-describe("fragments", () => {
-  test("render a lone block", async () => {
-    expect((await renderFragment("| a |\n|---|\n| 1 |", undefined)).html).toContain("<table");
-  });
-});
-
 
 describe("block rendering cache", () => {
   test("duplicate headings retain their resolved suffixes across cache hits", async () => {

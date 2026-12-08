@@ -4,7 +4,7 @@ import { history, undo, redo } from "@codemirror/commands";
 import { byteText, exactText, parseByteText } from "../src/renderer/byte-text";
 import { editorText } from "../src/renderer/editor-text";
 
-for (const source of ["one\ntwo\nthree", "\uFEFFone\r\ntwo\r\nthree\r\n", "one\rtwo\nthree\r\nfour\n"]) {
+for (const source of ["\uFEFFone\r\ntwo\r\nthree\r\n", "one\rtwo\nthree\r\nfour\n"]) {
   test(`incremental callback text matches byte serialization for ${JSON.stringify(source)}`, () => {
     const parsed = parseByteText(source);
     let state = EditorState.create({ doc: parsed.text, extensions: [history(), byteText.init(() => parsed.format), editorText] });

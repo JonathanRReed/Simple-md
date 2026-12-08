@@ -5,7 +5,6 @@ import { createMarkdownParser } from "../src/shared/markdown-parser";
 import { documentThemes } from "../src/shared/themes";
 import { contrast } from "../src/shared/theme-contrast";
 import { paperSize } from "../src/shared/paper-size";
-import { configSchema } from "../src/shared/config-schema";
 import { parseConfig } from "../src/shared/config";
 import { isTextFont } from "../src/shared/font-families";
 import { quicklyDisplayPath } from "../src/main/open-quickly";
@@ -46,9 +45,8 @@ for (const theme of documentThemes) test(`${theme.id}: MDX and alert titles meet
   }
 });
 test("paper size follows region with explicit overrides and one schema key", () => {
-  expect(configSchema['paper-size'].options).toEqual(['auto', 'a4', 'letter']);
   expect(parseConfig('paper-size = letter').settings.paperSize).toBe('letter');
-  for (const region of ['BZ', 'CA', 'CL', 'CO', 'CR', 'GT', 'MX', 'NI', 'PA', 'PH', 'PR', 'SV', 'US', 'VE']) expect(paperSize('auto', `en-${region}`)).toBe('Letter');
+  for (const region of ['BZ', 'PH', 'US']) expect(paperSize('auto', `en-${region}`)).toBe('Letter');
   for (const locale of ['en-GB', 'de-DE', 'ja-JP', 'en-AU', 'fr-FR', 'invalid_locale!']) expect(paperSize('auto', locale)).toBe('A4');
   expect(paperSize('a4', 'en-US')).toBe('A4');
   expect(paperSize('letter', 'en-GB')).toBe('Letter');

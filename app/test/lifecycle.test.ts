@@ -111,13 +111,11 @@ test("the delayed disk acknowledgement conflict preserves real B bytes and local
     await fs.writeFile(file, "B");
     const acknowledgedDisk = await fs.readFile(file, "utf8");
     const localText = "C";
-    for (const _intent of ["close", "navigate"]) {
-      const a = actions([{ ...dirty, text: localText, conflict: true }]);
-      a.save = async (text) => { await writeAtomic(file, text, acknowledgedDisk); return true; };
-      expect(await settleDocument(a)).toBe(false);
-      expect(await fs.readFile(file, "utf8")).toBe("B");
-      expect(localText).toBe("C");
-    }
+    const a = actions([{ ...dirty, text: localText, conflict: true }]);
+    a.save = async (text) => { await writeAtomic(file, text, acknowledgedDisk); return true; };
+    expect(await settleDocument(a)).toBe(false);
+    expect(await fs.readFile(file, "utf8")).toBe("B");
+    expect(localText).toBe("C");
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
 

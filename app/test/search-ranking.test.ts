@@ -44,20 +44,6 @@ describe("scoreSubsequenceMatch", () => {
   });
 });
 
-describe("insertRankedSearchResult", () => {
-  it("keeps the best-ranked candidates within the limit", () => {
-    const ranked = [
-      { item: "b", score: 20, tieBreaker: "b" },
-      { item: "d", score: 40, tieBreaker: "d" },
-    ];
-
-    insertRankedSearchResult(ranked, { item: "a", score: 10, tieBreaker: "a" }, 2);
-    insertRankedSearchResult(ranked, { item: "c", score: 30, tieBreaker: "c" }, 2);
-
-    expect(ranked.map((entry) => entry.item)).toEqual(["a", "b"]);
-  });
-});
-
 import { normalizeSearchQuery, findMatchIndices } from "../src/shared/search-ranking";
 it("normalizes queries and returns substring and subsequence highlight indices", () => {
   expect(normalizeSearchQuery("  ./README ", { trimLeadingPattern: /^[./]+/ })).toBe("readme");

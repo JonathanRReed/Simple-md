@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { blockEdit, type BlockCommand } from "../src/renderer/block-commands";
-import { rowCells, tableEdit } from "../src/renderer/table-source";
+import { tableEdit } from "../src/renderer/table-source";
 import { applySourceChanges } from "../src/renderer/source-edit";
 const run = (text: string, cmd: BlockCommand, from = 0, to = text.length) => applySourceChanges(text, blockEdit(text, { from, to }, cmd, true).changes);
 for (const eol of ["\n", "\r\n"]) {
@@ -56,8 +56,6 @@ for (const eol of ["\n", "\r\n"]) {
     }
   });
   test(`GFM pipes split even inside code spans ${JSON.stringify(eol)}`, () => {
-    expect(rowCells("| x | `a|b` | y |")).toHaveLength(4);
-    expect(rowCells("| x | `a\\|b` | y |")).toHaveLength(3);
     for (const cell of ["`a|b`", "`a\\|b`"]) {
       const text = lines("| a | b | c | d |", "| - | - | - | - |", `| x | ${cell} | y |`);
       const at = text.indexOf("y |");

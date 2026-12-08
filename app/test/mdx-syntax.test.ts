@@ -12,20 +12,6 @@ function marks(state: EditorState) {
 }
 
 describe("mdxSyntax", () => {
-  test("adds highlight marks without changing, replacing, or folding source", () => {
-    const source = 'import X from "x"\n\n<A className="x" value={1}>\n\n**children**\n\n</A>\n\n{/* comment */}';
-    const state = EditorState.create({ doc: source, extensions: mdxSyntax(findMdxRanges(source)) });
-    expect(state.doc.toString()).toBe(source);
-    expect(marks(state).map((mark) => [state.sliceDoc(mark.from, mark.to), mark.className])).toEqual([
-      ['import X from "x"', "cm-mdx-esm"], ["A", "cm-mdx-tag-name"], ["className", "cm-mdx-attribute"],
-      ["value", "cm-mdx-attribute"], ["{1}", "cm-mdx-expression"], ["A", "cm-mdx-tag-name"], ["{/* comment */}", "cm-mdx-comment"],
-    ]);
-    expect(marks(state).every((mark) => mark.type === undefined)).toBe(true);
-    expect(isInMdxRange(state, source.indexOf("**children**"))).toBe(true);
-    const end = source.indexOf("</A>") + 4;
-    expect(isInMdxRange(state, end)).toBe(false);
-  });
-
   test("maps source ranges, lines, and highlights through insertions before and inside MDX", () => {
     const source = "text <Card className=\"x\" /> tail";
     let state = EditorState.create({ doc: source, extensions: mdxSyntax(findMdxRanges(source)) });

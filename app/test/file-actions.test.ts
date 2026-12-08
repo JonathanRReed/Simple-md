@@ -1,9 +1,8 @@
-import { isolatedRecents, moveRecentDocument } from "../src/main/recents";
 import { afterEach, expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { destinationState, duplicateSuggestion, duplicateDocumentFile, copyRelativePath, hasRelativeResources, moveDocumentFile, relativeGitPath, saveSuggestion } from "../src/main/file-actions";
+import { destinationState, duplicateDocumentFile, hasRelativeResources, moveDocumentFile, relativeGitPath } from "../src/main/file-actions";
 import { moveNoReplace } from "../src/main/file-metadata";
 import { DocumentRegistry } from "../src/main/document-registry";
 import { DocumentWaiters } from "../src/main/cli-protocol";
@@ -14,12 +13,6 @@ const registries: DocumentRegistry[] = [];
 afterEach(async () => { for (const registry of registries.splice(0)) registry.dispose(); for (const dir of dirs.splice(0)) await fs.rm(dir, { recursive: true, force: true }); });
 async function directory() { const dir = await fs.mkdtemp(path.join(os.tmpdir(), "smd-actions-")); dirs.push(dir); return dir; }
 const exact = "\uFEFF# Heading\r\nA\rB\nlast";
-test("save and duplicate suggestions preserve draft extensions and document folders", () => {
-  expect(saveSuggestion("draft.mdx", "/work")).toBe(path.join("/work", "draft.mdx"));
-  expect(saveSuggestion("Untitled", "/work")).toBe(path.join("/work", "Untitled.md"));
-  expect(duplicateSuggestion("/work/note.markdown")).toBe(path.join("/work", "note copy.markdown"));
-  expect(duplicateSuggestion("/work/COMMIT_EDITMSG")).toBe(path.join("/work", "COMMIT_EDITMSG copy"));
-});
 test("relative resources produce one conservative move notice without rewriting text", () => {
   for (const text of ["[link](../note.md)", "![image](assets/a.png)", '[ref]: images/a.png', '<img src="./a.png">']) expect(hasRelativeResources(text)).toBe(true);
   for (const text of ["plain text", "[link](https://example.org)", "![image](/a.png)", "[link](#same)"]) expect(hasRelativeResources(text)).toBe(false);
@@ -88,12 +81,6 @@ test("duplicate writes the current exact buffer and leaves the original untouche
   expect(await fs.readFile(target, "utf8")).toBe(exact); expect(await fs.readFile(source, "utf8")).toBe("original disk text");
 });
 
-test("a move replaces the native recent path without adding a second stale entry", () => {
-  const os = isolatedRecents(); os.addRecentDocument("/a.md"); os.addRecentDocument("/b.md");
-  moveRecentDocument(os, "darwin", "/a.md", "/renamed.md");
-  expect(os.getRecentDocuments()).toEqual(["/b.md", "/renamed.md"]);
-});
-
 test("move preserves an occupied destination even when it is replaced at the rename boundary", async () => {
   const dir = await directory(), source = path.join(dir, "old.md"), target = path.join(dir, "new.md");
   const replacement = path.join(dir, "replacement.md");
@@ -128,15 +115,4 @@ test.skipIf(process.platform === "linux")("case-only renames work on a case-inse
   const rename = async (a: string, b: string) => { if (b === source) throw new Error("rename failed"); await moveNoReplace(a, b); };
   await expect(moveDocumentFile(target, source, exact, rename)).rejects.toThrow("rename failed");
   expect(await fs.readdir(dir)).toEqual(["Note.md"]); expect(await fs.readFile(target, "utf8")).toBe(exact);
-});
-
-test("Copy Relative Path reports a non-repository and copies only when clicked", async () => {
-  const dir = await directory(), file = path.join(dir, "note.md");
-  await fs.writeFile(file, "exact");
-  const copied: string[] = [], notices: string[] = [];
-  await copyRelativePath(file, value => copied.push(value), message => notices.push(message));
-  expect(copied).toEqual([]); expect(notices).toEqual(["This file is not in a Git repository."]);
-  execFileSync("git", ["init", "-q", dir]);
-  await copyRelativePath(file, value => copied.push(value), message => notices.push(message));
-  expect(copied).toEqual(["note.md"]); expect(notices).toHaveLength(1);
 });

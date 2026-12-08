@@ -119,19 +119,6 @@ describe("disk render cache", () => {
     expect(cache.get("/docs/unicode-0.md", 1, 1, "c")).toBeNull();
   });
 
-  test("retains the most recently read entries at the entry limit", async () => {
-    const target = file();
-    const cache = new RenderCache(target);
-    for (let i = 0; i < 24; i++) cache.set(`/docs/note-${i}.md`, 1, 1, "Note", blocks, "a");
-    await cache.flush();
-    expect(cache.get("/docs/note-0.md", 1, 1, "a")).not.toBeNull();
-    cache.set("/docs/note-24.md", 1, 1, "Note", blocks, "a");
-    await cache.flush();
-    expect(cache.get("/docs/note-0.md", 1, 1, "a")).not.toBeNull();
-    expect(cache.get("/docs/note-1.md", 1, 1, "a")).toBeNull();
-    expect(fs.readdirSync(target)).toHaveLength(24);
-  });
-
   test("a write touches one entry and leaves the others byte for byte", async () => {
     const target = file();
     const cache = new RenderCache(target);

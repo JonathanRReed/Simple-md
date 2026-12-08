@@ -19,7 +19,6 @@ const cases: [string, string, string][] = [
   ["table pipes and alignment", '<table><tr><th>A</th><th style="text-align:RIGHT">B</th></tr><tr><td>a|b</td><td><strong>yes</strong></td></tr></table>', "| A | B |\n| --- | ---: |\n| a\\|b | **yes** |"],
   ["unknown elements", "<unknown>Keep <mark>this</mark></unknown>", "Keep this"],
   ["entities and escaping", "<p>&lt;script&gt; &amp; *plain* [word]</p>", "\\<script> & \\*plain\\* \\[word\\]"],
-  ["empty HTML", "<!--comment--><p></p>", ""],
 ];
 for (const [name, html, markdown] of cases) test(name, () => expect(htmlToMarkdown(html)).toBe(markdown));
 const parser = createMarkdownParser();

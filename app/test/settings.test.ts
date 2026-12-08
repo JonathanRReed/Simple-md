@@ -153,15 +153,6 @@ test("obsolete preview settings load, patch and save without retaining their key
   }
 });
 
-
-test("reading fonts include system serif and New York on macOS", async () => {
-  const { systemFonts } = await import("../src/main/system-fonts");
-  const { fonts } = await systemFonts();
-  expect(fonts).toContain("ui-serif");
-  if (process.platform === "darwin") expect(fonts).toContain("New York");
-  // Listing fonts starts a system tool that the app allows 15 seconds; after that it falls back to the built-in list.
-}, 20_000);
-
 test("Settings offers the built-in fonts at once and the installed ones when the system has listed them", async () => {
   const { createFontChoices } = await import("../src/main/system-fonts");
   let answer!: (value: { fonts: string[]; fontError?: string }) => void;

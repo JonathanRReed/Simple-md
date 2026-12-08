@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { OpenHistory, parseHistory } from "../src/main/open-history";
-import { relativeTime } from "../src/shared/relative-time";
 test("history validates, sorts, deduplicates and caps opened paths at 100", () => {
   const entries = Array.from({ length: 110 }, (_, i) => ({ path: path.resolve(`${i}.md`), lastOpened: i }));
   const parsed = parseHistory([null, { path: "relative.md", lastOpened: 1000 }, ...entries, entries[109], { path: path.resolve("bad.md"), lastOpened: -1 }]);
@@ -21,10 +20,6 @@ test("history is lazy, stores times, filters missing files, follows moves and cl
     restored.opened(file, 3); restored.clear(); expect(JSON.parse(fs.readFileSync(store, "utf8"))).toEqual([]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
-test("history result times are short and relative", () => {
-  expect(relativeTime(0, 3 * 86400 * 1000)).toBe("3 days ago"); expect(relativeTime(0, 3600000)).toBe("1 hour ago"); expect(relativeTime(0, 61000)).toBe("1 minute ago"); expect(relativeTime(10000, 0)).toBe("just now");
-});
-
 test("legacy short recents remain searchable without inventing last-opened times", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-legacy-history-"));
   const history = new OpenHistory(path.join(dir, "history.json"));

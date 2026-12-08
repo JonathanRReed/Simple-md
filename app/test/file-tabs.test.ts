@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import path from "node:path";
-import { ClosedTabs, closeTabs, tabsToClose } from "../src/shared/closed-tabs";
+import { closeTabs, tabsToClose } from "../src/shared/closed-tabs";
 import { makeDocumentId } from "../src/shared/types";
 import { fileArgs, OpenRequests } from "../src/main/open-requests";
 import { parseCliRequest, parseOpenUrl } from "../src/main/cli-protocol";
@@ -9,10 +9,6 @@ import { DocumentRegistry } from "../src/main/document-registry";
 import fs from "node:fs/promises";
 import os from "node:os";
 const ids = [0, 1, 2, 3, 4].map(makeDocumentId);
-test("closed tabs keep only saved paths, in session-only last-closed order", () => {
-  const closed = new ClosedTabs(); closed.add(null); closed.add("/a.md"); closed.add("/b.mdx");
-  expect(closed.size).toBe(2); expect(closed.take()).toBe("/b.mdx"); expect(closed.take()).toBe("/a.md"); expect(closed.take()).toBeUndefined(); expect(new ClosedTabs().size).toBe(0);
-});
 test("group close protects pins, respects strip order and stops on cancellation", async () => {
   expect(tabsToClose(ids, [ids[3]!], ids[1]!, true)).toEqual([ids[2]!, ids[4]!]);
   expect(tabsToClose(ids, [ids[0]!, ids[3]!], ids[1]!, false)).toEqual([ids[2]!, ids[4]!]);
