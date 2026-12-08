@@ -4,7 +4,7 @@ import { openDocumentLink } from "./document-links.js";
 import { applySettings as applySettingsPatch } from "./settings-apply.js";
 import { updateMenu } from "../shared/update-state.js";
 import { loginEnabled, linuxLoginFile, readLinuxLogin } from "./login-registration.js";
-import { fileArgs, OpenRequests } from "./open-requests.js";
+import { openArgs, OpenRequests, urlOpenRequest, type OpenRequest } from "./open-requests.js";
 import { ClosedTabs, tabsToClose, closeTabs } from "../shared/closed-tabs.js";
 import { OpenHistory } from "./open-history.js";
 import { saveSuggestion, duplicateSuggestion, duplicateDocumentFile, copyRelativePath, relativeGitPath, destinationState, hasRelativeResources } from "./file-actions.js";
@@ -16,7 +16,7 @@ import { PinRestore } from "./pin-restore.js";
 import { fileOpenIntent, isMdxDocument, opensInSource } from "../shared/open-policy.js";
 import type { DragExports, ExportFormat } from "./drag-export.js";
 import type { startOptionalCliServer, CliDispatch } from "./cli-server.js";
-import { DocumentWaiters, parseOpenUrl } from "./cli-protocol.js";
+import { DocumentWaiters } from "./cli-protocol.js";
 import { installCli, bundledCli } from "./install-cli.js";
 import { FlushWaiters } from "./flush-waiters.js";
 import { menuState } from "./menu-state.js";
@@ -1517,7 +1517,8 @@ function trayMenu(): Electron.Menu {
 }
 
 function createTray(): void {
-  const icon = nativeImage.createFromPath(path.join(here, "assets", "trayTemplate.png"));
+  // Only macOS tints a template image; elsewhere a black glyph vanishes on a dark taskbar.
+  const icon = nativeImage.createFromPath(path.join(here, "assets", process.platform === "darwin" ? "trayTemplate.png" : "tray.png"));
   icon.setTemplateImage(true);
   tray = new Tray(icon);
   tray.setToolTip("SimpleMD");
@@ -1820,6 +1821,13 @@ function registerIpc(): void {
     if (result.canceled || !result.filePaths[0] || registry.get(doc.documentId) !== doc || doc.path !== file || doc.readOnlyReason) return null;
     return insertDocumentImage(file, result.filePaths[0], settings.imageFolder);
   });
+  handle("smd:drop-image", (image, id) => {
+    const source = ipcPath(image);
+    return documents.run(() => {
+      const doc = ipcSession(id);
+      return doc.path && !doc.readOnlyReason ? insertDocumentImage(doc.path, source, settings.imageFolder) : Promise.resolve(null);
+    });
+  });
   handle("smd:save-image", (bytes, ext, id) => {
     const documentId = ipcDocument(id);
     if (typeof ext !== "string" || !isImageUpload(bytes, ext)) throw new TypeError("Invalid image.");
@@ -2034,14 +2042,17 @@ const dispatchCli: CliDispatch = async (request, stdin, closed, signal) => {
     if (request.wait && !signal.aborted) return cliWaiters.add(doc.documentId, closed);
   });
 };
-async function openUrl(value: string): Promise<void> {
+function rejectedOpenUrl(error: unknown): void {
+  console.error("simplemd: rejected open URL", error instanceof Error ? error.message : String(error));
+}
+
+async function openUrl(target: Extract<OpenRequest, { kind: "url" }>): Promise<boolean> {
   try {
-    const target = parseOpenUrl(value);
-    if (!isMarkdown(target.path)) throw new Error("Unsupported URL file.");
     const canonical = await fs.promises.realpath(target.path);
     if (!isMarkdown(canonical) || !(await fs.promises.stat(canonical)).isFile()) throw new Error("Unsupported URL file.");
     await dispatchCli({ id: "url", command: "open", path: target.path, location: target.location, wait: false }, "", () => {}, new AbortController().signal);
-  } catch (error) { console.error("simplemd: rejected open URL", error instanceof Error ? error.message : String(error)); }
+    return true;
+  } catch (error) { rejectedOpenUrl(error); return false; }
 }
 
 function scheduleCliServer(): void {
@@ -2089,34 +2100,34 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   const openedAtLaunch: string[] = [];
-  const pendingOpens = new OpenRequests(async file => {
-    const opened = await openFile(file, launchIntent(file));
+  const pendingOpens = new OpenRequests(async request => {
+    const file = request.path;
+    const opened = request.kind === "url" ? await openUrl(request) : await openFile(file, launchIntent(file));
     if (opened && pinRestore) openedAtLaunch.push(path.resolve(file));
     return opened;
   });
-  const launchFiles = fileArgs(process.argv);
-  pendingOpens.add(launchFiles);
-  if (launchFiles[0]) prefetchLaunchFile(launchFiles[0]);
+  const launchOpens = openArgs(process.argv, process.cwd(), rejectedOpenUrl);
+  pendingOpens.add(launchOpens);
+  if (launchOpens[0]?.kind === "file") prefetchLaunchFile(launchOpens[0].path);
   if (settings.pinnedPaths.length) pinRestore = { pins: new PinRestore(settings.pinnedPaths, loadPin), restored: [] };
-  let pendingUrl = process.argv.find(arg => arg.startsWith("simplemd:"));
-  let cliReady = false;
-  app.on("open-url", (event, value) => { event.preventDefault(); if (cliReady) void openUrl(value); else pendingUrl = value; });
+  let startupComplete = false;
+  app.on("open-url", (event, value) => { event.preventDefault(); pendingOpens.add(urlOpenRequest(value, rejectedOpenUrl)); });
 
   app.setAboutPanelOptions({ applicationName: "SimpleMD", copyright: "© Jonathan Ray Reed. MIT License." });
 
   app.on("second-instance", (_e, argv, cwd) => {
-    const url = argv.find(arg => arg.startsWith("simplemd:"));
-    if (url) { if (cliReady) void openUrl(url); else pendingUrl = url; }
-    else if (argv.includes("--new-window")) void newDocumentWindow();
-    const files = fileArgs(argv, cwd);
-    pendingOpens.add(files);
-    if (!url && !argv.includes("--new-window") && !files.length && cliReady) reveal();
+    const hasUrl = argv.some(arg => /^simplemd:/i.test(arg));
+    const newWindow = !hasUrl && argv.includes("--new-window");
+    if (newWindow) void newDocumentWindow();
+    const requests = openArgs(argv, cwd, rejectedOpenUrl);
+    pendingOpens.add(requests);
+    if (!hasUrl && !newWindow && !requests.length && startupComplete) reveal();
   });
   app.on("open-file", (e, file) => {
     e.preventDefault();
     // Finder names the document before the app is ready. The first one starts rendering now.
     if (!app.isReady() && !pendingOpens.size) prefetchLaunchFile(file);
-    pendingOpens.add([file]);
+    pendingOpens.add([{ kind: "file", path: file }]);
   });
   let quitRequest: Promise<boolean> | undefined;
   app.on("before-quit", (e) => {
@@ -2199,8 +2210,7 @@ if (!app.requestSingleInstanceLock()) {
     createTray();
     refreshMenus();
     trace("tray-ready");
-    cliReady = true;
-    if (pendingUrl) await openUrl(pendingUrl);
+    startupComplete = true;
     void offerCrashRecovery(context()).catch(error =>
       showOperationError(context(), "Couldn’t open crash recovery.", error));
     // File and URL opens have painted. Blank and background launches wait for the renderer,

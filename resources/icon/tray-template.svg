@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- macOS menu bar template for 2x screens: black and alpha only. -->
+<g fill="#000">
+<rect x="2" y="5" width="12" height="1.5"/>
+<rect x="2" y="9.5" width="12" height="1.5"/>
+<path d="M6,2H8L6,14H4Z"/>
+<path d="M10,2H12L10,14H8Z"/>
+</g>
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- Pixel art for 16 px: every edge is on the grid. The slant steps behind the two 1 px bars. -->
+<rect x="1.5" y="1.5" width="13" height="13" rx="2.8" fill="#fbf7ee" stroke="#1a2432" stroke-opacity=".34"/>
+<g fill="#d7c8aa"><rect x="2" y="5" width="12" height="1"/><rect x="2" y="10" width="12" height="1"/></g>
+<g fill="#1a2432">
+<path d="M3,5H13V6H3ZM3,10H13V11H3Z"/>
+<path d="M6,3H8V5H6ZM10,3H12V5H10ZM5,6H7V10H5ZM9,6H11V10H9ZM4,11H6V13H4ZM8,11H10V13H8Z"/>
+</g>
+</svg>

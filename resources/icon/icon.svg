@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<!-- SimpleMD: two pen strokes cross two ruled lines of a page and make a Markdown heading mark.
+     Regenerate the shipped assets with: swift resources/icon/generate.swift -->
+<defs>
+<path id="shape" d="M383.41,100.00L640.59,100.00C722.19,100.00 763.00,100.00 799.79,112.14L806.92,113.89C854.88,131.34 892.66,169.12 910.11,217.08L911.86,224.21C924.00,261.00 924.00,301.81 924.00,383.41L924.00,640.59C924.00,722.19 924.00,763.00 911.86,799.79L910.11,806.92C892.66,854.88 854.88,892.66 806.92,910.11L799.79,911.86C763.00,924.00 722.19,924.00 640.59,924.00L383.41,924.00C301.81,924.00 261.00,924.00 224.21,911.86L217.08,910.11C169.12,892.66 131.34,854.88 113.89,806.92L112.14,799.79C100.00,763.00 100.00,722.19 100.00,640.59L100.00,383.41C100.00,301.81 100.00,261.00 112.14,224.21L113.89,217.08C131.34,169.12 169.12,131.34 217.08,113.89L224.21,112.14C261.00,100.00 301.81,100.00 383.41,100.00Z"/>
+<linearGradient id="tile" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fdfaf3"/><stop offset="1" stop-color="#f6f0e2"/></linearGradient>
+<clipPath id="clip"><use href="#shape"/></clipPath>
+</defs>
+<use href="#shape" fill="url(#tile)"/>
+<g clip-path="url(#clip)">
+<g fill="#d7c8aa"><rect x="100" y="384" width="824" height="56"/><rect x="100" y="584" width="824" height="56"/></g>
+<g fill="#1a2432">
+<rect x="276" y="384" width="472" height="56"/>
+<rect x="276" y="584" width="472" height="56"/>
+<path d="M407,250H497L407,774H317Z"/>
+<path d="M617,250H707L617,774H527Z"/>
+</g>
+</g>
+<use href="#shape" fill="none" stroke="#000" stroke-opacity="0.1" stroke-width="3"/>
+</svg>

@@ -26,14 +26,14 @@ for kind in Preview Thumbnail; do
     mkdir -p "$extension/Contents/MacOS"
     if [[ "$kind" == Preview ]]; then
         cp "$source_dir/preview/Info.plist" "$extension/Contents/Info.plist"
-        sources=("$source_dir/preview/PreviewProvider.swift" "$source_dir/preview/PreviewSource.swift" "$source_dir/preview/StaticRenderer.swift")
+        sources=("$source_dir/RegularFile.swift" "$source_dir/preview/PreviewProvider.swift" "$source_dir/preview/PreviewSource.swift" "$source_dir/preview/StaticRenderer.swift")
         frameworks=(-framework Cocoa -framework QuickLookUI -framework JavaScriptCore -framework ImageIO)
         mkdir -p "$extension/Contents/Resources"
         NODE_ENV=production bun build "$source_dir/render-browser.ts" --target browser --conditions worker --production --format iife \
             --outfile "$extension/Contents/Resources/render-core.js"
     else
         cp "$source_dir/thumbnail/Info.plist" "$extension/Contents/Info.plist"
-        sources=("$source_dir/thumbnail/ThumbnailCard.swift" "$source_dir/thumbnail/ThumbnailProvider.swift")
+        sources=("$source_dir/RegularFile.swift" "$source_dir/thumbnail/ThumbnailCard.swift" "$source_dir/thumbnail/ThumbnailProvider.swift")
         frameworks=(-framework Foundation -framework QuickLookThumbnailing -framework CoreText -framework CoreGraphics)
     fi
     plutil -replace CFBundleShortVersionString -string "$version" "$extension/Contents/Info.plist"

@@ -36,13 +36,15 @@ test("electron-builder accepts the release feed, resources and artifact names", 
   expect(config.extraResources).toContainEqual({ from: plan.cliBinary, to: "native/simplemd" });
   expect(config.artifactName).toBe("SimpleMD-${version}-${os}-${arch}.${ext}");
 }, 30_000);
-test("release workflow requires desktop qualification and explicit signing intent", () => {
+test("release workflow publishes Windows assets and confines the signing credentials to SignPath", () => {
   const workflow = YAML.parse(readFileSync(path.join(appDir, "../.github/workflows/release.yml"), "utf8"));
   expect(workflow.on.push.tags).toEqual(["v*"]);
   expect(workflow.on).toHaveProperty("workflow_dispatch");
   expect(workflow.jobs.draft.if).toContain("github.event_name == 'push'");
   const steps = workflow.jobs.build.steps;
   expect(workflow.jobs.build.needs).toBe("qualify");
+  expect(workflow.jobs.build["runs-on"]).toBe("windows-2025");
+  expect(workflow.jobs.build.strategy).toBeUndefined();
   const qualify = workflow.jobs.qualify.steps[0];
   expect(qualify.env.CANDIDATE_SHA).toBe("${{ github.sha }}");
   expect(qualify.run).toContain("actions/workflows/desktop.yml/runs?head_sha=$CANDIDATE_SHA&status=success&event=push");
@@ -50,7 +52,7 @@ test("release workflow requires desktop qualification and explicit signing inten
   expect(qualify.run).toContain("exit 1");
   expect(workflow.on.workflow_dispatch.inputs.allow_unsigned_windows.default).toBe(false);
   const validate = steps.find(step => step.name === "Validate Windows signing configuration");
-  for (const name of ["SIGNPATH_API_TOKEN", "SIGNPATH_ORGANIZATION_ID", "SIGNPATH_PROJECT_SLUG", "SIGNPATH_SIGNING_POLICY_SLUG", "SIGNPATH_ARTIFACT_CONFIGURATION_SLUG", "SIMPLEMD_WINDOWS_PUBLISHER"]) expect(validate.run).toContain(name);
+  for (const name of ["SIGNPATH_PROJECT_SLUG", "SIGNPATH_SIGNING_POLICY_SLUG", "SIGNPATH_ARTIFACT_CONFIGURATION_SLUG", "SIMPLEMD_WINDOWS_PUBLISHER"]) expect(validate.run).toContain(name);
   expect(validate.run).toContain("throw");
   expect(steps.find(step => step.name === "Sign Windows installer").if).toContain("env.ALLOW_UNSIGNED_WINDOWS_RELEASE != 'true'");
   expect(steps.find(step => step.name === "Report unsigned fallback").if).toContain("env.ALLOW_UNSIGNED_WINDOWS_RELEASE == 'true'");
@@ -62,10 +64,22 @@ test("release workflow requires desktop qualification and explicit signing inten
   expect(verify.run).toContain("if ($LASTEXITCODE -ne 0)");
   expect(verify.run).toContain("$signature.Status -ne 'Valid'");
   expect(verify.run).toContain("$signed.Count -ne 1");
-  expect(steps.find(step => step.name === "Sign Windows installer").with["output-artifact-directory"]).toBe("signed-installer");
+  const sign = steps.find(step => step.name === "Sign Windows installer");
+  expect(sign.with["output-artifact-directory"]).toBe("signed-installer");
+  expect(sign.with["api-token"]).toBe("${{ secrets.SIGNPATH_API_TOKEN }}");
+  expect(sign.with["organization-id"]).toBe("${{ secrets.SIGNPATH_ORGANIZATION_ID }}");
   expect(steps.indexOf(verify)).toBeGreaterThan(steps.findIndex(step => step.name === "Sign Windows installer"));
   expect(steps.findIndex(step => step.name === "Hash final bytes and refresh update metadata")).toBeGreaterThan(steps.indexOf(verify));
-  expect(JSON.stringify(workflow)).not.toMatch(/APPLE_|CSC_LINK|notarytool/);
+  const definition = JSON.stringify(workflow);
+  expect(definition.match(/SIGNPATH_API_TOKEN/g)).toHaveLength(1);
+  expect(definition.match(/SIGNPATH_ORGANIZATION_ID/g)).toHaveLength(1);
+  expect(definition).not.toMatch(/APPLE_|CSC_LINK|notarytool|latest-linux|AppImage|\.deb\b/);
+  expect(steps.find(step => step.with?.name === "release-Windows-x64").with.path.trim().split("\n")).toEqual([
+    "app/release/*.exe", "app/release/latest.yml", "app/release/SHA256SUMS",
+  ]);
+  for (const job of Object.values(workflow.jobs)) {
+    for (const step of job.steps.filter(step => step.uses)) expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
+  }
 });
 test("Windows installer publisher uses the updater's DN and common name comparisons", () => {
   const subject = 'CN=SimpleMD, O="Example, Inc.", C=US';
@@ -78,12 +92,11 @@ test("Windows installer publisher uses the updater's DN and common name comparis
   expect(() => verifyWindowsSigner(undefined, "SimpleMD")).toThrow("subject");
 });
 test("release inventory requires the exact artifacts and update references for each build", async () => {
+  expect(() => releaseInventory("linux", "1.0.0", "x64")).toThrow("Unsupported release platform");
   for (const [platform, arch, artifacts, manifest, updates] of [
     ["darwin", "arm64", ["SimpleMD-1.0.0-mac-arm64.dmg", "SimpleMD-1.0.0-mac-arm64.zip", "SimpleMD-1.0.0-mac-arm64.zip.blockmap"],
       "latest-mac.yml", ["SimpleMD-1.0.0-mac-arm64.zip"]],
     ["win32", "x64", ["SimpleMD-1.0.0-win-x64.exe"], "latest.yml", ["SimpleMD-1.0.0-win-x64.exe"]],
-    ["linux", "x64", ["SimpleMD-1.0.0-linux-x86_64.AppImage", "SimpleMD-1.0.0-linux-amd64.deb"],
-      "latest-linux.yml", ["SimpleMD-1.0.0-linux-x86_64.AppImage", "SimpleMD-1.0.0-linux-amd64.deb"]],
   ]) {
     const dir = mkdtempSync(path.join(os.tmpdir(), "smd-release-"));
     try {
@@ -106,10 +119,12 @@ test("release inventory requires the exact artifacts and update references for e
         expect(() => validateReleaseInventory(dir, inventory)).toThrow("Invalid");
       }
       writeFileSync(manifestPath, YAML.stringify(metadata));
-      const foreign = path.join(dir, artifacts[0].replace(/-(?:x64|x86_64|arm64)\./, "-unsupported."));
-      writeFileSync(foreign, "wrong architecture");
-      expect(() => validateReleaseInventory(dir, inventory)).toThrow("Unexpected");
-      rmSync(foreign);
+      for (const name of [artifacts[0].replace(/-(?:x64|arm64)\./, "-unsupported."), "latest-linux.yml", "SimpleMD.AppImage", "SimpleMD.deb"]) {
+        const foreign = path.join(dir, name);
+        writeFileSync(foreign, "unexpected artifact");
+        expect(() => validateReleaseInventory(dir, inventory)).toThrow("Unexpected");
+        rmSync(foreign);
+      }
       await refreshUpdateMetadata(dir, inventory);
       await writeChecksums(dir, inventory);
       const checked = YAML.parse(readFileSync(manifestPath, "utf8"));

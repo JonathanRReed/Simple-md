@@ -48,7 +48,7 @@ struct PreviewTests {
         let fifo = directory.appendingPathComponent("blocked.png")
         precondition(mkfifo(fifo.path, 0o600) == 0, "Could not create FIFO fixture")
         do {
-            _ = try PreviewSource.readRegularFile(fifo, limit: 2)
+            _ = try readRegularFile(fifo, limit: 2)
             fatalError("A FIFO was read as a regular file")
         } catch { }
         let fifoSource = try read(Data("![pipe](blocked.png)".utf8))
