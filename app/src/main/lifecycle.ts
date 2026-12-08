@@ -115,6 +115,7 @@ export async function settleAllWindows<T extends QuitWindow>(windows: Iterable<T
 }
 export async function prepareQuit(actions: {
   starting?: Promise<void>;
+  pendingExports: ReadonlySet<Promise<void>>;
   closeRecovery(): Promise<void>;
   disposeExports(): Promise<void>;
   closeWaiters(): void;
@@ -124,11 +125,22 @@ export async function prepareQuit(actions: {
   report(error: unknown): void;
 }): Promise<void> {
   await actions.starting;
-  // A recovery error can cancel quit. The remaining services are safe to stop after this point.
-  await actions.closeRecovery();
   const attempt = async (action: () => void | Promise<void>) => {
     try { await action(); } catch (error) { actions.report(error); }
   };
+  await attempt(actions.closeRecovery);
+  const pendingExports = actions.pendingExports;
+  if (pendingExports.size) await attempt(async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled(pendingExports),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error("An export or print job did not finish before quit.")), 20_000);
+        }),
+      ]);
+    } finally { clearTimeout(timer); }
+  });
   await attempt(actions.disposeExports);
   await attempt(actions.closeWaiters);
   const transport = actions.transport();

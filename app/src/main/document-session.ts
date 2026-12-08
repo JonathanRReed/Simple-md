@@ -60,6 +60,7 @@ export class DocumentSession {
   private reload?: { text: string; before: string; diskText: string | null; signature?: string };
   private publishedVersion = 0;
   private pollTimer?: ReturnType<typeof setInterval>;
+  pollingReady?: Promise<void>;
   private rearmWatcher?: () => void;
   onExternalPathChanged?: (previous: string, previousDisplay: string) => void;
   suggestedFolder?: string;
@@ -169,7 +170,7 @@ export class DocumentSession {
     if (!this.path) return;
     const file = this.path;
     const alias = this.logicalPath;
-    const renames = new Set<string>();
+    const renames = new Set<string | undefined>();
     const generation = this.watchGeneration;
     const live = () => generation === this.watchGeneration;
     // The last version this watch read to the end, whether or not it was new.
@@ -198,6 +199,8 @@ export class DocumentSession {
       });
     };
     const look = async (settled: boolean): Promise<void> => {
+      const candidates = settled && !this.saving ? [...renames] : [];
+      if (settled && !this.saving) renames.clear();
       if (publication !== this.publishedVersion) {
         publication = this.publishedVersion;
         seen = this.diskSignature;
@@ -216,18 +219,16 @@ export class DocumentSession {
         if (followedInode !== undefined) this.watcher?.follow(true);
         followedInode = stat.ino;
       }
-      if (!stat && settled && !alias && !this.saving && (seen || lastStat)) {
+      if (!stat && settled && !alias && !this.saving && (seen || lastStat) && (!this.unavailableReason || candidates.length)) {
         const identity = seen?.split(":").slice(0, 4).join(":") ?? fileIdentity(lastStat!);
-        const match = async (candidate: string) => {
-          if (candidate === file) return false;
+        const match = async (candidate: string | undefined) => {
+          if (candidate === undefined || candidate === file) return false;
           const next = await fs.promises.lstat(candidate).catch(() => null);
           return next?.isFile() && fileIdentity(next) === identity &&
             (seen !== undefined || (await readDocument(candidate).catch(() => null))?.text === this.diskText);
         };
-        const candidates = [...renames];
-        renames.clear();
         // Some watcher backends report only the old name. Inspect siblings only if needed.
-        const find = async (names: Iterable<string>) => {
+        const find = async (names: Iterable<string | undefined>) => {
           for (const candidate of names) {
             if (!live()) return;
             if (await match(candidate)) return candidate;
@@ -240,7 +241,7 @@ export class DocumentSession {
       }
       if (stat) lastStat = stat;
       // A replacement can leave a short gap with no file. Let it settle before calling the file missing.
-      if (!stat && !settled) { if (!this.unavailableReason) settleLater(); return; }
+      if (!stat && !settled) { if (!this.unavailableReason || renames.size) settleLater(); return; }
       const now = Date.now();
       const signature = fileSignature(stat);
       const differs = !stat ? true : signature === undefined ? undefined : signature !== seen;
@@ -321,6 +322,7 @@ export class DocumentSession {
         this.watcher = this.source(alias ?? file, () => check(true), PROBE.settle, {
           resolved: file, hint: () => check(false), lead: PROBE.lead,
           renamed: candidate => {
+            if (alias) return;
             if (renames.size >= 128) renames.delete(renames.values().next().value!);
             renames.add(candidate);
           },
@@ -345,15 +347,15 @@ export class DocumentSession {
       this.armTimer.unref?.();
     };
     let pollingGeneration = 0;
-    const updatePolling = () => {
+    const updatePolling = async () => {
       const current = ++pollingGeneration;
       clearInterval(this.pollTimer);
-      void needsFilePolling(file).then(poll => {
-        if (poll && live() && current === pollingGeneration) {
-          this.pollTimer = setInterval(() => { if (this.following) check(true); }, 4000);
-          this.pollTimer.unref?.();
-        }
-      }).catch(() => {});
+      if (this.pollingReady) await this.pollingReady;
+      const stillWatching = () => live() && current === pollingGeneration;
+      if (stillWatching() && await needsFilePolling(file).catch(() => false) && stillWatching()) {
+        this.pollTimer = setInterval(() => { if (this.following) check(true); }, 4000);
+        this.pollTimer.unref?.();
+      }
     };
     this.recheck = check;
     this.rearmWatcher = () => {
@@ -361,10 +363,10 @@ export class DocumentSession {
       this.watcher?.close();
       this.watcher = undefined;
       arm(0);
-      updatePolling();
+      void updatePolling();
       check(true);
     };
-    updatePolling();
+    void updatePolling();
     arm(0);
     check(true);
   }

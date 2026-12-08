@@ -132,7 +132,12 @@ test.skipIf(process.platform === "win32")("saving through a symlink preserves th
   const { file, dir } = await fixture();
   const link = path.join(dir, "link.md");
   await fs.promises.symlink("note.md", link);
-  await writeAtomic(link, mine, original);
+  const swap = spyOn(metadata, "exchangeFiles");
+  try {
+    await writeAtomic(link, mine, original);
+    expect(swap).toHaveBeenCalledTimes(1);
+    expect(swap.mock.calls[0]?.[1]).toBe(await fs.promises.realpath(file));
+  } finally { swap.mockRestore(); }
   expect(await fs.promises.readlink(link)).toBe("note.md");
   expect(await fs.promises.readFile(file)).toEqual(Buffer.from(mine));
 });

@@ -116,13 +116,14 @@ test("saving a recovered note starts watching its new file", async () => {
     const main = await Bun.file(path.resolve(import.meta.dir, "../src/main/main.ts")).text();
     const update = main.slice(main.indexOf("const updateRecovery = "), main.indexOf("const documents = "));
     const offer = main.slice(main.indexOf("async function offerCrashRecovery("), main.indexOf("async function reloadDocumentWindow("));
-    const watch = main.slice(main.indexOf("function watch("), main.indexOf("const documentWaiters = "));
+    const watch = main.slice(main.indexOf("const firstDocumentPaint = "), main.indexOf("const documentWaiters = "));
     const host = { layout: new TabLayout(), win: { isDestroyed: () => false }, loaded: Promise.resolve(), mainPane: { paneId: makePaneId(0) } };
     const changes: DiskChange[] = [];
     const recover = new Function("services", new Bun.Transpiler({ loader: "ts" }).transformSync(`
       const { recovery, registry, documents, dialog, sendTo, syncLayout, windows, recentOS, settings, moveRecentDocument, applySettings } = services;
       const quitting = false;
       ${update}${offer}${watch}
+      firstDocumentPaint.resolve();
       return offerCrashRecovery;
     `))({
       recovery, registry, documents: new DocumentQueue(), dialog: { showMessageBox: async () => ({ response: 0 }) },
