@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+<!-- Hand-snapped to the 32 px grid (also 16 pt at 2x). Keep edges on whole pixels. -->
+<rect x="3.5" y="3.5" width="25" height="25" rx="5.5" fill="#fbf7ee" stroke="#1a2432" stroke-opacity=".22"/>
+<g fill="#d7c8aa"><rect x="4" y="12" width="24" height="2"/><rect x="4" y="18" width="24" height="2"/></g>
+<g fill="#1a2432">
+<rect x="8" y="12" width="16" height="2"/>
+<rect x="8" y="18" width="16" height="2"/>
+<path d="M12.5,7H15.5L12.5,25H9.5Z"/>
+<path d="M19.5,7H22.5L19.5,25H16.5Z"/>
+</g>
+</svg>

@@ -1204,7 +1204,8 @@ function trayMenu(): Electron.Menu {
 }
 
 function createTray(): void {
-  const icon = nativeImage.createFromPath(path.join(here, "assets", "trayTemplate.png"));
+  // Only macOS tints a template image; elsewhere a black glyph vanishes on a dark taskbar.
+  const icon = nativeImage.createFromPath(path.join(here, "assets", process.platform === "darwin" ? "trayTemplate.png" : "tray.png"));
   icon.setTemplateImage(true);
   tray = new Tray(icon);
   tray.setToolTip("SimpleMD");
