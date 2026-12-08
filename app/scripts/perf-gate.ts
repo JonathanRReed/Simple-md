@@ -165,12 +165,19 @@ export function coldStages(events: DriverEvent[]) {
   };
   const ready = markerAt(events, "renderer-ready"), received = renderer("renderer-receive"), created = markerAt(events, "window-created"), dispatched = markerAt(events, "worker-dispatch");
   const firstReadable = renderer("first-readable"), preload = renderer("editor-preload");
+  const duration = (start: string, end: string) => {
+    const a = markerAt(events, start), b = markerAt(events, end);
+    return a === null || b === null || a > b ? null : b - a;
+  };
   return {
     launchPrefetchMs: markerAt(events, "launch-prefetch"), firstWorkerDispatchMs: dispatched, appReadyMs: markerAt(events, "app-ready"), windowCreatedMs: created,
     rendererReadyMs: ready, rendererReceiveMs: received, firstReadableMs: firstReadable, fullyHighlightedMs: renderer("fully-highlighted"),
     rendererIdleWaitMs: ready !== null && received !== null ? received - ready : null,
     renderDispatchedBeforeWindow: dispatched !== null && created !== null ? dispatched < created : null,
     editorPreloadAfterReadableMs: preload !== null && firstReadable !== null ? preload - firstReadable : null,
+    synchronousPrefetchReadMs: duration("launch-read-start", "launch-read-end"),
+    openReadMs: duration("read-start", "read-end"),
+    diskRenderCacheReadMs: duration("read-and-hash-start", "read-and-hash-end"),
   };
 }
 /** Diagnostic only: the median physical footprint of each process type over the observations of one run, in decimal MB. */
@@ -242,6 +249,7 @@ function keys(keyCode: string, modifiers: KeyboardInputEvent["modifiers"] = []):
 export async function perfGate(): Promise<void> {
   const testCli = buildTestCli();
   const smoke = process.argv.includes("--smoke");
+  const coldLaunchPrefetch = !process.argv.includes("--without-launch-prefetch") && process.env.SMD_LAUNCH_PREFETCH !== "0";
   const cpuBaselinePath = process.argv.find(arg => arg.startsWith("--cpu-baseline="))?.slice("--cpu-baseline=".length);
   if (cpuBaselinePath !== undefined && (smoke || !cpuBaselinePath)) throw new Error("A CPU baseline requires a full sample count and a receipt path.");
   const count = Number(process.argv.find(arg => arg.startsWith("--samples="))?.split("=")[1] ?? (smoke ? 2 : 20));
@@ -282,7 +290,7 @@ export async function perfGate(): Promise<void> {
   const cpuAtReadable = new WeakMap<DriverEvent, CpuSnapshot>();
   const memoryErrors: { run: string; observation: unknown; reason: string }[] = [];
   const receipt = {
-    schemaVersion: 3, subset: only ?? null, typingCases: typingCases ?? null, typingPaneCounts, sampleCount: count, hiddenDwellMs, createdAt: new Date().toISOString(), command: process.argv, reducedSmoke: smoke,
+    schemaVersion: 3, subset: only ?? null, typingCases: typingCases ?? null, typingPaneCounts, sampleCount: count, hiddenDwellMs, coldLaunchPrefetch, createdAt: new Date().toISOString(), command: process.argv, reducedSmoke: smoke,
     revision: command("git", ["rev-parse", "HEAD"]), branch: command("git", ["branch", "--show-current"]), dirtyPatchHash: sourceDirtyHash,
     memoryHelper: { sha256: null as string | null, sourceSha256: sha256(fs.readFileSync(path.join(appRoot, "native/src/bin/perf-memory.rs"))) },
     lockfileHash: sha256(fs.readFileSync(path.join(appRoot, "bun.lock"))), dist: treeHash(path.join(appRoot, "dist")),
@@ -321,6 +329,7 @@ export async function perfGate(): Promise<void> {
     const drive = path.join(directory, "drive.json");
     fs.writeFileSync(drive, JSON.stringify(steps));
     const env: NodeJS.ProcessEnv = { ...process.env, SMD_PERF: "1", SMD_TRACE: "1", SMD_DRIVE: drive, SMD_USER_DATA: userData, SMD_INTENT: intent, NODE_COMPILE_CACHE: path.join(userData, "compile-cache") };
+    if (name.startsWith("process-cold-")) env.SMD_LAUNCH_PREFETCH = coldLaunchPrefetch ? "1" : "0";
     if (process.argv.includes("--trace-edit-ipc") && name.startsWith("typing-")) env.SMD_PERF_EDIT_IPC = "1";
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.NODE_DISABLE_COMPILE_CACHE;
@@ -777,7 +786,7 @@ export async function perfGate(): Promise<void> {
   const cpuIdentity = sha256(JSON.stringify({
     hostname: os.hostname(), model: receipt.host.model, platform: receipt.host.platform, arch: receipt.host.arch, build: receipt.host.macOSBuild,
     electron: receipt.versions.electron, node: receipt.versions.appNode, bun: receipt.versions.bun, lockfile: receipt.lockfileHash, fixtures: manifest,
-    switch: electronSwitch, hiddenDwellMs, compareHiddenDwell: process.argv.includes("--compare-hidden-dwell"),
+    switch: electronSwitch, hiddenDwellMs, compareHiddenDwell: process.argv.includes("--compare-hidden-dwell"), coldLaunchPrefetch,
     compareThrottling: process.argv.includes("--compare-throttling"),
   }));
   type WorkStats = { wall: ReturnType<typeof workStats>; cpuMs: ReturnType<typeof workStats>; instructions: ReturnType<typeof workStats> };

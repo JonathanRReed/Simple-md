@@ -821,7 +821,11 @@ async function renderFromDisk(file: string, text: string, intent: OpenIntent, ow
 // The first document of a launch is read here and its render sent to the worker while the window is still being made.
 const LAUNCH_PREFETCH_BYTES = 4 * 1024 * 1024;
 const launchPrefetch = new LaunchPrefetch(
-  (file: string) => readDocumentSync(file, LAUNCH_PREFETCH_BYTES),
+  (file: string) => {
+    perfMark("launch-read-start", { path: file });
+    try { return readDocumentSync(file, LAUNCH_PREFETCH_BYTES); }
+    finally { perfMark("launch-read-end", { path: file }); }
+  },
   (file, read, intent) => {
     perfMark("launch-prefetch", { path: file });
     // The test payloadFor makes: an editing open outside Side by side shows the source and renders nothing.
