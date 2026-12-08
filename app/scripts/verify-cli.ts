@@ -190,6 +190,58 @@ try {
     "save-as": async () => { assert.equal(waiter.child.exitCode, null); assert.equal(fs.readFileSync(savedStdin, "utf8"), stdinText); },
     "stdin-closed": async () => { assert.equal(await waiter.done, 0, waiter.errors()); },
   });
+  const followed = "\uFEFF# Follow this plan\r\n\r\n" + Array.from({ length: 60 }, (_, index) => `Plan step ${index}.\r\n\r\n`).join("");
+  const more = "**Résumé** 🐈\r\n\r\n";
+  const last = "Last line without a newline";
+  const savedFollow = path.join(root, "follow-saved.md");
+  await session("stdin-follow", [
+    painted(first), { barrier: "start" }, { selectWindow: "" },
+    evalStep(`const scroller = document.querySelector('[data-element=read-scroll]');
+      await waitFor(() => document.querySelector('[data-following] h1')?.textContent === 'Follow this plan' && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 3 && scroller.scrollTop > 100);
+      window.originalHeading = document.querySelector('h1');
+      scroller.scrollTop = 0;`),
+    { barrier: "more" },
+    evalStep(`await waitFor(() => document.querySelector('[data-following] strong')?.textContent === 'Résumé');
+      assert(document.querySelector('[data-element=read-scroll]').scrollTop === 0, 'The stream moved a reader who scrolled up');
+      assert(document.querySelector('h1') === window.originalHeading, 'The stream replaced an unchanged block');`),
+    { barrier: "eof" },
+    evalStep(`await waitFor(() => !document.querySelector('[data-following]') && document.querySelector('#doc').textContent.includes(${JSON.stringify(last)}));`),
+    { savePath: savedFollow },
+    evalStep(`assert(await window.simplemd.save(${JSON.stringify(followed + more + last)}, false, Number(document.documentElement.dataset.documentId)), 'Save after EOF failed');`),
+    { barrier: "saved" },
+    { closeWindow: true }, { windowCount: 1 }, { selectWindow: first },
+    { barrier: "open-idle" }, { selectWindow: "" },
+    evalStep(`await waitFor(() => document.querySelector('[data-following] h1')?.textContent === 'Idle stream');`),
+    { noSavePrompt: true }, { closeWindow: true }, { windowCount: 1 }, { selectWindow: first },
+    { barrier: "closed" },
+    { barrier: "quit-idle" }, { selectWindow: "" },
+    evalStep(`await waitFor(() => document.querySelector('[data-following] h1')?.textContent === 'Idle stream');`),
+    { menuQuit: true },
+  ], {
+    start: async env => {
+      waiter = run(cli, ["--follow", "--stdin-name", "follow-plan.md", "-"], env);
+      waiter.child.stdin!.write(followed);
+    },
+    more: async env => {
+      assert.equal(waiter.child.exitCode, null);
+      assert.equal(fs.existsSync(savedFollow), false);
+      const recovery = path.join(env.SMD_USER_DATA!, "recovery");
+      assert(!fs.existsSync(recovery) || !fs.readdirSync(recovery).length, "The stream reached crash recovery before Save");
+      waiter.child.stdin!.write(more);
+    },
+    eof: async () => { waiter.child.stdin!.end(last); assert.equal(await waiter.done, 0, waiter.errors()); },
+    saved: async () => { assert(fs.readFileSync(savedFollow).equals(Buffer.from(followed + more + last))); },
+    "open-idle": async env => {
+      waiter = run(cli, ["--follow", "-"], env);
+      waiter.child.stdin!.write("# Idle stream\r\n");
+    },
+    closed: async () => { assert.equal(await waiter.done, 0, waiter.errors()); },
+    "quit-idle": async env => {
+      waiter = run(cli, ["--follow", "-"], env);
+      waiter.child.stdin!.write("# Idle stream\r\n");
+    },
+  });
+  if (!filter || "stdin-follow".includes(filter)) assert.equal(await waiter!.done, 0, waiter!.errors());
   await session("cancel-and-discard", [
     { barrier: "dirty" }, evalStep(`await waitFor(() => document.querySelector('.document-pane[data-active="true"] [data-element="name"]')?.textContent === 'discard.md');`), painted(""),
     { dialog: { response: 2 } }, evalStep(`assert(!(await window.simplemd.closeTab(Number(document.documentElement.dataset.documentId))), 'Cancelled close succeeded');`),

@@ -20,6 +20,8 @@ In Read and Split, Tab to a loaded image and press Enter to view it, or choose V
 
 Autosave is a setting. Check it before editing a file you want to keep unchanged. Click a task checkbox, or focus it with Tab and press Space, to toggle the task. External file changes require Reload or Keep mine when they conflict with local edits. A tab marks its watch highlights seen when you return after leaving them visible in the focused window for at least one continuous second. The reading view keeps the passage at the top in place when it can match the same content, even if another program moves that passage to a different line.
 
+After an external rewrite, changed words are underlined in Read and the editor. Hover over a deletion mark or Tab to it to read the removed text. A screen reader reads the text when the mark receives focus. Press Escape to dismiss it. Broad changes use a gutter mark. Use Next Change or Previous Change to move between changes, and Mark Seen to clear them.
+
 Saves preserve UTF-8 bytes, the BOM, existing line endings and the final newline. New line breaks use the original file's dominant ending, or LF on a tie. Invalid UTF-8 and files containing NUL bytes, including UTF-16, open read-only. A clean read-only file can close without a save prompt, even if decoding expands it beyond the editing limit. Table navigation leaves spacing intact, and task toggles change only the checkbox marker.
 
 A clean open note that changes to invalid UTF-8 reloads read-only. If you have unsaved edits, the app offers to reload or save a copy.

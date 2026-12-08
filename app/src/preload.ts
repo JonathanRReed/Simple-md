@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld("simplemd", {
   onSettings: (cb: (s: unknown) => void) => on("smd:settings", cb),
   onCommand: (cb: (cmd: string, id?: DocumentId) => void) => on("smd:cmd", cb),
   onDiskChanged: (cb: (change: DiskChange, documentId: DocumentId) => void) => on("smd:disk-changed", cb),
+  onFollow: (cb: (id: DocumentId, update: import("./shared/types.js").FollowUpdate) => void) => on("smd:follow", cb),
   onTransition: (cb: (busy: boolean) => void) => on("smd:transition", cb),
   onSaved: (cb: (result: unknown) => void) => on("smd:saved", cb),
   onFlushRequest: (cb: (id: RequestId, documentId: DocumentId) => void) => on("smd:flush-request", cb),

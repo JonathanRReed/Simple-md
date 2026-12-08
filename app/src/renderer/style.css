@@ -1266,6 +1266,21 @@ body.print .document-pane, body.print .pane-viewport, body.print .pane-content {
 .cm-line.change-deleted-before::before, .cm-line.change-deleted-after::after { content: ""; position: absolute; left: 0; width: 18px; border-top: 2px solid var(--tok-keyword); pointer-events: none; }
 .cm-line.change-deleted-before::before { top: 0; }
 .cm-line.change-deleted-after::after { bottom: 0; }
+.change-word { text-decoration: underline 2px var(--link); text-underline-offset: .18em; }
+.change-removal { position: absolute; width: 0; height: 0; }
+.change-removal-block { display: block; }
+.change-removal > button { position: absolute; inset: .05em auto auto -.25em; width: .5em; height: .4em; padding: 0; border: 0; border-bottom: 2px solid var(--tok-keyword); background: transparent; cursor: help; }
+.change-deleted > .change-removal > button, .change-removal-block > button { inset: 0 auto auto -8px; width: 24px; }
+.change-removal > button:not([data-dismissed]):is(:hover, :focus)::after {
+  content: attr(data-deleted); position: absolute; z-index: 4; inset: 100% auto auto 0;
+  width: max-content; max-width: min(40ch, 55vw); max-height: 40vh; overflow: auto;
+  padding: 6px 8px; border: 1px solid var(--control-border); border-radius: var(--radius-control);
+  background: var(--bg); color: var(--fg); font: 13px var(--sans); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  .change-word { text-decoration-color: Highlight; }
+  .change-removal > button { border-color: ButtonText; }
+}
 .change-controls { min-width: 0; flex: 0 1 auto; white-space: nowrap; display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .change-controls[hidden] { display: none; }
 .change-controls [data-element="change-count"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

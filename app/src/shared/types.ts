@@ -84,6 +84,16 @@ export interface DocPayload {
   baseUrl: string | null;
 }
 
+export interface FollowUpdate {
+  revisionId: RevisionId;
+  text: string;
+  done: boolean;
+  blocks?: RenderedBlock[];
+  mdx?: DocPayload["mdx"];
+}
+
+export const FOLLOW_NOTICE = "Reading stdin";
+
 export const ENCODING_NOTICE = "Not a UTF-8 text file. Read only.";
 
 export type DiskChange =

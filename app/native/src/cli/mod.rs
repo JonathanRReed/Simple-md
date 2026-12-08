@@ -20,7 +20,8 @@ use windows as platform;
 
 pub const FRAME_CAP: usize = 1024 * 1024;
 pub const STDIN_CAP: usize = 10 * 1024 * 1024;
-const HELP: &str = "Usage: simplemd [--wait] [--stdin-name NAME] [--] FILE[:LINE|#SLUG]... | -\n       simplemd export FILE --format html|pdf -o OUTPUT [--force]\nExit codes: 0 success, 1 operational failure, 2 usage error.";
+pub const FOLLOW_CHUNK_CAP: usize = 32 * 1024;
+const HELP: &str = "Usage: simplemd [--wait] [--stdin-name NAME] [--] FILE[:LINE|#SLUG]... | -\n       simplemd --follow [--stdin-name NAME] -\n       simplemd export FILE --format html|pdf -o OUTPUT [--force]\nExit codes: 0 success, 1 operational failure, 2 usage error.";
 #[derive(Debug, PartialEq)]
 pub struct OpenTarget {
     path: PathBuf,
@@ -42,6 +43,9 @@ pub enum Action {
     Stdin {
         name: String,
         wait: bool,
+    },
+    Follow {
+        name: String,
     },
     Export {
         path: PathBuf,
@@ -76,6 +80,7 @@ fn parse_inner(
     }
     let export = args.first().is_some_and(|v| v == "export");
     let mut wait = false;
+    let mut follow = false;
     let mut name = None;
     let mut format = None;
     let mut output = None;
@@ -92,6 +97,7 @@ fn parse_inner(
             match arg.as_str() {
                 "--" => literal = true,
                 "--wait" if !export && !wait => wait = true,
+                "--follow" if !export && !follow => follow = true,
                 "--force" if export && !overwrite => overwrite = true,
                 "--stdin-name" | "--format" | "-o" => {
                     i += 1;
@@ -111,6 +117,9 @@ fn parse_inner(
         }
         i += 1;
     }
+    if follow && (!stdin || wait) {
+        return Err("--follow requires stdin (-) and cannot be combined with --wait".into());
+    }
     if stdin {
         if export || !files.is_empty() {
             return Err("Stdin requires a single input".into());
@@ -119,7 +128,11 @@ fn parse_inner(
         if name.is_empty() || name.len() > 255 || name.contains(['/', '\\', '\0', '\r', '\n']) {
             return Err("Invalid stdin name".into());
         }
-        return Ok(Action::Stdin { name, wait });
+        return Ok(if follow {
+            Action::Follow { name }
+        } else {
+            Action::Stdin { name, wait }
+        });
     }
     if files.is_empty() || export && files.len() != 1 {
         return Err(HELP.into());
@@ -522,6 +535,11 @@ fn execute(action: Action) -> Result<(), String> {
             request["wait"] = json!(wait);
             wait
         }
+        Action::Follow { name } => {
+            request["command"] = json!("follow");
+            request["name"] = json!(name);
+            true
+        }
         Action::Export {
             path,
             output,
@@ -549,29 +567,104 @@ fn execute(action: Action) -> Result<(), String> {
     }
     let mut accepted = false;
     loop {
-        let response: Value = serde_json::from_slice(
-            &read_frame(&mut stream, FRAME_CAP).map_err(|e| format!("IPC failed: {e}"))?,
-        )
-        .map_err(|e| e.to_string())?;
-        if response["version"] != 1 || response["id"] != id {
-            return Err("Mismatched IPC response".into());
-        }
+        let response = read_response(&mut stream, &id)?;
         match response["status"].as_str() {
-            Some("error") => {
-                return Err(response["message"]
-                    .as_str()
-                    .unwrap_or("Request failed")
-                    .into());
-            }
             Some("accepted") if !accepted => {
                 if !wait {
                     return Ok(());
                 }
                 accepted = true;
                 platform::wait_forever(&stream)?;
+                if request["command"] == "follow" {
+                    return follow_stream(&mut stream, &id);
+                }
             }
             Some("closed") if wait && accepted => return Ok(()),
             _ => return Err("Unexpected IPC response".into()),
+        }
+    }
+}
+
+fn read_response(stream: &mut impl Read, id: &str) -> Result<Value, String> {
+    let response: Value = serde_json::from_slice(
+        &read_frame(stream, FRAME_CAP).map_err(|e| format!("IPC failed: {e}"))?,
+    )
+    .map_err(|e| e.to_string())?;
+    if response["version"] != 1 || response["id"] != id {
+        return Err("Mismatched IPC response".into());
+    }
+    if response["status"] == "error" {
+        return Err(response["message"]
+            .as_str()
+            .unwrap_or("Request failed")
+            .into());
+    }
+    Ok(response)
+}
+
+fn read_follow(mut stdin: impl Read, mut send: impl FnMut(Vec<u8>) -> bool) -> Result<(), String> {
+    let mut bytes = [0; FOLLOW_CHUNK_CAP];
+    let mut saved = 0;
+    loop {
+        let count = match stdin.read(&mut bytes[saved..]) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => result.map_err(|error| error.to_string())?,
+        };
+        if count == 0 {
+            if saved != 0 {
+                return Err("Stdin must be UTF-8".into());
+            }
+            send(vec![0]);
+            return Ok(());
+        }
+        let end = saved + count;
+        let valid = match std::str::from_utf8(&bytes[..end]) {
+            Ok(_) => end,
+            Err(error) if error.error_len().is_none() => error.valid_up_to(),
+            Err(_) => return Err("Stdin must be UTF-8".into()),
+        };
+        if bytes[..valid].contains(&0) {
+            return Err("Stdin contains a NUL byte".into());
+        }
+        if valid != 0 && !send(bytes[..valid].to_vec()) {
+            return Ok(());
+        }
+        saved = end - valid;
+        bytes.copy_within(valid..end, 0);
+    }
+}
+
+fn follow_stream(stream: &mut platform::Connection, id: &str) -> Result<(), String> {
+    // The reader owns no IPC handle. Closing the window can end the process even
+    // if its producer keeps stdin open without writing anything.
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    thread::spawn(move || {
+        if let Err(error) = read_follow(io::stdin().lock(), |chunk| sender.send(Ok(chunk)).is_ok())
+        {
+            let _ = sender.send(Err(error));
+        }
+    });
+    loop {
+        if platform::follow_ready(stream)? {
+            return match read_response(stream, id)?["status"].as_str() {
+                Some("closed") => Ok(()),
+                _ => Err("Unexpected follow response".into()),
+            };
+        }
+        match receiver.recv_timeout(Duration::from_millis(25)) {
+            Ok(chunk) => {
+                let chunk = chunk?;
+                write_frame(stream, &chunk, FOLLOW_CHUNK_CAP).map_err(|e| e.to_string())?;
+                match read_response(stream, id)?["status"].as_str() {
+                    Some("closed") => return Ok(()),
+                    Some("received") if chunk != [0] => (),
+                    _ => return Err("Unexpected follow response".into()),
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("Stdin ended without a completion frame".into());
+            }
         }
     }
 }
@@ -613,6 +706,48 @@ mod tests {
     use super::*;
     fn args(values: &[&str]) -> Vec<String> {
         values.iter().map(|v| (*v).into()).collect()
+    }
+    #[test]
+    fn follow_requires_only_stdin() {
+        let parse = |values: &[&str]| super::parse(&args(values), Path::new("/tmp"), |_| true);
+        assert_eq!(
+            parse(&["--follow", "--stdin-name", "plan.mdx", "-"]).unwrap(),
+            Action::Follow {
+                name: "plan.mdx".into()
+            }
+        );
+        for values in [
+            &["--follow", "."][..],
+            &["--follow", "--", "-"],
+            &["--follow", "--wait", "-"],
+            &["--follow", "-", "plan.md"],
+        ] {
+            assert!(parse(values).is_err());
+        }
+    }
+
+    #[test]
+    fn follow_framing_keeps_split_unicode_and_original_line_endings() {
+        struct OneByte<'a>(&'a [u8]);
+        impl Read for OneByte<'_> {
+            fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+                self.0.read(&mut out[..1])
+            }
+        }
+        let source = "\u{feff}# Café 🐈\r\nSecond line\r";
+        let mut sent = Vec::new();
+        read_follow(OneByte(source.as_bytes()), |bytes| {
+            if bytes != [0] {
+                assert!(std::str::from_utf8(&bytes).is_ok());
+            }
+            sent.extend(bytes);
+            true
+        })
+        .unwrap();
+        assert_eq!(sent.pop(), Some(0));
+        assert_eq!(sent, source.as_bytes());
+        assert!(read_follow(&[0xe2, 0x82][..], |_| true).is_err());
+        assert!(read_follow(&[0][..], |_| true).is_err());
     }
     #[test]
     fn existing_export_preflight() {

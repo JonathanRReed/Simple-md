@@ -115,8 +115,10 @@ export class DocumentSession {
   get name(): string { return this.displayPath ? path.basename(this.displayPath) : this.displayName; }
   get baseUrl(): string | null { return this.path ? new URL(".", pathToFileURL(this.path)).href : null; }
   get encoding(): "utf8" | "unsupported" { return this.readOnlyReason === ENCODING_NOTICE ? "unsupported" : "utf8"; }
+  stdinFollowing?: boolean;
   get canAutosave(): boolean { return this.firstAutosave.allowed && !this.autosaveHeld && !this.reload && !this.readOnlyReason; }
   get recoveryText(): string | undefined {
+    if (this.stdinFollowing !== undefined && !this.path) return;
     const baseline = this.reload ? this.reload.diskText : this.diskText;
     if (this.text !== (baseline ?? "") || this.unavailableReason && this.encoding === "utf8" && this.text) return this.text;
   }

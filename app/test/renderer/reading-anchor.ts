@@ -2,7 +2,7 @@ import { createPane } from "../../src/renderer/pane";
 import { applyDocumentStyle } from "../../src/renderer/document-style";
 import { DEFAULT_SETTINGS, makeDocumentId, makePaneId, makeRevisionId } from "../../src/shared/types";
 import type { RenderedBlocks } from "../../src/shared/render-core";
-import type { HighlightState } from "../../src/shared/change-highlights";
+import type { BlockChanges, HighlightState } from "../../src/shared/change-highlights";
 
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 const paint = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
@@ -10,7 +10,8 @@ async function until(predicate: () => boolean, message: string) {
   for (let i = 0; i < 300; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); }
   throw new Error(message);
 }
-export async function runBatch(input: { html: string; css: string; versions: Record<string, { text: string; rendered: RenderedBlocks }>; list: { text: string; changed: string; rendered: RenderedBlocks; updated: RenderedBlocks; line: number } }) {
+interface Rewrite { text: string; changed: string; rendered: RenderedBlocks; updated: RenderedBlocks }
+export async function runBatch(input: { html: string; css: string; versions: Record<string, { text: string; rendered: RenderedBlocks }>; list: Rewrite & { line: number }; words: Rewrite & { changes: BlockChanges } }) {
   document.body.innerHTML = new DOMParser().parseFromString(input.html, "text/html").body.innerHTML;
   const style = document.createElement("style"); style.textContent = input.css; document.head.append(style);
   document.body.dataset.platform = "darwin";
@@ -20,6 +21,8 @@ export async function runBatch(input: { html: string; css: string; versions: Rec
   for (const element of root.querySelectorAll<HTMLElement>("[id]")) element.dataset.element = element.id;
   document.querySelector("#stage")!.append(root);
   const rendered = new Map<string, RenderedBlocks>([...Object.values(input.versions), { text: input.list.text, rendered: input.list.rendered }, { text: input.list.changed, rendered: input.list.updated }].map(version => [version.text, version.rendered]));
+  rendered.set(input.words.text, input.words.rendered);
+  rendered.set(input.words.changed, input.words.updated);
   let highlights: HighlightState = { kind: null, generation: 0, changes: { changed: [], deleted: [] } };
   Object.assign(window, { simplemd: {
     writingContext() {}, proseCounts: async () => ({ document: { words: 0, characters: 0 }, minutes: 1 }), menuCommands: async () => [], invokeMenu: async () => {},
@@ -97,7 +100,29 @@ export async function runBatch(input: { html: string; css: string; versions: Rec
   try { pane.command("next-change"); } finally { HTMLElement.prototype.scrollIntoView = scrollIntoView; }
   assert(shown.length === 1 && shown[0]!.tagName === "LI" && shown[0]!.textContent!.includes("second, changed"), `Next Change showed ${shown[0]?.tagName}: ${shown[0]?.textContent?.trim().slice(0, 40)}`);
   assert(shown[0] === article.querySelector("li.change-highlight"), "Next Change did not show the marked item");
+
+  highlights = { kind: null, generation: 0, changes: { changed: [], deleted: [] } };
+  await load(input.words.text, input.words.rendered);
+  scroller.focus();
+  highlights = { kind: "watch", generation: 1, changes: input.words.changes };
+  pane.diskChanged({ kind: "text", text: input.words.changed }, id);
+  await until(() => article.querySelectorAll(".change-word").length === 2, "Read did not paint the two changed words");
+  assert([...article.querySelectorAll(".change-word")].map(node => node.textContent).join(" ") === "weekly Monday", "Read included unchanged words");
+  assert(document.activeElement === scroller && scroller.scrollTop === 0, "Marking changes moved focus or the viewport");
+  assert(!article.querySelector(".change-highlight"), "Read still marked the entire paragraph");
+  const deletion = article.querySelector<HTMLButtonElement>('.change-removal button[aria-label^="Deleted: Remove this step."]');
+  assert(deletion?.tabIndex === 0, "The deletion marker is missing a keyboard stop");
+  deletion.focus();
+  assert(document.activeElement === deletion && getComputedStyle(deletion, "::after").content.includes("Remove this step."), "The deletion did not appear on focus");
+  deletion.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert(getComputedStyle(deletion, "::after").content === "none", "Escape did not dismiss the deleted text");
+  pane.command("mode-source");
+  await until(() => !!root.querySelector(".cm-content .change-word"), "The editor did not paint the changed words");
+  const editor = root.querySelector(".cm-content")!;
+  assert([...editor.querySelectorAll(".change-word")].map(node => node.textContent).join(" ") === "weekly Monday", "Editor included unchanged words");
+  assert(!!editor.querySelector('.change-removal button[aria-label^="Deleted: Remove this step."]'), "Editor did not expose the deleted sentence");
+  assert(pane.flush().text === input.words.changed, "Painting marks changed the source bytes");
   pane.suspend();
-  return { heldAboveInsert: true, heldBySurvivor: true, topStays: true, fullRewriteKeepsOffset: true, followedSwappedPassage: true, nextChangeItem: true, focusKept: true };
+  return { heldAboveInsert: true, heldBySurvivor: true, topStays: true, fullRewriteKeepsOffset: true, followedSwappedPassage: true, nextChangeItem: true, focusKept: true, readWords: true, editorWords: true };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });
