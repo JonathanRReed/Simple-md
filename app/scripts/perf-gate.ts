@@ -415,6 +415,7 @@ export async function perfGate(): Promise<void> {
     try { await operation(); } catch (error) { failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`); console.error(failures.at(-1)); }
   }
   const highlightRuns: { name: string; file: string; text: string }[] = [];
+  const closeAllTabs = evaluate(`while (document.querySelectorAll(".document-pane").length) { window.simplemd.command("close-tab"); await new Promise(r => setTimeout(r, 30)); }`);
   try {
     if (!receipt.dist) throw new Error("Build dist before running perf:gate");
     if (process.platform !== "darwin" && process.platform !== "win32") throw new Error("Absolute memory gate requires macOS or Windows");
@@ -450,7 +451,7 @@ export async function perfGate(): Promise<void> {
           }
           const barrier = `${state}-${sample}-${fixture}`;
           if (["resident-hidden", "resident-new-file-miss"].includes(state) && process.argv.includes("--compare-throttling")) steps.push({ throttling: sample % 2 === 0 });
-          if (state === "resident-closed") steps.push(evaluate(`while (document.querySelectorAll(".document-pane").length) { window.simplemd.command("close-tab"); await new Promise(r => setTimeout(r, 30)); }`), { wait: hiddenDwell(sample) }, { visibility: false });
+          if (state === "resident-closed") steps.push(closeAllTabs, { wait: hiddenDwell(sample) }, { visibility: false });
           if (state === "resident-hidden") steps.push(evaluate("window.simplemd.hide();"), { wait: hiddenDwell(sample) }, { visibility: false });
           if (state === "resident-cli") steps.push(evaluate("delete document.documentElement.dataset.firstReadable;"));
           const assertion = assertDocument(file, fixtureText[fixture]!);
@@ -523,6 +524,13 @@ export async function perfGate(): Promise<void> {
       });
     }
     // A resident app should be close to idle while hidden. This records how often its processes wake over 30 seconds.
+    if (includes("resident-closed")) await attempt("resident-closed-memory", async () => {
+      const file = path.join(fixtureDirectory, "medium.md");
+      await launch("resident-closed-memory", file, profile("resident-closed-memory"), [
+        assertDocument(file, fixtureText["medium.md"]!), closeAllTabs, { visibility: false }, { wait: 5000 },
+        ...Array.from({ length: 5 }, (_, i): DriverStep[] => [{ memory: `observation-${i}` }, { wait: 1000 }]).flat(),
+      ]);
+    });
     if (includes("idle")) await attempt("idle-hidden", async () => {
       const file = path.join(fixtureDirectory, "medium.md");
       await launch("idle-hidden", file, profile("idle-profile"), [
@@ -808,6 +816,12 @@ export async function perfGate(): Promise<void> {
   const highlightMemory = Object.fromEntries(highlightRuns.map(run => [run.name.replace("highlight-memory-", ""), footprintByProcess(memory.filter(sample => sample.run === run.name))]));
   receipt.diagnostics = {
     openCpu: { identity: cpuIdentity, work, baseline: cpuBaselinePath ?? null },
+    closedWindow: includes("resident-closed") ? {
+      reopenTargetMs: 70,
+      byFixture: Object.fromEntries([...new Set(samples.filter(sample => sample.state === "resident-closed").map(sample => sample.fixture))]
+        .map(fixture => [fixture, summarizeGate(samples.filter(sample => sample.state === "resident-closed" && sample.fixture === fixture).map(sample => sample.ms), 70, smoke ? 2 : 20)])),
+      memory: footprintByProcess(memory.filter(sample => sample.run === "resident-closed-memory")),
+    } : null,
     editIpc: process.argv.includes("--trace-edit-ipc")
       ? [...runResults].filter(([name]) => name.startsWith("typing-")).map(([run, result]) => ({
         run, edits: result.events.filter(event => event.data.marker === "edit-ipc").map(event => event.data),
