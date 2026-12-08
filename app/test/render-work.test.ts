@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { cacheBudget } from "../src/main/cache-budget";
 import { releaseDocument, renderBlocks, renderWork } from "../src/main/markdown";
+import { CacheBudget } from "../src/shared/byte-cache";
+import { createRenderCore } from "../src/shared/render-core";
 
 // The shape of the render bench document: 6000 sections, 24000 blocks, 6000 fences, about 2 MB.
 // Its rendered blocks need more than the whole evictable budget. The wording is its own, so
@@ -27,36 +29,46 @@ const work = async (render: () => Promise<unknown>) => {
 test("retained blocks are counted while a document is open and released when it closes", async () => {
   const file = "/tmp/render-work/retained.md";
   const text = Array.from({ length: 200 }, (_, i) => `## Heading ${i}\n\nParagraph ${i} of a retained document.\n`).join("\n");
-  const baseline = cacheBudget.retainedBytes;
-  const rendered = await renderBlocks(text, file);
-  const retained = cacheBudget.retainedBytes - baseline;
+  const budget = new CacheBudget();
+  const core = createRenderCore({ cacheBudget: budget });
+  const rendered = await core.renderBlocks(text, file);
+  const retained = budget.retainedBytes;
   // Every block is charged twice its UTF-8 bytes plus a fixed entry cost, like evictable entries.
   expect(retained).toBeGreaterThan(2 * rendered.blocks.reduce((sum, block) => sum + block.html.length, 0));
-  expect(cacheBudget.bytes).toBeLessThanOrEqual(cacheBudget.maxBytes);
-  await renderBlocks(text + "\nOne more paragraph.\n", file);
-  expect(cacheBudget.retainedBytes - baseline).toBeGreaterThan(retained);
-  const evictable = cacheBudget.bytes;
-  releaseDocument(file);
-  expect(cacheBudget.retainedBytes).toBe(baseline);
+  expect(budget.bytes).toBeLessThanOrEqual(budget.maxBytes);
+  await core.renderBlocks(text + "\nOne more paragraph.\n", file);
+  expect(budget.retainedBytes).toBeGreaterThan(retained);
+  const evictable = budget.bytes;
+  core.releaseDocument(file);
+  expect(budget.retainedBytes).toBe(0);
   // A closed document moves back to the evictable cache while it fits, so reopening is cheap.
-  expect(cacheBudget.bytes).toBeGreaterThan(evictable);
-  expect(await work(() => renderBlocks(text, file))).toEqual({ blocksRendered: 0, fencesHighlighted: 0 });
-  releaseDocument(file);
-  expect(cacheBudget.retainedBytes).toBe(baseline);
+  expect(budget.bytes).toBeGreaterThan(evictable);
+  const before = core.work.blocksRendered;
+  await core.renderBlocks(text, file);
+  expect(core.work.blocksRendered).toBe(before);
+  core.releaseDocument(file);
+  expect(budget.retainedBytes).toBe(0);
 });
 
 test("blocks shared by two open documents stay retained until both close", async () => {
+  // The worker's singleton core may already be at its retained-document limit.
+  const budget = new CacheBudget();
+  const core = createRenderCore({ cacheBudget: budget });
   const text = "# Shared\n\nThe same paragraph in two files.\n";
-  const baseline = cacheBudget.retainedBytes;
-  await renderBlocks(text, "/tmp/render-work/a.md");
-  const one = cacheBudget.retainedBytes;
-  await renderBlocks(text, "/tmp/render-work/b.md");
-  expect(cacheBudget.retainedBytes).toBe(one);
-  releaseDocument("/tmp/render-work/a.md");
-  expect(cacheBudget.retainedBytes).toBe(one);
-  expect(await work(() => renderBlocks(text, "/tmp/render-work/b.md"))).toEqual({ blocksRendered: 0, fencesHighlighted: 0 });
-  releaseDocument("/tmp/render-work/b.md");
-  expect(cacheBudget.retainedBytes).toBe(baseline);
+  const a = "/tmp/render-work/a.md", b = "/tmp/render-work/b.md";
+  await core.renderBlocks(text, a);
+  const one = budget.retainedBytes;
+  expect(one).toBeGreaterThan(0);
+  await core.renderBlocks(text, b);
+  expect(budget.retainedBytes).toBe(one);
+  core.releaseDocument(a);
+  expect(budget.retainedBytes).toBe(one);
+  const before = core.work.blocksRendered;
+  // Change passes to bypass the last-result memo and exercise the block cache.
+  await core.renderBlocks(text, b, false);
+  expect(core.work.blocksRendered).toBe(before);
+  core.releaseDocument(b);
+  expect(budget.retainedBytes).toBe(0);
 });
 
 test("the highlighted pass renders only the blocks that contain a fence", async () => {
@@ -96,7 +108,6 @@ test("an unchanged render does no block or highlight work and one edit renders o
 }, 60_000);
 
 test("rendering the same source again returns the last result without parsing", async () => {
-  const { createRenderCore } = await import("../src/shared/render-core");
   const context = { baseUrl: "file:///tmp/memo/" };
   let parses = 0;
   const core = createRenderCore({ urls: () => ({ ...context }), mark: name => { if (name === "parse-start") parses++; } });
@@ -129,7 +140,6 @@ test("rendering the same source again returns the last result without parsing", 
 });
 
 test("a URL context change during rendering does not memoize old image URLs", async () => {
-  const { createRenderCore } = await import("../src/shared/render-core");
   const context = { baseUrl: "file:///project/notes/", publicUrl: "file:///project/public/" };
   const core = createRenderCore({
     urls: () => ({ ...context }),

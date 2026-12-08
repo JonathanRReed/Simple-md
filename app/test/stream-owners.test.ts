@@ -111,5 +111,5 @@ test("main names the sending window, the document and its revision for every str
   expect(main).toContain("if (rendered && (rendered.stream === undefined || adoptStream(rendered.stream, owner()))) return rendered;");
   // A document that leaves the registry or moves to another window loses its stream.
   expect(main).toContain("new DocumentRegistry(id => { cliWaiters.closed(id); releaseStream(id); releaseDocumentDelta(id); }, releaseRender)");
-  expect(main).toMatch(/origin\.layout\.remove\(doc\.documentId\);\n\s*releaseStream\(doc\.documentId\);/);
+  expect(main).toMatch(/origin\.layout\.remove\(doc\.documentId\);\r?\n\s*releaseStream\(doc\.documentId\);/);
 });

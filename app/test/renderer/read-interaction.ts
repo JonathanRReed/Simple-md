@@ -10,10 +10,10 @@ import type { RenderedBlocks } from "../../src/shared/render-core";
 
 const pause = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms));
 
-export async function runBatch(input: { text: string; table: string; rendered: RenderedBlocks; html: string; css: string }) {
+export async function runBatch(input: { text: string; table: string; file: string; baseUrl: string; rendered: RenderedBlocks; html: string; css: string }) {
   document.body.innerHTML = new DOMParser().parseFromString(input.html, "text/html").body.innerHTML;
   document.body.dataset.platform = "darwin";
-  const base = document.createElement("base"); base.href = "file:///simplemd-fixture/"; document.head.append(base);
+  const base = document.createElement("base"); base.href = input.baseUrl; document.head.append(base);
   const style = document.createElement("style"); style.textContent = input.css + "\n#stage .prose > .block { content-visibility: visible; }"; document.head.append(style);
   const template = document.querySelector<HTMLTemplateElement>("#pane-template")!;
   const stage = document.querySelector<HTMLElement>("#stage")!;
@@ -43,7 +43,7 @@ export async function runBatch(input: { text: string; table: string; rendered: R
   const pane = createPane(root, makePaneId(0), { active: () => true, changed() {}, tabs: () => [] });
   pane.settings(settings);
   await pane.load({ ...input.rendered, documentId: makeDocumentId(1), paneId: makePaneId(0), revisionId: makeRevisionId(0),
-    path: "/simplemd-fixture/read-interaction.md", name: "read-interaction.md", baseUrl: "file:///simplemd-fixture/", text: input.text, intent: "read" });
+    path: input.file, name: "read-interaction.md", baseUrl: input.baseUrl, text: input.text, intent: "read" });
   const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
   const scroller = $<HTMLElement>("#read-scroll");
   scroller.style.overflowAnchor = "none";

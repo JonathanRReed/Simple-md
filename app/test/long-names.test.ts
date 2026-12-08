@@ -51,7 +51,8 @@ test("a name beside a document always fits, keeps short names whole and never sp
     const next = [...name.slice(kept.length)][0];
     if (next) expect(bytes(made) + bytes(next)).toBeGreaterThan(255);
   }
-  expect(path.dirname(siblingPath("/notes/deep/note.md", ".", ".tmp"))).toBe("/notes/deep");
+  const folder = path.resolve(path.sep, "notes", "deep");
+  expect(path.dirname(siblingPath(path.join(folder, "note.md"), ".", ".tmp"))).toBe(folder);
 });
 
 for (const [label, name] of Object.entries(names)) for (const volume of ["exchange", "no exchange", "no exchange or exclusive rename"] as const) {

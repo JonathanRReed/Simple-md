@@ -195,11 +195,9 @@ export async function runBatch(input: { html: string; css: string }) {
     const view = EditorView.findFromDOM(parent.querySelector(".cm-editor")!)!;
     editor.focus();
     await until(() => (parent.querySelector(".cm-rendered-fence code")?.textContent ?? "").includes("line59"), "The code block was not rendered");
+    const measure = () => new Promise<void>(resolve => view.requestMeasure({ read() {}, write: () => resolve() }));
+    await measure();
     const rendered = parent.querySelector<HTMLElement>(".cm-rendered-fence code")!;
-    // Scroll so a line deep in the block is in the middle of the editor.
-    const lineHeight = rendered.getBoundingClientRect().height / 61;
-    view.scrollDOM.scrollTop += rendered.getBoundingClientRect().top + 40 * lineHeight - view.scrollDOM.getBoundingClientRect().top - 200;
-    await pause(80);
     const walker = document.createTreeWalker(rendered, NodeFilter.SHOW_TEXT);
     let target: Text | null = null, offset = 0;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -208,10 +206,15 @@ export async function runBatch(input: { html: string; css: string }) {
     }
     assert(target, "Line 40 is not in the rendered code");
     const range = document.createRange(); range.setStart(target, offset + 2); range.setEnd(target, offset + 3);
+    // Bring the actual glyph into view, then wait for CodeMirror to measure the new viewport.
+    view.scrollDOM.scrollTop += range.getBoundingClientRect().top - view.scrollDOM.getBoundingClientRect().top - view.scrollDOM.clientHeight / 2;
+    await measure();
     const box = range.getBoundingClientRect();
-    const init = { bubbles: true, cancelable: true, clientX: box.left + 1, clientY: box.top + box.height / 2, button: 0 };
-    document.elementFromPoint(init.clientX, init.clientY)!.dispatchEvent(new MouseEvent("mousedown", init));
-    await pause(150);
+    const init = { bubbles: true, cancelable: true, clientX: box.left + box.width / 4, clientY: box.top + box.height / 2, button: 0 };
+    const hit = document.elementFromPoint(init.clientX, init.clientY);
+    assert(box.width > 0 && box.height > 0 && hit && rendered.contains(hit), "The clicked glyph was not in the visible code block");
+    hit.dispatchEvent(new MouseEvent("mousedown", init));
+    await measure();
     const head = view.state.selection.main.head, line = view.state.doc.lineAt(head);
     const caret = view.coordsAtPos(head);
     results.codeClick = {
@@ -322,7 +325,10 @@ export async function runBatch(input: { html: string; css: string }) {
 
   // Source layout settings. Defaults are today's layout: wrapped lines and no gutter, in every mode.
   {
+    const stage = document.querySelector<HTMLElement>("#stage")!;
+    stage.dataset.panes = "1";
     const parent = mount();
+    stage.append(parent);
     const long = "A long line of source text that has to wrap in a 600 pixel editor. ".repeat(6).trim();
     const text = `# Title\n\n${long}\n\nShort line.\n`;
     const editor = createEditor(parent, { text, mode: "source", host, onChange() {}, onScroll() {}, onImages: async () => null });

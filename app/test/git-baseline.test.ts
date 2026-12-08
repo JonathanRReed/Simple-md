@@ -173,7 +173,9 @@ test("a tracked file's HEAD version costs one Git process, from any folder of th
   const { dir, git } = await repository();
   git("config", "core.autocrlf", "false");
   const nested = path.join(dir, "docs", "deep"); await fs.mkdir(nested, { recursive: true });
-  const file = path.join(nested, "a: b $(x) [1].md"), top = path.join(dir, "top.md");
+  // Windows reserves colons for alternate data streams. Keep the literal colon case on POSIX.
+  const name = process.platform === "win32" ? "a b $(x) [1].md" : "a: b $(x) [1].md";
+  const file = path.join(nested, name), top = path.join(dir, "top.md");
   await fs.writeFile(file, "Nested\r\n"); await fs.writeFile(top, "Top"); git("add", "."); git("commit", "-m", "fixture");
   await fs.writeFile(file, "Working tree");
   const link = path.join(await directory(), "link.md"); await fs.symlink(file, link);

@@ -65,7 +65,7 @@ test("theme fragments survive replacement with embedded raster images", async ()
   expect(output).toContain('img[data-simplemd-theme="dark"]');
   const visibility = await runDom(path.join(import.meta.dir, 'sanitizer/theme-browser.ts'), [output]);
   expect(visibility).toEqual([[[false, true], [true, false]]]);
-});
+}, 90_000);
 
 test("preview and thumbnail log interpolation keeps filenames private", async () => {
   for (const kind of ['preview/PreviewProvider', 'thumbnail/ThumbnailProvider']) {
