@@ -10,7 +10,7 @@ import path from "node:path";
 import { measureDriverRun, type DriverEvent } from "../bench";
 import type { DriverStep } from "../src/main/driver";
 import { cliRuntime } from "../src/main/cli-runtime";
-import { perfFixtures, sha256, writePerfFixtures } from "./perf-fixtures";
+import { perfFixtures, sha256, typingDenseFixture, writePerfFixtures } from "./perf-fixtures";
 import { renderReceipt } from "./render-sample";
 import { cpuDelta, cpuSampler, type CpuSnapshot, type CpuWork } from "./perf-cpu";
 
@@ -256,7 +256,7 @@ export async function perfGate(): Promise<void> {
   if (!Number.isSafeInteger(count) || count < 2) throw new Error("At least two samples are required");
   const only = process.argv.find(arg => arg.startsWith("--only="))?.split("=")[1];
   const includes = (name: string) => !only || only.split(",").includes(name);
-  if (only && only.split(",").some(name => !["cold", "resident-cli", "resident-visible", "resident-hidden", "resident-closed", "resident-new-file-miss", "A-to-B-to-A", "memory", "typing", "tab-switch-100k", "highlight-memory", "idle"].includes(name))) throw new Error("Unknown performance subset");
+  if (only && only.split(",").some(name => !["cold", "resident-cli", "resident-visible", "resident-hidden", "resident-closed", "resident-new-file-miss", "A-to-B-to-A", "memory", "typing", "tab-switch-100k", "highlight-memory", "idle", "split-scroll"].includes(name))) throw new Error("Unknown performance subset");
   const typingCases = process.argv.find(arg => arg.startsWith("--typing-cases="))?.slice("--typing-cases=".length).split(",");
   if (typingCases?.some(value => !/^(live|source|split)\/(top|middle|end)\/(native|cdp)$/.test(value))) throw new Error("Unknown typing case");
   const typingPaneCounts = process.argv.includes("--two-panes") ? [2] : [1, 2];
@@ -280,6 +280,7 @@ export async function perfGate(): Promise<void> {
   const memory: { run: string; at: number; processes: { metrics: unknown; measured: ProcessMemory[] }; physicalBytes: number; rssBytes: number; loadAverage: number[] }[] = [];
   const typing: { panes: number; method: InputMethod; controls: { kind: string; eventTiming: ReturnType<typeof summarizeEventTiming>; raw: unknown }[]; frameMs: number; displayFrameMs: number; mode: string; position: string; eventTiming: ReturnType<typeof summarizeEventTiming>; rawEventTiming: unknown; lowerBound: unknown; finalSha256: string; expectedSha256: string }[] = [];
   const tabSwitch: Record<"read" | "live", number[]> = { read: [], live: [] };
+  let splitScroll: { samples: { ms: number; blockReads: number }[]; handlerP95Ms: number | null } | null = null;
   const runs: object[] = [];
   const failures: string[] = [];
   const failedSamples: { state: State; fixture: string; sample: number; run: string; error: string }[] = [];
@@ -546,6 +547,40 @@ export async function perfGate(): Promise<void> {
         assertDocument(file, fixtureText["medium.md"]!), evaluate("window.simplemd.hide();"), { visibility: false }, { wait: 5000 },
         { idle: "start" }, { wait: 30_000 }, { idle: "end" },
       ]);
+    });
+    if (only?.split(",").includes("split-scroll")) await attempt("split-scroll", async () => {
+      const file = path.join(fixtureDirectory, "split-scroll.md");
+      fs.writeFileSync(file, typingDenseFixture());
+      const result = await launch("split-scroll", file, profile("split-scroll", "split"), [evaluate(`${waitFor}
+        const selector = '[data-element="preview"]';
+        await waitFor(() => (document.querySelector(selector)?.children.length ?? 0) >= 1000);
+        const article = document.querySelector(selector);
+        const scroller = article.closest('.scroller');
+        if (!scroller) throw new Error('Split preview scroller is missing');
+        const geometry = HTMLElement.prototype.getBoundingClientRect;
+        let blockReads = 0;
+        window.splitScroll = [];
+        HTMLElement.prototype.getBoundingClientRect = function() {
+          if (this.parentElement === article && this.classList.contains('block')) blockReads++;
+          return geometry.call(this);
+        };
+        try {
+          for (let i = 0; i < ${count}; i++) {
+            scroller.dispatchEvent(new WheelEvent('wheel'));
+            const fraction = i % 2 ? 0.8 : 0.9;
+            scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) * fraction;
+            blockReads = 0;
+            const started = performance.now();
+            scroller.dispatchEvent(new Event('scroll'));
+            window.splitScroll.push({ ms: performance.now() - started, blockReads });
+            await new Promise(r => requestAnimationFrame(r));
+          }
+        } finally { HTMLElement.prototype.getBoundingClientRect = geometry; }
+      `), { record: { name: "split-scroll", eval: "window.splitScroll" } }], "edit");
+      const observed = recordValue(result.events, "split-scroll");
+      if (!Array.isArray(observed) || observed.length !== count || observed.some(sample =>
+        !Number.isFinite(sample?.ms) || !Number.isSafeInteger(sample?.blockReads) || sample.blockReads < 1)) throw new Error("Missing Split scroll measurements");
+      splitScroll = { samples: observed, handlerP95Ms: percentile(observed.map(sample => sample.ms), 0.95) };
     });
     if (includes("tab-switch-100k")) for (const mode of ["read", "live"] as const) await attempt(`tab-switch-100k-${mode}`, async () => {
       const text = fixtureText["typing-100k.md"]!;
@@ -831,6 +866,7 @@ export async function perfGate(): Promise<void> {
         .map(fixture => [fixture, summarizeGate(samples.filter(sample => sample.state === "resident-closed" && sample.fixture === fixture).map(sample => sample.ms), 70, smoke ? 2 : 20)])),
       memory: footprintByProcess(memory.filter(sample => sample.run === "resident-closed-memory")),
     } : null,
+    splitScroll,
     editIpc: process.argv.includes("--trace-edit-ipc")
       ? [...runResults].filter(([name]) => name.startsWith("typing-")).map(([run, result]) => ({
         run, edits: result.events.filter(event => event.data.marker === "edit-ipc").map(event => event.data),
