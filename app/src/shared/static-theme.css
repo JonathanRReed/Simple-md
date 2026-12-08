@@ -1,41 +1,46 @@
+/* Quick Look shows the app's default look: the Editorial themes and reading type. */
 :root {
-  --bg: #fcfcfb;
-  --fg: #26262a;
-  --muted: #6c6c75;
+  --bg: #fbf7ee;
+  --fg: #1a2432;
+  --muted: #4b5364;
   --control-border: var(--muted);
-  --rule: rgba(0, 0, 0, 0.07);
-  --code-bg: rgba(20, 20, 30, 0.04);
-  --accent: #305fdb;
-  --selection: rgba(59, 109, 240, 0.2);
-  --tok-keyword: #cf222e;
-  --tok-string: #0a3069;
-  --tok-number: #0550ae;
-  --tok-comment: #59636e;
-  --tok-name: #713cc8;
-  --tok-type: #953800;
+  --rule: #d7c8aa;
+  --code-bg: #f6f1e6;
+  --accent: #2f638f;
+  --link: #2f638f;
+  --selection: #e4e7ed;
+  --tok-keyword: #9c2438;
+  --tok-string: #245e3b;
+  --tok-number: #225e92;
+  --tok-comment: #626154;
+  --tok-name: #6845a2;
+  --tok-type: #8a4816;
   --sans: ui-sans-serif, -apple-system, "SF Pro Text", "Segoe UI Variable", "Segoe UI", Inter, system-ui, sans-serif;
-  --serif: "Iowan Old Style", "Charter", "Palatino Linotype", Georgia, serif;
+  --serif: Charter, "Iowan Old Style", "Sitka Text", Constantia, "Noto Serif", "Liberation Serif", Georgia, serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
-  --prose-font: var(--sans);
-  --measure: 44rem;
+  --prose-font: var(--serif);
+  --prose-size: 19px;
+  --measure: 58ch;
+  --radius-control: 5px;
   --zoom: 1;
   color-scheme: light dark;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #161617;
-    --fg: #e6e6ea;
-    --muted: #898992;
-    --rule: rgba(255, 255, 255, 0.08);
-    --code-bg: rgba(255, 255, 255, 0.05);
-    --accent: #7ea2ff;
-    --selection: rgba(126, 162, 255, 0.28);
-    --tok-keyword: #ff7b72;
-    --tok-string: #a5d6ff;
-    --tok-number: #79c0ff;
-    --tok-comment: #8b949e;
-    --tok-name: #d2a8ff;
-    --tok-type: #ffa657;
+    --bg: #0a1219;
+    --fg: #f6efe1;
+    --muted: #cdbd9c;
+    --rule: #796744;
+    --code-bg: #0c161f;
+    --accent: #8ab9dc;
+    --link: #8ab9dc;
+    --selection: #233443;
+    --tok-keyword: #ff9b91;
+    --tok-string: #b5d39b;
+    --tok-number: #97c5f0;
+    --tok-comment: #adbcbd;
+    --tok-name: #d9b7f4;
+    --tok-type: #edc78d;
   }
 }

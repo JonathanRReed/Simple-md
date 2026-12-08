@@ -1,5 +1,6 @@
-import { configEntries, type ConfigDefinition, type UserSettings } from "../shared/config-schema.js";
+import { configEntries, configSchema, type ConfigDefinition, type ConfigKey, type UserSettings } from "../shared/config-schema.js";
 import type { SettingsBridge, SettingsSnapshot } from "../shared/settings-window.js";
+import { documentThemes } from "../shared/themes.js";
 declare global { interface Window { simplemdSettings: SettingsBridge } }
 const bridge = window.simplemdSettings;
 const form = document.querySelector<HTMLFormElement>("#settings")!;
@@ -34,6 +35,10 @@ function sync(snapshot: SettingsSnapshot): void {
     if (input instanceof HTMLInputElement && input.type === "checkbox") input.checked = def.setting === "readingStyle" ? value === "github" : def.setting === "uiMotion" ? value === "subtle" : value === true;
     else input.value = String(value);
   }
+  for (const [setting, swatch] of swatches) {
+    const theme = documentThemes.find(theme => theme.id === settings[setting]);
+    for (const [name, value] of [["--paper", theme?.background], ["--ink", theme?.foreground], ["--ink-link", theme?.link]] as const) swatch.style.setProperty(name, value ?? "");
+  }
   document.querySelector<HTMLElement>("#reading-style-note")!.hidden = settings.readingStyle !== "github";
   document.querySelector("#config-path")!.textContent = snapshot.file;
   const errors = document.querySelector<HTMLElement>("#config-errors")!;
@@ -42,19 +47,65 @@ function sync(snapshot: SettingsSnapshot): void {
   }));
   errors.hidden = !errors.childElementCount;
 }
-const groups = new Map<string, HTMLElement>();
-for (const [key, def] of configEntries) {
-  let group = groups.get(def.group);
-  if (!group) {
-    const fieldset = document.createElement("fieldset");
-    const legend = document.createElement("legend"); legend.textContent = def.group;
-    group = document.createElement("div"); group.className = "group";
-    fieldset.append(legend, group); form.append(fieldset); groups.set(def.group, group);
+// Where each setting shows. The schema group still decides what GitHub style locks.
+const sections: [section: string, groups: [legend: string, keys: ConfigKey[]][]][] = [
+  ["General", [["Files", ["open-in", "open-quickly-scope", "remote-images"]], ["Application", ["launch-at-login", "auto-update"]], ["Printing", ["paper-size"]]]],
+  ["Appearance", [["Theme", ["appearance", "theme-light", "theme-dark", "reading-style", "ui-motion"]], ["Tabs", ["tab-style", "sidebar-width", "sidebar-collapsed"]], ["Outline", ["outline-rail", "outline-rail-levels"]]]],
+  ["Text", [["Reading", ["reading-font-family", "reading-font-size", "reading-line-height", "content-width"]], ["Writing", ["writing-font-family", "writing-font-size", "writing-line-height", "writing-content-width"]], ["Code", ["code-font-family", "code-font-size", "code-line-height", "code-content-width"]]]],
+  ["Editing", [["Behavior", ["mode", "autosave", "spellcheck", "vim"]], ["Source", ["source-wrap", "source-line-numbers"]], ["Images", ["image-folder"]]]],
+];
+const placed = new Set(sections.flatMap(([, groups]) => groups.flatMap(([, keys]) => keys)));
+const unplaced = configEntries.map(([key]) => key).filter(key => !placed.has(key));
+if (unplaced.length) sections[0]![1].push(["Other", unplaced]);
+
+// Errors sit above the sections and stay there while the page scrolls.
+const top = document.createElement("div"); top.className = "top";
+const tablist = document.createElement("div"); tablist.className = "sections"; tablist.setAttribute("role", "tablist"); tablist.setAttribute("aria-label", "Settings sections");
+top.append(tablist, document.querySelector("#config-errors")!, document.querySelector("#save-error")!);
+form.before(top);
+const tabs: HTMLButtonElement[] = [];
+const panels: HTMLElement[] = [];
+function show(index: number): void {
+  for (const [i, tab] of tabs.entries()) {
+    tab.setAttribute("aria-selected", String(i === index)); tab.tabIndex = i === index ? 0 : -1;
+    panels[i]!.hidden = i !== index;
   }
+}
+tablist.addEventListener("keydown", event => {
+  const current = tabs.indexOf(event.target as HTMLButtonElement);
+  const next = { ArrowRight: current + 1, ArrowLeft: current - 1, Home: 0, End: tabs.length - 1 }[event.key];
+  if (next === undefined || current < 0) return;
+  event.preventDefault();
+  const index = (next + tabs.length) % tabs.length;
+  show(index); tabs[index]!.focus();
+});
+
+const groups = new Map<string, HTMLElement>();
+const swatches = new Map<"themeLight" | "themeDark", HTMLElement>();
+for (const [index, [section, sectionGroups]] of sections.entries()) {
+  const tab = document.createElement("button"); tab.type = "button"; tab.id = `section-${index}`; tab.textContent = section;
+  tab.setAttribute("role", "tab"); tab.addEventListener("click", () => show(index));
+  const panel = document.createElement("div"); panel.setAttribute("role", "tabpanel"); panel.setAttribute("aria-labelledby", tab.id);
+  tablist.append(tab); form.append(panel); tabs.push(tab); panels.push(panel);
+  for (const [title, keys] of sectionGroups) {
+    const fieldset = document.createElement("fieldset");
+    const legend = document.createElement("legend"); legend.textContent = title;
+    const group = document.createElement("div"); group.className = "group";
+    fieldset.append(legend, group); panel.append(fieldset); groups.set(title, group);
+    for (const key of keys) addRow(group, key, configSchema[key]);
+  }
+}
+show(0);
+
+function addRow(group: HTMLElement, key: ConfigKey, def: ConfigDefinition): void {
   const row = document.createElement("div"); row.className = "row";
   const label = document.createElement("label"); label.htmlFor = key; label.textContent = def.setting === "theme" ? "Color scheme" : def.label.replace(/ \(.*\)/, "");
   const input = makeControl(def); input.id = key; controls.set(def.setting, input);
   const control = document.createElement("span"); control.className = "control";
+  if (def.setting === "themeLight" || def.setting === "themeDark") {
+    const swatch = document.createElement("span"); swatch.className = "swatch"; swatch.textContent = "Aa"; swatch.setAttribute("aria-hidden", "true");
+    control.append(swatch); swatches.set(def.setting, swatch);
+  }
   control.append(input);
   if (input instanceof HTMLSelectElement) control.classList.add("popup");
   if (def.kind === "number" && /\(.*\)/.test(def.label)) {
@@ -81,8 +132,13 @@ for (const [key, def] of configEntries) {
 }
 const readingNote = document.createElement("p");
 readingNote.id = "reading-style-note";
+readingNote.className = "note";
 readingNote.textContent = "GitHub style fixes reading font, size, line height and width. Switch it off to change them. Zoom still enlarges the page.";
 groups.get("Reading")!.append(readingNote);
+const writingNote = document.createElement("p");
+writingNote.className = "note";
+writingNote.textContent = "These apply to Live. Source and Side by side use the code font, a little smaller, and a width of 58 fits about 80 columns.";
+groups.get("Writing")!.append(writingNote);
 const advanced = document.createElement("fieldset");
 const advancedTitle = document.createElement("legend"); advancedTitle.textContent = "Advanced";
 const advancedGroup = document.createElement("div"); advancedGroup.className = "group advanced";
@@ -105,7 +161,7 @@ const actionButton = (label: string, action: "default-app" | "open-config" | "re
 const configActions = document.createElement("span"); configActions.className = "config-actions";
 configActions.append(actionButton("Open Config File", "open-config"), actionButton("Reveal", "reveal-config"));
 configDetails.append(configActions);
-advancedGroup.append(actionButton("Make SimpleMD the Default Markdown App", "default-app"), configButton, configDetails); advanced.append(advancedTitle, advancedGroup); form.append(advanced);
+advancedGroup.append(actionButton("Make SimpleMD the Default Markdown App", "default-app"), configButton, configDetails); advanced.append(advancedTitle, advancedGroup); panels[0]!.append(advanced);
 form.addEventListener("submit", event => event.preventDefault());
 bridge.subscribe(sync);
 void bridge.get().then(sync).catch(error => { const target = document.querySelector<HTMLElement>("#save-error")!; target.hidden = false; target.textContent = String(error); });

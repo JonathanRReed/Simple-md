@@ -16,7 +16,11 @@ const theme = await Bun.file(path.join(root, "src/shared/static-theme.css")).tex
 const proseStart = appCss.indexOf(".prose {");
 const proseEnd = appCss.indexOf("/* Pele colours");
 if (proseStart < 0 || proseEnd <= proseStart) throw new Error("Cannot locate prose stylesheet");
-const prose = appCss.slice(proseStart, proseEnd);
+// The app's reading typography, which it scopes to #stage.
+const typeStart = appCss.indexOf("#stage .prose {");
+const typeEnd = appCss.indexOf("#stage .cm-content {");
+if (typeStart < 0 || typeEnd <= typeStart) throw new Error("Cannot locate reading typography");
+const prose = appCss.slice(proseStart, proseEnd) + appCss.slice(typeStart, typeEnd).replaceAll("#stage ", "");
 const staticCss = `${theme}\n${prose}\n
 *{box-sizing:border-box}body{margin:0;padding:28px 32px;background:var(--bg);color:var(--fg);font:16px/1.7 var(--sans);-webkit-font-smoothing:antialiased}
 .prose{overflow-wrap:anywhere}.prose video{max-width:100%}.prose pre{white-space:pre;overflow-wrap:normal}.code-block[data-lang]::after{display:none}

@@ -7,7 +7,8 @@ export function applyDocumentStyle(settings: Settings): void {
   root.dataset.readingStyle = settings.readingStyle;
   root.style.setProperty("--system-accent", settings.systemAccent ?? "Highlight");
   root.style.setProperty("--reading-font", fontStack(settings.readingFontFamily, readingFallback));
-  root.style.setProperty("--writing-font", fontStack(settings.writingFontFamily, "system-ui, sans-serif"));
+  // Live reads like Read by default, including where that face is missing.
+  root.style.setProperty("--writing-font", fontStack(settings.writingFontFamily, settings.writingFontFamily === settings.readingFontFamily ? readingFallback : "system-ui, sans-serif"));
   root.style.setProperty("--code-font", fontStack(settings.codeFontFamily, '"SF Mono", "Cascadia Mono", Menlo, Consolas, monospace'));
   for (const [token, value] of Object.entries({
     "reading-size": `${settings.readingFontSize}px`, "reading-line-height": settings.readingLineHeight,
@@ -23,5 +24,7 @@ export function applyDocumentStyle(settings: Settings): void {
       root.style.setProperty(`--${appearance}-${name}`, value);
     }
     for (const [token, value] of Object.entries(theme.syntax)) root.style.setProperty(`--${appearance}-tok-${token}`, value);
+    // High Contrast marks the selected tab and toolbar button with an outline, since a faint fill is not enough.
+    root.style.setProperty(`--${appearance}-chrome-outline`, theme.id.startsWith("contrast-") ? theme.foreground : "transparent");
   }
 }

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { differingLines } from "../src/shared/anchor-matches";
 import { calculateBlockChanges, diffSourceBlocks } from "../src/main/block-changes";
 
 test("insertion leaves following blocks unchanged", async () => {
@@ -84,4 +85,11 @@ test("the current text is not parsed again when it was just rendered", async () 
     expect(await parsed(async () => expect(await calculateBlockChanges(baseline, text, file, "shared:1")).toEqual({ changed: [[2, 3], [8, 9]], deleted: [] }))).toBe(0);
   }
   releaseDocument(file);
+});
+
+test("the conflict comparison marks only the lines the other side lacks", () => {
+  const before = ["# T", "", "same", "", "old", "", "end"];
+  const after = ["# T", "", "same", "", "new", "", "extra", "", "end"];
+  expect(differingLines(before, after)).toEqual({ before: new Set([4]), after: new Set([4, 6, 7]) });
+  expect(differingLines(before, before)).toEqual({ before: new Set(), after: new Set() });
 });

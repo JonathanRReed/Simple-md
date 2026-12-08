@@ -110,6 +110,13 @@ struct ThumbnailCard {
             .replacingOccurrences(of: "\t", with: "    ").prefix(512))
     }
 
+    // The Editorial Light theme, the app's default paper.
+    private static let paperColor = CGColor(red: 251 / 255, green: 247 / 255, blue: 238 / 255, alpha: 1)
+    private static let inkColor = CGColor(red: 26 / 255, green: 36 / 255, blue: 50 / 255, alpha: 1)
+    private static let ruleColor = CGColor(red: 215 / 255, green: 200 / 255, blue: 170 / 255, alpha: 1)
+    private static let codeColor = CGColor(red: 246 / 255, green: 241 / 255, blue: 230 / 255, alpha: 1)
+    private static let badgeColor = CGColor(red: 233 / 255, green: 227 / 255, blue: 214 / 255, alpha: 1)
+
     func draw(in context: CGContext, size: CGSize) {
         context.saveGState()
         defer { context.restoreGState() }
@@ -122,11 +129,11 @@ struct ThumbnailCard {
         let shape = CGPath(roundedRect: paper, cornerWidth: 14, cornerHeight: 14, transform: nil)
         context.setShadow(offset: CGSize(width: 0, height: -2), blur: 7,
                           color: CGColor(gray: 0, alpha: 0.12))
-        context.setFillColor(CGColor(red: 0.992, green: 0.985, blue: 0.965, alpha: 1))
+        context.setFillColor(Self.paperColor)
         context.addPath(shape)
         context.fillPath()
         context.setShadow(offset: .zero, blur: 0)
-        context.setStrokeColor(CGColor(gray: 0.80, alpha: 1))
+        context.setStrokeColor(Self.ruleColor)
         context.setLineWidth(1)
         context.addPath(shape)
         context.strokePath()
@@ -136,14 +143,14 @@ struct ThumbnailCard {
         let left: CGFloat = 44
         let contentWidth = width - 88
         let badgeRect = CGRect(x: left, y: height - 80, width: badge == "MDX" ? 57 : 46, height: 28)
-        context.setFillColor(CGColor(red: 0.88, green: 0.91, blue: 0.89, alpha: 1))
+        context.setFillColor(Self.badgeColor)
         context.addPath(CGPath(roundedRect: badgeRect, cornerWidth: 6, cornerHeight: 6, transform: nil))
         context.fillPath()
-        drawText(badge, font: "Helvetica-Bold", size: 13,
+        drawText(badge, font: "Charter-Bold", size: 13,
                  rect: badgeRect.insetBy(dx: 9, dy: 6), context: context)
-        drawText(title, font: "Helvetica-Bold", size: 30,
+        drawText(title, font: "Charter-Bold", size: 30,
                  rect: CGRect(x: left, y: height - 188, width: contentWidth, height: 86), context: context)
-        context.setStrokeColor(CGColor(gray: 0.82, alpha: 1))
+        context.setStrokeColor(Self.ruleColor)
         context.move(to: CGPoint(x: left, y: height - 205))
         context.addLine(to: CGPoint(x: width - left, y: height - 205))
         context.strokePath()
@@ -151,7 +158,7 @@ struct ThumbnailCard {
         var top = height - 225
         for line in lines {
             guard top > 54 else { break }
-            let font = CTFontCreateWithName((line.isCode ? "Menlo-Regular" : "Helvetica") as CFString,
+            let font = CTFontCreateWithName((line.isCode ? "Menlo-Regular" : "Charter-Roman") as CFString,
                                             line.isCode ? 15 : 18, nil)
             let string = attributed(line.text, font: font)
             let framesetter = CTFramesetterCreateWithAttributedString(string)
@@ -165,7 +172,7 @@ struct ThumbnailCard {
             let blockHeight = min(ceil(measured.height / lineHeight) * lineHeight + 4, available)
             guard blockHeight >= lineHeight else { break }
             if line.isCode {
-                context.setFillColor(CGColor(red: 0.93, green: 0.93, blue: 0.91, alpha: 1))
+                context.setFillColor(Self.codeColor)
                 context.fill(CGRect(x: left, y: top - blockHeight, width: contentWidth, height: blockHeight))
             }
             let rect = CGRect(x: left + (line.isCode ? 8 : 0), y: top - blockHeight,
@@ -178,7 +185,7 @@ struct ThumbnailCard {
     private func attributed(_ text: String, font: CTFont) -> NSAttributedString {
         NSAttributedString(string: text, attributes: [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0.16, alpha: 1)
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): Self.inkColor
         ])
     }
 

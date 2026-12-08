@@ -20,7 +20,7 @@ import { DocumentWaiters, parseOpenUrl } from "./cli-protocol.js";
 import { installCli, bundledCli } from "./install-cli.js";
 import { FlushWaiters } from "./flush-waiters.js";
 import { menuState } from "./menu-state.js";
-import { watchWindowTheme } from "./window-theme.js";
+import { watchWindowTheme, windowTheme } from "./window-theme.js";
 import { readFindText, writeFindText } from "./find-pasteboard.js";
 import { recentFiles, isolatedRecents, jumpList, clearNativeRecents, moveRecentDocument } from "./recents.js";
 import { shareDocument } from "./share.js";
@@ -198,6 +198,7 @@ function applySettings(patch: unknown, persist = true): Error | undefined {
       for (const file of pinTargets.keys()) if (!settings.pinnedPaths.includes(file)) pinTargets.delete(file);
       if (settings.remoteImages !== prev.remoteImages) remoteImagePolicyVersion++;
       if (settings.theme !== prev.theme) nativeTheme.themeSource = settings.theme;
+      if (settings.themeLight !== prev.themeLight || settings.themeDark !== prev.themeDark) for (const host of windows.values()) if (!host.win.isDestroyed()) paintWindow(host.win);
       if (settings.spellcheck !== prev.spellcheck) session.defaultSession.setSpellCheckerEnabled(settings.spellcheck);
       saveSettings(settings);
       for (const window of BrowserWindow.getAllWindows()) {
@@ -293,9 +294,14 @@ function restoredBounds(): Partial<Electron.Rectangle> {
 function overlayColors(): { color: string; symbolColor: string; height: number } {
   return {
     color: "#00000000",
-    symbolColor: nativeTheme.shouldUseDarkColors ? "#c8c8cc" : "#55555c",
+    symbolColor: windowTheme(settings, nativeTheme.shouldUseDarkColors).muted,
     height: 34,
   };
+}
+
+function paintWindow(w: BrowserWindow): void {
+  w.setBackgroundColor(windowTheme(settings, nativeTheme.shouldUseDarkColors).background);
+  if (process.platform !== "darwin") w.setTitleBarOverlay(overlayColors());
 }
 
 function createWindow(host: WindowContext): BrowserWindow {
@@ -312,8 +318,7 @@ function createWindow(host: WindowContext): BrowserWindow {
     titleBarStyle: mac ? "hiddenInset" : "hidden",
     titleBarOverlay: mac ? undefined : overlayColors(),
     trafficLightPosition: mac ? { x: 12, y: 10 } : undefined,
-    vibrancy: mac ? "under-window" : undefined,
-    backgroundColor: mac ? "#00000000" : nativeTheme.shouldUseDarkColors ? "#161617" : "#fcfcfb",
+    backgroundColor: windowTheme(settings, nativeTheme.shouldUseDarkColors).background,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(here, "preload.cjs"),
@@ -325,9 +330,7 @@ function createWindow(host: WindowContext): BrowserWindow {
     },
   });
   if (mac) w.setWindowButtonVisibility(!settings.zenMode);
-  if (!mac) {
-    watchWindowTheme(nativeTheme, w, overlayColors);
-  }
+  watchWindowTheme(nativeTheme, w, () => paintWindow(w));
   if (!settings.bounds) w.center();
   resourcePolicy.track(w.webContents, id => host.layout.state.panes.some(pane => pane.documentId === id) ? registry.get(id)?.path : undefined);
   void w.loadFile(INDEX);

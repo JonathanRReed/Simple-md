@@ -179,7 +179,8 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         closeBrackets(),
         wrapSelectionInput,
         EditorState.allowMultipleSelections.of(true),
-        search({ top: true }),
+        // Live styles a heading just after a jump, which moves the text below it. The margin keeps the match on screen.
+        search({ top: true, scrollToMatch: range => EditorView.scrollIntoView(range, { yMargin: 64 }) }),
         ...(!gitCommit ? [markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false, pasteURLAsLink: false, htmlTagLanguage: html({ autoCloseTags: false, matchClosingTags: false }) }), markdownEditingKeymap, syntaxHighlighting(classHighlighter)] : []),
         ...(retainedMdx ? [mdxSyntax(retainedMdx.ranges)] : opts.mdx ? [mdxSyntax(editorMdxRanges(opts.text, opts.mdx))] : []),
         frontmatterExtension,

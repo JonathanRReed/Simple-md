@@ -1,5 +1,6 @@
 import { perfMark } from "./perf.js";
 import { hash } from "node:crypto";
+import { anchorMatches } from "../shared/anchor-matches.js";
 import { ByteCache } from "../shared/byte-cache.js";
 import { cacheBudget } from "./cache-budget.js";
 import { MAX_CHANGE_BYTES, CHANGE_SIZE_NOTE } from "../shared/change-highlights.js";
@@ -16,32 +17,8 @@ function fingerprints(text: string, blocks: SourceBlock[]): string[] {
   return blocks.map(block => hash("sha256", lines.slice(...block.sourceRange).join("\n") + "\0" + (block.fingerprint ?? ""), "hex"));
 }
 
-/** Occurrence matching plus an increasing subsequence avoids a quadratic LCS table. */
 export function diffSourceBlocks(before: string, old: SourceBlock[], after: string, current: SourceBlock[]): BlockChanges {
-  const occurrences = new Map<string, { indices: number[]; used: number }>();
-  fingerprints(before, old).forEach((key, index) => {
-    let entry = occurrences.get(key);
-    if (!entry) { entry = { indices: [], used: 0 }; occurrences.set(key, entry); }
-    entry.indices.push(index);
-  });
-  const pairs: { old: number; current: number; parent: number }[] = [];
-  const tails: number[] = [];
-  fingerprints(after, current).forEach((key, index) => {
-    const entry = occurrences.get(key);
-    const previous = entry?.indices[entry.used++];
-    if (previous === undefined) return;
-    let lo = 0, hi = tails.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (pairs[tails[mid]!]!.old < previous) lo = mid + 1;
-      else hi = mid;
-    }
-    pairs.push({ old: previous, current: index, parent: lo ? tails[lo - 1]! : -1 });
-    tails[lo] = pairs.length - 1;
-  });
-  const anchors: { old: number; current: number }[] = [{ old: old.length, current: current.length }];
-  for (let index = tails.at(-1) ?? -1; index >= 0; index = pairs[index]!.parent) anchors.push(pairs[index]!);
-  anchors.reverse();
+  const anchors = [...anchorMatches(fingerprints(before, old), fingerprints(after, current)), { old: old.length, current: current.length }];
   const result: BlockChanges = { changed: [], deleted: [] };
   let previousOld = -1, previousCurrent = -1;
   for (const anchor of anchors) {

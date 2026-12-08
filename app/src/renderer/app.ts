@@ -11,6 +11,7 @@ import { applyDocumentStyle } from "./document-style.js";
 import { mountRenderedHtml, updateFragments } from "./author-html.js";
 import { renderDiagrams } from "./diagrams.js";
 import { closeOverlays, openPicker, toast } from "./ui.js";
+import { createWelcome } from "./welcome.js";
 import { armMotion, capturePaneBounds, configureMotion, flipPaneBounds } from "./motion.js";
 
 const api = bridge();
@@ -30,6 +31,7 @@ const closedReadingPositions = new Map<string, import("./scroll-sync.js").Source
 const documents = new Map<DocumentId, { payload: DocPayload; retained?: DormantDocument; disk?: DiskChange; pinMountPending?: boolean }>();
 const panes = new Map<PaneId, { element: HTMLElement; controller: PaneController }>();
 let windowTransition = false;
+let welcome: ((settings: Settings) => void) | undefined;
 const active = () => layout ? panes.get(layout.activePane)?.controller : undefined;
 function applyWindowSettings(next: Settings): void {
   configureMotion(next);
@@ -81,7 +83,11 @@ function syncChrome(): void {
     clearTimeout(tabTimer); tabTimer = undefined;
     syncTabs();
   }
+  document.body.toggleAttribute("data-nav-back", element?.querySelector<HTMLElement>('[data-element="nav-back"]')?.hidden === false);
   for (const [id, pane] of panes) {
+    // Only a viewport already marked is measured again, so a new document drops the line at no cost to first paint.
+    const scrolled = pane.element.querySelector<HTMLElement>(".pane-viewport[data-scrolled]");
+    if (scrolled) markScrolled(scrolled);
     pane.element.dataset.active = String(id === layout.activePane);
     for (const button of pane.element.querySelectorAll<HTMLButtonElement>(".layout-controls button")) {
       const command = button.dataset.command;
@@ -236,6 +242,7 @@ function mountLayout(next: TabLayoutState): void {
     }
   }
   syncChrome();
+  if (!next.panes.length) welcome?.(settings);
   flipPaneBounds(bounds);
   const current = active();
   if ((previousActive !== next.activePane || paneHadFocus && previousDocument !== current?.documentId) && !strip.contains(document.activeElement)) {
@@ -246,11 +253,12 @@ function mountLayout(next: TabLayoutState): void {
 async function printView(): Promise<void> {
   document.body.classList.add("print");
   const fragment = template.content.cloneNode(true) as DocumentFragment;
+  // Styles select panes by data-element, and the print page is one more copy of the template.
+  for (const node of fragment.querySelectorAll<HTMLElement>("[id]")) node.dataset.element = node.id;
   stage.append(fragment);
   api.onPrintDoc((doc, s) => {
     applyWindowSettings(s);
     const article = document.querySelector<HTMLElement>("#doc")!;
-    document.querySelector<HTMLElement>("#empty")!.hidden = true;
     article.hidden = false;
     for (const block of doc.blocks) {
       const node = document.createElement("div"); mountRenderedHtml(node, block, s.remoteImages, doc.documentId); article.append(node);
@@ -283,8 +291,16 @@ async function printView(): Promise<void> {
     })().catch(error => api.printReady(String(error)));
   });
 }
+const scrollers = ".scroller, .cm-scroller";
+function markScrolled(viewport: HTMLElement): void {
+  viewport.toggleAttribute("data-scrolled", [...viewport.querySelectorAll<HTMLElement>(scrollers)].some(node => node.scrollTop > 0 && node.getClientRects().length > 0));
+}
 async function boot(): Promise<void> {
   if (printMode !== null) { await printView(); return; }
+  stage.addEventListener("scroll", event => {
+    const viewport = event.target instanceof Element && event.target.matches(scrollers) && event.target.closest<HTMLElement>(".pane-viewport");
+    if (viewport) markScrolled(viewport);
+  }, { capture: true, passive: true });
   let contextTarget: PaneController | undefined;
   document.addEventListener("contextmenu", event => {
     contextTarget = [...panes.values()].find(p => event.target instanceof Node && p.element.contains(event.target))?.controller;
@@ -412,6 +428,7 @@ async function boot(): Promise<void> {
     settings = next;
     applyWindowSettings(next);
     syncChrome();
+    if (!panes.size) welcome?.(next);
     for (const pane of panes.values()) pane.controller.settings(next);
     if (modeChanged) active()?.command(next.mode === "live" ? "mode-live" : next.mode === "source" ? "mode-source" : "mode-split");
   });
@@ -427,8 +444,8 @@ async function boot(): Promise<void> {
   settings = ready.settings;
   document.body.dataset.platform = ready.platform;
   applyWindowSettings(settings);
-  document.querySelector("#welcome-open")!.addEventListener("click", () => void api.openDialog());
-  document.querySelector("#welcome-new")!.addEventListener("click", () => api.command("new"));
+  welcome = createWelcome(api, ready.platform);
+  if (!panes.size) welcome(settings);
   document.addEventListener("keydown", e => {
     if (e.isComposing) return;
     const mod = ready.platform === "darwin" ? e.metaKey : e.ctrlKey;
