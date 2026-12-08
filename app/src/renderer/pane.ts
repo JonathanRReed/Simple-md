@@ -15,6 +15,7 @@ import type { TextChange } from "../shared/document-edit.js";
 import { publishEdit } from "./edit-sync.js";
 import { showConflictComparison } from "./conflict-comparison.js";
 import { changeTarget, holdReadingPosition } from "./reading-anchor.js";
+import { readTabBlocks } from "./read-tab.js";
 import { containRenderedTables, renderedTableTSV } from "./table-scroll.js";
 import { renderedHeadings } from "./outline-model.js";
 import type { createOutlineRail } from "./outline-rail.js";
@@ -88,6 +89,9 @@ export interface DormantDocument {
   mode: EditMode;
   anchors: Partial<Record<ViewMode, SourceAnchor>>;
   readBlocks: RenderedBlock[];
+  readComplete: boolean;
+  readPath: string | null;
+  readRevision: RevisionId;
   back: NavigationEntry[];
   forward: NavigationEntry[];
   disk?: DiskChange;
@@ -1202,7 +1206,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     pane.mode = mode;
     retainedEditor = retained?.editor;
     anchors = retained?.anchors ?? (reopened ? { read: reopened } : {});
-    retainedReadBlocks = retained?.readBlocks ?? [];
+    const cachedRead = retained && retained.readPath === doc.meta.path && retained.readRevision === doc.revisionId;
+    retainedReadBlocks = cachedRead ? retained.readBlocks : [];
     if (navigationAnchor) anchors.read = anchors[mode] = navigationAnchor;
     if (!retained) {
       doc.readOnlyReason = payload.readOnlyReason;
@@ -1232,28 +1237,31 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     docEl.hidden = false;
     mountBlocks(previewEl, []);
     const sourceEdit = (retained ? retained.view === "edit" : payload.intent === "edit") && !isReadOnly();
-    // The blocks kept for a returning tab stand in until its render arrives. They are forced visible
-    // below, which lays them out without their margins, and the reading position was measured with
-    // the margins. So they take keys of their own and the render replaces them instead of keeping them.
-    const standIns = retained?.readBlocks.length ? retained.readBlocks.map(block => ({ ...block, key: `dormant:${block.key}` })) : undefined;
-    mountBlocks(docEl, sourceEdit ? [] : doc.lastGoodBlocks ?? standIns ?? payload.blocks);
-    pane.mountedReadText = sourceEdit || retained ? null : payload.text;
+    const completeRead = cachedRead && retained.readComplete;
+    if (completeRead) doc.lastGoodBlocks = retainedReadBlocks;
+    mountBlocks(docEl, sourceEdit ? [] : retained ? retainedReadBlocks : doc.lastGoodBlocks ?? payload.blocks);
+    pane.mountedReadText = sourceEdit || retained && !completeRead ? null : doc.readText;
     readScroll.scrollTop = 0;
     pane.view = sourceEdit ? "edit" : "read";
     updateChrome();
     const readAnchor = navigationAnchor ?? anchors.read;
-    if (retained && !sourceEdit) for (const block of docEl.children) {
-      if (block instanceof HTMLElement) block.style.contentVisibility = "visible";
-    }
     if (!sourceEdit && readAnchor) {
       readRestoreAnchor = readAnchor.kind === "start" ? undefined : readAnchor;
+      if (retained && readRestoreAnchor) {
+        // Give the retained passage real metrics without changing the block's formatting context.
+        for (const node of docEl.querySelectorAll<HTMLElement>(":scope > .block")) {
+          const near = readAnchor.kind === "end" ? node === docEl.lastElementChild
+            : readAnchor.kind === "line" && Number(node.dataset.sourceEnd) >= readAnchor.line - 12 && Number(node.dataset.sourceStart) <= readAnchor.line + 12;
+          if (near) node.classList.add("restore-metrics");
+        }
+      }
       restoreBlockAnchor(docEl, readScroll, readAnchor);
     }
     if (sourceEdit) {
       await showEdit(true, retained || !payload.blocks.length ? undefined : payload.blocks);
       if (disposed || pane !== owner || id !== pane.documentId) return;
     }
-    const pendingRead = retained && !sourceEdit && !doc.lastGoodBlocks;
+    const pendingRead = retained && !sourceEdit && !completeRead;
     const current = () => !disposed && pane === owner && id === pane.documentId;
     if (!current()) return;
     const revision = doc.revisionId;
@@ -1268,10 +1276,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       root.dataset.firstReadable = displayPath;
       simplemd.perfMarker(id, "first-readable");
     };
-    if (pendingRead) void renderRead(doc.readText, false).then(() => {
+    if (pendingRead) void renderRead(doc.readText, true).then(() => {
       if (!current()) return;
       resyncPreview();
       void checkReadable();
+    });
+    if (retained && !sourceEdit) requestAnimationFrame(() => {
+      if (!current()) return;
+      for (const node of docEl.querySelectorAll(".restore-metrics")) node.classList.remove("restore-metrics");
     });
     simplemd.perfMarker(id, "renderer-mount");
     setTimeout(() => {
@@ -2247,13 +2259,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     }
     const blocks = doc.lastGoodBlocks ?? retainedReadBlocks;
     const anchor = anchors.read ?? suspendedAnchor;
-    const index = anchor.kind === "end" ? blocks.length - 1 : anchor.kind === "line"
-      ? Math.max(0, blocks.findIndex(block => block.sourceRange[1] > anchor.line)) : 0;
+    const read = readTabBlocks(blocks, anchor, pane.mountedReadText === doc.readText && doc.lastGoodBlocks !== null && !doc.mdx?.error);
     const snapshot: DormantDocument = {
       state: doc, editor: pane.editor?.snapshot() ?? retainedEditor,
       view: pane.view, mode: pane.mode,
       anchors: { ...anchors },
-      readBlocks: blocks.slice(Math.max(0, index - 12), index + 24),
+      readBlocks: read.blocks, readComplete: read.complete, readPath: doc.meta.path, readRevision: doc.revisionId,
       back: [...navBack], forward: [...navForward], disk: pendingDisk, seenOnReturn,
     };
     disposed = true;

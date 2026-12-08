@@ -14,6 +14,7 @@ import { editorText } from "../src/renderer/editor-text";
 import { publishEdit } from "../src/renderer/edit-sync";
 import { DocumentSession } from "../src/main/document-session";
 import { makeDocumentId, makeRevisionId } from "../src/shared/types";
+import { readTabBlocks } from "../src/renderer/read-tab";
 
 const app = new URL("../", import.meta.url);
 const source = (file: string) => readFileSync(new URL(file, app), "utf8");
@@ -77,6 +78,27 @@ const accepted = await publishEdit(async change => {
 }, update.text, base, update.changes, () => true);
 ok(accepted);
 deepStrictEqual(session.text, typingText + "x");
+const tabFile = "/scorecard/typing-100k.md";
+const tabBlocks = (await renderBlocks(typingText, tabFile)).blocks;
+await renderBlocks(typingText.replace("typing", "tab-B!"), "/scorecard/tab-b.md");
+const tabAnchor = { kind: "line", line: 31, offset: 0 } as const;
+const oldWork = renderWork().documentsParsed;
+const oldCpu = process.cpuUsage();
+const oldTab = await renderBlocks(typingText, tabFile);
+const oldTabCpu = process.cpuUsage(oldCpu);
+const oldTabParses = renderWork().documentsParsed - oldWork;
+const newWork = renderWork().documentsParsed;
+const newCpu = process.cpuUsage();
+const tab = readTabBlocks(tabBlocks, tabAnchor, true);
+const revisited = tab.complete ? tab.blocks : (await renderBlocks(typingText, tabFile)).blocks;
+const newTabCpu = process.cpuUsage(newCpu);
+const tabRevisit = {
+  blocks: revisited.length,
+  parses: { before: oldTabParses, after: renderWork().documentsParsed - newWork },
+  headlessCpuUs: { before: oldTabCpu.user + oldTabCpu.system, after: newTabCpu.user + newTabCpu.system },
+};
+deepStrictEqual(revisited, oldTab.blocks);
+console.log("100k Read tab render work", tabRevisit);
 const distinct = (matches: Iterable<RegExpMatchArray>) => new Set([...matches].map(match => match[1]!.trim().toLowerCase())).size;
 const css = source("src/renderer/style.css");
 const fontFiles = [...new Bun.Glob("*.{woff2,woff,ttf}").scanSync(fileURLToPath(new URL("node_modules/katex/dist/fonts/", app)))];
@@ -118,6 +140,7 @@ deepStrictEqual(code.blocks, (await renderBlocks(fixtures["fences.md"]!, "/score
 
 if (process.argv.includes("--check")) {
   ok(editBytes <= Buffer.byteLength(update.text) * 0.05);
+  deepStrictEqual(tabRevisit.parses, { before: 1, after: 0 });
   deepStrictEqual([measured.priorReferencesRead, measured.codeParses, measured.diagramParses], [0, 1, 1]);
   ok(reference.first.blocks.some(block => block.html.includes("First visible heading")));
 

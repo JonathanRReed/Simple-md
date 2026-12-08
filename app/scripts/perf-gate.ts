@@ -536,11 +536,28 @@ export async function perfGate(): Promise<void> {
       fs.writeFileSync(a, text); fs.writeFileSync(b, text.replace('typing', 'tab-B!'));
       const steps: DriverStep[] = [{ diagnostics: "environment" }, ...(mode === "read" ? [assertDocument(a, text)] : []), evaluate(`${waitFor}
         window.tabA = Number(document.documentElement.dataset.documentId);
+        if (${quote(mode)} === 'read') {
+          window.readAnchor = () => {
+            const scroller = document.querySelector('[data-element="read-scroll"]');
+            const top = scroller.getBoundingClientRect().top;
+            const block = [...document.querySelectorAll('[data-element="doc"] > .block')].find(node => node.getBoundingClientRect().bottom > top);
+            return block && { line: block.dataset.sourceStart, px: block.getBoundingClientRect().top - top };
+          };
+          window.seedReadAnchor = async (index) => {
+            const scroller = document.querySelector('[data-element="read-scroll"]');
+            const block = document.querySelectorAll('[data-element="doc"] > .block')[index];
+            scroller.scrollTop += block.getBoundingClientRect().top - scroller.getBoundingClientRect().top + 12;
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            return window.readAnchor();
+          };
+          window.anchorA = await window.seedReadAnchor(9);
+        }
         await window.simplemd.openPath(${quote(b)}, ${quote(mode === 'read' ? 'read' : 'edit')});
         await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(b)});
         window.tabB = Number(document.documentElement.dataset.documentId);
       `)];
-      if (mode === "read") steps.push(assertDocument(b, text.replace('typing', 'tab-B!')));
+      if (mode === "read") steps.push(assertDocument(b, text.replace('typing', 'tab-B!')),
+        evaluate("window.anchorB = await window.seedReadAnchor(15); if (!window.anchorA || !window.anchorB || window.anchorA.line === window.anchorB.line) throw new Error('Read anchors did not reach distinct passages');"));
       for (let i = 0; i < count; i++) {
         const file = i % 2 === 0 ? a : b;
         steps.push({ barrier: `tab-switch-${i}` }, evaluate(`${waitFor}
@@ -550,6 +567,8 @@ export async function perfGate(): Promise<void> {
             if (document.querySelectorAll('.cm-editor').length !== 1 || document.querySelector('.cm-content').cmTile.root.view.state.doc.toString() !== ${quote(file === a ? text : text.replace('typing', 'tab-B!'))}) throw new Error('Live tab mount mismatch');
           } else {
             if (document.querySelector('.document-pane').dataset.view !== 'read' || document.querySelectorAll('.cm-editor').length || document.querySelector('#doc h1')?.textContent !== ${quote(file === a ? 'Perf typing' : 'Perf tab-B!')}) throw new Error('Read tab mount mismatch');
+            const expected = ${file === a ? "window.anchorA" : "window.anchorB"}, actual = window.readAnchor();
+            if (!actual || actual.line !== expected.line || Math.abs(actual.px - expected.px) > 2) throw new Error('Read tab lost its passage: ' + JSON.stringify({ expected, actual }));
           }
           if (document.documentElement.dataset.documentPath !== ${quote(file)}) throw new Error('Wrong tab');
         `));

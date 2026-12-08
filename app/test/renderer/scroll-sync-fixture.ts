@@ -136,6 +136,27 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
   assert(saveCopy, "Conflict copy action is missing"); saveCopy.click(); await frame();
   assert(calls.copies.at(-1) === mine && pane.flush().text === mine && pane.flush().conflict && !banner.hidden, "Saving a copy lost a conflict version or dismissed the choices");
   pane.suspend();
+  const smallBlocks = input.rendered.blocks.slice(0, 24);
+  const small = { ...payload("/tmp/small-tab.md", "read"), blocks: smallBlocks,
+    text: input.text.split("\n").slice(0, smallBlocks.at(-1)!.sourceRange[1]).join("\n") };
+  await pane.load(small);
+  await settle();
+  const passage = readArticle.querySelectorAll<HTMLElement>(":scope > .block")[10]!;
+  read.scrollTop += passage.getBoundingClientRect().top - read.getBoundingClientRect().top + 9;
+  await settle();
+  const smallAnchor = blockAnchor(readArticle, read);
+  const smallTab = pane.suspend();
+  assert(smallTab.readComplete, "A small completed Read tab was evicted");
+  let unnecessaryRenders = 0;
+  api.renderBlocks = async () => { unnecessaryRenders++; return input.rendered; };
+  await pane.load({ ...small, blocks: [] }, smallTab);
+  await settle();
+  const restoredSmall = blockAnchor(readArticle, read);
+  api.renderBlocks = render;
+  assert(unnecessaryRenders === 0 && root.dataset.renderComplete === small.path, "The revisited Read tab unnecessarily requested a full render");
+  assert(smallAnchor.kind === "line" && restoredSmall.kind === "line" && smallAnchor.block?.key === restoredSmall.block?.key,
+    "The revisited Read tab lost the saved passage");
+  pane.suspend();
   return { endSync: true, blockSync: true, layout: true, modeSwitch: true, back: true, export: true, conflict: true };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });
