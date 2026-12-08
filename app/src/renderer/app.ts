@@ -467,7 +467,5 @@ async function boot(): Promise<void> {
     if (handled) return;
     for (const file of e.dataTransfer?.files ?? []) if (!file.type.startsWith("image/")) void api.openPath(api.pathForFile(file));
   });
-  // A window with no document has no paint to wait for.
-  setTimeout(preloadEditor, 1000);
 }
 void boot();
