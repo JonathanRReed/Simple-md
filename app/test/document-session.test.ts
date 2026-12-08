@@ -261,6 +261,27 @@ test("a document edited after settlement explains why Rename cannot proceed", as
 });
 
 
+test("a large save can finish after the small-save deadline", async () => {
+  const deadlines = await import("../src/main/document-deadline");
+  const file = path.join(await directory(), "large.md");
+  const doc = registry().create(null, "");
+  const text = "é".repeat(512 * 1024);
+  doc.edit(text, makeRevisionId(1));
+  const abort = new AbortController();
+  const write = deferred<void>();
+  const pending = write.promise.then(() => doc.save(file, doc.revisionId, true, false, abort.signal));
+  const schedule = globalThis.setTimeout;
+  const back = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, delay?: number) =>
+    delay === 10_000 ? schedule(() => { callback(); write.resolve(); }, 0) : schedule(callback, delay)) as typeof setTimeout);
+  const save = deadlines.documentDeadline(pending, abort, deadlines.saveDeadlineMs(text));
+  back.mockRestore();
+  schedule(write.resolve, 5);
+  try {
+    expect((await save)?.path).toBe(file);
+    expect(await fs.readFile(file, "utf8")).toBe(text);
+  } finally { await pending.catch(() => {}); }
+});
+
 test("a stalled save keeps other documents usable and cannot publish after its deadline", async () => {
   const { documentDeadline } = await import("../src/main/document-deadline");
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "smd-save-timeout-"));

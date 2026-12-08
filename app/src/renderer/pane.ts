@@ -1002,14 +1002,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           openLink: (href) => void navigateLink(href),
         },
         onChange(text) { if (owner === pane) editorChanged(text); },
-        onSelectionChange() {
-          updateHint();
-          // Undo can restore line endings without changing CodeMirror's normalized text.
-          if (doc.reloadOriginal !== undefined) queueMicrotask(() => {
-            const text = owner.editor?.getText();
-            if (text !== undefined && owner === pane) editorChanged(text);
-          });
-        },
+        onSelectionChange: updateHint,
         onLiveFallback(off) { if (off) toast("This note is large, so Live Preview is off to keep typing fast."); },
         onOutlineChange: () => { if (pane.mode === "live") scheduleOutlines(180); },
         onScroll() {

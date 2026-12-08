@@ -216,7 +216,9 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
           const off = livePreviewOff(update.state.doc.length, mode, gitCommit);
           if (off !== notifiedFallback) { notifiedFallback = off; opts.onLiveFallback?.(off); }
           if (update.docChanged || update.selectionSet) opts.onSelectionChange?.();
-          if (update.docChanged && !silent) opts.onChange(update.state.field(editorText).text);
+          // Undo can restore line endings without changing CodeMirror's normalized text.
+          const text = update.state.field(editorText);
+          if (!silent && text !== update.startState.field(editorText)) opts.onChange(text.text);
           if (update.docChanged || syntaxTree(update.startState) !== syntaxTree(update.state) || update.heightChanged) opts.onOutlineChange?.();
         }),
         EditorView.domEventHandlers({

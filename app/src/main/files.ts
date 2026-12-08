@@ -331,7 +331,7 @@ export interface WatchOptions {
   failed?: (error: unknown) => void;
   /** The already-resolved path, when the caller is watching a symlink. */
   resolved?: string;
-  renamed?: (file: string) => void;
+  renamed?: (file?: string) => void;
 }
 
 // Events carry the name as the volume stores it, which can differ from the opened path in case and Unicode form.
@@ -360,7 +360,7 @@ export function watchDocument(file: string, changed: () => void, delay = 80, opt
     for (const target of targets) {
       const name = foldName(path.basename(target));
       const watcher = fs.watch(path.dirname(target), (event, changedName) => {
-        if (event === "rename" && changedName !== null) options.renamed?.(path.join(path.dirname(target), String(changedName)));
+        if (event === "rename") options.renamed?.(changedName === null ? undefined : path.join(path.dirname(target), String(changedName)));
         hint();
         if (changedName !== null && foldName(String(changedName)) !== name) return;
         clearTimeout(timer);

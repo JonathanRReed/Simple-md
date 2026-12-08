@@ -68,7 +68,7 @@ import { ENCODING_NOTICE, isMarkdown, readDocument, readDocumentSync, saveImageN
 import { DocumentQueue, openPreparedDocument, quitAfterSettle, settleDocument, saveChangesPrompt, settleAllWindows as settleWindows, releaseQuitWindows as releaseWindows, prepareQuit as cleanupForQuit } from "./lifecycle.js";
 import { writeConflictCopy } from "./conflict-copy.js";
 import { RecoveryJournal } from "./recovery-journal.js";
-import { DocumentDeadlineError, documentDeadline } from "./document-deadline.js";
+import { DocumentDeadlineError, documentDeadline, saveDeadlineMs } from "./document-deadline.js";
 import { captureExportSource, checkExportDestination, saveDocumentExport, suggestExportName, writeExportAtomic, type ExportSource } from "./export-write.js";
 import { perfMark } from "./perf.js";
 import { abandonStream, adoptStream, blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, releaseStream, renderBlocks, renderFragment } from "./render-client.js";
@@ -135,7 +135,6 @@ interface WindowContext {
   rendererGeneration?: number;
   lastRendererReload?: number;
   rendererPrompt?: boolean;
-  closingTabs?: Set<DocumentId>;
   transitions?: number;
   /** Restored tabs the window has not been sent. Main answers for them until each is first shown. */
   dormant: Set<DocumentId>;
@@ -484,12 +483,7 @@ async function closeTab(id = currentSession().documentId, host = context(), pinn
   }
   const doc = registry.get(id);
   if (!doc) return false;
-  const closing = host.closingTabs ??= new Set();
-  if (closing.has(id)) return false;
-  closing.add(id);
-  try {
-    if (!(await transition(() => settle(doc, host), host)) || !host.layout.has(id)) return false;
-  } finally { closing.delete(id); }
+  if (!(await transition(() => settle(doc, host), host)) || !host.layout.has(id)) return false;
   if (pinned === "forget" && host.layout.isPinned(id)) pinTab(id, false, host);
   closedTabs.add(doc.displayPath);
   host.dormant.delete(id);
@@ -602,7 +596,7 @@ async function saveDocumentCopy(doc: DocumentSession, host: WindowContext, text 
   const target = result.filePath;
   const abort = new AbortController();
   try {
-    await documentDeadline(writeConflictCopy(doc.path, target, text, abort.signal), abort);
+    await documentDeadline(writeConflictCopy(doc.path, target, text, abort.signal), abort, saveDeadlineMs(text));
     return path.basename(target);
   } catch (error) {
     await showOperationError(host, `Couldn’t save “${path.basename(target)}”.`, error);
@@ -969,7 +963,9 @@ function updateTitle(host = context()): void {
   }
 }
 
+const firstDocumentPaint = Promise.withResolvers<void>();
 function watch(doc: DocumentSession, host: WindowContext): void {
+  doc.pollingReady = firstDocumentPaint.promise;
   doc.onExternalPathChanged = (previous, previousDisplay) => {
     updateRecovery(doc);
     const owner = [...windows.values()].find(candidate => candidate.layout.has(doc.documentId)) ?? host;
@@ -1180,11 +1176,11 @@ function openDialog(): Promise<boolean> {
 }
 
 const stalledDocuments = new WeakSet<DocumentSession>();
-async function runDocumentIo<T>(doc: DocumentSession, use: (signal: AbortSignal) => Promise<T>): Promise<T> {
+async function runDocumentIo<T>(doc: DocumentSession, use: (signal: AbortSignal) => Promise<T>, deadlineMs?: number): Promise<T> {
   if (stalledDocuments.has(doc)) throw new DocumentDeadlineError();
   const abort = new AbortController();
   const pending = use(abort.signal);
-  try { return await documentDeadline(pending, abort); }
+  try { return await documentDeadline(pending, abort, deadlineMs); }
   catch (error) {
     if (abort.signal.aborted) {
       stalledDocuments.add(doc);
@@ -1217,7 +1213,7 @@ async function saveText(text: string, forceDialog: boolean, documentId: Document
       const saved = await doc.save(target, revisionId, forceDialog, recreate, signal);
       if (saved) updateRecovery(doc);
       return saved;
-    });
+    }, saveDeadlineMs(text, doc.diskText ?? ""));
     if (!result) return null;
     if (moved && pin) applySettings({ pinnedPaths: settings.pinnedPaths.map(file => file === pin ? target : file) });
     if (moved) addRecent(target);
@@ -1484,7 +1480,20 @@ async function printDoc(source: ExportSource): Promise<void> {
   );
 }
 
-async function runExport(host: WindowContext, message: string, operation: () => Promise<void>): Promise<void> {
+const pendingExports = new Set<Promise<void>>();
+async function trackExport(operation: () => Promise<void>): Promise<void> {
+  const pending = operation();
+  pendingExports.add(pending);
+  try { await pending; }
+  finally { pendingExports.delete(pending); }
+}
+
+function runExport(host: WindowContext, message: string, operation: () => Promise<void>): Promise<void> {
+  if (documents.paused) return Promise.reject(new Error("SimpleMD is quitting. Try again."));
+  return trackExport(() => retryExport(host, message, operation));
+}
+
+async function retryExport(host: WindowContext, message: string, operation: () => Promise<void>): Promise<void> {
   for (;;) {
     try { await operation(); return; }
     catch (error) {
@@ -1689,7 +1698,10 @@ function registerIpc(): void {
     if (mainSender(e) && isDocumentId(id)) context().dormant.delete(id);
   });
   on("smd:document-ready", (e, id: unknown) => {
-    if (mainSender(e) && isDocumentId(id) && id === currentSession()?.documentId) documentWaiters.get(`${e.sender.id}:${id}`)?.forEach(done => done());
+    if (mainSender(e) && isDocumentId(id) && id === currentSession()?.documentId) {
+      firstDocumentPaint.resolve();
+      documentWaiters.get(`${e.sender.id}:${id}`)?.forEach(done => done());
+    }
   });
   on("smd:flush-response", (e, id: unknown, r: unknown) => {
     if (!mainSender(e) || !isRequestId(id) || !r || typeof r !== "object") return;
@@ -1998,17 +2010,18 @@ function hardenSession(): void {
 const dispatchCli: CliDispatch = async (request, stdin, closed, signal) => {
   if (documents.paused || quitting) throw new Error("SimpleMD is quitting. Try again.");
   if (request.command === "export") {
-    await checkExportDestination(request.output, request.overwrite);
-    const input = await fs.promises.realpath(request.path);
-    const { text, readOnlyReason } = await readDocument(input);
-    if (readOnlyReason === ENCODING_NOTICE) throw new Error(ENCODING_NOTICE);
-    const output = await fs.promises.realpath(request.output).catch(() => path.resolve(request.output));
-    if (input === output) throw new Error("Export cannot replace its input.");
-    const source = { path: input, name: path.basename(request.path), text };
-    const jobs = await getExportJobs();
-    const data = request.format === "html" ? await jobs.makeHtml(source) : await jobs.makePdf(source);
-    if (signal.aborted) throw new Error("CLI disconnected.");
-    await writeExportAtomic(request.output, data, request.overwrite);
+    await trackExport(async () => {
+      await checkExportDestination(request.output, request.overwrite);
+      const input = await fs.promises.realpath(request.path);
+      const { text, readOnlyReason } = await readDocument(input);
+      if (readOnlyReason === ENCODING_NOTICE) throw new Error(ENCODING_NOTICE);
+      const output = await fs.promises.realpath(request.output).catch(() => path.resolve(request.output));
+      if (input === output) throw new Error("Export cannot replace its input.");
+      const source = { path: input, name: path.basename(request.path), text };
+      const data = await exportDocumentBytes(source, request.format);
+      if (signal.aborted) throw new Error("CLI disconnected.");
+      await writeExportAtomic(request.output, data, request.overwrite);
+    });
     return;
   }
   if (request.command === "open-many") {
@@ -2105,18 +2118,8 @@ async function prepareQuit(): Promise<void> {
   trace("quit-cleanup-start");
   await cleanupForQuit({
     starting: cliStartup,
-    closeRecovery: async () => {
-      try { await recovery.close(); }
-      catch (error) {
-        // Cleanup can remove some checkpoints before it fails. Rewrite them from the live notes.
-        for (const host of windows.values()) for (const id of host.layout.state.tabs) {
-          const doc = registry.get(id);
-          if (doc) updateRecovery(doc);
-        }
-        await recovery.flush();
-        throw error;
-      }
-    },
+    pendingExports,
+    closeRecovery: () => recovery.close(),
     disposeExports: async () => { await dragExports?.dispose(); },
     closeWaiters: () => cliWaiters.closeAll(),
     transport: () => cliServer,
@@ -2251,6 +2254,8 @@ if (!app.requestSingleInstanceLock()) {
     // A prepared document that no open took leaves a stream nobody may continue.
     void launchPrefetch.discard()?.then(rendered => { if (rendered.stream !== undefined) abandonStream(rendered.stream); }, () => {});
     await finishPinRestore(openedAtLaunch);
+    // Startup can finish without a painted note when no file opens or the renderer fails.
+    firstDocumentPaint.resolve();
     createTray();
     refreshMenus();
     trace("tray-ready");
