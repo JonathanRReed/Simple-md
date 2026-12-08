@@ -117,8 +117,10 @@ const registry = new DocumentRegistry(id => {
   if (!quitting) recovery.update(id, undefined);
   cliWaiters.closed(id); releaseStream(id); releaseDocumentDelta(id);
 }, releaseRender);
-const updateRecovery = (doc: DocumentSession) => recovery.update(doc.documentId,
-  doc.text !== (doc.diskText ?? "") ? { text: doc.text, name: doc.name } : undefined);
+const updateRecovery = (doc: DocumentSession) => {
+  const text = doc.recoveryText;
+  recovery.update(doc.documentId, text === undefined ? undefined : { text, name: doc.name, path: doc.path ?? undefined });
+};
 const documents = new DocumentQueue();
 const closedTabs = new ClosedTabs();
 const history = new OpenHistory(path.join(app.getPath("userData"), "opened-files.json"));
@@ -638,14 +640,14 @@ async function offerCrashRecovery(host: WindowContext): Promise<void> {
     detail: "Recovered text opens in a new unsaved note.", buttons: ["Recover", "Discard"], defaultId: 0, cancelId: 1,
   });
   if (response === 0) {
-    if (host.win.isDestroyed() || quitting || host.quitFrozen) return;
     await host.loaded;
+    if (host.win.isDestroyed() || quitting || host.quitFrozen) return;
     for (const draft of drafts) {
       const doc = registry.create(null, draft.text, "edit");
       doc.displayName = draft.name;
       doc.dirty = true;
       host.layout.add(doc.documentId);
-      updateRecovery(doc);
+      recovery.restore(doc.documentId, draft);
       sendTo(host, "smd:doc", {
         documentId: doc.documentId, revisionId: doc.revisionId, paneId: host.mainPane.paneId, path: null,
         name: doc.name, title: doc.name, text: doc.text, savedText: "", dirty: true, intent: "edit",
@@ -653,9 +655,7 @@ async function offerCrashRecovery(host: WindowContext): Promise<void> {
       } satisfies DocPayload);
     }
     syncLayout(host);
-    if (!await recovery.flush()) return;
-  }
-  await recovery.consume(drafts);
+  } else await recovery.consume(drafts);
 }
 
 async function reloadDocumentWindow(host: WindowContext): Promise<void> {
@@ -958,6 +958,7 @@ function updateTitle(host = context()): void {
 
 function watch(doc: DocumentSession, host = context()): void {
   doc.onExternalPathChanged = (previous, previousDisplay) => {
+    updateRecovery(doc);
     const owner = [...windows.values()].find(candidate => candidate.layout.has(doc.documentId)) ?? host;
     const next = doc.path!;
     if (doc.logicalPath) pinTargets.set(doc.logicalPath, next);
@@ -975,6 +976,7 @@ function watch(doc: DocumentSession, host = context()): void {
     syncLayout(owner);
   };
   doc.watch(change => {
+    if (change.kind === "unavailable") updateRecovery(doc);
     const owner = [...windows.values()].find(candidate => candidate.layout.has(doc.documentId)) ?? host;
     sendTo(owner, "smd:disk-changed", change, doc.documentId);
   });
@@ -1187,9 +1189,12 @@ async function saveText(text: string, forceDialog: boolean, documentId: Document
   const moved = target !== previousPath;
   try {
     if (doc.readOnlyReason && target === doc.path) throw new Error(doc.readOnlyReason);
-    const result = await runDocumentIo(doc, signal => doc.save(target, revisionId, forceDialog, recreate, signal));
+    const result = await runDocumentIo(doc, async signal => {
+      const saved = await doc.save(target, revisionId, forceDialog, recreate, signal);
+      if (saved) updateRecovery(doc);
+      return saved;
+    });
     if (!result) return null;
-    updateRecovery(doc);
     if (moved && pin) applySettings({ pinnedPaths: settings.pinnedPaths.map(file => file === pin ? target : file) });
     if (moved) addRecent(target);
     if (moved) syncLayout(host);
@@ -1924,12 +1929,13 @@ function registerIpc(): void {
   });
   for (const format of ["pdf", "html"] as const) handle(`smd:export-${format}`, (value, id) => {
     const host = context(), doc = ipcSession(id);
-    return runExport(host, `Couldn’t export “${doc.name}” as ${format.toUpperCase()}.`, () =>
-      saveExport(captureExportSource(doc, ipcText(value)), format));
+    const source = captureExportSource(doc, ipcText(value));
+    return runExport(host, `Couldn’t export “${source.name}” as ${format.toUpperCase()}.`, () => saveExport(source, format));
   });
   handle("smd:print", (value, id) => {
     const host = context(), doc = ipcSession(id);
-    return runExport(host, `Couldn’t print “${doc.name}”.`, () => printDoc(captureExportSource(doc, ipcText(value))));
+    const source = captureExportSource(doc, ipcText(value));
+    return runExport(host, `Couldn’t print “${source.name}”.`, () => printDoc(source));
   });
   ipcMain.on("smd:print-ready", (e, error: unknown) => {
     if (e.senderFrame === e.sender.mainFrame) exportModule?.printWaiters.get(e.sender.id)?.(typeof error === "string" ? error : undefined);
@@ -1980,6 +1986,7 @@ const dispatchCli: CliDispatch = async (request, stdin, closed, signal) => {
       const suggestedFolder = currentSession(host)?.path ? path.dirname(currentSession(host).path!) : undefined;
       if (settings.openIn === "window" && host.layout.state.tabs.length) host = createDocumentWindow();
       doc = registry.create(null, stdin, "edit"); doc.suggestedFolder = suggestedFolder; doc.displayName = request.name; doc.dirty = stdin.length > 0;
+      updateRecovery(doc);
       const payload = await payloadFor(doc, false, doc.text, "edit", host);
       if (request.wait) payload.initialMode = "source";
       reveal(host); await present(payload, host);

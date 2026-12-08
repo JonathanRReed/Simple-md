@@ -2,6 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readDocument } from "../src/main/files";
 import { DocumentRegistry } from "../src/main/document-registry";
 import { makeRevisionId, type DiskChange } from "../src/shared/types";
 
@@ -89,6 +90,28 @@ test("a save whose directory sync outlasts the watcher is never reported as an e
     await fs.promises.writeFile(file, "theirs");
     await until(() => texts(changes).includes("theirs"));
   } finally { hook.mockRestore(); }
+});
+
+test("a visible note follows the new inode immediately after saving", async () => {
+  const { file, doc, changes } = await fixture();
+  const followed: number[] = [];
+  doc.watch(change => changes.push(change), () => ({
+    close() {},
+    follow(on) { if (on) { followed.push(fs.statSync(file).ino); } },
+  }));
+  await fs.promises.utimes(file, 1, 1);
+  doc.follow(true);
+  await doc.checked();
+  const originalInode = (await fs.promises.stat(file)).ino;
+  if (process.platform !== "win32") expect((await readDocument(file)).signature).toBeDefined();
+  expect(doc.edit("saved", makeRevisionId(1))).toBe(true);
+  expect(await doc.save(file, doc.revisionId)).not.toBeNull();
+  await doc.checked();
+  const newInode = (await fs.promises.stat(file)).ino;
+  expect(newInode).not.toBe(originalInode);
+  if (process.platform !== "win32") expect(doc.diskSignature).toBeDefined();
+  expect(followed.at(-1)).toBe(newInode);
+  expect(changes).toEqual([]);
 });
 
 test("a same-folder rename follows the file without making it dirty", async () => {

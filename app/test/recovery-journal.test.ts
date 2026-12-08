@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DocumentRegistry } from "../src/main/document-registry";
+import { DocumentQueue } from "../src/main/lifecycle";
 import { RecoveryJournal } from "../src/main/recovery-journal";
 
 test("an unclean exit offers the latest exact text and clean saves remove it", async () => {
@@ -27,5 +29,81 @@ test("an unclean exit offers the latest exact text and clean saves remove it", a
     await afterCrash.flush();
     await afterCrash.close();
     expect(await new RecoveryJournal(root, () => {}).readPrevious()).toEqual([]);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test("a second crash after editing a recovered note only offers its latest checkpoint", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "smd-recovery-"));
+  try {
+    const first = new RecoveryJournal(root, () => {});
+    first.update(1, { name: "Draft", text: "First" });
+    expect(await first.flush()).toBe(true);
+    const [file] = await fs.readdir(path.join(root, "recovery"));
+    await fs.writeFile(path.join(root, "recovery", file! + ".tmp"), "Interrupted");
+    const second = new RecoveryJournal(root, () => {});
+    const [draft] = await second.readPrevious();
+    second.restore(3, draft!);
+    second.update(3, { name: "Draft", text: "Second" });
+    expect(await second.flush()).toBe(true);
+    expect((await new RecoveryJournal(root, () => {}).readPrevious()).map(draft => draft.text)).toEqual(["Second"]);
+    expect(await fs.readdir(path.join(root, "recovery"))).toEqual([file!]);
+    await second.close();
+    expect(await new RecoveryJournal(root, () => {}).readPrevious()).toEqual([]);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test("a CLI stdin import is recoverable before the first edit", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "smd-recovery-"));
+  const registry = new DocumentRegistry();
+  try {
+    const journal = new RecoveryJournal(root, error => { throw error; });
+    const main = await Bun.file(path.resolve(import.meta.dir, "../src/main/main.ts")).text();
+    const update = main.slice(main.indexOf("const updateRecovery = "), main.indexOf("const documents = "));
+    const dispatch = main.slice(main.indexOf("const dispatchCli: "), main.indexOf("async function openUrl("));
+    const host = { win: { isDestroyed: () => false } };
+    const send = new Function("documents", "settings", "frontmost", "context", "currentSession", "registry", "recovery", "payloadFor", "reveal", "present",
+      new Bun.Transpiler({ loader: "ts" }).transformSync(update + dispatch + "\nreturn dispatchCli;"))(
+      new DocumentQueue(), { openIn: "tab" }, host, () => host, () => undefined, registry, journal,
+      () => ({}), () => {}, () => {},
+    );
+    const text = "\uFEFFImported\r\ntext\n";
+    await send({ command: "stdin", length: Buffer.byteLength(text), name: "import.md" }, text, () => {}, new AbortController().signal);
+    expect(await journal.flush()).toBe(true);
+    const [draft] = await new RecoveryJournal(root, () => {}).readPrevious();
+    expect(draft).toMatchObject({ name: "import.md", text });
+  } finally { registry.dispose(); await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test("recovery drops a checkpoint already saved to disk and preserves a different draft", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "smd-recovery-"));
+  try {
+    const file = path.join(root, "original.md");
+    const first = new RecoveryJournal(root, () => {});
+    first.update(1, { name: "original.md", text: "\uFEFFSaved\r\n", path: file });
+    first.update(2, { name: "original.md", text: "\uFEFFDiverged\n", path: file });
+    expect(await first.flush()).toBe(true);
+    await fs.writeFile(file, "\uFEFFSaved\r\n");
+    const recovered = await new RecoveryJournal(root, () => {}).readPrevious();
+    expect(recovered.map(draft => draft.text)).toEqual(["\uFEFFDiverged\n"]);
+    expect(await fs.readFile(file, "utf8")).toBe("\uFEFFSaved\r\n");
+    expect(await fs.readdir(path.join(root, "recovery"))).toEqual([path.basename(recovered[0]!.file)]);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test("the journal refuses another checkpoint at capacity and saves again after a draft is cleared", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "smd-recovery-"));
+  try {
+    const errors: unknown[] = [];
+    const journal = new RecoveryJournal(root, error => errors.push(error));
+    for (let id = 1; id <= 65; id++) journal.update(id, { name: "Draft", text: String(id) });
+    expect(await journal.flush()).toBe(false);
+    expect(errors).toHaveLength(1);
+    expect(await new RecoveryJournal(root, () => {}).readPrevious()).toHaveLength(64);
+    journal.update(1, undefined);
+    journal.update(65, { name: "Draft", text: "65" });
+    expect(await journal.flush()).toBe(true);
+    const drafts = await new RecoveryJournal(root, () => {}).readPrevious();
+    expect(drafts.some(draft => draft.text === "65")).toBe(true);
+    expect(drafts.some(draft => draft.text === "1")).toBe(false);
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });

@@ -178,7 +178,7 @@ export async function runBatch(input: { scenario: string; text: string; incoming
   await read();
   const after = pane.suspend();
   assert(after.state.readText === input.incoming, "Suspend retained old text");
-  assert(!after.readBlocks.some(block => block.html.includes("Original")), "Suspend retained old read blocks");
+  assert(JSON.stringify(after.readBlocks) === JSON.stringify(input.updated.blocks), "Suspend retained the wrong read blocks");
   // A fresh load, including Back navigation, must discard all previous tab state.
   await pane.load({ ...payload, ...input.updated, text: input.incoming });
   await edit();

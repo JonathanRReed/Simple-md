@@ -115,6 +115,10 @@ export class DocumentSession {
   get baseUrl(): string | null { return this.path ? new URL(".", pathToFileURL(this.path)).href : null; }
   get encoding(): "utf8" | "unsupported" { return this.readOnlyReason === ENCODING_NOTICE ? "unsupported" : "utf8"; }
   get canAutosave(): boolean { return this.firstAutosave.allowed && !this.autosaveHeld && !this.reload && !this.readOnlyReason; }
+  get recoveryText(): string | undefined {
+    const baseline = this.reload ? this.reload.diskText : this.diskText;
+    if (this.text !== (baseline ?? "") || this.unavailableReason && this.encoding === "utf8" && this.text) return this.text;
+  }
   get lineEndings() {
     const counts = { lf: 0, crlf: 0, cr: 0 };
     for (const match of this.text.matchAll(/\r\n|\r|\n/g)) counts[match[0] === "\r\n" ? "crlf" : match[0] === "\r" ? "cr" : "lf"]++;
@@ -208,6 +212,10 @@ export class DocumentSession {
       const inspect = alias && !resolved ? alias : file;
       const stat = await fs.promises.stat(inspect).catch(() => null);
       if (!live()) return;
+      if (stat && this.following && !this.saving && stat.ino !== followedInode) {
+        if (followedInode !== undefined) this.watcher?.follow(true);
+        followedInode = stat.ino;
+      }
       if (!stat && settled && !alias && !this.saving && (seen || lastStat)) {
         const identity = seen?.split(":").slice(0, 4).join(":") ?? fileIdentity(lastStat!);
         const match = async (candidate: string) => {
@@ -296,11 +304,6 @@ export class DocumentSession {
       seen = signature;
       seenLength = text.length;
       pendingSince = undefined;
-      if (this.following && stat && stat.ino !== followedInode) {
-        // The name now belongs to another file. Follow that one.
-        if (followedInode !== undefined) this.watcher?.follow(true);
-        followedInode = stat.ino;
-      }
       const permissionsChanged = readOnlyReason !== this.readOnlyReason;
       this.readOnlyReason = readOnlyReason;
       if (text === this.diskText && !this.unavailableReason) {
