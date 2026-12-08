@@ -4,6 +4,7 @@ import { ensureSyntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { createRenderCore } from "../src/shared/render-core";
 import { mdxSyntax } from "../src/renderer/mdx-syntax";
+import { githubStrikethrough } from "../src/renderer/inline-commands";
 import { findMdxRanges } from "../src/shared/mdx-ranges";
 
 // State/decorations only. No DOM, browser, clipboard or Electron is started.
@@ -14,8 +15,8 @@ if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
 else Reflect.deleteProperty(globalThis, "window");
 const core = createRenderCore();
 const host = { baseUrl: () => null, openLink() {}, renderFragment: (text: string) => core.renderFragment(text, undefined) };
-function stateFor(text: string, mdx = true) {
-  const state = EditorState.create({ doc: text, selection: { anchor: text.length }, extensions: [markdown({ base: markdownLanguage }), ...(mdx ? [mdxSyntax(findMdxRanges(text))] : [])] });
+function stateFor(text: string, mdx = true, cursor = text.length) {
+  const state = EditorState.create({ doc: text, selection: { anchor: cursor }, extensions: [markdown({ base: markdownLanguage, extensions: githubStrikethrough }), ...(mdx ? [mdxSyntax(findMdxRanges(text))] : [])] });
   ensureSyntaxTree(state, text.length, 1000);
   return state;
 }
@@ -86,8 +87,7 @@ test("an empty link label stays visible source and the caret can leave it", () =
 // Every decoration as text: hidden ranges, marks with their link target, line classes and widgets.
 function shown(text: string, cursor = text.length): string {
   // Order within one position is the range set's business, so compare sorted.
-  const state = EditorState.create({ doc: text, selection: { anchor: cursor }, extensions: [markdown({ base: markdownLanguage })] });
-  ensureSyntaxTree(state, text.length, 1000);
+  const state = stateFor(text, false, cursor);
   const out: string[] = [];
   for (const cursor = buildLiveDecorations(state, host).iter(); cursor.value; cursor.next()) {
     const spec = cursor.value.spec;

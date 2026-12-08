@@ -65,6 +65,29 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
     window.cancelAnimationFrame = cancel;
   }
 
+  const crlf = "\uFEFF" + input.text.replaceAll("\n", "\r\n");
+  const restoredId = makeDocumentId(3);
+  await pane.load({ ...input.rendered, documentId: restoredId, paneId: makePaneId(0), revisionId: makeRevisionId(0), path: "/tmp/restore.md", name: "restore.md", baseUrl: "file:///tmp/", text: crlf, intent: "read" });
+  const reader = root.querySelector<HTMLElement>("#read-scroll")!;
+  await until(() => reader.scrollHeight > reader.clientHeight * 2, "The reader did not lay out the long document");
+  reader.scrollTop = (reader.scrollHeight - reader.clientHeight) / 2;
+  const anchor = pane.readPosition();
+  assert(anchor?.kind === "line", "Expected a reading anchor halfway down");
+  pane.command("mode-source");
+  await until(() => {
+    const dom = root.querySelector(".cm-editor");
+    const view = dom && EditorView.findFromDOM(dom);
+    return !!view && view.state.doc.lineAt(view.state.selection.main.head).number === anchor.line + 1;
+  }, "Read to Edit left the caret outside the passage");
+  const editor = EditorView.findFromDOM(root.querySelector(".cm-editor")!)!;
+  assert(editor.state.selection.main.head === editor.state.doc.line(anchor.line + 1).from, "Caret missed the start of the anchor line");
+  const line = editor.state.doc.lines - 2;
+  await pane.navigate({ kind: "line", line });
+  assert(editor.state.selection.main.head === editor.state.doc.line(line).from, "Line navigation used CRLF byte offsets");
+  await pane.navigate({ kind: "heading", heading: "title" });
+  assert(editor.state.selection.main.head === 0, "Heading jump counted the byte order mark");
+  pane.suspend();
+
   // A tab left right after typing and opened again: its fold is still there, the MDX ranges sit on
   // the current text, and the text typed since the last parse is parsed once.
   const text = "# One\n\nBody one.\n\n<Card title=\"a\" />\n\n# Two\n\nBody two.\n\n# Three\n\nEnd.\n";

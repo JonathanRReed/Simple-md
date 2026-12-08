@@ -1,12 +1,13 @@
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { expect, test } from "bun:test";
 import { EditorState } from "@codemirror/state";
 import { history, undo, undoDepth } from "@codemirror/commands";
-import { inlineTransaction, type FormatKind } from "../src/renderer/inline-commands";
+import { githubStrikethrough, inlinePlaceholders, inlineTransaction, type FormatKind } from "../src/renderer/inline-commands";
 import { byteText, parseByteText, exactText } from "../src/renderer/byte-text";
 import { editorText } from "../src/renderer/editor-text";
 function stateFor(text: string, anchor = 0, head?: number) {
   const parsed = parseByteText(text);
-  return EditorState.create({ doc: parsed.text, selection: { anchor, head: head ?? parsed.text.length }, extensions: [history(), byteText.init(() => parsed.format), editorText] });
+  return EditorState.create({ doc: parsed.text, selection: { anchor, head: head ?? parsed.text.length }, extensions: [history(), byteText.init(() => parsed.format), editorText, inlinePlaceholders, markdown({ base: markdownLanguage, extensions: githubStrikethrough })] });
 }
 for (const [kind, mark] of [["bold", "**"]] satisfies [FormatKind, string][]) {
   for (const ending of ["", "\n", "\r\n"]) test(`${kind} preserves final newline ${JSON.stringify(ending)}`, () => {
@@ -28,9 +29,9 @@ test("empty inline insertions and removals retain the final-newline state", () =
   let state = stateFor("Hello\r\n", 6, 6);
   state = state.update(inlineTransaction(state, "bold")!).state;
   expect(exactText(state)).toBe("Hello\r\n****\r\n");
-  state = stateFor("Hello\r\n****", 8, 8);
   state = state.update(inlineTransaction(state, "bold")!).state;
-  expect(exactText(state)).toBe("Hello");
+  expect(exactText(state)).toBe("Hello\r\n\r\n");
+  expect(applied("Hello\r\n****", "bold", 8, 8).text).toBe("Hello\r\n********");
 });
 test("inline commands leave read-only state and newline-only selections alone", () => {
   expect(inlineTransaction(stateFor("\n"), "bold")).toBeNull();
@@ -100,4 +101,59 @@ test("Link escapes a bracket that would end the label and still selects the URL"
     undo({ state, dispatch(tr) { state = tr.state; } });
     expect(exactText(state)).toBe(text);
   }
+});
+
+test("formatting selected whitespace and multiple paragraphs produces valid markup", () => {
+  expect(applied("say hello world", "bold", 4, 10).text).toBe("say **hello** world");
+  expect(applied("one\r\n\r\ntwo", "bold", 0, 8).text).toBe("**one**\r\n\r\n**two**");
+  expect(applied('x"quoted"y', "bold", 1, 9).text).toBe('**x"quoted"y**');
+});
+
+test("format commands unwrap single tildes and underscores", () => {
+  expect(applied("a ~gone~ b", "strike", 3, 7).text).toBe("a gone b");
+  expect(applied("a _word_ b", "italic", 3, 7).text).toBe("a word b");
+});
+
+test("formatting removes only matched emphasis delimiters", () => {
+  for (const [text, kind, selected, expected] of [
+    ["foo_bar_baz", "italic", "bar", "foo_*bar*_baz"],
+    ["foo*bar*baz", "italic", "bar", "foobarbaz"],
+    ["foo**bar*baz", "italic", "bar", "foo***bar**baz"],
+    ["\\*word*", "italic", "word", "\\**word**"],
+    ["___word___", "italic", "word", "__word__"],
+    ["`**word**`", "bold", "word", "`****word****`"],
+    ["~~word~", "strike", "word", "~~~~word~~~"],
+    ["- *item*", "italic", "*item*", "- item"],
+    ["> ***quote***", "bold", "***quote***", "> *quote*"],
+  ] satisfies [string, FormatKind, string, string][]) {
+    const from = text.indexOf(selected);
+    expect(applied(text, kind, from, from + selected.length).text).toBe(expected);
+  }
+});
+
+test("formatting unwraps one span across lines before wrapping each line", () => {
+  for (const [text, kind, selected, expected] of [
+    ["**one\ntwo**", "bold", "**one\ntwo**", "one\ntwo"],
+    ["**one\ntwo**", "bold", "one\ntwo", "one\ntwo"],
+    ["***one\ntwo***", "bold", "***one\ntwo***", "*one\ntwo*"],
+    ["_one\ntwo_", "italic", "_one\ntwo_", "one\ntwo"],
+    ["~~one\ntwo~~", "strike", "~~one\ntwo~~", "one\ntwo"],
+    ["~one\ntwo~", "strike", "~one\ntwo~", "one\ntwo"],
+    ["> **one\n> two**", "bold", "> **one\n> two**", "> one\n> two"],
+    ["- **one\n  two**", "bold", "- **one\n  two**", "- one\n  two"],
+    ["*one\n\n two*", "italic", "*one\n\n two*", "**one*\n\n *two**"],
+  ] satisfies [string, FormatKind, string, string][]) {
+    const from = text.indexOf(selected);
+    const result = applied(text, kind, from + selected.length, from);
+    expect(result.text).toBe(expected);
+    expect(result.state.selection.main.anchor).toBeGreaterThan(result.state.selection.main.head);
+    expect(undoDepth(result.state)).toBe(1);
+  }
+  const mixed = applied("**one\r\ntwo\rthree**", "bold", 0, "**one\ntwo\nthree**".length);
+  expect(mixed.text).toBe("one\r\ntwo\rthree");
+});
+
+test("bold across multiple blocks keeps the heading, quote and list markers", () => {
+  const source = "# Title #\n\n> Quote\n\n- List";
+  expect(applied(source, "bold", 0, source.length).text).toBe("# **Title** #\n\n> **Quote**\n\n- **List**");
 });

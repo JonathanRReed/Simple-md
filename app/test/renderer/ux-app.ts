@@ -12,6 +12,7 @@ async function until(predicate: () => boolean, message: string) {
 }
 export async function runBatch(input: { text: string; rendered: RenderedBlocks; html: string; css: string }) {
   document.body.innerHTML = new DOMParser().parseFromString(input.html, "text/html").body.innerHTML;
+  document.body.dataset.platform = "darwin";
   const style = document.createElement("style"); style.textContent = input.css; document.head.append(style);
   applyDocumentStyle(DEFAULT_SETTINGS);
   const template = document.querySelector<HTMLTemplateElement>("#pane-template")!;
@@ -82,7 +83,7 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
   const firstHeading = article.querySelector("h1")!.getBoundingClientRect();
   assert(firstHeading.top - scroll.getBoundingClientRect().top < 30, `Read title has an empty band above it: ${firstHeading.top - scroll.getBoundingClientRect().top}, ${article.innerHTML.slice(0, 400)}`);
 
-  openPicker("Search", [], () => {}, {
+  openPicker("Search", [], () => scroll.focus({ preventScroll: true }), {
     scope: "repo", toggleScope: () => "everywhere", search: (_query, update) => update([]),
   });
   const scopeEntry = document.querySelector<HTMLInputElement>("#picker-input")!.dispatchEvent(
@@ -98,16 +99,19 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
   assert(document.querySelector("#picker-list")!.textContent!.includes("OTHER.md"), "Palette omitted open tabs");
   picker.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   assert(calls.tabs.includes(2), "Palette did not activate a tab");
+  assert(document.activeElement === scroll, "Palette fixture did not start with reader focus");
   pane.command("palette"); await wait(); picker.value = "recent"; picker.dispatchEvent(new Event("input"));
-  assert(document.querySelector("#picker-list")!.textContent!.includes("RECENT.md"), "Palette omitted recent files"); closeOverlays();
+  assert(document.querySelector("#picker-list")!.textContent!.includes("RECENT.md"), "Palette omitted recent files");
+  picker.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert(document.activeElement === scroll, "Closing the palette lost the reader's keyboard focus");
 
   scroll.dispatchEvent(new KeyboardEvent("keydown", { key: "e", metaKey: true, bubbles: true }));
   await until(() => root.dataset.view === "edit" && !!root.querySelector(".cm-content"), "Cmd+E did not deliberately open editing");
   pane.command("find");
   await until(() => !!root.querySelector(".cm-search input[name=search]"), "Editor Find did not open");
   const search = root.querySelector<HTMLInputElement>(".cm-search input[name=search]")!;
-  search.value = "repo"; search.dispatchEvent(new Event("change", { bubbles: true })); await wait();
-  assert(root.querySelector(".search-count")?.textContent === "2 matches", "Editor Find count is missing");
+  search.value = "repo"; search.dispatchEvent(new Event("change", { bubbles: true }));
+  await until(() => root.querySelector(".search-count")?.textContent === "2 matches", "Editor Find count is missing");
   const replace = root.querySelector<HTMLInputElement>('.cm-search input[name="replace"]')!;
   replace.value = "repository"; replace.dispatchEvent(new Event("change", { bubbles: true }));
   root.querySelector<HTMLButtonElement>('.cm-search button[name="replaceAll"]')!.click(); await wait();
@@ -125,6 +129,15 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
   pane.command("mode-source");
   await pane.navigate({ kind: "line", line: 3 }); await wait();
   assert(document.getSelection()?.anchorNode?.parentElement?.closest(".cm-line")?.textContent?.startsWith("A test"), "A line target racing with editor mount lost its caret");
+  pane.diskChanged({ kind: "permissions", readOnlyReason: "This file is read only." }, makeDocumentId(1));
+  pane.command("save");
+  assert(document.querySelector("#toast")?.textContent === "This file is read only.", "Save did not explain the read-only file");
+  pane.diskChanged({ kind: "permissions" }, makeDocumentId(1));
+  pane.diskChanged({ kind: "text", text: "External text", message: "Changed on disk." }, makeDocumentId(1));
+  const beforeSave = document.activeElement;
+  pane.command("save");
+  assert(document.querySelector("#toast")?.textContent === "Choose which version to keep before saving.", "Save did not explain the disk conflict");
+  assert(document.activeElement === beforeSave, "The save notice moved focus");
   pane.suspend();
 
   document.body.innerHTML = '<form id="settings"></form><p id="save-error" hidden></p><footer><span id="config-path"></span><div id="config-errors"></div></footer>';

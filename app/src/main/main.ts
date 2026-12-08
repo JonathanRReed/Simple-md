@@ -8,7 +8,7 @@ import { openArgs, OpenRequests, urlOpenRequest, type OpenRequest } from "./open
 import { ClosedTabs, tabsToClose, closeTabs } from "../shared/closed-tabs.js";
 import { OpenHistory } from "./open-history.js";
 import { saveSuggestion, duplicateSuggestion, duplicateDocumentFile, copyRelativePath, relativeGitPath, destinationState, hasRelativeResources } from "./file-actions.js";
-import { writingCommand, paletteCommand, commandDefinitions } from "../shared/commands.js";
+import { writingCommand, paletteCommand, commandDefinitions, settingsMenuCommand } from "../shared/commands.js";
 import { insertDocumentImage, IMAGE_EXTENSIONS } from "./image-store.js";
 import { paperSize } from "../shared/paper-size.js";
 import { existingPinnedPaths } from "./pinned-tabs.js";
@@ -221,7 +221,8 @@ function refreshWritingMenu(): void {
   for (const definition of commandDefinitions) if (writingCommand(definition.id)) {
     const item = Menu.getApplicationMenu()?.getMenuItemById(definition.id);
     // Toggle Task also acts on a focused or selected task in Read view.
-    if (item) item.enabled = !!doc && !doc.readOnlyReason && (!!editing || definition.id === "toggle-task");
+    if (item) item.enabled = !!doc && (["fold", "unfold", "fold-all", "unfold-all"].includes(definition.id)
+      ? !!editing : !doc.readOnlyReason && (!!editing || definition.id === "toggle-task"));
   }
 }
 
@@ -243,7 +244,14 @@ function refreshMenus(): void {
     settings: () => settings,
     mode: () => mode,
     changesStatus: () => gitStatus,
-    command: (cmd) => runCommand(cmd),
+    command: cmd => {
+      if (settingsWindow?.focused()) {
+        const action = settingsMenuCommand(cmd);
+        if (action === "close") settingsWindow.close();
+        if (action !== "run") return;
+      }
+      runCommand(cmd);
+    },
     openDialog: () => void openDialog(),
     openPath: (p) => void openFile(p, fileOpenIntent(p)),
     patch: applySettings,
@@ -252,7 +260,7 @@ function refreshMenus(): void {
       clearNativeRecents(recentOS, process.platform);
       applySettings({ recents: [] });
     },
-    share: () => runCommand("share"),
+    share: () => { if (!settingsWindow?.focused()) runCommand("share"); },
     hasDocumentPath: () => !!activeDoc?.path,
     canReopen: () => closedTabs.size > 0,
     canSwitchToLastActive: () => lastActiveTab,

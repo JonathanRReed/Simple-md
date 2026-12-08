@@ -1,3 +1,6 @@
+import { frontmatterBounds } from "../src/shared/frontmatter-fence";
+import { blockEdit } from "../src/renderer/block-commands";
+import { toggleTaskAt } from "../src/renderer/tasks";
 import { expect, test } from "bun:test";
 import { EditorState } from "@codemirror/state";
 import { ensureSyntaxTree, foldedRanges } from "@codemirror/language";
@@ -127,4 +130,40 @@ test("an edited dash fence starts and ends the editor metadata fold", () => {
   state = state.update({ changes: { from: 16, to: 20, insert: "..." } }).state;
   expect(metadataFold(state)).toBeNull();
   expect(foldedRanges(state).size).toBe(0);
+});
+
+test("a single-word footnote definition has the same Live styling as its reference", () => {
+  const state = stateFor("See [^n].\n\n[^n]: word");
+  const decorated: string[] = [];
+  for (const cursor = buildLiveDecorations(state, host).iter(); cursor.value; cursor.next()) {
+    if (cursor.value.spec.class === "cm-footnote-ref") decorated.push(state.sliceDoc(cursor.from, cursor.to));
+  }
+  expect(decorated).toEqual(["[^n]", "[^n]"]);
+});
+
+test("Read, Live, block commands and task ordinals agree about leading YAML", () => {
+  for (const eol of ["\n", "\r\n", "\r"]) {
+    for (const [header, closed] of [
+      ["---\ntitle: x\n- [ ] sample\n--- \n\n", true],
+      ["--- \ntitle: x\n- [ ] sample\n...\n---\n\n", true],
+      ["---\ntitle: x\n- [ ] sample\n...\n\n", false],
+      ["---\ntitle: x\n- [ ] sample\n\n", false],
+      ["---\n---\n\n", false],
+      ["---\n\n---\n", true],
+    ] as const) {
+      const bom = eol === "\n" ? "" : "\uFEFF";
+      const text = bom + (header + "- [ ] visible").replaceAll("\n", eol);
+      const bounds = frontmatterBounds(text);
+      expect(!!bounds).toBe(closed);
+      const state = stateFor(text);
+      const read = splitFrontmatter(text.slice(bom.length));
+      expect(read.body).toBe(state.doc.sliceString(metadataEnd(state)).replaceAll("\n", eol));
+      const first = closed ? "visible" : header.includes("sample") ? "sample" : "visible";
+      expect(toggleTaskAt(text, 0)).toBe(text.replace(`[ ] ${first}`, `[x] ${first}`));
+      if (header.includes("title")) {
+        const at = text.indexOf("title");
+        expect(blockEdit(text, { from: at, to: at }, "heading-1").changes.length === 0).toBe(closed);
+      }
+    }
+  }
 });

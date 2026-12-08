@@ -64,3 +64,20 @@ test("plain paragraph starts stay prose after hard breaks and inline boundaries"
   expect(parser.render(htmlToMarkdown('<p><span>1</span>. text</p>'))).toContain('<p>1. text</p>');
   expect(parser.render(htmlToMarkdown('<p>~~literal~~ and $5 and $6</p>'))).not.toContain('<s>');
 });
+
+test("clipboard HTML preserves spaces and formatting across styled runs", () => {
+  for (const [html, visible] of [
+    ["<p><span>Hello</span><span> world</span></p>", "<p>Hello world</p>"],
+    ['<p>Hello<a href="https://e.com"> world</a></p>', '<p>Hello <a href="https://e.com">world</a></p>'],
+    ['<p><span>The</span><span style="font-weight:700"> quick</span><span> fox</span></p>', "<p>The <strong>quick</strong> fox</p>"],
+    ["<p>x<i> y</i></p>", "<p>x <em>y</em></p>"],
+    ['<b>"quoted"</b>bar', '<p><strong>&quot;quoted&quot;</strong>bar</p>'],
+    ["5 &amp;copy; 6", "<p>5 &amp;copy; 6</p>"],
+    ["<h2>Line<br>two</h2>", "<h2>Line two</h2>"],
+    ["<p><b>one</b><b>two</b></p>", "<p><strong>one</strong><strong>two</strong></p>"],
+  ]) expect(parser.render(htmlToMarkdown(html!)).trim()).toBe(visible);
+});
+
+test("a nested clipboard list stays tight", () => {
+  expect(parser.render(htmlToMarkdown("<ul><li>a<ul><li>b</li></ul></li></ul>"))).toContain("<li>a\n<ul>");
+});
