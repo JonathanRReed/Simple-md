@@ -50,6 +50,12 @@ describe("security", () => {
     expect(out).not.toContain("href=");
   });
 
+  test("KaTeX cannot emit active links", async () => {
+    const out = await html("$\\href{https://evil.example}{click}$");
+    expect(out).not.toContain("<a ");
+    expect(out).not.toContain("href=");
+  });
+
   test("code fence info strings are escaped in the label", async () => {
     const out = await html('```"><script>x\ncode\n```\n');
     expect(out).not.toContain("<script>");

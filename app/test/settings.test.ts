@@ -98,6 +98,14 @@ test("an existing new cache does not prevent settings migration", () => {
   expect(fs.readFileSync(path.join(profile.userData, "render-cache.json"), "utf8")).toBe("new cache");
 });
 
+test("an unreadable old settings path does not prevent startup or leave new settings", () => {
+  const profile = migrationProfile();
+  fs.mkdirSync(profile.oldFile, { recursive: true });
+  expect(() => migrateSettings(profile)).not.toThrow();
+  expect(fs.existsSync(profile.newFile)).toBe(false);
+  expect(loadSettings(profile.newFile)).toEqual(sanitizeSettings(null));
+});
+
 test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("permission-denied old settings leave the old file intact", () => {
   const profile = migrationProfile();
   fs.mkdirSync(profile.oldData);
