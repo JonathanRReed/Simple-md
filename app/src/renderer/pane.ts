@@ -265,12 +265,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   let layoutFrame = 0;
   const modeKey = (): ViewMode => pane.view === "read" ? "read" : pane.mode;
   const visibleAnchor = (): SourceAnchor => disposed ? suspendedAnchor : pane.view === "read" ? blockAnchor(docEl, readScroll) : pane.editor?.sourceAnchor() ?? syncAnchor;
+  const restoreRenderedAnchor = (article: HTMLElement, scroller: HTMLElement, anchor: SourceAnchor) =>
+    restoreBlockAnchor(article, scroller, anchor, blockEls.get(article));
   function resyncPreview(): void {
     cancelAnimationFrame(layoutFrame);
     layoutFrame = requestAnimationFrame(() => {
       if (disposed) return;
-      if (pane.view === "read" && readRestoreAnchor) restoreBlockAnchor(docEl, readScroll, readRestoreAnchor);
-      else if (pane.view === "edit" && pane.mode === "split") restoreBlockAnchor(previewEl, previewScroll, syncAnchor);
+      if (pane.view === "read" && readRestoreAnchor) restoreRenderedAnchor(docEl, readScroll, readRestoreAnchor);
+      else if (pane.view === "edit" && pane.mode === "split") restoreRenderedAnchor(previewEl, previewScroll, syncAnchor);
     });
   }
   const layoutObserver = new ResizeObserver(resyncPreview);
@@ -766,7 +768,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
             mountBlocks(docEl, acceptRender(result, request.text));
             targetPane.mountedReadText = request.text;
             updateVisibleDwell();
-            if (readRestoreAnchor) restoreBlockAnchor(docEl, readScroll, readRestoreAnchor);
+            if (readRestoreAnchor) restoreRenderedAnchor(docEl, readScroll, readRestoreAnchor);
             else if (!hold?.() && top !== undefined) readScroll.scrollTop = top;
             updateHint();
             if (!root.dataset.renderComplete) finishRead(request.id);
@@ -1139,7 +1141,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     await renderRead(doc.readText, false);
     if (pane !== owner || id !== pane.documentId || pane.view !== "read") return;
     readRestoreAnchor = anchor.kind === "start" ? undefined : anchor;
-    restoreBlockAnchor(docEl, readScroll, anchor);
+    restoreRenderedAnchor(docEl, readScroll, anchor);
     if (settings.autosave) void saveNow(false, true);
   }
 
@@ -1255,7 +1257,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           if (near) node.classList.add("restore-metrics");
         }
       }
-      restoreBlockAnchor(docEl, readScroll, readAnchor);
+      restoreRenderedAnchor(docEl, readScroll, readAnchor);
     }
     if (sourceEdit) {
       await showEdit(true, retained || !payload.blocks.length ? undefined : payload.blocks);
@@ -1300,7 +1302,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       }
     });
     if (navigationAnchor) {
-      if (pane.view === "read") { readRestoreAnchor = navigationAnchor.kind === "start" ? undefined : navigationAnchor; restoreBlockAnchor(docEl, readScroll, navigationAnchor); }
+      if (pane.view === "read") { readRestoreAnchor = navigationAnchor.kind === "start" ? undefined : navigationAnchor; restoreRenderedAnchor(docEl, readScroll, navigationAnchor); }
       else pane.editor?.restoreAnchor(navigationAnchor);
       syncAnchor = navigationAnchor;
       resyncPreview();
@@ -1662,7 +1664,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       const to = direction === "back" ? navForward : navBack;
       to.push({ path: doc.meta.path, logicalPath: doc.meta.logicalPath, anchor: visibleAnchor() });
       from.pop();
-      if (pane.view === "read") { readRestoreAnchor = target.anchor.kind === "start" ? undefined : target.anchor; restoreBlockAnchor(docEl, readScroll, target.anchor); }
+      if (pane.view === "read") { readRestoreAnchor = target.anchor.kind === "start" ? undefined : target.anchor; restoreRenderedAnchor(docEl, readScroll, target.anchor); }
       else pane.editor?.restoreAnchor(target.anchor);
       syncAnchor = target.anchor;
       resyncPreview(); updateChrome();
