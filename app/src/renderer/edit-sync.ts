@@ -1,9 +1,6 @@
 import { MAX_EDIT_CHANGES, type DocumentEdit, type TextChange } from "../shared/document-edit.js";
 import type { RevisionId } from "../shared/types.js";
 
-const EDIT_ACK_MS = 1000;
-const NO_ACK = Symbol("edit not acknowledged");
-
 export async function publishEdit(
   send: (change: DocumentEdit) => Promise<boolean>,
   text: string,
@@ -11,18 +8,15 @@ export async function publishEdit(
   changes: readonly TextChange[] | undefined,
   current: () => boolean,
 ): Promise<boolean> {
-  const delta = changes?.length && changes.length <= MAX_EDIT_CHANGES ? { baseRevision, changes } : undefined;
-  const acknowledge = async (change: DocumentEdit) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<typeof NO_ACK>(resolve => { timer = setTimeout(() => resolve(NO_ACK), EDIT_ACK_MS); });
-    try {
-      const reply = await Promise.race([send(change), deadline]);
-      return reply === NO_ACK ? undefined : reply !== false;
-    } catch { return undefined; }
-    finally { clearTimeout(timer); }
+  const delta = changes?.length && changes.length <= MAX_EDIT_CHANGES
+    ? { baseRevision, baseLength: changes.reduce((length, { from, to, insert }) => length + to - from - insert.length, text.length), changes }
+    : undefined;
+  // No deadline: main always replies or rejects, and a busy main applies edits in the order they were sent.
+  const accepts = async (change: DocumentEdit) => {
+    try { return (await send(change)) !== false; }
+    catch { return false; }
   };
-  const accepted = await acknowledge(delta ?? text);
-  if (accepted) return true;
-  if (!current() || !delta && accepted === false) return false;
-  return (await acknowledge(text)) === true;
+  if (await accepts(delta ?? text)) return true;
+  // A refused delta is recovered with the whole text, unless a newer edit is already on its way.
+  return !!delta && current() && accepts(text);
 }

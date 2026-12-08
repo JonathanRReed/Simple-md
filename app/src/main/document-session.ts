@@ -156,6 +156,7 @@ export class DocumentSession {
   editDelta(value: unknown, revisionId: RevisionId, deliberate = false): boolean {
     if (this.disposed || revisionId !== this.revisionId + 1 ||
         !value || typeof value !== "object" || !("baseRevision" in value) || value.baseRevision !== this.revisionId ||
+        !("baseLength" in value) || value.baseLength !== this.text.length ||
         !("changes" in value) || !Array.isArray(value.changes) || !value.changes.length || value.changes.length > MAX_EDIT_CHANGES) return false;
 
     let text = "", cursor = 0;
