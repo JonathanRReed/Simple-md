@@ -32,6 +32,7 @@ export function createSettingsWindow(options: { here: string; config: ConfigStor
     }
   });
   return {
+    focused: () => !!win && !win.isDestroyed() && win.isFocused(),
     open(): void {
       if (win && !win.isDestroyed()) { win.show(); win.focus(); win.webContents.send("smd:settings-window:changed", snapshot()); return; }
       win = new BrowserWindow({ width: 540, height: 720, minWidth: 440, minHeight: 480, show: false, title: "Settings",

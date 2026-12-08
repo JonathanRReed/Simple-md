@@ -7,7 +7,6 @@ const frontmatter = metadataFold;
 export const writingFolding = codeFolding();
 export type FoldCommand = "fold" | "unfold" | "fold-all" | "unfold-all";
 export function runFold(view: EditorView, command: FoldCommand): void {
-  if (view.state.readOnly) return;
   if (command === "unfold-all") { unfoldAll(view); return; }
   ensureSyntaxTree(view.state, view.state.doc.length, 100);
   if (command === "fold-all") {

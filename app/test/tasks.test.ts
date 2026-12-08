@@ -89,3 +89,8 @@ test("MDX tasks skip inert ESM and expressions and include component children", 
   expect(toggleTaskAt(text, 0, ranges)).toBe(text.replace('[ ] child', '[x] child'));
   expect(toggleTaskAt(text, 1, ranges)).toBe(text.replace('[ ] outside', '[x] outside'));
 });
+
+test("the first visible checkbox skips spaced YAML fences", () => {
+  const text = "\uFEFF--- \r\ntitle: x\r\n- [ ] YAML\r\n--- \r\n\r\n- [ ] visible";
+  expect(toggleTaskAt(text, 0)).toBe(text.replace("[ ] visible", "[x] visible"));
+});

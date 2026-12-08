@@ -1,3 +1,4 @@
+import { matchesAccelerator } from "./window-keymap.js";
 import { resolveAuthorUrl } from "../shared/url-resolver.js";
 import { FRAGMENT_PREFIX } from "../shared/sanitizer-policy.js";
 import { commandDefinition, commandAccelerator, shortcutHint } from "../shared/commands.js";
@@ -901,6 +902,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         isMdx,
         snapshot: retainedEditor,
         mdx: doc.mdx,
+        parseMdx: source => simplemd.mdxRanges(source, id, doc.revisionId),
+        onBlockError: () => toast("Couldn't check the MDX for this edit."),
         mode: pane.mode,
         vim: settings.vim,
         sourceWrap: settings.sourceWrap,
@@ -987,7 +990,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     simplemd.editing(pane.documentId);
     // CodeMirror applies this after measuring. Queue it before the editor is
     // visible so entry cannot restore an old anchor after the reader moves on.
-    if (!restoring) ed.restoreAnchor(syncAnchor);
+    if (!restoring) ed.restoreAnchor(syncAnchor, !initializing);
     updateChrome();
     // The tab may have been left before its last edit was parsed. Split mode renders below and does the same.
     if (restoring && isMdx() && pane.mode !== "split") schedulePreview();
@@ -1474,19 +1477,24 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       toast("No headings in this note.");
       return;
     }
-    openPicker("Go to heading…", items, () => {
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
-      if (document.activeElement !== previous) {
-        if (pane.view === "edit") pane.editor?.focus();
-        else readScroll.focus({ preventScroll: true });
-      }
-    });
+    openPicker("Go to heading…", items, () => restorePickerFocus(previous));
+  }
+
+  function restorePickerFocus(previous: Element | null): void {
+    if (previous instanceof HTMLElement && previous !== document.body && previous.isConnected) {
+      previous.focus({ preventScroll: true });
+      if (document.activeElement === previous) return;
+    }
+    if (pane.view === "edit") pane.editor?.focus();
+    else readScroll.focus({ preventScroll: true });
   }
 
   async function openPalette(): Promise<void> {
+    const previous = document.activeElement;
+    const owner = pane;
     const id = pane.documentId;
     const available = await simplemd.menuCommands();
-    if (disposed || id !== pane.documentId) return;
+    if (disposed || owner !== pane || id !== pane.documentId) return;
     const inTable = pane.view === "edit" && !!pane.editor?.inTable();
     const items: PickerItem[] = available.filter(item => item.enabled && (!commandDefinition(item.id)?.table || inTable)).flatMap(item => {
       const definition = commandDefinition(item.id);
@@ -1512,7 +1520,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         items.push({ label: heading.textContent ?? "", hint: "Heading", run: (_otherPane, keyboard) => navigateRenderedTarget(heading, !!keyboard, true) });
       }
     }
-    openPicker("Search commands, tabs, recent files and headings…", items, () => (pane.view === "edit" ? pane.editor?.focus() : undefined));
+    openPicker("Search commands, tabs, recent files and headings…", items, () => {
+      if (disposed || owner !== pane || id !== pane.documentId || !options.active()) return;
+      restorePickerFocus(previous);
+    });
   }
 
   async function editorPanel(command: "find-replace" | "go-to-line"): Promise<void> {
@@ -1597,7 +1608,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   function handleCommand(cmd: Command): void {
     // Any command means the reader has moved on from the last outline jump.
     for (const rail of outlines.values()) rail.release();
-    if (transitioning && ["toggle-edit", "undo", "redo", "save", "save-as", "format-bold", "format-italic", "format-code", "format-link", "format-strike"].includes(cmd)) return;
+    if (transitioning && ["toggle-edit", "undo", "redo", "save-as", "format-bold", "format-italic", "format-code", "format-link", "format-strike"].includes(cmd)) return;
     // Writing commands stay together for the files-tabs integration.
     if (cmd.startsWith("block-")) {
       if (!transitioning && !isReadOnly() && pane.view === "edit") pane.editor?.block(cmd.slice(6) as BlockCommand);
@@ -1638,7 +1649,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       case "next-change": navigateChange(1); return;
       case "previous-change": navigateChange(-1); return;
       case "save":
-        void saveNow(false);
+        if (isReadOnly()) toast("This file is read only.");
+        else if (doc.diskConflict) toast("Choose which version to keep before saving.");
+        else if (transitioning) toast("Try saving again once the document finishes changing.");
+        else void saveNow(false);
         break;
       case "save-as":
         void saveNow(true);
@@ -1740,7 +1754,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   function resolveFragment(href: string, keyboard = false): (() => void) | null {
     if (pane.view === "edit" && pane.mode !== "split" && pane.editor) {
-      const source = pane.editor.getText();
       const scope = document.createElement("div");
       for (const block of doc.lastGoodBlocks ?? []) {
         const element = document.createElement("div");
@@ -1753,8 +1766,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       if (!target) return null;
       const editor = pane.editor;
       const line = Number(target.dataset.sourceStart);
-      const previous = [...source.matchAll(/\r\n|[\r\n]/g)][line - 1];
-      return () => editor.goTo(previous ? previous.index + previous[0].length : 0);
+      return () => editor.goToSourceLine(line + 1);
     }
     const scope = pane.view === "read" ? docEl : previewEl;
     const target = fragmentTarget(scope, href);
@@ -1886,7 +1898,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       const image = readImageTarget(target);
       if (image) { e.preventDefault(); openImageView(image); return; }
     }
-    if (mod && !e.altKey && e.key.toLowerCase() === "e") {
+    if (matchesAccelerator(e, "toggle-edit", mac)) {
       e.preventDefault();
       void (pane.view === "read" ? showEdit() : showRead());
     } else if (pane.view === "edit" && e.key === "Escape") {
@@ -2057,7 +2069,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     },
     activeChanged,
     async navigate(target: import("../shared/types.js").DocumentLocation) {
-      const id = pane.documentId;
+      const owner = pane, id = pane.documentId;
+      const current = () => !disposed && pane === owner;
       const from = linkOrigin?.documentId === id ? linkOrigin.anchor : undefined;
       if (target.kind === "start") return;
       if (target.kind === "line") {
@@ -2065,16 +2078,17 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         if (pane.view === "read" || !pane.editor) await showEdit();
         // An earlier mode command may still be mounting CodeMirror and restoring its anchor.
         await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-        if (pane.documentId !== id || disposed) return;
+        if (!current()) return;
       }
       if (target.kind === "heading") {
         // An already-open target may still be switching from Source to Read.
         await (pane.view === "read" ? pane.readWork : pane.previewWork);
-        if (pane.documentId !== id || disposed) return;
+        if (!current()) return;
         const scope = pane.view === "read" ? docEl : previewEl;
         if (!fragmentTarget(scope, "#" + encodeURIComponent(target.heading)) || (pane.view === "edit" && pane.mode !== "split")) {
-          const rendered = await simplemd.renderBlocks(currentText(), id, doc.revisionId);
-          if (pane.documentId !== id) return;
+          const revision = doc.revisionId;
+          const rendered = await simplemd.renderBlocks(currentText(), id, revision);
+          if (!current() || doc.revisionId !== revision) return;
           doc.lastGoodBlocks = rendered.blocks;
           if (pane.view === "read") { ++pane.readRenderSeq; mountBlocks(docEl, rendered.blocks); }
           else if (pane.mode === "split") mountBlocks(previewEl, rendered.blocks);
@@ -2086,9 +2100,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         jump();
         if (from) updateChrome();
       } else if (pane.editor && pane.view === "edit") {
-        const text = currentText(); let offset = 0; let line = 1;
-        for (const match of text.matchAll(/\r\n|[\r\n]/g)) { if (line++ >= target.line) break; offset = match.index + match[0].length; }
-        pane.editor.goTo(offset);
+        pane.editor.goToSourceLine(target.line);
       } else {
         const scope = pane.view === "read" ? docEl : previewEl;
         const block = [...scope.querySelectorAll<HTMLElement>("[data-source-start]")].filter(node => Number(node.dataset.sourceStart) < target.line).at(-1);

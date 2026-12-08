@@ -45,6 +45,25 @@ export async function runBatch(input: { html: string; css: string }) {
     editor.destroy(); parent.remove();
   }
 
+  {
+    const parent = mount(), text = "import Example from './example'\n\nTitle";
+    let finish: (result: { ranges: [] }) => void = () => { throw new Error("MDX parse did not start"); };
+    const editor = createEditor(parent, { text, filename: "example.mdx", mode: "source", host,
+      parseMdx: () => new Promise(resolve => { finish = resolve; }), onChange() {}, onScroll() {}, onImages: async () => null });
+    const view = EditorView.findFromDOM(parent.querySelector(".cm-editor")!)!;
+    editor.focus();
+    view.dispatch({ selection: { anchor: text.indexOf("Title") } });
+    editor.block("heading-2");
+    view.dispatch({ changes: { from: view.state.doc.length, insert: " edited" } });
+    finish({ ranges: [] });
+    await pause();
+    assert(editor.getText() === text + " edited", "A late MDX block command edited a newer revision");
+    editor.block("heading-2");
+    finish({ ranges: [] });
+    await until(() => editor.getText().includes("## Title edited"), "The command did not run on the current MDX");
+    editor.destroy(); parent.remove();
+  }
+
   // Vim: normal-mode keys are motions, and insert mode still reaches the Markdown keymap.
   {
     const parent = mount();

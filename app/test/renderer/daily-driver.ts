@@ -59,6 +59,12 @@ export async function runBatch(input: { html: string; css: string }) {
   ed.setText('**small**\n\nEnd'); view.dispatch({ selection: { anchor: view.state.doc.length } });
   await until(() => !!parent.querySelector('.cm-strong'), "Live did not return below the limit");
   assert(fallback.join() === 'true,false', "Threshold crossings did not each report once");
+  ed.setMode("source");
+  ed.setText("alpha ".repeat(1_100));
+  ed.find("alpha");
+  await until(() => parent.querySelector(".search-count")?.textContent === "1000+ matches", "Editor Find did not cap the count");
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "alpha" }, selection: { anchor: 0 } });
+  await until(() => parent.querySelector(".search-count")?.textContent === "1 match", "Editor Find kept an obsolete count after typing");
   ed.destroy(); parent.replaceChildren();
   const large = createEditor(parent, { text: '**small**\n\n' + 'x'.repeat(LIVE_MAX_CHARS), mode: 'live', host, onChange() {}, onScroll() {}, onImages: async () => null });
   large.setText('**small**\n\nEnd');

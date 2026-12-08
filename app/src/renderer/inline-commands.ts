@@ -1,4 +1,5 @@
-import { ChangeSet, EditorSelection, type EditorState, type TransactionSpec } from "@codemirror/state";
+import { syntaxTree } from "@codemirror/language";
+import { ChangeSet, EditorSelection, type ChangeSpec, type EditorState, type TransactionSpec } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
 import { labelEscapes } from "./paste-context.js";
 
@@ -42,23 +43,72 @@ export function inlineTransaction(state: EditorState, kind: FormatKind): Transac
       const fence = "`".repeat(longest(text) + 1);
       return { changes: [{ from, insert: fence + pad }, { from: to, insert: pad + fence }], range: EditorSelection.range(from + fence.length + pad.length, to + fence.length + pad.length) };
     }
-    const mark = marks[kind], len = mark.length;
-    if (kind === "bold" || kind === "italic") {
-      // One asterisk is italic, two are bold and three are both. Count the run, so Italic on **bold** adds to it.
-      const has = (stars: number) => kind === "italic" ? stars % 2 === 1 : stars >= 2;
-      const outside = Math.min(3, run(state.sliceDoc(Math.max(0, from - 3), from), "*", true), run(state.sliceDoc(to, to + 3), "*", false));
-      if (has(outside)) return { changes: [{ from: from - len, to: from }, { from: to, to: to + len }], range: EditorSelection.range(from - len, to - len) };
-      const wrapped = Math.min(3, run(text, "*", false), run(text, "*", true));
-      if (text.length >= wrapped * 2 && has(wrapped)) return { changes: [{ from, to: from + len }, { from: to - len, to }], range: EditorSelection.range(from, to - len * 2) };
-      return { changes: [{ from, insert: mark }, { from: to, insert: mark }], range: EditorSelection.range(from + len, to + len) };
+    const wrapped = (start: number, end: number) => {
+      const text = state.sliceDoc(start, end);
+      const before = state.sliceDoc(Math.max(0, start - 3), start);
+      const after = state.sliceDoc(end, end + 3);
+      const remove = (size: number, outside: boolean) => {
+        const from = outside ? start - size : start, to = outside ? end + size : end;
+        return {
+          changes: [{ from, to: from + size }, { from: to - size, to }],
+          from, to: to - size * 2,
+        };
+      };
+      const symbols = kind === "italic" ? ["_", "*"] : [marks[kind][0]!];
+      for (const symbol of symbols) {
+        const size = (count: number) => symbol === "_" ? count === 1 || count === 3 ? 1 : 0
+          : kind === "strike" ? count <= 2 ? count : 0
+          : kind === "italic" ? count % 2 : count >= 2 ? 2 : 0;
+        const outside = Math.min(run(before, symbol, true), run(after, symbol, false));
+        if (outside && size(outside)) return remove(size(outside), true);
+        const inside = Math.min(run(text, symbol, false), run(text, symbol, true));
+        if (inside && text.length >= inside * 2 && size(inside)) return remove(size(inside), false);
+      }
+      // CommonMark's punctuation flanking rule forbids an opening/closing mark
+      // between a word character outside the selection and punctuation inside it.
+      const word = /[^\s\p{P}\p{S}]/u, punctuation = /[\p{P}\p{S}]/u;
+      if (punctuation.test(text[0] ?? "") && word.test(before.slice(-1))) {
+        const line = state.doc.lineAt(start);
+        start -= /[^\s\p{P}\p{S}]+$/u.exec(state.sliceDoc(line.from, start))?.[0].length ?? 0;
+      }
+      if (punctuation.test(text.slice(-1)) && word.test(after[0] ?? "")) {
+        const line = state.doc.lineAt(end);
+        end += /^[^\s\p{P}\p{S}]+/u.exec(state.sliceDoc(end, line.to))?.[0].length ?? 0;
+      }
+      const mark = marks[kind];
+      return { changes: [{ from: start, insert: mark }, { from: end, insert: mark }], from: start + mark.length, to: end + mark.length };
+    };
+    if (range.empty) {
+      const edit = wrapped(from, to);
+      return { changes: edit.changes, range: EditorSelection.cursor(edit.from) };
     }
-    if (state.sliceDoc(from - len, from) === mark && state.sliceDoc(to, to + len) === mark) {
-      return { changes: [{ from: from - len, to: from }, { from: to, to: to + len }], range: EditorSelection.range(from - len, to - len) };
+    const changes: ChangeSpec[] = [];
+    let delta = 0, first: number | undefined, last = 0;
+    const tree = syntaxTree(state);
+    for (let at = from; at < to;) {
+      const end = Math.min(to, state.doc.lineAt(at).to);
+      const selected = state.sliceDoc(at, end);
+      let start = at + selected.length - selected.trimStart().length;
+      let finish = at + selected.trimEnd().length;
+      at = end + 1;
+      while (start < finish) {
+        const mark = tree.resolveInner(start, 1);
+        if (!/^(?:Header|Quote|List|Task)Mark(?:er)?$/.test(mark.name) || mark.from !== start || mark.to > finish) break;
+        start = mark.to;
+        start += state.sliceDoc(start, finish).match(/^[ \t]*/)?.[0].length ?? 0;
+      }
+      const closing = tree.resolveInner(finish, -1);
+      if (start < finish && closing.name === "HeaderMark" && closing.to === finish && closing.from >= start) {
+        finish = start + state.sliceDoc(start, closing.from).trimEnd().length;
+      }
+      if (start >= finish) continue;
+      const edit = wrapped(start, finish);
+      changes.push(...edit.changes);
+      first ??= edit.from + delta;
+      last = edit.to + delta;
+      for (const change of edit.changes) delta += "insert" in change ? change.insert!.length : change.from - change.to!;
     }
-    if (text.length >= len * 2 && text.startsWith(mark) && text.endsWith(mark)) {
-      return { changes: [{ from, to: from + len }, { from: to - len, to }], range: EditorSelection.range(from, to - len * 2) };
-    }
-    return { changes: [{ from, insert: mark }, { from: to, insert: mark }], range: EditorSelection.range(from + len, to + len) };
+    return first === undefined ? { changes, range } : { changes, range: EditorSelection.range(range.anchor > range.head ? last : first, range.anchor > range.head ? first : last) };
   });
   if (edit.changes.empty) return null;
   let changes = edit.changes, selection = edit.selection;

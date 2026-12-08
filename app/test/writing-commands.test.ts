@@ -1,9 +1,10 @@
+import { findMdxRanges } from "../src/shared/mdx-ranges";
 import { expect, test } from "bun:test";
 import { EditorState } from "@codemirror/state";
 import { history, undo, redo, undoDepth } from "@codemirror/commands";
 import { byteText, exactText, parseByteText } from "../src/renderer/byte-text";
 import { editorText } from "../src/renderer/editor-text";
-import { sourceTransaction, sourceSelection } from "../src/renderer/source-transaction";
+import { sourceTransaction, sourceSelection, editorLineStart, sourcePosition } from "../src/renderer/source-transaction";
 import { blockEdit, type BlockCommand } from "../src/renderer/block-commands";
 import { applySourceChanges, insertSource, type SourceEdit } from "../src/renderer/source-edit";
 
@@ -89,7 +90,8 @@ test("image and HTML insertions preserve dominant endings and final newline stat
 
 test("task toggling ignores code, frontmatter, imports and JSX attributes", () => {
   const text = '---\ntext: "- [ ] metadata"\n---\n\n```\n- [ ] code\n```\n\nimport X from "x";\n\n<Card title="- [ ] attribute">\n\n- [ ] prose\n\n</Card>';
-  const edit = blockEdit(text, { from: 0, to: text.length }, "toggle-task", true);
+  const ranges = findMdxRanges(text);
+  const edit = blockEdit(text, { from: 0, to: text.length }, "toggle-task", { ranges, error: ranges.error });
   expect(applySourceChanges(text, edit.changes)).toBe(text.replace("- [ ] prose", "- [x] prose"));
 });
 
@@ -108,7 +110,8 @@ test("Body on plain prose does not create an undo step", () => {
 
 test("task toggling leaves an incomplete MDX expression alone", () => {
   const text = "- [ ] Actual\n\n{items.map(() => {\n- [ ] Literal";
-  const edit = blockEdit(text, { from: 0, to: text.length }, "toggle-task", true);
+  const ranges = findMdxRanges(text);
+  const edit = blockEdit(text, { from: 0, to: text.length }, "toggle-task", { ranges, error: ranges.error });
   expect(applySourceChanges(text, edit.changes)).toBe(text.replace("[ ] Actual", "[x] Actual"));
 });
 
@@ -134,4 +137,47 @@ for (const command of ["heading-2", "code-block", "toggle-task"] satisfies Block
   const view = { get state() { return state; }, dispatch(tr: Parameters<EditorState["update"]>[0]) { state = state.update(tr).state; } };
   expect(undo(view)).toBe(true); expect(exactText(state)).toBe(source);
   expect(redo(view)).toBe(true); expect(exactText(state)).toBe(next);
+});
+
+test("plain Markdown import and export prose does not block editing", () => {
+  const text = "import the data first.\n\nexport the result.\n\nSome paragraph";
+  const at = text.indexOf("Some");
+  expect(applySourceChanges(text, blockEdit(text, { from: at, to: at }, "heading-2").changes)).toBe(text.replace("Some", "## Some"));
+});
+
+test("block commands respect spaced frontmatter fences but allow an opening rule", () => {
+  const metadata = "\uFEFF--- \r\ntitle: Example\r\n--- \r\n\r\nBody";
+  const title = metadata.indexOf("title");
+  expect(blockEdit(metadata, { from: title, to: title }, "heading-1").changes).toEqual([]);
+  const rule = "---\n\nBody";
+  expect(applySourceChanges(rule, blockEdit(rule, { from: 5, to: 5 }, "heading-1").changes)).toBe("---\n\n# Body");
+});
+
+test("list conversions keep nested items, continuation lines and sibling numbering", () => {
+  const convert = (text: string, command: BlockCommand, to = text.length) =>
+    applySourceChanges(text, blockEdit(text, { from: 0, to }, command).changes);
+  const bullets = "- a\n  detail\n  - b\n  - c\n- d";
+  const numbered = "1. a\n   detail\n   1. b\n   2. c\n2. d";
+  expect(convert(bullets, "number-list")).toBe(numbered);
+  expect(convert(numbered, "bullet-list")).toBe(bullets);
+  expect(convert(numbered, "task-list")).toBe("- [ ] a\n  detail\n  - [ ] b\n  - [ ] c\n- [ ] d");
+  expect(convert(bullets, "number-list", 3)).toBe("1. a\n   detail\n   - b\n   - c\n- d");
+});
+
+test("numbering keeps a block quote and tab-indented list inside their parent", () => {
+  const text = "- a\n  > in quote\n  > - b\n- c\n\t- d";
+  expect(result(text, "number-list").text).toBe("1. a\n   > in quote\n   > 1. b\n2. c\n     1. d");
+});
+
+test("line navigation stays in CodeMirror coordinates for BOM, CRLF and lone CR", () => {
+  for (const eol of ["\n", "\r\n", "\r"]) for (const bom of ["", "\uFEFF"]) {
+    const source = bom + Array.from({ length: 100 }, (_, i) => `Line ${i + 1}`).join(eol);
+    const parsed = parseByteText(source);
+    const state = EditorState.create({ doc: parsed.text, extensions: [byteText.init(() => parsed.format), editorText] });
+    for (const line of [1, 10, 50, 95, 100]) {
+      const at = editorLineStart(state.doc, line);
+      expect(state.doc.lineAt(at).number).toBe(line);
+      expect(sourcePosition(state, at)).toBe(source.indexOf(`Line ${line}` + (line === 100 ? "" : eol)));
+    }
+  }
 });

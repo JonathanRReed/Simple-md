@@ -1,3 +1,4 @@
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { expect, test } from "bun:test";
 import { EditorState } from "@codemirror/state";
 import { history, undo, undoDepth } from "@codemirror/commands";
@@ -6,7 +7,7 @@ import { byteText, parseByteText, exactText } from "../src/renderer/byte-text";
 import { editorText } from "../src/renderer/editor-text";
 function stateFor(text: string, anchor = 0, head?: number) {
   const parsed = parseByteText(text);
-  return EditorState.create({ doc: parsed.text, selection: { anchor, head: head ?? parsed.text.length }, extensions: [history(), byteText.init(() => parsed.format), editorText] });
+  return EditorState.create({ doc: parsed.text, selection: { anchor, head: head ?? parsed.text.length }, extensions: [history(), byteText.init(() => parsed.format), editorText, markdown({ base: markdownLanguage })] });
 }
 for (const [kind, mark] of [["bold", "**"]] satisfies [FormatKind, string][]) {
   for (const ending of ["", "\n", "\r\n"]) test(`${kind} preserves final newline ${JSON.stringify(ending)}`, () => {
@@ -100,4 +101,21 @@ test("Link escapes a bracket that would end the label and still selects the URL"
     undo({ state, dispatch(tr) { state = tr.state; } });
     expect(exactText(state)).toBe(text);
   }
+});
+
+test("formatting selected whitespace and multiple paragraphs produces valid markup", () => {
+  expect(applied("say hello world", "bold", 4, 10).text).toBe("say **hello** world");
+  expect(applied("one\r\n\r\ntwo", "bold", 0, 8).text).toBe("**one**\r\n\r\n**two**");
+  expect(applied('x"quoted"y', "bold", 1, 9).text).toBe('**x"quoted"y**');
+});
+
+test("format commands unwrap single tildes and underscores", () => {
+  expect(applied("a ~gone~ b", "strike", 3, 7).text).toBe("a gone b");
+  expect(applied("a _word_ b", "italic", 3, 7).text).toBe("a word b");
+});
+
+
+test("bold across multiple blocks keeps the heading, quote and list markers", () => {
+  const source = "# Title #\n\n> Quote\n\n- List";
+  expect(applied(source, "bold", 0, source.length).text).toBe("# **Title** #\n\n> **Quote**\n\n- **List**");
 });
