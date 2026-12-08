@@ -138,11 +138,14 @@ export function inlineTransaction(state: EditorState, kind: FormatKind, mdx = ge
     if (to <= metadata) return { changes: [], range };
     protectedRegions ??= mergeRegions([
       ...displayMath(state, parsed, mathLines(state), metadata, mdx.filter(range => range.kind !== "jsx-flow" && range.kind !== "jsx-text")),
+      // Inline JSX and expressions are part of their sentence, so markers may go around them.
       ...mdx.flatMap(({ kind, start, end, syntax }) =>
-        kind === "jsx-flow" || kind === "jsx-text"
-          ? [{ from: start, to: start + 1 }, { from: end - 1, to: end }, ...syntax.map(span => ({ from: span.start, to: span.end }))]
-          : [{ from: start, to: end }]),
+        kind === "jsx-text" || kind === "expression-text" ? []
+          : kind === "jsx-flow"
+            ? [{ from: start, to: start + 1 }, { from: end - 1, to: end }, ...syntax.map(span => ({ from: span.start, to: span.end }))]
+            : [{ from: start, to: end }]),
     ]);
+    const insideExpression = (at: number) => mdx.some(({ kind, start, end }) => kind === "expression-text" && start < at && at < end);
     const lineContent = (start: number, finish: number) => {
       const selected = state.sliceDoc(start, finish);
       finish = start + selected.trimEnd().length;
@@ -189,12 +192,11 @@ export function inlineTransaction(state: EditorState, kind: FormatKind, mdx = ge
       const end = Math.min(to, block.to);
       for (let at = Math.max(startOfSelection, block.from); at < end;) {
         const line = state.doc.lineAt(at);
-        while (protectedRegions[blocked] && protectedRegions[blocked]!.to <= line.from) blocked++;
-        if (protectedRegions[blocked] && protectedRegions[blocked]!.from < line.to) collect();
-        else {
-          const content = lineContent(at, Math.min(end, line.to));
-          if (content.start < content.finish) lines.push(content);
-        }
+        const content = lineContent(at, Math.min(end, line.to));
+        while (protectedRegions[blocked] && protectedRegions[blocked]!.to <= content.start) blocked++;
+        if ((protectedRegions[blocked] && protectedRegions[blocked]!.from < content.finish) ||
+          insideExpression(content.start) || insideExpression(content.finish)) collect();
+        else if (content.start < content.finish) lines.push(content);
         at = line.to + 1;
       }
       collect();

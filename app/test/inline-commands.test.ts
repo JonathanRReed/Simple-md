@@ -187,6 +187,19 @@ for (const [kind, mark] of [["bold", "**"], ["italic", "*"], ["strike", "~~"]] a
   });
 }
 
+test("an inline MDX expression or element does not stop formatting its line", () => {
+  const source = "Hello {name}, <b>welcome</b>";
+  const bold = (from: number, to: number) => {
+    const state = stateFor(source, from, to, true);
+    const spec = inlineTransaction(state, "bold");
+    return spec ? exactText(state.update(spec).state) : source;
+  };
+  expect(bold(0, 5)).toBe("**Hello** {name}, <b>welcome</b>");
+  expect(bold(0, source.length)).toBe(`**${source}**`);
+  // A marker is never written inside the expression's code.
+  expect(bold(0, source.indexOf("me}"))).toBe(source);
+});
+
 test("bold skips MDX imports and JSX lines while formatting Markdown children", () => {
   const source = 'import Note from "./Note";\n\n<Note tone="plain">\n\nInside\n\n</Note>\n\nOutside';
   const state = stateFor(source, 0, source.length, true);
