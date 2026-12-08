@@ -1,5 +1,5 @@
 {
-  "generatorSha256": "68dd3ccb9828872bc38fedb546120196214b41c0db330ec4930a92e563c4c366",
+  "generatorSha256": "95259582dd8eec931247ed24b72ec53494e494ee1ceda1738f92ecb55c86f981",
   "fixtures": [
     {
       "name": "small.md",
@@ -23,6 +23,18 @@
       "name": "ceiling.md",
       "bytes": 20000000,
       "sha256": "684dc337c7fdb9790783f144bbe321d1bf5082dd740733c4d3ff0d887ad0632b",
+      "generated": true
+    },
+    {
+      "name": "huge-frontmatter.md",
+      "bytes": 5000000,
+      "sha256": "2bb9648936dce71979b5d9045ef886189516dcade90b264920194229b186dd51",
+      "generated": true
+    },
+    {
+      "name": "ceiling-paragraph.md",
+      "bytes": 20000000,
+      "sha256": "56ff320e652dbcb0887fcc6ade30bf4ffdea09e3d3862262e6fdee1868e7d4fd",
       "generated": true
     },
     {

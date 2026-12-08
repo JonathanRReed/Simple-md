@@ -1,5 +1,5 @@
 import { livePreviewOff } from "../shared/live-preview.js";
-import { githubStrikethrough, inlinePlaceholders, inlineTransaction, type FormatKind } from "./inline-commands.js";
+import { githubStrikethrough, inlineTransaction, type FormatKind } from "./inline-commands.js";
 export type { FormatKind } from "./inline-commands.js";
 import { listKeymap, markdownEditingKeymap, mdxCommentTokens, wrapSelectionInput, writingKeymap } from "./editor-bindings.js";
 import type { BlockCommand } from "./block-commands.js";
@@ -173,7 +173,6 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         historySlot.of([writingHistory(), ...(opts.snapshot ? [historyField.init(() => opts.snapshot!.state.field(historyField))] : [])]),
         byteText.init(() => opts.snapshot?.state.field(byteText) ?? initial.format),
         editorText,
-        inlinePlaceholders,
         changeMarks,
         drawSelection(),
         dropCursor(),
@@ -435,8 +434,23 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     refreshLayout: () => view.requestMeasure(),
     format(kind) {
       if (view.state.readOnly || view.root.activeElement !== view.contentDOM) return;
-      const transaction = inlineTransaction(view.state, kind);
-      if (transaction) view.dispatch(transaction);
+      const state = view.state;
+      const apply = (mdx?: MdxResult) => {
+        const transaction = inlineTransaction(view.state, kind, mdx && editorMdxRanges(state.field(editorText).text, mdx));
+        if (transaction) view.dispatch(transaction);
+      };
+      const isMdx = () => opts.isMdx?.() ?? /\.mdx$/i.test(opts.filename ?? "");
+      if (kind === "link" || kind === "code" || state.selection.ranges.every(range => range.empty) || !isMdx()) { apply(); return; }
+      const text = state.field(editorText).text;
+      if (parsedMdx?.source === text) { apply(parsedMdx.result); return; }
+      const current = () => !destroyed && !view.state.readOnly && view.root.activeElement === view.contentDOM &&
+        view.state.doc === state.doc && view.state.selection.eq(state.selection) && view.state.field(editorText).text === text && isMdx();
+      void opts.parseMdx?.(text).then(result => {
+        if (!current()) return;
+        if (!result) { opts.onBlockError?.(); return; }
+        parsedMdx = { source: text, result };
+        apply(result);
+      }).catch(() => { if (current()) opts.onBlockError?.(); });
     },
     block(command) {
       if (view.state.readOnly || view.root.activeElement !== view.contentDOM) return;

@@ -1,6 +1,6 @@
 import type { RenderedBlocks } from "../shared/render-core.js";
-import { BlockAccumulator, STREAM_PREFIX_THRESHOLD, streamPrefix, type BlockUpdate } from "../shared/block-update.js";
-import { renderBlocks, renderStream } from "./markdown.js";
+import { BlockAccumulator, STREAM_PREFIX_THRESHOLD, type BlockUpdate } from "../shared/block-update.js";
+import { renderStream } from "./markdown.js";
 
 export class BlockStreams {
   constructor(private readonly onRendered?: (text: string, filePath: string | null, result: RenderedBlocks) => void) {}
@@ -9,13 +9,6 @@ export class BlockStreams {
 
   async start(text: string, filePath: string | null): Promise<RenderedBlocks> {
     const id = ++this.sequence;
-    const prefix = streamPrefix(text, filePath);
-    if (prefix !== undefined) {
-      const readable = await renderBlocks(prefix, filePath, false);
-      this.active = { id, filePath, updates: this.finish(text, filePath, renderStream(text, filePath), true) };
-      return { ...readable, stream: id };
-    }
-
     const work = renderStream(text, filePath);
     const first = await work.plain.next();
     if (first.done) throw new Error("Render stream returned no first batch");

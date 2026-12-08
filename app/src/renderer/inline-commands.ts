@@ -1,14 +1,19 @@
-import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { Annotation, ChangeSet, EditorSelection, StateField, type ChangeSpec, type EditorState, type TransactionSpec } from "@codemirror/state";
+import { ensureSyntaxTree, language, syntaxTree } from "@codemirror/language";
+import { ChangeSet, EditorSelection, type ChangeSpec, type EditorState, type TransactionSpec } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
 import type { Tree, SyntaxNode } from "@lezer/common";
 import type { DelimiterType, MarkdownConfig } from "@lezer/markdown";
+import { displayMathAt } from "../shared/github-math.js";
+import { displayMath, mathLines, mergeRegions, type Region } from "./live-regions.js";
+import { getMdxRanges } from "./mdx-syntax.js";
+import { metadataEnd } from "./metadata.js";
 import { labelEscapes } from "./paste-context.js";
 
 export type FormatKind = "bold" | "italic" | "code" | "strike" | "link";
 const marks: Record<Exclude<FormatKind, "link">, string> = { bold: "**", italic: "*", code: "`", strike: "~~" };
 const styles = { bold: "StrongEmphasis", italic: "Emphasis", strike: "Strikethrough" };
 const punctuation = /[\p{P}\p{S}]/u;
+interface SpanEdit { changes: { from: number; to?: number; insert?: string }[]; from: number; to: number }
 
 const singleTilde: DelimiterType = { resolve: "Strikethrough", mark: "StrikethroughMark" };
 const doubleTilde: DelimiterType = { resolve: "Strikethrough", mark: "StrikethroughMark" };
@@ -31,14 +36,7 @@ export const githubStrikethrough: MarkdownConfig = {
   }],
 };
 
-interface InlinePlaceholders { mark: string; positions: ReadonlySet<number> }
-const insertedPlaceholders = Annotation.define<InlinePlaceholders>();
-export const inlinePlaceholders = StateField.define<InlinePlaceholders | undefined>({
-  create: () => undefined,
-  update: (previous, tr) => tr.docChanged ? tr.annotation(insertedPlaceholders) : previous,
-});
-
-function unwrapEmphasis(state: EditorState, tree: Tree, style: string, start: number, end: number) {
+function unwrapEmphasis(state: EditorState, tree: Tree, style: string, start: number, end: number): SpanEdit | null {
   let inner = tree.resolveInner(start, 1);
   // An included opening mark can hide a second style immediately inside it.
   while (inner.name === "EmphasisMark" || inner.name === "StrikethroughMark") inner = tree.resolveInner(inner.to, 1);
@@ -59,10 +57,24 @@ function unwrapEmphasis(state: EditorState, tree: Tree, style: string, start: nu
   return null;
 }
 
+function proseBlocks(tree: Tree, from: number, to: number): Region[] {
+  const blocks: Region[] = [];
+  tree.iterate({ from, to, enter(node) {
+    if (node.to <= from || node.from >= to) return false;
+    if (/^(?:Paragraph|Task|(?:ATX|Setext)Heading\d)$/.test(node.name)) {
+      blocks.push({ from: node.from, to: node.to });
+      return false;
+    }
+    return /^(?:Document|Blockquote|ListItem|BulletList|OrderedList)$/.test(node.name);
+  } });
+  return blocks;
+}
+
 /** Inline commands preserve selected bytes, including mixed line endings. */
-export function inlineTransaction(state: EditorState, kind: FormatKind): TransactionSpec | null {
+export function inlineTransaction(state: EditorState, kind: FormatKind, mdx = getMdxRanges(state)): TransactionSpec | null {
   if (state.readOnly) return null;
-  let insertedPlaceholder = false;
+  let protectedRegions: Region[] | undefined;
+  let tree: Tree | undefined;
   const edit = state.changeByRange(range => {
     const from = range.from;
     let to = range.to;
@@ -100,15 +112,12 @@ export function inlineTransaction(state: EditorState, kind: FormatKind): Transac
     const mark = marks[kind];
     if (range.empty) {
       const start = from - mark.length;
-      // An empty pair has no syntax node. Remove it only if this command inserted it.
-      const placeholders = state.field(inlinePlaceholders, false);
-      if (placeholders?.mark === mark && placeholders.positions.has(from)) {
+      if (start >= 0 && state.sliceDoc(start, from + mark.length) === mark + mark) {
         return { changes: [{ from: start, to: from + mark.length }], range: EditorSelection.cursor(start) };
       }
-      insertedPlaceholder = true;
       return { changes: [{ from, insert: mark + mark }], range: EditorSelection.cursor(from + mark.length) };
     }
-    const wrap = (start: number, end: number) => {
+    const wrap = (start: number, end: number): SpanEdit => {
       // CommonMark's punctuation flanking rule forbids an opening/closing mark
       // between a word character outside the selection and punctuation inside it.
       const word = /[^\s\p{P}\p{S}]/u;
@@ -122,18 +131,32 @@ export function inlineTransaction(state: EditorState, kind: FormatKind): Transac
       }
       return { changes: [{ from: start, insert: mark }, { from: end, insert: mark }], from: start + mark.length, to: end + mark.length };
     };
-    const tree = ensureSyntaxTree(state, state.doc.lineAt(to).to) ?? syntaxTree(state);
+    const parser = state.facet(language)?.parser;
+    const parsed = tree ??= ensureSyntaxTree(state, state.doc.lineAt(state.selection.ranges.findLast(selected => !selected.empty)!.to).to)
+      ?? parser?.parse(state.doc.toString()) ?? syntaxTree(state);
+    const metadata = metadataEnd(state);
+    if (to <= metadata) return { changes: [], range };
+    protectedRegions ??= mergeRegions([
+      ...displayMath(state, parsed, mathLines(state), metadata, mdx.filter(range => range.kind !== "jsx-flow" && range.kind !== "jsx-text")),
+      // Inline JSX and expressions are part of their sentence, so markers may go around them.
+      ...mdx.flatMap(({ kind, start, end, syntax }) =>
+        kind === "jsx-text" || kind === "expression-text" ? []
+          : kind === "jsx-flow"
+            ? [{ from: start, to: start + 1 }, { from: end - 1, to: end }, ...syntax.map(span => ({ from: span.start, to: span.end }))]
+            : [{ from: start, to: end }]),
+    ]);
+    const insideExpression = (at: number) => mdx.some(({ kind, start, end }) => kind === "expression-text" && start < at && at < end);
     const lineContent = (start: number, finish: number) => {
       const selected = state.sliceDoc(start, finish);
       finish = start + selected.trimEnd().length;
       start += selected.length - selected.trimStart().length;
       while (start < finish) {
-        const prefix = tree.resolveInner(start, 1);
+        const prefix = parsed.resolveInner(start, 1);
         if (!/^(?:Header|Quote|List|Task)Mark(?:er)?$/.test(prefix.name) || prefix.from !== start || prefix.to > finish) break;
         start = prefix.to;
         start += state.sliceDoc(start, finish).match(/^[ \t]*/)?.[0].length ?? 0;
       }
-      const closing = tree.resolveInner(finish, -1);
+      const closing = parsed.resolveInner(finish, -1);
       if (start < finish && closing.name === "HeaderMark" && closing.to === finish && closing.from >= start) {
         finish = start + state.sliceDoc(start, closing.from).trimEnd().length;
       }
@@ -141,25 +164,52 @@ export function inlineTransaction(state: EditorState, kind: FormatKind): Transac
     };
     const selectedRange = (start: number, end: number) =>
       EditorSelection.range(range.anchor > range.head ? end : start, range.anchor > range.head ? start : end);
-    const firstLine = state.doc.lineAt(from), lastLine = state.doc.lineAt(to);
-    if (firstLine.number !== lastLine.number) {
-      const { start } = lineContent(from, firstLine.to);
-      const { finish } = lineContent(lastLine.from, to);
-      const whole = unwrapEmphasis(state, tree, styles[kind], start, finish);
-      if (whole) return { changes: whole.changes, range: selectedRange(whole.from, whole.to) };
+    const spans: { start: number; finish: number; unwrap: SpanEdit | null }[] = [];
+    let blocked = 0;
+    const startOfSelection = Math.max(from, metadata);
+    for (const block of parser ? proseBlocks(parsed, startOfSelection, to) : [{ from: startOfSelection, to }]) {
+      const opening = state.doc.lineAt(block.from);
+      if (block.from > opening.from && state.sliceDoc(block.from, block.from + 2) === "$$") {
+        // A display math block inside a quote or list starts after its Markdown prefix.
+        const endLine = state.doc.lineAt(block.to).number;
+        if (displayMathAt(opening.number, endLine + 1, number => {
+          const line = state.doc.line(number);
+          const content = lineContent(line.from, line.to);
+          return state.sliceDoc(content.start, content.finish);
+        })) continue;
+      }
+      const lines: { start: number; finish: number }[] = [];
+      const collect = () => {
+        if (!lines.length) return;
+        const { start } = lines[0]!, { finish } = lines.at(-1)!;
+        const whole = lines.length > 1 ? unwrapEmphasis(state, parsed, styles[kind], start, finish) : null;
+        if (whole) spans.push({ start, finish, unwrap: whole });
+        else for (const line of lines) spans.push({
+          ...line, unwrap: unwrapEmphasis(state, parsed, styles[kind], line.start, line.finish),
+        });
+        lines.length = 0;
+      };
+      const end = Math.min(to, block.to);
+      for (let at = Math.max(startOfSelection, block.from); at < end;) {
+        const line = state.doc.lineAt(at);
+        const content = lineContent(at, Math.min(end, line.to));
+        while (protectedRegions[blocked] && protectedRegions[blocked]!.to <= content.start) blocked++;
+        if ((protectedRegions[blocked] && protectedRegions[blocked]!.from < content.finish) ||
+          insideExpression(content.start) || insideExpression(content.finish)) collect();
+        else if (content.start < content.finish) lines.push(content);
+        at = line.to + 1;
+      }
+      collect();
     }
+    const remove = spans.every(span => span.unwrap);
     const changes: ChangeSpec[] = [];
     let delta = 0, first: number | undefined, last = 0;
-    for (let at = from; at < to;) {
-      const end = Math.min(to, state.doc.lineAt(at).to);
-      const { start, finish } = lineContent(at, end);
-      at = end + 1;
-      if (start >= finish) continue;
-      const edit = unwrapEmphasis(state, tree, styles[kind], start, finish) ?? wrap(start, finish);
+    for (const { start, finish, unwrap } of spans) {
+      const edit = remove ? unwrap! : unwrap ? { changes: [], from: start, to: finish } : wrap(start, finish);
       changes.push(...edit.changes);
       first ??= edit.from + delta;
       last = edit.to + delta;
-      for (const change of edit.changes) delta += "insert" in change ? change.insert!.length : change.from - change.to!;
+      for (const change of edit.changes) delta += (change.insert?.length ?? 0) + change.from - (change.to ?? change.from);
     }
     return first === undefined ? { changes, range } : { changes, range: selectedRange(first, last) };
   });
@@ -175,14 +225,5 @@ export function inlineTransaction(state: EditorState, kind: FormatKind): Transac
       : ChangeSet.of({ from: next.line(line).to, to: next.length }, next.length);
     changes = changes.compose(ending); selection = selection.map(ending);
   }
-  const annotations: Annotation<unknown>[] = [isolateHistory.of("full")];
-  if (insertedPlaceholder && kind !== "code" && kind !== "link") {
-    const mark = marks[kind];
-    const positions = new Set<number>();
-    edit.changes.iterChanges((from, to, start, _end, text) => {
-      if (from === to && text.toString() === mark + mark) positions.add(start + mark.length);
-    }, true);
-    annotations.push(insertedPlaceholders.of({ mark, positions }));
-  }
-  return { changes, selection, annotations, userEvent: "input.format" };
+  return { changes, selection, annotations: isolateHistory.of("full"), userEvent: "input.format" };
 }

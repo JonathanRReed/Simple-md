@@ -28,12 +28,14 @@ export async function runBatch(input: Input) {
   let next: RenderedBlock[] = input.blocks;
   let renders = 0;
   let updates: (BlockUpdate | Error)[] = [];
+  let beforeNext: (() => void) | undefined;
   Object.assign(window, { simplemd: {
     writingContext() {}, proseCounts: async () => ({ document: { words: 0, characters: 0 }, minutes: 1 }), menuCommands: async () => [], invokeMenu: async () => {},
     perfMarker() {}, documentReady() {}, paneMode() {}, releaseView() {}, editing() {}, setDirty() {}, edit() {},
     changes: async () => ({ kind: null, generation: 0, changes: { changed: [], deleted: [] } }), headChanges: async () => ({ available: false, active: false }),
     renderBlocks: async () => { renders++; return { title: "Work", blocks: next }; },
     nextBlocks: async () => {
+      beforeNext?.();
       const update = updates.shift();
       if (update instanceof Error) throw update;
       return copy(update ?? { kind: "done", complete: true });
@@ -150,6 +152,29 @@ export async function runBatch(input: Input) {
   for (let i = 0; i < 100 && Math.abs(restoredTop - savedTop) >= 4; i++) { await new Promise(resolve => setTimeout(resolve, 20)); restoredTop = top(); }
   const anchor = { scrolled: readScroll.scrollTop > 1000, drift: Math.round(Math.abs(restoredTop - savedTop)), forcedVisible: [...docEl.querySelectorAll<HTMLElement>(":scope > .block")].filter(block => block.style.contentVisibility).length };
 
+  // A reopened document can receive a full cached render and restore deep into it.
+  let visibilityChecks = 0;
+  const checkVisibility = Element.prototype.checkVisibility;
+  Element.prototype.checkVisibility = function (options) {
+    visibilityChecks++;
+    return checkVisibility.call(this, options);
+  };
+  try {
+    const target = input.blocks[Math.floor(input.blocks.length / 2)]!;
+    await returned.load({ ...payload, documentId: makeDocumentId(++documents), text: input.text, blocks: copy(input.blocks) }, undefined,
+      { kind: "line", line: target.sourceRange[0], offset: 0, block: { key: target.key, fraction: 0 } });
+    await until(() => root.dataset.firstReadable === payload.path, "The restored viewport never became readable");
+  } finally { Element.prototype.checkVisibility = checkVisibility; }
+  const reopenedDeep = readScroll.scrollTop > 1000;
+
+  const prefixMarkers: (string | undefined)[] = [];
+  beforeNext = () => prefixMarkers.push(root.dataset.firstReadable);
+  updates = [{ kind: "replace", blocks: input.links }];
+  const empty = { key: "rule", html: "<hr>", urls: {}, sourceRange: [0, 1] } satisfies RenderedBlock;
+  await returned.load({ ...payload, documentId: makeDocumentId(++documents), text: input.text, blocks: [empty], stream: 1 });
+  await until(() => root.dataset.renderComplete === payload.path, "A stream with a textless prefix did not finish");
+  beforeNext = undefined;
+
   // A replacement stream or a stopped worker leaves only the readable prefix.
   const recovered: boolean[] = [];
   next = input.links;
@@ -166,7 +191,7 @@ export async function runBatch(input: Input) {
   return {
     blocks: input.blocks.length, batches: input.batches.length, open, edit, insert, streamHalf, streamFull, diagrams, keptNodes,
     mounted, insertedHtml, streamed, lines, items, uniqueIds: ids.length === new Set(ids).size, ids: ids.length,
-    boxes: boxes.length, labelled, focusable, linksAtOnce, linksStreamed, linkIds, anchor, recovered,
+    boxes: boxes.length, labelled, focusable, linksAtOnce, linksStreamed, linkIds, anchor, reopenedDeep, visibilityChecks, prefixMarkers, recovered,
   };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });
