@@ -105,8 +105,11 @@ test("a document's watcher reports files added and removed beside it, but not hi
     // And the real watcher sends those events.
     doc.watch(() => {}, watchDocument);
     changes = 0;
-    await fs.writeFile(path.join(dir, "new.md"), "new\n");
-    for (let i = 0; i < 200 && !changes; i++) await Bun.sleep(25);
+    // The watcher arms on a timer, so a file written before then goes unseen. Keep adding until one is reported.
+    for (let i = 0; i < 100 && !changes; i++) {
+      await fs.writeFile(path.join(dir, `new${i}.md`), "new\n");
+      await Bun.sleep(30);
+    }
     expect(changes).toBeGreaterThan(0);
     await doc.checked();
   } finally { doc.dispose(); }
