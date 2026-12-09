@@ -203,9 +203,16 @@ export async function runBatch(input: { rendered: RenderedBlocks; html: string; 
   await until(() => rows().length === 84, "The long folder was not listed");
   layout.activate(layout.state.tabs.find(id => paths.get(id) === "/work/docs/c.md")!); sync();
   await showing("/work/docs/c.md");
-  const list = panel.querySelector(".folder-list")!.getBoundingClientRect(), shownRow = row("c.md").getBoundingClientRect();
-  const scroller = panel.querySelector<HTMLElement>(".folder-list")!;
-  assert(shownRow.top >= list.top - 1 && shownRow.bottom <= list.bottom + 1, `The current file is out of sight: ${JSON.stringify({ row: [shownRow.top, shownRow.bottom], list: [list.top, list.bottom], scrollTop: scroller.scrollTop, scrollHeight: scroller.scrollHeight, view: [innerWidth, innerHeight] })}`);
+  const inSight = (name: string) => {
+    const list = panel.querySelector(".folder-list")!.getBoundingClientRect(), at = row(name).getBoundingClientRect();
+    return at.top >= list.top - 1 && at.bottom <= list.bottom + 1;
+  };
+  await until(() => inSight("c.md"), "The current file is out of sight");
+  // A new tab takes room from the list after it has scrolled.
+  click("d.md", { metaKey: true }); await showing("/work/docs/d.md");
+  await until(() => tabs().length === 3 && document.querySelectorAll("#tabs .tab").length === 3, "The new tab was not drawn");
+  await paint();
+  assert(inSight("d.md"), "A new tab pushed the current file out of sight");
   for (const file of extra) disk.delete(file);
   on.folder!(layout.active!.documentId);
   await until(() => rows().length === 4, "Removed files stayed listed");

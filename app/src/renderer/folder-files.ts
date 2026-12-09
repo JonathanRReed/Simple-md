@@ -116,6 +116,9 @@ export function createFolderFiles(panel: HTMLElement, api: Pick<Bridge, "setSett
     revealed = here?.dataset.path;
   }
 
+  // The tabs above can grow after the list has scrolled, as when a new tab's row is drawn.
+  new ResizeObserver(() => { if (revealed) currentRow()?.scrollIntoView({ block: "nearest" }); }).observe(list);
+
   async function refresh(): Promise<void> {
     if (documentId === undefined || !file || !settings?.folderFiles) return;
     const request = ++sequence, folder = parentOf(file);

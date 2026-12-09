@@ -1633,7 +1633,8 @@ body[data-tab-style="sidebar"][data-folder-files="inline"] #workspace {
 }
 body[data-tab-style="sidebar"][data-folder-files="inline"][data-folder-collapsed] #workspace { grid-template-rows: fit-content(calc(100% - 48px)) minmax(0, 1fr); }
 body[data-tab-style="sidebar"][data-folder-files="inline"] #tabs { grid-area: 1 / 1; padding-block-end: 0; }
-body[data-tab-style="sidebar"][data-folder-files="inline"] .tab-scroll { flex: 0 1 auto; }
+/* Sized to its rows, the strip has no spare room for the sliding highlight, and a scrollbar that takes space would move the list. */
+body[data-tab-style="sidebar"][data-folder-files="inline"] .tab-scroll { flex: 0 1 auto; overflow-x: hidden; scrollbar-width: none; }
 body[data-tab-style="sidebar"][data-folder-files="inline"] #folder-files { display: flex; grid-area: 2 / 1; padding: 0 6px 6px; -webkit-app-region: drag; }
 body[data-tab-style="sidebar"][data-folder-files="inline"] #folder-files::before { content: ""; flex: none; height: 1px; margin: 9px 9px 5px; background: var(--hairline); }
 body[data-tab-style="sidebar"][data-folder-files="inline"] #sidebar-divider { grid-area: 1 / 2 / 3 / 3; }
