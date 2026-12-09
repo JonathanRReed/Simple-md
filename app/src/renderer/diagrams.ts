@@ -82,6 +82,16 @@ function errorBlock(message: string, source: string): HTMLElement {
   const pre = document.createElement("pre");
   pre.textContent = source;
   box.append(msg, pre);
+  if (!print) {
+    // The parser names the line it stopped at, for whoever wants to repair the source.
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Details";
+    const reason = document.createElement("pre");
+    reason.textContent = message;
+    details.append(summary, reason);
+    box.append(details);
+  }
   return box;
 }
 

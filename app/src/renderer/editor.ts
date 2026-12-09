@@ -1,30 +1,31 @@
 import { livePreviewOff } from "../shared/live-preview.js";
-import { inlineTransaction, type FormatKind } from "./inline-commands.js";
+import { githubStrikethrough, inlineTransaction, type FormatKind } from "./inline-commands.js";
 export type { FormatKind } from "./inline-commands.js";
-import { listKeymap, markdownEditingKeymap, mdxCommentTokens, wrapSelectionInput, writingDefaultKeymap } from "./editor-bindings.js";
+import { listKeymap, markdownEditingKeymap, mdxCommentTokens, wrapSelectionInput, writingKeymap } from "./editor-bindings.js";
 import type { BlockCommand } from "./block-commands.js";
 import { tableEdit, type TableCommand } from "./table-source.js";
-import { sourceTransaction, sourceSelection, sourcePosition } from "./source-transaction.js";
+import { sourceTransaction, sourceSelection, sourcePosition, editorLineStart, type EditorPos } from "./source-transaction.js";
 import { writingFolding, runFold, type FoldCommand } from "./folding.js";
-import { insertSource, type SourceSelection } from "./source-edit.js";
+import { insertSource, type SourceOffset, type SourceSelection } from "./source-edit.js";
 import { pasteLink } from "./paste-context.js";
 import { deriveOutline, type OutlineItem } from "./outline-model.js";
 import type { SourceAnchor } from "./scroll-sync.js";
+import type { TextChange } from "../shared/document-edit.js";
 import { changeMarks, setChangeMarks } from "./change-marks.js";
 import type { BlockChanges } from "../shared/change-highlights.js";
-import { retainEditorState } from "./editor-history.js";
+import { retainEditorState, writingHistory } from "./editor-history.js";
 import { spellingReplacement, spellingScope } from "./spelling.js";
 import type { ContextResult, NativeContext } from "../shared/native-context.js";
 import type { MdxResult } from "../shared/render-core.js";
 import { mdxRangesField, mdxSyntax, setMdxRanges } from "./mdx-syntax.js";
 import { editorMdxRanges } from "./mdx-positions.js";
-import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
-import { history, historyField, historyKeymap, indentWithTab, isolateHistory, redo, undo } from "@codemirror/commands";
+import { closeBrackets } from "@codemirror/autocomplete";
+import { historyField, isolateHistory, redo, undo } from "@codemirror/commands";
 import { html } from "@codemirror/lang-html";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
 import { bracketMatching, ensureSyntaxTree, foldState, syntaxTree, indentOnInput, syntaxHighlighting } from "@codemirror/language";
-import { SearchQuery, getSearchQuery, setSearchQuery, openSearchPanel, search, searchKeymap, findNext, findPrevious, gotoLine } from "@codemirror/search";
+import { SearchQuery, setSearchQuery, openSearchPanel, search, findNext, findPrevious, gotoLine } from "@codemirror/search";
 import { Compartment, EditorState, Prec, Transaction } from "@codemirror/state";
 import { EditorView, drawSelection, dropCursor, keymap, lineNumbers } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
@@ -32,12 +33,13 @@ import { type EditMode } from "../shared/types.js";
 import { type LiveHost, clearLiveCache, frontmatterExtension, liveExtension } from "./live.js";
 import { tableKeymap } from "./tables.js";
 import { codeFont } from "./code-font.js";
+import { headingLabel } from "./editor-headings.js";
+import { editorFindCount } from "./editor-find-count.js";
 import { editorText } from "./editor-text.js";
 import { byteText, parseByteText, restoreByteText } from "./byte-text.js";
 import { metadataEnd } from "./metadata.js";
 
-// Block commands parse with markdown-it and the MDX parser, about two fifths of this module's code.
-// Opening and typing in a document need neither, so they load with the first block command.
+// Load markdown-it only when a block command needs it. The render worker parses MDX.
 let blockCommands: typeof import("./block-commands.js") | undefined;
 let blockCommandsLoading: Promise<typeof import("./block-commands.js")> | undefined;
 export function loadBlockCommands(): Promise<typeof import("./block-commands.js")> {
@@ -57,6 +59,8 @@ export interface EditorOptions {
   isMdx?(): boolean;
   snapshot?: EditorSnapshot;
   mdx?: MdxResult;
+  parseMdx?(source: string): Promise<MdxResult | null>;
+  onBlockError?(): void;
   mode: EditMode;
   host: LiveHost;
   /** Wrap long lines in Source and Side by side. Default on. Live always wraps. */
@@ -65,18 +69,18 @@ export interface EditorOptions {
   sourceLineNumbers?: boolean;
   /** Modal vim key bindings; applies in every edit mode. Default off. */
   vim?: boolean;
-  onChange(text: string): void;
+  onChange(text: string, changes?: readonly TextChange[]): void;
   onSelectionChange?(): void;
   onScroll(): void;
   onOutlineChange?(): void;
   onLiveFallback?(off: boolean): void;
-  onImages(files: File[]): Promise<string | null>;
+  onImages(files: File[], dropped: boolean): Promise<string | null>;
 }
 
 export interface Heading {
   level: number;
   text: string;
-  pos: number;
+  pos: EditorPos;
 }
 
 export interface EditorHandle {
@@ -99,7 +103,7 @@ export interface EditorHandle {
   table(command: TableCommand): void;
   inTable(): boolean;
   fold(command: FoldCommand): void;
-  sourceSelection(): SourceSelection;
+  sourceSelection(): SourceSelection<SourceOffset>;
   /** `caret` is an offset into the inserted text. Without it the caret goes after the text. */
   insertAsync(getText: () => Promise<string | null>, caret?: number): Promise<void>;
   replace(): void;
@@ -110,12 +114,13 @@ export interface EditorHandle {
   undo(): void;
   redo(): void;
   headings(): Heading[];
-  outlineItems(levels: number): OutlineItem<number>[];
-  outlineOffset(pos: number): number;
-  goTo(pos: number): void;
+  outlineItems(levels: number): OutlineItem<EditorPos>[];
+  outlineOffset(pos: EditorPos): number;
+  goTo(pos: EditorPos): void;
+  goToSourceLine(line: number): void;
   scrollFraction(): number;
   sourceAnchor(): SourceAnchor;
-  restoreAnchor(anchor: SourceAnchor): void;
+  restoreAnchor(anchor: SourceAnchor, placeCaret?: boolean): void;
   scroller: HTMLElement;
   destroy(): void;
 }
@@ -147,10 +152,8 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
   let destroyed = false;
   let vimSeq = 0;
   let contextPosition: number | null = null;
-  let countedDoc: EditorState["doc"] | undefined;
-  let countedQuery: SearchQuery | undefined;
-  let searchMatches: { from: number; to: number }[] = [];
-  let countFrame = 0;
+  const findCount = editorFindCount();
+  let parsedMdx = opts.mdx && !opts.snapshot ? { source: opts.text, result: opts.mdx } : undefined;
   const insertions = new Set<{ from: number; to: number }>();
 
   const gitCommit = /(?:^|[/\\])(?:COMMIT_EDITMSG|MERGE_MSG|SQUASH_MSG|TAG_EDITMSG|NOTES_EDITMSG)$/.test(opts.filename ?? "");
@@ -168,7 +171,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
       doc: opts.snapshot?.state.doc ?? initial.text,
       selection: opts.snapshot?.state.selection,
       extensions: [
-        historySlot.of([history({ minDepth: 100 }), ...(opts.snapshot ? [historyField.init(() => opts.snapshot!.state.field(historyField))] : [])]),
+        historySlot.of([writingHistory(), ...(opts.snapshot ? [historyField.init(() => opts.snapshot!.state.field(historyField))] : [])]),
         byteText.init(() => opts.snapshot?.state.field(byteText) ?? initial.format),
         editorText,
         changeMarks,
@@ -179,15 +182,16 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         closeBrackets(),
         wrapSelectionInput,
         EditorState.allowMultipleSelections.of(true),
-        search({ top: true }),
-        ...(!gitCommit ? [markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false, pasteURLAsLink: false, htmlTagLanguage: html({ autoCloseTags: false, matchClosingTags: false }) }), markdownEditingKeymap, syntaxHighlighting(classHighlighter)] : []),
+        // Live styles a heading just after a jump, which moves the text below it. The margin keeps the match on screen.
+        search({ top: true, scrollToMatch: range => EditorView.scrollIntoView(range, { yMargin: 64 }) }),
+        ...(!gitCommit ? [markdown({ base: markdownLanguage, extensions: githubStrikethrough, codeLanguages: languages, addKeymap: false, pasteURLAsLink: false, htmlTagLanguage: html({ autoCloseTags: false, matchClosingTags: false }) }), markdownEditingKeymap, syntaxHighlighting(classHighlighter)] : []),
         ...(retainedMdx ? [mdxSyntax(retainedMdx.ranges)] : opts.mdx ? [mdxSyntax(editorMdxRanges(opts.text, opts.mdx))] : []),
         frontmatterExtension,
         mdxCommentTokens(() => opts.isMdx?.() ?? /\.mdx$/i.test(opts.filename ?? "")),
         layoutSlot.of(layoutFor(mode)),
         EditorView.contentAttributes.of({ "aria-label": "Document", spellcheck: "true", autocapitalize: "sentences" }),
         spellingScope,
-        keymap.of([...closeBracketsKeymap, ...writingDefaultKeymap, ...historyKeymap, ...searchKeymap.filter(binding => binding.key !== "Mod-f" && binding.key !== "Mod-g" && binding.key !== "Mod-Shift-g" && binding.key !== "Mod-Alt-g"), indentWithTab]),
+        keymap.of(writingKeymap),
         tableKeymap,
         listKeymap,
         writingFolding,
@@ -203,28 +207,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         EditorView.updateListener.of((update) => {
           if (update.docChanged) releaseEdgeScroll();
           else if (update.geometryChanged) requestEndRestore();
-          cancelAnimationFrame(countFrame);
-          countFrame = requestAnimationFrame(() => {
-            if (destroyed) return;
-            const panel = view.dom.querySelector(".cm-search");
-            if (!panel) return;
-            const query = getSearchQuery(view.state);
-            if (countedDoc !== view.state.doc || !countedQuery?.eq(query)) {
-              countedDoc = view.state.doc; countedQuery = query; searchMatches = [];
-              if (query.valid) {
-                const cursor = query.getCursor(view.state);
-                for (let match = cursor.next(); !match.done; match = cursor.next()) searchMatches.push(match.value);
-              }
-            }
-            let count = panel.querySelector<HTMLOutputElement>(".search-count");
-            if (!count) {
-              count = document.createElement("output"); count.className = "search-count"; count.setAttribute("role", "status");
-              panel.querySelector('[name="search"]')?.after(count);
-            }
-            const selection = view.state.selection.main;
-            const current = searchMatches.findIndex(match => match.from === selection.from && match.to === selection.to);
-            count.textContent = current < 0 ? `${searchMatches.length} ${searchMatches.length === 1 ? "match" : "matches"}` : `${current + 1} of ${searchMatches.length}`;
-          });
+          findCount.update(update.view);
           if (update.docChanged) for (const range of insertions) {
             const empty = range.from === range.to;
             range.from = update.changes.mapPos(range.from, 1);
@@ -233,7 +216,11 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
           const off = livePreviewOff(update.state.doc.length, mode, gitCommit);
           if (off !== notifiedFallback) { notifiedFallback = off; opts.onLiveFallback?.(off); }
           if (update.docChanged || update.selectionSet) opts.onSelectionChange?.();
-          if (update.docChanged && !silent) opts.onChange(update.state.field(editorText).text);
+          // Undo can restore line endings without changing CodeMirror's normalized text.
+          const text = update.state.field(editorText);
+          if (!silent && text !== update.startState.field(editorText)) {
+            opts.onChange(text.text, update.transactions.length === 1 ? text.changes : undefined);
+          }
           if (update.docChanged || syntaxTree(update.startState) !== syntaxTree(update.state) || update.heightChanged) opts.onOutlineChange?.();
         }),
         EditorView.domEventHandlers({
@@ -260,7 +247,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
             const images = [...data.files].filter((f) => IMAGE_TYPES.test(f.type));
             if (images.length) {
               event.preventDefault();
-              void importImages(images, null);
+              void importImages(images, null, false);
               return true;
             }
             const link = pasteLink(v.state, data.getData("text/plain").trim());
@@ -274,7 +261,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
             const images = [...(event.dataTransfer?.files ?? [])].filter((f) => IMAGE_TYPES.test(f.type));
             if (!images.length) return false;
             event.preventDefault();
-            void importImages(images, v.posAtCoords({ x: event.clientX, y: event.clientY }));
+            void importImages(images, v.posAtCoords({ x: event.clientX, y: event.clientY }), true);
             return true;
           },
         }),
@@ -305,8 +292,8 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     });
   }
 
-  async function importImages(files: File[], at: number | null): Promise<void> {
-    await insertAsync(() => opts.onImages(files), undefined, at);
+  async function importImages(files: File[], at: number | null, dropped: boolean): Promise<void> {
+    await insertAsync(() => opts.onImages(files, dropped), undefined, at);
   }
 
   async function insertAsync(getText: () => Promise<string | null>, caret?: number, at: number | null = null): Promise<void> {
@@ -318,7 +305,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
       const text = await getText();
       if (!text || destroyed || view.state.readOnly) return;
       const source = view.state.field(editorText).text;
-      const raw = { from: sourcePosition(view.state, range.from), to: sourcePosition(view.state, range.to) };
+      const raw = { from: sourcePosition(view.state, range.from as EditorPos), to: sourcePosition(view.state, range.to as EditorPos) };
       const edit = insertSource(source, raw, text);
       // Line endings in the inserted text may have been converted, so the offset only applies on its first line.
       if (caret !== undefined && caret <= text.search(/\r|\n|$/)) edit.selection = { from: edit.changes[0]!.from + caret, to: edit.changes[0]!.from + caret };
@@ -356,6 +343,12 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     let node = syntaxTree(view.state).resolveInner(position, position === view.state.doc.length ? -1 : 1);
     while (node.parent && node.name !== "Table") node = node.parent;
     return node.name === "Table";
+  }
+
+  function goTo(pos: EditorPos): void {
+    releaseEdgeScroll();
+    view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: 24 }) });
+    view.focus();
   }
 
   return {
@@ -411,13 +404,14 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
           // Disk reloads reset history; task changes remain undoable.
           annotations: [Transaction.addToHistory.of(addToHistory), isolateHistory.of("full")],
         });
-        if (!addToHistory) view.dispatch({ effects: historySlot.reconfigure(history()) });
+        if (!addToHistory) view.dispatch({ effects: historySlot.reconfigure(writingHistory()) });
       } finally {
         silent = false;
       }
       clearLiveCache();
     },
     setMdx(source, result) {
+      parsedMdx = { source, result };
       view.dispatch({ effects: setMdxRanges.of(editorMdxRanges(source, result)) });
     },
     setEditable(editable) {
@@ -443,24 +437,55 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     refreshLayout: () => view.requestMeasure(),
     format(kind) {
       if (view.state.readOnly || view.root.activeElement !== view.contentDOM) return;
-      const transaction = inlineTransaction(view.state, kind);
-      if (transaction) view.dispatch(transaction);
+      const state = view.state;
+      const apply = (mdx?: MdxResult) => {
+        const transaction = inlineTransaction(view.state, kind, mdx && editorMdxRanges(state.field(editorText).text, mdx));
+        if (transaction) view.dispatch(transaction);
+      };
+      const isMdx = () => opts.isMdx?.() ?? /\.mdx$/i.test(opts.filename ?? "");
+      if (kind === "link" || kind === "code" || state.selection.ranges.every(range => range.empty) || !isMdx()) { apply(); return; }
+      const text = state.field(editorText).text;
+      if (parsedMdx?.source === text) { apply(parsedMdx.result); return; }
+      const current = () => !destroyed && !view.state.readOnly && view.root.activeElement === view.contentDOM &&
+        view.state.doc === state.doc && view.state.selection.eq(state.selection) && view.state.field(editorText).text === text && isMdx();
+      void opts.parseMdx?.(text).then(result => {
+        if (!current()) return;
+        if (!result) { opts.onBlockError?.(); return; }
+        parsedMdx = { source: text, result };
+        apply(result);
+      }).catch(() => { if (current()) opts.onBlockError?.(); });
     },
     block(command) {
       if (view.state.readOnly || view.root.activeElement !== view.contentDOM) return;
-      const run = ({ blockEdit }: typeof import("./block-commands.js")) => {
-        const selection = sourceSelection(view.state);
-        if (command === "footnote") selection.from = selection.to = sourcePosition(view.state, view.state.selection.main.head);
-        const spec = sourceTransaction(view.state, blockEdit(view.state.field(editorText).text, selection, command, opts.isMdx?.() ?? /\.mdx$/i.test(opts.filename ?? "")));
-        if (spec) { view.dispatch(spec); view.focus(); }
+      const canRun = () => !destroyed && !view.state.readOnly && view.root.activeElement === view.contentDOM;
+      const run = ({ blockEdit }: typeof import("./block-commands.js"), mdx?: MdxResult) => {
+        if (!canRun()) return;
+        const state = view.state, selection = sourceSelection(state);
+        if (command === "footnote") selection.from = selection.to = sourcePosition(state, state.selection.main.head as EditorPos);
+        const spec = sourceTransaction(state, blockEdit(state.field(editorText).text, selection, command, mdx));
+        if (spec) view.dispatch(spec);
       };
-      if (blockCommands) run(blockCommands);
-      // The first command waits for the parser to load, then applies to the document as it is at that moment.
-      else void loadBlockCommands().then(module => { if (!destroyed && !view.state.readOnly && view.root.activeElement === view.contentDOM) run(module); });
+      const isMdx = opts.isMdx?.() ?? /\.mdx$/i.test(opts.filename ?? "");
+      if (!isMdx) {
+        if (blockCommands) run(blockCommands);
+        else void loadBlockCommands().then(module => run(module));
+        return;
+      }
+      const state = view.state, text = state.field(editorText).text;
+      const current = () => canRun() && view.state.doc === state.doc && view.state.selection.eq(state.selection)
+        && view.state.field(editorText).text === text && (opts.isMdx?.() ?? true);
+      if (blockCommands && parsedMdx?.source === text) { run(blockCommands, parsedMdx.result); return; }
+      const result = parsedMdx?.source === text ? parsedMdx.result : opts.parseMdx?.(text);
+      void Promise.all([loadBlockCommands(), result]).then(([module, mdx]) => {
+        if (!current()) return;
+        if (!mdx) { opts.onBlockError?.(); return; }
+        parsedMdx = { source: text, result: mdx };
+        run(module, mdx);
+      }).catch(() => { if (current()) opts.onBlockError?.(); });
     },
     table(command) {
       if (view.state.readOnly || view.root.activeElement !== view.contentDOM || command !== "insert-table" && !inTable()) return;
-      const head = sourcePosition(view.state, view.state.selection.main.head);
+      const head = sourcePosition(view.state, view.state.selection.main.head as EditorPos);
       const selection = command === "insert-table" ? sourceSelection(view.state) : { from: head, to: head };
       const spec = sourceTransaction(view.state, tableEdit(view.state.field(editorText).text, selection, command));
       if (spec) { view.dispatch(spec); view.focus(); }
@@ -482,19 +507,18 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     undo: () => { if (!view.state.readOnly) void undo(view); },
     redo: () => { if (!view.state.readOnly) void redo(view); },
     outlineItems(levels) {
-      const headings: OutlineItem<number>[] = [];
-      const blocks: OutlineItem<number>[] = [];
+      const headings: OutlineItem<EditorPos>[] = [];
+      const blocks: OutlineItem<EditorPos>[] = [];
       const frontmatterEnd = metadataEnd(view.state);
       // Read the existing incremental tree. Unlike the command palette, the rail must never force parsing.
       syntaxTree(view.state).iterate({ enter(ref) {
         if (ref.name === "Document") return;
         if (ref.from < frontmatterEnd) return false;
-        if (ref.node.parent?.name === "Document") blocks.push({ key: String(ref.from), text: `Section ${blocks.length + 1}`, level: 0, target: ref.from });
+        if (ref.node.parent?.name === "Document") blocks.push({ key: String(ref.from), text: `Section ${blocks.length + 1}`, level: 0, target: ref.from as EditorPos });
         const match = /^(?:ATXHeading|SetextHeading)(\d)$/.exec(ref.name);
         if (!match) return /^(?:Blockquote|BulletList|OrderedList|ListItem)$/.test(ref.name) ? undefined : false;
-        const line = view.state.doc.lineAt(ref.from);
-        const text = line.text.replace(/^#{1,6}\s*/, "").replace(/\s#+\s*$/, "").trim();
-        if (text) headings.push({ key: String(ref.from), text, level: Number(match[1]), target: ref.from });
+        const text = headingLabel(view.state.doc, ref.node);
+        if (text) headings.push({ key: String(ref.from), text, level: Number(match[1]), target: ref.from as EditorPos });
         return false;
       } });
       return deriveOutline(headings, blocks, levels);
@@ -512,19 +536,15 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
           const m = /^(?:ATXHeading|SetextHeading)(\d)$/.exec(ref.name);
           if (!m) return;
           if (ref.from < frontmatterEnd) return false;
-          const line = view.state.doc.lineAt(ref.from);
-          const text = line.text.replace(/^#{1,6}\s*/, "").replace(/\s#+\s*$/, "").trim();
-          if (text) found.push({ level: Number(m[1]), text, pos: line.from });
+          const text = headingLabel(view.state.doc, ref.node);
+          if (text) found.push({ level: Number(m[1]), text, pos: ref.from as EditorPos });
           return false;
         },
       });
       return found;
     },
-    goTo(pos) {
-      releaseEdgeScroll();
-      view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: 24 }) });
-      view.focus();
-    },
+    goTo,
+    goToSourceLine(line) { goTo(editorLineStart(view.state.doc, line)); },
     sourceAnchor() {
       const scroller = view.scrollDOM;
       if (scroller.scrollTop <= 1) return { kind: "start" };
@@ -533,8 +553,30 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
       const block = view.lineBlockAtHeight(top);
       return { kind: "line", line: view.state.doc.lineAt(block.from).number - 1, offset: Math.max(0, Math.min(1, (top - block.top) / Math.max(1, block.height))) };
     },
-    restoreAnchor(anchor) {
+    restoreAnchor(anchor, placeCaret = false) {
       const sequence = ++edgeScrollSequence;
+      if (placeCaret) {
+        const state = view.state;
+        view.requestMeasure({
+          read: () => {
+            if (view.state.doc !== state.doc || view.state.selection !== state.selection) return undefined;
+            const height = view.scrollDOM.clientHeight;
+            const max = Math.max(0, view.contentHeight - height);
+            const line = anchor.kind === "line" ? view.state.doc.line(Math.min(view.state.doc.lines, anchor.line + 1)) : null;
+            const block = line && view.lineBlockAt(line.from);
+            const top = anchor.kind === "end" ? max : anchor.kind === "line" && block ? Math.min(max, block.top + anchor.offset * block.height) : 0;
+            const head = view.lineBlockAt(state.selection.main.head);
+            if (head.bottom > top && head.top < top + height) return undefined;
+            return line?.from ?? view.lineBlockAtHeight(top).from;
+          },
+          write: pos => {
+            if (pos === undefined) return;
+            queueMicrotask(() => {
+              if (!destroyed && sequence === edgeScrollSequence && view.state.doc === state.doc && view.state.selection === state.selection) view.dispatch({ selection: { anchor: pos } });
+            });
+          },
+        });
+      }
       if (anchor.kind !== "line") {
         const kind = anchor.kind, position = kind === "start" ? 0 : view.state.doc.length;
         edgeScrollActive = true;
@@ -551,7 +593,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         return;
       }
       followEditorEnd = false;
-      const pos = view.state.doc.line(Math.max(1, Math.min(view.state.doc.lines, anchor.line + 1))).from;
+      const pos = editorLineStart(view.state.doc, anchor.line + 1);
       const effects = [EditorView.scrollIntoView(pos, { y: "start", yMargin: 0 })];
       if (edgeScrollActive) { edgeScrollActive = false; effects.push(edgeScrollSlot.reconfigure([])); }
       view.dispatch({ effects });
@@ -572,7 +614,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     destroy: () => {
       destroyed = true;
       edgeInputs.abort();
-      cancelAnimationFrame(countFrame);
+      findCount.destroy();
       ++vimSeq;
       view.destroy();
     },

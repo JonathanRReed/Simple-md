@@ -1,16 +1,19 @@
+import { windowKeyCommand } from "./window-keymap.js";
 import { paperSize, printableHeight } from "../shared/paper-size.js";
 import { addPrintTitle, printLanguage, selectLightPrintPictures } from "./print-title.js";
+import { opensAsText, refusedFile } from "../shared/open-policy.js";
 import { tabRows } from "../shared/tab-presentation.js";
 import { createTabBar } from "./tab-bar.js";
 import { createWindowChrome } from "./window-chrome.js";
 import type { TabLayoutState } from "../shared/tab-layout.js";
-import { DEFAULT_SETTINGS, type Command, type DiskChange, type DocPayload, type DocumentId, type PaneId, type Settings } from "../shared/types.js";
+import { DEFAULT_SETTINGS, FOLLOW_NOTICE, type DiskChange, type DocPayload, type DocumentId, type PaneId, type Settings } from "../shared/types.js";
 import { bridge } from "./api.js";
 import { createPane, noticeSaveMetadata, type DormantDocument, type PaneController } from "./pane.js";
 import { applyDocumentStyle } from "./document-style.js";
 import { mountRenderedHtml, updateFragments } from "./author-html.js";
 import { renderDiagrams } from "./diagrams.js";
 import { closeOverlays, openPicker, toast } from "./ui.js";
+import { createWelcome } from "./welcome.js";
 import { armMotion, capturePaneBounds, configureMotion, flipPaneBounds } from "./motion.js";
 
 const api = bridge();
@@ -30,6 +33,7 @@ const closedReadingPositions = new Map<string, import("./scroll-sync.js").Source
 const documents = new Map<DocumentId, { payload: DocPayload; retained?: DormantDocument; disk?: DiskChange; pinMountPending?: boolean }>();
 const panes = new Map<PaneId, { element: HTMLElement; controller: PaneController }>();
 let windowTransition = false;
+let welcome: ((settings: Settings) => void) | undefined;
 const active = () => layout ? panes.get(layout.activePane)?.controller : undefined;
 function applyWindowSettings(next: Settings): void {
   configureMotion(next);
@@ -81,7 +85,11 @@ function syncChrome(): void {
     clearTimeout(tabTimer); tabTimer = undefined;
     syncTabs();
   }
+  document.body.toggleAttribute("data-nav-back", element?.querySelector<HTMLElement>('[data-element="nav-back"]')?.hidden === false);
   for (const [id, pane] of panes) {
+    // Only a viewport already marked is measured again, so a new document drops the line at no cost to first paint.
+    const scrolled = pane.element.querySelector<HTMLElement>(".pane-viewport[data-scrolled]");
+    if (scrolled) markScrolled(scrolled);
     pane.element.dataset.active = String(id === layout.activePane);
     for (const button of pane.element.querySelectorAll<HTMLButtonElement>(".layout-controls button")) {
       const command = button.dataset.command;
@@ -128,6 +136,12 @@ function wake(id: DocumentId): void {
     const entry = slot && panes.get(slot.paneId);
     if (payload.path !== tab.payload.path) {
       // Save As changed the path while wake was rendering the old one.
+      if (entry) wake(id);
+      return;
+    }
+    if (tab.payload !== requested && (requested?.readOnlyReason === FOLLOW_NOTICE || payload.readOnlyReason === FOLLOW_NOTICE) &&
+        (tab.payload.revisionId > payload.revisionId ||
+          payload.readOnlyReason === FOLLOW_NOTICE && tab.payload.readOnlyReason !== FOLLOW_NOTICE)) {
       if (entry) wake(id);
       return;
     }
@@ -236,6 +250,7 @@ function mountLayout(next: TabLayoutState): void {
     }
   }
   syncChrome();
+  if (!next.panes.length) welcome?.(settings);
   flipPaneBounds(bounds);
   const current = active();
   if ((previousActive !== next.activePane || paneHadFocus && previousDocument !== current?.documentId) && !strip.contains(document.activeElement)) {
@@ -246,11 +261,12 @@ function mountLayout(next: TabLayoutState): void {
 async function printView(): Promise<void> {
   document.body.classList.add("print");
   const fragment = template.content.cloneNode(true) as DocumentFragment;
+  // Styles select panes by data-element, and the print page is one more copy of the template.
+  for (const node of fragment.querySelectorAll<HTMLElement>("[id]")) node.dataset.element = node.id;
   stage.append(fragment);
   api.onPrintDoc((doc, s) => {
     applyWindowSettings(s);
     const article = document.querySelector<HTMLElement>("#doc")!;
-    document.querySelector<HTMLElement>("#empty")!.hidden = true;
     article.hidden = false;
     for (const block of doc.blocks) {
       const node = document.createElement("div"); mountRenderedHtml(node, block, s.remoteImages, doc.documentId); article.append(node);
@@ -283,8 +299,16 @@ async function printView(): Promise<void> {
     })().catch(error => api.printReady(String(error)));
   });
 }
+const scrollers = ".scroller, .cm-scroller";
+function markScrolled(viewport: HTMLElement): void {
+  viewport.toggleAttribute("data-scrolled", [...viewport.querySelectorAll<HTMLElement>(scrollers)].some(node => node.scrollTop > 0 && node.getClientRects().length > 0));
+}
 async function boot(): Promise<void> {
   if (printMode !== null) { await printView(); return; }
+  stage.addEventListener("scroll", event => {
+    const viewport = event.target instanceof Element && event.target.matches(scrollers) && event.target.closest<HTMLElement>(".pane-viewport");
+    if (viewport) markScrolled(viewport);
+  }, { capture: true, passive: true });
   let contextTarget: PaneController | undefined;
   document.addEventListener("contextmenu", event => {
     contextTarget = [...panes.values()].find(p => event.target instanceof Node && p.element.contains(event.target))?.controller;
@@ -366,6 +390,21 @@ async function boot(): Promise<void> {
       }
     }
   });
+  api.onFollow?.((id, update) => {
+    const tab = documents.get(id);
+    if (!tab || update.revisionId < tab.payload.revisionId) return;
+    const mounted = [...panes.values()].find(p => p.controller.documentId === id);
+    const readOnlyReason = update.done ? undefined : FOLLOW_NOTICE;
+    const dirty = update.done && !!update.text;
+    tab.payload = { ...tab.payload, readOnlyReason, dirty, savedText: "", text: update.text, revisionId: update.revisionId,
+      blocks: tab.retained || mounted ? [] : update.blocks ?? tab.payload.blocks, mdx: update.mdx ?? tab.payload.mdx };
+    if (mounted) mounted.controller.follow(update);
+    else if (tab.retained) {
+      const state = tab.retained.state;
+      Object.assign(state, { readOnlyReason, dirty, readText: update.text, revisionId: update.revisionId, lastGoodBlocks: null });
+    }
+    if (update.done) syncChrome();
+  });
   api.onTransition(busy => { windowTransition = busy; for (const pane of panes.values()) pane.controller.transition(busy); });
   let quicklyLoading = false;
   function showQuickly(initialQuery = ""): void {
@@ -383,8 +422,8 @@ async function boot(): Promise<void> {
     // Paint tabs and recents synchronously, before fetching the lazy search module.
     openPicker("Open Quickly", instant.slice(0, 200).map(file => {
       const at = Math.max(file.path.lastIndexOf("/"), file.path.lastIndexOf("\\"));
-      return { label: file.path.slice(at + 1), run: (otherPane?: boolean) => {
-        void api.quicklyOpen(file.path, !!otherPane).then(opened => { if (!opened) toast("Couldn't open this file."); }).catch(() => toast("Couldn't open this file."));
+      return { label: file.path.slice(at + 1), parent: file.path.split(/[\\/]/).at(-2) || undefined, title: file.path, run: (otherPane?: boolean) => {
+        void api.quicklyOpen(file.path, !!otherPane).then(opened => { if (!opened) toast("Couldn’t open this file."); }).catch(() => toast("Couldn’t open this file."));
       } };
     }), () => { closed = true; if (restore?.isConnected) restore.focus({ preventScroll: true }); });
     const input = document.querySelector<HTMLInputElement>("#picker-input")!;
@@ -407,11 +446,13 @@ async function boot(): Promise<void> {
     const target = id === undefined ? active() : [...panes.values()].find(pane => pane.controller.documentId === id)?.controller;
     target?.command(command);
   });
+  api.onNotice?.(toast);
   api.onSettings(next => {
     const modeChanged = settings.mode !== next.mode;
     settings = next;
     applyWindowSettings(next);
     syncChrome();
+    if (!panes.size) welcome?.(next);
     for (const pane of panes.values()) pane.controller.settings(next);
     if (modeChanged) active()?.command(next.mode === "live" ? "mode-live" : next.mode === "source" ? "mode-source" : "mode-split");
   });
@@ -427,36 +468,37 @@ async function boot(): Promise<void> {
   settings = ready.settings;
   document.body.dataset.platform = ready.platform;
   applyWindowSettings(settings);
-  document.querySelector("#welcome-open")!.addEventListener("click", () => void api.openDialog());
-  document.querySelector("#welcome-new")!.addEventListener("click", () => api.command("new"));
+  welcome = createWelcome(api, ready.platform);
+  if (!panes.size) welcome(settings);
   document.addEventListener("keydown", e => {
     if (e.isComposing) return;
-    const mod = ready.platform === "darwin" ? e.metaKey : e.ctrlKey;
-    let command: Command | undefined;
-    const sidebarShortcut = ready.platform === "darwin" ? e.ctrlKey && e.metaKey && !e.altKey : e.ctrlKey && e.altKey && !e.metaKey;
-    if (mod && e.shiftKey && !e.altKey && (ready.platform !== "darwin" || !e.ctrlKey) && e.key.toLowerCase() === "j") command = "toggle-zen";
-    else if (sidebarShortcut && !e.shiftKey && e.key.toLowerCase() === "s") command = "toggle-tab-sidebar";
-    else if (mod && e.shiftKey && e.key.toLowerCase() === "o") command = e.altKey ? "outline" : "open-quickly";
-    else if (mod && e.shiftKey && !e.altKey && e.key === "F6") command = "last-active-tab";
-    else if (mod && e.key === ",") command = "preferences";
-    else if (mod && e.key.toLowerCase() === "t") command = "new";
-    else if (mod && e.key.toLowerCase() === "w") command = "close-tab";
-    else if (e.ctrlKey && e.key === "Tab") command = e.shiftKey ? "previous-tab" : "next-tab";
-    else if (mod && e.shiftKey && (e.code === "BracketLeft" || e.code === "BracketRight")) command = e.code === "BracketLeft" ? "previous-tab" : "next-tab";
-    else if (mod && !e.altKey && !e.shiftKey && (ready.platform === "darwin" ? !e.ctrlKey : !e.metaKey) && /^[1-9]$/.test(e.key) && layout) {
-      e.preventDefault(); const index = Number(e.key) === 9 ? layout.tabs.length - 1 : Number(e.key) - 1;
-      const id = layout.tabs[index]; if (id !== undefined) void api.activateTab(id); return;
+    const mac = ready.platform === "darwin";
+    const command = windowKeyCommand(e, mac);
+    if (command) {
+      e.preventDefault();
+      api.command(command === "new-tab" ? "new" : command);
+    } else if ((mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key) && layout) {
+      e.preventDefault();
+      const index = Number(e.key) === 9 ? layout.tabs.length - 1 : Number(e.key) - 1;
+      const id = layout.tabs[index];
+      if (id !== undefined) void api.activateTab(id);
     }
-    if (mod && e.shiftKey && e.key.toLowerCase() === "m") command = "mark-seen";
-    if (command) { e.preventDefault(); api.command(command); }
   }, { capture: true });
   document.addEventListener("dragover", e => e.preventDefault());
   document.addEventListener("drop", e => {
     const handled = e.defaultPrevented; e.preventDefault();
     if (handled) return;
-    for (const file of e.dataTransfer?.files ?? []) if (!file.type.startsWith("image/")) void api.openPath(api.pathForFile(file));
+    const folders = new Set([...e.dataTransfer?.items ?? []].flatMap(item => {
+      const entry = item.webkitGetAsEntry?.();
+      return entry?.isDirectory ? [entry.name] : [];
+    }));
+    for (const file of e.dataTransfer?.files ?? []) {
+      if (file.type.startsWith("image/")) continue;
+      const path = api.pathForFile(file);
+      if (folders.has(file.name)) toast("SimpleMD opens files, not folders.");
+      else if (!opensAsText(path)) toast(refusedFile(path));
+      else void api.openPath(path);
+    }
   });
-  // A window with no document has no paint to wait for.
-  setTimeout(preloadEditor, 1000);
 }
 void boot();

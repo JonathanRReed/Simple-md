@@ -1,12 +1,17 @@
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { expect, test } from "bun:test";
 import { EditorState } from "@codemirror/state";
 import { history, undo, undoDepth } from "@codemirror/commands";
-import { inlineTransaction, type FormatKind } from "../src/renderer/inline-commands";
+import { githubStrikethrough, inlineTransaction, type FormatKind } from "../src/renderer/inline-commands";
 import { byteText, parseByteText, exactText } from "../src/renderer/byte-text";
 import { editorText } from "../src/renderer/editor-text";
-function stateFor(text: string, anchor = 0, head?: number) {
+import { mdxSyntax } from "../src/renderer/mdx-syntax";
+import { editorMdxRanges } from "../src/renderer/mdx-positions";
+import { findMdxRanges } from "../src/shared/mdx-ranges";
+function stateFor(text: string, anchor = 0, head?: number, mdx = false) {
   const parsed = parseByteText(text);
-  return EditorState.create({ doc: parsed.text, selection: { anchor, head: head ?? parsed.text.length }, extensions: [history(), byteText.init(() => parsed.format), editorText] });
+  const ranges = mdx ? findMdxRanges(text) : undefined;
+  return EditorState.create({ doc: parsed.text, selection: { anchor, head: head ?? parsed.text.length }, extensions: [history(), byteText.init(() => parsed.format), editorText, markdown({ base: markdownLanguage, extensions: githubStrikethrough }), ...(ranges ? [mdxSyntax(editorMdxRanges(text, { ranges: [...ranges], error: ranges.error }))] : [])] });
 }
 for (const [kind, mark] of [["bold", "**"]] satisfies [FormatKind, string][]) {
   for (const ending of ["", "\n", "\r\n"]) test(`${kind} preserves final newline ${JSON.stringify(ending)}`, () => {
@@ -28,9 +33,10 @@ test("empty inline insertions and removals retain the final-newline state", () =
   let state = stateFor("Hello\r\n", 6, 6);
   state = state.update(inlineTransaction(state, "bold")!).state;
   expect(exactText(state)).toBe("Hello\r\n****\r\n");
-  state = stateFor("Hello\r\n****", 8, 8);
   state = state.update(inlineTransaction(state, "bold")!).state;
-  expect(exactText(state)).toBe("Hello");
+  expect(exactText(state)).toBe("Hello\r\n\r\n");
+  expect(applied("****", "bold", 2, 2).text).toBe("");
+  expect(applied("a****b", "bold", 3, 3).text).toBe("ab");
 });
 test("inline commands leave read-only state and newline-only selections alone", () => {
   expect(inlineTransaction(stateFor("\n"), "bold")).toBeNull();
@@ -100,4 +106,103 @@ test("Link escapes a bracket that would end the label and still selects the URL"
     undo({ state, dispatch(tr) { state = tr.state; } });
     expect(exactText(state)).toBe(text);
   }
+});
+
+test("formatting selected whitespace and multiple paragraphs produces valid markup", () => {
+  expect(applied("say hello world", "bold", 4, 10).text).toBe("say **hello** world");
+  expect(applied("one\r\n\r\ntwo", "bold", 0, 8).text).toBe("**one**\r\n\r\n**two**");
+  expect(applied('x"quoted"y', "bold", 1, 9).text).toBe('**x"quoted"y**');
+});
+
+test("format commands unwrap single tildes and underscores", () => {
+  expect(applied("a ~gone~ b", "strike", 3, 7).text).toBe("a gone b");
+  expect(applied("a _word_ b", "italic", 3, 7).text).toBe("a word b");
+});
+
+test("formatting removes only matched emphasis delimiters", () => {
+  for (const [text, kind, selected, expected] of [
+    ["foo_bar_baz", "italic", "bar", "foo_*bar*_baz"],
+    ["foo*bar*baz", "italic", "bar", "foobarbaz"],
+    ["foo**bar*baz", "italic", "bar", "foo***bar**baz"],
+    ["\\*word*", "italic", "word", "\\**word**"],
+    ["___word___", "italic", "word", "__word__"],
+    ["`**word**`", "bold", "word", "`****word****`"],
+    ["~~word~", "strike", "word", "~~~~word~~~"],
+    ["- *item*", "italic", "*item*", "- item"],
+    ["> ***quote***", "bold", "***quote***", "> *quote*"],
+  ] satisfies [string, FormatKind, string, string][]) {
+    const from = text.indexOf(selected);
+    expect(applied(text, kind, from, from + selected.length).text).toBe(expected);
+  }
+});
+
+test("formatting unwraps one span across lines before wrapping each line", () => {
+  for (const [text, kind, selected, expected] of [
+    ["**one\ntwo**", "bold", "**one\ntwo**", "one\ntwo"],
+    ["**one\ntwo**", "bold", "one\ntwo", "one\ntwo"],
+    ["***one\ntwo***", "bold", "***one\ntwo***", "*one\ntwo*"],
+    ["_one\ntwo_", "italic", "_one\ntwo_", "one\ntwo"],
+    ["~~one\ntwo~~", "strike", "~~one\ntwo~~", "one\ntwo"],
+    ["~one\ntwo~", "strike", "~one\ntwo~", "one\ntwo"],
+    ["> **one\n> two**", "bold", "> **one\n> two**", "> one\n> two"],
+    ["- **one\n  two**", "bold", "- **one\n  two**", "- one\n  two"],
+    ["*one\n\n two*", "italic", "*one\n\n two*", "**one*\n\n *two**"],
+  ] satisfies [string, FormatKind, string, string][]) {
+    const from = text.indexOf(selected);
+    const result = applied(text, kind, from + selected.length, from);
+    expect(result.text).toBe(expected);
+    expect(result.state.selection.main.anchor).toBeGreaterThan(result.state.selection.main.head);
+    expect(undoDepth(result.state)).toBe(1);
+  }
+  const mixed = applied("**one\r\ntwo\rthree**", "bold", 0, "**one\ntwo\nthree**".length);
+  expect(mixed.text).toBe("one\r\ntwo\rthree");
+});
+
+test("bold across multiple blocks keeps the heading, quote and list markers", () => {
+  const source = "# Title #\n\n> Quote\n\n- List";
+  expect(applied(source, "bold", 0, source.length).text).toBe("# **Title** #\n\n> **Quote**\n\n- **List**");
+});
+
+for (const [kind, mark] of [["bold", "**"], ["italic", "*"], ["strike", "~~"]] as const) {
+  test(`${kind} changes only the prose in a selection across Markdown blocks`, () => {
+    const metadata = "---\ntitle: Keep me\n---";
+    const protectedBlocks = [
+      "```ts\nconst x = 1\n```", "~~~\ntilde code\n~~~", "    indented code",
+      "$$\nx = y\n$$", "> $$\n> x = y\n> $$", "- $$\n  x = y\n  $$", "***", "| Header |\n| --- |\n| Cell |",
+      "[label]: https://example.test", "<div>\nHTML block\n</div>",
+    ];
+    const prose = ["Opening", "Title\n=====", "> Quote", "- [ ] Task", "End"];
+    const source = [metadata, ...prose.slice(0, 2), ...protectedBlocks, ...prose.slice(2)].join("\n\n");
+    const wrap = (text: string) => mark + text + mark;
+    const expected = [metadata, wrap("Opening"), wrap("Title") + "\n=====", ...protectedBlocks,
+      "> " + wrap("Quote"), "- [ ] " + wrap("Task"), wrap("End")].join("\n\n");
+    expect(applied(source, kind, 0, source.length).text).toBe(expected);
+  });
+
+  test(`${kind} applies to all prose in a mixed selection and removes from all on the next toggle`, () => {
+    const source = `${mark}one\ntwo${mark}\n\nthree`;
+    const once = applied(source, kind, 0, source.length);
+    expect(once.text).toBe(`${mark}one\ntwo${mark}\n\n${mark}three${mark}`);
+    expect(exactText(once.state.update(inlineTransaction(once.state, kind)!).state)).toBe("one\ntwo\n\nthree");
+  });
+}
+
+test("an inline MDX expression or element does not stop formatting its line", () => {
+  const source = "Hello {name}, <b>welcome</b>";
+  const bold = (from: number, to: number) => {
+    const state = stateFor(source, from, to, true);
+    const spec = inlineTransaction(state, "bold");
+    return spec ? exactText(state.update(spec).state) : source;
+  };
+  expect(bold(0, 5)).toBe("**Hello** {name}, <b>welcome</b>");
+  expect(bold(0, source.length)).toBe(`**${source}**`);
+  // A marker is never written inside the expression's code.
+  expect(bold(0, source.indexOf("me}"))).toBe(source);
+});
+
+test("bold skips MDX imports and JSX lines while formatting Markdown children", () => {
+  const source = 'import Note from "./Note";\n\n<Note tone="plain">\n\nInside\n\n</Note>\n\nOutside';
+  const state = stateFor(source, 0, source.length, true);
+  const result = state.update(inlineTransaction(state, "bold")!).state;
+  expect(exactText(result)).toBe(source.replace("Inside", "**Inside**").replace("Outside", "**Outside**"));
 });

@@ -2,7 +2,8 @@ import { expect, test, spyOn } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { checkExportDestination, writeExportAtomic } from "../src/main/export-write";
+import { captureExportSource, checkExportDestination, writeExportAtomic, type ExportSource } from "../src/main/export-write";
+import { makeDocumentId, makeRevisionId } from "../src/shared/types";
 
 test.skipIf(process.platform === "win32")("export preserves target permissions and creates files under umask", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "smd-export-mode-"));
@@ -66,8 +67,7 @@ test("a writer winning after preflight gets a clear no-clobber error", async () 
 });
 
 test("a save dialog keeps the requested document and revision through the write", async () => {
-  const { captureExportSource, saveDocumentExport } = await import("../src/main/export-write");
-  const { makeDocumentId, makeRevisionId } = await import("../src/shared/types");
+  const { saveDocumentExport } = await import("../src/main/export-write");
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "smd-export-snapshot-"));
   try {
     const requested = { path: path.join(dir, "first.mdx"), name: "first.mdx", text: "First text", documentId: makeDocumentId(1), revisionId: makeRevisionId(3) };
@@ -87,4 +87,35 @@ test("a save dialog keeps the requested document and revision through the write"
     });
     expect(await fs.readFile(target, "utf8")).toBe("First text");
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test("export and print retry the requested text after the editor changes", async () => {
+  const main = await Bun.file(path.resolve(import.meta.dir, "../src/main/main.ts")).text();
+  const handlers = new Map<string, (text: string, id: number) => Promise<void>>();
+  const doc = { path: "/note.md", name: "note.md", text: "Requested", documentId: makeDocumentId(1), revisionId: makeRevisionId(1) };
+  const attempts: ExportSource[] = [];
+  const output = async (source: ExportSource) => {
+    attempts.push(source);
+    if (attempts.length === 1) throw new Error("Output temporarily failed");
+  };
+  const retry = async (_host: unknown, _message: string, operation: () => Promise<void>) => {
+    await expect(operation()).rejects.toThrow("Output temporarily failed");
+    doc.text = "Edited during export";
+    doc.revisionId = makeRevisionId(2);
+    await operation();
+  };
+  const source = main.slice(main.indexOf('  for (const format of ["pdf", "html"] as const) handle('), main.indexOf('  ipcMain.on("smd:print-ready"'));
+  new Function("handle", "context", "ipcSession", "runExport", "captureExportSource", "ipcText", "saveExport", "printDoc",
+    new Bun.Transpiler({ loader: "ts" }).transformSync(source))(
+    handlers.set.bind(handlers), () => ({}), () => doc, retry, captureExportSource, (text: string) => text, output, output,
+  );
+  for (const channel of ["smd:export-html", "smd:export-pdf", "smd:print"]) {
+    doc.text = "Requested";
+    doc.revisionId = makeRevisionId(1);
+    attempts.length = 0;
+    await handlers.get(channel)!(doc.text, doc.documentId);
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1]).toBe(attempts[0]);
+    expect(attempts[1]).toMatchObject({ text: "Requested", revisionId: makeRevisionId(1) });
+  }
 });

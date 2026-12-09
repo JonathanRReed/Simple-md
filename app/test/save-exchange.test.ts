@@ -128,20 +128,30 @@ for (const changed of [false, true]) test.skipIf(process.platform === "win32")(`
   } finally { swap.mockRestore(); move.mockRestore(); }
 });
 
-test.skipIf(process.platform === "win32")("exchange through a symlink preserves the link and other hard links", async () => {
+test.skipIf(process.platform === "win32")("saving through a symlink preserves the link and updates its target", async () => {
   const { file, dir } = await fixture();
-  const link = path.join(dir, "link.md"), hard = path.join(dir, "hard.md");
+  const link = path.join(dir, "link.md");
   await fs.promises.symlink("note.md", link);
-  await fs.promises.link(file, hard);
   const swap = spyOn(metadata, "exchangeFiles");
   try {
     await writeAtomic(link, mine, original);
     expect(swap).toHaveBeenCalledTimes(1);
-    expect(swap.mock.calls[0]![1]).toBe(await fs.promises.realpath(file));
-    expect((await fs.promises.lstat(link)).isSymbolicLink()).toBe(true);
-    expect(await fs.promises.readFile(file, "utf8")).toBe(mine);
-    expect(await fs.promises.readFile(hard, "utf8")).toBe(original);
+    expect(swap.mock.calls[0]?.[1]).toBe(await fs.promises.realpath(file));
   } finally { swap.mockRestore(); }
+  expect(await fs.promises.readlink(link)).toBe("note.md");
+  expect(await fs.promises.readFile(file)).toEqual(Buffer.from(mine));
+});
+
+test.skipIf(process.platform === "win32")("saving through a symlink refuses to split the target's hard links", async () => {
+  const { file, dir } = await fixture();
+  const link = path.join(dir, "link.md"), hard = path.join(dir, "hard.md");
+  await fs.promises.symlink("note.md", link);
+  await fs.promises.link(file, hard);
+  await expect(writeAtomic(link, mine, original)).rejects.toThrow("Save As");
+  expect(await fs.promises.readlink(link)).toBe("note.md");
+  expect((await fs.promises.stat(file)).ino).toBe((await fs.promises.stat(hard)).ino);
+  expect(await fs.promises.readFile(file)).toEqual(Buffer.from(original));
+  expect((await fs.promises.readdir(dir)).sort()).toEqual(["hard.md", "link.md", "note.md"]);
 });
 
 test.skipIf(process.platform !== "darwin")("one helper copies xattrs, tags and ACLs before exchanging the file", async () => {

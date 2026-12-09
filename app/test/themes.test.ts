@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { documentThemes } from "../src/shared/themes";
-import { configSchema } from "../src/shared/config-schema";
+import { configDefaults, configSchema } from "../src/shared/config-schema";
 import { renderMarkdown } from "../src/main/markdown";
 import { contrast } from "../src/shared/theme-contrast";
 for (const theme of documentThemes) test(`${theme.label}: body, links, quotes, code, tables, selection and syntax meet AA`, () => {
@@ -68,18 +68,40 @@ for (const theme of documentThemes) test(`${theme.label}: document controls, out
   }
 });
 
-test("static preview text and links meet AA on light and dark page and code surfaces", () => {
-  for (const [selector, codeColor, opacity] of [
-    [":root", "#14141e", .04],
-    [':root:not([data-theme="light"])', "#ffffff", .05],
-  ] as const) {
+// The window around the page takes the theme's paper and ink, so every pair it draws is checked per theme.
+const chromeMix = (token: string) => Number(new RegExp(`--${token}: color-mix\\(in srgb, var\\(--fg\\) (\\d+)%, var\\(--bg\\)\\)`).exec(readerCss)![1]) / 100;
+for (const theme of documentThemes) test(`${theme.label}: tabs, toolbar and other chrome on the sheet meet AA`, () => {
+  const paper = theme.background, ink = theme.foreground;
+  const fill = blend(ink, paper, chromeMix("chrome-fill")), hover = blend(ink, paper, chromeMix("chrome-hover"));
+  for (const [pair, foreground, background] of [
+    ["unselected tab and toolbar icon", theme.muted, paper],
+    ["selected tab", ink, fill],
+    ["hovered tab", theme.muted, hover],
+    ["Edited on the selected tab", theme.muted, fill],
+    ["link on the empty window", theme.link, paper],
+    ["diagram error", theme.syntax.keyword, paper],
+    ["differing line in a comparison", ink, blend(theme.link, paper, .16)],
+  ] as const) expect(contrast(foreground, background), pair).toBeGreaterThanOrEqual(4.5);
+});
+
+test("Quick Look shows the default themes, with text and links at AA on page and code surfaces", async () => {
+  for (const [selector, id] of [[":root", configDefaults.themeLight], [':root:not([data-theme="light"])', configDefaults.themeDark]] as const) {
+    const theme = documentThemes.find(theme => theme.id === id)!;
     const rule = cssRule(staticCss, selector);
     const color = (token: string) => new RegExp(`--${token}: (#[0-9a-f]{6})`).exec(rule)![1]!;
-    const page = color("bg");
-    for (const surface of [page, blend(codeColor, page, opacity)]) {
+    expect([color("bg"), color("fg"), color("accent")]).toEqual([theme.background, theme.foreground, theme.link]);
+    for (const surface of [color("bg"), color("code-bg")]) {
       for (const token of ["fg", "muted", "accent", "tok-keyword", "tok-string", "tok-number", "tok-comment", "tok-name", "tok-type"]) {
         expect(contrast(color(token), surface), `${selector} ${token} on ${surface}`).toBeGreaterThanOrEqual(4.5);
       }
     }
   }
+  const root = cssRule(staticCss, ":root");
+  expect(root).toContain(`--prose-size: ${configDefaults.readingFontSize}px`);
+  expect(root).toContain(`--measure: ${configDefaults.contentWidth}ch`);
+  expect(root).toContain(`--serif: ${configDefaults.readingFontFamily},`);
+  const { staticCss: generated } = await import("../src/shared/static-assets");
+  // The Windows checkout has CRLF; the committed generated string does not.
+  expect(generated).toStartWith(staticCss.replaceAll("\r\n", "\n"));
+  expect(generated).toContain(`.prose { font-size: var(--prose-size); line-height: var(--reading-line-height, ${configDefaults.readingLineHeight}); }`);
 });

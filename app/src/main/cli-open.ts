@@ -43,7 +43,7 @@ export async function openCliBatch<T>(files: readonly T[], open: (file: T, close
   let failed = false, failure: unknown;
   for (const file of files) {
     try {
-      const remove = await open(file, done);
+      const remove = await open(file, () => done());
       if (remove) removers.push(remove);
     } catch (error) { failed = true; failure ??= error; }
   }

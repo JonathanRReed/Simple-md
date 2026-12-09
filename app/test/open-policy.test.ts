@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fileOpenIntent, opensInSource } from "../src/shared/open-policy";
+import { fileOpenIntent, opensAsText, opensInSource, refusedFile } from "../src/shared/open-policy";
 
 test("ordinary opens read; editor jobs and line targets use Source", () => {
   for (const file of ["/notes/README.md", "C:\\notes\\note.mdx", "/notes/plain.txt"]) {
@@ -13,4 +13,10 @@ test("ordinary opens read; editor jobs and line targets use Source", () => {
     expect(fileOpenIntent(file)).toBe("edit");
     expect(opensInSource(file)).toBe(true);
   }
+});
+
+test("a file that is not text is refused by its extension", () => {
+  for (const file of ["/a/note.MD", "/a/plain.txt", "/a/LICENSE", "/a/.gitignore"]) expect(opensAsText(file)).toBe(true);
+  expect(opensAsText("/a/data.json")).toBe(false);
+  expect(refusedFile("/a.b/data.json")).toBe("SimpleMD can’t open .json files.");
 });

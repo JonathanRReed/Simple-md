@@ -33,7 +33,7 @@ Mac first, then Windows. Both ship in v1.0. macOS 13 Ventura or later, Apple Sil
 
 | Area | Decision |
 | --- | --- |
-| Byte preservation | Lines the user did not touch keep their exact bytes, including CRLF, mixed endings, BOM and the final newline. New line breaks use the file's dominant ending, or LF on a tie. Files that are not valid UTF-8 (UTF-8 with BOM is fine) open read-only with a notice. Safe saves keep extended attributes and Finder tags by copying them to the temporary file before the atomic rename. Document hard-link behavior. |
+| Byte preservation | Lines the user did not touch keep their exact bytes, including CRLF, mixed endings, BOM and the final newline. New line breaks use the file's dominant ending, or LF on a tie. Files that are not valid UTF-8 (UTF-8 with BOM is fine) open read-only with a notice. Safe saves keep extended attributes and Finder tags by copying them to the temporary file before the atomic rename. Files with multiple hard links require Save As, so the original links stay intact. |
 | Editing | CodeMirror 6 live preview, Obsidian-style: syntax hides away from the cursor, and images, math and tables render inline. No WYSIWYG document model. |
 | Modes | Read, Live, Source, and Side by side. Finder, double-click, `open`, and CLI opens without `:line` start in Read. Editing starts through the mode control, Command/Control-E or the edit command. `COMMIT_EDITMSG`, files without an extension, `--wait` buffers and `:line` targets start in Source. The `mode` setting chooses the editing view. "Split" means two panes. |
 | MDX | Same editor as `.md`. ESM and JSX are highlighted from parser ranges mapped through edits, and are never hidden or rewritten. Use parse-only `micromark-extension-mdxjs` to find MDX ranges. Never use `@mdx-js/mdx` compile or evaluate, and do not write a custom Lezer MDX grammar. The preview renders the Markdown. Lowercase HTML goes through the sanitizer. Capitalized components render as labeled boxes with their children rendered. Expressions render as inert labeled tokens. `<style>` and `<script>` never apply. While MDX is incomplete or invalid, typing, saving and undo keep working, and the preview keeps the last good render and shows the failing range as escaped source. |
@@ -59,19 +59,19 @@ Mac first, then Windows. Both ship in v1.0. macOS 13 Ventura or later, Apple Sil
 | Splits | Up to 2 panes, side by side or stacked. A document appears in at most one pane, because Side by side mode already covers source plus preview. Nested split trees are 1.x. |
 | Opening files | New files open as a tab in the frontmost window. Config `open-in = tab | window`. Opening an already-open file focuses its tab. A plain click on a sibling link navigates in place with back and forward. Command/Control-click opens a new tab. |
 | Closing | Command/Control-W closes the tab. Closing the last tab closes the window. On macOS the app stays resident in the tray. |
-| Native items | Settings in its own window. Modes in the View menu plus a small toggle. Native context menus with spelling and link actions. System accent drives chrome, selection and focus. Native Share on macOS only. Dock menu and Windows Jump List with recents. Mac find pasteboard. Subtle chrome motion only, after the first readable paint. Document text, reading position and first paint never animate. Reduce Motion or `ui-motion = off` makes changes instant. AppKit-native Settings and toolbar are 1.x, and only if the HTML versions feel wrong. |
-| Motion | `ui-motion = subtle \| off`, default `subtle`, with a Settings switch. Chrome uses transform and opacity, 120 / 160 / 200 ms tokens, and 100 ms panel exits. FLIP handles bounds changes. Text dimensions stay fixed during pane motion and reflow once at the end. Resizing follows the pointer without animation. Tab switching and first-readable markers never wait for motion. |
+| Native items | Settings in its own window. Modes in the View menu plus a small toggle. Native context menus with spelling and link actions. Chrome takes the paper and ink of the document theme; the system accent stays on focus and selection. Native Share on macOS only. Dock menu and Windows Jump List with recents. Mac find pasteboard. Subtle chrome motion only, after the first readable paint. Document text, reading position and first paint never animate. Reduce Motion or `ui-motion = off` makes changes instant. AppKit-native Settings and toolbar are 1.x, and only if the HTML versions feel wrong. |
+| Motion | `ui-motion = subtle \| off`, default `subtle`, with a Settings switch. Chrome uses transform and opacity, 120 / 160 / 200 ms tokens, and 100 ms panel exits. Nothing a keyboard action opens or selects animates in. FLIP handles bounds changes. Text dimensions stay fixed during pane motion and reflow once at the end. Resizing follows the pointer without animation. Tab switching and first-readable markers never wait for motion. |
 | Reading look | Editorial theme by default, with a one-click GitHub style toggle. Both use one semantic renderer. |
-| Themes | About 8 curated token files that style the document area only, with separate light and dark choices that follow the system. Shiki themes match. |
-| Typography | Separate reading, writing and code fonts. Family, size, line height and content width. No custom CSS. |
+| Themes | About 8 curated token files that style the document and the window around it as one sheet, with separate light and dark choices that follow the system. Settings and menus stay system-styled. High Contrast themes outline the selection. Shiki themes match. |
+| Typography | Separate reading, writing and code fonts. Family, size, line height and content width. Read and Live default to the same serif at 19px and 58ch; the writing settings apply to Live. Source and Side by side use the code font. No custom CSS. |
 | Config | Ghostty-style `key = value` lines at `~/.config/simplemd/config` (platform equivalent on Windows). One schema drives the parser, validation, the Settings window and the docs. Synced both ways with Settings, with live reload. Unknown keys are reported, never silently dropped. No TOML library. |
 
 ### Workflow features
 
 | Area | Decision |
 | --- | --- |
-| CLI and URL scheme | `docs/specs/cli-ipc.md`. Rust binary forwarding over a private socket or pipe. URL scheme supports `open` only. |
-| Change highlights | One feature: block highlights against a baseline text. The baseline is either the last-seen version (watch mode, when another tool rewrites an open file) or `git show HEAD:<path>` run with an argument array (git view). No git library. Baselines live in memory only and are cleared by Mark Seen. Highlights are static, with no animation, and never steal focus or scroll. |
+| CLI and URL scheme | `docs/specs/cli-ipc.md`. Rust binary forwarding over a private socket or pipe. `--follow -` renders streamed stdin in Read and follows the end while the reader stays there. The stream has a 1 MiB limit and stays in memory until an explicit save. The URL scheme supports `open` only. |
+| Change highlights | Underline changed words in Read and the editor. Hover or focus a deletion mark to read the removed text. Use a block mark when the rewrite is too large for a word diff or the rendered text cannot be matched to the source. The baseline is either the last-seen version or `git show HEAD:<path>` run with an argument array. Baselines live in memory and Mark Seen clears them. Highlights never animate, steal focus, or move the reading position. |
 | Raycast and Alfred | Documented script commands that call the CLI or URL scheme. No extension packages. |
 | Drag-out export | Drag from the window to get a PDF or HTML file, created before the drag starts. |
 | Hashing | "Native hashing" means `node:crypto`, not Rust or N-API. |
@@ -124,6 +124,8 @@ Every implementer and reviewer brief includes this list.
 - No focus stealing, automatic scroll-to-edit or network link cards.
 - No PDF book production, citation management or TeX installation.
 - No tab tear-off, session restore, nested splits, Raycast or Alfred extension packages, git libraries, TOML libraries, DOM libraries in the worker, mermaid.js or MathJax.
+
+SimpleMD keeps a private crash journal of unsaved text and offers recovery after an unclean exit. Recovered text opens in new untitled notes without restoring the previous tabs or layout.
 
 ## Milestones
 

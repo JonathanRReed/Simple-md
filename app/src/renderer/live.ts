@@ -1,7 +1,7 @@
 import { inlineMath } from "../shared/github-math.js";
 import { advanceLiveContext, referenceContext, referenceDestination } from "./reference-context.js";
 import { containRenderedTables } from "./table-scroll.js";
-import { cellSourceOffset } from "./tables.js";
+import { cellSourceOffset, tableFragment } from "./tables.js";
 import { getMdxRanges, isInMdxRange, setMdxRanges } from "./mdx-syntax.js";
 import { type RenderedHtml } from "../shared/render-tree.js";
 import { mountRenderedHtml, updateFragments } from "./author-html.js";
@@ -14,6 +14,7 @@ import type { DocumentId } from "../shared/types.js";
 import { livePreviewOff } from "../shared/live-preview.js";
 import { metadataEnd, metadataField } from "./metadata.js";
 import { destroyDiagrams, renderDiagrams } from "./diagrams.js";
+import { liveBlockCache as blockCache, rememberLiveBlock } from "./live-block-cache.js";
 
 /** Live Preview hides markdown syntax away from the cursor and renders heavy blocks in place. */
 export interface LiveHost {
@@ -28,9 +29,6 @@ export interface LiveHost {
 const disposed = new WeakSet<HTMLElement>();
 // Per image element: the latest source being loaded, and the text to show if it failed and the caret has left.
 const imageEdits = new WeakMap<HTMLElement, { sequence: number; failed: string | null }>();
-
-const blockCache = new Map<string, { html: RenderedHtml; height: number }>();
-const BLOCK_CACHE_LIMIT = 200;
 
 export const clearLiveCache = () => blockCache.clear();
 
@@ -111,8 +109,7 @@ class RenderedBlock extends WidgetType {
       const done = () => {
         if (!current()) return;
         state.failed = null;
-        if (blockCache.size >= BLOCK_CACHE_LIMIT && !blockCache.has(key)) blockCache.delete(blockCache.keys().next().value!);
-        blockCache.set(key, { html, height: this.estimatedHeight });
+        rememberLiveBlock(key, html, this.estimatedHeight);
         view.requestMeasure();
       };
       if (shown && shown.getAttribute("src") === next.getAttribute("src")) { shown.alt = next.alt; if (next.title) shown.title = next.title; else shown.removeAttribute("title"); done(); return; }
@@ -166,8 +163,8 @@ class RenderedBlock extends WidgetType {
         image.addEventListener("load", () => { if (!disposed.has(el)) view.requestMeasure(); });
       }
       el.style.minHeight = "";
-      if (blockCache.size >= BLOCK_CACHE_LIMIT && !blockCache.has(key)) blockCache.delete(blockCache.keys().next().value!);
-      blockCache.set(key, { html, height: blockCache.get(key)?.height ?? this.estimatedHeight });
+      const prior = blockCache.get(key);
+      if (prior?.html !== html) rememberLiveBlock(key, html, prior?.height ?? this.estimatedHeight);
       view.requestMeasure();
       void renderDiagrams(el).then(() => {
         if (disposed.has(el)) return;
@@ -175,8 +172,8 @@ class RenderedBlock extends WidgetType {
           read: () => disposed.has(el) ? null : el.offsetHeight,
           write: height => {
             if (height === null || disposed.has(el)) return;
-            if (blockCache.size >= BLOCK_CACHE_LIMIT && !blockCache.has(key)) blockCache.delete(blockCache.keys().next().value!);
-            blockCache.set(key, { html, height });
+            const current = blockCache.get(key);
+            if (current?.html === html) current.height = height;
           },
         });
       });
@@ -186,10 +183,8 @@ class RenderedBlock extends WidgetType {
       show(cached.html);
     } else {
       el.style.minHeight = `${this.estimatedHeight}px`;
-      void this.host.renderFragment(this.source + (this.references ? "\n\n" + this.references : "")).then((html) => {
-        if (blockCache.size >= BLOCK_CACHE_LIMIT) blockCache.delete(blockCache.keys().next().value!);
-        show(html);
-      }).catch(() => {
+      const fragment = this.kind === "table" ? tableFragment(this.source) : this.source;
+      void this.host.renderFragment(fragment + (this.references ? "\n\n" + this.references : "")).then(show).catch(() => {
         if (disposed.has(el)) return;
         el.textContent = this.source;
         el.style.minHeight = "";
@@ -331,7 +326,7 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
   const touches = (from: number, to: number) => sel.some((r) => r.from <= to && r.to >= from);
   const lineTouches = (from: number, to: number) => touches(doc.lineAt(from).from, doc.lineAt(to).to);
   const fmEnd = metadataEnd(state);
-  const blocked: Array<[number, number]> = getMdxRanges(state).map((range) => [range.start, range.end]); // ranges where inline scanning must not run
+  const blocked: Region[] = getMdxRanges(state).map(({ start, end }) => ({ from: start, to: end })); // ranges where inline scanning must not run
 
   const linesOf = (from: number, to: number, cb: (lineFrom: number, index: number) => void) => {
     const first = doc.lineAt(from).number;
@@ -339,12 +334,12 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
     for (let n = Math.max(first, doc.lineAt(scope.from).number); n <= last; n++) cb(doc.line(n).from, n - first);
   };
 
-  if (fmEnd) blocked.push([0, fmEnd]);
+  if (fmEnd) blocked.push({ from: 0, to: fmEnd });
 
   for (const range of imageHtmlRegions(state, tree)) {
     const { from, to } = range;
     if (to < scope.from || from > scope.to || from < fmEnd || getMdxRanges(state).some(range => "capitalized" in range && range.capitalized && range.start < to && range.end > from)) continue;
-    blocked.push([from, to]);
+    blocked.push({ from, to });
     if (!touches(from, to)) {
       const standalone = !doc.lineAt(from).text.slice(0, from - doc.lineAt(from).from).trim() &&
         !doc.lineAt(to).text.slice(to - doc.lineAt(to).from).trim();
@@ -353,10 +348,22 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
   }
 
   const block = (from: number, to: number, kind: string, source: string) => {
-    blocked.push([from, to]);
+    blocked.push({ from, to });
     out.push(Decoration.replace({ widget: new RenderedBlock(source, kind, host, kind === "table" ? references(source) : ""), block: true }).range(from, to));
   };
 
+  const intersects = (ranges: readonly Region[], from: number, to: number): boolean => {
+    let lo = 0, hi = ranges.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (ranges[mid]!.to <= from) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo < ranges.length && ranges[lo]!.from < to;
+  };
+  // Blocks discovered during the walk skip their own children. Only pre-existing
+  // ranges can overlap a node visited later in the same walk.
+  const beforeWalk = mergeRegions(blocked);
   tree.iterate({
     from: scope.from, to: scope.to,
     enter(ref) {
@@ -365,7 +372,7 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
       if (to <= scope.from || from > scope.to) return false;
       if (from < fmEnd || isInMdxRange(state, from)) return false;
       // A parent Markdown node may span JSX. Never replace any part of that node.
-      if (blocked.some(([a, b]) => a < to && b > from)) return;
+      if (intersects(beforeWalk, from, to)) return;
       const node = ref.node;
 
       switch (name) {
@@ -402,6 +409,13 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
           const p = node.parent;
           if (p && p.name !== "FencedCode" && !touches(p.from, p.to)) out.push(hide.range(from, to));
           return;
+        }
+        case "LinkReference": {
+          const label = node.getChild("LinkLabel");
+          if (!label) return;
+          const match = /^\[\^([^\]\s]+)\]$/.exec(doc.sliceString(label.from, label.to));
+          if (match) out.push(Decoration.mark({ class: "cm-footnote-ref", attributes: { "data-footnote": match[1]! } }).range(label.from, label.to));
+          return false;
         }
         case "Link": {
           if (node.getChild("Image") && !touches(from, to)) {
@@ -517,7 +531,7 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
           if (!touches(from, to)) {
             block(from, to, "fence", doc.sliceString(from, to));
           } else {
-            blocked.push([from, to]);
+            blocked.push({ from, to });
             const last = doc.lineAt(to).number;
             linesOf(from, to, (lf, i) => {
               const n = doc.lineAt(lf).number;
@@ -530,14 +544,14 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
           if (!touches(from, to)) {
             block(from, to, "table", doc.sliceString(from, to));
           } else {
-            blocked.push([from, to]);
+            blocked.push({ from, to });
             linesOf(from, to, (lf) => out.push(lineDeco("cm-table-source").range(lf)));
           }
           return false;
         }
         case "CodeBlock": {
           // Indented code has no fence to hide and no language. Give its lines the code look.
-          blocked.push([from, to]);
+          blocked.push({ from, to });
           const last = doc.lineAt(to).number;
           linesOf(from, to, (lf, i) => {
             const n = doc.lineAt(lf).number;
@@ -548,7 +562,7 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
         case "HTMLBlock":
         case "CommentBlock": {
           linesOf(from, to, (lf) => out.push(lineDeco("cm-html").range(lf)));
-          blocked.push([from, to]);
+          blocked.push({ from, to });
           return false;
         }
         default:
@@ -557,36 +571,23 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
     },
   });
 
-  blocked.push(...codeHtmlRegions(state, tree).map(({ from, to }): [number, number] => [from, to]));
-  const inBlocked = (pos: number) => blocked.some(([a, b]) => pos >= a && pos < b);
+  for (const region of codeHtmlRegions(state, tree)) blocked.push(region);
   for (const range of math ?? displayMath(state, tree, mathLines(state), fmEnd)) {
     if (range.to < scope.from || range.from > scope.to) continue;
     if (touches(range.from, range.to)) {
       linesOf(range.from, range.to, (lf) => out.push(lineDeco("cm-math-source").range(lf)));
-      blocked.push([range.from, range.to]);
+      blocked.push(range);
     } else block(range.from, range.to, "math", doc.sliceString(range.from, range.to));
   }
 
-  const inCode = (pos: number) => {
-    for (let inner: SyntaxNode | null = tree.resolveInner(pos, 1); inner; inner = inner.parent) {
-      if (["InlineCode", "FencedCode", "CodeBlock", "URL", "HTMLTag", "HTMLBlock"].includes(inner.name)) return true;
-    }
-    return false;
-  };
+  const inlineBlocked = mergeRegions(blocked);
   for (let n = doc.lineAt(scope.from).number; n <= doc.lineAt(scope.to).number; n++) {
     const line = doc.line(n);
-    // GitHub strikes text between single tildes. The parser only knows the double form.
-    if (line.text.includes("~") && !inBlocked(line.from)) for (const m of line.text.matchAll(/(?<![~\\])~(?![~\s])([^~\n]*?)(?<![\s~])~(?!~)/g)) {
-      const from = line.from + m.index, to = from + m[0].length;
-      if (isInMdxRange(state, from) || blocked.some(([a, b]) => a < to && b > from) || inCode(from) || inCode(to - 1)) continue;
-      out.push(Decoration.mark({ class: "cm-strike" }).range(from, to));
-      if (!touches(from, to)) { out.push(hide.range(from, from + 1)); out.push(hide.range(to - 1, to)); }
-    }
-    if (!line.text.includes("$") || inBlocked(line.from)) continue;
+    if (!line.text.includes("$") || intersects(inlineBlocked, line.from, line.from + 1)) continue;
     for (const m of inlineMath(line.text)) {
       const from = line.from + m.from;
       const to = line.from + m.to;
-      if (touches(from, to) || isInMdxRange(state, from) || blocked.some(([a, b]) => a < to && b > from)) continue;
+      if (touches(from, to) || isInMdxRange(state, from) || intersects(inlineBlocked, from, to)) continue;
       let inner: SyntaxNode | null = tree.resolveInner(from, 1);
       let code = false;
       while (inner) {

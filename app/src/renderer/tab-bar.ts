@@ -3,7 +3,7 @@ import { tabNavigationIndex, type TabRow } from "../shared/tab-presentation.js";
 import { pinnedTabLabels, splitTabLabel } from "../shared/tab-labels.js";
 import { DEFAULT_SETTINGS, type Settings } from "../shared/types.js";
 import type { Bridge } from "./api.js";
-import { animateChrome, capturePaneBounds, captureRects, exitChrome, finishPaneMotion, flipChrome, flipPaneBounds, motionEnabled } from "./motion.js";
+import { animateChrome, capturePaneBounds, captureRects, enterEnabled, exitChrome, finishPaneMotion, flipChrome, flipPaneBounds, motionEnabled } from "./motion.js";
 
 export function createTabBar(strip: HTMLElement, divider: HTMLElement, api: Pick<Bridge, "activateTab" | "closeTab" | "tabContextMenu" | "setSettings" | "moveTab">) {
   let settings: Settings = DEFAULT_SETTINGS;
@@ -223,7 +223,7 @@ export function createTabBar(strip: HTMLElement, divider: HTMLElement, api: Pick
     const selected = strip.querySelector<HTMLElement>('.tab[aria-selected="true"]');
     if (selected) {
       selected.prepend(indicator);
-      if (animate && rows.some(row => row.selected && row.id !== previousSelected)) flipChrome(indicator, pill);
+      if (animate && enterEnabled() && rows.some(row => row.selected && row.id !== previousSelected)) flipChrome(indicator, pill);
     } else indicator.remove();
     if (animate && !strip.hidden) for (const node of nodes.values()) flipChrome(node, before.get(node), !before.has(node));
     requestAnimationFrame(keepSelectedVisible);

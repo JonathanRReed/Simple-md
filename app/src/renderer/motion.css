@@ -10,23 +10,23 @@
 .tab { isolation: isolate; }
 .tab[aria-selected="true"] { background: transparent; }
 .tab-indicator { position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--chrome-fill); pointer-events: none; }
-.chrome-exit { position: fixed; z-index: 20; overflow: hidden; pointer-events: none; transform-origin: left center; color: CanvasText; font: 12px / 1.5 var(--sans); }
+.chrome-exit { position: fixed; z-index: 20; overflow: hidden; pointer-events: none; transform-origin: left center; color: var(--muted); font: 12px / 1.5 var(--sans); }
 .chrome-exit > .tab { background: var(--chrome-fill); }
 :root[data-ui-motion="subtle"] :is(.tab-close, .tab-dirty) { transition: opacity var(--motion-fast) var(--motion-ease-out); }
-:root[data-ui-motion="subtle"] .pane-controls button { transition: transform var(--motion-fast) var(--motion-ease-out); }
-:root[data-ui-motion="subtle"] .pane-controls button:active { transform: scale(0.94); }
-.pane-controls :is(.seg, .layout-controls) button { position: relative; isolation: isolate; }
-.pane-controls :is(.seg, .layout-controls) button[aria-pressed="true"] { background: transparent; }
-.pane-controls :is(.seg, .layout-controls) button::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: color-mix(in srgb, var(--system-accent) 16%, transparent); opacity: 0; pointer-events: none; }
-.pane-controls :is(.seg, .layout-controls) button[aria-pressed="true"]::before { opacity: 1; }
+:root[data-ui-motion="subtle"] :is(.pane-controls button, .pane-controls summary, .pane-status button, .pill, [data-element="banner"] button, #findbar button, .conflict-comparison button, .welcome-recents button) { transition: transform var(--motion-fast) var(--motion-ease-out); }
+:root[data-ui-motion="subtle"] :is(.pane-controls button, .pane-controls summary, .pane-status button, .pill, [data-element="banner"] button, #findbar button, .conflict-comparison button, .welcome-recents button):not(:disabled):active { transform: scale(0.97); }
+.pane-controls .seg button { position: relative; isolation: isolate; }
+.pane-controls .seg button[aria-pressed="true"] { background: transparent; }
+.pane-controls .seg button::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--chrome-fill); opacity: 0; pointer-events: none; }
+.pane-controls .seg button[aria-pressed="true"]::before { opacity: 1; }
 :root[data-ui-motion="subtle"] .pane-controls button::before { transition: opacity var(--motion-fast) var(--motion-ease-out); }
 :root[data-ui-motion="subtle"] .outline-strip > span { transition: transform var(--motion-move) var(--motion-ease-spring), opacity var(--motion-move) var(--motion-ease-out); }
 :root:not([data-ui-motion="subtle"]) :is(.outline-strip > span, .copy-code, #toast), :root:not([data-ui-motion="subtle"]) .code-block[data-lang]::after { transition: none; }
 :root[data-ui-motion="subtle"] .copy-code { transition: opacity var(--motion-fast) var(--motion-ease-out); }
 :root[data-ui-motion="subtle"] #toast, :root[data-ui-motion="subtle"] .code-block[data-lang]::after { transition: opacity var(--motion-fast) var(--motion-ease-out); }
 @media (prefers-reduced-motion: reduce) {
-  :root :is(.tab-close, .tab-dirty, .pane-controls button, .outline-strip > span, .copy-code), :root .pane-controls button::before { transition: none; }
-  :root .pane-controls button:active { transform: none; }
+  :root :is(.tab-close, .tab-dirty, button, summary, .outline-strip > span, .copy-code), :root .pane-controls button::before { transition: none; }
+  :root :is(button, summary):active { transform: none !important; }
 }
 @media (forced-colors: active) { .tab-indicator { background: Canvas; } }
 @media print { .chrome-exit { display: none; } }

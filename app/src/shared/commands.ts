@@ -1,3 +1,5 @@
+import type { Command } from "./types.js";
+
 export interface CommandDefinition { id: string; label: string; accelerator?: string; mac?: string; macLabel?: string; macOnly?: boolean; table?: boolean }
 // Native menus and palette hints share these labels and accelerators.
 export const commandDefinitions: readonly CommandDefinition[] = [
@@ -24,8 +26,8 @@ export const commandDefinitions: readonly CommandDefinition[] = [
   {id: "format-link", label: "Link", accelerator: "CommandOrControl+K"},
   {id: "toggle-zen", label: "Zen Mode", accelerator: "CommandOrControl+Shift+J"},
   {id: "close-pinned-tab", label: "Close Pinned Tab"},
-  {id: "split-panes", label: "Split Side by Side", accelerator: "CommandOrControl+\\"},
-  {id: "stack-panes", label: "Split Stacked", accelerator: "CommandOrControl+Shift+\\"},
+  {id: "split-panes", label: "Left and Right Panes", accelerator: "CommandOrControl+\\"},
+  {id: "stack-panes", label: "Top and Bottom Panes", accelerator: "CommandOrControl+Shift+\\"},
   {id: "focus-pane", label: "Focus Other Pane", accelerator: "CommandOrControl+Alt+Right"},
   {id: "next-tab", label: "Next Tab", accelerator: "CommandOrControl+Shift+]"},
   {id: "previous-tab", label: "Previous Tab", accelerator: "CommandOrControl+Shift+["},
@@ -140,4 +142,10 @@ export function writingCommand(id: string): boolean {
 }
 export function paletteCommand(id: string): boolean {
   return !["cut", "copy", "paste", "selectAll", "about", "hide", "hideOthers", "unhide", "minimize", "zoom", "front", "togglefullscreen", "toggleDevTools"].includes(id);
+}
+
+
+export function settingsMenuCommand(command: Command): "close" | "run" | "ignore" {
+  if (command === "close-tab") return "close";
+  return command === "new" || command === "preferences" || command === "default-markdown-app" ? "run" : "ignore";
 }

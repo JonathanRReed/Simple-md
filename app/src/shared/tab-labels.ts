@@ -18,6 +18,12 @@ export function tabLabel(tab: TabName, tabs: TabName[]): string {
   return `${tab.name} · ${parts.join("/")}`;
 }
 
+/** Labels for a list of files: the name, plus as much folder as it takes to tell two apart. */
+export function fileLabels(files: readonly string[]): string[] {
+  const named = files.map(path => ({ name: path.split(/[\\/]/).at(-1) ?? path, path }));
+  return named.map(file => tabLabel(file, named));
+}
+
 /** Short filenames stay readable; long shared prefixes fall back to numbered fragments. */
 export function pinnedTabLabels(labels: string[]): string[] {
   const stems = labels.map(label => label.replace(/\.(?:md|mdx|markdown|mdown|mkd)(?= · |$)/i, ""));

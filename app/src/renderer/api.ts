@@ -2,6 +2,7 @@ import type { HighlightState, GitChangesStatus } from "../shared/change-highligh
 import type { TabLayoutState } from "../shared/tab-layout.js";
 import { type RenderedHtml } from "../shared/render-tree.js";
 import type { DiskChange, DocumentId, PaneId, RevisionId, RequestId, Command, DocPayload, FlushResult, Settings, SaveResult } from "../shared/types.js";
+import type { DocumentEdit } from "../shared/document-edit.js";
 
 export interface Bridge {
   setChromeVisible(visible: boolean): void;
@@ -29,7 +30,7 @@ export interface Bridge {
   onTransition(cb: (busy: boolean) => void): void;
   perfMarker(documentId: DocumentId, marker: string): void;
   documentReady(documentId: DocumentId): void;
-  edit(text: string, documentId: DocumentId, revisionId: RevisionId): void;
+  edit(change: DocumentEdit, documentId: DocumentId, revisionId: RevisionId): Promise<boolean>;
   editing(documentId: DocumentId): void;
   acceptDisk(value: string | number, documentId: DocumentId, automatic?: boolean, revision?: RevisionId): Promise<boolean | RevisionId>;
   changes(documentId: DocumentId, revisionId: RevisionId): Promise<HighlightState>;
@@ -37,12 +38,15 @@ export interface Bridge {
   gitStatus(documentId: DocumentId): Promise<GitChangesStatus>;
   headChanges(documentId: DocumentId, enabled: boolean): Promise<GitChangesStatus>;
   onSettings(cb: (s: Settings) => void): void;
+  /** A line from the app, shown as a toast. Absent in test bridges. */
+  onNotice?(cb: (message: string) => void): void;
   onCommand(cb: (cmd: Command, documentId?: DocumentId) => void): void;
   onDiskChanged(cb: (change: DiskChange, documentId: DocumentId) => void): void;
+  onFollow(cb: (id: DocumentId, update: import("../shared/types.js").FollowUpdate) => void): void;
   onFlushRequest(cb: (id: RequestId, documentId: DocumentId) => void): void;
   onPrintDoc(cb: (doc: DocPayload, settings: Settings) => void): void;
   flushResponse(id: RequestId, result: FlushResult): void;
-  setDirty(dirty: boolean, documentId: DocumentId): void;
+  setDirty(dirty: boolean, documentId: DocumentId, revisionId: RevisionId): void;
   printReady(error?: string): void;
   mdxRanges(text: string | undefined, documentId: DocumentId, revisionId: RevisionId): Promise<import("../shared/render-core.js").MdxResult>;
   nextBlocks(stream: number, documentId: DocumentId): Promise<import("../shared/block-update.js").BlockUpdate>;
@@ -58,8 +62,9 @@ export interface Bridge {
   readImageStatus(url: string, documentId: DocumentId): Promise<"missing" | "blocked">;
   writeClipboard(text: string, html?: string): Promise<void>;
   pickImage(documentId: DocumentId): Promise<string | null>;
+  insertDroppedImage(file: File, documentId: DocumentId): Promise<string | null | undefined>;
   saveImage(bytes: Uint8Array, ext: string, documentId: DocumentId): Promise<string | null>;
-  prepareDragExport(text: string, documentId: DocumentId, revisionId: RevisionId, format: "html" | "pdf"): Promise<{ token: string; name: string; expiresAt: number }>;
+  prepareDragExport(text: string, documentId: DocumentId, revisionId: RevisionId, format: "html" | "pdf"): Promise<{ token: string; name: string; expiresAt: number } | null>;
   startDragExport(documentId: DocumentId, revisionId: RevisionId, token: string): void;
   exportPdf(text: string, documentId: DocumentId): Promise<void>;
   exportHtml(text: string, documentId: DocumentId): Promise<void>;
@@ -72,6 +77,8 @@ export interface Bridge {
   openPath(p: string, intent?: "read" | "edit", inPlace?: boolean, documentId?: DocumentId, logicalPath?: string): Promise<boolean>;
   openLink(href: string, intent?: "read" | "edit", newTab?: boolean, documentId?: DocumentId, keyboard?: boolean): Promise<boolean>;
   setSettings(patch: Partial<Settings>): Promise<void>;
+  /** Whether Markdown files already open here, or null when this copy cannot tell. Absent in test bridges. */
+  defaultAppStatus?(): Promise<boolean | null>;
   command(cmd: Command, documentId?: DocumentId): void;
   hide(): void;
   pathForFile(f: File): string;

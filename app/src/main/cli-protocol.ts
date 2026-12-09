@@ -5,11 +5,14 @@ import type { DocumentId, DocumentLocation } from "../shared/types.js";
 export const CLI_VERSION = 1;
 export const FRAME_CAP = 1024 * 1024;
 export const STDIN_CAP = 10 * 1024 * 1024;
+export const FOLLOW_CAP = 1024 * 1024;
+export const FOLLOW_CHUNK_CAP = 32 * 1024;
 export type Location = DocumentLocation;
 export type CliRequest = { id: string } & (
   | { command: "open"; path: string; location: Location; wait: boolean; create?: boolean }
   | { command: "open-many"; files: { path: string; location: Location; create: boolean }[]; wait: boolean }
   | { command: "stdin"; name: string; length: number; wait: boolean }
+  | { command: "follow"; name: string }
   | { command: "export"; path: string; output: string; format: "html" | "pdf"; overwrite: boolean }
 );
 export function localAbsolute(value: unknown, platform: NodeJS.Platform = process.platform): string {
@@ -47,8 +50,11 @@ export function parseCliRequest(input: unknown, secret: string, bytes: number, p
       if (!("path" in input) || !("wait" in input) || typeof input.wait !== "boolean") throw new Error("Invalid open request.");
       return { id, command: "open", ...openTarget(input), wait: input.wait };
     }
+    case "follow":
     case "stdin": {
-      if (!("name" in input) || typeof input.name !== "string" || !input.name.length || input.name.length > 255 || /[/\\\0\r\n]/.test(input.name) || !("length" in input) || typeof input.length !== "number" || !Number.isSafeInteger(input.length) || input.length < 0 || input.length > STDIN_CAP || !("wait" in input) || typeof input.wait !== "boolean") throw new Error("Invalid stdin request.");
+      if (!("name" in input) || typeof input.name !== "string" || !input.name.length || input.name.length > 255 || /[/\\\0\r\n]/.test(input.name)) throw new Error(input.command === "follow" ? "Invalid follow request." : "Invalid stdin request.");
+      if (input.command === "follow") return { id, command: "follow", name: input.name };
+      if (!("length" in input) || typeof input.length !== "number" || !Number.isSafeInteger(input.length) || input.length < 0 || input.length > STDIN_CAP || !("wait" in input) || typeof input.wait !== "boolean") throw new Error("Invalid stdin request.");
       return { id, command: "stdin", name: input.name, length: input.length, wait: input.wait };
     }
     case "export": {

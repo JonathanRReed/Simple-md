@@ -24,6 +24,7 @@ simplemd new-file.md
 simplemd COMMIT_EDITMSG
 simplemd -- -starts-with-a-dash.md
 simplemd --help
+simplemd --version
 ```
 
 On Windows, CLI and URL opens reject UNC network-share and device paths. Use a local drive path. Windows release installers target x64 only.
@@ -52,6 +53,18 @@ printf '# Draft\n' | simplemd --wait --stdin-name draft.md -
 ```
 
 A bare `-` reads stdin. Use `simplemd -- -` to open a file named `-`. It can also appear in a file batch after `--`. Stdin must be UTF-8 text and is capped at 10 MiB. The bytes travel over IPC, never argv. The app opens an unsaved document with no disk location. `--stdin-name` supplies its display name. A `.mdx` name selects inert MDX mode; other names use Markdown. The default is `stdin.md`. Saving requires choosing a destination. The suggestion keeps the display name’s extension and uses the folder of the document active when the draft was created, if available.
+
+## Follow stdin
+
+```sh
+your-command | simplemd --follow --stdin-name report.md -
+```
+
+SimpleMD opens a reading window and renders the output as it arrives. Scroll up to stay at your place. Return to the end to follow new output again.
+
+The command exits successfully at end of stream, when you close the live tab or window, or when you quit SimpleMD. Ctrl-C stops the command and leaves the text already received in the app. After the stream ends, choose Save to keep the draft. Until you save, the text stays in memory and is excluded from crash recovery.
+
+Each stream accepts up to 1 MiB of UTF-8 text. If a stream exceeds that limit, the command reports an error and SimpleMD keeps the accepted text. Use `--follow` with `-` and, optionally, `--stdin-name`.
 
 ## Wait for completion
 
@@ -93,11 +106,11 @@ Both formats use the shared export pipeline. PDF uses Electron's print pipeline 
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The app accepted the open, the waited document completed, or the export was written. |
+| 0 | The app accepted the open, the wait or follow session ended, or the export was written. |
 | 1 | An operational failure, such as a missing parent folder, rejected text, IPC failure, output conflict or Ctrl-C. |
 | 2 | Invalid arguments or options. |
 
-Errors go to stderr and distinguish missing files, directories, binary or invalid UTF-8 files, and permission failures. `--help` writes usage to stdout.
+Errors go to stderr and distinguish missing files, directories, binary or invalid UTF-8 files, and permission failures. `--help`, or no arguments at all, writes usage to stdout. `--version` writes the app version.
 
 ## URL scheme
 
@@ -106,7 +119,7 @@ simplemd://open?path=%2Fabsolute%2Ffile.md&line=42
 simplemd://open?path=%2Fabsolute%2Ffile.md&heading=my-heading
 ```
 
-Percent-encode the absolute path. `open` is the only action. The decoded path must exist, be a regular file, and have a supported Markdown, MDX or text extension. Unknown or duplicate parameters, relative paths, invalid lines and simultaneous line and heading parameters are rejected. URL opens cannot export, write, wait or change configuration. Windows registers `"SimpleMD.exe" -- "%1"`.
+Percent-encode the absolute path. `open` is the only action. The decoded path must exist, be a regular file, and end in `.md`, `.markdown`, `.mdown`, `.mkd` or `.mdx`. Web pages can fire a URL scheme, so it accepts fewer files than the command line. A rejected link shows a short notice. Unknown or duplicate parameters, relative paths, invalid lines and simultaneous line and heading parameters are rejected. URL opens cannot export, write, wait or change configuration. Windows registers `"SimpleMD.exe" -- "%1"`.
 
 [Raycast](../app/integrations/raycast/README.md) and [Alfred](../app/integrations/alfred/README.md) use scripts that call the CLI. No extension packages are included.
 

@@ -1,10 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DocumentRegistry } from "../src/main/document-registry";
 import { ENCODING_NOTICE, readDocument } from "../src/main/files";
 import { makeRevisionId } from "../src/shared/types";
+import { publishEdit } from "../src/renderer/edit-sync";
 
 const registries: DocumentRegistry[] = [];
 const dirs: string[] = [];
@@ -29,6 +30,60 @@ test("registry retains independent sessions and never reuses a removed identity"
   expect(docs.get(a.documentId)).toBeUndefined();
   expect(docs.get(b.documentId)).toBe(b);
   expect(docs.create(null, "C").documentId).not.toBe(a.documentId);
+});
+
+test("a missing edit requests the newest exact snapshot and a late edit cannot overwrite it", async () => {
+  const dir = await directory();
+  const file = path.join(dir, "mixed.md");
+  const original = "\uFEFF# A\r\n😀\rone\ntwo";
+  await fs.writeFile(file, original);
+  const doc = registry().create(file, original);
+  const r0 = makeRevisionId(0), r1 = makeRevisionId(1), r2 = makeRevisionId(2);
+  const first = { baseRevision: r0, baseLength: original.length, changes: [{ from: 4, to: 4, insert: "!" }] };
+  const expected = "\uFEFF# A!\r\n😀\rone\nTWo";
+  const missing = deferred<boolean>();
+  let latest = r1;
+  const delayed = publishEdit(async change => {
+    if (typeof change === "string") throw new Error("A stale sender attempted a reset");
+    return missing.promise;
+  }, "\uFEFF# A!\r\n😀\rone\ntwo", r0, first.changes, () => latest === r1);
+  latest = r2;
+  let snapshots = 0;
+  const accepted = await publishEdit(async change => {
+    if (typeof change === "string") {
+      snapshots++;
+      return doc.edit(change, r2);
+    }
+    expect(doc.editDelta(change, r2)).toBe(false);
+    expect(doc.text).toBe(original);
+    return false;
+  }, expected, r1, [{ from: expected.length - 3, to: expected.length - 1, insert: "TW" }], () => latest === r2);
+  missing.resolve(doc.editDelta(first, r1));
+  expect(await delayed).toBe(false);
+  expect(accepted).toBe(true);
+  expect(snapshots).toBe(1);
+  expect(doc.recoveryText).toBe(expected);
+  expect(doc.editDelta({ baseRevision: r2, baseLength: expected.length, changes: [{ from: 3, to: 6, insert: "" }, { from: 5, to: 7, insert: "" }] }, makeRevisionId(3))).toBe(false);
+  expect(doc.revisionId).toBe(r2);
+  expect(await doc.save(file, r2, false)).not.toBeNull();
+  expect(await fs.readFile(file)).toEqual(Buffer.from(expected));
+});
+
+test("a slow main is not given a second copy, and a delta built on other text is replaced whole", async () => {
+  const doc = registry().create(null, "old");
+  const r1 = makeRevisionId(1), r2 = makeRevisionId(2);
+  const reply = deferred<boolean>();
+  let sends = 0;
+  const slow = publishEdit(() => { sends++; return reply.promise; }, "older", doc.revisionId, [{ from: 3, to: 3, insert: "er" }], () => true);
+  await Bun.sleep(1100);
+  reply.resolve(true);
+  expect(await slow).toBe(true);
+  expect(sends).toBe(1);
+
+  expect(doc.edit("drifted", r1)).toBe(true);
+  expect(await publishEdit(async change => typeof change === "string" ? doc.edit(change, r2) : doc.editDelta(change, r2),
+    "older!", r1, [{ from: 5, to: 5, insert: "!" }], () => true)).toBe(true);
+  expect(doc.text).toBe("older!");
 });
 
 test("retired render paths are released after replacement, Save As, and Move", async () => {
@@ -258,4 +313,72 @@ test("a document edited after settlement explains why Rename cannot proceed", as
   expect(await fs.readFile(file, "utf8")).toBe("saved");
   expect(await fs.stat(target).catch(() => null)).toBeNull();
   expect(doc.text).toBe("new edit");
+});
+
+
+test("a large save can finish after the small-save deadline", async () => {
+  const deadlines = await import("../src/main/document-deadline");
+  const file = path.join(await directory(), "large.md");
+  const doc = registry().create(null, "");
+  const text = "é".repeat(512 * 1024);
+  doc.edit(text, makeRevisionId(1));
+  const abort = new AbortController();
+  const write = deferred<void>();
+  const pending = write.promise.then(() => doc.save(file, doc.revisionId, true, false, abort.signal));
+  const schedule = globalThis.setTimeout;
+  const back = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, delay?: number) =>
+    delay === 10_000 ? schedule(() => { callback(); write.resolve(); }, 0) : schedule(callback, delay)) as typeof setTimeout);
+  const save = deadlines.documentDeadline(pending, abort, deadlines.saveDeadlineMs(text));
+  back.mockRestore();
+  schedule(write.resolve, 5);
+  try {
+    expect((await save)?.path).toBe(file);
+    expect(await fs.readFile(file, "utf8")).toBe(text);
+  } finally { await pending.catch(() => {}); }
+});
+
+test("a stalled save keeps other documents usable and cannot publish after its deadline", async () => {
+  const { documentDeadline } = await import("../src/main/document-deadline");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "smd-save-timeout-"));
+  const slow = path.join(dir, "slow.md"), other = path.join(dir, "other.md");
+  const registry = new DocumentRegistry();
+  try {
+    await fs.writeFile(slow, "old");
+    const a = registry.create(slow, "old"), b = registry.create(null, "");
+    a.edit("latest", makeRevisionId(1));
+    b.edit("separate", makeRevisionId(1));
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const lstat = fs.lstat.bind(fs);
+    const hook = spyOn(fs, "lstat").mockImplementation(async (...args) => {
+      if (String(args[0]) === slow) await gate;
+      return lstat(...args);
+    });
+    const abort = new AbortController();
+    const pending = a.save(slow, a.revisionId, false, false, abort.signal);
+    try {
+      await expect(documentDeadline(pending, abort, 30)).rejects.toThrow("taking too long");
+      expect(a.text).toBe("latest");
+      expect((await b.save(other, b.revisionId, true))?.text).toBe("separate");
+      release();
+      await expect(pending).rejects.toThrow("taking too long");
+      expect(await fs.readFile(slow, "utf8")).toBe("old");
+    } finally { release(); hook.mockRestore(); }
+  } finally { registry.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test("a renderer crash between disk acceptance and reload preserves the original conflict", async () => {
+  const file = path.join(await directory(), "note.md");
+  await fs.writeFile(file, "saved");
+  const doc = registry().create(file, "saved");
+  const incoming = "external";
+  doc.edit("typed", makeRevisionId(1));
+  await fs.writeFile(file, incoming);
+  expect(await doc.acceptDisk(incoming, false, doc.revisionId)).toBe(true);
+  expect(doc.interruptReload()).toBe(true);
+  expect(doc.text).toBe("typed");
+  expect(doc.diskText).toBe("saved");
+  expect(doc.diskChange).toMatchObject({ kind: "text", text: incoming });
+  expect(await doc.save(file, doc.revisionId)).toBeNull();
+  expect(await fs.readFile(file, "utf8")).toBe(incoming);
 });

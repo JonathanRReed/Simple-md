@@ -1,8 +1,12 @@
+import { findMdxRanges } from "../src/shared/mdx-ranges";
 import { expect, test } from "bun:test";
 import { blockEdit, type BlockCommand } from "../src/renderer/block-commands";
 import { tableEdit } from "../src/renderer/table-source";
 import { applySourceChanges } from "../src/renderer/source-edit";
-const run = (text: string, cmd: BlockCommand, from = 0, to = text.length) => applySourceChanges(text, blockEdit(text, { from, to }, cmd, true).changes);
+const run = (text: string, cmd: BlockCommand, from = 0, to = text.length) => {
+  const ranges = findMdxRanges(text);
+  return applySourceChanges(text, blockEdit(text, { from, to }, cmd, { ranges, error: ranges.error }).changes);
+};
 for (const eol of ["\n", "\r\n"]) {
   const lines = (...parts: string[]) => parts.join(eol);
   test(`blank lines and continuation lines stay intact ${JSON.stringify(eol)}`, () => {
@@ -10,7 +14,7 @@ for (const eol of ["\n", "\r\n"]) {
       expect(run(lines("Alpha", "", "Beta", ""), cmd)).toBe(lines(marker + "Alpha", "", marker + "Beta", ""));
       expect(run(lines("- first", "  continued", "- second", ""), cmd)).toBe(lines(cmd === "quote" ? "> - first" : cmd === "bullet-list" ? "first" : marker + "first", "  continued", cmd === "quote" ? "> - second" : cmd === "bullet-list" ? "second" : marker + "second", ""));
     }
-    expect(run(lines("- first", "  continued", "- second", ""), "number-list")).toBe(lines("1. first", "  continued", "2. second", ""));
+    expect(run(lines("- first", "  continued", "- second", ""), "number-list")).toBe(lines("1. first", "   continued", "2. second", ""));
   });
   test(`fences stay in their container ${JSON.stringify(eol)}`, () => {
     for (const prefix of ["> ", "  ", ">   "]) {
@@ -66,8 +70,8 @@ for (const eol of ["\n", "\r\n"]) {
 }
 
 for (const eol of ["\n", "\r\n"]) test(`protected endpoints and YAML fences ${JSON.stringify(eol)}`, () => {
-  const text = ['---', 'title: x', '- [ ] metadata', '```', 'yaml', '```', '...', '', 'Body', '', '```', 'code', '```'].join(eol);
+  const text = ['---', 'title: x', '- [ ] metadata', '```', 'yaml', '```', '---', '', 'Body', '', '```', 'code', '```'].join(eol);
   expect(run(text, 'toggle-task')).toBe(text);
-  expect(run(text, 'code-block', text.indexOf('```'), text.indexOf('...') - eol.length)).toBe(text);
+  expect(run(text, 'code-block', text.indexOf('```'), text.lastIndexOf('---') - eol.length)).toBe(text);
   expect(run(text, 'footnote', text.indexOf('Body'), text.indexOf('code') + 2)).toBe(text);
 });

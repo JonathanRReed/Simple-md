@@ -12,13 +12,14 @@ import { perfMark } from "./perf.js";
 import path from "node:path";
 import { invalidateUrlContext } from "./document-urls.js";
 import { parentPort } from "node:worker_threads";
-import { releaseDocument, renderFragment, type RenderedBlocks } from "./markdown.js";
+import { releaseDocument, renderBlocks, renderFragment, type RenderedBlocks } from "./markdown.js";
 
 export type RenderCommand =
   | { kind: "counts"; documentId: number; revision: number; text: string; selection?: SourceSelection; mdx: boolean; selectedText?: string }
   | { kind: "changes"; before: string; text: string; filePath: string | null; baselineKey: string }
   // `generation` names the reply the sender last applied. Without it, `known` lists the blocks it holds.
   | { kind: "blocks"; text: string; filePath: string | null; mdx?: boolean; refreshUrls?: boolean; generation?: number; known?: { key: string; fingerprint?: string }[] }
+  | { kind: "follow-blocks"; text: string; mdx: boolean }
   | { kind: "fragment"; text: string; baseDir: string | undefined }
   | { kind: "mdx-ranges"; text: string }
   | { kind: "stream-start"; text: string; filePath: string | null }
@@ -88,6 +89,11 @@ port.on("message", async (request: RenderRequest) => {
         const synced = request.generation !== undefined && request.generation === incremental.generation;
         incremental.generation = ++generations;
         response = { id: request.id, kind: "blocks-delta", generation: incremental.generation, value: synced ? delta : request.known ? resyncDelta(request.known, result) : { ...resyncDelta([], result), reset: true } };
+        break;
+      }
+      case "follow-blocks": {
+        // A note rendered between stdin chunks must not change the stream's block keys.
+        response = { id: request.id, kind: "blocks", value: await renderBlocks(request.text, null, true, request.mdx) };
         break;
       }
       case "fragment":

@@ -75,6 +75,20 @@ describe("persistent Node render worker", () => {
     `);
   });
 
+  test("a file render does not replace unchanged blocks in an ongoing stdin stream", async () => {
+    await nodeCheck(`
+      const client = new RenderClient();
+      try {
+        await client.renderFollowBlocks('', false);
+        const text = '# Follow this plan\\n\\nFirst step.\\n\\n';
+        const before = await client.renderFollowBlocks(text, false);
+        await client.renderBlocks('# An open file', '/tmp/open-file.md');
+        const after = await client.renderFollowBlocks(text + 'Second step.', false);
+        assert.deepEqual(after.blocks.slice(0, before.blocks.length), before.blocks);
+      } finally { await client.dispose(); }
+    `);
+  });
+
   test("renders full documents and fragments without blocking the parent event loop", async () => {
     await nodeCheck(`
       const client = new RenderClient();
@@ -126,6 +140,39 @@ describe("persistent Node render worker", () => {
         const full = await client.renderBlocks(source, '/tmp/stream.md');
         assert.deepEqual(blocks.map(b => b.html), full.blocks.map(b => b.html));
         assert.ok(blocks.at(-1).html.includes('shiki'));
+      } finally { await client.dispose(); }
+    `);
+  }, 20_000);
+
+  for (const [name, opening] of [
+    ["heading", "# Opening\n\n- First item\n- Second item"],
+    ["frontmatter", "\uFEFF---\r\ntitle: Opening\r\n---\r\n\r\nOpening paragraph."],
+    ["long-frontmatter", `---\ndescription: ${"x".repeat(10_000)}\n---\n\nOpening paragraph.`],
+    ["paragraph", "Opening paragraph."],
+    ["list", "- Opening\n- Second item"],
+    ["setext", "Opening\n======="],
+    ["reference", "# [Opening][destination]"],
+  ]) test(`streams a screen of blocks for a large file starting with ${name}`, async () => {
+    await nodeCheck(`
+      const client = new RenderClient();
+      try {
+        const screen = Array.from({ length: 18 }, (_, i) => 'Visible paragraph ' + i + '. [Jump](#later)\\n\\n').join('');
+        const tail = ('## Later\\n\\n' + 'Long paragraph. '.repeat(80) + '\\n\\n').repeat(250);
+        const source = ${JSON.stringify(opening)} + '\\n\\n' + screen + tail + '[destination]: https://example.test\\n';
+        const file = '/tmp/opening-${name}.md';
+        const first = await client.startBlocks(source, file);
+        assert.ok(first.blocks.some(block => block.html.includes('Visible paragraph 17.')), 'initial render should fill the screen');
+        assert.ok(first.blocks.at(-1).sourceRange[1] < 80, 'initial render should contain only a prefix');
+        const replacement = await client.nextBlocks(first.stream);
+        assert.equal(replacement.kind, 'replace');
+        const blocks = replacement.blocks;
+        for (;;) {
+          const update = await client.nextBlocks(first.stream);
+          if (update.kind === 'done') { assert.equal(update.complete, true); break; }
+          assert.equal(update.kind, 'append');
+          blocks.push(...update.blocks);
+        }
+        assert.deepEqual(blocks, (await client.renderBlocks(source, file)).blocks);
       } finally { await client.dispose(); }
     `);
   }, 20_000);

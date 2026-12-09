@@ -1,12 +1,12 @@
 import { type EditorState, StateField } from "@codemirror/state";
-import { isFrontmatterFence } from "../shared/frontmatter-fence.js";
+import { frontmatterClose, isFrontmatterFence } from "../shared/frontmatter-fence.js";
 
 /**
  * The one place the editor decides where a document's leading YAML block ends.
  * Live preview, the muted metadata lines, folding, the outline, paste classification and reference
  * definitions all read it, so they agree for a block of any length.
  *
- * The block opens with a dash fence on line 1 and closes at the next dash fence from line 3 on.
+ * The block opens with a dash fence on line 1 and closes at the next closing fence from line 3 on.
  * Positions are editor positions. The byte order mark and original line endings do not move the boundary.
  */
 interface Metadata {
@@ -18,12 +18,10 @@ interface Metadata {
 const NONE: Metadata = { end: 0, open: false };
 
 function scan(doc: EditorState["doc"]): Metadata {
-  if (!isFrontmatterFence(doc.line(1).text)) return NONE;
-  for (let n = 3; n <= doc.lines; n++) {
-    const line = doc.line(n);
-    if (isFrontmatterFence(line.text)) return { end: n < doc.lines ? line.to + 1 : line.to, open: false };
-  }
-  return { end: 0, open: true };
+  const close = frontmatterClose(doc.iterLines());
+  if (typeof close !== "number") return close === "unclosed" ? { end: 0, open: true } : NONE;
+  const line = doc.line(close + 1);
+  return { end: close + 1 < doc.lines ? line.to + 1 : line.to, open: false };
 }
 
 /** Kept current without reading the document again on ordinary keystrokes. */

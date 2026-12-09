@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { DocumentQueue, openPreparedDocument, settleDocument } from "../src/main/lifecycle";
+import { expect, spyOn, test } from "bun:test";
+import { DocumentQueue, openPreparedDocument, prepareQuit, settleDocument } from "../src/main/lifecycle";
 import { makeDocumentId, makeRevisionId, type FlushResult } from "../src/shared/types";
 
 function actions(flushes: (FlushResult | null)[]) {
@@ -99,6 +99,47 @@ test("menu quit preserves the document on failed settle and waits for cleanup be
   expect(events).toEqual(["cleanup", "worker stopped", "exit"]);
 });
 
+test("a locked recovery draft is reported and quit still finishes", async () => {
+  const error = Object.assign(new Error("Recovery draft is locked"), { code: "EPERM" });
+  const events: unknown[] = [];
+  await prepareQuit({
+    pendingExports: new Set(),
+    closeRecovery: async () => { throw error; },
+    disposeExports: async () => {}, closeWaiters() {}, transport: () => undefined,
+    disposeRenderer: async () => { events.push("renderer stopped"); },
+    finish: () => { events.push("finished"); }, report: error => events.push(error),
+  });
+  expect(events).toEqual([error, "renderer stopped", "finished"]);
+});
+
+for (const hung of [false, true]) test(hung ? "quit has a deadline for a hung export" : "quit keeps the renderer running until exports finish", async () => {
+  const exportJob = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const actions = {
+    pendingExports: new Set([exportJob.promise]),
+    closeRecovery: async () => {}, disposeExports: async () => {}, closeWaiters() {}, transport: () => undefined,
+    disposeRenderer: async () => { events.push("renderer stopped"); }, finish() {},
+    report: (error: unknown) => events.push((error as Error).message),
+  };
+  if (hung) {
+    const schedule = globalThis.setTimeout;
+    const timer = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void) => schedule(callback, 0)) as typeof setTimeout);
+    try {
+      await prepareQuit(actions);
+      expect(events).toEqual(["An export or print job did not finish before quit.", "renderer stopped"]);
+    } finally { timer.mockRestore(); }
+  } else {
+    const quit = prepareQuit(actions);
+    try {
+      await Bun.sleep(0);
+      expect(events).toEqual([]);
+      exportJob.resolve();
+      await quit;
+      expect(events).toEqual(["renderer stopped"]);
+    } finally { exportJob.resolve(); await quit; }
+  }
+});
+
 test("the delayed disk acknowledgement conflict preserves real B bytes and local C on close and navigation", async () => {
   const fs = await import("node:fs/promises");
   const os = await import("node:os");
@@ -183,4 +224,22 @@ test("Share and Move name the action and offer only Save and Cancel", async () =
   expect(saveChangesPrompt("note.md", "move")).toMatchObject({ message: "Save “note.md” before moving?", buttons: ["Save", "Cancel"], cancelId: 1 });
   expect(saveChangesPrompt("note.md", "share")).toMatchObject({ message: "Save “note.md” before sharing?", buttons: ["Save", "Cancel"], cancelId: 1 });
   expect(saveChangesPrompt("note.md").buttons).toEqual(["Save", "Don't Save", "Cancel"]);
+});
+
+test("close reveals a conflict and accepts an explicit disk choice", async () => {
+  let asked = false;
+  const a = {
+    ...actions([{ ...dirty, conflict: true }, { ...dirty, conflict: true }]),
+    resolveConflict: async () => { asked = true; return "disk" as const; },
+  };
+  expect(await settleDocument(a)).toBe(true);
+  expect(asked).toBe(true);
+});
+
+test("close skips the save prompt for an untouched unavailable file", async () => {
+  const a = {
+    ...actions([{ ...dirty, dirty: false, conflict: true, unavailable: true }]),
+    resolveUnavailable: async () => { throw new Error("Unexpected prompt"); },
+  };
+  expect(await settleDocument(a)).toBe(true);
 });

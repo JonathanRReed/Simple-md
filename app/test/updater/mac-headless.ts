@@ -41,7 +41,7 @@ try {
   if (native.listenerCount("before-quit-for-update") !== 0) throw new Error("Cleanup failure left a native quit observer armed");
   native.emit("before-quit-for-update");
   if (calls.includes("Squirrel")) throw new Error("Cleanup failure armed Squirrel");
-  if (!notices.some(message => message.includes("cleanup failed"))) throw new Error("Cleanup failure was not reported");
+  if (!notices.some(message => message.startsWith("Couldn’t install the update."))) throw new Error("Cleanup failure was not reported");
   await controller.check(true);
   if (checks !== 2) throw new Error("Check for Updates was stuck");
   staged = () => { queueMicrotask(() => native.emit("update-downloaded")); };

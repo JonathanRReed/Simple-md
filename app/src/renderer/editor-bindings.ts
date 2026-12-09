@@ -1,4 +1,6 @@
-import { defaultKeymap, isolateHistory } from "@codemirror/commands";
+import { searchKeymap } from "@codemirror/search";
+import { closeBracketsKeymap } from "@codemirror/autocomplete";
+import { defaultKeymap, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
 import { deleteMarkupBackward, insertNewlineContinueMarkupCommand } from "@codemirror/lang-markdown";
 import { syntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState, Prec, type Transaction, type TransactionSpec } from "@codemirror/state";
@@ -11,6 +13,12 @@ import type { SyntaxNode } from "@lezer/common";
 // Indentation remains on Tab/Shift-Tab and Mod-Alt-\; line movement remains Alt-Up/Down.
 const appKeys = new Set(["Mod-i", "Mod-[", "Mod-]", "Shift-Mod-\\", "Mod-Alt-ArrowUp", "Mod-Alt-ArrowDown"]);
 export const writingDefaultKeymap = defaultKeymap.filter(binding => !appKeys.has(binding.key ?? "") && !appKeys.has(binding.mac ?? "")).map(binding => binding.key === "Alt-ArrowLeft" || binding.key === "Alt-ArrowRight" ? { ...binding, key: undefined } : binding);
+
+const menuSearchKeys = new Set(["Mod-f", "Mod-g", "Mod-Shift-g", "Mod-Alt-g"]);
+export const writingKeymap = [
+  ...closeBracketsKeymap, ...writingDefaultKeymap, ...historyKeymap,
+  ...searchKeymap.filter(binding => !menuSearchKeys.has(binding.key ?? "")), indentWithTab,
+];
 
 /** Enter leaves a list from any empty item, including the second item of a two-item list. */
 export const markdownEditingKeymap = Prec.high(keymap.of([

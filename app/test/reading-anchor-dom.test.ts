@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import path from "node:path";
 import { renderBlocks } from "../src/main/markdown";
 import { IncrementalBlocks } from "../src/main/incremental-blocks";
+import { calculateBlockChanges } from "../src/main/block-changes";
 import { runDom } from "./dom-runner";
 
 test("a reload holds the passage being read, and Next Change shows the changed list item", async () => {
@@ -22,10 +23,14 @@ test("a reload holds the passage being read, and Next Change shows the changed l
   incremental.seed(versions.original, rendered.original!.rendered);
   const moved = swapped.join("\n\n") + "\n";
   rendered.swapped = { text: moved, rendered: (await incremental.render(moved, file)).result };
+  const text = "Keep the **nightly** build. Remove this step. Ship on Friday.\r\n";
+  const changedText = "Keep the **weekly** build. Ship on Monday.\r\n";
   expect(await runDom(path.join(import.meta.dir, "renderer/reading-anchor.ts"), {
     html: await Bun.file(path.join(import.meta.dir, "../src/renderer/index.html")).text(),
     css: await Bun.file(path.join(import.meta.dir, "../src/renderer/style.css")).text(),
     versions: rendered,
     list: { text: list, changed, rendered: await renderBlocks(list, file), updated: await renderBlocks(changed, file), line: 1 },
-  })).toEqual({ heldAboveInsert: true, heldBySurvivor: true, topStays: true, fullRewriteKeepsOffset: true, followedSwappedPassage: true, nextChangeItem: true, focusKept: true });
+    words: { text, changed: changedText, rendered: await renderBlocks(text, file), updated: await renderBlocks(changedText, file),
+      changes: await calculateBlockChanges(text, changedText, file) },
+  }, { focus: true })).toEqual({ heldAboveInsert: true, heldBySurvivor: true, topStays: true, fullRewriteKeepsOffset: true, followedSwappedPassage: true, nextChangeItem: true, focusKept: true, readWords: true, editorWords: true });
 }, 120_000);

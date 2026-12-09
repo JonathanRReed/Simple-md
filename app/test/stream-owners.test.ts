@@ -101,7 +101,7 @@ test("a prepared stream that no document took is abandoned, and a replaced one c
 test("main names the sending window, the document and its revision for every stream call", () => {
   const main = fs.readFileSync(path.resolve(import.meta.dir, "../src/main/main.ts"), "utf8");
   // The wrappers main imports require an owner, so the type check covers each call. These are the values it passes.
-  expect(main).toContain("const owner = () => ({ sender: host.win.webContents.id, documentId: doc.documentId, revisionId: doc.revisionId });");
+  expect(main).toMatch(/const sender = host\.win\.webContents\.id;\s*const owner = \(\) => \(\{ sender, documentId: doc\.documentId, revisionId: doc\.revisionId \}\);/);
   expect(main).toContain("return nextBlocks(stream, { sender: context().win.webContents.id, documentId: doc.documentId, revisionId: doc.revisionId });");
   expect(main.match(/startBlocks\(text, file, owner[,)]/g)).toHaveLength(2);
   expect(main.match(/startBlocks\(/g)).toHaveLength(2);
@@ -110,6 +110,9 @@ test("main names the sending window, the document and its revision for every str
   expect(main).toContain("return renderFromDisk(file, read.text, intent, () => undefined, read.stat);");
   expect(main).toContain("if (rendered && (rendered.stream === undefined || adoptStream(rendered.stream, owner()))) return rendered;");
   // A document that leaves the registry or moves to another window loses its stream.
-  expect(main).toContain("new DocumentRegistry(id => { cliWaiters.closed(id); releaseStream(id); releaseDocumentDelta(id); }, releaseRender)");
+  const removal = main.match(/new DocumentRegistry\(id => \{([\s\S]*?)\}, releaseRender\)/)?.[1];
+  expect(removal).toContain("cliWaiters.closed(id);");
+  expect(removal).toContain("releaseStream(id);");
+  expect(removal).toContain("releaseDocumentDelta(id);");
   expect(main).toMatch(/origin\.layout\.remove\(doc\.documentId\);\r?\n\s*releaseStream\(doc\.documentId\);/);
 });

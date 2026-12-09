@@ -29,7 +29,6 @@ export async function runBatch(input: { html: string; css: string; reduced: bool
     for (const node of element.querySelectorAll<HTMLElement>("[id]")) node.dataset.element = node.id;
     const article = element.querySelector<HTMLElement>(".prose")!; article.hidden = false;
     article.innerHTML = '<h1>A quieter page</h1><p>Read and write without losing your place.</p>' + '<h2>Notes</h2><p>Keep the document still while the window controls move.</p>'.repeat(12);
-    element.querySelector<HTMLElement>('[data-element="empty"]')!.hidden = true;
     element.querySelector<HTMLElement>('[data-element="edit"]')!.hidden = true;
     element.querySelector<HTMLElement>('[data-element="modes"]')!.hidden = false;
     element.querySelector<HTMLElement>('[data-element="name"]')!.textContent = id === "1" ? "Reading.md" : "Notes.md";
@@ -105,13 +104,18 @@ export async function runBatch(input: { html: string; css: string; reduced: bool
   closeOverlays();
   assert(document.querySelector<HTMLElement>("#picker")!.hidden, "Panel close waited for animation");
   await settle();
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "p" }));
+  openPicker("Commands", [{ label: "Read", run() {} }], () => {});
+  assert(!document.querySelector(".picker-card.chrome-motion"), "A palette opened by keyboard animated in");
+  closeOverlays(); await settle();
+  document.dispatchEvent(new PointerEvent("pointerdown"));
   configure({ uiMotion: "off" }); bar.render([row(1, true), row(2), row(3)]);
   assert(document.getAnimations().length === 0, "Off allowed a new animation");
   assert(getComputedStyle(strip.querySelector(".tab-close")!).transitionDuration === "0s", "Off retained CSS motion");
-  assert(getComputedStyle(document.querySelector("#sidebar-search-input")!, "::placeholder").color === "rgb(184, 184, 184)", "Dark search placeholder lost its contrast");
+  // color-mix() computes to color(srgb r g b) with channels from 0 to 1.
   const luminance = (color: string) => {
     const rgb = color.match(/[\d.]+/g)!.slice(0, 3).map(channel => {
-      const value = Number(channel) / 255; return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      const value = Number(channel) / (color.startsWith("color(") ? 1 : 255); return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
     });
     return rgb[0]! * 0.2126 + rgb[1]! * 0.7152 + rgb[2]! * 0.0722;
   };

@@ -42,11 +42,13 @@ export interface Settings extends UserSettings {
   typeface: Typeface;
   recents: string[];
   pinnedPaths: string[];
+  /** The empty window's offer to open Markdown files was hidden. It stays hidden. */
+  defaultAppOfferDismissed: boolean;
   bounds?: { x: number; y: number; width: number; height: number };
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  ...configDefaults, zenMode: false, zoom: 1, width: "normal", typeface: "serif", recents: [], pinnedPaths: [],
+  ...configDefaults, zenMode: false, zoom: 1, width: "normal", typeface: "serif", recents: [], pinnedPaths: [], defaultAppOfferDismissed: false,
 };
 
 export const ZOOM_MIN = 0.7;
@@ -83,6 +85,16 @@ export interface DocPayload {
   /** file: URL of the document's folder with a trailing slash, for resolving relative images. */
   baseUrl: string | null;
 }
+
+export interface FollowUpdate {
+  revisionId: RevisionId;
+  text: string;
+  done: boolean;
+  blocks?: RenderedBlock[];
+  mdx?: DocPayload["mdx"];
+}
+
+export const FOLLOW_NOTICE = "Reading stdin";
 
 export const ENCODING_NOTICE = "Not a UTF-8 text file. Read only.";
 

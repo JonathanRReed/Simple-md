@@ -4,9 +4,9 @@ import { watchWindowTheme } from "../src/main/window-theme";
 test("closed windows release their theme listeners while other windows still update", () => {
   const theme = new EventEmitter(); const a = new EventEmitter(); const b = new EventEmitter();
   let updates = 0;
-  const window = (events: EventEmitter) => Object.assign(events, { isDestroyed: () => false, setTitleBarOverlay: () => { updates++; } });
-  const colors = () => ({ color: "black", symbolColor: "white", height: 38 });
-  watchWindowTheme(theme, window(a), colors); watchWindowTheme(theme, window(b), colors);
+  const window = (events: EventEmitter) => Object.assign(events, { isDestroyed: () => false });
+  const paint = () => { updates++; };
+  watchWindowTheme(theme, window(a), paint); watchWindowTheme(theme, window(b), paint);
   expect(theme.listenerCount("updated")).toBe(2);
   a.emit("closed"); expect(theme.listenerCount("updated")).toBe(1);
   theme.emit("updated"); expect(updates).toBe(1);

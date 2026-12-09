@@ -5,18 +5,8 @@ import path from "node:path";
 import { perfMark } from "./perf.js";
 import { urlContext } from "./document-urls.js";
 import type { Token } from "markdown-it";
-import { createRenderCore } from "../shared/render-core.js";
+import { createRenderCore, highlightLanguage } from "../shared/render-core.js";
 import type { HighlighterCore } from "shiki/core";
-
-const resolveLang = (info: string) => {
-  const raw = info.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
-  return LANGUAGE_ALIASES[raw] ?? raw;
-};
-
-
-
-const MAX_HIGHLIGHT_CHARS = 100_000;
-const LANGUAGE_ALIASES: Record<string, string> = { gitignore: "ini" };
 
 let highlighterPromise: Promise<HighlighterCore> | undefined;
 let highlighter: HighlighterCore | undefined;
@@ -36,22 +26,19 @@ function getHighlighter(): Promise<HighlighterCore> {
   return highlighterPromise;
 }
 
-async function prepareHighlighting(tokens: Token[]): Promise<void> {
-  const wanted = new Set(tokens
-    .filter((token) => token.type === "fence" && token.content.length <= MAX_HIGHLIGHT_CHARS)
-    .map((token) => resolveLang(token.info))
-    .filter((lang) => lang && lang !== "mermaid"));
-  if (!wanted.size) return;
-  const { bundledLanguages } = await import("shiki/langs");
-  const loaders = new Map(Object.entries(bundledLanguages));
-  const supported = [...wanted].flatMap((lang) => {
-    const load = loaders.get(lang);
-    return load ? [{ lang, load }] : [];
-  });
-  if (!supported.length) return;
+type LanguageLoader = (typeof import("shiki/langs").bundledLanguages)[keyof typeof import("shiki/langs").bundledLanguages];
+let languageLoaders: Promise<Map<string, LanguageLoader>> | undefined;
+
+async function prepareHighlighting(tokens: Token[]): Promise<ReadonlySet<string>> {
+  const wanted = new Set(tokens.map(highlightLanguage).filter(Boolean));
+  if (!wanted.size) return wanted;
+  const loaders = await (languageLoaders ??= import("shiki/langs").then(({ bundledLanguages }) => new Map(Object.entries(bundledLanguages))));
+  const supported = new Set([...wanted].filter(lang => loaders.has(lang)));
+  if (!supported.size) return supported;
   const h = await getHighlighter();
-  const missing = supported.filter(({ lang }) => !h.getLoadedLanguages().includes(lang));
-  if (missing.length) await h.loadLanguage(...missing.map(({ load }) => load()));
+  const missing = [...supported].filter(lang => !h.getLoadedLanguages().includes(lang));
+  if (missing.length) await h.loadLanguage(...missing.map(lang => loaders.get(lang)!()));
+  return supported;
 }
 
 // A file watcher re-renders the same document on every save; most fences are unchanged.
@@ -88,7 +75,7 @@ export const createWorkerRenderCore = () => createRenderCore({
   byteLength: Buffer.byteLength,
 });
 const core = createWorkerRenderCore();
-export const { renderBlocks, renderBlockBatches, renderMarkdown, renderFragment, releaseDocument } = core;
+export const { renderBlocks, renderBlockBatches, renderStream, renderMarkdown, renderFragment, releaseDocument } = core;
 /** Deterministic work counts for the shared worker core. Tests and the bench read them. */
 export const renderWork = () => ({ ...core.work, fencesHighlighted });
 export type { RenderedBlocks, RenderedDoc, RenderedBlock } from "../shared/render-core.js";

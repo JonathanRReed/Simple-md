@@ -1,0 +1,17 @@
+{
+  "revision": "d34f8f631b4b0b4dda021288da2807688259fdd1",
+  "measured": {
+    "editBytes": 100001,
+    "changedText": "A blue marker.",
+    "styleDrift": [
+      57,
+      18,
+      33
+    ],
+    "priorReferencesRead": 3980000,
+    "codeParses": 2,
+    "diagramParses": 2,
+    "referencePrefixBlocks": 0,
+    "fontBytes": 1076572
+  }
+}

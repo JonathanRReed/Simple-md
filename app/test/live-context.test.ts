@@ -4,7 +4,7 @@ import { ensureSyntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { createRenderCore } from "../src/shared/render-core";
 import { referenceContext } from "../src/renderer/reference-context";
-import { cellSourceOffset, moveCell } from "../src/renderer/tables";
+import { cellSourceOffset, moveCell, tableFragment } from "../src/renderer/tables";
 import type { EditorView } from "@codemirror/view";
 
 const source = '![Logo][logo]\n\n| Link |\n| --- |\n| [Site][site] |\n\n[logo]: ./logo.png\n  "Logo title"\n[site]: https://example.com\n\nEnd';
@@ -30,11 +30,18 @@ test("table Tab never changes a read-only buffer", () => {
   expect(dispatched).toBe(false);
 });
 test("table cell clicks map header and body columns, skipping the delimiter row", () => {
-  for (const text of ['| A | B |\n| --- | --- |\n| one \\| more | two |', 'A | B\n--- | ---\none | two']) {
+  for (const text of ['| A | B |\n| --- | --- |\n| one \\| more | two |', 'A | B\n--- | ---\none | two', '| A | B |\n> | --- | --- |\n> | one | two |', '| A | B |\n  | --- | --- |\n  | one | two |']) {
     expect(text.slice(cellSourceOffset(text, 0, 1))).toStartWith("B");
     expect(text.slice(cellSourceOffset(text, 1, 0))).toStartWith("one");
     expect(text.slice(cellSourceOffset(text, 1, 1))).toStartWith("two");
   }
+});
+
+test("a Live table renders its rows without container prefixes", async () => {
+  const source = "| A | B |\n> | --- | --- |\n> | one | two |";
+  const rendered = await createRenderCore().renderFragment(tableFragment(source), undefined);
+  expect(rendered.html).toContain("<td>two</td>");
+  expect(source.slice(cellSourceOffset(source, 1, 1))).toStartWith("two");
 });
 
 test("reference definitions inside containers keep their destinations and multiline titles", async () => {

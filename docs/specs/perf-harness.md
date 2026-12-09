@@ -8,6 +8,14 @@ Milestone 0. Extend the existing driver (`app/src/main/driver.ts`), `app/test/pe
 
 The receipt records: revision, dirty patch hash, lockfile hash, dist and ASAR hashes, Electron and Node versions, host model, macOS build, power source, thermal state, display refresh rate, load average, the cache state of each run, every sample, and every failure.
 
+Run `bun scripts/perf-scorecard.ts --check` from `app/` for the headless scorecard and stream checks. The script compares operation counts with the recorded main revision. It reports the source payload size of a single ASCII edit, the marked line in a sample rewrite, distinct CSS values, block references read during appends, stream parses, and KaTeX font bytes. Measure desktop timing and chrome contrast in the app. Crash recovery, release installation and the audit count need their own checks.
+
+### Open CPU receipts
+
+On macOS, the gate samples the app process tree at the resident open barrier and when the parent receives first-readable. Cold samples start at process launch. The receipt includes CPU milliseconds and, on Apple Silicon when the kernel supplies them, retired instructions. Processes that disappear between resident samples invalidate the CPU measurement. The cold sample includes the processes still alive at first-readable. The Rust CLI runs outside the app tree. Work between the marker and its receipt can enter the sample.
+
+Each open state and fixture has wall, CPU and instruction p95 and coefficient of variation. After a matched full-sample run, pass `--cpu-baseline=/path/to/receipt.json` to add relative CPU gates. A candidate may use up to 3% more work at p95. The gate uses retired instructions when both receipts have complete counters. It uses CPU time when instruction counters are unavailable. Wall thresholds still apply. Compare the same host, runtime, fixtures, switches and cache states. Older receipts without CPU data need a new baseline.
+
 ## Fixtures
 
 Commit fixtures with their source digests: small README, medium (about 90 KB), huge (about 2 MB), 20 MB ceiling, math-heavy, diagram-heavy, many code fences, long lines, Unicode and astral characters, CRLF, mixed line endings, BOM, and MDX (copied from a blog post with permission).
@@ -34,7 +42,7 @@ Time from a monotonic clock started outside Electron. Record:
 - read and hash
 - worker queue, parse, highlight and serialize
 - renderer receive and mount
-- **first readable**: a named driver marker that does not wait for highlighting or diagrams
+- **first readable** requires document text in the viewport after two animation frames. Highlighting and diagrams can finish later. Empty notes still report document ready.
 - fully highlighted
 - diagrams ready
 - ready for input
@@ -53,7 +61,7 @@ A wrong-file or failed render fails the run. Screenshots and text assertions hap
 | Memory, five medium tabs | `(fiveTabMB - oneDocMB) / 4 <= 25` MB per extra document, using the same settling rule as one-document memory. |
 | Memory, one document, settled | max(stable window median, final total) of physical footprint summed over every app process < 200 MB (decimal). Summed RSS is recorded beside it but is not a gate. Windows uses private working set. |
 
-Memory uses the medium fixture in Live mode. After five seconds, record 30 observations at one-second intervals. Gate the most recent five consecutive observations in which the process IDs stay fixed and each process spans at most 2 MB. The window must end within the last five observations and have the same process ID set as the final observation. Gate the maximum of its median total and the final total. If no such window exists, the gate fails. Apply the same rule to five medium tabs and require `(fiveTabMB - oneDocMB) / 4 <= 25` MB per extra document. Keep every observation in the receipt, including transient GPU allocations. Do not force garbage collection or choose the lowest samples.
+Memory uses the medium fixture in Live mode. After five seconds, record 30 observations at one-second intervals. Gate the most recent five consecutive observations in which the process IDs stay fixed and each process spans at most 2 MB. The window must end within the last five observations and have the same process ID set as the final observation. Gate the maximum of its median total and the final total. The driver allows 120 seconds for the complete memory run. If the gate cannot settle, the receipt keeps the last observed footprint and reports missing samples, process churn or memory movement. The gate requires a complete set of samples and a stable window. Apply the same rule to five medium tabs and require `(fiveTabMB - oneDocMB) / 4 <= 25` MB per extra document. Keep every observation in the receipt, including transient GPU allocations. Do not force garbage collection or choose the lowest samples.
 
 Typing runs also cover burst input, selection movement, backspace, undo, paste and IME composition, and they verify the final saved bytes.
 

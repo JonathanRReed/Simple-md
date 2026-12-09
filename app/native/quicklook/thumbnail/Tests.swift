@@ -39,6 +39,13 @@ struct ThumbnailTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
+        precondition((try? ThumbnailCard.read(URL(fileURLWithPath: "/dev/null"))) == nil)
+        let fifo = directory.appendingPathComponent("unsupported.md")
+        precondition(mkfifo(fifo.path, 0o600) == 0)
+        let deadline = DispatchWorkItem { fatalError("Thumbnail reader blocked on a named pipe") }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2, execute: deadline)
+        precondition((try? ThumbnailCard.read(fifo)) == nil)
+        deadline.cancel()
         let url = directory.appendingPathComponent("large.md")
         try Data((String(repeating: "x", count: ThumbnailCard.byteLimit) + "\n# Must not read").utf8).write(to: url)
         let large = try ThumbnailCard.read(url)

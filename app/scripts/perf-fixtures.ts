@@ -5,8 +5,7 @@ import path from "node:path";
 export const sha256 = (value: string | Buffer): string => createHash("sha256").update(value).digest("hex");
 const directory = path.resolve(import.meta.dirname, "../test/fixtures/perf");
 const paragraph = "A deterministic paragraph with **bold**, `code`, and a [local anchor](#perf-medium). " + "readable text ".repeat(280) + "\n\n";
-function sized(title: string, bytes: number): string {
-  const prefix = `# ${title}\n\n`;
+function sized(prefix: string, bytes: number): string {
   const body = paragraph.repeat(Math.ceil(bytes / paragraph.length));
   return (prefix + body).slice(0, bytes - 1) + "\n";
 }
@@ -23,10 +22,12 @@ const small = "# Perf README\n\nA small synthetic README for the local performan
 export function perfFixtures(): Record<string, string> {
   return {
     "small.md": small,
-    "medium.md": sized("Perf medium", 90_000),
-    "huge.md": sized("Perf huge", 2_000_000),
-    "ceiling.md": sized("Perf ceiling", 20_000_000),
-    "typing-100k.md": sized("Perf typing", 100_000),
+    "medium.md": sized("# Perf medium\n\n", 90_000),
+    "huge.md": sized("# Perf huge\n\n", 2_000_000),
+    "ceiling.md": sized("# Perf ceiling\n\n", 20_000_000),
+    "huge-frontmatter.md": sized("---\ntitle: Perf frontmatter\n---\n\n# Perf frontmatter\n\n", 5_000_000),
+    "ceiling-paragraph.md": sized("Perf paragraph opening without a heading.\n\n", 20_000_000),
+    "typing-100k.md": sized("# Perf typing\n\n", 100_000),
     "math.md": "# Perf math\n\n" + Array.from({ length: 40 }, (_, i) => `$$\nx_{${i}} = \\frac{a+b}{c} + \\sum_{n=1}^{10} n^2\n$$\n\n`).join(""),
     "diagrams.md": "# Perf diagrams\n\n" + Array.from({ length: 8 }, (_, i) => `\`\`\`mermaid\ngraph LR\nA${i}[Start]-->B${i}[Finish]\n\`\`\`\n\n`).join(""),
     "fences.md": "# Perf fences\n\n" + Array.from({ length: 64 }, (_, i) => `\`\`\`${i % 2 ? "python" : "ts"}\n${i % 2 ? `answer_${i} = ${i}` : `const answer${i} = ${i};`}\n\`\`\`\n\n`).join(""),

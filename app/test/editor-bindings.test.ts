@@ -1,3 +1,5 @@
+import { headingLabel } from "../src/renderer/editor-headings";
+import { Strikethrough } from "@lezer/markdown";
 import { expect, test } from "bun:test";
 import { EditorSelection, EditorState, type Transaction } from "@codemirror/state";
 import { history, toggleComment, undo } from "@codemirror/commands";
@@ -175,4 +177,14 @@ test("the comment command writes valid MDX in an MDX document and HTML comments 
   // Code in an MDX document is not MDX. The command does not put a JSX comment inside it.
   const fenced = "```\nplain code\n```\n";
   expect(toggled(fenced, 6, 6, true).run()).not.toContain("{/*");
+});
+
+test("editor outline labels omit formatting and container marks", () => {
+  const text = "> ## **Bold** and `x` [link](./path) ###\n\n- # **Nested** heading\n\n> Another\n> heading\n> ---";
+  const state = EditorState.create({ doc: text, extensions: markdown({ base: markdownLanguage, extensions: [Strikethrough] }) });
+  const labels: string[] = [];
+  ensureSyntaxTree(state, text.length, 1000)!.iterate({ enter(ref) {
+    if (/^(?:ATX|Setext)Heading/.test(ref.name)) labels.push(headingLabel(state.doc, ref.node));
+  } });
+  expect(labels).toEqual(["Bold and x link", "Nested heading", "Another heading"]);
 });

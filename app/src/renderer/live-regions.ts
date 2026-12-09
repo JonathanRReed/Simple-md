@@ -79,9 +79,8 @@ export function mathLines(state: EditorState, previous?: readonly MathLine[], tr
     .map(line => ({ ...line, ...mapRegion(line, tr.changes) })), ...scanMathLines(state, added)].sort((a, b) => a.from - b.from);
 }
 
-export function displayMath(state: EditorState, tree: Tree, lines: readonly MathLine[], fmEnd: number): Region[] {
+export function displayMath(state: EditorState, tree: Tree, lines: readonly MathLine[], fmEnd: number, mdx = getMdxRanges(state)): Region[] {
   const result: Region[] = [];
-  const mdx = getMdxRanges(state);
   const blocked = (from: number, to: number) => {
     if (from < fmEnd || mdx.some(r => r.start < to && r.end > from)) return true;
     let found = false;

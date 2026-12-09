@@ -2,7 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { decodeDocument, readDiskText, writeAtomic } from "../src/main/files";
+import { decodeDocument, readDiskText, readDocument, writeAtomic } from "../src/main/files";
 
 const dirs: string[] = [];
 async function fixture() {
@@ -65,6 +65,31 @@ test("saving through a symlink updates its target and preserves the link", async
   await writeAtomic(link, "new");
   expect((await fs.lstat(link)).isSymbolicLink()).toBe(true);
   expect(await fs.readFile(target, "utf8")).toBe("new");
+});
+
+test("saving through an aliased parent directory preserves the file and rejects a retargeted alias", async () => {
+  const dir = await fs.realpath(await fixture());
+  const original = path.join(dir, "original");
+  const replacement = path.join(dir, "replacement");
+  const alias = path.join(dir, "alias");
+  await fs.mkdir(original);
+  await fs.mkdir(replacement);
+  await fs.symlink(original, alias, process.platform === "win32" ? "junction" : "dir");
+  const target = path.join(original, "note.md");
+  const other = path.join(replacement, "note.md");
+  const file = path.join(alias, "note.md");
+  await fs.writeFile(target, "old");
+  await fs.writeFile(other, "new");
+  await writeAtomic(file, "new", "old", { resolvedPath: await fs.realpath(target) });
+  expect(await fs.readFile(target, "utf8")).toBe("new");
+  await fs.unlink(target);
+  await writeAtomic(file, "new", null, { resolvedPath: target });
+  expect(await fs.readFile(target, "utf8")).toBe("new");
+  await fs.unlink(alias);
+  await fs.symlink(replacement, alias, process.platform === "win32" ? "junction" : "dir");
+  await expect(writeAtomic(file, "unsaved", "new", { resolvedPath: await fs.realpath(target) })).rejects.toThrow("changed on disk");
+  expect(await fs.readFile(target, "utf8")).toBe("new");
+  expect(await fs.readFile(other, "utf8")).toBe("new");
 });
 
 test("a conflicting disk revision is preserved and temporary files are removed", async () => {
@@ -149,13 +174,28 @@ test("atomic save keeps xattrs, Finder tags, permissions and ACLs across repeate
   }
 });
 
-test("saving replaces a hard link while its other names retain the previous bytes", async () => {
-  const dir = await fixture();
-  const file = path.join(dir, "note.md");
-  const link = path.join(dir, "other.md");
-  await fs.writeFile(file, "old");
-  await fs.link(file, link);
-  await writeAtomic(file, "new", "old");
-  expect(await fs.readFile(file, "utf8")).toBe("new");
-  expect(await fs.readFile(link, "utf8")).toBe("old");
+test("a guarded save cannot split an existing hard link", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "smd-links-"));
+  try {
+    const file = path.join(root, "note.md"), alias = path.join(root, "alias.md");
+    await fs.writeFile(file, "before");
+    await fs.link(file, alias);
+    await expect(writeAtomic(file, "edited", "before")).rejects.toThrow("hard links");
+    expect((await fs.stat(file)).ino).toBe((await fs.stat(alias)).ino);
+    expect(await fs.readFile(alias, "utf8")).toBe("before");
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test("a writable note in a read-only folder opens with a reason", async () => {
+  if (process.platform === "win32" || process.getuid?.() === 0) return;
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "smd-read-only-"));
+  try {
+    const file = path.join(root, "note.md");
+    await fs.writeFile(file, "before");
+    await fs.chmod(root, 0o555);
+    expect((await readDocument(file)).readOnlyReason).toContain("folder");
+  } finally {
+    await fs.chmod(root, 0o700);
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });

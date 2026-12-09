@@ -8,7 +8,7 @@ On macOS and Linux, the file is `$XDG_CONFIG_HOME/simplemd/config`, or `~/.confi
 
 Use one `key = value` per line. Lines beginning with `#` are comments. Inline comments are allowed outside double quotes. Quote font names containing spaces or `#`. Quoted strings use JSON escapes. Booleans are `true` or `false`, and numeric values are decimal numbers. The last valid occurrence of a repeated key wins.
 
-Settings preserves comments, unknown lines, line endings and ordering. Changing a repeated key updates each occurrence. Unknown keys, malformed lines and invalid values appear in Settings with line numbers and are logged. Invalid values leave the default in effect, or the preceding valid occurrence of that key. Fix the file to clear the errors. File deletion reports an error and applies defaults until the file is recreated.
+Settings preserves comments, unknown lines, line endings and ordering. Changing a repeated key updates each occurrence. Unknown keys, malformed lines and invalid values appear in Settings with line numbers and are logged. Invalid values leave the default in effect, or the preceding valid occurrence of that key. Fix the file to clear the errors. True or false settings also take yes, no, on and off, and these words and the listed choices can be written in any case. File deletion reports an error and applies defaults until the file is recreated.
 
 | Key | Default | Accepted values |
 | --- | --- | --- |
@@ -19,14 +19,14 @@ Settings preserves comments, unknown lines, line endings and ordering. Changing 
 | `reading-font-family` | `Charter` | Installed font family or CSS generic family |
 | `reading-font-size` | `19` | 10 to 40 |
 | `reading-line-height` | `1.68` | 1 to 2.5 |
-| `content-width` | `66` | 40 to 160 |
+| `content-width` | `58` | 40 to 160 |
 | `outline-rail` | `true` | true, false |
 | `outline-rail-levels` | `3` | 1 to 6 |
 | `image-folder` | `assets` | Relative folder beside the document, or public/subfolder in an Astro project |
-| `writing-font-family` | `system-ui` | Installed font family or CSS generic family |
-| `writing-font-size` | `17` | 10 to 40 |
-| `writing-line-height` | `1.65` | 1 to 2.5 |
-| `writing-content-width` | `66` | 40 to 160 |
+| `writing-font-family` | `Charter` | Installed font family or CSS generic family |
+| `writing-font-size` | `19` | 10 to 40 |
+| `writing-line-height` | `1.68` | 1 to 2.5 |
+| `writing-content-width` | `58` | 40 to 160 |
 | `source-wrap` | `true` | true, false |
 | `source-line-numbers` | `false` | true, false |
 | `code-font-family` | `ui-monospace` | Installed font family or CSS generic family |
@@ -48,7 +48,7 @@ Settings preserves comments, unknown lines, line endings and ordering. Changing 
 | `auto-update` | `true` | true, false |
 | `launch-at-login` | `false` | true, false |
 
-The default appearance follows the system and selects the configured light or dark theme. Theme colors apply only to the document. Chrome, focus and selection use the system accent. GitHub style fixes reading typography at 16px system UI, line height 1.5 and a maximum width of 980px. Settings disables the reading font, size, line height and width controls while GitHub style is active, since those values have no effect. Config values remain saved and apply again when you switch back. Zoom still enlarges GitHub pages. Writing and code typography remain independent. Widths use characters of the selected font; code blocks scroll horizontally when needed. No fonts are bundled for these roles. KaTeX retains its math fonts.
+The default appearance follows the system and selects the configured light or dark theme. The document theme colors the page and the window around it. Focus and selection use the system accent. GitHub style fixes reading typography at 16px system UI, line height 1.5 and a maximum width of 980px. Settings disables the reading font, size, line height and width controls while GitHub style is active, since those values have no effect. Config values remain saved and apply again when you switch back. Zoom still enlarges GitHub pages. Writing and code typography remain independent. Writing starts with the reading face and size, so Live looks like Read. Source and Side by side use the code font at 0.85 of the writing size. Widths use characters of the selected font; code blocks scroll horizontally when needed. No fonts are bundled for these roles. KaTeX retains its math fonts.
 
 image-folder defaults to assets beside the document. A relative folder stays inside the document root. In an Astro project, public/subfolder copies into the existing public folder and inserts /subfolder/name. Existing project images selected through Insert Image are linked in place.
 
@@ -77,14 +77,14 @@ reading-style = editorial
 reading-font-family = Charter
 reading-font-size = 19
 reading-line-height = 1.68
-content-width = 66
+content-width = 58
 outline-rail = true
 outline-rail-levels = 3
 image-folder = assets
-writing-font-family = system-ui
-writing-font-size = 17
-writing-line-height = 1.65
-writing-content-width = 66
+writing-font-family = Charter
+writing-font-size = 19
+writing-line-height = 1.68
+writing-content-width = 58
 source-wrap = true
 source-line-numbers = false
 code-font-family = ui-monospace

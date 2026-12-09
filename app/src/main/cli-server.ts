@@ -3,12 +3,13 @@ import fs from "node:fs";
 import net from "node:net";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
-import { CLI_VERSION, STDIN_CAP, FrameReader, frame, parseCliRequest, type CliRequest } from "./cli-protocol.js";
+import { CLI_VERSION, STDIN_CAP, FOLLOW_CHUNK_CAP, FrameReader, frame, parseCliRequest, type CliRequest } from "./cli-protocol.js";
 import { prepareCliRuntime } from "./cli-runtime.js";
+import { FollowInput } from "./cli-follow.js";
 
 perfMark("cli-module-loaded");
 
-export type CliDispatch = (request: CliRequest, stdin: string, closed: () => void, signal: AbortSignal) => Promise<(() => void) | undefined>;
+export type CliDispatch = (request: CliRequest, stdin: string, closed: () => void, signal: AbortSignal, follow?: FollowInput) => Promise<(() => void) | undefined>;
 export async function startCliServer(options: { binary: string; profile?: string; dispatch: CliDispatch }, io = {
   platform: process.platform,
   runtime: prepareCliRuntime,
@@ -21,28 +22,51 @@ export async function startCliServer(options: { binary: string; profile?: string
   try {
     const active = new Set<() => void>();
     const pendingClosed = new Set<Promise<void>>();
+    let activeStreams = 0;
     const handle = (send: (value: object) => void, end: () => void) => {
       const controller = new AbortController(); let remove: (() => void) | undefined; let id = "invalid"; let closed = false;
+      let follow: FollowInput | undefined;
+      let eof = false;
       let delivered = () => {};
       const closedReply = new Promise<void>(resolve => { delivered = resolve; });
-      const cleanup = () => { controller.abort(); remove?.(); active.delete(cleanup); pendingClosed.delete(closedReply); delivered(); };
+      const cleanup = () => {
+        if (controller.signal.aborted) return;
+        controller.abort(); remove?.(); active.delete(cleanup); pendingClosed.delete(closedReply); delivered();
+        if (follow) { activeStreams--; follow.end(); }
+      };
       active.add(cleanup);
       let accepted = false;
       const complete = () => {
         if (controller.signal.aborted) return;
         send({ version: CLI_VERSION, id, status: "closed" }); cleanup(); end();
       };
-      return { cleanup, async request(request: CliRequest, stdin: string) {
+      const fail = (error: unknown) => {
+        if (controller.signal.aborted) return;
+        send({ version: CLI_VERSION, id, status: "error", message: error instanceof Error ? error.message : String(error) }); cleanup(); end();
+      };
+      return { cleanup, receive(chunk: string | null) {
+        try {
+          if (!follow || !accepted || eof || controller.signal.aborted) throw new Error("Unexpected follow frame.");
+          if (chunk === null) { eof = true; follow.end(); }
+          else {
+            follow.receive(chunk);
+            send({ version: CLI_VERSION, id, status: "received" });
+          }
+        } catch (error) { fail(error); }
+      }, async request(request: CliRequest, stdin: string) {
         id = request.id;
         try {
-          remove = await options.dispatch(request, stdin, () => { if (controller.signal.aborted) return; closed = true; pendingClosed.add(closedReply); if (accepted) complete(); }, controller.signal);
+          if (request.command === "follow") {
+            if (activeStreams >= 4) throw new Error("Close a stdin stream before starting another.");
+            activeStreams++;
+            follow = new FollowInput(error => error === undefined ? complete() : fail(error));
+          }
+          remove = await options.dispatch(request, stdin, () => { if (controller.signal.aborted) return; closed = true; pendingClosed.add(closedReply); if (accepted) complete(); }, controller.signal, follow);
           if (controller.signal.aborted) { remove?.(); return; }
           send({ version: CLI_VERSION, id, status: "accepted" }); accepted = true;
-          if (request.command === "export" || !request.wait) { cleanup(); end(); return; }
+          if (request.command !== "follow" && (request.command === "export" || !request.wait)) { cleanup(); end(); return; }
           if (closed) complete();
-        } catch (error) {
-          send({ version: CLI_VERSION, id, status: "error", message: error instanceof Error ? error.message : String(error) }); cleanup(); end();
-        }
+        } catch (error) { fail(error); }
       } };
     };
     if (io.platform === "win32") {
@@ -66,6 +90,9 @@ export async function startCliServer(options: { binary: string; profile?: string
             if (!("connection" in value) || typeof value.connection !== "number") throw new Error("Missing pipe connection.");
             const connection = value.connection;
             if ("disconnected" in value) { clients.get(connection)?.cleanup(); clients.delete(connection); return; }
+            if ("chunk" in value && (typeof value.chunk === "string" || value.chunk === null)) {
+              clients.get(connection)?.receive(value.chunk); return;
+            }
             if (!("request" in value) || !("stdin" in value) || typeof value.stdin !== "string") throw new Error("Invalid pipe request.");
             let request: CliRequest;
             try {
@@ -103,14 +130,22 @@ export async function startCliServer(options: { binary: string; profile?: string
       sockets.add(socket); unauthenticated.add(socket);
       const reader = new FrameReader();
       let pending: CliRequest | undefined; let started = false;
-      const client = handle(value => socket.write(frame(Buffer.from(JSON.stringify(value)))), () => socket.end());
+      let following = false;
+      const client = handle(value => {
+        if (following && socket.writableLength > FOLLOW_CHUNK_CAP) socket.destroy();
+        else socket.write(frame(Buffer.from(JSON.stringify(value))));
+      }, () => socket.end());
       const dispatch = (request: CliRequest, text: string) => {
-        started = true; reader.cap = 0; clearTimeout(authenticationTimer);
+        started = true; following = request.command === "follow"; reader.cap = following ? FOLLOW_CHUNK_CAP : 0; clearTimeout(authenticationTimer);
         void client.request(request, text);
       };
       const authenticationTimer = setTimeout(() => socket.destroy(), 20_000);
       socket.on("data", chunk => {
         try { reader.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk, bytes => {
+          if (following) {
+            client.receive(bytes.length === 1 && bytes[0] === 0 ? null : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
+            return;
+          }
           if (started) throw new Error("Only one request per connection is allowed.");
           if (pending) {
             if (pending.command !== "stdin" || bytes.length !== pending.length) throw new Error("Invalid stdin frame.");

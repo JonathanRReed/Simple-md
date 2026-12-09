@@ -1,9 +1,11 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
+import { EventEmitter } from "node:events";
 import os from "node:os";
 import path from "node:path";
 import { DocumentRegistry } from "../src/main/document-registry";
 import { PROBE, probeAction, type DocumentSession, type ProbeInput } from "../src/main/document-session";
+import * as files from "../src/main/files";
 import { ENCODING_NOTICE, readDocument, watchDocument } from "../src/main/files";
 import { makeRevisionId, type DiskChange } from "../src/shared/types";
 
@@ -26,15 +28,58 @@ function writeOld(file: string, data: string | Buffer, secondsAgo = 5) {
 }
 /** Stands in for the folder watcher: the test decides when an event or the settle time arrives. */
 function events() {
-  const state = { settled() {}, hint() {}, fail(_error: unknown) {}, follows: [] as boolean[], opened: 0, closed: 0, refuse: 0 };
+  const state = { settled() {}, hint() {}, rename(_file?: string) {}, fail(_error: unknown) {}, follows: [] as boolean[], opened: 0, closed: 0, refuse: 0 };
   const source: typeof watchDocument = (_file, changed, _delay, options = {}) => {
     if (state.refuse-- > 0) throw new Error("watch refused");
     state.opened++;
     state.settled = changed; state.hint = () => options.hint?.(); state.fail = error => options.failed?.(error);
+    state.rename = file => { options.renamed?.(file); state.hint(); };
     return { close() { state.closed++; }, follow(on) { state.follows.push(on); } };
   };
   return { state, source };
 }
+
+test("an unavailable note skips sibling scans on recheck but follows a later rename", async () => {
+  const { dir, file, doc, state } = await fixture();
+  const parked = path.join(await fs.promises.mkdtemp(path.join(dir, "parked-")), "parked.md");
+  await fs.promises.rename(file, parked);
+  state.settled(); await doc.checked();
+  expect(doc.diskChange?.kind).toBe("unavailable");
+  const list = spyOn(fs.promises, "readdir");
+  try {
+    doc.revalidate(); await doc.checked();
+    doc.revalidate(); await doc.checked();
+    expect(list).not.toHaveBeenCalled();
+  } finally { list.mockRestore(); }
+  const renamed = path.join(dir, "renamed.md");
+  await fs.promises.rename(parked, renamed);
+  state.rename(renamed);
+  await until(() => doc.path === renamed);
+});
+
+test("watch events work before first paint and network polling starts after it", async () => {
+  const { file, doc, changes, state } = await fixture();
+  const eligibility = spyOn(files, "needsFilePolling").mockResolvedValue(true);
+  const interval = spyOn(globalThis, "setInterval");
+  const painted = Promise.withResolvers<void>();
+  try {
+    doc.pollingReady = painted.promise;
+    doc.watch(change => changes.push(change));
+    doc.follow(true);
+    writeOld(file, "B");
+    state.settled(); await doc.checked();
+    expect(texts(changes)).toEqual(["B"]);
+    expect(eligibility).not.toHaveBeenCalled();
+    painted.resolve();
+    await until(() => interval.mock.calls.some(([, ms]) => ms === 4000));
+    expect(eligibility).toHaveBeenCalledWith(file);
+    const [poll] = interval.mock.calls.find(([, ms]) => ms === 4000)!;
+    writeOld(file, "C");
+    if (typeof poll !== "function") throw new Error("Expected a polling callback.");
+    poll(); await doc.checked();
+    expect(texts(changes)).toEqual(["B", "C"]);
+  } finally { painted.resolve(); eligibility.mockRestore(); interval.mockRestore(); }
+});
 async function fixture(text = "A", signed = false) {
   const dir = await fs.promises.mkdtemp(path.join(fs.realpathSync(os.tmpdir()), "smd-order-")); dirs.push(dir);
   const file = path.join(dir, "note.md"); writeOld(file, text);
@@ -325,24 +370,28 @@ test("a watcher that cannot start or that fails is replaced, and the file is sti
   } finally { quiet.mockRestore(); }
 }, 20_000);
 
-test("the folder watcher hints at any event and settles only for the document's own name, in any case or Unicode form", async () => {
+test("the folder watcher hints at every event and settles for a matching or unknown filename", async () => {
   const dir = await fs.promises.mkdtemp(path.join(fs.realpathSync(os.tmpdir()), "smd-names-")); dirs.push(dir);
-  const real = path.join(dir, "Café README.md".normalize("NFD")); fs.writeFileSync(real, "a");
-  const sibling = path.join(dir, "other.txt");
-  // The same file as a link or a command line might spell it.
-  const spelled = path.join(dir, "café readme.md".normalize("NFC"));
-  const opened = fs.existsSync(spelled) ? spelled : real;
+  const file = path.join(dir, "café readme.md".normalize("NFC"));
+  const events = Object.assign(new EventEmitter(), { close() {} });
+  const watch = spyOn(fs, "watch").mockImplementation((_folder, listener) => {
+    if (typeof listener !== "function") throw new Error("Expected a folder watch callback");
+    events.on("change", listener);
+    return events as fs.FSWatcher;
+  });
   let hints = 0, settles = 0;
-  const watcher = watchDocument(opened, () => settles++, 20, { hint: () => hints++, lead: 5 });
+  let watcher: ReturnType<typeof watchDocument> | undefined;
   try {
-    await Bun.sleep(200); hints = settles = 0;
-    fs.writeFileSync(sibling, "x");
-    await until(() => hints > 0);
-    await Bun.sleep(100);
+    watcher = watchDocument(file, () => settles++, 20, { hint: () => hints++, lead: 5 });
+    events.emit("change", "rename", "other.txt");
+    await until(() => hints === 1);
+    await Bun.sleep(25);
     expect(settles).toBe(0);
-    fs.writeFileSync(real, "b");
-    await until(() => settles > 0);
-  } finally { watcher.close(); }
+    events.emit("change", "change", "Café README.md".normalize("NFD"));
+    await until(() => hints === 2 && settles === 1);
+    events.emit("change", "change", null);
+    await until(() => hints === 3 && settles === 2);
+  } finally { watcher?.close(); watch.mockRestore(); }
 });
 
 test("real watcher events report each completed write exactly once", async () => {
