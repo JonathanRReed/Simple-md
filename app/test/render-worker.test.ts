@@ -87,7 +87,7 @@ describe("persistent Node render worker", () => {
       import { syncBuiltinESMExports } from "node:module";
       const stat = fs.stat;
       fs.stat = async (file, ...args) => {
-        if (file === ${JSON.stringify(target)}) await new Promise(resolve => setTimeout(resolve, 5000));
+        if (String(file).endsWith("slow.png")) await new Promise(resolve => setTimeout(resolve, 5000));
         return stat(file, ...args);
       };
       syncBuiltinESMExports();
