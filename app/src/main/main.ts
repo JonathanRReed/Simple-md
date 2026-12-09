@@ -71,7 +71,7 @@ import { RecoveryJournal } from "./recovery-journal.js";
 import { DocumentDeadlineError, documentDeadline, saveDeadlineMs } from "./document-deadline.js";
 import { captureExportSource, checkExportDestination, saveDocumentExport, suggestExportName, writeExportAtomic, type ExportSource } from "./export-write.js";
 import { perfMark } from "./perf.js";
-import { abandonStream, adoptStream, blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, releaseStream, renderBlocks, renderFragment } from "./render-client.js";
+import { abandonStream, adoptStream, blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, releaseStream, renderBlocks, renderFollowBlocks, renderFragment } from "./render-client.js";
 import type { StreamOwner } from "./stream-owners.js";
 import { LaunchPrefetch } from "./launch-prefetch.js";
 import { getCachedRender, setCachedRender } from "./render-cache.js";
@@ -930,6 +930,8 @@ async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.tex
     title = doc.name;
     blocks = [];
     if (isMdx) mdx = await mdxRanges(text);
+  } else if (readOnlyReason === FOLLOW_NOTICE) {
+    ({ title, blocks, mdx } = await renderFollowBlocks(text, isMdx));
   } else if (file && fromDisk) {
     ({ title, blocks, mdx, stream } = await (early ?? renderFromDisk(file, text, intent, owner, undefined, ownsFile)));
   } else {
@@ -1762,7 +1764,7 @@ function registerIpc(): void {
     const revisionId = ipcRevision(doc, revision);
     const text = doc.text;
     const out = await doc.render(revisionId, async () => {
-      const result = await renderBlocks(text, doc.path, isMdxDocument(doc));
+      const result = await (doc.stdinStreaming ? renderFollowBlocks(text, isMdxDocument(doc)) : renderBlocks(text, doc.path, isMdxDocument(doc)));
       if (holdRenderReply) await holdRenderReply();
       return result;
     });
@@ -2092,9 +2094,9 @@ const dispatchCli: CliDispatch = async (request, stdin, closed, signal, follow) 
       follow.subscribe(async (text, done) => {
         const owner = () => [...windows.values()].find(window => window.layout.has(id) && !(signal.aborted && window.quitFrozen));
         if (!owner()) return;
-        let rendered: Awaited<ReturnType<typeof renderBlocks>> | undefined;
+        let rendered: Awaited<ReturnType<typeof renderFollowBlocks>> | undefined;
         try {
-          if (text !== session.text) rendered = await renderBlocks(text, null, isMdxDocument(session));
+          if (text !== session.text) rendered = await renderFollowBlocks(text, isMdxDocument(session));
         } catch (error) {
           done = true;
           throw error;
