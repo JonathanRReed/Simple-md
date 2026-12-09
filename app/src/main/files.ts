@@ -182,7 +182,9 @@ export async function writeAtomic(file: string, text: string, expectedText?: str
     throw err;
   });
   const resolveTarget = entry && (entry.isSymbolicLink() || options.resolvedPath !== undefined);
-  const target = resolveTarget ? await fs.promises.realpath(file) : file;
+  // A missing file reached through an alias is recreated in the folder the alias names.
+  const target = resolveTarget ? await fs.promises.realpath(file)
+    : options.resolvedPath ? path.join(await fs.promises.realpath(path.dirname(file)), path.basename(file)) : file;
   if (options.resolvedPath && target !== options.resolvedPath) throw new FileConflictError();
   const stat = entry?.isSymbolicLink() ? await fs.promises.stat(target) : entry;
   if (stat && stat.nlink > 1) throw new Error(HARD_LINK_NOTICE);

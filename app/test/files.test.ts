@@ -82,6 +82,9 @@ test("saving through an aliased parent directory preserves the file and rejects 
   await fs.writeFile(other, "new");
   await writeAtomic(file, "new", "old", { resolvedPath: await fs.realpath(target) });
   expect(await fs.readFile(target, "utf8")).toBe("new");
+  await fs.unlink(target);
+  await writeAtomic(file, "new", null, { resolvedPath: target });
+  expect(await fs.readFile(target, "utf8")).toBe("new");
   await fs.unlink(alias);
   await fs.symlink(replacement, alias, process.platform === "win32" ? "junction" : "dir");
   await expect(writeAtomic(file, "unsaved", "new", { resolvedPath: await fs.realpath(target) })).rejects.toThrow("changed on disk");
