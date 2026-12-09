@@ -57,7 +57,7 @@ function markdownTable(rows: string[][], columns: number, alignment: string[] = 
 function tsvTable(text: string): string {
   const rows = text.replace(/(?:\r\n|[\r\n])$/, "").split(/\r\n|[\r\n]/).map(row => row.split("\t"));
   const columns = rows[0]!.length;
-  if (rows.length < 2 || columns < 2 || !rows[0]![0]?.trim() || rows.some(row => row.length !== columns)) return "";
+  if (rows.length < 2 || columns < 2 || !rows.some(row => row[0]?.trim()) || rows.some(row => row.length !== columns)) return "";
   return markdownTable(rows.map(row => row.map(cell => tablePipes(escape(cell)))), columns);
 }
 

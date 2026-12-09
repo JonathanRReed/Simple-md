@@ -96,6 +96,7 @@ test("explicit paste preserves TSV cells and keeps ordinary HTML conversion", as
   expect(pasteAsMarkdown('<table><tr><td colspan="3">Merged</td></tr></table>', text).text).toBe(table);
   expect(pasteAsMarkdown("", "This sentence has\tan incidental tab.").text).toBe("");
   expect(pasteAsMarkdown("", "a\tb\nc\td\te").text).toBe("");
+  expect(pasteAsMarkdown("", "\tQ1\tQ2\nNorth\t1\t2").text).toBe("|  | Q1 | Q2 |\n| --- | --- | --- |\n| North | 1 | 2 |");
   expect(pasteAsMarkdown("<p><i>Prose</i></p>", "Prose").text).toBe("*Prose*");
   expect(pasteAsMarkdown("", "").text).toBe("");
 });

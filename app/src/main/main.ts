@@ -701,8 +701,9 @@ async function settle(current = currentSession(), host = context(), preserve: "m
   if (current.reviewLocked && !current.conflict) {
     // Close can beat the watcher's notification when a file disappears.
     current.revalidate();
+    // An unresponsive volume must not trap Close or Quit. The text the app holds is the last read from disk.
     try { await documentDeadline(current.checked(), undefined, 1500); }
-    catch (error) { await showOperationError(host, `Couldn’t check “${current.name}” on disk.`, error); return false; }
+    catch (error) { console.error("simplemd: could not check a locked file on disk", error); }
   }
   let discarded = false;
   let useMainBuffer = false;
