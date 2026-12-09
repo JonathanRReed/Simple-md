@@ -7,7 +7,7 @@ import type { DriverStep } from "../src/main/driver";
 // Keep the Settings contract independent of the schema that generates the controls.
 const settingsGroups = ["Files", "Application", "Printing", "Advanced", "Theme", "Tabs", "Outline", "Reading", "Writing", "Code", "Behavior", "Source", "Images"];
 const settingsSwitches = [
-  "auto-update", "autosave", "launch-at-login", "outline-rail", "reading-style", "remote-images",
+  "auto-update", "autosave", "folder-files", "folder-files-collapsed", "launch-at-login", "outline-rail", "reading-style", "remote-images",
   "sidebar-collapsed", "source-line-numbers", "source-wrap", "spellcheck", "ui-motion", "vim",
 ];
 const phase = process.argv[2] ?? "after";
