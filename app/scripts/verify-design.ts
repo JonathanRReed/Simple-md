@@ -108,9 +108,10 @@ if (phase === "after") {
     await frame();
     const after = geometry();
     assert(after.width < before.width && after.caret > before.caret + 2, 'Width did not move the caret: ' + JSON.stringify({before,after}));
-    const editor = view.scrollDOM.getBoundingClientRect();
+    const viewportLeft = view.scrollDOM.getBoundingClientRect().left + view.scrollDOM.clientLeft;
+    const viewportRight = viewportLeft + view.scrollDOM.clientWidth;
     const measure = content.getBoundingClientRect();
-    assert(Math.abs(measure.left + measure.right - editor.left - editor.right) < 2, 'Editor measure is not centered: ' + JSON.stringify({editor,measure}));
+    assert(Math.abs(measure.left + measure.right - viewportLeft - viewportRight) < 2, 'Editor measure is not centered: ' + JSON.stringify({viewportLeft,viewportRight,measure}));
     window.designCaret = { before, after };
   `), { record: {name: "design-caret", eval: "window.designCaret"} }, shot("one-tab-source"));
 }
@@ -120,6 +121,14 @@ for (const theme of ["light", "dark"]) steps.push({ settings: [
   { debug: { method: "Emulation.setEmulatedMedia", params: { features: [{ name: "prefers-color-scheme", value: theme }] } } },
   viewport(540, 1600),
   ...(phase === "after" ? [evaluate(`
+    const sections = [...document.querySelectorAll('[role="tab"]')];
+    assert(sections.map(tab => tab.textContent).join(',') === 'General,Appearance,Text,Editing', 'Settings sections differ');
+    for (const tab of sections) {
+      tab.click();
+      const visible = [...document.querySelectorAll('[role="tabpanel"]:not([hidden])')];
+      assert(visible.length === 1 && visible[0].getAttribute('aria-labelledby') === tab.id, 'Settings section did not open');
+    }
+    sections[0].click();
     assert([...document.querySelectorAll('legend')].map(l => l.textContent).join(',') === ${JSON.stringify(settingsGroups.join(","))}, 'Settings grouping differs');
     assert(document.querySelector('label[for="appearance"]').textContent === 'Color scheme', 'Duplicate Appearance label');
     assert([...document.querySelectorAll('input[role="switch"]')].map(input => input.id).sort().join(',') === ${JSON.stringify(settingsSwitches.join(","))}, 'Settings switches differ');

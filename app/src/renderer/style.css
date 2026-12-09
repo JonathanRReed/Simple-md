@@ -1042,7 +1042,7 @@ code,
 #stage .prose h2 { font-size: 1.55em; line-height: 1.22; }
 #stage .prose h3 { font-size: 1.25em; line-height: 1.3; }
 #stage .prose h4 { font-size: 1.08em; line-height: 1.4; }
-#stage .prose :is(h1, h2, h3, h4, h5, h6) { margin: 1.8em 0 .55em; font-weight: 600; text-wrap: balance; }
+#stage .prose :is(h1, h2, h3, h4, h5, h6) { margin: 1.8em 0 .55em; font-weight: 600; text-wrap: balance; overflow-wrap: anywhere; }
 #stage .prose > :first-child { margin-top: 0; }
 #stage .prose :is(p, ul, ol, pre, table, blockquote, details) { margin-bottom: .9em; }
 /* A block is contained, so the margin above a heading adds to the one below the block before it. */
@@ -1456,6 +1456,7 @@ body[data-zen="true"][data-chrome-revealed="true"] .pane-controls { visibility: 
 
 #findbar #find-input { min-width: 0; width: 100%; }
 @container (max-width: 340px) {
+  .scroller { padding-inline: 20px; }
   #findbar { flex-wrap: wrap; }
   #findbar #find-input { flex-basis: 100%; }
   #findbar button { padding-inline: 5px; }

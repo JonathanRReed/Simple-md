@@ -17,7 +17,7 @@ const site = path.join(root, "site");
 const copies = path.join(site, "src/content/blog");
 fs.mkdirSync(copies, { recursive: true });
 fs.writeFileSync(path.join(site, "astro.config.mjs"), "// Resolver qualification fixture.\n");
-fs.symlinkSync(path.join(sourceRoot, "public"), path.join(site, "public"), "dir");
+fs.cpSync(path.join(sourceRoot, "public"), path.join(site, "public"), { recursive: true, mode: fs.constants.COPYFILE_FICLONE });
 const posts = fs.readdirSync(sourceDir).filter((name) => name.endsWith(".mdx")).sort();
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const originals = new Map(posts.map((name) => [name, hash(fs.readFileSync(path.join(sourceDir, name)))]));
@@ -49,7 +49,7 @@ for (const input of inputs) {
       figures: doc.querySelectorAll('figure').length, captionsShown: input.captions.filter(caption => doc.textContent.replace(/\\s+/g, ' ').includes(caption)).length,
       images: images.map(image => ({src: image.getAttribute('src'), loaded: image.complete && image.naturalWidth > 0})),
       active: doc.querySelectorAll('script, style, iframe, [onerror], [onclick], [onload]').length };
-    if (result.details !== input.expectedDetails || result.active || images.length < input.expectedHtmlImages) throw Error('Blog DOM mismatch: ' + JSON.stringify(result));
+    if (result.details !== input.expectedDetails || result.figures !== input.expectedFigures || result.active || images.length < input.expectedHtmlImages) throw Error('Blog DOM mismatch: ' + JSON.stringify(result));
     if (result.captionsShown !== input.captions.length || result.images.some(image => !image.loaded)) throw Error('Blog caption or image missing: ' + JSON.stringify(result));
     if (input.rootImages.some(src => !images.some(image => image.src.includes('/site/public' + src)))) throw Error('Astro image root mismatch: ' + input.name);
     return result;
