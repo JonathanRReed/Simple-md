@@ -440,7 +440,8 @@ export async function perfGate(): Promise<void> {
         const fixture = coldFiles[i % coldFiles.length]!;
         const file = path.join(fixtureDirectory, fixture);
         const name = `${state}-${i}`;
-        const result = await launch(name, file, state === "process-cold-fresh-profile" ? profile(`fresh-${i}`) : reused, [assertDocument(file, fixtureText[fixture]!), { diagnostics: "environment" }, { shot: path.join(root, `${name}.png`) }]);
+        // Capture after the compositor has had time to present the timed frame.
+        const result = await launch(name, file, state === "process-cold-fresh-profile" ? profile(`fresh-${i}`) : reused, [assertDocument(file, fixtureText[fixture]!), { diagnostics: "environment" }, { wait: 200 }, { shot: path.join(root, `${name}.png`) }]);
         addSample(state, fixture, i, result, name, file);
       });
     }

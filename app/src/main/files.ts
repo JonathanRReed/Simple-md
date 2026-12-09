@@ -181,7 +181,10 @@ export async function writeAtomic(file: string, text: string, expectedText?: str
     if (err instanceof Error && "code" in err && err.code === "ENOENT") return null;
     throw err;
   });
-  const target = entry?.isSymbolicLink() ? await fs.promises.realpath(file) : file;
+  const resolveTarget = entry && (entry.isSymbolicLink() || options.resolvedPath !== undefined);
+  // A missing file reached through an alias is recreated in the folder the alias names.
+  const target = resolveTarget ? await fs.promises.realpath(file)
+    : options.resolvedPath ? path.join(await fs.promises.realpath(path.dirname(file)), path.basename(file)) : file;
   if (options.resolvedPath && target !== options.resolvedPath) throw new FileConflictError();
   const stat = entry?.isSymbolicLink() ? await fs.promises.stat(target) : entry;
   if (stat && stat.nlink > 1) throw new Error(HARD_LINK_NOTICE);
@@ -210,7 +213,7 @@ export async function writeAtomic(file: string, text: string, expectedText?: str
     }
     const staged = await fs.promises.stat(tmp);
     for (let attempt = 0; ; attempt++) {
-      if (entry?.isSymbolicLink() && (await fs.promises.realpath(file)) !== target) throw new FileConflictError();
+      if (resolveTarget && (await fs.promises.realpath(file)) !== target) throw new FileConflictError();
       if (!entry?.isSymbolicLink()) {
         const latest = await fs.promises.lstat(file).catch((err: unknown) => {
           if (err instanceof Error && "code" in err && err.code === "ENOENT") return null;
