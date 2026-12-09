@@ -1271,8 +1271,8 @@ body.print #folder-files { display: none !important; }
 body.print #stage { display: block; }
 body.print .document-pane, body.print .pane-viewport, body.print .pane-content { display: block; position: static; overflow: visible; }
 
-.document-pane [data-element="banner"] { display: flex; flex-wrap: wrap; flex: none; align-items: center; justify-content: center; gap: 6px 8px; padding: 6px 12px; font-size: 13px; background: color-mix(in srgb, var(--tab-accent, Highlight) 10%, transparent); }
-.document-pane [data-element="banner"] button { border: 1px solid var(--control-border); border-radius: var(--radius-control); background: var(--bg); color: inherit; padding: 2px 10px; font-size: 12px; }
+.document-pane :is([data-element="banner"], [data-element="review-lock"]) { display: flex; flex-wrap: wrap; flex: none; align-items: center; justify-content: center; gap: 6px 8px; padding: 6px 12px; font-size: 13px; background: color-mix(in srgb, var(--tab-accent, Highlight) 10%, transparent); }
+.document-pane :is([data-element="banner"], [data-element="review-lock"]) button { border: 1px solid var(--control-border); border-radius: var(--radius-control); background: var(--bg); color: inherit; padding: 2px 10px; font-size: 12px; }
 
 /* Change marks use paint only, so updates do not move the reading position. */
 .prose li.change-highlight, .prose > .block.change-highlight { box-shadow: -3px 0 0 var(--link); }
@@ -1602,7 +1602,7 @@ html[data-ui-motion="off"] #zen-hint { animation: none; }
 }
 
 /* Buttons that sit on the sheet answer the pointer the same way. */
-:is(.pill, [data-element="banner"] button, #findbar button, .conflict-comparison button, .reader-options-menu button, .picker-scope, .welcome-recents button):enabled:hover { background: var(--chrome-fill); }
+:is(.pill, [data-element="banner"] button, [data-element="review-lock"] button, #findbar button, .conflict-comparison button, .reader-options-menu button, .picker-scope, .welcome-recents button):enabled:hover { background: var(--chrome-fill); }
 
 /* ───────── files in this folder ───────── */
 /* After the toolbar rules above, which this button shares. It sits after Back, so Back appearing never moves it. */

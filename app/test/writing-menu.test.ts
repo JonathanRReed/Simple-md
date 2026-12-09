@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { commandDefinitions, writingCommand } from "../src/shared/commands";
+import { commandDefinitions, reviewMutation, writingCommand } from "../src/shared/commands";
 import { DEFAULT_SETTINGS } from "../src/shared/types";
-import { htmlToMarkdown } from "../src/shared/html-to-markdown";
+import { pasteAsMarkdown } from "../src/shared/html-to-markdown";
 
 interface Item { id?: string; label?: string; role?: string; enabled?: boolean; submenu?: { items: Item[] } }
 async function menuModule() {
@@ -27,13 +27,15 @@ const mainSource = async () => (await Bun.file(new URL('../src/main/main.ts', im
 test("native labels come from shared definitions and retain dynamic labels", async () => {
   const { buildMenu, TestMenu } = await menuModule();
   buildMenu({ settings: () => DEFAULT_SETTINGS, mode: () => 'source', changesStatus: () => ({ available: false, reason: 'No file' }),
-    command() {}, hasDocumentPath: () => true, tabPinned: () => true, relativePath: () => false, canReopen: () => true,
+    command() {}, hasDocumentPath: () => true, tabPinned: () => true, relativePath: () => false, canReopen: () => true, reviewLocked: () => true,
     updateMenu: () => ({ checkLabel: 'Check for Updates: Up to Date', checkEnabled: true, installEnabled: false }) });
   const items: Item[] = [];
   const visit = (menu: { items: Item[] }) => { for (const item of menu.items) { items.push(item); if (item.submenu) visit(item.submenu); } };
   visit(TestMenu.current);
   expect(items.find(item => item.id === 'toggle-pin-tab')?.label).toBe('Unpin Tab');
   expect(items.find(item => item.id === 'check-updates')?.label).toBe('Check for Updates: Up to Date');
+  expect(items.find(item => item.id === 'toggle-review-lock')?.label).toBe('Unlock Tab');
+  expect(items.find(item => item.id === 'check-local-links')?.label).toBe('Check Local Links');
 });
 
 test("the View menu offers the two Source layout settings, unchanged by default", async () => {
@@ -59,10 +61,10 @@ test("writing menu items use the existing document and pane state", async () => 
   const source = await mainSource(), start = source.indexOf('function refreshWritingMenu(): void {');
   const body = source.slice(start, source.indexOf('\n}', start) + 2).replace('(): void', '()');
   const items = new Map(commandDefinitions.map(command => [command.id, { enabled: true }]));
-  const doc = { readOnlyReason: null as string | null };
+  const doc = { readOnlyReason: null as string | null, reviewLocked: false, encoding: "utf8" };
   const paneModes = new Map([[0, 'read']]);
-  const refresh = new Function('registry', 'frontmost', 'Menu', 'commandDefinitions', 'writingCommand', 'writingContexts', `${body}; return refreshWritingMenu;`)(
-    { get: () => doc }, { mainPane: { documentId: 1, paneId: 0 }, paneModes }, { getApplicationMenu: () => ({ getMenuItemById: (id: string) => items.get(id) }) }, commandDefinitions, writingCommand, new WeakMap());
+  const refresh = new Function('registry', 'frontmost', 'Menu', 'commandDefinitions', 'writingCommand', 'reviewMutation', `${body}; return refreshWritingMenu;`)(
+    { get: () => doc }, { mainPane: { documentId: 1, paneId: 0 }, paneModes }, { getApplicationMenu: () => ({ getMenuItemById: (id: string) => items.get(id) }) }, commandDefinitions, writingCommand, reviewMutation);
   for (const [mode, readonly] of [['read', false], ['live', false], ['source', true], ['split', false]] satisfies [string, boolean][]) {
     paneModes.set(0, mode); doc.readOnlyReason = readonly ? 'Locked' : null; refresh();
     for (const command of commandDefinitions.filter(command => writingCommand(command.id))) {
@@ -70,6 +72,12 @@ test("writing menu items use the existing document and pane state", async () => 
       expect(items.get(command.id)?.enabled).toBe((mode !== 'read' || command.id === 'toggle-task') && (fold || !readonly));
     }
   }
+  doc.reviewLocked = true;
+  refresh();
+  for (const command of commandDefinitions.filter(command => reviewMutation(command.id))) {
+    expect(items.get(command.id)?.enabled).toBe(false);
+  }
+  expect(items.get('check-local-links')?.enabled).toBe(true);
 });
 
 test("Paste as Markdown returns converted text only for the active writable editor", async () => {
@@ -77,16 +85,23 @@ test("Paste as Markdown returns converted text only for the active writable edit
   expect(source).not.toContain('"smd:clipboard-html"');
   const start = source.indexOf('handle("smd:paste-markdown", ');
   const callback = source.slice(start + 'handle("smd:paste-markdown", '.length, source.indexOf('\n  });', start) + 4)
-    .replace('    const { htmlToMarkdown } = await import("../shared/html-to-markdown.js");\n', '');
-  const doc = { readOnlyReason: null as string | null };
+    .replace('    const { pasteAsMarkdown } = await import("../shared/html-to-markdown.js");\n', '');
+  const doc = { readOnlyReason: null as string | null, reviewLocked: false };
   const modes = new Map([[0, 'read']]);
   let reads = 0;
-  const paste = new Function('ipcSession', 'context', 'currentSession', 'clipboard', 'htmlToMarkdown', `return ${callback};`)(
+  let html = '<head><title>Junk</title></head><p>1. text</p>';
+  let plain = '';
+  const paste = new Function('ipcSession', 'context', 'currentSession', 'clipboard', 'pasteAsMarkdown', `return ${callback};`)(
     () => doc, () => ({ mainPane: { paneId: 0 }, paneModes: modes }), () => doc,
-    { read: async () => { reads++; return [{ types: ['text/html'], getType: async () => new Blob(['<head><title>Junk</title></head><p>1. text</p>']) }]; } }, htmlToMarkdown);
-  expect(await paste(1)).toBe(''); expect(reads).toBe(0);
+    { read: async () => { reads++; return html ? [{ types: ['text/html'], getType: async () => new Blob([html]) }] : []; }, readText: () => plain }, pasteAsMarkdown);
+  expect(await paste(1)).toBeNull(); expect(reads).toBe(0);
   modes.set(0, 'live'); doc.readOnlyReason = 'Locked';
-  expect(await paste(1)).toBe(''); expect(reads).toBe(0);
+  expect(await paste(1)).toBeNull(); expect(reads).toBe(0);
   doc.readOnlyReason = null;
-  expect(await paste(1)).toBe('1\\. text'); expect(reads).toBe(1);
+  doc.reviewLocked = true;
+  expect(await paste(1)).toBeNull(); expect(reads).toBe(0);
+  doc.reviewLocked = false;
+  expect(await paste(1)).toEqual({ text: '1\\. text', table: false }); expect(reads).toBe(1);
+  html = ''; plain = 'A\tB\n1\t2';
+  expect(await paste(1)).toEqual({ text: '| A | B |\n| --- | --- |\n| 1 | 2 |', table: true });
 });

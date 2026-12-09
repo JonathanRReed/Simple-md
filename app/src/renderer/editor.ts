@@ -11,6 +11,7 @@ import { pasteLink } from "./paste-context.js";
 import { deriveOutline, type OutlineItem } from "./outline-model.js";
 import type { SourceAnchor } from "./scroll-sync.js";
 import type { TextChange } from "../shared/document-edit.js";
+import type { MarkdownPaste } from "../shared/html-to-markdown.js";
 import { changeMarks, setChangeMarks } from "./change-marks.js";
 import type { BlockChanges } from "../shared/change-highlights.js";
 import { retainEditorState, writingHistory } from "./editor-history.js";
@@ -105,7 +106,7 @@ export interface EditorHandle {
   fold(command: FoldCommand): void;
   sourceSelection(): SourceSelection<SourceOffset>;
   /** `caret` is an offset into the inserted text. Without it the caret goes after the text. */
-  insertAsync(getText: () => Promise<string | null>, caret?: number): Promise<void>;
+  insertAsync(getText: () => Promise<string | MarkdownPaste | null>, caret?: number): Promise<void>;
   replace(): void;
   goToLine(): void;
   selection(): string;
@@ -199,6 +200,8 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         edgeScrollSlot.of([]),
         vimSlot.of([]),
         editableSlot.of([EditorState.readOnly.of(false), EditorView.editable.of(true)]),
+        EditorState.transactionFilter.of(tr => !silent && tr.startState.readOnly &&
+          (tr.docChanged || tr.effects.some(effect => effect.is(restoreByteText))) ? [] : tr),
         liveSlot.of(liveFor(mode, opts.snapshot?.state.doc.length ?? initial.text.length, opts.snapshot?.viewport)),
         EditorState.transactionExtender.of(tr => {
           if (!tr.docChanged || livePreviewOff(tr.startState.doc.length, mode, gitCommit) === livePreviewOff(tr.newDoc.length, mode, gitCommit)) return null;
@@ -296,17 +299,19 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     await insertAsync(() => opts.onImages(files, dropped), undefined, at);
   }
 
-  async function insertAsync(getText: () => Promise<string | null>, caret?: number, at: number | null = null): Promise<void> {
+  async function insertAsync(getText: () => Promise<string | MarkdownPaste | null>, caret?: number, at: number | null = null): Promise<void> {
     if (view.state.readOnly || at === null && view.root.activeElement !== view.contentDOM) return;
     const selection = view.state.selection.main;
     const range = at === null ? { from: selection.from, to: selection.to } : { from: at, to: at };
     insertions.add(range);
     try {
-      const text = await getText();
-      if (!text || destroyed || view.state.readOnly) return;
+      const content = await getText();
+      if (!content || destroyed || view.state.readOnly || !insertions.has(range)) return;
+      const text = typeof content === "string" ? content : content.text;
+      if (!text) return;
       const source = view.state.field(editorText).text;
       const raw = { from: sourcePosition(view.state, range.from as EditorPos), to: sourcePosition(view.state, range.to as EditorPos) };
-      const edit = insertSource(source, raw, text);
+      const edit = insertSource(source, raw, text, typeof content !== "string" && content.table);
       // Line endings in the inserted text may have been converted, so the offset only applies on its first line.
       if (caret !== undefined && caret <= text.search(/\r|\n|$/)) edit.selection = { from: edit.changes[0]!.from + caret, to: edit.changes[0]!.from + caret };
       const transaction = sourceTransaction(view.state, edit);
@@ -415,6 +420,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
       view.dispatch({ effects: setMdxRanges.of(editorMdxRanges(source, result)) });
     },
     setEditable(editable) {
+      if (!editable) insertions.clear();
       view.dispatch({ effects: editableSlot.reconfigure([EditorState.readOnly.of(!editable), EditorView.editable.of(editable)]) });
     },
     setMode(next) {

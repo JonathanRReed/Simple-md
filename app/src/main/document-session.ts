@@ -101,6 +101,7 @@ export class DocumentSession {
   private reported: { text: string; readOnlyReason?: string; message?: string; signature?: string; changeId?: number; acceptedRevision?: RevisionId } | undefined;
   private diskChangeId = 0;
   private saving = 0;
+  private lockedForReview = false;
 
   constructor(
     readonly documentId: DocumentId,
@@ -121,7 +122,14 @@ export class DocumentSession {
   get encoding(): "utf8" | "unsupported" { return this.readOnlyReason === ENCODING_NOTICE ? "unsupported" : "utf8"; }
   stdinStreaming = false;
   stdinBaseline?: string;
-  get canAutosave(): boolean { return this.firstAutosave.allowed && !this.autosaveHeld && !this.reload && !this.readOnlyReason; }
+  get reviewLocked(): boolean { return this.lockedForReview; }
+  get canAutosave(): boolean { return this.firstAutosave.allowed && !this.autosaveHeld && !this.reload && !this.readOnlyReason && !this.reviewLocked; }
+
+  setReviewLocked(locked: boolean): boolean {
+    if (this.disposed || locked && (!this.path || this.dirty || this.text !== this.diskText || this.conflict || this.saving)) return false;
+    this.lockedForReview = locked;
+    return true;
+  }
   get recoveryText(): string | undefined {
     if (this.stdinStreaming) return;
     const baseline = this.reload ? this.reload.diskText : this.diskText ?? this.stdinBaseline;
@@ -134,6 +142,12 @@ export class DocumentSession {
   }
 
   edit(text: string, revisionId: RevisionId, deliberate = false): boolean {
+    // Flushes of an unchanged locked buffer still let the tab close or move between windows.
+    if (this.reviewLocked) return this.isCurrent(revisionId) && text === this.text;
+    return this.applyEdit(text, revisionId, deliberate);
+  }
+
+  private applyEdit(text: string, revisionId: RevisionId, deliberate = false): boolean {
     if (this.disposed || revisionId < this.revisionId || (revisionId === this.revisionId && text !== this.text)) return false;
     if (revisionId > this.revisionId) {
       if (this.reload?.text === text) {
@@ -159,7 +173,7 @@ export class DocumentSession {
   }
 
   editDelta(value: unknown, revisionId: RevisionId, deliberate = false): boolean {
-    if (this.disposed || revisionId !== this.revisionId + 1 ||
+    if (this.reviewLocked || this.disposed || revisionId !== this.revisionId + 1 ||
         !value || typeof value !== "object" || !("baseRevision" in value) || value.baseRevision !== this.revisionId ||
         !("baseLength" in value) || value.baseLength !== this.text.length ||
         !("changes" in value) || !Array.isArray(value.changes) || !value.changes.length || value.changes.length > MAX_EDIT_CHANGES) return false;
@@ -529,8 +543,9 @@ export class DocumentSession {
     this.unavailableReason = undefined;
     this.conflict = false;
     this.readOnlyReason = latest.readOnlyReason;
-    if (byId) {
-      this.edit(text, makeRevisionId(this.revisionId + 1));
+    if (byId || this.reviewLocked && revision !== undefined) {
+      if (byId || this.text !== text) this.applyEdit(text, makeRevisionId(this.revisionId + 1));
+      if (!byId) return this.revisionId;
       held!.acceptedRevision = this.revisionId;
       this.reported = held;
       return this.revisionId;
@@ -542,7 +557,7 @@ export class DocumentSession {
   save(target: string, revisionId: RevisionId, force = false, recreate = false, signal?: AbortSignal): Promise<SaveResult | null> {
     return this.saves.run(async () => {
       signal?.throwIfAborted();
-      if (!this.isCurrent(revisionId) || this.encoding === "unsupported" || this.readOnlyReason && !force ||
+      if (this.reviewLocked || !this.isCurrent(revisionId) || this.encoding === "unsupported" || this.readOnlyReason && !force ||
           (this.conflict && !force && !recreate)) return null;
       if (recreate && (target !== this.path || !this.unavailableReason)) return null;
       this.saving++;

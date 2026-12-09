@@ -73,6 +73,7 @@ export interface DocPayload {
   stream?: number;
   mdx?: import("./render-core.js").MdxResult;
   readOnlyReason?: string;
+  reviewLocked?: boolean;
   documentId: DocumentId;
   path: string | null;
   /** Original spelling of a link target when path is the checked disk path. */
@@ -162,6 +163,8 @@ export type Command =
   | "copy-html"
   | "copy-formatted"
   | "paste-markdown"
+  | "toggle-review-lock"
+  | "check-local-links"
   | "fold"
   | "unfold"
   | "fold-all"

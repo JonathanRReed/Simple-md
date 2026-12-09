@@ -382,3 +382,35 @@ test("a renderer crash between disk acceptance and reload preserves the original
   expect(await doc.save(file, doc.revisionId)).toBeNull();
   expect(await fs.readFile(file, "utf8")).toBe(incoming);
 });
+
+test("review lock refuses unsaved edits, blocks edits and forced saves, and still accepts disk changes", async () => {
+  const dir = await directory();
+  const file = path.join(dir, "review.md"), copy = path.join(dir, "copy.md");
+  const original = "- [ ] Review\n";
+  await fs.writeFile(file, original);
+  const docs = registry(), doc = docs.create(file, original);
+  const r1 = makeRevisionId(1), r2 = makeRevisionId(2), r3 = makeRevisionId(3);
+  expect(doc.edit("draft", r1)).toBe(true);
+  expect(doc.setReviewLocked(true)).toBe(false);
+  expect(doc.text).toBe("draft");
+  expect(doc.edit(original, r2)).toBe(true);
+  expect(doc.setReviewLocked(true)).toBe(true);
+  expect(doc.canAutosave).toBe(false);
+  expect(doc.edit(original, r2)).toBe(true);
+  expect(doc.edit(original, r3)).toBe(false);
+  expect(doc.edit("- [x] Review\n", r3)).toBe(false);
+  expect(doc.editDelta({ baseRevision: r2, baseLength: original.length, changes: [{ from: 3, to: 4, insert: "x" }] }, r3)).toBe(false);
+  expect(await doc.save(file, r2)).toBeNull();
+  expect(await doc.save(copy, r2, true)).toBeNull();
+  expect(await fs.readFile(file, "utf8")).toBe(original);
+  expect(await fs.stat(copy).catch(() => null)).toBeNull();
+  const external = "# Changed outside SimpleMD\n";
+  await fs.writeFile(file, external);
+  expect(await doc.acceptDisk(external, true, r2)).toBe(r3);
+  expect(doc.text).toBe(external);
+  expect(doc.reviewLocked).toBe(true);
+  expect(doc.setReviewLocked(false)).toBe(true);
+  expect(doc.edit("edited again", makeRevisionId(4))).toBe(true);
+  docs.remove(doc.documentId);
+  expect(docs.create(file, external).reviewLocked).toBe(false);
+});

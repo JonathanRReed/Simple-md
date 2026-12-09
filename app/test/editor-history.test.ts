@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { EditorState } from "@codemirror/state";
+import { EditorState, StateEffect } from "@codemirror/state";
 import { history, isolateHistory, redo, undo, undoDepth } from "@codemirror/commands";
 import { byteText, exactText, parseByteText } from "../src/renderer/byte-text";
 import { codeFolding, foldEffect, foldState, foldedRanges } from "@codemirror/language";
@@ -73,4 +73,20 @@ test("tab snapshots keep more than 100 small writing actions and their redo", ()
   for (let i = 0; i < 250; i++) expect(undo(target)).toBe(true);
   expect(exactText(restored)).toBe("Start");
   expect(redo(target)).toBe(true);
+});
+
+test("spreadsheet paste isolates a GFM table between existing CRLF lines and undoes in one step", async () => {
+  const { pasteAsMarkdown } = await import("../src/shared/html-to-markdown");
+  const { insertSource } = await import("../src/renderer/source-edit");
+  const { sourceSelection, sourceTransaction } = await import("../src/renderer/source-transaction");
+  const source = "\uFEFFBefore\r\nAfter\r\n";
+  const { editorText } = await import("../src/renderer/editor-text");
+  let state = initial(source).update({ selection: { anchor: 7 }, effects: StateEffect.appendConfig.of(editorText) }).state;
+  const paste = pasteAsMarkdown("", "A\tB\n色\tx|y");
+  const edit = insertSource(source, sourceSelection(state), paste.text, paste.table);
+  const transaction = sourceTransaction(state, edit)!;
+  state = state.update(transaction).state;
+  expect(exactText(state)).toBe("\uFEFFBefore\r\n\r\n| A | B |\r\n| --- | --- |\r\n| 色 | x\\|y |\r\n\r\nAfter\r\n");
+  expect(undo({ get state() { return state; }, dispatch(tr) { state = tr.state; } })).toBe(true);
+  expect(exactText(state)).toBe(source);
 });

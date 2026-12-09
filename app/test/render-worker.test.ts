@@ -61,6 +61,19 @@ describe("persistent Node render worker", () => {
     `);
   });
 
+  test("local link checks return locations through the persistent worker", async () => {
+    await nodeCheck(`
+      const client = new RenderClient();
+      try {
+        const source = '# Review\\n\\n[here](#review) [missing](#typo)';
+        assert.deepEqual(await client.checkLinks(source, null, false), {
+          issues: [{ line: 3, target: '#typo', kind: 'fragment' }], incomplete: false,
+        });
+        assert.match((await client.renderFragment('**After check**', undefined)).html, /<strong>/);
+      } finally { await client.dispose(); }
+    `);
+  });
+
   test("stdin MDX mode crosses the worker without a file path", async () => {
     await nodeCheck(`
       const client = new RenderClient();

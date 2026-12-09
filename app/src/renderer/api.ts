@@ -53,12 +53,15 @@ export interface Bridge {
   renderBlocks(text: string | undefined, documentId: DocumentId, revisionId: RevisionId): Promise<import("../shared/render-core.js").RenderedBlocks>;
   renderFragment(text: string, documentId: DocumentId, revisionId: RevisionId): Promise<RenderedHtml>;
   save(text: string, forceDialog: boolean, documentId: DocumentId, recreate?: boolean): Promise<SaveResult | null>;
+  setReviewLocked(id: DocumentId, locked: boolean, revision: RevisionId): Promise<boolean>;
+  onReviewLock?(cb: (id: DocumentId, locked: boolean) => void): void;
   saveCopy(text: string, documentId: DocumentId): Promise<string | null>;
   proseCounts(text: string, selection: import("./source-edit.js").SourceSelection | undefined, mdx: boolean, id: DocumentId, revision: RevisionId, selectedText?: string): Promise<import("../shared/prose-count.js").ProseCounts | null>;
   menuCommands(): Promise<import("../shared/commands.js").MenuCommand[]>;
   invokeMenu(id: string): Promise<void>;
   renderClipboard(text: string, id: DocumentId, revision: RevisionId): Promise<import("../shared/types.js").RenderedBlock[]>;
-  pasteMarkdown(documentId: DocumentId): Promise<string>;
+  checkLocalLinks(id: DocumentId, revision: RevisionId): Promise<import("../shared/link-check-result.js").LinkCheckResult>;
+  pasteMarkdown(documentId: DocumentId): Promise<import("../shared/html-to-markdown.js").MarkdownPaste | null>;
   readImageStatus(url: string, documentId: DocumentId): Promise<"missing" | "blocked">;
   writeClipboard(text: string, html?: string): Promise<void>;
   pickImage(documentId: DocumentId): Promise<string | null>;

@@ -81,3 +81,21 @@ test("clipboard HTML preserves spaces and formatting across styled runs", () => 
 test("a nested clipboard list stays tight", () => {
   expect(parser.render(htmlToMarkdown("<ul><li>a<ul><li>b</li></ul></li></ul>"))).toContain("<li>a\n<ul>");
 });
+
+test("explicit paste prefers a rectangular HTML table and uses its first row as the header", async () => {
+  const { pasteAsMarkdown } = await import("../src/shared/html-to-markdown");
+  const html = "<p>Spreadsheet</p><table><tr><td>色</td><td>Size</td></tr><tr><td>x|y</td><td></td></tr></table>";
+  expect(pasteAsMarkdown(html, "Other\tHeaders\n1\t2").text).toBe("| 色 | Size |\n| --- | --- |\n| x\\|y |  |");
+});
+
+test("explicit paste preserves TSV cells and keeps ordinary HTML conversion", async () => {
+  const { pasteAsMarkdown } = await import("../src/shared/html-to-markdown");
+  const text = "名前\tIcon\tNotes\r\n\t🐈\ta|b\r\n";
+  const table = "| 名前 | Icon | Notes |\n| --- | --- | --- |\n|  | 🐈 | a\\|b |";
+  expect(pasteAsMarkdown("", text).text).toBe(table);
+  expect(pasteAsMarkdown('<table><tr><td colspan="3">Merged</td></tr></table>', text).text).toBe(table);
+  expect(pasteAsMarkdown("", "This sentence has\tan incidental tab.").text).toBe("");
+  expect(pasteAsMarkdown("", "a\tb\nc\td\te").text).toBe("");
+  expect(pasteAsMarkdown("<p><i>Prose</i></p>", "Prose").text).toBe("*Prose*");
+  expect(pasteAsMarkdown("", "").text).toBe("");
+});

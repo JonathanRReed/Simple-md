@@ -143,3 +143,18 @@ test("a retargeted symlink follows changes in the new target's folder", async ()
   await fs.promises.writeFile(other, "C");
   await until(() => texts(changes).at(-1) === "C", 100);
 });
+
+test("a locked tab accepts an external atomic replacement without enabling source edits", async () => {
+  const { dir, file, doc, changes } = await fixture("# Before\n", "read");
+  expect(doc.setReviewLocked(true)).toBe(true);
+  const replacement = path.join(dir, "replacement.md"), text = "# After\n";
+  await fs.promises.writeFile(replacement, text);
+  await fs.promises.rename(replacement, file);
+  await until(() => texts(changes).includes(text));
+  expect(await doc.acceptDisk(text, true, doc.revisionId)).toBe(makeRevisionId(1));
+  expect(doc.text).toBe(text);
+  expect(doc.reviewLocked).toBe(true);
+  expect(doc.edit("new edit", makeRevisionId(2))).toBe(false);
+  expect(await doc.save(file, doc.revisionId)).toBeNull();
+  expect(await fs.promises.readFile(file, "utf8")).toBe(text);
+});

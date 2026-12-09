@@ -16,6 +16,12 @@ export function fileOpenIntent(file: string, wait = false, location?: DocumentLo
   return opensInSource(file, wait, location) ? "edit" : "read";
 }
 
+export function existingTabMode(locked: boolean, forceSource: boolean, intent: OpenIntent): "mode-source" | "mode-read" | undefined {
+  if (locked) return;
+  if (forceSource) return "mode-source";
+  if (intent === "read") return "mode-read";
+}
+
 /** Linked notes keep the alias filename for display and the target path for parsing. */
 export function isMdxDocument({ path, name }: { path: string | null; name: string }): boolean {
   return /\.mdx$/i.test(path ?? name);

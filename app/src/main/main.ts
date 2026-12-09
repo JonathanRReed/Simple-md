@@ -8,12 +8,12 @@ import { openArgs, OpenRequests, urlOpenRequest, type OpenRequest } from "./open
 import { ClosedTabs, tabsToClose, closeTabs } from "../shared/closed-tabs.js";
 import { OpenHistory } from "./open-history.js";
 import { saveSuggestion, duplicateSuggestion, duplicateDocumentFile, copyRelativePath, relativeGitPath, destinationState, hasRelativeResources } from "./file-actions.js";
-import { writingCommand, paletteCommand, commandDefinition, commandDefinitions, settingsMenuCommand } from "../shared/commands.js";
+import { writingCommand, reviewMutation, paletteCommand, commandDefinition, commandDefinitions, settingsMenuCommand } from "../shared/commands.js";
 import { insertDocumentImage, IMAGE_EXTENSIONS } from "./image-store.js";
 import { paperSize } from "../shared/paper-size.js";
 import { existingPinnedPaths } from "./pinned-tabs.js";
 import { PinRestore } from "./pin-restore.js";
-import { fileOpenIntent, isMdxDocument, opensAsText, opensInSource, refusedFile } from "../shared/open-policy.js";
+import { existingTabMode, fileOpenIntent, isMdxDocument, opensAsText, opensInSource, refusedFile } from "../shared/open-policy.js";
 import { fileLabels } from "../shared/tab-labels.js";
 import type { DragExports, ExportFormat } from "./drag-export.js";
 import type { startOptionalCliServer, CliDispatch } from "./cli-server.js";
@@ -74,7 +74,7 @@ import { RecoveryJournal } from "./recovery-journal.js";
 import { DocumentDeadlineError, documentDeadline, saveDeadlineMs } from "./document-deadline.js";
 import { captureExportSource, checkExportDestination, saveDocumentExport, suggestExportName, writeExportAtomic, type ExportSource } from "./export-write.js";
 import { perfMark } from "./perf.js";
-import { abandonStream, adoptStream, blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, releaseStream, renderBlocks, renderFollowBlocks, renderFragment } from "./render-client.js";
+import { abandonStream, adoptStream, blockChanges, checkLinks, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, releaseStream, renderBlocks, renderFollowBlocks, renderFragment } from "./render-client.js";
 import type { StreamOwner } from "./stream-owners.js";
 import { LaunchPrefetch } from "./launch-prefetch.js";
 import { getCachedRender, setCachedRender } from "./render-cache.js";
@@ -249,11 +249,15 @@ function applySettingsFromUI(patch: unknown): void {
 function refreshWritingMenu(): void {
   const doc = registry.get(frontmost?.mainPane.documentId);
   const editing = frontmost && ["live", "source", "split"].includes(frontmost.paneModes.get(frontmost.mainPane.paneId) ?? "read");
-  for (const definition of commandDefinitions) if (writingCommand(definition.id)) {
+  for (const definition of commandDefinitions) {
     const item = Menu.getApplicationMenu()?.getMenuItemById(definition.id);
     // Toggle Task also acts on a focused or selected task in Read view.
-    if (item) item.enabled = !!doc && (["fold", "unfold", "fold-all", "unfold-all"].includes(definition.id)
-      ? !!editing : !doc.readOnlyReason && (!!editing || definition.id === "toggle-task"));
+    if (!item) continue;
+    if (writingCommand(definition.id)) item.enabled = !!doc && (reviewMutation(definition.id)
+      ? !doc.readOnlyReason && !doc.reviewLocked && (!!editing || definition.id === "toggle-task") : !!editing);
+    else if (definition.id === "toggle-review-lock") item.enabled = !!doc?.path;
+    else if (definition.id === "check-local-links") item.enabled = !!doc && doc.encoding === "utf8" && !doc.stdinStreaming;
+    else if (reviewMutation(definition.id)) item.enabled = !doc?.reviewLocked && (definition.id !== "rename-move" || !!doc?.path);
   }
 }
 
@@ -270,7 +274,7 @@ function refreshMenus(): void {
   const gitStatus = activeDoc?.gitStatus ?? { available: false as const, reason: "Open a file first." };
   const next = menuState(settings, mode, !!activeDoc?.path, gitStatus, !!host && !!activeDoc && host.layout.isPinned(activeDoc.documentId));
   const lastActiveTab = host?.layout.canSwitchToLastActive ?? false;
-  next.application += JSON.stringify([closedTabs.size, updates?.menu(), lastActiveTab]);
+  next.application += JSON.stringify([closedTabs.size, updates?.menu(), lastActiveTab, activeDoc?.reviewLocked]);
   if (next.application !== lastMenuState?.application) buildMenu({
     settings: () => settings,
     mode: () => mode,
@@ -293,6 +297,7 @@ function refreshMenus(): void {
     },
     share: () => { if (!settingsWindow?.focused()) runCommand("share"); },
     hasDocumentPath: () => !!activeDoc?.path,
+    reviewLocked: () => activeDoc?.reviewLocked === true,
     canReopen: () => closedTabs.size > 0,
     canSwitchToLastActive: () => lastActiveTab,
     tabPinned: () => !!host && !!activeDoc && host.layout.isPinned(activeDoc.documentId),
@@ -585,13 +590,14 @@ async function showOperationError(host: WindowContext, message: string, error: u
 }
 
 async function saveDocumentCopy(doc: DocumentSession, host: WindowContext, text = doc.text, useLocalFolder = false): Promise<string | null> {
+  if (doc.reviewLocked) return null;
   const ext = path.extname(doc.name) || ".md";
   const name = path.basename(doc.name, path.extname(doc.name));
   const result = await dialog.showSaveDialog(host.win, {
     defaultPath: path.join(!useLocalFolder && !stalledDocuments.has(doc) && doc.path ? path.dirname(doc.path) : app.getPath("documents"), `${name} copy${ext}`),
     buttonLabel: "Save copy",
   });
-  if (result.canceled || !result.filePath) return null;
+  if (result.canceled || !result.filePath || doc.reviewLocked) return null;
   const target = result.filePath;
   const abort = new AbortController();
   try {
@@ -690,7 +696,7 @@ async function showRendererProblem(host: WindowContext, crashed: boolean): Promi
 }
 
 async function settle(current = currentSession(), host = context(), preserve: "move" | "share" | false = false): Promise<boolean> {
-  if (!current || current.stdinStreaming) return true;
+  if (!current || current.stdinStreaming || current.reviewLocked) return true;
   let discarded = false;
   let useMainBuffer = false;
   let saveError: unknown;
@@ -959,6 +965,7 @@ async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.tex
     intent,
     baseUrl: doc.baseUrl,
     readOnlyReason,
+    reviewLocked: doc.reviewLocked,
   };
 }
 
@@ -1098,8 +1105,8 @@ async function openCurrentFile(file: string | undefined, intent: OpenIntent, inP
       syncLayout(host); reveal(host);
       addRecent(session.displayPath ?? abs);
       await usable;
-      if (forceSource) sendTo(host, "smd:cmd", "mode-source", existing);
-      else if (intent === "read") sendTo(host, "smd:cmd", "mode-read", existing);
+      const mode = existingTabMode(session.reviewLocked, forceSource, intent);
+      if (mode) sendTo(host, "smd:cmd", mode, existing);
       if (location) sendTo(host, "smd:navigate", existing, location);
       return true;
     });
@@ -1223,7 +1230,7 @@ async function runDocumentIo<T>(doc: DocumentSession, use: (signal: AbortSignal)
 
 async function saveText(text: string, forceDialog: boolean, documentId: DocumentId, host = context(), recreate = false, reportToCaller = false): Promise<SaveResult | null> {
   const doc = registry.get(documentId);
-  if (!doc || doc.stdinStreaming || doc.text !== text || doc.encoding === "unsupported" || (doc.conflict && !forceDialog && !recreate)) return null;
+  if (!doc || doc.reviewLocked || doc.stdinStreaming || doc.text !== text || doc.encoding === "unsupported" || (doc.conflict && !forceDialog && !recreate)) return null;
   const revisionId = doc.revisionId;
   let target = doc.path ?? (!forceDialog ? doc.draftPath : undefined);
   if (!target || forceDialog) {
@@ -1406,6 +1413,7 @@ async function newDocumentWindow(): Promise<void> {
 
 function runCommand(cmd: Command, target = context().layout.active?.documentId): void {
   const current = target === undefined ? undefined : registry.get(target);
+  if (current?.reviewLocked && reviewMutation(cmd)) return;
   switch (cmd) {
     case "copy-path": if (current?.displayPath) clipboard.writeText(current.displayPath); return;
     case "copy-relative-path": if (current?.path) void copyRelativePath(current.path, value => clipboard.writeText(value), message => { void dialog.showMessageBox({ type: "info", message }); }); return;
@@ -1771,6 +1779,16 @@ function registerIpc(): void {
     doc.dirty = value;
     updateTitle();
   });
+  handle("smd:review-lock", (id, locked, revision) => {
+    const doc = ipcSession(id), host = context();
+    if (typeof locked !== "boolean") throw new TypeError("Expected review lock state.");
+    return documents.run(async () => {
+      const accepted = host.layout.has(doc.documentId) && (!locked || isRevisionId(revision) && doc.isCurrent(revision)) && doc.setReviewLocked(locked);
+      sendTo(host, "smd:review-lock", doc.documentId, doc.reviewLocked);
+      refreshMenus();
+      return accepted;
+    });
+  });
   handle("smd:edit", (change, id, revision) => {
     if (!isDocumentId(id) || !context().layout.has(id) || !isRevisionId(revision)) return false;
     const owner = context().layout.state.panes.find(pane => pane.documentId === id);
@@ -1906,6 +1924,12 @@ function registerIpc(): void {
     const item = Menu.getApplicationMenu()?.getMenuItemById(id);
     if (item?.enabled && item.visible && !item.role) item.click(item, context().win, { triggeredByAccelerator: false });
   });
+  handle("smd:check-local-links", async (id, revision) => {
+    const doc = ipcSession(id), file = doc.path;
+    const result = await doc.render(ipcRevision(doc, revision), () => checkLinks(doc.text, file, isMdxDocument(doc), doc.logicalPath));
+    if (doc.path !== file) throw new Error("The document moved during the link check.");
+    return result;
+  });
   handle("smd:clipboard-render", async (value, id, revision) => {
     const text = ipcText(value), doc = ipcSession(id);
     const rendered = await doc.render(ipcRevision(doc, revision), () => renderBlocks(text, doc.path, isMdxDocument(doc)));
@@ -1913,10 +1937,16 @@ function registerIpc(): void {
   });
   handle("smd:paste-markdown", async id => {
     const doc = ipcSession(id);
-    if (doc.readOnlyReason || !["live", "source", "split"].includes(context().paneModes.get(context().mainPane.paneId) ?? "read") || currentSession() !== doc) return "";
-    const { htmlToMarkdown } = await import("../shared/html-to-markdown.js");
-    for (const item of await clipboard.read()) if (item.types.includes("text/html")) return htmlToMarkdown(await (await item.getType("text/html")).text());
-    return "";
+    if (doc.reviewLocked || doc.readOnlyReason || !["live", "source", "split"].includes(context().paneModes.get(context().mainPane.paneId) ?? "read") || currentSession() !== doc) return null;
+    const { pasteAsMarkdown } = await import("../shared/html-to-markdown.js");
+    const items = await clipboard.read();
+    const html = items.find(item => item.types.includes("text/html"));
+    const plain = items.find(item => item.types.includes("text/plain"));
+    const [markup, text] = await Promise.all([
+      html?.getType("text/html").then(blob => blob.text()) ?? "",
+      plain?.getType("text/plain").then(blob => blob.text()) ?? clipboard.readText(),
+    ]);
+    return doc.reviewLocked ? null : pasteAsMarkdown(markup, text);
   });
   handle("smd:read-image-status", async (url, id) => {
     const doc = ipcSession(id);
@@ -1933,17 +1963,19 @@ function registerIpc(): void {
   });
   handle("smd:pick-image", async id => {
     const doc = ipcSession(id);
-    if (!doc.path || doc.readOnlyReason) return null;
+    if (!doc.path || doc.reviewLocked || doc.readOnlyReason) return null;
     const file = doc.path;
     const result = await dialog.showOpenDialog(context().win, { properties: ["openFile"], filters: [{ name: "Images", extensions: IMAGE_EXTENSIONS }] });
-    if (result.canceled || !result.filePaths[0] || registry.get(doc.documentId) !== doc || doc.path !== file || doc.readOnlyReason) return null;
-    return insertDocumentImage(file, result.filePaths[0], settings.imageFolder);
+    const image = result.filePaths[0];
+    if (result.canceled || !image) return null;
+    return documents.run(async () => registry.get(doc.documentId) === doc && doc.path === file && !doc.reviewLocked && !doc.readOnlyReason
+      ? insertDocumentImage(file, image, settings.imageFolder) : null);
   });
   handle("smd:drop-image", (image, id) => {
     const source = ipcPath(image);
     return documents.run(() => {
       const doc = ipcSession(id);
-      return doc.path && !doc.readOnlyReason ? insertDocumentImage(doc.path, source, settings.imageFolder) : Promise.resolve(null);
+      return doc.path && !doc.reviewLocked && !doc.readOnlyReason ? insertDocumentImage(doc.path, source, settings.imageFolder) : Promise.resolve(null);
     });
   });
   handle("smd:save-image", (bytes, ext, id) => {
@@ -1951,7 +1983,7 @@ function registerIpc(): void {
     if (typeof ext !== "string" || !isImageUpload(bytes, ext)) throw new TypeError("Invalid image.");
     return documents.run(() => {
       const doc = ipcSession(documentId);
-      return doc.path && !doc.readOnlyReason ? saveImageNextTo(doc.path, bytes, ext, settings.imageFolder) : Promise.resolve(null);
+      return doc.path && !doc.reviewLocked && !doc.readOnlyReason ? saveImageNextTo(doc.path, bytes, ext, settings.imageFolder) : Promise.resolve(null);
     });
   });
   handle("smd:quickly-query", async (raw, scope, request) => {

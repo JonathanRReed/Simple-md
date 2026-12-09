@@ -20,3 +20,11 @@ test("a file that is not text is refused by its extension", () => {
   expect(opensAsText("/a/data.json")).toBe(false);
   expect(refusedFile("/a.b/data.json")).toBe("SimpleMD can’t open .json files.");
 });
+
+test("relayed opens keep the mode of a locked tab", async () => {
+  const { existingTabMode } = await import("../src/shared/open-policy");
+  expect(existingTabMode(true, true, "edit")).toBeUndefined();
+  expect(existingTabMode(true, false, "read")).toBeUndefined();
+  expect(existingTabMode(false, true, "edit")).toBe("mode-source");
+  expect(existingTabMode(false, false, "read")).toBe("mode-read");
+});

@@ -398,6 +398,17 @@ async function boot(): Promise<void> {
     }
     syncChrome();
   });
+  api.onReviewLock?.((id, locked) => {
+    const tab = documents.get(id);
+    if (tab) {
+      tab.payload.reviewLocked = locked;
+      if (tab.retained) {
+        tab.retained.state.reviewLocked = locked;
+        tab.retained.state.reviewLockPending = undefined;
+      }
+    }
+    [...panes.values()].find(p => p.controller.documentId === id)?.controller.reviewLockChanged(locked);
+  });
   api.onDiskChanged((change, id) => {
     const mounted = [...panes.values()].find(p => p.controller.documentId === id);
     if (mounted) mounted.controller.diskChanged(change, id);
