@@ -5,13 +5,14 @@ import { markdownPath } from "../shared/open-quickly.js";
 
 export const FOLDER_LIMITS = { entries: 20_000, files: 300, deadline: 2000, stalled: 2 };
 
-type ReadNames = (folder: string, expired: () => boolean) => Promise<string[]>;
+type ReadNames = (folder: string) => Promise<string[] | null>;
 
-const readNames: ReadNames = async (folder, expired) => {
+const readNames: ReadNames = async folder => {
   const names: string[] = [];
   let seen = 0;
   for await (const entry of await fs.opendir(folder, { bufferSize: 256 })) {
-    if (++seen > FOLDER_LIMITS.entries || expired()) break;
+    // Too big to list. A part of it would show wrong neighbors and a wrong count.
+    if (++seen > FOLDER_LIMITS.entries) return null;
     // A link is listed without being followed, so one that leads to an unreachable volume cannot hold up the list.
     if (!entry.name.startsWith(".") && markdownPath(entry.name) && (entry.isFile() || entry.isSymbolicLink())) names.push(entry.name);
   }
@@ -29,18 +30,17 @@ const stalled = new Set<string>();
  */
 export async function listFolderFiles(file: string, { read = readNames, deadline = FOLDER_LIMITS.deadline } = {}): Promise<FolderListing | null> {
   const folder = path.dirname(file);
-  let expired = false;
   let pending = reading.get(folder);
   if (!pending) {
     if (stalled.size >= FOLDER_LIMITS.stalled) return null;
-    pending = read(folder, () => expired)
+    pending = read(folder)
       .catch((error: NodeJS.ErrnoException) => error.code === "ENOENT" || error.code === "ENOTDIR" ? [] : null)
       .finally(() => { reading.delete(folder); stalled.delete(folder); });
     reading.set(folder, pending);
   }
   let timer: NodeJS.Timeout | undefined;
   const names = await Promise.race([pending, new Promise<null>(resolve => {
-    timer = setTimeout(() => { expired = true; stalled.add(folder); resolve(null); }, deadline);
+    timer = setTimeout(() => { stalled.add(folder); resolve(null); }, deadline);
   })]);
   clearTimeout(timer);
   if (!names) return null;

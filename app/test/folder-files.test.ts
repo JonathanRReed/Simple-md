@@ -73,6 +73,20 @@ test("an unreachable folder gives up, is not read again while it hangs, and cann
   expect(names(await listFolderFiles("/slow/three/a.md", { read: async () => ["a.md"], deadline: 10 }))).toEqual(["a.md"]);
 });
 
+test("a slow read is shared whole, and a folder too big to read gives no partial list", async () => {
+  let finish!: (names: string[]) => void;
+  const slow = { read: () => new Promise<string[]>(resolve => { finish = resolve; }), deadline: 20 };
+  expect(await listFolderFiles("/shared/slow/a.md", slow)).toBeNull();
+  const second = listFolderFiles("/shared/slow/a.md", { ...slow, deadline: 1000 });
+  finish(["a.md", "b.md"]);
+  expect(names(await second)).toEqual(["a.md", "b.md"]);
+
+  const limit = FOLDER_LIMITS.entries;
+  FOLDER_LIMITS.entries = 2;
+  try { expect(await listFolderFiles(path.join(await folder("too-big", ["1.md", "2.md", "3.md"]), "1.md"))).toBeNull(); }
+  finally { FOLDER_LIMITS.entries = limit; }
+});
+
 test("a document's watcher reports files added and removed beside it, but not hidden ones", async () => {
   const dir = await folder("watched", ["a.md"]);
   const doc = new DocumentSession(makeDocumentId(1), path.join(dir, "a.md"), "text\n", "read");
@@ -82,6 +96,7 @@ test("a document's watcher reports files added and removed beside it, but not hi
   try {
     doc.watch(() => {}, (_file, _changed, _delay, options) => { renamed = options?.renamed; return { close() {}, follow() {} }; });
     renamed!(path.join(dir, ".a.md.1234.tmp"));
+    renamed!(path.join(dir, "A.md"));
     expect(changes).toBe(0);
     renamed!(path.join(dir, "b.md"));
     renamed!(undefined);

@@ -335,7 +335,7 @@ export interface WatchOptions {
 }
 
 // Events carry the name as the volume stores it, which can differ from the opened path in case and Unicode form.
-const foldName = (name: string) => name.normalize("NFC").toLowerCase();
+export const foldName = (name: string) => name.normalize("NFC").toLowerCase();
 
 export function watchDocument(file: string, changed: () => void, delay = 80, options: WatchOptions = {}): DocumentWatcher {
   const targets = new Set([path.resolve(file)]);
