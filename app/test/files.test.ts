@@ -67,6 +67,31 @@ test("saving through a symlink updates its target and preserves the link", async
   expect(await fs.readFile(target, "utf8")).toBe("new");
 });
 
+test("saving through an aliased parent directory preserves the file and rejects a retargeted alias", async () => {
+  const dir = await fs.realpath(await fixture());
+  const original = path.join(dir, "original");
+  const replacement = path.join(dir, "replacement");
+  const alias = path.join(dir, "alias");
+  await fs.mkdir(original);
+  await fs.mkdir(replacement);
+  await fs.symlink(original, alias, process.platform === "win32" ? "junction" : "dir");
+  const target = path.join(original, "note.md");
+  const other = path.join(replacement, "note.md");
+  const file = path.join(alias, "note.md");
+  await fs.writeFile(target, "old");
+  await fs.writeFile(other, "new");
+  await writeAtomic(file, "new", "old", { resolvedPath: await fs.realpath(target) });
+  expect(await fs.readFile(target, "utf8")).toBe("new");
+  await fs.unlink(target);
+  await writeAtomic(file, "new", null, { resolvedPath: target });
+  expect(await fs.readFile(target, "utf8")).toBe("new");
+  await fs.unlink(alias);
+  await fs.symlink(replacement, alias, process.platform === "win32" ? "junction" : "dir");
+  await expect(writeAtomic(file, "unsaved", "new", { resolvedPath: await fs.realpath(target) })).rejects.toThrow("changed on disk");
+  expect(await fs.readFile(target, "utf8")).toBe("new");
+  expect(await fs.readFile(other, "utf8")).toBe("new");
+});
+
 test("a conflicting disk revision is preserved and temporary files are removed", async () => {
   const dir = await fixture();
   const file = path.join(dir, "note.md");

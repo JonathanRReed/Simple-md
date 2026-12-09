@@ -1,5 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
+import { EventEmitter } from "node:events";
 import os from "node:os";
 import path from "node:path";
 import { DocumentRegistry } from "../src/main/document-registry";
@@ -369,24 +370,28 @@ test("a watcher that cannot start or that fails is replaced, and the file is sti
   } finally { quiet.mockRestore(); }
 }, 20_000);
 
-test("the folder watcher hints at any event and settles only for the document's own name, in any case or Unicode form", async () => {
+test("the folder watcher hints at every event and settles for a matching or unknown filename", async () => {
   const dir = await fs.promises.mkdtemp(path.join(fs.realpathSync(os.tmpdir()), "smd-names-")); dirs.push(dir);
-  const real = path.join(dir, "Café README.md".normalize("NFD")); fs.writeFileSync(real, "a");
-  const sibling = path.join(dir, "other.txt");
-  // The same file as a link or a command line might spell it.
-  const spelled = path.join(dir, "café readme.md".normalize("NFC"));
-  const opened = fs.existsSync(spelled) ? spelled : real;
+  const file = path.join(dir, "café readme.md".normalize("NFC"));
+  const events = Object.assign(new EventEmitter(), { close() {} });
+  const watch = spyOn(fs, "watch").mockImplementation((_folder, listener) => {
+    if (typeof listener !== "function") throw new Error("Expected a folder watch callback");
+    events.on("change", listener);
+    return events as fs.FSWatcher;
+  });
   let hints = 0, settles = 0;
-  const watcher = watchDocument(opened, () => settles++, 20, { hint: () => hints++, lead: 5 });
+  let watcher: ReturnType<typeof watchDocument> | undefined;
   try {
-    await Bun.sleep(200); hints = settles = 0;
-    fs.writeFileSync(sibling, "x");
-    await until(() => hints > 0);
-    await Bun.sleep(100);
+    watcher = watchDocument(file, () => settles++, 20, { hint: () => hints++, lead: 5 });
+    events.emit("change", "rename", "other.txt");
+    await until(() => hints === 1);
+    await Bun.sleep(25);
     expect(settles).toBe(0);
-    fs.writeFileSync(real, "b");
-    await until(() => settles > 0);
-  } finally { watcher.close(); }
+    events.emit("change", "change", "Café README.md".normalize("NFD"));
+    await until(() => hints === 2 && settles === 1);
+    events.emit("change", "change", null);
+    await until(() => hints === 3 && settles === 2);
+  } finally { watcher?.close(); watch.mockRestore(); }
 });
 
 test("real watcher events report each completed write exactly once", async () => {

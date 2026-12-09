@@ -201,18 +201,22 @@ await test("m6b-watch-highlights", async () => {
     evaluate(`await waitFor(() => document.querySelector('#doc > .block'), 'The note did not render.');
       window.watchFocus = document.activeElement; window.watchPassage = document.querySelector('#doc > .block'); window.watchTop = window.watchPassage.getBoundingClientRect().top;`),
     { shot: marker },
-    evaluate(`await waitFor(() => document.querySelector('#doc .change-highlight'), 'Clean rewrite did not show highlights.');
+    evaluate(`await waitFor(() => document.querySelector('#doc .change-word')?.textContent.includes('image containment'), 'Clean rewrite did not show the changed words.').catch(async error => {
+        const { documentId, revisionId } = document.documentElement.dataset;
+        const state = await window.simplemd.changes(Number(documentId), Number(revisionId)).catch(error => String(error));
+        throw new Error(error.message + ' ' + JSON.stringify({ revisionId, state, rendered: document.querySelector('#doc').innerHTML, banner: document.querySelector('#banner').textContent }));
+      });
       assert(document.activeElement === window.watchFocus, 'Watch reload stole focus.');
       assert(window.watchPassage.isConnected && Math.abs(window.watchPassage.getBoundingClientRect().top - window.watchTop) <= 1, 'Watch reload moved the passage being read.');
-      assert(document.querySelector('#doc .change-highlight').textContent.includes('image containment'), 'Wrong block highlighted.');
-      assert(document.querySelectorAll('#doc .change-highlight').length === 1, 'Unchanged blocks highlighted.');
+      assert([...document.querySelectorAll('#doc .change-word')].map(mark => mark.textContent).join(' ').trim() === 'and verify image containment', 'Wrong words highlighted.');
+      assert(!document.querySelector('#doc .change-highlight'), 'Unchanged blocks highlighted.');
       assert(document.querySelector('#change-count').textContent === '1 change', 'Wrong change count.');
       assert(document.querySelector('#banner').hidden, 'Clean rewrite entered conflict flow.');`),
     { shot: path.join(audit, "watch-highlights.png") },
-    evaluate(`window.simplemd.command('toggle-edit'); await waitFor(() => document.querySelector('.cm-line.change-highlight'), 'Editor has no source-range highlight.');`),
+    evaluate(`window.simplemd.command('toggle-edit'); await waitFor(() => [...document.querySelectorAll('.cm-line .change-word')].some(mark => mark.textContent.includes('image containment')), 'Editor did not highlight the changed words.');`),
     { shot: path.join(audit, "watch-editor.png") },
     evaluate(`window.simplemd.command('mark-seen'); await waitFor(() => document.querySelector('#changes').hidden, 'Mark Seen did not clear marks.');
-      assert(!document.querySelector('.cm-line.change-highlight'), 'Editor marks survived Mark Seen.');`),
+      assert(!document.querySelector('.cm-line.change-highlight, .cm-line .change-word'), 'Editor marks survived Mark Seen.');`),
     evaluate(`const id = Number(document.querySelector('.document-pane').dataset.documentId);
       assert((await window.simplemd.gitStatus(id)).available, 'Saved file lacks an optimistic Git action.');
       assert(!(await window.simplemd.headChanges(id, true)).available, 'Outside-repo HEAD read succeeded.');
@@ -297,12 +301,12 @@ await test("m6b-git-head-highlights", async () => {
       assert((await window.simplemd.gitStatus(id)).available, 'Git HEAD toggle is unavailable.');`),
     { nativeMenuState: { path: ["View", "Show Changes Since Last Commit"], enabled: true, checked: false } },
     { nativeMenu: ["View", "Show Changes Since Last Commit"] },
-    evaluate(`await waitFor(() => document.querySelector('#doc .change-highlight') && document.querySelector('#doc .change-deleted'), 'Git HEAD changes did not render.');
-      assert(document.querySelectorAll('#doc .change-highlight').length === 1, 'HEAD marked unchanged blocks.');
+    evaluate(`await waitFor(() => document.querySelector('#doc .change-word') && document.querySelector('#doc .change-deleted'), 'Git HEAD changes did not render.');
+      assert([...document.querySelectorAll('#doc .change-word')].map(mark => mark.textContent).join(' ').trim() === 'and verify image containment', 'HEAD marked the wrong words.');
       assert(document.querySelector('#change-count').title === 'Since last commit', 'Wrong baseline source.');
       document.querySelector('#next-change').click(); document.querySelector('#previous-change').click();`),
     { shot: path.join(audit, "git-head-highlights.png") },
-    evaluate(`window.simplemd.command('toggle-edit'); await waitFor(() => document.querySelector('.cm-line.change-highlight') && document.querySelector('.cm-line.change-deleted-before'), 'Git editor marks did not render.');`),
+    evaluate(`window.simplemd.command('toggle-edit'); await waitFor(() => [...document.querySelectorAll('.cm-line .change-word')].some(mark => mark.textContent.includes('image containment')) && document.querySelector('.cm-line.change-deleted-before'), 'Git editor marks did not render.');`),
     { nativeMenu: ["View", "Show Changes Since Last Commit"] },
     evaluate(`await waitFor(() => document.querySelector('#changes').hidden, 'Turning HEAD off kept highlights.');`),
   ]);
@@ -362,7 +366,7 @@ for (const paneCount of [1, 2]) await test(`m6b-highlighted-typing-${paneCount}`
     await window.simplemd.focusPane(Number(pane.dataset.paneId));
     await window.simplemd.gitStatus(typingId); window.simplemd.command('toggle-head-changes', typingId);
     view.dispatch({selection: {anchor: ${at}}, scrollIntoView: true}); view.focus();
-    await waitFor(() => pane.querySelector('.cm-line.change-highlight'), 'Active editor marks did not render.');
+    await waitFor(() => [...pane.querySelectorAll('.cm-line .change-word')].some(mark => mark.textContent === 'XX'), 'Active editor marks did not render.');
     ${typingProbe}
   `)];
   for (const letter of typingLetters) steps.push(...typingInput(letter, "native"), {wait: 25});
@@ -649,11 +653,13 @@ await test("pdf-image-timeout", async () => {
     await launch(name, file, [
       { savePath: pdf },
       evaluate(`const id = Number(document.documentElement.dataset.documentId);
-        const error = await window.simplemd.exportPdf(${quote(text)}, id).then(() => '', error => String(error));
-        assert(error.includes('Timed out waiting for print images'), 'PDF export did not report the pending image: ' + error);`),
+        await window.simplemd.exportPdf(${quote(text)}, id);`),
     ], "edit");
     assert(requests > 0, "Print preview never requested the remote image.");
-    assert(!fs.existsSync(pdf), "PDF export published an incomplete file.");
+    const pdftotext = Bun.which("pdftotext");
+    assert(pdftotext, "Install pdftotext to verify the PDF and missing-image notice.");
+    const printed = execFileSync(pdftotext, [pdf, "-"], { encoding: "utf8" });
+    assert(printed.includes("PDF image timeout") && printed.includes("Image unavailable: Remote"), "PDF lost text or omitted the missing-image notice.");
   } finally {
     respond();
     server.stop(true);
@@ -715,7 +721,7 @@ await test("render-links-pdf", async () => {
   fs.mkdirSync(path.join(root, ".git"), { recursive: true });
   const source = "# Smoke render alpha\n\n## [Introduction](https://example.com)\n\n[Jump](#introduction)\n\n![image](image%20%231.png)\n\n[Next](../beta/note%20%231.md#target-section)\n\n```ts\nconst smoke = 42;\n```\n\nInline $E=mc^2$.\n\n```mermaid\ngraph LR\nStart-->Finish\n```\n\n<script>window.smokeInjected = true</script>\n\n[unsafe](javascript:alert(1))\n";
   const alpha = fixture("alpha/note.md", source);
-  const beta = fixture("beta/note #1.md", "# Smoke render beta\n\n![image](image%20%231.png)\n\n" + "Before the target.\n\n".repeat(40) + "## Target section\n\n" + "After the target.\n\n".repeat(30));
+  const beta = fs.realpathSync.native(fixture("beta/note #1.md", "# Smoke render beta\n\n![image](image%20%231.png)\n\n" + "Before the target.\n\n".repeat(40) + "## Target section\n\n" + "After the target.\n\n".repeat(30)));
   fs.writeFileSync(path.join(root, "alpha/image #1.png"), png);
   fs.writeFileSync(path.join(root, "beta/image #1.png"), png);
   const pdf = path.join(root, "render-links-pdf/output.pdf");
@@ -1306,7 +1312,8 @@ await test("settings-config-themes", async () => {
       // The built-in families are offered at once. The installed ones follow when the system has listed them.
       await waitFor(() => document.querySelectorAll('#reading-font-family option').length > ${process.platform === "darwin" ? 8 : 0}, 'Settings did not list the installed fonts.', 20000);
       assert(typeof window.simplemd === 'undefined' && typeof require === 'undefined', 'Settings has document or Node access.');
-      assert(Object.keys(window.simplemdSettings).sort().join(',') === 'action,get,set,subscribe', 'Settings preload exposes extra APIs.');
+      assert(Object.keys(window.simplemdSettings).sort().join(',') === 'action,get,isDefaultApp,set,subscribe', 'Settings preload exposes extra APIs.');
+      assert([null, false, true].includes(await window.simplemdSettings.isDefaultApp()), 'Default app status did not return a tri-state value.');
       const snapshot = await window.simplemdSettings.get();
       assert(snapshot.fonts.length > ${process.platform === "darwin" ? 8 : 4} && !snapshot.fontError, 'Installed system fonts were not listed.');
       const keys = ${quote(configEntries.map(([key]) => key))};
@@ -2009,9 +2016,9 @@ await test("tabs-windows", async () => {
 });
 
 await test("open-quickly-shortcut-scope-tab-pane", async () => {
-  const a = fs.realpathSync(fixture("open-quickly/active.md", "# Active\n"));
-  const b = fs.realpathSync(fixture("open-quickly/unique-quickly-guide.mdx", "# Guide\n"));
-  const c = fs.realpathSync(fixture("open-quickly/unique-quickly-other.markdown", "# Other\n"));
+  const a = fs.realpathSync.native(fixture("open-quickly/active.md", "# Active\n"));
+  const b = fs.realpathSync.native(fixture("open-quickly/unique-quickly-guide.mdx", "# Guide\n"));
+  const c = fs.realpathSync.native(fixture("open-quickly/unique-quickly-other.markdown", "# Other\n"));
   const key = (keyCode: string, modifiers: NonNullable<KeyboardInputEvent["modifiers"]> = []): Step[] => [
     { input: { type: "keyDown", keyCode, modifiers } }, { input: { type: "keyUp", keyCode, modifiers } },
   ];
@@ -2027,7 +2034,8 @@ await test("open-quickly-shortcut-scope-tab-pane", async () => {
     evaluate(`assert(document.querySelector('#picker .picker-scope').textContent === 'This repo', 'Space on the scope button did not change scope.');`),
     ...key("Tab", ["shift"]),
     evaluate(`const input = document.querySelector('#picker-input'); input.value = 'unique-quickly-guide'; input.dispatchEvent(new Event('input'));
-      await waitFor(() => [...document.querySelectorAll('#picker-list [role=option]')].some(row => row.title === ${quote(b)}), 'Folder result missing.');`),
+      const rows = () => [...document.querySelectorAll('#picker-list [role=option]')].map(row => row.title);
+      await waitFor(() => rows().includes(${quote(b)}), 'Folder result missing.').catch(error => { throw new Error(error.message + ' Expected ' + ${quote(b)} + '; found ' + JSON.stringify(rows())); });`),
     ...key("Enter"),
     evaluate(`await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(b)}, 'Result did not open.');
       assert(document.querySelectorAll('[role=tab]').length === 2, 'Result did not open a tab.');`),
@@ -2486,7 +2494,9 @@ await test("ux-reader-policy-chrome", async () => {
     { nativeIdentity: { file, edited: true } },
     evaluate(`const edited = document.querySelector('.window-edited'); const r = edited.getBoundingClientRect(); assert(edited.textContent === 'Edited' && r.width > 0 && r.right <= innerWidth, 'Edited is offscreen');
       assert(edited.parentElement.matches('.tb-title'), 'Edited is detached from the active filename');
-      assert(getComputedStyle(edited).color === (matchMedia('(prefers-color-scheme: dark)').matches ? 'rgb(184, 184, 184)' : 'rgb(96, 96, 96)'), 'Edited is not secondary text');`),
+      const muted = document.createElement('span'); muted.style.color = 'var(--muted)'; edited.after(muted);
+      assert(getComputedStyle(edited).color === getComputedStyle(muted).color && getComputedStyle(edited).color !== getComputedStyle(edited.parentElement).color, 'Edited is not secondary text');
+      muted.remove();`),
     { nativeMenu: ["View", "Read"] },
     evaluate(`await waitFor(() => document.querySelector('.document-pane').dataset.view === 'read', 'Read menu did not work'); await window.simplemd.openPath(${quote(second)});`),
     { nativeIdentity: { file: second, edited: false } },
@@ -2584,12 +2594,12 @@ await test("r2-reading-tab-anchors", async () => {
 
 await test("r2-astro-source-routes", async () => {
   const start = fixture("r2-astro/src/content/blog/start.mdx", "# Start\n\n[Prompts](/blog/prompts/)\n");
-  const target = fs.realpathSync(fixture("r2-astro/src/content/blog/prompts.mdx", "# Prompts\n\n[Missing](/blog/missing/)\n"));
+  const target = fs.realpathSync.native(fixture("r2-astro/src/content/blog/prompts.mdx", "# Prompts\n\n[Missing](/blog/missing/)\n"));
   fixture("r2-astro/astro.config.mjs", 'throw new Error("Configuration must not execute");');
   fs.mkdirSync(path.join(root, "r2-astro/public"));
   await launch("r2-astro-source-routes", start, [
     evaluate(`document.querySelector('#doc a').click();
-      await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(target)}, 'Astro route did not open its collection source.');
+      await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(target)}, 'Astro route did not open its collection source.').catch(error => { throw new Error(error.message + ' Expected ' + ${quote(target)} + '; painted ' + document.documentElement.dataset.documentPainted); });
       assert(document.querySelectorAll('[role=tab]').length === 1, 'A plain click on an Astro route opened another tab.');
       await waitFor(() => !document.querySelector('.document-pane[data-active="true"] [data-element="read"]').inert, 'Route document stayed busy.');
       document.querySelector('.document-pane[data-active="true"] [data-element="doc"] a').click();
