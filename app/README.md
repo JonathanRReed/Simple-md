@@ -51,6 +51,7 @@ Use Command on macOS and Control on Windows and Linux for the common shortcuts:
 - Find and Replace: Command+Option+F on macOS, Control+H elsewhere
 - Go to Line: Control+G on macOS, Control+Alt+G elsewhere
 - Reopen Closed Tab: Command/Control+Shift+T
+- Next and Previous File in Folder: Command+Option+Shift+Down and Up on macOS, Control+Alt+Shift+Down and Up elsewhere
 - Switch to Last Active Tab: Command/Control+Shift+F6.
 - Headings 1 to 6 and Body: Control+Command+1 to 6 and 0 on macOS, Control+Shift+1 to 6 and 0 elsewhere
 - Toggle Task: Command/Control+L. This replaces the editor's Select Line binding.
@@ -94,6 +95,7 @@ Read and the editor use three-dash YAML front matter fences with optional traili
 
 ## Files and tabs
 
+- The Markdown files beside the active document are listed under the tabs in the tab sidebar, or behind a folder button with top tabs. View > Files in This Folder moves to the list. Hidden files and subfolders are left out. `folder-files = false` turns it off.
 - File > Copy Path and Copy Relative Path. The relative path is from the Git repository root.
 - File > Duplicate saves the current text to a new file and opens it in a new tab.
 - File > Rename or Move moves the file on disk and keeps the tab, its undo history, scroll position and pin. It saves pending edits first. Choose an unused destination, or change the capitalization of the current name. Move requires an exclusive rename on the same volume. To put the document on another volume, save a copy. If the document has relative links or images and the folder changes, a notice says so; links are not rewritten.

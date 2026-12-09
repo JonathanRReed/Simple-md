@@ -156,6 +156,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   active(): boolean;
   changed(): void;
   tabs(): { id: DocumentId; name: string; path: string | null }[];
+  folder?(): PickerItem[];
 }) {
   const simplemd = bridge();
   const hideBanner = () => hidePaneBanner(container);
@@ -1160,7 +1161,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     requestAnimationFrame(() => {
       if (pane !== owner || id !== pane.documentId || seq !== pane.viewSeq || pane.view !== "edit" || transitioning) return;
       if (pane.mode === "split") resyncPreview();
-      if (!keepModeFocus && options.active() && (!initializing || !document.activeElement?.closest("#tabs"))) ed.focus();
+      if (!keepModeFocus && options.active() && (!initializing || !document.activeElement?.closest("#tabs, #folder-files"))) ed.focus();
     });
   }
 
@@ -1821,6 +1822,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       { label: "Width: Normal", run: set({ contentWidth: 58 }) },
       { label: "Width: Wide", run: set({ contentWidth: 100 }) },
     );
+    items.push(...(options.folder?.() ?? []));
     const recentLabels = fileLabels(settings.recents);
     items.push(...settings.recents.map((p, i): PickerItem => ({ label: recentLabels[i]!, hint: `Recent · ${p}`, run: () => void simplemd.openPath(p) })));
     const tabs = options.tabs();
@@ -2111,6 +2113,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       if (linkOrigin === from) linkOrigin = undefined;
       navigatingLink = false;
     }
+  }
+
+  /** A file from the folder list. It replaces this one the way a link to it would, so Back returns. */
+  async function openSibling(file: string, newTab: boolean): Promise<void> {
+    if (transitioning || navigating || navigatingLink) return;
+    navigatingLink = !newTab;
+    try { await simplemd.openPath(file, pane.view === "read" ? "read" : "edit", !newTab, pane.documentId); }
+    finally { navigatingLink = false; }
   }
 
   function headingLink(heading: Element | null): string | undefined {
@@ -2430,7 +2440,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         block?.scrollIntoView({ block: "start" });
       }
     },
-    load: onDoc, suspend, settings: applySettings, command: handleCommand, saved: onSaved, diskChanged: onDiskChanged, follow: onFollow,
+    load: onDoc, openSibling, suspend, settings: applySettings, command: handleCommand, saved: onSaved, diskChanged: onDiskChanged, follow: onFollow,
     focus(showIndicator = true) {
       if (pane.view === "edit") pane.editor?.focus();
       else if (showIndicator) focusReader(readScroll);
@@ -2446,7 +2456,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       if (busy) clearTimeout(pane.autosaveTimer);
       else {
         scheduleAutosave();
-        if (pane.view === "edit" && options.active() && !document.activeElement?.closest("#tabs")) {
+        if (pane.view === "edit" && options.active() && !document.activeElement?.closest("#tabs, #folder-files")) {
           pane.editor?.focus();
           if (pane.editor) simplemd.perfMarker(pane.documentId, "ready-for-input");
         }

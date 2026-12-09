@@ -78,6 +78,8 @@ export class DocumentSession {
   unavailableReason: string | undefined;
   /** The stat signature of the read that produced `diskText`, when one is known. */
   diskSignature: string | undefined;
+  /** A file was added to, renamed in or removed from a watched folder. */
+  onFolderChanged?: () => void;
   /** Told when this session opens or closes a watcher, which can cost other documents an event. */
   onWatchersChanged: (() => void) | undefined;
   onPathChanged: ((previous: string | null) => void) | undefined;
@@ -348,6 +350,9 @@ export class DocumentSession {
         this.watcher = this.source(alias ?? file, () => check(true), PROBE.settle, {
           resolved: file, hint: () => check(false), lead: PROBE.lead,
           renamed: candidate => {
+            // Hidden names are a save's temporary files, and the note's own name is a save landing. Neither changes the list.
+            const name = candidate === undefined ? undefined : path.basename(candidate);
+            if (name === undefined || !name.startsWith(".") && ![file, alias].some(own => own && path.basename(own).normalize("NFC") === name.normalize("NFC"))) this.onFolderChanged?.();
             if (alias) return;
             if (renames.size >= 128) renames.delete(renames.values().next().value!);
             renames.add(candidate);

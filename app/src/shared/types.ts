@@ -172,6 +172,7 @@ export type Command =
   | "toggle-pin-tab"
   | "close-pinned-tab"
   | "toggle-tab-sidebar"
+  | "folder-files" | "next-folder-file" | "previous-folder-file"
   | "mark-seen"
   | "toggle-head-changes"
   | "next-change"

@@ -40,6 +40,8 @@ export const configSchema = {
   "tab-style": { ...choice("tabStyle", "Tab style", "Tabs", "top", ["top", "sidebar"]), setting: "tabStyle" },
   "sidebar-width": { ...number("sidebarWidth", "Sidebar width (px)", "Tabs", 180, 140, 420, 1), setting: "sidebarWidth" },
   "sidebar-collapsed": { ...boolean("sidebarCollapsed", "Hide tab sidebar", "Tabs", false), setting: "sidebarCollapsed" },
+  "folder-files": { ...boolean("folderFiles", "Show files in this folder", "Tabs", true), setting: "folderFiles" },
+  "folder-files-collapsed": { ...boolean("folderFilesCollapsed", "Collapse the folder list", "Tabs", false), setting: "folderFilesCollapsed" },
   "ui-motion": { ...choice("uiMotion", "Subtle chrome motion", "Appearance", "subtle", ["subtle", "off"]), setting: "uiMotion" },
   "autosave": { ...boolean("autosave", "Autosave", "Behavior", true), setting: "autosave" },
   "vim": { ...boolean("vim", "Vim key bindings", "Behavior", false), setting: "vim" },

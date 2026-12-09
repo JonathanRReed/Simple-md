@@ -4,7 +4,7 @@ import { animateChrome, enterPanel, exitChrome } from "./motion.js";
 
 export function createWindowChrome(api: Pick<Bridge, "setChromeVisible"> & Partial<Pick<Bridge, "command">>) {
   const edge = document.querySelector<HTMLButtonElement>("#chrome-reveal")!;
-  const isChrome = (target: EventTarget | null) => target instanceof Element && !!target.closest(".titlebar, #tabs, .pane-toolbar, #chrome-reveal");
+  const isChrome = (target: EventTarget | null) => target instanceof Element && !!target.closest(".titlebar, #tabs, #folder-files, .pane-toolbar, #chrome-reveal");
   const hint = document.querySelector<HTMLElement>("#zen-hint")!;
   let hintTimer: number | undefined;
   let zen = false;
@@ -42,7 +42,7 @@ export function createWindowChrome(api: Pick<Bridge, "setChromeVisible"> & Parti
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape" || event.isComposing || !zen || event.defaultPrevented) return;
     // Popovers and Find get the first Escape; the next exits zen.
-    if ([...document.querySelectorAll<HTMLElement>('#picker:not([hidden]), #findbar:not([hidden]), .cm-search, .reader-options[open], .layout-menu[open], dialog[open]')].some(node => node.getClientRects().length > 0)) return;
+    if ([...document.querySelectorAll<HTMLElement>('#picker:not([hidden]), #findbar:not([hidden]), .cm-search, .reader-options[open], .layout-menu[open], #folder-files:popover-open, dialog[open]')].some(node => node.getClientRects().length > 0)) return;
     event.preventDefault(); event.stopImmediatePropagation(); api.command?.("toggle-zen");
   }, { capture: true });
   // After the zen handler, so one Escape closes the menu and the next leaves zen.
