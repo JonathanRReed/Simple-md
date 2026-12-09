@@ -975,6 +975,15 @@ function updateTitle(host = context()): void {
 const firstDocumentPaint = Promise.withResolvers<void>();
 function watch(doc: DocumentSession, host: WindowContext): void {
   doc.pollingReady = firstDocumentPaint.promise;
+  let folderNotice: ReturnType<typeof setTimeout> | undefined;
+  // Throttled rather than debounced, so a folder that never stops changing is still reported.
+  doc.onFolderChanged = () => {
+    folderNotice ??= setTimeout(() => {
+      folderNotice = undefined;
+      const owner = [...windows.values()].find(candidate => candidate.layout.has(doc.documentId));
+      if (owner && settings.folderFiles) sendTo(owner, "smd:folder-changed", doc.documentId);
+    }, 300);
+  };
   doc.onExternalPathChanged = (previous, previousDisplay) => {
     updateRecovery(doc);
     const owner = [...windows.values()].find(candidate => candidate.layout.has(doc.documentId)) ?? host;
@@ -1966,6 +1975,10 @@ function registerIpc(): void {
     const target = ipcPath(file);
     if (!isMarkdown(target)) throw new TypeError("Invalid Markdown path.");
     return documents.run(() => openCurrentFile(target, "read", false, undefined, host, false, false, { otherPane: otherPane === true }));
+  });
+  handle("smd:folder-files", async id => {
+    const file = ipcSession(id).displayPath;
+    return file && settings.folderFiles ? (await import("./folder-files.js")).listFolderFiles(file) : null;
   });
   handle("smd:open-dialog", openDialog);
   handle("smd:save-copy", (value, id) => {

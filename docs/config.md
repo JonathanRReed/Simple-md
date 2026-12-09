@@ -40,6 +40,8 @@ Settings preserves comments, unknown lines, line endings and ordering. Changing 
 | `tab-style` | `top` | top, sidebar |
 | `sidebar-width` | `180` | 140 to 420 |
 | `sidebar-collapsed` | `false` | true, false |
+| `folder-files` | `true` | true, false |
+| `folder-files-collapsed` | `false` | true, false |
 | `ui-motion` | `subtle` | subtle, off |
 | `autosave` | `true` | true, false |
 | `vim` | `false` | true, false |
@@ -53,6 +55,8 @@ The default appearance follows the system and selects the configured light or da
 image-folder defaults to assets beside the document. A relative folder stays inside the document root. In an Astro project, public/subfolder copies into the existing public folder and inserts /subfolder/name. Existing project images selected through Insert Image are linked in place.
 
 Tabs appear across the top by default. Set tab-style = sidebar for a list of open documents on the leading edge. Drag its divider to resize, use Left and Right when the divider has focus, or double-click to reset to 180 px. sidebar-width clamps to 140 through 420 px. View > Show/Hide Tab Sidebar uses Control-Command-S on macOS and Control-Alt-S elsewhere, where Control-Shift-S remains Save As. sidebar-collapsed saves the hidden state. These settings apply to every open window without reloading documents. The search button before horizontal tabs and the field below the sidebar window controls open Open Quickly. View controls sit at the trailing end of the top row in both layouts.
+
+When the active document has other Markdown files beside it, SimpleMD lists them. With the tab sidebar they sit in a section under the open tabs, headed by the folder's name; select the heading to collapse it, which folder-files-collapsed remembers. With top tabs, a collapsed sidebar or zen mode, a folder button in the toolbar opens the same list. A click opens the file in place of the current tab, and Back returns. Unsaved text is saved or asked about first, as when you follow a link. Command/Control-click or a middle click opens a new tab, a pinned tab always keeps its file, and a file that is already open focuses its tab. View > Files in This Folder moves to the list, where the arrow keys move and Escape returns to the document. Next and Previous File in Folder use Command-Option-Shift-Down and Up on macOS and Control-Alt-Shift-Down and Up elsewhere. The command palette lists the files too. Only the folder itself is read: no subfolders and no hidden files, after the document is on screen. A very large folder shows 300 files around the current one. Untitled, draft and streamed documents show nothing. Set folder-files = false to turn it off.
 
 Open Quickly uses Command/Control-Shift-O. Tab moves to the scope button, and Enter or Space switches between This repo and Everywhere; the choice lasts for the window session. open-quickly-scope sets the initial scope and defaults to repo. Enter opens a tab, even with open-in = window. Command/Control-Enter opens in the other pane. Existing files focus their tabs. Outline moves to Command/Control-Alt-Shift-O; Command/Control-P remains Print.
 
@@ -98,6 +102,8 @@ open-in = tab
 tab-style = top
 sidebar-width = 180
 sidebar-collapsed = false
+folder-files = true
+folder-files-collapsed = false
 ui-motion = subtle
 autosave = true
 vim = false

@@ -902,6 +902,7 @@ details.frontmatter pre {
     display: none !important;
   }
   #workspace { display: block !important; }
+  #folder-files { display: none !important; }
   #stage,
   .pane,
   .scroller {
@@ -1265,6 +1266,7 @@ body[data-tab-style="sidebar"] .tab[data-pane]:not([data-pane=""]) .tab-pane { d
 #stage:not([data-panes="0"]) #welcome { display: none; }
 body.print .pane-toolbar, body.print .pane-status, body.print #tabs, body.print #sidebar-divider, body.print #welcome { display: none !important; }
 body.print #workspace { display: block; }
+body.print #folder-files { display: none !important; }
 body.print #stage { display: block; }
 body.print .document-pane, body.print .pane-viewport, body.print .pane-content { display: block; position: static; overflow: visible; }
 
@@ -1403,13 +1405,14 @@ body[data-zen="true"] #tab-search, body[data-tab-style="sidebar"][data-sidebar-c
 .tb-title { position: absolute; inset-inline: 130px calc(var(--tools-width) + 36px); max-width: none; }
 .pane-controls { position: fixed; z-index: 5; top: 3px; inset-inline-end: 9px; height: 28px; gap: 2px; color: var(--muted); }
 /* Room kept for the toolbar, which the tab strip and title stay clear of. */
-body { --tools-width: var(--tools-full); }
+body { --tools-width: calc(var(--tools-full) + var(--folder-room, 0px)); }
+body[data-folder-files="popover"] { --folder-room: 36px; }
 body[data-nav-back] { --tools-full: 212px; --tools-compact: 134px; --tools-narrow: 100px; }
 .document-pane[data-active="false"] .pane-controls { display: none; }
 .pane-controls svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .pane-controls .seg { display: flex; gap: 2px; border: 0; padding: 0; background: transparent; box-shadow: none; }
-.pane-controls :is(.seg button, .layout-menu summary, .reader-options summary, [data-element="nav-back"]) { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--chrome-radius); background: transparent; color: var(--muted); box-shadow: none; list-style: none; cursor: default; font: 12px var(--sans); }
-.pane-controls :is(.seg button, .layout-menu summary, .reader-options summary, [data-element="nav-back"]):hover { background: var(--chrome-hover); color: var(--fg); }
+.pane-controls :is(.seg button, .layout-menu summary, .reader-options summary, [data-element="nav-back"], [data-element="folder-button"]) { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--chrome-radius); background: transparent; color: var(--muted); box-shadow: none; list-style: none; cursor: default; font: 12px var(--sans); }
+.pane-controls :is(.seg button, .layout-menu summary, .reader-options summary, [data-element="nav-back"], [data-element="folder-button"]):hover { background: var(--chrome-hover); color: var(--fg); }
 .pane-controls :is(.layout-menu, .reader-options)[open] > summary { background: var(--chrome-fill); color: var(--fg); }
 .pane-controls .seg button[aria-pressed="true"] { background: var(--chrome-fill); color: var(--fg); outline: 2px solid var(--chrome-outline); outline-offset: -2px; }
 .pane-controls :is(button, summary):focus-visible { outline: 2px solid var(--system-accent); outline-offset: -2px; }
@@ -1442,7 +1445,7 @@ body[data-zen="true"][data-chrome-revealed="true"] .pane-controls { visibility: 
 
 /* The room shrinks with the window before the controls change, so widening a window never takes width from the tabs. */
 @media (max-width: 679px) {
-  body { --tools-width: clamp(var(--tools-compact), calc(100vw - 680px + var(--tools-full)), var(--tools-full)); }
+  body { --tools-width: calc(clamp(var(--tools-compact), calc(100vw - 680px + var(--tools-full)), var(--tools-full)) + var(--folder-room, 0px)); }
   .pane-controls .seg { display: none; }
   .mode-compact:not(:has(> select[hidden])) { display: block; }
   /* A tab never outgrows the strip, so the selected name keeps both ends. */
@@ -1450,7 +1453,7 @@ body[data-zen="true"][data-chrome-revealed="true"] .pane-controls { visibility: 
 }
 /* The narrowest windows give Aa's room to the tabs. Settings still has the text size. */
 @media (max-width: 514px) {
-  body { --tools-width: clamp(var(--tools-narrow), calc(100vw - 515px + var(--tools-compact)), var(--tools-compact)); }
+  body { --tools-width: calc(clamp(var(--tools-narrow), calc(100vw - 515px + var(--tools-compact)), var(--tools-compact)) + var(--folder-room, 0px)); }
   .pane-controls .reader-options { display: none; }
 }
 
@@ -1598,3 +1601,48 @@ html[data-ui-motion="off"] #zen-hint { animation: none; }
 
 /* Buttons that sit on the sheet answer the pointer the same way. */
 :is(.pill, [data-element="banner"] button, #findbar button, .conflict-comparison button, .reader-options-menu button, .picker-scope, .welcome-recents button):enabled:hover { background: var(--chrome-fill); }
+
+/* ───────── files in this folder ───────── */
+/* After the toolbar rules above, which this button shares. It sits after Back, so Back appearing never moves it. */
+.pane-controls button[data-element="folder-button"] { display: none; margin-inline-end: 6px; }
+body[data-folder-files="popover"] .pane-controls button[data-element="folder-button"] { display: grid; }
+body:has(#folder-files:popover-open) .pane-controls button[data-element="folder-button"] { background: var(--chrome-fill); color: var(--fg); }
+
+#folder-files { flex-direction: column; min-width: 0; min-height: 0; margin: 0; color: var(--muted); font: 12px / 1.5 var(--sans); user-select: none; }
+.folder-heading, .folder-file { display: flex; flex: none; align-items: center; width: 100%; min-width: 0; border: 0; border-radius: var(--chrome-radius); background: transparent; color: var(--muted); text-align: start; cursor: default; -webkit-app-region: no-drag; }
+.folder-heading { gap: 3px; height: 24px; padding-inline: 9px 6px; font: 11px / 1.5 var(--sans); }
+.folder-heading:hover { color: var(--fg); }
+.folder-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-heading svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.folder-heading[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.folder-count { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.folder-title { margin: 0; padding: 5px 9px 3px; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.folder-list { display: flex; flex-direction: column; gap: 1px; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+.folder-list li { display: flex; flex: none; }
+.folder-file { position: relative; height: 26px; padding-inline: 9px 6px; font: inherit; }
+.folder-file:hover { background: var(--chrome-hover); color: var(--fg); }
+/* Where you are is ink and a short rule. The filled pill stays the open tab's alone. */
+.folder-file[aria-current] { color: var(--fg); font-weight: 500; }
+.folder-file[aria-current]::before { content: ""; position: absolute; inset-block: 7px; inset-inline-start: 1px; width: 2px; border-radius: 2px; background: currentColor; }
+:is(.folder-file, .folder-heading):focus-visible { outline: 2px solid var(--system-accent); outline-offset: -2px; }
+.folder-more { flex: none; margin: 0; padding: 4px 9px 2px; font-size: 11px; }
+
+/* Under the tabs. The grid exists only while there is something to list, so the sidebar is otherwise unchanged. */
+body[data-tab-style="sidebar"][data-folder-files="inline"] #workspace {
+  display: grid; grid-template-columns: var(--sidebar-width, 180px) 0 minmax(0, 1fr); grid-template-rows: fit-content(60%) minmax(0, 1fr);
+}
+body[data-tab-style="sidebar"][data-folder-files="inline"][data-folder-collapsed] #workspace { grid-template-rows: fit-content(calc(100% - 48px)) minmax(0, 1fr); }
+body[data-tab-style="sidebar"][data-folder-files="inline"] #tabs { grid-area: 1 / 1; padding-block-end: 0; }
+body[data-tab-style="sidebar"][data-folder-files="inline"] .tab-scroll { flex: 0 1 auto; }
+body[data-tab-style="sidebar"][data-folder-files="inline"] #folder-files { display: flex; grid-area: 2 / 1; padding: 0 6px 6px; -webkit-app-region: drag; }
+body[data-tab-style="sidebar"][data-folder-files="inline"] #folder-files::before { content: ""; flex: none; height: 1px; margin: 9px 9px 5px; background: var(--hairline); }
+body[data-tab-style="sidebar"][data-folder-files="inline"] #sidebar-divider { grid-area: 1 / 2 / 3 / 3; }
+body[data-tab-style="sidebar"][data-folder-files="inline"] #stage { grid-area: 1 / 3 / 3 / 4; min-height: 0; }
+
+/* Everywhere else it is a menu under the toolbar. */
+#folder-files[popover] { position: fixed; inset: 34px 9px auto auto; width: 260px; max-width: calc(100vw - 18px); height: fit-content; max-height: min(60vh, 440px); padding: 4px; overflow: hidden; background: var(--bg); color: var(--fg); border: 1px solid var(--rule); border-radius: var(--radius); box-shadow: 0 6px 24px #0002; -webkit-app-region: no-drag; }
+#folder-files[popover]:popover-open { display: flex; }
+#folder-files[popover] .folder-file { height: 28px; color: var(--fg); }
+body:not([data-platform="darwin"]) #folder-files[popover] { inset-inline-end: calc(max(0px, 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) + 9px); }
+@media (prefers-contrast: more) { .folder-file[aria-current] { outline: 1px solid var(--fg); outline-offset: -1px; } }
+@media (forced-colors: active) { .folder-file[aria-current] { outline: 2px solid Highlight; outline-offset: -2px; } }

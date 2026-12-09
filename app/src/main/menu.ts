@@ -206,6 +206,7 @@ export function buildMenu(a: MenuActions): void {
         cmd("mode-read"),
         cmd("nav-back"),
         cmd("nav-forward"),
+        ...(["folder-files", "next-folder-file", "previous-folder-file"] as const).map(id => ({ ...cmd(id), visible: s.folderFiles, enabled: s.folderFiles && a.hasDocumentPath() })),
         { type: "separator" },
         {
           label: "Document Mode",

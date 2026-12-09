@@ -36,6 +36,7 @@
         <label id="sidebar-search"><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><circle cx="7.5" cy="7.5" r="4.5"/><path d="m11 11 3.5 3.5"/></svg><input id="sidebar-search-input" type="search" placeholder="Search" aria-label="Open Quickly" title="Open Quickly (⌘⇧O)" autocomplete="off" spellcheck="false" maxlength="256" /></label>
       </div>
       <div id="tabs" role="tablist" aria-label="Documents" hidden></div>
+      <nav id="folder-files" aria-label="Files in this folder" hidden></nav>
       <div id="sidebar-divider" role="separator" aria-label="Tab sidebar width" aria-orientation="vertical" aria-controls="tabs" aria-valuemin="140" aria-valuemax="420" aria-valuenow="180" tabindex="0" hidden></div>
       <main id="stage" data-panes="0">
         <div id="welcome">
@@ -53,6 +54,7 @@
           <div class="pane-name"><span id="name"></span></div>
           <div class="pane-controls">
           <button id="nav-back" type="button" title="Go back to the previous file" aria-label="Back" hidden><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><path d="M15 9H3m0 0 5-5M3 9l5 5"/></svg></button>
+          <button id="folder-button" type="button" popovertarget="folder-files" title="Files in this folder" aria-label="Files in this folder"><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><path d="M2.5 5v8.5a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1H9L7.5 4h-4a1 1 0 0 0-1 1Z"/></svg></button>
           <button id="edit-btn" type="button" class="pill" title="Edit this file (⌘E)" hidden>Edit</button>
           <div id="modes" class="seg" role="group" aria-label="Document mode" hidden>
             <button type="button" data-mode="read" aria-label="Read" aria-pressed="true" title="Read (⌘⌥0)"><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><path d="M9 4.5C7 3 4.5 3 2 3.5v10c2.5-.5 5-.5 7 1 2-1.5 4.5-1.5 7-1v-10c-2.5-.5-5-.5-7 1Zm0 0v10"/></svg></button>

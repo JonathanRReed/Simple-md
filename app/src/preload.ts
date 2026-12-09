@@ -108,6 +108,8 @@ contextBridge.exposeInMainWorld("simplemd", {
   quicklyQuery: (query: string, scope: string, request: number) => ipcRenderer.invoke("smd:quickly-query", query, scope, request),
   quicklyClose: () => ipcRenderer.send("smd:quickly-close"),
   quicklyOpen: (file: string, otherPane: boolean) => ipcRenderer.invoke("smd:quickly-open", file, otherPane),
+  folderFiles: (id: DocumentId) => ipcRenderer.invoke("smd:folder-files", id),
+  onFolderChanged: (cb: (id: DocumentId) => void) => on("smd:folder-changed", cb),
   openDialog: () => ipcRenderer.invoke("smd:open-dialog"),
   openPath: (p: string, intent?: "read" | "edit", inPlace = false, documentId = activeDocumentId, logicalPath?: string) => ipcRenderer.invoke("smd:open-path", p, intent, documentId, inPlace, logicalPath),
   openLink: (href: string, intent?: "read" | "edit", newTab = false, documentId = activeDocumentId, keyboard = false) => ipcRenderer.invoke("smd:open-link", href, intent, documentId, newTab, keyboard),

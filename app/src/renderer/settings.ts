@@ -41,6 +41,7 @@ function sync(snapshot: SettingsSnapshot): void {
   }
   // The sidebar's own settings mean nothing while tabs sit along the top.
   for (const key of ["sidebarWidth", "sidebarCollapsed"] as const) controls.get(key)!.closest<HTMLElement>(".row")!.hidden = settings.tabStyle !== "sidebar";
+  controls.get("folderFilesCollapsed")!.closest<HTMLElement>(".row")!.hidden = settings.tabStyle !== "sidebar" || !settings.folderFiles;
   document.querySelector<HTMLElement>("#reading-style-note")!.hidden = settings.readingStyle !== "github";
   document.querySelector("#config-path")!.textContent = snapshot.file;
   const errors = document.querySelector<HTMLElement>("#config-errors")!;
@@ -52,7 +53,7 @@ function sync(snapshot: SettingsSnapshot): void {
 // Where each setting shows. The schema group still decides what GitHub style locks.
 const sections: [section: string, groups: [legend: string, keys: ConfigKey[]][]][] = [
   ["General", [["Files", ["open-in", "open-quickly-scope", "remote-images"]], ["Application", ["launch-at-login", "auto-update"]], ["Printing", ["paper-size"]]]],
-  ["Appearance", [["Theme", ["appearance", "theme-light", "theme-dark", "reading-style", "ui-motion"]], ["Tabs", ["tab-style", "sidebar-width", "sidebar-collapsed"]], ["Outline", ["outline-rail", "outline-rail-levels"]]]],
+  ["Appearance", [["Theme", ["appearance", "theme-light", "theme-dark", "reading-style", "ui-motion"]], ["Tabs", ["tab-style", "sidebar-width", "sidebar-collapsed", "folder-files", "folder-files-collapsed"]], ["Outline", ["outline-rail", "outline-rail-levels"]]]],
   ["Text", [["Reading", ["reading-font-family", "reading-font-size", "reading-line-height", "content-width"]], ["Writing", ["writing-font-family", "writing-font-size", "writing-line-height", "writing-content-width"]], ["Code", ["code-font-family", "code-font-size", "code-line-height", "code-content-width"]]]],
   ["Editing", [["Behavior", ["mode", "autosave", "spellcheck", "vim"]], ["Source", ["source-wrap", "source-line-numbers"]], ["Images", ["image-folder"]]]],
 ];

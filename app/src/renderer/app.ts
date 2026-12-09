@@ -22,6 +22,9 @@ const windowChrome = printMode === null ? createWindowChrome(api) : undefined;
 const stage = document.querySelector<HTMLElement>("#stage")!;
 const strip = document.querySelector<HTMLElement>("#tabs")!;
 const tabBar = printMode === null ? createTabBar(strip, document.querySelector<HTMLElement>("#sidebar-divider")!, api) : undefined;
+// The folder list loads after the first document has painted, so launch pays nothing for it.
+let folderFiles: import("./folder-files.js").FolderFiles | undefined;
+let folderLoading = false;
 let tabFrame = 0;
 let tabTimer: ReturnType<typeof setTimeout> | undefined;
 const template = document.querySelector<HTMLTemplateElement>("#pane-template")!;
@@ -85,6 +88,7 @@ function syncChrome(): void {
     clearTimeout(tabTimer); tabTimer = undefined;
     syncTabs();
   }
+  syncFolder();
   document.body.toggleAttribute("data-nav-back", element?.querySelector<HTMLElement>('[data-element="nav-back"]')?.hidden === false);
   for (const [id, pane] of panes) {
     // Only a viewport already marked is measured again, so a new document drops the line at no cost to first paint.
@@ -97,6 +101,32 @@ function syncChrome(): void {
     }
     pane.controller.activeChanged(id === layout.activePane);
   }
+}
+async function openFolderFile(file: string, newTab: boolean): Promise<void> {
+  // A file already open here keeps its tab, view and place.
+  const open = layout?.tabs.find(id => tabMetaForPalette(id).path === file);
+  if (open !== undefined) await api.activateTab(open);
+  else await active()?.openSibling(file, newTab);
+}
+function focusDocument(): void { active()?.focus(false); }
+function syncFolder(): void {
+  const controller = active();
+  const painted = !!layout && panes.get(layout.activePane)?.element.dataset.documentPainted !== undefined;
+  const file = controller ? controller.meta.logicalPath ?? controller.meta.path : null;
+  if (folderFiles) {
+    folderFiles.configure(settings);
+    folderFiles.show(controller?.documentId, file, painted);
+    return;
+  }
+  const { folderFiles: list } = api;
+  if (folderLoading || printMode !== null || !list || !settings.folderFiles || !painted || !file) return;
+  folderLoading = true;
+  const load = () => void import("./folder-files.js").then(({ createFolderFiles }) => {
+    folderFiles = createFolderFiles(document.querySelector<HTMLElement>("#folder-files")!, { folderFiles: list, setSettings: patch => api.setSettings(patch) }, { open: openFolderFile, focusDocument });
+    syncFolder();
+  });
+  if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 500 });
+  else setTimeout(load, 50);
 }
 function syncTabs(): void {
   if (!layout) return;
@@ -219,6 +249,10 @@ function mountLayout(next: TabLayoutState): void {
         active: () => layout?.activePane === slot.paneId,
         changed: syncChrome,
         tabs: () => (layout?.tabs ?? []).map(id => ({ id, ...tabMetaForPalette(id) })),
+        folder: () => {
+          const open = new Set((layout?.tabs ?? []).map(id => tabMetaForPalette(id).path));
+          return (folderFiles?.others() ?? []).filter(file => !open.has(file.path)).map(file => ({ label: file.name, hint: "This folder", run: (newTab?: boolean) => void openFolderFile(file.path, !!newTab) }));
+        },
       });
       entry = { element, controller }; panes.set(slot.paneId, entry);
       new MutationObserver(records => {
@@ -443,10 +477,13 @@ async function boot(): Promise<void> {
   search.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); searchQuickly(); } });
   api.onCommand((command, id) => {
     if (command === "open-quickly") { showQuickly(); return; }
+    if (command === "folder-files") { closeOverlays(); void folderFiles?.reveal(); return; }
+    if (command === "next-folder-file" || command === "previous-folder-file") { void folderFiles?.step(command === "next-folder-file" ? 1 : -1); return; }
     const target = id === undefined ? active() : [...panes.values()].find(pane => pane.controller.documentId === id)?.controller;
     target?.command(command);
   });
   api.onNotice?.(toast);
+  api.onFolderChanged?.(id => folderFiles?.changed(id));
   api.onSettings(next => {
     const modeChanged = settings.mode !== next.mode;
     settings = next;
