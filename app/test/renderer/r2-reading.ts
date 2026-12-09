@@ -21,11 +21,11 @@ export async function runBatch(input: { text: string; rendered: RenderedBlocks; 
   block.append(original);
   const rewritten = document.createElement("p");
   const sourceText = "The busy path.";
-  const edits = [{ from: 4, to: 8 }];
+  const wordEdits = [{ from: 4, to: 8 }];
   rewritten.textContent = sourceText;
-  assert(!paintReadWords(block, sourceText, edits), "Painted words before their paragraph was rendered");
+  assert(!paintReadWords(block, sourceText, wordEdits), "Painted words before their paragraph was rendered");
   block.replaceChildren(rewritten);
-  assert(paintReadWords(block, sourceText, edits) && block.querySelector(".change-word")?.textContent === "busy",
+  assert(paintReadWords(block, sourceText, wordEdits) && block.querySelector(".change-word")?.textContent === "busy",
     "A replaced paragraph kept the earlier failed word projection");
 
   document.body.innerHTML = new DOMParser().parseFromString(input.html, "text/html").body.innerHTML;
