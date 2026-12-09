@@ -7,7 +7,7 @@ import { createFontChoices } from "./system-fonts.js";
 export function systemAccent(): string {
   try { return `#${systemPreferences.getAccentColor()}`; } catch { return "Highlight"; }
 }
-export function createSettingsWindow(options: { here: string; config: ConfigStore; apply(patch: unknown): void; login(): boolean; defaultApp(): Promise<void>; openConfig(): Promise<void>; revealConfig(): void }) {
+export function createSettingsWindow(options: { here: string; config: ConfigStore; apply(patch: unknown): void; login(): boolean; defaultApp(): Promise<void>; isDefaultApp(): Promise<boolean | null>; openConfig(): Promise<void>; revealConfig(): void }) {
   let win: BrowserWindow | undefined;
   const fonts = createFontChoices();
   // The controls fill at once. The installed fonts are sent when the system has listed them.
@@ -22,8 +22,15 @@ export function createSettingsWindow(options: { here: string; config: ConfigStor
       return snapshot();
     });
   }
-  ipcMain.handle("smd:settings-window:action", async (event, action: unknown) => {
+  const trusted = (event: Electron.IpcMainInvokeEvent) => {
     if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error("Untrusted Settings sender.");
+  };
+  ipcMain.handle("smd:settings-window:default-app", async event => {
+    trusted(event);
+    return options.isDefaultApp();
+  });
+  ipcMain.handle("smd:settings-window:action", async (event, action: unknown) => {
+    trusted(event);
     switch (action) {
       case "default-app": await options.defaultApp(); break;
       case "open-config": await options.openConfig(); break;

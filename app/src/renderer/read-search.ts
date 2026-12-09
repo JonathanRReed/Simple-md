@@ -27,7 +27,7 @@ function* readGroups(root: HTMLElement, bounded = false): Generator<ReadGroup | 
   for (let node = walker.firstChild(); node;) {
     if (bounded) {
       budget -= node instanceof Text ? node.length + 16 : 16;
-      if (budget < 0) throw new Error("Note is too large for regex Find.");
+      if (budget < 0) throw new Error("File is too large for regex Find.");
       if (++visited % 128 === 0) yield null;
     }
     const hidden = node instanceof Element && node.matches(hiddenSelector);

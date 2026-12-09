@@ -21,7 +21,7 @@
     </header>
 
     <div id="findbar" hidden>
-      <input id="find-input" type="search" placeholder="Find in note" aria-label="Find in note" spellcheck="false" />
+      <input id="find-input" type="search" placeholder="Find in file" aria-label="Find in file" spellcheck="false" />
       <button id="find-case" type="button" aria-label="Match case" aria-pressed="false" title="Match case">Aa</button>
       <button id="find-regex" type="button" aria-label="Use regular expression" aria-pressed="false" title="Use regular expression">.*</button>
       <output id="find-count" role="status" aria-live="polite">0 of 0</output>
@@ -40,10 +40,10 @@
       <main id="stage" data-panes="0">
         <div id="welcome">
           <p class="welcome-title">SimpleMD</p>
-          <div class="welcome-actions"><button id="welcome-open" type="button" class="pill">Open file <kbd></kbd></button><button id="welcome-new" type="button" class="pill">New note <kbd></kbd></button></div>
+          <div class="welcome-actions"><button id="welcome-open" type="button" class="pill">Open file <kbd></kbd></button><button id="welcome-new" type="button" class="pill">New file <kbd></kbd></button></div>
           <ul class="welcome-recents" aria-label="Recent files" hidden></ul>
           <p class="welcome-note">You can also drop a Markdown file here.</p>
-          <button type="button" class="welcome-default" hidden>Make SimpleMD the default for .md files</button>
+          <p class="welcome-offer" hidden><button type="button" class="welcome-default">Open .md files with SimpleMD</button><button type="button" class="welcome-dismiss" title="Don’t show this again">Hide</button></p>
         </div>
       </main>
     </div>
@@ -52,18 +52,11 @@
         <div class="pane-toolbar">
           <div class="pane-name"><span id="name"></span></div>
           <div class="pane-controls">
-          <button id="nav-back" type="button" title="Go back to the previous document" aria-label="Back" hidden><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><path d="M15 9H3m0 0 5-5M3 9l5 5"/></svg></button>
-          <details id="reader-options" class="reader-options" hidden>
-            <summary title="Reading text size and Settings" aria-label="Reading options">Aa</summary>
-            <div class="reader-options-menu">
-              <div class="reader-size"><button id="reading-smaller" type="button" aria-label="Smaller reading text">A−</button><output id="reading-size"></output><button id="reading-larger" type="button" aria-label="Larger reading text">A+</button></div>
-              <p id="reading-override" hidden>GitHub style fixes text at 16px. Use Zoom to enlarge it.</p>
-              <button id="reader-settings" type="button">Settings…</button>
-            </div>
-          </details>
+          <button id="nav-back" type="button" title="Go back to the previous file" aria-label="Back" hidden><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><path d="M15 9H3m0 0 5-5M3 9l5 5"/></svg></button>
+          <button id="edit-btn" type="button" class="pill" title="Edit this file (⌘E)" hidden>Edit</button>
           <div id="modes" class="seg" role="group" aria-label="Document mode" hidden>
             <button type="button" data-mode="read" aria-label="Read" aria-pressed="true" title="Read (⌘⌥0)"><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><path d="M9 4.5C7 3 4.5 3 2 3.5v10c2.5-.5 5-.5 7 1 2-1.5 4.5-1.5 7-1v-10c-2.5-.5-5-.5-7 1Zm0 0v10"/></svg></button>
-            <button type="button" data-mode="live" aria-label="Live" aria-pressed="false" title="Live (⌘⌥1)"><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><path d="m3 15 1-4L12.5 2.5a1.4 1.4 0 0 1 2 2L6 13Zm7.5-10.5 3 3M3 15l3-2-2-2"/></svg></button>
+            <button type="button" data-mode="live" aria-label="Live Preview" aria-pressed="false" title="Live Preview (⌘⌥1)"><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><path d="m3 15 1-4L12.5 2.5a1.4 1.4 0 0 1 2 2L6 13Zm7.5-10.5 3 3M3 15l3-2-2-2"/></svg></button>
             <button type="button" data-mode="split" aria-label="Side by side" aria-pressed="false" title="Side by side (⌘⌥2)"><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><rect x="2.5" y="3" width="13" height="12" rx="1.5"/><path d="M9 3v12M5 6h1.5M5 9h1.5m5-2h1.5m-1.5 3h1.5"/></svg></button>
             <button type="button" data-mode="source" aria-label="Source" aria-pressed="false" title="Source (⌘⌥3)"><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><path d="m6 5-4 4 4 4m6-8 4 4-4 4m-2-10-2 12"/></svg></button>
           </div>
@@ -74,18 +67,25 @@
             <svg data-icon="source" viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><path d="m6 5-4 4 4 4m6-8 4 4-4 4m-2-10-2 12"/></svg>
             <svg class="chevron" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="m2 3.5 3 3 3-3"/></svg>
             <select class="mode-menu" aria-label="Document mode" title="Document mode" hidden>
-              <option value="read" title="Read without editing the text">Read</option><option value="live" title="Edit with formatting shown around the cursor">Live</option><option value="split" title="Edit the text beside a formatted page">Side by side</option><option value="source" title="Edit the text with all Markdown symbols visible">Source</option>
+              <option value="read" title="Read without editing the text">Read</option><option value="live" title="Edit with formatting shown around the cursor">Live Preview</option><option value="split" title="Edit the text beside a formatted page">Side by side</option><option value="source" title="Edit the text with all Markdown symbols visible">Source</option>
             </select>
           </span>
           <details class="layout-menu">
-            <summary title="Split panes and tab sidebar" aria-label="Layout"><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><rect x="2.5" y="3" width="13" height="12" rx="1.5"/><path d="M7 3v12M7 9h8.5"/></svg></summary>
+            <summary title="Panes and tab sidebar" aria-label="Layout"><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><rect x="2.5" y="3" width="13" height="12" rx="1.5"/><path d="M7 3v12M7 9h8.5"/></svg></summary>
             <div class="layout-controls" role="group" aria-label="Window layout">
-              <button type="button" data-command="split-panes" aria-label="Split side by side" aria-pressed="false" title="Split side by side (⌘\)"><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><rect x="1.5" y="3" width="6.5" height="12" rx="1"/><rect x="10" y="3" width="6.5" height="12" rx="1"/><path d="M1.5 6H8m2 0h6.5"/></svg><span>Split side by side</span><kbd>⌘\</kbd></button>
-              <button type="button" data-command="stack-panes" aria-label="Split stacked" aria-pressed="false" title="Split stacked (⌘⇧\)"><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><rect x="2.5" y="1.5" width="13" height="6.5" rx="1"/><rect x="2.5" y="10" width="13" height="6.5" rx="1"/><path d="M2.5 4h13m-13 8.5h13"/></svg><span>Split stacked</span><kbd>⌘⇧\</kbd></button>
+              <button type="button" data-command="split-panes" aria-label="Left and right panes" aria-pressed="false" title="Left and right panes (⌘\)"><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><rect x="1.5" y="3" width="6.5" height="12" rx="1"/><rect x="10" y="3" width="6.5" height="12" rx="1"/></svg><span>Left and right panes</span><kbd>⌘\</kbd></button>
+              <button type="button" data-command="stack-panes" aria-label="Top and bottom panes" aria-pressed="false" title="Top and bottom panes (⌘⇧\)"><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><rect x="2.5" y="1.5" width="13" height="6.5" rx="1"/><rect x="2.5" y="10" width="13" height="6.5" rx="1"/></svg><span>Top and bottom panes</span><kbd>⌘⇧\</kbd></button>
               <button type="button" data-command="toggle-tab-sidebar" aria-label="Tab sidebar" aria-pressed="false" title="Tab sidebar (⌃⌘S)"><svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><rect x="2.5" y="3" width="13" height="12" rx="1.5"/><path d="M7 3v12"/></svg><span>Tab sidebar</span><kbd>⌃⌘S</kbd></button>
             </div>
           </details>
-          <button id="edit-btn" type="button" class="pill" title="Edit document (⌘E)" hidden>Edit</button>
+          <details id="reader-options" class="reader-options" hidden>
+            <summary title="Reading text size and Settings" aria-label="Reading options">Aa</summary>
+            <div class="reader-options-menu">
+              <div class="reader-size"><button id="reading-smaller" type="button" aria-label="Smaller reading text">A−</button><output id="reading-size"></output><button id="reading-larger" type="button" aria-label="Larger reading text">A+</button></div>
+              <p id="reading-override" hidden>GitHub style fixes text at 16px. Use Zoom to enlarge it.</p>
+              <button id="reader-settings" type="button">Settings…</button>
+            </div>
+          </details>
           </div>
         </div>
         <div id="banner" role="status" hidden></div>

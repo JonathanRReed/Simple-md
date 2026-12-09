@@ -1,4 +1,4 @@
-import { configDefaults, configEntries, configSchema, isConfigKey, normalizeConfigValue, validConfigValue, type ConfigKey, type UserSettings } from "./config-schema.js";
+import { configDefaults, configEntries, configSchema, isConfigKey, normalizeConfigValue, validConfigValue, type ConfigDefinition, type ConfigKey, type UserSettings } from "./config-schema.js";
 export interface ConfigIssue { line: number; key: string; message: string }
 export interface ConfigDocument { source: string; settings: UserSettings; issues: ConfigIssue[] }
 function valueAndComment(raw: string): { value: string; comment: string } {
@@ -23,6 +23,48 @@ function decode(value: string): unknown {
   if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value)) return Number(value);
   return value;
 }
+// People type yes, On or Dark in a config file, and mean it.
+function forgive(def: ConfigDefinition, value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const typed = value.toLowerCase();
+  if (def.kind === "boolean") return ["true", "yes", "on"].includes(typed) ? true : ["false", "no", "off"].includes(typed) ? false : value;
+  if (def.kind === "choice") return def.options.find(option => option.toLowerCase() === typed) ?? value;
+  return value;
+}
+function expected(key: ConfigKey): string {
+  const def = configSchema[key];
+  switch (def.kind) {
+    case "boolean": return `${key} must be true or false.`;
+    case "number": return `${key} must be a ${def.setting === "outlineRailLevels" ? "whole " : ""}number from ${def.min} to ${def.max}.`;
+    case "choice": return `${key} must be ${def.options.slice(0, -1).join(", ")} or ${def.options.at(-1)}.`;
+    case "font": return `${key} must be a font name.`;
+    case "text": return `${key} must be a folder inside the file’s folder.`;
+  }
+}
+const otherNames = new Map<string, ConfigKey>([["theme", "appearance"], ["live-preview", "mode"]]);
+function editDistance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + Number(a[i - 1] !== b[j - 1]));
+    row = next;
+  }
+  return row[b.length]!;
+}
+function nearestKey(key: string): ConfigKey | undefined {
+  const typed = key.toLowerCase().replaceAll("_", "-");
+  if (isConfigKey(typed)) return typed;
+  if (otherNames.has(typed)) return otherNames.get(typed);
+  if (typed.length < 4) return undefined;
+  return (configEntries.find(([name]) => name.endsWith(`-${typed}`)) ?? configEntries.find(([name]) => editDistance(name, typed) <= 2))?.[0];
+}
+/** One line about the first bad line, or nothing. */
+export function configProblem(issues: readonly ConfigIssue[]): string {
+  const first = issues[0];
+  if (!first) return "";
+  const count = issues.length === 1 ? "1 problem" : `${issues.length} problems`;
+  return `${count} in the config. ${first.line ? `Line ${first.line}: ` : ""}${first.message}`;
+}
 export function parseConfig(source: string): ConfigDocument {
   const settings = { ...configDefaults };
   const issues: ConfigIssue[] = [];
@@ -33,13 +75,17 @@ export function parseConfig(source: string): ConfigDocument {
     const issue = (message: string) => issues.push({ line: index + 1, key, message });
     if (!match) { issue("Expected key = value."); return; }
     if (key === "zen-mode") return; // Retired session toggle. Old config files remain valid.
-    if (!isConfigKey(key)) { issue(`Unknown key: ${key}.`); return; }
+    if (!isConfigKey(key)) {
+      const near = nearestKey(key);
+      issue(near ? `Unknown key: ${key}. Did you mean ${near}?` : `Unknown key: ${key}.`);
+      return;
+    }
     const def = configSchema[key];
     try {
-      const value = normalizeConfigValue(def, decode(valueAndComment(match[2]!).value));
-      if (!validConfigValue(def, value)) { issue(`Invalid value for ${key}.`); return; }
+      const value = normalizeConfigValue(def, forgive(def, decode(valueAndComment(match[2]!).value)));
+      if (!validConfigValue(def, value)) { issue(expected(key)); return; }
       Object.assign(settings, { [def.setting]: value });
-    } catch { issue(`Invalid value for ${key}.`); }
+    } catch { issue(expected(key)); }
   });
   return { source, settings, issues };
 }

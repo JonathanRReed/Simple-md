@@ -1,6 +1,7 @@
 import { windowKeyCommand } from "./window-keymap.js";
 import { paperSize, printableHeight } from "../shared/paper-size.js";
 import { addPrintTitle, printLanguage, selectLightPrintPictures } from "./print-title.js";
+import { opensAsText, refusedFile } from "../shared/open-policy.js";
 import { tabRows } from "../shared/tab-presentation.js";
 import { createTabBar } from "./tab-bar.js";
 import { createWindowChrome } from "./window-chrome.js";
@@ -400,8 +401,8 @@ async function boot(): Promise<void> {
     // Paint tabs and recents synchronously, before fetching the lazy search module.
     openPicker("Open Quickly", instant.slice(0, 200).map(file => {
       const at = Math.max(file.path.lastIndexOf("/"), file.path.lastIndexOf("\\"));
-      return { label: file.path.slice(at + 1), run: (otherPane?: boolean) => {
-        void api.quicklyOpen(file.path, !!otherPane).then(opened => { if (!opened) toast("Couldn't open this file."); }).catch(() => toast("Couldn't open this file."));
+      return { label: file.path.slice(at + 1), parent: file.path.split(/[\\/]/).at(-2) || undefined, title: file.path, run: (otherPane?: boolean) => {
+        void api.quicklyOpen(file.path, !!otherPane).then(opened => { if (!opened) toast("Couldn’t open this file."); }).catch(() => toast("Couldn’t open this file."));
       } };
     }), () => { closed = true; if (restore?.isConnected) restore.focus({ preventScroll: true }); });
     const input = document.querySelector<HTMLInputElement>("#picker-input")!;
@@ -424,6 +425,7 @@ async function boot(): Promise<void> {
     const target = id === undefined ? active() : [...panes.values()].find(pane => pane.controller.documentId === id)?.controller;
     target?.command(command);
   });
+  api.onNotice?.(toast);
   api.onSettings(next => {
     const modeChanged = settings.mode !== next.mode;
     settings = next;
@@ -465,7 +467,17 @@ async function boot(): Promise<void> {
   document.addEventListener("drop", e => {
     const handled = e.defaultPrevented; e.preventDefault();
     if (handled) return;
-    for (const file of e.dataTransfer?.files ?? []) if (!file.type.startsWith("image/")) void api.openPath(api.pathForFile(file));
+    const folders = new Set([...e.dataTransfer?.items ?? []].flatMap(item => {
+      const entry = item.webkitGetAsEntry?.();
+      return entry?.isDirectory ? [entry.name] : [];
+    }));
+    for (const file of e.dataTransfer?.files ?? []) {
+      if (file.type.startsWith("image/")) continue;
+      const path = api.pathForFile(file);
+      if (folders.has(file.name)) toast("SimpleMD opens files, not folders.");
+      else if (!opensAsText(path)) toast(refusedFile(path));
+      else void api.openPath(path);
+    }
   });
 }
 void boot();

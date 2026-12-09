@@ -6,7 +6,7 @@ const bridge = window.simplemdSettings;
 const form = document.querySelector<HTMLFormElement>("#settings")!;
 const controls = new Map<keyof UserSettings, HTMLInputElement | HTMLSelectElement>();
 let settings: UserSettings;
-const labelFor = (value: string) => ({ "editorial-light": "Editorial Light", "editorial-dark": "Editorial Dark", "github-light": "GitHub Light", "github-dark": "GitHub Dark", "solarized-light": "Solarized Light", "solarized-dark": "Solarized Dark", "contrast-light": "High Contrast Light", "contrast-dark": "High Contrast Dark", system: "System", light: "Light", dark: "Dark", live: "Live", split: "Side by side", source: "Source", tab: "Tabs", window: "Windows", top: "Horizontal", sidebar: "Sidebar", repo: "Repository", everywhere: "Everywhere" })[value] ?? value;
+const labelFor = (value: string) => ({ "editorial-light": "Editorial Light", "editorial-dark": "Editorial Dark", "github-light": "GitHub Light", "github-dark": "GitHub Dark", "solarized-light": "Solarized Light", "solarized-dark": "Solarized Dark", "contrast-light": "High Contrast Light", "contrast-dark": "High Contrast Dark", system: "System", light: "Light", dark: "Dark", live: "Live Preview", split: "Side by side", source: "Source", tab: "Tabs", window: "Windows", top: "Horizontal", sidebar: "Sidebar", repo: "Repository", everywhere: "Everywhere" })[value] ?? value;
 function makeControl(def: ConfigDefinition): HTMLInputElement | HTMLSelectElement {
   if (def.kind === "choice" && def.setting !== "readingStyle" && def.setting !== "uiMotion" || def.kind === "font") {
     const select = document.createElement("select");
@@ -39,10 +39,12 @@ function sync(snapshot: SettingsSnapshot): void {
     const theme = documentThemes.find(theme => theme.id === settings[setting]);
     for (const [name, value] of [["--paper", theme?.background], ["--ink", theme?.foreground], ["--ink-link", theme?.link]] as const) swatch.style.setProperty(name, value ?? "");
   }
+  // The sidebar's own settings mean nothing while tabs sit along the top.
+  for (const key of ["sidebarWidth", "sidebarCollapsed"] as const) controls.get(key)!.closest<HTMLElement>(".row")!.hidden = settings.tabStyle !== "sidebar";
   document.querySelector<HTMLElement>("#reading-style-note")!.hidden = settings.readingStyle !== "github";
   document.querySelector("#config-path")!.textContent = snapshot.file;
   const errors = document.querySelector<HTMLElement>("#config-errors")!;
-  errors.replaceChildren(...[...snapshot.issues.map(issue => `Line ${issue.line}: ${issue.message}`), ...(snapshot.fontError ? [snapshot.fontError] : [])].map(message => {
+  errors.replaceChildren(...[...snapshot.issues.map(issue => issue.line ? `Line ${issue.line}: ${issue.message}` : issue.message), ...(snapshot.fontError ? [snapshot.fontError] : [])].map(message => {
     const p = document.createElement("p"); p.textContent = message; return p;
   }));
   errors.hidden = !errors.childElementCount;
@@ -126,7 +128,7 @@ function addRow(group: HTMLElement, key: ConfigKey, def: ConfigDefinition): void
     const restoreFocus = document.activeElement === input;
     input.disabled = true;
     try { sync(await bridge.set({ [def.setting]: value })); error.hidden = true; }
-    catch (cause) { error.textContent = cause instanceof Error ? cause.message : "Could not save settings."; error.hidden = false; sync(await bridge.get()); }
+    catch (cause) { console.warn("simplemd: setting not saved", cause); error.textContent = "Couldn’t save that setting. Check the config file’s permissions."; error.hidden = false; sync(await bridge.get()); }
     finally { input.disabled = def.group === "Reading" && settings.readingStyle === "github"; if (restoreFocus && document.activeElement === document.body) input.focus(); }
   });
 }
@@ -137,7 +139,7 @@ readingNote.textContent = "GitHub style fixes reading font, size, line height an
 groups.get("Reading")!.append(readingNote);
 const writingNote = document.createElement("p");
 writingNote.className = "note";
-writingNote.textContent = "These apply to Live. Source and Side by side use the code font, a little smaller, and a width of 58 fits about 80 columns.";
+writingNote.textContent = "These apply to Live Preview. Source and Side by side use the code font, a little smaller, and a width of 58 fits about 80 columns.";
 groups.get("Writing")!.append(writingNote);
 const advanced = document.createElement("fieldset");
 const advancedTitle = document.createElement("legend"); advancedTitle.textContent = "Advanced";
@@ -153,15 +155,31 @@ const actionButton = (label: string, action: "default-app" | "open-config" | "re
     button.disabled = true;
     const error = document.querySelector<HTMLElement>("#save-error")!;
     try { await bridge.action(action); error.hidden = true; }
-    catch (cause) { error.textContent = cause instanceof Error ? cause.message : String(cause); error.hidden = false; }
+    catch (cause) {
+      console.warn("simplemd: settings action failed", cause);
+      error.textContent = action === "default-app" ? "Couldn’t change the default app. Try again." : "Couldn’t open the config file. Try again.";
+      error.hidden = false;
+    }
     finally { button.disabled = false; }
+    if (action === "default-app") void showDefaultApp(button);
   });
   return button;
 };
+async function showDefaultApp(button: HTMLButtonElement): Promise<void> {
+  const already = await bridge.isDefaultApp?.().catch(() => null) === true;
+  button.disabled = already;
+  button.textContent = already ? "SimpleMD is the default Markdown app" : "Make SimpleMD the Default Markdown App";
+}
+const defaultButton = actionButton("Make SimpleMD the Default Markdown App", "default-app");
+void showDefaultApp(defaultButton);
+window.addEventListener("focus", () => void showDefaultApp(defaultButton));
 const configActions = document.createElement("span"); configActions.className = "config-actions";
 configActions.append(actionButton("Open Config File", "open-config"), actionButton("Reveal", "reveal-config"));
 configDetails.append(configActions);
-advancedGroup.append(actionButton("Make SimpleMD the Default Markdown App", "default-app"), configButton, configDetails); advanced.append(advancedTitle, advancedGroup); panels[0]!.append(advanced);
+advancedGroup.append(defaultButton, configButton, configDetails); advanced.append(advancedTitle, advancedGroup); panels[0]!.append(advanced);
 form.addEventListener("submit", event => event.preventDefault());
 bridge.subscribe(sync);
-void bridge.get().then(sync).catch(error => { const target = document.querySelector<HTMLElement>("#save-error")!; target.hidden = false; target.textContent = String(error); });
+void bridge.get().then(sync).catch(error => {
+  console.warn("simplemd: settings unavailable", error);
+  const target = document.querySelector<HTMLElement>("#save-error")!; target.hidden = false; target.textContent = "Couldn’t load settings. Close this window and open it again.";
+});

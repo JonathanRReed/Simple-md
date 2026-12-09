@@ -57,7 +57,7 @@ export function showConflictComparison(local: string, incoming: string, actions:
   for (const action of actions) {
     const button = document.createElement("button"); button.type = "button"; button.textContent = action.label;
     // A toast cannot show above a modal dialog, so the dialog closes first. The banner keeps the choices if this fails.
-    button.addEventListener("click", () => { close(); void Promise.resolve(action.run()).catch(() => toast("Couldn't apply this change.")); });
+    button.addEventListener("click", () => { close(); void Promise.resolve(action.run()).catch(() => toast("Couldn’t apply this change.")); });
     footer.append(button);
   }
   dialog.append(header, columns, footer); document.body.append(dialog); dialog.showModal(); done.focus();
