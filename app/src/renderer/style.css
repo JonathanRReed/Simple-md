@@ -1456,7 +1456,7 @@ body[data-zen="true"][data-chrome-revealed="true"] .pane-controls { visibility: 
 
 #findbar #find-input { min-width: 0; width: 100%; }
 @container (max-width: 340px) {
-  .scroller { padding-inline: 20px; }
+  .scroller { padding-inline: 12px; }
   #findbar { flex-wrap: wrap; }
   #findbar #find-input { flex-basis: 100%; }
   #findbar button { padding-inline: 5px; }
