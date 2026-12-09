@@ -9,7 +9,7 @@ import { MAX_LINK_CHECK_CHARS, MAX_LINK_CHECK_TARGETS, MAX_LINK_CHECK_URL, type 
 import { addHeadingIds, createMarkdownParser, headingId, markdownHeadingText } from "../shared/markdown-parser.js";
 import { mapMdxPreview, type MdxPreview } from "../shared/mdx-preview.js";
 import { serializeRenderNode } from "../shared/render-tree.js";
-import { authorTags, prefixFragment } from "../shared/sanitizer-policy.js";
+import { authorTags, claimFragmentId, prefixFragment } from "../shared/sanitizer-policy.js";
 import { parseSrcset, resolveAuthorUrl, resolveFragment, type UrlKind } from "../shared/url-resolver.js";
 import { astroProjectRoot, astroRouteFile, containedLocalFile, documentAuthorizationContext } from "./document-urls.js";
 import { decodeDocument, isMarkdown, readRegularFile } from "./files.js";
@@ -39,10 +39,11 @@ parser.inline.tokenize = function (state) {
 };
 
 interface LocalTarget { line: number; target: string; use: UrlKind }
+interface FragmentAnchor { line: number; column: number; heading?: string; id?: string; name?: string; generated?: boolean }
+interface FragmentInventory { ids: Set<string>; map: Map<string, string> }
 
 async function inventory(source: string, mdx: boolean, collectLinks: boolean) {
-  const anchors = new Set<string>();
-  const headings: { line: number; text: string; explicit: boolean }[] = [];
+  const anchors: FragmentAnchor[] = [];
   const links: LocalTarget[] = [];
   let incomplete = false, incompleteAnchors = false;
   const addLink = (target: string, use: UrlKind, line: number) => {
@@ -69,17 +70,20 @@ async function inventory(source: string, mdx: boolean, collectLinks: boolean) {
     }) : text;
   }
 
-  function scanHtml(html: string, lineAt: (line: number) => number, generated = false): void {
+  function scanHtml(html: string, lineAt: (line: number) => number, column = 0, generated = false): void {
     const stack: Tree["node"][] = [...parseFragment(html, { sourceCodeLocationInfo: !generated }).childNodes].reverse();
     while (stack.length) {
       const node = stack.pop()!;
       if ("tagName" in node && (generated || node.namespaceURI === "http://www.w3.org/1999/xhtml" && staticTags.has(node.tagName))) {
-        const line = lineAt((node.sourceCodeLocation?.startLine ?? 1) - 1);
-        if (!generated && /^h[1-6]$/.test(node.tagName)) {
-          headings.push({ line, text: htmlText(node), explicit: node.attrs.some(({ name }) => name === "id") });
+        const location = node.sourceCodeLocation;
+        const line = lineAt((location?.startLine ?? 1) - 1);
+        const heading = !generated && /^h[1-6]$/.test(node.tagName) ? htmlText(node) : undefined;
+        const id = node.attrs.find(attribute => attribute.name === "id")?.value;
+        const name = node.attrs.find(attribute => attribute.name === "name")?.value;
+        if (heading !== undefined || id !== undefined || name !== undefined) {
+          anchors.push({ line, column: (location?.startCol ?? 1) - 1 + column, heading, id, name, generated });
         }
         for (const { name, value } of node.attrs) {
-          if ((name === "id" || name === "name") && value) anchors.add(prefixFragment(value));
           if (generated) continue;
           if (node.tagName === "a" && name === "href") addLink(value, "anchor", line);
           if (node.tagName === "img" && name === "src") addLink(value, "resource", line);
@@ -99,15 +103,15 @@ async function inventory(source: string, mdx: boolean, collectLinks: boolean) {
     for (const [index, token] of tokens.entries()) {
       line = token.map?.[0] ?? line;
       if (token.type === "heading_open") {
-        headings.push({ line: sourceLine(line), text: headingText(tokens[index + 1], nodes), explicit: false });
+        anchors.push({ line: sourceLine(line), column: -1, heading: headingText(tokens[index + 1], nodes) });
       } else if (token.type === "html_block") scanHtml(token.content, offset => sourceLine(line + offset));
       else if (token.type === "footnote_open" || token.type === "footnote_block_open") {
-        scanHtml(parser.renderer.rules[token.type]!([token], 0, parser.options, env, parser.renderer), () => 0, true);
+        scanHtml(parser.renderer.rules[token.type]!([token], 0, parser.options, env, parser.renderer), () => Infinity, 0, true);
       } else if (token.type === "inline") {
-        const breaks = collectLinks ? [...token.content.matchAll(/\n/g)].map(match => match.index) : [];
+        const breaks = [...token.content.matchAll(/\n/g)].map(match => match.index);
         for (const child of token.children ?? []) {
           if (child.type === "footnote_ref") {
-            scanHtml(parser.renderer.rules.footnote_ref!([child], 0, parser.options, env, parser.renderer), () => 0, true);
+            scanHtml(parser.renderer.rules.footnote_ref!([child], 0, parser.options, env, parser.renderer), () => sourceLine(line), 0, true);
             continue;
           }
           if (!collectLinks && child.type !== "html_inline") continue;
@@ -118,7 +122,7 @@ async function inventory(source: string, mdx: boolean, collectLinks: boolean) {
             if (breaks[mid]! < at) lo = mid + 1;
             else hi = mid;
           }
-          if (child.type === "html_inline") scanHtml(child.content, offset => sourceLine(line + lo + offset));
+          if (child.type === "html_inline") scanHtml(child.content, offset => sourceLine(line + lo + offset), at - (breaks[lo - 1] ?? -1) - 1);
           if (child.type === "link_open" || child.type === "image") {
             const image = child.type === "image";
             const target = String(child.attrGet(image ? "src" : "href") ?? "");
@@ -147,20 +151,28 @@ async function inventory(source: string, mdx: boolean, collectLinks: boolean) {
     const preview = await mapMdxPreview(body.slice(0, Math.max(0, end - offset)), usable, async (child, inline) => {
       const text = scan(child, inline).filter(token => token.type === "inline").map(token => headingText(token, child.nodes)).join("\n");
       return { kind: "app", parts: [text.replaceAll("&", "&amp;").replaceAll("<", "&lt;")] };
-    }, (tag, line, child) => {
+    }, (tag, line, child, column) => {
       // Only headings need the child text here. Its links were checked at their own source lines.
       const html = /^<h[1-6]\b/.test(tag) ? tag + serializeRenderNode(child) : tag;
-      scanHtml(html, offset => firstLine + line + offset);
+      scanHtml(html, offset => firstLine + line + offset, column);
     });
     scan(preview);
     incompleteAnchors = !!ranges.error;
   } else scanMarkdown(body, line => line + firstLine);
   const slugger = new GithubSlugger();
-  for (const heading of headings.sort((a, b) => a.line - b.line)) {
-    const id = headingId(slugger, heading.text);
-    if (!heading.explicit) anchors.add(id);
+  const fragments: FragmentInventory = { ids: new Set(), map: new Map() };
+  const nextSuffix = new Map<string, number>();
+  for (const anchor of anchors.sort((a, b) => a.line - b.line || a.column - b.column)) {
+    const heading = anchor.heading === undefined ? undefined : headingId(slugger, anchor.heading);
+    for (const source of [anchor.id ?? heading, anchor.name]) {
+      if (source === undefined) continue;
+      const base = anchor.generated ? source : prefixFragment(source);
+      const id = claimFragmentId(base, fragments.ids, nextSuffix);
+      if (!fragments.map.has(source)) fragments.map.set(source, id);
+      if (!fragments.map.has(base)) fragments.map.set(base, id);
+    }
   }
-  return { anchors, links: links.sort((a, b) => a.line - b.line), incomplete, incompleteAnchors };
+  return { anchors: fragments, links: links.sort((a, b) => a.line - b.line), incomplete, incompleteAnchors };
 }
 
 export async function checkLocalLinks(text: string, file: string | null, mdx: boolean, logicalPath?: string): Promise<LinkCheckResult> {
@@ -170,14 +182,14 @@ export async function checkLocalLinks(text: string, file: string | null, mdx: bo
   const current = await inventory(text, mdx, true);
   result.incomplete = current.incomplete || current.incompleteAnchors;
   const context = documentAuthorizationContext(file, logicalPath);
-  const checkedFiles = new Map<string, Promise<Set<string> | undefined>>();
+  const checkedFiles = new Map<string, Promise<FragmentInventory | undefined>>();
   const targets = new Map<string, Promise<{ path: string; directory: boolean } | undefined>>();
   let astro: Promise<string | null> | undefined;
   for (const { target, line, use } of current.links) {
     if (performance.now() >= deadline) { result.incomplete = true; break; }
     const issue = (kind: "target" | "fragment") => result.issues.push({ target, line, kind });
     let fragment = target;
-    let anchors: Set<string> | undefined = current.anchors;
+    let anchors: FragmentInventory | undefined = current.anchors;
     if (!target.startsWith("#")) {
       if (!file) { result.incomplete = true; continue; }
       const resolved = resolveAuthorUrl(target, use, context);
@@ -219,7 +231,7 @@ export async function checkLocalLinks(text: string, file: string | null, mdx: bo
         anchors = await inspect;
       }
     }
-    if (anchors?.has(resolveFragment(fragment).slice(1))) continue;
+    if (anchors?.ids.has(resolveFragment(fragment, anchors.map).slice(1))) continue;
     if (!anchors || anchors === current.anchors && current.incompleteAnchors) result.incomplete = true;
     else issue("fragment");
   }

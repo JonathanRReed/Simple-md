@@ -1,4 +1,3 @@
-import type { LinkCheckResult } from "../shared/link-check-result.js";
 import { cacheBudget } from "./cache-budget.js";
 import type { ProseCounts } from "../shared/prose-count-result.js";
 import type { SourceSelection } from "../renderer/source-edit.js";
@@ -16,7 +15,6 @@ import { parentPort } from "node:worker_threads";
 import { releaseDocument, renderBlocks, renderFragment, type RenderedBlocks } from "./markdown.js";
 
 export type RenderCommand =
-  | { kind: "check-links"; text: string; filePath: string | null; mdx: boolean; logicalPath?: string }
   | { kind: "counts"; documentId: number; revision: number; text: string; selection?: SourceSelection; mdx: boolean; selectedText?: string }
   | { kind: "changes"; before: string; text: string; filePath: string | null; baselineKey: string }
   // `generation` names the reply the sender last applied. Without it, `known` lists the blocks it holds.
@@ -32,7 +30,6 @@ export type RenderCommand =
 export type RenderRequest = RenderCommand & { id: number };
 
 export type RenderResponse =
-  | { id: number; kind: "check-links"; value: LinkCheckResult }
   | { id: number; kind: "counts"; value: ProseCounts }
   | { id: number; kind: "changes"; value: BlockChanges }
   | { id: number; kind: "blocks"; value: RenderedBlocks }
@@ -60,11 +57,6 @@ port.on("message", async (request: RenderRequest) => {
   try {
     let response: RenderResponse;
     switch (request.kind) {
-      case "check-links": {
-        const { checkLocalLinks } = await import("./local-links.js");
-        response = { id: request.id, kind: "check-links", value: await checkLocalLinks(request.text, request.filePath, request.mdx, request.logicalPath) };
-        break;
-      }
       case "counts": {
         const prose = await import("../shared/prose-count.js");
         if (request.mdx) await prose.loadProseMdx();

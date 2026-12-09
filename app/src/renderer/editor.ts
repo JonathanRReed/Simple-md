@@ -76,6 +76,7 @@ export interface EditorOptions {
   onOutlineChange?(): void;
   onLiveFallback?(off: boolean): void;
   onImages(files: File[], dropped: boolean): Promise<string | null>;
+  onImageNotInserted?(markdown: string): void;
 }
 
 export interface Heading {
@@ -93,7 +94,9 @@ export interface EditorHandle {
   setMdx(source: string, result: MdxResult): void;
   /** Replaces the document while keeping the cursor and scroll position near where they were. */
   setText(text: string, addToHistory?: boolean): void;
-  setEditable(editable: boolean): void;
+  setEditable(editable: boolean, pauseInsertions?: boolean): void;
+  cancelInsertions(): void;
+  hasPendingImage(): boolean;
   setMode(mode: EditMode): void;
   setVim(on: boolean): void;
   setSourceLayout(wrap: boolean, lineNumbers: boolean): void;
@@ -106,7 +109,7 @@ export interface EditorHandle {
   fold(command: FoldCommand): void;
   sourceSelection(): SourceSelection<SourceOffset>;
   /** `caret` is an offset into the inserted text. Without it the caret goes after the text. */
-  insertAsync(getText: () => Promise<string | MarkdownPaste | null>, caret?: number): Promise<void>;
+  insertAsync(getText: () => Promise<string | MarkdownPaste | null>, caret?: number, image?: boolean): Promise<void>;
   replace(): void;
   goToLine(): void;
   selection(): string;
@@ -155,7 +158,8 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
   let contextPosition: number | null = null;
   const findCount = editorFindCount();
   let parsedMdx = opts.mdx && !opts.snapshot ? { source: opts.text, result: opts.mdx } : undefined;
-  const insertions = new Set<{ from: number; to: number }>();
+  const insertions = new Set<{ from: number; to: number; image: boolean }>();
+  let insertionPause: ReturnType<typeof Promise.withResolvers<void>> | undefined;
 
   const gitCommit = /(?:^|[/\\])(?:COMMIT_EDITMSG|MERGE_MSG|SQUASH_MSG|TAG_EDITMSG|NOTES_EDITMSG)$/.test(opts.filename ?? "");
   let notifiedFallback = false;
@@ -296,19 +300,24 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
   }
 
   async function importImages(files: File[], at: number | null, dropped: boolean): Promise<void> {
-    await insertAsync(() => opts.onImages(files, dropped), undefined, at);
+    await insertAsync(() => opts.onImages(files, dropped), undefined, true, at);
   }
 
-  async function insertAsync(getText: () => Promise<string | MarkdownPaste | null>, caret?: number, at: number | null = null): Promise<void> {
+  async function insertAsync(getText: () => Promise<string | MarkdownPaste | null>, caret?: number, image = false, at: number | null = null): Promise<void> {
     if (view.state.readOnly || at === null && view.root.activeElement !== view.contentDOM) return;
     const selection = view.state.selection.main;
-    const range = at === null ? { from: selection.from, to: selection.to } : { from: at, to: at };
+    const range = { from: at ?? selection.from, to: at ?? selection.to, image };
     insertions.add(range);
     try {
       const content = await getText();
-      if (!content || destroyed || view.state.readOnly || !insertions.has(range)) return;
+      if (!content) return;
       const text = typeof content === "string" ? content : content.text;
       if (!text) return;
+      while (insertionPause && insertions.has(range) && !destroyed) await insertionPause.promise;
+      if (destroyed || view.state.readOnly || !insertions.has(range)) {
+        if (image) opts.onImageNotInserted?.(text);
+        return;
+      }
       const source = view.state.field(editorText).text;
       const raw = { from: sourcePosition(view.state, range.from as EditorPos), to: sourcePosition(view.state, range.to as EditorPos) };
       const edit = insertSource(source, raw, text, typeof content !== "string" && content.table);
@@ -419,10 +428,16 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
       parsedMdx = { source, result };
       view.dispatch({ effects: setMdxRanges.of(editorMdxRanges(source, result)) });
     },
-    setEditable(editable) {
-      if (!editable) insertions.clear();
+    setEditable(editable, pauseInsertions) {
+      if (pauseInsertions) insertionPause ??= Promise.withResolvers<void>();
+      else {
+        insertionPause?.resolve();
+        insertionPause = undefined;
+      }
       view.dispatch({ effects: editableSlot.reconfigure([EditorState.readOnly.of(!editable), EditorView.editable.of(editable)]) });
     },
+    cancelInsertions() { insertions.clear(); },
+    hasPendingImage() { return [...insertions].some(range => range.image); },
     setMode(next) {
       mode = next;
       view.dom.dataset.mode = next;
@@ -619,6 +634,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     },
     destroy: () => {
       destroyed = true;
+      insertionPause?.resolve();
       edgeInputs.abort();
       findCount.destroy();
       ++vimSeq;

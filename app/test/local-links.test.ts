@@ -67,3 +67,13 @@ test("MDX heading fragments use visible text inside static JSX", async () => {
   const text = "## Before <i>after</i>\n\n<h2>Raw <em>Title</em></h2>\n\n[before](#before-after) [raw](#raw-title)";
   expect(await checkLocalLinks(text, null, true)).toEqual({ issues: [], incomplete: false });
 });
+
+test("fragment collisions use the same document order as Read view", async () => {
+  const { checkLocalLinks } = await import("../src/main/local-links");
+  for (const mdx of [false, true]) {
+    const source = '<a id="foo-1"></a><a id="foo"></a>\n\n# Foo\n\n# Foo\n\n[author](#foo) [first](#foo-2) [second](#foo-1-1) [broken](#foo-3)';
+    expect(await checkLocalLinks(source, null, mdx)).toEqual({
+      issues: [{ line: 7, target: "#foo-3", kind: "fragment" }], incomplete: false,
+    });
+  }
+});

@@ -74,6 +74,8 @@ export async function runBatch(input: { html: string; css: string }) {
   const imageBytes: number[] = [];
   let droppedImage: { name: string; documentId: number } | undefined;
   let finishDrop: ((path: string) => void) | undefined;
+  let finishPaste: ((path: string) => void) | undefined;
+  let holdPaste = false;
   Object.assign(window, { simplemd: {
     perfMarker() {}, documentReady() {}, paneMode() {}, releaseView() {}, editing() {}, setDirty() {}, edit() {}, proseCounts: async (text: string, selection: { from: number; to: number } | undefined, mdx: boolean, _id: number, _revision: number, selectedText?: string) => { if (mdx) await loadProseMdx(); return countProse(text, selection, mdx, selectedText); },
     changes: async () => ({ kind: null, generation: 0, changes: { changed: [], deleted: [] } }),
@@ -87,7 +89,11 @@ export async function runBatch(input: { html: string; css: string }) {
       saveCount++;
       return saved ? { documentId, revisionId: makeRevisionId(0), path: "/tmp/draft.md", name: "draft.md", baseUrl: "file:///tmp/", text } : null;
     },
-    saveImage: async (bytes: Uint8Array) => { imageBytes.push(...bytes); return "assets/draft-image.png"; },
+    saveImage: async (bytes: Uint8Array) => {
+      if (holdPaste) return new Promise<string>(resolve => { finishPaste = resolve; });
+      imageBytes.push(...bytes);
+      return "assets/draft-image.png";
+    },
     pickImage: async () => "project.png",
     insertDroppedImage: async (file: File, documentId: number) => {
       droppedImage = { name: file.name, documentId };
@@ -211,6 +217,15 @@ export async function runBatch(input: { html: string; css: string }) {
   assert(imageBytes.join() === "1,2,3", "Dropping a local image also copied its bytes");
   drop("in-memory.png");
   await until(() => imageBytes.includes(4), "A drop without a disk path did not save its bytes");
+  holdPaste = true;
+  paste();
+  await until(() => !!finishPaste, "The screenshot paste did not begin");
+  pane.transition(true);
+  finishPaste!("assets/screenshot.png");
+  await pause();
+  assert(!pane.flush().text.includes("screenshot.png"), "Screenshot paste edited the file while it was frozen");
+  pane.transition(false);
+  await until(() => pane.flush().text.includes("![](assets/screenshot.png)"), "Screenshot link was lost during the window transition");
   drop("slow.png");
   await until(() => !!finishDrop, "The slow drop did not begin");
   pane.suspend();
@@ -219,6 +234,7 @@ export async function runBatch(input: { html: string; css: string }) {
   finishDrop!("slow.png");
   await pause();
   assert(pane.flush().text === next, "A drop that finished after a tab switch edited the next document");
+  assert(document.querySelector("#toast")?.textContent?.includes("slow.png"), "A saved image without a link was not reported");
   pane.suspend(); root.remove();
   return { counter: true, folding: true, copy: true, images: true, panels: true };
 }

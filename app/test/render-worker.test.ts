@@ -10,7 +10,8 @@ let budgetUrl: string;
 beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-worker-test-"));
   const result = await Bun.build({
-    entrypoints: [path.join(import.meta.dirname, "../src/main/render-client.ts"), path.join(import.meta.dirname, "../src/main/render-worker.ts"), path.join(import.meta.dirname, "../src/main/cache-budget.ts")],
+    entrypoints: ["render-client", "render-worker", "cache-budget", "local-link-client", "local-link-worker"]
+      .map(name => path.join(import.meta.dirname, "../src/main", name + ".ts")),
     outdir: dir,
     target: "node",
     format: "esm",
@@ -23,14 +24,15 @@ beforeAll(async () => {
 });
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-async function nodeCheck(code: string): Promise<void> {
+async function nodeCheck(code: string, args: string[] = []): Promise<void> {
   const harness = path.join(dir, "check.mjs");
   fs.writeFileSync(harness, `
     import assert from "node:assert/strict";
     import { RenderClient } from ${JSON.stringify(clientUrl)};
+    import { checkLinks } from "./local-link-client.mjs";
     ${code}
   `);
-  const child = Bun.spawn(["node", harness], { stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn(["node", ...args, harness], { stdout: "pipe", stderr: "pipe" });
   const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
   expect(stderr).toBe("");
   expect(exitCode).toBe(0);
@@ -61,18 +63,54 @@ describe("persistent Node render worker", () => {
     `);
   });
 
-  test("local link checks return locations through the persistent worker", async () => {
+  test("local link checks return locations through the link worker", async () => {
     await nodeCheck(`
       const client = new RenderClient();
       try {
         const source = '# Review\\n\\n[here](#review) [missing](#typo)';
-        assert.deepEqual(await client.checkLinks(source, null, false), {
+        assert.deepEqual(await checkLinks(source, null, false), {
+          issues: [{ line: 3, target: '#typo', kind: 'fragment' }], incomplete: false,
+        });
+        assert.deepEqual(await checkLinks(source, null, false), {
           issues: [{ line: 3, target: '#typo', kind: 'fragment' }], incomplete: false,
         });
         assert.match((await client.renderFragment('**After check**', undefined)).html, /<strong>/);
       } finally { await client.dispose(); }
     `);
   });
+
+  for (const slow of ["stat", "directory walk"]) test(`a slow link check ${slow} cannot stall rendering and has its own deadline`, async () => {
+    const target = path.join(fs.realpathSync(dir), "slow.png");
+    fs.writeFileSync(target, "");
+    const preload = worker("slow-link.mjs", slow === "stat" ? `
+      import fs from "node:fs/promises";
+      import { syncBuiltinESMExports } from "node:module";
+      const stat = fs.stat;
+      fs.stat = async (file, ...args) => {
+        if (file === ${JSON.stringify(target)}) await new Promise(resolve => setTimeout(resolve, 5000));
+        return stat(file, ...args);
+      };
+      syncBuiltinESMExports();
+    ` : `
+      import fs from "node:fs";
+      const readdir = fs.readdirSync;
+      fs.readdirSync = (folder, ...args) => {
+        if (folder === ${JSON.stringify(path.dirname(target))}) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+        return readdir(folder, ...args);
+      };
+    `);
+    await nodeCheck(`
+      const client = new RenderClient();
+      try {
+        await client.warmUp();
+        const check = checkLinks('![slow](slow.png)', ${JSON.stringify(path.join(path.dirname(target), "note.md"))}, false);
+        const first = await Promise.race([check.then(() => 'check'), client.renderFragment('**Still rendering**', undefined)]);
+        assert.notEqual(first, 'check', 'the link check completed before rendering');
+        assert.match(first.html, /<strong>Still rendering/);
+        assert.deepEqual(await check, { issues: [], incomplete: true });
+      } finally { await client.dispose(); }
+    `, ["--import", preload]);
+  }, 10_000);
 
   test("stdin MDX mode crosses the worker without a file path", async () => {
     await nodeCheck(`

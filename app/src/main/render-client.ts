@@ -1,4 +1,3 @@
-import { MAX_LINK_CHECK_CHARS, isLinkCheckResult, type LinkCheckResult } from "../shared/link-check-result.js";
 import { isProseCounts, type ProseCounts } from "../shared/prose-count-result.js";
 import type { SourceSelection } from "../renderer/source-edit.js";
 import { isBlockChanges, type BlockChanges } from "../shared/change-highlights.js";
@@ -28,7 +27,6 @@ function isResponse(value: unknown): value is RenderResponse {
   if (value.kind === "warmup" || value.kind === "release") return true;
   if (value.kind === "error") return "message" in value && typeof value.message === "string";
   if (!("value" in value)) return false;
-  if (value.kind === "check-links") return isLinkCheckResult(value.value);
   if (value.kind === "counts") return isProseCounts(value.value);
   if (value.kind === "changes") return isBlockChanges(value.value);
   if (value.kind === "blocks-delta") return isBlockDelta(value.value) && "generation" in value && typeof value.generation === "number" && Number.isSafeInteger(value.generation);
@@ -150,13 +148,6 @@ export class RenderClient {
   async mdxRanges(text: string): Promise<MdxResult> {
     const response = await this.request({ kind: "mdx-ranges", text });
     if (response?.kind !== "mdx-ranges") throw new Error("Invalid MDX ranges response");
-    return response.value;
-  }
-
-  async checkLinks(text: string, filePath: string | null, mdx: boolean, logicalPath?: string): Promise<LinkCheckResult> {
-    if (text.length > MAX_LINK_CHECK_CHARS) return { issues: [], incomplete: true };
-    const response = await this.request({ kind: "check-links", text, filePath, mdx, logicalPath });
-    if (response?.kind !== "check-links") throw new Error("Invalid link check response");
     return response.value;
   }
 
@@ -348,5 +339,4 @@ export const releaseStream = (documentId: number): void => client.releaseStream(
 
 export const blockChanges = (before: string, text: string, filePath: string | null, baselineKey: string) => client.changes(before, text, filePath, baselineKey);
 
-export const checkLinks = (text: string, filePath: string | null, mdx: boolean, logicalPath?: string) => client.checkLinks(text, filePath, mdx, logicalPath);
 export const proseCounts = (documentId: number, revision: number, text: string, selection: SourceSelection | undefined, mdx: boolean, selectedText?: string) => client.proseCounts(documentId, revision, text, selection, mdx, selectedText);

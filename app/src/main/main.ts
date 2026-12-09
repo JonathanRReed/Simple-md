@@ -74,7 +74,8 @@ import { RecoveryJournal } from "./recovery-journal.js";
 import { DocumentDeadlineError, documentDeadline, saveDeadlineMs } from "./document-deadline.js";
 import { captureExportSource, checkExportDestination, saveDocumentExport, suggestExportName, writeExportAtomic, type ExportSource } from "./export-write.js";
 import { perfMark } from "./perf.js";
-import { abandonStream, adoptStream, blockChanges, checkLinks, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, releaseStream, renderBlocks, renderFollowBlocks, renderFragment } from "./render-client.js";
+import { abandonStream, adoptStream, blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, releaseStream, renderBlocks, renderFollowBlocks, renderFragment } from "./render-client.js";
+import { checkLinks } from "./local-link-client.js";
 import type { StreamOwner } from "./stream-owners.js";
 import { LaunchPrefetch } from "./launch-prefetch.js";
 import { getCachedRender, setCachedRender } from "./render-cache.js";
@@ -537,20 +538,13 @@ function finishClosedWindow(host: WindowContext): void {
 const flushWaiters = new FlushWaiters();
 let flushSeq = 0;
 
-function sessionBuffer(doc: DocumentSession): FlushResult {
-  const dirty = doc.text !== (doc.diskText ?? "");
-  const incoming = doc.diskChange;
-  return { documentId: doc.documentId, revisionId: doc.revisionId, text: doc.text, dirty,
-    conflict: doc.conflict && (dirty || incoming?.kind !== "text" || !!incoming.message), unavailable: !!doc.unavailableReason };
-}
-
 function requestFlush(doc = currentSession(), host = context(), timeout = 1500): Promise<FlushResult | null> {
   return new Promise((resolve) => {
     if (!doc || host.win.isDestroyed()) return resolve(null);
-    if (doc.stdinStreaming || host.needsRestore || host.dormant.has(doc.documentId)) return resolve(sessionBuffer(doc));
+    if (doc.stdinStreaming || doc.reviewLocked || host.needsRestore || host.dormant.has(doc.documentId)) return resolve(doc.flushBuffer());
     if (!host.rendererReady) return resolve(null);
     // A clean encoding-read-only buffer may exceed the IPC edit limit after decoding.
-    if (doc.encoding === "unsupported" && !doc.dirty && !doc.conflict) return resolve(sessionBuffer(doc));
+    if (doc.encoding === "unsupported" && !doc.dirty && !doc.conflict) return resolve(doc.flushBuffer());
     const id = makeRequestId(++flushSeq);
     const windowId = host.win.webContents.id;
     const timer = setTimeout(() => {
@@ -560,12 +554,12 @@ function requestFlush(doc = currentSession(), host = context(), timeout = 1500):
     flushWaiters.set(windowId, id, (r) => {
       clearTimeout(timer);
       flushWaiters.delete(windowId, id);
-      if (!r && host.needsRestore) return resolve(sessionBuffer(doc));
+      if (!r && host.needsRestore) return resolve(doc.flushBuffer());
       const revision = doc.revisionId;
       if (r?.documentId !== doc.documentId || !host.layout.has(doc.documentId) || !doc.edit(r.text, r.revisionId)) return resolve(null);
       if (revision !== doc.revisionId) updateRecovery(doc);
-      const buffer = sessionBuffer(doc);
-      resolve({ ...buffer, conflict: buffer.conflict || !doc.conflict && r.conflict });
+      const buffer = doc.flushBuffer();
+      resolve({ ...buffer, conflict: buffer.conflict || !doc.conflict && r.conflict, pendingImage: r.pendingImage });
     });
     sendTo(host, "smd:flush-request", id, doc.documentId);
   });
@@ -597,14 +591,14 @@ async function showOperationError(host: WindowContext, message: string, error: u
 }
 
 async function saveDocumentCopy(doc: DocumentSession, host: WindowContext, text = doc.text, useLocalFolder = false): Promise<string | null> {
-  if (doc.reviewLocked) return null;
+  if (doc.reviewLocked && !doc.conflict) return null;
   const ext = path.extname(doc.name) || ".md";
   const name = path.basename(doc.name, path.extname(doc.name));
   const result = await dialog.showSaveDialog(host.win, {
     defaultPath: path.join(!useLocalFolder && !stalledDocuments.has(doc) && doc.path ? path.dirname(doc.path) : app.getPath("documents"), `${name} copy${ext}`),
     buttonLabel: "Save copy",
   });
-  if (result.canceled || !result.filePath || doc.reviewLocked) return null;
+  if (result.canceled || !result.filePath || doc.reviewLocked && !doc.conflict) return null;
   const target = result.filePath;
   const abort = new AbortController();
   try {
@@ -703,7 +697,13 @@ async function showRendererProblem(host: WindowContext, crashed: boolean): Promi
 }
 
 async function settle(current = currentSession(), host = context(), preserve: "move" | "share" | false = false): Promise<boolean> {
-  if (!current || current.stdinStreaming || current.reviewLocked) return true;
+  if (!current || current.stdinStreaming) return true;
+  if (current.reviewLocked && !current.conflict) {
+    // Close can beat the watcher's notification when a file disappears.
+    current.revalidate();
+    try { await documentDeadline(current.checked(), undefined, 1500); }
+    catch (error) { await showOperationError(host, `Couldn’t check “${current.name}” on disk.`, error); return false; }
+  }
   let discarded = false;
   let useMainBuffer = false;
   let saveError: unknown;
@@ -712,7 +712,7 @@ async function settle(current = currentSession(), host = context(), preserve: "m
     return (await dialog.showMessageBox(host.win, options)).response;
   };
   const flush = async (): Promise<FlushResult | null> => {
-    if (useMainBuffer) return sessionBuffer(current);
+    if (useMainBuffer) return current.flushBuffer();
     const reply = await requestFlush(current, host);
     if (reply) return reply;
     const response = await ask({
@@ -720,7 +720,7 @@ async function settle(current = currentSession(), host = context(), preserve: "m
       detail: "You can wait or use the last text SimpleMD received.",
       buttons: ["Wait", "Use last received text", "Cancel"], defaultId: 0, cancelId: 2,
     });
-    if (response === 1) { useMainBuffer = true; return sessionBuffer(current); }
+    if (response === 1) { useMainBuffer = true; return current.flushBuffer(); }
     if (response === 0) {
       const retry = await requestFlush(current, host, 4000);
       if (retry) return retry;
@@ -755,7 +755,7 @@ async function settle(current = currentSession(), host = context(), preserve: "m
     resolveConflict: async () => {
       const text = current.text, revision = current.revisionId;
       const incoming = current.diskChange;
-      const keep = incoming?.kind === "text" && !incoming.readOnlyReason;
+      const keep = !current.reviewLocked && incoming?.kind === "text" && !incoming.readOnlyReason;
       const buttons = ["Save mine as…", ...(keep ? ["Keep mine"] : []), ...(preserve ? [] : ["Use disk version"]), "Cancel"];
       const response = await ask({
         type: "warning", message: `“${current.name}” changed on disk.`,
@@ -1238,7 +1238,9 @@ async function runDocumentIo<T>(doc: DocumentSession, use: (signal: AbortSignal)
 
 async function saveText(text: string, forceDialog: boolean, documentId: DocumentId, host = context(), recreate = false, reportToCaller = false): Promise<SaveResult | null> {
   const doc = registry.get(documentId);
-  if (!doc || doc.reviewLocked || doc.stdinStreaming || doc.text !== text || doc.encoding === "unsupported" || (doc.conflict && !forceDialog && !recreate)) return null;
+  if (!doc || doc.stdinStreaming || doc.text !== text || doc.encoding === "unsupported") return null;
+  const recovery = recreate || forceDialog && doc.conflict;
+  if (!recovery && (doc.reviewLocked || doc.conflict)) return null;
   const revisionId = doc.revisionId;
   let target = doc.path ?? (!forceDialog ? doc.draftPath : undefined);
   if (!target || forceDialog) {
@@ -1248,6 +1250,7 @@ async function saveText(text: string, forceDialog: boolean, documentId: Document
     });
     if (res.canceled || !res.filePath) return null;
     target = res.filePath;
+    if (doc.reviewLocked && doc.unavailableReason && target === doc.path) recreate = true;
   }
   const previousPath = doc.path;
   const pin = host.layout.isPinned(documentId) ? storedPin(doc) : undefined;
@@ -1383,7 +1386,8 @@ async function moveTabToWindow(): Promise<void> {
 async function moveTabWindow(): Promise<void> {
   const origin = context();
   const doc = currentSession();
-  if (!(await requestFlush(doc))) return;
+  const buffer = await requestFlush(doc);
+  if (!buffer || buffer.pendingImage) return;
   const target = createDocumentWindow();
   await windowScope.run(target, async () => {
     await present(await payloadFor(doc));
@@ -1779,7 +1783,7 @@ function registerIpc(): void {
     if (!mainSender(e) || !isRequestId(id) || !r || typeof r !== "object") return;
     if (!("text" in r) || !isDocumentText(r.text) || !("dirty" in r) || typeof r.dirty !== "boolean" ||
         !("documentId" in r) || !isDocumentId(r.documentId) || !("conflict" in r) || typeof r.conflict !== "boolean" || !("revisionId" in r) || !isRevisionId(r.revisionId)) return;
-    flushWaiters.respond(e.sender.id, id, { text: r.text, dirty: r.dirty, documentId: r.documentId, revisionId: r.revisionId, conflict: r.conflict, unavailable: "unavailable" in r && r.unavailable === true });
+    flushWaiters.respond(e.sender.id, id, { text: r.text, dirty: r.dirty, documentId: r.documentId, revisionId: r.revisionId, conflict: r.conflict, unavailable: "unavailable" in r && r.unavailable === true, pendingImage: "pendingImage" in r && r.pendingImage === true });
   });
   on("smd:dirty", (e, value: unknown, id: unknown, revision: unknown) => {
     if (!mainSender(e) || !isDocumentId(id) || !context().layout.has(id) || typeof value !== "boolean" || !isRevisionId(revision)) return;

@@ -34,3 +34,11 @@ export const authorPolicy = {
 };
 export const FRAGMENT_PREFIX = "user-content-";
 export const prefixFragment = (id: string) => id.startsWith(FRAGMENT_PREFIX) ? id : FRAGMENT_PREFIX + id;
+
+export function claimFragmentId(base: string, used: Set<string>, nextSuffix: Map<string, number>): string {
+  let id = base, suffix = nextSuffix.get(base) ?? 1;
+  while (used.has(id)) id = `${base}-${suffix++}`;
+  nextSuffix.set(base, suffix);
+  used.add(id);
+  return id;
+}

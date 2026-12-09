@@ -106,6 +106,7 @@ export type DiskChange =
 
 export interface FlushResult {
   unavailable?: boolean;
+  pendingImage?: boolean;
   revisionId: RevisionId;
   documentId: DocumentId;
   conflict: boolean;

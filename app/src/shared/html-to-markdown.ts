@@ -57,7 +57,7 @@ function markdownTable(rows: string[][], columns: number, alignment: string[] = 
 function tsvTable(text: string): string {
   const rows = text.replace(/(?:\r\n|[\r\n])$/, "").split(/\r\n|[\r\n]/).map(row => row.split("\t"));
   const columns = rows[0]!.length;
-  if (rows.length < 2 || columns < 2 || rows.some(row => row.length !== columns)) return "";
+  if (rows.length < 2 || columns < 2 || !rows[0]![0]?.trim() || rows.some(row => row.length !== columns)) return "";
   return markdownTable(rows.map(row => row.map(cell => tablePipes(escape(cell)))), columns);
 }
 
@@ -68,13 +68,13 @@ export function htmlToMarkdown(html: string): string {
 
 export interface MarkdownPaste { text: string; table: boolean }
 export function pasteAsMarkdown(html: string, plain: string): MarkdownPaste {
-  const result = html ? convertHtml(html, true) : { text: "", table: false };
-  if (result.table) return result;
+  if (html) return convertHtml(html, plain);
   const table = tsvTable(plain);
-  return table ? { text: table, table: true } : result;
+  return { text: table, table: !!table };
 }
 
-function convertHtml(html: string, preferTable = false): MarkdownPaste {
+function convertHtml(html: string, plain = ""): MarkdownPaste {
+  let renderedTable: { text: string; rectangular: boolean } | undefined;
   function adjacentText(node: Node, direction: -1 | 1): { char: string; marked?: boolean } {
     const parent = "parentNode" in node ? node.parentNode : undefined;
     if (!parent) return { char: "" };
@@ -163,13 +163,16 @@ function convertHtml(html: string, preferTable = false): MarkdownPaste {
     if (!rows.length) return "";
     const cells = rows.map(row => children(row).filter(element).filter(cell => cell.tagName === "th" || cell.tagName === "td"));
     const columns = cells.reduce((max, row) => Math.max(max, row.length), 0);
-    if (!columns || preferTable && cells.some(row => row.length !== columns || row.some(cell =>
-      ["colspan", "rowspan"].some(name => attr(cell, name) !== "" && attr(cell, name) !== "1")))) return "";
+    if (!columns) return "";
     const alignment = cells[0]!.map(cell => {
       const align = (attr(cell, "align") || /text-align\s*:\s*(left|center|right)/i.exec(attr(cell, "style"))?.[1] || "").toLowerCase();
       return align === "center" ? ":---:" : align === "right" ? "---:" : align === "left" ? ":---" : "---";
     });
-    return markdownTable(cells.map(row => row.map(cell => tablePipes(trim(flow(children(cell))).trim().replace(/\n+/g, " ")))), columns, alignment);
+    const text = markdownTable(cells.map(row => row.map(cell => tablePipes(trim(flow(children(cell))).trim().replace(/\n+/g, " ")))), columns, alignment);
+    const rectangular = cells.every(row => row.length === columns && row.every(cell =>
+      !cell.attrs.some(({ name, value }) => (name === "colspan" || name === "rowspan") && value && value !== "1")));
+    renderedTable = { text, rectangular };
+    return text;
   }
   function render(node: Element): string {
     const tag = node.tagName;
@@ -205,18 +208,7 @@ function convertHtml(html: string, preferTable = false): MarkdownPaste {
     flush();
     return result;
   }
-  const root = parse(html);
-  if (preferTable) {
-    const firstTable = (node: Node): string => {
-      if (element(node) && (ignored.has(node.tagName) || node.tagName === "table")) return node.tagName === "table" ? table(node) : "";
-      for (const child of children(node)) {
-        const result = firstTable(child);
-        if (result) return result;
-      }
-      return "";
-    };
-    const result = firstTable(root);
-    if (result) return { text: result, table: true };
-  }
-  return { text: trim(flow(children(root))).trim(), table: false };
+  const text = trim(flow(children(parse(html)))).trim();
+  if (renderedTable?.text !== text) return { text, table: false };
+  return { text: renderedTable.rectangular ? text : tsvTable(plain) || text, table: true };
 }
