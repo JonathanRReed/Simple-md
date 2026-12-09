@@ -6,7 +6,7 @@ import { isDocumentText } from "./ipc-input.js";
 import type { ChangeBaseline, GitChangesStatus } from "../shared/change-highlights.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { makeRevisionId, type DiskChange, type DocumentId, type OpenIntent, type RevisionId, type SaveResult } from "../shared/types.js";
+import { makeRevisionId, type DiskChange, type DocumentId, type FlushResult, type OpenIntent, type RevisionId, type SaveResult } from "../shared/types.js";
 import { DocumentQueue } from "./lifecycle.js";
 import { ENCODING_NOTICE, MAX_DOCUMENT_BYTES, FileChangedDuringReadError, FileConflictError, documentPermissions, fileSignature, needsFilePolling, readDocument, readDiskText, unchangedSince, watchDocument, writeAtomic, type DocumentWatcher } from "./files.js";
 
@@ -101,6 +101,7 @@ export class DocumentSession {
   private reported: { text: string; readOnlyReason?: string; message?: string; signature?: string; changeId?: number; acceptedRevision?: RevisionId } | undefined;
   private diskChangeId = 0;
   private saving = 0;
+  private lockedForReview = false;
 
   constructor(
     readonly documentId: DocumentId,
@@ -121,7 +122,14 @@ export class DocumentSession {
   get encoding(): "utf8" | "unsupported" { return this.readOnlyReason === ENCODING_NOTICE ? "unsupported" : "utf8"; }
   stdinStreaming = false;
   stdinBaseline?: string;
-  get canAutosave(): boolean { return this.firstAutosave.allowed && !this.autosaveHeld && !this.reload && !this.readOnlyReason; }
+  get reviewLocked(): boolean { return this.lockedForReview; }
+  get canAutosave(): boolean { return this.firstAutosave.allowed && !this.autosaveHeld && !this.reload && !this.readOnlyReason && !this.reviewLocked; }
+
+  setReviewLocked(locked: boolean): boolean {
+    if (this.disposed || locked && (!this.path || this.dirty || this.text !== this.diskText || this.conflict || this.saving)) return false;
+    this.lockedForReview = locked;
+    return true;
+  }
   get recoveryText(): string | undefined {
     if (this.stdinStreaming) return;
     const baseline = this.reload ? this.reload.diskText : this.diskText ?? this.stdinBaseline;
@@ -134,6 +142,12 @@ export class DocumentSession {
   }
 
   edit(text: string, revisionId: RevisionId, deliberate = false): boolean {
+    // Flushes of an unchanged locked buffer still let the tab close or move between windows.
+    if (this.reviewLocked) return this.isCurrent(revisionId) && text === this.text;
+    return this.applyEdit(text, revisionId, deliberate);
+  }
+
+  private applyEdit(text: string, revisionId: RevisionId, deliberate = false): boolean {
     if (this.disposed || revisionId < this.revisionId || (revisionId === this.revisionId && text !== this.text)) return false;
     if (revisionId > this.revisionId) {
       if (this.reload?.text === text) {
@@ -159,7 +173,7 @@ export class DocumentSession {
   }
 
   editDelta(value: unknown, revisionId: RevisionId, deliberate = false): boolean {
-    if (this.disposed || revisionId !== this.revisionId + 1 ||
+    if (this.reviewLocked || this.disposed || revisionId !== this.revisionId + 1 ||
         !value || typeof value !== "object" || !("baseRevision" in value) || value.baseRevision !== this.revisionId ||
         !("baseLength" in value) || value.baseLength !== this.text.length ||
         !("changes" in value) || !Array.isArray(value.changes) || !value.changes.length || value.changes.length > MAX_EDIT_CHANGES) return false;
@@ -426,6 +440,14 @@ export class DocumentSession {
     if (incoming) return { kind: "text", text: incoming.text, readOnlyReason: incoming.readOnlyReason, message: incoming.message, changeId: incoming.changeId };
   }
 
+  flushBuffer(): FlushResult {
+    const unavailable = !!this.unavailableReason;
+    const dirty = unavailable && this.encoding === "utf8" || this.text !== (this.diskText ?? "");
+    const incoming = this.diskChange;
+    return { documentId: this.documentId, revisionId: this.revisionId, text: this.text, dirty,
+      conflict: this.conflict && (this.reviewLocked || dirty || incoming?.kind !== "text" || !!incoming.message), unavailable };
+  }
+
   interruptReload(): boolean {
     if (!this.reload) return false;
     const { text, diskText, signature } = this.reload;
@@ -529,20 +551,22 @@ export class DocumentSession {
     this.unavailableReason = undefined;
     this.conflict = false;
     this.readOnlyReason = latest.readOnlyReason;
-    if (byId) {
-      this.edit(text, makeRevisionId(this.revisionId + 1));
+    this.dirty = this.text !== text;
+    if (byId || this.reviewLocked && revision !== undefined) {
+      if (byId || this.text !== text) this.applyEdit(text, makeRevisionId(this.revisionId + 1));
+      if (!byId) return this.revisionId;
       held!.acceptedRevision = this.revisionId;
       this.reported = held;
       return this.revisionId;
     }
-    this.dirty = this.text !== text;
     return true;
   }
 
   save(target: string, revisionId: RevisionId, force = false, recreate = false, signal?: AbortSignal): Promise<SaveResult | null> {
     return this.saves.run(async () => {
       signal?.throwIfAborted();
-      if (!this.isCurrent(revisionId) || this.encoding === "unsupported" || this.readOnlyReason && !force ||
+      const recovery = recreate || force && target !== this.path && this.conflict;
+      if (this.reviewLocked && !recovery || !this.isCurrent(revisionId) || this.encoding === "unsupported" || this.readOnlyReason && !force ||
           (this.conflict && !force && !recreate)) return null;
       if (recreate && (target !== this.path || !this.unavailableReason)) return null;
       this.saving++;
@@ -558,8 +582,16 @@ export class DocumentSession {
     try {
       const expected = recreate || target === this.draftPath && !force ? null : target === this.path ? this.diskText : await readDiskText(target);
       const alias = target === this.path ? this.logicalPath : undefined;
+      let resolvedPath = alias ? target : undefined;
+      if (this.reviewLocked && !recreate) {
+        resolvedPath = expected === null ? path.join(await fs.promises.realpath(path.dirname(target)), path.basename(target))
+          : await fs.promises.realpath(target);
+        if (expected !== null && this.path && resolvedPath === await fs.promises.realpath(this.path).catch(() => this.path)) {
+          throw new Error("Choose a different file to keep both versions.");
+        }
+      }
       ({ metadataCopyFailed, signature } = await writeAtomic(alias ?? target, text, expected, {
-        signature: target === this.path ? this.diskSignature : undefined, resolvedPath: alias && target, signal,
+        signature: target === this.path ? this.diskSignature : undefined, resolvedPath, signal,
       }));
     } catch (err) {
       if (target !== this.path || signal?.aborted || this.disposed) throw err;

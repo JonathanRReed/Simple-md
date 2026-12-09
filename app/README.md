@@ -4,7 +4,7 @@ This directory contains the Electron app. Bun bundles the TypeScript code; Rust 
 
 ## Read and edit
 
-Open a Markdown file through File > Open, a file association, or the command line. Switch between Live, Side by side, and Source editing in the View menu or command palette. Live preview switches to source editing above 250,000 characters.
+Open a Markdown file through File > Open, a file association, or the command line. Switch between Live Preview, Side by side, and Source editing in the View menu or command palette. Live Preview switches to source editing above 250,000 characters.
 
 Wide tables in Read, the Side by side preview, and Live scroll inside the table. Tab to the table's scroll region and use the arrow keys. Tab to the Copy button above a code block to copy its code. Read and Side by side show which images are missing or blocked, along with their alt text. If math or a diagram fails to render, Tab to its Copy Source button to copy the source.
 
@@ -18,7 +18,9 @@ Read Find resumes where you left off when you reopen the same query. By default 
 
 In Read and Split, Tab to a loaded image and press Enter to view it, or choose View Image in its context menu. For a linked image, Enter follows the link and Alt+Enter opens the viewer. Actual size shows the image at its original dimensions. Escape returns to the same focus and scroll position. For a rendered table, choose Copy Table as TSV in its context menu or focus the table and press Command/Control+Shift+C. Tabs and line breaks within a cell become spaces. Spanned rows and columns get empty fields so cells stay aligned in a spreadsheet. Tall tables keep their headings visible while you scroll inside them. Tab to the table and use the arrow or Page Up and Page Down keys. Hover or focus a footnote reference to preview its text. Press Escape to dismiss the preview, or activate the reference to jump to the note.
 
-Autosave is a setting. Check it before editing a file you want to keep unchanged. Click a task checkbox, or focus it with Tab and press Space, to toggle the task. External file changes require Reload or Keep mine when they conflict with local edits. A tab marks its watch highlights seen when you return after leaving them visible in the focused window for at least one continuous second. The reading view keeps the passage at the top in place when it can match the same content, even if another program moves that passage to a different line.
+Use File > Lock for Review to protect the current saved tab from edits. Save or undo pending changes first. Click Unlock in the banner or choose File > Unlock Tab to edit again. The tab still shows changes from disk. Opening the same file in SimpleMD or through the CLI focuses the existing tab and honors a line or heading request in its current view. Closing the tab clears the lock. Click a task checkbox, or focus it with Tab and press Space, to toggle the task. External file changes require Reload or Keep mine when they conflict with local edits. A tab marks its watch highlights seen when you return after leaving them visible in the focused window for at least one continuous second. The reading view keeps the passage at the top in place when it can match the same content, even if another program moves that passage to a different line.
+
+Use Edit > Check Local Links to check file and image targets and heading fragments in the current document. Choose a result to jump to its source line. The check works offline and reports when it could only check part of the document.
 
 After an external rewrite, changed words are underlined in Read and the editor. Hover over a deletion mark or Tab to it to read the removed text. A screen reader reads the text when the mark receives focus. Press Escape to dismiss it. Broad changes use a gutter mark. Use Next Change or Previous Change to move between changes, and Mark Seen to clear them.
 
@@ -87,7 +89,7 @@ Live preview shows the Markdown source of whatever the cursor is in and renders 
 
 View > Wrap Source Lines and View > Source Line Numbers change how Source and Side by side show the Markdown text. Lines wrap and there are no numbers unless you change them. The same settings are `source-wrap` and `source-line-numbers` in the config file. Live always wraps and never shows numbers.
 
-Edit > Copy As copies the selection, or the whole document when nothing is selected, as Markdown, as HTML source, or as formatted text for Mail, Slack and documents. Paste as Markdown converts HTML on the clipboard, such as a web page or a chat reply, into Markdown. Ordinary Paste is unchanged. Copy as HTML and Copy as Formatted remove absolute local URLs from the clipboard HTML.
+Edit > Copy As copies the selection, or the whole document when nothing is selected, as Markdown, as HTML source, or as formatted text for Mail, Slack and documents. Edit > Paste as Markdown converts copied HTML or spreadsheet cells. It prefers a rectangular HTML table and accepts plain text with at least two tab-separated rows and columns of equal width. The first row becomes the header. Undo removes the table in one step. Ordinary paste still accepts text and images. Copy as HTML and Copy as Formatted remove absolute local URLs from the clipboard HTML.
 
 The pane footer shows words, characters and estimated reading time for the document, and for the selection when there is one. It counts prose only: frontmatter, fenced code, MDX imports, JSX tags, link URLs and HTML tags are left out.
 

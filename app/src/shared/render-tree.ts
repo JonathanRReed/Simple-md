@@ -6,6 +6,17 @@ export interface RenderNode {
   parts: (string | RenderNode)[];
 }
 
+export function serializeRenderNode(node: RenderNode): string {
+  const output: string[] = [];
+  const stack: (string | RenderNode)[] = [node];
+  while (stack.length) {
+    const part = stack.pop()!;
+    if (typeof part === "string") output.push(part);
+    else for (let i = part.parts.length - 1; i >= 0; i--) stack.push(part.parts[i]!);
+  }
+  return output.join("");
+}
+
 export interface RenderedHtml {
   /** Diagnostic serialization. Insert content through mountRenderedHtml, never this field directly. */
   html: string;

@@ -32,6 +32,7 @@ export async function mapMdxPreview(
   source: string,
   ranges: readonly MdxRange[],
   render: (preview: MdxPreview, inline: boolean) => Promise<RenderNode>,
+  authorTag?: (tag: string, line: number, child: RenderNode, column: number) => void,
 ): Promise<MdxPreview> {
   let prefix = "SIMPLEMDMDX";
   while (source.includes(prefix)) prefix += "X";
@@ -97,7 +98,12 @@ export async function mapMdxPreview(
               if (assigned.test(source) && assigned.lastIndex <= end) return "";
               return ` ${name}=""`;
             }).join("");
-            node = { kind: "author", parts: [`<${range.name}${attributes}>`, ...attributesAsSource, child, selfClosing ? "" : `</${range.name}>`] };
+            const openingTag = `<${range.name}${attributes}>`;
+            if (authorTag) {
+              const line = lineAt(range.start);
+              authorTag(openingTag, line, child, range.start - starts[line]!);
+            }
+            node = { kind: "author", parts: [openingTag, ...attributesAsSource, child, selfClosing ? "" : `</${range.name}>`] };
           }
         }
       }

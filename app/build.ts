@@ -17,7 +17,7 @@ async function bundle(config: Parameters<typeof Bun.build>[0]) {
 }
 
 await bundle({
-  entrypoints: ["src/main/main.ts", "src/main/render-worker.ts"],
+  entrypoints: ["src/main/main.ts", "src/main/render-worker.ts", "src/main/local-link-worker.ts"],
   outdir: out,
   target: "node",
   format: "esm",

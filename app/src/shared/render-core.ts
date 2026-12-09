@@ -2,12 +2,11 @@ import { ByteCache, CacheBudget } from "./byte-cache.js";
 import type { MdxRange, MdxParseError, MdxRanges } from "./mdx-ranges.js";
 import { mapMdxPreview, type MdxPreview } from "./mdx-preview.js";
 import type { Token } from "markdown-it";
-import { createMarkdownParser } from "./markdown-parser.js";
+import { addHeadingIds, createMarkdownParser } from "./markdown-parser.js";
 import { FOOTNOTE_LABEL_ID } from "./github-extensions.js";
 import { prepareMath } from "./github-math.js";
 import { BLOCKED_LINK_TITLE, documentRenderDirectory, resolveAuthorUrl, type UrlContext } from "./url-resolver.js";
-import { type RenderedHtml, type RenderNode } from "./render-tree.js";
-import GithubSlugger from "github-slugger";
+import { serializeRenderNode, type RenderedHtml, type RenderNode } from "./render-tree.js";
 import { documentTitle, splitFrontmatter } from "./document-title.js";
 import { renderFrontmatter } from "./frontmatter.js";
 export type { RenderedHtml } from "./render-tree.js";
@@ -95,9 +94,6 @@ type DeferredHighlight = { jobs: HighlightJob[]; mdxFences: Token[] };
 const escapeHtml = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-// Heading ids are prefixed so a heading named "doc" cannot take over the app's own element ids.
-const FRAGMENT_PREFIX = "user-content-";
-
 export function createRenderCore(services: RenderServices = {}) {
   const directory = (filePath: string | null) =>
     filePath && services.dirname ? services.dirname(filePath) : documentRenderDirectory(filePath);
@@ -140,20 +136,10 @@ export function createRenderCore(services: RenderServices = {}) {
     state.line = line + 1;
     return true;
   });
-  const serialize = (node: RenderNode): string => {
-    const output: string[] = [];
-    const stack: (string | RenderNode)[] = [node];
-    while (stack.length) {
-      const part = stack.pop()!;
-      if (typeof part === "string") output.push(part);
-      else for (let i = part.parts.length - 1; i >= 0; i--) stack.push(part.parts[i]!);
-    }
-    return output.join("");
-  };
   md.renderer.rules.mdx_preview = (tokens, idx) => {
     // Created by mapMdxPreview in this process. Validate once at the worker boundary.
     const node = previewNodes.get(tokens[idx]!);
-    return node ? serialize(node) : "";
+    return node ? serializeRenderNode(node) : "";
   };
 
   const defaultFence = md.renderer.rules.fence!;
@@ -185,26 +171,7 @@ export function createRenderCore(services: RenderServices = {}) {
     }
   });
 
-  function inlineText(tokens: Token[]): string {
-    return tokens.map((token) => token.type === "image" || token.type === "html_inline" ? "" : token.children ? inlineText(token.children) :
-      token.type === "softbreak" || token.type === "hardbreak" ? "\n" : token.content).join("");
-  }
-
-  md.core.ruler.push("heading_ids", (state) => {
-    const slugger = new GithubSlugger();
-    const footnoteLabelIds = new Set<string>();
-    state.tokens.forEach((tok, i) => {
-      if (tok.type !== "heading_open") return;
-      const inline = state.tokens[i + 1];
-      const slug = slugger.slug(inline?.children ? inlineText(inline.children) : inline?.content ?? "");
-      const id = FRAGMENT_PREFIX + slug;
-      tok.attrSet("id", id);
-      if (id.startsWith(FOOTNOTE_LABEL_ID)) footnoteLabelIds.add(id);
-    });
-    let label = FOOTNOTE_LABEL_ID;
-    for (let suffix = 1; footnoteLabelIds.has(label); suffix++) label = `${FOOTNOTE_LABEL_ID}-${suffix}`;
-    state.env.footnoteLabelId = label;
-  });
+  addHeadingIds(md);
 
   md.core.ruler.push("urls", (state) => {
     const env = state.env as RenderEnv;

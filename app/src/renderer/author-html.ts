@@ -1,5 +1,5 @@
 import createDOMPurify from "dompurify";
-import { authorPolicy, globalAttrs, perTag, prefixFragment } from "../shared/sanitizer-policy.js";
+import { authorPolicy, claimFragmentId, globalAttrs, perTag, prefixFragment } from "../shared/sanitizer-policy.js";
 import { BLOCKED_LINK_TITLE, fragmentId, isRemoteResource, parseSrcset, resolveAuthorUrl, resolveSrcset, resolveFragment, withoutRemoteSrcset, type UrlContext } from "../shared/url-resolver.js";
 import type { RenderedHtml, RenderNode } from "../shared/render-tree.js";
 import { scopeDocumentResource } from "../shared/document-resource-url.js";
@@ -271,13 +271,9 @@ function assignIds(scope: HTMLElement | DocumentFragment, state: FragmentState):
       const value = element.getAttribute(attr);
       if (value === null) continue;
       const source = original?.get(attr) ?? generated.get(attr) ?? value;
-      let id = original?.has(attr) ? prefixFragment(source) : source;
+      const base = original?.has(attr) ? prefixFragment(source) : source;
       generated.set(attr, source);
-      const base = id;
-      let suffix = nextSuffix.get(base) ?? 1;
-      while (used.has(id)) id = `${base}-${suffix++}`;
-      nextSuffix.set(base, suffix);
-      used.add(id);
+      const id = claimFragmentId(base, used, nextSuffix);
       if (!map.has(source)) { map.set(source, id); added.push(source); }
       if (!map.has(base)) { map.set(base, id); added.push(base); }
       if (value !== id) element.setAttribute(attr, id);

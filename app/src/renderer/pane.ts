@@ -1,7 +1,7 @@
 import { matchesAccelerator } from "./window-keymap.js";
 import { resolveAuthorUrl } from "../shared/url-resolver.js";
 import { FRAGMENT_PREFIX } from "../shared/sanitizer-policy.js";
-import { commandDefinition, commandAccelerator, shortcutHint } from "../shared/commands.js";
+import { commandDefinition, reviewMutation, commandAccelerator, shortcutHint } from "../shared/commands.js";
 import type { BlockCommand } from "./block-commands.js";
 import type { TableCommand } from "./table-source.js";
 import { cloneReadSelection, selectedSource, selectedReadProse, selectedReadRange, stripClipboardFileUrls } from "./read-selection.js";
@@ -69,6 +69,8 @@ interface DocumentState {
   readText: string;
   savedText: string;
   readOnlyReason?: string;
+  reviewLocked?: boolean;
+  reviewLockPending?: symbol;
   dirty: boolean;
   diskConflict: boolean;
   unavailableReason?: string;
@@ -418,7 +420,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   let navigating: { target: NavigationEntry; direction: "back" | "forward" } | null = null;
 
   const isMdx = () => isMdxDocument(doc.meta);
-  const isReadOnly = () => !!doc.readOnlyReason;
+  const reviewLocked = () => !!(doc.reviewLocked || doc.reviewLockPending);
+  const isReadOnly = () => !!doc.readOnlyReason || reviewLocked();
+  const updateEditorEditability = () => {
+    const pauseInsertions = !doc.reviewLocked && !doc.readOnlyReason && (transitioning || !!doc.reviewLockPending);
+    pane.editor?.setEditable(!transitioning && !isReadOnly(), pauseInsertions);
+  };
 
   function acceptRender(result: RenderedBlocks, source: string): RenderedBlock[] {
     doc.mdx = result.mdx;
@@ -965,10 +972,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     root.toggleAttribute("data-following", doc.readOnlyReason === FOLLOW_NOTICE);
     const viewMode = pane.view === "read" ? "read" : pane.mode;
     simplemd.paneMode(pane.paneId, viewMode);
-    modeMenu.hidden = !doc.hasDoc || isReadOnly();
+    $("review-lock").hidden = !doc.reviewLocked;
+    modeMenu.hidden = !doc.hasDoc || !!doc.readOnlyReason;
     modeMenu.value = viewMode;
     dirtyEl.hidden = !doc.dirty;
-    modesEl.hidden = !doc.hasDoc || isReadOnly();
+    modesEl.hidden = !doc.hasDoc || !!doc.readOnlyReason;
     editBtn.hidden = true;
     $("reader-options").hidden = !doc.hasDoc;
     $("nav-back").hidden = !navBack.length;
@@ -1102,10 +1110,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
             syncAnchor = pane.editor.sourceAnchor(); resyncPreview();
           }
         },
-        onImages: (files, dropped) => insertImages(files, dropped).catch(() => {
-          toast("Couldn’t add images.");
-          return null;
-        }),
+        onImages: insertImages,
+        onImageNotInserted: reportUninsertedImages,
       });
       for (const text of doc.pendingReloads?.slice(1) ?? []) pane.editor.setText(text, true);
       doc.pendingReloads = undefined;
@@ -1114,7 +1120,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         if (editorHost.querySelector(editorMathSelector)) void loadKatexStyles();
         else editorMath.observe(editorHost, { childList: true, subtree: true });
       }
-      pane.editor.setEditable(!transitioning && !isReadOnly());
+      updateEditorEditability();
       pane.editor.setChanges(highlights.changes);
       return pane.editor;
     });
@@ -1131,7 +1137,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   async function showEdit(initializing = false, prepared?: RenderedBlock[], keepModeFocus = false): Promise<void> {
     if (!doc.hasDoc || (transitioning && !initializing)) return;
-    if (isReadOnly()) { if (!initializing) toast(doc.readOnlyReason!); return; }
+    if (doc.readOnlyReason) { if (!initializing) toast(doc.readOnlyReason); return; }
     closeReadFind();
     const anchor = initializing ? anchors[pane.mode] ?? anchors.read ?? { kind: "start" } : visibleAnchor();
     anchors[modeKey()] = anchor;
@@ -1257,6 +1263,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (navigationAnchor) anchors.read = anchors[mode] = navigationAnchor;
     if (!retained) {
       doc.readOnlyReason = payload.readOnlyReason;
+      doc.reviewLocked = payload.reviewLocked;
       doc.autosaveHeld = payload.autosaveHeld;
       doc.mdx = payload.mdx;
       doc.lastGoodBlocks = payload.stream !== undefined || payload.mdx?.error || !payload.blocks.length ? null : payload.blocks;
@@ -1282,7 +1289,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     else if (doc.saveFailure) showSaveFailure();
     docEl.hidden = false;
     mountBlocks(previewEl, []);
-    const sourceEdit = (retained ? retained.view === "edit" : payload.intent === "edit") && !isReadOnly();
+    const sourceEdit = (retained ? retained.view === "edit" : payload.intent === "edit") && !doc.readOnlyReason;
     const completeRead = cachedRead && retained.readComplete;
     if (completeRead) doc.lastGoodBlocks = retainedReadBlocks;
     mountBlocks(docEl, sourceEdit ? [] : retained ? retainedReadBlocks : doc.lastGoodBlocks ?? payload.blocks);
@@ -1397,7 +1404,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     }
     if (changedPath && !result.moved) {
       doc.readOnlyReason = undefined;
-      pane.editor?.setEditable(!transitioning);
+      updateEditorEditability();
     }
     doc.savedText = result.text;
     doc.dirty = currentText() !== doc.savedText;
@@ -1418,7 +1425,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   }
 
   function showReadOnly(message: string): void {
-    const actions = message !== ENCODING_NOTICE ? [{ label: "Save As…", run: async () => { await saveNow(true); return false; } }]
+    const actions = doc.reviewLocked ? [] : message !== ENCODING_NOTICE ? [{ label: "Save As…", run: async () => { await saveNow(true); return false; } }]
       : doc.autosaveHeld && doc.dirty ? [{ label: "Save a copy…", run: async () => {
         const copy = await simplemd.saveCopy(currentText(), pane.documentId);
         if (copy) toast(`Saved ${copy}`);
@@ -1446,9 +1453,9 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     clearTimeout(pane.autosaveTimer);
     const id = pane.documentId, state = doc;
     const save = async () => {
-      if (disposed || state !== doc || !doc.hasDoc || id !== pane.documentId || transitioning ||
+      if (disposed || state !== doc || !doc.hasDoc || id !== pane.documentId || transitioning || reviewLocked() ||
           !forceDialog && (isReadOnly() || doc.diskConflict)) return;
-      if (!await settledEdits(state) || disposed || state !== doc || id !== pane.documentId || transitioning ||
+      if (!await settledEdits(state) || disposed || state !== doc || id !== pane.documentId || transitioning || reviewLocked() ||
           !forceDialog && (isReadOnly() || doc.diskConflict)) return;
       const text = currentText();
       if (automatic && (!doc.firstAutosave.allowed || doc.autosaveHeld || !doc.meta.path ||
@@ -1543,12 +1550,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   }
 
   async function runEditorHistory(action: "undo" | "redo"): Promise<void> {
-    if (transitioning) return;
+    if (transitioning || reviewLocked()) return;
     const readOnly = isReadOnly();
     if (readOnly && (doc.reloadOriginal === undefined ||
         (action === "undo" ? currentText() !== doc.savedText : currentText() !== doc.reloadOriginal))) return;
     const editor = pane.editor ?? (doc.pendingReloads ? await ensureEditor() : null);
-    if (!editor || disposed || pane.editor !== editor || transitioning) return;
+    if (!editor || disposed || pane.editor !== editor || transitioning || reviewLocked()) return;
     // This one transaction can retrieve the old text even when the disk version is read-only.
     if (readOnly) editor.setEditable(true);
     try { editor[action](); }
@@ -1560,7 +1567,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (change.kind === "permissions") {
       if (pendingDisk?.kind === "text") { onDiskChanged({ ...pendingDisk, readOnlyReason: change.readOnlyReason }, id); return; }
       doc.readOnlyReason = change.readOnlyReason;
-      pane.editor?.setEditable(!transitioning && !isReadOnly());
+      updateEditorEditability();
       if (change.readOnlyReason && !doc.unavailableReason) showReadOnly(change.readOnlyReason);
       else if (!doc.diskConflict) { hideBanner(); scheduleAutosave(); }
       updateChrome();
@@ -1572,7 +1579,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       const seq = ++doc.diskSeq;
       doc.unavailableReason = change.message;
       doc.readOnlyReason = change.readOnlyReason;
-      pane.editor?.setEditable(!transitioning && !isReadOnly());
+      updateEditorEditability();
       doc.diskConflict = true;
       clearTimeout(pane.autosaveTimer);
       setDirty(true);
@@ -1616,7 +1623,9 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         applyDiskText(text, typeof accepted === "number" ? accepted : undefined);
         showReadOnly(reason);
       };
-      if (doc.dirty || change.message) showBanner(change.message ? `${reason} ${change.message}` : reason, [{ label: "Use disk version", run: () => reload() }, saveCopy], true);
+      if (doc.dirty || change.message) showBanner(change.message ? `${reason} ${change.message}` : reason, [
+        { label: "Use disk version", run: () => reload() }, saveCopy,
+      ], true);
       else void reload(true).catch(() => toast("Couldn’t reload this file."));
       updateChrome();
       return;
@@ -1625,7 +1634,9 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     clearTimeout(pane.autosaveTimer);
     doc.diskConflict = true;
     // The comparison offers the same three answers as the banner behind it.
-    const choices = [{ label: "Use disk version", run: () => accept(true) }, { label: "Keep mine", run: () => accept(false) }, saveCopy];
+    const choices = [{ label: "Use disk version", run: () => accept(true) }];
+    if (!doc.reviewLocked) choices.push({ label: "Keep mine", run: () => accept(false) });
+    choices.push(saveCopy);
     const offerChoice = () => showBanner(change.message ?? "This file changed on disk. You also have unsaved edits.", [
       { label: "View incoming changes", run: () => { closeComparison = showConflictComparison(currentText(), text, choices); return false; } },
       ...choices,
@@ -1633,7 +1644,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const accept = async (reload: boolean, automatic = false) => {
       if (!await settledEdits(doc) || disposed || id !== pane.documentId || seq !== doc.diskSeq) return false;
       const before = currentText();
-      if (!(await simplemd.acceptDisk(text, id, automatic, reload ? doc.revisionId : undefined)) || disposed || id !== pane.documentId || seq !== doc.diskSeq) return false;
+      const accepted = await simplemd.acceptDisk(text, id, automatic, reload ? doc.revisionId : undefined);
+      if (accepted === false || disposed || id !== pane.documentId || seq !== doc.diskSeq) return false;
       if (reload && currentText() !== before) {
         offerChoice();
         return false;
@@ -1643,11 +1655,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       doc.unavailableReason = undefined;
       doc.diskConflict = false;
       doc.readOnlyReason = undefined;
-      pane.editor?.setEditable(!transitioning && !isReadOnly());
+      updateEditorEditability();
       hideBanner();
       if (reload) {
-        applyDiskText(text);
-        if (!automatic && text !== before) toast("Undo restores your version.");
+        applyDiskText(text, typeof accepted === "number" ? accepted : undefined);
+        if (!automatic && !doc.reviewLocked && text !== before) toast("Undo restores your version.");
         void refreshChanges().then(refreshHead);
       }
       else {
@@ -1667,6 +1679,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     else offerChoice();
   }
 
+  function reportUninsertedImages(markdown: string): void {
+    const paths = markdown.split("\n").map(line => line.slice(4, -1));
+    toast(`Saved without a link. ${paths.join(", ")}`);
+  }
+
   async function insertImages(files: File[], dropped: boolean): Promise<string | null> {
     if (transitioning || isReadOnly()) return null;
     const id = pane.documentId;
@@ -1675,20 +1692,31 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       if (id !== pane.documentId || disposed || transitioning || isReadOnly()) return null;
       if (!doc.meta.path) { toast("Image not inserted. The file was not saved."); return null; }
     }
-    const target = pane.editor;
+    const owner = pane, filePath = doc.meta.path;
+    const canWrite = () => !disposed && owner === pane && doc.meta.path === filePath && !isReadOnly();
     const lines: string[] = [];
-    for (const file of files) {
-      let rel = dropped ? await simplemd.insertDroppedImage(file, id) : undefined;
-      if (rel === undefined) {
-        const ext = file.type.split("/")[1]!.replace("jpeg", "jpg").replace("svg+xml", "svg");
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        if (id !== pane.documentId || target !== pane.editor || transitioning) return null;
-        rel = await simplemd.saveImage(bytes, ext, id);
+    try {
+      for (const file of files) {
+        if (!canWrite()) break;
+        let rel = dropped ? await simplemd.insertDroppedImage(file, id) : undefined;
+        if (rel === undefined) {
+          const ext = file.type.split("/")[1]!.replace("jpeg", "jpg").replace("svg+xml", "svg");
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          if (!canWrite()) break;
+          rel = await simplemd.saveImage(bytes, ext, id);
+        }
+        if (rel) lines.push(`![](${rel})`);
       }
-      if (id !== pane.documentId || target !== pane.editor || transitioning) return null;
-      if (rel) lines.push(`![](${rel})`);
+    } catch {
+      toast(lines.length ? "Couldn’t add all images." : "Couldn’t add images.");
     }
-    return lines.length ? lines.join("\n") : null;
+    if (!lines.length) return null;
+    const markdown = lines.join("\n");
+    if (owner === pane && doc.meta.path !== filePath) {
+      reportUninsertedImages(markdown);
+      return null;
+    }
+    return markdown;
   }
 
   // Only generated task inputs can edit the source. Their order includes relocated footnotes.
@@ -1703,7 +1731,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (index < 0) return;
     const id = pane.documentId;
     const matchesMountedSource = () => id === pane.documentId && !transitioning && pane.view === "read"
-      && source === pane.mountedReadText && source === doc.readText && !pane.readWork && !pane.readPending && docEl.contains(item);
+      && !isReadOnly() && source === pane.mountedReadText && source === doc.readText && !pane.readWork && !pane.readPending && docEl.contains(item);
     const { toggleTaskAt } = await import("./tasks.js");
     if (!matchesMountedSource()) return;
     const ed = await ensureEditor();
@@ -1850,7 +1878,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       await showEdit();
       await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     }
-    if (id !== pane.documentId || disposed || transitioning || pane.view !== "edit" || isReadOnly()) return;
+    if (id !== pane.documentId || disposed || transitioning || pane.view !== "edit" || command === "find-replace" && isReadOnly()) return;
     if (command === "find-replace") pane.editor?.replace(); else pane.editor?.goToLine();
   }
   async function pickImage(): Promise<string | null> {
@@ -1860,7 +1888,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (!doc.meta.path) { toast("Image not inserted. The file was not saved."); return null; }
     const link = await simplemd.pickImage(id);
     // The caret goes between the brackets, where the description of the image is typed.
-    return link && !disposed && id === pane.documentId ? `![](${link})` : null;
+    return link ? `![](${link})` : null;
   }
   async function copyAs(command: "copy-markdown" | "copy-html" | "copy-formatted"): Promise<void> {
     const id = pane.documentId, revision = doc.revisionId;
@@ -1923,7 +1951,94 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     }
   }
 
+  function reviewLockChanged(locked: boolean): void {
+    const buttonFocused = !locked && document.activeElement === $("unlock-review");
+    const unlocked = !locked && doc.reviewLocked;
+    doc.reviewLocked = locked;
+    doc.reviewLockPending = undefined;
+    const readOnly = isReadOnly();
+    if (locked) pane.editor?.cancelInsertions();
+    updateEditorEditability();
+    tasksLocked = readOnly || !!doc.mdx?.error;
+    for (const box of docEl.querySelectorAll<HTMLInputElement>(".task-list-item-checkbox")) box.disabled = tasksLocked;
+    updateChrome();
+    if (unlocked && pendingDisk) onDiskChanged(pendingDisk, pane.documentId);
+    else if (doc.readOnlyReason && !doc.diskConflict) showReadOnly(doc.readOnlyReason);
+    if (buttonFocused) restorePickerFocus(null);
+    scheduleAutosave();
+  }
+
+  async function toggleReviewLock(): Promise<void> {
+    if (!doc.meta.path || transitioning || doc.reviewLockPending) return;
+    const state = doc, id = pane.documentId;
+    const locked = !state.reviewLocked;
+    if (locked && pane.editor?.hasPendingImage()) { toast("Wait for the image to finish inserting."); return; }
+    if (locked && (state.dirty || state.diskConflict)) { toast("Save your changes before locking this tab."); return; }
+    const request = Symbol();
+    state.reviewLockPending = request;
+    updateEditorEditability();
+    let next = !!state.reviewLocked;
+    try {
+      if (await settledEdits(state) && await simplemd.setReviewLocked(id, locked, state.revisionId)) next = locked;
+      else {
+        if (!disposed && state === doc) toast("Couldn’t change the review lock. Try again when the file is up to date.");
+      }
+    } catch {
+      if (!disposed && state === doc) toast("Couldn’t change the review lock.");
+    } finally {
+      if (state.reviewLockPending === request) {
+        state.reviewLockPending = undefined;
+        if (!disposed && state === doc) reviewLockChanged(next);
+        else state.reviewLocked = next;
+      }
+    }
+  }
+
+  async function jumpToLine(line: number, keepMode = false): Promise<void> {
+    const owner = pane;
+    if (!keepMode && !doc.readOnlyReason && (pane.mode !== "source" || pane.view !== "edit" || !pane.editor)) {
+      if (pane.mode !== "source") setMode("source");
+      if (pane.view === "read" || !pane.editor) await showEdit();
+      await afterFrame();
+      await afterFrame();
+    }
+    if (disposed || pane !== owner) return;
+    if (pane.view === "edit" && pane.editor) pane.editor.goToSourceLine(line);
+    else {
+      await pane.readWork;
+      if (disposed || pane !== owner) return;
+      readRestoreAnchor = { kind: "line", line: Math.max(0, line - 1), offset: 0 };
+      restoreRenderedAnchor(docEl, readScroll, readRestoreAnchor);
+    }
+  }
+
+  let checkingLinks: DocumentState | undefined;
+  async function checkLinks(): Promise<void> {
+    const state = doc, id = pane.documentId, revision = state.revisionId;
+    if (!state.hasDoc || checkingLinks === state || state.readOnlyReason === ENCODING_NOTICE || state.readOnlyReason === FOLLOW_NOTICE) return;
+    const current = () => !disposed && doc === state && options.active() && state.revisionId === revision;
+    const previous = document.activeElement;
+    checkingLinks = state;
+    try {
+      if (!await settledEdits(state) || !current()) return;
+      const { issues, incomplete } = await simplemd.checkLocalLinks(id, revision);
+      if (!current()) return;
+      if (incomplete) toast("Link check incomplete.");
+      else if (!issues.length) toast("No broken local links.");
+      if (issues.length) openPicker("Filter broken local links…", issues.map(({ target, line, kind }) => ({
+        label: target,
+        hint: `Line ${line} · ${kind === "target" ? "Missing or blocked target" : "Missing fragment"}`,
+        run: () => { if (current()) void jumpToLine(line); },
+      })), () => { if (current()) restorePickerFocus(previous); });
+    } catch {
+      if (current()) toast("Couldn’t check local links.");
+    } finally {
+      if (checkingLinks === state) checkingLinks = undefined;
+    }
+  }
+
   function handleCommand(cmd: Command): void {
+    if (reviewLocked() && reviewMutation(cmd)) return;
     // Any command means the reader has moved on from the last outline jump.
     for (const rail of outlines.values()) rail.release();
     if (transitioning && ["toggle-edit", "undo", "redo", "save-as", "format-bold", "format-italic", "format-code", "format-link", "format-strike"].includes(cmd)) return;
@@ -1937,6 +2052,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       return;
     }
     switch (cmd) {
+      case "toggle-review-lock": void toggleReviewLock(); return;
+      case "check-local-links": void checkLinks(); return;
       case "toggle-task":
         if (pane.view === "edit") { if (!transitioning && !isReadOnly()) pane.editor?.block("toggle-task"); }
         else {
@@ -1955,12 +2072,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         if (!transitioning && pane.view === "edit") pane.editor?.fold(cmd);
         return;
       case "insert-image":
-        if (!transitioning && !isReadOnly() && pane.view === "edit") void pane.editor?.insertAsync(pickImage, 2).catch(() => toast("Couldn’t add the image."));
+        if (!transitioning && !isReadOnly() && pane.view === "edit") void pane.editor?.insertAsync(pickImage, 2, true).catch(() => toast("Couldn’t add the image."));
         return;
       case "copy-markdown": case "copy-html": case "copy-formatted":
         void copyAs(cmd).catch(() => toast("Couldn’t copy the selection.")); return;
       case "paste-markdown":
-        if (!transitioning && !isReadOnly() && pane.view === "edit") void pane.editor?.insertAsync(() => simplemd.pasteMarkdown(pane.documentId));
+        if (!transitioning && !isReadOnly() && pane.view === "edit") void pane.editor?.insertAsync(() => simplemd.pasteMarkdown(pane.documentId)).catch(() => toast("Couldn’t paste as Markdown."));
         return;
       case "mark-seen": void markSeen(); return;
       case "toggle-head-changes": void toggleHeadChanges().catch(error => {
@@ -2266,6 +2383,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       else if (!keepModeFocus) pane.editor?.focus();
     }
   }
+  $("unlock-review").addEventListener("click", () => void toggleReviewLock());
   $("heading-picker").addEventListener("click", openOutline);
   $("nav-back").addEventListener("click", () => void navigate("back"));
   for (const [id, delta] of [["reading-smaller", -2], ["reading-larger", 2]] as const) {
@@ -2400,18 +2518,13 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       else await request();
     },
     activeChanged,
+    reviewLockChanged,
     async navigate(target: import("../shared/types.js").DocumentLocation) {
       const owner = pane, id = pane.documentId;
       const current = () => !disposed && pane === owner;
       const from = linkOrigin?.documentId === id ? linkOrigin.anchor : undefined;
       if (target.kind === "start") return;
-      if (target.kind === "line") {
-        if (pane.mode !== "source") setMode("source");
-        if (pane.view === "read" || !pane.editor) await showEdit();
-        // An earlier mode command may still be mounting CodeMirror and restoring its anchor.
-        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-        if (!current()) return;
-      }
+      if (target.kind === "line") return jumpToLine(target.line, reviewLocked());
       if (target.kind === "heading") {
         // An already-open target may still be switching from Source to Read.
         await (pane.view === "read" ? pane.readWork : pane.previewWork);
@@ -2432,12 +2545,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         readRestoreAnchor = undefined;
         jump();
         if (from) updateChrome();
-      } else if (pane.editor && pane.view === "edit") {
-        pane.editor.goToSourceLine(target.line);
-      } else {
-        const scope = pane.view === "read" ? docEl : previewEl;
-        const block = [...scope.querySelectorAll<HTMLElement>("[data-source-start]")].filter(node => Number(node.dataset.sourceStart) < target.line).at(-1);
-        block?.scrollIntoView({ block: "start" });
       }
     },
     load: onDoc, openSibling, suspend, settings: applySettings, command: handleCommand, saved: onSaved, diskChanged: onDiskChanged, follow: onFollow,
@@ -2452,7 +2559,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     transition(busy: boolean) {
       transitioning = busy;
       editPane.inert = busy; readPane.inert = busy;
-      pane.editor?.setEditable(!busy && !isReadOnly());
+      updateEditorEditability();
       if (busy) clearTimeout(pane.autosaveTimer);
       else {
         scheduleAutosave();
@@ -2462,7 +2569,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         }
       }
     },
-    flush() { return { revisionId: doc.revisionId, dirty: doc.dirty, text: currentText(), documentId: pane.documentId, conflict: doc.diskConflict, unavailable: !!doc.unavailableReason }; },
+    flush() { return { revisionId: doc.revisionId, dirty: doc.dirty, text: currentText(), documentId: pane.documentId, conflict: doc.diskConflict, unavailable: !!doc.unavailableReason, pendingImage: pane.editor?.hasPendingImage() }; },
   };
 }
 export type PaneController = ReturnType<typeof createPane>;

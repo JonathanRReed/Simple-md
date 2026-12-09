@@ -14,6 +14,7 @@ export async function runBatch(input: { text: string; incoming: string; rendered
   let onDoc: Parameters<Bridge["onDoc"]>[0] | undefined, onLayout: Parameters<Bridge["onLayout"]>[0] | undefined;
   let onDiskChanged: Parameters<Bridge["onDiskChanged"]>[0] | undefined, onFlushRequest: Parameters<Bridge["onFlushRequest"]>[0] | undefined;
   let onCommand: Parameters<Bridge["onCommand"]>[0] | undefined;
+  let onReviewLock: Parameters<NonNullable<Bridge["onReviewLock"]>>[0] | undefined;
   const ready = new Map<number, number>(), replies = new Map<number, FlushResult>(), disk = new Map<number, string>();
   let requests = 0;
   Object.assign(window, { simplemd: {
@@ -23,6 +24,7 @@ export async function runBatch(input: { text: string; incoming: string; rendered
     onContextMenu() {}, onNavigate() {}, onClosed() {}, onSaved() {}, onTransition() {}, onSettings() {},
     onCommand(cb: typeof onCommand) { onCommand = cb; }, onDiskChanged(cb: typeof onDiskChanged) { onDiskChanged = cb; }, onFlushRequest(cb: typeof onFlushRequest) { onFlushRequest = cb; },
     onDoc(cb: typeof onDoc) { onDoc = cb; }, onLayout(cb: typeof onLayout) { onLayout = cb; },
+    onReviewLock(cb: typeof onReviewLock) { onReviewLock = cb; },
     flushResponse(request: number, result: FlushResult) { replies.set(request, result); },
     perfMarker() {}, documentReady(id: number) { ready.set(id, (ready.get(id) ?? 0) + 1); }, paneMode() {}, releaseView() {}, editing() {}, setDirty() {}, edit() {},
     markSeen: async () => true, gitStatus: async () => ({ available: true, active: false }),
@@ -83,6 +85,20 @@ export async function runBatch(input: { text: string; incoming: string; rendered
   await until(() => !document.querySelector<HTMLElement>("#banner")!.hidden, "The edited tab did not offer the choice");
   assert([...document.querySelectorAll("#banner button")].some(button => button.textContent === "Keep mine"), "The edited tab lost its choices");
   assert((await flush(second))?.text === input.text + "!", "The edited tab lost its text");
+  await show(third);
+  onCommand!("mode-source", third);
+  await until(() => !!document.querySelector(".cm-content"), "Review editor did not mount");
+  onReviewLock!(third, true);
+  await show(first);
+  onDiskChanged!({ kind: "unavailable", message: "This file is missing." }, third);
+  await show(third);
+  const hasChoice = (label: string) => [...document.querySelectorAll("#banner button")].some(button => button.textContent === label);
+  await until(() => hasChoice("Recreate file") && hasChoice("Save As…"), "A locked missing file lost its recovery actions");
+  onDiskChanged!({ kind: "text", text: input.incoming, message: "Choose a version." }, third);
+  assert(!hasChoice("Keep mine"), "A review lock offered to overwrite the disk version");
+  onReviewLock!(third, false);
+  await until(() => hasChoice("Keep mine") && document.querySelector(".cm-content")?.getAttribute("contenteditable") === "true",
+    "Unlocking a remounted tab did not apply the pending conflict and restore editing");
   return { cleanCloses: true, dirtyProtected: true, takesNewText: true };
 }
 Object.assign(globalThis, { CorpusBrowser: { runBatch } });

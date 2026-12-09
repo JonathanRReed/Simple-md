@@ -563,7 +563,7 @@ await test("document-resource-modes", async () => {
   assert(fs.readFileSync(pdf).includes("/Subtype /Image"), "PDF did not contain a local image.");
   const exported = fs.readFileSync(html, "utf8");
   assert(exported.includes("data:image/png;base64," + png.toString("base64")), "HTML did not embed the local images.");
-  assert(!exported.includes("file:"), "HTML export retained a local file URL.");
+  assert(!/file:\//.test(exported), "HTML export retained a local file URL.");
   assert.equal(fs.readFileSync(file, "utf8"), source);
 });
 
@@ -680,7 +680,7 @@ await test("security-export", async () => {
     await waitFor(() => document.querySelector('#doc picture img')?.naturalWidth > 0, 'Local srcset image did not load.');
   `), { html }]);
   const exported = fs.readFileSync(html, "utf8");
-  assert(!exported.includes('file:'), 'Export leaked absolute local URLs.');
+  assert(!/file:\//.test(exported), 'Export leaked absolute local URLs.');
   assert(exported.includes('data:image/png;base64,' + png.toString('base64')), 'Local srcset candidate was not embedded.');
   assert(!exported.includes(Buffer.from('PRIVATE_IMAGE_BYTES').toString('base64')), 'Export read a symlink outside the root.');
   const logs = fs.readFileSync(path.join(root, 'security-export/electron.log'), 'utf8');

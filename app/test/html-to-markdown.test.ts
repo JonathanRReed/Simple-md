@@ -81,3 +81,47 @@ test("clipboard HTML preserves spaces and formatting across styled runs", () => 
 test("a nested clipboard list stays tight", () => {
   expect(parser.render(htmlToMarkdown("<ul><li>a<ul><li>b</li></ul></li></ul>"))).toContain("<li>a\n<ul>");
 });
+
+test("explicit paste prefers a rectangular HTML table and uses its first row as the header", async () => {
+  const { pasteAsMarkdown } = await import("../src/shared/html-to-markdown");
+  const html = "<div><table><tr><td>色</td><td>Size</td></tr><tr><td>x|y</td><td></td></tr></table></div>";
+  expect(pasteAsMarkdown(html, "Other\tHeaders\n1\t2").text).toBe("| 色 | Size |\n| --- | --- |\n| x\\|y |  |");
+});
+
+test("explicit paste preserves TSV cells and keeps ordinary HTML conversion", async () => {
+  const { pasteAsMarkdown } = await import("../src/shared/html-to-markdown");
+  const text = "名前\tIcon\tNotes\r\n\t🐈\ta|b\r\n";
+  const table = "| 名前 | Icon | Notes |\n| --- | --- | --- |\n|  | 🐈 | a\\|b |";
+  expect(pasteAsMarkdown("", text).text).toBe(table);
+  expect(pasteAsMarkdown('<table><tr><td colspan="3">Merged</td></tr></table>', text).text).toBe(table);
+  expect(pasteAsMarkdown("", "This sentence has\tan incidental tab.").text).toBe("");
+  expect(pasteAsMarkdown("", "a\tb\nc\td\te").text).toBe("");
+  expect(pasteAsMarkdown("", "\tQ1\tQ2\nNorth\t1\t2").text).toBe("|  | Q1 | Q2 |\n| --- | --- | --- |\n| North | 1 | 2 |");
+  expect(pasteAsMarkdown("<p><i>Prose</i></p>", "Prose").text).toBe("*Prose*");
+  expect(pasteAsMarkdown("", "").text).toBe("");
+});
+
+test("a mixed HTML selection keeps its prose and all tables", async () => {
+  const { pasteAsMarkdown } = await import("../src/shared/html-to-markdown");
+  const table = "<table><tr><td>A</td><td>B</td></tr></table>";
+  expect(pasteAsMarkdown(`<h2>Notes</h2>${table}<p>Between</p>${table}<p>End</p>`, "x\ty\n1\t2")).toEqual({
+    text: "## Notes\n\n| A | B |\n| --- | --- |\n\nBetween\n\n| A | B |\n| --- | --- |\n\nEnd", table: false,
+  });
+});
+
+test("irregular HTML tables fall back to padded Markdown without dropping cells", async () => {
+  const { pasteAsMarkdown } = await import("../src/shared/html-to-markdown");
+  for (const cell of ["<td>", '<td colspan="2">', '<td rowspan="2">']) {
+    expect(pasteAsMarkdown(`<table><tr><th>A</th><th>B</th></tr><tr>${cell}Data</td></tr></table>`, "A B\nData")).toEqual({
+      text: "| A | B |\n| --- | --- |\n| Data |  |", table: true,
+    });
+  }
+});
+
+test("tab-indented code keeps its HTML conversion and is not detected as plain TSV", async () => {
+  const { pasteAsMarkdown } = await import("../src/shared/html-to-markdown");
+  const code = "\tfirst()\n\tsecond()";
+  expect(pasteAsMarkdown(`<pre><code>${code}</code></pre>`, code)).toEqual({ text: `\`\`\`\n${code}\n\`\`\``, table: false });
+  expect(pasteAsMarkdown("", code)).toEqual({ text: "", table: false });
+  expect(pasteAsMarkdown("<p>Visible</p>", "first\tsecond\nthird\tfourth")).toEqual({ text: "Visible", table: false });
+});

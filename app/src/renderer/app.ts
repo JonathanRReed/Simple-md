@@ -398,6 +398,18 @@ async function boot(): Promise<void> {
     }
     syncChrome();
   });
+  api.onReviewLock?.((id, locked) => {
+    const tab = documents.get(id);
+    const mounted = [...panes.values()].find(p => p.controller.documentId === id);
+    if (tab) {
+      tab.payload.reviewLocked = locked;
+      if (!mounted && tab.retained) {
+        tab.retained.state.reviewLocked = locked;
+        tab.retained.state.reviewLockPending = undefined;
+      }
+    }
+    mounted?.controller.reviewLockChanged(locked);
+  });
   api.onDiskChanged((change, id) => {
     const mounted = [...panes.values()].find(p => p.controller.documentId === id);
     if (mounted) mounted.controller.diskChanged(change, id);
@@ -497,7 +509,11 @@ async function boot(): Promise<void> {
     const mounted = [...panes.values()].find(p => p.controller.documentId === id);
     const tab = documents.get(id);
     const state = tab?.retained?.state;
-    if (mounted) api.flushResponse(request, mounted.controller.flush());
+    if (mounted) {
+      const result = mounted.controller.flush();
+      if (windowTransition && result.pendingImage) toast("Wait for the image to finish inserting.");
+      api.flushResponse(request, result);
+    }
     else if (state) api.flushResponse(request, { documentId: id, revisionId: state.revisionId, dirty: state.dirty, conflict: state.diskConflict, unavailable: !!state.unavailableReason, text: state.readText });
   });
   const ready = await api.ready();

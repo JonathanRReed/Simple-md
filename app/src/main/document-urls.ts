@@ -111,18 +111,25 @@ export async function containedLocalFile(url: string, context: DocumentUrlContex
 }
 
 // Route discovery reads filenames only and never evaluates project configuration.
-export async function astroRouteFile(url: string, context: UrlContext): Promise<string | null> {
-  if (!context.rootUrl || !containedFileRoot(url, context)) return null;
+export async function astroProjectRoot(context: UrlContext): Promise<string | null> {
+  if (!context.rootUrl) return null;
   try {
     const root = fileURLToPath(context.rootUrl);
-    const entries = await fs.promises.readdir(root);
-    let astro = false;
-    for (const name of entries) if (/^astro\.config\./.test(name) && (await fs.promises.lstat(path.join(root, name))).isFile()) { astro = true; break; }
-    if (!astro) return null;
+    const entries = await fs.promises.readdir(root, { withFileTypes: true });
+    if (entries.some(entry => /^astro\.config\./.test(entry.name) && entry.isFile())) return root;
+  } catch { /* An unavailable project is not a local route. */ }
+  return null;
+}
+
+export async function astroRouteFile(url: string, context: UrlContext, knownRoot?: string | null): Promise<string | null> {
+  if (!context.rootUrl || !containedFileRoot(url, context)) return null;
+  try {
     const target = fileURLToPath(url);
     const base = context.publicUrl ?? context.rootUrl;
     const route = path.relative(fileURLToPath(base), target);
     if (route === ".." || route.startsWith(".." + path.sep) || path.isAbsolute(route) || path.extname(route)) return null;
+    const root = knownRoot === undefined ? await astroProjectRoot(context) : knownRoot;
+    if (!root) return null;
     const parts = route.split(path.sep).filter(Boolean);
     const locations = [path.join(root, "src/pages", ...parts)];
     if (parts.length >= 2) locations.unshift(path.join(root, "src/content", ...parts));

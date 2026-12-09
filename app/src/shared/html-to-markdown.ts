@@ -48,8 +48,33 @@ function tablePipes(text: string): string {
   });
 }
 
+function markdownTable(rows: string[][], columns: number, alignment: string[] = []): string {
+  const line = (values: string[], fallback = "") => "| " + Array.from({ length: columns }, (_, i) => values[i] ?? fallback).join(" | ") + " |";
+  return [line(rows[0]!), line(alignment, "---"), ...rows.slice(1).map(row => line(row))].join("\n");
+}
+
+/** Two or more equally sized rows distinguish a grid from a sentence with a tab. */
+function tsvTable(text: string): string {
+  const rows = text.replace(/(?:\r\n|[\r\n])$/, "").split(/\r\n|[\r\n]/).map(row => row.split("\t"));
+  const columns = rows[0]!.length;
+  if (rows.length < 2 || columns < 2 || !rows.some(row => row[0]?.trim()) || rows.some(row => row.length !== columns)) return "";
+  return markdownTable(rows.map(row => row.map(cell => tablePipes(escape(cell)))), columns);
+}
+
 /** Deliberate HTML paste. No DOM, fetching, execution, or editor dependencies. */
 export function htmlToMarkdown(html: string): string {
+  return convertHtml(html).text;
+}
+
+export interface MarkdownPaste { text: string; table: boolean }
+export function pasteAsMarkdown(html: string, plain: string): MarkdownPaste {
+  if (html) return convertHtml(html, plain);
+  const table = tsvTable(plain);
+  return { text: table, table: !!table };
+}
+
+function convertHtml(html: string, plain = ""): MarkdownPaste {
+  let renderedTable: { text: string; rectangular: boolean } | undefined;
   function adjacentText(node: Node, direction: -1 | 1): { char: string; marked?: boolean } {
     const parent = "parentNode" in node ? node.parentNode : undefined;
     if (!parent) return { char: "" };
@@ -137,14 +162,17 @@ export function htmlToMarkdown(html: string): string {
     visit(node);
     if (!rows.length) return "";
     const cells = rows.map(row => children(row).filter(element).filter(cell => cell.tagName === "th" || cell.tagName === "td"));
-    const columns = Math.max(...cells.map(row => row.length));
-    const line = (values: string[]) => "| " + Array.from({ length: columns }, (_, i) => values[i] ?? "").join(" | ") + " |";
-    const lines = cells.map(row => line(row.map(cell => tablePipes(trim(flow(children(cell))).trim().replace(/\n+/g, " ")))));
-    lines.splice(1, 0, line((cells[0] ?? []).map((cell): string => {
+    const columns = cells.reduce((max, row) => Math.max(max, row.length), 0);
+    if (!columns) return "";
+    const alignment = cells[0]!.map(cell => {
       const align = (attr(cell, "align") || /text-align\s*:\s*(left|center|right)/i.exec(attr(cell, "style"))?.[1] || "").toLowerCase();
       return align === "center" ? ":---:" : align === "right" ? "---:" : align === "left" ? ":---" : "---";
-    }).concat(Array<string>(columns).fill("---")).slice(0, columns)));
-    return lines.join("\n");
+    });
+    const text = markdownTable(cells.map(row => row.map(cell => tablePipes(trim(flow(children(cell))).trim().replace(/\n+/g, " ")))), columns, alignment);
+    const rectangular = cells.every(row => row.length === columns && row.every(cell =>
+      !cell.attrs.some(({ name, value }) => (name === "colspan" || name === "rowspan") && value && value !== "1")));
+    renderedTable = { text, rectangular };
+    return text;
   }
   function render(node: Element): string {
     const tag = node.tagName;
@@ -180,5 +208,7 @@ export function htmlToMarkdown(html: string): string {
     flush();
     return result;
   }
-  return trim(flow(children(parse(html)))).trim();
+  const text = trim(flow(children(parse(html)))).trim();
+  if (renderedTable?.text !== text) return { text, table: false };
+  return { text: renderedTable.rectangular ? text : tsvTable(plain) || text, table: true };
 }

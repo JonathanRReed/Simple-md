@@ -53,7 +53,7 @@ contextBridge.exposeInMainWorld("simplemd", {
   onSaved: (cb: (result: unknown) => void) => on("smd:saved", cb),
   onFlushRequest: (cb: (id: RequestId, documentId: DocumentId) => void) => on("smd:flush-request", cb),
 
-  flushResponse: (id: RequestId, result: { dirty: boolean; text: string; documentId: DocumentId; revisionId: RevisionId; conflict: boolean; unavailable?: boolean }) =>
+  flushResponse: (id: RequestId, result: import("./shared/types.js").FlushResult) =>
     ipcRenderer.send("smd:flush-response", id, result),
   setDirty: (dirty: boolean, documentId: DocumentId, revisionId: RevisionId) => ipcRenderer.send("smd:dirty", dirty, documentId, revisionId),
   edit: (change: DocumentEdit, documentId: DocumentId, revisionId: RevisionId) => ipcRenderer.invoke("smd:edit", change, documentId, revisionId),
@@ -80,11 +80,14 @@ contextBridge.exposeInMainWorld("simplemd", {
   },
   renderFragment: (text: string, documentId: DocumentId, revisionId: RevisionId) => ipcRenderer.invoke("smd:render-fragment", text, documentId, revisionId),
   save: (text: string, forceDialog: boolean, documentId: DocumentId, recreate = false) => ipcRenderer.invoke("smd:save", text, forceDialog, documentId, recreate),
+  setReviewLocked: (id: DocumentId, locked: boolean, revision: RevisionId) => ipcRenderer.invoke("smd:review-lock", id, locked, revision),
+  onReviewLock: (cb: (id: DocumentId, locked: boolean) => void) => on("smd:review-lock", cb),
   saveCopy: (text: string, documentId: DocumentId) => ipcRenderer.invoke("smd:save-copy", text, documentId),
   proseCounts: (_text: string, selection: { from: number; to: number } | undefined, mdx: boolean, id: DocumentId, revision: RevisionId, selectedText?: string) => ipcRenderer.invoke("smd:prose-counts", selection, mdx, id, revision, selectedText),
   menuCommands: () => ipcRenderer.invoke("smd:menu-commands"),
   invokeMenu: (id: string) => ipcRenderer.invoke("smd:invoke-menu", id),
   renderClipboard: (text: string, id: DocumentId, revision: RevisionId) => ipcRenderer.invoke("smd:clipboard-render", text, id, revision),
+  checkLocalLinks: (id: DocumentId, revision: RevisionId) => ipcRenderer.invoke("smd:check-local-links", id, revision),
   pasteMarkdown: (id: DocumentId) => ipcRenderer.invoke("smd:paste-markdown", id),
   readImageStatus: (url: string, documentId: DocumentId) => ipcRenderer.invoke("smd:read-image-status", url, documentId),
   writeClipboard: (text: string, html?: string) => ipcRenderer.invoke("smd:clipboard-write", text, html),

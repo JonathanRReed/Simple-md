@@ -18,6 +18,7 @@ export interface MenuActions {
   share(): void;
   hasDocumentPath(): boolean;
   tabPinned(): boolean;
+  reviewLocked?(): boolean;
   canReopen(): boolean;
   canSwitchToLastActive?(): boolean;
   quit(): void;
@@ -90,6 +91,7 @@ export function buildMenu(a: MenuActions): void {
         { type: "separator" },
         cmd("save"),
         cmd("save-as"),
+        cmd("toggle-review-lock", a.reviewLocked?.() ? "Unlock Tab" : undefined),
         { ...cmd("copy-path"), enabled: a.hasDocumentPath() },
         { ...cmd("copy-relative-path"), enabled: a.hasDocumentPath() },
         cmd("duplicate-file"),
@@ -126,6 +128,7 @@ export function buildMenu(a: MenuActions): void {
         { type: "separator" },
         cmd("find-replace"),
         cmd("go-to-line"),
+        cmd("check-local-links"),
         { label: "Copy As", submenu: [cmd("copy-markdown"), cmd("copy-html"), cmd("copy-formatted")] },
         cmd("paste-markdown"),
         { type: "separator" },
@@ -266,7 +269,7 @@ export function buildMenu(a: MenuActions): void {
       const definition = item.id ? commandDefinition(item.id) : undefined;
       if (definition) {
         item.accelerator = commandAccelerator(definition, mac);
-        if (!["toggle-pin-tab", "toggle-tab-sidebar", "quit", "check-updates"].includes(definition.id)) item.label = mac ? definition.macLabel ?? definition.label : definition.label;
+        if (!["toggle-pin-tab", "toggle-tab-sidebar", "toggle-review-lock", "quit", "check-updates"].includes(definition.id)) item.label = mac ? definition.macLabel ?? definition.label : definition.label;
       }
       if (Array.isArray(item.submenu)) bind(item.submenu);
     }

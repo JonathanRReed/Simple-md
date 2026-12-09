@@ -58,13 +58,14 @@ interface SettleActions {
 
 export async function settleDocument(a: SettleActions): Promise<boolean> {
   const before = await a.flush();
-  if (!before || before.documentId !== a.documentId) return false;
+  if (!before || before.documentId !== a.documentId || before.pendingImage) return false;
   const resolveChanged = async (buffer: FlushResult): Promise<boolean> => {
     if (!buffer.dirty && buffer.unavailable) return true;
     const choice = buffer.unavailable ? await a.resolveUnavailable?.() : await a.resolveConflict?.();
     if (!choice || choice === "cancel" || choice !== "saved" && a.allowDiscard === false) return false;
     const after = await a.flush();
     return after !== null && after.documentId === a.documentId && after.text === buffer.text &&
+      (choice !== "disk" || !after.unavailable) &&
       (choice !== "saved" || (!after.dirty && !after.conflict && !after.unavailable));
   };
   if (before.unavailable || before.conflict) return resolveChanged(before);

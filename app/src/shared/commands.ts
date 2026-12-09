@@ -8,6 +8,8 @@ export const commandDefinitions: readonly CommandDefinition[] = [
   {id: "open-quickly", label: "Open Quickly…", accelerator: "CommandOrControl+Shift+O"},
   {id: "save", label: "Save", accelerator: "CommandOrControl+S"},
   {id: "save-as", label: "Save As…", accelerator: "CommandOrControl+Shift+S"},
+  {id: "toggle-review-lock", label: "Lock for Review"},
+  {id: "check-local-links", label: "Check Local Links"},
   {id: "export-pdf", label: "Export as PDF…"},
   {id: "export-html", label: "Export as HTML…"},
   {id: "print", label: "Print…", accelerator: "CommandOrControl+P"},
@@ -142,6 +144,11 @@ export interface MenuCommand { id: string; enabled: boolean; label?: string }
 
 export function writingCommand(id: string): boolean {
   return /^(?:format-|block-|table-)/.test(id) || ["toggle-task", "insert-image", "paste-markdown", "fold", "unfold", "fold-all", "unfold-all"].includes(id);
+}
+
+export function reviewMutation(id: string): boolean {
+  return writingCommand(id) && !/^(?:un)?fold(?:-all)?$/.test(id) ||
+    ["save", "save-as", "find-replace", "undo", "redo", "rename-move"].includes(id);
 }
 export function paletteCommand(id: string): boolean {
   return !["cut", "copy", "paste", "selectAll", "about", "hide", "hideOthers", "unhide", "minimize", "zoom", "front", "togglefullscreen", "toggleDevTools"].includes(id);

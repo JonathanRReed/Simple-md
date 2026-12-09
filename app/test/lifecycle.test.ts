@@ -60,6 +60,11 @@ test("a clean document needs no save or discard dialog", async () => {
   expect(await settleDocument(a)).toBe(true);
 });
 
+test("a clean document with a pending image insertion stays open", async () => {
+  const a = actions([{ ...dirty, dirty: false, pendingImage: true }]);
+  expect(await settleDocument(a)).toBe(false);
+});
+
 test("acknowledged external B cannot be overwritten by C while the renderer conflict is unresolved", async () => {
   let disk = "B";
   const editor = "C";
@@ -234,6 +239,12 @@ test("close reveals a conflict and accepts an explicit disk choice", async () =>
   };
   expect(await settleDocument(a)).toBe(true);
   expect(asked).toBe(true);
+});
+
+test("using the disk version cannot close a file that vanished during the conflict prompt", async () => {
+  const conflict = { ...dirty, conflict: true };
+  const a = { ...actions([conflict, { ...conflict, unavailable: true }]), resolveConflict: async () => "disk" as const };
+  expect(await settleDocument(a)).toBe(false);
 });
 
 test("close skips the save prompt for an untouched unavailable file", async () => {

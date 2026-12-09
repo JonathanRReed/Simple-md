@@ -45,10 +45,16 @@ export function changedSelection(selection: SourceSelection, changes: SourceChan
 }
 
 /** Deliberate insertions use the document ending and keep its final-newline state. */
-export function insertSource(text: string, range: SourceSelection<SourceOffset>, insert: string): SourceEdit {
+export function insertSource(text: string, range: SourceSelection<SourceOffset>, insert: string, block = false): SourceEdit {
   const bom = text.startsWith("\uFEFF") ? 1 : 0;
   const selection = { from: Math.max(bom, range.from), to: Math.max(bom, range.to) };
   const eol = dominantEnding(text);
+  if (block) {
+    const padding = (ending: string | undefined) => "\n".repeat(2 - Math.min(2, ending?.match(/\r\n|[\r\n]/g)?.length ?? 0));
+    const before = text.slice(bom, selection.from), after = text.slice(selection.to);
+    insert = (before ? padding(/[\r\n]+$/.exec(before)?.[0]) : "") + insert +
+      (after && /[^\r\n]/.test(after) ? padding(/^[\r\n]+/.exec(after)?.[0]) : "");
+  }
   insert = insert.replace(/\r\n|\r|\n/g, eol);
   const cursor = selection.from + insert.length;
   if (selection.to === text.length) {
