@@ -1,0 +1,1371 @@
+{
+  "mode": "--headless",
+  "revision": "8e45bbfdc8ee5e4a302e622543b384fdd463a4ad",
+  "host": {
+    "model": "Apple M4 Pro",
+    "memoryBytes": 25769803776,
+    "macOS": "27.3",
+    "build": "26C5056a",
+    "swift": "Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1) | Target: arm64-apple-macosx27.3.0",
+    "loadBefore": [
+      25.42626953125,
+      18.73046875,
+      22.4560546875
+    ]
+  },
+  "fixtureGeneratorSha256": "95259582dd8eec931247ed24b72ec53494e494ee1ceda1738f92ecb55c86f981",
+  "fixtures": [
+    {
+      "name": "small.md",
+      "bytes": 165,
+      "sha256": "36b938bc9bd73e3405123855fc244230ae1050a91c4608028a5445bd612add58",
+      "generated": false
+    },
+    {
+      "name": "medium.md",
+      "bytes": 90000,
+      "sha256": "4573d1b5fe9d2c0316a1dd83c4f8441dce142476f7e7c3f59aa2146fffcdff60",
+      "generated": true
+    },
+    {
+      "name": "huge.md",
+      "bytes": 2000000,
+      "sha256": "484bfa9ced6b2d0fc2070ec3721efaaef30afbcfbf2946c42aa9c34361787f0d",
+      "generated": true
+    },
+    {
+      "name": "ceiling.md",
+      "bytes": 20000000,
+      "sha256": "684dc337c7fdb9790783f144bbe321d1bf5082dd740733c4d3ff0d887ad0632b",
+      "generated": true
+    },
+    {
+      "name": "ceiling-paragraph.md",
+      "bytes": 20000000,
+      "sha256": "56ff320e652dbcb0887fcc6ade30bf4ffdea09e3d3862262e6fdee1868e7d4fd",
+      "generated": true
+    }
+  ],
+  "nativeBundle": {
+    "version": "0.1.0",
+    "bundleVersion": "1",
+    "bundleBytes": 488491,
+    "mainExecutableBytes": 480256,
+    "mainExecutableSha256": "93aafcd46f6c6774dc2c29b31d7c370f3e392c374a963ba8be4ff2e05391c839",
+    "electronFrameworkBytes": null
+  },
+  "loadAfter": [
+    19.509765625,
+    18.50927734375,
+    22.06494140625
+  ],
+  "electronInstalledBundle": {
+    "version": "0.3.0",
+    "bundleVersion": "0.3.0",
+    "bundleBytes": 291462244,
+    "mainExecutableBytes": 52560,
+    "mainExecutableSha256": "2ddf5b678f6d34ea0503a41dfe0fada068787824c1314f4d0619c53434382d54",
+    "electronFrameworkBytes": 205832368
+  },
+  "summary": {
+    "small.md": {
+      "startToBitmapMs": {
+        "median": 126.80049999999756,
+        "p95": 218.74791600000754
+      },
+      "parseAndStyleMs": {
+        "median": 89.439958,
+        "p95": 168.769875
+      },
+      "bitmapMs": {
+        "median": 17.278833,
+        "p95": 30.259041
+      },
+      "firstScreenFootprintBytes": {
+        "median": 10043992,
+        "p95": 10568280
+      },
+      "firstScreenPeakFootprintBytes": {
+        "median": 10043992,
+        "p95": 10568280
+      }
+    },
+    "medium.md": {
+      "startToBitmapMs": {
+        "median": 137.0773329999938,
+        "p95": 197.11483299999963
+      },
+      "parseAndStyleMs": {
+        "median": 100.332458,
+        "p95": 143.39325
+      },
+      "bitmapMs": {
+        "median": 24.261,
+        "p95": 33.279625
+      },
+      "firstScreenFootprintBytes": {
+        "median": 11010648,
+        "p95": 11600496
+      },
+      "firstScreenPeakFootprintBytes": {
+        "median": 11010648,
+        "p95": 11600496
+      }
+    },
+    "huge.md": {
+      "startToBitmapMs": {
+        "median": 172.15341699999408,
+        "p95": 250.34920799999963
+      },
+      "parseAndStyleMs": {
+        "median": 134.615125,
+        "p95": 191.688458
+      },
+      "bitmapMs": {
+        "median": 26.104792,
+        "p95": 39.415417
+      },
+      "firstScreenFootprintBytes": {
+        "median": 30147160,
+        "p95": 31457904
+      },
+      "firstScreenPeakFootprintBytes": {
+        "median": 30147160,
+        "p95": 31457904
+      }
+    },
+    "ceiling.md": {
+      "startToBitmapMs": {
+        "median": 559.1211659999972,
+        "p95": 719.0027499999997
+      },
+      "parseAndStyleMs": {
+        "median": 499.762084,
+        "p95": 635.886875
+      },
+      "bitmapMs": {
+        "median": 41.0675,
+        "p95": 59.641
+      },
+      "firstScreenFootprintBytes": {
+        "median": 117031656,
+        "p95": 117637864
+      },
+      "firstScreenPeakFootprintBytes": {
+        "median": 182895312,
+        "p95": 183927504
+      }
+    },
+    "ceiling-paragraph.md": {
+      "startToBitmapMs": {
+        "median": 539.4384169999976,
+        "p95": 977.1101659999986
+      },
+      "parseAndStyleMs": {
+        "median": 482.408667,
+        "p95": 879.098416
+      },
+      "bitmapMs": {
+        "median": 41.985,
+        "p95": 69.106625
+      },
+      "firstScreenFootprintBytes": {
+        "median": 117048040,
+        "p95": 117637864
+      },
+      "firstScreenPeakFootprintBytes": {
+        "median": 182715112,
+        "p95": 183665360
+      }
+    }
+  },
+  "full": {
+    "small.md": {
+      "firstScreenMs": 111.48300000000745,
+      "bitmapMs": 13.374584,
+      "bytes": 165,
+      "firstScreenFootprintBytes": 9470528,
+      "firstScreenPeakFootprintBytes": 9470528,
+      "fullLayoutExtraMs": 0.420292,
+      "fullLayoutFootprintBytes": 9470528,
+      "fullLayoutHeight": 218.25244140625,
+      "fullLayoutPeakFootprintBytes": 9470528,
+      "inkPixels": 8084,
+      "parseAndStyleMs": 90.370416,
+      "readMs": 0.209125,
+      "utf16Units": 141
+    },
+    "medium.md": {
+      "firstScreenMs": 119.75820799999929,
+      "bitmapMs": 19.016917,
+      "bytes": 90000,
+      "firstScreenFootprintBytes": 11584064,
+      "firstScreenPeakFootprintBytes": 11584064,
+      "fullLayoutExtraMs": 57.308625,
+      "fullLayoutFootprintBytes": 12911192,
+      "fullLayoutHeight": 14879,
+      "fullLayoutPeakFootprintBytes": 12911192,
+      "inkPixels": 117100,
+      "parseAndStyleMs": 90.184916,
+      "readMs": 0.311209,
+      "utf16Units": 89446
+    },
+    "huge.md": {
+      "firstScreenMs": 134.76087499999267,
+      "bitmapMs": 17.858958,
+      "bytes": 2000000,
+      "firstScreenFootprintBytes": 32014960,
+      "firstScreenPeakFootprintBytes": 32014960,
+      "fullLayoutExtraMs": 1252.459917,
+      "fullLayoutFootprintBytes": 55526000,
+      "fullLayoutHeight": 329006,
+      "fullLayoutPeakFootprintBytes": 55526000,
+      "inkPixels": 116758,
+      "parseAndStyleMs": 108.223833,
+      "readMs": 0.607834,
+      "utf16Units": 1987999
+    },
+    "ceiling.md": {
+      "firstScreenMs": 491.8860830000049,
+      "bitmapMs": 38.798375,
+      "bytes": 20000000,
+      "firstScreenFootprintBytes": 117375720,
+      "firstScreenPeakFootprintBytes": 182665912,
+      "fullLayoutExtraMs": 17268.75725,
+      "fullLayoutFootprintBytes": 358712208,
+      "fullLayoutHeight": 3289324,
+      "fullLayoutPeakFootprintBytes": 358712208,
+      "inkPixels": 116891,
+      "parseAndStyleMs": 439.748792,
+      "readMs": 3.863375,
+      "utf16Units": 19880190
+    },
+    "ceiling-paragraph.md": {
+      "firstScreenMs": 619.8775000000023,
+      "bitmapMs": 50.009459,
+      "bytes": 20000000,
+      "firstScreenFootprintBytes": 116703952,
+      "firstScreenPeakFootprintBytes": 182551248,
+      "fullLayoutExtraMs": 17702.776667,
+      "fullLayoutFootprintBytes": 353960848,
+      "fullLayoutHeight": 3289289,
+      "fullLayoutPeakFootprintBytes": 353960848,
+      "inkPixels": 115358,
+      "parseAndStyleMs": 545.625833,
+      "readMs": 4.912083,
+      "utf16Units": 19880193
+    }
+  },
+  "runs": {
+    "small.md": [
+      {
+        "firstScreenMs": 526.9006669999944,
+        "bitmapMs": 30.259041,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 10568280,
+        "firstScreenPeakFootprintBytes": 10568280,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 85.797834,
+        "readMs": 0.268833,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 94.86999999999534,
+        "bitmapMs": 12.7345,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 10207808,
+        "firstScreenPeakFootprintBytes": 10207808,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 73.414042,
+        "readMs": 0.272708,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 113.38608399999794,
+        "bitmapMs": 15.101833,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 10388080,
+        "firstScreenPeakFootprintBytes": 10388080,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 88.732458,
+        "readMs": 0.3355,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 218.74791600000754,
+        "bitmapMs": 31.601333,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 9765464,
+        "firstScreenPeakFootprintBytes": 9765464,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 174.24325,
+        "readMs": 0.350209,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 166.97333300000173,
+        "bitmapMs": 27.99625,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 9093720,
+        "firstScreenPeakFootprintBytes": 9093720,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 119.317458,
+        "readMs": 0.397667,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 108.56995800000732,
+        "bitmapMs": 13.971833,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 10093168,
+        "firstScreenPeakFootprintBytes": 10093168,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 85.067417,
+        "readMs": 0.300083,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 133.50400000000081,
+        "bitmapMs": 22.026125,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 9896512,
+        "firstScreenPeakFootprintBytes": 9896512,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 101.417542,
+        "readMs": 0.270541,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 201.70508299999346,
+        "bitmapMs": 27.917792,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 9241176,
+        "firstScreenPeakFootprintBytes": 9241176,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 150.229958,
+        "readMs": 1.837709,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 207.07041599998774,
+        "bitmapMs": 22.900583,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 9470552,
+        "firstScreenPeakFootprintBytes": 9470552,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 168.769875,
+        "readMs": 1.187333,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 111.95004199999676,
+        "bitmapMs": 14.581583,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 10043992,
+        "firstScreenPeakFootprintBytes": 10043992,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 86.960542,
+        "readMs": 0.330625,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 110.49900000001071,
+        "bitmapMs": 12.520209,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 10568256,
+        "firstScreenPeakFootprintBytes": 10568256,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 89.439958,
+        "readMs": 0.311792,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 126.80049999999756,
+        "bitmapMs": 19.58375,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 9831024,
+        "firstScreenPeakFootprintBytes": 9831024,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 97.298084,
+        "readMs": 0.364541,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 179.21674999999232,
+        "bitmapMs": 18.255792,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 9388608,
+        "firstScreenPeakFootprintBytes": 9388608,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 132.8215,
+        "readMs": 0.525,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 87.1131660000101,
+        "bitmapMs": 12.803833,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 10125888,
+        "firstScreenPeakFootprintBytes": 10125888,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 67.396667,
+        "readMs": 0.284208,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 83.19924999999057,
+        "bitmapMs": 11.812042,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 10453568,
+        "firstScreenPeakFootprintBytes": 10453568,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 64.3535,
+        "readMs": 0.218958,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 95.83233400000609,
+        "bitmapMs": 11.628084,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 10551896,
+        "firstScreenPeakFootprintBytes": 10551896,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 76.324458,
+        "readMs": 0.298458,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 100.47708300000522,
+        "bitmapMs": 14.184709,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 10682992,
+        "firstScreenPeakFootprintBytes": 10682992,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 77.527458,
+        "readMs": 0.294292,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 132.42687500000466,
+        "bitmapMs": 19.796125,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 10175064,
+        "firstScreenPeakFootprintBytes": 10175064,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 100.988916,
+        "readMs": 2.187584,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 141.55587500000547,
+        "bitmapMs": 17.278833,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 9880128,
+        "firstScreenPeakFootprintBytes": 9880128,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 112.487458,
+        "readMs": 0.352834,
+        "utf16Units": 141
+      },
+      {
+        "firstScreenMs": 128.085459000009,
+        "bitmapMs": 19.217708,
+        "bytes": 165,
+        "firstScreenFootprintBytes": 9454192,
+        "firstScreenPeakFootprintBytes": 9454192,
+        "inkPixels": 8084,
+        "parseAndStyleMs": 99.027375,
+        "readMs": 0.487167,
+        "utf16Units": 141
+      }
+    ],
+    "medium.md": [
+      {
+        "firstScreenMs": 100.9027919999935,
+        "bitmapMs": 14.972917,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 11584088,
+        "firstScreenPeakFootprintBytes": 11584088,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 74.113375,
+        "readMs": 0.723167,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 103.64595900000131,
+        "bitmapMs": 14.587584,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 11600496,
+        "firstScreenPeakFootprintBytes": 11600496,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 81.137416,
+        "readMs": 0.207125,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 131.73099999999977,
+        "bitmapMs": 23.240958,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 10879576,
+        "firstScreenPeakFootprintBytes": 10879576,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 97.637958,
+        "readMs": 0.343792,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 215.3679589999956,
+        "bitmapMs": 33.279625,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 10535512,
+        "firstScreenPeakFootprintBytes": 10535512,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 157.008167,
+        "readMs": 1.499625,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 181.9948749999894,
+        "bitmapMs": 24.445792,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 11010648,
+        "firstScreenPeakFootprintBytes": 11010648,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 140.096292,
+        "readMs": 0.501833,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 110.17266599999857,
+        "bitmapMs": 17.12225,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 11911768,
+        "firstScreenPeakFootprintBytes": 11911768,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 84.220334,
+        "readMs": 0.347875,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 169.64212500001304,
+        "bitmapMs": 32.640083,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 10355288,
+        "firstScreenPeakFootprintBytes": 10355288,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 125.689458,
+        "readMs": 0.3875,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 163.26466700001038,
+        "bitmapMs": 29.316583,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 11059800,
+        "firstScreenPeakFootprintBytes": 11059800,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 120.933959,
+        "readMs": 0.400083,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 146.4434159999946,
+        "bitmapMs": 28.61575,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 10584640,
+        "firstScreenPeakFootprintBytes": 10584640,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 107.640334,
+        "readMs": 0.418125,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 123.27133299999696,
+        "bitmapMs": 19.620416,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 11321920,
+        "firstScreenPeakFootprintBytes": 11321920,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 93.903542,
+        "readMs": 0.351208,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 110.95458400000643,
+        "bitmapMs": 17.905916,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 11092544,
+        "firstScreenPeakFootprintBytes": 11092544,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 84.4325,
+        "readMs": 0.459792,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 141.03250000000116,
+        "bitmapMs": 24.284542,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 10928728,
+        "firstScreenPeakFootprintBytes": 10928728,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 106.321875,
+        "readMs": 0.66,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 167.27670800000487,
+        "bitmapMs": 24.261,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 10863192,
+        "firstScreenPeakFootprintBytes": 10863192,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 129.391875,
+        "readMs": 0.864916,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 138.53775000000314,
+        "bitmapMs": 31.040417,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 10912344,
+        "firstScreenPeakFootprintBytes": 10912344,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 100.332458,
+        "readMs": 0.210083,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 90.65358300000662,
+        "bitmapMs": 14.946875,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 11453016,
+        "firstScreenPeakFootprintBytes": 11453016,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 68.932667,
+        "readMs": 0.211291,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 94.2560000000085,
+        "bitmapMs": 15.156459,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 11551320,
+        "firstScreenPeakFootprintBytes": 11551320,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 72.013875,
+        "readMs": 0.317958,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 125.91616700000304,
+        "bitmapMs": 20.636625,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 11223640,
+        "firstScreenPeakFootprintBytes": 11223640,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 95.376583,
+        "readMs": 0.335084,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 140.13787500000035,
+        "bitmapMs": 24.587041,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 10781248,
+        "firstScreenPeakFootprintBytes": 10781248,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 104.642459,
+        "readMs": 0.465583,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 137.0773329999938,
+        "bitmapMs": 25.502958,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 11190848,
+        "firstScreenPeakFootprintBytes": 11190848,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 101.679542,
+        "readMs": 0.577333,
+        "utf16Units": 89446
+      },
+      {
+        "firstScreenMs": 197.11483299999963,
+        "bitmapMs": 35.665875,
+        "bytes": 90000,
+        "firstScreenFootprintBytes": 10273368,
+        "firstScreenPeakFootprintBytes": 10273368,
+        "inkPixels": 117100,
+        "parseAndStyleMs": 143.39325,
+        "readMs": 0.36375,
+        "utf16Units": 89446
+      }
+    ],
+    "huge.md": [
+      {
+        "firstScreenMs": 124.86762499999895,
+        "bitmapMs": 16.402333,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 31720048,
+        "firstScreenPeakFootprintBytes": 31720048,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 100.801375,
+        "readMs": 0.518083,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 129.7786669999914,
+        "bitmapMs": 20.562792,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 30147184,
+        "firstScreenPeakFootprintBytes": 30147184,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 101.242083,
+        "readMs": 0.596667,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 172.15341699999408,
+        "bitmapMs": 27.75375,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 29672024,
+        "firstScreenPeakFootprintBytes": 29672024,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 134.615125,
+        "readMs": 0.641625,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 250.34920799999963,
+        "bitmapMs": 34.72675,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 29426288,
+        "firstScreenPeakFootprintBytes": 29426288,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 191.688458,
+        "readMs": 1.422625,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 230.19887500000186,
+        "bitmapMs": 39.415417,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 30458480,
+        "firstScreenPeakFootprintBytes": 30458480,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 173.932625,
+        "readMs": 4.483542,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 150.44133300000976,
+        "bitmapMs": 22.833084,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 30851672,
+        "firstScreenPeakFootprintBytes": 30851672,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 117.259375,
+        "readMs": 1.041375,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 223.8304999999964,
+        "bitmapMs": 27.922,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 29065840,
+        "firstScreenPeakFootprintBytes": 29065840,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 174.56475,
+        "readMs": 0.841291,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 232.46241700000246,
+        "bitmapMs": 39.8545,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 30147160,
+        "firstScreenPeakFootprintBytes": 30147160,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 179.504958,
+        "readMs": 1.205417,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 212.30604100000346,
+        "bitmapMs": 31.078375,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 29442672,
+        "firstScreenPeakFootprintBytes": 29442672,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 164.614958,
+        "readMs": 1.074458,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 145.74866700000712,
+        "bitmapMs": 19.848,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 31457904,
+        "firstScreenPeakFootprintBytes": 31457904,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 116.686917,
+        "readMs": 0.813875,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 163.6842079999915,
+        "bitmapMs": 26.104792,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 30294616,
+        "firstScreenPeakFootprintBytes": 30294616,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 127.62675,
+        "readMs": 0.600375,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 230.041916999995,
+        "bitmapMs": 30.201292,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 29393496,
+        "firstScreenPeakFootprintBytes": 29393496,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 186.787166,
+        "readMs": 0.7815,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 222.3578750000015,
+        "bitmapMs": 24.767292,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 30311000,
+        "firstScreenPeakFootprintBytes": 30311000,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 181.572875,
+        "readMs": 0.829167,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 179.12345800000185,
+        "bitmapMs": 24.528042,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 30327408,
+        "firstScreenPeakFootprintBytes": 30327408,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 138.540708,
+        "readMs": 2.074667,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 93.78808300000674,
+        "bitmapMs": 14.256,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 30474864,
+        "firstScreenPeakFootprintBytes": 30474864,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 71.90975,
+        "readMs": 0.624208,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 115.74591699999291,
+        "bitmapMs": 16.33575,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 30589528,
+        "firstScreenPeakFootprintBytes": 30589528,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 92.299958,
+        "readMs": 0.500459,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 155.0617079999938,
+        "bitmapMs": 21.218125,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 29737584,
+        "firstScreenPeakFootprintBytes": 29737584,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 125.220792,
+        "readMs": 0.615083,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 221.95608400000492,
+        "bitmapMs": 33.81075,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 29360704,
+        "firstScreenPeakFootprintBytes": 29360704,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 176.037541,
+        "readMs": 0.639209,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 169.7706249999901,
+        "bitmapMs": 26.189791,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 30130776,
+        "firstScreenPeakFootprintBytes": 30130776,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 132.463542,
+        "readMs": 0.63725,
+        "utf16Units": 1987999
+      },
+      {
+        "firstScreenMs": 263.8472080000065,
+        "bitmapMs": 34.925208,
+        "bytes": 2000000,
+        "firstScreenFootprintBytes": 30147160,
+        "firstScreenPeakFootprintBytes": 30147160,
+        "inkPixels": 116758,
+        "parseAndStyleMs": 197.995083,
+        "readMs": 0.966625,
+        "utf16Units": 1987999
+      }
+    ],
+    "ceiling.md": [
+      {
+        "firstScreenMs": 402.4773750000022,
+        "bitmapMs": 36.232417,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117211880,
+        "firstScreenPeakFootprintBytes": 182977208,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 353.1825,
+        "readMs": 5.003833,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 441.8655410000065,
+        "bitmapMs": 31.599166,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117818112,
+        "firstScreenPeakFootprintBytes": 182665960,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 397.190584,
+        "readMs": 3.610791,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 681.0265840000066,
+        "bitmapMs": 59.641,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116277992,
+        "firstScreenPeakFootprintBytes": 182895312,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 606.055083,
+        "readMs": 4.530917,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 707.2098330000008,
+        "bitmapMs": 48.313584,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116966144,
+        "firstScreenPeakFootprintBytes": 183075536,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 624.801416,
+        "readMs": 6.161167,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 581.695040999999,
+        "bitmapMs": 38.163667,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117031656,
+        "firstScreenPeakFootprintBytes": 183386832,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 522.183083,
+        "readMs": 4.296667,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 559.1211659999972,
+        "bitmapMs": 45.837666,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117146344,
+        "firstScreenPeakFootprintBytes": 183173816,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 499.762084,
+        "readMs": 4.391458,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 682.4510829999927,
+        "bitmapMs": 49.038041,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116998888,
+        "firstScreenPeakFootprintBytes": 183927504,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 615.849625,
+        "readMs": 3.961125,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 714.7270830000052,
+        "bitmapMs": 59.2465,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116851432,
+        "firstScreenPeakFootprintBytes": 182321872,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 635.886875,
+        "readMs": 4.619125,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 803.4657910000096,
+        "bitmapMs": 66.277875,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116687592,
+        "firstScreenPeakFootprintBytes": 182108904,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 715.912458,
+        "readMs": 4.358334,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 486.41012500000943,
+        "bitmapMs": 36.068375,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117637864,
+        "firstScreenPeakFootprintBytes": 182485688,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 437.73375,
+        "readMs": 3.850625,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 497.5573330000043,
+        "bitmapMs": 41.0675,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117539560,
+        "firstScreenPeakFootprintBytes": 183583464,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 444.3595,
+        "readMs": 4.026875,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 604.4259590000001,
+        "bitmapMs": 47.410084,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116835048,
+        "firstScreenPeakFootprintBytes": 182567632,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 540.146875,
+        "readMs": 4.761875,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 719.0027499999997,
+        "bitmapMs": 59.551208,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116589288,
+        "firstScreenPeakFootprintBytes": 183960296,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 631.657459,
+        "readMs": 4.441375,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 461.5408749999915,
+        "bitmapMs": 30.70575,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117097192,
+        "firstScreenPeakFootprintBytes": 181600952,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 413.547042,
+        "readMs": 4.767375,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 363.19516699999804,
+        "bitmapMs": 28.454625,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117555992,
+        "firstScreenPeakFootprintBytes": 183190224,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 325.452,
+        "readMs": 3.163667,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 378.50191600000835,
+        "bitmapMs": 30.026834,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117310160,
+        "firstScreenPeakFootprintBytes": 182616784,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 338.185666,
+        "readMs": 3.378042,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 498.2100000000064,
+        "bitmapMs": 42.391791,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117441232,
+        "firstScreenPeakFootprintBytes": 182665912,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 443.353459,
+        "readMs": 3.737541,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 598.3554170000134,
+        "bitmapMs": 39.546833,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117031656,
+        "firstScreenPeakFootprintBytes": 183780072,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 536.477708,
+        "readMs": 4.449042,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 580.2790000000095,
+        "bitmapMs": 44.796042,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116900560,
+        "firstScreenPeakFootprintBytes": 182567608,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 517.822583,
+        "readMs": 4.194917,
+        "utf16Units": 19880190
+      },
+      {
+        "firstScreenMs": 516.2743749999936,
+        "bitmapMs": 35.445292,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117457664,
+        "firstScreenPeakFootprintBytes": 183435984,
+        "inkPixels": 116891,
+        "parseAndStyleMs": 461.17275,
+        "readMs": 3.937833,
+        "utf16Units": 19880190
+      }
+    ],
+    "ceiling-paragraph.md": [
+      {
+        "firstScreenMs": 390.2581669999927,
+        "bitmapMs": 31.873625,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117359312,
+        "firstScreenPeakFootprintBytes": 182321848,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 347.761125,
+        "readMs": 3.234959,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 474.12654199999815,
+        "bitmapMs": 39.513041,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117244624,
+        "firstScreenPeakFootprintBytes": 181879480,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 422.205959,
+        "readMs": 3.853833,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 977.1101659999986,
+        "bitmapMs": 69.106625,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116523776,
+        "firstScreenPeakFootprintBytes": 182256360,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 879.098416,
+        "readMs": 6.776334,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 740.5807919999934,
+        "bitmapMs": 49.067209,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116769536,
+        "firstScreenPeakFootprintBytes": 183124688,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 664.519583,
+        "readMs": 4.043875,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 523.8750419999997,
+        "bitmapMs": 49.446208,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116818664,
+        "firstScreenPeakFootprintBytes": 183665360,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 461.044209,
+        "readMs": 4.682666,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 540.1575420000008,
+        "bitmapMs": 39.025083,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116884200,
+        "firstScreenPeakFootprintBytes": 182469328,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 486.740042,
+        "readMs": 4.037916,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 790.7837089999957,
+        "bitmapMs": 72.052625,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117408488,
+        "firstScreenPeakFootprintBytes": 183059176,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 702.385333,
+        "readMs": 4.364417,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 729.328290999998,
+        "bitmapMs": 47.188458,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116343504,
+        "firstScreenPeakFootprintBytes": 182747832,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 654.762875,
+        "readMs": 4.223167,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 715.8571660000016,
+        "bitmapMs": 43.33625,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116409064,
+        "firstScreenPeakFootprintBytes": 182158032,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 633.153083,
+        "readMs": 5.248542,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 487.66670899999735,
+        "bitmapMs": 35.385458,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117211904,
+        "firstScreenPeakFootprintBytes": 182305440,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 438.910709,
+        "readMs": 3.84925,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 524.1808339999989,
+        "bitmapMs": 45.184542,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116966096,
+        "firstScreenPeakFootprintBytes": 182960824,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 466.154958,
+        "readMs": 3.94325,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 673.890625,
+        "bitmapMs": 41.985,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117048040,
+        "firstScreenPeakFootprintBytes": 183370472,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 617.122209,
+        "readMs": 4.780541,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 1342.7285830000037,
+        "bitmapMs": 29.292,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 118031080,
+        "firstScreenPeakFootprintBytes": 183485136,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 1181.77725,
+        "readMs": 44.884875,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 398.49920800000837,
+        "bitmapMs": 37.064292,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117113600,
+        "firstScreenPeakFootprintBytes": 182715112,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 347.35225,
+        "readMs": 3.636417,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 369.5517910000053,
+        "bitmapMs": 30.728833,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116998864,
+        "firstScreenPeakFootprintBytes": 181650080,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 328.698709,
+        "readMs": 3.138541,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 415.7788750000036,
+        "bitmapMs": 31.995041,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117637864,
+        "firstScreenPeakFootprintBytes": 184009424,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 371.774,
+        "readMs": 3.650292,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 539.4384169999976,
+        "bitmapMs": 43.88775,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 116900584,
+        "firstScreenPeakFootprintBytes": 183304912,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 482.408667,
+        "readMs": 4.021416,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 665.961415999991,
+        "bitmapMs": 48.19175,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117097216,
+        "firstScreenPeakFootprintBytes": 182584016,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 601.280292,
+        "readMs": 4.153125,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 599.4262500000041,
+        "bitmapMs": 44.9985,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117080832,
+        "firstScreenPeakFootprintBytes": 182485688,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 540.204958,
+        "readMs": 4.404334,
+        "utf16Units": 19880193
+      },
+      {
+        "firstScreenMs": 459.74495800001023,
+        "bitmapMs": 33.596042,
+        "bytes": 20000000,
+        "firstScreenFootprintBytes": 117474024,
+        "firstScreenPeakFootprintBytes": 183550648,
+        "inkPixels": 115358,
+        "parseAndStyleMs": 412.722083,
+        "readMs": 4.607375,
+        "utf16Units": 19880193
+      }
+    ]
+  }
+}
