@@ -81,7 +81,7 @@ export class ConfigStore {
   private version = "missing";
   constructor(readonly file: string, initial: UserSettings, private report: (issues: ConfigIssue[]) => void = issues => {
     for (const issue of issues) console.error(`simplemd config:${issue.line}: ${issue.message}`);
-  }, typeDefaultsReceipt?: string) {
+  }, typeDefaultsReceipt?: string, usedBefore = true) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     let created = false;
     if (!fs.existsSync(file)) {
@@ -90,11 +90,11 @@ export class ConfigStore {
         created = true;
       } catch (error) { if (!(error && typeof error === "object" && "code" in error && error.code === "EEXIST")) throw error; }
     }
-    this.typeDefaultsMigrated = typeDefaultsReceipt !== undefined && this.migrateTypeDefaults(typeDefaultsReceipt, created);
+    this.typeDefaultsMigrated = typeDefaultsReceipt !== undefined && this.migrateTypeDefaults(typeDefaultsReceipt, created || !usedBefore);
     this.document = this.read();
     this.report(this.document.issues);
   }
-  private migrateTypeDefaults(receipt: string, created: boolean): boolean {
+  private migrateTypeDefaults(receipt: string, fresh: boolean): boolean {
     try {
       const previous = fs.lstatSync(receipt, { throwIfNoEntry: false }) ? readProfileFile(receipt, 256).toString("utf8") : undefined;
       if (previous === "done") return false;
@@ -102,11 +102,15 @@ export class ConfigStore {
         fs.mkdirSync(path.dirname(receipt), { recursive: true });
         replaceConfigSource(receipt, stamp, 0o600);
       };
-      if (created) { record("done"); return false; }
+      // A config without a used profile beside it was copied or kept on purpose.
+      if (fresh) { record("done"); return false; }
       const target = fs.realpathSync(this.file);
       const stat = fs.statSync(target, { bigint: true });
       const stamp = migrationStamp(stat);
       if (previous !== undefined && previous !== stamp) return false;
+      // Recorded before reading, so a config skipped today is never rewritten after the user
+      // edits it. A crash can still retry the untouched original.
+      if (previous === undefined) record(stamp);
       const source = readConfigSource(target, true);
       if (parseConfig(source).issues.length) return false;
       const next = serializeConfig(source, configDefaults, oldTypeDefaults);
@@ -114,9 +118,6 @@ export class ConfigStore {
       if (!(stat.mode & 0o222n)) return false;
       // Renaming over a file can succeed even when the file itself cannot be written.
       fs.closeSync(fs.openSync(target, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK));
-      // Record the original file identity before replacing it. After a crash we can retry
-      // an untouched original. The replacement and any later edits have a different identity.
-      if (previous === undefined) record(stamp);
       replaceConfigSource(target, next, Number(stat.mode & 0o777n), () => {
         if (fs.realpathSync(this.file) !== target || migrationStamp(fs.statSync(target, { bigint: true })) !== stamp) {
           throw new Error("The config changed during migration.");

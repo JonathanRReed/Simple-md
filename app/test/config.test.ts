@@ -262,6 +262,17 @@ test("a fresh config uses its initial settings and never migrates later edits", 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("a config kept without its profile is never migrated", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-config-type-copied-"));
+  try {
+    const file = path.join(dir, "config"), receipt = path.join(dir, "type-defaults-v040");
+    fs.writeFileSync(file, "writing-font-size = 17\n");
+    expect(new ConfigStore(file, configDefaults, () => {}, receipt, false).typeDefaultsMigrated).toBe(false);
+    expect(new ConfigStore(file, configDefaults, () => {}, receipt).typeDefaultsMigrated).toBe(false);
+    expect(fs.readFileSync(file, "utf8")).toBe("writing-font-size = 17\n");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("an interrupted config replacement retries only while the original is untouched", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-config-type-interrupted-"));
   try {
@@ -302,12 +313,13 @@ for (const failure of ["parse error", "invalid UTF-8", "oversized", "read-only",
       const open = () => new ConfigStore(file, configDefaults, () => {}, receipt);
       expect(open().typeDefaultsMigrated).toBe(false);
       expect(fs.readFileSync(file)).toEqual(original);
-      expect(fs.existsSync(receipt)).toBe(false);
       if (failure === "read-only") fs.chmodSync(file, 0o600);
       if (failure === "unwritable receipt") fs.unlinkSync(profile);
+      // Once skipped, a later edit is the user's choice. Nothing was recorded if the receipt could not be.
+      const retried = failure === "unwritable receipt";
       fs.writeFileSync(file, valid);
-      expect(open().typeDefaultsMigrated).toBe(true);
-      expect(fs.readFileSync(file, "utf8")).toBe("content-width = 58\r\n");
+      expect(open().typeDefaultsMigrated).toBe(retried);
+      expect(fs.readFileSync(file, "utf8")).toBe(retried ? "content-width = 58\r\n" : valid);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 }

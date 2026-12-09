@@ -41,6 +41,7 @@ export function createUpdater(enabled: () => boolean, beforeInstall: () => Promi
   let state: UpdateState = { kind: "idle" };
   const setState = (next: UpdateState) => { state = next; changed(); };
   let cancelStaging: (() => void) | undefined;
+  let installingOnQuit = false;
   let updater: typeof import("electron-updater")["autoUpdater"] | undefined;
   const notice = (message: string) => dialog.showMessageBox({ type: "info", message, buttons: ["OK"] });
   const installation = new UpdateInstall({ settle: beforeInstall, release, failed(error) {
@@ -48,6 +49,8 @@ export function createUpdater(enabled: () => boolean, beforeInstall: () => Promi
     nativeUpdater.removeListener("before-quit-for-update", nativeQuit);
     setState({ kind: "error", message: "Install Failed" });
     console.error("simplemd: update install failed", error);
+    // The user asked to quit. The next pass skips the failed update and quits normally.
+    if (installingOnQuit) { app.quit(); return; }
     void notice("Couldn’t install the update. Try again, or download it from GitHub Releases.");
   } });
   const nativeQuit = () => { void beginQuit().then(() => app.exit(0), error => installation.failed(error)); };
@@ -131,6 +134,7 @@ export function createUpdater(enabled: () => boolean, beforeInstall: () => Promi
   async function installUpdate(relaunch: boolean): Promise<void> {
     if (!downloaded || !updater || stopped || installation.active) return;
     const installer = updater;
+    installingOnQuit = !relaunch;
     setState({ kind: "installing" });
     await installation.start(async () => {
       const install = () => {

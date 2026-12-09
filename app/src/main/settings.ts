@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { app } from "electron";
 import type { Settings } from "../shared/types.js";
@@ -12,7 +13,8 @@ export const loadSettings = (): Settings => {
   const raw = store.loadLegacySettings(file());
   const legacy = store.sanitizeSettings(raw);
   const configFile = configPath({ platform: process.platform, home: app.getPath("home"), appData: app.getPath("appData"), env: process.env });
-  config = new ConfigStore(configFile, migrateUserSettings(raw, legacy), undefined, path.join(app.getPath("userData"), "type-defaults-v040"));
+  const usedBefore = ["settings.json", "opened-files.json", "update-check.json"].some(name => fs.existsSync(path.join(app.getPath("userData"), name)));
+  config = new ConfigStore(configFile, migrateUserSettings(raw, legacy), undefined, path.join(app.getPath("userData"), "type-defaults-v040"), usedBefore);
   return { ...legacy, ...config.document.settings };
 };
 // settings.json owns application state only. User preferences live in config.

@@ -13,7 +13,7 @@ let answer = 1;
 const electronUpdater = new EventEmitter();
 let exits = 0;
 const exited = Promise.withResolvers<void>();
-mock.module("electron", () => ({ app: { isPackaged: true, getPath: () => root, exit() { exits++; exited.resolve(); } }, dialog: { showMessageBox: async (options: { message: string }) => { notices.push(options.message); return { response: answer }; } }, autoUpdater: electronUpdater }));
+mock.module("electron", () => ({ app: { isPackaged: true, getPath: () => root, exit() { exits++; exited.resolve(); }, quit() {} }, dialog: { showMessageBox: async (options: { message: string }) => { notices.push(options.message); return { response: answer }; } }, autoUpdater: electronUpdater }));
 const native = new EventEmitter();
 let checks = 0, launches = 0, downloads = 0, failInstall = true;
 const launchOptions: boolean[][] = [];
