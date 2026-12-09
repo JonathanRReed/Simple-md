@@ -93,9 +93,10 @@ export function encodeConfigValue(value: UserSettings[keyof UserSettings]): stri
   return typeof value === "string" && !/^[\w.-]+$/.test(value) ? JSON.stringify(value) : String(value);
 }
 // Only patched keys change. Other bytes, including unknown and invalid lines, survive.
-export function serializeConfig(source: string, patch: Partial<UserSettings>): string {
+export function serializeConfig(source: string, patch: Partial<UserSettings>, replacing?: Partial<UserSettings>): string {
   const changed = new Map<ConfigKey, UserSettings[keyof UserSettings]>();
   for (const [key, def] of configEntries) {
+    if (replacing && !Object.hasOwn(replacing, def.setting)) continue;
     const value = normalizeConfigValue(def, patch[def.setting]);
     if (value === undefined) continue;
     if (!validConfigValue(def, value)) throw new TypeError(`Invalid value for ${key}.`);
@@ -108,9 +109,13 @@ export function serializeConfig(source: string, patch: Partial<UserSettings>): s
     if (!match || !isConfigKey(match[2]!)) return line;
     const key = match[2];
     if (!changed.has(key)) return line;
+    const { value, comment } = valueAndComment(match[4]!);
+    // A migration only replaces matching values in an already validated config.
+    if (replacing && decode(value) !== replacing[configSchema[key].setting]) return line;
     seen.add(key);
-    return `${match[1]}${key}${match[3]}${encodeConfigValue(changed.get(key)!)}${valueAndComment(match[4]!).comment}`;
+    return `${match[1]}${key}${match[3]}${encodeConfigValue(changed.get(key)!)}${comment}`;
   });
+  if (replacing) return result;
   for (const [key, value] of changed) {
     if (seen.has(key)) continue;
     if (result && !result.endsWith("\n")) result += eol;
