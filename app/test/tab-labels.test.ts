@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { splitTabLabel, tabLabel } from "../src/shared/tab-labels";
+import { splitTabLabel, tabLabel, fileLabels } from "../src/shared/tab-labels";
 test("duplicate names include enough parent folders to identify the file", () => {
   const a = { name: "README.md", path: "/work/one/docs/README.md" };
   const b = { name: "README.md", path: "/work/two/docs/README.md" };
@@ -23,4 +23,8 @@ test("pinned fragments distinguish shared initials, prefixes, case and duplicate
   expect(new Set(fragments.map(label => label.toLowerCase())).size).toBe(labels.length);
   expect(fragments[0]).toBe("PLAN"); expect(fragments[1]).toBe("PLAN_A");
   expect(fragments.every(label => label.length > 1 && label.length <= 6)).toBe(true);
+});
+
+test("recent files with one name show the folder that differs", () => {
+  expect(fileLabels(["/work/api/README.md", "/work/web/README.md", "/work/notes.md"])).toEqual(["README.md · api", "README.md · web", "notes.md"]);
 });

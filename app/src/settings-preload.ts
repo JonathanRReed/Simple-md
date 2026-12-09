@@ -3,6 +3,7 @@ import type { SettingsBridge, SettingsSnapshot } from "./shared/settings-window.
 const bridge: SettingsBridge = {
   action: action => ipcRenderer.invoke("smd:settings-window:action", action),
   get: () => ipcRenderer.invoke("smd:settings-window:get"),
+  isDefaultApp: () => ipcRenderer.invoke("smd:settings-window:default-app"),
   set: patch => ipcRenderer.invoke("smd:settings-window:set", patch),
   subscribe(callback) {
     const listener = (_event: Electron.IpcRendererEvent, snapshot: SettingsSnapshot) => callback(snapshot);

@@ -21,7 +21,9 @@ use windows as platform;
 pub const FRAME_CAP: usize = 1024 * 1024;
 pub const STDIN_CAP: usize = 10 * 1024 * 1024;
 pub const FOLLOW_CHUNK_CAP: usize = 32 * 1024;
-const HELP: &str = "Usage: simplemd [--wait] [--stdin-name NAME] [--] FILE[:LINE|#SLUG]... | -\n       simplemd --follow [--stdin-name NAME] -\n       simplemd export FILE --format html|pdf -o OUTPUT [--force]\nExit codes: 0 success, 1 operational failure, 2 usage error.";
+const UNREADABLE_REPLY: &str =
+    "SimpleMD sent a reply this command cannot read. Restart SimpleMD and try again.";
+const HELP: &str = "Usage: simplemd [--wait] [--stdin-name NAME] [--] FILE[:LINE|#SLUG]... | -\n       simplemd --follow [--stdin-name NAME] -\n       simplemd export FILE --format html|pdf -o OUTPUT [--force]\n       simplemd --help | --version\nExit codes: 0 success, 1 operational failure, 2 usage error.";
 #[derive(Debug, PartialEq)]
 pub struct OpenTarget {
     path: PathBuf,
@@ -54,6 +56,14 @@ pub enum Action {
         overwrite: bool,
     },
     Help,
+    Version,
+}
+// The command ships inside the app and carries the app's version.
+fn version() -> String {
+    serde_json::from_str::<Value>(include_str!("../../../package.json"))
+        .ok()
+        .and_then(|package| package["version"].as_str().map(String::from))
+        .unwrap_or_default()
 }
 fn absolute(value: &str, cwd: &Path) -> PathBuf {
     let p = Path::new(value);
@@ -75,8 +85,11 @@ fn parse_inner(
     cwd: &Path,
     exists: &dyn Fn(&Path) -> bool,
 ) -> Result<Action, String> {
-    if args == ["--help"] || args == ["-h"] {
+    if args.is_empty() || args == ["--help"] || args == ["-h"] {
         return Ok(Action::Help);
+    }
+    if args == ["--version"] || args == ["-V"] {
+        return Ok(Action::Version);
     }
     let export = args.first().is_some_and(|v| v == "export");
     let mut wait = false;
@@ -553,7 +566,7 @@ fn execute(action: Action) -> Result<(), String> {
             request["overwrite"] = json!(overwrite);
             false
         }
-        Action::Help => return Ok(()),
+        Action::Help | Action::Version => return Ok(()),
     };
     write_frame(
         &mut stream,
@@ -580,18 +593,19 @@ fn execute(action: Action) -> Result<(), String> {
                 }
             }
             Some("closed") if wait && accepted => return Ok(()),
-            _ => return Err("Unexpected IPC response".into()),
+            _ => return Err(UNREADABLE_REPLY.into()),
         }
     }
 }
 
 fn read_response(stream: &mut impl Read, id: &str) -> Result<Value, String> {
     let response: Value = serde_json::from_slice(
-        &read_frame(stream, FRAME_CAP).map_err(|e| format!("IPC failed: {e}"))?,
+        &read_frame(stream, FRAME_CAP)
+            .map_err(|e| format!("Lost the connection to SimpleMD: {e}"))?,
     )
     .map_err(|e| e.to_string())?;
     if response["version"] != 1 || response["id"] != id {
-        return Err("Mismatched IPC response".into());
+        return Err(UNREADABLE_REPLY.into());
     }
     if response["status"] == "error" {
         return Err(response["message"]
@@ -694,11 +708,12 @@ pub fn run() -> Result<(), (i32, String)> {
     }
     let cwd = env::current_dir().map_err(|e| (1, e.to_string()))?;
     let action = parse(&args, &cwd, |p| p.exists()).map_err(|e| (2, e))?;
-    if action == Action::Help {
-        println!("{HELP}");
-        return Ok(());
+    match action {
+        Action::Help => println!("{HELP}"),
+        Action::Version => println!("simplemd {}", version()),
+        action => return execute(action).map_err(|e| (1, e)),
     }
-    execute(action).map_err(|e| (1, e))
+    Ok(())
 }
 
 #[cfg(test)]
@@ -748,6 +763,17 @@ mod tests {
         assert_eq!(sent, source.as_bytes());
         assert!(read_follow(&[0xe2, 0x82][..], |_| true).is_err());
         assert!(read_follow(&[0][..], |_| true).is_err());
+    }
+
+    #[test]
+    fn a_bare_command_shows_help_and_version_names_the_app_release() {
+        let cwd = env::temp_dir();
+        assert_eq!(parse(&[], &cwd, |_| false), Ok(Action::Help));
+        assert_eq!(
+            parse(&args(&["--version"]), &cwd, |_| false),
+            Ok(Action::Version)
+        );
+        assert!(version().starts_with(|c: char| c.is_ascii_digit()));
     }
     #[test]
     fn existing_export_preflight() {

@@ -8,7 +8,7 @@ On macOS and Linux, the file is `$XDG_CONFIG_HOME/simplemd/config`, or `~/.confi
 
 Use one `key = value` per line. Lines beginning with `#` are comments. Inline comments are allowed outside double quotes. Quote font names containing spaces or `#`. Quoted strings use JSON escapes. Booleans are `true` or `false`, and numeric values are decimal numbers. The last valid occurrence of a repeated key wins.
 
-Settings preserves comments, unknown lines, line endings and ordering. Changing a repeated key updates each occurrence. Unknown keys, malformed lines and invalid values appear in Settings with line numbers and are logged. Invalid values leave the default in effect, or the preceding valid occurrence of that key. Fix the file to clear the errors. File deletion reports an error and applies defaults until the file is recreated.
+Settings preserves comments, unknown lines, line endings and ordering. Changing a repeated key updates each occurrence. Unknown keys, malformed lines and invalid values appear in Settings with line numbers and are logged. Invalid values leave the default in effect, or the preceding valid occurrence of that key. Fix the file to clear the errors. True or false settings also take yes, no, on and off, and these words and the listed choices can be written in any case. File deletion reports an error and applies defaults until the file is recreated.
 
 | Key | Default | Accepted values |
 | --- | --- | --- |

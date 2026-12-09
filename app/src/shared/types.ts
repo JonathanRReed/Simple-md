@@ -42,11 +42,13 @@ export interface Settings extends UserSettings {
   typeface: Typeface;
   recents: string[];
   pinnedPaths: string[];
+  /** The empty window's offer to open Markdown files was hidden. It stays hidden. */
+  defaultAppOfferDismissed: boolean;
   bounds?: { x: number; y: number; width: number; height: number };
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  ...configDefaults, zenMode: false, zoom: 1, width: "normal", typeface: "serif", recents: [], pinnedPaths: [],
+  ...configDefaults, zenMode: false, zoom: 1, width: "normal", typeface: "serif", recents: [], pinnedPaths: [], defaultAppOfferDismissed: false,
 };
 
 export const ZOOM_MIN = 0.7;

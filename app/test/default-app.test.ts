@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { parseDefaultAppResults, defaultAppMessage, setDefaultMarkdownApp } from "../src/main/default-app";
+import { parseDefaultAppResults, defaultAppMessage, queryDefaultMarkdownApp, setDefaultMarkdownApp } from "../src/main/default-app";
+import { flushSettings, patchSettings, sanitizeSettings, saveState, validateEditorSettings } from "../src/main/settings-store";
+import { DEFAULT_SETTINGS } from "../src/shared/types";
 test("default-app results distinguish success, system refusal, unregistered extensions and malformed helper output", () => {
   const results = [{ type: "net.daringfireball.markdown", extensions: ["md", "markdown", "mdown", "mkd"], handler: "/Applications/SimpleMD.app", success: true, error: null }, { type: "mdx.type", extensions: ["mdx"], handler: null, success: false, error: "Declined" }];
   expect(parseDefaultAppResults(JSON.stringify(results))).toEqual(results);
@@ -43,4 +45,22 @@ test("Linux default-app action verifies both registered Markdown types and repor
     else process.env.XDG_DATA_HOME = previous;
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+test("the default-app offer is made only when the system says another app opens Markdown", async () => {
+  const mac = { platform: "darwin" as const, packaged: true, resources: "/r", executable: "/Applications/SimpleMD.app/Contents/MacOS/SimpleMD" };
+  const answer = (success: boolean) => async () => ({ stdout: JSON.stringify([{ type: "md", extensions: ["md"], handler: null, success, error: null }]) });
+  expect(await queryDefaultMarkdownApp(mac, answer(true))).toBe(true);
+  expect(await queryDefaultMarkdownApp(mac, answer(false))).toBe(false);
+  expect(await queryDefaultMarkdownApp(mac, async () => { throw new Error("helper failed"); })).toBeNull();
+  expect(await queryDefaultMarkdownApp({ ...mac, packaged: false }, answer(false))).toBeNull();
+});
+test("hiding the offer is permanent", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "smd-offer-"));
+  try {
+    const file = path.join(dir, "settings.json");
+    saveState(patchSettings(DEFAULT_SETTINGS, validateEditorSettings({ defaultAppOfferDismissed: true })), file);
+    flushSettings();
+    expect(sanitizeSettings(JSON.parse(await fs.readFile(file, "utf8"))).defaultAppOfferDismissed).toBe(true);
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });

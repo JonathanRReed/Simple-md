@@ -18,8 +18,10 @@ export interface BannerAction {
   run(): void | boolean | Promise<void | boolean>;
 }
 
-export function showBanner(message: string, actions: BannerAction[], scope: ParentNode = document): void {
+/** An urgent banner interrupts a screen reader: the file on disk no longer matches the page. */
+export function showBanner(message: string, actions: BannerAction[], scope: ParentNode = document, urgent = false): void {
   const el = scope.querySelector<HTMLElement>("[data-element=banner], #banner")!;
+  el.setAttribute("role", urgent ? "alert" : "status");
   el.replaceChildren();
   const text = document.createElement("span");
   text.textContent = message;
@@ -34,7 +36,7 @@ export function showBanner(message: string, actions: BannerAction[], scope: Pare
         const accepted = await a.run();
         if (accepted !== false && el.contains(text)) hideBanner(scope);
       } catch {
-        toast("Couldn't apply this change.");
+        toast("Couldn’t apply this change.");
       } finally {
         for (const button of el.querySelectorAll("button")) button.disabled = false;
       }

@@ -11,6 +11,8 @@ export interface SettingsSnapshot {
 export interface SettingsBridge {
   action(action: "default-app" | "open-config" | "reveal-config"): Promise<void>;
   get(): Promise<SettingsSnapshot>;
+  /** Absent in test bridges. */
+  isDefaultApp?(): Promise<boolean | null>;
   set(patch: Partial<UserSettings>): Promise<SettingsSnapshot>;
   subscribe(callback: (snapshot: SettingsSnapshot) => void): () => void;
 }
