@@ -96,6 +96,7 @@ body:not([data-platform="darwin"]) .tb-right {
 
 .tb-title {
   display: block;
+  color: var(--fg);
   max-width: min(45vw, 360px);
   overflow: hidden;
   text-overflow: ellipsis;

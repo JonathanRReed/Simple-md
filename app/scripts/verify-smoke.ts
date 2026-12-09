@@ -201,11 +201,11 @@ await test("m6b-watch-highlights", async () => {
     evaluate(`await waitFor(() => document.querySelector('#doc > .block'), 'The note did not render.');
       window.watchFocus = document.activeElement; window.watchPassage = document.querySelector('#doc > .block'); window.watchTop = window.watchPassage.getBoundingClientRect().top;`),
     { shot: marker },
-    evaluate(`await waitFor(() => document.querySelector('#doc .change-highlight'), 'Clean rewrite did not show highlights.');
+    evaluate(`await waitFor(() => document.querySelector('#doc .change-word')?.textContent.includes('image containment'), 'Clean rewrite did not show the changed words.');
       assert(document.activeElement === window.watchFocus, 'Watch reload stole focus.');
       assert(window.watchPassage.isConnected && Math.abs(window.watchPassage.getBoundingClientRect().top - window.watchTop) <= 1, 'Watch reload moved the passage being read.');
-      assert(document.querySelector('#doc .change-highlight').textContent.includes('image containment'), 'Wrong block highlighted.');
-      assert(document.querySelectorAll('#doc .change-highlight').length === 1, 'Unchanged blocks highlighted.');
+      assert([...document.querySelectorAll('#doc .change-word')].map(mark => mark.textContent).join(' ').trim() === 'and verify image containment', 'Wrong words highlighted.');
+      assert(!document.querySelector('#doc .change-highlight'), 'Unchanged blocks highlighted.');
       assert(document.querySelector('#change-count').textContent === '1 change', 'Wrong change count.');
       assert(document.querySelector('#banner').hidden, 'Clean rewrite entered conflict flow.');`),
     { shot: path.join(audit, "watch-highlights.png") },
@@ -2012,9 +2012,9 @@ await test("tabs-windows", async () => {
 });
 
 await test("open-quickly-shortcut-scope-tab-pane", async () => {
-  const a = fs.realpathSync(fixture("open-quickly/active.md", "# Active\n"));
-  const b = fs.realpathSync(fixture("open-quickly/unique-quickly-guide.mdx", "# Guide\n"));
-  const c = fs.realpathSync(fixture("open-quickly/unique-quickly-other.markdown", "# Other\n"));
+  const a = fs.realpathSync.native(fixture("open-quickly/active.md", "# Active\n"));
+  const b = fs.realpathSync.native(fixture("open-quickly/unique-quickly-guide.mdx", "# Guide\n"));
+  const c = fs.realpathSync.native(fixture("open-quickly/unique-quickly-other.markdown", "# Other\n"));
   const key = (keyCode: string, modifiers: NonNullable<KeyboardInputEvent["modifiers"]> = []): Step[] => [
     { input: { type: "keyDown", keyCode, modifiers } }, { input: { type: "keyUp", keyCode, modifiers } },
   ];
@@ -2030,7 +2030,8 @@ await test("open-quickly-shortcut-scope-tab-pane", async () => {
     evaluate(`assert(document.querySelector('#picker .picker-scope').textContent === 'This repo', 'Space on the scope button did not change scope.');`),
     ...key("Tab", ["shift"]),
     evaluate(`const input = document.querySelector('#picker-input'); input.value = 'unique-quickly-guide'; input.dispatchEvent(new Event('input'));
-      await waitFor(() => [...document.querySelectorAll('#picker-list [role=option]')].some(row => row.title === ${quote(b)}), 'Folder result missing.');`),
+      const rows = () => [...document.querySelectorAll('#picker-list [role=option]')].map(row => row.title);
+      await waitFor(() => rows().includes(${quote(b)}), 'Folder result missing.').catch(error => { throw new Error(error.message + ' Expected ' + ${quote(b)} + '; found ' + JSON.stringify(rows())); });`),
     ...key("Enter"),
     evaluate(`await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(b)}, 'Result did not open.');
       assert(document.querySelectorAll('[role=tab]').length === 2, 'Result did not open a tab.');`),
@@ -2589,12 +2590,12 @@ await test("r2-reading-tab-anchors", async () => {
 
 await test("r2-astro-source-routes", async () => {
   const start = fixture("r2-astro/src/content/blog/start.mdx", "# Start\n\n[Prompts](/blog/prompts/)\n");
-  const target = fs.realpathSync(fixture("r2-astro/src/content/blog/prompts.mdx", "# Prompts\n\n[Missing](/blog/missing/)\n"));
+  const target = fs.realpathSync.native(fixture("r2-astro/src/content/blog/prompts.mdx", "# Prompts\n\n[Missing](/blog/missing/)\n"));
   fixture("r2-astro/astro.config.mjs", 'throw new Error("Configuration must not execute");');
   fs.mkdirSync(path.join(root, "r2-astro/public"));
   await launch("r2-astro-source-routes", start, [
     evaluate(`document.querySelector('#doc a').click();
-      await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(target)}, 'Astro route did not open its collection source.');
+      await waitFor(() => document.documentElement.dataset.documentPainted === ${quote(target)}, 'Astro route did not open its collection source.').catch(error => { throw new Error(error.message + ' Expected ' + ${quote(target)} + '; painted ' + document.documentElement.dataset.documentPainted); });
       assert(document.querySelectorAll('[role=tab]').length === 1, 'A plain click on an Astro route opened another tab.');
       await waitFor(() => !document.querySelector('.document-pane[data-active="true"] [data-element="read"]').inert, 'Route document stayed busy.');
       document.querySelector('.document-pane[data-active="true"] [data-element="doc"] a').click();
