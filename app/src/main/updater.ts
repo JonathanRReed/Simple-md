@@ -110,11 +110,13 @@ export function createUpdater(enabled: () => boolean, beforeInstall: () => Promi
       // Failed checks and failed downloads do not consume the daily allowance.
       lastCheck = Date.now();
       fs.writeFileSync(stateFile, JSON.stringify(lastCheck), { mode: 0o600 });
+      // Windows keeps the item under Help.
+      const menu = process.platform === "darwin" ? "app" : "Help";
       if (manual && downloaded) {
-        const { response } = await dialog.showMessageBox({ type: "info", message: "The update is ready.", detail: "Restart now, or choose Restart to Install Update from the app menu later.", buttons: ["Restart Now", "Later"], defaultId: 1, cancelId: 1 });
+        const { response } = await dialog.showMessageBox({ type: "info", message: "The update is ready.", detail: `Restart now, or choose Restart to Install Update from the ${menu} menu later.`, buttons: ["Restart Now", "Later"], defaultId: 1, cancelId: 1 });
         restartNow = response === 0;
       } else if (manual) await notice("SimpleMD is up to date.");
-      else if (downloaded && !announced) progress("An update is ready. Restart from the app menu to install it.");
+      else if (downloaded && !announced) progress(`An update is ready. Restart from the ${menu} menu to install it.`);
       announced ||= downloaded;
     } catch (error) {
       setState({ kind: "error", message: "Check Failed" });
