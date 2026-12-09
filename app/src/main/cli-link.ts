@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 // A link that an earlier SimpleMD made points into a SimpleMD.app, so a newer one may move it.
-const OUR_LINK = /\/SimpleMD[^/]*\.app\/Contents\/Resources\/native\/simplemd$/;
+const OUR_LINK = /\/SimpleMD(?:[ -][^/]*)?\.app\/Contents\/Resources\/native\/simplemd$/;
 // A disk image or a quarantine copy goes away, and a link into it would break.
 const TEMPORARY = /^\/Volumes\/SimpleMD[^/]*\/|\/AppTranslocation\//;
 

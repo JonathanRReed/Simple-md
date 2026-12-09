@@ -12,7 +12,7 @@ export const isMarkdown = (p: string) => MARKDOWN_EXT.has(path.extname(p).toLowe
 
 export class FileConflictError extends Error {
   constructor(readonly recoveryPath?: string) {
-    super("The note changed on disk. Reload it or choose Keep mine before saving." + (recoveryPath ? ` Another version was kept at ${recoveryPath}.` : ""));
+    super("The file changed on disk. Use the disk version or choose Keep mine before saving." + (recoveryPath ? ` Another version was kept at ${recoveryPath}.` : ""));
   }
 }
 

@@ -1593,7 +1593,7 @@ function trayMenu(): Electron.Menu {
         try { applySettingsFromUI({ launchAtLogin: item.checked }); }
         catch (error) {
           console.error("simplemd: launch at login failed", error);
-          void dialog.showMessageBox({ type: "error", message: "Couldn’t change Launch at Login.", detail: "Check your system’s login items settings." });
+          void dialog.showMessageBox({ type: "error", message: "Couldn’t change Launch at Login.", detail: error instanceof Error && error.message.startsWith("Launch at Login") ? error.message : "Check your system’s login items settings." });
         }
       },
     },
@@ -2212,7 +2212,7 @@ function rejectedOpenUrl(error: unknown): void {
   if (urlRefusalShown || testProfile) return;
   urlRefusalShown = true;
   void app.whenReady()
-    .then(() => dialog.showMessageBox({ type: "info", message: "SimpleMD couldn’t open that link.", detail: "A simplemd link can only open a Markdown file that exists." }))
+    .then(() => dialog.showMessageBox({ type: "info", message: "SimpleMD couldn’t open that link.", detail: "A simplemd link can only open a Markdown file that exists and that SimpleMD can read." }))
     .finally(() => setTimeout(() => { urlRefusalShown = false; }, 10_000));
 }
 

@@ -599,10 +599,16 @@ fn execute(action: Action) -> Result<(), String> {
 }
 
 fn read_response(stream: &mut impl Read, id: &str) -> Result<Value, String> {
-    let response: Value = serde_json::from_slice(
-        &read_frame(stream, FRAME_CAP)
-            .map_err(|e| format!("Lost the connection to SimpleMD: {e}"))?,
-    )
+    let response: Value = serde_json::from_slice(&read_frame(stream, FRAME_CAP).map_err(|e| {
+        match e.kind() {
+            // An app that does not know a request closes without answering it.
+            io::ErrorKind::UnexpectedEof => {
+                "SimpleMD closed the connection. If you just updated it, quit and reopen SimpleMD."
+                    .into()
+            }
+            _ => format!("Lost the connection to SimpleMD: {e}"),
+        }
+    })?)
     .map_err(|e| e.to_string())?;
     if response["version"] != 1 || response["id"] != id {
         return Err(UNREADABLE_REPLY.into());

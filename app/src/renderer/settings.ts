@@ -128,7 +128,13 @@ function addRow(group: HTMLElement, key: ConfigKey, def: ConfigDefinition): void
     const restoreFocus = document.activeElement === input;
     input.disabled = true;
     try { sync(await bridge.set({ [def.setting]: value })); error.hidden = true; }
-    catch (cause) { console.warn("simplemd: setting not saved", cause); error.textContent = "Couldn’t save that setting. Check the config file’s permissions."; error.hidden = false; sync(await bridge.get()); }
+    catch (cause) {
+      console.warn("simplemd: setting not saved", cause);
+      const reason = cause instanceof Error ? cause.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "") : "";
+      // The login item can fail after the setting itself was written, so say what actually failed.
+      error.textContent = /^(?:Launch at Login|Config must)/.test(reason) ? reason : "Couldn’t save that setting. Check the config file’s permissions.";
+      error.hidden = false; sync(await bridge.get());
+    }
     finally { input.disabled = def.group === "Reading" && settings.readingStyle === "github"; if (restoreFocus && document.activeElement === document.body) input.focus(); }
   });
 }
