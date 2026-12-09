@@ -201,7 +201,11 @@ await test("m6b-watch-highlights", async () => {
     evaluate(`await waitFor(() => document.querySelector('#doc > .block'), 'The note did not render.');
       window.watchFocus = document.activeElement; window.watchPassage = document.querySelector('#doc > .block'); window.watchTop = window.watchPassage.getBoundingClientRect().top;`),
     { shot: marker },
-    evaluate(`await waitFor(() => document.querySelector('#doc .change-word')?.textContent.includes('image containment'), 'Clean rewrite did not show the changed words.');
+    evaluate(`await waitFor(() => document.querySelector('#doc .change-word')?.textContent.includes('image containment'), 'Clean rewrite did not show the changed words.').catch(async error => {
+        const { documentId, revisionId } = document.documentElement.dataset;
+        const state = await window.simplemd.changes(Number(documentId), Number(revisionId)).catch(error => String(error));
+        throw new Error(error.message + ' ' + JSON.stringify({ revisionId, state, rendered: document.querySelector('#doc').innerHTML, banner: document.querySelector('#banner').textContent }));
+      });
       assert(document.activeElement === window.watchFocus, 'Watch reload stole focus.');
       assert(window.watchPassage.isConnected && Math.abs(window.watchPassage.getBoundingClientRect().top - window.watchTop) <= 1, 'Watch reload moved the passage being read.');
       assert([...document.querySelectorAll('#doc .change-word')].map(mark => mark.textContent).join(' ').trim() === 'and verify image containment', 'Wrong words highlighted.');
