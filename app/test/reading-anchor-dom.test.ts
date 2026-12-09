@@ -32,5 +32,5 @@ test("a reload holds the passage being read, and Next Change shows the changed l
     list: { text: list, changed, rendered: await renderBlocks(list, file), updated: await renderBlocks(changed, file), line: 1 },
     words: { text, changed: changedText, rendered: await renderBlocks(text, file), updated: await renderBlocks(changedText, file),
       changes: await calculateBlockChanges(text, changedText, file) },
-  })).toEqual({ heldAboveInsert: true, heldBySurvivor: true, topStays: true, fullRewriteKeepsOffset: true, followedSwappedPassage: true, nextChangeItem: true, focusKept: true, readWords: true, editorWords: true });
+  }, { focus: true })).toEqual({ heldAboveInsert: true, heldBySurvivor: true, topStays: true, fullRewriteKeepsOffset: true, followedSwappedPassage: true, nextChangeItem: true, focusKept: true, readWords: true, editorWords: true });
 }, 120_000);

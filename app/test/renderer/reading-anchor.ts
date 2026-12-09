@@ -114,7 +114,9 @@ export async function runBatch(input: { html: string; css: string; versions: Rec
   const deletion = article.querySelector<HTMLButtonElement>('.change-removal button[aria-label^="Deleted: Remove this step."]');
   assert(deletion?.tabIndex === 0, "The deletion marker is missing a keyboard stop");
   deletion.focus();
-  assert(document.activeElement === deletion && getComputedStyle(deletion, "::after").content.includes("Remove this step."), "The deletion did not appear on focus");
+  assert(document.activeElement === deletion, "The deletion did not receive focus");
+  const tooltip = getComputedStyle(deletion, "::after").content;
+  assert(tooltip.includes("Remove this step."), `The deletion did not appear on focus: ${tooltip}, :focus ${deletion.matches(":focus")}`);
   deletion.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   assert(getComputedStyle(deletion, "::after").content === "none", "Escape did not dismiss the deleted text");
   const range = document.createRange();
