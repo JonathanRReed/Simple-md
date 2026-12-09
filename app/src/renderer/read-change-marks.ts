@@ -19,6 +19,7 @@ export function removalMark(text: string, previous = false): HTMLElement {
 }
 
 interface WordPaint {
+  firstChild: ChildNode | null;
   source: string;
   edits: readonly WordEdit[] | undefined;
   removed?: string;
@@ -105,7 +106,7 @@ function projectChanges(root: HTMLElement, source: string, edits: readonly WordE
 
 export function paintReadWords(root: HTMLElement, source: string, edits?: readonly WordEdit[], removed?: string): boolean {
   const previous = painted.get(root);
-  if (previous?.source === source && previous.removed === removed &&
+  if (previous && previous.firstChild === root.firstChild && previous.source === source && previous.removed === removed &&
       (previous.edits === edits || edits?.length === previous.edits?.length &&
         edits?.every((edit, index) => {
           const prior = previous.edits![index]!;
@@ -132,6 +133,7 @@ export function paintReadWords(root: HTMLElement, source: string, edits?: readon
     root.prepend(marker);
     nodes.push(marker);
   }
-  painted.set(root, { source, edits, removed, nodes, precise });
+  // A new render can replace a block's contents while keeping its wrapper.
+  painted.set(root, { firstChild: root.firstChild, source, edits, removed, nodes, precise });
   return precise;
 }

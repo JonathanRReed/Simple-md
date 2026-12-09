@@ -3,6 +3,7 @@ import { createPane } from "../../src/renderer/pane";
 import { createEditor } from "../../src/renderer/editor";
 import { openReadFind, closeReadFind } from "../../src/renderer/ui";
 import { readSearchRanges } from "../../src/renderer/read-search";
+import { paintReadWords } from "../../src/renderer/read-change-marks";
 import { createRenderCore, type RenderedBlocks } from "../../src/shared/render-core";
 import { applyDocumentStyle } from "../../src/renderer/document-style";
 import { DEFAULT_SETTINGS, makeDocumentId, makePaneId, makeRevisionId } from "../../src/shared/types";
@@ -14,6 +15,19 @@ async function until(check: () => boolean, message: string) {
   throw new Error(message);
 }
 export async function runBatch(input: { text: string; rendered: RenderedBlocks; toggled: RenderedBlocks; html: string; css: string }) {
+  const block = document.createElement("div");
+  const original = document.createElement("p");
+  original.textContent = "The path.";
+  block.append(original);
+  const rewritten = document.createElement("p");
+  const sourceText = "The busy path.";
+  const edits = [{ from: 4, to: 8 }];
+  rewritten.textContent = sourceText;
+  assert(!paintReadWords(block, sourceText, edits), "Painted words before their paragraph was rendered");
+  block.replaceChildren(rewritten);
+  assert(paintReadWords(block, sourceText, edits) && block.querySelector(".change-word")?.textContent === "busy",
+    "A replaced paragraph kept the earlier failed word projection");
+
   document.body.innerHTML = new DOMParser().parseFromString(input.html, "text/html").body.innerHTML;
   const base = document.createElement("base"); base.href = "file:///tmp/"; document.head.append(base);
   const style = document.createElement("style"); style.textContent = input.css; document.head.append(style);
