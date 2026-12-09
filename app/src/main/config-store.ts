@@ -2,8 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { parseConfig, serializeConfig, type ConfigDocument, type ConfigIssue } from "../shared/config.js";
-import { configEntries, type UserSettings } from "../shared/config-schema.js";
+import { configDefaults, configEntries, type UserSettings } from "../shared/config-schema.js";
 import type { Settings } from "../shared/types.js";
+import { readProfileFile } from "./profile-read.js";
 export function configPath(options: { platform: NodeJS.Platform; home: string; appData: string; env: NodeJS.ProcessEnv }): string {
   if (options.env.SMD_USER_DATA) return path.join(options.env.SMD_USER_DATA, "config");
   if (options.platform === "win32") return path.join(options.appData, "SimpleMD", "config");
@@ -17,7 +18,7 @@ export function migrateUserSettings(raw: unknown, legacy: Settings): UserSetting
   }
   return result;
 }
-function readConfigSource(file: string): string {
+function readConfigSource(file: string, strictEncoding = false): string {
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
   try {
     const stat = fs.fstatSync(fd);
@@ -27,11 +28,36 @@ function readConfigSource(file: string): string {
     let length = 0;
     while (length < bytes.length) {
       const count = fs.readSync(fd, bytes, length, bytes.length - length, null);
-      if (!count) return bytes.subarray(0, length).toString("utf8");
+      if (!count) {
+        const source = bytes.subarray(0, length);
+        return strictEncoding ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(source) : source.toString("utf8");
+      }
       length += count;
     }
     throw new Error("Config must be under 1 MB.");
   } finally { fs.closeSync(fd); }
+}
+
+function replaceConfigSource(target: string, source: string, mode: number, beforeRename?: () => void): void {
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temporary, source, { flag: "wx", mode, flush: true });
+    beforeRename?.();
+    fs.renameSync(temporary, target);
+    if (process.platform !== "win32") {
+      try {
+        const fd = fs.openSync(path.dirname(target), "r");
+        try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      } catch (error) { console.error("simplemd: could not sync the config directory", error); }
+    }
+  } finally { fs.rmSync(temporary, { force: true }); }
+}
+
+const oldTypeDefaults = {
+  contentWidth: 66, writingFontFamily: "system-ui", writingFontSize: 17, writingLineHeight: 1.65, writingContentWidth: 66,
+} satisfies Partial<UserSettings>;
+function migrationStamp(stat: fs.BigIntStats): string {
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
 }
 /**
  * Names one version of the config file from `stat` alone, or says that there is none. A volume
@@ -49,19 +75,58 @@ const WATCH_RETRY_MS = 2000;
 
 export class ConfigStore {
   document: ConfigDocument;
+  readonly typeDefaultsMigrated: boolean;
   private stopWatching?: () => void;
   private timer?: NodeJS.Timeout;
   private version = "missing";
   constructor(readonly file: string, initial: UserSettings, private report: (issues: ConfigIssue[]) => void = issues => {
     for (const issue of issues) console.error(`simplemd config:${issue.line}: ${issue.message}`);
-  }) {
+  }, typeDefaultsReceipt?: string) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
+    let created = false;
     if (!fs.existsSync(file)) {
-      try { fs.writeFileSync(file, serializeConfig("# SimpleMD\n", initial), { flag: "wx", mode: 0o600 }); }
-      catch (error) { if (!(error && typeof error === "object" && "code" in error && error.code === "EEXIST")) throw error; }
+      try {
+        fs.writeFileSync(file, serializeConfig("# SimpleMD\n", initial), { flag: "wx", mode: 0o600 });
+        created = true;
+      } catch (error) { if (!(error && typeof error === "object" && "code" in error && error.code === "EEXIST")) throw error; }
     }
+    this.typeDefaultsMigrated = typeDefaultsReceipt !== undefined && this.migrateTypeDefaults(typeDefaultsReceipt, created);
     this.document = this.read();
     this.report(this.document.issues);
+  }
+  private migrateTypeDefaults(receipt: string, created: boolean): boolean {
+    try {
+      const previous = fs.lstatSync(receipt, { throwIfNoEntry: false }) ? readProfileFile(receipt, 256).toString("utf8") : undefined;
+      if (previous === "done") return false;
+      const record = (stamp: string) => {
+        fs.mkdirSync(path.dirname(receipt), { recursive: true });
+        replaceConfigSource(receipt, stamp, 0o600);
+      };
+      if (created) { record("done"); return false; }
+      const target = fs.realpathSync(this.file);
+      const stat = fs.statSync(target, { bigint: true });
+      const stamp = migrationStamp(stat);
+      if (previous !== undefined && previous !== stamp) return false;
+      const source = readConfigSource(target, true);
+      if (parseConfig(source).issues.length) return false;
+      const next = serializeConfig(source, configDefaults, oldTypeDefaults);
+      if (next === source) { record("done"); return false; }
+      if (!(stat.mode & 0o222n)) return false;
+      // Renaming over a file can succeed even when the file itself cannot be written.
+      fs.closeSync(fs.openSync(target, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK));
+      // Record the original file identity before replacing it. After a crash we can retry
+      // an untouched original. The replacement and any later edits have a different identity.
+      if (previous === undefined) record(stamp);
+      replaceConfigSource(target, next, Number(stat.mode & 0o777n), () => {
+        if (fs.realpathSync(this.file) !== target || migrationStamp(fs.statSync(target, { bigint: true })) !== stamp) {
+          throw new Error("The config changed during migration.");
+        }
+      });
+      return true;
+    } catch (error) {
+      console.error("simplemd: could not migrate the typography defaults", error);
+      return false;
+    }
   }
   private read(): ConfigDocument {
     // Taken before the read: a write that lands in between changes the version and is read again.
@@ -74,18 +139,8 @@ export class ConfigStore {
     const next = serializeConfig(source, patch);
     if (next !== source) {
       const target = fs.existsSync(this.file) ? fs.realpathSync(this.file) : this.file;
-      const temporary = `${target}.${randomUUID()}.tmp`;
-      try {
-        const mode = fs.existsSync(this.file) ? fs.statSync(this.file).mode & 0o777 : 0o600;
-        fs.writeFileSync(temporary, next, { flag: "wx", mode, flush: true });
-        fs.renameSync(temporary, target);
-        if (process.platform !== "win32") {
-          try {
-            const fd = fs.openSync(path.dirname(target), "r");
-            try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-          } catch (error) { console.error("simplemd: could not sync the config directory", error); }
-        }
-      } finally { fs.rmSync(temporary, { force: true }); }
+      const mode = fs.existsSync(this.file) ? fs.statSync(this.file).mode & 0o777 : 0o600;
+      replaceConfigSource(target, next, mode);
     }
     this.document = this.read();
     this.report(this.document.issues);

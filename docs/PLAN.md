@@ -64,7 +64,7 @@ Mac first, then Windows. Both ship in v1.0. macOS 13 Ventura or later, Apple Sil
 | Motion | `ui-motion = subtle \| off`, default `subtle`, with a Settings switch. Chrome uses transform and opacity, 120 / 160 / 200 ms tokens, and 100 ms panel exits. Nothing a keyboard action opens or selects animates in. FLIP handles bounds changes. Text dimensions stay fixed during pane motion and reflow once at the end. Resizing follows the pointer without animation. Tab switching and first-readable markers never wait for motion. |
 | Reading look | Editorial theme by default, with a one-click GitHub style toggle. Both use one semantic renderer. |
 | Themes | About 8 curated token files that style the document and the window around it as one sheet, with separate light and dark choices that follow the system. Settings and menus stay system-styled. High Contrast themes outline the selection. Shiki themes match. |
-| Typography | Separate reading, writing and code fonts. Family, size, line height and content width. Read and Live default to the same serif at 19px and 58ch; the writing settings apply to Live. Source and Side by side use the code font. No custom CSS. |
+| Typography | Separate reading, writing and code fonts. Family, size, line height and content width. Read and Live default to the same serif at 19px and 58ch; the writing settings apply to Live. Version 0.4.0 updates exact matches for the five changed 0.3.0 defaults once per profile. Source and Side by side use the code font. No custom CSS. |
 | Config | Ghostty-style `key = value` lines at `~/.config/simplemd/config` (platform equivalent on Windows). One schema drives the parser, validation, the Settings window and the docs. Synced both ways with Settings, with live reload. Unknown keys are reported, never silently dropped. No TOML library. |
 
 ### Workflow features
@@ -88,6 +88,7 @@ Mac first, then Windows. Both ship in v1.0. macOS 13 Ventura or later, Apple Sil
 | Tray | The app stays resident by default on macOS so warm opens stay fast. Closing any document window hides it after settling edits. Tray actions and Launch at Login remain independent of Quick Look. |
 | Rename | SimpleMD. Linux app binary `simplemd-app`; CLI binary `simplemd`. Bundle ID stays `com.jonathanreed.simplemd`. On first launch, migrate only settings and recents from the old `Simple-md` folder; drop old caches. Document that the old `Simple-md.app` or old Windows install can be removed by hand. |
 | Distribution | Free, open source, MIT. macOS: Developer ID signing and notarization with the `simplemd-notary` keychain profile. Windows: SignPath Foundation signing in GitHub Actions plus winget. GitHub Releases, then auto-update, then a personal Homebrew tap. |
+| Updates | Signed macOS and Windows builds install a ready update after unsaved edits are settled on quit. The app stays closed unless you choose Restart to Install Update. `auto-update = false` turns off automatic checks and downloads. Check for Updates still works, and a manual download can install on quit. |
 | AI | None. Not in the app. |
 
 ## Performance gates

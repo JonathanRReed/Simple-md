@@ -11,7 +11,8 @@ export const loadSettings = (): Settings => {
   store.migrateSettings({ userData: app.getPath("userData"), appData: app.getPath("appData"), isolated: process.env.SMD_USER_DATA !== undefined });
   const raw = store.loadLegacySettings(file());
   const legacy = store.sanitizeSettings(raw);
-  config = new ConfigStore(configPath({ platform: process.platform, home: app.getPath("home"), appData: app.getPath("appData"), env: process.env }), migrateUserSettings(raw, legacy));
+  const configFile = configPath({ platform: process.platform, home: app.getPath("home"), appData: app.getPath("appData"), env: process.env });
+  config = new ConfigStore(configFile, migrateUserSettings(raw, legacy), undefined, path.join(app.getPath("userData"), "type-defaults-v040"));
   return { ...legacy, ...config.document.settings };
 };
 // settings.json owns application state only. User preferences live in config.

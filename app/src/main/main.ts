@@ -105,7 +105,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const INDEX = path.join(here, "renderer", "index.html");
 const resourcePolicy = new DocumentResourcePolicy(path.dirname(INDEX), () => settings.remoteImages);
 
-let settings: Settings = { ...loadSettings() };
+let settings: Settings;
+let showTypographyNotice = false;
 let tray: Tray | undefined;
 const cliWaiters = new DocumentWaiters();
 let cliServer: Awaited<ReturnType<typeof startOptionalCliServer>> | undefined;
@@ -213,6 +214,12 @@ const send = (channel: string, ...args: unknown[]) => sendTo(context(), channel,
 /** A toast in the window the user last used, and only if they can see it. */
 function notify(message: string): void {
   if (frontmost && !frontmost.win.isDestroyed() && frontmost.win.isVisible()) sendTo(frontmost, "smd:notice", message);
+}
+
+function notifyTypographyChange(host: WindowContext): void {
+  if (!showTypographyNotice || !host.rendererReady || !host.win.isVisible()) return;
+  showTypographyNotice = false;
+  sendTo(host, "smd:notice", "Text defaults changed. In Settings under Text, restore the 0.3.0 defaults with Reading width 66 and Writing font system-ui, size 17, line height 1.65, and width 66.");
 }
 
 function applySettings(patch: unknown, persist = true): Error | undefined {
@@ -1063,6 +1070,7 @@ function reveal(host = context()): void {
   if (process.platform === "darwin") app.focus({ steal: true });
   if (!host.win.isVisible()) host.win.show();
   host.win.focus();
+  notifyTypographyChange(host);
 }
 
 function openFile(file: string | undefined, intent: OpenIntent, inPlace = false, documentId?: DocumentId, origin = context(), location?: import("../shared/types.js").DocumentLocation, logicalPath?: string): Promise<boolean> {
@@ -1726,6 +1734,7 @@ function registerIpc(): void {
     // before this reply leaves. The settings go ahead of it, so its pane opens in the saved mode.
     sendTo(context(), "smd:settings", settings);
     context().markLoaded();
+    notifyTypographyChange(host);
     return { settings, platform: process.platform, accent: systemAccent() };
   });
   on("smd:pane-mode", (_e, id, mode) => {
@@ -2285,6 +2294,8 @@ async function prepareQuit(): Promise<void> {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  settings = loadSettings();
+  showTypographyNotice = configStore().typeDefaultsMigrated;
   const openedAtLaunch: string[] = [];
   const pendingOpens = new OpenRequests(async request => {
     const file = request.path;
@@ -2319,7 +2330,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("before-quit", (e) => {
     if (quitting || !app.isReady()) return;
     e.preventDefault();
-    if (quitRequest || updateQuitting) return;
+    if (quitRequest || updateQuitting || updates?.installOnQuit()) return;
     quitRequest = quitAfterSettle({
       settle: settleAllWindows,
       cleanup: prepareQuit,
