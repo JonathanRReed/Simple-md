@@ -67,6 +67,7 @@ simplemd file.md
 simplemd file.md:42
 simplemd 'file.md#heading'
 printf '# Draft\n' | simplemd --stdin-name draft.md -
+your-command | simplemd --follow -
 simplemd --wait file.md
 simplemd export file.md --format html -o out.html
 simplemd export file.md --format pdf -o out.pdf

@@ -70,8 +70,8 @@ Mac first, then Windows. Both ship in v1.0. macOS 13 Ventura or later, Apple Sil
 
 | Area | Decision |
 | --- | --- |
-| CLI and URL scheme | `docs/specs/cli-ipc.md`. Rust binary forwarding over a private socket or pipe. URL scheme supports `open` only. |
-| Change highlights | One feature: block highlights against a baseline text. The baseline is either the last-seen version (watch mode, when another tool rewrites an open file) or `git show HEAD:<path>` run with an argument array (git view). No git library. Baselines live in memory only and are cleared by Mark Seen. Highlights are static, with no animation, and never steal focus or scroll. |
+| CLI and URL scheme | `docs/specs/cli-ipc.md`. Rust binary forwarding over a private socket or pipe. `--follow -` renders streamed stdin in Read and follows the end while the reader stays there. The stream has a 1 MiB limit and stays in memory until an explicit save. The URL scheme supports `open` only. |
+| Change highlights | Underline changed words in Read and the editor. Hover or focus a deletion mark to read the removed text. Use a block mark when the rewrite is too large for a word diff or the rendered text cannot be matched to the source. The baseline is either the last-seen version or `git show HEAD:<path>` run with an argument array. Baselines live in memory and Mark Seen clears them. Highlights never animate, steal focus, or move the reading position. |
 | Raycast and Alfred | Documented script commands that call the CLI or URL scheme. No extension packages. |
 | Drag-out export | Drag from the window to get a PDF or HTML file, created before the drag starts. |
 | Hashing | "Native hashing" means `node:crypto`, not Rust or N-API. |

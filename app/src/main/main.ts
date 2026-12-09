@@ -56,7 +56,7 @@ import {
   shell,
   systemPreferences,
 } from "electron";
-import { isDocumentId, isPaneId, isRevisionId, isRequestId, makePaneId, makeRequestId, type DocumentId, type RevisionId } from "../shared/types.js";
+import { FOLLOW_NOTICE, isDocumentId, isPaneId, isRevisionId, isRequestId, makePaneId, makeRequestId, makeRevisionId, type DocumentId, type FollowUpdate, type RevisionId } from "../shared/types.js";
 import { DocumentRegistry } from "./document-registry.js";
 import { DocumentSession } from "./document-session.js";
 import type {
@@ -74,7 +74,7 @@ import { RecoveryJournal } from "./recovery-journal.js";
 import { DocumentDeadlineError, documentDeadline, saveDeadlineMs } from "./document-deadline.js";
 import { captureExportSource, checkExportDestination, saveDocumentExport, suggestExportName, writeExportAtomic, type ExportSource } from "./export-write.js";
 import { perfMark } from "./perf.js";
-import { abandonStream, adoptStream, blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, releaseStream, renderBlocks, renderFragment } from "./render-client.js";
+import { abandonStream, adoptStream, blockChanges, startBlocks, nextBlocks, disposeRenderer, proseCounts, mdxRanges, releaseRender, releaseStream, renderBlocks, renderFollowBlocks, renderFragment } from "./render-client.js";
 import type { StreamOwner } from "./stream-owners.js";
 import { LaunchPrefetch } from "./launch-prefetch.js";
 import { getCachedRender, setCachedRender } from "./render-cache.js";
@@ -535,7 +535,7 @@ function sessionBuffer(doc: DocumentSession): FlushResult {
 function requestFlush(doc = currentSession(), host = context(), timeout = 1500): Promise<FlushResult | null> {
   return new Promise((resolve) => {
     if (!doc || host.win.isDestroyed()) return resolve(null);
-    if (host.needsRestore || host.dormant.has(doc.documentId)) return resolve(sessionBuffer(doc));
+    if (doc.stdinStreaming || host.needsRestore || host.dormant.has(doc.documentId)) return resolve(sessionBuffer(doc));
     if (!host.rendererReady) return resolve(null);
     // A clean encoding-read-only buffer may exceed the IPC edit limit after decoding.
     if (doc.encoding === "unsupported" && !doc.dirty && !doc.conflict) return resolve(sessionBuffer(doc));
@@ -690,7 +690,7 @@ async function showRendererProblem(host: WindowContext, crashed: boolean): Promi
 }
 
 async function settle(current = currentSession(), host = context(), preserve: "move" | "share" | false = false): Promise<boolean> {
-  if (!current) return true;
+  if (!current || current.stdinStreaming) return true;
   let discarded = false;
   let useMainBuffer = false;
   let saveError: unknown;
@@ -912,6 +912,7 @@ async function finishPinRestore(opened: readonly string[]): Promise<void> {
 
 async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.text, intent = doc.intent, host = context(), early?: Promise<DiskRender>, ownsFile?: () => boolean): Promise<DocPayload & { autosaveHeld?: boolean }> {
   const file = doc.path;
+  const revision = doc.revisionId;
   const readOnlyReason = doc.readOnlyReason;
   let stream: number | undefined;
   let title: string;
@@ -925,6 +926,8 @@ async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.tex
     title = doc.name;
     blocks = [];
     if (isMdx) mdx = await mdxRanges(text);
+  } else if (readOnlyReason === FOLLOW_NOTICE) {
+    ({ title, blocks, mdx } = await renderFollowBlocks(text, isMdx));
   } else if (file && fromDisk) {
     ({ title, blocks, mdx, stream } = await (early ?? renderFromDisk(file, text, intent, owner, undefined, ownsFile)));
   } else {
@@ -934,11 +937,14 @@ async function payloadFor(doc: DocumentSession, fromDisk = false, text = doc.tex
     if (stream !== undefined) abandonStream(stream);
     throw new Error("This document has been replaced.");
   }
+  if (readOnlyReason === FOLLOW_NOTICE && (revision !== doc.revisionId || readOnlyReason !== doc.readOnlyReason)) {
+    return payloadFor(doc, false, doc.text, intent, host, undefined, ownsFile);
+  }
   return {
     documentId: doc.documentId,
     firstAutosaveAllowed: doc.firstAutosave.allowed,
     autosaveHeld: doc.autosaveHeld || undefined,
-    savedText: doc.dirty ? doc.diskText ?? "" : undefined,
+    savedText: doc.dirty || readOnlyReason === FOLLOW_NOTICE ? doc.diskText ?? "" : undefined,
     dirty: doc.dirty,
     revisionId: doc.revisionId,
     paneId: host.mainPane.paneId,
@@ -1208,7 +1214,7 @@ async function runDocumentIo<T>(doc: DocumentSession, use: (signal: AbortSignal)
 
 async function saveText(text: string, forceDialog: boolean, documentId: DocumentId, host = context(), recreate = false, reportToCaller = false): Promise<SaveResult | null> {
   const doc = registry.get(documentId);
-  if (!doc || doc.text !== text || doc.encoding === "unsupported" || (doc.conflict && !forceDialog && !recreate)) return null;
+  if (!doc || doc.stdinStreaming || doc.text !== text || doc.encoding === "unsupported" || (doc.conflict && !forceDialog && !recreate)) return null;
   const revisionId = doc.revisionId;
   let target = doc.path ?? (!forceDialog ? doc.draftPath : undefined);
   if (!target || forceDialog) {
@@ -1760,6 +1766,7 @@ function registerIpc(): void {
     if (!isDocumentId(id) || !context().layout.has(id) || !isRevisionId(revision)) return false;
     const owner = context().layout.state.panes.find(pane => pane.documentId === id);
     const doc = ipcSession(id);
+    if (doc.stdinStreaming) return false;
     const dirty = doc.dirty;
     const deliberate = !!owner && context().paneModes.get(owner.paneId) === "read";
     const beforeCpu = traceEditIpc ? process.cpuUsage() : undefined;
@@ -1790,7 +1797,7 @@ function registerIpc(): void {
     const revisionId = ipcRevision(doc, revision);
     const text = doc.text;
     const out = await doc.render(revisionId, async () => {
-      const result = await renderBlocks(text, doc.path, isMdxDocument(doc));
+      const result = await (doc.stdinStreaming ? renderFollowBlocks(text, isMdxDocument(doc)) : renderBlocks(text, doc.path, isMdxDocument(doc)));
       if (holdRenderReply) await holdRenderReply();
       return result;
     });
@@ -2017,6 +2024,7 @@ function registerIpc(): void {
   handle("smd:prepare-drag-export", (value, id, revision, format) => {
     const text = ipcText(value);
     const doc = ipcSession(id);
+    if (!doc.path && (doc.stdinStreaming || doc.stdinBaseline !== undefined)) return null;
     const revisionId = ipcRevision(doc, revision);
     if (text !== doc.text || (format !== "html" && format !== "pdf")) throw new TypeError("Invalid export source or format.");
     const source = captureExportSource(doc, text);
@@ -2067,7 +2075,7 @@ function hardenSession(): void {
   });
 }
 
-const dispatchCli: CliDispatch = async (request, stdin, closed, signal) => {
+const dispatchCli: CliDispatch = async (request, stdin, closed, signal, follow) => {
   if (documents.paused || quitting) throw new Error("SimpleMD is quitting. Try again.");
   if (request.command === "export") {
     await trackExport(async () => {
@@ -2093,6 +2101,57 @@ const dispatchCli: CliDispatch = async (request, stdin, closed, signal) => {
     if (!context() || context().win.isDestroyed()) createDocumentWindow();
     let host = frontmost;
     let doc: DocumentSession | undefined;
+    if (request.command === "follow") {
+      if (!follow) throw new Error("Missing stdin stream.");
+      const previous = host;
+      const suggested = currentSession(host)?.path;
+      if (host.layout.state.tabs.length) {
+        host = createDocumentWindow();
+        frontmost = previous;
+      }
+      const session = registry.create(null, "", "read", FOLLOW_NOTICE);
+      const id = session.documentId;
+      session.stdinStreaming = true;
+      session.displayName = request.name;
+      session.suggestedFolder = suggested ? path.dirname(suggested) : undefined;
+      host.win.showInactive();
+      try {
+        await present(await payloadFor(session, false, "", "read", host), host);
+      } catch (error) {
+        host.layout.remove(id);
+        registry.remove(id);
+        sendTo(host, "smd:closed", id);
+        syncLayout(host);
+        if (!host.layout.state.tabs.length) finishClosedWindow(host);
+        throw error;
+      }
+      follow.subscribe(async (text, done) => {
+        const owner = () => [...windows.values()].find(window => window.layout.has(id) && !(signal.aborted && window.quitFrozen));
+        if (!owner()) return;
+        let rendered: Awaited<ReturnType<typeof renderFollowBlocks>> | undefined;
+        try {
+          if (text !== session.text) rendered = await renderFollowBlocks(text, isMdxDocument(session));
+        } catch (error) {
+          done = true;
+          throw error;
+        } finally {
+          const target = owner();
+          if (target && registry.get(id) === session) {
+            if (text !== session.text) session.edit(text, makeRevisionId(session.revisionId + 1));
+            session.stdinStreaming = !done;
+            if (done) session.stdinBaseline = text;
+            session.readOnlyReason = done ? undefined : FOLLOW_NOTICE;
+            session.dirty = done && !!text;
+            sendTo(target, "smd:follow", id, {
+              text, done, revisionId: session.revisionId, blocks: rendered?.blocks, mdx: rendered?.mdx,
+            } satisfies FollowUpdate);
+            if (done && currentSession(target) === session) { updateTitle(target); refreshMenus(); }
+          }
+        }
+      });
+      if (!signal.aborted) return cliWaiters.add(id, closed);
+      return;
+    }
     if (request.command === "stdin") {
       if (Buffer.byteLength(stdin) !== request.length || stdin.includes("\0")) throw new Error("Invalid stdin text.");
       const suggestedFolder = currentSession(host)?.path ? path.dirname(currentSession(host).path!) : undefined;

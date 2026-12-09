@@ -42,6 +42,7 @@ export interface Bridge {
   onNotice?(cb: (message: string) => void): void;
   onCommand(cb: (cmd: Command, documentId?: DocumentId) => void): void;
   onDiskChanged(cb: (change: DiskChange, documentId: DocumentId) => void): void;
+  onFollow(cb: (id: DocumentId, update: import("../shared/types.js").FollowUpdate) => void): void;
   onFlushRequest(cb: (id: RequestId, documentId: DocumentId) => void): void;
   onPrintDoc(cb: (doc: DocPayload, settings: Settings) => void): void;
   flushResponse(id: RequestId, result: FlushResult): void;
@@ -63,7 +64,7 @@ export interface Bridge {
   pickImage(documentId: DocumentId): Promise<string | null>;
   insertDroppedImage(file: File, documentId: DocumentId): Promise<string | null | undefined>;
   saveImage(bytes: Uint8Array, ext: string, documentId: DocumentId): Promise<string | null>;
-  prepareDragExport(text: string, documentId: DocumentId, revisionId: RevisionId, format: "html" | "pdf"): Promise<{ token: string; name: string; expiresAt: number }>;
+  prepareDragExport(text: string, documentId: DocumentId, revisionId: RevisionId, format: "html" | "pdf"): Promise<{ token: string; name: string; expiresAt: number } | null>;
   startDragExport(documentId: DocumentId, revisionId: RevisionId, token: string): void;
   exportPdf(text: string, documentId: DocumentId): Promise<void>;
   exportHtml(text: string, documentId: DocumentId): Promise<void>;

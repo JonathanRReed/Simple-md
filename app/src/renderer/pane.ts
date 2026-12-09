@@ -22,12 +22,13 @@ import { renderedHeadings } from "./outline-model.js";
 import type { createOutlineRail } from "./outline-rail.js";
 import { blockAnchor, restoreBlockAnchor, type SourceAnchor } from "./scroll-sync.js";
 import type { HighlightState } from "../shared/change-highlights.js";
+import { paintReadWords, removalMark } from "./read-change-marks.js";
 import { BlockAccumulator } from "../shared/block-update.js";
 import type { MdxResult, RenderedBlocks } from "../shared/render-core.js";
 import { moveReadFind } from "./ui.js";
 import { inputHistory } from "./text-focus.js";
 import { mountRenderedHtml, updateFragments, appendFragments, fragmentTarget, prepareReadImages, retryReadImages } from "./author-html.js";
-import { makeDocumentId, makeRevisionId, type DiskChange, type DocumentId, type PaneId, type RevisionId, type Command, DEFAULT_SETTINGS, ENCODING_NOTICE, PROSE_COUNT_MAX_CHARS, type DocPayload, type EditMode, type ViewMode, type RenderedBlock, type Settings, type SaveResult } from "../shared/types.js";
+import { makeDocumentId, makeRevisionId, type DiskChange, type DocumentId, type PaneId, type RevisionId, type Command, DEFAULT_SETTINGS, ENCODING_NOTICE, FOLLOW_NOTICE, PROSE_COUNT_MAX_CHARS, type DocPayload, type EditMode, type FollowUpdate, type ViewMode, type RenderedBlock, type Settings, type SaveResult } from "../shared/types.js";
 import { bridge } from "./api.js";
 import { destroyDiagrams, prepareFailedMath, renderDiagrams } from "./diagrams.js";
 import { previewDelay } from "./preview-delay.js";
@@ -263,7 +264,9 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   let syncAnchor: SourceAnchor = { kind: "start" };
   let scrollDriver: "editor" | "preview" = "editor";
   let readRestoreAnchor: SourceAnchor | undefined;
+  let followTail = false;
   let layoutFrame = 0;
+  const atTail = () => readScroll.scrollHeight - readScroll.clientHeight - readScroll.scrollTop <= 2;
   const modeKey = (): ViewMode => pane.view === "read" ? "read" : pane.mode;
   const visibleAnchor = (): SourceAnchor => disposed ? suspendedAnchor : pane.view === "read" ? blockAnchor(docEl, readScroll) : pane.editor?.sourceAnchor() ?? syncAnchor;
   const restoreRenderedAnchor = (article: HTMLElement, scroller: HTMLElement, anchor: SourceAnchor) =>
@@ -272,7 +275,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     cancelAnimationFrame(layoutFrame);
     layoutFrame = requestAnimationFrame(() => {
       if (disposed) return;
-      if (pane.view === "read" && readRestoreAnchor) restoreRenderedAnchor(docEl, readScroll, readRestoreAnchor);
+      if (followTail && doc.readOnlyReason === FOLLOW_NOTICE) readScroll.scrollTop = readScroll.scrollHeight;
+      else if (pane.view === "read" && readRestoreAnchor) restoreRenderedAnchor(docEl, readScroll, readRestoreAnchor);
       else if (pane.view === "edit" && pane.mode === "split") restoreRenderedAnchor(previewEl, previewScroll, syncAnchor);
     });
   }
@@ -283,10 +287,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   previewEl.addEventListener("load", resyncPreview, true);
   docEl.addEventListener("load", resyncPreview, true);
   for (const event of ["wheel", "pointerdown", "touchstart", "keydown"]) {
-    readScroll.addEventListener(event, () => { readRestoreAnchor = undefined; }, { capture: true, passive: true });
+    readScroll.addEventListener(event, () => { readRestoreAnchor = undefined; followTail = false; }, { capture: true, passive: true });
     editorHost.addEventListener(event, () => { scrollDriver = "editor"; }, { capture: true, passive: true });
     previewScroll.addEventListener(event, () => { scrollDriver = "preview"; }, { capture: true, passive: true });
   }
+  readScroll.addEventListener("scroll", () => { if (doc.readOnlyReason === FOLLOW_NOTICE) followTail = atTail(); });
   previewScroll.addEventListener("scroll", () => {
     if (disposed || pane.view !== "edit" || pane.mode !== "split" || scrollDriver !== "preview") return;
     syncAnchor = blockAnchor(previewEl, previewScroll);
@@ -312,7 +317,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const format = exportFormat.value === "pdf" ? "pdf" : "html";
     try {
       const result = await simplemd.prepareDragExport(currentText(), id, revision, format);
-      if (disposed || id !== pane.documentId || revision !== doc.revisionId || sequence !== exportSequence) return;
+      if (!result || disposed || id !== pane.documentId || revision !== doc.revisionId || sequence !== exportSequence) return;
       preparedExport = { ...result, revision };
       exportExpiryTimer = window.setTimeout(invalidateExport, Math.max(0, result.expiresAt - Date.now()));
       exportButton.draggable = true;
@@ -446,52 +451,79 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     a === b || (!!a && !!b && a.length === b.length && a.every(([start, end], index) => start === b[index]![0] && end === b[index]![1]));
 
   let paintedChanges = false;
+  let wordLines: string[] = [];
   function paintChanges(): void {
     const { changed, deleted } = highlights.changes;
     const hasChanges = !!(changed.length || deleted.length);
     if (!hasChanges && !paintedChanges && !highlights.changes.note) { $("changes").hidden = true; return; }
     paintedChanges = hasChanges;
     const ranges = [...changed].sort((a, b) => a[0] - b[0]);
+    const details = visibleRevision === doc.revisionId ? highlights.changes : undefined;
+    const words = new Map(details?.words?.map(span => [span.range[0], span]));
+    const removed = new Map(details?.removed?.filter(span => !span.block).map(span => [span.line, span.text]));
+    const deletedText = new Map(details?.removed?.filter(span => span.block).map(span => [span.line, span.text]));
+    const paintWords = (node: HTMLElement, start: number, end: number) => {
+      const span = words.get(start);
+      const edits = span && span.range[1] <= end && !changedBlock(span.range[1], end) ? span.edits : undefined;
+      return paintReadWords(node, edits ? wordLines.slice(start, end).join("\n") : "", edits,
+        removed.get(start) ?? (!edits ? span?.edits.flatMap(edit => edit.removed ? [edit.removed] : []).join("\n") : undefined));
+    };
     const maxEnds: number[] = [];
     for (const [, end] of ranges) maxEnds.push(Math.max(end, maxEnds.at(-1) ?? 0));
     const changedBlock = (start: number, end: number) => {
+      if (end <= start) return false;
       let lo = 0, hi = ranges.length;
       while (lo < hi) { const mid = (lo + hi) >>> 1; if (ranges[mid]![0] < end) lo = mid + 1; else hi = mid; }
       return lo > 0 && maxEnds[lo - 1]! > start;
     };
     for (const article of [docEl, previewEl]) {
-      for (const marker of article.querySelectorAll(":scope > .change-deleted")) marker.remove();
+      const previous = new Map([...article.querySelectorAll<HTMLElement>(":scope > .change-deleted")].map(marker => [Number(marker.dataset.sourceStart), marker]));
       const blocks = [...article.querySelectorAll<HTMLElement>(":scope > .block")];
       for (const block of blocks) {
         const start = Number(block.dataset.sourceStart), end = Number(block.dataset.sourceEnd);
         const items = block.querySelectorAll<HTMLElement>("li[data-source-start]");
-        block.classList.toggle("change-highlight", !items.length && changedBlock(start, end));
+        const precise = !items.length && paintWords(block, start, end);
+        block.classList.toggle("change-highlight", !items.length && !precise && changedBlock(start, end));
         for (const item of items) {
-          let cursor = Number(item.dataset.sourceStart), changed = false;
-          for (const nested of item.querySelectorAll<HTMLElement>("li[data-source-start]")) {
+          const start = Number(item.dataset.sourceStart), end = Number(item.dataset.sourceEnd);
+          const nestedItems = item.querySelectorAll<HTMLElement>("li[data-source-start]");
+          const firstEnd = nestedItems.length ? Number(nestedItems[0]!.dataset.sourceStart) : end;
+          const precise = paintWords(item, start, firstEnd);
+          let cursor = start, changed = false;
+          for (const nested of nestedItems) {
             const start = Number(nested.dataset.sourceStart);
-            if (cursor < start && changedBlock(cursor, start)) changed = true;
+            if (cursor < start && !(precise && cursor === Number(item.dataset.sourceStart)) && changedBlock(cursor, start)) changed = true;
             cursor = Math.max(cursor, Number(nested.dataset.sourceEnd));
           }
-          item.classList.toggle("change-highlight", changed || changedBlock(cursor, Number(item.dataset.sourceEnd)));
+          item.classList.toggle("change-highlight", changed || !(precise && cursor === start) && changedBlock(cursor, end));
         }
       }
       const bySource = deleted.length ? [...blocks].sort((a, b) => Number(a.dataset.sourceStart) - Number(b.dataset.sourceStart)) : [];
       for (const line of deleted) {
         let lo = 0, hi = bySource.length;
         while (lo < hi) { const mid = (lo + hi) >>> 1; if (Number(bySource[mid]!.dataset.sourceStart) < line) lo = mid + 1; else hi = mid; }
-        const marker = document.createElement("div");
+        const former = previous.get(line);
+        const text = deletedText.get(line);
+        const before = bySource[lo] ?? null;
+        const marker = former ?? document.createElement("div");
+        previous.delete(line);
         marker.className = "change-deleted";
         marker.dataset.sourceStart = String(line);
-        marker.title = "Deleted block";
-        article.insertBefore(marker, bySource[lo] ?? null);
+        if (marker.dataset.deleted !== text) {
+          marker.replaceChildren(...(text ? [removalMark(text)] : []));
+          if (text) marker.dataset.deleted = text;
+          else delete marker.dataset.deleted;
+        }
+        marker.title = text ? "" : "Deleted block";
+        if (marker.parentElement !== article || marker.nextElementSibling !== before) article.insertBefore(marker, before);
       }
+      for (const marker of previous.values()) marker.remove();
     }
     $("changes").hidden = (pane.view === "read" && !highlights.kind) || (!changed.length && !deleted.length && !highlights.changes.note);
     const count = changed.length + deleted.length;
     $("change-count").textContent = highlights.changes.note ?? `${count} ${count === 1 ? "change" : "changes"}`;
     $("change-count").title = highlights.kind === "head" ? "Since last commit" : "Since last seen";
-    pane.editor?.setChanges(highlights.changes);
+    pane.editor?.setChanges(details ?? { changed, deleted });
   }
 
   function refreshChanges(): Promise<void> {
@@ -506,6 +538,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           const state = await simplemd.changes(id, revision);
           if (disposed || owner !== pane || id !== pane.documentId || revision !== doc.revisionId || sequence !== changeSequence) continue;
           highlights = state;
+          wordLines = state.changes.words?.length ? currentText().replace(/^\uFEFF/, "").split(/\r\n|[\r\n]/) : [];
           changeIndex = -1;
           visibleRevision = revision;
           paintChanges();
@@ -927,7 +960,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     nameEl.textContent = doc.meta.name;
     root.dataset.view = pane.view;
     container.querySelector<HTMLElement>(".pane-toolbar")!.title = doc.meta.logicalPath ?? doc.meta.path ?? doc.meta.name;
-    readScroll.title = isReadOnly() ? "Read only" : "Read file";
+    readScroll.title = doc.readOnlyReason === FOLLOW_NOTICE ? FOLLOW_NOTICE : isReadOnly() ? "Read only" : "Read file";
+    root.toggleAttribute("data-following", doc.readOnlyReason === FOLLOW_NOTICE);
     const viewMode = pane.view === "read" ? "read" : pane.mode;
     simplemd.paneMode(pane.paneId, viewMode);
     modeMenu.hidden = !doc.hasDoc || isReadOnly();
@@ -1174,6 +1208,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     changeWork = undefined;
     changePending = false;
     highlights = { kind: null, generation: 0, changes: { changed: [], deleted: [] } };
+    wordLines = [];
     active = options.active();
     seenOnReturn = retained?.seenOnReturn;
     visibleRevision = undefined;
@@ -1242,7 +1277,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       ++doc.diskSeq;
     }
     hideBanner();
-    if (doc.readOnlyReason) showReadOnly(doc.readOnlyReason);
+    if (doc.readOnlyReason && doc.readOnlyReason !== FOLLOW_NOTICE) showReadOnly(doc.readOnlyReason);
     else if (doc.saveFailure) showSaveFailure();
     docEl.hidden = false;
     mountBlocks(previewEl, []);
@@ -1267,6 +1302,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       }
       restoreRenderedAnchor(docEl, readScroll, readAnchor);
     }
+    followTail = doc.readOnlyReason === FOLLOW_NOTICE && (!readAnchor || readAnchor.kind === "end");
     if (sourceEdit) {
       await showEdit(true, retained || !payload.blocks.length ? undefined : payload.blocks);
       if (disposed || pane !== owner || id !== pane.documentId) return;
@@ -1473,6 +1509,36 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     if (pane.view === "read") void renderRead(text, true);
     else if (pane.mode === "split" || isMdx()) void renderPreview();
     updateChrome();
+  }
+
+  function onFollow(update: FollowUpdate): void {
+    if (disposed || doc.readOnlyReason !== FOLLOW_NOTICE || update.revisionId < doc.revisionId) return;
+    const top = readScroll.scrollTop;
+    const tail = followTail = pane.mountedReadText === doc.readText ? atTail() : followTail;
+    const hold = !tail && !readRestoreAnchor && update.blocks ? holdReadingPosition(docEl, readScroll) : undefined;
+    const changed = update.text !== doc.readText;
+    doc.readOnlyReason = update.done ? undefined : FOLLOW_NOTICE;
+    doc.dirty = update.done && !!update.text;
+    if (changed) {
+      ++pane.readRenderSeq;
+      pane.readPending = null;
+      doc.readText = update.text;
+      changedText(update.text, update.revisionId);
+    }
+    if (update.blocks) {
+      mountBlocks(docEl, acceptRender({ blocks: update.blocks, title: doc.meta.name, mdx: update.mdx }, update.text));
+      pane.mountedReadText = update.text;
+      if (tail) readScroll.scrollTop = readScroll.scrollHeight;
+      else if (readRestoreAnchor) restoreRenderedAnchor(docEl, readScroll, readRestoreAnchor);
+      else if (!hold?.()) readScroll.scrollTop = top;
+      if (root.dataset.firstReadable === undefined && hasVisibleText(docEl, readScroll, true)) {
+        root.dataset.firstReadable = "";
+        simplemd.perfMarker(pane.documentId, "first-readable");
+        options.changed();
+      }
+      if (update.done) finishRead(pane.documentId);
+    } else if (update.done) mountBlocks(docEl, [], "patch");
+    if (update.done) updateChrome();
   }
 
   async function runEditorHistory(action: "undo" | "redo"): Promise<void> {
@@ -2249,7 +2315,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   function suspend(): DormantDocument {
     closeReadFootnote(); closeSplitFootnote();
     closeImageView?.(); closeImageView = undefined;
-    suspendedAnchor = visibleAnchor();
+    suspendedAnchor = doc.readOnlyReason === FOLLOW_NOTICE && atTail() ? { kind: "end" } : visibleAnchor();
     anchors[modeKey()] = suspendedAnchor;
     activeChanged(false);
     readerEvents?.abort();
@@ -2364,7 +2430,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         block?.scrollIntoView({ block: "start" });
       }
     },
-    load: onDoc, suspend, settings: applySettings, command: handleCommand, saved: onSaved, diskChanged: onDiskChanged,
+    load: onDoc, suspend, settings: applySettings, command: handleCommand, saved: onSaved, diskChanged: onDiskChanged, follow: onFollow,
     focus(showIndicator = true) {
       if (pane.view === "edit") pane.editor?.focus();
       else if (showIndicator) focusReader(readScroll);

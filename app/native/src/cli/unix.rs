@@ -267,6 +267,28 @@ fn await_connection(stream: &UnixStream, deadline: Instant) -> Result<(), Connec
     }
 }
 
+pub type Connection = UnixStream;
+
+pub fn follow_ready(stream: &Connection) -> Result<bool, String> {
+    let mut watched = libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: watched is one pollfd and the stream owns the descriptor.
+    match unsafe { libc::poll(&mut watched, 1, 0) } {
+        result if result >= 0 => Ok(result > 0),
+        _ => {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                Ok(false)
+            } else {
+                Err(error.to_string())
+            }
+        }
+    }
+}
+
 pub fn wait_forever(stream: &UnixStream) -> Result<(), String> {
     stream.set_read_timeout(None).map_err(|e| e.to_string())
 }

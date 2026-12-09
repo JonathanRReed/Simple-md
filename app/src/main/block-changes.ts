@@ -7,27 +7,69 @@ import { MAX_CHANGE_BYTES, CHANGE_SIZE_NOTE } from "../shared/change-highlights.
 import type { BlockChanges } from "../shared/change-highlights.js";
 import type { RenderedBlock } from "../shared/render-core.js";
 import { renderBlocks } from "./markdown.js";
+import { wordChanges } from "./word-changes.js";
 
 perfMark("block-changes-module-loaded");
 
 type SourceBlock = Pick<RenderedBlock, "sourceRange" | "fingerprint">;
 
-function fingerprints(text: string, blocks: SourceBlock[]): string[] {
-  const lines = text.replace(/^\uFEFF/, "").split(/\r\n|[\r\n]/);
-  return blocks.map(block => hash("sha256", lines.slice(...block.sourceRange).join("\n") + "\0" + (block.fingerprint ?? ""), "hex"));
-}
-
 export function diffSourceBlocks(before: string, old: SourceBlock[], after: string, current: SourceBlock[]): BlockChanges {
-  const anchors = [...anchorMatches(fingerprints(before, old), fingerprints(after, current)), { old: old.length, current: current.length }];
+  const oldLines = before.replace(/^\uFEFF/, "").split(/\r\n|[\r\n]/);
+  const lines = after.replace(/^\uFEFF/, "").split(/\r\n|[\r\n]/);
+  const source = (lines: string[], block: SourceBlock) => lines.slice(...block.sourceRange).join("\n");
+  const fingerprints = (lines: string[], blocks: SourceBlock[]) => blocks.map(block =>
+    hash("sha256", source(lines, block) + "\0" + (block.fingerprint ?? ""), "hex"));
+  const anchors = [...anchorMatches(fingerprints(oldLines, old), fingerprints(lines, current)), { old: old.length, current: current.length }];
   const result: BlockChanges = { changed: [], deleted: [] };
-  let previousOld = -1, previousCurrent = -1;
+  const budget = { remaining: 512_000 };
+  let wordMarks = 0;
+  let removedBudget = 32_768;
+  const retainRemoval = (line: number, text: string, block?: true) => {
+    if (!text.trim() || removedBudget < 32 || (result.removed?.length ?? 0) >= 96) return;
+    const limit = Math.min(4096, removedBudget - 1);
+    const excerpt = text.length > limit ? text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "") + "…" : text;
+    (result.removed ??= []).push({ line, text: excerpt, ...(block ? { block } : {}) });
+    removedBudget -= excerpt.length;
+  };
+  const compare = (previous: string, text: string) => wordMarks < 512 ? wordChanges(previous, text, budget) : undefined;
+  let a = 0, b = 0;
   for (const anchor of anchors) {
-    const removed = anchor.old - previousOld - 1;
-    const added = anchor.current - previousCurrent - 1;
-    for (let i = previousCurrent + 1; i < anchor.current; i++) result.changed.push(current[i]!.sourceRange);
-    if (removed > added) result.deleted.push(current[anchor.current]?.sourceRange[0] ?? current.at(-1)?.sourceRange[1] ?? 0);
-    previousOld = anchor.old;
-    previousCurrent = anchor.current;
+    let nextEdits: ReturnType<typeof compare>;
+    while (b < anchor.current) {
+      const next = current[b]!, range = next.sourceRange;
+      result.changed.push(range);
+      if (a < anchor.old) {
+        const previous = source(oldLines, old[a]!);
+        const text = source(lines, next);
+        let edits = nextEdits ?? compare(previous, text);
+        nextEdits = undefined;
+        if (!edits && anchor.current - b > anchor.old - a) {
+          nextEdits = compare(previous, source(lines, current[b + 1]!));
+          if (nextEdits) { b++; continue; }
+        }
+        if (!edits && anchor.old - a > anchor.current - b) {
+          edits = compare(source(oldLines, old[a + 1]!), text);
+          if (edits) {
+            result.deleted.push(range[0]);
+            retainRemoval(range[0], previous, true);
+            a++;
+          }
+        }
+        if (edits) {
+          (result.words ??= []).push({ range, edits });
+          wordMarks += edits.length;
+        } else if (previous !== text) retainRemoval(range[0], previous);
+        a++;
+      }
+      b++;
+    }
+    if (a < anchor.old) {
+      const line = current[anchor.current]?.sourceRange[0] ?? current.at(-1)?.sourceRange[1] ?? 0;
+      result.deleted.push(line);
+      if (removedBudget >= 32) retainRemoval(line, oldLines.slice(old[a]!.sourceRange[0], old[anchor.old - 1]!.sourceRange[1]).join("\n"), true);
+    }
+    a = anchor.old + 1;
+    b = anchor.current + 1;
   }
   return result;
 }

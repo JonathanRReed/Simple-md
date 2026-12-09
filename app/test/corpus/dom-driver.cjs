@@ -15,10 +15,10 @@ app.whenReady().then(async () => {
   const window = new BrowserWindow({ show: false, focusable: false, ...(options.screenshot ? { width: options.screenshot.width, height: options.screenshot.height } : {}), webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, offscreen: true } });
   window.webContents.on("console-message", (event) => console.error(event.message, event.lineNumber, event.sourceId));
   await window.loadURL("about:blank");
-  if (options.media?.length) {
-    window.webContents.debugger.attach("1.3");
-    await window.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: options.media });
-  }
+  const devtools = window.webContents.debugger;
+  if (options.focus || options.media?.length) devtools.attach("1.3");
+  if (options.focus) await devtools.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+  if (options.media?.length) await devtools.sendCommand("Emulation.setEmulatedMedia", { features: options.media });
   const [input, bundle, output] = process.argv.slice(-3);
   const loadError = await window.webContents.executeJavaScript(`try { ${readFileSync(bundle, "utf8")}
  null; } catch (error) { String(error.stack); }`);

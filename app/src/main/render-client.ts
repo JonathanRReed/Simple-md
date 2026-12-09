@@ -69,6 +69,12 @@ export class RenderClient {
     return response.value;
   }
 
+  async renderFollowBlocks(text: string, mdx: boolean): Promise<RenderedBlocks> {
+    const response = await this.request({ kind: "follow-blocks", text, mdx });
+    if (response?.kind !== "blocks") throw new Error("Invalid follow render response");
+    return response.value;
+  }
+
   /**
    * `complete` receives the final highlighted blocks once the stream runs to its end. It is
    * never called for a stream that was replaced or released, or for a document that streams
@@ -318,6 +324,7 @@ export class RenderClient {
 
 const client = new RenderClient();
 export const renderBlocks = (text: string, filePath: string | null, mdx?: boolean, refreshUrls?: boolean) => client.renderBlocks(text, filePath, mdx, refreshUrls);
+export const renderFollowBlocks = (text: string, mdx: boolean) => client.renderFollowBlocks(text, mdx);
 export const renderFragment = (text: string, baseDir: string | undefined) => client.renderFragment(text, baseDir);
 export const disposeRenderer = (): Promise<void> => client.dispose();
 export const releaseRender = (filePath: string | null): void => { void client.release(filePath).catch(() => {}); };

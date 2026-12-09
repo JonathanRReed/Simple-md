@@ -75,6 +75,20 @@ describe("persistent Node render worker", () => {
     `);
   });
 
+  test("a file render does not replace unchanged blocks in an ongoing stdin stream", async () => {
+    await nodeCheck(`
+      const client = new RenderClient();
+      try {
+        await client.renderFollowBlocks('', false);
+        const text = '# Follow this plan\\n\\nFirst step.\\n\\n';
+        const before = await client.renderFollowBlocks(text, false);
+        await client.renderBlocks('# An open file', '/tmp/open-file.md');
+        const after = await client.renderFollowBlocks(text + 'Second step.', false);
+        assert.deepEqual(after.blocks.slice(0, before.blocks.length), before.blocks);
+      } finally { await client.dispose(); }
+    `);
+  });
+
   test("renders full documents and fragments without blocking the parent event loop", async () => {
     await nodeCheck(`
       const client = new RenderClient();

@@ -8,7 +8,7 @@ import { DocumentWaiters, FRAME_CAP, STDIN_CAP, FrameReader, frame, parseCliRequ
 import { cliRuntime, cliSocketEndpoint, prepareCliRuntime } from "../src/main/cli-runtime";
 import { startCliServer, startOptionalCliServer } from "../src/main/cli-server";
 import { DocumentRegistry } from "../src/main/document-registry";
-import { makeRevisionId } from "../src/shared/types";
+import { makeDocumentId, makeRevisionId } from "../src/shared/types";
 const secret = "a".repeat(64);
 const request = { version: 1, id: "test-1", secret, command: "open", path: path.resolve("note.md"), wait: true };
 
@@ -252,6 +252,32 @@ test.skipIf(process.platform === "win32")("CLI rejects socket paths longer than 
   expect(result.exitCode).toBe(1);
   expect(result.stderr.toString()).toContain(`socket path must use at most ${limit} bytes`);
 }, 180_000);
+
+test("native follow sends UTF-8 before EOF and exits when the app closes an idle stream", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "smd-native-follow-")), runtime = cliRuntime(root);
+  const binary = await testCli();
+  const waiters = new DocumentWaiters();
+  const started = Promise.withResolvers<void>(), finished = Promise.withResolvers<string>();
+  const server = await startCliServer({ binary, profile: root, dispatch: async (request, _, close, _signal, input) => {
+    expect(request.command).toBe("follow");
+    input?.subscribe(async (text, done) => { if (done) finished.resolve(text); else if (text.includes("🐈")) started.resolve(); });
+    return waiters.add(makeDocumentId(1), close);
+  } });
+  const child = spawn(binary, ["--follow", "-"], { env: { ...process.env, SMD_CLI_RUNTIME: runtime }, stdio: "pipe" });
+  const exited = new Promise<number | null>(resolve => child.once("close", resolve));
+  try {
+    child.stdin.write("# Café ");
+    const cat = Buffer.from("🐈\r\n");
+    child.stdin.write(cat.subarray(0, 2));
+    child.stdin.write(cat.subarray(2));
+    await started.promise;
+    expect(child.exitCode).toBeNull();
+    waiters.closeAll();
+    await server.drain();
+    expect(await exited).toBe(0);
+    expect(await finished.promise).toBe("# Café 🐈\r\n");
+  } finally { child.kill(); server.close(); fs.rmSync(runtime, { recursive: true, force: true }); fs.rmSync(root, { recursive: true, force: true }); }
+}, 30_000);
 
 test.skipIf(process.platform === "win32")("startup includes a slow launcher and invalid state never launches the app", async () => {
   const binary = await testCli();

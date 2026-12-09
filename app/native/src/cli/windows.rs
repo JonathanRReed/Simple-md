@@ -1,5 +1,5 @@
 use super::deadline::AcceptanceDeadline;
-use super::{FRAME_CAP, STDIN_CAP, read_frame, secret_matches, write_frame};
+use super::{FOLLOW_CHUNK_CAP, FRAME_CAP, STDIN_CAP, read_frame, secret_matches, write_frame};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -14,7 +14,7 @@ use std::{
     ptr::{null, null_mut},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -341,6 +341,28 @@ pub fn wait_forever(stream: &Connection) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub fn follow_ready(stream: &Connection) -> Result<bool, String> {
+    Ok(peek(&stream.file, &mut [])?.0 != 0)
+}
+
+fn peek(file: &File, header: &mut [u8]) -> Result<(u32, u32), String> {
+    let (mut available, mut read) = (0, 0);
+    if unsafe {
+        PeekNamedPipe(
+            file.as_raw_handle(),
+            header.as_mut_ptr().cast(),
+            header.len() as u32,
+            &mut read,
+            &mut available,
+            null_mut(),
+        )
+    } == 0
+    {
+        return Err(error());
+    }
+    Ok((available, read))
+}
 pub fn interrupt_handler() {
     unsafe extern "system" fn interrupted(code: u32) -> i32 {
         if code == CTRL_C_EVENT || code == CTRL_BREAK_EVENT {
@@ -358,6 +380,11 @@ fn emit(value: Value) {
     let _ = out.write_all(b"\n");
     let _ = out.flush();
 }
+
+struct BrokerClient {
+    file: File,
+    can_receive: Arc<AtomicBool>,
+}
 // The primary Electron process owns this child and validates all requests. The
 // broker exists because Node's pipe listener cannot specify a current-user DACL.
 pub fn broker() -> Result<(), String> {
@@ -367,7 +394,7 @@ pub fn broker() -> Result<(), String> {
         .as_str()
         .ok_or("Missing secret")?
         .to_owned();
-    let clients: Arc<Mutex<HashMap<u64, File>>> = Arc::new(Mutex::new(HashMap::new()));
+    let clients: Arc<Mutex<HashMap<u64, BrokerClient>>> = Arc::new(Mutex::new(HashMap::new()));
     let writers = clients.clone();
     thread::spawn(move || {
         for line in io::stdin().lock().lines() {
@@ -382,16 +409,20 @@ pub fn broker() -> Result<(), String> {
             let Some(id) = value["connection"].as_u64() else {
                 break;
             };
-            if let Some(file) = writers.lock().unwrap().get_mut(&id) {
+            let response = &value["response"];
+            if let Some(client) = writers.lock().unwrap().get_mut(&id) {
+                if matches!(response["status"].as_str(), Some("accepted" | "received")) {
+                    client.can_receive.store(true, Ordering::Release);
+                }
                 let _ = write_frame(
-                    file,
+                    &mut client.file,
                     &serde_json::to_vec(&value["response"]).unwrap_or_default(),
                     FRAME_CAP,
                 );
                 if value["response"]["status"] == "closed" {
                     // Wait until the client consumes its completion before the parent stops us.
                     unsafe {
-                        FlushFileBuffers(file.as_raw_handle());
+                        FlushFileBuffers(client.file.as_raw_handle());
                     }
                 }
             }
@@ -507,31 +538,44 @@ pub fn broker() -> Result<(), String> {
                         text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
                     }
                 }
-                clients
-                    .lock()
-                    .unwrap()
-                    .insert(id, file.try_clone().map_err(|e| e.to_string())?);
+                let follow = request["command"] == "follow";
+                let can_receive = Arc::new(AtomicBool::new(false));
+                clients.lock().unwrap().insert(
+                    id,
+                    BrokerClient {
+                        file: file.try_clone().map_err(|e| e.to_string())?,
+                        can_receive: can_receive.clone(),
+                    },
+                );
                 emit(json!({"connection":id,"request":request,"stdin":text}));
                 finished.store(1, Ordering::SeqCst);
                 // A pending synchronous read also blocks replies on the cloned handle.
                 // Probe disconnects without leaving a read pending between messages.
-                loop {
-                    let mut available = 0;
-                    if unsafe {
-                        PeekNamedPipe(
-                            file.as_raw_handle(),
-                            null_mut(),
-                            0,
-                            null_mut(),
-                            &mut available,
-                            null_mut(),
-                        )
-                    } == 0
-                        || available != 0
-                    {
+                let mut header = [0; 4];
+                while let Ok((available, read)) = peek(&file, &mut header) {
+                    if !follow && available != 0 {
                         break;
                     }
-                    thread::sleep(Duration::from_millis(50));
+                    if follow && read == 4 && can_receive.load(Ordering::Acquire) {
+                        let length = u32::from_be_bytes(header);
+                        if length == 0 || length > FOLLOW_CHUNK_CAP as u32 {
+                            return Err("Invalid follow frame length".into());
+                        }
+                        if available >= length + 4 {
+                            // Acknowledge one whole chunk before forwarding another to Electron.
+                            can_receive.store(false, Ordering::Release);
+                            let bytes = read_frame(&mut file, FOLLOW_CHUNK_CAP)
+                                .map_err(|e| e.to_string())?;
+                            let chunk = if bytes == [0] {
+                                None
+                            } else {
+                                Some(String::from_utf8(bytes).map_err(|e| e.to_string())?)
+                            };
+                            emit(json!({"connection":id,"chunk":chunk}));
+                            continue;
+                        }
+                    }
+                    thread::sleep(Duration::from_millis(if follow { 8 } else { 50 }));
                 }
                 Ok(())
             })();

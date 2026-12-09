@@ -6,7 +6,7 @@ import { tabRows } from "../shared/tab-presentation.js";
 import { createTabBar } from "./tab-bar.js";
 import { createWindowChrome } from "./window-chrome.js";
 import type { TabLayoutState } from "../shared/tab-layout.js";
-import { DEFAULT_SETTINGS, type DiskChange, type DocPayload, type DocumentId, type PaneId, type Settings } from "../shared/types.js";
+import { DEFAULT_SETTINGS, FOLLOW_NOTICE, type DiskChange, type DocPayload, type DocumentId, type PaneId, type Settings } from "../shared/types.js";
 import { bridge } from "./api.js";
 import { createPane, noticeSaveMetadata, type DormantDocument, type PaneController } from "./pane.js";
 import { applyDocumentStyle } from "./document-style.js";
@@ -136,6 +136,12 @@ function wake(id: DocumentId): void {
     const entry = slot && panes.get(slot.paneId);
     if (payload.path !== tab.payload.path) {
       // Save As changed the path while wake was rendering the old one.
+      if (entry) wake(id);
+      return;
+    }
+    if (tab.payload !== requested && (requested?.readOnlyReason === FOLLOW_NOTICE || payload.readOnlyReason === FOLLOW_NOTICE) &&
+        (tab.payload.revisionId > payload.revisionId ||
+          payload.readOnlyReason === FOLLOW_NOTICE && tab.payload.readOnlyReason !== FOLLOW_NOTICE)) {
       if (entry) wake(id);
       return;
     }
@@ -383,6 +389,21 @@ async function boot(): Promise<void> {
         }
       }
     }
+  });
+  api.onFollow?.((id, update) => {
+    const tab = documents.get(id);
+    if (!tab || update.revisionId < tab.payload.revisionId) return;
+    const mounted = [...panes.values()].find(p => p.controller.documentId === id);
+    const readOnlyReason = update.done ? undefined : FOLLOW_NOTICE;
+    const dirty = update.done && !!update.text;
+    tab.payload = { ...tab.payload, readOnlyReason, dirty, savedText: "", text: update.text, revisionId: update.revisionId,
+      blocks: tab.retained || mounted ? [] : update.blocks ?? tab.payload.blocks, mdx: update.mdx ?? tab.payload.mdx };
+    if (mounted) mounted.controller.follow(update);
+    else if (tab.retained) {
+      const state = tab.retained.state;
+      Object.assign(state, { readOnlyReason, dirty, readText: update.text, revisionId: update.revisionId, lastGoodBlocks: null });
+    }
+    if (update.done) syncChrome();
   });
   api.onTransition(busy => { windowTransition = busy; for (const pane of panes.values()) pane.controller.transition(busy); });
   let quicklyLoading = false;
