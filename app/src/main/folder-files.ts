@@ -3,7 +3,7 @@ import path from "node:path";
 import { compareFileNames, locateFile, type FolderListing } from "../shared/folder-files.js";
 import { markdownPath } from "../shared/open-quickly.js";
 
-export const FOLDER_LIMITS = { entries: 20_000, files: 300, deadline: 2000, stalled: 2 };
+export const FOLDER_LIMITS = { entries: 20_000, files: 300, deadline: 2000, reads: 2 };
 
 type ReadNames = (folder: string) => Promise<string[] | null>;
 
@@ -20,9 +20,8 @@ const readNames: ReadNames = async folder => {
 };
 
 // A read of an unreachable volume can hold a file system thread for good, and saves need those threads.
-// So a folder is never read twice at once, and after two hung reads no new one starts.
+// So a folder is never read twice at once, and no more than two folders are read at a time.
 const reading = new Map<string, Promise<string[] | null>>();
-const stalled = new Set<string>();
 
 /**
  * The Markdown files in the folder of `file`, in Finder order.
@@ -32,15 +31,15 @@ export async function listFolderFiles(file: string, { read = readNames, deadline
   const folder = path.dirname(file);
   let pending = reading.get(folder);
   if (!pending) {
-    if (stalled.size >= FOLDER_LIMITS.stalled) return null;
+    if (reading.size >= FOLDER_LIMITS.reads) return null;
     pending = read(folder)
       .catch((error: NodeJS.ErrnoException) => error.code === "ENOENT" || error.code === "ENOTDIR" ? [] : null)
-      .finally(() => { reading.delete(folder); stalled.delete(folder); });
+      .finally(() => reading.delete(folder));
     reading.set(folder, pending);
   }
   let timer: NodeJS.Timeout | undefined;
   const names = await Promise.race([pending, new Promise<null>(resolve => {
-    timer = setTimeout(() => { stalled.add(folder); resolve(null); }, deadline);
+    timer = setTimeout(() => resolve(null), deadline);
   })]);
   clearTimeout(timer);
   if (!names) return null;

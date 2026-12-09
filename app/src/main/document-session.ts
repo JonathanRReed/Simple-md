@@ -8,7 +8,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { makeRevisionId, type DiskChange, type DocumentId, type OpenIntent, type RevisionId, type SaveResult } from "../shared/types.js";
 import { DocumentQueue } from "./lifecycle.js";
-import { ENCODING_NOTICE, MAX_DOCUMENT_BYTES, FileChangedDuringReadError, FileConflictError, documentPermissions, fileSignature, needsFilePolling, readDocument, readDiskText, unchangedSince, watchDocument, writeAtomic, type DocumentWatcher, foldName } from "./files.js";
+import { ENCODING_NOTICE, MAX_DOCUMENT_BYTES, FileChangedDuringReadError, FileConflictError, documentPermissions, fileSignature, needsFilePolling, readDocument, readDiskText, unchangedSince, watchDocument, writeAtomic, type DocumentWatcher } from "./files.js";
 
 const missing = (error: unknown): boolean => error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR"].includes(String(error.code));
 const exists = (file: string): Promise<boolean> => fs.promises.stat(file).then(() => true, () => false);
@@ -352,7 +352,7 @@ export class DocumentSession {
           renamed: candidate => {
             // Hidden names are a save's temporary files, and the note's own name is a save landing. Neither changes the list.
             const name = candidate === undefined ? undefined : path.basename(candidate);
-            if (name === undefined || !name.startsWith(".") && ![file, alias].some(own => own && foldName(path.basename(own)) === foldName(name))) this.onFolderChanged?.();
+            if (name === undefined || !name.startsWith(".") && ![file, alias].some(own => own && path.basename(own).normalize("NFC") === name.normalize("NFC"))) this.onFolderChanged?.();
             if (alias) return;
             if (renames.size >= 128) renames.delete(renames.values().next().value!);
             renames.add(candidate);

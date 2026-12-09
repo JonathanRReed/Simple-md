@@ -57,6 +57,15 @@ test("next and previous wrap, and start from where an unlisted file would be", (
   expect(stepFile({ ...listing, more: 5 }, "c.md", 1)).toBeUndefined();
 });
 
+test("no more than two folders are read at once, however quickly they are asked for", async () => {
+  const finishes: ((names: string[]) => void)[] = [];
+  const slow = { read: () => new Promise<string[]>(resolve => { finishes.push(resolve); }), deadline: 1000 };
+  const all = ["one", "two", "three"].map(name => listFolderFiles(`/burst/${name}/a.md`, slow));
+  expect(finishes).toHaveLength(2);
+  for (const finish of finishes) finish(["a.md"]);
+  expect((await Promise.all(all)).map(names)).toEqual([["a.md"], ["a.md"], undefined]);
+});
+
 test("an unreachable folder gives up, is not read again while it hangs, and cannot take every thread", async () => {
   let reads = 0;
   const hung: (() => void)[] = [];
@@ -96,11 +105,13 @@ test("a document's watcher reports files added and removed beside it, but not hi
   try {
     doc.watch(() => {}, (_file, _changed, _delay, options) => { renamed = options?.renamed; return { close() {}, follow() {} }; });
     renamed!(path.join(dir, ".a.md.1234.tmp"));
-    renamed!(path.join(dir, "A.md"));
+    renamed!(path.join(dir, "a.md"));
     expect(changes).toBe(0);
+    // On a case-sensitive volume this is another file.
+    renamed!(path.join(dir, "A.md"));
     renamed!(path.join(dir, "b.md"));
     renamed!(undefined);
-    expect(changes).toBe(2);
+    expect(changes).toBe(3);
     await doc.checked();
     // And the real watcher sends those events.
     doc.watch(() => {}, watchDocument);
