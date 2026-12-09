@@ -41,6 +41,7 @@ export function createUpdater(enabled: () => boolean, beforeInstall: () => Promi
   let state: UpdateState = { kind: "idle" };
   const setState = (next: UpdateState) => { state = next; changed(); };
   let cancelStaging: (() => void) | undefined;
+  let installingOnQuit = false;
   let updater: typeof import("electron-updater")["autoUpdater"] | undefined;
   const notice = (message: string) => dialog.showMessageBox({ type: "info", message, buttons: ["OK"] });
   const installation = new UpdateInstall({ settle: beforeInstall, release, failed(error) {
@@ -48,6 +49,8 @@ export function createUpdater(enabled: () => boolean, beforeInstall: () => Promi
     nativeUpdater.removeListener("before-quit-for-update", nativeQuit);
     setState({ kind: "error", message: "Install Failed" });
     console.error("simplemd: update install failed", error);
+    // The user asked to quit. The next pass skips the failed update and quits normally.
+    if (installingOnQuit) { app.quit(); return; }
     void notice("Couldn’t install the update. Try again, or download it from GitHub Releases.");
   } });
   const nativeQuit = () => { void beginQuit().then(() => app.exit(0), error => installation.failed(error)); };
@@ -83,6 +86,7 @@ export function createUpdater(enabled: () => boolean, beforeInstall: () => Promi
         const { default: module } = await import("electron-updater");
         updater = module.autoUpdater;
         updater.autoDownload = false;
+        // SimpleMD settles unsaved edits before either installer can take over quit.
         updater.autoInstallOnAppQuit = false;
         updater.allowPrerelease = false;
         updater.allowDowngrade = false;
@@ -100,41 +104,50 @@ export function createUpdater(enabled: () => boolean, beforeInstall: () => Promi
       setState({ kind: "checking" });
       const result = await updater.checkForUpdates();
       clearTimeout(slow);
-      if (result?.isUpdateAvailable && (manual || enabled()) && !stopped) {
+      if (stopped || installation.active) return;
+      if (result?.isUpdateAvailable && (manual || enabled())) {
+        downloaded = false;
         setState({ kind: "downloading" });
         if (manual) progress("Downloading the update…");
         await updater.downloadUpdate();
       }
-      if (stopped) return;
+      if (stopped || installation.active) return;
       setState({ kind: downloaded ? "ready" : "current" });
       // Failed checks and failed downloads do not consume the daily allowance.
       lastCheck = Date.now();
       fs.writeFileSync(stateFile, JSON.stringify(lastCheck), { mode: 0o600 });
-      // Windows keeps the item under Help.
-      const menu = process.platform === "darwin" ? "app" : "Help";
       if (manual && downloaded) {
-        const { response } = await dialog.showMessageBox({ type: "info", message: "The update is ready.", detail: `Restart now, or choose Restart to Install Update from the ${menu} menu later.`, buttons: ["Restart Now", "Later"], defaultId: 1, cancelId: 1 });
+        const { response } = await dialog.showMessageBox({ type: "info", message: "The update is ready.", detail: "Restart now, or let SimpleMD install the update when you quit.", buttons: ["Restart Now", "Later"], defaultId: 1, cancelId: 1 });
         restartNow = response === 0;
       } else if (manual) await notice("SimpleMD is up to date.");
-      else if (downloaded && !announced) progress(`An update is ready. Restart from the ${menu} menu to install it.`);
+      else if (downloaded && !announced) progress("An update will install when you quit SimpleMD.");
       announced ||= downloaded;
     } catch (error) {
-      setState({ kind: "error", message: "Check Failed" });
       console.error("simplemd: update check failed", error);
-      if (manual && !stopped) await notice(OFFLINE.test(String(error)) ? "You appear to be offline. Connect, then check again." : "Couldn’t check for updates. Try again later.");
+      if (!stopped && !installation.active) {
+        setState({ kind: "error", message: "Check Failed" });
+        if (manual) await notice(OFFLINE.test(String(error)) ? "You appear to be offline. Connect, then check again." : "Couldn’t check for updates. Try again later.");
+      }
     } finally { clearTimeout(slow); busy = false; }
-    if (restartNow) await restart();
+    if (restartNow) await installUpdate(true);
   }
-  async function restart(): Promise<void> {
-    if (installation.active || !updater) return;
+  async function installUpdate(relaunch: boolean): Promise<void> {
+    if (!downloaded || !updater || stopped || installation.active) return;
     const installer = updater;
+    installingOnQuit = !relaunch;
     setState({ kind: "installing" });
     await installation.start(async () => {
+      const install = () => {
+        // MacUpdater uses this flag to choose native restart or ordinary quit. NSIS
+        // uses the arguments for a silent install, and the flag for an explicit restart.
+        installer.autoRunAppAfterInstall = relaunch;
+        installer.quitAndInstall(!relaunch, relaunch);
+      };
       if (process.platform === "darwin") {
         await stageMacUpdate();
-        await installMacUpdate({ cleanup: beginQuit, install: () => installer.quitAndInstall(false, true), exit: () => app.exit(0) });
+        await installMacUpdate({ cleanup: beginQuit, install, exit: () => app.exit(0) });
       }
-      else { nativeUpdater.once("before-quit-for-update", nativeQuit); installer.quitAndInstall(false, true); }
+      else { nativeUpdater.once("before-quit-for-update", nativeQuit); install(); }
     });
     if (!installation.active && state.kind === "installing") setState({ kind: "ready" });
   }
@@ -164,7 +177,12 @@ export function createUpdater(enabled: () => boolean, beforeInstall: () => Promi
       if (!downloaded || !updater) { await notice("No update is ready. Choose Check for Updates first."); return; }
       const { response } = await dialog.showMessageBox({ type: "question", message: "Restart SimpleMD to install the update?", buttons: ["Cancel", "Restart"], defaultId: 0, cancelId: 0 });
       if (response !== 1) return;
-      await restart();
+      await installUpdate(true);
+    },
+    installOnQuit(): boolean {
+      if (!downloaded || stopped || state.kind === "error" && state.message === "Install Failed") return false;
+      void installUpdate(false);
+      return true;
     },
     stop() { stopped = true; cancelStaging?.(); nativeUpdater.removeListener("before-quit-for-update", nativeQuit); clearInterval(timer); },
   };

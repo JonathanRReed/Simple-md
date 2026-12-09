@@ -224,6 +224,106 @@ test("config writes preserve symlinks and update their real targets", () => {
     expect(fs.statSync(target).mode & 0o777).toBe(mode);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+test("old typography values migrate once without changing other bytes or replacing a symlink", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-config-type-"));
+  try {
+    const target = path.join(dir, "dotfiles-config"), file = path.join(dir, "config");
+    const receipt = path.join(dir, "profile", "type-defaults-v040");
+    const source = "\uFEFF# café\r\n\tcontent-width  =  66 \t# reading\r\nwriting-font-family = \"system-ui\"\nwriting-font-size = 18\r\nwriting-font-size = 17\r\nwriting-line-height = 1.650\ncode-content-width = 100\r\nwriting-content-width = 66";
+    const expected = "\uFEFF# café\r\n\tcontent-width  =  58 \t# reading\r\nwriting-font-family = Charter\nwriting-font-size = 18\r\nwriting-font-size = 19\r\nwriting-line-height = 1.68\ncode-content-width = 100\r\nwriting-content-width = 58";
+    fs.writeFileSync(target, source, { mode: 0o640 });
+    fs.symlinkSync(target, file, "file");
+    const open = () => new ConfigStore(file, configDefaults, () => {}, receipt);
+    const first = open();
+    expect(first.typeDefaultsMigrated).toBe(true);
+    expect(first.document.settings.writingFontSize).toBe(19);
+    expect(fs.readFileSync(target, "utf8")).toBe(expected);
+    expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
+    if (process.platform !== "win32") expect(fs.statSync(target).mode & 0o777).toBe(0o640);
+    first.set({ writingFontSize: 17 });
+    const second = open();
+    expect(second.typeDefaultsMigrated).toBe(false);
+    expect(second.document.settings.writingFontSize).toBe(17);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a fresh config uses its initial settings and never migrates later edits", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-config-fresh-"));
+  try {
+    const file = path.join(dir, "config"), receipt = path.join(dir, "type-defaults-v040");
+    const open = () => new ConfigStore(file, configDefaults, () => {}, receipt);
+    const first = open();
+    expect(first.typeDefaultsMigrated).toBe(false);
+    expect(first.document.settings).toEqual(configDefaults);
+    first.set({ contentWidth: 66 });
+    const second = open();
+    expect(second.typeDefaultsMigrated).toBe(false);
+    expect(second.document.settings.contentWidth).toBe(66);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a config kept without its profile is never migrated", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-config-type-copied-"));
+  try {
+    const file = path.join(dir, "config"), receipt = path.join(dir, "type-defaults-v040");
+    fs.writeFileSync(file, "writing-font-size = 17\n");
+    expect(new ConfigStore(file, configDefaults, () => {}, receipt, false).typeDefaultsMigrated).toBe(false);
+    expect(new ConfigStore(file, configDefaults, () => {}, receipt).typeDefaultsMigrated).toBe(false);
+    expect(fs.readFileSync(file, "utf8")).toBe("writing-font-size = 17\n");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("an interrupted config replacement retries only while the original is untouched", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-config-type-interrupted-"));
+  try {
+    for (const edited of [false, true]) {
+      const file = path.join(fs.realpathSync(dir), `config-${edited}`), receipt = `${file}.receipt`;
+      const original = "content-width = 66\n";
+      fs.writeFileSync(file, original);
+      const open = () => new ConfigStore(file, configDefaults, () => {}, receipt);
+      const rename = fs.renameSync;
+      const interrupted = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        if (to === file) throw new Error("Replacement interrupted");
+        rename(from, to);
+      });
+      try { expect(open().typeDefaultsMigrated).toBe(false); }
+      finally { interrupted.mockRestore(); }
+      expect(fs.readFileSync(file, "utf8")).toBe(original);
+      expect(fs.existsSync(receipt)).toBe(true);
+      if (edited) fs.appendFileSync(file, "# Edited after the interruption\n");
+      expect(open().typeDefaultsMigrated).toBe(!edited);
+      expect(open().document.settings.contentWidth).toBe(edited ? 66 : 58);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+for (const failure of ["parse error", "invalid UTF-8", "oversized", "read-only", "unwritable receipt"]) {
+  test(`typography migration leaves the config intact after a ${failure}`, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-config-type-failure-"));
+    try {
+      const file = path.join(dir, "config"), profile = path.join(dir, "profile"), receipt = path.join(profile, "type-defaults-v040");
+      const valid = "content-width = 66\r\n";
+      let original = Buffer.from(valid);
+      if (failure === "parse error") original = Buffer.from(`${valid}writing-font-size = oops`);
+      if (failure === "invalid UTF-8") original = Buffer.concat([original, Buffer.from([35, 255])]);
+      if (failure === "oversized") original = Buffer.concat([original, Buffer.alloc(1_000_000, 35)]);
+      fs.writeFileSync(file, original);
+      if (failure === "read-only") fs.chmodSync(file, 0o444);
+      if (failure === "unwritable receipt") fs.writeFileSync(profile, "");
+      const open = () => new ConfigStore(file, configDefaults, () => {}, receipt);
+      expect(open().typeDefaultsMigrated).toBe(false);
+      expect(fs.readFileSync(file)).toEqual(original);
+      if (failure === "read-only") fs.chmodSync(file, 0o600);
+      if (failure === "unwritable receipt") fs.unlinkSync(profile);
+      // Once skipped, a later edit is the user's choice. Nothing was recorded if the receipt could not be.
+      const retried = failure === "unwritable receipt";
+      fs.writeFileSync(file, valid);
+      expect(open().typeDefaultsMigrated).toBe(retried);
+      expect(fs.readFileSync(file, "utf8")).toBe(retried ? "content-width = 58\r\n" : valid);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+}
+
 test("config rejects oversized files without parsing them", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-config-large-"));
   try {
