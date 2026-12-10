@@ -34,7 +34,7 @@ To uninstall on macOS, quit SimpleMD and move it from Applications to Trash. Rem
 
 ## Develop
 
-Use the pinned Bun 1.4.4, Node.js 24, and a native Rust toolchain with edition 2024 support. Windows native builds also need the MSVC C++ build tools. Linux needs a graphical desktop and Electron's system libraries to run the app.
+Use the pinned Bun 1.4.5, Node.js 24, and a native Rust toolchain with edition 2024 support. Windows native builds also need the MSVC C++ build tools. Linux needs a graphical desktop and Electron's system libraries to run the app.
 
 From the repository root:
 

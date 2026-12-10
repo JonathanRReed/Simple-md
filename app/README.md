@@ -150,7 +150,7 @@ Windows saves preserve document bytes but do not explicitly preserve NTFS ACLs, 
 
 ## Develop and check
 
-Use the pinned Bun 1.4.4, Node.js 24, and native Rust with edition 2024 support. Use the MSVC Rust toolchain and C++ build tools on Windows. Use a glibc Linux build host for Linux artifacts. The host-checking scripts reject mismatched Bun and Rust architectures, musl targets, cross-compilation, and universal macOS packages.
+Use the pinned Bun 1.4.5, Node.js 24, and native Rust with edition 2024 support. Use the MSVC Rust toolchain and C++ build tools on Windows. Use a glibc Linux build host for Linux artifacts. The host-checking scripts reject mismatched Bun and Rust architectures, musl targets, cross-compilation, and universal macOS packages.
 
 Run these inside `app/`, or use the same commands through the root package scripts:
 
@@ -245,7 +245,7 @@ bun run test:asar /absolute/path/to/app.asar
 
 This launches a temporary Electron harness with an isolated profile, without starting SimpleMD's login integration. It checks that the bootstrap, main bundle, worker, and shared chunks match the current `dist`, remain packed, and render highlighted TypeScript and Python fences through the worker protocol. It retains the archive hash, runtime result, HTML, and logs in the reported temporary directory. This checks Electron's ASAR worker loader. It does not launch the packaged app's normal UI or establish trust, permissions, or installed behavior.
 
-The [desktop workflow](../.github/workflows/desktop.yml) installs locked dependencies, runs TypeScript, Bun and Rust checks, and verifies the render worker in the unsigned packages. Native runners cover macOS arm64, Windows x64 and Linux x64. The Windows job reuses one NSIS installer for install and uninstall verification. Build and test jobs pin Bun 1.4.4 and Rust 1.98.0. The lint command requires the pinned canary build. Run `npm exec --yes --package=bun@1.4.5-canary.20261205.1 -- bun run lint` for the same check CI runs. With stable Bun, `bun run lint` prints this requirement and exits. The macOS runner labels follow the [GitHub runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+The [desktop workflow](../.github/workflows/desktop.yml) installs locked dependencies, runs TypeScript, Bun and Rust checks, and verifies the render worker in the unsigned packages. Native runners cover macOS arm64, Windows x64 and Linux x64. The Windows job reuses one NSIS installer for install and uninstall verification. Build and test jobs pin Bun 1.4.5 and Rust 1.98.0. The lint command requires the pinned canary build. Run `npm exec --yes --package=bun@1.4.5-canary.20261205.1 -- bun run lint` for the same check CI runs. With stable Bun, `bun run lint` prints this requirement and exits. The macOS runner labels follow the [GitHub runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 
 Artifacts remain workflow attachments for seven days. The workflow has read-only repository permissions and no release job. The ordinary desktop jobs do not run the graphical smoke script, benchmarks or installer checks. A separate Windows preview job installs and uninstalls its NSIS artifact and checks per-user preview registration. These hosted checks do not replace owner checks on Windows hardware. Windows arm64 and Linux arm64 are accepted by the host-only script but are outside this CI matrix.
 
