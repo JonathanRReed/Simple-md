@@ -46,7 +46,7 @@ jobs:
           node-version: "24"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: "1.4.4"
+          bun-version: "1.4.5"
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: ${{ env.RUST_VERSION }}
@@ -64,7 +64,7 @@ jobs:
             ~/.cargo/git/db
             app/native/target
             app/native/windows-preview/target
-          key: desktop-${{ runner.os }}-${{ runner.arch }}-bun1.4.4-rust${{ env.RUST_VERSION }}-${{ hashFiles('app/bun.lock', 'app/native/**/Cargo.lock') }}
+          key: desktop-${{ runner.os }}-${{ runner.arch }}-bun1.4.5-rust${{ env.RUST_VERSION }}-${{ hashFiles('app/bun.lock', 'app/native/**/Cargo.lock') }}
       - name: Record the resolved toolchain
         run: |
           bun --version
@@ -179,7 +179,7 @@ jobs:
           node-version: "24"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: "1.4.4"
+          bun-version: "1.4.5"
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: ${{ env.RUST_VERSION }}
@@ -195,7 +195,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             app/native/target
-          key: desktop-${{ runner.os }}-${{ runner.arch }}-bun1.4.4-rust${{ env.RUST_VERSION }}-${{ hashFiles('app/bun.lock', 'app/native/**/Cargo.lock') }}
+          key: desktop-${{ runner.os }}-${{ runner.arch }}-bun1.4.5-rust${{ env.RUST_VERSION }}-${{ hashFiles('app/bun.lock', 'app/native/**/Cargo.lock') }}
       - name: Record the resolved toolchain
         run: |
           bun --version
