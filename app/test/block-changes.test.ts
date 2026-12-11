@@ -180,3 +180,39 @@ test("widely spaced edits in a long paragraph still mark only the changed words"
   expect(result.words?.flatMap(({ edits }) => edits.map(edit => [paragraph.slice(edit.from, edit.to), edit.removed])))
     .toEqual([["weekly", "nightly"], ["final", "draft"]]);
 });
+
+test("short headings and bullets keep word-level diffs for genuine 1-word edits", async () => {
+  const heading = await calculateBlockChanges("## Old Title\n", "## Old Documentation\n", null);
+  expect(heading.words).toEqual([{ range: [0, 1], edits: [{ from: 7, to: 20, removed: "Title" }] }]);
+  const bullet = await calculateBlockChanges("- Fix bug\n", "- Fix authentication\n", null);
+  expect(bullet.words).toEqual([{ range: [0, 1], edits: [{ from: 6, to: 20, removed: "bug" }] }]);
+  // Completely unrelated short replacements still stay block-level.
+  const unrelated = await calculateBlockChanges("# Old\n", "# New\n", null);
+  expect(unrelated.words).toBeUndefined();
+});
+
+test("CJK text diffs cleanly at character granularity", async () => {
+  const result = await calculateBlockChanges("这是旧的文档\n", "这是新的文档\n", null);
+  expect(result.words).toEqual([{ range: [0, 1], edits: [{ from: 2, to: 3, removed: "旧" }] }]);
+});
+
+test("multi-paragraph insertions before a rewrite do not attach bogus previous text to inserted paragraphs", async () => {
+  const before = "# Top\n\nKeep the nightly build in staging and ship on Friday.\n\n# End\n";
+  const after = "# Top\n\nBrand new intro paragraph.\n\nSecond inserted paragraph.\n\nKeep the weekly build in staging and ship on Monday.\n\n# End\n";
+  const result = await calculateBlockChanges(before, after, null);
+  expect(result.deleted).toEqual([]);
+  expect(result.removed).toBeUndefined();
+  expect(result.words?.map(({ range }) => range)).toEqual([[6, 7]]);
+  expect(result.words?.[0]?.edits).toEqual([
+    { from: 9, to: 15, removed: "nightly" },
+    { from: 45, to: 51, removed: "Friday" },
+  ]);
+});
+
+test("repeated separators do not fracture Patience anchor alignment", async () => {
+  const before = "# Doc\n\n---\n\nSection one.\n\n---\n\nSection two.\n\n---\n";
+  const after = "# Doc\n\n---\n\nInserted note.\n\n---\n\nSection one.\n\n---\n\nSection two.\n\n---\n";
+  const result = await calculateBlockChanges(before, after, null);
+  expect(result.deleted).toEqual([]);
+  expect(result.changed).toEqual([[4, 5], [6, 7]]);
+});

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -19,7 +20,15 @@ export async function linkCli(binary: string, directory: string): Promise<string
     const current = stat.isSymbolicLink() ? await fs.promises.readlink(target) : undefined;
     if (current === binary) return undefined;
     if (current === undefined || !OUR_LINK.test(current)) return `Another simplemd already exists at ${target}. Remove it, then install again.`;
-    await fs.promises.unlink(target);
+    const temporary = path.join(directory, `.simplemd.${randomUUID()}.tmp`);
+    await fs.promises.symlink(binary, temporary);
+    try {
+      await fs.promises.rename(temporary, target);
+    } catch (error) {
+      await fs.promises.rm(temporary, { force: true }).catch(() => {});
+      throw error;
+    }
+    return undefined;
   }
   await fs.promises.symlink(binary, target);
   return undefined;

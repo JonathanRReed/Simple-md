@@ -180,8 +180,10 @@ function syncLayout(host = context()): void {
   sendTo(host, "smd:layout", host.layout.state);
   if (active) updateTitle(host);
   // A document on screen has its file looked at again, in case an event was lost while it was hidden.
-  for (const pane of host.layout.state.panes) registry.get(pane.documentId)?.revalidate();
   followVisible(host);
+  if (host.win.isDestroyed() || !host.win.isVisible()) {
+    for (const pane of host.layout.state.panes) registry.get(pane.documentId)?.revalidate();
+  }
   refreshMenus();
 }
 /** Only a document someone can see follows a file while it is still being written. */
@@ -813,18 +815,21 @@ type DiskRender = Pick<DocPayload, "title" | "blocks" | "mdx" | "stream">;
  */
 async function renderFromDisk(file: string, text: string, intent: OpenIntent, owner: () => StreamOwner | undefined, known?: fs.Stats | null, ownsFile?: () => boolean): Promise<DiskRender> {
   const isMdx = path.extname(file).toLowerCase() === ".mdx";
-  if (isMdx) return intent === "read" ? startBlocks(text, file, owner) : renderBlocks(text, file, isMdx);
   const stat = known !== undefined ? known : await fs.promises.stat(file).catch(() => null);
   if (ownsFile && !ownsFile()) throw new Error("This document has been replaced.");
   perfMark("read-and-hash-start", { path: file });
   const hit = stat && getCachedRender(file, stat.mtimeMs, stat.size, text);
   perfMark("read-and-hash-end", { path: file, diskRenderCache: hit ? "hit" : "miss" });
-  if (hit) return hit;
+  if (hit && (!isMdx || hit.mdx !== undefined)) return hit;
   let title = "";
+  let mdxResult: DocPayload["mdx"];
   // A Read open streams its render, so the cache entry is written when the stream completes.
-  const rendered = await (intent === "read" ? startBlocks(text, file, owner, stat ? complete => setCachedRender(file, stat.mtimeMs, stat.size, title, complete, text) : undefined) : renderBlocks(text, file, isMdx, true));
+  const rendered = await (intent === "read"
+    ? startBlocks(text, file, owner, stat ? complete => setCachedRender(file, stat.mtimeMs, stat.size, title, complete, text, mdxResult) : undefined)
+    : renderBlocks(text, file, isMdx, true));
   title = rendered.title;
-  if (stat && rendered.stream === undefined) setCachedRender(file, stat.mtimeMs, stat.size, title, rendered.blocks, text);
+  mdxResult = rendered.mdx;
+  if (stat && rendered.stream === undefined) setCachedRender(file, stat.mtimeMs, stat.size, title, rendered.blocks, text, rendered.mdx);
   return rendered;
 }
 
@@ -998,11 +1003,19 @@ function watch(doc: DocumentSession, host: WindowContext): void {
       const owner = [...windows.values()].find(candidate => candidate.layout.has(doc.documentId));
       if (owner && settings.folderFiles) sendTo(owner, "smd:folder-changed", doc.documentId);
     }, 300);
+    folderNotice.unref();
+  };
+  doc.onHeadChanged = () => {
+    const owner = [...windows.values()].find(candidate => candidate.layout.has(doc.documentId));
+    if (owner) sendTo(owner, "smd:head-changed", doc.documentId);
   };
   doc.onExternalPathChanged = (previous, previousDisplay) => {
     updateRecovery(doc);
     const owner = [...windows.values()].find(candidate => candidate.layout.has(doc.documentId)) ?? host;
     const next = doc.path!;
+    history.moved(previousDisplay, next);
+    invalidateUrlContext(path.dirname(previous));
+    invalidateUrlContext(path.dirname(next));
     if (doc.logicalPath) pinTargets.set(doc.logicalPath, next);
     else {
       moveRecentDocument(recentOS, process.platform, previousDisplay, next);
@@ -1965,7 +1978,7 @@ function registerIpc(): void {
   handle("smd:read-image-status", async (url, id) => {
     const doc = ipcSession(id);
     if (!doc.path || typeof url !== "string" || url.length > 8192 || !url.startsWith("file:")) return "blocked";
-    try { await containedLocalFile(url, urlContext(path.dirname(doc.path))); return "missing"; }
+    try { await containedLocalFile(url, documentAuthorizationContext(doc.path, doc.logicalPath)); return "missing"; }
     catch (error) {
       return (error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR" ? "missing" : "blocked";
     }
@@ -2044,7 +2057,11 @@ function registerIpc(): void {
   });
   handle("smd:open-link", (href, intent, id, newTab, keyboard) => openLink(ipcHref(href), ipcIntent(intent), newTab === true, ipcSession(id), context(), keyboard === true));
   handle("smd:find-read", readFindText);
-  handle("smd:find-write", text => writeFindText(ipcText(text)));
+  handle("smd:find-write", text => {
+    const value = ipcText(text);
+    if (value.length > 64 * 1024) throw new RangeError("Find text is too large.");
+    return writeFindText(value);
+  });
   handle("smd:context-menu", async (input, id, fragment, viewImage, copyTable) => {
     const host = context();
     const doc = ipcSession(id);
@@ -2120,7 +2137,7 @@ function registerIpc(): void {
   on("smd:hide", (e, id: unknown) => { if (mainSender(e) && id === context().mainPane.documentId) void hideWindow(); });
   on("smd:command", (e, cmd: unknown, id: unknown) => {
     if (!mainSender(e) || typeof cmd !== "string" || !isDocumentId(id) || (!context().layout.has(id) && context().layout.state.tabs.length)) return;
-    const commands: readonly string[] = ["copy-path", "copy-relative-path", "duplicate-file", "rename-move", "reopen-closed-tab", "close-other-tabs", "close-tabs-below", "default-markdown-app", "share", "open-quickly", "toggle-zen", "toggle-pin-tab", "close-pinned-tab", "toggle-tab-sidebar", "mark-seen", "toggle-head-changes", "next-change", "previous-change", "close-tab", "move-tab-window", "next-tab", "previous-tab", "last-active-tab", "split-panes", "stack-panes", "focus-pane", "preferences", "new", "save", "save-as", "toggle-edit", "mode-read", "mode-live", "mode-split", "mode-source", "undo", "redo", "find-next", "find-previous", "find", "use-selection-find", "palette", "outline", "zoom-in", "zoom-out", "zoom-reset", "export-pdf", "export-html", "print", "nav-back", "nav-forward", "toggle-task", "reveal", "format-bold", "format-italic", "format-link", "format-code", "format-strike"];
+    const commands: readonly string[] = ["copy-path", "copy-relative-path", "duplicate-file", "rename-move", "reopen-closed-tab", "close-other-tabs", "close-tabs-below", "default-markdown-app", "share", "open-quickly", "toggle-zen", "toggle-pin-tab", "close-pinned-tab", "toggle-tab-sidebar", "mark-seen", "toggle-head-changes", "next-change", "previous-change", "follow-tail", "open-tasks", "close-tab", "move-tab-window", "next-tab", "previous-tab", "last-active-tab", "split-panes", "stack-panes", "focus-pane", "preferences", "new", "save", "save-as", "toggle-edit", "mode-read", "mode-live", "mode-split", "mode-source", "undo", "redo", "find-next", "find-previous", "find", "use-selection-find", "palette", "outline", "zoom-in", "zoom-out", "zoom-reset", "export-pdf", "export-html", "print", "nav-back", "nav-forward", "toggle-task", "reveal", "format-bold", "format-italic", "format-link", "format-code", "format-strike"];
     if (commands.includes(cmd)) runCommand(cmd as Command, id);
   });
 }
@@ -2260,6 +2277,7 @@ const dispatchCli: CliDispatch = async (request, stdin, closed, signal, follow) 
         if (doc) break;
       }
       if (!doc) throw new Error("The document closed before acceptance.");
+      if (request.follow) sendTo(host, "smd:command", "follow-tail", doc.documentId);
     }
     if (request.wait && !signal.aborted) return cliWaiters.add(doc.documentId, closed);
   });
@@ -2278,8 +2296,8 @@ function rejectedOpenUrl(error: unknown): void {
 async function openUrl(target: Extract<OpenRequest, { kind: "url" }>): Promise<boolean> {
   try {
     const canonical = await fs.promises.realpath(target.path);
-    if (!isMarkdown(canonical) || !(await fs.promises.stat(canonical)).isFile()) throw new Error("Unsupported URL file.");
-    await dispatchCli({ id: "url", command: "open", path: target.path, location: target.location, wait: false }, "", () => {}, new AbortController().signal);
+    if (!/\.(?:md|markdown|mdown|mkd|mdx)$/i.test(canonical) || !(await fs.promises.stat(canonical)).isFile()) throw new Error("Unsupported URL file.");
+    await dispatchCli({ id: "url", command: "open", path: canonical, location: target.location, wait: false }, "", () => {}, new AbortController().signal);
     return true;
   } catch (error) { rejectedOpenUrl(error); return false; }
 }

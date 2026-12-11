@@ -97,7 +97,7 @@ test("Code picks a fence longer than any backtick run inside and toggles back", 
   expect(applied("``", "code", 1, 1).text).toBe("");
 });
 test("Link escapes a bracket that would end the label and still selects the URL", () => {
-  for (const [text, expected] of [["a]b", "[a\\]b](url)"], ["a[b", "[a\\[b](url)"], ["[x] y", "[[x] y](url)"], ["tail\\", "[tail\\\\](url)"], ["code `]` ok", "[code `]` ok](url)"], ["plain", "[plain](url)"], ["", "[](url)"]] as const) {
+  for (const [text, expected] of [["a]b", "[a\\]b](url)"], ["a[b", "[a\\[b](url)"], ["[x] y", "[[x] y](url)"], ["tail\\", "[tail\\\\](url)"], ["code `]` ok", "[code `]` ok](url)"], ["plain", "[plain](url)"]] as const) {
     const result = applied(text, "link", 0, text.length);
     expect(result.text).toBe(expected);
     expect(result.selected).toBe("url");
@@ -106,6 +106,10 @@ test("Link escapes a bracket that would end the label and still selects the URL"
     undo({ state, dispatch(tr) { state = tr.state; } });
     expect(exactText(state)).toBe(text);
   }
+  const empty = applied("", "link", 0, 0);
+  expect(empty.text).toBe("[](url)");
+  expect(empty.state.selection.main.empty).toBe(true);
+  expect(empty.state.selection.main.head).toBe(1);
 });
 
 test("formatting selected whitespace and multiple paragraphs produces valid markup", () => {

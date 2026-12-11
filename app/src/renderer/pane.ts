@@ -7,14 +7,16 @@ import type { TableCommand } from "./table-source.js";
 import { cloneReadSelection, selectedSource, selectedReadProse, selectedReadRange, stripClipboardFileUrls } from "./read-selection.js";
 import { createProseCounter } from "./prose-counter.js";
 import { bindFootnotePreview } from "./footnote-preview.js";
-import { showReadImage } from "./read-image-view.js";
+import { showReadImage, serializeSvg } from "./read-image-view.js";
+import { extractSectionMarkdown } from "../shared/section-slice.js";
 import { focusReader, readerFocus } from "./reader-focus.js";
 import { isMdxDocument } from "../shared/open-policy.js";
 import { fileLabels, tabLabel } from "../shared/tab-labels.js";
 import { FirstAutosave } from "../shared/first-autosave.js";
 import type { TextChange } from "../shared/document-edit.js";
 import { publishEdit } from "./edit-sync.js";
-import { showConflictComparison } from "./conflict-comparison.js";
+import { showConflictComparison, type ConflictChoice } from "./conflict-comparison.js";
+import { threeWayMerge } from "../shared/three-way-merge.js";
 import { changeTarget, holdReadingPosition } from "./reading-anchor.js";
 import { readTabBlocks } from "./read-tab.js";
 import { containRenderedTables, renderedTableTSV } from "./table-scroll.js";
@@ -22,7 +24,7 @@ import { renderedHeadings } from "./outline-model.js";
 import type { createOutlineRail } from "./outline-rail.js";
 import { blockAnchor, restoreBlockAnchor, type SourceAnchor } from "./scroll-sync.js";
 import type { HighlightState } from "../shared/change-highlights.js";
-import { paintReadWords, removalMark } from "./read-change-marks.js";
+import { openRemovalPopover, paintReadWords, removalMark } from "./read-change-marks.js";
 import { BlockAccumulator } from "../shared/block-update.js";
 import type { MdxResult, RenderedBlocks } from "../shared/render-core.js";
 import { moveReadFind } from "./ui.js";
@@ -172,6 +174,64 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   const editPane = $("edit");
   const editorHost = $("editor-host");
   const previewPane = $("preview-pane");
+  const splitDivider = document.createElement("div");
+  splitDivider.className = "split-divider";
+  splitDivider.setAttribute("role", "separator");
+  splitDivider.setAttribute("aria-label", "Resize side-by-side preview");
+  splitDivider.setAttribute("aria-orientation", "vertical");
+  splitDivider.setAttribute("aria-valuemin", "20");
+  splitDivider.setAttribute("aria-valuemax", "80");
+  splitDivider.setAttribute("aria-valuenow", "50");
+  splitDivider.tabIndex = 0;
+  splitDivider.hidden = true;
+  previewPane.before(splitDivider);
+  const SPLIT_RATIO_KEY = "simplemd:split-ratio";
+  let splitRatio = 50;
+  try {
+    const saved = Number(window.localStorage.getItem(SPLIT_RATIO_KEY));
+    if (Number.isFinite(saved) && saved >= 20 && saved <= 80) splitRatio = saved;
+  } catch { /* ignore */ }
+  const applySplitRatio = (ratio: number, persist = false) => {
+    splitRatio = Math.max(20, Math.min(80, Math.round(ratio)));
+    splitDivider.setAttribute("aria-valuenow", String(splitRatio));
+    if (pane.mode === "split") {
+      editorHost.style.flex = `${splitRatio} 1 0`;
+      previewPane.style.flex = `${100 - splitRatio} 1 0`;
+    } else {
+      editorHost.style.flex = "";
+      previewPane.style.flex = "";
+    }
+    if (persist) { try { window.localStorage.setItem(SPLIT_RATIO_KEY, String(splitRatio)); } catch { /* ignore */ } }
+  };
+  splitDivider.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || pane.mode !== "split") return;
+    event.preventDefault();
+    splitDivider.setPointerCapture(event.pointerId);
+    splitDivider.dataset.dragging = "true";
+    document.body.classList.add("resizing-split");
+    const rect = editPane.getBoundingClientRect();
+    const move = (e: PointerEvent) => {
+      if (rect.width <= 0) return;
+      applySplitRatio(((e.clientX - rect.left) / rect.width) * 100);
+    };
+    const stop = () => {
+      splitDivider.removeEventListener("pointermove", move);
+      splitDivider.removeEventListener("pointerup", stop);
+      splitDivider.removeEventListener("pointercancel", stop);
+      delete splitDivider.dataset.dragging;
+      document.body.classList.remove("resizing-split");
+      applySplitRatio(splitRatio, true);
+    };
+    splitDivider.addEventListener("pointermove", move);
+    splitDivider.addEventListener("pointerup", stop);
+    splitDivider.addEventListener("pointercancel", stop);
+  });
+  splitDivider.addEventListener("dblclick", () => applySplitRatio(50, true));
+  splitDivider.addEventListener("keydown", event => {
+    if (event.key === "ArrowLeft") { event.preventDefault(); applySplitRatio(splitRatio - 4, true); }
+    else if (event.key === "ArrowRight") { event.preventDefault(); applySplitRatio(splitRatio + 4, true); }
+    else if (event.key === "Home") { event.preventDefault(); applySplitRatio(50, true); }
+  });
   const previewScroll = $("preview-scroll");
   const previewEl = $("preview");
   const closeReadFootnote = bindFootnotePreview(docEl);
@@ -191,7 +251,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     button.title = `${button.getAttribute("aria-label")} (${shortcuts[index]})`;
     button.querySelector("kbd")!.textContent = shortcuts[index]!;
   }
-  readScroll.title = "Read file";
+  readScroll.removeAttribute("title");
+  readScroll.setAttribute("aria-label", "Document");
 
   const root = container;
 
@@ -268,19 +329,274 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   let scrollDriver: "editor" | "preview" = "editor";
   let readRestoreAnchor: SourceAnchor | undefined;
   let followTail = false;
+  let diskFollowMode = false;
+  let diskFollowAtTail = true;
+  let inlineDeletions = false;
+  let closeRemovalPopover: (() => void) | undefined;
   let layoutFrame = 0;
+  let readMetricsFrame = 0;
+  const paneViewport = container.querySelector<HTMLElement>(".pane-viewport")!;
+  const statusEl = container.querySelector<HTMLElement>(".pane-status")!;
+  const headingPickerBtn = $<HTMLButtonElement>("heading-picker");
+  const changesEl = $("changes");
+
+  // Agent-Age status controls: task progress pill, sticky heading breadcrumb, follow-tail indicator, inline deletion toggle.
+  const breadcrumbBtn = document.createElement("button");
+  breadcrumbBtn.type = "button";
+  breadcrumbBtn.className = "status-breadcrumb";
+  breadcrumbBtn.hidden = true;
+  breadcrumbBtn.title = "Current section (click for Outline)";
+  breadcrumbBtn.addEventListener("click", () => openOutline());
+  headingPickerBtn.before(breadcrumbBtn);
+
+  const taskProgressBtn = document.createElement("button");
+  taskProgressBtn.type = "button";
+  taskProgressBtn.className = "task-progress-btn";
+  taskProgressBtn.hidden = true;
+  taskProgressBtn.title = "Jump to tasks in this file";
+  taskProgressBtn.addEventListener("click", () => openTasks());
+  headingPickerBtn.after(taskProgressBtn);
+
+  const followTailBtn = document.createElement("button");
+  followTailBtn.type = "button";
+  followTailBtn.className = "follow-tail-btn";
+  followTailBtn.textContent = "Following";
+  followTailBtn.setAttribute("aria-pressed", "true");
+  followTailBtn.title = "Following disk updates at the bottom (click to stop)";
+  followTailBtn.hidden = true;
+  followTailBtn.addEventListener("click", () => toggleFollowTail(false));
+  statusEl.insertBefore(followTailBtn, changesEl);
+
+  const inlineDelBtn = document.createElement("button");
+  inlineDelBtn.type = "button";
+  inlineDelBtn.className = "change-inline-toggle";
+  inlineDelBtn.textContent = "Show deleted";
+  inlineDelBtn.setAttribute("aria-pressed", "false");
+  inlineDelBtn.title = "Show deleted text inline";
+  inlineDelBtn.addEventListener("click", () => {
+    inlineDeletions = !inlineDeletions;
+    inlineDelBtn.setAttribute("aria-pressed", String(inlineDeletions));
+    inlineDelBtn.textContent = inlineDeletions ? "Hide deleted" : "Show deleted";
+    for (const art of [docEl, previewEl]) {
+      if (inlineDeletions) art.dataset.inlineDeletions = "true";
+      else delete art.dataset.inlineDeletions;
+    }
+  });
+  changesEl.insertBefore(inlineDelBtn, $("mark-seen"));
+
+  // Floating off-screen change radar pills & jump-to-latest pill inside .pane-viewport.
+  const radarTop = document.createElement("button");
+  radarTop.type = "button";
+  radarTop.className = "change-radar";
+  radarTop.dataset.edge = "top";
+  radarTop.hidden = true;
+  const radarBottom = document.createElement("button");
+  radarBottom.type = "button";
+  radarBottom.className = "change-radar";
+  radarBottom.dataset.edge = "bottom";
+  radarBottom.hidden = true;
+  const jumpLivePill = document.createElement("button");
+  jumpLivePill.type = "button";
+  jumpLivePill.className = "jump-live-pill";
+  jumpLivePill.textContent = "↓ Jump to latest";
+  jumpLivePill.hidden = true;
+  jumpLivePill.addEventListener("click", () => {
+    diskFollowAtTail = true;
+    followTail = true;
+    jumpLivePill.hidden = true;
+    readScroll.scrollTop = readScroll.scrollHeight;
+  });
+  paneViewport.append(radarTop, radarBottom, jumpLivePill);
+
+  let radarAboveTarget: HTMLElement | null = null;
+  let radarBelowTarget: HTMLElement | null = null;
+  radarTop.addEventListener("click", () => {
+    radarAboveTarget?.scrollIntoView({ block: "center" });
+    scheduleReadMetrics();
+  });
+  radarBottom.addEventListener("click", () => {
+    radarBelowTarget?.scrollIntoView({ block: "center" });
+    scheduleReadMetrics();
+  });
+
+  function updateChangeRadar(): void {
+    const activeScroller = pane.view === "read" ? readScroll : pane.mode === "split" ? previewScroll : null;
+    const activeArticle = pane.view === "read" ? docEl : pane.mode === "split" ? previewEl : null;
+    const total = highlights.changes.changed.length + highlights.changes.deleted.length;
+    if (!activeScroller || !activeArticle || !total || changesEl.hidden) {
+      radarTop.hidden = true;
+      radarBottom.hidden = true;
+      radarAboveTarget = null;
+      radarBelowTarget = null;
+      return;
+    }
+    const viewRect = activeScroller.getBoundingClientRect();
+    if (viewRect.height <= 0) { radarTop.hidden = true; radarBottom.hidden = true; return; }
+    const nodes = activeArticle.querySelectorAll<HTMLElement>(":scope > .block.change-highlight, :scope > .change-deleted, li.change-highlight, .change-word");
+    let above = 0, below = 0;
+    let nearestAbove: HTMLElement | null = null, nearestBelow: HTMLElement | null = null;
+    for (const node of nodes) {
+      const rect = node.getBoundingClientRect();
+      if (rect.height === 0 && !node.classList.contains("change-deleted")) continue;
+      if (rect.bottom < viewRect.top - 4) { above++; nearestAbove = node; }
+      else if (rect.top > viewRect.bottom + 4) { below++; nearestBelow ??= node; }
+    }
+    radarAboveTarget = nearestAbove;
+    radarBelowTarget = nearestBelow;
+    radarTop.hidden = above === 0;
+    if (above > 0) radarTop.textContent = `↑ ${above} ${above === 1 ? "change" : "changes"} above`;
+    radarBottom.hidden = below === 0 || !jumpLivePill.hidden;
+    if (below > 0) radarBottom.textContent = `↓ ${below} ${below === 1 ? "change" : "changes"} below`;
+  }
+
+  function updateReadingMetrics(): void {
+    if (disposed || !doc.hasDoc) return;
+    if (pane.view === "read") {
+      const maxScroll = Math.max(0, readScroll.scrollHeight - readScroll.clientHeight);
+      const progress = maxScroll > 24 ? Math.max(0, Math.min(1, readScroll.scrollTop / maxScroll)) : 0;
+      paneViewport.style.setProperty("--read-progress", progress.toFixed(4));
+      if (readScroll.scrollTop > 48) {
+        const top = readScroll.getBoundingClientRect().top + 28;
+        const headings = renderedHeadings(docEl);
+        const trail: { level: number; text: string }[] = [];
+        for (const h of headings) {
+          if (h.getBoundingClientRect().top > top) break;
+          const level = Number(h.tagName[1]);
+          const label = [...h.childNodes].filter(n => !(n instanceof Element && (n.classList.contains("copy-heading") || n.classList.contains("copy-section")))).map(n => n.textContent ?? "").join("").trim();
+          if (!label) continue;
+          while (trail.length && trail.at(-1)!.level >= level) trail.pop();
+          trail.push({ level, text: label });
+        }
+        const shown = trail.slice(-2).map(t => t.text).join(" › ");
+        breadcrumbBtn.textContent = shown;
+        breadcrumbBtn.hidden = !shown;
+      } else {
+        breadcrumbBtn.hidden = true;
+      }
+      if (diskFollowMode) {
+        diskFollowAtTail = atTail();
+        jumpLivePill.hidden = diskFollowAtTail;
+      } else if (doc.readOnlyReason !== FOLLOW_NOTICE) {
+        jumpLivePill.hidden = true;
+      }
+    } else {
+      paneViewport.style.setProperty("--read-progress", "0");
+      breadcrumbBtn.hidden = true;
+      jumpLivePill.hidden = true;
+    }
+    updateChangeRadar();
+  }
+
+  function scheduleReadMetrics(): void {
+    if (readMetricsFrame || disposed) return;
+    readMetricsFrame = requestAnimationFrame(() => {
+      readMetricsFrame = 0;
+      updateReadingMetrics();
+    });
+  }
+
+  function updateTaskProgress(): void {
+    if (disposed || !doc.hasDoc) { taskProgressBtn.hidden = true; return; }
+    let total = 0, done = 0;
+    if (pane.view === "read") {
+      const boxes = docEl.querySelectorAll<HTMLInputElement>(".task-list-item-checkbox");
+      total = boxes.length;
+      for (const b of boxes) if (b.checked) done++;
+    } else {
+      const text = currentText();
+      if (text.length <= PROSE_COUNT_MAX_CHARS) {
+        let fence: { ch: string; len: number } | null = null;
+        for (const line of text.split(/\r\n|[\r\n]/)) {
+          const fm = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+          if (fm) {
+            const ch = fm[1]![0]!, len = fm[1]!.length;
+            if (!fence) fence = { ch, len };
+            else if (fence.ch === ch && len >= fence.len && /^\s*$/.test(line.slice(fm[0].length))) fence = null;
+            continue;
+          }
+          if (fence) continue;
+          const m = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s+/.exec(line);
+          if (m) { total++; if (m[1] !== " ") done++; }
+        }
+      }
+    }
+    taskProgressBtn.hidden = total === 0;
+    if (total > 0) {
+      taskProgressBtn.textContent = `${done}/${total} ${total === 1 ? "task" : "tasks"}`;
+      taskProgressBtn.style.setProperty("--task-pct", `${Math.round((done / total) * 100)}%`);
+    }
+  }
+
+  function toggleFollowTail(force?: boolean): void {
+    if (!doc.hasDoc) return;
+    const next = force ?? !diskFollowMode;
+    diskFollowMode = next;
+    diskFollowAtTail = next;
+    followTailBtn.hidden = !diskFollowMode;
+    followTailBtn.setAttribute("aria-pressed", String(diskFollowMode));
+    if (diskFollowMode) {
+      jumpLivePill.hidden = true;
+      if (pane.view === "read") readScroll.scrollTop = readScroll.scrollHeight;
+      toast("Following tail for disk updates.");
+    } else {
+      jumpLivePill.hidden = true;
+    }
+    scheduleReadMetrics();
+  }
+
+  function openTasks(): void {
+    const previous = document.activeElement;
+    const items: PickerItem[] = [];
+    if (pane.view === "read") {
+      const boxes = [...docEl.querySelectorAll<HTMLInputElement>(".task-list-item-checkbox")];
+      for (const box of boxes) {
+        const li = box.closest<HTMLElement>(".task-list-item");
+        if (!li) continue;
+        const label = (box.getAttribute("aria-label") || li.textContent || "").trim().split("\n")[0]!.slice(0, 120);
+        items.push({
+          label: `${box.checked ? "☑" : "☐"} ${label || "Task"}`,
+          hint: box.checked ? "Done" : "Open",
+          run: (_other, keyboard) => navigateRenderedTarget(li, !!keyboard, true),
+        });
+      }
+    } else if (pane.editor) {
+      const lines = currentText().replace(/^\uFEFF/, "").split(/\r\n|[\r\n]/);
+      let fence: { ch: string; len: number } | null = null;
+      lines.forEach((line, index) => {
+        const fm = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+        if (fm) {
+          const ch = fm[1]![0]!, len = fm[1]!.length;
+          if (!fence) fence = { ch, len };
+          else if (fence.ch === ch && len >= fence.len && /^\s*$/.test(line.slice(fm[0].length))) fence = null;
+          return;
+        }
+        if (fence) return;
+        const m = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s+(.*)$/.exec(line);
+        if (!m) return;
+        const checked = m[1] !== " ";
+        items.push({
+          label: `${checked ? "☑" : "☐"} ${m[2]!.trim().slice(0, 120) || "Task"}`,
+          hint: `Line ${index + 1}`,
+          run: () => pane.editor?.goToSourceLine(index + 1),
+        });
+      });
+    }
+    if (!items.length) { toast("No tasks in this file."); return; }
+    openPicker("Tasks…", items, () => restorePickerFocus(previous));
+  }
   const atTail = () => readScroll.scrollHeight - readScroll.clientHeight - readScroll.scrollTop <= 2;
   const modeKey = (): ViewMode => pane.view === "read" ? "read" : pane.mode;
   const visibleAnchor = (): SourceAnchor => disposed ? suspendedAnchor : pane.view === "read" ? blockAnchor(docEl, readScroll) : pane.editor?.sourceAnchor() ?? syncAnchor;
   const restoreRenderedAnchor = (article: HTMLElement, scroller: HTMLElement, anchor: SourceAnchor) =>
     restoreBlockAnchor(article, scroller, anchor, blockEls.get(article));
+  let previewSyncFrame = 0;
   function resyncPreview(): void {
     cancelAnimationFrame(layoutFrame);
     layoutFrame = requestAnimationFrame(() => {
       if (disposed) return;
       if (followTail && doc.readOnlyReason === FOLLOW_NOTICE) readScroll.scrollTop = readScroll.scrollHeight;
       else if (pane.view === "read" && readRestoreAnchor) restoreRenderedAnchor(docEl, readScroll, readRestoreAnchor);
-      else if (pane.view === "edit" && pane.mode === "split") restoreRenderedAnchor(previewEl, previewScroll, syncAnchor);
+      else if (pane.view === "edit" && pane.mode === "split" && scrollDriver !== "preview") restoreRenderedAnchor(previewEl, previewScroll, syncAnchor);
     });
   }
   const layoutObserver = new ResizeObserver(resyncPreview);
@@ -294,14 +610,28 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     editorHost.addEventListener(event, () => { scrollDriver = "editor"; }, { capture: true, passive: true });
     previewScroll.addEventListener(event, () => { scrollDriver = "preview"; }, { capture: true, passive: true });
   }
-  readScroll.addEventListener("scroll", () => { if (doc.readOnlyReason === FOLLOW_NOTICE) followTail = atTail(); });
+  readScroll.addEventListener("scroll", () => {
+    if (doc.readOnlyReason === FOLLOW_NOTICE) followTail = atTail();
+    scheduleReadMetrics();
+  }, { passive: true });
   previewScroll.addEventListener("scroll", () => {
+    scheduleReadMetrics();
     if (disposed || pane.view !== "edit" || pane.mode !== "split" || scrollDriver !== "preview") return;
-    syncAnchor = blockAnchor(previewEl, previewScroll);
-    pane.editor?.restoreAnchor(syncAnchor);
+    if (previewSyncFrame) return;
+    previewSyncFrame = requestAnimationFrame(() => {
+      previewSyncFrame = 0;
+      if (disposed || pane.view !== "edit" || pane.mode !== "split" || scrollDriver !== "preview") return;
+      syncAnchor = blockAnchor(previewEl, previewScroll);
+      pane.editor?.restoreAnchor(syncAnchor);
+    });
   });
   const exportButton = $<HTMLButtonElement>("drag-export");
   const exportFormat = $<HTMLSelectElement>("export-format");
+  const EXPORT_FORMAT_KEY = "simplemd:export-format";
+  try {
+    const savedFormat = window.localStorage.getItem(EXPORT_FORMAT_KEY);
+    if (savedFormat === "html" || savedFormat === "pdf") exportFormat.value = savedFormat;
+  } catch { /* storage may be unavailable in restricted contexts */ }
   let preparedExport: { token: string; name: string; revision: RevisionId } | undefined;
   let exportSequence = 0;
   let exportExpiryTimer: number | undefined;
@@ -328,13 +658,18 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     } catch (error) { console.warn("simplemd: drag export unavailable", error); }
     finally { preparingExport = false; }
   }
-  exportFormat.addEventListener("change", () => { invalidateExport(); if (exportButton.matches(":hover, :focus")) void prepareExport(); });
+  exportFormat.addEventListener("change", () => {
+    try { window.localStorage.setItem(EXPORT_FORMAT_KEY, exportFormat.value); } catch { /* ignore */ }
+    invalidateExport();
+    if (exportButton.matches(":hover, :focus")) void prepareExport();
+  });
   exportButton.addEventListener("pointerenter", () => void prepareExport());
   exportButton.addEventListener("focus", () => void prepareExport());
   exportButton.addEventListener("click", () => {
-    const save = exportFormat.value === "pdf" ? simplemd.exportPdf : simplemd.exportHtml;
+    const isPdf = exportFormat.value === "pdf";
+    const save = isPdf ? simplemd.exportPdf : simplemd.exportHtml;
     exportButton.disabled = true;
-    void runExport(save, "Exporting…").finally(() => { exportButton.disabled = false; });
+    void runExport(save, isPdf ? "Exporting PDF…" : "Exporting HTML…", isPdf ? "Exported PDF." : "Exported HTML.").finally(() => { exportButton.disabled = false; });
   });
   exportButton.addEventListener("dragstart", event => {
     event.preventDefault();
@@ -382,10 +717,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   let doc = createDocumentState();
   let pane = createPaneState(paneId, makeDocumentId(0));
 
-  async function runExport(use: (text: string, id: DocumentId) => Promise<unknown>, progress: string): Promise<void> {
-    const timer = window.setTimeout(() => toast(progress), 300);
-    try { await use(currentText(), pane.documentId); }
-    catch { toast("SimpleMD couldn’t complete the export or print job."); }
+  async function runExport(use: (text: string, id: DocumentId) => Promise<unknown>, progress: string, doneMessage?: string): Promise<void> {
+    const timer = window.setTimeout(() => toast(progress, 15_000), 300);
+    try {
+      const result = await use(currentText(), pane.documentId);
+      if (doneMessage && result !== false && result !== null && result !== "") toast(doneMessage);
+    } catch { toast("Couldn’t finish that export or print job."); }
     finally { clearTimeout(timer); }
   }
 
@@ -517,6 +854,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         previous.delete(line);
         marker.className = "change-deleted";
         marker.dataset.sourceStart = String(line);
+        marker.dataset.sourceEnd = String(line);
         if (marker.dataset.deleted !== text) {
           marker.replaceChildren(...(text ? [removalMark(text)] : []));
           if (text) marker.dataset.deleted = text;
@@ -532,15 +870,19 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     $("change-count").textContent = highlights.changes.note ?? `${count} ${count === 1 ? "change" : "changes"}`;
     $("change-count").title = highlights.kind === "head" ? "Since last commit" : "Since last seen";
     pane.editor?.setChanges(details ?? { changed, deleted });
+    scheduleReadMetrics();
   }
 
   function refreshChanges(): Promise<void> {
+    clearTimeout(changeTimer);
     changePending = true;
     if (changeWork) return changeWork;
     const owner = pane;
     changeWork = (async () => {
       while (changePending && !disposed && owner === pane) {
         changePending = false;
+        const stateRef = doc;
+        if (!await settledEdits(stateRef) || disposed || owner !== pane || stateRef !== doc) continue;
         const id = pane.documentId, revision = doc.revisionId, sequence = ++changeSequence;
         try {
           const state = await simplemd.changes(id, revision);
@@ -592,9 +934,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   }
   function navigateChange(direction: number): void {
     readRestoreAnchor = undefined;
-    const lines = [...highlights.changes.changed.map(([start]) => start), ...highlights.changes.deleted].sort((a, b) => a - b);
+    const lines = [...new Set([...highlights.changes.changed.map(([start]) => start), ...highlights.changes.deleted])].sort((a, b) => a - b);
     if (!lines.length) { toast("No changes."); return; }
     changeIndex = changeIndex < 0 ? direction > 0 ? 0 : lines.length - 1 : (changeIndex + direction + lines.length) % lines.length;
+    if (!highlights.changes.note) $("change-count").textContent = `${changeIndex + 1} of ${lines.length}`;
     toast(`Change ${changeIndex + 1} of ${lines.length}`);
     const line = lines[changeIndex]!;
     if (pane.view === "edit") pane.editor?.scrollToLine(line);
@@ -667,13 +1010,30 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         if (block.html.includes("katex") && node.querySelector(".katex")) void loadKatexStyles();
         if (block.html.includes("katex-error")) prepareFailedMath(node);
         containRenderedTables(node, true);
+        for (const blockEl of node.querySelectorAll<HTMLElement>(".code-block")) {
+          const copyBtn = blockEl.querySelector<HTMLButtonElement>(":scope > .copy-code");
+          if (copyBtn && !blockEl.querySelector(":scope > .wrap-code")) {
+            const wrapBtn = document.createElement("button");
+            wrapBtn.type = "button";
+            wrapBtn.className = "wrap-code";
+            wrapBtn.textContent = "Wrap";
+            wrapBtn.setAttribute("aria-pressed", "false");
+            wrapBtn.title = "Toggle line wrapping for this code block";
+            copyBtn.before(wrapBtn);
+          }
+        }
         for (const heading of renderedHeadings(node)) {
           const button = document.createElement("button");
           button.type = "button";
           button.className = "copy-heading";
           button.setAttribute("aria-label", "Copy Heading Link");
           button.title = "Copy Heading Link";
-          heading.append(button);
+          const sectionBtn = document.createElement("button");
+          sectionBtn.type = "button";
+          sectionBtn.className = "copy-section";
+          sectionBtn.setAttribute("aria-label", "Copy section as Markdown");
+          sectionBtn.title = "Copy this section as Markdown";
+          heading.append(button, sectionBtn);
         }
         node.dataset.fingerprint = fingerprint;
         fresh.push(node);
@@ -880,7 +1240,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   const counter = createProseCounter(hintEl, () => {
     if (disposed || !doc.hasDoc) return null;
     const text = currentText();
-    if (text.length > PROSE_COUNT_MAX_CHARS) return null;
+    if (text.length > PROSE_COUNT_MAX_CHARS) {
+      hintEl.textContent = "Large file (counts off)";
+      hintEl.title = "Word and character counts turn off above 2,000,000 characters to keep typing fast.";
+      return null;
+    }
+    hintEl.removeAttribute("title");
     return { key: `${pane.documentId}:${doc.revisionId}:${isMdx()}`, text, mdx: isMdx(), selection: pane.view === "edit" ? pane.editor?.sourceSelection() : undefined,
       selectedText: pane.view === "read" ? selectedReadProse(docEl, window.getSelection()) : undefined };
   }, async source => {
@@ -968,7 +1333,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     nameEl.textContent = doc.meta.name;
     root.dataset.view = pane.view;
     container.querySelector<HTMLElement>(".pane-toolbar")!.title = doc.meta.logicalPath ?? doc.meta.path ?? doc.meta.name;
-    readScroll.title = doc.readOnlyReason === FOLLOW_NOTICE ? FOLLOW_NOTICE : isReadOnly() ? "Read only" : "Read file";
+    readScroll.removeAttribute("title");
+    readScroll.setAttribute("aria-label", doc.readOnlyReason === FOLLOW_NOTICE ? FOLLOW_NOTICE : isReadOnly() ? "Read only" : "Document");
     root.toggleAttribute("data-following", doc.readOnlyReason === FOLLOW_NOTICE);
     const viewMode = pane.view === "read" ? "read" : pane.mode;
     simplemd.paneMode(pane.paneId, viewMode);
@@ -996,11 +1362,15 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     editPane.hidden = pane.view !== "edit";
     editPane.dataset.mode = pane.mode;
     previewPane.hidden = pane.mode !== "split";
+    splitDivider.hidden = pane.mode !== "split";
+    applySplitRatio(splitRatio);
     if (pane.view !== "edit" || pane.mode !== "live") { caretLink = null; ++linkSequence; }
     showLinkDestination();
     updateHint();
+    updateTaskProgress();
     paintChanges();
     updateVisibleDwell();
+    scheduleReadMetrics();
     options.changed();
     if (settings.outlineRail) scheduleOutlines();
     else clearOutlines();
@@ -1100,6 +1470,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
           remoteImages: () => settings.remoteImages,
           documentId: id,
           openLink: (href) => void navigateLink(href),
+          onViewImage: (image) => openImageView(image),
         },
         onChange(text, changes) { if (owner === pane) editorChanged(text, changes); },
         onSelectionChange: updateHint,
@@ -1181,6 +1552,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const anchor = visibleAnchor();
     anchors[modeKey()] = anchor;
     anchors.read = anchor;
+    const activeQuery = pane.editor?.searchQuery();
+    if (activeQuery) void simplemd.writeFindText(activeQuery);
     doc.readText = currentText();
     pane.view = "read";
     updateChrome();
@@ -1196,6 +1569,11 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const previousAnchor = visibleAnchor();
     closeReadFootnote(); closeSplitFootnote();
     closeImageView?.(); closeImageView = undefined;
+    closeRemovalPopover?.(); closeRemovalPopover = undefined;
+    diskFollowMode = !!payload.followTail;
+    diskFollowAtTail = diskFollowMode;
+    followTailBtn.hidden = !diskFollowMode;
+    jumpLivePill.hidden = true;
     disposed = false;
     hintEl.textContent = "";
     document.addEventListener("selectionchange", selectionChanged);
@@ -1434,6 +1812,17 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     showBanner(message, actions);
   }
 
+  let savedBeatTimer: number | undefined;
+  function flashSavedBeat(): void {
+    clearTimeout(savedBeatTimer);
+    dirtyEl.textContent = "Saved";
+    dirtyEl.hidden = false;
+    savedBeatTimer = window.setTimeout(() => {
+      savedBeatTimer = undefined;
+      dirtyEl.textContent = "Edited";
+      dirtyEl.hidden = !doc.dirty;
+    }, 1200);
+  }
   function showSaveFailure(): void {
     if (!doc.saveFailure) return;
     const stalled = doc.saveFailure.retryAt === Infinity;
@@ -1446,7 +1835,7 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         } else await saveNow(true);
         return false;
       } },
-    ]);
+    ], true);
   }
 
   function saveNow(forceDialog: boolean, automatic = false): Promise<void> {
@@ -1460,13 +1849,17 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       const text = currentText();
       if (automatic && (!doc.firstAutosave.allowed || doc.autosaveHeld || !doc.meta.path ||
           (doc.saveFailure?.retryAt ?? 0) > Date.now())) return;
-      if (!forceDialog && doc.meta.path && text === doc.savedText) return;
+      if (!forceDialog && doc.meta.path && text === doc.savedText) {
+        if (!automatic) flashSavedBeat();
+        return;
+      }
       doc.autosaveStarted = undefined;
       try {
         const result = await simplemd.save(text, forceDialog, id);
         if (!result || disposed || state !== doc) return;
         onSaved(result);
         if (forceDialog) toast(`Saved ${result.name}`);
+        else if (!automatic) flashSavedBeat();
       } catch (error) {
         saveError(error, state);
         if (state === doc && !disposed) scheduleAutosave();
@@ -1514,8 +1907,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     changedText(text, acceptedRevision);
     simplemd.setDirty(false, pane.documentId, doc.revisionId);
     pane.editor?.setText(text, true);
-    if (pane.view === "read") void renderRead(text, true);
-    else if (pane.mode === "split" || isMdx()) void renderPreview();
+    if (pane.view === "read") {
+      const shouldStickTail = diskFollowMode && diskFollowAtTail;
+      void renderRead(text, !shouldStickTail).then(() => {
+        if (shouldStickTail && !disposed && pane.view === "read") readScroll.scrollTop = readScroll.scrollHeight;
+        updateTaskProgress();
+        scheduleReadMetrics();
+      });
+    } else if (pane.mode === "split" || isMdx()) void renderPreview();
     updateChrome();
   }
 
@@ -1545,7 +1944,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         options.changed();
       }
       if (update.done) finishRead(pane.documentId);
-    } else if (update.done) mountBlocks(docEl, [], "patch");
+    } else if (update.done) {
+      if (changed) void renderRead(update.text, false);
+      else mountBlocks(docEl, [], "patch");
+    }
     if (update.done) updateChrome();
   }
 
@@ -1633,8 +2035,43 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const observedText = currentText();
     clearTimeout(pane.autosaveTimer);
     doc.diskConflict = true;
-    // The comparison offers the same three answers as the banner behind it.
-    const choices = [{ label: "Use disk version", run: () => accept(true) }];
+    const merge = !change.message && !doc.reviewLocked ? threeWayMerge(doc.savedText, observedText, text) : null;
+    const canMerge = !!(merge?.clean && merge.localChanges > 0 && merge.diskChanges > 0);
+    const applyMerge = async () => {
+      if (!canMerge || !merge || !await settledEdits(doc) || disposed || id !== pane.documentId || seq !== doc.diskSeq) return false;
+      const before = currentText();
+      const fresh = threeWayMerge(doc.savedText, before, text);
+      if (!fresh.clean) { offerChoice(); return false; }
+      const accepted = await simplemd.acceptDisk(text, id, false);
+      if (accepted === false || disposed || id !== pane.documentId || seq !== doc.diskSeq) return false;
+      closeComparison?.();
+      pendingDisk = undefined;
+      doc.unavailableReason = undefined;
+      doc.diskConflict = false;
+      doc.readOnlyReason = undefined;
+      updateEditorEditability();
+      hideBanner();
+      doc.savedText = text;
+      doc.readText = fresh.merged;
+      doc.reloadOriginal = before;
+      if (!pane.editor) {
+        doc.pendingReloads ??= [before];
+        doc.pendingReloads.push(fresh.merged);
+      }
+      changedText(fresh.merged);
+      pane.editor?.setText(fresh.merged, true);
+      setDirty(fresh.merged !== doc.savedText);
+      if (pane.view === "read") void renderRead(fresh.merged, true);
+      else if (pane.mode === "split" || isMdx()) void renderPreview();
+      updateChrome();
+      toast("Merged non-overlapping changes. Undo restores your version.");
+      void refreshChanges().then(refreshHead);
+      return true;
+    };
+    // The comparison offers the same answers as the banner behind it.
+    const choices: ConflictChoice[] = [];
+    if (canMerge) choices.push({ label: "Merge non-overlapping changes", variant: "merge", run: applyMerge });
+    choices.push({ label: "Use disk version", run: () => accept(true) });
     if (!doc.reviewLocked) choices.push({ label: "Keep mine", run: () => accept(false) });
     choices.push(saveCopy);
     const offerChoice = () => showBanner(change.message ?? "This file changed on disk. You also have unsaved edits.", [
@@ -1725,10 +2162,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const source = pane.mountedReadText;
     if (source === null || source !== doc.readText || pane.readWork || pane.readPending) return;
     const boxes = docEl.querySelectorAll(".task-list-item-checkbox");
-    const box = item.querySelector(".task-list-item-checkbox");
+    const box = item.querySelector<HTMLInputElement>(".task-list-item-checkbox");
     const index = Array.prototype.indexOf.call(boxes, box);
     const restoreFocus = box === document.activeElement;
-    if (index < 0) return;
+    if (index < 0 || !box) return;
     const id = pane.documentId;
     const matchesMountedSource = () => id === pane.documentId && !transitioning && pane.view === "read"
       && !isReadOnly() && source === pane.mountedReadText && source === doc.readText && !pane.readWork && !pane.readPending && docEl.contains(item);
@@ -1743,6 +2180,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     }
     doc.readText = next;
     changedText(next);
+    // Flip immediately before awaiting IPC renderRead so the checkbox feels instantaneous.
+    if (box.isConnected) box.checked = !box.checked;
     // Keep a live editor in sync so currentText() and a later showEdit() don't clobber the flip.
     pane.editor?.setText(next, true);
     setDirty(doc.readText !== doc.savedText);
@@ -1790,7 +2229,9 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   async function findInView(): Promise<void> {
     readRestoreAnchor = undefined;
     const id = pane.documentId;
-    const text = await simplemd.readFindText();
+    const selected = (pane.view === "edit" ? pane.editor?.selection() : window.getSelection()?.toString()) ?? "";
+    const singleLine = selected && !/[\r\n]/.test(selected) && selected.length <= 200 ? selected : "";
+    const text = singleLine || await simplemd.readFindText();
     if (disposed || pane.documentId !== id) return;
     if (pane.view === "edit") pane.editor?.find(text);
     else openReadFind(docEl, () => readScroll.focus({ preventScroll: true }), text, id);
@@ -1800,9 +2241,12 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     const items: PickerItem[] = [];
     const previous = document.activeElement;
     if (pane.view === "edit" && pane.mode !== "split" && pane.editor) {
-      for (const h of pane.editor.headings()) {
-        items.push({ label: h.text, depth: h.level - 1, run: () => pane.editor?.goTo(h.pos) });
-      }
+      const headings = pane.editor.headings();
+      const caret = pane.editor.sourceSelection().from;
+      const current = Math.max(0, headings.findLastIndex(h => h.pos <= caret));
+      headings.forEach((h, index) => {
+        items.push({ label: h.text, depth: h.level - 1, current: index === current, run: () => pane.editor?.goTo(h.pos) });
+      });
     } else {
       const headings = renderedHeadings(pane.view === "read" ? docEl : previewEl);
       const top = (pane.view === "read" ? readScroll : previewScroll).getBoundingClientRect().top;
@@ -2038,7 +2482,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   }
 
   function handleCommand(cmd: Command): void {
-    if (reviewLocked() && reviewMutation(cmd)) return;
+    if (reviewLocked() && reviewMutation(cmd)) {
+      toast("Tab is locked for review. Click Unlock to edit.");
+      return;
+    }
     // Any command means the reader has moved on from the last outline jump.
     for (const rail of outlines.values()) rail.release();
     if (transitioning && ["toggle-edit", "undo", "redo", "save-as", "format-bold", "format-italic", "format-code", "format-link", "format-strike"].includes(cmd)) return;
@@ -2086,6 +2533,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       }); return;
       case "next-change": navigateChange(1); return;
       case "previous-change": navigateChange(-1); return;
+      case "follow-tail": toggleFollowTail(); return;
+      case "open-tasks": openTasks(); return;
       case "save":
         if (isReadOnly()) toast("This file is read only.");
         else if (doc.diskConflict) toast("Choose which version to keep before saving.");
@@ -2140,10 +2589,10 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
         if (document.activeElement?.matches(".task-list-item-checkbox") || !inputHistory("redo")) void runEditorHistory("redo");
         break;
       case "export-pdf":
-        void runExport(simplemd.exportPdf, "Exporting PDF…");
+        void runExport(simplemd.exportPdf, "Exporting PDF…", "Exported PDF.");
         break;
       case "export-html":
-        void runExport(simplemd.exportHtml, "Exporting HTML…");
+        void runExport(simplemd.exportHtml, "Exporting HTML…", "Exported HTML.");
         break;
       case "print":
         void runExport(simplemd.print, "Preparing to print…");
@@ -2192,6 +2641,18 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
 
   function resolveFragment(href: string, keyboard = false): (() => void) | null {
     if (pane.view === "edit" && pane.mode !== "split" && pane.editor) {
+      const editor = pane.editor;
+      const rawSlug = (() => { try { return decodeURIComponent(href.slice(1)); } catch { return href.slice(1); } })().toLowerCase();
+      if (rawSlug) {
+        const seen = new Map<string, number>();
+        for (const heading of editor.headings()) {
+          const base = heading.text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s+/g, "-");
+          const count = seen.get(base) ?? 0;
+          seen.set(base, count + 1);
+          const slug = count === 0 ? base : `${base}-${count}`;
+          if (slug === rawSlug) return () => editor.goTo(heading.pos);
+        }
+      }
       const scope = document.createElement("div");
       for (const block of doc.lastGoodBlocks ?? []) {
         const element = document.createElement("div");
@@ -2202,7 +2663,6 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       updateFragments(scope);
       const target = fragmentTarget(scope, href)?.closest<HTMLElement>("[data-source-start]");
       if (!target) return null;
-      const editor = pane.editor;
       const line = Number(target.dataset.sourceStart);
       return () => editor.goToSourceLine(line + 1);
     }
@@ -2287,26 +2747,135 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     contextTable = readTableTarget(target);
   });
 
+  function flashCopied(button: HTMLButtonElement, label = "Copied"): void {
+    const previous = button.dataset.originalLabel ?? button.textContent ?? "";
+    button.dataset.originalLabel = previous;
+    button.textContent = label;
+    button.dataset.copied = "true";
+    const prior = Number(button.dataset.copiedTimer);
+    if (prior) clearTimeout(prior);
+    button.dataset.copiedTimer = String(window.setTimeout(() => {
+      if (button.isConnected) {
+        button.textContent = button.dataset.originalLabel ?? previous;
+        delete button.dataset.copied;
+        delete button.dataset.copiedTimer;
+      }
+    }, 1400));
+  }
+
   container.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
     if (target instanceof HTMLImageElement && target.hasAttribute("data-read-image-view")) { openImageView(target); return; }
-    if (target.closest(".copy-heading")) {
-      copyHeading(target.closest(headingSelector));
+    const sectionBtn = target.closest<HTMLButtonElement>(".copy-section");
+    if (sectionBtn) {
+      const block = sectionBtn.closest<HTMLElement>("[data-source-start]");
+      const start = block ? Number(block.dataset.sourceStart) : NaN;
+      const section = Number.isFinite(start) ? extractSectionMarkdown(currentText(), start) : null;
+      if (section !== null) {
+        void simplemd.writeClipboard(section).then(
+          () => {
+            sectionBtn.dataset.copied = "true";
+            const prior = Number(sectionBtn.dataset.copiedTimer);
+            if (prior) clearTimeout(prior);
+            sectionBtn.dataset.copiedTimer = String(window.setTimeout(() => {
+              if (sectionBtn.isConnected) { delete sectionBtn.dataset.copied; delete sectionBtn.dataset.copiedTimer; }
+            }, 1400));
+            toast("Copied section.");
+          },
+          () => toast("Couldn’t copy that section."),
+        );
+      } else toast("Couldn’t find that section in the source.");
+      return;
+    }
+    const tableCopy = target.closest<HTMLButtonElement>(".table-copy-btn");
+    if (tableCopy) {
+      const table = readTableTarget(tableCopy);
+      if (table) {
+        void simplemd.writeClipboard(renderedTableTSV(table)).then(
+          () => { flashCopied(tableCopy, "Copied"); toast("Copied table as TSV."); },
+          () => toast("Couldn’t copy the table."),
+        );
+      }
+      return;
+    }
+    const diagramCopy = target.closest<HTMLButtonElement>(".diagram-copy");
+    if (diagramCopy) {
+      const svg = diagramCopy.closest(".diagram")?.querySelector<SVGSVGElement>("svg");
+      if (svg) {
+        void simplemd.writeClipboard(serializeSvg(svg)).then(
+          () => { flashCopied(diagramCopy, "Copied"); toast("Copied diagram SVG."); },
+          () => toast("Couldn’t copy the diagram."),
+        );
+      }
+      return;
+    }
+    const removalBtn = target.closest<HTMLButtonElement>(".change-removal > button");
+    if (removalBtn) {
+      e.preventDefault();
+      closeRemovalPopover?.();
+      const canRestore = !isReadOnly() && !transitioning;
+      const block = removalBtn.closest<HTMLElement>("[data-source-start]");
+      const line = block ? Number(block.dataset.sourceStart) : NaN;
+      closeRemovalPopover = openRemovalPopover(removalBtn, {
+        copy: text => {
+          void simplemd.writeClipboard(text).then(
+            () => toast("Copied deleted text."),
+            () => toast("Couldn’t copy deleted text."),
+          );
+        },
+        restore: canRestore && Number.isFinite(line) ? (deleted => {
+          const lines = currentText().split("\n");
+          const at = Math.max(0, Math.min(lines.length, line));
+          lines.splice(at, 0, deleted);
+          const restored = lines.join("\n");
+          doc.readText = restored;
+          changedText(restored);
+          pane.editor?.setText(restored, true);
+          setDirty(restored !== doc.savedText);
+          if (pane.view === "read") void renderRead(restored, true);
+          else if (pane.mode === "split" || isMdx()) void renderPreview();
+          updateChrome();
+          scheduleAutosave();
+          toast("Restored deleted text. Undo reverts it.");
+        }) : undefined,
+      });
+      return;
+    }
+    const headingBtn = target.closest<HTMLButtonElement>(".copy-heading");
+    if (headingBtn) {
+      const link = headingLink(target.closest(headingSelector));
+      if (link !== undefined) {
+        void simplemd.writeClipboard(link).then(
+          () => { flashCopied(headingBtn, "✓"); toast("Copied heading link."); },
+          () => toast("Couldn’t copy the heading link."),
+        );
+      }
       return;
     }
     const failure = target.closest<HTMLButtonElement>(".copy-render-source");
     if (failure?.dataset.renderSource !== undefined) {
       void simplemd.writeClipboard(failure.dataset.renderSource).then(
-        () => toast("Copied source."),
+        () => { flashCopied(failure); toast("Copied source."); },
         () => toast("Couldn’t copy the source."),
       );
+      return;
+    }
+    const wrap = target.closest<HTMLButtonElement>(".wrap-code");
+    if (wrap) {
+      const block = wrap.closest<HTMLElement>(".code-block");
+      if (block) {
+        const next = block.dataset.wrapped !== "true";
+        if (next) block.dataset.wrapped = "true";
+        else delete block.dataset.wrapped;
+        wrap.setAttribute("aria-pressed", String(next));
+      }
       return;
     }
     const copy = target.closest<HTMLButtonElement>(".copy-code");
     if (copy) {
       const code = copy.closest(".code-block")?.querySelector("pre")?.textContent ?? "";
       void simplemd.writeClipboard(code.replace(/\n$/, "")).then(
-        () => toast("Copied code."),
+        () => { flashCopied(copy); toast("Copied code."); },
         () => toast("Couldn’t copy the code."),
       );
       return;
@@ -2349,8 +2918,20 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       void (pane.view === "read" ? showEdit() : showRead());
     } else if (pane.view === "edit" && e.key === "Escape") {
       e.preventDefault();
+      if (pane.editor?.collapseSelection()) return;
       void showRead();
     }
+  });
+
+  docEl.addEventListener("dblclick", event => {
+    if (pane.view !== "read" || transitioning || isReadOnly()) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || target.closest("a, button, input, summary, img, pre, .code-block-actions, .change-removal")) return;
+    const block = target.closest<HTMLElement>("[data-source-start]");
+    const start = block ? Number(block.dataset.sourceStart) : NaN;
+    void showEdit().then(() => {
+      if (Number.isFinite(start) && pane.view === "edit") pane.editor?.goToSourceLine(start + 1);
+    });
   });
 
   modesEl.addEventListener("click", (e) => {
@@ -2392,9 +2973,9 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   $("reader-settings").addEventListener("click", () => { closeReaderOptions(); handleCommand("preferences"); });
   const readerOptions = $<HTMLDetailsElement>("reader-options");
   const readerMenu = container.querySelector<HTMLElement>(".reader-options-menu")!;
-  function closeReaderOptions(): void {
+  function closeReaderOptions(keyboard = false): void {
     if (!readerOptions.open) return;
-    exitChrome(readerMenu);
+    if (!keyboard) exitChrome(readerMenu, "panel", "top right");
     readerOptions.open = false;
     readerOptions.querySelector("summary")!.focus({ preventScroll: true });
   }
@@ -2412,14 +2993,14 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     }, { capture: true, signal: readerEvents.signal });
     document.addEventListener("keydown", event => {
       if (event.key !== "Escape" || !readerOptions.open) return;
-      event.preventDefault(); event.stopImmediatePropagation(); closeReaderOptions();
+      event.preventDefault(); event.stopImmediatePropagation(); closeReaderOptions(true);
     }, { capture: true, signal: readerEvents.signal });
   }
   readerOptions.addEventListener("toggle", () => {
-    if (readerOptions.open) enterPanel(readerMenu);
+    if (readerOptions.open) enterPanel(readerMenu, "top right");
   });
   readerOptions.querySelector("summary")!.addEventListener("click", () => {
-    if (readerOptions.open) exitChrome(readerMenu);
+    if (readerOptions.open) exitChrome(readerMenu, "panel", "top right");
   });
   editBtn.addEventListener("click", () => void showEdit());
   $("mark-seen").addEventListener("click", () => void markSeen());
@@ -2443,6 +3024,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
   function suspend(): DormantDocument {
     closeReadFootnote(); closeSplitFootnote();
     closeImageView?.(); closeImageView = undefined;
+    closeRemovalPopover?.(); closeRemovalPopover = undefined;
+    cancelAnimationFrame(readMetricsFrame); readMetricsFrame = 0;
     suspendedAnchor = doc.readOnlyReason === FOLLOW_NOTICE && atTail() ? { kind: "end" } : visibleAnchor();
     anchors[modeKey()] = suspendedAnchor;
     activeChanged(false);
@@ -2450,6 +3033,8 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
     readerOptions.open = false;
     closeComparison?.();
     invalidateExport();
+    const activeQuery = pane.editor?.searchQuery();
+    if (activeQuery) void simplemd.writeFindText(activeQuery);
     doc.readText = currentText();
     // A clean buffer that was still taking a disk change keeps it pending for its return, without holding the tab open.
     if (pendingDisk?.kind === "text" && !pendingDisk.message && !doc.unavailableReason && doc.readText === doc.savedText) doc.diskConflict = false;
@@ -2548,6 +3133,9 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       }
     },
     load: onDoc, openSibling, suspend, settings: applySettings, command: handleCommand, saved: onSaved, diskChanged: onDiskChanged, follow: onFollow,
+    refreshHeadLive() {
+      if (!disposed && highlights.kind === "head") void refreshChanges();
+    },
     focus(showIndicator = true) {
       if (pane.view === "edit") pane.editor?.focus();
       else if (showIndicator) focusReader(readScroll);

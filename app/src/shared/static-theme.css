@@ -1,20 +1,21 @@
 /* Quick Look shows the app's default look: the Editorial themes and reading type. */
 :root {
-  --bg: #fbf7ee;
-  --fg: #1a2432;
-  --muted: #4b5364;
+  --bg: #f9f6f0;
+  --fg: #1d1b18;
+  --muted: #57524a;
   --control-border: var(--muted);
-  --rule: #d7c8aa;
-  --code-bg: #f6f1e6;
-  --accent: #2f638f;
-  --link: #2f638f;
-  --selection: #e4e7ed;
-  --tok-keyword: #9c2438;
-  --tok-string: #245e3b;
-  --tok-number: #225e92;
-  --tok-comment: #626154;
-  --tok-name: #6845a2;
-  --tok-type: #8a4816;
+  --rule: #d8d0c3;
+  --code-bg: #f2ede4;
+  --table-bg: #ebe5da;
+  --accent: #26557d;
+  --link: #26557d;
+  --selection: #e2e6ec;
+  --tok-keyword: #992638;
+  --tok-string: #265d3b;
+  --tok-number: #225a8c;
+  --tok-comment: #5e5a50;
+  --tok-name: #66439e;
+  --tok-type: #874717;
   --sans: ui-sans-serif, -apple-system, "SF Pro Text", "Segoe UI Variable", "Segoe UI", Inter, system-ui, sans-serif;
   --serif: Charter, "Iowan Old Style", "Sitka Text", Constantia, "Noto Serif", "Liberation Serif", Georgia, serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
@@ -22,25 +23,44 @@
   --prose-size: 19px;
   --measure: 58ch;
   --radius-control: 5px;
+  --radius: 8px;
   --zoom: 1;
   color-scheme: light dark;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0a1219;
-    --fg: #f6efe1;
-    --muted: #cdbd9c;
-    --rule: #796744;
-    --code-bg: #0c161f;
-    --accent: #8ab9dc;
-    --link: #8ab9dc;
-    --selection: #233443;
-    --tok-keyword: #ff9b91;
-    --tok-string: #b5d39b;
-    --tok-number: #97c5f0;
-    --tok-comment: #adbcbd;
-    --tok-name: #d9b7f4;
-    --tok-type: #edc78d;
+    --bg: #181614;
+    --fg: #ede7dc;
+    --muted: #b5ac9c;
+    --rule: #4a443c;
+    --code-bg: #201d1a;
+    --table-bg: #272420;
+    --accent: #82b4da;
+    --link: #82b4da;
+    --selection: #30363d;
+    --tok-keyword: #f2968b;
+    --tok-string: #a9cc8e;
+    --tok-number: #8ec0ea;
+    --tok-comment: #a8a095;
+    --tok-name: #cfaef0;
+    --tok-type: #e5be82;
+  }
+}
+
+::selection {
+  background: var(--selection);
+  color: var(--fg);
+}
+
+.shiki,
+.shiki span {
+  color: var(--shiki-light);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .shiki,
+  :root:not([data-theme="light"]) .shiki span {
+    color: var(--shiki-dark);
   }
 }

@@ -21,6 +21,7 @@ test("document path arguments require absolute local filenames", () => {
     expect(() => ipcPath(value, "win32")).toThrow();
   }
   expect(() => ipcHref("file:///notes/a%00.md")).toThrow();
+  expect(() => ipcHref("FILE:///notes/a%00.md")).toThrow();
   expect(ipcHref("https://127.0.0.1/readme")).toBe("https://127.0.0.1/readme");
 });
 

@@ -2,6 +2,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { containedLocalFile, urlContext } from "./document-urls.js";
+import { MAX_IMAGE_BYTES } from "./export-html.js";
+import { readRegularFile } from "./files.js";
 import { containedFileRoot, resolveAuthorUrl } from "../shared/url-resolver.js";
 
 export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"];
@@ -55,10 +57,10 @@ export async function insertDocumentImage(docPath: string, imagePath: string, fo
   const ext = path.extname(imagePath).slice(1).toLowerCase();
   if (!IMAGE_EXTENSIONS.includes(ext)) return null;
   const image = await fs.realpath(imagePath);
-  if (!(await fs.stat(image)).isFile()) return null;
   const context = urlContext(path.dirname(docPath));
   const root = await fs.realpath(fileURLToPath(context.rootUrl ?? context.baseUrl!));
   if (inside(root, image)) {
+    if (!(await fs.lstat(image)).isFile()) return null;
     await containedLocalFile(pathToFileURL(image).href, context);
     if (context.publicUrl) {
       const publicRoot = await fs.realpath(fileURLToPath(context.publicUrl));
@@ -67,5 +69,5 @@ export async function insertDocumentImage(docPath: string, imagePath: string, fo
     const relative = encodePath(path.relative(path.dirname(docPath), image));
     if (resolveAuthorUrl(relative, "resource", context)) return relative;
   }
-  return saveDocumentImage(docPath, new Uint8Array(await fs.readFile(image)), ext, folder);
+  return saveDocumentImage(docPath, new Uint8Array(await readRegularFile(image, MAX_IMAGE_BYTES, true)), ext, folder);
 }

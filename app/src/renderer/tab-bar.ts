@@ -39,7 +39,7 @@ export function createTabBar(strip: HTMLElement, divider: HTMLElement, api: Pick
   indicator.className = "tab-indicator";
   indicator.setAttribute("aria-hidden", "true");
   let dragged: TabRow["id"] | undefined;
-  const clearDrop = () => { for (const node of nodes.values()) delete node.dataset.dropBefore; };
+  const clearDrop = () => { for (const node of nodes.values()) delete node.dataset.dropSide; };
   strip.addEventListener("dragend", () => { dragged = undefined; clearDrop(); document.body.classList.remove("dragging-tabs"); });
   strip.addEventListener("dragover", event => { if (dragged !== undefined) { event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = "move"; } });
   strip.addEventListener("drop", event => {
@@ -53,7 +53,8 @@ export function createTabBar(strip: HTMLElement, divider: HTMLElement, api: Pick
     pane?.querySelector<HTMLElement>(pane.dataset.view === "edit" ? ".cm-content" : ".scroller")?.focus({ preventScroll: true });
   };
   const paintWidth = () => {
-    document.documentElement.style.setProperty("--sidebar-width", `${width}px`);
+    const target = document.getElementById("workspace") ?? strip.parentElement ?? document.documentElement;
+    target.style.setProperty("--sidebar-width", `${width}px`);
     divider.setAttribute("aria-valuenow", String(width));
   };
   const cancelFrame = () => { cancelAnimationFrame(frame); frame = 0; };
@@ -173,7 +174,14 @@ export function createTabBar(strip: HTMLElement, divider: HTMLElement, api: Pick
         });
         node.addEventListener("dragover", event => {
           if (dragged === undefined) return;
-          event.preventDefault(); clearDrop(); node!.dataset.dropBefore = "true";
+          event.preventDefault();
+          const bounds = node!.getBoundingClientRect();
+          const after = settings.tabStyle === "sidebar" ? event.clientY > bounds.y + bounds.height / 2 : event.clientX > bounds.x + bounds.width / 2;
+          const side = after ? "after" : "before";
+          if (node!.dataset.dropSide !== side) {
+            clearDrop();
+            node!.dataset.dropSide = side;
+          }
         });
         node.addEventListener("drop", event => {
           if (dragged === undefined) return;

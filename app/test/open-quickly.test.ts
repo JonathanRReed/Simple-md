@@ -155,3 +155,24 @@ test("indexed candidates support noncontiguous filename queries before ranking",
   expect(calls[0]?.args.at(-1)).toContain('"*b*t*r*h*l*p*"cd');
   expect(rankQuicklyFiles(candidates.map(path => ({ path, source: "machine" })), "btrhlp").map(file => file.name)).toEqual(["BetterHelp.mdx"]);
 });
+
+test("filename matches do not highlight stray letters in parent path, and multi-token queries split highlights cleanly", () => {
+  const direct = rankQuicklyFiles([{ path: "/alpha/docs/read.md", source: "repo" }], "ad");
+  expect(direct).toHaveLength(1);
+  expect(direct[0]!.nameIndices).toEqual([2, 3]);
+  expect(direct[0]!.parentIndices).toEqual([]);
+
+  const multi = rankQuicklyFiles([{ path: "docs/api-guide.md", source: "repo" }], "docs api");
+  expect(multi).toHaveLength(1);
+  expect(multi[0]!.parentIndices).toEqual([0, 1, 2, 3]);
+  expect(multi[0]!.nameIndices).toEqual([0, 1, 2]);
+
+  const camel = rankQuicklyFiles([
+    { path: "/notes/myapiguide.md", source: "repo" },
+    { path: "/notes/myApiGuide.md", source: "repo" },
+  ], "api");
+  expect(camel.map(f => f.name)).toEqual(["myApiGuide.md", "myapiguide.md"]);
+
+  const typo = rankQuicklyFiles([{ path: "/docs/guide.md", source: "repo" }], "giude");
+  expect(typo.map(f => f.path)).toEqual(["/docs/guide.md"]);
+});

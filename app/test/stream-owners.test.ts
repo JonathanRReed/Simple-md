@@ -103,8 +103,8 @@ test("main names the sending window, the document and its revision for every str
   // The wrappers main imports require an owner, so the type check covers each call. These are the values it passes.
   expect(main).toMatch(/const sender = host\.win\.webContents\.id;\s*const owner = \(\) => \(\{ sender, documentId: doc\.documentId, revisionId: doc\.revisionId \}\);/);
   expect(main).toContain("return nextBlocks(stream, { sender: context().win.webContents.id, documentId: doc.documentId, revisionId: doc.revisionId });");
-  expect(main.match(/startBlocks\(text, file, owner[,)]/g)).toHaveLength(2);
-  expect(main.match(/startBlocks\(/g)).toHaveLength(2);
+  expect(main.match(/startBlocks\(text, file, owner[,)]/g)).toHaveLength(1);
+  expect(main.match(/startBlocks\(/g)).toHaveLength(1);
   // The one stream started with no owner is the launch document's, and its window adopts it before sending it on.
   expect(main.match(/, \(\) => undefined,/g)).toHaveLength(1);
   expect(main).toContain("return renderFromDisk(file, read.text, intent, () => undefined, read.stat);");

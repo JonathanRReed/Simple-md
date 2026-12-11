@@ -2,15 +2,45 @@ import { readMatchIndex, readRegexMatches, readSearchMatches, revealReadMatch, t
 import { enterPanel, exitChrome } from "./motion.js";
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
+export interface ToastAction {
+  label: string;
+  run(): void | Promise<void>;
+}
+
+export interface ToastOptions {
+  action?: ToastAction;
+  duration?: number;
+}
+
 let toastTimer: number | undefined;
 
-export function toast(message: string): void {
+export function toast(message: string, options?: number | ToastOptions): void {
   const el = $("toast");
-  el.textContent = message;
-  el.classList.add("show");
+  const opts: ToastOptions = typeof options === "number" ? { duration: options } : (options ?? {});
   clearTimeout(toastTimer);
-  // Short confirmations keep 2.2s. A long failure stays for as long as it takes to read.
-  toastTimer = window.setTimeout(() => el.classList.remove("show"), Math.min(12_000, Math.max(2200, message.length * 60)));
+  if (opts.action) {
+    const text = document.createElement("span");
+    text.textContent = message;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "toast-action";
+    button.textContent = opts.action.label;
+    const run = opts.action.run;
+    button.addEventListener("click", () => {
+      clearTimeout(toastTimer);
+      el.classList.remove("show", "has-action");
+      void Promise.resolve(run()).catch(() => {});
+    });
+    el.replaceChildren(text, button);
+    el.classList.add("has-action");
+  } else {
+    el.classList.remove("has-action");
+    el.textContent = message;
+  }
+  el.classList.add("show");
+  const minDuration = opts.action ? 5000 : 2200;
+  const duration = opts.duration ?? Math.min(12_000, Math.max(minDuration, message.length * 60));
+  toastTimer = window.setTimeout(() => el.classList.remove("show", "has-action"), duration);
 }
 
 export interface BannerAction {
@@ -93,8 +123,9 @@ export const isPickerOpen = () => pickerOpen;
 export interface PickerSearch {
   initialQuery?: string;
   scope: "repo" | "everywhere";
+  searching?: boolean;
   toggleScope(): "repo" | "everywhere";
-  search(query: string, update: (items: PickerItem[]) => void): void;
+  search(query: string, update: (items: PickerItem[], searching?: boolean) => void): void;
 }
 export function openPicker(placeholder: string, items: PickerItem[], onClose: () => void, search?: PickerSearch): (next: PickerItem[]) => void {
   const mac = document.body.dataset.platform === "darwin";
@@ -111,6 +142,7 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
   let active = Math.max(0, items.findIndex(item => item.current));
   let closed = false;
   let generation = 0;
+  let searching = Boolean(search?.searching);
   const scopes = document.createElement("button");
   scopes.type = "button"; scopes.className = "picker-scope";
   const setScope = (scope: "repo" | "everywhere") => {
@@ -143,9 +175,23 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
     if (search) {
       const request = ++generation;
       active = 0;
-      search.search(q, next => { if (!closed && generation === request) { shown = next; active = Math.min(active, Math.max(0, next.length - 1)); paint(); } });
+      let replied = false;
+      search.search(q, (next, stillSearching) => {
+        replied = true;
+        if (!closed && generation === request) {
+          shown = next;
+          searching = stillSearching ?? Boolean(search.searching);
+          active = Math.min(active, Math.max(0, next.length - 1));
+          paint();
+        }
+      });
+      if (!replied && !closed && generation === request && search.searching) {
+        searching = true;
+        paint();
+      }
       return;
     }
+    searching = false;
     shown = q
       ? items
           .map((item) => ({ item, s: score(q, `${item.label} ${item.hint ?? ""}`) }))
@@ -216,22 +262,34 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
         return li;
       }),
     );
-    if (!shown.length) {
-      const empty = document.createElement("li"); empty.textContent = search ? "No matching files" : "No matches"; empty.setAttribute("role", "status"); list.append(empty);
+    const q = input.value.trim();
+    if (searching) {
+      const status = document.createElement("li");
+      status.className = "picker-hint";
+      status.textContent = "Searching…";
+      status.setAttribute("role", "status");
+      list.append(status);
+    } else if (!shown.length) {
+      const empty = document.createElement("li");
+      empty.textContent = q
+        ? (search ? `No files matching “${q}”` : `No matches for “${q}”`)
+        : (search ? "No matching files" : "No matches");
+      empty.setAttribute("role", "status");
+      list.append(empty);
     }
     input.setAttribute("aria-activedescendant", shown.length ? `picker-opt-${active}` : "");
     list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   }
 
   function mark(): void {
-    list.querySelectorAll("li").forEach((li, i) => li.setAttribute("aria-selected", String(i === active)));
+    list.querySelectorAll('li[role="option"]').forEach((li, i) => li.setAttribute("aria-selected", String(i === active)));
     input.setAttribute("aria-activedescendant", shown.length ? `picker-opt-${active}` : "");
   }
 
   function choose(i: number, otherPane = false, keyboard = false): void {
     const item = shown[i];
     if (!item) return;
-    close();
+    close(!keyboard);
     item.run(otherPane, keyboard);
   }
 
@@ -244,12 +302,23 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
     }
     if (e.key === "Escape") {
       e.preventDefault(); e.stopPropagation();
-      close();
+      close(false);
       return;
     }
-    if (e.target === scopes && (e.key === "Enter" || e.key === " ")) {
-      e.preventDefault();
-      if (!e.repeat) scopes.click();
+    if (e.target === scopes) {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        if (!e.repeat) scopes.click();
+        return;
+      }
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key.length === 1 || e.key === "Backspace")) {
+        e.preventDefault();
+        input.focus();
+        input.value = e.key === "Backspace" ? input.value.slice(0, -1) : input.value + e.key;
+        input.setSelectionRange(input.value.length, input.value.length);
+        render();
+        return;
+      }
       return;
     }
     if (e.target !== input) return;
@@ -261,12 +330,12 @@ export function openPicker(placeholder: string, items: PickerItem[], onClose: ()
     }
     if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
       e.preventDefault();
-      active = Math.max(0, Math.min(shown.length - 1, active + 1));
+      if (shown.length) active = (active + 1) % shown.length;
       mark();
       list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
     } else if (e.key === "ArrowUp" || (e.ctrlKey && e.key === "p")) {
       e.preventDefault();
-      active = Math.max(0, active - 1);
+      if (shown.length) active = (active - 1 + shown.length) % shown.length;
       mark();
       list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
     } else if (e.key === "Enter") {
@@ -308,6 +377,16 @@ let lastMatch: { scope: HTMLElement; documentId?: number; key: string; match: Re
 let cancelClosedSearch: (() => void) | undefined;
 const findOption = (id: string) => $(id).getAttribute("aria-pressed") === "true";
 const findKey = (query: string) => JSON.stringify([query, findOption("find-case"), findOption("find-regex")]);
+const findOptionStorageKey = (id: string) => `simplemd:${id}`;
+
+function restoreFindOptions(): void {
+  for (const id of ["find-case", "find-regex"]) {
+    try {
+      const saved = localStorage.getItem(findOptionStorageKey(id));
+      if (saved === "true" || saved === "false") $(id).setAttribute("aria-pressed", saved);
+    } catch {}
+  }
+}
 
 function searchRead(scope: HTMLElement, query: string, done: (matches: ReadMatch[], highlights?: Highlight) => void, failed: (message: string) => void, cancelOnUpdate = false): (() => void) | undefined {
   const matchCase = findOption("find-case");
@@ -364,6 +443,7 @@ export function closeOverlays(): void {
 
 export function openReadFind(scope: HTMLElement, onClose: () => void, text = "", documentId?: number): void {
   closeReadFind();
+  restoreFindOptions();
   const restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
   const bar = $("findbar");
   const home = bar.parentElement!;
@@ -381,8 +461,19 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "",
   let refreshFrame = 0;
   let current = 0;
   let cancelSearch: (() => void) | undefined;
+  let searchingTimer: number | undefined;
+  let pendingMove: boolean | undefined;
   findOpen = true;
   bar.hidden = false;
+
+  function firstVisibleMatchIndex(found: ReadMatch[]): number {
+    if (!found.length) return 0;
+    const scroller = scope.closest<HTMLElement>(".scroller");
+    if (!scroller || scroller.scrollTop <= 1) return 0;
+    const top = scroller.getBoundingClientRect().top;
+    const visible = found.findIndex(match => match.range.getBoundingClientRect().bottom >= top);
+    return visible >= 0 ? visible : 0;
+  }
 
   function setMatches(found: ReadMatch[], prepared?: Highlight): void {
     matches = found;
@@ -393,29 +484,49 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "",
     CSS.highlights.set("read-matches", highlights);
     const match = matches[current];
     CSS.highlights.set("read-current", new Highlight(...(match ? [match.range] : [])));
-    count.textContent = status ?? `${match ? current + 1 : 0} of ${matches.length}`;
+    count.textContent = status ?? (input.value ? `${match ? current + 1 : 0} of ${matches.length}` : "");
     previous.disabled = next.disabled = !matches.length;
     lastMatch = match ? { scope, documentId, key: findKey(input.value), match } : undefined;
     if (match && scroll) revealReadMatch(scope, match.range);
   }
+  function clearSearchingTimer(): void {
+    clearTimeout(searchingTimer);
+    searchingTimer = undefined;
+  }
   function refresh(reset: boolean, remembered = reset ? undefined : matches[current]): void {
     cancelAnimationFrame(refreshFrame);
     refreshFrame = 0;
+    clearSearchingTimer();
     cancelSearch?.();
+    if (reset) pendingMove = undefined;
     input.removeAttribute("aria-invalid");
     if (input.value && findOption("find-regex")) {
       if (reset) { setMatches([]); paint(false); }
-      count.textContent = "Searching…";
       previous.disabled = next.disabled = true;
+      searchingTimer = window.setTimeout(() => {
+        searchingTimer = undefined;
+        if (cancelSearch) count.textContent = "Searching…";
+      }, 150);
     }
     cancelSearch = searchRead(scope, input.value, (found, prepared) => {
       cancelSearch = undefined;
+      clearSearchingTimer();
       setMatches(found, prepared);
       const index = readMatchIndex(matches, remembered);
-      current = index >= 0 ? index : reset ? 0 : Math.min(current, Math.max(0, matches.length - 1));
+      current = index >= 0 ? index : reset ? firstVisibleMatchIndex(matches) : Math.min(current, Math.max(0, matches.length - 1));
+      if (pendingMove !== undefined && matches.length) {
+        const backwards = pendingMove;
+        pendingMove = undefined;
+        current = (current + (backwards ? -1 : 1) + matches.length) % matches.length;
+        paint(true);
+        return;
+      }
+      pendingMove = undefined;
       paint(reset && index < 0);
     }, message => {
       cancelSearch = undefined;
+      clearSearchingTimer();
+      pendingMove = undefined;
       setMatches([]);
       input.setAttribute("aria-invalid", "true");
       paint(false, message);
@@ -424,12 +535,14 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "",
   function search(): void { refresh(true); }
   function toggle(event: Event): void {
     const control = event.currentTarget as HTMLButtonElement;
-    control.setAttribute("aria-pressed", String(control.getAttribute("aria-pressed") !== "true"));
+    const pressed = String(control.getAttribute("aria-pressed") !== "true");
+    control.setAttribute("aria-pressed", pressed);
+    try { localStorage.setItem(findOptionStorageKey(control.id), pressed); } catch {}
     search();
   }
   function move(backwards = false): void {
     if (refreshFrame || observer.takeRecords().length) refresh(false);
-    if (cancelSearch) return;
+    if (cancelSearch) { pendingMove = backwards; return; }
     current = (current + (backwards ? -1 : 1) + matches.length) % (matches.length || 1);
     paint();
   }
@@ -447,6 +560,8 @@ export function openReadFind(scope: HTMLElement, onClose: () => void, text = "",
     home.append(bar);
     observer.disconnect();
     cancelAnimationFrame(refreshFrame);
+    clearSearchingTimer();
+    pendingMove = undefined;
     cancelSearch?.();
     bar.removeEventListener("keydown", onKey);
     for (const control of toggles) control.removeEventListener("click", toggle);

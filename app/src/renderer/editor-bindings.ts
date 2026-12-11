@@ -61,15 +61,17 @@ function shiftListItem(direction: 1 | -1) {
       let previous = item.prevSibling;
       while (previous?.name === "QuoteMark") previous = previous.prevSibling;
       const target = previous?.name === "ListItem" ? contentColumn(state, previous) : null;
-      if (target === null) return false;
+      // Consume Tab on a first list item instead of falling through to insert literal spaces mid-sentence.
+      if (target === null) return true;
       amount = target - column;
+      if (amount <= 0) return true;
     } else {
       const parent = item.parent?.parent;
       if (parent?.name !== "ListItem") return false;
       amount = column - (parent.from - state.doc.lineAt(parent.from).from);
       if (first.text.slice(column - amount, column).trim()) return false;
+      if (amount <= 0) return false;
     }
-    if (amount <= 0) return false;
     // Move every line of the selected items, so their own continuation lines and children stay inside them.
     let end = state.doc.lineAt(item.to - 1).number;
     for (let n = first.number + 1; n <= last.number; n++) { const next = listItemAt(state, n); if (next) end = Math.max(end, state.doc.lineAt(next.to - 1).number); }
@@ -92,12 +94,15 @@ export const listKeymap = Prec.high(keymap.of([
   { key: "Shift-Tab", run: outdentListItem },
 ]));
 
+const wrapPairs: Record<string, string> = { "`": "`", "*": "*", "_": "_", "~": "~", "$": "$", "[": "]", "(": ")" };
+
 /**
- * Typing a Markdown delimiter over a selection wraps it, as brackets and quotes already do.
+ * Typing a Markdown delimiter or bracket over a selection wraps it.
  * Only insertions, one undo step. With nothing selected the character is typed as usual.
  */
 export function wrapSelection(state: EditorState, text: string): TransactionSpec | null {
-  if (text.length !== 1 || !"`*_~$".includes(text) || state.readOnly || state.selection.ranges.every(range => range.empty)) return null;
+  const close = text.length === 1 ? wrapPairs[text] : undefined;
+  if (!close || state.readOnly || state.selection.ranges.every(range => range.empty)) return null;
   const frontmatter = metadataEnd(state);
   const tree = syntaxTree(state);
   // In code, metadata and JSX a typed character replaces the selection, as it does today.
@@ -111,7 +116,7 @@ export function wrapSelection(state: EditorState, text: string): TransactionSpec
   return {
     ...state.changeByRange(range => range.empty
       ? { changes: { from: range.from, insert: text }, range: EditorSelection.cursor(range.from + 1) }
-      : { changes: [{ from: range.from, insert: text }, { from: range.to, insert: text }], range: EditorSelection.range(range.anchor + 1, range.head + 1) }),
+      : { changes: [{ from: range.from, insert: text }, { from: range.to, insert: close }], range: EditorSelection.range(range.anchor + 1, range.head + 1) }),
     annotations: isolateHistory.of("full"), userEvent: "input.type", scrollIntoView: true,
   };
 }

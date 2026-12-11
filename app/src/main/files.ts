@@ -200,11 +200,11 @@ export async function writeAtomic(file: string, text: string, expectedText?: str
     if (expectedText !== undefined && baseline !== expectedText) throw new FileConflictError();
     const canExchange = !!stat && expected !== null && process.platform !== "win32";
     options.signal?.throwIfAborted();
-    const handle = await fs.promises.open(tmp, "wx", stat ? stat.mode & 0o7777 : 0o666);
+    const handle = await fs.promises.open(tmp, "wx", stat ? stat.mode & 0o0777 : 0o666);
     try {
       await handle.truncate(0);
       await handle.writeFile(text, "utf8");
-      if (stat) await handle.chmod(stat.mode & 0o7777);
+      if (stat) await handle.chmod(stat.mode & 0o0777);
       // The combined macOS helper fsyncs data and copied metadata together,
       // before exchange. Avoid two durable flushes for the same save.
       if (!(canExchange && process.platform === "darwin")) await handle.sync();
@@ -234,7 +234,8 @@ export async function writeAtomic(file: string, text: string, expectedText?: str
           const result = await exchangeFiles(tmp, target, process.platform === "darwin").catch(async (failure: unknown) => {
             // The helper could not run, timed out or was refused. What the temporary file
             // now holds says whether the exchange happened, so a helper failure costs
-            // file tags at most, never the save.
+            // file tags at most, never the save — and a post-swap failure over a foreign
+            // write still flows into the normal rollback path below.
             const held = await readRegularFile(tmp, MAX_DOCUMENT_BYTES, true).catch(() => null);
             if (held?.equals(written)) {
               const lostMetadata = process.platform === "darwin" && await copyMetadata(target, tmp).then(() => false, () => true);
@@ -242,7 +243,9 @@ export async function writeAtomic(file: string, text: string, expectedText?: str
               try { await pending.sync(); } finally { await pending.close(); }
               return { exchanged: false, metadataCopyFailed: lostMetadata };
             }
-            if (held?.equals(Buffer.from(expected, "utf8"))) return { exchanged: true, metadataCopyFailed: false };
+            if (held !== null) return { exchanged: true, metadataCopyFailed: false };
+            const current = await fs.promises.lstat(tmp).catch(() => null);
+            if (current && (current.dev !== staged.dev || current.ino !== staged.ino)) return { exchanged: true, metadataCopyFailed: false };
             throw failure;
           });
           metadataCopyFailed = result.metadataCopyFailed;
@@ -324,6 +327,8 @@ export interface DocumentWatcher {
   close(): void;
   /** Also watches the file itself, because a program that keeps it open while writing sends its folder nothing until it closes. Calling it again follows whichever file now has the name. */
   follow(on: boolean): void;
+  /** True while the file-level watcher handle is actually attached. Undefined on test doubles. */
+  readonly attached?: boolean;
 }
 
 export interface WatchOptions {
@@ -359,13 +364,19 @@ export function watchDocument(file: string, changed: () => void, delay = 80, opt
     for (const watcher of watchers.splice(0)) watcher.close();
     followed?.close(); followed = undefined;
   };
+  const byDirectory = new Map<string, Set<string>>();
+  for (const target of targets) {
+    const dir = path.dirname(target);
+    let names = byDirectory.get(dir);
+    if (!names) { names = new Set(); byDirectory.set(dir, names); }
+    names.add(foldName(path.basename(target)));
+  }
   try {
-    for (const target of targets) {
-      const name = foldName(path.basename(target));
-      const watcher = fs.watch(path.dirname(target), (event, changedName) => {
-        if (event === "rename") options.renamed?.(changedName === null ? undefined : path.join(path.dirname(target), String(changedName)));
+    for (const [dir, names] of byDirectory) {
+      const watcher = fs.watch(dir, (event, changedName) => {
+        if (event === "rename") options.renamed?.(changedName === null ? undefined : path.join(dir, String(changedName)));
+        if (changedName !== null && !names.has(foldName(String(changedName)))) return;
         hint();
-        if (changedName !== null && foldName(String(changedName)) !== name) return;
         clearTimeout(timer);
         timer = setTimeout(changed, delay);
       });
@@ -375,6 +386,7 @@ export function watchDocument(file: string, changed: () => void, delay = 80, opt
   } catch (error) { close(); throw error; }
   return {
     close,
+    get attached() { return followed !== undefined; },
     follow(on) {
       followed?.close(); followed = undefined;
       if (!on) return;

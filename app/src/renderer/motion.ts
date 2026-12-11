@@ -6,7 +6,7 @@ let preference: Settings["uiMotion"] = "subtle";
 let ready = false;
 let arming = false;
 const duration = { fast: 120, move: 160, layout: 200, out: 100 };
-const easing = { out: "cubic-bezier(0.2, 0, 0, 1)", spring: "cubic-bezier(0.3, 0.7, 0.2, 1)" };
+const easing = { out: "cubic-bezier(0.23, 1, 0.32, 1)", drawer: "cubic-bezier(0.32, 0.72, 0, 1)", spring: "cubic-bezier(0.3, 0.7, 0.2, 1)" };
 
 export const motionEnabled = () => ready && preference === "subtle" && !reduced.matches && !document.body.classList.contains("print");
 // Keyboard actions repeat all day, so what they open or select appears at once. Exits and layout moves still run.
@@ -24,6 +24,7 @@ export function configureMotion(settings: Settings): void {
   const css = getComputedStyle(document.documentElement);
   for (const key of ["fast", "move", "layout", "out"] as const) duration[key] = parseFloat(css.getPropertyValue(`--motion-${key}`)) || duration[key];
   easing.out = css.getPropertyValue("--motion-ease-out").trim() || easing.out;
+  easing.drawer = css.getPropertyValue("--motion-ease-drawer").trim() || easing.drawer;
   easing.spring = css.getPropertyValue("--motion-ease-spring").trim() || easing.spring;
   syncPolicy();
 }
@@ -75,7 +76,7 @@ export function flipChrome(node: HTMLElement, before: DOMRect | undefined, enter
 }
 
 // Exit copies contain chrome only. They never retain document text or receive input.
-export function exitChrome(node: HTMLElement, kind: "panel" | "tab" | "sidebar" | "zen" = "panel"): void {
+export function exitChrome(node: HTMLElement, kind: "panel" | "tab" | "sidebar" | "zen" = "panel", origin?: string): void {
   if (!motionEnabled()) return;
   if (getComputedStyle(node).visibility === "hidden") return;
   const rect = node.getBoundingClientRect();
@@ -84,7 +85,8 @@ export function exitChrome(node: HTMLElement, kind: "panel" | "tab" | "sidebar" 
   ghost.className = "chrome-exit";
   ghost.inert = true;
   ghost.setAttribute("aria-hidden", "true");
-  ghost.style.cssText = `left:${rect.x}px;top:${rect.y}px;width:${rect.width}px;height:${rect.height}px`;
+  const resolvedOrigin = origin ?? (kind === "tab" ? "center" : undefined);
+  ghost.style.cssText = `left:${rect.x}px;top:${rect.y}px;width:${rect.width}px;height:${rect.height}px${resolvedOrigin ? `;transform-origin:${resolvedOrigin}` : ""}`;
   const clone = node.cloneNode(true);
   if (!(clone instanceof HTMLElement)) return;
   clone.removeAttribute("id");
@@ -97,8 +99,22 @@ export function exitChrome(node: HTMLElement, kind: "panel" | "tab" | "sidebar" 
   const css = getComputedStyle(node);
   clone.style.cssText += `;position:relative;inset:auto;width:100%;height:100%;margin:0;max-width:none;visibility:visible;display:${css.display};flex-direction:${css.flexDirection};padding:${css.padding};gap:${css.gap}`;
   ghost.append(clone); document.body.append(ghost);
-  const transform = { panel: "scale(0.98)", tab: "scaleX(0.01) scaleY(0.96)", sidebar: "translateX(-12px)", zen: "translateY(-4px)" }[kind];
-  animateChrome(ghost, [{ opacity: 1, transform: "none" }, { opacity: 0, transform }], kind === "panel" ? "out" : kind === "sidebar" ? "layout" : "move", false, () => ghost.remove());
+  const transform = { panel: "scale(0.98)", tab: "scale(0.94)", sidebar: "translateX(-12px)", zen: "translateY(-4px)" }[kind];
+  const timing = kind === "panel" ? "out" : kind === "sidebar" ? "layout" : "move";
+  if (kind === "sidebar") {
+    const animation = ghost.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform }], { duration: duration[timing], easing: easing.drawer });
+    ghost.classList.add("chrome-motion");
+    const finish = () => {
+      if (!running.has(animation)) return;
+      running.delete(animation);
+      ghost.remove();
+    };
+    running.set(animation, finish);
+    animation.onfinish = finish;
+    animation.oncancel = finish;
+    return;
+  }
+  animateChrome(ghost, [{ opacity: 1, transform: "none" }, { opacity: 0, transform }], timing, false, () => ghost.remove());
 }
 
 type PaneBounds = { bounds: DOMRect; documentId: string | undefined; width: number; height: number };
@@ -157,7 +173,7 @@ export function flipPaneBounds(before: ReturnType<typeof capturePaneBounds>): vo
   }
 }
 
-export function enterPanel(node: HTMLElement): void {
+export function enterPanel(node: HTMLElement, origin = "center"): void {
   for (const animation of node.getAnimations()) cancelChrome(animation);
-  if (enterEnabled()) animateChrome(node, [{ opacity: 0, transform: "scale(0.98)" }, { opacity: 1, transform: "none" }], "fast");
+  if (enterEnabled()) animateChrome(node, [{ opacity: 0, transform: "scale(0.98)", transformOrigin: origin }, { opacity: 1, transform: "none", transformOrigin: origin }], "fast");
 }

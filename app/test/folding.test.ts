@@ -59,3 +59,21 @@ test("read-only source can still fold and unfold", () => {
   expect(foldedRanges(view.state).size).toBe(0);
   expect(view.state.doc.toString()).toBe("# Title\n\nBody");
 });
+
+test("heading fold does not cross blockquote boundaries and fold-all skips redundant nested ranges", () => {
+  const quoted = "> ## Quoted\n> inside\n\nOutside";
+  const quotedView = editor(quoted, quoted.indexOf("inside"));
+  runFold(quotedView, "fold");
+  const fold = foldedRanges(quotedView.state).iter();
+  expect(fold.from).toBe(quoted.indexOf("\n> inside"));
+  expect(fold.to).toBe(quoted.indexOf("\n\nOutside"));
+
+  const outsideView = editor(quoted, quoted.indexOf("Outside"));
+  runFold(outsideView, "fold");
+  expect(foldedRanges(outsideView.state).size).toBe(0);
+
+  const nested = "# First\n\n## Sub\n\n### Deep\n\nBody\n\n# Second\n\nEnd";
+  const nestedView = editor(nested);
+  runFold(nestedView, "fold-all");
+  expect(foldedRanges(nestedView.state).size).toBe(2);
+});

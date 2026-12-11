@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,7 +11,11 @@ type DocumentPath = (id: DocumentId) => string | null | undefined;
 
 export class DocumentResourcePolicy {
   private readonly windows = new Map<number, DocumentPath>();
-  constructor(private readonly rendererDirectory: string, private readonly remoteImages: () => boolean) {}
+  private readonly rendererDirectory: string;
+  constructor(rendererDirectory: string, private readonly remoteImages: () => boolean) {
+    try { this.rendererDirectory = realpathSync(rendererDirectory); }
+    catch { this.rendererDirectory = path.resolve(rendererDirectory); }
+  }
 
   track(contents: WebContents, documentPath: DocumentPath): void {
     const id = contents.id;
@@ -19,23 +24,27 @@ export class DocumentResourcePolicy {
   }
 
   install(session: Session): void {
-    session.webRequest.onBeforeRequest({ urls: ["file:///*", "http://*/*", "https://*/*"], types: ["image", "media"] }, (request, callback) => {
+    session.webRequest.onBeforeRequest({ urls: ["file://*/*", "http://*/*", "https://*/*"], types: ["image", "media"] }, (request, callback) => {
       const owner = request.webContentsId === undefined ? undefined : this.windows.get(request.webContentsId);
-      if (!owner) { callback({}); return; }
-      if (!request.url.startsWith("file:")) { callback({ cancel: !this.remoteImages() }); return; }
+      if (!/^file:/i.test(request.url)) {
+        if (!owner) { callback({ cancel: true }); return; }
+        callback({ cancel: !this.remoteImages() });
+        return;
+      }
       void this.local(request.url, owner).then(callback, () => callback({ cancel: true }));
     });
   }
 
-  private async local(value: string, owner: DocumentPath): Promise<{ cancel?: boolean; redirectURL?: string }> {
+  private async local(value: string, owner: DocumentPath | undefined): Promise<{ cancel?: boolean; redirectURL?: string }> {
     const url = new URL(value);
     const original = fileURLToPath(url);
-    if (isInsideFolder(this.rendererDirectory, original)) return {};
+    const file = await realpath(original);
+    if (!(await lstat(file)).isFile()) return { cancel: true };
+    if (isInsideFolder(this.rendererDirectory, file)) return {};
+    if (!owner) return { cancel: true };
     const id = resourceDocumentId(url);
     const documentPath = id === undefined ? null : owner(id);
     if (id === undefined || !documentPath) return { cancel: true };
-    const file = await realpath(original);
-    if (!(await lstat(file)).isFile()) return { cancel: true };
     // Discover grants after resolving the request so a cached project root cannot outlive a change on disk.
     const roots = await resourceRoots(path.dirname(documentPath));
     if (owner(id) !== documentPath || !roots.some(folder => isInsideFolder(folder, file))) return { cancel: true };

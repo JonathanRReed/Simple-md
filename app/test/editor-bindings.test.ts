@@ -87,8 +87,13 @@ test("Tab excludes the item at the selection's last column zero", () => {
   expect(e.undo()).toBe(true);
   expect(e.text()).toBe(source);
 });
-test("list Tab declines where there is nothing to nest under, so the default binding still runs", () => {
-  for (const [source, at] of [["1. a\n2. b", 2], ["plain text", 3], ["1. a\n   continued", 10], ["1. a\n   2. b", 9]] as const) {
+test("list Tab consumes safely on first list items and declines outside list items", () => {
+  for (const [source, at] of [["1. a\n2. b", 2], ["1. a\n   2. b", 9]] as const) {
+    const e = editor(source, at);
+    expect(e.run(indentListItem)).toBe(true);
+    expect(e.text()).toBe(source);
+  }
+  for (const [source, at] of [["plain text", 3], ["1. a\n   continued", 10]] as const) {
     const e = editor(source, at);
     expect(e.run(indentListItem)).toBe(false);
     expect(e.text()).toBe(source);
@@ -118,10 +123,16 @@ test("typing a Markdown delimiter over a selection wraps it in one undo step and
   const twice = editor("a word b", 2, 6);
   for (let i = 0; i < 2; i++) { const spec = wrapSelection(twice.state(), "*")!; twice.run(target => { target.dispatch(target.state.update(spec)); return true; }); }
   expect(twice.text()).toBe("a **word** b");
+  const brackets = editor("a word b", 2, 6);
+  brackets.run(target => { target.dispatch(target.state.update(wrapSelection(target.state, "[")!)); return true; });
+  expect(brackets.text()).toBe("a [word] b");
+  const parens = editor("a word b", 2, 6);
+  parens.run(target => { target.dispatch(target.state.update(wrapSelection(target.state, "(")!)); return true; });
+  expect(parens.text()).toBe("a (word) b");
 });
 test("the wrap declines with no selection, for other characters, and in code, metadata and JSX", () => {
   expect(wrapSelection(editor("a word b", 3).state(), "*")).toBeNull();
-  for (const char of ["a", "(", "**", "#", "\n"]) expect(wrapSelection(editor("a word b", 2, 6).state(), char)).toBeNull();
+  for (const char of ["a", "{", "**", "#", "\n"]) expect(wrapSelection(editor("a word b", 2, 6).state(), char)).toBeNull();
   for (const [text, word] of [["```\nlet word = 1\n```", "word"], ["Use `word` here", "word"], ["---\ntitle: word\n---\n\nBody", "word"], ["    word in code\n", "word"], ["<div title=\"word\">\n\n</div>", "word"], ["[label](https://word.test)", "word"]] as const) {
     const at = text.indexOf(word);
     expect(wrapSelection(editor(text, at, at + word.length).state(), "*")).toBeNull();

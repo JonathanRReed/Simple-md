@@ -14,7 +14,7 @@ interface MdxSyntaxState {
 function syntaxState(ranges: readonly MdxRange[], mapped?: DecorationSet): MdxSyntaxState {
   const marks = mapped ?? Decoration.set(ranges.flatMap((range) => range.syntax.map((span) =>
     // JSX, expressions and imports are code. The spelling checker skips them and still reads the Markdown inside elements.
-    Decoration.mark({ class: `cm-mdx-${span.kind}`, inclusive: true, attributes: { spellcheck: "false" } }).range(span.start, span.end),
+    Decoration.mark({ class: `cm-mdx-${span.kind}`, inclusive: false, attributes: { spellcheck: "false" } }).range(span.start, span.end),
   )), true);
   const protectedRanges: MdxSyntaxState["protected"] = [];
   for (const range of [...ranges].sort((a, b) => a.start - b.start)) {
@@ -33,8 +33,8 @@ export const mdxRangesField = StateField.define<MdxSyntaxState>({
     if (!transaction.docChanged) return value;
     const { changes, newDoc } = transaction;
     function mapSpan<T extends MdxSpan>(span: T): T {
-      const start = changes.mapPos(span.start, -1);
-      const end = changes.mapPos(span.end, 1);
+      const start = changes.mapPos(span.start, 1);
+      const end = changes.mapPos(span.end, -1);
       return { ...span, start, end, startLine: newDoc.lineAt(start).number, endLine: newDoc.lineAt(Math.max(start, end - 1)).number };
     }
     const ranges = value.ranges.map((range) => ({

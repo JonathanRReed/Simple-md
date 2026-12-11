@@ -1,14 +1,35 @@
 import { fragmentTarget } from "./author-html.js";
 
 const referenceSelector = "a[data-footnote-ref]";
+const HOVER_INTENT_MS = 100;
+const BRIDGE_CLOSE_MS = 180;
 
 export function bindFootnotePreview(article: HTMLElement): () => void {
   let preview: HTMLElement | undefined;
   let reference: HTMLElement | undefined;
-  let describedBy: string | null;
+  let describedBy: string | null = null;
   let openEvents: AbortController | undefined;
+  let showTimer: number | undefined;
+  let closeTimer: number | undefined;
+  let pendingTarget: HTMLAnchorElement | undefined;
+
+  function cancelShow(): void {
+    if (showTimer !== undefined) { window.clearTimeout(showTimer); showTimer = undefined; }
+    pendingTarget = undefined;
+  }
+
+  function cancelClose(): void {
+    if (closeTimer !== undefined) { window.clearTimeout(closeTimer); closeTimer = undefined; }
+  }
+
+  function scheduleClose(): void {
+    cancelClose();
+    closeTimer = window.setTimeout(() => { closeTimer = undefined; close(); }, BRIDGE_CLOSE_MS);
+  }
 
   function close(): void {
+    cancelShow();
+    cancelClose();
     if (!reference) return;
     if (describedBy === null) reference.removeAttribute("aria-describedby");
     else reference.setAttribute("aria-describedby", describedBy);
@@ -18,9 +39,9 @@ export function bindFootnotePreview(article: HTMLElement): () => void {
     reference = undefined;
   }
 
-  function show(event: Event): void {
-    const target = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>(referenceSelector) : null;
-    if (!target || target === reference) return;
+  function open(target: HTMLAnchorElement): void {
+    if (!target.isConnected) return;
+    if (target === reference) { cancelClose(); return; }
     close();
     const href = target.getAttribute("href");
     const note = href?.startsWith("#") ? fragmentTarget(article, href) : null;
@@ -41,6 +62,8 @@ export function bindFootnotePreview(article: HTMLElement): () => void {
     preview.className = "footnote-preview";
     preview.id = `footnote-preview-${article.id}`;
     preview.setAttribute("role", "tooltip");
+    preview.style.pointerEvents = "auto";
+    preview.style.userSelect = "text";
     preview.textContent = text.length > 360 ? text.slice(0, 359).trimEnd() + "…" : text;
     document.body.append(preview);
     const anchor = target.getBoundingClientRect();
@@ -53,6 +76,12 @@ export function bindFootnotePreview(article: HTMLElement): () => void {
 
     openEvents = new AbortController();
     const { signal } = openEvents;
+    preview.addEventListener("pointerenter", cancelClose, { signal });
+    preview.addEventListener("pointerleave", event => {
+      const into = event.relatedTarget;
+      if (into instanceof Node && (reference?.contains(into) || preview?.contains(into))) return;
+      scheduleClose();
+    }, { signal });
     document.addEventListener("scroll", close, { capture: true, signal });
     window.addEventListener("resize", close, { signal });
     document.addEventListener("keydown", event => {
@@ -60,14 +89,46 @@ export function bindFootnotePreview(article: HTMLElement): () => void {
     }, { capture: true, signal });
   }
 
-  function leave(event: MouseEvent | FocusEvent): void {
-    if (!reference || !(event.target instanceof Node) || !reference.contains(event.target)) return;
-    if (!(event.relatedTarget instanceof Node) || !reference.contains(event.relatedTarget)) close();
+  function pointerOver(event: PointerEvent): void {
+    const target = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>(referenceSelector) : null;
+    if (!target) return;
+    if (target === reference) { cancelClose(); return; }
+    if (preview) { cancelShow(); cancelClose(); open(target); return; }
+    if (pendingTarget === target) return;
+    cancelShow();
+    pendingTarget = target;
+    showTimer = window.setTimeout(() => { showTimer = undefined; pendingTarget = undefined; open(target); }, HOVER_INTENT_MS);
   }
-  article.addEventListener("pointerover", show);
-  article.addEventListener("pointerout", leave);
-  article.addEventListener("focusin", show);
-  article.addEventListener("focusout", leave);
+
+  function pointerOut(event: PointerEvent): void {
+    const into = event.relatedTarget;
+    if (pendingTarget && event.target instanceof Node && pendingTarget.contains(event.target)) {
+      if (!(into instanceof Node) || !pendingTarget.contains(into)) cancelShow();
+    }
+    if (!reference || !(event.target instanceof Node) || !reference.contains(event.target)) return;
+    if (into instanceof Node && (reference.contains(into) || preview?.contains(into))) return;
+    scheduleClose();
+  }
+
+  function focusIn(event: FocusEvent): void {
+    const target = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>(referenceSelector) : null;
+    if (!target) return;
+    cancelShow();
+    cancelClose();
+    open(target);
+  }
+
+  function focusOut(event: FocusEvent): void {
+    if (!reference || !(event.target instanceof Node) || !reference.contains(event.target)) return;
+    const into = event.relatedTarget;
+    if (into instanceof Node && (reference.contains(into) || preview?.contains(into))) return;
+    close();
+  }
+
+  article.addEventListener("pointerover", pointerOver);
+  article.addEventListener("pointerout", pointerOut);
+  article.addEventListener("focusin", focusIn);
+  article.addEventListener("focusout", focusOut);
   article.addEventListener("click", close);
   return close;
 }

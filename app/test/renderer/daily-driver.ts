@@ -50,7 +50,9 @@ export async function runBatch(input: { html: string; css: string }) {
   await until(() => parent.querySelector<HTMLInputElement>(".cm-task")?.disabled === false, "Task did not become editable");
   await until(() => !!parent.querySelector(".cm-rendered-table td"), "Live table did not render");
   const cell = parent.querySelectorAll<HTMLTableCellElement>(".cm-rendered-table td")[1]!;
-  cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+  cell.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 0 }));
+  cell.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
   assert(view.state.sliceDoc(view.state.selection.main.head).startsWith("two"), "Table click missed its cell source");
   ed.setText('**small**\n\n' + 'x'.repeat(LIVE_MAX_CHARS));
   assert(fallback.join() === 'true' && !parent.querySelector('.cm-strong'), "Crossing the Live limit did not enable Source fallback once");

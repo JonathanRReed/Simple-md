@@ -1,8 +1,28 @@
 import type { WordEdit } from "../shared/change-highlights.js";
 
-export function removalMark(text: string, previous = false): HTMLElement {
+export interface RemovalMarkOptions {
+  previous?: boolean;
+  block?: boolean;
+}
+
+export interface RemovalPopoverOptions {
+  copy(text: string): void;
+  restore?(text: string): void;
+}
+
+const INLINE_DELETION_MAX = 240;
+
+function inlineDeletionExcerpt(text: string): string {
+  const collapsed = text.replace(/\s+/g, " ").trim();
+  if (collapsed.length <= INLINE_DELETION_MAX) return collapsed;
+  return collapsed.slice(0, INLINE_DELETION_MAX - 1).trimEnd() + "…";
+}
+
+export function removalMark(text: string, previousOrOptions: boolean | RemovalMarkOptions = false): HTMLElement {
+  const previous = typeof previousOrOptions === "boolean" ? previousOrOptions : !!previousOrOptions.previous;
+  const block = typeof previousOrOptions === "object" && !!previousOrOptions.block;
   const marker = document.createElement("span");
-  marker.className = "change-removal";
+  marker.className = block ? "change-removal change-removal-block" : "change-removal";
   marker.contentEditable = "false";
   const button = document.createElement("button");
   button.type = "button";
@@ -14,8 +34,128 @@ export function removalMark(text: string, previous = false): HTMLElement {
   const reset = () => { delete button.dataset.dismissed; };
   button.addEventListener("blur", reset);
   button.addEventListener("pointerleave", reset);
-  marker.append(button);
+  const del = document.createElement("del");
+  del.className = "change-inline-del";
+  del.setAttribute("aria-hidden", "true");
+  del.textContent = inlineDeletionExcerpt(text);
+  marker.append(button, del);
   return marker;
+}
+
+let activePopoverClose: (() => void) | null = null;
+
+export function openRemovalPopover(button: HTMLButtonElement, options: RemovalPopoverOptions): () => void {
+  activePopoverClose?.();
+
+  const deleted = button.dataset.deleted ?? "";
+  const popover = document.createElement("div");
+  popover.className = "change-popover";
+  popover.setAttribute("role", "dialog");
+  popover.setAttribute("aria-label", "Deleted text");
+  popover.style.position = "fixed";
+  popover.style.zIndex = "60";
+
+  const body = document.createElement("div");
+  body.className = "change-popover-text";
+  body.tabIndex = 0;
+  body.style.userSelect = "text";
+  body.textContent = deleted;
+
+  const actions = document.createElement("div");
+  actions.className = "change-popover-actions";
+
+  let copyTimer: number | undefined;
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "change-popover-copy";
+  copyBtn.textContent = "Copy";
+  copyBtn.addEventListener("click", () => {
+    options.copy(deleted);
+    copyBtn.textContent = "Copied";
+    clearTimeout(copyTimer);
+    copyTimer = window.setTimeout(() => {
+      if (copyBtn.isConnected) copyBtn.textContent = "Copy";
+    }, 1500);
+  });
+  actions.append(copyBtn);
+
+  let restoreBtn: HTMLButtonElement | null = null;
+  if (options.restore) {
+    restoreBtn = document.createElement("button");
+    restoreBtn.type = "button";
+    restoreBtn.className = "change-popover-restore";
+    restoreBtn.textContent = "Restore";
+    const restoreFn = options.restore;
+    restoreBtn.addEventListener("click", () => {
+      close(true);
+      restoreFn(deleted);
+    });
+    actions.append(restoreBtn);
+  }
+
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "change-popover-close";
+  closeBtn.setAttribute("aria-label", "Close");
+  closeBtn.textContent = "×";
+  closeBtn.addEventListener("click", () => close(true));
+  actions.append(closeBtn);
+
+  popover.append(body, actions);
+  document.body.append(popover);
+
+  const anchor = button.getBoundingClientRect();
+  const rect = popover.getBoundingClientRect();
+  const width = rect.width || 240;
+  const height = rect.height || 80;
+  const left = Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8));
+  const fitsBelow = anchor.bottom + height + 8 <= window.innerHeight;
+  const top = Math.max(8, fitsBelow ? anchor.bottom + 6 : anchor.top - height - 6);
+  popover.style.left = `${left}px`;
+  popover.style.top = `${top}px`;
+
+  button.dataset.dismissed = "";
+  button.setAttribute("aria-expanded", "true");
+
+  const events = new AbortController();
+  const { signal } = events;
+  let closed = false;
+
+  const close = (restoreFocus = false) => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(copyTimer);
+    events.abort();
+    popover.remove();
+    button.removeAttribute("aria-expanded");
+    if (activePopoverClose === closeFn) activePopoverClose = null;
+    if (restoreFocus && button.isConnected) button.focus({ preventScroll: true });
+  };
+  const closeFn = () => close(false);
+  activePopoverClose = closeFn;
+
+  const onOutside = (event: Event) => {
+    const target = event.target;
+    if (target instanceof Node && (popover.contains(target) || button.contains(target))) return;
+    close(false);
+  };
+  document.addEventListener("pointerdown", onOutside, { capture: true, signal });
+  document.addEventListener("click", onOutside, { capture: true, signal });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+    }
+  }, { capture: true, signal });
+  document.addEventListener("scroll", event => {
+    if (event.target instanceof Node && popover.contains(event.target)) return;
+    close(false);
+  }, { capture: true, signal });
+  window.addEventListener("resize", () => close(false), { signal });
+
+  copyBtn.focus({ preventScroll: true });
+  return closeFn;
 }
 
 interface WordPaint {
@@ -128,8 +268,7 @@ export function paintReadWords(root: HTMLElement, source: string, edits?: readon
   const nodes = projection?.nodes ?? [];
   const deleted = removed ?? projection?.unmatched.flatMap(edit => edit.removed ? [edit.removed] : []).join("\n");
   if (deleted) {
-    const marker = removalMark(deleted, !!removed);
-    marker.classList.add("change-removal-block");
+    const marker = removalMark(deleted, { previous: !!removed, block: true });
     root.prepend(marker);
     nodes.push(marker);
   }

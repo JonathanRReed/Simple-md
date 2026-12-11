@@ -34,10 +34,12 @@ fn main() {
             let code = match error.kind() {
                 #[cfg(unix)]
                 _ if error.raw_os_error() == Some(libc::ENOTSUP)
+                    || error.raw_os_error() == Some(libc::ENOSYS)
                     || cfg!(target_os = "linux") && error.raw_os_error() == Some(libc::EINVAL) =>
                 {
                     "NOEXCL"
                 }
+                std::io::ErrorKind::Unsupported => "NOEXCL",
                 std::io::ErrorKind::CrossesDevices => "EXDEV",
                 std::io::ErrorKind::AlreadyExists => "EEXIST",
                 _ => "MOVE_FAILED",

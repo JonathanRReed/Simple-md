@@ -9,7 +9,7 @@ import { foldEffect, unfoldEffect, foldedRanges, syntaxTree } from "@codemirror/
 import { displayMath, expandRegion, imageHtmlRegions, codeHtmlRegions, liveTree, mapRegion, mathLines, mergeRegions, type Region } from "./live-regions.js";
 import { type EditorState, type Extension, type Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
-import type { SyntaxNode } from "@lezer/common";
+import type { SyntaxNode, Tree } from "@lezer/common";
 import type { DocumentId } from "../shared/types.js";
 import { livePreviewOff } from "../shared/live-preview.js";
 import { metadataEnd, metadataField } from "./metadata.js";
@@ -23,6 +23,7 @@ export interface LiveHost {
   remoteImages?(): boolean;
   baseUrl(): string | null;
   openLink(href: string): void;
+  onViewImage?(image: HTMLImageElement): void;
 }
 
 
@@ -137,7 +138,7 @@ class RenderedBlock extends WidgetType {
       if (disposed.has(el) || imageEdits.get(el)?.sequence) return;
       destroyDiagrams(el);
       mountRenderedHtml(el, html, this.host.remoteImages?.() ?? true, this.host.documentId);
-      if (this.kind === "table") containRenderedTables(el);
+      if (this.kind === "table") containRenderedTables(el, true);
       updateFragments(el);
       if (this.kind === "html-inline" && el.firstElementChild?.tagName === "P" && el.children.length === 1) {
         el.replaceChildren(...el.firstElementChild.childNodes);
@@ -147,8 +148,9 @@ class RenderedBlock extends WidgetType {
         if (image?.getAttribute("src")) {
           image.className = "cm-image";
           image.loading = "lazy";
-          image.addEventListener("load", () => view.requestMeasure());
+          image.addEventListener("load", () => { if (!disposed.has(el)) view.requestMeasure(); }, { once: true });
           image.addEventListener("error", () => {
+            if (disposed.has(el)) return;
             el.textContent = image.alt || "Image not found";
             el.className = "cm-image-missing";
             view.requestMeasure();
@@ -191,9 +193,31 @@ class RenderedBlock extends WidgetType {
         view.requestMeasure();
       });
     }
+    let pointerDown: { x: number; y: number } | null = null;
     el.addEventListener("mousedown", (e) => {
+      if (!(e instanceof MouseEvent) || e.button !== 0) { pointerDown = null; return; }
       const target = e.target as HTMLElement;
-      if (target.closest("a, button") || target.matches("smd-table-scroll")) return;
+      if (target.closest("a, button") || target.matches("smd-table-scroll")) { pointerDown = null; return; }
+      pointerDown = { x: e.clientX, y: e.clientY };
+    });
+    el.addEventListener("click", (e) => {
+      if (!(e instanceof MouseEvent)) return;
+      const target = e.target as HTMLElement;
+      if (target.closest("button") || target.matches("smd-table-scroll")) return;
+      const image = target instanceof HTMLImageElement ? target : target.closest<HTMLImageElement>("img");
+      if (image && this.host.onViewImage && (e.altKey || (image.hasAttribute("data-live-image-view") && !target.closest("a")))) {
+        if (pointerDown && Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y) > 4) { pointerDown = null; return; }
+        pointerDown = null;
+        e.preventDefault();
+        e.stopPropagation();
+        this.host.onViewImage(image);
+        return;
+      }
+      if (target.closest("a")) return;
+      if (pointerDown && Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y) > 4) { pointerDown = null; return; }
+      pointerDown = null;
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.anchorNode && el.contains(sel.anchorNode)) return;
       e.preventDefault();
       let anchor = view.posAtDOM(el);
       const cell = target.closest<HTMLTableCellElement>("td, th");
@@ -201,7 +225,7 @@ class RenderedBlock extends WidgetType {
         const row = cell.parentElement;
         if (row instanceof HTMLTableRowElement) anchor += cellSourceOffset(this.source, row.rowIndex, cell.cellIndex);
       }
-      const code = this.kind === "fence" && e instanceof MouseEvent ? fenceClick(el, this.source, e) : null;
+      const code = this.kind === "fence" ? fenceClick(el, this.source, e) : null;
       if (code) {
         // The source lines replace the rendered block. Scroll so the clicked line stays under the pointer.
         anchor += code.offset;
@@ -313,14 +337,14 @@ class InlineMathWidget extends WidgetType {
 const hide = Decoration.replace({});
 const lineDeco = (cls: string, attrs?: Record<string, string>) => Decoration.line({ class: cls, attributes: attrs });
 
-export function buildLiveDecorations(state: EditorState, host: LiveHost, region?: Region, math?: readonly Region[]): DecorationSet {
+export function buildLiveDecorations(state: EditorState, host: LiveHost, region?: Region, math?: readonly Region[], existingTree?: Tree | null): DecorationSet {
   const doc = state.doc;
   if (livePreviewOff(doc.length)) return Decoration.none;
-  const tree = liveTree(state);
+  const scope = region ?? { from: 0, to: doc.length };
+  const tree = existingTree ?? liveTree(state, scope.to);
   if (!tree) return Decoration.none;
 
   const references = (source: string) => referenceContext(state, tree, source);
-  const scope = region ?? { from: 0, to: doc.length };
   const out: Range<Decoration>[] = [];
   const sel = state.selection.ranges;
   const touches = (from: number, to: number) => sel.some((r) => r.from <= to && r.to >= from);
@@ -391,7 +415,8 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
         case "HeaderMark": {
           if (node.parent?.name.startsWith("ATX") && !lineTouches(from, to)) {
             const lineEnd = doc.lineAt(from).to;
-            out.push(hide.range(from, Math.min(to + 1, lineEnd)));
+            const ws = /^[ \t]+/.exec(doc.sliceString(to, lineEnd))?.[0].length ?? 0;
+            out.push(hide.range(from, Math.min(to + ws, lineEnd)));
           }
           return;
         }
@@ -496,8 +521,10 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
         }
         case "QuoteMark": {
           if (!lineTouches(from, to)) {
-            const next = doc.sliceString(to, to + 1);
-            out.push(hide.range(from, next === " " ? to + 1 : to));
+            const lineEnd = doc.lineAt(from).to;
+            const ws = /^[ \t]+/.exec(doc.sliceString(to, lineEnd))?.[0] ?? "";
+            const hideLen = ws.length > 0 && ws.length <= 3 ? ws.length : ws.length > 0 ? 1 : 0;
+            out.push(hide.range(from, to + hideLen));
           }
           return;
         }
@@ -513,8 +540,14 @@ export function buildLiveDecorations(state: EditorState, host: LiveHost, region?
           const item = node.parent;
           const bullet = item?.parent?.name === "BulletList";
           if (!bullet || lineTouches(from, to)) return;
-          const isTask = Boolean(item?.getChild("Task"));
-          out.push(isTask ? hide.range(from, to + 1) : Decoration.replace({ widget: new BulletWidget() }).range(from, to));
+          const task = item?.getChild("Task");
+          if (task) {
+            const lineEnd = doc.lineAt(from).to;
+            const end = task.from <= lineEnd && /^[ \t]+$/.test(doc.sliceString(to, task.from)) ? task.from : Math.min(to + 1, lineEnd);
+            out.push(hide.range(from, end));
+          } else {
+            out.push(Decoration.replace({ widget: new BulletWidget() }).range(from, to));
+          }
           return;
         }
         case "TaskMarker": {
@@ -631,24 +664,24 @@ export const setLiveViewport = StateEffect.define<Region>();
 export function liveDecorationField(host: LiveHost, initial?: Region) {
   return StateField.define({
     create(state) {
-      const tree = liveTree(state);
-      const markers = mathLines(state);
-      const math = tree ? displayMath(state, tree, markers, metadataEnd(state)) : [];
       const length = state.doc.length;
       const viewport = initial ? { from: Math.min(initial.from, length), to: Math.min(initial.to, length) } : { from: 0, to: Math.min(length, 12_000) };
+      const tree = livePreviewOff(length) ? null : liveTree(state, viewport.to);
+      const markers = mathLines(state);
+      const math = tree ? displayMath(state, tree, markers, metadataEnd(state)) : [];
       const scope = tree ? expandRegion(state, tree, viewport, math) : viewport;
-      return { decorations: buildLiveDecorations(state, host, scope, math), tree, markers, math, viewport };
+      return { decorations: tree ? buildLiveDecorations(state, host, scope, math, tree) : Decoration.none, tree, markers, math, viewport };
     },
     update(value, tr) {
       const viewportEffect = tr.effects.find(e => e.is(setLiveViewport));
       const viewport = viewportEffect?.value ?? mapRegion(value.viewport, tr.changes);
       const mdxChanged = tr.effects.some(e => e.is(setMdxRanges));
       const markers = tr.docChanged ? mathLines(tr.state, value.markers, tr) : value.markers;
-      const tree = livePreviewOff(tr.state.doc.length) ? null
-        : tr.docChanged || viewportEffect || syntaxTree(tr.state) !== syntaxTree(tr.startState) ? liveTree(tr.state) : value.tree;
-      // Keep delimiter positions current while parsing is incomplete or Live is
-      // suspended. A missing tree forces a fresh visible set when it recovers.
-      if (!tree) return { ...value, decorations: Decoration.none, tree, viewport, markers, math: [] };
+      if (livePreviewOff(tr.state.doc.length)) return { ...value, decorations: Decoration.none, tree: null, viewport, markers, math: [] };
+      const tree = tr.docChanged || viewportEffect || syntaxTree(tr.state) !== syntaxTree(tr.startState) ? liveTree(tr.state, viewport.to) : value.tree;
+      // Keep mapped decorations while parsing is incomplete so Live never flashes raw Markdown.
+      // A missing tree still forces a fresh visible set once parsing catches up.
+      if (!tree) return { ...value, decorations: value.decorations.map(tr.changes), tree: null, viewport, markers, math: value.math.map(r => mapRegion(r, tr.changes)) };
       // Before anything asks for the new context: carry the old one across the edit.
       if (tr.docChanged && value.tree) advanceLiveContext(tr.startState, value.tree, tr.state, tree, tr.changes);
       const fmEnd = metadataEnd(tr.state);
@@ -717,7 +750,7 @@ export function liveDecorationField(host: LiveHost, initial?: Region) {
       }
       for (const region of mergeRegions(dirty)) {
         const visible = { from: Math.max(scope.from, region.from), to: Math.min(scope.to, region.to) };
-        const replacement = buildLiveDecorations(tr.state, host, visible, math);
+        const replacement = buildLiveDecorations(tr.state, host, visible, math, tree);
         const add: Range<Decoration>[] = [];
         for (let cursor = replacement.iter(); cursor.value; cursor.next()) add.push(cursor.value.range(cursor.from, cursor.to));
         decorations = decorations.update({ filterFrom: region.from, filterTo: region.to,
@@ -772,12 +805,42 @@ export function liveExtension(host: LiveHost, initial?: Region): Extension {
         // Jump between a reference and its note. The note is the line that starts with the label and a colon.
         const marker = `[^${note.dataset.footnote}]`, here = view.state.doc.lineAt(view.posAtDOM(note));
         const isNote = (text: string) => new RegExp(`^ {0,3}${marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:`).test(text);
+        const fmEnd = metadataEnd(view.state);
+        const tree = syntaxTree(view.state);
+        let fence: { char: string; length: number } | null = null;
         for (let n = 1; n <= view.state.doc.lines; n++) {
-          const line = n === here.number ? null : view.state.doc.line(n), at = line?.text.indexOf(marker) ?? -1;
-          if (!line || at < 0 || isNote(line.text) === isNote(here.text)) continue;
-          event.preventDefault();
-          view.dispatch({ selection: { anchor: line.from + at + marker.length }, scrollIntoView: true });
-          return true;
+          const line = view.state.doc.line(n);
+          if (line.from < fmEnd) continue;
+          if (fence) {
+            const close = /^(?: {0,3}>[ \t]?)* {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line.text);
+            if (close && close[1]![0] === fence.char && close[1]!.length >= fence.length) fence = null;
+            continue;
+          }
+          const open = /^(?: {0,3}>[ \t]?)* {0,3}(`{3,}|~{3,})/.exec(line.text);
+          if (open) {
+            const seq = open[1]!;
+            if (seq[0] === "~" || !line.text.slice(open[0].length).includes("`")) {
+              fence = { char: seq[0]!, length: seq.length };
+              continue;
+            }
+          }
+          if (n === here.number || isNote(line.text) === isNote(here.text)) continue;
+          let at = line.text.indexOf(marker);
+          while (at >= 0) {
+            const pos = line.from + at;
+            let inCode = false;
+            if (pos < tree.length) {
+              for (let cur: SyntaxNode | null = tree.resolveInner(pos, 1); cur; cur = cur.parent) {
+                if (/^(?:FencedCode|CodeBlock|InlineCode)$/.test(cur.name)) { inCode = true; break; }
+              }
+            }
+            if (!inCode) {
+              event.preventDefault();
+              view.dispatch({ selection: { anchor: pos + marker.length }, scrollIntoView: true });
+              return true;
+            }
+            at = line.text.indexOf(marker, at + marker.length);
+          }
         }
         return false;
       }

@@ -47,9 +47,9 @@ export class FollowInput {
   private async flush(): Promise<void> {
     this.rendering = true;
     const text = this.text, done = this.ending;
-    this.nextRender = performance.now() + RENDER_INTERVAL;
     try {
       await this.publish!(text, done);
+      this.nextRender = performance.now() + RENDER_INTERVAL;
       this.lastText = text;
       if (done) { this.finished = true; this.complete(); }
     } catch (error) {

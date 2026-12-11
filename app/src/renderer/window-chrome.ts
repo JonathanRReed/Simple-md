@@ -21,14 +21,14 @@ export function createWindowChrome(api: Pick<Bridge, "setChromeVisible"> & Parti
     api.setChromeVisible(!zen || next);
   };
   let revealTimer: number | undefined;
-  const closeLayoutMenu = (menu: HTMLDetailsElement) => {
-    exitChrome(menu.querySelector<HTMLElement>(".layout-controls")!);
+  const closeLayoutMenu = (menu: HTMLDetailsElement, keyboard = false) => {
+    if (!keyboard) exitChrome(menu.querySelector<HTMLElement>(".layout-controls")!, "panel", "top right");
     menu.open = false;
   };
   const openLayoutMenu = () => document.querySelector<HTMLDetailsElement>(".layout-menu[open]");
   document.addEventListener("toggle", event => {
     const menu = event.target;
-    if (menu instanceof HTMLDetailsElement && menu.open && menu.classList.contains("layout-menu")) enterPanel(menu.querySelector<HTMLElement>(".layout-controls")!);
+    if (menu instanceof HTMLDetailsElement && menu.open && menu.classList.contains("layout-menu")) enterPanel(menu.querySelector<HTMLElement>(".layout-controls")!, "top right");
   }, true);
   document.addEventListener("pointerdown", event => {
     const menu = openLayoutMenu();
@@ -37,12 +37,19 @@ export function createWindowChrome(api: Pick<Bridge, "setChromeVisible"> & Parti
   // Runs after the button's own command, and after a click on the summary that is about to close the menu.
   document.addEventListener("click", event => {
     const menu = openLayoutMenu();
-    if (menu && event.target instanceof Element && event.target.closest(".layout-controls button")) closeLayoutMenu(menu);
+    if (menu && event.target instanceof Element && event.target.closest(".layout-controls button")) closeLayoutMenu(menu, event.detail === 0);
   });
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape" || event.isComposing || !zen || event.defaultPrevented) return;
-    // Popovers and Find get the first Escape; the next exits zen.
-    if ([...document.querySelectorAll<HTMLElement>('#picker:not([hidden]), #findbar:not([hidden]), .cm-search, .reader-options[open], .layout-menu[open], #folder-files:popover-open, dialog[open]')].some(node => node.getClientRects().length > 0)) return;
+    // Let CodeMirror Vim leave insert/visual/replace mode before Zen intercepts Escape.
+    const focusedEditor = (event.target instanceof Element ? event.target : document.activeElement)?.closest<HTMLElement>(".cm-editor");
+    if (focusedEditor) {
+      const vimMode = focusedEditor.dataset.vimMode;
+      if (vimMode && vimMode !== "normal") return;
+      if (!vimMode && focusedEditor.querySelector(".cm-vimCursorLayer") && (!focusedEditor.querySelector(".cm-vimMode") || !focusedEditor.querySelector(".cm-fat-cursor"))) return;
+    }
+    // Popovers, Find, Go to Line, Vim panels and footnote previews get the first Escape; the next exits zen.
+    if ([...document.querySelectorAll<HTMLElement>('#picker:not([hidden]), #findbar:not([hidden]), .cm-search, .cm-goto-line, .cm-gotoLine, .cm-vim-panel, .footnote-preview, .reader-options[open], .layout-menu[open], #folder-files:popover-open, dialog[open]')].some(node => node.getClientRects().length > 0)) return;
     event.preventDefault(); event.stopImmediatePropagation(); api.command?.("toggle-zen");
   }, { capture: true });
   // After the zen handler, so one Escape closes the menu and the next leaves zen.
@@ -50,7 +57,7 @@ export function createWindowChrome(api: Pick<Bridge, "setChromeVisible"> & Parti
     const menu = openLayoutMenu();
     if (event.key !== "Escape" || event.isComposing || !menu) return;
     event.preventDefault(); event.stopImmediatePropagation();
-    closeLayoutMenu(menu);
+    closeLayoutMenu(menu, true);
     menu.querySelector("summary")!.focus({ preventScroll: true });
   }, { capture: true });
   document.addEventListener("pointerover", event => {

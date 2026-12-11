@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
-import { tableEdit, tableAt, rowCells, type TableCommand } from "../src/renderer/table-source";
+import { formatTable, tableEdit, tableAt, rowCells, type TableCommand } from "../src/renderer/table-source";
+import { commandDefinition, writingCommand } from "../src/shared/commands";
 import { applySourceChanges } from "../src/renderer/source-edit";
 import { EditorState } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
 import type { EditorView } from "@codemirror/view";
-import { moveCell } from "../src/renderer/tables";
+import { insertTableBreak, moveCell, nextTableRow } from "../src/renderer/tables";
 function edit(text: string, command: TableCommand, at = text.indexOf("one")) {
   const result = tableEdit(text, { from: at, to: at }, command);
   return result ? { text: applySourceChanges(text, result.changes), selection: result.selection } : null;
@@ -105,5 +106,109 @@ test("quoted table Tab uses parser rows and appends a quoted row", () => {
   ensureSyntaxTree(state, text.length, 1000);
   const view = { get state() { return state; }, dispatch(spec: Parameters<EditorState["update"]>[0]) { state = state.update(spec).state; } } as unknown as EditorView;
   expect(moveCell(view, 1)).toBe(true); expect(state.sliceDoc(state.selection.main.head)).toBe("two");
-  expect(moveCell(view, 1)).toBe(true); expect(state.doc.toString()).toEndWith("\n> | | |");
+  expect(moveCell(view, 1)).toBe(true); expect(state.doc.toString()).toEndWith("\n> |  |  |");
+});
+
+test("Enter moves to same column in next row, skips delimiter, appends padded row, and Shift-Enter inserts <br>", () => {
+  const text = "| H1 | H2 |\n| --- | --- |\n| a1 | b1 |\n| a2 | b2 |";
+  let state = EditorState.create({ doc: text, selection: { anchor: text.indexOf("H2") }, extensions: [markdown({ base: markdownLanguage })] });
+  ensureSyntaxTree(state, text.length, 1000);
+  const view = { get state() { return state; }, dispatch(spec: Parameters<EditorState["update"]>[0]) { state = state.update(spec).state; ensureSyntaxTree(state, state.doc.length, 1000); } } as unknown as EditorView;
+
+  // Enter from header col 1 skips delimiter and lands on b1
+  expect(nextTableRow(view)).toBe(true);
+  expect(state.sliceDoc(state.selection.main.head)).toStartWith("b1");
+
+  // Enter from row 1 col 1 lands on b2
+  expect(nextTableRow(view)).toBe(true);
+  expect(state.sliceDoc(state.selection.main.head)).toStartWith("b2");
+
+  // Enter from bottom row appends a padded row and places caret in col 1
+  expect(nextTableRow(view)).toBe(true);
+  expect(state.doc.lines).toBe(5);
+  expect(state.doc.line(5).text).toBe("|  |  |");
+  const head = state.selection.main.head;
+  expect(head).toBe(state.doc.line(5).from + 5);
+
+  // Shift-Enter inserts <br> inside the cell
+  expect(insertTableBreak(view)).toBe(true);
+  expect(state.doc.line(5).text).toBe("|  | <br> |");
+});
+
+test("Tab and Shift-Tab starting on delimiter row skip directly to body or header", () => {
+  const text = "| H1 | H2 |\n| --- | --- |\n| a1 | b1 |";
+  let state = EditorState.create({ doc: text, selection: { anchor: text.indexOf("---") }, extensions: [markdown({ base: markdownLanguage })] });
+  ensureSyntaxTree(state, text.length, 1000);
+  const view = { get state() { return state; }, dispatch(spec: Parameters<EditorState["update"]>[0]) { state = state.update(spec).state; } } as unknown as EditorView;
+  expect(moveCell(view, 1)).toBe(true);
+  expect(state.sliceDoc(state.selection.main.head)).toStartWith("a1");
+
+  state = EditorState.create({ doc: text, selection: { anchor: text.indexOf("---") }, extensions: [markdown({ base: markdownLanguage })] });
+  ensureSyntaxTree(state, text.length, 1000);
+  expect(moveCell(view, -1)).toBe(true);
+  expect(state.sliceDoc(state.selection.main.head)).toStartWith("H2");
+});
+
+test("delete-row preserves column index and column-left/right keep caret in the added column", () => {
+  const text = "| H1 | H2 |\n| --- | --- |\n| one | two |\n| three | four |";
+  const delMiddle = edit(text, "delete-row", text.indexOf("two"))!;
+  expect(delMiddle.text.slice(delMiddle.selection.from)).toStartWith("four");
+
+  const delLast = edit(text, "delete-row", text.indexOf("four"))!;
+  expect(delLast.text.slice(delLast.selection.from)).toStartWith("two");
+
+  const colLeft = edit(text, "column-left", text.indexOf("two"))!;
+  expect(colLeft.text.split("\n")[2]).toBe("| one |  | two |");
+  expect(colLeft.text.slice(colLeft.selection.from - 1, colLeft.selection.from + 2)).toBe("  |");
+
+  const colRight = edit(text, "column-right", text.indexOf("one"))!;
+  expect(colRight.text.split("\n")[2]).toBe("| one |  | two |");
+  expect(colRight.text.slice(colRight.selection.from - 1, colRight.selection.from + 2)).toBe("  |");
+});
+
+test("formatTable pads columns, preserves alignments, escaped pipes, code spans, prefixes, endings, and caret", () => {
+  const raw = [
+    "| Name | AlignL | AlignC | AlignR |",
+    "|---|:---|:---:|---:|",
+    "| a\\|b | `x|y` | ``m|`n`` | 12 |",
+    "| longer | short | ok | 99999 |",
+  ].join("\n");
+  const caretAt = raw.indexOf("short") + 2; // at 'o' in "short"
+  const formatted = formatTable(raw, { from: caretAt, to: caretAt })!;
+  const next = applySourceChanges(raw, formatted.changes);
+  expect(next).toBe([
+    "| Name   | AlignL | AlignC   | AlignR |",
+    "| ------ | :----- | :------: | -----: |",
+    "| a\\|b   | `x|y`  | ``m|`n`` | 12     |",
+    "| longer | short  | ok       | 99999  |",
+  ].join("\n"));
+  // Caret stays in the same logical row, column, and character offset ("ort" from "short")
+  expect(next.slice(formatted.selection.from, formatted.selection.from + 3)).toBe("ort");
+  expect(formatted.selection.from).toBe(formatted.selection.to);
+
+  // Already-formatted table produces zero changes
+  const again = formatTable(next, formatted.selection)!;
+  expect(again.changes).toEqual([]);
+
+  // Preserves minimum alignment markers (:---, :---:, ---:, ---) on narrow columns
+  const narrow = "| A | B | C | D |\n|---|:---|:---:|---:|\n| 1 | 2 | 3 | 4 |";
+  const narrowNext = applySourceChanges(narrow, formatTable(narrow, { from: 2, to: 2 })!.changes);
+  expect(narrowNext).toBe([
+    "| A   | B    | C     | D    |",
+    "| --- | :--- | :---: | ---: |",
+    "| 1   | 2    | 3     | 4    |",
+  ].join("\n"));
+
+  // Preserves blockquote prefix, CRLF endings, and final newline state
+  const quoted = "> | h | long header |\r\n> |---|:---:|\r\n> | x | y |\r\n";
+  const quotedPos = quoted.indexOf("y");
+  const quotedEdit = formatTable(quoted, { from: quotedPos, to: quotedPos })!;
+  const quotedNext = applySourceChanges(quoted, quotedEdit.changes);
+  expect(quotedNext).toBe("> | h   | long header |\r\n> | --- | :---------: |\r\n> | x   | y           |\r\n");
+  expect(quotedNext[quotedEdit.selection.from]).toBe("y");
+
+  // Command definition is registered for palette & Format > Table
+  const def = commandDefinition("table-format");
+  expect(def).toEqual({ id: "table-format", label: "Format Table", table: true });
+  expect(writingCommand("table-format")).toBe(true);
 });

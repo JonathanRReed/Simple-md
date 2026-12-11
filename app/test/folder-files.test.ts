@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DocumentSession } from "../src/main/document-session";
 import { watchDocument } from "../src/main/files";
-import { FOLDER_LIMITS, listFolderFiles } from "../src/main/folder-files";
+import { FOLDER_LIMITS, invalidateFolderFiles, listFolderFiles, listFolderFilesDetailed } from "../src/main/folder-files";
 import { parseConfig } from "../src/shared/config";
 import { hasOtherFiles, stepFile, type FolderListing } from "../src/shared/folder-files";
 import { makeDocumentId } from "../src/shared/types";
@@ -106,6 +106,7 @@ test("a document's watcher reports files added and removed beside it, but not hi
     doc.watch(() => {}, (_file, _changed, _delay, options) => { renamed = options?.renamed; return { close() {}, follow() {} }; });
     renamed!(path.join(dir, ".a.md.1234.tmp"));
     renamed!(path.join(dir, "a.md"));
+    renamed!(path.join(dir, "build.log"));
     expect(changes).toBe(0);
     // On a case-sensitive volume this is another file.
     renamed!(path.join(dir, "A.md"));
@@ -129,4 +130,53 @@ test("a document's watcher reports files added and removed beside it, but not hi
 test("folder-files is on by default and the config turns it off", () => {
   expect(parseConfig("").settings).toMatchObject({ folderFiles: true, folderFilesCollapsed: false });
   expect(parseConfig("folder-files = off").settings.folderFiles).toBe(false);
+});
+
+test("invalidating a folder mid-scan triggers a fresh read instead of returning stale results", async () => {
+  let firstFinish!: (names: string[]) => void;
+  let calls = 0;
+  const read = () => {
+    calls++;
+    if (calls === 1) return new Promise<string[]>(resolve => { firstFinish = resolve; });
+    return Promise.resolve(["a.md", "b.md"]);
+  };
+  const first = listFolderFiles("/stale-mid-scan/a.md", { read, deadline: 1000 });
+  invalidateFolderFiles("/stale-mid-scan");
+  const second = listFolderFiles("/stale-mid-scan/a.md", { read, deadline: 1000 });
+  firstFinish(["a.md"]);
+  expect(names(await first)).toEqual(["a.md", "b.md"]);
+  expect(names(await second)).toEqual(["a.md", "b.md"]);
+  expect(calls).toBe(2);
+});
+
+test("listFolderFilesDetailed distinguishes ok, empty, too-large, timeout, and error results", async () => {
+  const populated = await folder("detailed-ok", ["b.md", "a.md"]);
+  const ok = await listFolderFilesDetailed(path.join(populated, "a.md"));
+  expect(ok.kind).toBe("ok");
+  if (ok.kind === "ok") {
+    expect(ok.listing.folder).toBe("detailed-ok");
+    expect(ok.listing.files.map(f => f.name)).toEqual(["a.md", "b.md"]);
+  }
+
+  const emptyDir = await folder("detailed-empty", ["notes.txt", ".hidden.md"]);
+  expect(await listFolderFilesDetailed(path.join(emptyDir, "missing.md"))).toEqual({ kind: "empty" });
+  expect(await listFolderFilesDetailed(path.join(root, "detailed-gone", "a.md"))).toEqual({ kind: "empty" });
+
+  const limit = FOLDER_LIMITS.entries;
+  FOLDER_LIMITS.entries = 2;
+  try {
+    const big = await folder("detailed-big", ["1.md", "2.md", "3.md"]);
+    expect(await listFolderFilesDetailed(path.join(big, "1.md"))).toEqual({ kind: "too-large" });
+  } finally {
+    FOLDER_LIMITS.entries = limit;
+  }
+
+  let releaseSlow!: () => void;
+  const slowRead = () => new Promise<string[]>(resolve => { releaseSlow = () => resolve([]); });
+  expect(await listFolderFilesDetailed("/detailed-timeout/a.md", { read: slowRead, deadline: 15 })).toEqual({ kind: "timeout" });
+  releaseSlow();
+  await Bun.sleep(0);
+
+  const failingRead = async () => { throw Object.assign(new Error("permission denied"), { code: "EACCES" }); };
+  expect(await listFolderFilesDetailed("/detailed-error/a.md", { read: failingRead })).toEqual({ kind: "error" });
 });

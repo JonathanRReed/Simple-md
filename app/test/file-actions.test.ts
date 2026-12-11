@@ -59,14 +59,15 @@ test("cross-volume move refuses to copy and remove the source", async () => {
   expect(await fs.readFile(source, "utf8")).toBe(exact);
   expect(await fs.readdir(dir)).toEqual(["old.md"]);
 });
-test("session move retains identity, baseline, revision and CLI waiters and reattaches its watcher", async () => {
+test("session move retains identity, revision and CLI waiters, resets baseline/git status, and reattaches its watcher", async () => {
   const dir = await directory(), source = path.join(dir, "old.md"), target = path.join(dir, "new.md"); await fs.writeFile(source, exact);
   const waiters = new DocumentWaiters(), registry = new DocumentRegistry(id => waiters.closed(id)); registries.push(registry);
-  const doc = registry.create(source, exact); doc.setHeadBaseline("old baseline"); const baseline = doc.baseline;
+  const doc = registry.create(source, exact); doc.setHeadBaseline("old baseline"); doc.gitStatus = { available: true, active: true };
   let closed = false; waiters.add(doc.documentId, () => { closed = true; });
   let changed!: () => void; const change = new Promise<void>(resolve => { changed = resolve; }); doc.watch(() => changed());
   const result = await doc.move(target);
-  expect(result?.moved).toBe(true); expect(doc.path).toBe(target); expect(doc.baseline).toBe(baseline);
+  expect(result?.moved).toBe(true); expect(doc.path).toBe(target); expect(doc.baseline).toBeNull();
+  expect(doc.gitStatus).toEqual({ available: true, active: false });
   expect(doc.revisionId).toBe(makeRevisionId(0)); expect(closed).toBe(false);
   await fs.writeFile(target, "outside edit"); await Promise.race([change, new Promise((_, reject) => setTimeout(() => reject(new Error("watcher did not follow move")), 2000))]);
   expect(doc.conflict).toBe(true); registry.remove(doc.documentId); expect(closed).toBe(true);

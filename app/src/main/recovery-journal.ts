@@ -100,25 +100,28 @@ export class RecoveryJournal {
     return this.failedWrites.size === 0;
   }
 
-  async readPrevious(): Promise<RecoveredDraft[]> {
+  async readPrevious(sourceBudgetMs = 2000): Promise<RecoveredDraft[]> {
     await this.prepare();
     const files = await this.files();
     const drafts: RecoveredDraft[] = [];
     const active = new Set(this.stored.values());
+    const sourceDeadline = Date.now() + sourceBudgetMs;
     let total = 0;
     for (const entry of files) {
+      if (drafts.length >= MAX_DRAFTS) break;
       if (entry.startsWith(this.run) || !entry.endsWith(".json")) continue;
       const file = path.join(this.directory, entry);
       if (active.has(file)) continue;
       try {
         const stat = await fs.lstat(file);
         if (!stat.isFile() || stat.size > MAX_DRAFT_BYTES || process.platform !== "win32" && (stat.mode & 0o077) !== 0) continue;
-        if (drafts.length >= MAX_DRAFTS || total + stat.size > MAX_JOURNAL_BYTES) continue;
+        if (total + stat.size > MAX_JOURNAL_BYTES) continue;
         const draft: Partial<Draft> | null = JSON.parse((await readRegularFile(file, stat.size, true)).toString("utf8"));
         if (!draft || typeof draft.name !== "string" || typeof draft.text !== "string") continue;
         const source = typeof draft.path === "string" && path.isAbsolute(draft.path) ? draft.path : undefined;
-        if (source) {
-          const disk = await documentDeadline(readRegularFile(source, MAX_DOCUMENT_BYTES, true), undefined, 500)
+        const remaining = sourceDeadline - Date.now();
+        if (source && remaining > 0) {
+          const disk = await documentDeadline(readRegularFile(source, MAX_DOCUMENT_BYTES, true), undefined, Math.min(500, remaining))
             .then(decodeDocument, () => undefined);
           if (disk && !disk.readOnlyReason && disk.text === draft.text) {
             await fs.rm(file, { force: true });
@@ -126,7 +129,7 @@ export class RecoveryJournal {
           }
         }
         total += stat.size;
-        drafts.push({ file, name: draft.name, text: draft.text });
+        drafts.push({ file, name: draft.name, text: draft.text, ...(source ? { path: source } : {}) });
       } catch (error) { this.failed(error); }
     }
     return drafts;
@@ -162,6 +165,9 @@ export class RecoveryJournal {
     // No checkpoint can be in progress until this run has removed abandoned staging files.
     return this.preparation ??= this.files().then(async files => {
       for (const file of files) if (file.endsWith(".tmp")) await fs.rm(path.join(this.directory, file), { force: true });
+    }).catch(error => {
+      this.preparation = undefined;
+      throw error;
     });
   }
 

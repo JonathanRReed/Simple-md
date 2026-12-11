@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import path from "node:path";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import os from "node:os";
 import vm from "node:vm";
 import { renderStaticHtml } from "../src/shared/render-browser";
@@ -131,3 +131,26 @@ test("browser bundle runs with only ECMAScript built-ins and in Apple JavaScript
     }
   } finally { await rm(temp, { recursive: true, force: true }); }
 }, 60_000);
+
+test("static-assets.ts matches generate-static-assets.ts byte-for-byte", async () => {
+  const appRoot = path.resolve(import.meta.dir, "..");
+  const temp = await mkdtemp(path.join(os.tmpdir(), "simplemd-static-assets-"));
+  try {
+    await mkdir(path.join(temp, "scripts"), { recursive: true });
+    await mkdir(path.join(temp, "src/renderer"), { recursive: true });
+    await mkdir(path.join(temp, "src/shared"), { recursive: true });
+    await symlink(path.join(appRoot, "node_modules"), path.join(temp, "node_modules"));
+    await symlink(path.join(appRoot, "src/renderer/style.css"), path.join(temp, "src/renderer/style.css"));
+    await symlink(path.join(appRoot, "src/shared/static-theme.css"), path.join(temp, "src/shared/static-theme.css"));
+    await copyFile(path.join(appRoot, "scripts/generate-static-assets.ts"), path.join(temp, "scripts/generate-static-assets.ts"));
+    const child = Bun.spawn([process.execPath, path.join(temp, "scripts/generate-static-assets.ts")], { stdout: "pipe", stderr: "pipe" });
+    expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
+    const [expected, actual] = await Promise.all([
+      Bun.file(path.join(temp, "src/shared/static-assets.ts")).text(),
+      Bun.file(path.join(appRoot, "src/shared/static-assets.ts")).text(),
+    ]);
+    expect(actual).toBe(expected);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+});

@@ -80,10 +80,13 @@ test.skipIf(process.platform === "win32")("a version kept for recovery beside a 
   const name = await allowed(dir, names["255 two-byte letters"]) ? names["255 two-byte letters"] : names["255 bytes of two-byte letters"], file = path.join(dir, name);
   await fs.promises.writeFile(file, exact);
   const exchange = metadata.exchangeFiles;
+  let calls = 0;
   const swap = spyOn(metadata, "exchangeFiles").mockImplementation(async (...args) => {
-    // Another program replaces the file, the exchange displaces that version, and the helper's answer is lost.
-    await fs.promises.writeFile(path.join(dir, "foreign"), "another program's version"); await fs.promises.rename(path.join(dir, "foreign"), file);
-    await exchange(...args);
+    // Another program replaces the file, the exchange displaces that version, and the helper's answer is lost (and rollback fails too).
+    if (++calls === 1) {
+      await fs.promises.writeFile(path.join(dir, "foreign"), "another program's version"); await fs.promises.rename(path.join(dir, "foreign"), file);
+      await exchange(...args);
+    }
     throw new Error("injected lost helper acknowledgement");
   });
   try {

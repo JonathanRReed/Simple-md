@@ -152,36 +152,55 @@ function stash(entry: { element: HTMLElement; controller: PaneController }): voi
   }
 }
 const waking = new Set<DocumentId>();
+const wakeAttempts = new Map<DocumentId, number>();
+function setTabBusy(id: DocumentId, busy: boolean): void {
+  const row = strip.querySelector<HTMLElement>(`.tab[aria-controls="document-${id}"]`);
+  if (!row) return;
+  if (busy) row.setAttribute("aria-busy", "true");
+  else row.removeAttribute("aria-busy");
+}
 /** Asks main for the document of a restored tab, then shows it if its tab is still the one in a pane. */
-function wake(id: DocumentId): void {
+function wake(id: DocumentId, attempt = 0): void {
   if (waking.has(id)) return;
   waking.add(id);
+  wakeAttempts.set(id, attempt);
+  setTabBusy(id, true);
   const requested = documents.get(id)?.payload;
   void api.wake(id).then(payload => {
     waking.delete(id);
+    setTabBusy(id, false);
     const tab = documents.get(id);
     // The tab can close while its document is on the way.
-    if (!tab) return;
+    if (!tab) { wakeAttempts.delete(id); return; }
     const slot = layout?.panes.find(pane => pane.documentId === id);
     const entry = slot && panes.get(slot.paneId);
     if (payload.path !== tab.payload.path) {
       // Save As changed the path while wake was rendering the old one.
-      if (entry) wake(id);
+      if (entry && attempt < 3) wake(id, attempt + 1);
+      else if (entry) toast(`Couldn’t reopen “${tab.payload.name}”.`, { action: { label: "Retry", run: () => wake(id, 0) } });
       return;
     }
     if (tab.payload !== requested && (requested?.readOnlyReason === FOLLOW_NOTICE || payload.readOnlyReason === FOLLOW_NOTICE) &&
         (tab.payload.revisionId > payload.revisionId ||
           payload.readOnlyReason === FOLLOW_NOTICE && tab.payload.readOnlyReason !== FOLLOW_NOTICE)) {
-      if (entry) wake(id);
+      if (entry && attempt < 3) wake(id, attempt + 1);
       return;
     }
+    wakeAttempts.delete(id);
     if (tab.payload !== requested) {
       payload.dirty = tab.payload.dirty;
       payload.savedText = tab.payload.savedText;
     }
     documents.set(id, { payload, disk: tab.disk, pinMountPending: true });
     if (slot && entry && entry.controller.documentId !== id) { loadTab(entry, slot); syncChrome(); }
-  }, () => { waking.delete(id); });
+  }, () => {
+    waking.delete(id);
+    setTabBusy(id, false);
+    const tab = documents.get(id);
+    if (tab && layout?.panes.some(pane => pane.documentId === id)) {
+      toast(`Couldn’t reopen “${tab.payload.name}”.`, { action: { label: "Retry", run: () => wake(id, 0) } });
+    }
+  });
 }
 /** Puts a tab's document in its pane. */
 function loadTab(entry: { element: HTMLElement; controller: PaneController }, slot: TabLayoutState["panes"][number]): void {
@@ -211,6 +230,78 @@ function loadTab(entry: { element: HTMLElement; controller: PaneController }, sl
     syncChrome();
   });
 }
+const stageDivider = document.createElement("div");
+stageDivider.className = "split-divider";
+stageDivider.setAttribute("role", "separator");
+stageDivider.setAttribute("aria-label", "Resize panes");
+stageDivider.setAttribute("aria-valuemin", "20");
+stageDivider.setAttribute("aria-valuemax", "80");
+stageDivider.setAttribute("aria-valuenow", "50");
+stageDivider.tabIndex = 0;
+stageDivider.hidden = true;
+const stageRatioKey = (axis: "horizontal" | "vertical") => `simplemd:stage-ratio:${axis}`;
+let stageRatio = 50;
+function loadStageRatio(axis: "horizontal" | "vertical"): number {
+  try {
+    const saved = Number(window.localStorage.getItem(stageRatioKey(axis)));
+    if (Number.isFinite(saved) && saved >= 20 && saved <= 80) return saved;
+  } catch { /* ignore */ }
+  return 50;
+}
+function applyStageSplit(axis: "horizontal" | "vertical", ratio: number, persist = false): void {
+  stageRatio = Math.max(20, Math.min(80, Math.round(ratio)));
+  stageDivider.setAttribute("aria-orientation", axis === "vertical" ? "horizontal" : "vertical");
+  stageDivider.setAttribute("aria-valuenow", String(stageRatio));
+  const mounted = [...stage.querySelectorAll<HTMLElement>(":scope > .document-pane")];
+  if (mounted.length === 2) {
+    mounted[0]!.style.flex = `${stageRatio} 1 0`;
+    mounted[1]!.style.flex = `${100 - stageRatio} 1 0`;
+    stageDivider.hidden = false;
+    if (stageDivider.previousElementSibling !== mounted[0]) mounted[0]!.after(stageDivider);
+  } else {
+    for (const el of mounted) el.style.flex = "";
+    stageDivider.hidden = true;
+    stageDivider.remove();
+  }
+  if (persist) { try { window.localStorage.setItem(stageRatioKey(axis), String(stageRatio)); } catch { /* ignore */ } }
+}
+stageDivider.addEventListener("pointerdown", event => {
+  if (event.button !== 0 || !layout || layout.panes.length !== 2) return;
+  const axis = layout.axis;
+  event.preventDefault();
+  stageDivider.setPointerCapture(event.pointerId);
+  stageDivider.dataset.dragging = "true";
+  document.body.classList.add("resizing-split");
+  document.body.dataset.splitAxis = axis;
+  const rect = stage.getBoundingClientRect();
+  const move = (e: PointerEvent) => {
+    const size = axis === "vertical" ? rect.height : rect.width;
+    if (size <= 0) return;
+    const offset = axis === "vertical" ? e.clientY - rect.top : e.clientX - rect.left;
+    applyStageSplit(axis, (offset / size) * 100);
+  };
+  const stop = () => {
+    stageDivider.removeEventListener("pointermove", move);
+    stageDivider.removeEventListener("pointerup", stop);
+    stageDivider.removeEventListener("pointercancel", stop);
+    delete stageDivider.dataset.dragging;
+    document.body.classList.remove("resizing-split");
+    delete document.body.dataset.splitAxis;
+    applyStageSplit(axis, stageRatio, true);
+  };
+  stageDivider.addEventListener("pointermove", move);
+  stageDivider.addEventListener("pointerup", stop);
+  stageDivider.addEventListener("pointercancel", stop);
+});
+stageDivider.addEventListener("dblclick", () => { if (layout?.panes.length === 2) applyStageSplit(layout.axis, 50, true); });
+stageDivider.addEventListener("keydown", event => {
+  if (!layout || layout.panes.length !== 2) return;
+  const axis = layout.axis;
+  if (event.key === "Home") { event.preventDefault(); applyStageSplit(axis, 50, true); }
+  else if (axis === "horizontal" && event.key === "ArrowLeft" || axis === "vertical" && event.key === "ArrowUp") { event.preventDefault(); applyStageSplit(axis, stageRatio - 4, true); }
+  else if (axis === "horizontal" && event.key === "ArrowRight" || axis === "vertical" && event.key === "ArrowDown") { event.preventDefault(); applyStageSplit(axis, stageRatio + 4, true); }
+});
+
 function mountLayout(next: TabLayoutState): void {
   const bounds = layout && (layout.axis !== next.axis || layout.panes.length !== next.panes.length) ? capturePaneBounds() : new Map();
   closeOverlays();
@@ -283,6 +374,7 @@ function mountLayout(next: TabLayoutState): void {
       }));
     }
   }
+  applyStageSplit(next.axis, next.panes.length === 2 ? loadStageRatio(next.axis) : 50);
   syncChrome();
   if (!next.panes.length) welcome?.(settings);
   flipPaneBounds(bounds);
@@ -453,9 +545,9 @@ async function boot(): Promise<void> {
   });
   api.onTransition(busy => { windowTransition = busy; for (const pane of panes.values()) pane.controller.transition(busy); });
   let quicklyLoading = false;
+  let cachedOpenQuickly: typeof import("./open-quickly.js").openQuickly | undefined;
   function showQuickly(initialQuery = ""): void {
     if (quicklyLoading) return;
-    quicklyLoading = true;
     closeOverlays();
     const tabs = (layout?.tabs ?? []).flatMap(id => { const file = tabMetaForPalette(id).path; return file ? [{ path: file, source: "tab" as const }] : []; });
     const seen = new Set<string>();
@@ -464,6 +556,11 @@ async function boot(): Promise<void> {
       seen.add(file.path); return true;
     });
     const restore = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    if (cachedOpenQuickly) {
+      cachedOpenQuickly(api, settings.openQuicklyScope, instant, initialQuery, restore);
+      return;
+    }
+    quicklyLoading = true;
     let closed = false;
     // Paint tabs and recents synchronously, before fetching the lazy search module.
     openPicker("Open Quickly", instant.slice(0, 200).map(file => {
@@ -476,6 +573,7 @@ async function boot(): Promise<void> {
     input.value = initialQuery;
     input.dispatchEvent(new Event("input"));
     void import("./open-quickly.js").then(({ openQuickly }) => {
+      cachedOpenQuickly = openQuickly;
       if (closed) return;
       const query = document.querySelector<HTMLInputElement>("#picker-input")!.value.slice(0, 256);
       openQuickly(api, settings.openQuicklyScope, instant, query, restore);
@@ -496,6 +594,10 @@ async function boot(): Promise<void> {
   });
   api.onNotice?.(toast);
   api.onFolderChanged?.(id => folderFiles?.changed(id));
+  api.onHeadChanged?.(id => {
+    const mounted = [...panes.values()].find(p => p.controller.documentId === id);
+    mounted?.controller.refreshHeadLive();
+  });
   api.onSettings(next => {
     const modeChanged = settings.mode !== next.mode;
     settings = next;
@@ -515,6 +617,7 @@ async function boot(): Promise<void> {
       api.flushResponse(request, result);
     }
     else if (state) api.flushResponse(request, { documentId: id, revisionId: state.revisionId, dirty: state.dirty, conflict: state.diskConflict, unavailable: !!state.unavailableReason, text: state.readText });
+    else if (tab && !tab.payload.dormant) api.flushResponse(request, { documentId: id, revisionId: tab.payload.revisionId, dirty: !!tab.payload.dirty, conflict: tab.disk?.kind === "text" || tab.disk?.kind === "unavailable", unavailable: tab.disk?.kind === "unavailable", text: tab.payload.text });
   });
   const ready = await api.ready();
   search.title = document.querySelector<HTMLButtonElement>("#tab-search-button")!.title = ready.platform === "darwin" ? "Open Quickly (⌘⇧O)" : "Open Quickly (Ctrl+Shift+O)";
@@ -525,6 +628,7 @@ async function boot(): Promise<void> {
   if (!panes.size) welcome(settings);
   document.addEventListener("keydown", e => {
     if (e.isComposing) return;
+    if (document.querySelector("dialog[open]")) return;
     const mac = ready.platform === "darwin";
     const command = windowKeyCommand(e, mac);
     if (command) {
@@ -548,7 +652,7 @@ async function boot(): Promise<void> {
     for (const file of e.dataTransfer?.files ?? []) {
       if (file.type.startsWith("image/")) continue;
       const path = api.pathForFile(file);
-      if (folders.has(file.name)) toast("SimpleMD opens files, not folders.");
+      if (folders.has(file.name)) toast("Drop a Markdown file here instead. SimpleMD only opens individual files.");
       else if (!opensAsText(path)) toast(refusedFile(path));
       else void api.openPath(path);
     }

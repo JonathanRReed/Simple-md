@@ -8,10 +8,24 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { updateDecision, updateInterval } from "../shared/update-policy.js";
 
+const CHECK_TIMEOUT_MS = 60_000;
+
 async function verifyUpdateSignature(): Promise<void> {
   await promisify(execFile)("/usr/bin/codesign", ["--verify", "--strict",
     // The leading "=" makes codesign read an inline requirement, not a file path.
-    '-R=anchor apple generic and certificate leaf[subject.OU] = "AJ9VWBRNZN"', path.resolve(process.execPath, "../../..")]);
+    '-R=anchor apple generic and certificate leaf[subject.OU] = "AJ9VWBRNZN"', path.resolve(process.execPath, "../../..")],
+    { timeout: 15_000, maxBuffer: 64 * 1024 });
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms);
+      timer.unref?.();
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 async function hasWindowsPublisher(file: string): Promise<boolean> {
@@ -102,7 +116,7 @@ export function createUpdater(enabled: () => boolean, beforeInstall: () => Promi
       }
       if (stopped) return;
       setState({ kind: "checking" });
-      const result = await updater.checkForUpdates();
+      const result = await withTimeout(updater.checkForUpdates(), CHECK_TIMEOUT_MS, "Update check timed out.");
       clearTimeout(slow);
       if (stopped || installation.active) return;
       if (result?.isUpdateAvailable && (manual || enabled())) {
@@ -115,7 +129,8 @@ export function createUpdater(enabled: () => boolean, beforeInstall: () => Promi
       setState({ kind: downloaded ? "ready" : "current" });
       // Failed checks and failed downloads do not consume the daily allowance.
       lastCheck = Date.now();
-      fs.writeFileSync(stateFile, JSON.stringify(lastCheck), { mode: 0o600 });
+      try { fs.writeFileSync(stateFile, JSON.stringify(lastCheck), { mode: 0o600 }); }
+      catch (error) { console.error("simplemd: could not save update check time", error); }
       if (manual && downloaded) {
         const { response } = await dialog.showMessageBox({ type: "info", message: "The update is ready.", detail: "Restart now, or let SimpleMD install the update when you quit.", buttons: ["Restart Now", "Later"], defaultId: 1, cancelId: 1 });
         restartNow = response === 0;
@@ -156,13 +171,16 @@ export function createUpdater(enabled: () => boolean, beforeInstall: () => Promi
       const finish = (error?: Error) => {
         clearTimeout(timer);
         nativeUpdater.removeListener("update-downloaded", ready);
+        nativeUpdater.removeListener("update-not-available", missing);
         cancelStaging = undefined;
         if (error) reject(error); else resolve();
       };
       const ready = () => finish();
+      const missing = () => finish(new Error("macOS could not find the prepared update. Try again."));
       const timer = setTimeout(() => finish(new Error("macOS did not finish preparing the update. Try again.")), 60_000);
       cancelStaging = () => finish(new Error("Update preparation stopped."));
       nativeUpdater.once("update-downloaded", ready);
+      nativeUpdater.once("update-not-available", missing);
       try { nativeUpdater.checkForUpdates(); }
       catch (error) { finish(error instanceof Error ? error : new Error(String(error))); }
     });
@@ -175,8 +193,8 @@ export function createUpdater(enabled: () => boolean, beforeInstall: () => Promi
     async install(): Promise<void> {
       if (installation.active) return;
       if (!downloaded || !updater) { await notice("No update is ready. Choose Check for Updates first."); return; }
-      const { response } = await dialog.showMessageBox({ type: "question", message: "Restart SimpleMD to install the update?", buttons: ["Cancel", "Restart"], defaultId: 0, cancelId: 0 });
-      if (response !== 1) return;
+      const { response } = await dialog.showMessageBox({ type: "question", message: "Restart SimpleMD to install the update?", buttons: ["Restart", "Cancel"], defaultId: 0, cancelId: 1 });
+      if (response !== 0) return;
       await installUpdate(true);
     },
     installOnQuit(): boolean {

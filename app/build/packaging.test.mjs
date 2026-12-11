@@ -342,6 +342,16 @@ describe("Windows preview packaging", () => {
     const install = readFileSync(path.join(appDir, "native/windows-preview/install.ps1"), "utf8");
     for (const ext of pkg.build.win.fileAssociations.flatMap(item => item.ext)) expect(install).toContain(`'.${ext}'`);
   });
+
+  test("NSIS installer and uninstaller guard HKCU Environment Path reads against 1024-char truncation", () => {
+    const nsis = readFileSync(path.join(appDir, "build/cli-installer.nsh"), "utf8");
+    const installSection = nsis.slice(nsis.indexOf("!macro customInstall\n"), nsis.indexOf("!macro customUnInstall\n"));
+    const uninstallSection = nsis.slice(nsis.indexOf("!macro customUnInstall\n"));
+    for (const section of [installSection, uninstallSection]) {
+      expect(section).toMatch(/ClearErrors\s+ReadRegStr \$0 HKCU "Environment" "Path"\s+IfErrors /);
+      expect(section).toContain("${NSIS_MAX_STRLEN}");
+    }
+  });
 });
 
 test("local and release resources match, including every NSIS script dependency", async () => {

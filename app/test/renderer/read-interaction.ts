@@ -51,9 +51,16 @@ export async function runBatch(input: { text: string; table: string; file: strin
   const reference = $<HTMLAnchorElement>("a[data-footnote-ref]");
   const previewText = () => document.querySelector("[role=tooltip]")?.textContent;
   reference.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  await pause(130);
   const hoveredFootnote = previewText() === "The footnote has plain preview text.";
-  reference.dispatchEvent(new PointerEvent("pointerout", { bubbles: true }));
-  const endedHover = !previewText();
+  const tip = document.querySelector<HTMLElement>("[role=tooltip]")!;
+  reference.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, relatedTarget: tip }));
+  tip.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
+  await pause(210);
+  const bridgedHover = previewText() === "The footnote has plain preview text." && getComputedStyle(tip).pointerEvents === "auto";
+  tip.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true }));
+  await pause(210);
+  const endedHover = bridgedHover && !previewText();
   reference.focus();
   reference.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
   const focusedFootnote = previewText() === "The footnote has plain preview text.";

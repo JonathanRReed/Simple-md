@@ -82,7 +82,7 @@ final class StaticRenderer {
             .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
         let notice = (clipped ? " Showing up to 192 KiB of source." : source.truncated ? " Showing the first 4 MB." : "") +
             (source.invalidUtf8 ? " Invalid UTF-8 bytes appear as replacement characters." : "")
-        return "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><style>body{font:14px system-ui}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><p>Preview unavailable. Showing source.\(notice)</p><pre>\(escaped)</pre>"
+        return "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><style>:root{color-scheme:light dark}body{margin:0;padding:20px 24px;background:#f9f6f0;color:#1d1b18;font:14px/1.6 system-ui,-apple-system,sans-serif}p{margin:0 0 12px;color:#57524a}pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}@media(prefers-color-scheme:dark){body{background:#181614;color:#ede7dc}p{color:#b5ac9c}}</style><p>Preview unavailable. Showing source.\(notice)</p><pre>\(escaped)</pre>"
     }
 
     static func preview(source: PreviewSource, filePath: String, bundle: Bundle, timeout: TimeInterval = 1.5) -> String {

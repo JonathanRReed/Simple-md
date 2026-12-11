@@ -73,8 +73,6 @@ export async function prepareCliRuntime(binary: string, profile?: string): Promi
   const old = fs.lstatSync(stateFile, { throwIfNoEntry: false });
   if (old) {
     if (!old.isFile() || old.size > 4096 || (process.platform !== "win32" && (old.uid !== process.getuid?.() || (old.mode & 0o777) !== 0o600))) throw new Error("Unsafe CLI state.");
-    const state: unknown = JSON.parse(fs.readFileSync(stateFile, "utf8"));
-    if (!state || typeof state !== "object" || !("pid" in state) || typeof state.pid !== "number" || !Number.isSafeInteger(state.pid) || state.pid <= 0) throw new Error("Invalid CLI owner PID.");
   }
   if (process.platform !== "win32") {
     const socket = fs.lstatSync(endpoint, { throwIfNoEntry: false });

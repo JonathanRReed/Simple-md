@@ -9,7 +9,7 @@ export const FOLLOW_CAP = 1024 * 1024;
 export const FOLLOW_CHUNK_CAP = 32 * 1024;
 export type Location = DocumentLocation;
 export type CliRequest = { id: string } & (
-  | { command: "open"; path: string; location: Location; wait: boolean; create?: boolean }
+  | { command: "open"; path: string; location: Location; wait: boolean; create?: boolean; follow?: boolean }
   | { command: "open-many"; files: { path: string; location: Location; create: boolean }[]; wait: boolean }
   | { command: "stdin"; name: string; length: number; wait: boolean }
   | { command: "follow"; name: string }
@@ -48,7 +48,10 @@ export function parseCliRequest(input: unknown, secret: string, bytes: number, p
     }
     case "open": {
       if (!("path" in input) || !("wait" in input) || typeof input.wait !== "boolean") throw new Error("Invalid open request.");
-      return { id, command: "open", ...openTarget(input), wait: input.wait };
+      if ("follow" in input && typeof input.follow !== "boolean") throw new Error("Invalid open request.");
+      const follow = "follow" in input && input.follow === true;
+      if (follow && input.wait) throw new Error("Invalid open request.");
+      return { id, command: "open", ...openTarget(input), wait: input.wait, ...(follow ? { follow: true } : {}) };
     }
     case "follow":
     case "stdin": {

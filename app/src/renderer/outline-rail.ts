@@ -61,6 +61,7 @@ export function createOutlineRail<T>(options: {
 
   function activate(index: number | null): void {
     if (index === active) return;
+    const wasVisible = active !== null && !tooltip.hidden;
     active = index;
     buttons.forEach((button, i) => {
       button.firstElementChild?.setAttribute("style", `transform:scaleX(${outlineScale(i, active)})`);
@@ -69,16 +70,48 @@ export function createOutlineRail<T>(options: {
     const item = index === null ? undefined : items[index];
     tooltip.hidden = !item;
     if (item && index !== null) {
+      if (wasVisible) tooltip.dataset.instant = "true";
+      else delete tooltip.dataset.instant;
       tooltip.textContent = `${item.level ? `H${item.level} · ` : ""}${item.text.slice(0, 180)}${item.text.length > 180 ? "…" : ""}`;
       tooltip.style.top = `${(index + 0.5) / items.length * 100}%`;
       tooltip.style.transform = index === 0 ? "none" : index === items.length - 1 ? "translateY(-100%)" : "translateY(-50%)";
       buttons[index]?.setAttribute("aria-describedby", tooltip.id);
+    } else {
+      delete tooltip.dataset.instant;
     }
+  }
+
+  function scrubTarget(progress: number): number {
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (maxScroll <= 0 || progress <= 0) return 0;
+    if (progress >= 1) return maxScroll;
+    const count = offsets.length;
+    if (count < 2) return outlineScroll(progress, scroller.scrollHeight, scroller.clientHeight);
+    const stops: { p: number; y: number }[] = [{ p: 0, y: 0 }];
+    let prevY = 0;
+    for (let i = 0; i < count; i++) {
+      const y = Math.max(prevY, Math.min(maxScroll, Math.max(0, offsets[i]! - 16)));
+      stops.push({ p: (i + 0.5) / count, y });
+      prevY = y;
+    }
+    stops.push({ p: 1, y: maxScroll });
+    for (let i = 1; i < stops.length; i++) {
+      const lo = stops[i - 1]!, hi = stops[i]!;
+      if (progress <= hi.p) {
+        const span = hi.p - lo.p;
+        const t = span > 0 ? (progress - lo.p) / span : 0;
+        return lo.y + (hi.y - lo.y) * t;
+      }
+    }
+    return maxScroll;
   }
 
   function paintViewport(): void {
     frame = 0;
     const top = scroller.scrollTop, height = scroller.clientHeight, total = scroller.scrollHeight;
+    const scrollable = total > height + 2;
+    rail.dataset.scrollable = scrollable ? "true" : "false";
+    viewport.hidden = !scrollable;
     const position = outlineViewport(top, height, total);
     viewport.style.transform = `translateY(${position.start * 100}%) scaleY(${position.size})`;
     const intent = navigation;
@@ -99,7 +132,7 @@ export function createOutlineRail<T>(options: {
     const intent = navigation;
     const index = intent.kind === "heading" ? items.findIndex(item => item.key === intent.key) : -1;
     if (intent.kind === "heading" && index < 0) { navigation = null; return; }
-    writeTop(intent.kind === "scrub" ? outlineScroll(intent.progress, scroller.scrollHeight, scroller.clientHeight)
+    writeTop(intent.kind === "scrub" ? scrubTarget(intent.progress)
       : Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, options.offset(items[index]!.target) - 16)));
   }
   function stopNavigation(): void { navigation = null; cancelAnimationFrame(settleFrame); settleFrame = 0; }
@@ -152,6 +185,7 @@ export function createOutlineRail<T>(options: {
       active = null;
       location = -1;
       tooltip.hidden = true;
+      delete tooltip.dataset.instant;
       buttons = items.map((item, index) => {
         const button = document.createElement("button");
         button.type = "button";
@@ -243,7 +277,7 @@ export function createOutlineRail<T>(options: {
   }, { signal });
   rail.addEventListener("pointermove", event => {
     const progress = outlineProgress(event.clientY, gesture?.top ?? rail.getBoundingClientRect().top, gesture?.height ?? rail.clientHeight);
-    const scrubTop = gesture ? outlineScroll(progress, scroller.scrollHeight, scroller.clientHeight) : 0;
+    const scrubTop = gesture ? scrubTarget(progress) : 0;
     activate(outlineIndex(progress, items.length));
     if (!gesture || gesture.id !== event.pointerId) return;
     if (Math.abs(event.clientY - gesture.y) > 3) gesture.dragging = true;
@@ -254,7 +288,7 @@ export function createOutlineRail<T>(options: {
     if (!gesture.dragging && event.target === rail) {
       const progress = outlineProgress(event.clientY, gesture.top, gesture.height);
       navigation = { kind: "scrub", progress };
-      writeTop(outlineScroll(progress, scroller.scrollHeight, scroller.clientHeight));
+      writeTop(scrubTarget(progress));
       settleNavigation();
     }
     gesture = null;

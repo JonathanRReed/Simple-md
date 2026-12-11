@@ -97,30 +97,86 @@ export function applyBlockDelta(previous: RenderedBlock[], delta: BlockDelta): R
       (head > 0 && previous[head - 1]!.key !== delta.headKey) || (tail > 0 && previous[tailStart]!.key !== delta.tailKey)) {
     throw new Error("Render delta does not match the retained blocks");
   }
-  const blocks = previous.slice(0, head);
-  if (delta.order.length) {
+  const orderLen = delta.order.length;
+  if (orderLen === 0 && !shift && head + tail === previous.length) {
+    return { title: delta.title, blocks: previous.slice(), ...(delta.mdx ? { mdx: delta.mdx } : {}) };
+  }
+  const blocks = new Array<RenderedBlock>(head + orderLen + tail);
+  if (orderLen === 0) {
+    for (let i = 0; i < head; i++) blocks[i] = previous[i]!;
+  } else if (orderLen === 1) {
+    const place = delta.order[0]!;
+    const onlyKey = place.key;
+    let found: RenderedBlock | undefined;
+    for (let i = delta.changed.length - 1; i >= 0; i--) {
+      if (delta.changed[i]!.key === onlyKey) { found = delta.changed[i]!; break; }
+    }
+    if (!found) {
+      for (let i = tailStart - 1; i >= head; i--) {
+        if (previous[i]!.key === onlyKey) { found = previous[i]!; break; }
+      }
+    }
+    if (!found) throw new Error("Missing retained render block");
+    for (let i = 0; i < head; i++) {
+      const b = previous[i]!;
+      if (b.key === onlyKey) throw new Error("Missing retained render block");
+      blocks[i] = b;
+    }
+    for (let i = tailStart; i < previous.length; i++) {
+      if (previous[i]!.key === onlyKey) throw new Error("Missing retained render block");
+    }
+    blocks[head] = samePlace(found, place, 0) ? found : { ...found, sourceRange: place.sourceRange, itemRanges: place.itemRanges };
+  } else {
     const retained = new Map<string, RenderedBlock>();
     for (let i = head; i < tailStart; i++) retained.set(previous[i]!.key, previous[i]!);
     for (const block of delta.changed) retained.set(block.key, block);
     // Keys stay unique across the whole list, not only inside the part that was sent.
-    const used = new Set<string>();
-    for (let i = 0; i < head; i++) used.add(previous[i]!.key);
-    for (let i = tailStart; i < previous.length; i++) used.add(previous[i]!.key);
-    for (const place of delta.order) {
-      const block = retained.get(place.key);
-      if (!block || used.has(place.key)) throw new Error("Missing retained render block");
-      used.add(place.key);
-      blocks.push(samePlace(block, place, 0) ? block : { ...block, sourceRange: place.sourceRange, itemRanges: place.itemRanges });
+    if (orderLen < head + tail) {
+      const orderKeys = new Set<string>();
+      for (let j = 0; j < orderLen; j++) {
+        const place = delta.order[j]!;
+        const block = retained.get(place.key);
+        if (!block || orderKeys.has(place.key)) throw new Error("Missing retained render block");
+        orderKeys.add(place.key);
+        blocks[head + j] = samePlace(block, place, 0) ? block : { ...block, sourceRange: place.sourceRange, itemRanges: place.itemRanges };
+      }
+      for (let i = 0; i < head; i++) {
+        const b = previous[i]!;
+        if (orderKeys.has(b.key)) throw new Error("Missing retained render block");
+        blocks[i] = b;
+      }
+      for (let i = tailStart; i < previous.length; i++) {
+        if (orderKeys.has(previous[i]!.key)) throw new Error("Missing retained render block");
+      }
+    } else {
+      const used = new Set<string>();
+      for (let i = 0; i < head; i++) {
+        const b = previous[i]!;
+        used.add(b.key);
+        blocks[i] = b;
+      }
+      for (let i = tailStart; i < previous.length; i++) used.add(previous[i]!.key);
+      for (let j = 0; j < orderLen; j++) {
+        const place = delta.order[j]!;
+        const block = retained.get(place.key);
+        if (!block || used.has(place.key)) throw new Error("Missing retained render block");
+        used.add(place.key);
+        blocks[head + j] = samePlace(block, place, 0) ? block : { ...block, sourceRange: place.sourceRange, itemRanges: place.itemRanges };
+      }
     }
   }
-  for (let i = tailStart; i < previous.length; i++) {
-    const block = previous[i]!;
-    if (!shift) { blocks.push(block); continue; }
-    if (block.sourceRange[0] + shift < 0) throw new Error("Render delta does not match the retained blocks");
-    blocks.push({
-      ...block, sourceRange: [block.sourceRange[0] + shift, block.sourceRange[1] + shift],
-      ...(block.itemRanges ? { itemRanges: block.itemRanges.map(([start, end]): [number, number] => [start + shift, end + shift]) } : {}),
-    });
+  let out = head + orderLen;
+  if (!shift) {
+    for (let i = tailStart; i < previous.length; i++) blocks[out++] = previous[i]!;
+  } else {
+    for (let i = tailStart; i < previous.length; i++) {
+      const block = previous[i]!;
+      if (block.sourceRange[0] + shift < 0) throw new Error("Render delta does not match the retained blocks");
+      blocks[out++] = {
+        ...block, sourceRange: [block.sourceRange[0] + shift, block.sourceRange[1] + shift],
+        ...(block.itemRanges ? { itemRanges: block.itemRanges.map(([start, end]): [number, number] => [start + shift, end + shift]) } : {}),
+      };
+    }
   }
   return { title: delta.title, blocks, ...(delta.mdx ? { mdx: delta.mdx } : {}) };
 }

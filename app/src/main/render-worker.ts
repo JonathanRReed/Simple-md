@@ -12,14 +12,14 @@ import { perfMark } from "./perf.js";
 import path from "node:path";
 import { invalidateUrlContext } from "./document-urls.js";
 import { parentPort } from "node:worker_threads";
-import { releaseDocument, renderBlocks, renderFragment, type RenderedBlocks } from "./markdown.js";
+import { cachedMdxRanges, releaseDocument, renderBlocks, renderFragment, type RenderedBlocks } from "./markdown.js";
 
 export type RenderCommand =
   | { kind: "counts"; documentId: number; revision: number; text: string; selection?: SourceSelection; mdx: boolean; selectedText?: string }
   | { kind: "changes"; before: string; text: string; filePath: string | null; baselineKey: string }
   // `generation` names the reply the sender last applied. Without it, `known` lists the blocks it holds.
   | { kind: "blocks"; text: string; filePath: string | null; mdx?: boolean; refreshUrls?: boolean; generation?: number; known?: { key: string; fingerprint?: string }[] }
-  | { kind: "follow-blocks"; text: string; mdx: boolean }
+  | { kind: "follow-blocks"; text: string; mdx: boolean; streamId?: string | number; done?: boolean }
   | { kind: "fragment"; text: string; baseDir: string | undefined }
   | { kind: "mdx-ranges"; text: string }
   | { kind: "stream-start"; text: string; filePath: string | null }
@@ -47,6 +47,8 @@ if (!port) throw new Error("The render worker requires a parent port");
 
 let incremental: { filePath: string | null; mdx: boolean; blocks: IncrementalBlocks; generation?: number } | undefined;
 let generations = 0;
+const activeFollowKeys = new Set<string>();
+const MAX_FOLLOW_STREAMS = 4;
 const streams = new BlockStreams((text, filePath, result) => {
   incremental = { filePath, mdx: /\.mdx$/i.test(filePath ?? ""), blocks: new IncrementalBlocks() };
   incremental.blocks.seed(text, result);
@@ -59,9 +61,13 @@ port.on("message", async (request: RenderRequest) => {
     switch (request.kind) {
       case "counts": {
         const prose = await import("../shared/prose-count.js");
-        if (request.mdx) await prose.loadProseMdx();
+        let mdxRanges: import("../shared/mdx-ranges.js").MdxRanges | undefined;
+        if (request.mdx) {
+          await prose.loadProseMdx();
+          mdxRanges = await cachedMdxRanges(request.text);
+        }
         countProse ??= prose.createProseCountCache(cacheBudget);
-        response = { id: request.id, kind: "counts", value: countProse(request.documentId, request.revision, request.text, request.selection, request.mdx, request.selectedText) };
+        response = { id: request.id, kind: "counts", value: countProse(request.documentId, request.revision, request.text, request.selection, request.mdx, request.selectedText, mdxRanges) };
         break;
       }
       case "changes": {
@@ -93,15 +99,29 @@ port.on("message", async (request: RenderRequest) => {
       }
       case "follow-blocks": {
         // A note rendered between stdin chunks must not change the stream's block keys.
-        response = { id: request.id, kind: "blocks", value: await renderBlocks(request.text, null, true, request.mdx) };
+        // Key retention by synthetic stream so ticks reuse retained blocks and dirty-window
+        // incremental parsing while keeping filePath=null (no cwd-relative resource access).
+        const followKey = request.streamId !== undefined ? `follow:${request.streamId}` : "follow:default";
+        activeFollowKeys.delete(followKey);
+        activeFollowKeys.add(followKey);
+        while (activeFollowKeys.size > MAX_FOLLOW_STREAMS) {
+          const evicted = activeFollowKeys.values().next().value!;
+          activeFollowKeys.delete(evicted);
+          releaseDocument(null, evicted);
+        }
+        const rendered = await renderBlocks(request.text, null, true, request.mdx, followKey);
+        if (request.done) {
+          activeFollowKeys.delete(followKey);
+          releaseDocument(null, followKey);
+        }
+        response = { id: request.id, kind: "blocks", value: rendered };
         break;
       }
       case "fragment":
         response = { id: request.id, kind: "fragment", value: await renderFragment(request.text, request.baseDir) };
         break;
       case "mdx-ranges": {
-        const { findMdxRanges } = await import("../shared/mdx-ranges.js");
-        const ranges = findMdxRanges(request.text);
+        const ranges = await cachedMdxRanges(request.text);
         response = { id: request.id, kind: "mdx-ranges", value: { ranges: [...ranges], error: ranges.error } };
         break;
       }

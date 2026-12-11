@@ -54,6 +54,7 @@ await controller.check();
 if (fs.existsSync(path.join(root, "update-check.json"))) throw new Error("A failed check consumed the daily allowance");
 await controller.check();
 if (checks !== 2 || !fs.existsSync(path.join(root, "update-check.json")) || !controller.menu().installEnabled) throw new Error("The automatic retry did not download the update");
+answer = 0;
 await controller.install();
 if (quitStarted !== 0 || settles !== 1 || launches !== 1 || releases !== 1 || !notices.some(message => message.startsWith("Couldn’t install the update."))) throw new Error("An installer failure did not restore the app");
 updater.checkForUpdates = async () => { throw new Error("net::ERR_INTERNET_DISCONNECTED"); };

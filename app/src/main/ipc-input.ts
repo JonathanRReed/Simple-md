@@ -24,7 +24,7 @@ export function ipcPath(value: unknown, platform = process.platform): string {
 
 export function ipcHref(value: unknown): string {
   if (typeof value !== "string" || value.length > MAX_PATH_LENGTH || value.includes("\0")) throw new TypeError("Invalid link URL.");
-  if (value.startsWith("file:")) ipcPath(fileURLToPath(value));
+  if (/^file:/i.test(value)) ipcPath(fileURLToPath(value));
   return value;
 }
 

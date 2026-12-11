@@ -17,12 +17,50 @@ export function readSearchRanges(root: HTMLElement, query: string): Range[] {
 }
 
 type ReadGroup = { block: Element; offset: number; nodes: Text[]; pre: boolean };
+type AncestorFrame = { pre: Element | null; block: Element; owner: Element; nearestOwner: Element };
+
+const REGEX_WORKER_IDLE_MS = 10_000;
+let regexWorker: Worker | null = null;
+let regexWorkerIdle: ReturnType<typeof setTimeout> | undefined;
+let regexWorkerBusy = false;
+
+function killRegexWorker(): void {
+  clearTimeout(regexWorkerIdle);
+  regexWorkerIdle = undefined;
+  regexWorkerBusy = false;
+  regexWorker?.terminate();
+  regexWorker = null;
+}
+
+function acquireRegexWorker(): Worker {
+  clearTimeout(regexWorkerIdle);
+  regexWorkerIdle = undefined;
+  if (regexWorker && regexWorkerBusy) killRegexWorker();
+  if (!regexWorker) regexWorker = new Worker(new URL("./read-find-worker.js", location.href));
+  regexWorkerBusy = true;
+  return regexWorker;
+}
+
+function releaseRegexWorker(worker: Worker): void {
+  if (worker !== regexWorker) return;
+  regexWorkerBusy = false;
+  worker.onmessage = null;
+  worker.onerror = null;
+  clearTimeout(regexWorkerIdle);
+  regexWorkerIdle = setTimeout(killRegexWorker, REGEX_WORKER_IDLE_MS);
+}
 
 function* readGroups(root: HTMLElement, bounded = false): Generator<ReadGroup | null> {
   let group: ReadGroup | undefined;
   let budget = 2_000_000, visited = 0;
   let previousBlock: Element | null = null;
   const offsets = new Map<Element, number>();
+  const rootPre = root.closest("pre");
+  const rootBlock = rootPre ?? root.closest(blockSelector) ?? root;
+  const rootNearestOwner = root.closest("[data-block-key]") ?? root;
+  const rootOwner = rootBlock.closest("[data-block-key]") ?? root;
+  const frames: AncestorFrame[] = [{ pre: rootPre, block: rootBlock, owner: rootOwner, nearestOwner: rootNearestOwner }];
+  let current = frames[0]!;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
   for (let node = walker.firstChild(); node;) {
     if (bounded) {
@@ -31,13 +69,15 @@ function* readGroups(root: HTMLElement, bounded = false): Generator<ReadGroup | 
       if (++visited % 128 === 0) yield null;
     }
     const hidden = node instanceof Element && node.matches(hiddenSelector);
+    let isPre = false;
+    let isBlock = false;
     if (!hidden) {
       if (node instanceof Element) {
-        if (node.matches(blockSelector) || node.matches("br, hr")) previousBlock = null;
+        isPre = node.localName === "pre";
+        isBlock = isPre || node.matches(blockSelector);
+        if (isBlock || node.matches("br, hr")) previousBlock = null;
       } else if (node instanceof Text && node.length) {
-        const pre = node.parentElement?.closest("pre");
-        const block = pre ?? node.parentElement?.closest(blockSelector) ?? root;
-        const owner = block.closest("[data-block-key]") ?? root;
+        const { pre, block, owner } = current;
         const offset = offsets.get(owner) ?? 0;
         if (!group || block !== previousBlock) {
           if (group) yield group;
@@ -49,10 +89,27 @@ function* readGroups(root: HTMLElement, bounded = false): Generator<ReadGroup | 
       }
     }
     // Visit each rejected element once, but skip its subtree.
-    let next = hidden ? null : walker.firstChild();
+    let next: Node | null = null;
+    if (!hidden) {
+      next = walker.firstChild();
+      if (next && node instanceof Element) {
+        const nearestOwner = node.hasAttribute("data-block-key") ? node : current.nearestOwner;
+        const pre = isPre ? node : current.pre;
+        const block = pre ?? (isBlock ? node : current.block);
+        const owner = isPre || (!current.pre && isBlock) ? nearestOwner : current.owner;
+        current = { pre, block, owner, nearestOwner };
+        frames.push(current);
+      }
+    }
     while (!next && walker.currentNode !== root) {
       next = walker.nextSibling();
-      if (!next) walker.parentNode();
+      if (!next) {
+        walker.parentNode();
+        if (walker.currentNode !== root) {
+          frames.pop();
+          current = frames[frames.length - 1]!;
+        }
+      }
     }
     node = next;
   }
@@ -138,16 +195,24 @@ export async function readRegexMatches(root: HTMLElement, query: string, caseSen
   const text = normalized.map(group => group.text);
   check();
   const reply = await new Promise<RegexFindReply>((resolve, reject) => {
-    const worker = new Worker(new URL("./read-find-worker.js", location.href));
-    const finish = () => {
+    const worker = acquireRegexWorker();
+    let settled = false;
+    const finish = (terminate: boolean) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", abort);
-      worker.terminate();
+      if (terminate) {
+        if (worker === regexWorker) killRegexWorker();
+        else worker.terminate();
+      } else {
+        releaseRegexWorker(worker);
+      }
     };
-    const abort = () => { finish(); reject(signal.reason); };
-    const timer = setTimeout(() => { finish(); reject(timeout()); }, deadline - performance.now());
-    worker.onmessage = (event: MessageEvent<RegexFindReply>) => { finish(); resolve(event.data); };
-    worker.onerror = () => { finish(); reject(new Error("Regex Find could not run.")); };
+    const abort = () => { finish(true); reject(signal.reason); };
+    const timer = setTimeout(() => { finish(true); reject(timeout()); }, deadline - performance.now());
+    worker.onmessage = (event: MessageEvent<RegexFindReply>) => { finish(false); resolve(event.data); };
+    worker.onerror = () => { finish(true); reject(new Error("Regex Find could not run.")); };
     signal.addEventListener("abort", abort, { once: true });
     worker.postMessage({ query, caseSensitive, text } satisfies RegexFindRequest);
   });
@@ -201,6 +266,16 @@ export function revealReadMatch(scope: HTMLElement, range: Range): void {
   const rect = range.getBoundingClientRect();
   if (scroller) {
     const bounds = scroller.getBoundingClientRect();
-    if (rect.top < bounds.top || rect.bottom > bounds.bottom) scroller.scrollTop += rect.top - bounds.top - bounds.height / 2;
+    const pane = scroller.closest(".document-pane");
+    const findbar = (pane ?? document).querySelector<HTMLElement>("#findbar:not([hidden])");
+    let safeTop = bounds.top;
+    if (findbar) {
+      const bar = findbar.getBoundingClientRect();
+      if (bar.height > 0 && bar.bottom > safeTop && bar.top < bounds.bottom) safeTop = bar.bottom + 8;
+    }
+    const visibleHeight = Math.max(1, bounds.bottom - safeTop);
+    if (rect.top < safeTop || rect.bottom > bounds.bottom) {
+      scroller.scrollTop += rect.top - safeTop - visibleHeight / 2;
+    }
   }
 }

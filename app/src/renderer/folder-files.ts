@@ -11,9 +11,10 @@ const nameOf = (file: string) => file.slice(parentOf(file).length);
  * The files beside the active document. With the tab sidebar shown, it is a section under the tabs.
  * Otherwise the same element is a menu behind a toolbar button.
  */
-export function createFolderFiles(panel: HTMLElement, api: Pick<Bridge, "setSettings"> & Required<Pick<Bridge, "folderFiles">>, host: {
+export function createFolderFiles(panel: HTMLElement, api: Pick<Bridge, "setSettings"> & Required<Pick<Bridge, "folderFiles">> & Partial<Pick<Bridge, "command">>, host: {
   open(file: string, newTab: boolean): Promise<void>;
   focusDocument(): void;
+  openQuickly?(): void;
 }) {
   let settings: Settings | undefined;
   let documentId: DocumentId | undefined;
@@ -92,7 +93,20 @@ export function createFolderFiles(panel: HTMLElement, api: Pick<Bridge, "setSett
     count.textContent = collapsed ? String(listing!.files.length + listing!.more) : "";
     list.hidden = collapsed;
     more.hidden = collapsed || !listing!.more;
-    more.textContent = listing!.more ? `${listing!.more.toLocaleString()} more. Try Open Quickly.` : "";
+    if (listing!.more) {
+      const action = document.createElement("button");
+      action.type = "button";
+      action.className = "folder-more-action";
+      action.textContent = "Open Quickly";
+      action.addEventListener("click", () => {
+        if (open()) panel.hidePopover();
+        if (host.openQuickly) host.openQuickly();
+        else (api.command ?? window.simplemd?.command)?.("open-quickly");
+      });
+      more.replaceChildren(`${listing!.more.toLocaleString()} more. Try `, action, ".");
+    } else {
+      more.replaceChildren();
+    }
     // Rows are kept by path, so a refresh never moves keyboard focus.
     const known = new Map(rows().map(row => [row.dataset.path!, row.parentElement as HTMLLIElement]));
     listing!.files.forEach((entry, index) => {
@@ -159,7 +173,19 @@ export function createFolderFiles(panel: HTMLElement, api: Pick<Bridge, "setSett
   panel.addEventListener("keydown", event => {
     if (event.key === "Escape" && inline()) { event.preventDefault(); host.focusDocument(); }
   });
-  heading.addEventListener("click", () => void api.setSettings({ folderFilesCollapsed: !settings!.folderFilesCollapsed }));
+  heading.addEventListener("click", () => {
+    if (!settings) return;
+    const previous = settings.folderFilesCollapsed;
+    const next = !previous;
+    settings = { ...settings, folderFilesCollapsed: next };
+    paint();
+    void api.setSettings({ folderFilesCollapsed: next }).catch(() => {
+      if (settings && settings.folderFilesCollapsed === next) {
+        settings = { ...settings, folderFilesCollapsed: previous };
+        paint();
+      }
+    });
+  });
   panel.addEventListener("toggle", event => {
     if ((event as ToggleEvent).newState !== "open") return;
     const row = currentRow();

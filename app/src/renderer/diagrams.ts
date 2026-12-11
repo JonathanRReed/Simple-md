@@ -1,3 +1,5 @@
+import { serializeSvg, showReadSvg } from "./read-image-view.js";
+
 type Pele = typeof import("pele/lazy");
 
 let coreLoad: Promise<Pele> | undefined;
@@ -14,6 +16,7 @@ interface Job {
   owner: DiagramRoot;
   root: HTMLElement;
   queued: boolean;
+  beforeRender?: () => Promise<void>;
   finish(): void;
 }
 const mountedByRoot = new WeakMap<Element, DiagramRoot>();
@@ -101,9 +104,11 @@ function current(job: Job): boolean {
 
 function cloneSvg(template: Node): Node {
   const fragment = template.cloneNode(true) as DocumentFragment;
+  const withId = fragment.querySelectorAll("[id]");
+  if (!withId.length) return fragment;
   const ids = new Map<string, string>();
   const prefix = `smd-diagram-${++svgId}-`;
-  for (const node of fragment.querySelectorAll("[id]")) {
+  for (const node of withId) {
     const old = node.id;
     node.id = prefix + old;
     ids.set(old, node.id);
@@ -116,19 +121,72 @@ function cloneSvg(template: Node): Node {
   return fragment;
 }
 
+function hashSource(source: string): string {
+  // Two independent 32-bit FNV-1a lanes (64 bits). Cache lookup still verifies exact
+  // source equality (`cached.source === job.source`), so collisions cannot leak SVGs.
+  let a = 0x811c9dc5;
+  let b = 0x811c9dc5 ^ 0x9e3779b9;
+  for (let i = 0; i < source.length; i++) {
+    const c = source.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b ^ c, 0x85ebca6b);
+    b = (b << 13) | (b >>> 19);
+  }
+  return (a >>> 0).toString(36) + ":" + (b >>> 0).toString(36);
+}
+
+function writeSvgClipboard(markup: string): Promise<void> {
+  const host = (window as { simplemd?: { writeClipboard?(text: string): Promise<void> } }).simplemd;
+  if (host?.writeClipboard) return host.writeClipboard(markup);
+  if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(markup);
+  return Promise.resolve();
+}
+
+function diagramActions(svg: SVGSVGElement, holder: HTMLElement): HTMLElement {
+  const actions = document.createElement("div");
+  actions.className = "diagram-actions";
+
+  const expandBtn = document.createElement("button");
+  expandBtn.type = "button";
+  expandBtn.className = "diagram-expand";
+  expandBtn.setAttribute("aria-label", "Expand diagram");
+  expandBtn.title = "Expand diagram";
+  expandBtn.textContent = "Expand";
+  expandBtn.addEventListener("click", () => {
+    showReadSvg(svg, expandBtn, markup => { void writeSvgClipboard(markup); });
+  });
+
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "diagram-copy";
+  copyBtn.setAttribute("aria-label", "Copy diagram SVG");
+  copyBtn.title = "Copy diagram SVG";
+  copyBtn.textContent = "Copy SVG";
+  let copyTimer: number | undefined;
+  copyBtn.addEventListener("click", () => {
+    // Pane read/preview panes handle `.diagram-copy` via click delegation with toasts;
+    // keep diagrams self-contained elsewhere (e.g. live editor widgets or standalone roots).
+    if (holder.closest('[data-element="doc"], [data-element="preview"]')) return;
+    void writeSvgClipboard(serializeSvg(svg)).then(() => {
+      copyBtn.textContent = "Copied";
+      clearTimeout(copyTimer);
+      copyTimer = window.setTimeout(() => {
+        if (copyBtn.isConnected) copyBtn.textContent = "Copy SVG";
+      }, 1500);
+    }, () => {});
+  });
+
+  actions.append(expandBtn, copyBtn);
+  return actions;
+}
+
 async function render(job: Job): Promise<void> {
   if (!current(job)) return;
-  // File windows have Web Crypto. The isolated blank-page corpus runner does
-  // not; cache lookup still checks the complete source before reusing a hash.
-  let key: string;
-  if (crypto.subtle) {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(job.source));
-    key = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
-  } else {
-    let hash = 2166136261;
-    for (let i = 0; i < job.source.length; i++) hash = Math.imul(hash ^ job.source.charCodeAt(i), 16777619);
-    key = String(hash >>> 0);
+  if (job.beforeRender) {
+    await job.beforeRender();
+    if (!current(job)) return;
   }
+  const key = hashSource(job.source);
   let cached = svgCache.get(key);
   if (cached?.source !== job.source) cached = undefined;
   if (!cached) {
@@ -157,6 +215,10 @@ async function render(job: Job): Promise<void> {
   canvas.className = "diagram-canvas";
   canvas.append(cloneSvg(cached.svg));
   holder.append(canvas);
+  const svg = canvas.querySelector<SVGSVGElement>("svg");
+  if (svg && !document.body.classList.contains("print")) {
+    holder.append(diagramActions(svg, holder));
+  }
   job.node.replaceWith(holder);
 }
 
@@ -192,7 +254,7 @@ export function destroyDiagrams(root: Element): void {
 
 /** Readiness means every diagram completed. Off-screen work waits for scrolling.
  * Print windows render all blocks before reporting readiness to the exporter. */
-export function renderDiagrams(root: HTMLElement, options: { eager?: boolean } = {}): Promise<void> {
+export function renderDiagrams(root: HTMLElement, options: { eager?: boolean; beforeRender?: () => Promise<void> } = {}): Promise<void> {
   const existing = mountedByRoot.get(root);
   if (existing) return existing.ready;
   const nodes = [...root.querySelectorAll<HTMLElement>("pre.mermaid")];
@@ -211,6 +273,7 @@ export function renderDiagrams(root: HTMLElement, options: { eager?: boolean } =
   }
   owner.ready = Promise.all(nodes.map(node => new Promise<void>(resolve => {
     const job: Job = { node, source: node.textContent?.trim() ?? "", owner, root, queued: false,
+      ...(options.beforeRender ? { beforeRender: options.beforeRender } : {}),
       finish() { owner.jobs.delete(job); byNode.delete(node); resolve(); } };
     owner.jobs.add(job);
     byNode.set(node, job);

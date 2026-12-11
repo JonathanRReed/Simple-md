@@ -25,7 +25,7 @@ export function mapRegion(region: Region, changes: ChangeDesc): Region {
   return { from: changes.mapPos(region.from, -1), to: changes.mapPos(region.to, 1) };
 }
 
-export function liveTree(state: EditorState): Tree | null {
+export function liveTree(state: EditorState, _scopeTo = state.doc.length): Tree | null {
   return ensureSyntaxTree(state, state.doc.length, 80);
 }
 

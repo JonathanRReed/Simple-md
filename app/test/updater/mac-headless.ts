@@ -13,7 +13,7 @@ const stage = Object.assign(native, { checkForUpdates() { stages++; staged(); } 
 const notices: string[] = [], calls: string[] = [];
 let exits = 0, cleanupAttempts = 0, checks = 0;
 mock.module("electron", () => ({ app: { isPackaged: true, getPath: () => root, exit() { exits++; }, quit() { calls.push("quit-again"); } },
-  dialog: { showMessageBox: async (options: { message: string }) => { notices.push(options.message); return { response: 1 }; } }, autoUpdater: stage }));
+  dialog: { showMessageBox: async (options: { message: string; buttons?: string[] }) => { notices.push(options.message); return { response: options.buttons?.[0] === "Restart" ? 0 : 1 }; } }, autoUpdater: stage }));
 const updater = Object.assign(new EventEmitter(), {
   autoInstallOnAppQuit: true,
   autoRunAppAfterInstall: true,

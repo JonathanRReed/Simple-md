@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { commandAccelerator, commandDefinitions, shortcutHint } from "../src/shared/commands";
+import { commandAccelerator, commandDefinition, commandDefinitions, paletteCommand, reviewMutation, shortcutHint, writingCommand } from "../src/shared/commands";
 import { writingDefaultKeymap } from "../src/renderer/editor-bindings";
 import { parseConfig, serializeConfig } from "../src/shared/config";
 test("shared command table has unique IDs and shortcuts on each platform", () => {
@@ -24,4 +24,13 @@ test("image-folder is the only new setting and validates safe relative folders",
   expect(parseConfig(serializeConfig("", { imageFolder: "public/images/posts" })).settings.imageFolder).toBe("public/images/posts");
   expect(parseConfig("").settings.imageFolder).toBe("assets");
   for (const value of ["../outside", "/tmp", "a\\b", "a//b", "a/./b", "C:/outside"]) expect(parseConfig(`image-folder = ${JSON.stringify(value)}`).issues).toHaveLength(1);
+});
+test("live review commands stay in the palette without mutating review-locked documents", () => {
+  expect(commandDefinition("follow-tail")?.label).toBe("Follow Tail");
+  expect(commandDefinition("open-tasks")?.label).toBe("Tasks");
+  for (const id of ["follow-tail", "open-tasks"]) {
+    expect(paletteCommand(id)).toBe(true);
+    expect(writingCommand(id)).toBe(false);
+    expect(reviewMutation(id)).toBe(false);
+  }
 });

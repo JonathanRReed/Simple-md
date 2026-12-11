@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { readGitBaseline } from "../src/main/git-baseline";
+import { readGitBaseline, watchGitHead } from "../src/main/git-baseline";
 setDefaultTimeout(60_000);
 const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await fs.rm(dir, { recursive: true, force: true }); });
@@ -222,4 +222,74 @@ test("focus reuses an unchanged HEAD and a slow refresh keeps its last good text
     expect(await readGitBaseline(file)).toEqual({ available: true, text: "First" });
     expect(await readGitBaseline(file)).toEqual({ available: true, text: "Second" });
   } finally { run.mockRestore(); }
+});
+
+async function waitFor(check: () => boolean, timeoutMs = 4000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await Bun.sleep(25);
+  }
+  expect(check()).toBe(true);
+}
+
+test("watchGitHead detects real commits, branch switches, worktrees, and cleans up on dispose", async () => {
+  const { dir, git } = await repository();
+  const file = path.join(dir, "note.md");
+  await fs.writeFile(file, "v1\n");
+  git("add", ".");
+  git("commit", "-m", "initial");
+
+  let events = 0;
+  const stop = await watchGitHead(file, () => { events++; }, 40);
+  try {
+    // Commit on the active symbolic branch ref.
+    await fs.writeFile(file, "v2\n");
+    git("add", ".");
+    git("commit", "-m", "second");
+    await waitFor(() => events >= 1);
+
+    // Switch to a nested branch and commit there; ref watcher must re-attach.
+    const beforeSwitch = events;
+    git("checkout", "-b", "feature/nested");
+    await waitFor(() => events > beforeSwitch);
+    await Bun.sleep(100);
+
+    const beforeNestedCommit = events;
+    await fs.writeFile(file, "v3\n");
+    git("add", ".");
+    git("commit", "-m", "nested branch commit");
+    await waitFor(() => events > beforeNestedCommit);
+  } finally {
+    stop();
+  }
+
+  // No further notifications after dispose.
+  const afterDispose = events;
+  await fs.writeFile(file, "v4\n");
+  git("add", ".");
+  git("commit", "-m", "after dispose");
+  await Bun.sleep(150);
+  expect(events).toBe(afterDispose);
+
+  // Worktree (.git file with gitdir + commondir) is watched cleanly too.
+  const worktreeDir = path.join(await directory(), "wt");
+  git("worktree", "add", "-b", "wt-branch", worktreeDir);
+  const wtFile = path.join(worktreeDir, "note.md");
+  let wtEvents = 0;
+  const stopWt = await watchGitHead(wtFile, () => { wtEvents++; }, 40);
+  try {
+    await fs.writeFile(wtFile, "worktree edit\n");
+    execFileSync("git", ["add", "."], { cwd: worktreeDir, stdio: "pipe" });
+    execFileSync("git", ["commit", "-m", "worktree commit"], { cwd: worktreeDir, stdio: "pipe" });
+    await waitFor(() => wtEvents >= 1);
+  } finally {
+    stopWt();
+  }
+
+  // Outside a repository resolves cleanly to a no-op.
+  const outside = path.join(await directory(), "plain.md");
+  await fs.writeFile(outside, "plain");
+  const stopOutside = await watchGitHead(outside, () => {});
+  stopOutside();
 });

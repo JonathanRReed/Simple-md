@@ -23,7 +23,7 @@ pub const STDIN_CAP: usize = 10 * 1024 * 1024;
 pub const FOLLOW_CHUNK_CAP: usize = 32 * 1024;
 const UNREADABLE_REPLY: &str =
     "SimpleMD sent a reply this command cannot read. Restart SimpleMD and try again.";
-const HELP: &str = "Usage: simplemd [--wait] [--stdin-name NAME] [--] FILE[:LINE|#SLUG]... | -\n       simplemd --follow [--stdin-name NAME] -\n       simplemd export FILE --format html|pdf -o OUTPUT [--force]\n       simplemd --help | --version\nExit codes: 0 success, 1 operational failure, 2 usage error.";
+const HELP: &str = "Usage: simplemd [--wait] [--stdin-name NAME] [--] FILE[:LINE|#SLUG]... | -\n       simplemd --follow [--stdin-name NAME] [--] FILE[:LINE|#SLUG] | -\n       simplemd export FILE --format html|pdf -o OUTPUT [--force]\n       simplemd --help | --version\nExit codes: 0 success, 1 operational failure, 2 usage error.";
 #[derive(Debug, PartialEq)]
 pub struct OpenTarget {
     path: PathBuf,
@@ -37,6 +37,7 @@ pub enum Action {
         line: Option<u32>,
         heading: Option<String>,
         wait: bool,
+        follow: bool,
     },
     OpenMany {
         files: Vec<OpenTarget>,
@@ -85,7 +86,12 @@ fn parse_inner(
     cwd: &Path,
     exists: &dyn Fn(&Path) -> bool,
 ) -> Result<Action, String> {
-    if args.is_empty() || args == ["--help"] || args == ["-h"] {
+    if args.is_empty()
+        || args == ["--help"]
+        || args == ["-h"]
+        || args == ["export", "--help"]
+        || args == ["export", "-h"]
+    {
         return Ok(Action::Help);
     }
     if args == ["--version"] || args == ["-V"] {
@@ -106,19 +112,29 @@ fn parse_inner(
         let arg = &args[i];
         if literal {
             files.push(arg.as_str());
+        } else if let Some((opt, val)) = arg.split_once('=')
+            && matches!(opt, "--stdin-name" | "--format" | "--output")
+        {
+            let value = val.to_owned();
+            match opt {
+                "--stdin-name" if !export && name.is_none() => name = Some(value),
+                "--format" if export && format.is_none() => format = Some(value),
+                "--output" if export && output.is_none() => output = Some(value),
+                _ => return Err("Unexpected or repeated option".into()),
+            }
         } else {
             match arg.as_str() {
                 "--" => literal = true,
                 "--wait" if !export && !wait => wait = true,
                 "--follow" if !export && !follow => follow = true,
                 "--force" if export && !overwrite => overwrite = true,
-                "--stdin-name" | "--format" | "-o" => {
+                "--stdin-name" | "--format" | "-o" | "--output" => {
                     i += 1;
                     let value = args.get(i).ok_or("Missing option value")?.clone();
                     match arg.as_str() {
                         "--stdin-name" if !export && name.is_none() => name = Some(value),
                         "--format" if export && format.is_none() => format = Some(value),
-                        "-o" if export && output.is_none() => output = Some(value),
+                        "-o" | "--output" if export && output.is_none() => output = Some(value),
                         _ => return Err("Unexpected or repeated option".into()),
                     }
                 }
@@ -130,8 +146,8 @@ fn parse_inner(
         }
         i += 1;
     }
-    if follow && (!stdin || wait) {
-        return Err("--follow requires stdin (-) and cannot be combined with --wait".into());
+    if follow && wait {
+        return Err("--follow cannot be combined with --wait".into());
     }
     if stdin {
         if export || !files.is_empty() {
@@ -151,6 +167,9 @@ fn parse_inner(
         return Err(HELP.into());
     }
     if files.len() > 1 {
+        if follow {
+            return Err("--follow accepts a single file or stdin (-)".into());
+        }
         if name.is_some() {
             return Err("Stdin requires a single input".into());
         }
@@ -216,18 +235,42 @@ fn parse_inner(
             }
             file = base;
             heading = Some(slug.to_owned());
-        } else if let Some((base, number)) = file.rsplit_once(':')
-            && !number.is_empty()
-            && number.bytes().all(|v| v.is_ascii_digit())
+        } else if let Some((head, last)) = file.rsplit_once(':')
+            && !last.is_empty()
+            && last.bytes().all(|v| v.is_ascii_digit())
         {
-            line = Some(
-                number
-                    .parse::<u32>()
+            if !exists(&absolute(head, cwd))
+                && let Some((base, line_number)) = head.rsplit_once(':')
+                && !line_number.is_empty()
+                && line_number.bytes().all(|v| v.is_ascii_digit())
+            {
+                if base.is_empty() {
+                    return Err("Invalid file path".into());
+                }
+                last.parse::<u32>()
                     .ok()
                     .filter(|v| *v > 0)
-                    .ok_or("Invalid line number")?,
-            );
-            file = base;
+                    .ok_or("Invalid column number")?;
+                line = Some(
+                    line_number
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|v| *v > 0)
+                        .ok_or("Invalid line number")?,
+                );
+                file = base;
+            } else {
+                if head.is_empty() {
+                    return Err("Invalid file path".into());
+                }
+                line = Some(
+                    last.parse::<u32>()
+                        .ok()
+                        .filter(|v| *v > 0)
+                        .ok_or("Invalid line number")?,
+                );
+                file = head;
+            }
         }
     }
     Ok(Action::Open {
@@ -235,6 +278,7 @@ fn parse_inner(
         line,
         heading,
         wait,
+        follow,
     })
 }
 
@@ -285,16 +329,20 @@ fn launch() -> Result<Option<std::process::Child>, String> {
         return Ok(None);
     }
     #[cfg(target_os = "macos")]
-    let child = spawn_launcher(
-        Command::new("/usr/bin/open").args([
-            "-g",
-            "-b",
-            "com.jonathanreed.simplemd",
-            "--args",
-            "--background",
-        ]),
-        "/usr/bin/open",
-    )?;
+    let child = {
+        let mut command = Command::new("/usr/bin/open");
+        command.arg("-g");
+        if let Some(app) = env::current_exe()
+            .ok()
+            .and_then(|exe| enclosing_mac_app(&exe))
+        {
+            command.arg("-a").arg(app);
+        } else {
+            command.args(["-b", "com.jonathanreed.simplemd"]);
+        }
+        command.args(["--args", "--background"]);
+        spawn_launcher(&mut command, "/usr/bin/open")?
+    };
     #[cfg(target_os = "linux")]
     let child = {
         let executable = env::current_exe().map_err(|error| error.to_string())?;
@@ -319,6 +367,17 @@ fn spawn_launcher(command: &mut Command, name: &str) -> Result<std::process::Chi
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|error| format!("Could not launch SimpleMD with {name}: {error}"))
+}
+
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn enclosing_mac_app(cli: &Path) -> Option<PathBuf> {
+    let resolved = std::fs::canonicalize(cli).unwrap_or_else(|_| cli.to_path_buf());
+    for ancestor in resolved.ancestors().skip(1) {
+        if ancestor.extension().is_some_and(|ext| ext == "app") && ancestor.is_dir() {
+            return Some(ancestor.to_path_buf());
+        }
+    }
+    None
 }
 
 #[cfg(any(target_os = "linux", all(test, unix)))]
@@ -438,6 +497,10 @@ fn launch() -> Result<(), String> {
             .join("SimpleMD.exe");
         Command::new(app)
             .arg("--background")
+            .env_remove("ELECTRON_RUN_AS_NODE")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn()
             .map(|_| std::process::ExitStatus::default())
     };
@@ -480,6 +543,9 @@ fn execute(action: Action) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         if stdin.len() > STDIN_CAP {
             return Err("Stdin exceeds 10 MiB".into());
+        }
+        if stdin.contains(&0) {
+            return Err("Stdin contains a NUL byte".into());
         }
         std::str::from_utf8(&stdin).map_err(|_| "Stdin must be UTF-8")?;
     }
@@ -526,6 +592,7 @@ fn execute(action: Action) -> Result<(), String> {
             line,
             heading,
             wait,
+            follow,
         } => {
             request["command"] = json!("open");
             request["path"] = json!(path);
@@ -533,6 +600,9 @@ fn execute(action: Action) -> Result<(), String> {
             request["heading"] = json!(heading);
             request["wait"] = json!(wait);
             request["create"] = json!(true);
+            if follow {
+                request["follow"] = json!(true);
+            }
             wait
         }
         Action::OpenMany { files, wait } => {
@@ -729,21 +799,68 @@ mod tests {
         values.iter().map(|v| (*v).into()).collect()
     }
     #[test]
-    fn follow_requires_only_stdin() {
-        let parse = |values: &[&str]| super::parse(&args(values), Path::new("/tmp"), |_| true);
+    fn follow_accepts_stdin_or_single_file() {
+        let cwd = Path::new("/tmp");
+        let parse_existing = |values: &[&str]| super::parse(&args(values), cwd, |_| true);
+        let parse_missing = |values: &[&str]| super::parse(&args(values), cwd, |_| false);
         assert_eq!(
-            parse(&["--follow", "--stdin-name", "plan.mdx", "-"]).unwrap(),
+            parse_existing(&["--follow", "--stdin-name", "plan.mdx", "-"]).unwrap(),
             Action::Follow {
                 name: "plan.mdx".into()
             }
         );
+        assert_eq!(
+            parse_existing(&["--follow", "PROGRESS.md"]).unwrap(),
+            Action::Open {
+                path: cwd.join("PROGRESS.md"),
+                line: None,
+                heading: None,
+                wait: false,
+                follow: true,
+            }
+        );
+        assert_eq!(
+            parse_missing(&["--follow", "PROGRESS.md:12"]).unwrap(),
+            Action::Open {
+                path: cwd.join("PROGRESS.md"),
+                line: Some(12),
+                heading: None,
+                wait: false,
+                follow: true,
+            }
+        );
+        assert_eq!(
+            parse_missing(&["--follow", "PROGRESS.md#status"]).unwrap(),
+            Action::Open {
+                path: cwd.join("PROGRESS.md"),
+                line: None,
+                heading: Some("status".into()),
+                wait: false,
+                follow: true,
+            }
+        );
+        assert_eq!(
+            parse_existing(&["--follow", "--", "-"]).unwrap(),
+            Action::Open {
+                path: cwd.join("-"),
+                line: None,
+                heading: None,
+                wait: false,
+                follow: true,
+            }
+        );
         for values in [
-            &["--follow", "."][..],
-            &["--follow", "--", "-"],
+            &["--follow"][..],
             &["--follow", "--wait", "-"],
+            &["--follow", "--wait", "PROGRESS.md"],
             &["--follow", "-", "plan.md"],
+            &["--follow", "a.md", "b.md"],
+            &["--follow", "--stdin-name", "plan.md", "PROGRESS.md"],
         ] {
-            assert!(parse(values).is_err());
+            assert!(
+                parse_existing(values).is_err(),
+                "expected error for {values:?}"
+            );
         }
     }
 
@@ -853,7 +970,8 @@ mod tests {
                     path: cwd.join(file),
                     line: None,
                     heading: None,
-                    wait: false
+                    wait: false,
+                    follow: false,
                 }
             );
         }
@@ -863,7 +981,8 @@ mod tests {
                 path: cwd.join("a"),
                 line: Some(42),
                 heading: None,
-                wait: false
+                wait: false,
+                follow: false,
             }
         );
         assert_eq!(
@@ -872,7 +991,8 @@ mod tests {
                 path: cwd.join("a"),
                 line: None,
                 heading: Some("same-heading-1".into()),
-                wait: false
+                wait: false,
+                follow: false,
             }
         );
         assert!(parse(&args(&["a:0"]), cwd, |_| false).is_err());
@@ -981,5 +1101,85 @@ mod tests {
         assert!(secret_matches(&"a".repeat(64), &"a".repeat(64)));
         assert!(!secret_matches(&"a".repeat(64), &"b".repeat(64)));
         assert!(!secret_matches("", ""));
+    }
+
+    #[test]
+    fn line_col_empty_base_and_option_aliases() {
+        let cwd = Path::new("/tmp");
+        // Empty base before :LINE or :LINE:COL must fail with usage error.
+        assert!(parse(&args(&[":42"]), cwd, |_| false).is_err());
+        assert!(parse(&args(&[":42:10"]), cwd, |_| false).is_err());
+        // :LINE:COL parses line cleanly and rejects column 0.
+        assert_eq!(
+            parse(&args(&["note.md:42:10"]), cwd, |_| false).unwrap(),
+            Action::Open {
+                path: cwd.join("note.md"),
+                line: Some(42),
+                heading: None,
+                wait: false,
+                follow: false,
+            }
+        );
+        assert!(parse(&args(&["note.md:42:0"]), cwd, |_| false).is_err());
+        assert!(parse(&args(&["note.md:0:10"]), cwd, |_| false).is_err());
+        // export --help / -h, --output alias, and --opt=val syntax.
+        assert_eq!(
+            parse(&args(&["export", "--help"]), cwd, |_| false),
+            Ok(Action::Help)
+        );
+        assert_eq!(
+            parse(&args(&["export", "-h"]), cwd, |_| false),
+            Ok(Action::Help)
+        );
+        assert_eq!(
+            parse(
+                &args(&["export", "in.md", "--format=html", "--output=out.html"]),
+                cwd,
+                |_| false
+            )
+            .unwrap(),
+            Action::Export {
+                path: cwd.join("in.md"),
+                output: cwd.join("out.html"),
+                format: "html".into(),
+                overwrite: false,
+            }
+        );
+        assert_eq!(
+            parse(
+                &args(&["export", "in.md", "--format", "pdf", "--output", "out.pdf"]),
+                cwd,
+                |_| false
+            )
+            .unwrap(),
+            Action::Export {
+                path: cwd.join("in.md"),
+                output: cwd.join("out.pdf"),
+                format: "pdf".into(),
+                overwrite: false,
+            }
+        );
+        assert_eq!(
+            parse(&args(&["--stdin-name=plan.md", "-"]), cwd, |_| false).unwrap(),
+            Action::Stdin {
+                name: "plan.md".into(),
+                wait: false,
+            }
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mac_launcher_prefers_enclosing_app_bundle() {
+        let dir = env::temp_dir().join(format!("smd-mac-app-{}", std::process::id()));
+        let bundle = dir.join("SimpleMD.app");
+        let native = bundle.join("Contents/Resources/native");
+        std::fs::create_dir_all(&native).unwrap();
+        let cli = native.join("simplemd");
+        std::fs::write(&cli, []).unwrap();
+        let expected = std::fs::canonicalize(&bundle).unwrap();
+        assert_eq!(enclosing_mac_app(&cli).unwrap(), expected);
+        assert!(enclosing_mac_app(&dir.join("standalone")).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

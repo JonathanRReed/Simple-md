@@ -181,3 +181,44 @@ test("upgrade discards cached lists without item ranges and persists current ran
   cache.set("/docs/list.md", 1, text.length, rendered.title, rendered.blocks, text); await cache.flush();
   expect(new RenderCache(target).get("/docs/list.md", 1, text.length, text)?.blocks[0]?.itemRanges).toEqual([[0, 1], [1, 2]]);
 });
+
+test("deduplicates shared block urls at top level on disk while returning full RenderedBlock shapes", async () => {
+  const target = file();
+  const cache = new RenderCache(target);
+  const text = Array.from({ length: 20 }, (_, i) => `Paragraph ${i}`).join("\n\n");
+  const rendered = await renderBlocks(text, "/docs/dedup.md");
+  cache.set("/docs/dedup.md", 1, text.length, rendered.title, rendered.blocks, text);
+  await cache.flush();
+  const stored = JSON.parse(fs.readFileSync(entryFile(target, "/docs/dedup.md"), "utf8"));
+  expect(stored.urls).toEqual(rendered.blocks[0]!.urls);
+  expect(stored.blocks.every((b: Record<string, unknown>) => !("urls" in b))).toBe(true);
+  const loaded = new RenderCache(target).get("/docs/dedup.md", 1, text.length, text);
+  expect(loaded).toEqual(rendered);
+});
+
+test("persists and validates MDX metadata on disk while rejecting malformed mdx payloads", async () => {
+  const target = file();
+  const cache = new RenderCache(target);
+  const validMdx = 'import Card from "./Card.astro";\n\n# MDX Cached\n\n<Card title="hi">\n\nHello **world** {1 + 2}\n\n</Card>\n';
+  const rendered = await renderBlocks(validMdx, "/docs/post.mdx");
+  expect(rendered.mdx?.ranges.length).toBeGreaterThan(0);
+  cache.set("/docs/post.mdx", 10, validMdx.length, rendered.title, rendered.blocks, validMdx, rendered.mdx);
+  await cache.flush();
+  const hit = new RenderCache(target).get("/docs/post.mdx", 10, validMdx.length, validMdx);
+  expect(hit).toEqual(rendered);
+
+  // MDX with parse error also round-trips cleanly.
+  const brokenMdx = "# Broken\n\n<Widget value={\n";
+  const renderedBroken = await renderBlocks(brokenMdx, "/docs/broken.mdx");
+  expect(renderedBroken.mdx?.error).toBeDefined();
+  cache.set("/docs/broken.mdx", 11, brokenMdx.length, renderedBroken.title, renderedBroken.blocks, brokenMdx, renderedBroken.mdx);
+  await cache.flush();
+  expect(new RenderCache(target).get("/docs/broken.mdx", 11, brokenMdx.length, brokenMdx)).toEqual(renderedBroken);
+
+  // Malformed mdx field on disk is rejected safely.
+  const diskPath = entryFile(target, "/docs/post.mdx");
+  const raw = JSON.parse(fs.readFileSync(diskPath, "utf8"));
+  raw.mdx = { ranges: [{ kind: "bogus", start: 0, end: 1, startLine: 1, endLine: 1, syntax: [] }] };
+  fs.writeFileSync(diskPath, JSON.stringify(raw));
+  expect(new RenderCache(target).get("/docs/post.mdx", 10, validMdx.length, validMdx)).toBeNull();
+});

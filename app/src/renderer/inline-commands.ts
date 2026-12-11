@@ -81,6 +81,9 @@ export function inlineTransaction(state: EditorState, kind: FormatKind, mdx = ge
     while (to > from && state.sliceDoc(to - 1, to) === "\n") to--;
     if (!range.empty && to === from) return { changes: [], range };
     if (kind === "link") {
+      if (range.empty) {
+        return { changes: [{ from, insert: "[](url)" }], range: EditorSelection.cursor(from + 1) };
+      }
       // A bracket with no partner would end the label early.
       const escapes = labelEscapes(state.sliceDoc(from, to)), inside = escapes.filter(at => at < to - from);
       const url = to + 1 + escapes.length + 2;

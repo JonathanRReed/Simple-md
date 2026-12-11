@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { countProse, loadProseMdx } from "../src/shared/prose-count";
+import { countProse, createProseCountCache, loadProseMdx } from "../src/shared/prose-count";
 await loadProseMdx();
 const cases: [string, string, number, number, boolean?][] = [
   ["marks", "# **Hello** *world*", 2, 11],
@@ -70,4 +70,22 @@ test("plain Markdown is counted without loading the MDX parser", async () => {
 test("emoji and other astral characters count once each", () => {
   expect(countProse("Hi 👋🏽 there").document).toEqual({ words: 2, characters: [..."Hi 👋🏽 there"].length });
   expect(countProse("﻿---\ntitle: x\n---\n\n𝒜 and 𝒷").document).toEqual({ words: 3, characters: 7 });
+});
+
+test("incremental prose count cache matches fresh full count across edits and selections", () => {
+  const cached = createProseCountCache();
+  let text = "---\ntitle: Ignored\n---\n\n# Intro\n\nCafé **don't** stop `code` [link](https://example.test) &amp; more.\n\n```ts\nconst skip = 1;\n```\n\n- item one\n- item two\n";
+  const edits = [
+    (s: string) => s.replace("stop", "won’t stop"),
+    (s: string) => s.replace("item two", "item two 👋🏽 and 𝒜"),
+    (s: string) => s + "\n<div><p>HTML one</p><p>HTML two</p></div>\n",
+    (s: string) => s.replace("# Intro", "# Updated Intro"),
+    (s: string) => s.replace("const skip = 1;", "const skip = 2;\nconst more = 3;"),
+    (s: string) => s.replace("title: Ignored", "title: Still Ignored"),
+  ];
+  for (let rev = 0; rev <= edits.length; rev++) {
+    if (rev > 0) text = edits[rev - 1]!(text);
+    const sel = { from: Math.min(25, text.length), to: Math.min(85, text.length) };
+    expect(cached(42, rev, text, sel, false)).toEqual(countProse(text, sel, false));
+  }
 });

@@ -10,6 +10,7 @@ export function editorFindCount() {
   let doc: Text | undefined, query: SearchQuery | undefined;
   let panel: Element | null = null;
   let matches: Match[] | undefined;
+  let tail: { from: number; index: number } | undefined;
 
   function stop() {
     cancelAnimationFrame(frame);
@@ -20,7 +21,7 @@ export function editorFindCount() {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
       const nextPanel = view.dom.querySelector(".cm-search");
-      if (!nextPanel) { stop(); doc = undefined; panel = null; return; }
+      if (!nextPanel) { stop(); doc = undefined; panel = null; tail = undefined; return; }
       let output = nextPanel.querySelector<HTMLOutputElement>(".search-count");
       if (!output) {
         output = document.createElement("output");
@@ -30,11 +31,31 @@ export function editorFindCount() {
       }
       const next = getSearchQuery(view.state);
       const show = () => {
+        if (!next.search) { output.textContent = ""; return; }
         if (!matches) return;
         const { from, to } = view.state.selection.main;
-        const selected = matches.findIndex(match => match.from === from && match.to === to);
-        const total = matches.length > limit ? `${limit}+` : String(matches.length);
-        output.textContent = selected < 0 || selected >= limit ? `${total} ${total === "1" ? "match" : "matches"}` : `${selected + 1} of ${total}`;
+        let selected = matches.findIndex(match => match.from === from && match.to === to);
+        const overflow = matches.length > limit;
+        if (selected < 0 && overflow && from < to && from >= matches[limit]!.from) {
+          const startFrom = tail && tail.from <= from ? tail.from : matches[limit]!.from;
+          let idx = tail && tail.from <= from ? tail.index : limit;
+          const cursor = next.getCursor(view.state, startFrom, to);
+          const deadline = performance.now() + 12;
+          for (;;) {
+            const step = cursor.next();
+            if (step.done) break;
+            if (step.value.from === from && step.value.to === to) {
+              selected = idx;
+              tail = { from, index: idx };
+              break;
+            }
+            if (step.value.from > from) break;
+            idx++;
+            if (idx % 128 === 0 && performance.now() > deadline) break;
+          }
+        }
+        const total = overflow ? `${limit}+` : String(matches.length);
+        output.textContent = selected < 0 ? `${total} ${total === "1" ? "match" : "matches"}` : `${selected + 1} of ${total}`;
       };
       if (panel === nextPanel && doc === view.state.doc && query?.eq(next)) { show(); return; }
       const edited = doc !== undefined && doc !== view.state.doc;
@@ -42,6 +63,7 @@ export function editorFindCount() {
       panel = nextPanel;
       doc = view.state.doc;
       query = next;
+      tail = undefined;
       matches = next.valid ? undefined : [];
       if (!next.valid) { show(); return; }
       const state = view.state;

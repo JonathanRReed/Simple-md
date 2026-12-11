@@ -24,9 +24,8 @@ import { closeBrackets } from "@codemirror/autocomplete";
 import { historyField, isolateHistory, redo, undo } from "@codemirror/commands";
 import { html } from "@codemirror/lang-html";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { languages } from "@codemirror/language-data";
-import { bracketMatching, ensureSyntaxTree, foldState, syntaxTree, indentOnInput, syntaxHighlighting } from "@codemirror/language";
-import { SearchQuery, setSearchQuery, openSearchPanel, search, findNext, findPrevious, gotoLine } from "@codemirror/search";
+import { bracketMatching, ensureSyntaxTree, foldState, syntaxTree, indentOnInput, syntaxHighlighting, LanguageDescription, LanguageSupport, StreamLanguage, type StreamParser } from "@codemirror/language";
+import { SearchQuery, getSearchQuery, setSearchQuery, openSearchPanel, search, findNext, findPrevious, gotoLine } from "@codemirror/search";
 import { Compartment, EditorState, Prec, Transaction } from "@codemirror/state";
 import { EditorView, drawSelection, dropCursor, keymap, lineNumbers } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
@@ -113,6 +112,8 @@ export interface EditorHandle {
   replace(): void;
   goToLine(): void;
   selection(): string;
+  collapseSelection(): boolean;
+  searchQuery(): string;
   find(text?: string): void;
   findNext(backwards?: boolean): void;
   undo(): void;
@@ -130,6 +131,64 @@ export interface EditorHandle {
 }
 
 const IMAGE_TYPES = /^image\/(png|jpe?g|gif|webp|svg\+xml|avif)$/;
+
+const legacyMode = (parser: StreamParser<unknown>) => new LanguageSupport(StreamLanguage.define(parser));
+
+// Curated lazy-loaded fenced-code languages for Markdown editing.
+// Replaces `@codemirror/language-data` (130+ modes) to avoid shipping ~70+ obsolete legacy CM5 chunks.
+const codeLanguages: LanguageDescription[] = [
+  LanguageDescription.of({ name: "JavaScript", alias: ["ecmascript", "js", "node", "mjs", "cjs"], extensions: ["js", "mjs", "cjs"], load: () => import("@codemirror/lang-javascript").then(m => m.javascript()) }),
+  LanguageDescription.of({ name: "JSX", extensions: ["jsx"], load: () => import("@codemirror/lang-javascript").then(m => m.javascript({ jsx: true })) }),
+  LanguageDescription.of({ name: "TypeScript", alias: ["ts", "mts", "cts"], extensions: ["ts", "mts", "cts"], load: () => import("@codemirror/lang-javascript").then(m => m.javascript({ typescript: true })) }),
+  LanguageDescription.of({ name: "TSX", extensions: ["tsx"], load: () => import("@codemirror/lang-javascript").then(m => m.javascript({ jsx: true, typescript: true })) }),
+  LanguageDescription.of({ name: "HTML", alias: ["xhtml", "htm"], extensions: ["html", "htm"], load: () => Promise.resolve(html()) }),
+  LanguageDescription.of({ name: "CSS", extensions: ["css"], load: () => import("@codemirror/lang-css").then(m => m.css()) }),
+  LanguageDescription.of({ name: "SCSS", extensions: ["scss"], load: () => import("@codemirror/lang-sass").then(m => m.sass()) }),
+  LanguageDescription.of({ name: "Sass", extensions: ["sass"], load: () => import("@codemirror/lang-sass").then(m => m.sass({ indented: true })) }),
+  LanguageDescription.of({ name: "LESS", alias: ["less"], extensions: ["less"], load: () => import("@codemirror/lang-less").then(m => m.less()) }),
+  LanguageDescription.of({ name: "JSON", alias: ["json5", "jsonc"], extensions: ["json", "map"], load: () => import("@codemirror/lang-json").then(m => m.json()) }),
+  LanguageDescription.of({ name: "YAML", alias: ["yml"], extensions: ["yaml", "yml"], load: () => import("@codemirror/lang-yaml").then(m => m.yaml()) }),
+  LanguageDescription.of({ name: "TOML", extensions: ["toml"], load: () => import("@codemirror/legacy-modes/mode/toml").then(m => legacyMode(m.toml)) }),
+  LanguageDescription.of({ name: "XML", alias: ["rss", "wsdl", "xsd", "svg", "xsl"], extensions: ["xml", "xsl", "xsd", "svg"], load: () => import("@codemirror/lang-xml").then(m => m.xml()) }),
+  LanguageDescription.of({ name: "Vue", extensions: ["vue"], load: () => import("@codemirror/lang-vue").then(m => m.vue()) }),
+  LanguageDescription.of({ name: "Markdown", alias: ["md", "mdx"], extensions: ["md", "markdown", "mkd", "mdx"], load: () => Promise.resolve(markdown()) }),
+  LanguageDescription.of({ name: "SQL", alias: ["postgresql", "postgres", "mysql", "sqlite", "plsql", "mssql"], extensions: ["sql"], load: () => import("@codemirror/lang-sql").then(m => m.sql()) }),
+  LanguageDescription.of({ name: "Python", alias: ["py", "py3"], extensions: ["py", "pyw"], load: () => import("@codemirror/lang-python").then(m => m.python()) }),
+  LanguageDescription.of({ name: "Rust", alias: ["rs"], extensions: ["rs"], load: () => import("@codemirror/lang-rust").then(m => m.rust()) }),
+  LanguageDescription.of({ name: "Go", alias: ["golang"], extensions: ["go"], load: () => import("@codemirror/lang-go").then(m => m.go()) }),
+  LanguageDescription.of({ name: "C", extensions: ["c", "h", "ino"], load: () => import("@codemirror/lang-cpp").then(m => m.cpp()) }),
+  LanguageDescription.of({ name: "C++", alias: ["cpp", "c++", "cc", "cxx"], extensions: ["cpp", "c++", "cc", "cxx", "hpp", "hh", "hxx"], load: () => import("@codemirror/lang-cpp").then(m => m.cpp()) }),
+  LanguageDescription.of({ name: "Java", extensions: ["java"], load: () => import("@codemirror/lang-java").then(m => m.java()) }),
+  LanguageDescription.of({ name: "PHP", extensions: ["php", "phtml"], load: () => import("@codemirror/lang-php").then(m => m.php()) }),
+  LanguageDescription.of({ name: "C#", alias: ["csharp", "cs"], extensions: ["cs"], load: () => import("@codemirror/legacy-modes/mode/clike").then(m => legacyMode(m.csharp)) }),
+  LanguageDescription.of({ name: "Kotlin", alias: ["kt", "kts"], extensions: ["kt", "kts"], load: () => import("@codemirror/legacy-modes/mode/clike").then(m => legacyMode(m.kotlin)) }),
+  LanguageDescription.of({ name: "Scala", extensions: ["scala"], load: () => import("@codemirror/legacy-modes/mode/clike").then(m => legacyMode(m.scala)) }),
+  LanguageDescription.of({ name: "Objective-C", alias: ["objective-c", "objc"], extensions: ["m"], load: () => import("@codemirror/legacy-modes/mode/clike").then(m => legacyMode(m.objectiveC)) }),
+  LanguageDescription.of({ name: "Objective-C++", alias: ["objective-c++", "objc++"], extensions: ["mm"], load: () => import("@codemirror/legacy-modes/mode/clike").then(m => legacyMode(m.objectiveCpp)) }),
+  LanguageDescription.of({ name: "Dart", extensions: ["dart"], load: () => import("@codemirror/legacy-modes/mode/clike").then(m => legacyMode(m.dart)) }),
+  LanguageDescription.of({ name: "Swift", extensions: ["swift"], load: () => import("@codemirror/legacy-modes/mode/swift").then(m => legacyMode(m.swift)) }),
+  LanguageDescription.of({ name: "Ruby", alias: ["rb", "rake", "jruby"], extensions: ["rb"], load: () => import("@codemirror/legacy-modes/mode/ruby").then(m => legacyMode(m.ruby)) }),
+  LanguageDescription.of({ name: "Shell", alias: ["bash", "sh", "zsh", "shellscript", "console"], extensions: ["sh", "ksh", "bash"], load: () => import("@codemirror/legacy-modes/mode/shell").then(m => legacyMode(m.shell)) }),
+  LanguageDescription.of({ name: "PowerShell", alias: ["ps", "ps1", "pwsh"], extensions: ["ps1", "psd1", "psm1"], load: () => import("@codemirror/legacy-modes/mode/powershell").then(m => legacyMode(m.powerShell)) }),
+  LanguageDescription.of({ name: "Diff", alias: ["patch"], extensions: ["diff", "patch"], load: () => import("@codemirror/legacy-modes/mode/diff").then(m => legacyMode(m.diff)) }),
+  LanguageDescription.of({ name: "Dockerfile", alias: ["docker"], load: () => import("@codemirror/legacy-modes/mode/dockerfile").then(m => legacyMode(m.dockerFile)) }),
+  LanguageDescription.of({ name: "Protobuf", alias: ["proto"], extensions: ["proto"], load: () => import("@codemirror/legacy-modes/mode/protobuf").then(m => legacyMode(m.protobuf)) }),
+  LanguageDescription.of({ name: "Lua", extensions: ["lua"], load: () => import("@codemirror/legacy-modes/mode/lua").then(m => legacyMode(m.lua)) }),
+  LanguageDescription.of({ name: "Haskell", alias: ["hs"], extensions: ["hs"], load: () => import("@codemirror/legacy-modes/mode/haskell").then(m => legacyMode(m.haskell)) }),
+  LanguageDescription.of({ name: "Clojure", alias: ["clj", "cljs"], extensions: ["clj", "cljc", "cljs"], load: () => import("@codemirror/legacy-modes/mode/clojure").then(m => legacyMode(m.clojure)) }),
+  LanguageDescription.of({ name: "Erlang", alias: ["erl"], extensions: ["erl"], load: () => import("@codemirror/legacy-modes/mode/erlang").then(m => legacyMode(m.erlang)) }),
+  LanguageDescription.of({ name: "OCaml", alias: ["ml"], extensions: ["ml", "mli"], load: () => import("@codemirror/legacy-modes/mode/mllike").then(m => legacyMode(m.oCaml)) }),
+  LanguageDescription.of({ name: "F#", alias: ["fsharp", "fs"], extensions: ["fs", "fsi", "fsx"], load: () => import("@codemirror/legacy-modes/mode/mllike").then(m => legacyMode(m.fSharp)) }),
+  LanguageDescription.of({ name: "R", alias: ["rscript"], extensions: ["r", "R"], load: () => import("@codemirror/legacy-modes/mode/r").then(m => legacyMode(m.r)) }),
+  LanguageDescription.of({ name: "Julia", alias: ["jl"], extensions: ["jl"], load: () => import("@codemirror/legacy-modes/mode/julia").then(m => legacyMode(m.julia)) }),
+  LanguageDescription.of({ name: "Perl", alias: ["pl"], extensions: ["pl", "pm"], load: () => import("@codemirror/legacy-modes/mode/perl").then(m => legacyMode(m.perl)) }),
+  LanguageDescription.of({ name: "Groovy", extensions: ["groovy", "gradle"], load: () => import("@codemirror/legacy-modes/mode/groovy").then(m => legacyMode(m.groovy)) }),
+  LanguageDescription.of({ name: "CMake", extensions: ["cmake"], load: () => import("@codemirror/legacy-modes/mode/cmake").then(m => legacyMode(m.cmake)) }),
+  LanguageDescription.of({ name: "LaTeX", alias: ["tex"], extensions: ["tex", "ltx"], load: () => import("@codemirror/legacy-modes/mode/stex").then(m => legacyMode(m.stex)) }),
+  LanguageDescription.of({ name: "Properties", alias: ["ini", "properties", "dotenv", "env", "cfg", "conf"], extensions: ["properties", "ini"], load: () => import("@codemirror/legacy-modes/mode/properties").then(m => legacyMode(m.properties)) }),
+  LanguageDescription.of({ name: "Nginx", load: () => import("@codemirror/legacy-modes/mode/nginx").then(m => legacyMode(m.nginx)) }),
+  LanguageDescription.of({ name: "WebAssembly", alias: ["wasm", "wat", "wast"], extensions: ["wat", "wast"], load: () => import("@codemirror/lang-wast").then(m => m.wast()) }),
+];
 
 export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHandle {
   const initial = parseByteText(opts.text);
@@ -189,7 +248,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         EditorState.allowMultipleSelections.of(true),
         // Live styles a heading just after a jump, which moves the text below it. The margin keeps the match on screen.
         search({ top: true, scrollToMatch: range => EditorView.scrollIntoView(range, { yMargin: 64 }) }),
-        ...(!gitCommit ? [markdown({ base: markdownLanguage, extensions: githubStrikethrough, codeLanguages: languages, addKeymap: false, pasteURLAsLink: false, htmlTagLanguage: html({ autoCloseTags: false, matchClosingTags: false }) }), markdownEditingKeymap, syntaxHighlighting(classHighlighter)] : []),
+        ...(!gitCommit ? [markdown({ base: markdownLanguage, extensions: githubStrikethrough, codeLanguages, addKeymap: false, pasteURLAsLink: false, htmlTagLanguage: html({ autoCloseTags: false, matchClosingTags: false }) }), tableKeymap, markdownEditingKeymap, syntaxHighlighting(classHighlighter)] : [tableKeymap]),
         ...(retainedMdx ? [mdxSyntax(retainedMdx.ranges)] : opts.mdx ? [mdxSyntax(editorMdxRanges(opts.text, opts.mdx))] : []),
         frontmatterExtension,
         mdxCommentTokens(() => opts.isMdx?.() ?? /\.mdx$/i.test(opts.filename ?? "")),
@@ -197,7 +256,6 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         EditorView.contentAttributes.of({ "aria-label": "Document", spellcheck: "true", autocapitalize: "sentences" }),
         spellingScope,
         keymap.of(writingKeymap),
-        tableKeymap,
         listKeymap,
         writingFolding,
         ...(retainedFolds ? [foldState.init(() => retainedFolds)] : []),
@@ -334,6 +392,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
   function configureVim(on: boolean): void {
     const seq = ++vimSeq;
     if (!on) {
+      delete view.dom.dataset.vimMode;
       view.dispatch({ effects: vimSlot.reconfigure([]) });
       return;
     }
@@ -346,7 +405,16 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
         if (!state || state.insertMode || event.metaKey || event.altKey || event.isComposing) return false;
         return ["Enter", "Backspace", "Delete", "Tab"].includes(event.key) || /Mac/.test(navigator.platform) && event.ctrlKey && event.key.length === 1;
       } });
-      if (!destroyed && seq === vimSeq) view.dispatch({ effects: vimSlot.reconfigure(Prec.highest([vim(), guard])) });
+      if (!destroyed && seq === vimSeq) {
+        view.dispatch({ effects: vimSlot.reconfigure(Prec.highest([vim(), guard])) });
+        const cm = getCM(view);
+        if (cm) {
+          view.dom.dataset.vimMode = cm.state.vim?.mode || "normal";
+          cm.on("vim-mode-change", (event: { mode?: string }) => {
+            view.dom.dataset.vimMode = event.mode || "normal";
+          });
+        }
+      }
     });
   }
   if (vimOn) configureVim(true);
@@ -515,12 +583,38 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
     fold(command) { releaseEdgeScroll(); runFold(view, command); view.focus(); },
     sourceSelection: () => sourceSelection(view.state),
     insertAsync,
-    replace() { releaseEdgeScroll(); view.focus(); openSearchPanel(view); view.dom.querySelector<HTMLInputElement>('[name="replace"]')?.focus(); },
+    replace() {
+      releaseEdgeScroll();
+      view.focus();
+      openSearchPanel(view);
+      const searchInput = view.dom.querySelector<HTMLInputElement>('[name="search"]');
+      const replaceInput = view.dom.querySelector<HTMLInputElement>('[name="replace"]');
+      (searchInput?.value ? replaceInput : searchInput ?? replaceInput)?.focus();
+    },
     goToLine() { releaseEdgeScroll(); gotoLine(view); },
     selection() { const range = view.state.selection.main; return view.state.sliceDoc(range.from, range.to); },
+    collapseSelection() {
+      const { ranges, main } = view.state.selection;
+      if (ranges.length <= 1 && main.empty) return false;
+      view.dispatch({ selection: { anchor: main.head }, scrollIntoView: true });
+      return true;
+    },
+    searchQuery: () => getSearchQuery(view.state)?.search ?? "",
     find(text) {
       releaseEdgeScroll();
-      if (text) view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: text, literal: true })) });
+      if (text) {
+        const current = getSearchQuery(view.state);
+        view.dispatch({
+          effects: setSearchQuery.of(new SearchQuery({
+            search: text,
+            caseSensitive: current.caseSensitive,
+            literal: current.literal || !current.regexp,
+            regexp: current.regexp,
+            wholeWord: current.wholeWord,
+            replace: current.replace,
+          })),
+        });
+      }
       view.focus();
       openSearchPanel(view);
     },
@@ -545,7 +639,8 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
       return deriveOutline(headings, blocks, levels);
     },
     outlineOffset(pos) {
-      return view.lineBlockAt(pos).top + view.documentTop - view.scrollDOM.getBoundingClientRect().top + view.scrollDOM.scrollTop;
+      const clamped = Math.max(0, Math.min(pos, view.state.doc.length));
+      return view.lineBlockAt(clamped).top + view.documentTop - view.scrollDOM.getBoundingClientRect().top + view.scrollDOM.scrollTop;
     },
     headings() {
       const found: Heading[] = [];
@@ -624,7 +719,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorHa
           const base = view.documentTop - view.scrollDOM.getBoundingClientRect().top + view.scrollDOM.scrollTop;
           return base + block.top + anchor.offset * block.height;
         },
-        write: top => { view.scrollDOM.scrollTop = top; },
+        write: top => { if (Math.abs(view.scrollDOM.scrollTop - top) > 0.5) view.scrollDOM.scrollTop = top; },
       });
     },
     scrollFraction() {

@@ -1,4 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -413,4 +414,61 @@ test("review lock refuses unsaved edits, blocks edits and forced saves, and stil
   expect(doc.edit("edited again", makeRevisionId(4))).toBe(true);
   docs.remove(doc.documentId);
   expect(docs.create(file, external).reviewLocked).toBe(false);
+});
+
+test("headChanges watches Git HEAD live, notifies onHeadChanged when baseline changes, and stops when disabled", async () => {
+  const dir = await directory();
+  const runGit = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+  runGit("init");
+  runGit("config", "user.name", "Test");
+  runGit("config", "user.email", "test@example.invalid");
+  const file = path.join(dir, "note.md");
+  await fs.writeFile(file, "First commit\n");
+  runGit("add", ".");
+  runGit("commit", "-m", "first");
+
+  const doc = registry().create(file, "Working edit\n");
+  let headChangesCount = 0;
+  doc.onHeadChanged = () => { headChangesCount++; };
+
+  expect(await doc.headChanges(true)).toEqual({ available: true, active: true });
+  expect(doc.baseline).toEqual({ kind: "head", text: "First commit\n" });
+
+  await fs.writeFile(file, "Second commit\n");
+  runGit("add", ".");
+  runGit("commit", "-m", "second");
+
+  const deadline = Date.now() + 4000;
+  while (Date.now() < deadline && headChangesCount === 0) await Bun.sleep(25);
+  expect(headChangesCount).toBeGreaterThanOrEqual(1);
+  expect(doc.baseline).toEqual({ kind: "head", text: "Second commit\n" });
+
+  expect(await doc.headChanges(false)).toEqual({ available: true, active: false });
+  expect(doc.baseline).toBeNull();
+  const countAfterDisable = headChangesCount;
+  await fs.writeFile(file, "Third commit\n");
+  runGit("add", ".");
+  runGit("commit", "-m", "third");
+  await Bun.sleep(250);
+  expect(headChangesCount).toBe(countAfterDisable);
+});
+
+test("finished --follow stream with non-empty text and dirty=true is crash-recoverable", () => {
+  const doc = registry().create(null, "", "read");
+  doc.stdinStreaming = true;
+  const streamed = "\uFEFF# Streamed Output\r\nDone.\r\n";
+  expect(doc.edit(streamed, makeRevisionId(1))).toBe(true);
+  expect(doc.recoveryText).toBeUndefined();
+
+  doc.stdinStreaming = false;
+  doc.stdinBaseline = streamed;
+  doc.dirty = true;
+  expect(doc.recoveryText).toBe(streamed);
+
+  // Empty finished stream is not checkpointed.
+  const emptyDoc = registry().create(null, "", "read");
+  emptyDoc.stdinStreaming = false;
+  emptyDoc.stdinBaseline = "";
+  emptyDoc.dirty = false;
+  expect(emptyDoc.recoveryText).toBeUndefined();
 });

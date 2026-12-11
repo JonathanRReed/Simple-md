@@ -4,7 +4,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { Tree, TreeCursor } from "@lezer/common";
 import { ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
-import { createProseCountCache } from "../src/shared/prose-count";
+import { createProseCountCache, proseCountWork } from "../src/shared/prose-count";
 import { writingFolding } from "../src/renderer/folding";
 import { referenceContext } from "../src/renderer/reference-context";
 import { imageHtmlRegions, codeHtmlRegions } from "../src/renderer/live-regions";
@@ -15,31 +15,25 @@ const stateFor = () => EditorState.create({ doc: source, extensions: [markdown({
 
 test("prose counts parse a revision once and count only nonempty selections", () => {
   const count = createProseCountCache();
-  const exec = RegExp.prototype.exec;
-  let wordPasses = 0, treeWalks = 0;
+  let treeWalks = 0;
   const iterate = Tree.prototype.iterate;
   Tree.prototype.iterate = function (options) { treeWalks++; return iterate.call(this, options); };
-  // A word pass is one scan of the text from its start with the word pattern.
-  RegExp.prototype.exec = function (text: string) {
-    if (this.source.includes("\\p{L}") && this.lastIndex === 0) wordPasses++;
-    return exec.call(this, text);
-  };
   try {
     const initial = count(1, 0, source);
-    wordPasses = 0;
+    const startPasses = proseCountWork.wordPasses;
     for (let pos = 1; pos <= 3; pos++) expect(count(1, 0, source, { from: pos, to: pos }).document).toBe(initial.document);
-    const caret = wordPasses;
-    count(1, 0, source, { from: 3, to: 10 }); const selection = wordPasses - caret;
-    const beforeEdit = wordPasses, beforeTrees = treeWalks;
-    count(1, 1, source + "x", { from: 3, to: 3 }); const edit = wordPasses - beforeEdit, editTrees = treeWalks - beforeTrees;
-    count(2, 0, "Other note"); const beforeReturn = wordPasses;
+    const caret = proseCountWork.wordPasses - startPasses;
+    count(1, 0, source, { from: 3, to: 10 }); const selection = proseCountWork.wordPasses - startPasses - caret;
+    const beforeEdit = proseCountWork.wordPasses, beforeTrees = treeWalks;
+    count(1, 1, source + "x", { from: 3, to: 3 }); const edit = proseCountWork.wordPasses - beforeEdit, editTrees = treeWalks - beforeTrees;
+    count(2, 0, "Other note"); const beforeReturn = proseCountWork.wordPasses;
     count(1, 1, source + "x");
-    expect(wordPasses).toBe(beforeReturn);
+    expect(proseCountWork.wordPasses).toBe(beforeReturn);
     console.log(`prose tree walks per keystroke=${editTrees}`);
     console.log(`prose word counts: 3 caret moves=${caret}, selection=${selection}, keystroke=${edit}`);
     expect(editTrees).toBe(1);
     expect({ caret, selection, edit }).toEqual({ caret: 0, selection: 1, edit: 1 });
-  } finally { RegExp.prototype.exec = exec; Tree.prototype.iterate = iterate; }
+  } finally { Tree.prototype.iterate = iterate; }
 });
 
 test("typing and caret updates schedule no table menu IPC", async () => {

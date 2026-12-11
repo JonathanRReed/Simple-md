@@ -66,16 +66,22 @@ describe("persistent Node render worker", () => {
   test("local link checks return locations through the link worker", async () => {
     await nodeCheck(`
       const client = new RenderClient();
+      const { close } = await import("./local-link-client.mjs");
       try {
         const source = '# Review\\n\\n[here](#review) [missing](#typo)';
         assert.deepEqual(await checkLinks(source, null, false), {
           issues: [{ line: 3, target: '#typo', kind: 'fragment' }], incomplete: false,
         });
+        const t0 = performance.now();
         assert.deepEqual(await checkLinks(source, null, false), {
           issues: [{ line: 3, target: '#typo', kind: 'fragment' }], incomplete: false,
         });
+        assert.ok(performance.now() - t0 < 500, 'reused link worker should answer quickly');
         assert.match((await client.renderFragment('**After check**', undefined)).html, /<strong>/);
-      } finally { await client.dispose(); }
+      } finally {
+        close();
+        await client.dispose();
+      }
     `);
   });
 

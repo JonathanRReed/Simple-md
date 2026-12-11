@@ -13,8 +13,8 @@ export function openQuickly(api: Pick<Bridge, "quicklyOpen" | "quicklyClose" | "
     parent: file.displayPath ? file.parent : file.parent.split(/[\\/]/).at(-1) || undefined, parentIndices: file.displayPath ? file.parentIndices : undefined, title: file.path,
     run: otherPane => { void api.quicklyOpen(file.path, !!otherPane).then(opened => { if (!opened) toast("Couldn’t open this file."); }).catch(() => toast("Couldn’t open this file.")); },
   }));
-  let updateResults: ((items: PickerItem[]) => void) | undefined;
-  const unsubscribe = api.onQuicklyResults((current, matches) => { if (!closed && current === request) updateResults?.(items(matches)); });
+  let updateResults: ((items: PickerItem[], searching?: boolean) => void) | undefined;
+  const unsubscribe = api.onQuicklyResults((current, matches) => { if (!closed && current === request) updateResults?.(items(matches), false); });
   openPicker("Open Quickly", [], () => {
     closed = true; request++; unsubscribe(); api.quicklyClose();
     if (restore?.isConnected) restore.focus({ preventScroll: true });
@@ -24,10 +24,13 @@ export function openQuickly(api: Pick<Bridge, "quicklyOpen" | "quicklyClose" | "
     search: (query, update) => {
       const current = ++request; updateResults = update;
       const local = scope === "repo" ? instant.map(file => ({ ...file, matchPath: file.path.split(/[\\/]/).at(-1) ?? file.path })) : instant;
-      update(items(rankQuicklyFiles(mergeQuicklyFiles([local], document.body.dataset.platform === "win32"), query)));
+      const localItems = items(rankQuicklyFiles(mergeQuicklyFiles([local], document.body.dataset.platform === "win32"), query));
+      update(localItems, true);
       void api.quicklyQuery(query, scope, current).then(matches => {
-        if (!closed && current === request) update(items(matches));
-      }).catch(() => {});
+        if (!closed && current === request) update(items(matches), false);
+      }).catch(() => {
+        if (!closed && current === request) update(localItems, false);
+      });
     },
   });
 }

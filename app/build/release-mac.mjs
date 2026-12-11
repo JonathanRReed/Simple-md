@@ -45,7 +45,7 @@ export async function releaseMac(args) {
   if (args.includes("--dry-run")) return;
   if (!process.env.SIMPLEMD_SIGN_IDENTITY) throw new Error("Set SIMPLEMD_SIGN_IDENTITY to the full Developer ID Application identity.");
   if (existsSync(plan.output)) throw new Error(`Output already exists: ${plan.output}. Move it aside before retrying.`);
-  const clean = localEnvironment(process.env);
+  const clean = localEnvironment(process.env, plan.identity);
   for (const key of Object.keys(process.env)) if (!(key in clean)) delete process.env[key];
   Object.assign(process.env, clean, { CARGO_BUILD_JOBS: "4" });
   run(process.execPath, ["run", "build"]);

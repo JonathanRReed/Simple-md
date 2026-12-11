@@ -5,18 +5,28 @@ export const FOOTNOTE_LABEL_ID = "user-content-footnote-label";
 
 export function githubExtensions(md: MarkdownIt): void {
   md.core.ruler.before("inline", "github_image_paragraphs", (state) => {
-    state.tokens = state.tokens.flatMap((token) => {
-      if (token.type !== "html_block" || !/^\s*<img\b(?:[^"'<>]|"[^"]*"|'[^']*')*>\s*$/i.test(token.content)) return [token];
-      // GitHub's attachment embed is a block, unlike an ordinary inline HTML image.
-      if (/https:\/\/github\.com\/(?:user-attachments\/assets\/|[^/]+\/[^/]+\/assets\/)/.test(token.content)) return [token];
+    let hasHtmlBlock = false;
+    for (let i = 0; i < state.tokens.length; i++) {
+      if (state.tokens[i]!.type === "html_block") { hasHtmlBlock = true; break; }
+    }
+    if (!hasHtmlBlock) return;
+    const out: Token[] = [];
+    for (let i = 0; i < state.tokens.length; i++) {
+      const token = state.tokens[i]!;
+      if (token.type !== "html_block" || !/^\s*<img\b(?:[^"'<>]|"[^"]*"|'[^']*')*>\s*$/i.test(token.content) ||
+          /https:\/\/github\.com\/(?:user-attachments\/assets\/|[^/]+\/[^/]+\/assets\/)/.test(token.content)) {
+        out.push(token);
+        continue;
+      }
       const open = new state.Token("paragraph_open", "p", 1);
       open.map = token.map;
       const inline = new state.Token("inline", "", 0);
       inline.content = token.content.trim();
       inline.map = token.map;
       inline.children = [];
-      return [open, inline, new state.Token("paragraph_close", "p", -1)];
-    });
+      out.push(open, inline, new state.Token("paragraph_close", "p", -1));
+    }
+    state.tokens = out;
   });
   // The built-in table rule is first in the paragraph chain. Keep its syntax and
   // cell limits, then restore spaces while its list and quote offsets are active.
@@ -77,9 +87,10 @@ export function githubExtensions(md: MarkdownIt): void {
   md.core.ruler.push("github_emoji_and_markup", (state) => {
     let codeDepth = 0;
     const visit = (tokens: Token[]) => {
-      for (const token of tokens) {
+      for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i]!;
         if (token.type === "html_inline" && /^<\/?(?:code|pre)\b/i.test(token.content)) codeDepth += token.content.startsWith("</") ? -1 : 1;
-        if (!codeDepth && token.type === "text") token.content = token.content.replace(/:([+\w-]+):/g, (all, name: string) => Object.hasOwn(nameToEmoji, name) ? nameToEmoji[name]! : all);
+        if (!codeDepth && token.type === "text" && token.content.includes(":")) token.content = token.content.replace(/:([+\w-]+):/g, (all, name: string) => Object.hasOwn(nameToEmoji, name) ? nameToEmoji[name]! : all);
         if (token.type === "checkbox_input") {
           token.attrs = token.attrs?.filter(([key]) => key !== "id") ?? null;
           token.attrSet("aria-label", token.attrGet("checked") === null ? "Incomplete task" : "Completed task");

@@ -21,7 +21,9 @@ async function testCli(): Promise<string> {
 describe("CLI boundary", () => {
   test("validates authentication, version, IDs, paths, commands and stdin lengths", () => {
     expect(parseCliRequest(request, secret, 128).command).toBe("open");
-    for (const change of [{ secret: "b".repeat(64) }, { secret: "é".repeat(64) }, { version: 2 }, { id: "" }, { command: "write" }, { path: "relative.md" }, { path: "/a\0b" }, { line: 0 }, { line: 4, heading: "x" }, { wait: "true" }]) expect(() => parseCliRequest({ ...request, ...change }, secret, 128)).toThrow();
+    expect(parseCliRequest({ ...request, wait: false, follow: true }, secret, 128)).toMatchObject({ command: "open", wait: false, follow: true });
+    expect("follow" in parseCliRequest({ ...request, wait: false }, secret, 128)).toBe(false);
+    for (const change of [{ secret: "b".repeat(64) }, { secret: "é".repeat(64) }, { version: 2 }, { id: "" }, { command: "write" }, { path: "relative.md" }, { path: "/a\0b" }, { line: 0 }, { line: 4, heading: "x" }, { wait: "true" }, { wait: false, follow: "true" }, { wait: true, follow: true }]) expect(() => parseCliRequest({ ...request, ...change }, secret, 128)).toThrow();
     expect(() => parseCliRequest(request, secret, FRAME_CAP + 1)).toThrow();
     for (const length of [-1, 0.1, STDIN_CAP + 1]) expect(() => parseCliRequest({ ...request, command: "stdin", name: "stdin.md", length }, secret, 128)).toThrow();
     expect(parseCliRequest({ ...request, command: "stdin", name: "stdin.mdx", length: STDIN_CAP }, secret, 128).command).toBe("stdin");
@@ -279,6 +281,22 @@ test("native follow sends UTF-8 before EOF and exits when the app closes an idle
   } finally { child.kill(); server.close(); fs.rmSync(runtime, { recursive: true, force: true }); fs.rmSync(root, { recursive: true, force: true }); }
 }, 30_000);
 
+test.skipIf(process.platform === "win32")("native follow accepts a disk file and sends follow on open", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "smd-follow-file-")));
+  const runtime = cliRuntime(root);
+  const binary = await testCli();
+  const received: unknown[] = [];
+  const server = await startCliServer({ binary, profile: root, dispatch: async request => { received.push(request); } });
+  try {
+    const child = Bun.spawn([binary, "--follow", "PROGRESS.md#status"], { cwd: root, env: { ...process.env, SMD_CLI_RUNTIME: runtime }, stdin: "ignore", stderr: "pipe" });
+    const message = await new Response(child.stderr).text();
+    expect({ code: await child.exited, message }).toEqual({ code: 0, message: "" });
+    expect(received).toMatchObject([
+      { command: "open", path: path.join(root, "PROGRESS.md"), location: { kind: "heading", heading: "status" }, wait: false, follow: true },
+    ]);
+  } finally { server.close(); fs.rmSync(runtime, { recursive: true, force: true }); fs.rmSync(root, { recursive: true, force: true }); }
+}, 30_000);
+
 test.skipIf(process.platform === "win32")("startup includes a slow launcher and invalid state never launches the app", async () => {
   const binary = await testCli();
   const root = fs.mkdtempSync("/tmp/smd-budget-");
@@ -365,3 +383,25 @@ test.skipIf(process.platform !== "darwin")("macOS launches once after PID reuse 
     expect(launches).toEqual(["launch\n", "launch\n"]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }, 180_000);
+
+test.skipIf(process.platform === "win32")("corrupt state.json recovers when socket is dead and Unix protocol errors send an error frame", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "smd-corrupt-")), runtime = cliRuntime(root);
+  try {
+    fs.mkdirSync(runtime, { mode: 0o700 });
+    fs.writeFileSync(path.join(runtime, "state.json"), "{truncated", { mode: 0o600 });
+    const server = await startCliServer({ binary: "unused", profile: root, dispatch: async () => undefined });
+    try {
+      const { secret } = JSON.parse(fs.readFileSync(path.join(runtime, "state.json"), "utf8"));
+      const socket = net.createConnection(cliSocketEndpoint(runtime));
+      const reply = await new Promise<Record<string, unknown>>((resolve, reject) => {
+        const reader = new FrameReader();
+        socket.once("connect", () => socket.write(frame(Buffer.from(JSON.stringify({ version: 1, id: "bad-cmd", secret, command: "bogus" })))));
+        socket.on("data", bytes => reader.push(Buffer.from(bytes), payload => resolve(JSON.parse(payload.toString()))));
+        socket.once("error", reject);
+        socket.once("close", () => reject(new Error("Closed without error frame")));
+      });
+      socket.destroy();
+      expect(reply).toMatchObject({ version: 1, id: "bad-cmd", status: "error", message: "Unknown command." });
+    } finally { server.close(); }
+  } finally { fs.rmSync(runtime, { recursive: true, force: true }); fs.rmSync(root, { recursive: true, force: true }); }
+});

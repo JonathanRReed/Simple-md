@@ -306,11 +306,14 @@ test.skipIf(process.platform === "win32")("failure removing the verified baselin
   } finally { remove.mockRestore(); }
 });
 
-test.skipIf(process.platform === "win32")("a helper failure after displacing a foreign version keeps that version under a visible name", async () => {
+test.skipIf(process.platform === "win32")("a helper failure after displacing a foreign version keeps that version under a visible name when rollback also fails", async () => {
   const { dir, file } = await fixture();
+  let calls = 0;
   const swap = spyOn(metadata, "exchangeFiles").mockImplementation(async (...args) => {
-    await replace(file, foreign);
-    await exchange(...args);
+    if (++calls === 1) {
+      await replace(file, foreign);
+      await exchange(...args);
+    }
     throw new Error("injected lost helper acknowledgement");
   });
   try {
@@ -323,6 +326,27 @@ test.skipIf(process.platform === "win32")("a helper failure after displacing a f
     expect(path.basename(conflict.recoveryPath)).toStartWith("note.md.simplemd-conflict-");
     expect(await fs.promises.readdir(dir)).toHaveLength(2);
   } finally { swap.mockRestore(); }
+});
+
+test.skipIf(process.platform === "win32")("a transient post-swap helper failure over a foreign version rolls back cleanly without orphaning it", async () => {
+  const { dir, file } = await fixture();
+  const registry = new DocumentRegistry(), doc = registry.create(file, original);
+  doc.edit(mine, makeRevisionId(1));
+  const changes: DiskChange[] = [];
+  doc.watch(change => changes.push(change));
+  const swap = spyOn(metadata, "exchangeFiles").mockImplementationOnce(async (...args) => {
+    await replace(file, foreign);
+    await exchange(...args);
+    throw new Error("injected helper timeout after swap");
+  });
+  try {
+    expect(await doc.save(file, doc.revisionId)).toBeNull();
+    expect(await fs.promises.readFile(file, "utf8")).toBe(foreign);
+    expect(await fs.promises.readdir(dir)).toEqual(["note.md"]);
+    expect(doc.conflict).toBe(true);
+    expect(doc.diskChange).toMatchObject({ kind: "text", text: foreign });
+    expect(changes.some(change => change.kind === "text" && change.text === foreign)).toBe(true);
+  } finally { swap.mockRestore(); registry.dispose(); }
 });
 
 test.skipIf(process.platform === "win32")("a helper that cannot run does not fail the save", async () => {

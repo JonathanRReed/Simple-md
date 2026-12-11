@@ -25,7 +25,10 @@ const staticCss = `${theme}\n${prose}\n
 *{box-sizing:border-box}body{margin:0;padding:28px 32px;background:var(--bg);color:var(--fg);font:16px/1.7 var(--sans);-webkit-font-smoothing:antialiased}
 .prose{overflow-wrap:anywhere}.prose video{max-width:100%}.prose pre{white-space:pre;overflow-wrap:normal}.code-block[data-lang]::after{display:none}
 .mdx-component>.mdx-label{margin-inline-end:.5em}div.mdx-component>.mdx-label{display:block;margin-bottom:.4em}
-.mdx-component{border:1px solid var(--rule);border-radius:8px;padding:12px}.mdx-label,.mdx-expression{color:var(--muted);font-family:var(--mono)}
+.mdx-component{border:1px solid var(--rule);border-radius:var(--radius);padding:12px}.mdx-component>:last-child{margin-bottom:0}
+span.mdx-component{display:inline;margin:0;padding:.15em .4em;border-radius:var(--radius-control)}
+.mdx-label,.mdx-expression{color:var(--muted);font-family:var(--mono)}.mdx-expression{white-space:pre-wrap}
+.mdx-error{border-left:2px solid var(--muted);padding-left:.85em}.mdx-error pre{white-space:pre-wrap}
 img[data-simplemd-theme="dark"]{display:none}@media(prefers-color-scheme: dark){img[data-simplemd-theme="dark"]{display:revert}img[data-simplemd-theme="light"]{display:none}}
 @media(max-width:480px){body{padding:16px}}
 `;

@@ -67,7 +67,7 @@ export function resolveAuthorUrl(input: string, kind: UrlKind, context: UrlConte
   const base = value.startsWith("/") ? context.publicUrl ?? context.rootUrl ?? context.baseUrl : context.baseUrl;
   if (!base) return value.startsWith("/") || kind === "resource" && context.blockUnbasedResources ? null : value;
   try {
-    const url = new URL(value.startsWith("/") ? value.slice(1) : value, base);
+    const url = new URL(value.startsWith("/") ? "./" + value.slice(1) : value, base);
     // file: is minted here only for relative source paths. Author file: never reaches here.
     if (url.protocol === "file:") return isContainedFileUrl(url.href, context) ? url.href : null;
     return remote(url) ? url.href : null;

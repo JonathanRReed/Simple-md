@@ -131,6 +131,9 @@ export async function startCliServer(options: { binary: string; profile?: string
       const reader = new FrameReader();
       let pending: CliRequest | undefined; let started = false;
       let following = false;
+      let requestId = "invalid";
+      let closedByError = false;
+      let closeTimer: ReturnType<typeof setTimeout> | undefined;
       const client = handle(value => {
         if (following && socket.writableLength > FOLLOW_CHUNK_CAP) socket.destroy();
         else socket.write(frame(Buffer.from(JSON.stringify(value))));
@@ -141,6 +144,8 @@ export async function startCliServer(options: { binary: string; profile?: string
       };
       const authenticationTimer = setTimeout(() => socket.destroy(), 20_000);
       socket.on("data", chunk => {
+        if (closedByError) return;
+        let raw: unknown;
         try { reader.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk, bytes => {
           if (following) {
             client.receive(bytes.length === 1 && bytes[0] === 0 ? null : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
@@ -152,7 +157,9 @@ export async function startCliServer(options: { binary: string; profile?: string
             const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
             dispatch(pending, text); return;
           }
-          const request = parseCliRequest(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)), runtime.secret, bytes.length);
+          raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+          const request = parseCliRequest(raw, runtime.secret, bytes.length);
+          requestId = request.id;
           if (authenticated.size >= 256) {
             started = true; reader.cap = 0;
             socket.end(frame(Buffer.from(JSON.stringify({ version: CLI_VERSION, id: request.id, status: "error", message: "Too many authenticated CLI connections. Close a waiting session and retry." }))));
@@ -161,10 +168,22 @@ export async function startCliServer(options: { binary: string; profile?: string
           unauthenticated.delete(socket); authenticated.add(socket);
           if (request.command === "stdin" && request.length) { pending = request; reader.cap = Math.min(STDIN_CAP, request.length); }
           else dispatch(request, "");
-        }); } catch { socket.destroy(); }
+        }); } catch (error) {
+          closedByError = true;
+          const message = error instanceof Error ? error.message : "Invalid request.";
+          const unauthorized = !authenticated.has(socket) && (message === "Unauthorized request." || message === "Invalid protocol version or request ID.");
+          if (unauthorized) { socket.destroy(); return; }
+          const id = authenticated.has(socket) ? requestId
+            : raw && typeof raw === "object" && "id" in raw && typeof raw.id === "string" && raw.id.length <= 128 ? raw.id : "invalid";
+          started = true; reader.cap = 0;
+          client.cleanup();
+          socket.end(frame(Buffer.from(JSON.stringify({ version: CLI_VERSION, id, status: "error", message }))));
+          closeTimer = setTimeout(() => socket.destroy(), 2000);
+          closeTimer.unref?.();
+        }
       });
       socket.on("error", () => {});
-      socket.on("close", () => { clearTimeout(authenticationTimer); sockets.delete(socket); unauthenticated.delete(socket); authenticated.delete(socket); client.cleanup(); });
+      socket.on("close", () => { clearTimeout(authenticationTimer); clearTimeout(closeTimer); sockets.delete(socket); unauthenticated.delete(socket); authenticated.delete(socket); client.cleanup(); });
     });
     stopTransport = () => { server.close(() => runtime.cleanup()); };
     await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(runtime.endpoint, () => resolve()); });

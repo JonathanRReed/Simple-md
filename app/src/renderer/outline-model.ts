@@ -17,9 +17,11 @@ export function sampleOutline<T>(items: readonly T[], cap = OUTLINE_LIMIT): T[] 
 }
 
 export function deriveOutline<T>(headings: readonly OutlineItem<T>[], blocks: readonly OutlineItem<T>[], levels = 3): OutlineItem<T>[] {
-  return headings.length
-    ? sampleOutline(headings.filter(item => item.level <= levels))
-    : sampleOutline(blocks, 24);
+  if (!headings.length) return sampleOutline(blocks, 24);
+  const filtered = headings.filter(item => item.level <= levels);
+  if (filtered.length) return sampleOutline(filtered);
+  const shallowest = headings.reduce((min, item) => Math.min(min, item.level), Infinity);
+  return sampleOutline(headings.filter(item => item.level === shallowest));
 }
 
 // Dock-style strip magnification adapted from T3 Code's TimelineMinimap (MIT).

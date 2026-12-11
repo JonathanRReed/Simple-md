@@ -9,7 +9,7 @@ const waitFor = async (test: () => boolean) => {
     await new Promise(resolve => setTimeout(resolve, 10));
   }
 };
-async function runBatch({ rendered, hashes }: { rendered: RenderedHtml; hashes: Record<string, number[]> }) {
+async function runBatch({ rendered }: { rendered: RenderedHtml }) {
   const parent = document.createElement("div");
   parent.style.cssText = "height:500px;width:600px;overflow:auto";
   document.body.append(parent);
@@ -38,21 +38,14 @@ async function runBatch({ rendered, hashes }: { rendered: RenderedHtml; hashes: 
   } as unknown as typeof IntersectionObserver;
   const root = document.createElement("div"); document.body.append(root);
   const add = (source: string) => { const node = document.createElement("pre"); node.className = "mermaid"; node.textContent = source; root.append(node); return node; };
-  // The blank-page DOM harness is not a secure context. Supply the same SHA-256
-  // bytes computed in the parent, while the real file:// harness uses Web Crypto.
-  if (!crypto.subtle) Object.defineProperty(crypto, "subtle", { value: {
-    digest: async (_algorithm: AlgorithmIdentifier, data: BufferSource) => Uint8Array.from(hashes[new TextDecoder().decode(data)]!).buffer,
-  } });
-  const digest = crypto.subtle.digest.bind(crypto.subtle);
   const releases: (() => void)[] = [];
   let started = 0;
-  crypto.subtle.digest = async (algorithm, data) => {
+  const beforeRender = async () => {
     started++;
     await new Promise<void>(resolve => releases.push(resolve));
-    return digest(algorithm, data);
   };
   for (let i = 0; i < 8; i++) add(`graph LR\n A${i}-->B${i}`);
-  const oldReady = renderDiagrams(root);
+  const oldReady = renderDiagrams(root, { beforeRender });
   await Promise.resolve();
   const lazy = started === 0 && root.querySelectorAll("pre").length === 8;
   const observer = observers.at(-1)!;
@@ -62,7 +55,7 @@ async function runBatch({ rendered, hashes }: { rendered: RenderedHtml; hashes: 
   root.replaceChildren();
   const source = "graph LR\n A[Current]-->B[Only current]";
   add(source);
-  const ready = renderDiagrams(root);
+  const ready = renderDiagrams(root, { beforeRender });
   observers.at(-1)!.callback([...observers.at(-1)!.nodes].map(target => ({ target, isIntersecting: true }) as IntersectionObserverEntry), observer as unknown as IntersectionObserver);
   for (const release of releases.splice(0)) release();
   await waitFor(() => releases.length > 0);
@@ -70,7 +63,6 @@ async function runBatch({ rendered, hashes }: { rendered: RenderedHtml; hashes: 
   await Promise.all([oldReady, ready]);
   const stale = started === 3 && root.querySelectorAll(".diagram").length === 1 && !root.textContent?.includes("A0");
   const svg = !!root.querySelector("svg") && !root.querySelector("a,image,foreignObject,script,style");
-  crypto.subtle.digest = digest;
   destroyDiagrams(root);
   // Print bypasses visibility and also exercises the cached SVG clone.
   document.body.classList.add("print");

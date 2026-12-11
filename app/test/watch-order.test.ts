@@ -370,7 +370,7 @@ test("a watcher that cannot start or that fails is replaced, and the file is sti
   } finally { quiet.mockRestore(); }
 }, 20_000);
 
-test("the folder watcher hints at every event and settles for a matching or unknown filename", async () => {
+test("the folder watcher filters unrelated names before hinting and settles for a matching or unknown filename", async () => {
   const dir = await fs.promises.mkdtemp(path.join(fs.realpathSync(os.tmpdir()), "smd-names-")); dirs.push(dir);
   const file = path.join(dir, "café readme.md".normalize("NFC"));
   const events = Object.assign(new EventEmitter(), { close() {} });
@@ -384,13 +384,13 @@ test("the folder watcher hints at every event and settles for a matching or unkn
   try {
     watcher = watchDocument(file, () => settles++, 20, { hint: () => hints++, lead: 5 });
     events.emit("change", "rename", "other.txt");
-    await until(() => hints === 1);
-    await Bun.sleep(25);
+    await Bun.sleep(30);
+    expect(hints).toBe(0);
     expect(settles).toBe(0);
     events.emit("change", "change", "Café README.md".normalize("NFD"));
-    await until(() => hints === 2 && settles === 1);
+    await until(() => hints === 1 && settles === 1);
     events.emit("change", "change", null);
-    await until(() => hints === 3 && settles === 2);
+    await until(() => hints === 2 && settles === 2);
   } finally { watcher?.close(); watch.mockRestore(); }
 });
 

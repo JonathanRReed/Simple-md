@@ -79,6 +79,7 @@ export interface Bridge {
   /** The Markdown files beside a document, or null when the folder cannot be read. Absent in test bridges. */
   folderFiles?(documentId: DocumentId): Promise<import("../shared/folder-files.js").FolderListing | null>;
   onFolderChanged?(cb: (documentId: DocumentId) => void): void;
+  onHeadChanged?(cb: (documentId: DocumentId) => void): void;
   openDialog(): Promise<void>;
   openPath(p: string, intent?: "read" | "edit", inPlace?: boolean, documentId?: DocumentId, logicalPath?: string): Promise<boolean>;
   openLink(href: string, intent?: "read" | "edit", newTab?: boolean, documentId?: DocumentId, keyboard?: boolean): Promise<boolean>;

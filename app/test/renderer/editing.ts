@@ -233,6 +233,8 @@ export async function runBatch(input: { html: string; css: string }) {
     const hit = document.elementFromPoint(init.clientX, init.clientY);
     assert(box.width > 0 && box.height > 0 && hit && rendered.contains(hit), "The clicked glyph was not in the visible code block");
     hit.dispatchEvent(new MouseEvent("mousedown", init));
+    hit.dispatchEvent(new MouseEvent("mouseup", init));
+    hit.dispatchEvent(new MouseEvent("click", init));
     await measure();
     const head = view.state.selection.main.head, line = view.state.doc.lineAt(head);
     const caret = view.coordsAtPos(head);
@@ -372,6 +374,9 @@ export async function runBatch(input: { html: string; css: string }) {
     editor.setMode("live"); layout.live = await look();
     editor.setMode("split"); layout.split = await look();
     editor.setSourceLayout(true, false); layout.restored = await look();
+    // outlineOffset clamps out-of-range positions past EOF without throwing RangeError.
+    const clampedOffset = editor.outlineOffset((view.state.doc.length + 500) as Parameters<typeof editor.outlineOffset>[0]);
+    assert(Number.isFinite(clampedOffset), "outlineOffset failed to clamp position past EOF");
     results.sourceLayout = { ...layout, source: editor.getText() === text };
     editor.destroy(); parent.remove();
   }

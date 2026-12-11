@@ -57,8 +57,10 @@ test("the production parser finds the same MDX ranges as the development one", a
   }
 });
 
-test("main and the worker are minified without renaming, so error stacks keep their function names", () => {
+test("main and the worker are minified without renaming, preloads and renderer are minified, and workers enable compile cache", () => {
   expect(script).toContain("minify: { whitespace: true, syntax: true, identifiers: false },");
-  // The renderer was already minified in full. Nothing else sets minify.
-  expect(script.match(/minify:/g)).toHaveLength(2);
+  // Main/worker (no renaming), 3 preloads (full), and renderer (full).
+  expect(script.match(/minify:/g)).toHaveLength(5);
+  expect(script).toContain('for (const worker of ["render-worker", "local-link-worker"])');
+  expect(script).toContain("enableCompileCache");
 });

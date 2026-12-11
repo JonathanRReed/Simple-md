@@ -153,3 +153,144 @@ test("a URL context change during rendering does not memoize old image URLs", as
   await core.renderBlocks(text, file);
   expect(core.work.documentsParsed).toBe(2);
 });
+
+test("streaming patches upgrade retained documents in-place so highlighted fences stay retained", async () => {
+  const budget = new CacheBudget(64 * 1024);
+  const core = createRenderCore({
+    cacheBudget: budget,
+    prepareHighlighting: async () => new Set(["ts"]),
+    highlight: (code) => `<pre class="shiki"><code>${code}</code></pre>`,
+  });
+  const file = "/tmp/render-work/stream-retain.md";
+  const text = Array.from({ length: 200 }, (_, i) => `\`\`\`ts\nconst item${i} = ${i}; // ${"x".repeat(400)}\n\`\`\`\n`).join("\n");
+  const stream = core.renderStream(text, file);
+  for await (const _batch of stream.plain) { /* drain plain */ }
+  for await (const _patch of stream.patches([])) { /* drain highlight patches */ }
+  const before = core.work.blocksRendered;
+  const rendered = await core.renderBlocks(text, file, true);
+  expect(core.work.blocksRendered).toBe(before);
+  expect(rendered.blocks).toHaveLength(200);
+  expect(rendered.blocks.every(b => b.html.includes('class="shiki"'))).toBe(true);
+  core.releaseDocument(file);
+  expect(budget.retainedBytes).toBe(0);
+});
+
+test("dirty-window fast path handles clean edits, line shifts, duplicate keys, and H1 title updates", async () => {
+  const budget = new CacheBudget();
+  const core = createRenderCore({ cacheBudget: budget });
+  const oracle = () => createRenderCore();
+  const file = "/tmp/render-work/dirty-window.md";
+  const sections = Array.from({ length: 20 }, (_, i) =>
+    `## Section ${i}\n\nParagraph ${i} with *emphasis*.\n\n- shared a\n- shared b\n`,
+  );
+  const initial = "# Main Title\n\n" + sections.join("\n");
+  const first = await core.renderBlocks(initial, file);
+  expect(first.title).toBe("Main Title");
+  const hits0 = core.work.dirtyWindowHits;
+
+  // 1. In-place heading edit (lineDelta === 0) hits dirty window and renders only 1 block.
+  const edit1 = initial.replace("## Section 10", "## Section 10 edited");
+  const before1 = core.work.blocksRendered;
+  const res1 = await core.renderBlocks(edit1, file);
+  expect(core.work.dirtyWindowHits).toBe(hits0 + 1);
+  expect(core.work.blocksRendered - before1).toBe(1);
+  expect(res1).toEqual(await oracle().renderBlocks(edit1, file));
+
+  // 2. Multi-line insertion (lineDelta > 0) shifts tail sourceRange and list itemRanges accurately.
+  const edit2 = edit1.replace("Paragraph 5 with *emphasis*.", "Paragraph 5 updated.\n\nInserted paragraph.\n\nAnother one.");
+  const res2 = await core.renderBlocks(edit2, file);
+  expect(core.work.dirtyWindowHits).toBe(hits0 + 2);
+  expect(res2).toEqual(await oracle().renderBlocks(edit2, file));
+
+  // 3. Editing H1 title updates rendered title via dirty window.
+  const edit3 = edit2.replace("# Main Title", "# Renamed Title");
+  const res3 = await core.renderBlocks(edit3, file);
+  expect(core.work.dirtyWindowHits).toBe(hits0 + 3);
+  expect(res3.title).toBe("Renamed Title");
+  expect(res3).toEqual(await oracle().renderBlocks(edit3, file));
+
+  // 4. Undo back to edit2 reuses cached blocks from blockCache (0 new renders).
+  const beforeUndo = core.work.blocksRendered;
+  const resUndo = await core.renderBlocks(edit2, file);
+  expect(core.work.dirtyWindowHits).toBe(hits0 + 4);
+  expect(core.work.blocksRendered).toBe(beforeUndo);
+  expect(resUndo).toEqual(res2);
+
+  core.releaseDocument(file);
+  expect(budget.retainedBytes).toBe(0);
+});
+
+test("dirty-window fast path bails out cleanly on every cross-block hazard and matches a fresh parse", async () => {
+  const oracle = () => createRenderCore();
+  const baseDoc = Array.from({ length: 12 }, (_, i) =>
+    `## Heading ${i}\n\nBody paragraph ${i} with [maybe][ref].\n`,
+  ).join("\n");
+
+  const cases: { name: string; initial: string; edited: string; expectBailout?: boolean }[] = [
+    {
+      name: "introducing link-reference definition",
+      initial: baseDoc,
+      edited: baseDoc.replace("Body paragraph 6 with [maybe][ref].", "Body paragraph 6.\n\n[ref]: https://resolved.example"),
+      expectBailout: true,
+    },
+    {
+      name: "introducing footnote",
+      initial: baseDoc,
+      edited: baseDoc.replace("Body paragraph 6 with [maybe][ref].", "Body paragraph 6[^1].\n\n[^1]: Footnote body."),
+      expectBailout: true,
+    },
+    {
+      name: "modifying frontmatter",
+      initial: "---\ntitle: Before\n---\n\n" + baseDoc,
+      edited: "---\ntitle: After\n---\n\n" + baseDoc,
+      expectBailout: true,
+    },
+    {
+      name: "adding frontmatter to plain document",
+      initial: baseDoc,
+      edited: "---\ntitle: Added\n---\n\n" + baseDoc,
+      expectBailout: true,
+    },
+    {
+      name: "duplicate heading collision",
+      initial: baseDoc,
+      edited: baseDoc.replace("## Heading 6", "## Heading 2"),
+      expectBailout: true,
+    },
+    {
+      name: "heading suffix collision with existing duplicates",
+      initial: "## Foo\n\n## Foo 1\n\n" + baseDoc + "\n## Foo\n",
+      edited: "## Foo\n\n## Bar\n\n" + baseDoc + "\n## Foo\n",
+      expectBailout: true,
+    },
+    {
+      name: "unclosed code fence swallowing tail",
+      initial: baseDoc,
+      edited: baseDoc.replace("Body paragraph 5 with [maybe][ref].", "```ts\nconst unclosed = 1;"),
+      expectBailout: true,
+    },
+    {
+      name: "setext heading underline turning paragraph into heading",
+      initial: baseDoc,
+      edited: baseDoc.replace("Body paragraph 5 with [maybe][ref].", "Body paragraph 5\n================"),
+    },
+    {
+      name: "raw HTML wrapper",
+      initial: baseDoc,
+      edited: baseDoc.replace("Body paragraph 5 with [maybe][ref].", "<details>\n<summary>Open</summary>"),
+      expectBailout: true,
+    },
+  ];
+
+  for (const tc of cases) {
+    const core = createRenderCore();
+    const file = `/tmp/render-work/hazard-${tc.name.replace(/\s+/g, "-")}.md`;
+    await core.renderBlocks(tc.initial, file);
+    const hitsBefore = core.work.dirtyWindowHits;
+    const actual = await core.renderBlocks(tc.edited, file);
+    const expected = await oracle().renderBlocks(tc.edited, file);
+    expect(actual, tc.name).toEqual(expected);
+    if (tc.expectBailout) expect(core.work.dirtyWindowHits, tc.name).toBe(hitsBefore);
+    core.releaseDocument(file);
+  }
+});

@@ -158,3 +158,69 @@ test("a locked tab accepts an external atomic replacement without enabling sourc
   expect(await doc.save(file, doc.revisionId)).toBeNull();
   expect(await fs.promises.readFile(file, "utf8")).toBe(text);
 });
+
+test("concurrent auto-reload coalesces a newer external write arriving before smd:edit", async () => {
+  const { file, doc } = await fixture("v1", "read");
+  doc.stopWatching();
+  await fs.promises.writeFile(file, "v2");
+  expect(await doc.acceptDisk("v2", true, doc.revisionId)).toBe(true);
+  expect(doc.diskText).toBe("v2");
+  expect(doc.baseline).toEqual({ kind: "watch", text: "v1" });
+  // Before renderer delivers smd:edit for v2, disk changes again to v3 and renderer accepts v3 at the same revision.
+  await fs.promises.writeFile(file, "v3");
+  expect(await doc.acceptDisk("v3", true, doc.revisionId)).toBe(true);
+  expect(doc.diskText).toBe("v3");
+  expect(doc.conflict).toBe(false);
+  expect(doc.baseline).toEqual({ kind: "watch", text: "v1" });
+  expect(doc.edit("v3", makeRevisionId(1))).toBe(true);
+  expect(doc.dirty).toBe(false);
+  expect(doc.text).toBe("v3");
+  // Reverting back to the current buffer text mid-reload clears the pending reload cleanly.
+  await fs.promises.writeFile(file, "v4");
+  expect(await doc.acceptDisk("v4", true, doc.revisionId)).toBe(true);
+  await fs.promises.writeFile(file, "v3");
+  expect(await doc.acceptDisk("v3", true, doc.revisionId)).toBe(true);
+  expect(doc.dirty).toBe(false);
+  expect(doc.conflict).toBe(false);
+  expect(doc.interruptReload()).toBe(false);
+});
+
+test("backup and dotfile rename targets do not hijack the open document", async () => {
+  const { dir, file, doc } = await fixture("original", "read");
+  await doc.checked();
+  const backup = path.join(dir, "note.md.bak");
+  await fs.promises.rename(file, backup);
+  doc.revalidate();
+  await doc.checked();
+  expect(doc.path).toBe(file);
+  expect(doc.unavailableReason).toBeDefined();
+});
+
+test("hidden dirty tab resets conflict when disk reverts to diskText", async () => {
+  const { file, doc, changes } = await fixture("A", "edit");
+  await doc.checked();
+  expect(doc.edit("mine", makeRevisionId(1))).toBe(true);
+  const past = new Date(Date.now() - 5000);
+  await fs.promises.writeFile(file, "B");
+  await fs.promises.utimes(file, past, past);
+  doc.revalidate();
+  await doc.checked();
+  expect(doc.conflict).toBe(true);
+  expect(texts(changes).at(-1)).toBe("B");
+  await fs.promises.writeFile(file, "A");
+  await fs.promises.utimes(file, new Date(Date.now() - 4000), new Date(Date.now() - 4000));
+  doc.revalidate();
+  await doc.checked();
+  expect(doc.conflict).toBe(false);
+  expect(await doc.save(file, doc.revisionId)).not.toBeNull();
+  expect(await fs.promises.readFile(file, "utf8")).toBe("mine");
+});
+
+test("move resets baseline and gitStatus like Save As", async () => {
+  const { dir, doc } = await fixture("body", "edit");
+  doc.setHeadBaseline("committed");
+  doc.gitStatus = { available: true, active: true };
+  await doc.move(path.join(dir, "moved.md"));
+  expect(doc.baseline).toBeNull();
+  expect(doc.gitStatus).toEqual({ available: true, active: false });
+});

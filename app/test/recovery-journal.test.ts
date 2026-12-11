@@ -186,7 +186,7 @@ test("recovery drops a checkpoint already saved to disk and preserves a differen
     expect(await first.flush()).toBe(true);
     await fs.writeFile(file, "\uFEFFSaved\r\n");
     const recovered = await new RecoveryJournal(root, () => {}).readPrevious();
-    expect(recovered.map(draft => draft.text)).toEqual(["\uFEFFDiverged\n"]);
+    expect(recovered.map(draft => ({ text: draft.text, path: draft.path }))).toEqual([{ text: "\uFEFFDiverged\n", path: file }]);
     expect(await fs.readFile(file, "utf8")).toBe("\uFEFFSaved\r\n");
     expect(await fs.readdir(path.join(root, "recovery"))).toEqual([path.basename(recovered[0]!.file)]);
   } finally { await fs.rm(root, { recursive: true, force: true }); }

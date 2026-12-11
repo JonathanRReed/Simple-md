@@ -43,17 +43,20 @@ export class BlockStreams {
   }
 
   private async *finish(text: string, filePath: string | null, work: ReturnType<typeof renderStream>, replace: boolean, readable?: RenderedBlocks): AsyncGenerator<BlockUpdate> {
+    const cached = this.onRendered ? new BlockAccumulator(readable ? readable.blocks.slice() : []) : undefined;
+    let meta = readable;
     for await (const batch of work.plain) {
-      yield { kind: replace ? "replace" : "append", blocks: batch.blocks };
+      if (!meta) meta = batch;
+      const update: BlockUpdate = { kind: replace ? "replace" : "append", blocks: batch.blocks };
+      cached?.apply(update);
+      yield update;
       replace = false;
     }
-    const cached = readable && this.onRendered && text.length <= STREAM_PREFIX_THRESHOLD
-      ? new BlockAccumulator(readable.blocks.slice()) : undefined;
-    for await (const blocks of work.patches(readable?.mdx ? readable.blocks : [])) {
+    for await (const blocks of work.patches(meta?.mdx ? (cached?.blocks ?? meta.blocks) : [])) {
       const update = { kind: "patch", blocks } as const;
       cached?.apply(update);
       yield update;
     }
-    if (cached && readable) this.onRendered?.(text, filePath, { ...readable, blocks: cached.blocks });
+    if (cached && meta) this.onRendered?.(text, filePath, { ...meta, blocks: cached.blocks });
   }
 }

@@ -70,9 +70,42 @@ export function columnAt(line: string, offset: number): number {
 }
 export function contentOffset(line: string, column: number): number {
   const cell = rowCells(line)[column];
-  return cell ? cell.from + (/^[ \t]*/.exec(line.slice(cell.from, cell.to))?.[0].length ?? 0) : line.length;
+  if (!cell) return line.length;
+  const raw = line.slice(cell.from, cell.to);
+  if (!raw.trim()) return cell.from + (raw.length >= 2 ? 1 : raw.length);
+  return cell.from + (/^[ \t]*/.exec(raw)?.[0].length ?? 0);
 }
-export type TableCommand = "insert-table" | "row-above" | "row-below" | "column-left" | "column-right" | "delete-row" | "delete-column" | "row-up" | "row-down" | "align-left" | "align-center" | "align-right" | "align-none";
+export type TableCommand = "insert-table" | "row-above" | "row-below" | "column-left" | "column-right" | "delete-row" | "delete-column" | "row-up" | "row-down" | "align-left" | "align-center" | "align-right" | "align-none" | "format";
+function formatRowCells(line: string): CellRange[] {
+  const pipes: number[] = [];
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === "\\") { i++; continue; }
+    if (ch === "`") {
+      let ticks = 1;
+      while (line[i + ticks] === "`") ticks++;
+      let close = -1;
+      for (let j = i + ticks; j < line.length; j++) {
+        if (line[j] !== "`") continue;
+        let run = 1;
+        while (line[j + run] === "`") run++;
+        if (run === ticks) { close = j + run - 1; break; }
+        j += run - 1;
+      }
+      if (close >= 0) { i = close; continue; }
+      i += ticks - 1;
+      continue;
+    }
+    if (ch === "|") pipes.push(i);
+  }
+  const cells: CellRange[] = [];
+  let from = 0;
+  for (const pipe of pipes) { cells.push({ from, to: pipe }); from = pipe + 1; }
+  cells.push({ from, to: line.length });
+  if (pipes.length && !line.slice(0, pipes[0]).trim()) cells.shift();
+  if (pipes.length && !line.slice(pipes.at(-1)! + 1).trim()) cells.pop();
+  return cells;
+}
 function tableEditRaw(text: string, selection: SourceSelection, command: TableCommand): SourceEdit | null {
   const eol = dominantEnding(text), lines = sourceLines(text).map(line => ({ ...line, wholeFrom: line.from, prefix: "" }));
   const bom = text.startsWith("\uFEFF") ? 1 : 0;
@@ -122,7 +155,17 @@ function tableEditRaw(text: string, selection: SourceSelection, command: TableCo
       return { changes, selection: { from: cursor, to: cursor } };
     }
     const change = row.ending ? { from: row.wholeFrom, to: row.end, insert: "" } : { from: lines[index - 1]!.to, to: row.to, insert: "" };
-    return { changes: [change], selection: { from: change.from, to: change.from } };
+    if (index < table.end) {
+      const nextRow = lines[index + 1]!;
+      const nextCol = Math.min(col, Math.max(0, rowCells(nextRow.text).length - 1));
+      const cursor = row.wholeFrom + nextRow.prefix.length + contentOffset(nextRow.text, nextCol);
+      return { changes: [change], selection: { from: cursor, to: cursor } };
+    }
+    const prevIndex = index - 1 > table.start + 1 ? index - 1 : table.start;
+    const prevRow = lines[prevIndex]!;
+    const prevCol = Math.min(col, Math.max(0, rowCells(prevRow.text).length - 1));
+    const cursor = prevRow.from + contentOffset(prevRow.text, prevCol);
+    return { changes: [change], selection: { from: cursor, to: cursor } };
   }
   if (command === "row-up" || command === "row-down") {
     if (index === table.start + 1) return null;
@@ -132,6 +175,74 @@ function tableEditRaw(text: string, selection: SourceSelection, command: TableCo
     const target = lines[other]!;
     const changes = [{ from: row.from, to: row.to, insert: target.text }, { from: target.from, to: target.to, insert: row.text }].sort((a, b) => a.from - b.from);
     const cursor = target.from + (other > index ? target.text.length - row.text.length : 0) + Math.min(selection.from - row.from, row.text.length);
+    return { changes, selection: { from: cursor, to: cursor } };
+  }
+  if (command === "format") {
+    const tableLines = lines.slice(table.start, table.end + 1);
+    const parsed = tableLines.map(line => formatRowCells(line.text));
+    const cols = Math.max(1, ...parsed.map(cells => cells.length));
+    const delimCells = parsed[1] ?? [];
+    const alignments = Array.from({ length: cols }, (_, c) => {
+      const cell = delimCells[c];
+      const mark = cell ? tableLines[1]!.text.slice(cell.from, cell.to).trim() : "---";
+      return { left: mark.startsWith(":"), right: mark.endsWith(":") };
+    });
+    const contents = tableLines.map((line, r) =>
+      Array.from({ length: cols }, (_, c) => {
+        const cell = parsed[r]![c];
+        return cell ? line.text.slice(cell.from, cell.to).trim() : "";
+      }),
+    );
+    const cellWidth = (value: string) => [...value].length;
+    const widths = Array.from({ length: cols }, (_, c) => {
+      const align = alignments[c]!;
+      let width = 3 + (align.left ? 1 : 0) + (align.right ? 1 : 0);
+      for (let r = 0; r < tableLines.length; r++) {
+        if (r === 1) continue;
+        width = Math.max(width, cellWidth(contents[r]![c]!));
+      }
+      return width;
+    });
+    const formatted = tableLines.map((_line, r) => {
+      if (r === 1) {
+        const marks = widths.map((w, c) => {
+          const { left, right } = alignments[c]!;
+          const dashes = Math.max(1, w - (left ? 1 : 0) - (right ? 1 : 0));
+          return `${left ? ":" : ""}${"-".repeat(dashes)}${right ? ":" : ""}`;
+        });
+        return `| ${marks.join(" | ")} |`;
+      }
+      const padded = widths.map((w, c) => {
+        const value = contents[r]![c]!;
+        return value + " ".repeat(Math.max(0, w - cellWidth(value)));
+      });
+      return `| ${padded.join(" | ")} |`;
+    });
+    const changes = tableLines.flatMap((line, r) =>
+      formatted[r] === line.text ? [] : [{ from: line.from, to: line.to, insert: formatted[r]! }],
+    );
+    if (!changes.length) return { changes: [], selection };
+    const activeRow = index - table.start;
+    const activeCells = parsed[activeRow]!;
+    const localPos = selection.from - row.from;
+    let targetCol = activeCells.findIndex(cell => localPos <= cell.to);
+    if (targetCol < 0) targetCol = Math.max(0, activeCells.length - 1);
+    targetCol = Math.min(targetCol, cols - 1);
+    const activeCell = activeCells[targetCol];
+    let offsetInTrimmed = 0;
+    if (activeCell) {
+      const raw = row.text.slice(activeCell.from, activeCell.to);
+      const leadingWs = /^[ \t]*/.exec(raw)?.[0].length ?? 0;
+      const trimmed = raw.trim();
+      offsetInTrimmed = Math.max(0, Math.min(trimmed.length, localPos - activeCell.from - leadingWs));
+    }
+    let deltaBefore = 0;
+    for (let r = 0; r < activeRow; r++) deltaBefore += formatted[r]!.length - tableLines[r]!.text.length;
+    const formattedRow = formatted[activeRow]!;
+    const targetCell = formatRowCells(formattedRow)[targetCol];
+    const cellStart = targetCell ? targetCell.from + 1 : 2;
+    const maxInCell = activeRow === 1 ? widths[targetCol]! : contents[activeRow]![targetCol]!.length;
+    const cursor = row.from + deltaBefore + cellStart + Math.min(offsetInTrimmed, maxInCell);
     return { changes, selection: { from: cursor, to: cursor } };
   }
   if (command.startsWith("align-")) {
@@ -164,10 +275,30 @@ function tableEditRaw(text: string, selection: SourceSelection, command: TableCo
     const content = offset === 1 ? " --- " : "  ";
     return [{ from: at, to: at, insert: right ? "|" + content + (col === cells.length - 1 && !line.text.trimEnd().endsWith("|") ? "|" : "") : (col === 0 && !line.text.trimStart().startsWith("|") ? "|" : "") + content + "|" }];
   });
+  if (command === "column-left" || command === "column-right") {
+    let deltaBefore = 0;
+    let rowChange: { from: number; to: number; insert: string } | undefined;
+    for (const change of changes) {
+      if (change.from < row.from) deltaBefore += change.insert.length - (change.to - change.from);
+      else if (change.from >= row.from && change.to <= row.to) rowChange = change;
+    }
+    if (rowChange) {
+      const localFrom = rowChange.from - row.from;
+      const localTo = rowChange.to - row.from;
+      const updated = row.text.slice(0, localFrom) + rowChange.insert + row.text.slice(localTo);
+      const targetCol = command === "column-right" ? col + 1 : col;
+      const cursor = row.from + deltaBefore + contentOffset(updated, Math.min(targetCol, Math.max(0, rowCells(updated).length - 1)));
+      return { changes, selection: { from: cursor, to: cursor } };
+    }
+  }
   return changedSelection(selection, changes);
 }
 
 export function tableEdit(text: string, selection: SourceSelection<SourceOffset>, command: TableCommand): SourceEdit | null {
   const edit = tableEditRaw(text, selection, command);
   return edit ? preserveFinalNewline(text, edit) : null;
+}
+
+export function formatTable(text: string, selection: SourceSelection<SourceOffset>): SourceEdit | null {
+  return tableEdit(text, selection, "format");
 }

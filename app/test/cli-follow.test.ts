@@ -89,7 +89,7 @@ test("follow coalesces input while a render is pending and keeps only the accept
   expect(published.at(-1)?.endsWith("x")).toBe(true);
 });
 
-test("crash recovery keeps edits after EOF and clears them when undone to the stream text", async () => {
+test("crash recovery preserves finished stream text and edits after EOF", async () => {
   const { DocumentRegistry } = await import("../src/main/document-registry");
   const { makeRevisionId } = await import("../src/shared/types");
   const docs = new DocumentRegistry();
@@ -102,14 +102,14 @@ test("crash recovery keeps edits after EOF and clears them when undone to the st
     doc.stdinStreaming = false;
     doc.stdinBaseline = text;
     expect(doc.dirty).toBe(true);
-    expect(doc.recoveryText).toBeUndefined();
+    expect(doc.recoveryText).toBe(text);
     expect(doc.text).toBe(text);
     const insert = "My note\r\n";
     expect(doc.editDelta({ baseRevision: makeRevisionId(1), baseLength: text.length,
       changes: [{ from: text.length, to: text.length, insert }] }, makeRevisionId(2))).toBe(true);
     expect(doc.recoveryText).toBe(text + insert);
     expect(doc.edit(text, makeRevisionId(3))).toBe(true);
-    expect(doc.recoveryText).toBeUndefined();
+    expect(doc.recoveryText).toBe(text);
     expect(doc.edit("", makeRevisionId(4))).toBe(true);
     expect(doc.recoveryText).toBe("");
   } finally { docs.dispose(); }

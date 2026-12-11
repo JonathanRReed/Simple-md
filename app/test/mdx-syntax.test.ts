@@ -18,12 +18,25 @@ describe("mdxSyntax", () => {
     state = state.update({ changes: { from: 0, insert: "😀\n" } }).state;
     expect(getMdxRanges(state)[0]?.start).toBe(8);
     expect(getMdxRanges(state)[0]?.startLine).toBe(2);
-    const at = state.doc.toString().indexOf("Card") + 4;
+    const at = state.doc.toString().indexOf("Card") + 2;
     state = state.update({ changes: { from: at, insert: "Extra" } }).state;
     const tag = marks(state).find((mark) => mark.className === "cm-mdx-tag-name")!;
-    expect(state.sliceDoc(tag.from, tag.to)).toBe("CardExtra");
+    expect(state.sliceDoc(tag.from, tag.to)).toBe("CaExtrard");
     expect(isInMdxRange(state, at + 2)).toBe(true);
-    expect(state.doc.toString()).toBe("😀\ntext <CardExtra className=\"x\" /> tail");
+    expect(state.doc.toString()).toBe("😀\ntext <CaExtrard className=\"x\" /> tail");
+  });
+
+  test("typing plain prose immediately adjacent to a JSX tag is not swallowed into the MDX span", () => {
+    const source = "text <Card /> tail";
+    let state = EditorState.create({ doc: source, extensions: mdxSyntax(findMdxRanges(source)) });
+    const startBefore = getMdxRanges(state)[0]!.start;
+    state = state.update({ changes: { from: startBefore, insert: "plain " } }).state;
+    expect(getMdxRanges(state)[0]!.start).toBe(startBefore + 6);
+    expect(isInMdxRange(state, startBefore)).toBe(false);
+    const endAfter = getMdxRanges(state)[0]!.end;
+    state = state.update({ changes: { from: endAfter, insert: " more" } }).state;
+    expect(getMdxRanges(state)[0]!.end).toBe(endAfter);
+    expect(isInMdxRange(state, endAfter)).toBe(false);
   });
 
   test("deletion removes empty ranges and a reparse replaces stale ranges", () => {

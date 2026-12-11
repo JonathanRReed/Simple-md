@@ -12,7 +12,13 @@ test("outline filters levels, preserves duplicate identities and samples the com
   expect(items.at(-1)).toEqual(headings[4999]);
   expect(new Set(items.map(item => item.key)).size).toBe(items.length);
   expect(deriveOutline(headings.slice(0, 6), [], 6)).toHaveLength(6);
-  expect(deriveOutline([heading(4, 0)], [])).toEqual([]);
+  expect(deriveOutline([heading(4, 0)], [])).toEqual([heading(4, 0)]);
+});
+
+test("outline falls back to the shallowest heading level present when all headings exceed maxLevel", () => {
+  const deep = [heading(4, 0), heading(5, 1), heading(4, 2), heading(6, 3)];
+  expect(deriveOutline(deep, [], 3)).toEqual([heading(4, 0), heading(4, 2)]);
+  expect(deriveOutline([heading(5, 0), heading(6, 1)], [], 2)).toEqual([heading(5, 0)]);
 });
 
 test("heading-free documents sample block identities, while empty documents have no rail", () => {

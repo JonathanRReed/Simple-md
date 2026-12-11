@@ -13,6 +13,95 @@ perfMark("block-changes-module-loaded");
 
 type SourceBlock = Pick<RenderedBlock, "sourceRange" | "fingerprint">;
 
+const GAP_TOKEN_RE = /\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}_])+/gu;
+const MIN_GAP_SIMILARITY = 0.25;
+const MAX_GAP_DP = 64;
+
+function normalizeLineEndings(text: string): string {
+  return text.replace(/^\uFEFF/, "").replace(/\r\n|\r/g, "\n");
+}
+
+function blockFeatures(text: string): Set<string> {
+  const sampled = text.length > 2048 ? text.slice(0, 1024) + " " + text.slice(-1024) : text;
+  const lower = sampled.toLowerCase();
+  const features = new Set<string>();
+  for (const match of lower.matchAll(GAP_TOKEN_RE)) {
+    features.add("w:" + match[0]);
+    if (features.size >= 256) break;
+  }
+  if (features.size < 16) {
+    const compact = lower.replace(/\s+/g, " ").trim();
+    for (let i = 0; i + 3 <= compact.length && features.size < 256; i++) {
+      features.add("g:" + compact.slice(i, i + 3));
+    }
+  }
+  return features;
+}
+
+function featureSimilarity(a: Set<string>, b: Set<string>): number {
+  if (!a.size || !b.size) return 0;
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  let shared = 0;
+  for (const item of small) if (large.has(item)) shared++;
+  return (2 * shared) / (a.size + b.size);
+}
+
+function pairGapBlocks(oldSources: readonly string[], curSources: readonly string[]): { old: number; current: number }[] {
+  const m = oldSources.length, n = curSources.length;
+  if (!m || !n) return [];
+  if (m === 1 && n === 1) return [{ old: 0, current: 0 }];
+  const oldFeatures = oldSources.map(blockFeatures);
+  const curFeatures = curSources.map(blockFeatures);
+  if (m <= MAX_GAP_DP && n <= MAX_GAP_DP) {
+    const stride = n + 1;
+    const dp = new Float64Array((m + 1) * stride);
+    const choice = new Uint8Array((m + 1) * stride);
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        let best = dp[(i + 1) * stride + j]!;
+        let pick = 0;
+        const skipCur = dp[i * stride + j + 1]!;
+        if (skipCur > best) { best = skipCur; pick = 1; }
+        const sim = featureSimilarity(oldFeatures[i]!, curFeatures[j]!);
+        if (sim >= MIN_GAP_SIMILARITY) {
+          const matched = sim + dp[(i + 1) * stride + j + 1]!;
+          if (matched > best) { best = matched; pick = 2; }
+        }
+        dp[i * stride + j] = best;
+        choice[i * stride + j] = pick;
+      }
+    }
+    const pairs: { old: number; current: number }[] = [];
+    for (let i = 0, j = 0; i < m && j < n;) {
+      const pick = choice[i * stride + j]!;
+      if (pick === 2) { pairs.push({ old: i++, current: j++ }); }
+      else if (pick === 0) i++;
+      else j++;
+    }
+    return pairs;
+  }
+  const pairs: { old: number; current: number }[] = [];
+  for (let i = 0, j = 0; i < m && j < n;) {
+    let bestSim = 0, bestI = -1, bestJ = -1;
+    const endI = Math.min(m, i + 8), endJ = Math.min(n, j + 8);
+    for (let oi = i; oi < endI; oi++) {
+      for (let cj = j; cj < endJ; cj++) {
+        const sim = featureSimilarity(oldFeatures[oi]!, curFeatures[cj]!);
+        if (sim > bestSim) { bestSim = sim; bestI = oi; bestJ = cj; }
+      }
+    }
+    if (bestSim >= MIN_GAP_SIMILARITY) {
+      pairs.push({ old: bestI, current: bestJ });
+      i = bestI + 1;
+      j = bestJ + 1;
+    } else {
+      i++;
+      j++;
+    }
+  }
+  return pairs;
+}
+
 export function diffSourceBlocks(before: string, old: SourceBlock[], after: string, current: SourceBlock[]): BlockChanges {
   const oldLines = before.replace(/^\uFEFF/, "").split(/\r\n|[\r\n]/);
   const lines = after.replace(/^\uFEFF/, "").split(/\r\n|[\r\n]/);
@@ -34,34 +123,31 @@ export function diffSourceBlocks(before: string, old: SourceBlock[], after: stri
   const compare = (previous: string, text: string) => wordMarks < 512 ? wordChanges(previous, text, budget) : undefined;
   let a = 0, b = 0;
   for (const anchor of anchors) {
-    let nextEdits: ReturnType<typeof compare>;
-    while (b < anchor.current) {
-      const next = current[b]!, range = next.sourceRange;
-      result.changed.push(range);
-      if (a < anchor.old) {
-        const previous = source(oldLines, old[a]!);
-        const text = source(lines, next);
-        let edits = nextEdits ?? compare(previous, text);
-        nextEdits = undefined;
-        if (!edits && anchor.current - b > anchor.old - a) {
-          nextEdits = compare(previous, source(lines, current[b + 1]!));
-          if (nextEdits) { b++; continue; }
+    for (let j = b; j < anchor.current; j++) result.changed.push(current[j]!.sourceRange);
+    if (a < anchor.old && b < anchor.current) {
+      const oldSources: string[] = [];
+      for (let i = a; i < anchor.old; i++) oldSources.push(source(oldLines, old[i]!));
+      const curSources: string[] = [];
+      for (let j = b; j < anchor.current; j++) curSources.push(source(lines, current[j]!));
+      const pairs = pairGapBlocks(oldSources, curSources);
+      let oa = a;
+      for (const pair of pairs) {
+        const oldIdx = a + pair.old, curIdx = b + pair.current;
+        const range = current[curIdx]!.sourceRange;
+        if (oa < oldIdx) {
+          result.deleted.push(range[0]);
+          if (removedBudget >= 32) retainRemoval(range[0], oldLines.slice(old[oa]!.sourceRange[0], old[oldIdx - 1]!.sourceRange[1]).join("\n"), true);
         }
-        if (!edits && anchor.old - a > anchor.current - b) {
-          edits = compare(source(oldLines, old[a + 1]!), text);
-          if (edits) {
-            result.deleted.push(range[0]);
-            retainRemoval(range[0], previous, true);
-            a++;
-          }
-        }
+        const previous = oldSources[pair.old]!;
+        const text = curSources[pair.current]!;
+        const edits = compare(previous, text);
         if (edits) {
           (result.words ??= []).push({ range, edits });
           wordMarks += edits.length;
         } else if (previous !== text) retainRemoval(range[0], previous);
-        a++;
+        oa = oldIdx + 1;
       }
-      b++;
+      a = oa;
     }
     if (a < anchor.old) {
       const line = current[anchor.current]?.sourceRange[0] ?? current.at(-1)?.sourceRange[1] ?? 0;
@@ -96,7 +182,7 @@ export class BlockChangeCalculator {
   constructor(private readonly render = renderBlocks) {}
   async calculate(before: string, after: string, filePath: string | null, baselineKey = ""): Promise<BlockChanges> {
     if (Buffer.byteLength(before) > MAX_CHANGE_BYTES || Buffer.byteLength(after) > MAX_CHANGE_BYTES) return { changed: [], deleted: [], note: CHANGE_SIZE_NOTE };
-    if (before === after) return { changed: [], deleted: [] };
+    if (before === after || normalizeLineEndings(before) === normalizeLineEndings(after)) return { changed: [], deleted: [] };
     const key = `${baselineKey}\0${filePath}`;
     let old = baselineKey ? this.baselines.get(key) : undefined;
     if (!old || old.text !== before) {

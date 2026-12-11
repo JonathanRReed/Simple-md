@@ -122,3 +122,27 @@ test("an unchanged render and a one-line edit send a small reply for a large doc
   expect(inserted.result.blocks[0]!.key.length).toBeLessThan(12);
   releaseDocument(file);
 });
+
+test("applying a single-block delta on 24k blocks avoids rebuilding a full-list key set while preserving uniqueness", () => {
+  const previous = Array.from({ length: 24_000 }, (_, i) => block(`k${i}`, i * 2));
+  const edited = block("k12000", 24_000, "edited");
+  const delta: ReturnType<typeof blockDelta> = {
+    title: "T",
+    base: 24_000,
+    head: 12_000,
+    headKey: "k11999",
+    order: [{ key: "k12000", sourceRange: [24_000, 24_001] }],
+    tail: 11_999,
+    tailKey: "k12001",
+    shift: 0,
+    changed: [edited],
+  };
+  const applied = applyBlockDelta(previous, delta);
+  expect(applied.blocks).toHaveLength(24_000);
+  expect(applied.blocks[12_000]).toBe(edited);
+  expect(applied.blocks[0]).toBe(previous[0]);
+  expect(applied.blocks[23_999]).toBe(previous[23_999]);
+  // Colliding with either head or tail is still rejected.
+  expect(() => applyBlockDelta(previous, { ...delta, changed: [block("k0", 24_000)], order: [{ key: "k0", sourceRange: [24_000, 24_001] }] })).toThrow("Missing retained");
+  expect(() => applyBlockDelta(previous, { ...delta, changed: [block("k23999", 24_000)], order: [{ key: "k23999", sourceRange: [24_000, 24_001] }] })).toThrow("Missing retained");
+});

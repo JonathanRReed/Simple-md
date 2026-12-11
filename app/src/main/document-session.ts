@@ -7,8 +7,12 @@ import type { ChangeBaseline, GitChangesStatus } from "../shared/change-highligh
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { makeRevisionId, type DiskChange, type DocumentId, type FlushResult, type OpenIntent, type RevisionId, type SaveResult } from "../shared/types.js";
+import { markdownPath } from "../shared/open-quickly.js";
+import { invalidateFolderFiles } from "./folder-files.js";
 import { DocumentQueue } from "./lifecycle.js";
 import { ENCODING_NOTICE, MAX_DOCUMENT_BYTES, FileChangedDuringReadError, FileConflictError, documentPermissions, fileSignature, needsFilePolling, readDocument, readDiskText, unchangedSince, watchDocument, writeAtomic, type DocumentWatcher } from "./files.js";
+
+const IGNORED_RENAME = /^\.|(?:\.bak|~|\.swp|\.tmp|\.orig)$/i;
 
 const missing = (error: unknown): boolean => error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR"].includes(String(error.code));
 const exists = (file: string): Promise<boolean> => fs.promises.stat(file).then(() => true, () => false);
@@ -80,6 +84,8 @@ export class DocumentSession {
   diskSignature: string | undefined;
   /** A file was added to, renamed in or removed from a watched folder. */
   onFolderChanged?: () => void;
+  /** Told when the watched Git HEAD baseline changed. */
+  onHeadChanged?: () => void;
   /** Told when this session opens or closes a watcher, which can cost other documents an event. */
   onWatchersChanged: (() => void) | undefined;
   onPathChanged: ((previous: string | null) => void) | undefined;
@@ -102,6 +108,12 @@ export class DocumentSession {
   private diskChangeId = 0;
   private saving = 0;
   private lockedForReview = false;
+  private stopHeadWatch: (() => void) | undefined;
+  private headWatchPath: string | undefined;
+  private headWatchReady: Promise<void> | undefined;
+  private headWatchGeneration = 0;
+  private headRefreshInFlight = false;
+  private headRefreshQueued = false;
 
   constructor(
     readonly documentId: DocumentId,
@@ -132,6 +144,7 @@ export class DocumentSession {
   }
   get recoveryText(): string | undefined {
     if (this.stdinStreaming) return;
+    if (this.path === null && this.dirty && this.text.length > 0) return this.text;
     const baseline = this.reload ? this.reload.diskText : this.diskText ?? this.stdinBaseline;
     if (this.text !== (baseline ?? "") || this.unavailableReason && this.encoding === "utf8" && this.text) return this.text;
   }
@@ -257,14 +270,19 @@ export class DocumentSession {
       const inspect = alias && !resolved ? alias : file;
       const stat = await fs.promises.stat(inspect).catch(() => null);
       if (!live()) return;
-      if (stat && this.following && !this.saving && stat.ino !== followedInode) {
-        if (followedInode !== undefined) this.watcher?.follow(true);
+      if (stat && this.following && !this.saving) {
+        if (this.watcher?.attached === false || (followedInode !== undefined && stat.ino !== followedInode)) {
+          this.watcher?.follow(true);
+        }
         followedInode = stat.ino;
+      } else if (!stat) {
+        followedInode = -1;
       }
       if (!stat && settled && !alias && !this.saving && (seen || lastStat) && (!this.unavailableReason || candidates.length)) {
         const identity = seen?.split(":").slice(0, 4).join(":") ?? fileIdentity(lastStat!);
         const match = async (candidate: string | undefined) => {
           if (candidate === undefined || candidate === file) return false;
+          if (IGNORED_RENAME.test(path.basename(candidate))) return false;
           const next = await fs.promises.lstat(candidate).catch(() => null);
           return next?.isFile() && fileIdentity(next) === identity &&
             (seen !== undefined || (await readDocument(candidate).catch(() => null))?.text === this.diskText);
@@ -354,6 +372,7 @@ export class DocumentSession {
         // The renderer may still hold an earlier change that the disk no longer has. Tell it the disk is back.
         if (this.reported !== undefined && this.reported.text !== text) this.report(text, readOnlyReason, signature);
         else if (permissionsChanged) changed({ kind: "permissions", readOnlyReason });
+        if (!this.recoveryNotice && readOnlyReason !== ENCODING_NOTICE) this.conflict = false;
         return;
       }
       this.report(text, readOnlyReason, signature);
@@ -366,10 +385,15 @@ export class DocumentSession {
           renamed: candidate => {
             // Hidden names are a save's temporary files, and the note's own name is a save landing. Neither changes the list.
             const name = candidate === undefined ? undefined : path.basename(candidate);
-            if (name === undefined || !name.startsWith(".") && ![file, alias].some(own => own && path.basename(own).normalize("NFC") === name.normalize("NFC"))) this.onFolderChanged?.();
+            if (name === undefined || !name.startsWith(".") && markdownPath(name) && ![file, alias].some(own => own && path.basename(own).normalize("NFC") === name.normalize("NFC"))) {
+              invalidateFolderFiles(path.dirname(file));
+              if (alias) invalidateFolderFiles(path.dirname(alias));
+              this.onFolderChanged?.();
+            }
             if (alias) return;
             if (renames.size >= 128) renames.delete(renames.values().next().value!);
             renames.add(candidate);
+            if (this.unavailableReason && candidate !== undefined && !IGNORED_RENAME.test(path.basename(candidate))) settleLater();
           },
           failed: (error) => {
             if (!live()) return;
@@ -431,6 +455,7 @@ export class DocumentSession {
     this.markSeen();
     this.gitStatus = { available: true, active: false };
     this.onExternalPathChanged?.(previous, previousDisplay);
+    if (this.baseline?.kind === "head" && this.path) void this.startWatchingHead(this.baselinePath ?? this.path);
     if (this.onDiskChanged) this.watch(this.onDiskChanged);
   }
 
@@ -496,13 +521,119 @@ export class DocumentSession {
     this.onDiskChanged?.({ kind: "unavailable", message: this.unavailableReason, readOnlyReason: this.readOnlyReason });
   }
 
-  markSeen(): void { this.baselinePath = undefined; this.baseline = null; this.baselineGeneration++; }
+  markSeen(): void { this.stopWatchingHead(); this.baselinePath = undefined; this.baseline = null; this.baselineGeneration++; }
 
   setHeadBaseline(text: string): void {
     this.baselinePath ??= this.path ?? undefined;
+    const target = this.baselinePath ?? this.path;
+    if (target) void this.startWatchingHead(target);
     // HEAD is read again on every focus. The same text keeps its generation, so its parsed blocks stay cached.
     if (this.baseline?.kind === "head" && this.baseline.text === text) return;
     this.baseline = { kind: "head", text }; this.baselineGeneration++;
+  }
+
+  async headChanges(enabled: boolean): Promise<GitChangesStatus> {
+    if (this.disposed) return this.gitStatus;
+    if (!enabled) {
+      this.markSeen();
+      if (this.gitStatus.available) this.gitStatus = { available: true, active: false };
+      return this.gitStatus;
+    }
+    const generation = this.baselineGeneration;
+    const file = this.path;
+    const target = this.baseline?.kind === "head" ? this.baselinePath ?? file : file;
+    const { readGitBaseline } = await import("./git-baseline.js");
+    const result = await readGitBaseline(target);
+    if (this.disposed || this.path !== file || generation !== this.baselineGeneration) return this.gitStatus;
+    this.gitStatus = result.available ? { available: true, active: true } : result;
+    if (result.available) {
+      this.setHeadBaseline(result.text);
+      if (target) await this.startWatchingHead(target);
+    } else {
+      this.stopWatchingHead();
+    }
+    return this.gitStatus;
+  }
+
+  async refreshHeadChanges(): Promise<boolean> {
+    if (this.disposed || this.baseline?.kind !== "head") return false;
+    if (this.headRefreshInFlight) {
+      this.headRefreshQueued = true;
+      return false;
+    }
+    this.headRefreshInFlight = true;
+    let changed = false;
+    try {
+      do {
+        this.headRefreshQueued = false;
+        if (this.disposed || this.baseline?.kind !== "head") break;
+        const file = this.path;
+        const target = this.baselinePath ?? file;
+        const generation = this.baselineGeneration;
+        if (!target) break;
+        const { readGitBaseline } = await import("./git-baseline.js");
+        const result = await readGitBaseline(target);
+        if (this.disposed || this.path !== file || this.baseline?.kind !== "head" || generation !== this.baselineGeneration) break;
+        if (result.available) {
+          this.gitStatus = { available: true, active: true };
+          if (this.baseline.text !== result.text) {
+            this.setHeadBaseline(result.text);
+            changed = true;
+            this.onHeadChanged?.();
+          }
+        } else {
+          this.gitStatus = result;
+          this.markSeen();
+          changed = true;
+          this.onHeadChanged?.();
+          break;
+        }
+      } while (this.headRefreshQueued && !this.disposed);
+    } finally {
+      this.headRefreshInFlight = false;
+    }
+    return changed;
+  }
+
+  private startWatchingHead(file: string): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    if (this.headWatchPath === file && (this.stopHeadWatch || this.headWatchReady)) {
+      return this.headWatchReady ?? Promise.resolve();
+    }
+    this.stopWatchingHead();
+    const generation = ++this.headWatchGeneration;
+    this.headWatchPath = file;
+    const ready = import("./git-baseline.js")
+      .then(({ watchGitHead }) => {
+        if (this.disposed || generation !== this.headWatchGeneration) return undefined;
+        return watchGitHead(file, () => { void this.refreshHeadChanges(); });
+      })
+      .then(stop => {
+        if (!stop) return;
+        if (this.disposed || generation !== this.headWatchGeneration) {
+          stop();
+          return;
+        }
+        this.stopHeadWatch = stop;
+      })
+      .catch(() => {
+        if (generation === this.headWatchGeneration) this.headWatchPath = undefined;
+      })
+      .finally(() => {
+        if (this.headWatchReady === ready) this.headWatchReady = undefined;
+      });
+    this.headWatchReady = ready;
+    return ready;
+  }
+
+  private stopWatchingHead(): void {
+    this.headWatchGeneration++;
+    this.headWatchPath = undefined;
+    this.headWatchReady = undefined;
+    this.headRefreshQueued = false;
+    const stop = this.stopHeadWatch;
+    this.stopHeadWatch = undefined;
+    stop?.();
   }
 
   acceptDisk(value: string | number, highlight = false, revision?: RevisionId, signal?: AbortSignal): Promise<boolean | RevisionId> {
@@ -515,14 +646,15 @@ export class DocumentSession {
     if (!file || this.disposed) return false;
     const held = this.reported;
     const byId = typeof value === "number";
+    const isDirty = () => this.dirty && !(this.reload && this.text === this.reload.diskText && !this.unavailableReason);
     if (byId) {
       if (held?.changeId !== value) return false;
       // A pane can unmount during acceptance and retry the same snapshot on its next mount.
       if (!this.conflict && held.acceptedRevision === this.revisionId &&
           (revision === this.revisionId || revision === this.revisionId - 1)) return this.revisionId;
-      if (revision !== this.revisionId || (highlight && this.dirty)) return false;
+      if (revision !== this.revisionId || (highlight && isDirty())) return false;
     }
-    if (!byId && revision !== undefined && (revision !== this.revisionId || highlight && this.dirty && this.text !== this.diskText)) return false;
+    if (!byId && revision !== undefined && (revision !== this.revisionId || highlight && isDirty() && this.text !== this.diskText)) return false;
     const text = byId ? held!.text : value;
     // The watcher already read these bytes. When stat proves the file is unchanged since, they need no second read.
     const latest = held?.text === text && await unchangedSince(file, held.signature) ? held : await readDocument(file).catch((err: unknown) => {
@@ -531,18 +663,22 @@ export class DocumentSession {
     });
     signal?.throwIfAborted();
     if (!latest || this.path !== file || this.disposed || revision !== undefined && revision !== this.revisionId) return false;
-    if (byId && (this.reported !== held || revision !== this.revisionId || (highlight && this.dirty))) return false;
+    if (byId && (this.reported !== held || revision !== this.revisionId || (highlight && isDirty()))) return false;
     if (latest.text !== text || (byId && latest.readOnlyReason !== ENCODING_NOTICE)) {
       // Never leave the renderer holding a change it cannot accept: hand it what the disk has now.
       this.report(latest.text, latest.readOnlyReason, latest.signature);
       return false;
     }
-    if (highlight && !this.dirty && !this.baseline && text !== this.text && !latest.readOnlyReason) {
+    if (highlight && !isDirty() && !this.baseline && text !== this.text && !latest.readOnlyReason) {
       this.baseline = { kind: "watch", text: this.text };
       this.baselineGeneration++;
     }
     if ((byId || revision !== undefined) && this.text !== text) {
-      this.reload = { text, before: this.text, diskText: this.diskText, signature: this.diskSignature };
+      this.reload = this.reload
+        ? { text, before: this.reload.before, diskText: this.reload.diskText, signature: this.reload.signature }
+        : { text, before: this.text, diskText: this.diskText, signature: this.diskSignature };
+    } else {
+      this.reload = undefined;
     }
     this.diskText = text;
     this.diskSignature = latest.signature;
@@ -609,8 +745,13 @@ export class DocumentSession {
       return null;
     }
     if (this.disposed) return null;
+    signal?.throwIfAborted();
     const previous = this.path;
     const moved = target !== previous;
+    // A watcher read that began before this save published can report the file missing after it. Believe the disk.
+    const back = moved || unavailableSequence === this.unavailableSequence || await exists(target);
+    if (this.disposed) return null;
+    signal?.throwIfAborted();
     if (moved) {
       this.logicalPath = undefined;
       this.markSeen();
@@ -628,8 +769,7 @@ export class DocumentSession {
     if (moved) this.readOnlyReason = undefined;
     this.reported = undefined;
     this.recoveryNotice = undefined;
-    // A watcher read that began before this save published can report the file missing after it. Believe the disk.
-    if (moved || unavailableSequence === this.unavailableSequence || await exists(target)) this.unavailableReason = undefined;
+    if (back) this.unavailableReason = undefined;
     this.conflict = !!this.unavailableReason;
     this.dirty = !!this.unavailableReason || this.text !== text;
     if (moved && this.onDiskChanged) this.watch(this.onDiskChanged);
@@ -645,10 +785,17 @@ export class DocumentSession {
       try {
         await moveDocumentFile(previous, target, this.text);
         this.path = target;
-        if (previous !== target) this.onPathChanged?.(previous);
         this.logicalPath = undefined;
+        if (previous !== target) {
+          this.markSeen();
+          this.gitStatus = { available: true, active: false };
+          this.onPathChanged?.(previous);
+        }
         return { moved: true, documentId: this.documentId, revisionId: this.revisionId, path: target, name: this.name, baseUrl: this.baseUrl!, text: this.text };
-      } finally { if (this.onDiskChanged) this.watch(this.onDiskChanged); }
+      } finally {
+        if (this.baseline?.kind === "head" && this.path) void this.startWatchingHead(this.baselinePath ?? this.path);
+        if (this.onDiskChanged) this.watch(this.onDiskChanged);
+      }
     });
   }
 

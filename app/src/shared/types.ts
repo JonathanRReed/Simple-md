@@ -71,6 +71,7 @@ export interface DocPayload {
   revisionId: RevisionId;
   paneId: PaneId;
   stream?: number;
+  followTail?: boolean;
   mdx?: import("./render-core.js").MdxResult;
   readOnlyReason?: string;
   reviewLocked?: boolean;
@@ -158,6 +159,7 @@ export type Command =
   | "table-align-center"
   | "table-align-right"
   | "table-align-none"
+  | "table-format"
   | "table-insert-table"
   | "insert-image"
   | "copy-markdown"
@@ -181,6 +183,8 @@ export type Command =
   | "toggle-head-changes"
   | "next-change"
   | "previous-change"
+  | "follow-tail"
+  | "open-tasks"
   | "close-tab"
   | "move-tab-window"
   | "next-tab"

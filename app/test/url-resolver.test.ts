@@ -111,3 +111,10 @@ test("remote resource URLs use their parsed protocol and preserve conventional l
   }
   expect(resolveSrcset("http:/127.0.0.1/pixel.svg 2x, local.svg 1x", context, false)).toBe("file:///project/docs/local.svg 1x");
 });
+
+test("leading slash cannot inject schemes like /file:/// or /https://", () => {
+  expect(resolveAuthorUrl("/file:///etc/passwd", "resource", context)).toBe("file:///project/file:///etc/passwd");
+  expect(resolveAuthorUrl("/file:///project/secret.png", "resource", context)).toBe("file:///project/file:///project/secret.png");
+  expect(resolveAuthorUrl("/https://evil.test/track.png", "resource", context, false)).toBe("file:///project/https://evil.test/track.png");
+  expect(resolveAuthorUrl("/javascript:alert(1)", "anchor", context)).toBe("file:///project/javascript:alert(1)");
+});

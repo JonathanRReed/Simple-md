@@ -155,7 +155,12 @@ export async function runBatch(input: { html: string; css: string }) {
   await until(() => pane.flush().text.includes("## Pasted"), "HTML paste did not insert Markdown");
   pane.command("mode-read"); await until(() => root.dataset.view === "read", "Read did not mount");
   pane.command("find-replace");
-  await until(() => document.activeElement === root.querySelector('[name="replace"]'), "Replace did not switch from Read and focus its panel");
+  await until(() => document.activeElement === root.querySelector('[name="search"]'), "Replace did not switch from Read and focus empty search input");
+  const replaceSearch = root.querySelector<HTMLInputElement>('[name="search"]')!;
+  replaceSearch.value = "Title";
+  replaceSearch.dispatchEvent(new Event("change", { bubbles: true }));
+  pane.command("find-replace");
+  await until(() => document.activeElement === root.querySelector('[name="replace"]'), "Replace did not focus replace input when search already has text");
   closeOverlays();
   pane.command("go-to-line");
   await until(() => !!root.querySelector(".cm-goto-line"), "Go to Line panel did not open");

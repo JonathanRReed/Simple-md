@@ -6,7 +6,9 @@ const MAX_CELLS = 65_536;
 const MAX_BLOCK = 20_000;
 const MAX_EDITS = 24;
 const ANCHOR_TOKENS = 5;
-const tokenize = (source: string) => [...source.matchAll(/[\p{L}\p{N}\p{M}_]+(?:['’][\p{L}\p{N}\p{M}_]+)*|\s+|[^\s]/gu)];
+const tokenize = (source: string) => [
+  ...source.matchAll(/\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}\p{M}_])+(?:['’](?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}\p{M}_])+)*|\s+|[^\s]/gu),
+];
 const word = /[\p{L}\p{N}\p{M}_]/u;
 const offset = (tokens: RegExpMatchArray[], index: number, length: number) => tokens[index]?.index ?? length;
 
@@ -14,8 +16,12 @@ export function wordChanges(before: string, after: string, budget: { remaining: 
   if (before === after || Math.max(before.length, after.length) > MAX_BLOCK || budget.remaining < before.length + after.length) return;
   budget.remaining -= before.length + after.length;
   const old = tokenize(before), current = tokenize(after);
+  let totalWords = 0;
+  for (const [token] of old) if (word.test(token!)) totalWords++;
+  for (const [token] of current) if (word.test(token!)) totalWords++;
   const edits: WordEdit[] = [];
   let changed = 0;
+  let changedWords = 0;
   const append = (a: number, endA: number, b: number, endB: number) => {
     const start = offset(old, a, before.length), end = offset(old, endA, before.length);
     let removed = before.slice(start, end);
@@ -23,6 +29,8 @@ export function wordChanges(before: string, after: string, budget: { remaining: 
     const added = after.slice(from, to);
     if (removed === added || !removed.trim() && !added.trim()) return;
     changed += removed.trim().length + added.trim().length;
+    for (let i = a; i < endA; i++) if (word.test(old[i]![0]!)) changedWords++;
+    for (let j = b; j < endB; j++) if (word.test(current[j]![0]!)) changedWords++;
     if (added.trim()) {
       from += added.length - added.trimStart().length;
       to -= added.length - added.trimEnd().length;
@@ -66,6 +74,7 @@ export function wordChanges(before: string, after: string, budget: { remaining: 
   if (!diff(0, old.length, 0, current.length)) {
     edits.length = 0;
     changed = 0;
+    changedWords = 0;
     // Long passages with scattered edits still have runs of unchanged words.
     const keys = (tokens: RegExpMatchArray[], text: string) => Array.from({ length: Math.max(0, tokens.length - ANCHOR_TOKENS + 1) },
       (_, i) => text.slice(offset(tokens, i, text.length), offset(tokens, i + ANCHOR_TOKENS, text.length)));
@@ -81,6 +90,8 @@ export function wordChanges(before: string, after: string, budget: { remaining: 
     }
     if (!diff(a, old.length, b, current.length)) return;
   }
-  if (!edits.length || edits.length > MAX_EDITS || changed * 2 > before.trim().length + after.trim().length) return;
+  const charOk = changed * 2 <= before.trim().length + after.trim().length;
+  const wordOk = totalWords > 0 && changedWords * 2 <= totalWords;
+  if (!edits.length || edits.length > MAX_EDITS || (!charOk && !wordOk)) return;
   return edits;
 }

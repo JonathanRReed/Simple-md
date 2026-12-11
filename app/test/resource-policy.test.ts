@@ -54,3 +54,27 @@ test("removing the project marker immediately removes the broader resource root"
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+test("untracked webContents fail closed except for canonical renderer assets and file://localhost is intercepted", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "smd-resource-closed-"));
+  try {
+    const renderer = path.join(dir, "renderer");
+    await mkdir(renderer);
+    const bundled = path.join(renderer, "icon.svg");
+    const outside = path.join(dir, "outside.png");
+    await writeFile(bundled, "<svg/>");
+    await writeFile(outside, "");
+    const policy = new DocumentResourcePolicy(renderer, () => true);
+    let filter!: { urls: string[] };
+    let listener!: (options: { url: string; webContentsId?: number }, callback: (result: { cancel?: boolean }) => void) => void;
+    policy.install({ webRequest: { onBeforeRequest: (f: typeof filter, cb: typeof listener) => { filter = f; listener = cb; } } } as unknown as Session);
+    expect(filter.urls).toContain("file://*/*");
+    const decide = (url: string, webContentsId?: number) => new Promise(resolve => listener({ url, webContentsId }, resolve));
+    // Untracked webContents: allow canonical renderer files, fail closed on remote and outside file URLs.
+    expect(await decide(pathToFileURL(bundled).href, 999)).toEqual({});
+    expect(await decide(pathToFileURL(outside).href, 999)).toEqual({ cancel: true });
+    expect(await decide("https://example.test/pixel.png", 999)).toEqual({ cancel: true });
+    // file://localhost/ outside renderer is blocked too.
+    expect(await decide(`file://localhost${await realpath(outside)}`, 999)).toEqual({ cancel: true });
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

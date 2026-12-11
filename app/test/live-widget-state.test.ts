@@ -182,3 +182,12 @@ test("the first Live decorations cover the region the view is about to show", ()
   // A region past the end of a shorter document is clipped, not an error.
   expect(count({ from: 10_000_000, to: 10_002_000 }).viewport).toEqual({ from: text.length, to: text.length });
 });
+
+test("Live hides multi-space and tab whitespace after ATX #, blockquote >, and task - markers safely", () => {
+  expect(shown("##   Title\n\nEnd")).toContain("hide[0,5]");
+  expect(shown("#\tTabTitle\n\nEnd")).toContain("hide[0,2]");
+  expect(shown(">\tQuoted\n\nEnd")).toContain("hide[0,2]");
+  expect(shown(">   Quoted\n\nEnd")).toContain("hide[0,4]");
+  expect(shown("-   [ ] Task\n\nEnd")).toContain("hide[0,4]");
+  expect(shown("-\t[x] Done\n\nEnd")).toContain("hide[0,2]");
+});

@@ -54,7 +54,7 @@ export function buildMenu(a: MenuActions): void {
         { type: "separator" },
         { id: "clear-recents", click: a.clearRecents },
       ]
-    : [{ label: "No Recent Files", enabled: false }, { type: "separator" }, { label: "Clear Menu", click: a.clearRecents }];
+    : [{ label: "No Recent Files", enabled: false }, { type: "separator" }, { label: "Clear Menu", enabled: false, click: a.clearRecents }];
 
   const template: MenuItemConstructorOptions[] = [
     ...(mac
@@ -184,6 +184,8 @@ export function buildMenu(a: MenuActions): void {
           cmd("table-align-center"),
           cmd("table-align-right"),
           cmd("table-align-none"),
+          { type: "separator" },
+          cmd("table-format"),
           cmd("table-insert-table"),
         ] },
       ] },
@@ -204,6 +206,7 @@ export function buildMenu(a: MenuActions): void {
         cmd("mark-seen"),
         cmd("next-change"),
         cmd("previous-change"),
+        cmd("follow-tail"),
         { type: "separator" },
         cmd("toggle-edit"),
         cmd("mode-read"),

@@ -31,7 +31,7 @@ contextBridge.exposeInMainWorld("simplemd", {
     cb(state);
   }),
   onNavigate: (cb: (id: DocumentId, target: import("./shared/types.js").DocumentLocation) => void) => on("smd:navigate", cb),
-  onClosed: (cb: (id: DocumentId, remember?: boolean) => void) => on("smd:closed", (id: DocumentId, remember?: boolean) => { renderStates.delete(id); cb(id, remember); }),
+  onClosed: (cb: (id: DocumentId, remember?: boolean) => void) => on("smd:closed", (id: DocumentId, remember?: boolean) => { renderStates.delete(id); viewGenerations.delete(id); cb(id, remember); }),
   releaseView: (id: DocumentId) => { renderStates.delete(id); viewGenerations.set(id, (viewGenerations.get(id) ?? 0) + 1); ipcRenderer.send("smd:release-view", id); },
   activateTab: async (id: DocumentId) => { await ipcRenderer.invoke("smd:activate-tab", id); activeDocumentId = id; },
   paneMode: (id: number, mode: string) => ipcRenderer.send("smd:pane-mode", id, mode),
@@ -113,6 +113,7 @@ contextBridge.exposeInMainWorld("simplemd", {
   quicklyOpen: (file: string, otherPane: boolean) => ipcRenderer.invoke("smd:quickly-open", file, otherPane),
   folderFiles: (id: DocumentId) => ipcRenderer.invoke("smd:folder-files", id),
   onFolderChanged: (cb: (id: DocumentId) => void) => on("smd:folder-changed", cb),
+  onHeadChanged: (cb: (id: DocumentId) => void) => on("smd:head-changed", cb),
   openDialog: () => ipcRenderer.invoke("smd:open-dialog"),
   openPath: (p: string, intent?: "read" | "edit", inPlace = false, documentId = activeDocumentId, logicalPath?: string) => ipcRenderer.invoke("smd:open-path", p, intent, documentId, inPlace, logicalPath),
   openLink: (href: string, intent?: "read" | "edit", newTab = false, documentId = activeDocumentId, keyboard = false) => ipcRenderer.invoke("smd:open-link", href, intent, documentId, newTab, keyboard),

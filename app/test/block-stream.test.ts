@@ -69,3 +69,21 @@ test("nested fences and MDX child fences receive their final highlight patches",
     expect(blocks.map(block => block.html).join('')).toContain('class="shiki');
   }
 });
+
+test("stream completion seeds IncrementalBlocks for large files over STREAM_PREFIX_THRESHOLD", async () => {
+  let seeded: { text: string; filePath: string | null; count: number } | undefined;
+  const streams = new BlockStreams((text, filePath, result) => {
+    seeded = { text, filePath, count: result.blocks.length };
+  });
+  const text = '# Huge seeded\n\n' + Array.from({ length: 400 }, (_, i) => `Paragraph ${i}. ${'text '.repeat(200)}\n\n`).join('') + '```ts\nconst x = 1\n```\n';
+  const file = '/tmp/huge-seeded.md';
+  const first = await streams.start(streamPrefix(text, file)!, file);
+  streams.resume(first.stream!, text);
+  let blocks = first.blocks;
+  for (;;) {
+    const update = await streams.next(first.stream!);
+    if (update.kind === 'done') break;
+    blocks = applyBlockUpdate(blocks, update);
+  }
+  expect(seeded).toEqual({ text, filePath: file, count: blocks.length });
+});

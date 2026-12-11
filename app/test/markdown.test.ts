@@ -26,9 +26,29 @@ describe("extensions", () => {
   });
 
   test("unknown languages fall back to plain code", async () => {
-    const out = await html("```nonsense-lang\nx\n```\n");
-    expect(out).toContain("<pre");
-    expect(out).not.toContain("shiki");
+    for (const lang of ["nonsense-lang", "emacs-lisp", "wolfram"]) {
+      const out = await html(`\`\`\`${lang}\nx\n\`\`\`\n`);
+      expect(out).toContain("<pre");
+      expect(out).not.toContain("shiki");
+    }
+  });
+
+  test("curated language aliases highlight cleanly via lazy Shiki grammars", async () => {
+    for (const [lang, code] of [
+      ["js", "const x = 1;"],
+      ["py", "def f(x): return x + 1"],
+      ["yml", "name: test"],
+      ["rs", "fn main() {}"],
+      ["bash", "echo hi"],
+      ["patch", "+added\n-removed"],
+      ["tf", 'resource "a" "b" {}'],
+      ["console", "$ ls"],
+      ["cmd", "echo hi"],
+      ["typst", "#let x = 1"],
+    ]) {
+      const out = await html(`\`\`\`${lang}\n${code}\n\`\`\`\n`);
+      expect(out, lang).toContain('class="shiki');
+    }
   });
 
   test("mermaid fences are left for the diagram renderer", async () => {

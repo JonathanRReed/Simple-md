@@ -1,5 +1,8 @@
 import { urlContext } from "./document-urls.js";
 import { isRenderedBlock } from "../shared/render-tree.js";
+import { isMdxResult } from "../shared/mdx-result.js";
+import type { MdxResult } from "../shared/render-core.js";
+import type { UrlContext } from "../shared/url-resolver.js";
 import { perfMark } from "./perf.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -7,12 +10,18 @@ import path from "node:path";
 import electron from "electron";
 import type { RenderedBlock, RenderedBlocks } from "./markdown.js";
 
-interface CacheEntry extends RenderedBlocks {
+type StoredBlock = Omit<RenderedBlock, "urls"> & { urls?: UrlContext };
+
+interface CacheEntry {
   version: number;
   path: string;
   mtimeMs: number;
   size: number;
   sourceHash: string;
+  title: string;
+  urls?: UrlContext;
+  mdx?: MdxResult;
+  blocks: StoredBlock[];
 }
 
 export const RENDER_CACHE_VERSION = 8;
@@ -25,7 +34,20 @@ const sourceHash = (text: string) => {
   return hash;
 };
 
-function isEntry(value: unknown): value is CacheEntry {
+function isUrlContext(value: unknown): value is UrlContext {
+  return typeof value === "object" && value !== null &&
+    (!("baseUrl" in value) || typeof value.baseUrl === "string") &&
+    (!("rootUrl" in value) || typeof value.rootUrl === "string") &&
+    (!("publicUrl" in value) || typeof value.publicUrl === "string") &&
+    (!("blockUnbasedResources" in value) || typeof value.blockUnbasedResources === "boolean");
+}
+
+function sameUrls(a: UrlContext, b: UrlContext): boolean {
+  return a.baseUrl === b.baseUrl && a.rootUrl === b.rootUrl &&
+    a.publicUrl === b.publicUrl && a.blockUnbasedResources === b.blockUnbasedResources;
+}
+
+function isEntryHeader(value: unknown): value is CacheEntry {
   return typeof value === "object" && value !== null &&
     "version" in value && value.version === RENDER_CACHE_VERSION &&
     "path" in value && typeof value.path === "string" &&
@@ -33,7 +55,9 @@ function isEntry(value: unknown): value is CacheEntry {
     "size" in value && typeof value.size === "number" && Number.isFinite(value.size) && value.size >= 0 &&
     "sourceHash" in value && typeof value.sourceHash === "string" && /^[a-f0-9]{64}$/.test(value.sourceHash) &&
     "title" in value && typeof value.title === "string" &&
-    "blocks" in value && Array.isArray(value.blocks) && value.blocks.every(isRenderedBlock);
+    (!("urls" in value) || value.urls === undefined || isUrlContext(value.urls)) &&
+    (!("mdx" in value) || value.mdx === undefined || isMdxResult(value.mdx)) &&
+    "blocks" in value && Array.isArray(value.blocks);
 }
 
 /**
@@ -62,21 +86,65 @@ export class RenderCache {
     let entry: unknown;
     try { entry = JSON.parse(fs.readFileSync(path.join(this.directory, name), "utf8")); }
     catch { return null; }
-    if (!isEntry(entry) || entry.path !== filePath || entry.mtimeMs !== mtimeMs || entry.size !== size || entry.sourceHash !== sourceHash(text)) return null;
-    if (entry.blocks.length) {
+    if (!isEntryHeader(entry) || entry.path !== filePath || entry.mtimeMs !== mtimeMs || entry.size !== size || entry.sourceHash !== sourceHash(text)) return null;
+    const sharedUrls = entry.urls;
+    const blocks: RenderedBlock[] = [];
+    for (let i = 0; i < entry.blocks.length; i++) {
+      const raw: unknown = entry.blocks[i];
+      if (typeof raw !== "object" || raw === null) return null;
+      const candidate = "urls" in raw && raw.urls !== undefined
+        ? raw
+        : sharedUrls !== undefined
+          ? { ...raw, urls: sharedUrls }
+          : raw;
+      if (!isRenderedBlock(candidate)) return null;
+      blocks.push(candidate);
+    }
+    if (blocks.length) {
       // The worker's actual resolution context travels with each block, including streamed updates.
       const current = urlContext(path.dirname(filePath), true, true);
-      if (entry.blocks.some(({ urls }) => urls.baseUrl !== current.baseUrl || urls.rootUrl !== current.rootUrl ||
-        urls.publicUrl !== current.publicUrl || urls.blockUnbasedResources !== current.blockUnbasedResources)) return null;
+      if (sharedUrls !== undefined && !sameUrls(sharedUrls, current)) return null;
+      for (let i = 0; i < blocks.length; i++) {
+        const urls = blocks[i]!.urls;
+        if (urls !== sharedUrls && !sameUrls(urls, current)) return null;
+      }
     }
     this.recent.set(name, ++this.sequence);
     const now = new Date();
     this.queue(() => fs.promises.utimes(path.join(this.directory, name), now, now));
-    return { title: entry.title, blocks: entry.blocks };
+    return { title: entry.title, blocks, ...(entry.mdx !== undefined ? { mdx: entry.mdx } : {}) };
   }
 
-  set(filePath: string, mtimeMs: number, size: number, title: string, blocks: RenderedBlock[], text: string): void {
-    const entry: CacheEntry = { version: RENDER_CACHE_VERSION, path: filePath, mtimeMs, size, sourceHash: sourceHash(text), title, blocks };
+  set(filePath: string, mtimeMs: number, size: number, title: string, blocks: RenderedBlock[], text: string, mdx?: MdxResult): void {
+    let sharedUrls: UrlContext | undefined;
+    let storedBlocks: StoredBlock[] = blocks;
+    if (blocks.length > 0) {
+      const firstUrls = blocks[0]!.urls;
+      let allSame = true;
+      for (let i = 1; i < blocks.length; i++) {
+        const u = blocks[i]!.urls;
+        if (u !== firstUrls && !sameUrls(u, firstUrls)) { allSame = false; break; }
+      }
+      if (allSame) {
+        sharedUrls = firstUrls;
+        storedBlocks = new Array<StoredBlock>(blocks.length);
+        for (let i = 0; i < blocks.length; i++) {
+          const { urls: _urls, ...rest } = blocks[i]!;
+          storedBlocks[i] = rest;
+        }
+      }
+    }
+    const entry: CacheEntry = {
+      version: RENDER_CACHE_VERSION,
+      path: filePath,
+      mtimeMs,
+      size,
+      sourceHash: sourceHash(text),
+      title,
+      ...(sharedUrls !== undefined ? { urls: sharedUrls } : {}),
+      ...(mdx !== undefined ? { mdx } : {}),
+      blocks: storedBlocks,
+    };
     const json = JSON.stringify(entry);
     const name = this.name(filePath);
     if (Buffer.byteLength(json) > this.maxBytes) {
@@ -130,6 +198,6 @@ export function getCachedRender(filePath: string, mtimeMs: number, size: number,
   return diskCache().get(filePath, mtimeMs, size, text);
 }
 
-export function setCachedRender(filePath: string, mtimeMs: number, size: number, title: string, blocks: RenderedBlock[], text: string): void {
-  diskCache().set(filePath, mtimeMs, size, title, blocks, text);
+export function setCachedRender(filePath: string, mtimeMs: number, size: number, title: string, blocks: RenderedBlock[], text: string, mdx?: MdxResult): void {
+  diskCache().set(filePath, mtimeMs, size, title, blocks, text, mdx);
 }

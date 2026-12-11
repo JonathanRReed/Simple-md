@@ -15,8 +15,15 @@ export function githubAutolinks(md: MarkdownIt): void {
         if (token.type === "link_close") linkDepth--;
         if (token.type === "html_inline" && /^<\/?(?:a|code|pre)\b/i.test(token.content)) literalDepth += token.content.startsWith("</") ? -1 : 1;
         if (linkDepth || literalDepth || token.type !== "text") { result.push(token); continue; }
+        const raw = token.content;
+        const nextIsEntity = block.children[i + 1]?.type === "text_special" && block.children[i + 1]?.info === "entity";
+        if (!nextIsEntity && !raw.includes("://") && !raw.includes("@") && !raw.includes("www.") && !raw.includes("WWW.") &&
+            !((raw.includes("w.") || raw.includes("W.")) && /www\./i.test(raw))) {
+          result.push(token);
+          continue;
+        }
         // Markdown entities split text tokens even inside URL queries.
-        const parts = [token.content];
+        const parts = [raw];
         let inQuery: boolean | undefined;
         while (block.children[i + 1]?.type === "text_special" && block.children[i + 1]?.info === "entity") {
           const entity = block.children[i + 1]!.content;
