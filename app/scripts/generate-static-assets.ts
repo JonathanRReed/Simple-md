@@ -11,8 +11,8 @@ for (const match of faces) {
   katexCss = katexCss.replace(match[0], `src:url(data:font/woff2;base64,${data}) format("woff2")`);
 }
 if (faces.length !== 20 || /url\((?!data:)/.test(katexCss)) throw new Error("Unexpected KaTeX font stylesheet");
-const appCss = await Bun.file(path.join(root, "src/renderer/style.css")).text();
-const theme = await Bun.file(path.join(root, "src/shared/static-theme.css")).text();
+const appCss = (await Bun.file(path.join(root, "src/renderer/style.css")).text()).replaceAll("\r\n", "\n");
+const theme = (await Bun.file(path.join(root, "src/shared/static-theme.css")).text()).replaceAll("\r\n", "\n");
 const proseStart = appCss.indexOf(".prose {");
 const proseEnd = appCss.indexOf("/* Pele colours");
 if (proseStart < 0 || proseEnd <= proseStart) throw new Error("Cannot locate prose stylesheet");

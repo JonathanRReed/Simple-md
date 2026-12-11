@@ -1,4 +1,3 @@
-import { realpathSync } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -11,10 +10,14 @@ type DocumentPath = (id: DocumentId) => string | null | undefined;
 
 export class DocumentResourcePolicy {
   private readonly windows = new Map<number, DocumentPath>();
-  private readonly rendererDirectory: string;
+  private readonly rendererRoot: string;
+  private canonicalRenderer?: Promise<string>;
   constructor(rendererDirectory: string, private readonly remoteImages: () => boolean) {
-    try { this.rendererDirectory = realpathSync(rendererDirectory); }
-    catch { this.rendererDirectory = path.resolve(rendererDirectory); }
+    this.rendererRoot = path.resolve(rendererDirectory);
+  }
+
+  private rendererDirectory(): Promise<string> {
+    return (this.canonicalRenderer ??= realpath(this.rendererRoot).catch(() => this.rendererRoot));
   }
 
   track(contents: WebContents, documentPath: DocumentPath): void {
@@ -38,9 +41,9 @@ export class DocumentResourcePolicy {
   private async local(value: string, owner: DocumentPath | undefined): Promise<{ cancel?: boolean; redirectURL?: string }> {
     const url = new URL(value);
     const original = fileURLToPath(url);
-    const file = await realpath(original);
+    const [file, rendererDir] = await Promise.all([realpath(original), this.rendererDirectory()]);
     if (!(await lstat(file)).isFile()) return { cancel: true };
-    if (isInsideFolder(this.rendererDirectory, file)) return {};
+    if (isInsideFolder(rendererDir, file)) return {};
     if (!owner) return { cancel: true };
     const id = resourceDocumentId(url);
     const documentPath = id === undefined ? null : owner(id);

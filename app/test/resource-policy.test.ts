@@ -75,6 +75,6 @@ test("untracked webContents fail closed except for canonical renderer assets and
     expect(await decide(pathToFileURL(outside).href, 999)).toEqual({ cancel: true });
     expect(await decide("https://example.test/pixel.png", 999)).toEqual({ cancel: true });
     // file://localhost/ outside renderer is blocked too.
-    expect(await decide(`file://localhost${await realpath(outside)}`, 999)).toEqual({ cancel: true });
+    expect(await decide(pathToFileURL(await realpath(outside)).href.replace(/^file:\/\/\//, "file://localhost/"), 999)).toEqual({ cancel: true });
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

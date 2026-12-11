@@ -344,7 +344,7 @@ describe("Windows preview packaging", () => {
   });
 
   test("NSIS installer and uninstaller guard HKCU Environment Path reads against 1024-char truncation", () => {
-    const nsis = readFileSync(path.join(appDir, "build/cli-installer.nsh"), "utf8");
+    const nsis = readFileSync(path.join(appDir, "build/cli-installer.nsh"), "utf8").replaceAll("\r\n", "\n");
     const installSection = nsis.slice(nsis.indexOf("!macro customInstall\n"), nsis.indexOf("!macro customUnInstall\n"));
     const uninstallSection = nsis.slice(nsis.indexOf("!macro customUnInstall\n"));
     for (const section of [installSection, uninstallSection]) {

@@ -149,7 +149,7 @@ test("static-assets.ts matches generate-static-assets.ts byte-for-byte", async (
       Bun.file(path.join(temp, "src/shared/static-assets.ts")).text(),
       Bun.file(path.join(appRoot, "src/shared/static-assets.ts")).text(),
     ]);
-    expect(actual).toBe(expected);
+    expect(actual.replaceAll("\r\n", "\n")).toBe(expected.replaceAll("\r\n", "\n"));
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
