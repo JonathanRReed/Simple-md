@@ -1,6 +1,6 @@
 {
   "name": "simplemd",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "packageManager": "bun@1.4.5",
   "description": "Markdown and MDX reader and editor",
