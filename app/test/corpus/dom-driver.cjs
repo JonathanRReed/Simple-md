@@ -29,6 +29,8 @@ app.whenReady().then(async () => {
   async function capture(file) {
     const image = await window.webContents.capturePage();
     if (image.isEmpty()) throw new Error("DOM screenshot is empty");
+    // Windows has no /tmp until something makes it. Don't count on an earlier test.
+    mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, image.toPNG());
   }
   if (options.frames) {
