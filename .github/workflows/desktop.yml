@@ -150,9 +150,14 @@ jobs:
         run: exit 1
 
   # The app tests need the built app and native tools but no installer, so they
-  # run beside the packaging job instead of after it.
+  # run beside the packaging job instead of after it. Bun deals the test files
+  # out over the two machines.
   windows-tests:
-    name: Windows tests
+    name: Windows tests ${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/2, 2/2]
     runs-on: windows-2025
     timeout-minutes: 30
     env:
@@ -197,10 +202,12 @@ jobs:
       - name: Build the native tools before tests
         run: bun run --cwd app build:native
       - name: Test
-        run: bun run test
+        run: bun run test --shard=${{ matrix.shard }}
       - name: GitHub fidelity corpus
+        if: matrix.shard == '1/2'
         run: bun run test:corpus
       - name: Differential static rendering and Jump List tests without Electron
+        if: matrix.shard == '2/2'
         working-directory: app
         run: bun test test/windows-preview.test.ts test/native-recents.test.ts
 

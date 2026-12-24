@@ -483,7 +483,9 @@ test("desktop CI packages Windows once and gates on packaged and deterministic c
     expect(shards).toEqual(shards.map((_, index) => `${index + 1}/${shards.length}`));
   }
   expect(desktop.steps.filter(step => step.run?.endsWith("bun run test --shard=${{ matrix.shard }}"))).toHaveLength(2);
-  expect(workflow.jobs["windows-tests"].steps.some(step => step.run === "bun run test")).toBe(true);
+  const windowsTests = workflow.jobs["windows-tests"];
+  expect(windowsTests.strategy.matrix.shard).toEqual(["1/2", "2/2"]);
+  expect(windowsTests.steps.some(step => step.run === "bun run test --shard=${{ matrix.shard }}")).toBe(true);
   const windows = workflow.jobs["windows-preview"].steps;
   const installer = windows.findIndex(step => step.run === "bun run dist");
   expect(windows.filter(step => step.run === "bun run dist")).toHaveLength(1);
