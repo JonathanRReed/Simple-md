@@ -474,7 +474,16 @@ test("desktop CI packages Windows once and gates on packaged and deterministic c
   expect(workflow.permissions).toEqual({ contents: "read" });
   expect(workflow.env.RUST_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
   const desktop = workflow.jobs.desktop;
-  expect(desktop.strategy.matrix.include.map(lane => lane.os)).toEqual(["macos-15", "ubuntu-24.04"]);
+  const lanes = desktop.strategy.matrix.include;
+  expect(lanes.filter(lane => lane.part === "package").map(lane => lane.os)).toEqual(["macos-15", "ubuntu-24.04"]);
+  // The test lanes of a platform must add up to the whole suite: 1/n to n/n, each once.
+  for (const os of ["macos-15", "ubuntu-24.04"]) {
+    const shards = lanes.filter(lane => lane.os === os && lane.part !== "package").map(lane => lane.shard);
+    expect(shards.length).toBeGreaterThan(0);
+    expect(shards).toEqual(shards.map((_, index) => `${index + 1}/${shards.length}`));
+  }
+  expect(desktop.steps.filter(step => step.run?.endsWith("bun run test --shard=${{ matrix.shard }}"))).toHaveLength(2);
+  expect(workflow.jobs["windows-tests"].steps.some(step => step.run === "bun run test")).toBe(true);
   const windows = workflow.jobs["windows-preview"].steps;
   const installer = windows.findIndex(step => step.run === "bun run dist");
   expect(windows.filter(step => step.run === "bun run dist")).toHaveLength(1);

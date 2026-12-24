@@ -295,6 +295,10 @@ jobs:
       - name: Build and package unsigned artifacts
         if: matrix.part == 'package'
         run: bun run dist
+      # Electron downloads itself on first use. The packaged checks read its path.
+      - name: Install the Electron binary
+        if: matrix.part == 'package'
+        run: node app/node_modules/electron/install.js
       - name: Test the packaged macOS ASAR worker
         if: matrix.part == 'package' && runner.os == 'macOS'
         run: bun run test:asar release/mac-arm64/SimpleMD.app/Contents/Resources/app.asar
