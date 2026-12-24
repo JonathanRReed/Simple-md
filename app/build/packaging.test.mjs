@@ -474,7 +474,19 @@ test("desktop CI packages Windows once and gates on packaged and deterministic c
   expect(workflow.permissions).toEqual({ contents: "read" });
   expect(workflow.env.RUST_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
   const desktop = workflow.jobs.desktop;
-  expect(desktop.strategy.matrix.include.map(lane => lane.os)).toEqual(["macos-15", "ubuntu-24.04"]);
+  const lanes = desktop.strategy.matrix.include;
+  expect(lanes.filter(lane => lane.package).map(lane => lane.os)).toEqual(["macos-15", "ubuntu-24.04"]);
+  // The lanes of a platform must add up to the whole suite: 1/n to n/n, each once.
+  for (const os of ["macos-15", "ubuntu-24.04"]) {
+    const shards = lanes.filter(lane => lane.os === os && lane.shards).flatMap(lane => lane.shards.split(" "));
+    expect(shards.length).toBeGreaterThan(0);
+    expect(shards).toEqual(shards.map((_, index) => `${index + 1}/${shards.length}`));
+  }
+  const testSteps = desktop.steps.filter(step => step.run?.includes('bun run test --shard="$shard" || status=1'));
+  expect(testSteps.map(step => step.if)).toEqual(["matrix.shards && runner.os != 'Linux'", "matrix.shards && runner.os == 'Linux'"]);
+  const windowsTests = workflow.jobs["windows-tests"];
+  expect(windowsTests.strategy.matrix.shard).toEqual(["1/2", "2/2"]);
+  expect(windowsTests.steps.some(step => step.run === "bun run test --shard=${{ matrix.shard }}")).toBe(true);
   const windows = workflow.jobs["windows-preview"].steps;
   const installer = windows.findIndex(step => step.run === "bun run dist");
   expect(windows.filter(step => step.run === "bun run dist")).toHaveLength(1);
