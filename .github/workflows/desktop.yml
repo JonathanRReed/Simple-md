@@ -1,7 +1,11 @@
 name: Desktop checks and unsigned artifacts
 
 on:
+  # A branch is tested by its pull request, which checks it merged with main.
+  # Release tags stay: release.yml looks for a push run on the tagged commit.
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
