@@ -322,6 +322,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
         p.editor.visible = true
         p.editor.reveal = true
         p.editor.blink = now + 750
+        p.editor.stop_blink = now + 5250
         p.dirty = true
     }
     let _ = o

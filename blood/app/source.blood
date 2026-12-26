@@ -108,6 +108,16 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
                 let b = r.caret(hit.to)
                 p.stage.quad(plain(box(std.num.min(a,b),y,std.f32.abs(b-a),pitch),clip,0xffba4270,0,2.0),false)
             }
+            for miss in p.editor.errors {
+                if miss.to <= r.from || miss.from >= r.to { continue }
+                let a = r.caret(miss.from)
+                let b = r.caret(miss.to)
+                let x = std.num.min(a,b)
+                while x < std.num.max(a,b) {
+                    p.stage.quad(plain(box(x,base+3.0,2.0,1.5),clip,0xd34b43dc,0,0.0),false)
+                    x += 4.0
+                }
+            }
             if hi > r.from && lo < r.to {
                 let spans: Vec<f32> = []
                 page.Shaper.spans(r.id, r.line, (std.num.max(lo, r.from) - r.origin).to_u32(),

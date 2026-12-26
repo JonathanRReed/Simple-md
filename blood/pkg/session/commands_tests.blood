@@ -93,3 +93,13 @@ test "table alignment measures characters and navigation preserves bytes" {
     check("| Name | AlignL | AlignC | AlignR |\n|---|:---|:---:|---:|\n| a\\|b | `x|y` | ``m|`n`` | 12 |\n| longer | short | ok | 99999 |",2,2,.FormatTable,
         "| Name   | AlignL | AlignC   | AlignR |\n| ------ | :----- | :------: | -----: |\n| a\\|b   | `x|y`  | ``m|`n`` | 12     |\n| longer | short  | ok       | 99999  |")?
 }
+
+test "spelling checks visible prose including link labels without code, URLs or markup" {
+    let raw = "prose `codeword` [label](https://target.test) https://other.test <b>inner</b>\n\n```\nlet code = 1\n```"
+    let tree = markdown.parse(raw,markdown.Options.github())
+    defer tree.close()
+    let checked = ""
+    for span in prose(tree,0,raw.len()) { checked.push(raw[span.from..span.to]) }
+    assert checked.contains("prose") && checked.contains("label") && checked.contains("inner")
+    assert !checked.contains("code") && !checked.contains("https") && !checked.contains("<")
+}

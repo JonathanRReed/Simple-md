@@ -1,0 +1,19 @@
+namespace session
+
+/// Only prose in the requested viewport. Link labels count, addresses and
+/// code do not. Pass only these spans to the platform spell checker.
+pub fn prose(tree: markdown.Tree, from: u64, to: u64) -> Vec<text.Span> {
+    let out: Vec<text.Span> = []
+    let auto = false
+    for t in tree.open_at(from) { if t.kind == markdown.AUTO { auto = true } }
+    tree.tokens(from,to) { t =>
+        if t.kind == markdown.AUTO { auto = true }
+        if t.kind == markdown.AUTO_END { auto = false }
+        if !auto && (t.kind == markdown.TEXT || t.kind == markdown.TITLE) {
+            let a = std.num.max(from,t.from)
+            let b = std.num.min(to,t.to)
+            if a < b { out.push(text.Span { from: a, to: b }) }
+        }
+    }
+    out
+}

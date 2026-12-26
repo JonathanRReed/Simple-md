@@ -2,6 +2,13 @@ namespace app
 
 struct Editor {
     active: bool = false
+    spelling: bool = true
+    errors: Vec<text.Span> = []
+    spell_at: u64 = 0
+    spell_top: u64 = 0
+    spell_end: u64 = 0
+    spell_rev: u64 = 0
+    stop_blink: u64 = 0
     search: bool = false
     search_rev: u64 = 0
     matches: Vec<text.Span> = []
@@ -91,6 +98,7 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         p.editor.client = id
         p.editor.visible = true
         p.editor.blink = ui.WindowHost.now_ns() / 1_000_000 + 750
+        p.editor.stop_blink = p.editor.blink + 4500
         let (top, _) = p.page.reading()
         p.editor.source.top = p.page.source_of(top)
         if p.page.picked is .Some(sel) { s.place.selection = text.Selection { anchor: p.page.source_of(sel.0), head: p.page.source_of(sel.1) } }
@@ -126,7 +134,7 @@ fn status(s: session.Session, io: session.Workers, now: u64) -> str {
     if s.incoming is .Some(file) {
         let draft = source_string(s.text(), 0, 48).replace("\n", " ")
         let disk = std.text.from_utf8_lossy(file.bytes.view_of()[0..std.num.min(file.bytes.len(),48)]).replace("\n", " ")
-        return "Draft: $draft    Disk: $disk    Choose a version in File."
+        return "Draft: $draft    Disk: $disk    File > Compare Versions"
     }
     if s.failure is .Some(e) { return session.reason(e) }
     if s.pending(io) > 0 { return "Writing recovery draft…" }
@@ -185,6 +193,14 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             }
             if p.editor.search { p.end_search() }
             p.mode(mut s, tag != EDIT || p.editor.client == 0)
+            p.dirty = true
+        }
+        else if tag == COMPARE {
+            if s.incoming is .Some(f) { Mac.compare(p.host,s.text().bytes(0,s.text().len()),f.bytes) }
+        } else if tag == SPELL {
+            p.editor.spelling = !p.editor.spelling
+            p.editor.errors.clear()
+            p.editor.spell_at = now + 1
             p.dirty = true
         }
         else if tag == KEEP || tag == ACCEPT {
@@ -259,16 +275,22 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             return 0
         }
     }
-    let wait = if (s.pending(io) > 0 && s.log_error is .None) || s.checking || s.state(now) == .Saving || s.state(now) == .Slow { 10u64 } else { 500u64 }
+    let wait = if (s.pending(io) > 0 && (s.log_error is .None || now >= s.retry_at)) || s.checking || s.state(now) == .Saving || s.state(now) == .Slow { 10u64 } else { 86_400_000u64 }
     if p.editor.client != 0 {
         let layout = p.dirty
         if now >= p.editor.blink {
-            p.editor.visible = !p.editor.visible
-            p.editor.blink = now + 530
+            if now >= p.editor.stop_blink {
+                p.editor.visible = true
+                p.editor.blink = std.u64.MAX
+            } else {
+                p.editor.visible = !p.editor.visible
+                p.editor.blink = now + 530
+            }
             p.dirty = true
         }
         if layout { p.prepare_source(mut s) }
         wait = std.num.min(wait, p.editor.blink.saturating_sub(now))
+        if !o.headless { wait = std.num.min(wait,p.check_spelling(s,now)) }
     }
     std.num.min(wait,s.wait_ms(now))
 }

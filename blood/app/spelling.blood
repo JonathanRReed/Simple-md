@@ -1,0 +1,31 @@
+namespace app
+
+fn Pane.check_spelling(mut p: Pane, s: session.Session, now: u64) -> u64 needs { Mac } {
+    if !p.editor.spelling || p.editor.marked.at != ui.MAC_NONE || p.editor.source.rows.is_empty() { return 86_400_000 }
+    let top = p.editor.source.top
+    let end = p.editor.source.rows[p.editor.source.rows.len()-1].to
+    if s.rev() != p.editor.spell_rev || top != p.editor.spell_top || end != p.editor.spell_end {
+        p.editor.errors.clear()
+        p.editor.spell_rev = s.rev()
+        p.editor.spell_top = top
+        p.editor.spell_end = end
+        p.editor.spell_at = now + 650
+    }
+    if p.editor.spell_at == 0 { return 86_400_000 }
+    if now < p.editor.spell_at { return p.editor.spell_at-now }
+    p.editor.spell_at = 0
+    if top >= end || end-top > 32768 { return 86_400_000 }
+    let positions = Vec.filled<u64>(512,0)
+    for r in session.prose(s.tree(),top,end) {
+        let buf = positions.items.slice_mut(0,positions.len())
+        let n = Mac.spelling(s.text().bytes(r.from,r.to),mut buf)
+        let base = s.text().utf16_at(r.from)
+        for i in 0..n {
+            let a = s.text().from_utf16(base+buf[i*2])
+            let b = s.text().from_utf16(base+buf[i*2+1])
+            if a < b && b <= r.to { p.editor.errors.push(text.Span { from: a, to: b }) }
+        }
+    }
+    p.dirty = true
+    86_400_000
+}

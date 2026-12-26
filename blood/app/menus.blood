@@ -57,6 +57,8 @@ pub const PASTE_MARKDOWN: i32 = 72
 pub const INSERT_IMAGE: i32 = 73
 pub const DUPLICATE: i32 = 74
 pub const MOVE: i32 = 75
+pub const SPELL: i32 = 82
+pub const COMPARE: i32 = 83
 
 priv const CMD: u32 = 1
 priv const SHIFT: u32 = 2
@@ -81,6 +83,7 @@ pub fn build_menus(editable: bool) needs { Mac } {
         Mac.item(SAVE_AS, "Save As…", "S", CMD | SHIFT)
         Mac.item(DUPLICATE, "Duplicate…", "", 0)
         Mac.item(MOVE, "Move or Rename…", "", 0)
+        Mac.item(COMPARE, "Compare Versions…", "", 0)
         Mac.item(KEEP, "Save My Version", "", 0)
         Mac.item(ACCEPT, "Use Disk Version", "", 0)
         line()
@@ -105,6 +108,7 @@ pub fn build_menus(editable: bool) needs { Mac } {
         Mac.item(FORMAT_TABLE, "Format Table", "", 0)
         Mac.item(REPLACE, "Find and Replace…", "f", CMD | ALT)
         Mac.item(GOTO, "Go to Line…", "g", 8)
+        Mac.item(SPELL, "Check Spelling", "", 0)
     }
     Mac.item(COPY, "Copy", "c", CMD)
     Mac.item(COPY_SOURCE, "Copy as Markdown", "c", CMD | ALT)
