@@ -1,0 +1,125 @@
+namespace store
+
+// Two names, one open writer. The bytes on stable media advance only on flush and directory sync.
+priv struct Medium {
+    at: u64
+    fault: u64
+    step: u64 = 0
+    target: Vec<u8> = [97]
+    temp: Vec<u8> = []
+    stable: Vec<u8> = [97]
+    flushed: Vec<u8> = []
+    log: bool = false
+    swapped: bool = false
+}
+
+priv fn tick(mut m: Medium) fails { Problem } {
+    m.step += 1
+    if m.step != m.at { return }
+    match m.fault {
+        0 => fail .Io
+        1 => fail .Full
+        2 => { m.target = m.stable.clone(); m.temp = m.flushed.clone(); fail .Io }
+        3 => { m.target = [120] }
+        _ => fail .Busy
+    }
+}
+
+priv fn simulated(bytes: Vec<u8>, ino: u64) -> File {
+    File { path: "/doc", resolved: "/doc", bytes: bytes.clone(),
+        id: Identity { size: bytes.len(), links: 1, writable: 1, inode: ino } }
+}
+
+priv layer Sim(m: Shared<std.sync.Mutex<Medium>>): Disk {
+    fn nonce() -> u64 { 10 }
+    fn secure(_dir: str) fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)?; s.log = true } }
+    fn claim(_path: str) -> i32 fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)? }; 2 }
+    fn create(_path: str) -> i32 fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)? }; 1 }
+    fn write(_fd: i32, data: [u8]) fails { Problem } {
+        Shared.with_mutex(m) { mut s =>
+            if s.step + 1 == s.at && s.fault == 4 { s.temp.push_bytes(data[0..data.len() / 2]) }
+            tick(mut s)?
+            s.temp.push_bytes(data)
+        }
+    }
+    fn metadata(_fd: i32, _file: File) fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)? } }
+    fn flush(_fd: i32) fails { Problem } {
+        Shared.with_mutex(m) { mut s => tick(mut s)?; s.flushed = s.temp.clone() }
+    }
+    fn close(_fd: i32) fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)? } }
+    fn publish(_a: str, _b: str, _operation: Publish) fails { Problem } {
+        Shared.with_mutex(m) { mut s =>
+            tick(mut s)?
+            let t = s.target.clone()
+            s.target = s.temp.clone()
+            s.temp = t
+            s.swapped = !s.swapped
+        }
+    }
+    fn remove(_path: str) fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)?; s.temp.clear() } }
+    fn sync(_dir: str) fails { Problem } {
+        Shared.with_mutex(m) { mut s => tick(mut s)?; s.stable = s.target.clone(); s.flushed = s.temp.clone() }
+    }
+    fn read(path: str, _follow: bool, _limit: u64) -> File fails { Problem } {
+        Shared.with_mutex(m) { mut s =>
+            tick(mut s)?
+            if path == "/doc" {
+                simulated(s.target, if s.swapped { 2 } else { 1 })
+            } else {
+                simulated(s.temp, if s.swapped { 1 } else { 2 })
+            }
+        }
+    }
+}
+
+test "a fault or a writer at every operation of a replacement" {
+    let d = text.Document.open([98], text.Options {})?
+    defer d.close()
+    let shot = d.snapshot()
+    defer shot.close()
+    let base = simulated([97], 1)
+    for fault in 0u64..5 {
+        for at in 1u64..17 {
+            let m = Shared.new_mutex(Medium { at, fault })
+            provide { Sim(m) } { let _ = try save(base, shot) }
+            defer Shared.release_mutex(move m)
+            Shared.with_mutex(m) { mut s =>
+            assert s.target == [97] || s.target == [98] || s.target == [120]
+            if fault == 3 && s.step >= at { assert s.target == [120] || s.temp == [120] }
+            }
+        }
+    }
+}
+
+priv fn interrupted(shot: text.Snapshot, r: Record) needs { Disk } fails { Problem } {
+    let j = begin("/logs", "/doc", shot)?
+    defer j.close()?
+    j.append([r.clone()])?
+    let _ = j.flush()?
+}
+
+test "a crash, partial write, IO error or full disk at each journal operation" {
+    let d = text.Document.open([97], text.Options {})?
+    defer d.close()
+    let shot = d.snapshot()
+    defer shot.close()
+    let change = d.replace(1, 1, "b")?
+    let r = record(d, change)?
+    for fault in [0u64, 1, 2, 4] {
+        for at in 1u64..9 {
+            let m = Shared.new_mutex(Medium { at, fault })
+            defer Shared.release_mutex(move m)
+            provide { Sim(m) } {
+                let result = try interrupted(shot, r)
+                if at <= 8 { assert result is .Err(_) }
+                if at > 5 {
+                    let draft = recover("/logs/draft-10.smd")?
+                    defer draft.close()?
+                    let bytes = draft.doc.text().bytes(0, 10)
+                    if at == 6 || (at == 7 && fault == 2) { assert bytes == [97] }
+                    else { assert bytes == [97, 98] }
+                }
+            }
+        }
+    }
+}

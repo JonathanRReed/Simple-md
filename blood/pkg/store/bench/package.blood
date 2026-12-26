@@ -1,0 +1,13 @@
+Package {
+    name: "store-bench"
+    entry: "storebench.main"
+    caps: [.Env, .Fs, .Stdio, .Scheduler, .Clock, .Process]
+    deps: [
+        Dep { name: "store", source: .Path { path: ".." }, allow_ffi: true }
+        Dep { name: "text", source: .Path { path: "../../text" } }
+    ]
+    ffi: Ffi {
+        symbols: ["proof_*"]
+        macos: Link { c_sources: ["native/parent.c"] }
+    }
+}
