@@ -30,6 +30,8 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
         return d }
     if d.kind=="quadrantChart" { quadrant(mut d,a,st,m)
         return d }
+    if d.kind=="xychart" || d.kind=="xychart-beta" { xy(mut d,a,st,m)
+        return d }
     if d.kind=="gantt" { gantt(mut d,a,st,m)
         return d }
     if d.kind=="erDiagram" || d.kind=="classDiagram" || d.kind=="classDiagram-v2" {

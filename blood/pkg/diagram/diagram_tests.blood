@@ -65,3 +65,8 @@ test "diagram.quadrant" {
     assert(d.error.is_empty() && d.items[0].values[1]==1.0)
     assert(example("quadrantChart\nA: [2, 0]").line==2)
 }
+
+test "diagram.xy" {
+    let d = example("xychart-beta\nx-axis [A,B]\nbar [-1, 0]\nline [1, 2]")
+    assert(d.error.is_empty() && d.items.len()==2 && d.items[0].values[0]== -1.0)
+}
