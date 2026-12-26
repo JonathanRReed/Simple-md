@@ -95,3 +95,14 @@ the same command gave 8,416 and 10,750 for Markdown, 8,333 and
 10,458 for MDX. The range scores repeated unchanged. This is a paired
 comparison of the two modes on prose. It excludes layout, input,
 journal and display costs and does not establish parity on complex JSX.
+
+## Duplicate content
+
+The split used repository paths. Ten held paths repeat other held
+content and one repeats a development file. After both sets have been
+fetched, run `MDX_UNIQUE=1 pkg/markdown/mdx_compare held` to exclude
+them by SHA-256. At load 22.12, 17.85, 13.96, one pass of the judge
+over the final probe output matched 271 of 277 distinct unseen files
+on ranges and 270 on ranges plus syntax. It matched 2,020 of 2,026
+reference spans and emitted 2,020. These documents share repositories,
+templates and translations. They are not 277 independent grammars.

@@ -1,9 +1,24 @@
 // Compare byte offsets, converting the old parser's UTF-16 offsets once per file.
-import {readFileSync} from 'node:fs'
+import {readFileSync, readdirSync} from 'node:fs'
+import {createHash} from 'node:crypto'
+import {dirname, join} from 'node:path'
 const {findMdxRanges} = await import(process.env.HOME+'/.t3/projects/simple-md-blood/old-app/src/shared/mdx-ranges.ts')
 const scores = {}
+const digest = data => createHash('sha256').update(data).digest('hex')
+const seen = new Set()
+if(process.env.MDX_UNIQUE) {
+    const folder = dirname(process.argv[2])
+    for(const name of readdirSync(folder)) {
+        if(/^dev-\d+\.mdx$/.test(name)) seen.add(digest(readFileSync(join(folder,name))))
+    }
+}
 for (const path of process.argv.slice(2)) {
     const text = readFileSync(path,'utf8')
+    if(process.env.MDX_UNIQUE && path.includes('/held-')) {
+        const key = digest(text)
+        if(seen.has(key)) continue
+        seen.add(key)
+    }
     const ref = findMdxRanges(text)
     const actual = JSON.parse(readFileSync(path+'.json','utf8'))
     const offsets = [0]
