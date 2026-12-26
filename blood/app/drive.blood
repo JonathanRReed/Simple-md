@@ -95,10 +95,14 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             while y<p.room() {
                 let x: f32 = 2.0
                 while x<p.column() {
-                    if p.page.under(x,y) is .Press { what:action } && action is .Sort { col } && col.index==n.to_u64() {
-                        at.x = x
-                        at.y = y+p.down()
-                        return true
+                    if p.page.under(x,y) is .Press { what:action } {
+                        if action is .Sort { col } {
+                            if col.index==n.to_u64() {
+                                at.x = x
+                                at.y = y+p.down()
+                                return true
+                            }
+                        }
                     }
                     x+=4.0
                 }

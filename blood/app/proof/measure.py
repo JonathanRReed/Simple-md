@@ -57,8 +57,9 @@ with candidate(mirror) as stage:
     for size in [5,50]:
         para = b"## A heading\n\n" + b"The cabin stood at the far side of the lake. "*10 + b"\n\n"
         (stage/f"{size}.md").write_bytes((para*(size*1000000//len(para)+1))[:size*1000000])
+    cold_runs = int(os.environ.get("READER_STARTS", "3"))
     for mode,src in [("cold",root/"spikes/page/sample.md"),("scroll",stage/"5.md"),("large",stage/"50.md")]:
-        for i in range(3):
+        for i in range(cold_runs if mode=="cold" else 3):
             (stage/"steps").write_text(f"{mode} {src}")
             result = subprocess.run([exe,"--window-drive",stage/"steps"],env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(stage/f"{mode}{i}")),capture_output=True,text=True,timeout=5)
             log = result.stderr
