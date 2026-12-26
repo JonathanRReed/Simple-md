@@ -2184,7 +2184,7 @@ static void notify_fullscreen_transition_failed(uint64_t handle, NSWindow *windo
             s->left_drag_sibling = nil;
             s->pointer_on_sibling = false;
             UiMetalView *view = (UiMetalView *)s->metal_view;
-            [view editorBlur];
+            if ([view isKindOfClass:UiMetalView.class]) [view editorBlur];
             win = s->window;
             resync = s->tabbed || g_close_menu_tabbed || g_close_menu_desired;
             inbox_push(s, (HostEvent){ .kind = UI_EV_BLUR, .t_ns = shell_now_ns(s) });
@@ -3152,7 +3152,7 @@ static uint64_t blood_ui_poll_impl(
                     tl_live_poll.in_appkit_send = false;
                 } else {
                     uint64_t ts = shell_now_ns(dst);
-                    bool editor_turn = [(UiMetalView *)dst->metal_view editorBox] != 0;
+                    bool editor_turn = [dst->metal_view isKindOfClass:UiMetalView.class] && [(UiMetalView *)dst->metal_view editorBox] != 0;
                     double inv_ui = (dst->ui_scale > 0.0f) ? (1.0 / (double)dst->ui_scale) : 1.0;
                     bool has_sibling = shell_has_sibling_above_metal(dst);
                     bool overlay_active = dst->overlay_metal_view && !dst->overlay_metal_view.isHidden;
@@ -3211,7 +3211,7 @@ static uint64_t blood_ui_poll_impl(
                         dst->control_click = (e.modifierFlags & NSEventModifierFlagControl) != 0;
                         NSView *hit_v = (overlay_active || has_sibling) ? shell_hit_view(dst, e.locationInWindow) : nil;
                         bool over_overlay = overlay_active && hit_v == dst->overlay_metal_view;
-                        if (over_overlay || (dst->control_click && !hosted_sibling_for_view(dst, hit_v))) {
+                        if (over_overlay || (dst->control_click && shell_hit_view(dst, e.locationInWindow) == dst->metal_view)) {
                             dst->left_drag_owner = 1u;
                             dst->left_drag_sibling = nil;
                             dst->pointer_on_sibling = false;

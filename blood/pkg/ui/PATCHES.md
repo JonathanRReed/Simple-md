@@ -31,3 +31,7 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
   splices changed ranges, handles composition and retains rejected requests.
   Take and return the box on the main thread, outside AppKit calls. Drain
   before external edits. Stock fields keep their existing event ABI.
+* Preserve the original selection separately from the marked replacement
+  when an external Delta moves both. Keep unaffected clause runs on partial
+  updates and refuse split selections. Only a fresh substring read clears
+  the stale flag before an explicit replacement.

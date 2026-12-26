@@ -22,7 +22,7 @@
     return at < self.buffer.length ? [self.buffer rangeOfComposedCharacterSequenceAtIndex:at] : NSMakeRange(at, 0);
 }
 - (NSInteger)accessibilityLineForIndex:(NSInteger)index {
-    if (index < 0 || (NSUInteger)index > self.buffer.length) return NSNotFound;
+    if (!self.editorBox || index < 0 || (NSUInteger)index > self.buffer.length) return NSNotFound;
     return query(self, 16, NSMakeRange(index, 0), NULL);
 }
 - (NSRange)accessibilityRangeForLine:(NSInteger)line {

@@ -45,9 +45,9 @@ pub struct MacClient {
     pub clauses: Vec<MacClause> = []
     pub pending: Vec<MacChange> = []
     pub rows: Vec<MacRow> = []
-    original: MacRange = MacRange {}
+    pub original: MacRange = MacRange {}
     saved: str = ""
-    before: MacRange = MacRange {}
+    pub before: MacRange = MacRange {}
     stale: bool = false
 }
 
@@ -69,7 +69,7 @@ pub fn MacClient.close(host: u64, id: u64) needs { ui.MacTextHost } {
 pub fn MacClient.take(id: u64) -> MacClient { std.hot.box_take<MacClient>(id) }
 pub fn MacClient.put(id: u64, move c: MacClient) { std.hot.box_put<MacClient>(id, move c) }
 
-fn mac_slice(host: u64, r: MacRange) -> str needs { ui.MacTextHost } {
+pub fn mac_slice(host: u64, r: MacRange) -> str needs { ui.MacTextHost } {
     let bytes = Vec.filled<u8>(r.len * 3, 0)
     let buf = bytes.items.slice_mut(0, bytes.len())
     let n = MacTextHost.read(host, r.at, r.len, mut buf)
@@ -102,7 +102,7 @@ pub fn MacClient.external(mut c: MacClient, r: MacRange, value: str, selection: 
     if !c.pending.is_empty() { return false }
     let display = r
     if c.mark.at != MAC_NONE {
-        if r.at >= c.original.at + c.original.len {
+        if r.at > c.original.at && r.at >= c.original.at + c.original.len {
             display.at = r.at - c.original.len + c.mark.len
         } else if r.at + r.len > c.original.at { return false }
     }
@@ -117,6 +117,17 @@ pub fn MacClient.external(mut c: MacClient, r: MacRange, value: str, selection: 
     true
 }
 
+fn mac_stop(value: str, target: u64) -> bool {
+    let at = 0u64
+    let n = 0u64
+    while at < value.len() && n < target {
+        let (cp, size) = ui.utf8_scalar(value, at, value.len())
+        n += if cp > 65535 { 2 } else { 1 }
+        at += size
+    }
+    n == target && !(at > 0 && at < value.len() && value.byte(at-1) == 13 && value.byte(at) == 10)
+}
+
 fn mac_edit(mut c: MacClient, op: u64, request: MacRange, sel: MacRange, units: u64, value: str, attrs: [u64])
     -> bool needs { ui.MacTextHost } {
     if op == 3 || (op == 2 && value.is_empty()) { finish_mark(mut c, true); return true }
@@ -129,7 +140,7 @@ fn mac_edit(mut c: MacClient, op: u64, request: MacRange, sel: MacRange, units: 
         c.selection = r
         return true
     }
-    if op == 2 && (sel.at > units || sel.len > units - sel.at) { return false }
+    if op == 2 && (sel.at > units || sel.len > units - sel.at || !mac_stop(value, sel.at) || !mac_stop(value, sel.at + sel.len)) { return false }
     let inside = marked && r.at >= c.mark.at && r.at + r.len <= c.mark.at + c.mark.len
     if marked && !inside { finish_mark(mut c, false) }
     if op == 2 && !inside {
@@ -146,7 +157,22 @@ fn mac_edit(mut c: MacClient, op: u64, request: MacRange, sel: MacRange, units: 
     } else {
         if !inside { c.mark = MacRange { at: r.at, len: units } }
         c.selection = MacRange { at: r.at + sel.at, len: sel.len }
-        c.clauses.clear()
+        let kept: Vec<MacClause> = []
+        if inside {
+            let lo = r.at - c.mark.at
+            let hi = lo + r.len
+            for part in c.clauses {
+                let end = part.range.at + part.range.len
+                if part.range.at < lo {
+                    kept.push(MacClause { range: MacRange { at: part.range.at, len: std.num.min(end, lo) - part.range.at }, ..part })
+                }
+                if end > hi {
+                    let start = std.num.max(part.range.at, hi)
+                    kept.push(MacClause { range: MacRange { at: start - r.len + units, len: end-start }, ..part })
+                }
+            }
+        }
+        c.clauses = move kept
         for i in 0..(attrs.len / 4) {
             let j = i * 4
             c.clauses.push(MacClause { range: MacRange { at: r.at - c.mark.at + attrs[j], len: attrs[j+1] },
@@ -213,7 +239,7 @@ pub fn mac_request(id: u64, op: u64, at: u64, len: u64, start: u64, size: u64, u
         let r = MacRange { at, len }
         if mac_edit(mut c, op, r, MacRange { at: start, len: size }, units, value, attrs) { result = 1 }
         else { c.pending.push(MacChange { range: r, value: move value, refused: true }) }
-    } else if op == 6 { result = c.selection.at; c.stale = false }
+    } else if op == 6 { result = c.selection.at }
     else if op == 7 { result = c.selection.len }
     else if op == 8 { result = c.mark.at }
     else if op == 14 { result = c.mark.len }
