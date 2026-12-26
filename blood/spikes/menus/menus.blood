@@ -59,6 +59,7 @@ priv fn context(e: Event, node: i32) needs { Native } {
 
 priv enum Msg { Wake, Tick, Action { e: Event }, Edit { win: i32, text: str } }
 priv struct State {
+    measure: bool = false
     fd: i32 = -1
     ready: bool = false
     ticks: i32 = 0
@@ -75,7 +76,7 @@ priv struct State {
 
 priv fn shell(s: State, mut sh: ui.app.Shell<i32, Msg>) {
     sh.window(1, "SimpleMD Blood", 480.0, 340.0)
-    sh.window(2, "Day two", 480.0, 340.0)
+    if !s.measure { sh.window(2, "Day two", 480.0, 340.0) }
     if s.fd >= 0 { sh.fd(s.fd, .Wake) }
     if s.timing { sh.every("clock", std.time.millis(20), .Tick) }
 }
@@ -225,21 +226,22 @@ priv fn sync_bar(s: State) needs { Native } {
     bar(if Native.key() == 1 { s.locked1 } else { s.locked2 }, s.recent, s.wrap)
 }
 
-priv fn live(testing: bool) -> u8 needs { ui.WindowHost, Native } {
-    let s = State { fd: Native.start(c"SimpleMD Blood") }
+priv fn live(testing: bool, measure: bool) -> u8 needs { ui.WindowHost, Native } {
+    let s = State { measure, fd: Native.start(c"SimpleMD Blood") }
     if s.fd < 0 { return 2 }
     defer Native.stop()
     let r = ui.app.Runner.open<i32, Msg>()
     defer r.close()
     if testing { Native.drive(-2) }
     r.wake_now()
-    if !r.next(mut s, shell, draw, update) || r.open_count() != 2 { return 2 }
+    if !r.next(mut s, shell, draw, update) || r.open_count() != (if measure { 1u64 } else { 2u64 }) { return 2 }
     Native.attach(r.window_handle(1), r.window_handle(2), if testing { 1 } else { 0 })
     sync_bar(s)
     if testing {
         assert r.with_window(2, |mut sh| { edit_test(sh) })
         Native.drive(0)
     }
+    if measure { Native.drive(-3) }
     let focus = Native.key()
     let turns: i32 = 0
     let draws: i32 = 0
@@ -256,6 +258,7 @@ priv fn live(testing: bool) -> u8 needs { ui.WindowHost, Native } {
         s.ready = false
         let e = Native.take()
         if e.win == 0 { continue }
+        if measure && e.tag == -1 { return 0 }
         if e.tag == 0 {
             let node = target(mut r, e.win, e.x, e.y)
             if node >= 0 {
@@ -266,11 +269,15 @@ priv fn live(testing: bool) -> u8 needs { ui.WindowHost, Native } {
             continue
         }
         let sent = r.send(mut s, e.win, .Action { e }, |mut state, move msg, mut cmds| {
-            if testing { Native.report(e, state.ticks) }
+            if testing || measure { Native.report(e, state.ticks) }
             update(mut state, move msg, mut cmds)
         })
         if !sent { continue }
         sync_bar(s)
+        if measure {
+            assert e.win == 1 && e.tag == 10
+            Native.drive(if s.count < 100 { -3 } else { -4 })
+        }
         if testing {
             if s.count == 1 { dbg("turns through first action=$turns") }
             let tags: [i32; 7] = [14, 10, 30, 51, 52, 54, 53]
@@ -287,7 +294,7 @@ priv fn live(testing: bool) -> u8 needs { ui.WindowHost, Native } {
             Native.drive(s.count)
         }
     }
-    if testing { 3 } else { 0 }
+    if testing || measure { 3 } else { 0 }
 }
 
 pub fn main() -> u8 {
@@ -298,6 +305,6 @@ pub fn main() -> u8 {
             picture(.Retina2x, 2)
             return 0
         }
-        live(args.len() > 0 && args[0] == "--test")
+        live(args.len() > 0 && args[0] == "--test", args.len() > 0 && args[0] == "--measure")
     }
 }

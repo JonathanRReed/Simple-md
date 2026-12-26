@@ -188,6 +188,28 @@ static void snapshot(const char *name) {
     fclose(out);
 }
 
+#include <mach/mach.h>
+static task_power_info_data_t power(void) {
+    task_power_info_data_t info;
+    mach_msg_type_number_t n = TASK_POWER_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_POWER_INFO, (task_info_t)&info, &n) != KERN_SUCCESS) exit(10);
+    return info;
+}
+
+static void idleSample(void) {
+    task_power_info_data_t before = power();
+    clock_t cpu = clock();
+    uint64_t start = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60*NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        double span = (clock_gettime_nsec_np(CLOCK_MONOTONIC)-start)/1e9;
+        task_power_info_data_t after = power();
+        fprintf(stderr, "single idle %.3f s cpu %.4f%% interrupt_wakes=%llu platform_idle_wakes=%llu\n",
+            span, 100.0*(clock()-cpu)/CLOCKS_PER_SEC/span, after.task_interrupt_wakeups-before.task_interrupt_wakeups,
+            after.task_platform_idle_wakeups-before.task_platform_idle_wakeups);
+        sendEventToBlood((MenuEvent){.win=1, .tag=-1});
+    });
+}
+
 void sm_menu_drive(int32_t step) {
     @autoreleasepool {
         NSMenu *bar = NSApp.mainMenu;
@@ -195,6 +217,15 @@ void sm_menu_drive(int32_t step) {
         NSMenu *recent = [file itemWithTitle:@"Open Recent"].submenu;
         NSMenu *view = [bar itemWithTitle:@"View"].submenu;
         switch (step) {
+        case -4:
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ idleSample(); });
+            break;
+        case -3: {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                choose(file, @"Open…");
+            });
+            break;
+        }
         case -2:
             [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationWillFinishLaunchingNotification
                 object:nil queue:nil usingBlock:^(NSNotification *note) {
