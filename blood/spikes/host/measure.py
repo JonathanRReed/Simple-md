@@ -22,10 +22,14 @@ def run(app, **flags):
             for line in p.stdout:
                 print(line, end="", file=log)
                 if line.startswith("mem ready "):
-                    for tool in ["footprint", "vmmap -summary", "heap"]:
+                    for tool in [flags["INSPECT"]]:
                         name = app + ("-head" if "HEADLESS" in flags else "-live") + "." + tool.split()[0]
                         with (out/name).open("w") as f:
-                            result = sp.run([*tool.split(),str(p.pid)], stdout=f, stderr=sp.STDOUT, timeout=2)
+                            try:
+                                result = sp.run([*tool.split(),str(p.pid)], stdout=f, stderr=sp.STDOUT, timeout=3)
+                            except sp.TimeoutExpired:
+                                print("inspect", name, "timeout", file=log)
+                                break
                             print("inspect", name, result.returncode, file=log)
                     break
         data = p.communicate("\n", timeout=6)[0]
@@ -37,17 +41,18 @@ def run(app, **flags):
             p.wait()
 
 load()
-apps = ["probe", "floor"] if len(sys.argv)<3 else sys.argv[2:]
-for args in ([], ["3"]):
+apps = ["base", "probe", "floor"] if len(sys.argv)<3 else sys.argv[2:]
+for args in ([], ["3"], ["3","blit"]):
     print("queue", *args, file=log)
     sp.run(["build/cost", *args], stdout=log, check=True)
 for app in apps:
     for extra in [dict(HEADLESS=1),{}]:
         for i in range(3):
-            run(app, MEM=1, **extra, **({"INSPECT":1} if i==0 else {}))
+            run(app, MEM=1, **extra, INSPECT=["footprint","vmmap -summary","heap"][i])
     run(app, IDLE=1)
     if app != "floor":
         run(app, IDLE=1,TWO=1)
+        run(app, TWO=1,KEYS=3)
 load()
 for i in range(20):
     for app in apps[::1 if i%2==0 else -1]:
@@ -56,7 +61,7 @@ load()
 for app in apps:
     for bits in itertools.product([False,True], repeat=3):
         extra = {k:1 for k,b in zip(["DOUBLE","WAIT","HOLD"],bits) if b}
-        if app == "floor" and extra: continue
+        if app != "base" and extra: continue
         if os.getenv("SHORT") and extra: continue
         for _ in range(2):
             run(app, KEYS=100, **extra)

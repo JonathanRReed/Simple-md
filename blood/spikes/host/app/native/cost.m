@@ -27,7 +27,16 @@ int main(int argc, char **argv) {
         p.colorAttachments[0].storeAction = MTLStoreActionStore;
         mark("texture");
         id<MTLCommandBuffer> cb = [q commandBuffer];
-        [[cb renderCommandEncoderWithDescriptor:p] endEncoding];
+        if (argc > 2) {
+            id<MTLBuffer> pixels = [dev newBufferWithLength:1520*2000*4 options:MTLResourceStorageModeShared];
+            id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+            [blit copyFromBuffer:pixels sourceOffset:0 sourceBytesPerRow:6080 sourceBytesPerImage:12160000
+                sourceSize:MTLSizeMake(1520,2000,1) toTexture:p.colorAttachments[0].texture
+                destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
+            [blit endEncoding];
+        } else {
+            [[cb renderCommandEncoderWithDescriptor:p] endEncoding];
+        }
         mark("encoded");
         [cb commit];
         [cb waitUntilCompleted];

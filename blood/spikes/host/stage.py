@@ -6,6 +6,12 @@ root = Path("build/work")
 if root.exists():
     shutil.rmtree(root)
 shutil.copytree("../../pkg/ui", root/"pkg/ui")
+import os
+if os.getenv("BASE"):
+    import subprocess
+    for name in ("runner", "runner_internal_tests"):
+        path = f"pkg/ui/app/{name}.blood"
+        (root/path).write_bytes(subprocess.check_output(["git","show",f"f4ad0b2:blood/{path}"]))
 shutil.copytree("app", root/"app")
 (root/"workspace.blood").write_text('Workspace { members: ["pkg/**", "app"] }\n')
 for name in ("shell", "metal"):

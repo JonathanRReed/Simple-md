@@ -3,7 +3,7 @@
 #import <sys/resource.h>
 
 static double init, entry, start[6], elapsed[6], keyTime, previousTick;
-static int turns, sent, shown, ticks, full, keys;
+static int retry, turns, sent, shown, ticks, full, keys;
 static bool first = true, hold, waitTick;
 static CADisplayLink *pulseLink;
 static NSEvent *pending;
@@ -86,14 +86,17 @@ void probe_turn(void) {
 }
 @end
 
+static NSEvent *home(double stamp) {
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+        modifierFlags:0 timestamp:stamp windowNumber:window.windowNumber context:nil
+        characters:@"\uf729" charactersIgnoringModifiers:@"\uf729" isARepeat:NO keyCode:115];
+}
 static void nextKey(void) {
     // Vary arrival phase even on a fixed refresh display.
     after(.001 + ((sent * 7919 + 1877) % 10427) / 1e6, ^{
         sent++;
         keyTime = CACurrentMediaTime();
-        NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
-            modifierFlags:0 timestamp:keyTime windowNumber:window.windowNumber context:nil
-            characters:@"\uf729" charactersIgnoringModifiers:@"\uf729" isARepeat:NO keyCode:115];
+        NSEvent *e = home(keyTime);
         if (waitTick) { pending = e; pulseLink.paused = NO; }
         else [NSApp postEvent:e atStart:NO];
     });
@@ -101,15 +104,28 @@ static void nextKey(void) {
 
 static void presented(double t, int seq, double key) {
     if (first) {
+        window = NSApp.keyWindow ?: NSApp.orderedWindows.firstObject;
+        if (getenv("TWO") && keys) {
+            window = nil;
+            for (NSWindow *w in NSApp.windows) if ([w.title isEqual:@"Second"]) window = w;
+            if (!window) exit(8);
+        }
+        // A layer submitted while hidden can be discarded. Ask for a fresh
+        // line via the normal event path. Exclude the retry from the key run.
+        if (t <= 0 && !getenv("MEM") && !getenv("IDLE")) {
+            if (++retry > 4) exit(6);
+            printf("discard %d\n", retry);
+            [NSApp postEvent:home(CACurrentMediaTime()) atStart:NO];
+            return;
+        }
         first = false;
         double origin = atof(getenv("START") ?: "0");
-        printf("start %.4f %.4f %.4f", (t-origin)*1000, (init-origin)*1000, (entry-init)*1000);
+        printf(t > 0 ? "start %.4f %.4f %.4f" : "hidden %.4f %.4f %.4f", (t-origin)*1000, (init-origin)*1000, (entry-init)*1000);
         for (int i=0;i<6;i++) printf(" %.4f", elapsed[i]*1000);
         printf("\n");
         if (getenv("MEM")) { after(.15, ^{ sample(); }); return; }
         if (getenv("IDLE")) return;
         if (!keys) exit(t > 0 ? 0 : 5);
-        window = NSApp.keyWindow ?: NSApp.orderedWindows.firstObject;
         printf("display %ld\n", (long)window.screen.maximumFramesPerSecond);
         if (waitTick || hold) {
             pulseLink = [window displayLinkWithTarget:[Pulse new] selector:@selector(tick:)];
@@ -132,7 +148,7 @@ static void presented(double t, int seq, double key) {
 void probe_frame(id<CAMetalDrawable> d, int letter) {
     if (letter != 'A' && letter != 'B') return;
     int seq = sent;
-    if (letter != 'A'+(seq & 1)) return;
+    if (letter != 'A'+((seq+retry) & 1)) return;
     double key = keyTime;
     [d addPresentedHandler:^(id<MTLDrawable> frame) {
         double t = frame.presentedTime;
