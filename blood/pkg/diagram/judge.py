@@ -129,10 +129,10 @@ def run(split):
             found=drawing()
         except (ValueError,KeyError,TypeError,ET.ParseError,IndexError,OverflowError) as err:
             found={'unverified':1}
-            if split!='fresh':print(p,name,err)
+            if split not in ('fresh','trial'):print(p,name,err)
         faults[name].update(found)
         totals[k][name+' clean']+=not found
-        if split!='fresh':details.append([p,k,name,found])
+        if split not in ('fresh','trial'):details.append([p,k,name,found])
     before=collections.Counter()
     with open('.run/'+split+'.tsv','w') as out:
         for p,(source,j,k) in cases.items():
@@ -141,8 +141,8 @@ def run(split):
             kind=m.get('type',n['kind'])
             kind=k or {'graph':'flowchart','gitGraph':'git','quadrantChart':'quadrant','xychart':'xy','sequenceDiagram':'sequence','classDiagram':'class','erDiagram':'er','stateDiagram-v2':'state'}.get(kind,kind)
             totals[kind]['cases']+=1
-            score(p,kind,'Blood',None if n['error'] else lambda:geometry.native(n))
-            score(p,kind,'Pele',None if 'error' in m else lambda:geometry.pele(oldsvg(p)))
+            score(p,kind,'Blood',None if n['error'] else lambda:geometry.native(n,m))
+            score(p,kind,'Pele',None if 'error' in m else lambda:geometry.pele(oldsvg(p),m))
             try:
                 reason=compare(m,n,p)
                 if split=='work' and compare(m,n,p,False)=='same':before[kind]+=1

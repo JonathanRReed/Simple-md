@@ -49,6 +49,9 @@ class Picture:
         self.nodes = {}
         self.labels = []
         self.frames = {}
+        self.groups = {}
+        self.names = {}
+        self.tips = []
         self.edges = defaultdict(list)
         self.faults = Counter()
 
@@ -65,18 +68,58 @@ class Picture:
         else:
             parts.append(points)
 
+    def membership(self, model):
+        # Use the independent parser's declarations, never layout ranks or ports.
+        if model.get('type') != 'flowchart':
+            return
+        members = {g['id']:set(g['nodes']) for g in model['subgraphs']}
+        for key,children in members.items():
+            frame = self.groups.get(key)
+            if frame is None:
+                self.faults['missing frame'] += 1
+                continue
+            expected = children.copy()
+            pending = list(children)
+            while pending:
+                more = members.get(pending.pop(),set()) - expected
+                expected.update(more)
+                pending.extend(more)
+            actual = {self.names[i] for i,node in self.nodes.items()
+                      if i in self.names and frame.buffer(.5).covers(node)}
+            if actual != expected.intersection(model['nodes'].keys() - members.keys()):
+                self.faults['wrong members'] += 1
+
     def inspect(self):
         nodes = list(self.nodes.values())
+        for frame in self.groups.values():
+            self.check_bounds(frame)
+            for node in nodes:
+                if frame.intersects(node) and not frame.buffer(.5).covers(node):
+                    self.faults['split member'] += 1
+        for a,b in pairs(list(self.groups.values())):
+            if a.overlaps(b) and a.intersection(b).area > .5:
+                self.faults['crossed frames'] += 1
         for shape in nodes:
             self.check_bounds(shape)
         for a,b in pairs(nodes):
             if a.intersection(b).area > .5:
                 self.faults['node overlap'] += 1
         labels = [shape for shape,owner in self.labels]
+        for tip in self.tips:
+            self.check_bounds(tip)
+            if any(label.contains(tip) for label in labels):
+                self.faults['covered tip'] += 1
+        for a,b in pairs([tip.buffer(1) for tip in self.tips]):
+            if a.intersection(b).area > .01:
+                self.faults['stacked tips'] += 1
         for a,b in pairs(labels):
             if a.intersection(b).area > 1:
                 self.faults['label overlap'] += 1
+        node_tree = STRtree(nodes)
         for shape,owner in self.labels:
+            for j in node_tree.query(shape, predicate='intersects'):
+                if self.nodes.get(owner) is not nodes[j] and shape.intersection(nodes[j]).area > 1:
+                    self.faults['foreign label'] += 1
             self.check_bounds(shape)
             frame = self.frames.get(owner,self.nodes.get(owner))
             if frame is not None and not frame.buffer(.5).covers(shape):
@@ -177,11 +220,15 @@ def sequence(pic, n):
                 pic.faults['activation endpoint'] += 1
 
 
-def native(n):
+def native(n, model=None):
     pic = Picture(rect(0,0,*n['size']))
     for i,(r,shape) in enumerate(zip(n['nodes'],n['shapes'])):
         pic.nodes[i] = outline(r,shape.split('.')[-1])
     targets = list(pic.nodes.values()) + [rect(*r) for r in n['groups']]
+    pic.groups = dict(zip(n['clusters'], (rect(*r) for r in n['groups'])))
+    pic.names = dict(enumerate(i['id'] for i in n['items'] if i['role']=='node'))
+    pic.membership(model or {})
+    pic.tips = [Point(x,y) for x,y,i in n['heads']]
     for x,y,i in n['heads']:
         if [x,y] not in n['tips'] or targets[int(i)].boundary.distance(Point(x,y)) > .5:
             pic.faults['detached head'] += 1
@@ -245,6 +292,8 @@ def native(n):
     return pic.inspect()
 
 
-def pele(svg):
+def pele(svg, model=None):
     from svg_geometry import read
-    return read(svg).inspect()
+    pic = read(svg)
+    pic.membership(model or {})
+    return pic.inspect()
