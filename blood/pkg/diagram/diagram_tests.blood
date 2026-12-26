@@ -43,3 +43,8 @@ test "diagram.pie" {
     let d = example("pie showData\n\"A\" : 2.5\n\"B\" : 1")
     assert(d.error.is_empty() && d.items[0].values[0]==2.5)
 }
+
+test "diagram.git" {
+    let d = example("gitGraph\ncommit\nbranch next\ncommit\ncheckout main\ncommit\nmerge next")
+    assert(d.error.is_empty() && d.scene.edges.len()==4)
+}
