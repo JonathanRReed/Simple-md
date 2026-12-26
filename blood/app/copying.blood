@@ -43,3 +43,73 @@ fn Pane.publish_copy(mut p: Pane,mut o: Office,tag: i32,plain: str,article: str)
     }
     o.copied=plain.clone()
 }
+
+priv fn pasted_inline(s: page.Shown,from: u32,to: u32) -> str {
+    let out=""
+    let a=from
+    while a<to {
+        let look=s.look_at(a)
+        let b=std.num.min(to,look.to)
+        if b<=a { break }
+        let words=std.text.from_utf8_lossy(s.text.view_of()[a.to_u64()..b.to_u64()])
+        if look.bits & (page.KBD|page.CODE)!=0 && !words.contains("`") { words="`$words`" }
+        else {
+            words=words.replace("\\","\\\\").replace("*","\\*").replace("[","\\[").replace("<","&lt;")
+            if look.bits & page.BOLD!=0 { words="**$words**" }
+            if look.bits & page.ITALIC!=0 { words="*$words*" }
+            if look.bits & page.STRIKE!=0 { words="~~$words~~" }
+        }
+        if look.link>0 && look.link.to_u64()<=s.links.len() {
+            let link=s.links[look.link.to_u64()-1].url.clone()
+            if external_link(link) && !link.contains("\n") && !link.contains("\r") {
+                let safe=link.replace(" ","%20").replace(")","%29").replace("(","%28").replace("\\","%5C")
+                words="[$words]($safe)"
+            }
+        }
+        out.push(words)
+        a=b
+    }
+    out
+}
+
+fn paste_as_markdown(html: str,plain: str) -> str {
+    if html=="" { return if plain.contains("\t") { session.paste_table("",plain) } else { "" } }
+    if html.contains("<article>") && html.starts_with("<meta charset=\"utf-8\"><article>") && plain!="" { return plain.clone() }
+    let shown=page.clipboard_html(html)
+    let out=""
+    let list=false
+    for piece in shown.pieces {
+        if out!="" { out.push(if list && piece.mark!="" { "\n" } else { "\n\n" }) }
+        list=piece.mark!=""
+        if list {
+            for _ in 1..piece.indent { out.push("  ") }
+            out.push(if piece.mark=="•" { "- " } else { "${piece.mark} " })
+        }
+        match piece.part {
+            .Heading { level } => { for _ in 0..level { out.push("#") }; out.push(" ") }
+            .Code { .. } => {
+                let body=shown.plain(piece.from,piece.to)
+                let fence="```"
+                while body.contains(fence) && fence.len()<32 { fence.push("`") }
+                out.push("$fence\n$body\n$fence")
+                continue
+            }
+            .Rule => { out.push("---"); continue }
+            .Table { columns,cells,.. } => {
+                if columns<2 { return "" }
+                let n=columns.to_u64()
+                for i in 0..cells.len() {
+                    if i%n==0 { if i>0 { out.push("\n") }; out.push("|") }
+                    let cell=shown.plain(cells[i].from,cells[i].to).trim().replace("|","\\|").replace("\n","<br>")
+                    out.push(" $cell |")
+                    if i+1==n { out.push("\n|"); for _ in 0..n { out.push(" --- |") } }
+                }
+                continue
+            }
+            _ => ()
+        }
+        out.push(pasted_inline(shown,piece.from,piece.to))
+    }
+    if out.contains(page.OBJECT) { return "" }
+    out
+}

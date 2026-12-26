@@ -144,13 +144,13 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
                 let empty: Vec<u8> = []
                 let buf = empty.items.slice_mut(0, 0)
                 let n = ui.WindowHost.clipboard_read(p.host, mut buf)
-                if n == 0 { return }
+                if n > 50_000_000 { return }
                 let data = Vec.filled<u8>(n, 0)
                 let out = data.items.slice_mut(0, n)
                 if ui.WindowHost.clipboard_read(p.host, mut out) != n { return }
                 value = std.text.from_utf8_lossy(out)
             }
-            if tag == PASTE_MARKDOWN {
+            if tag == PASTE_MARKDOWN || !o.headless {
                 let html = ""
                 if !o.headless {
                     let empty: Vec<u8> = []
@@ -162,8 +162,10 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
                         if Mac.table_html(mut out) == n { html = std.text.from_utf8_lossy(out) }
                     }
                 }
-                let table = session.paste_table(html,value)
-                if table != "" { p.commit(mut s,table,.Other,now); return }
+                if html!="" || tag==PASTE_MARKDOWN || (value.contains("\t") && value.contains("\n")) {
+                    let converted=paste_as_markdown(html,value)
+                    if converted!="" { value=converted }
+                }
             }
             if a < b && (value.starts_with("https://") || value.starts_with("http://")) && !value.contains(" ") && !value.contains("\n") {
                 let _ = p.planned(mut s, .Link(value), now)

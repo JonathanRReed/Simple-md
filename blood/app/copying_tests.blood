@@ -1,0 +1,11 @@
+namespace app
+
+test "clipboard HTML uses visible text, safe links, lists and tables" {
+    let html="<html><head><style>hide</style></head><body><h2>Notes</h2><p><b>One</b> and <a href='https://example.com'>two</a></p><script>bad()</script><ul><li>Three</li><li>Four</li></ul></body></html>"
+    let md=paste_as_markdown(html,"")
+    assert md=="## Notes\n\n**One** and [two](https://example.com)\n\n- Three\n- Four"
+    assert paste_as_markdown("<p><a href='javascript:alert(1)'>here</a></p>","")=="here"
+    let table="| A | B |\n| --- | --- |\n| 1 | 2 |"
+    assert paste_as_markdown("<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>","")==table
+    assert paste_as_markdown("","A\tB\n1\t2")==table
+}
