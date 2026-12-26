@@ -35,18 +35,18 @@ fn measure_commands(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>
         let host = d.panes[k].host
         assert(papers[k].content().len()==100000 && d.panes[k].suspended)
         let start = ui.WindowHost.now_ns()
-        Mac.front(host)
+        d.select_tab(k)
         let _ = d.serve(mut papers,jobs)
         let submit = ui.WindowHost.now_ns()
         finished(host)
         let end = ui.WindowHost.now_ns()
-        assert(Mac.key()==host && !d.panes[k].suspended && !d.panes[k].stage.seen.words.is_empty())
+        assert(d.pane_of(0,host)==.Some(k) && Mac.key()==host && !d.panes[k].suspended && !d.panes[k].stage.seen.words.is_empty())
         std.sys.Stdio.eprintln("timing tab ${submit-start} ${end-start}")
         std.hot.box_put<Desk>(id,move d)
     }
     let d = std.hot.box_take<Desk>(id)
     let host = d.panes[2].host
-    Mac.front(host)
+    d.select_tab(2)
     d.command(papers,FIND,host,jobs)
     std.hot.box_put<Desk>(id,move d)
     for i in 0u64..6 {

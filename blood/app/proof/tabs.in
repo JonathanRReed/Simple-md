@@ -5,6 +5,11 @@
             desk.open_file(file,Mac.key(),jobs)
             std.hot.box_put<Desk>(id,move desk)
             settle(id,mut papers,jobs,news,io)
+            let shown = std.hot.box_take<Desk>(id)
+            let active = shown.pane_of(0,host) ?? { assert false; 0 }
+            assert shown.panes[active].path==file && !shown.panes[active].stage.seen.words.is_empty()
+            assert Mac.test_step(host,"shown",file,0.0,0.0)!=0
+            std.hot.box_put<Desk>(id,move shown)
         }
         let desk = std.hot.box_take<Desk>(id)
         assert desk.panes.len()==path.lines().len()
@@ -39,12 +44,14 @@
                 let next = d.panes[k].host
                 assert d.panes[k].suspended
                 let start = ui.WindowHost.now_ns()
-                Mac.front(next)
+                d.select_tab(k)
                 let _ = d.serve(mut papers,jobs)
+                let submit = ui.WindowHost.now_ns()-start
                 finished(next)
                 let elapsed = ui.WindowHost.now_ns()-start
+                assert d.pane_of(0,next)==.Some(k) && Mac.test_step(next,"shown",d.panes[k].path,0.0,0.0)!=0
                 assert Mac.key()==next && !d.panes[k].suspended && !d.panes[k].stage.seen.words.is_empty()
-                std.sys.Stdio.eprintln("switch $elapsed")
+                std.sys.Stdio.eprintln("switch $elapsed $submit")
                 std.hot.box_put<Desk>(id,move d)
                 Mac.pump(0.02)
             }

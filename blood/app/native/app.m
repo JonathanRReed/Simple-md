@@ -560,6 +560,13 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         }
         NSView *v = w.contentView.subviews.firstObject;
         NSString *step = text_of(a, n), *value = text_of(b, m);
+        if ([step isEqual:@"shown"]) {
+            SmTabs *bar = tabsFor(w);
+            SmTab *tab = bar.accessibilityValue;
+            return w==current() && tab && tab.accessibilitySelected && [tab.path isEqual:value] &&
+                (value.length ? [w.representedURL.path isEqual:value] : !w.representedURL) &&
+                w.documentEdited==tab.edited && (bar.hidden==(bar.count<2 || titleStrip(w).hidden));
+        }
         if ([step isEqual:@"nearby-roots"]) {
             NSString *home = @"/Users/Proof";
             for (NSString *name in @[@"/",@"/Users",home,@"/Users/Proof/Library",@"/users/proof/library/Notes"])

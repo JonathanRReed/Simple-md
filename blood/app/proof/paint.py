@@ -69,21 +69,6 @@ def install(root, stage, patch):
         patch(cpu,"        b=acquire_buffer(pool,stride);","        b=acquire_buffer(pool,stride); if (getenv(\"SMD_STAGES\")) sm_mark(37);")
         patch(cpu,"    pool->shown=b;","    if (getenv(\"SMD_STAGES\")) sm_mark(38); pool->shown=b;")
         patch(cpu,"    [CATransaction flush];","    if (getenv(\"SMD_STAGES\")) sm_mark(39); [CATransaction flush];")
-        # Keep the inactive orderBack control separate from AppKit selection.
-        patch("app/native/app.m","            testWindow = w;",'''            NSWindow *old = current();
-            if (getenv("SMD_SELECT_TAB") && old && old!=w && old.tabGroup && old.tabGroup==w.tabGroup) {
-                testWindow=w;
-                w.level=NSNormalWindowLevel-1;
-                w.tabGroup.selectedWindow=w;
-                return;
-            }
-            testWindow = w;''')
-        patch("app/native/app.m","uint64_t sm_key(void) { return host_of(current()); }",r'''uint64_t sm_key(void) {
-    NSWindow *w=current();
-    if (w && w.tabbedWindows.count==10)
-        fprintf(stderr,"selected %d\n",w.tabGroup.selectedWindow==w);
-    return host_of(w);
-}''')
         import tab_pairs
         tabs=tab_pairs.install(tabs).replace("2_200_000_000","1_100_000_000")
     tabs=tabs.replace("0..20u64","0..200u64").replace("0.02)","0.003)").replace("2_200_000_000","300_000_000")
