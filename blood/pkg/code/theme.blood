@@ -37,7 +37,7 @@ pub fn palette(role: Role) -> u8 {
         .Constant | .Number | .Symbol | .Builtin | .Value => 3,
         .Comment => 4,
         .Function | .Type | .Attribute | .Selector => 5,
-        .Parameter | .Heading => 6,
+        .Parameter => 6,
         .Link => 7,
         _ => 0,
     }

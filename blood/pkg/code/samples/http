@@ -1,0 +1,61 @@
+GET /stations HTTP/1.1
+Host: weather.example.org
+Accept: application/json
+User-Agent: station-client/1.0
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-cache
+
+[
+  {
+    "city": "Oslo",
+    "celsius": 14,
+    "online": true
+  },
+  {
+    "city": "Québec",
+    "celsius": -8,
+    "online": false
+  },
+  {
+    "city": "Kyoto",
+    "celsius": 23,
+    "online": true
+  },
+  {
+    "city": "Lima",
+    "celsius": 19,
+    "online": true
+  },
+  {
+    "city": "Dakar",
+    "celsius": 31,
+    "online": false
+  },
+  {
+    "city": "Berlin",
+    "celsius": 12,
+    "online": true
+  },
+  {
+    "city": "Perth",
+    "celsius": 28,
+    "online": true
+  },
+  {
+    "city": "Dublin",
+    "celsius": 7,
+    "online": true
+  },
+  {
+    "city": "Seoul",
+    "celsius": 15,
+    "online": false
+  },
+  {
+    "city": "Delhi",
+    "celsius": 32,
+    "online": true
+  }
+]

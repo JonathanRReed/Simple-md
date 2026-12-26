@@ -1,0 +1,49 @@
+# The current observation at a station
+type Station {
+  id: ID!
+  city: String!
+  celsius: Float
+  online: Boolean!
+  region: Region
+}
+
+enum Region {
+  NORTH
+  SOUTH
+  EAST
+  WEST
+}
+
+input Filter {
+  online: Boolean = true
+  min: Float
+  region: Region
+}
+
+type Query {
+  stations(filter: Filter, first: Int = 10): [Station!]!
+  station(id: ID!): Station
+}
+
+type Mutation {
+  record(id: ID!, celsius: Float!): Station!
+}
+
+fragment Details on Station {
+  city
+  celsius
+  online
+}
+
+query Dashboard($first: Int!) {
+  stations(first: $first, filter: {online: true}) {
+    id
+    ...Details
+  }
+}
+
+mutation Record {
+  record(id: "site-3", celsius: 18.5) {
+    ...Details
+  }
+}

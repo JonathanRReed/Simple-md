@@ -1,0 +1,77 @@
+// Allow unquoted keys and trailing commas
+{
+  "stations": [
+    {
+      city: "Oslo",
+      "celsius": 14,
+      online: true,
+      units: '°C',
+      "key": "site-0"
+    },
+    {
+      city: "Québec",
+      "celsius": -8,
+      online: false,
+      units: '°C',
+      "key": "site-1"
+    },
+    {
+      city: "Kyoto",
+      "celsius": 23,
+      online: true,
+      units: '°C',
+      "key": "site-2"
+    },
+    {
+      city: "Lima",
+      "celsius": 19,
+      online: true,
+      units: '°C',
+      "key": "site-3"
+    },
+    {
+      city: "Dakar",
+      "celsius": 31,
+      online: false,
+      units: '°C',
+      "key": "site-4"
+    },
+    {
+      city: "Berlin",
+      "celsius": 12,
+      online: true,
+      units: '°C',
+      "key": "site-5"
+    },
+    {
+      city: "Perth",
+      "celsius": 28,
+      online: true,
+      units: '°C',
+      "key": "site-6"
+    },
+    {
+      city: "Dublin",
+      "celsius": 7,
+      online: true,
+      units: '°C',
+      "key": "site-7"
+    },
+    {
+      city: "Seoul",
+      "celsius": 15,
+      online: false,
+      units: '°C',
+      "key": "site-8"
+    },
+    {
+      city: "Delhi",
+      "celsius": 32,
+      online: true,
+      units: '°C',
+      "key": "site-9"
+    }
+  ],
+  "version": 1,
+  "source": "weather\narchive",
+}
