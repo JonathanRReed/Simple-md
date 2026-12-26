@@ -1,0 +1,98 @@
+        if what == "cycle" {
+            let (down,up) = cut(rest,32)
+            let prior = std.hot.box_take<Desk>(id)
+            let host = prior.panes[0].host
+            std.hot.box_put<Desk>(id,move prior)
+            assert Mac.test_step(host,"life",down,0.0,0.0) == 1
+            Mac.pump(0.12)
+            let _ = round(id,mut papers,jobs,news,io,0)
+            let before = Mac.submissions()
+            for _ in 0..3 {
+                let covered = std.hot.box_take<Desk>(id)
+                assert covered.panes[0].suspended
+                covered.panes[0].wheel(0.0,-34.0)
+                std.hot.box_put<Desk>(id,move covered)
+                let _ = round(id,mut papers,jobs,news,io,0)
+                assert Mac.submissions()==before
+            }
+            assert Mac.test_step(host,"life",up,0.0,0.0) == 1
+            Mac.pump(0.12)
+            let _ = round(id,mut papers,jobs,news,io,0)
+            assert Mac.submissions()>before
+            continue
+        }
+        if what == "sweep-size" {
+            let desk = std.hot.box_take<Desk>(id)
+            let host = desk.panes[0].host
+            std.hot.box_put<Desk>(id,move desk)
+            assert Mac.test_step(host,"life","resize-start",0.0,0.0)==1
+            let start = ui.WindowHost.now_ns()
+            for i in 0..120u64 {
+                let target = start+i*1_000_000_000/120
+                Mac.until(target)
+                let wake = ui.WindowHost.now_ns()-target
+                let before = Mac.submissions()
+                let width = 720+i
+                let height = 580+i
+                let size = "{$width, $height}"
+                assert Mac.test_step(host,"resize",size,0.0,0.0)==1
+                let resized = ui.WindowHost.now_ns()-target
+                let _ = round(id,mut papers,jobs,news,io,0)
+                let after = std.hot.box_take<Desk>(id)
+                assert after.panes[0].w==width.to_f32() && after.panes[0].h==height.to_f32()
+                assert !after.panes[0].stage.seen.words.is_empty() && Mac.submissions()>before
+                std.hot.box_put<Desk>(id,move after)
+                let elapsed = ui.WindowHost.now_ns()-target
+                std.sys.Stdio.eprintln("resize $elapsed $wake $resized")
+            }
+            assert Mac.test_step(host,"life","resize-end",0.0,0.0)==1
+            continue
+        }
+        if what == "pull" {
+            let desk = std.hot.box_take<Desk>(id)
+            let host = desk.panes[0].host
+            let before = desk.panes[0].page.offset()
+            desk.event(mut papers,host,event(4,1 << 18,at.x,at.y),jobs)
+            desk.event(mut papers,host,event(3,0,at.x,930.0),jobs)
+            assert desk.panes[0].pulls()
+            std.hot.box_put<Desk>(id,move desk)
+            for _ in 0..5 { let _ = round(id,mut papers,jobs,news,io,0) }
+            let after = std.hot.box_take<Desk>(id)
+            after.event(mut papers,host,event(5,0,at.x,930.0),jobs)
+            assert after.panes[0].page.offset()>before && after.panes[0].page.chosen() is .Some(_)
+            std.hot.box_put<Desk>(id,move after)
+            continue
+        }
+        if what == "blink" {
+            let desk = std.hot.box_take<Desk>(id)
+            let first = desk.panes[0].editor.visible
+            std.hot.box_put<Desk>(id,move desk)
+            let changed = false
+            for _ in 0..10 {
+                Mac.until(ui.WindowHost.now_ns()+100_000_000)
+                let _ = round(id,mut papers,jobs,news,io,0)
+                let after = std.hot.box_take<Desk>(id)
+                if after.panes[0].editor.visible!=first { changed=true }
+                std.hot.box_put<Desk>(id,move after)
+            }
+            let last = std.hot.box_take<Desk>(id)
+            assert changed && !last.panes[0].editor.errors.is_empty()
+            std.hot.box_put<Desk>(id,move last)
+            continue
+        }
+        if what == "low-memory" {
+            let desk = std.hot.box_take<Desk>(id)
+            let host = desk.panes[0].host
+            std.hot.box_put<Desk>(id,move desk)
+            let before = Mac.submissions()
+            assert Mac.test_step(host,"life","deny",0.0,0.0)==1
+            let _ = round(id,mut papers,jobs,news,io,0)
+            assert Mac.submissions()==before
+            assert Mac.test_step(host,"life","retry",0.0,0.0)==1
+            let end = ui.WindowHost.now_ns()+500_000_000
+            while Mac.submissions()==before && ui.WindowHost.now_ns()<end {
+                let _ = round(id,mut papers,jobs,news,io,10)
+            }
+            assert Mac.submissions()>before
+            continue
+        }

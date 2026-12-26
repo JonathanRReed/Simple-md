@@ -146,6 +146,7 @@ typedef struct MacShell {
     GlassKnobs         glass;
     UiMetal         *metal;
     bool               suspended;
+    bool               retry_paint;
     bool               picker;
     bool               metal_trace;
     // CADisplayLink instance on macOS 14.0+ (typed as id for pre-14 deployment-target safety).
@@ -3681,6 +3682,10 @@ void blood_ui_suspend_document(uint64_t host, bool hidden) {
         return;
     }
     set_display_link_active(s, false);
+    if (cpu_documents) {
+        ui_cpu_suspend((__bridge void *)s->metal_view.layer);
+        return;
+    }
     // A 1x1 resize alone leaves the last full-size drawable in the layer's
     // queue. Retire that queue with the hidden layer. ui_metal_bind configures
     // the new one before the synchronous return frame. Keep the view and its
@@ -3688,7 +3693,7 @@ void blood_ui_suspend_document(uint64_t host, bool hidden) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     s->metal_view.layer = [s->metal_view makeBackingLayer];
-    if (!cpu_documents) ((CAMetalLayer *)s->metal_view.layer).drawableSize = CGSizeMake(1, 1);
+    ((CAMetalLayer *)s->metal_view.layer).drawableSize = CGSizeMake(1, 1);
     ((CAMetalLayer *)s->overlay_metal_view.layer).drawableSize = CGSizeMake(1, 1);
     [CATransaction commit];
 }
@@ -3805,6 +3810,24 @@ uint64_t blood_ui_present_frame(
         frame_flags
     );
 
+    // A tab opened hidden can be frontmost without ever using set_visible.
+    // Retry only its failed frame, using the current size after a short delay.
+    if (cpu_documents && on_main && !s->headless && !offscreen_only) {
+        if (mus) s->retry_paint = false;
+        else if (!s->retry_paint) {
+            s->retry_paint = true;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                BORROW_SHELL(tab, host);
+                if (!tab || !tab->retry_paint) return;
+                tab->retry_paint = false;
+                if (tab->suspended) return;
+                pthread_mutex_lock(&tab->mu);
+                bool wake = shell_queue_repaint_locked(tab);
+                pthread_mutex_unlock(&tab->mu);
+                if (wake) post_wakeup_event();
+            });
+        }
+    }
     if (document_mode) ui_metal_end_frame(s->metal, capture_host == host && offscreen_only);
     uint64_t sync_flush_ns = 0uLL;
     bool sync_flushed = false;

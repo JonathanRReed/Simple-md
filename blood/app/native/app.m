@@ -38,6 +38,7 @@ static NSMenu *menu; // The one that items are added to.
 static NSMenu *recent;
 static NSPasteboard *testBoard;
 static __weak NSWindow *testWindow;
+static BOOL screensAsleep;
 static NSString *panelPath;
 static BOOL panelApproved;
 static NSInteger popupTag;
@@ -203,6 +204,19 @@ void sm_attach(uint64_t host, uint64_t beside) {
                 name:NSWindowDidChangeOcclusionStateNotification object:nil];
             class_addMethod(v.class, @selector(draggingEntered:), (IMP)drag_in, "Q@:@");
             class_addMethod(v.class, @selector(performDragOperation:), (IMP)drop, "c@:@");
+            NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
+            [workspace addObserverForName:NSWorkspaceScreensDidSleepNotification object:nil
+                queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                    (void)note;
+                    screensAsleep = YES;
+                    sm_wake();
+                }];
+            [workspace addObserverForName:NSWorkspaceScreensDidWakeNotification object:nil
+                queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                    (void)note;
+                    screensAsleep = NO;
+                    sm_wake();
+                }];
             [NSApp addObserver:target forKeyPath:@"effectiveAppearance" options:0 context:NULL];
         }
         [v registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
@@ -231,9 +245,12 @@ uint32_t sm_visible(uint64_t host) {
         NSWindow *w = window_of(host);
         if (!w) return 1;
         // macOS ignores the first try while a test app still changes its policy.
-        if (testBoard && w == testWindow && !w.visible) [w orderBack:nil];
-        BOOL visible = testBoard ? (!testWindow || w == testWindow) :
-            (w.isVisible && !w.isMiniaturized && (w.occlusionState & NSWindowOcclusionStateVisible));
+        // "Hide Others" also hides a test app, which must go on drawing.
+        BOOL hidden = NSApp.hidden && !testBoard;
+        BOOL awake = !screensAsleep && !hidden && !w.isMiniaturized;
+        if (awake && testBoard && w == testWindow && !w.visible) [w orderBack:nil];
+        BOOL visible = awake && (testBoard ? (!testWindow || w == testWindow) :
+            (w.isVisible && (w.occlusionState & NSWindowOcclusionStateVisible)));
         blood_ui_suspend_document(host, !visible);
         return visible;
     }

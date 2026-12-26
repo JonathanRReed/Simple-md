@@ -24,6 +24,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <mach/mach_time.h>
 #include <math.h>
+#include <dlfcn.h>
 #include <objc/runtime.h>
 #include <os/lock.h>
 #include <pthread.h>
@@ -1901,7 +1902,7 @@ uint32_t ui_metal_upload_image(UiMetal *m, uint32_t image, const uint8_t *rgba, 
         if (idle_k == RING_COUNT) idle_k = k;
     }
     if (!tex) {
-        MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm_sRGB width:w height:h mipmapped:NO];
+        MTLTextureDescriptor *td = [objc_getClass("MTLTextureDescriptor") texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm_sRGB width:w height:h mipmapped:NO];
         td.usage = MTLTextureUsageShaderRead;
         td.storageMode = cpu_tex_storage_mode(m->device);
         tex = [m->device newTextureWithDescriptor:td];
@@ -1943,7 +1944,7 @@ static id<MTLTexture> surface_texture(UiMetal *m, IOSurfaceRef surf, bool linear
     size_t w = IOSurfaceGetWidth(surf);
     size_t h = IOSurfaceGetHeight(surf);
     if (w == 0 || h == 0 || w > 16384 || h > 16384) return nil;
-    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt width:w height:h mipmapped:NO];
+    MTLTextureDescriptor *td = [objc_getClass("MTLTextureDescriptor") texture2DDescriptorWithPixelFormat:fmt width:w height:h mipmapped:NO];
     td.usage = MTLTextureUsageShaderRead;
     td.storageMode = cpu_tex_storage_mode(m->device);
     return [m->device newTextureWithDescriptor:td iosurface:surf plane:0];
@@ -2005,7 +2006,7 @@ bool ui_metal_upload_external(UiMetal *m, uint32_t slot, const uint8_t *px, uint
         return false;
     }
     MTLPixelFormat fmt = order == PixelOrder_Bgra8 ? MTLPixelFormatBGRA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm_sRGB;
-    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt width:w height:h mipmapped:NO];
+    MTLTextureDescriptor *td = [objc_getClass("MTLTextureDescriptor") texture2DDescriptorWithPixelFormat:fmt width:w height:h mipmapped:NO];
     td.usage = MTLTextureUsageShaderRead;
     td.storageMode = cpu_tex_storage_mode(m->device);
     id<MTLTexture> tex = [m->device newTextureWithDescriptor:td];
@@ -2513,11 +2514,11 @@ static CFDictionaryRef font_attrs_for_ctfont(UiMetal *m, CTFontRef font) {
 // uninitialized 1 px gutters cannot bleed along glyph edges.
 static bool ensure_glyph_atlas(UiMetal *m) {
     if (m->atlas_tex) return true;
-    MTLTextureDescriptor *ad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:ATLAS_SIZE height:(m->compact_atlas ? 512 : ATLAS_SIZE) mipmapped:NO];
+    MTLTextureDescriptor *ad = [objc_getClass("MTLTextureDescriptor") texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:ATLAS_SIZE height:(m->compact_atlas ? 512 : ATLAS_SIZE) mipmapped:NO];
     ad.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
     ad.storageMode = m->compact_atlas && m->device.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModePrivate;
     id<MTLTexture> atlas = [m->device newTextureWithDescriptor:ad];
-    MTLTextureDescriptor *fd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:16 height:24 mipmapped:NO];
+    MTLTextureDescriptor *fd = [objc_getClass("MTLTextureDescriptor") texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:16 height:24 mipmapped:NO];
     fd.usage = MTLTextureUsageShaderRead;
     fd.storageMode = cpu_tex_storage_mode(m->device);
     id<MTLTexture> fallback = [m->device newTextureWithDescriptor:fd];
@@ -2534,7 +2535,7 @@ static bool ensure_glyph_atlas(UiMetal *m) {
 
 static bool ensure_color_glyph_atlas(UiMetal *m) {
     if (m->color_atlas_tex) return true;
-    MTLTextureDescriptor *ad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+    MTLTextureDescriptor *ad = [objc_getClass("MTLTextureDescriptor") texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
                                                                                   width:COLOR_ATLAS_SIZE
                                                                                  height:(m->compact_atlas ? 128 : COLOR_ATLAS_SIZE)
                                                                               mipmapped:NO];
@@ -2861,7 +2862,7 @@ miss:;
         // Freshly allocated texture has never been sampled by any in-flight command buffer.
         // Upload directly from the persistent bitmap scratch with its row stride (avoids a 4 MiB copy).
         MTLPixelFormat fmt = is_color ? MTLPixelFormatBGRA8Unorm : MTLPixelFormatR8Unorm;
-        MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt width:(NSUInteger)gw height:(NSUInteger)gh mipmapped:NO];
+        MTLTextureDescriptor *td = [objc_getClass("MTLTextureDescriptor") texture2DDescriptorWithPixelFormat:fmt width:(NSUInteger)gw height:(NSUInteger)gh mipmapped:NO];
         td.usage = MTLTextureUsageShaderRead;
         td.storageMode = cpu_tex_storage_mode(m->device);
         id<MTLTexture> tex = [m->device newTextureWithDescriptor:td];
@@ -3964,7 +3965,7 @@ static void clear_icon_atlas(UiMetal *m) {
 }
 
 static id<MTLTexture> alloc_icon_atlas_texture(UiMetal *m, uint32_t size) {
-    MTLTextureDescriptor *iad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+    MTLTextureDescriptor *iad = [objc_getClass("MTLTextureDescriptor") texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
                                                                                    width:size
                                                                                   height:size
                                                                                mipmapped:NO];
@@ -4796,7 +4797,7 @@ static void create_offscreen_texture(UiMetal *m) {
     @autoreleasepool {
         uint32_t pw, ph;
         offscreen_target_dims(m, &pw, &ph);
-        MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB width:pw height:ph mipmapped:NO];
+        MTLTextureDescriptor *td = [objc_getClass("MTLTextureDescriptor") texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB width:pw height:ph mipmapped:NO];
         td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
         td.storageMode = cpu_tex_storage_mode(m->device);
         m->offscreen_tex = [m->device newTextureWithDescriptor:td];
@@ -4827,7 +4828,7 @@ static bool ensure_blur_textures(UiMetal *m) {
     uint32_t h = m->height_pt > 1 ? (m->height_pt / 2u) : 1u;
     m->blur_idle_frames = 0u;
     if (m->blur_tex_a && m->blur_tex_b && m->blur_w == w && m->blur_h == h) return true;
-    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB width:w height:h mipmapped:NO];
+    MTLTextureDescriptor *td = [objc_getClass("MTLTextureDescriptor") texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB width:w height:h mipmapped:NO];
     td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
     td.storageMode = MTLStorageModePrivate;
     m->blur_tex_a = [m->device newTextureWithDescriptor:td];
@@ -4875,7 +4876,7 @@ static id<MTLLibrary> source_library(id<MTLDevice> dev, const char *msl_src, siz
         return nil;
     }
     NSError *err = nil;
-    MTLCompileOptions *opts = [[MTLCompileOptions alloc] init];
+    MTLCompileOptions *opts = [[objc_getClass("MTLCompileOptions") alloc] init];
     // Older SDKs do not declare mathMode or MTLMathModeSafe, even when the deployment target
     // and running OS support them.
 #if (TARGET_OS_IOS && defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 180000) \
@@ -4908,7 +4909,7 @@ static bool build_pipeline(UiMetalPipelines *p, UiPipeline pass, char *diag, siz
         [PIPE_BLUR]        = { @"vs_fullscreen", @"fs_blur" },
         [PIPE_FROST]       = { @"vs_frosted", @"fs_frosted" },
     };
-    MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
+    MTLRenderPipelineDescriptor *pd = [objc_getClass("MTLRenderPipelineDescriptor") new];
     pd.vertexFunction = [p->library newFunctionWithName:names[pass][0]];
     pd.fragmentFunction = [p->library newFunctionWithName:names[pass][1]];
     if (!pd.vertexFunction || !pd.fragmentFunction) {
@@ -5136,7 +5137,7 @@ bool ui_metal_register_material(
             copy_shader_diag("missing quad_vs vertex entrypoint for material", err_buf, err_cap);
             return false;
         }
-        MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
+        MTLRenderPipelineDescriptor *pd = [objc_getClass("MTLRenderPipelineDescriptor") new];
         pd.vertexFunction = vert;
         pd.fragmentFunction = frag;
         MTLRenderPipelineColorAttachmentDescriptor *color = pd.colorAttachments[0];
@@ -5314,7 +5315,7 @@ uint64_t ui_metal_shader_reload_status(UiMetal *m, uint8_t *msg_out, uint64_t ms
 
 // One separable blur direction: src into dst with taps step apart (in uv units).
 static bool encode_blur_pass(id<MTLRenderPipelineState> blur_pso, id<MTLCommandBuffer> cb, id<MTLTexture> src, id<MTLTexture> dst, float step_x, float step_y) {
-    MTLRenderPassDescriptor *bp = [MTLRenderPassDescriptor renderPassDescriptor];
+    MTLRenderPassDescriptor *bp = [objc_getClass("MTLRenderPassDescriptor") renderPassDescriptor];
     bp.colorAttachments[0].texture = dst;
     bp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
     bp.colorAttachments[0].storeAction = MTLStoreActionStore;
@@ -5333,16 +5334,30 @@ static bool encode_blur_pass(id<MTLRenderPipelineState> blur_pso, id<MTLCommandB
 // of default device selection. Keep the OS choice on multi-GPU machines,
 // for headless/external devices, and on platforms without MTLCopyAllDevices.
 static id<MTLDevice> ui_default_device(void) {
+#if TARGET_OS_OSX
+    // Keep the framework resident for the lifetime of its Objective-C objects.
+    static void *metal;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        metal=dlopen("/System/Library/Frameworks/Metal.framework/Metal",RTLD_LAZY|RTLD_LOCAL);
+    });
+    if (!metal) return nil;
+    typeof(&MTLCreateSystemDefaultDevice) create=dlsym(metal,"MTLCreateSystemDefaultDevice");
+    if (!create) return nil;
+#else
+    typeof(&MTLCreateSystemDefaultDevice) create=MTLCreateSystemDefaultDevice;
+#endif
 #if TARGET_OS_OSX && defined(__arm64__)
     @autoreleasepool {
-        NSArray<id<MTLDevice>> *devices = MTLCopyAllDevices();
+        typeof(&MTLCopyAllDevices) enumerate=dlsym(metal,"MTLCopyAllDevices");
+        NSArray<id<MTLDevice>> *devices = enumerate ? enumerate() : nil;
         if (devices.count == 1) {
             id<MTLDevice> only = devices.firstObject;
             if (!only.isHeadless && !only.isRemovable) return only;
         }
     }
 #endif
-    return MTLCreateSystemDefaultDevice();
+    return create();
 }
 
 UiMetal *ui_metal_create(void *ca_metal_layer_or_null, uint32_t width_pt, uint32_t height_pt, float scale, bool headless) {
@@ -5419,7 +5434,7 @@ UiMetal *ui_metal_create(void *ca_metal_layer_or_null, uint32_t width_pt, uint32
 }
 
 static bool clear_glyph_texture(id<MTLCommandBuffer> cb, id<MTLTexture> texture) {
-    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    MTLRenderPassDescriptor *pass = [objc_getClass("MTLRenderPassDescriptor") renderPassDescriptor];
     pass.colorAttachments[0].texture = texture;
     pass.colorAttachments[0].loadAction = MTLLoadActionClear;
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
@@ -5436,7 +5451,7 @@ static bool clear_glyph_texture(id<MTLCommandBuffer> cb, id<MTLTexture> texture)
 static bool fit_glyph_rows(UiMetal *m, id<MTLTexture> __strong *atlas, unsigned rows, bool clear) {
     id<MTLTexture> old = *atlas;
     if (!old || rows <= old.height) return true;
-    MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:old.pixelFormat
+    MTLTextureDescriptor *desc = [objc_getClass("MTLTextureDescriptor") texture2DDescriptorWithPixelFormat:old.pixelFormat
         width:old.width height:old.width mipmapped:NO];
     desc.storageMode = old.storageMode;
     desc.usage = old.usage;
@@ -5811,7 +5826,7 @@ static bool encode_frame_passes(
         pthread_mutex_unlock(&m->pso_mu);
     }
 
-    MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    MTLRenderPassDescriptor *rpd = [objc_getClass("MTLRenderPassDescriptor") renderPassDescriptor];
     rpd.colorAttachments[0].texture = target_tex;
     rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
     rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
@@ -5845,7 +5860,7 @@ static bool encode_frame_passes(
             && encode_blur_pass(psos.state[PIPE_BLUR], cb, m->blur_tex_a, m->blur_tex_b, 0.0f, 3.2f * sy)
             && encode_blur_pass(psos.state[PIPE_BLUR], cb, m->blur_tex_b, m->blur_tex_a, 6.0f * sx, 0.0f)
             && encode_blur_pass(psos.state[PIPE_BLUR], cb, m->blur_tex_a, m->blur_tex_b, 0.0f, 6.0f * sy);
-        MTLRenderPassDescriptor *op = [MTLRenderPassDescriptor renderPassDescriptor];
+        MTLRenderPassDescriptor *op = [objc_getClass("MTLRenderPassDescriptor") renderPassDescriptor];
         op.colorAttachments[0].texture = target_tex;
         op.colorAttachments[0].loadAction = MTLLoadActionLoad;
         op.colorAttachments[0].storeAction = MTLStoreActionStore;
@@ -5869,7 +5884,7 @@ static bool encode_frame_passes(
     if (split_overlay) {
         [enc endEncoding];
         enc = nil;
-        MTLRenderPassDescriptor *orpd = [MTLRenderPassDescriptor renderPassDescriptor];
+        MTLRenderPassDescriptor *orpd = [objc_getClass("MTLRenderPassDescriptor") renderPassDescriptor];
         orpd.colorAttachments[0].texture = overlay_tex;
         orpd.colorAttachments[0].loadAction = MTLLoadActionClear;
         orpd.colorAttachments[0].storeAction = MTLStoreActionStore;
@@ -6207,8 +6222,17 @@ uint64_t ui_metal_render_frame(
     if (!m) return 0;
     if (!m->device) {
         @autoreleasepool {
-            return draw_page(m,offscreen_only,quads,quad_count,runs,run_count,text_bytes,text_len,
+            uint64_t elapsed=draw_page(m,offscreen_only,quads,quad_count,runs,run_count,text_bytes,text_len,
                 icons,icon_count,images,image_count,strokes,stroke_count,clips,clip_count);
+            if (!elapsed) {
+                m->dropped_frames++;
+                if (offscreen_only || !plain) {
+                    // Do not export another document's last successful frame.
+                    free(pixels); pixels=NULL;
+                    free(offscreen.items); offscreen=(Painted){0};
+                }
+            }
+            return elapsed;
         }
     }
     // Without a queue and its permits every frame would wait forever for a signal nothing sends.

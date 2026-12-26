@@ -19,6 +19,13 @@ with candidate(mirror) as stage:
         s = p.read_text()
         assert old in s, old
         p.write_text(s.replace(old,new,1))
+    if sys.argv[1:2]==["life"]:
+        import life
+        patch("native/app.m","#include <fcntl.h>",'#include <fcntl.h>\n#include "measure.inc"')
+        life.install(app,stage,patch)
+        subprocess.run([root/"bloodw","build","app.main","--release","-o","life"],cwd=stage,check=True)
+        shutil.copy(stage/"life",root/"build/life")
+        sys.exit(0)
     shutil.copy(app/"proof/editor_measure.in",stage/"app/editor_measure.blood")
     patch("native/app.m","#include <fcntl.h>",'#include <fcntl.h>\n#include "measure.inc"')
     patch("native.blood","fn start(", 'fn mark(stage: u32) = "sm_mark"\n    fn start(')
@@ -82,8 +89,22 @@ void sm_compose(uint64_t host) {
             name = stage/"app/main.blood"
             name.write_text(name.read_text().replace("fork { try io."+method+"() }",
                 "fork { provide { Interrupted("+fault+"_fault,"+str(at)+") } { try io."+method+"() } }"))
+    faults = sys.argv[1:2]==["faults"]
+    if faults:
+        import paint_faults
+        paint_faults.install(stage)
+    soaking = sys.argv[1:2]==["soak"]
+    if soaking:
+        import soak
+        soak.install(app,stage,patch)
     exe = stage/"probe"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
+    if faults:
+        paint_faults.run(exe)
+        sys.exit(0)
+    if soaking:
+        shutil.copy(exe,root/"build/soak")
+        sys.exit(0)
     if mix:
         subprocess.run([sys.executable,app/"proof"/("mixed.py" if sys.argv[1]=="mixed" else "mixed_kills.py"),exe,*sys.argv[2:]],check=True)
         sys.exit(0)

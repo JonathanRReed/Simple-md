@@ -1,0 +1,39 @@
+    if mode.starts_with("soak ") {
+        let (_,duration) = cut(mode,32)
+        let seconds = std.num.parse_u64(duration) ?? 0
+        assert papers.len() == 3 && seconds > 0
+        let start = ui.WindowHost.now_ns()
+        let tick = 0u64
+        let sample = 0u64
+        while ui.WindowHost.now_ns()-start < seconds*1_000_000_000 {
+            let desk = std.hot.box_take<Desk>(id)
+            let k = 1+tick/40%2
+            desk.panes[k].wheel(0.0,if tick/80%2 == 0 { -37.0 } else { 37.0 })
+            desk.panes[k].dirty = true
+            if tick%100 == 0 {
+                desk.office.settings.prefs.theme = if desk.office.dark { 1 } else { 2 }
+                desk.restyle(papers)
+            }
+            if tick%40 == 10 {
+                let client = desk.panes[0].editor.client
+                let c = ui.MacClient.take(client)
+                assert c.paste("猫")
+                ui.MacClient.put(client,move c)
+            }
+            if tick%40 == 30 { desk.panes[0].editor.commands.push(UNDO) }
+            std.hot.box_put<Desk>(id,move desk)
+            let _ = round(id,mut papers,jobs,news,io,0)
+            if tick%40 == 11 { assert papers[0].content().len() == 7 }
+            if tick%40 == 31 { assert papers[0].content().len() == 4 }
+            let elapsed = (ui.WindowHost.now_ns()-start)/1_000_000_000
+            if elapsed >= sample {
+                Mac.mark(sample.to_u32())
+                sample += 10
+            }
+            tick += 1
+            Mac.until(start+tick*50_000_000)
+        }
+        Mac.mark(seconds.to_u32())
+        std.sys.Stdio.eprintln("soak $tick ticks")
+        return
+    }

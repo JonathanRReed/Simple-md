@@ -13,7 +13,17 @@ def install(root, stage, patch):
     shutil.copy(root/"app/proof/paint_random.inc",stage/"pkg/ui/mac")
     patch(cpu,"static bool present_page(", '#include "paint_random.inc"\nstatic bool present_page(')
     patch(cpu,"    Painted next={list,", "    paint_random();\n    Painted next={list,")
-    patch(cpu,"m->dropped_frames++;", 'fprintf(stderr,"dropped\\n"); m->dropped_frames++;')
+    patch(metal,"if (!elapsed) {\n                m->dropped_frames++;", 'if (!elapsed) { fprintf(stderr,"dropped\\n"); m->dropped_frames++;')
+    patch(metal,"m->device = ui_default_device();", 'fprintf(stderr,"device request\\n"); m->device = ui_default_device();')
+    patch(metal,"if (!open_ui_pipelines(m,", 'fprintf(stderr,"shader request\\n"); if (!open_ui_pipelines(m,')
+    patch(native,"#include <mach/mach.h>", '#include <mach-o/dyld.h>\n#include <mach/mach.h>')
+    patch(native,"    struct rusage usage;", r'''    if (stage==6 || stage==26) {
+        for (uint32_t i=0;i<_dyld_image_count();i++) {
+            const char *file=_dyld_get_image_name(i);
+            if (file && strstr(file,"/Metal.framework/")) fprintf(stderr,"framework %s\n",file);
+        }
+    }
+    struct rusage usage;''')
     # Force one stalled frame only in the byte-comparison pass.
     patch(cpu,"    PageBuffer *retire=NULL;", """    static unsigned debug_frame;
     bool stall=getenv("SMD_DAMAGE") && ++debug_frame==20;
@@ -51,6 +61,31 @@ def install(root, stage, patch):
     patch("app/measure.blood","let start = ui.WindowHost.now_ns()", "Bell.mark(27)\n        let start = ui.WindowHost.now_ns()")
     patch("app/measure.blood",'if mode != "large" {','if mode == "scroll" {')
     tabs=(root/"app/proof/tabs.in").read_text().replace("LAYER_TRIAL","true")
+    if os.getenv("READER_PAINT")=="prepare":
+        shutil.copy(root/"app/proof/start_trial.inc",stage/"pkg/ui/mac")
+        patch(metal,"UiMetal *ui_metal_prepare_text(void) {","static void try_first_page(UiMetal *);\nUiMetal *ui_metal_prepare_text(void) {")
+        patch(metal,"if (!m->device) return m;","if (!m->device) { try_first_page(m); return m; }")
+        patch(metal,'#include "paint.inc"', '#include "paint.inc"\n#include "start_trial.inc"')
+        patch(cpu,"        b=acquire_buffer(pool,stride);","        b=acquire_buffer(pool,stride); if (getenv(\"SMD_STAGES\")) sm_mark(37);")
+        patch(cpu,"    pool->shown=b;","    if (getenv(\"SMD_STAGES\")) sm_mark(38); pool->shown=b;")
+        patch(cpu,"    [CATransaction flush];","    if (getenv(\"SMD_STAGES\")) sm_mark(39); [CATransaction flush];")
+        # Keep the inactive orderBack control separate from AppKit selection.
+        patch("app/native/app.m","            testWindow = w;",'''            NSWindow *old = current();
+            if (getenv("SMD_SELECT_TAB") && old && old!=w && old.tabGroup && old.tabGroup==w.tabGroup) {
+                testWindow=w;
+                w.level=NSNormalWindowLevel-1;
+                w.tabGroup.selectedWindow=w;
+                return;
+            }
+            testWindow = w;''')
+        patch("app/native/app.m","uint64_t sm_key(void) { return host_of(current()); }",r'''uint64_t sm_key(void) {
+    NSWindow *w=current();
+    if (w && w.tabbedWindows.count==10)
+        fprintf(stderr,"selected %d\n",w.tabGroup.selectedWindow==w);
+    return host_of(w);
+}''')
+        import tab_pairs
+        tabs=tab_pairs.install(tabs).replace("2_200_000_000","1_100_000_000")
     tabs=tabs.replace("0..20u64","0..200u64").replace("0.02)","0.003)").replace("2_200_000_000","300_000_000")
     patch("app/measure.blood",'    if mode != "cold" {',tabs+'    if mode != "cold" {')
 

@@ -4,6 +4,7 @@
 __attribute__((weak)) void sm_paint(void *rows,size_t size,uint64_t stride,uint64_t width,uint64_t y,
     const PaintItem *items,size_t count,const void *bank,size_t len,uint64_t area) { abort(); }
 
+// The one place that decides. Metal until tabs and resizing pass with the CPU too.
 bool ui_cpu_documents(void) {
     const char *choice=getenv("SIMPLEMD_BLOOD_DRAW");
     return choice && !strcmp(choice,"cpu");
