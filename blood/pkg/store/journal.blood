@@ -9,6 +9,7 @@ pub linear struct Journal {
     priv fd: i32
     priv hash: u64
     priv length: u64
+    priv source: u64
     priv rev: u64
     priv failed: bool = false
 }
@@ -38,17 +39,18 @@ pub fn begin(dir: str, path: str, shot: text.Snapshot) -> Journal needs { Disk }
     Disk.write(fd, header)?
     Disk.flush(fd)?
     Disk.sync(dir)?
-    Journal { path: log, fd, hash, length: header.len(), rev: shot.rev }
+    Journal { source: shot.source, path: log, fd, hash, length: header.len(), rev: shot.rev }
 }
 
 pub struct Record {
+    priv source: u64
     priv rev: u64
     priv body: Vec<u8>
 }
 
 /// On the editing thread, copy only the inserted spans. Send in revision order.
 pub fn record(doc: text.Document, delta: text.Delta) -> Record fails { Problem } {
-    if doc.rev() != delta.rev || delta.is_empty() { fail .Sequence }
+    if doc.source() != delta.source || doc.rev() != delta.rev || delta.is_empty() { fail .Sequence }
     let body = std.bytes.Bytes.new()
     for i in 0..delta.len() {
         let s = delta.splice(i)
@@ -57,7 +59,7 @@ pub fn record(doc: text.Document, delta: text.Delta) -> Record fails { Problem }
         body.push_u64_le(s.added)
         doc.text().read(s.now, s.now + s.added) { part => body.push_bytes(part) }
     }
-    Record { rev: delta.rev, body: std.bytes.Bytes.into_vec(move body) }
+    Record { source: doc.source(), rev: delta.rev, body: std.bytes.Bytes.into_vec(move body) }
 }
 
 /// A failed write poisons the stream. Never append beyond a possible torn record.
@@ -67,7 +69,7 @@ pub fn Journal.append(mut j: Journal, batch: [Record]) needs { Disk } fails { Pr
     let rev = j.rev
     let hash = j.hash
     for r in batch {
-        if r.rev != rev + 1 { fail .Sequence }
+        if r.source != j.source || r.rev != rev + 1 { fail .Sequence }
         let start = bytes.len()
         bytes.push_u64_le(r.body.len())
         bytes.push_bytes(r.body)
@@ -104,7 +106,7 @@ pub fn Journal.retire(move j: Journal, saved_rev: u64) needs { Disk } fails { Pr
 }
 
 pub fn Journal.compact(mut j: Journal, path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
-    if shot.rev != j.rev || j.failed { fail .Sequence }
+    if shot.source != j.source || shot.rev != j.rev || j.failed { fail .Sequence }
     let next = begin(folder(j.path), path, shot)?
     let Journal { fd, path: log, hash, rev, length, .. } = move next
     let old = j.fd

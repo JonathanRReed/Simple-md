@@ -90,3 +90,22 @@ test "refuse skipped revisions and corrupt tails, clear only a saved draft" {
         assert drafts(dir)?.len() == 1
     }
 }
+
+test "a matching revision from another document cannot enter the journal" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-mix")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let d = text.Document.open([97], text.Options {})?
+        defer d.close()
+        let other = text.Document.open([98], text.Options {})?
+        defer other.close()
+        let base = d.snapshot()
+        defer base.close()
+        let j = begin("${std.r#test.TempDir.path(td)}/log", "", base)?
+        defer j.close()?
+        let edit = other.replace(1, 1, "x")?
+        assert (try j.append([record(other, edit)?])) is .Err(.Sequence)
+        let _ = d.replace(1, 1, "y")?
+        assert (try record(d, edit)) is .Err(.Sequence)
+    }
+}

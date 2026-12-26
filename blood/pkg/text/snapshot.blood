@@ -6,13 +6,14 @@ namespace text
 pub linear struct Snapshot {
     priv now: Content
     priv token: Shared<u64>
+    pub source: u64
     pub rev: u64
     /// Give this to `Document.mark_saved` once the snapshot is safely on disk.
     pub state: u64
 }
 
 pub fn Document.snapshot(mut d: Document) -> Snapshot {
-    Snapshot { now: share_content(d.now), token: hold_now(mut d.tree), rev: d.rev, state: d.state }
+    Snapshot { source: d.source, now: share_content(d.now), token: hold_now(mut d.tree), rev: d.rev, state: d.state }
 }
 
 /// The text of that moment.
@@ -21,7 +22,7 @@ pub fn Snapshot.text(s: Snapshot) -> view Content from { s } { s.now }
 
 /// The same snapshot for one more owner.
 pub fn Snapshot.share(s: Snapshot) -> Snapshot {
-    Snapshot { now: share_content(s.now), token: Shared.share(s.token), rev: s.rev, state: s.state }
+    Snapshot { source: s.source, now: share_content(s.now), token: Shared.share(s.token), rev: s.rev, state: s.state }
 }
 
 pub fn Snapshot.close(move s: Snapshot) {

@@ -252,7 +252,7 @@ pub fn Document.redo(mut d: Document) -> Option<Replay> {
 priv fn replay(mut d: Document, step: Step, forward: bool) -> Delta {
     d.history.open = false
     d.rev += 1
-    let delta = Delta { rev: d.rev }
+    let delta = Delta { source: d.source, rev: d.rev }
     d.cuts.clear()
     d.fresh.clear()
     d.gone.clear()

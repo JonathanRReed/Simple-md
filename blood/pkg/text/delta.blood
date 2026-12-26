@@ -13,6 +13,7 @@ pub struct Splice {
 /// What one edit, undo or redo changed: splices in order that don't overlap. `rev` names the text
 /// after it, and the text before it was `rev - 1`. A delta with no splices changed nothing.
 pub struct Delta {
+    pub source: u64 = 0
     pub rev: u64
     priv count: u64 = 0
     /// Most edits have one splice. It is kept here, so that typing allocates nothing.
