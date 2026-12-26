@@ -14,3 +14,7 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
   one. Keep the 16 ms fallback elsewhere. The 7c case in
   app/runner_internal_tests.blood checks idle and dirty secondary windows.
   The host spike counts loop returns and task interrupt wakes.
+* Drop app/guide_tests.blood. This standalone example declares a main
+  that provides WindowHost, which Blood rejects once a workspace app
+  depends on ui.app. It contains no tests. Check both packages with
+  `./bloodw check pkg/ui/ spikes/host/app`.
