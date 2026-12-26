@@ -235,14 +235,36 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
     if kind != markdown.LINK_END && kind != markdown.IMAGE_END && kind != markdown.LINK && kind != markdown.IMAGE { note_raw(mut r, kind, d) }
     match kind {
         markdown.MDX_TAG | markdown.MDX_EXPRESSION | markdown.MDX_COMMENT | markdown.MDX_ESM | markdown.MDX_ERROR => {
+            if kind==markdown.MDX_TAG && (d==std.bytes.of_str("<Kbd>") || d==std.bytes.of_str("</Kbd>")) {
+                let _ = inline_tag(mut r,Tag { name:"kbd",close:d[1]=='/',attributes:[] },t.from,d.len())
+                return
+            }
+            if kind==markdown.MDX_TAG && (d.starts_with("</") || d==std.bytes.of_str("<>")) { return }
             fill_gap(mut r,"x")
             if kind==markdown.MDX_TAG && d.len()>2 && d[0]=='<' && d[d.len()-1]=='>' && !d.starts_with("</") {
                 let end = if d[d.len()-2]=='/' { d.len()-2 } else { d.len()-1 }
                 let n: u64 = 1
                 while n<end && d[n]>32 { n+=1 }
                 if n>1 {
-                    r.out.add(d[1..n],t.from+1,n-1,Look { to:0,bits:BOLD })
-                    if n<end { r.out.add(d[n..end],t.from+n,end-n,Look { to:0,bits:CODE }) }
+                    r.out.add(d[1..n],t.from+1,n-1,Look { to:0,bits:CAPTION | MUTED })
+                    if facts.components.captions.get_view(t.from) is .Some(c) {
+                        if c.number>0 { r.out.add(" ${c.number}",t.from+n,0,Look { to:0,bits:CAPTION }) }
+                        for value in c.values {
+                            let span = value.span
+                            if span.from<t.from+n || span.to>t.from+end { continue }
+                            let a = span.from-t.from
+                            r.out.add(d[n..a],t.from+n,a-n,Look { to:0,bits:CAPTION | MUTED })
+                            n = span.to-t.from
+                            r.out.attribute(d[a..n],value,facts.components.compact)
+                        }
+                    }
+                    if n<end { r.out.add(d[n..end],t.from+n,end-n,Look { to:0,bits:CAPTION | MUTED }) }
+                    if facts.components.captions.get_view(t.from) is .Some(c) {
+                        if c.image!="" && !is_far(c.image) {
+                            break_line(mut r,t.to-1,0)
+                            put_item(mut r,Thing.Picture { address:c.image.clone(),night:"",alt:c.alt.clone(),width:0.0,height:0.0,part:0.0 },t.to-1,0)
+                        }
+                    }
                     r.out.add(" ",t.to-1,1,Look { to:0,bits:0 })
                     return
                 }
@@ -476,6 +498,7 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
         }
     }
     let done = false
+    let cards: Vec<u32> = []
     tree.tokens(from, to) { t =>
         if done || t.from >= to && t.kind < 128 { return }
         if t.kind == markdown.PARA_END || t.kind == markdown.HEADING_END {
@@ -483,15 +506,32 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
             return
         }
         if t.kind == markdown.PARA || t.kind == markdown.HEADING { return }
+        if tree.options.mdx && t.kind==markdown.HARD_BREAK && (r.out.here()==0 || t.to==to) { return }
         let a = std.num.max(t.from, from)
         let b = std.num.min(t.to, to)
+        if t.kind==markdown.MDX_TAG && is_card(src[a-from..b-from]) && (a==from || !cards.is_empty()) {
+            cards.push(r.out.here())
+        }
         inline_token(mut r, markdown.Token { from: a, to: b, ..t }, src[a - from..b - from], facts)
     }
     finish(mut r)
     let level = leaf.value & 7
     let to_here = r.out.here()
+    if tree.options.mdx && to_here==0 { return Shown.new() }
+    if !cards.is_empty() && leaf.kind==markdown.PARA {
+        r.out.cards = true
+        for i in 0..cards.len() {
+            let end = if i+1<cards.len() { cards[i+1] } else { to_here }
+            r.out.pieces.push(Piece { part:.Text,from:cards[i],to:end })
+        }
+        let Reader { out, .. } = r
+        return out
+    }
     let formula = is_formula(r.out, 0, to_here)
     r.out.pieces.push(Piece { part: if leaf.kind == markdown.HEADING { Part.Heading { level } } else { Part.Text }, from: 0, to: to_here, align: if formula { CENTER } else { facts.regions.align_at(from) } })
+    if tree.options.mdx && facts.components.summary(from) {
+        r.out.pieces[0].part = .Summary { fold:from,open:facts.flipped.contains(from) }
+    }
     let Reader { out, .. } = r
     out
 }

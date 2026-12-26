@@ -57,6 +57,12 @@ priv fn tag_syntax(mut r: MdxRange,d: [u8],at: u64) {
         } else {
             let end = name_end(d,i)
             if end==i { i+=1; continue }
+            // The reference tokenizer includes trailing blanks when a
+            // boolean attribute ends before the self-closing slash.
+            if i!=at {
+                let next = skip_blanks(d,end)
+                if peek(d,next)=='/' { end = next }
+            }
             r.syntax.push(MdxMark { kind:if i==at { "tag-name" } else { "attribute" },start:i,end })
             i = end
         }
@@ -91,13 +97,22 @@ pub fn Tree.mdx_ranges(tree: Tree,d: [u8]) -> MdxRanges {
     let stack: Vec<u64> = []
     let until: u64 = 0
     let flow_end: u64 = 0
+    let recovery = tree.len
     tree.tokens(0,tree.len) { token =>
         let a = token.from
         let k = token.kind
         if k<MDX_TAG || k>MDX_ERROR || a<until { return }
-        if k==MDX_ERROR { out.error(a,if d[a]=='<' { "Unclosed JSX tag" } else { "Incomplete expression" }); return }
-        let (_,end) = mdx_token(d,a)
-        if end<=a { out.error(a,"Incomplete MDX"); return }
+        // A blank line ends a Markdown paragraph, but can be inside a
+        // JSX attribute or comment. Bound failed lookahead across the file.
+        if k==MDX_ERROR && recovery==0 { return }
+        let limit = if k==MDX_ERROR { std.num.min(d.len(),a+recovery) } else { d.len() }
+        let (actual,end) = mdx_token(d[0..limit],a)
+        if end<=a {
+            if k==MDX_ERROR { recovery-=limit-a }
+            out.error(a,if d[a]=='<' { "Unclosed JSX tag" } else { "Incomplete expression" })
+            return
+        }
+        if k==MDX_ERROR { k = actual }
         until = end
         let flow = own_line(d,a,end)
         if k==MDX_TAG || k==MDX_EXPRESSION {

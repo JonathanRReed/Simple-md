@@ -50,7 +50,7 @@ pub fn Search.budget(s: Search, normal: u64) -> u64 {
 pub fn Page.search_on(mut p: Page, tree: markdown.Tree, now: text.Content, mut s: Search, bytes: u64) {
     let read: u64 = 0
     while !s.done && read < bytes {
-        let .Some(f) = p.shown_from(s.next, false) else {
+        let .Some(f) = p.index.seek(s.next, false) { f => !p.omitted(f) } else {
             s.done = true
             return
         }
@@ -77,7 +77,11 @@ pub fn Page.search_on(mut p: Page, tree: markdown.Tree, now: text.Content, mut s
 pub fn Page.show_match(mut p: Page, tree: markdown.Tree, now: text.Content, k: u64) needs { Shaper } {
     if k >= p.matches.len() { return }
     p.match_now = k
-    p.reveal(tree, now, p.matches[k].from)
+    let place = p.matches[k].from
+    while p.facts.components.hidden_by(p.source_of(place),p.facts.flipped) is .Some(at) {
+        p.fold(tree,now,at)
+    }
+    p.reveal(tree, now, place)
 }
 
 /// Brings a place into view if it isn't in it, with some room around it.
@@ -117,7 +121,7 @@ pub fn Page.match_near(p: Page) -> u64 {
 pub struct SearchBlock { pub shown: Shown, place: u64, source: u64 }
 
 pub fn Page.next_search(mut p: Page, tree: markdown.Tree, now: text.Content, mut s: Search) -> Option<SearchBlock> {
-    let f = p.shown_from(s.next,false) ?? { s.done = true; return .None }
+    let f = p.index.seek(s.next,false) { item => !p.omitted(item) } ?? { s.done = true; return .None }
     s.next = f.i+1
     let side = p.side(tree,now,f)
     .Some(SearchBlock { shown: p.read(tree,now,f,side.leaf), place: f.from, source: p.source_of(f.from) })

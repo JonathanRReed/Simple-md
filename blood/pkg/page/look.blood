@@ -11,6 +11,7 @@ pub const KBD: u32 = 64
 pub const MARKED: u32 = 128
 pub const UNDER: u32 = 256
 pub const MUTED: u32 = 512
+pub const CAPTION: u32 = 1024
 
 /// The shown bytes up to `to` look alike.
 @derive(Copy, Eq)
@@ -89,7 +90,11 @@ pub struct Piece {
     pub mark: str = ""
 }
 
+struct Hint { from: u32, to: u32, full: str }
+
 pub struct Shown {
+    hints: Vec<Hint> = []
+    pub cards: bool = false
     join_table: bool = false
     pub text: std.bytes.Bytes
     pub looks: Vec<Look>

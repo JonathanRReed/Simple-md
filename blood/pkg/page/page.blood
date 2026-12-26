@@ -100,6 +100,11 @@ pub fn Page.source_of(p: Page, place: u64) -> u64 {
 
 /// Whether an entry is never shown where it stands.
 fn Page.gone(p: Page, f: Found) -> bool {
+    if !p.facts.components.frames.is_empty() && p.facts.components.hidden_by(p.source_of(f.from),p.facts.flipped) is .Some(_) { return true }
+    p.omitted(f)
+}
+
+fn Page.omitted(p: Page, f: Found) -> bool {
     f.entry.kind == START || f.entry.kind.to_u32() == markdown.DEFINITION || f.entry.flags & (NOTED | GONE) != 0 || (f.entry.kind.to_u32() != markdown.HTML && !p.facts.regions.shut.is_empty() && p.facts.regions.hides(p.source_of(f.from)))
 }
 
@@ -172,7 +177,9 @@ fn Page.read(p: Page, tree: markdown.Tree, now: text.Content, f: Found, leaf: ma
 fn Page.lay(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Block needs { Shaper } {
     let a = p.around(tree, now, f)
     let from = p.source_of(f.from)
+    p.facts.components.compact = tree.options.mdx && !p.room.printing
     let shown = p.read(tree, now, f, a.me.leaf)
+    p.facts.components.compact = false
     if a.me.leaf.kind==markdown.TABLE && f.from==a.me.leaf.from && f.entry.flags & COUNTS!=0 {
         shown.join_table = p.table_end(f,a.me.leaf.value)>f.i+1
     }
@@ -417,6 +424,7 @@ fn Page.again(mut p: Page, tree: markdown.Tree, now: text.Content, place: u64, d
 
 /// Opens or closes a `<details>` or the frontmatter.
 pub fn Page.fold(mut p: Page, tree: markdown.Tree, now: text.Content, at: u64) needs { Shaper } {
+    if p.facts.components.choose(at) { p.forget_all(); return }
     let k = p.facts.flipped.len()
     for i in 0..p.facts.flipped.len() { if p.facts.flipped[i] == at { k = i } }
     if k < p.facts.flipped.len() { p.facts.flipped = without(p.facts.flipped, k) } else { p.facts.flipped.push(at) }

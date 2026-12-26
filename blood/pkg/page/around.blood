@@ -158,6 +158,16 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     out.top = y
     let style = text_style(t, em, me)
     let bottom = lay_pieces(mut out, x, y, width, style, me, room, t, mut tables, mut maths)
+    if !facts.components.expand && !facts.components.rows.is_empty() && !out.shown.map.is_empty() {
+        let c: view Components = facts.components
+        let i = c.last_start(out.shown.map[0].from)
+        if i>0 {
+            let f = c.frames[i-1]
+            if f.group>0 && f.panel==0 && out.shown.map[0].from==f.start+1 {
+                bottom = tab_row(mut out,c.rows[f.group-1],x,bottom,width,style,t)
+            }
+        }
+    }
     if bottom == y && me.leaf.kind != 2 && me.leaf.kind != markdown.RULE {
         // Nothing to see, like a comment: it takes no room.
         let gone = move out
@@ -177,10 +187,16 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         } else { reaches[k].cut |= 2 }
     }
     out.height = if continues { y } else { std.f32.ceil(y) }
+    // Component fills go behind code backgrounds, tab underlines and rules.
+    let content: Vec<Mark> = []
+    if !me.frames.is_empty() && me.frames[0].kind==markdown.MDX_TAG {
+        content = std.mem.take(mut out.marks)
+    }
     for i in 0..reaches.len() {
         if reaches[i].cut & 2 != 0 { reaches[i].to = out.height }
         draw_frame(mut out, me.frames[i], reaches[i], t)
     }
+    if !content.is_empty() { out.marks.append_copy(content) }
     let numbered = if same { me.frames.len() } else { shared }
     let base = first_base(out, style)
     let place: f32 = 0.0
@@ -219,12 +235,12 @@ priv fn alert_title(mut out: Laid, value: u32, x: f32, y: f32, em: f32, t: Theme
 }
 
 priv fn draw_frame(mut out: Laid, f: Frame, r: Reach, t: Theme) {
-    if f.kind == markdown.MDX_TAG {
-        let color = if f.value==0 { t.muted } else { alert_color(f.value,t) }
+    if f.kind == markdown.MDX_TAG && f.value==0 {
+        let color = t.muted
         out.marks.push(plain_mark(r.x,r.from,3.0,r.to-r.from,solid(color,OPAQUE)))
         return
     }
-    if f.kind != markdown.QUOTE { return }
+    if f.kind != markdown.QUOTE && f.kind != markdown.MDX_TAG { return }
     if f.value == 0 {
         out.marks.push(plain_mark(r.x, r.from, 2.0, r.to - r.from, solid(mix(t.ink, t.back, 35), OPAQUE)))
         return
@@ -295,4 +311,26 @@ priv fn way_back(mut out: Laid, facts: Facts, number: u64, x: f32, width: f32, s
         x0 += w + 7.0
         if count == 64 { break }
     }
+}
+
+priv fn tab_row(mut out: Laid,row: TabRow,x: f32,y: f32,width: f32,s: Style,t: Theme) -> f32 needs { Shaper } {
+    if row.panels.len()<2 { return y }
+    let left = x
+    let top = y
+    for i in 0..row.panels.len() {
+        let panel: view Panel = row.panels[i]
+        let selected = row.selected==i
+        let ink = solid(if selected { t.link } else { t.muted },OPAQUE)
+        let style = Style { size:s.size*0.85,ink,face:1,..s }
+        let n = out.labels.len()
+        let w = put_label(mut out,panel.label,style,0.0,0.0,0,false)+18.0
+        if n==out.labels.len() { continue }
+        if left>x && left+w>x+width { left=x; top+=s.line }
+        out.labels[n].x = left+9.0
+        out.labels[n].base = top+s.line*0.7
+        if selected { out.marks.push(plain_mark(left,top+s.line-2.0,w,2.0,ink)) }
+        out.hits.push(Hit { x:left,y:top,w,h:s.line,what:.Fold { at:panel.at },area:0 })
+        left+=w
+    }
+    top+s.line
 }

@@ -1,24 +1,86 @@
 namespace page
 
 @derive(Copy)
-struct Component { start: u64, end: u64, parent: u64, accent: u32 }
+struct Component { start: u64, end: u64, parent: u64, accent: u32, fold: bool, steps: u64 = 0, group: u64 = 0, panel: u64 = 0 }
+
+@derive(Copy)
+struct Attribute { span: text.Span, prominent: bool }
+struct Caption {
+    values: Vec<Attribute> = []
+    image: str = ""
+    alt: str = ""
+    number: u64 = 0
+    tab: str = ""
+}
+
+struct Panel { at: u64, label: str }
+struct TabRow { panels: Vec<Panel> = [], selected: u64 = 0 }
 
 struct Components {
+    rows: Vec<TabRow> = []
+    focus: u64 = 0
+    captions: Map<u64,Caption> = Map.new()
     frames: Vec<Component> = []
     problem: str = ""
     at: u64 = 0
     nested: bool = false
     expand: bool = false
+    compact: bool = false
 }
 
 priv fn accent(name: str) -> u32 {
     match name {
-        "Callout" | "Info" | "Note" => 1
+        "Callout" | "Admonition" | "Info" | "Note" => 1
         "Tip" => 2
         "Warning" => 4
-        "Tabs" | "Tab" | "Steps" | "Step" | "CodeGroup" => 3
+        "Danger" | "Caution" => 5
+        "Tabs" | "Steps" | "CodeGroup" => 3
         _ => 0
     }
+}
+
+/// Only quoted literals can affect the presentation. Expressions stay text.
+priv fn literal(d: [u8],a: u64,end: u64) -> Option<text.Span> {
+    let i = a
+    while i<end && d[i]<=32 { i+=1 }
+    if i>=end || d[i]!='=' { return .None }
+    i+=1
+    while i<end && d[i]<=32 { i+=1 }
+    if i>=end || (d[i]!=34 && d[i]!=39) { return .None }
+    let to = std.bytes.find_byte(d,i+1,end,d[i])
+    if to>=end { return .None }
+    .Some(text.Span { from:i+1,to })
+}
+
+priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
+    let color = accent(r.name)
+    for mark in r.syntax {
+        if mark.kind=="expression" && mark.end-mark.start>42 {
+            c.values.push(Attribute { span:text.Span { from:mark.start,to:mark.end },prominent:false })
+        }
+        if mark.kind!="attribute" { continue }
+        let span = literal(d,mark.end,r.end) ?? { continue }
+        let key = std.text.from_utf8_lossy(d[mark.start..mark.end])
+        let prominent = key=="title" || key=="type" || key=="label" || key=="href" || key=="icon" || key=="caption"
+        if prominent || span.to-span.from>42 { c.values.push(Attribute { span,prominent }) }
+        if key=="title" || key=="label" || (key=="value" && c.tab=="") {
+            c.tab = std.text.from_utf8_lossy(d[span.from..span.to])
+        }
+        if key=="type" && (r.name=="Callout" || r.name=="Admonition") {
+            color = match std.text.from_utf8_lossy(d[span.from..span.to]).lower() {
+                "tip" | "success" => 2
+                "important" => 3
+                "warning" | "warn" => 4
+                "danger" | "caution" | "error" => 5
+                _ => 1
+            }
+        }
+        if r.name=="Image" || r.name=="Frame" {
+            if key=="src" { c.image = std.text.from_utf8_lossy(d[span.from..span.to]) }
+            if key=="alt" { c.alt = std.text.from_utf8_lossy(d[span.from..span.to]) }
+        }
+    }
+    color
 }
 
 /// Store parents by index. Finding an enclosing component needs one
@@ -26,7 +88,8 @@ priv fn accent(name: str) -> u32 {
 fn components(tree: markdown.Tree,now: text.Content) -> Components {
     let out = Components {}
     if !tree.options.mdx { return out }
-    let spans = tree.mdx_ranges(now.bytes(0,tree.len))
+    let source = now.bytes(0,tree.len)
+    let spans = tree.mdx_ranges(source)
     if spans.problem!="" {
         out.at = spans.offset
         out.nested = spans.problem=="Nested MDX shown as source"
@@ -34,27 +97,96 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
     }
     let parent: u64 = 0
     for r in spans.ranges {
-        if r.kind!="jsx-flow" { continue }
+        if (r.kind!="jsx-flow" && r.kind!="jsx-text") || r.name=="" { continue }
         while parent>0 && out.frames[parent-1].end<=r.start { parent = out.frames[parent-1].parent }
-        out.frames.push(Component { start:r.start,end:r.end,parent,accent:accent(r.name) })
+        let label = Caption {}
+        let color = caption(mut label,r,source)
+        if r.name=="Step" && parent>0 {
+            out.frames[parent-1].steps+=1
+            label.number = out.frames[parent-1].steps
+        }
+        let group: u64 = 0
+        let panel: u64 = 0
+        if spans.problem=="" && r.kind=="jsx-flow" {
+            if r.name=="Tabs" || r.name=="CodeGroup" {
+                // Only hide panels when the group has its own header.
+                let line = r.start
+                while line>0 && (source[line-1]==32 || source[line-1]==9) { line-=1 }
+                if line==0 || source[line-1]==10 || source[line-1]==13 {
+                    out.rows.push(TabRow {})
+                    group = out.rows.len()
+                }
+            } else if parent>0 && (r.name=="Tab" || r.name=="TabItem" || r.name=="TabPanel") {
+                group = out.frames[parent-1].group
+                if group>0 && out.frames[parent-1].panel==0 {
+                    panel = out.rows[group-1].panels.len()+1
+                    let title = if label.tab=="" { "Tab $panel" } else { label.tab.clone() }
+                    out.rows[group-1].panels.push(Panel { at:r.start,label:title })
+                } else { group = 0 }
+            }
+        }
+        if !label.values.is_empty() || label.image!="" || label.number>0 {
+            out.captions.insert(r.start,move label)
+        }
+        if r.kind!="jsx-flow" || r.name=="Step" || r.name=="Card" || r.name=="LinkCard" { continue }
+        // Stop before the closing marker. A paragraph can start with
+        // that marker and continue with the next sibling.
+        let end = r.end
+        for mark in r.syntax {
+            if mark.kind=="tag-name" && mark.start>r.start+1 { end = mark.start-2 }
+        }
+        let fold = false
+        if spans.problem=="" && end<r.end && (r.name=="Accordion" || r.name=="Details" || r.name=="Expandable") {
+            // Only hide whole blocks with a reachable disclosure.
+            let separate = false
+            for node in tree.open_at(end+1) {
+                if node.kind==markdown.PARA && node.from==end { separate = true }
+            }
+            for node in tree.open_at(r.start+1) {
+                if node.kind==markdown.PARA && node.from==r.start { fold = separate }
+            }
+        }
+        out.frames.push(Component { start:r.start,end,parent,accent:color,fold,group,panel })
         parent = out.frames.len()
     }
     out
 }
 
-fn Components.enclosing(c: Components,at: u64) -> Vec<Frame> {
-    let out: Vec<Frame> = []
+fn Components.last_start(c: Components,at: u64) -> u64 {
     let lo: u64 = 0
     let hi = c.frames.len()
     while lo<hi {
         let mid = (lo+hi)/2
         if c.frames[mid].start<=at { lo = mid+1 } else { hi = mid }
     }
+    lo
+}
+
+fn Components.summary(c: Components,at: u64) -> bool {
+    if c.expand { return false }
+    let i = c.last_start(at)
+    i>0 && c.frames[i-1].start==at && c.frames[i-1].fold
+}
+
+fn Components.hidden_by(c: Components,at: u64,flipped: Vec<u64>) -> Option<u64> {
+    if c.expand { return .None }
+    let i = c.last_start(at)
+    while i>0 {
+        let f = c.frames[i-1]
+        if f.panel>0 && at<f.end && c.rows[f.group-1].selected+1!=f.panel { return .Some(f.start) }
+        if f.fold && at>f.start && at<f.end && !flipped.contains(f.start) { return .Some(f.start) }
+        i = f.parent
+    }
+    .None
+}
+
+fn Components.enclosing(c: Components,at: u64) -> Vec<Frame> {
+    let out: Vec<Frame> = []
+    let lo = c.last_start(at)
     while lo>0 {
         let f = c.frames[lo-1]
-        if f.end>at {
+        if f.end>at && f.panel==0 {
             out.push(Frame { kind:markdown.MDX_TAG,from:f.start,value:f.accent })
-            if out.len()>=6 { break }
         }
         lo = f.parent
     }
@@ -102,4 +234,47 @@ pub fn Page.restore_components(mut p: Page,tree: markdown.Tree,now: text.Content
     if !tree.options.mdx { return }
     p.facts.components = components(tree,now)
     p.forget_all()
+}
+
+pub fn Page.expand_components(mut p: Page) needs { Shaper } {
+    p.facts.components.expand = true
+    p.forget_all()
+}
+
+fn Components.choose(mut c: Components,at: u64) -> bool {
+    let i = c.last_start(at)
+    if i==0 || c.expand { return false }
+    let f = c.frames[i-1]
+    if f.start!=at || f.panel==0 { return false }
+    c.focus = f.group
+    c.rows[f.group-1].selected = f.panel-1
+    true
+}
+
+pub fn Page.next_panel(mut p: Page,right: bool) -> bool needs { Shaper } {
+    let focus = p.facts.components.focus
+    if focus==0 || p.facts.components.expand { return false }
+    let i = focus-1
+    let n = p.facts.components.rows[i].panels.len()
+    let at = p.facts.components.rows[i].selected
+    p.facts.components.rows[i].selected = (at+if right { 1 } else { n-1 })%n
+    p.forget_all()
+    true
+}
+
+/// Only the on-screen layout shortens values. Search, Copy and paper read the full tag.
+fn Shown.attribute(mut s: Shown,d: [u8],a: Attribute,compact: bool) {
+    let look = Look { to:0,bits:if a.prominent { CAPTION } else { CAPTION | MUTED } }
+    if !compact || a.prominent || d.len()<=42 { s.add(d,a.span.from,d.len(),look); return }
+    let n: u64 = 32
+    while n>0 && (d[n] & 192)==128 { n-=1 }
+    let from = s.here()
+    s.add(d[0..n],a.span.from,n,look)
+    s.add("…",a.span.from+n,d.len()-n,look)
+    s.hints.push(Hint { from,to:s.here(),full:std.text.from_utf8_lossy(d) })
+}
+
+fn is_card(d: [u8]) -> bool {
+    (d.starts_with("<Card") && d.len()>5 && d[5]<=32) ||
+        (d.starts_with("<LinkCard") && d.len()>9 && d[9]<=32)
 }

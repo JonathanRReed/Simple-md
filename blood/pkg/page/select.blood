@@ -8,6 +8,7 @@ pub enum Grain { Letter, Word, Block }
 /// What the mouse is over.
 pub enum Under {
     Nothing
+    Hint { full: str }
     Text
     Link { url: str, title: str, note: u64 }
     Press { what: Deed }
@@ -148,6 +149,9 @@ pub fn Page.under(p: Page, x: f32, y: f32) -> Under needs { Shaper } {
     let at = byte_in(b, s)
     if at > r.from && Shaper.caret(r.text, r.line, at - r.origin) > s.x { at -= 1 }
     if at >= r.to && at > r.from { at = r.to - 1 }
+    for hint in b.laid.shown.hints {
+        if hint.from<=at && at<hint.to { return .Hint { full:hint.full.clone() } }
+    }
     if link_at(b, at) is .Some(l) { return .Link { url: l.url.clone(), title: l.title.clone(), note: l.note } }
     .Text
 }

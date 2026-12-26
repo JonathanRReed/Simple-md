@@ -330,6 +330,7 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
                         if note == 0 { hover = url.clone() }
                     }
                     .Press { .. } => shape = 1
+                    .Hint { full } => { hover = full.clone(); shape = 2 }
                     .Text => shape = 2
                     _ => ()
                 }
@@ -612,6 +613,10 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
                 p.look_for()
             }
         }
+        return
+    }
+    if p.ready && mods==0 && (key==0xF702 || key==0xF703) && p.page.next_panel(key==0xF703) {
+        p.dirty = true
         return
     }
     if !p.split.routing && key == 13 && !p.stage.seen.shots.is_empty() { return p.view_picture() }

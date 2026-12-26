@@ -211,7 +211,10 @@ priv fn add_text(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, open
         p.s.blank_at = NONE
         if box == BOX_PARA {
             if p.lines.is_empty() { write_to(mut p, PREFIX, p.ink) }
-            add_line(mut p, p.ink, 0)
+            // A prefix inside a multiline JSX attribute splits one tag
+            // into several tape tokens. Keep its indentation in the token.
+            let keep = p.o.mdx && level==0 && !p.lines.is_empty() && d[p.lines[0].from]=='<'
+            add_line(mut p, if keep { p.from } else { p.ink }, 0)
         } else { add_line(mut p, p.at, if p.part { (4 - p.col % 4).to_u32() } else { 0 }) }
         return
     }

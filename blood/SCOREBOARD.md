@@ -48,9 +48,9 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Contrast and larger text | every theme | WCAG AA in all themes | **met** in all eight: lowest 4.51 (AA asks for 4.5) |
 | **Complete** | | | |
 | Feature checks that work | [Proof map](FEATURES.md) | 1,813 of 1,813 | 109 works, 139 partly, 1,536 missing, 29 other platform. Of the missing, 1,510 lack a mapped proof and 26 are Vim checks. Excludes 109 old internals. |
-| MDX parser | [Frozen public documents](pkg/page/MDX.md) against 0.5.0 | All ranges and syntax | First held run 280 of 288 exact with syntax. Fixture correction and repeat 281 of 288, with 2,100 of 2,106 ranges matched. After excluding duplicates and development content, 270 of 277 exact with syntax. All 40 development files matched. |
+| MDX parser | [Frozen public documents](pkg/page/MDX.md) against 0.5.0 | All ranges and syntax | First held run 280 of 288 exact with syntax. Fixture correction and repeat 281 of 288, with 2,100 of 2,106 ranges matched. After excluding duplicates and development content, 270 of 277 exact with syntax. After inspecting the seven differences, the regression run matched all 277 files and 2,026 ranges including syntax. All 40 development files matched. |
 | MDX editing | 200 alternating pairs on 5 MB of prose, p95 | As fast as Markdown | MDX 0.01046 ms, Markdown 0.01075 ms for text replacement and incremental parse. Full key to screen timing remains open. |
-| MDX display and safety | [Reader comparison](pkg/page/pictures/mdx/components.png), app/proof/mdx, mdx_output.py and hostile.py | Static content and editable fallback | Children, static attributes, expressions, module disclosure, diagnostics, JSX comments and deep fallback tested. No component execution observed. Interactive tabs and accordions remain open. |
+| MDX display and safety | [Reader comparison](pkg/page/pictures/mdx/components.png), app/proof/mdx, mdx_output.py and hostile.py | Static content and editable fallback | Children, static attributes, expressions, module disclosure, diagnostics, JSX comments and deep fallback tested. No component execution observed. Page tests cover explicit tab panels, nested disclosures and Find. [Pictures and limits](pkg/page/MDX.md#limits). |
 
 ## What no test here can show
 

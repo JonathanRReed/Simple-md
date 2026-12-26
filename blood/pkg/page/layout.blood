@@ -270,6 +270,8 @@ priv fn runs_of(shown: Shown, from: u32, to: u32, s: Style, t: Theme, boxes: [Bo
             let ends = end == to || i + 1 >= shown.looks.len() || end < look.to || shown.looks[i + 1].bits & (CODE | KBD) == 0
             if begins { run.lead = edge }
             if ends { run.trail = edge }
+        } else if look.bits & CAPTION != 0 {
+            run.font = face_of(Style { size: s.size * 0.82, ..s }, look.bits).id
         } else if look.bits & (SUP | SUB) != 0 {
             run.font = face_of(Style { size: s.size * 0.75, ..s }, look.bits).id
             run.shift = if look.bits & SUP != 0 { s.size * 0.36 } else { s.size * -0.18 }

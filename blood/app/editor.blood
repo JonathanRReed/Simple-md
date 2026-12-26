@@ -111,6 +111,7 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         p.page.marks.clear()
         p.page.mark_index = .None
         p.editor.client = id
+        if s.tree().options.mdx { p.page.expand_components() }
         p.page.height = p.room()
         p.editor.visible = true
         p.editor.blink = ui.WindowHost.now_ns() / 1_000_000 + 750

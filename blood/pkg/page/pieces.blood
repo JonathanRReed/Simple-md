@@ -3,6 +3,7 @@ namespace page
 
 /// Lays out all pieces and says where they end.
 priv fn lay_pieces(mut out: Laid, x: f32, y: f32, width: f32, style: Style, me: Side, room: Room, t: Theme, mut tables: Tables, mut maths: Maths) -> f32 needs { Shaper } {
+    if out.shown.cards { return lay_cards(mut out,x,y,width,style,room,t,mut maths) }
     let at = y
     let waiting: f32 = 0.0
     let pieces = std.mem.take(mut out.shown.pieces)
@@ -441,4 +442,33 @@ priv fn hold_wide(mut out: Laid, marks: u64, labels: u64, x: f32, y: f32, width:
     out.rows[n].area = area
     for i in marks..out.marks.len() { out.marks[i].area = area }
     for i in labels..out.labels.len() { out.labels[i].area = area }
+}
+
+priv fn lay_cards(mut out: Laid,x: f32,y: f32,width: f32,s: Style,room: Room,t: Theme,mut maths: Maths) -> f32 needs { Shaper } {
+    let gap = s.size*0.65
+    let count = out.shown.pieces.len()
+    let columns = std.num.min(count,if width>=s.size*42.0 { 3u64 } else if width>=s.size*25.0 { 2u64 } else { 1u64 })
+    let w = (width+gap)/columns.to_f32()-gap
+    let top = y
+    let first: u64 = 0
+    while first<count {
+        let last = std.num.min(count,first+columns)
+        let bottom = top
+        for i in first..last {
+            let left = x+(i-first).to_f32()*(w+gap)
+            let a = out.shown.pieces[i].from
+            let b = out.shown.pieces[i].to
+            bottom = std.num.max(bottom,lay_text(mut out,a,b,left+gap,top+gap,std.num.max(1.0,w-gap*2.0),s,0,0,0,room,t,mut maths)+gap)
+        }
+        for i in first..last {
+            let box = plain_mark(x+(i-first).to_f32()*(w+gap),top,w,bottom-top,0)
+            box.line = 1.0
+            box.edge = solid(t.rule,OPAQUE)
+            box.radii = [8.0,8.0,8.0,8.0]
+            out.marks.push(box)
+        }
+        top = bottom+gap
+        first = last
+    }
+    top-gap
 }

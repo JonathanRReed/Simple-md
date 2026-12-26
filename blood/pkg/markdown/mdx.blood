@@ -81,7 +81,7 @@ priv fn mdx_start(d: [u8],i: u64) -> bool {
     if d[i]=='{' || esm_at(d,i) { return true }
     if d[i]!='<' { return false }
     let b = peek(d,i+1)
-    is_alpha(b) || b=='/' || b=='>' || b=='!' || b=='_'
+    is_alpha(b) || b=='/' || b=='>' || b=='!' || b=='_' || b=='$'
 }
 
 /// The ordinary SIMD stop table with bit 6 set for the low half of '{'.

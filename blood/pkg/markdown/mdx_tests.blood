@@ -69,3 +69,39 @@ test "MDX adjacent tags and expressions share flow context" {
     assert r.ranges.len()==3 && r.ranges[0].kind=="jsx-flow"
     assert r.ranges[1].kind=="expression-flow" && r.ranges[2].kind=="jsx-text"
 }
+
+test "MDX dollar components and multiline attribute tokens" {
+    let s = "<\u{24}Show if='js'>\n\n<Image\n  title='the hill'\n  src='hill.png'\n/>\n\n</\u{24}Show>"
+    let tree = parse(s,Options.for_path("a.mdx"))
+    defer tree.close()
+    assert tree.fault(s) is .None
+    let r = tree.mdx_ranges(s)
+    assert r.problem=="" && r.ranges.len()==2
+    let tags: u64 = 0
+    tree.tokens(0,tree.len) { t => if t.kind==MDX_TAG { tags+=1 } }
+    assert tags==3
+}
+
+test "MDX ranges cross blank lines inside JSX comments and attributes" {
+    let s = "{/*\nfirst\n\nsecond\n*/}\n\n<Image\n src={{ light: 'a' }}\n\n width={42} />"
+    let tree = parse(s,Options.for_path("page.mdx"))
+    defer tree.close()
+    let spans = tree.mdx_ranges(s)
+    assert spans.problem=="" && spans.ranges.len()==2
+    assert spans.ranges[0].kind=="mdx-comment" && spans.ranges[1].name=="Image"
+}
+
+test "MDX final boolean attribute span reaches the closing slash" {
+    let s = "<Link enabled />"
+    let tree = parse(s,Options.for_path("a.mdx"))
+    defer tree.close()
+    let spans = tree.mdx_ranges(s)
+    assert spans.ranges[0].syntax[1].end==14
+}
+
+test "MDX repeated incomplete expressions exhaust recovery safely" {
+    let s = "{\n\n{\n\n{"
+    let tree = parse(s,Options.for_path("a.mdx"))
+    defer tree.close()
+    assert tree.mdx_ranges(s).problem=="Incomplete expression"
+}
