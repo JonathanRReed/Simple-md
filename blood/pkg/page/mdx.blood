@@ -1,7 +1,21 @@
 namespace page
 
 @derive(Copy)
-struct Component { start: u64, end: u64, after: u64, body: u64, framed: bool, grid: bool, card: bool, parent: u64, accent: u32, fold: bool, steps: u64 = 0, group: u64 = 0, panel: u64 = 0 }
+struct Component {
+    start: u64
+    body: u64
+    end: u64
+    after: u64
+    parent: u64
+    group: u64 = 0
+    panel: u32 = 0
+    accent: u32
+    framed: bool
+    grid: bool
+    card: bool
+    fold: bool
+    steps: u32 = 0
+}
 
 @derive(Copy)
 struct Attribute { span: text.Span, prominent: bool }
@@ -124,7 +138,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let color = caption(mut label,r,source)
         if r.name=="Step" && parent>0 {
             out.frames[parent-1].steps+=1
-            label.number = out.frames[parent-1].steps
+            label.number = out.frames[parent-1].steps.to_u64()
         }
         let end = r.end
         for mark in r.syntax {
@@ -157,7 +171,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         if color>0 || card || grid || panel>0 || fold || pill || r.name=="Step" || !label.values.is_empty() || label.image!="" || label.number>0 {
             out.captions.insert(r.start,move label)
         }
-        out.frames.push(Component { start:r.start,end,after:r.end,body,framed,grid,card,parent,accent:color,fold,group,panel })
+        out.frames.push(Component { start:r.start,end,after:r.end,body,framed,grid,card,parent,accent:color,fold,group,panel:panel.to_u32() })
         parent = out.frames.len()
     }
     // Some sites write a heading for each step instead of a Step tag.
@@ -170,7 +184,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             if level==0 { level = t.value & 7 }
             if t.value & 7==level {
                 out.frames[i].steps+=1
-                out.headings.insert(t.from,out.frames[i].steps)
+                out.headings.insert(t.from,out.frames[i].steps.to_u64())
             }
         }
     }
@@ -199,7 +213,7 @@ fn Components.hidden_by(c: Components,at: u64,flipped: Vec<u64>) -> Option<u64> 
     let i = c.last_start(at)
     while i>0 {
         let f = c.frames[i-1]
-        if f.panel>0 && at<f.end && c.rows[f.group-1].selected+1!=f.panel { return .Some(f.start) }
+        if f.panel>0 && at<f.end && c.rows[f.group-1].selected+1!=f.panel.to_u64() { return .Some(f.start) }
         if f.fold && at>f.start && at<f.end && !flipped.contains(f.start) { return .Some(f.start) }
         i = f.parent
     }
@@ -275,7 +289,7 @@ fn Components.choose(mut c: Components,at: u64) -> bool {
     let f = c.frames[i-1]
     if f.start!=at || f.panel==0 { return false }
     c.focus = f.group
-    c.rows[f.group-1].selected = f.panel-1
+    c.rows[f.group-1].selected = f.panel.to_u64()-1
     true
 }
 

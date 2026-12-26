@@ -106,6 +106,9 @@ test "MDX panels switch across a code block by click, arrow and search" {
             for h in block.laid.hits { if h.what is .Fold { at } { buttons.push(at) } }
         }
         assert buttons.len()==2
+        let spoken: Vec<str> = []
+        for v in p.voices() { if v.role==Role.Button { spoken.push(v.label.clone()) } }
+        assert spoken.contains("One") && spoken.contains("Two")
         let first = p.index.holding(buttons[0])
         let second = p.index.holding(buttons[1])
         assert !p.gone(first) && p.gone(second)
@@ -173,28 +176,46 @@ test "MDX adjacent cards share wide rows and wrap on narrow pages" {
 }
 
 test "MDX twenty component trees in six source forms keep panel, disclosure and frame structure" {
-    for kind in ["Tip","Warning","Accordion","Details","Callout"] {
-        for child in ["Tabs","CodeGroup","Steps","CardGroup"] {
-            let item = if child=="Steps" { "Step" } else if child=="CardGroup" { "Card" } else { "Tab" }
-            for gap in ["","\n  ","\n\n","\n\t","\r\n  ","\n    "] {
-                let prefix = if gap=="\n    " { "- " } else { "" }
-                let source = "$prefix<$kind title='More'>$gap<$child>$gap<$item title='One'>A</$item>$gap<$item title='Two'>B</$item>$gap</$child>$gap</$kind>"
-                let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
-                defer doc.close()
-                let tree = markdown.parse(source,markdown.Options.for_path("a.mdx"))
-                defer tree.close()
-                let read = read_document(tree,doc.text(),Measures { size:18.0,line:30.0,code_line:24.0,width:700.0 })
-                let c: view Components = read.facts.components
-                assert c.problem=="" && c.frames.len()==4
-                assert c.frames[2].parent==2 && c.frames[3].parent==2
-                assert c.frames[0].fold==(kind=="Accordion" || kind=="Details")
-                assert c.frames[0].framed
-                if item=="Tab" {
-                    assert c.rows[0].panels.len()==2 && c.rows[0].panels[1].label=="Two"
-                    assert read.index.holding(c.frames[3].start).from==c.frames[3].start
-                }
-                if item=="Card" {
-                    assert read.index.holding(c.frames[2].start).from==read.index.holding(c.frames[3].start).from
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        for kind in ["Tip","Warning","Accordion","Details","Callout"] {
+            for child in ["Tabs","CodeGroup","Steps","CardGroup"] {
+                let item = if child=="Steps" { "Step" } else if child=="CardGroup" { "Card" } else { "Tab" }
+                let expected = ""
+                for gap in ["","\n  ","\n\n","\n\t","\r\n  ","\n    "] {
+                    let prefix = if gap=="\n    " { "- " } else { "" }
+                    let source = "$prefix<$kind title='More'>$gap<$child>$gap<$item title='One'>A</$item>$gap<$item title='Two'>B</$item>$gap</$child>$gap</$kind>"
+                    let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+                    defer doc.close()
+                    let tree = markdown.parse(source,markdown.Options.for_path("a.mdx"))
+                    defer tree.close()
+                    let read = new_page(tree,doc.text())
+                    defer read.forget_all()
+                    let c: view Components = read.facts.components
+                    assert c.problem=="" && c.frames.len()==4
+                    assert c.frames[2].parent==2 && c.frames[3].parent==2
+                    assert c.frames[0].fold==(kind=="Accordion" || kind=="Details")
+                    assert c.frames[0].framed
+                    if item=="Tab" {
+                        assert c.rows[0].panels.len()==2 && c.rows[0].panels[1].label=="Two"
+                        assert read.index.holding(c.frames[3].start).from==c.frames[3].start
+                    }
+                    if item=="Card" {
+                        assert read.index.holding(c.frames[2].start).from==read.index.holding(c.frames[3].start).from
+                    }
+                    if c.frames[0].fold { read.fold(tree,doc.text(),prefix.len()) }
+                    while !read.settle(tree,doc.text()) {}
+                    let shape = ""
+                    for block in read.blocks {
+                        let l: view Laid = block.laid
+                        if l.height==0.0 { continue }
+                        let words = l.shown.plain(0,l.shown.here()).trim().clone()
+                        shape.push("$words/${l.hits.len()}/${l.icons.len()}/${l.shown.cards}|")
+                    }
+                    if gap=="" { expected = shape.clone() }
+                    if shape!=expected { std.sys.Stdio.eprintln("$source: $shape vs $expected") }
+                    assert shape==expected && shape.contains("A")
                 }
             }
         }
@@ -285,4 +306,17 @@ test "MDX Live shows the current pair without moving the page and Copy retains e
         assert value.contains("<Badge>safe</Badge>") && !value.contains("<Note>")
         assert p.index.height==height && p.source(tree,doc.text(),0,tree.len)==source
     }
+}
+
+test "MDX outline and prose use the text inside pills and omit attribute code" {
+    let source = "# Press <Kbd>E</Kbd> now\n\n<Tip title='Hint' value={some.code}>Save work.</Tip>"
+    let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree = markdown.parse(source,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let summary = Summary.new()
+    while !summary.done { summary.step(tree,doc.text()) }
+    let headings = tree.headings_in(std.bytes.of_str(source))
+    assert headings.len()==1 && headings[0].title=="Press E now"
+    assert summary.words==5 && summary.title_of("")=="Press E now"
 }

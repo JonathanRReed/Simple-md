@@ -86,7 +86,15 @@ fn Page.tell(p: Page, b: Block, y: f32, mut t: Teller) needs { Shaper } {
     }
     for hit in b.laid.hits {
         let at = Rect { x: p.left + hit.x - p.shift_of(b,hit.area), y: y + hit.y, w: hit.w, h: hit.h }
-        if hit.what is .Wrap { at: key } {
+        if hit.what is .Fold { at:key } && shown.group>0 {
+            let row: view TabRow = p.facts.components.rows[shown.group-1]
+            for j in 0..row.panels.len() {
+                if row.panels[j].at==key {
+                    t.out.push(Voice { id:name_of(key,243),parent,role:.Button,at,label:row.panels[j].label.clone(),level:0,pressed:.Some(row.selected==j) })
+                    break
+                }
+            }
+        } else if hit.what is .Wrap { at: key } {
             t.out.push(Voice { id: name_of(b.place, 241), parent, role: .Button, at, label: "Wrap Code", level: 0, pressed: .Some(p.room.wrapped.contains(key)) })
         } else if hit.what is .Copy { .. } {
             t.out.push(Voice { id: name_of(b.place, 242), parent, role: .Button, at, label: "Copy Code", level: 0 })
