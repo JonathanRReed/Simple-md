@@ -67,6 +67,9 @@ test "refuse skipped revisions and corrupt tails, clear only a saved draft" {
             let _ = j.flush()?
             j.path.clone()
         }
+        let resumed = recover(log)?.take_document()?
+        defer resumed.close()
+        assert resumed.undo() is .Some(_) && resumed.text().bytes(0, 10) == [97, 98]
         let stale = recover(log)?
         assert (try stale.clear_saved()) is .Err(.Conflict(_))
         let bytes = std.sys.Fs.read(log)?

@@ -91,3 +91,12 @@ pub fn recover(log: str) -> Draft needs { Disk } fails { Problem } {
     let disk = try open(path)
     Draft { path, doc: move doc, rev, torn: at != b.len(), disk, lock, log: log.clone() }
 }
+
+/// Transfer the reconstructed document and its undo history. Keep the recovery file until
+/// the caller has a durable replacement.
+pub fn Draft.take_document(move d: Draft) -> text.Document needs { Disk } fails { Problem } {
+    let Draft { doc, lock, .. } = move d
+    errdefer doc.close()
+    Disk.close(lock)?
+    move doc
+}

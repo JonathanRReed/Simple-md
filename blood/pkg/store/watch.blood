@@ -66,3 +66,6 @@ pub fn Watch.poll(mut w: Watch, ms: u64, dirty: bool) -> Change needs { Disk } f
     w.candidate = .Some(move next)
     .Waiting
 }
+
+/// Read this after poll settles, before polling again. It is the version classified by poll.
+pub fn Watch.sample(w: Watch) -> view Option<Result<File, Problem>> from { w } { w.candidate }
