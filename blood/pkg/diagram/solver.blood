@@ -233,7 +233,10 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
         let e = s.edges[id-offset]
         let from = if e.from_subgraph is .None { e.from.index() } else { std.u64.MAX }
         let to = if e.to_subgraph is .None { e.to.index() } else { std.u64.MAX }
-        if !branch && !e.self_loop && (d.kind.starts_with("C4") || d.kind=="flowchart" || d.kind=="graph") {
+        // A decision diamond needs curved exits on both branches so
+        // either caption can be traced back to the same junction.
+        let decision = from<n && s.nodes[from].shape==.Diamond && e.label_rect is .Some(_)
+        if !branch && !decision && !e.self_loop && (d.kind.starts_with("C4") || d.kind=="flowchart" || d.kind=="graph") {
             let next = shortcut(mut p,s.strokes,cursor-1,from,to)
             if next>=cursor { cursor = next
                 continue }

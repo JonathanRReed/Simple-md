@@ -194,7 +194,7 @@ fn annotate(mut d: Drawing,a: Source,st: mermaid.Style,src: str) {
             bg = node.style.fill ?? st.node_fill
             // Link affordance only. No URL or callback reaches the painter.
             if linked.contains(node.key) {
-                l.color = if luminance(bg)<0.25 { color.from_rgba_u32(0x78baffff) } else { color.from_rgba_u32(0x0758adff) }
+                l.color = if luminance(bg)<0.25 { color.from_rgba_u32(0x9ad1ffff) } else { color.from_rgba_u32(0x0758adff) }
                 l.font.weight = 600
                 let y = l.y+l.h-1.0
                 s.strokes.push(mermaid.Stroke { kind:.Line,p0:mermaid.Pt.new(l.x,y),p1:mermaid.Pt.new(l.x+l.w,y),color:ink(l.color,bg),width:1.0,layer:3 })
