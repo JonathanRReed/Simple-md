@@ -216,3 +216,13 @@ pub fn Session.wait_ms(s: Session, now: u64) -> u64 {
     if s.log_error is .Some(_) && !s.restarting { wait = std.num.min(wait,s.retry_at.saturating_sub(now)) }
     wait
 }
+
+/// Start a final eligible save without waiting for disk on the event loop.
+pub fn Session.ready_to_close(mut s: Session, w: Workers, now: u64) -> bool {
+    if s.checking || s.started is .Some(_) || s.rev() != w.durable() { return false }
+    if !s.saved() && s.allowed && s.base is .Some(_) {
+        let _ = s.save(w, now, "")
+        return false
+    }
+    true
+}

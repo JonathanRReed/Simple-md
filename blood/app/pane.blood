@@ -2,7 +2,7 @@
 /// are kept apart (`Paper`), because this part has to be at hand while AppKit drags the window's edge.
 namespace app
 
-pub linear struct Paper { pub id: u64, pub doc: text.Document, pub tree: markdown.Tree, writing: Vec<session.Session> = Vec.new_linear<session.Session>() }
+pub linear struct Paper { pub id: u64, pub doc: text.Document, pub tree: markdown.Tree, writing: Vec<session.Session> = Vec.new_linear<session.Session>(), io: session.Workers = session.Workers.new() }
 
 fn Paper.content(p: Paper) -> view text.Content from { p } {
     if p.writing.len() > 0 { return p.writing[0].text() }

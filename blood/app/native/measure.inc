@@ -6,6 +6,15 @@ void sm_until(uint64_t deadline) {
     if (deadline > now) usleep((useconds_t)((deadline-now)/1000));
 }
 void sm_mark(uint32_t stage) {
+    if (stage == 20 || stage == 21) {
+        thread_act_array_t threads = NULL;
+        mach_msg_type_number_t count = 0;
+        if (task_threads(mach_task_self(), &threads, &count) == KERN_SUCCESS) {
+            fprintf(stderr,"threads %u %u\n",stage,count);
+            for (unsigned i=0; i<count; ++i) mach_port_deallocate(mach_task_self(), threads[i]);
+            vm_deallocate(mach_task_self(), (vm_address_t)threads, count * sizeof(*threads));
+        }
+    }
     static uint64_t start;
     uint64_t now = blood_ui_now_ns();
     if (!stage) start = now;

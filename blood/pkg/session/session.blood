@@ -95,7 +95,6 @@ priv fn connect(move doc: text.Document, move base: Option<store.File>, reading:
             .Full { item } => { item.close()?; fail .Sequence }
         }
     }
-    std.sync.Channel.close(io.first)
     io.source.store(doc.source(), .Release)
     io.written.store(doc.rev(), .Release)
     io.durable.store(doc.rev(), .Release)

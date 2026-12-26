@@ -533,7 +533,10 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             return
         }
         NEW_TAB => {
-            let _ = d.open_window(host)
+            let id = d.open_window(host)
+            if d.office.guard != "" {
+                if d.pane_of(id, 0) is .Some(i) { d.panes[i].editor.commands.push(SOURCE) }
+            }
             return
         }
         CLEAR_RECENT => {

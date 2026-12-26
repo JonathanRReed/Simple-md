@@ -10,12 +10,16 @@ priv fn samples(label: str, mut list: Vec<u64>) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("$label n ${list.len()} p95 ${list[(list.len()*95+99)/100-1]} ns")
 }
 
-fn measure_editor(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Workers, mode: str)
+fn measure_editor(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool, mode: str)
     needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper, std.sys.Fs, std.sys.Stdio } {
     let d = std.hot.box_take<Desk>(id)
     let host = d.panes[0].host
     assert d.office.headless && d.panes[0].editor.client != 0 && papers[0].writing.len() == 1
     std.hot.box_put<Desk>(id, move d)
+    if mode == "documents" {
+        Mac.mark(if papers.len() == 1 { 20 } else { 21 })
+        return
+    }
     if mode == "calm" {
         let desk = std.hot.box_take<Desk>(id)
         calm(mut desk.panes[0].page, papers[0].syntax(), papers[0].content())
@@ -131,7 +135,7 @@ priv fn tape(t: markdown.Tree) -> Vec<markdown.Token> {
     tokens
 }
 
-priv fn random_loop(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Workers, seed: u64, count: u64)
+priv fn random_loop(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool, seed: u64, count: u64)
     needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper, std.sys.Fs, std.sys.Stdio } {
     let state = seed
     let hist: Vec<str> = [""]

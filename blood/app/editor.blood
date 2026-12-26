@@ -33,9 +33,8 @@ fn client_range(c: text.Content, sel: text.Selection) -> ui.MacRange {
     ui.MacRange { at: start, len: c.utf16_at(std.num.max(sel.anchor, sel.head)) - start }
 }
 
-fn Pane.begin_edit(mut p: Pane, guard: str, mut papers: Vec<Paper>, io: session.Workers)
+fn Pane.begin_edit(mut p: Pane, guard: str, mut papers: Vec<Paper>)
     needs { ui.WindowHost, Mac, store.Disk, page.Shaper } fails { store.Problem } {
-    if !io.available() { p.tell("Another document is being edited."); p.editor.commands.clear(); return }
     if p.part || (!p.path.is_empty() && !p.ready) { fail .Busy }
     let base: Option<store.File> = .None
     if !p.path.is_empty() {
@@ -45,6 +44,8 @@ fn Pane.begin_edit(mut p: Pane, guard: str, mut papers: Vec<Paper>, io: session.
         if p.identity != .Some(f.id.clone()) { fail .Busy }
         base = .Some(move f)
     }
+    let io = session.Workers.new()
+    errdefer { let _ = try io.close() }
     let s = if p.editor.draft != "" {
         let draft = store.recover(p.editor.draft)?
         session.resume("$guard/.drafts", move draft, io)?
@@ -52,11 +53,11 @@ fn Pane.begin_edit(mut p: Pane, guard: str, mut papers: Vec<Paper>, io: session.
     let old = paper_of(papers, p.id)
     if old is .Some(i) {
         papers.swap(i, papers.len()-1)
-        if move (try papers.pop_linear()) is .Ok(item) { item.close() }
+        if move (try papers.pop_linear()) is .Ok(item) { if (try item.close()) is .Err(_) { p.tell("Could not close the previous file.") } }
     }
     let empty = text.Document.open([], text.Options {}) catch { _ => { s.close(); fail .Io } }
     let blank = markdown.parse("", markdown.Options.github())
-    let paper = Paper { id: p.id, doc: move empty, tree: move blank }
+    let paper = Paper { id: p.id, doc: move empty, tree: move blank, io: move io }
     paper.writing.push_linear(move s)
     papers.push_linear(move paper)
     p.editor.active = true
@@ -130,17 +131,32 @@ fn status(s: session.Session, io: session.Workers, now: u64) -> str {
     }
 }
 
-fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, io: session.Workers) -> u64
+fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool) -> u64
     needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper } {
+    while pool.next() is .Some(r) {
+        let found = for i in 0..papers.len() {
+            if papers[i].io.key() == r.key { break i }
+        } else { papers.len() }
+        if found == papers.len() {
+            if (try r.close()) is .Err(_) { d.office.quitting = false }
+        } else {
+            if (try papers[found].io.accept(move r)) is .Err(_) { papers[found].writing[0].log_error = .Some(.Io) }
+        }
+    }
     let wait = 86_400_000u64
     let now = ui.WindowHost.now_ns() / 1_000_000
     for p in mut d.panes {
         if !p.editor.active && !p.editor.commands.is_empty() {
-            p.begin_edit(d.office.guard, mut papers, io) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); continue } }
+            p.begin_edit(d.office.guard, mut papers) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); continue } }
         }
         if !p.editor.active { continue }
         let i = paper_of(papers, p.id) ?? { continue }
-        wait = std.num.min(wait, p.edit_turn(mut papers[i].writing[0], io, mut d.office, now))
+        let .Ok(s) = try papers[i].writing.pop_linear() else { continue }
+        wait = std.num.min(wait, p.edit_turn(mut s, papers[i].io, mut d.office, now))
+        papers[i].writing.push_linear(move s)
+        if !p.closing && !papers[i].io.stopped() {
+            papers[i].io.dispatch(pool, papers[i].writing[0].rev()) catch { e => { p.tell(session.reason(e)); d.office.quitting = false } }
+        }
     }
     wait
 }
@@ -148,11 +164,6 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, io: session.Workers) -> u64
 fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut o: Office, now: u64) -> u64
     needs { ui.WindowHost, ui.MacTextHost, Mac, page.Shaper, store.Disk } {
     let _ = s.poll(io, now, true)
-    if p.editor.closing && io.stopped() {
-        s.check_closed(io) catch { e => { p.tell(session.reason(e)); p.closing = false; return 500 } }
-        p.closing = true
-        return 0
-    }
     if p.editor.client != 0 { p.input_turn(mut s, mut o, now) }
     let commands = std.mem.take(mut p.editor.commands)
     for tag in commands {
@@ -208,18 +219,20 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             o.quitting = false
             p.editor.closing = false
             p.tell("Finish editing or save a copy before closing.")
-        } else if s.checking || io.durable() < s.rev() || s.state(now) == .Saving || s.state(now) == .Slow {
+        } else if !s.ready_to_close(io, now) {
             p.closing = false
             p.editor.closing = true
             return 5
         } else {
-            s.flush(io, now) catch { e => { p.tell(session.reason(e)); p.closing = false; o.quitting = false; return 50 } }
-            p.editor.closing = true
-            p.closing = false
-            return 5
+            io.seal(s) catch { e => { p.tell(session.reason(e)); p.closing = false; o.quitting = false; return 50 } }
+            if s.path != "" && s.saved() {
+                s.check_closed(io) catch { e => { p.tell(session.reason(e)); o.quitting = false } }
+            }
+            p.closing = true
+            return 0
         }
     }
-    let wait = if s.pending(io) > 0 || s.checking || s.state(now) == .Saving || s.state(now) == .Slow { 10u64 } else { 500u64 }
+    let wait = if (s.pending(io) > 0 && s.log_error is .None) || s.checking || s.state(now) == .Saving || s.state(now) == .Slow { 10u64 } else { 500u64 }
     if p.editor.client != 0 {
         let layout = p.dirty
         if now >= p.editor.blink {
@@ -248,15 +261,14 @@ fn Desk.reopen_draft(mut d: Desk) needs { store.Disk, std.sys.Fs, Mac, ui.Window
             identical = !draft.torn && raw == f.bytes
         }
         if identical {
-            if (try draft.clear_saved()) is .Err(_) { return }
+            if (try draft.clear_saved()) is .Err(_) { continue }
             continue
         }
-        if (try draft.close()) is .Err(_) { return }
+        if (try draft.close()) is .Err(_) { continue }
         let id = d.open_window(0)
         if d.pane_of(id, 0) is .Some(i) {
             d.panes[i].editor.draft = path.clone()
             d.panes[i].editor.commands.push(SOURCE)
         }
-        return
     }
 }

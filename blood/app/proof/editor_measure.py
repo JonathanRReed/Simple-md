@@ -30,6 +30,9 @@ with candidate(mirror) as stage:
         let ok = d.play''')
     exe = stage/"probe"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
+    if len(sys.argv)>1 and sys.argv[1] == "many":
+        subprocess.run([sys.executable,app/"proof/many.py",exe,"measure"],check=True)
+        sys.exit(0)
     if len(sys.argv)>1 and sys.argv[1] == "calm":
         for name in ["live","first","second"]:
             path = stage/name

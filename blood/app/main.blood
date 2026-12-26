@@ -63,11 +63,13 @@ fn run(files: [str], steps: Option<str>, window: bool) -> u8 needs { ui.WindowHo
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
     let news: std.sync.Channel<News> = std.sync.Channel.new(0)
     let code: u8 = 0
-    let io = session.Workers.new()
+    let io = session.Pool.new()
     let guard = std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_EDIT_ONLY") ?? ""
     scope {
-        let journal = fork { try io.drain() }
-        let saver = fork { io.save_files() }
+        let journal = fork { try io.journal() }
+        let second_log = fork { try io.journal() }
+        let saver = fork { try io.save_files() }
+        let other = fork { try io.save_files() }
         let one = fork { work(jobs, news) }
         let two = fork { work(jobs, news) }
         let settings = read_settings()
@@ -89,10 +91,12 @@ fn run(files: [str], steps: Option<str>, window: bool) -> u8 needs { ui.WindowHo
         let end = std.hot.box_into_inner<Desk>(id)
         for p in mut end.panes { p.closing = true }
         end.sweep(mut papers)
-        Vec.drain_with(move papers) { move p => p.close() }
+        Vec.drain_with(move papers) { move p => if (try p.close()) is .Err(_) { code = 1 } }
         io.finish()
-        std.tasks.Task.join_ok(move saver)
+        if std.tasks.Task.join_ok(move saver) is .Err(_) { code = 1 }
+        if std.tasks.Task.join_ok(move other) is .Err(_) { code = 1 }
         if std.tasks.Task.join_ok(move journal) is .Err(_) { code = 1 }
+        if std.tasks.Task.join_ok(move second_log) is .Err(_) { code = 1 }
         std.sync.Channel.close(jobs)
         std.tasks.Task.join_ok(move one)
         std.tasks.Task.join_ok(move two)

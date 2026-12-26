@@ -191,8 +191,9 @@ pub fn paper_of(papers: Vec<Paper>, id: u64) -> Option<u64> {
     .None
 }
 
-pub fn Paper.close(move p: Paper) {
-    let Paper { doc, tree, writing, .. } = move p
+pub fn Paper.close(move p: Paper) needs { store.Disk } fails { store.Problem } {
+    let Paper { doc, tree, writing, io, .. } = move p
+    defer io.close()?
     Vec.drain_with(move writing) { move s => s.close() }
     doc.close()
     tree.close()
@@ -235,7 +236,7 @@ pub fn Desk.restyle(mut d: Desk, papers: Vec<Paper>) needs { ui.WindowHost, Mac,
 }
 
 /// Closes the windows that want to and remembers where they were.
-pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost } {
+pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost, store.Disk } {
     let any = false
     for p in d.panes { if p.closing { any = true } }
     if !any { return }
@@ -263,14 +264,14 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
         p.sh.close()
         if paper_of(papers, p.id) is .Some(i) {
             papers.swap(i, papers.len() - 1)
-            if move (try papers.pop_linear()) is .Ok(o) { o.close() }
+            if move (try papers.pop_linear()) is .Ok(o) { if (try o.close()) is .Err(_) { d.office.quitting = false } }
         }
     }
     d.office.settings.save()
 }
 
 /// One round: waits, takes what came, draws what changed. False when the app should end.
-pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Workers, wait: u64) -> u64 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost, store.Disk } {
+pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool, wait: u64) -> u64 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost, store.Disk } {
     let evs: [ui.engine.HostEvent; 64] = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 64]
     let hosts: Vec<u64> = []
     let peek = std.hot.box_take<Desk>(box_id)
@@ -319,7 +320,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
 }
 
 /// Timers, searching, drawing. It returns how many milliseconds there is nothing to do.
-fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) -> u64 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost } {
+fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) -> u64 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost, store.Disk } {
     d.sweep(mut papers)
     let wait = IDLE
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }

@@ -1,0 +1,178 @@
+namespace session
+
+/// Only one batch per document can own its journal. The other documents can
+/// keep using the worker pool even when a write is slow.
+pub struct Pool {
+    files: std.sync.Channel<FileJob>
+    logs: std.sync.Channel<Batch>
+    replies: std.sync.Channel<Reply>
+}
+
+linear struct FileJob { key: u64, job: Write }
+linear struct Batch {
+    key: u64
+    log: store.Journal
+    records: Vec<store.Record>
+    checkpoint: Option<text.Snapshot>
+    path: str
+}
+
+pub linear struct Reply {
+    pub key: u64
+    priv journal: Option<store.Journal> = .None
+    priv failure: Option<store.Problem> = .None
+    priv checkpoint: bool = false
+    priv file: Option<Receipt> = .None
+    priv sample: Option<Sample> = .None
+}
+
+pub fn Pool.new() -> Pool {
+    Pool { files: std.sync.Channel.new(0), logs: std.sync.Channel.new(0), replies: std.sync.Channel.new(0) }
+}
+
+pub fn Pool.finish(p: Pool) {
+    std.sync.Channel.close(p.logs)
+    std.sync.Channel.close(p.files)
+}
+
+pub fn Reply.close(move r: Reply) needs { store.Disk } fails { store.Problem } {
+    let Reply { journal, .. } = move r
+    if move journal is .Some(j) { j.close()? }
+}
+
+pub fn Pool.close(move p: Pool) needs { store.Disk } fails { store.Problem } {
+    let Pool { files, logs, replies } = move p
+    std.sync.Channel.close_drain(move files) { move item =>
+        let FileJob { job, .. } = move item
+        job.close()
+    }
+    let failed: Option<store.Problem> = .None
+    std.sync.Channel.close_drain(move logs) { move item =>
+        let Batch { log, checkpoint, .. } = move item
+        if move checkpoint is .Some(shot) { shot.close() }
+        log.close() catch { e => failed = .Some(e) }
+    }
+    std.sync.Channel.close_drain(move replies) { move item => item.close() catch { e => failed = .Some(e) } }
+    if failed is .Some(e) { fail e }
+}
+
+fn Pool.answer(p: Pool, move r: Reply) needs { store.Disk } fails { store.Problem } {
+    match p.replies.send(move r) {
+        .Ok(_) => {}
+        .Err(back) => match move back { .Full { item } => item.close()?, .Closed { item } => item.close()? }
+    }
+}
+
+pub fn Pool.save_files(p: Pool) needs { store.Disk } fails { store.Problem } {
+    loop {
+        let .Ok(item) = try p.files.recv() else { return }
+        let FileJob { key, job } = move item
+        if job.compare { p.answer(Reply { key, sample: .Some(inspect(move job)) })? }
+        else { p.answer(Reply { key, file: .Some(write(move job)) })? }
+    }
+}
+
+fn write_batch(mut log: store.Journal, records: [store.Record]) needs { store.Disk } fails { store.Problem } {
+    log.append(records)?
+    let _ = log.flush()?
+}
+
+pub fn Pool.journal(p: Pool) needs { store.Disk } fails { store.Problem } {
+    loop {
+        let .Ok(item) = try p.logs.recv() else { return }
+        let Batch { key, log, records, checkpoint, path } = move item
+        let restart = checkpoint is .Some(_)
+        let result = if move checkpoint is .Some(shot) {
+            defer shot.close()
+            try log.restart(path, shot)
+        } else { try write_batch(mut log, records) }
+        let failure: Option<store.Problem> = if result is .Err(e) { .Some(e.clone()) } else { .None }
+        p.answer(Reply { key, journal: .Some(move log), failure, checkpoint: restart })?
+    }
+}
+
+pub fn Pool.next(p: Pool) -> Option<Reply> {
+    let .Ok(r) = p.replies.try_recv() else { return .None }
+    .Some(move r)
+}
+
+pub fn Workers.key(w: Workers) -> u64 { w.source.load(.Acquire) }
+
+pub fn Workers.accept(w: Workers, move reply: Reply) needs { store.Disk } fails { store.Problem } {
+    let Reply { key, journal, failure, checkpoint, file, sample } = move reply
+    assert key == w.key()
+    if move journal is .Some(j) {
+        if failure is .Some(e) {
+            // Discard the failed suffix. The next checkpoint includes it.
+            while w.records.try_recv() is .Ok(item) { discard(move item) }
+            let _ = w.errors.try_send(.Err(e.clone()))
+        } else {
+            w.written.store(j.revision(), .Release)
+            w.durable.store(j.revision(), .Release)
+            if checkpoint { let _ = w.errors.try_send(.Ok(j.path.clone())) }
+        }
+        park(w, move j)?
+    }
+    if move file is .Some(r) { assert w.done.try_send(move r) is .Ok(_) }
+    if move sample is .Some(r) { assert w.samples.try_send(move r) is .Ok(_) }
+}
+
+pub fn Workers.dispatch(w: Workers, p: Pool, rev: u64) needs { store.Disk } fails { store.Problem } {
+    if w.jobs.try_recv() is .Ok(job) {
+        match p.files.try_send(FileJob { key: w.key(), job: move job }) {
+            .Ok(_) => {}
+            .Err(back) => {
+                let returned = match move back { .Full { item } => move item, .Closed { item } => move item }
+                let FileJob { job: old, .. } = move returned
+                old.close()
+                fail .Sequence
+            }
+        }
+    }
+    if rev == w.durable() { return }
+    let .Ok(log) = w.first.try_recv() else { return }
+    let batch = Batch { key: w.key(), log: move log, records: [], checkpoint: .None, path: "" }
+    while batch.records.len() < 256 {
+        let .Ok(entry) = w.records.try_recv() else { break }
+        match move entry {
+            .Edit(record) => batch.records.push(move record)
+            .Checkpoint { shot, path } => {
+                let old = std.mem.replace(mut batch.checkpoint, .Some(move shot))
+                if move old is .Some(prior) { prior.close() }
+                batch.path = path
+                break
+            }
+        }
+    }
+    if batch.records.is_empty() && batch.checkpoint is .None {
+        let Batch { log: idle, checkpoint, .. } = move batch
+        if move checkpoint is .Some(shot) { shot.close() }
+        park(w, move idle)?
+        return
+    }
+    match p.logs.try_send(move batch) {
+        .Ok(_) => {}
+        .Err(back) => {
+            let returned = match move back { .Full { item } => move item, .Closed { item } => move item }
+            let Batch { log: old, checkpoint, .. } = move returned
+            if move checkpoint is .Some(shot) { shot.close() }
+            old.close()?
+            fail .Sequence
+        }
+    }
+}
+
+pub fn Workers.seal(w: Workers, s: Session) needs { store.Disk } fails { store.Problem } {
+    let .Ok(j) = w.first.try_recv() else { fail .Busy }
+    if s.path.is_empty() && s.saved() && s.text().len() == 0 { j.retire(s.rev())? }
+    else { j.close()? }
+    w.finish()
+    w.ended.store(true, .Release)
+}
+
+priv fn park(w: Workers, move j: store.Journal) needs { store.Disk } fails { store.Problem } {
+    match w.first.try_send(move j) {
+            .Ok(_) => {}
+            .Err(back) => match move back { .Full { item } => item.close()?, .Closed { item } => item.close()? }
+        }
+}

@@ -24,7 +24,7 @@ typedef struct {
 @interface SmTarget : NSObject
 @end
 
-enum { MOST = 16 };
+static char HostKey;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static NSMutableArray<SmItem *> *orders;
 static SmTarget *target;
@@ -36,8 +36,7 @@ static NSString *panelPath;
 static NSInteger popupTag;
 static void releaseBoard(void) { @autoreleasepool { [testBoard releaseGlobally]; } }
 static NSWindow *current(void) { return testBoard ? testWindow : NSApp.keyWindow; }
-static struct { uint64_t host; __weak NSWindow *window; } windows[MOST];
-static struct { int32_t id; dispatch_source_t file, folder; } watches[MOST];
+static NSMutableDictionary<NSNumber *, NSArray *> *watches;
 
 void sm_wake(void) {
     @autoreleasepool {
@@ -76,8 +75,7 @@ uint32_t sm_take(SmOrder *out, uint8_t *text, size_t cap) {
 static NSWindow *window_of(uint64_t host) { return host ? (__bridge NSWindow *)blood_mac_nswindow(host) : nil; }
 
 static uint64_t host_of(NSWindow *w) {
-    if (w) for (int i = 0; i < MOST; i++) if (windows[i].window == w) return windows[i].host;
-    return 0;
+    return [objc_getAssociatedObject(w, &HostKey) unsignedLongLongValue];
 }
 
 static NSString *text_of(const uint8_t *s, size_t n) {
@@ -156,7 +154,7 @@ void sm_attach(uint64_t host, uint64_t beside) {
     @autoreleasepool {
         NSWindow *w = window_of(host);
         if (!w) return;
-        for (int i = 0; i < MOST; i++) if (!windows[i].window) { windows[i].window = w; windows[i].host = host; break; }
+        objc_setAssociatedObject(w, &HostKey, @(host), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         static BOOL once;
         NSView *v = w.contentView.subviews.lastObject;
         if (!once) {
@@ -378,27 +376,21 @@ static dispatch_source_t source_of(const char *path, int32_t id, unsigned long w
 }
 
 void sm_unwatch(int32_t id) {
-    for (int i = 0; i < MOST; i++) {
-        if (watches[i].id != id) continue;
-        if (watches[i].file) dispatch_source_cancel(watches[i].file);
-        if (watches[i].folder) dispatch_source_cancel(watches[i].folder);
-        watches[i].file = watches[i].folder = nil;
-        watches[i].id = 0;
-    }
+    for (dispatch_source_t source in watches[@(id)]) dispatch_source_cancel(source);
+    [watches removeObjectForKey:@(id)];
 }
 
-// Tells when a file is written, or replaced or removed, which changes its folder.
 void sm_watch(int32_t id, const uint8_t *path, size_t n) {
     @autoreleasepool {
         sm_unwatch(id);
+        if (!watches) watches = [NSMutableDictionary new];
         NSString *p = text_of(path, n);
-        for (int i = 0; i < MOST; i++) {
-            if (watches[i].id) continue;
-            watches[i].id = id;
-            watches[i].file = source_of(p.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_ATTRIB | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME);
-            watches[i].folder = source_of(p.stringByDeletingLastPathComponent.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE);
-            return;
-        }
+        dispatch_source_t file = source_of(p.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_ATTRIB | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME);
+        dispatch_source_t folder = source_of(p.stringByDeletingLastPathComponent.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE);
+        NSMutableArray *sources = [NSMutableArray new];
+        if (file) [sources addObject:file];
+        if (folder) [sources addObject:folder];
+        watches[@(id)] = sources;
     }
 }
 
