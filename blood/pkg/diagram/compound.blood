@@ -186,7 +186,10 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
                 let slot = if e.reverse { e.middle.len()-1-i } else { i }
                 let v = plane.nodes[e.middle[slot]]
                 let p = point(h,v.y,v.x)
-                if i==mid { center = p }
+                if i==mid {
+                    center = p
+                    b.tracks[e.id].alone = plane.layers[v.rank].len()==1
+                }
                 points.push(p)
                 clear.push(bands[v.rank])
             }

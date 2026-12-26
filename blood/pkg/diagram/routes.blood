@@ -308,11 +308,24 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
                 let delta = along(last,!h)-along(current,!h)
                 let run = along(last,h)-along(current,h)
                 let shallow = t.points.len()==1 && std.f32.abs(delta)<=8.0 && std.f32.abs(run)>12.0 && std.f32.abs(along(t.points[0],!h)-along(current,!h))<=8.0 && std.f32.abs(along(t.points[0],!h)-along(last,!h))<=8.0
+                // A single straight connection owns this corridor. Move
+                // its text off the shaft if it still fits the container.
+                let beside = false
+                if has && shallow && t.alone && std.f32.abs(delta)<0.1 {
+                    let frame = b.rects[t.container]
+                    if h && current.y-r.h-3.0>=frame.y {
+                        r.y = current.y-r.h-3.0
+                        beside = true
+                    } else if !h && current.x+r.w+3.0<=frame.right() {
+                        r.x = current.x+3.0
+                        beside = true
+                    }
+                }
                 let bridge = !has && t.points.len()==1 && along(current,h)!=along(first,h) && along(last,h)!=along(entry,h)
                 let steps = if bridge { 0 } else { t.points.len() }
                 for j in 0..steps {
                     let p = t.points[j]
-                    let gap = if has && j==((t.points.len()+1)/4)*2 { sign*((if h { r.w } else { r.h })/2.0+1.0) } else { 0.0 }
+                    let gap = if !beside && has && j==((t.points.len()+1)/4)*2 { sign*((if h { r.w } else { r.h })/2.0+1.0) } else { 0.0 }
                     let x = along(p,h)
                     let y = along(p,!h)
                     // Stay in this edge's own slot for the full depth of each

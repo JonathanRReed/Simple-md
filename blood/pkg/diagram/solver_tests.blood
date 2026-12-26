@@ -105,3 +105,12 @@ test "diagram.git keeps color through merge and marks the destination" {
     assert(colors[0]==colors[9] && colors[0]!=colors[4])
     assert(d.scene.fills.len()==12)
 }
+
+test "diagram.single caption can sit above a continuous horizontal line" {
+    let d = example("graph LR\nA -->|read| B")
+    let r = d.scene.edges[0].label_rect ?? mermaid.Rect {}
+    assert(d.error.is_empty() && r.bottom()<d.scene.nodes[0].rect.center().y)
+    let lines: u64 = 0
+    for stroke in d.scene.strokes { if stroke.group==2 { lines+=1 } }
+    assert(lines==1)
+}

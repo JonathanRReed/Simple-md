@@ -30,6 +30,7 @@ struct Track {
     reverse: bool = false
     looped: bool = false
     compact: bool = false
+    alone: bool = false
     container: u64 = 0
 }
 
