@@ -135,12 +135,22 @@ fn service_group(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool {
     if n==0 { return false }
     let cols = service_axis(b.local[id],g,n,true,true)
     let rows = service_axis(b.local[id],g,n,false,true)
-    if cols.is_empty() || rows.is_empty() { return false }
+    let vertical = Vec.filled(n,false)
+    let horizontal = Vec.filled(n,false)
+    for edge in b.local[id] {
+        let (a,z) = g.ports[edge.id]
+        if east_west(a) { horizontal[edge.from] = true } else { vertical[edge.from] = true }
+        if east_west(z) { horizontal[edge.to] = true } else { vertical[edge.to] = true }
+    }
     let used: Set<u64> = Set.new()
-    let widths = Vec.filled(n,0.0f32)
+    let widths = Vec.filled(2*n,0.0f32)
     let heights = Vec.filled(2*n,0.0f32)
     for i in 0..n {
-        while !used.insert(cols[i]+rows[i]*n) { rows[i]+=1 }
+        // A vertical fan-out needs more columns, never more rows.
+        while !used.insert(cols[i]+rows[i]*2*n) {
+            if vertical[i] && !horizontal[i] { cols[i]+=1 }
+            else { rows[i]+=1 }
+        }
         let r = b.rects[children[i]]
         let w = std.num.max(widths[cols[i]],r.w)
         let h = std.num.max(heights[rows[i]],r.h)

@@ -92,3 +92,12 @@ test "diagram.architecture mixed axes and junction" {
     assert(d.scene.subgraphs[0].title=="Service")
     assert(example(src.replace("B:link","X:link")).line==7)
 }
+
+test "diagram.vertical fan places targets alongside each other" {
+    let src = "architecture-beta\nservice app(server)[App]\nservice db(database)[Data]\nservice disk(disk)[Files]\napp:B --> T:db\napp:B --> T:disk"
+    let d = example(src)
+    assert(d.error.is_empty())
+    let a = d.scene.nodes[1].rect.center()
+    let b = d.scene.nodes[2].rect.center()
+    assert(a.y==b.y && a.x!=b.x)
+}
