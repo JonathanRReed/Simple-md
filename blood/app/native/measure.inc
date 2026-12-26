@@ -1,9 +1,13 @@
 #include <mach/mach.h>
+#include <mach/mach_time.h>
 #include <sys/resource.h>
 extern uint64_t blood_ui_now_ns(void);
 void sm_until(uint64_t deadline) {
-    uint64_t now = blood_ui_now_ns();
-    if (deadline > now) usleep((useconds_t)((deadline-now)/1000));
+    // Same epoch as blood_ui_now_ns. A relative usleep adds timer slack
+    // and roundoff to every frame, especially in the low priority queue.
+    mach_timebase_info_data_t tb;
+    mach_timebase_info(&tb);
+    mach_wait_until((uint64_t)(((__uint128_t)deadline*tb.denom+tb.numer-1)/tb.numer));
 }
 void sm_mark(uint32_t stage) {
     if (stage == 20 || stage == 21) {

@@ -1,3 +1,4 @@
+static uint64_t host_of(NSWindow *w);
 // Only in the inactive window driver.
 static NSWindow *cover;
 float probeScale;
@@ -6,6 +7,12 @@ unsigned submissions;
 uint32_t sm_submissions(void) { return submissions; }
 
 static BOOL transition(NSWindow *w, NSView *v, NSString *step) {
+    if ([step isEqual:@"separate"]) {
+        for (NSWindow *other in NSApp.windows)
+            if (other!=w && host_of(other) && ![w.tabbedWindows containsObject:other] &&
+                other.windowNumber!=w.windowNumber) return YES;
+        return NO;
+    }
     if ([step isEqual:@"sleep"] || [step isEqual:@"wake"]) {
         [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:[step isEqual:@"sleep"] ?
             NSWorkspaceScreensDidSleepNotification : NSWorkspaceScreensDidWakeNotification object:nil];

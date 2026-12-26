@@ -15,6 +15,9 @@ def install(app,stage,patch):
     patch("native/app.m","testBoard ? (!testWindow", "testBoard && !cover ? (!testWindow")
     patch("native.blood","fn start(", 'fn until(deadline: u64) = "sm_until"\n    fn submissions() -> u32 = "sm_submissions"\n    fn start(')
     patch("drive.blood",'        if what == "benchmark-picker"',(app/"proof/life.in").read_text()+'        if what == "benchmark-picker"')
+    patch("../pkg/ui/mac/shell_mac.m","    [NSApp finishLaunching];",'''    const char *file=getenv("SMD_LAUNCH_FILE");
+    if (file) [NSApp.delegate application:NSApp openURLs:@[[NSURL fileURLWithPath:@(file)]]];
+    [NSApp finishLaunching];''')
     patch("../pkg/ui/mac/shell_mac.m","    if (scale < 1.0f) scale = 2.0f;\n    s->scale = scale;",'''    extern float probeScale;
     if (probeScale) scale=probeScale;
     if (scale < 1.0f) scale = 2.0f;
@@ -36,7 +39,10 @@ def run():
     assert os.environ["MAC_SLOT_HELD"]
     exe=Path(sys.argv[1]).resolve()
     tests={
+        "launch":"state",
+        "windows":"cmd n\nstate\nlife separate",
         "resize":"sweep-size",
+        "resize-check":"sweep-size",
         "geometry":"life full\nlife normal\nlife 1x\nlife 2x\nappearance dark\nstate\nappearance light\nstate",
         "sleep":"cycle sleep wake",
         "cover":"cycle cover uncover",
@@ -65,8 +71,10 @@ def run():
         text="The cabin at the far side of the lake. Zzzqqqqtypo.\r\n\r\n"*60
         note.write_bytes(text.encode())
         steps=root/"steps"
-        steps.write_text(f"open {note}\n"+tests[name]+"\nmenu 7\nquit?\n")
+        prefix="" if name=="launch" else f"open {note}\n"
+        steps.write_text(prefix+tests[name]+"\nmenu 7\nquit?\n")
         env=dict(os.environ,SIMPLEMD_BLOOD_HOME=tmp+"/settings",SIMPLEMD_BLOOD_EDIT_ONLY=tmp,SIMPLEMD_BLOOD_DRAW="cpu")
+        if name=="launch": env["SMD_LAUNCH_FILE"]=str(note)
         if name!="resize": env["SMD_CHECK_PAINT"]="1"
         p=subprocess.run([exe,"--window-drive",steps],env=env,capture_output=True,text=True,timeout=9)
         log=p.stderr
@@ -74,6 +82,8 @@ def run():
         if p.returncode:
             print(log[-1000:])
             sys.exit(1)
+        if name=="launch": assert "file note.md ready true" in log
+        if name=="windows": assert "windows 2 " in log
         if name=="geometry":
             assert "shown 900 820 1.0" in log and "shown 1800 1640 2.0" in log
             assert "dark true" in log and "dark false" in log

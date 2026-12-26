@@ -30,18 +30,20 @@
             for i in 0..120u64 {
                 let target = start+i*1_000_000_000/120
                 Mac.until(target)
+                let wake = ui.WindowHost.now_ns()-target
                 let before = Mac.submissions()
                 let width = 720+i
                 let height = 580+i
                 let size = "{$width, $height}"
                 assert Mac.test_step(host,"resize",size,0.0,0.0)==1
+                let resized = ui.WindowHost.now_ns()-target
                 let _ = round(id,mut papers,jobs,news,io,0)
                 let after = std.hot.box_take<Desk>(id)
                 assert after.panes[0].w==width.to_f32() && after.panes[0].h==height.to_f32()
                 assert !after.panes[0].stage.seen.words.is_empty() && Mac.submissions()>before
                 std.hot.box_put<Desk>(id,move after)
                 let elapsed = ui.WindowHost.now_ns()-target
-                std.sys.Stdio.eprintln("resize $elapsed")
+                std.sys.Stdio.eprintln("resize $elapsed $wake $resized")
             }
             assert Mac.test_step(host,"life","resize-end",0.0,0.0)==1
             continue
