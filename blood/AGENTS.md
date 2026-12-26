@@ -23,4 +23,5 @@ A second SimpleMD, written in Blood, native, for macOS on Apple Silicon first. T
 - Keep the core (parsing, documents, saving, settings, commands) free of Mac code. Mac code goes in `native/`, thin, with its line count stated.
 - Plain names, short functions, tests beside the code as `NAME_tests.blood`.
 - Report numbers with the command, file, machine load and number of runs. Say plainly what failed or was not tried.
+- No disk images, no `hdiutil` or `diskutil`, no forced eject. On 2026-12-26 a FAT image hung macOS's disk service until a restart. Ask the lead first.
 - A Blood bug or gap goes in `BLOOD-PROBLEMS.md` with the smallest example.

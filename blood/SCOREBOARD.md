@@ -11,10 +11,10 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Metric | How | Target | Now |
 | --- | --- | --- | --- |
 | **Never loses a word** | | | |
-| Bytes kept on open and save | old byte fixtures, corpus, random files | 100%, no exceptions | not built |
+| Bytes kept on open and save | old byte fixtures, corpus, random files | 100%, no exceptions | all 15 byte fixtures (`pkg/store`); corpus and random files not run |
 | Random edits, undo all, redo all | property test against a plain string | 0 differences in 10,000,000 edits | 0 in 1,116,000 (`pkg/text`) |
-| Kill during save | crash at every step of a save | old or new file, never a mix, 100% | not built |
-| Typing lost after a kill or power cut | kill at 10,000 random moments | nothing; at most 10 ms of typing | not built |
+| Kill during save | crash at every step of a save | old or new file, never a mix, 100% | every step on a simulated disk, plus 10,240 real kills around saves: never a mix |
+| Typing lost after a kill or power cut | kill at 10,000 random moments | nothing; at most 10 ms of typing | 10,240 kills: every edit reported as written came back. Written after 0.06 ms, fully flushed after 5.1 ms (p95). A real power cut can't be tested |
 | Two writers, conflict and merge | `verify` model plus old cases | no reachable loss | not built |
 | Text input: emoji, dead keys, CJK, dictation | in process, then by hand | every case exact | 200,000 random input-method steps on two seeds, 0 differences; 5 MB in one commit. In process only: a real keyboard, dictation and candidate windows still need a person |
 | **Fast** | | | |
