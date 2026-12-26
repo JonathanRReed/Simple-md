@@ -146,6 +146,7 @@ typedef struct MacShell {
     GlassKnobs         glass;
     UiMetal         *metal;
     bool               suspended;
+    bool               retry_paint;
     bool               picker;
     bool               metal_trace;
     // CADisplayLink instance on macOS 14.0+ (typed as id for pre-14 deployment-target safety).
@@ -3809,6 +3810,24 @@ uint64_t blood_ui_present_frame(
         frame_flags
     );
 
+    // A tab opened hidden can be frontmost without ever using set_visible.
+    // Retry only its failed frame, using the current size after a short delay.
+    if (cpu_documents && on_main && !s->headless && !offscreen_only) {
+        if (mus) s->retry_paint = false;
+        else if (!s->retry_paint) {
+            s->retry_paint = true;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                BORROW_SHELL(tab, host);
+                if (!tab || !tab->retry_paint) return;
+                tab->retry_paint = false;
+                if (tab->suspended) return;
+                pthread_mutex_lock(&tab->mu);
+                bool wake = shell_queue_repaint_locked(tab);
+                pthread_mutex_unlock(&tab->mu);
+                if (wake) post_wakeup_event();
+            });
+        }
+    }
     if (document_mode) ui_metal_end_frame(s->metal, capture_host == host && offscreen_only);
     uint64_t sync_flush_ns = 0uLL;
     bool sync_flushed = false;

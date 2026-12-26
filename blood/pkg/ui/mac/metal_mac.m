@@ -6230,7 +6230,7 @@ uint64_t ui_metal_render_frame(
                     // Do not export another document's last successful frame.
                     free(pixels); pixels=NULL;
                     free(offscreen.items); offscreen=(Painted){0};
-                } else if (m->icon_ready_cb) m->icon_ready_cb(m->icon_ready_ctx);
+                }
             }
             return elapsed;
         }

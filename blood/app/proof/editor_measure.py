@@ -19,6 +19,13 @@ with candidate(mirror) as stage:
         s = p.read_text()
         assert old in s, old
         p.write_text(s.replace(old,new,1))
+    if sys.argv[1:2]==["life"]:
+        import life
+        patch("native/app.m","#include <fcntl.h>",'#include <fcntl.h>\n#include "measure.inc"')
+        life.install(app,stage,patch)
+        subprocess.run([root/"bloodw","build","app.main","--release","-o","life"],cwd=stage,check=True)
+        shutil.copy(stage/"life",root/"build/life")
+        sys.exit(0)
     shutil.copy(app/"proof/editor_measure.in",stage/"app/editor_measure.blood")
     patch("native/app.m","#include <fcntl.h>",'#include <fcntl.h>\n#include "measure.inc"')
     patch("native.blood","fn start(", 'fn mark(stage: u32) = "sm_mark"\n    fn start(')
