@@ -198,6 +198,7 @@ pub fn Page.plain(mut p: Page, tree: markdown.Tree, now: text.Content, from: u64
 
 /// The source between two places. Marks around what is taken as a whole come with it.
 pub fn Page.source(mut p: Page, tree: markdown.Tree, now: text.Content, from: u64, to: u64) -> str {
+    if tree.options.mdx && from==0 && to>=p.len { return std.text.from_utf8_lossy(now.bytes(0,p.len)) }
     let first: Option<u64> = .None
     let last: u64 = 0
     let out = std.bytes.Bytes.new()

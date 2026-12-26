@@ -264,3 +264,25 @@ test "MDX one broken line leaves the next list alone" {
     let shown = mdx_section(tree,doc.text().bytes(7,20),read.facts,7,20) ?? { assert false; return }
     assert shown.plain(0,shown.here()).ends_with("<Chart data={")
 }
+
+test "MDX Live shows the current pair without moving the page and Copy retains every byte" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source = "<Note>Use <Badge>safe</Badge> here.</Note>\r\n"
+        let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source,markdown.Options.for_path("a.mdx"))
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        defer p.forget_all()
+        p.expand_components()
+        while !p.settle(tree,doc.text()) {}
+        let height = p.index.height
+        let l = p.focus(tree,doc.text(),19)
+        defer l.close()
+        let value = l.shown.plain(0,l.shown.here())
+        assert value.contains("<Badge>safe</Badge>") && !value.contains("<Note>")
+        assert p.index.height==height && p.source(tree,doc.text(),0,tree.len)==source
+    }
+}

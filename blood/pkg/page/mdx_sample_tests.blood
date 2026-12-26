@@ -49,7 +49,7 @@ priv fn presented(c: Components,r: markdown.MdxRange,l: Laid,now: text.Content) 
         return true
     }
     if f.grid { return !text_out.contains("cols=") }
-    if r.name=="Badge" || r.name=="Key" || r.name=="Kbd" {
+    if r.name=="Badge" || r.name=="Key" || r.name=="Kbd" || r.name=="kbd" {
         for look in s.looks { if look.bits & KBD!=0 { return true } }
         return false
     }

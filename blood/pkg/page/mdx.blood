@@ -146,8 +146,8 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         }
         let grid = r.name=="CardGrid" || r.name=="CardGroup" || r.name=="Cards"
         let card = r.name=="Card" || r.name=="LinkCard"
-        let pill = r.name=="Badge" || r.name=="Kbd" || r.name=="Key"
-        let framed = !pill && panel==0 && !card && !grid && r.name!="Step" && (color>0 || fold || r.kind=="jsx-flow")
+        let pill = r.name=="Badge" || r.name=="Kbd" || r.name=="kbd" || r.name=="Key"
+        let framed = !pill && panel==0 && !card && !grid && r.name!="Step" && (color>0 || fold || r.name=="Frame" || r.name=="Image")
         if framed || card || grid || panel>0 || r.name=="Step" {
             out.cuts.push(r.start)
             out.cuts.push(r.end)

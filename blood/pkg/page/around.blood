@@ -160,7 +160,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     let marker = out.shown.alert>0 || (out.shown.step>0 && !room.printing)
     let offset = if marker { em*1.3 } else { 0.0 }
     let detail = !out.shown.details.is_empty() && !out.shown.cards
-    let usable = std.num.max(em,width-offset-if detail { em*1.6 } else { 0.0 })
+    let usable = if marker || detail { std.num.max(em,width-offset-if detail { em*1.6 } else { 0.0 }) } else { width }
     let bottom = lay_pieces(mut out, x+offset, y, usable, style, me, room, t, mut tables, mut maths)
     if out.shown.group>0 {
         bottom = tab_row(mut out,facts.components.rows[out.shown.group-1],x,bottom,usable,style,t)
@@ -176,6 +176,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
             out.icons.push(Icon { name:out.shown.alert,x,y:mid-8.0,size:16.0,rgba:color })
         } else {
             let radius = em*0.53
+            out.marks.push(plain_mark(x+radius-0.75,y,1.5,bottom-y,solid(t.link,OPAQUE)))
             let disk = plain_mark(x,mid-radius,2.0*radius,2.0*radius,solid(t.link,OPAQUE))
             disk.radii = [radius,radius,radius,radius]
             out.marks.push(disk)

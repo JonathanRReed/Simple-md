@@ -235,7 +235,7 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
     if kind != markdown.LINK_END && kind != markdown.IMAGE_END && kind != markdown.LINK && kind != markdown.IMAGE { note_raw(mut r, kind, d) }
     match kind {
         markdown.MDX_TAG | markdown.MDX_EXPRESSION | markdown.MDX_COMMENT | markdown.MDX_ESM | markdown.MDX_ERROR => {
-            if kind==markdown.MDX_TAG && (d==std.bytes.of_str("</Badge>") || d==std.bytes.of_str("</Key>") || d==std.bytes.of_str("</Kbd>")) {
+            if kind==markdown.MDX_TAG && (d==std.bytes.of_str("</Badge>") || d==std.bytes.of_str("</Key>") || d==std.bytes.of_str("</Kbd>") || d==std.bytes.of_str("</kbd>")) {
                 let _ = inline_tag(mut r,Tag { name:"kbd",close:d[1]=='/',attributes:[] },t.from,d.len())
                 return
             }
@@ -788,7 +788,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     let f = c.frames[i-1]
     if f.start!=t.from || f.body!=t.to { return false }
     let label = c.captions.get_view(t.from) ?? { return false }
-    let pill = d.starts_with("<Badge") || d.starts_with("<Kbd") || d.starts_with("<Key")
+    let pill = d.starts_with("<Badge") || d.starts_with("<Kbd") || d.starts_with("<kbd") || d.starts_with("<Key")
     if !pill && !f.card && !f.grid && !f.fold && f.group==0 && f.accent==0 && label.number==0 { return false }
     let at = r.out.here()
     if !c.compact { r.out.tags.push(std.text.from_utf8_lossy(d)) }
