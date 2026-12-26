@@ -1,0 +1,59 @@
+namespace code
+
+priv fn notation(lang: u8, mut s: State, d: [u8], base: u64, mut out: Vec<Token>) {
+    let i: u64 = 0
+    let n = d.len()
+    while i < n {
+        let a = i
+        let b = d[i]
+        i += 1
+        let role = Role.Plain
+        if lang == LATEX {
+            if s.quote != 0 {
+                role = .Constant
+                if b == 92 && peek(d,i) == s.quote && s.quote != 36 { s.quote = 0
+                    i += 1 }
+                else if b == 92 && peek(d,i) == 36 { i += 1 }
+                else if b == s.quote && b == 36 { s.quote = 0 }
+            } else if b == 37 { i = n
+                role = .Comment }
+            else if b == 36 { s.quote = b
+                role = .Constant }
+            else if b == 92 {
+                let c = peek(d,i)
+                if c == 91 || c == 40 { s.quote = c+1
+                    i += 1
+                    role = .Constant }
+                else {
+                    while i < n && alpha(d[i]) { i += 1 }
+                    if i == a+1 && i < n { i += 1 }
+                    role = if has(d,a+1,"item") || has(d,a+1,"usepackage") || has(d,a+1,"documentclass") { .Keyword } else { .Function }
+                    if has(d,a+1,"begin{") || has(d,a+1,"end{") { s.tag = 1 }
+                }
+            } else if b == 123 && s.tag == 1 {
+                put(mut out,base,a,i,.Punctuation)
+                let j = i
+                while i < n && d[i] != 125 { i += 1 }
+                put(mut out,base,j,i,.Parameter)
+                s.tag = 0
+                continue
+            }
+        } else if b == 92 && i < n {
+            role = if alpha(d[i]) { .Constant } else { .Escape }
+            i += 1
+        } else if b == 91 { s.tag = 1 }
+        else if b == 93 { s.tag = 0 }
+        else if s.tag == 0 {
+            if b == 40 || b == 41 || b == 94 || b == 36 {
+                if b == 40 && has(d,i,"?:") { i += 2 }
+                role = .Constant
+            } else if b == 123 && digit(peek(d,i)) {
+                while i < n && (digit(d[i]) || d[i] == 44) { i += 1 }
+                if peek(d,i) == 125 { i += 1 }
+                role = .Operator
+            } else if b == 63 || b == 42 || b == 43 || b == 124 { role = .Operator }
+        }
+        while i < n && (d[i] & 192) == 128 { i += 1 }
+        put(mut out,base,a,i,role)
+    }
+}

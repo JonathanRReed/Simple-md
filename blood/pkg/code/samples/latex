@@ -1,0 +1,56 @@
+\documentclass[11pt]{article}
+\usepackage{booktabs}
+\title{Weather report}
+\author{Field team}
+\begin{document}
+\maketitle
+\section{Measurements}
+% Use Celsius throughout.
+\begin{description}
+  \item[\textbf{Oslo}]
+    Station \texttt{site-0} recorded $14\,^{\circ}\mathrm{C}$.
+    Online: \emph{true}.
+
+  \item[\textbf{Québec}]
+    Station \texttt{site-1} recorded $-8\,^{\circ}\mathrm{C}$.
+    Online: \emph{false}.
+
+  \item[\textbf{Kyoto}]
+    Station \texttt{site-2} recorded $23\,^{\circ}\mathrm{C}$.
+    Online: \emph{true}.
+
+  \item[\textbf{Lima}]
+    Station \texttt{site-3} recorded $19\,^{\circ}\mathrm{C}$.
+    Online: \emph{true}.
+
+  \item[\textbf{Dakar}]
+    Station \texttt{site-4} recorded $31\,^{\circ}\mathrm{C}$.
+    Online: \emph{false}.
+
+  \item[\textbf{Berlin}]
+    Station \texttt{site-5} recorded $12\,^{\circ}\mathrm{C}$.
+    Online: \emph{true}.
+
+  \item[\textbf{Perth}]
+    Station \texttt{site-6} recorded $28\,^{\circ}\mathrm{C}$.
+    Online: \emph{true}.
+
+  \item[\textbf{Dublin}]
+    Station \texttt{site-7} recorded $7\,^{\circ}\mathrm{C}$.
+    Online: \emph{true}.
+
+  \item[\textbf{Seoul}]
+    Station \texttt{site-8} recorded $15\,^{\circ}\mathrm{C}$.
+    Online: \emph{false}.
+
+  \item[\textbf{Delhi}]
+    Station \texttt{site-9} recorded $32\,^{\circ}\mathrm{C}$.
+    Online: \emph{true}.
+
+\end{description}
+\section{Mean}
+For $n$ available stations, the mean is
+\[
+  \bar{T}=\frac{1}{n}\sum_{i=1}^{n} T_i.
+\]
+\end{document}

@@ -89,6 +89,7 @@ pub fn line(r: Rules, root: u8, mut s: State, data: [u8], base: u64, mut out: Ve
             put(mut out,base,0,n,if end { .Plain } else { .StringLit })
         } else if (lang >= SHELLSESSION && lang <= DIFF) || lang >= GIT_COMMIT || lang == CSV {
             record_line(r,lang,mut s,d,base,mut out)
+        } else if lang == LATEX || lang == REGEXP { notation(lang,mut s,d,base,mut out)
         } else if lang == HTTP { http_line(r,mut s,d,base,mut out) }
         else if lang == MARKDOWN || lang == MDX {
             markdown(r,lang,mut s,d,base,mut out)
