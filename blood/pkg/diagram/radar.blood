@@ -87,15 +87,21 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
         let start = d.scene.tris.len().to_u32()
         let prior = radial(center,(140.0*series.values[axes.len()-1]/limit).to_f32(),step*(axes.len()-1).to_f64())
         for j in 0..axes.len() {
-            let p = radial(center,(140.0*series.values[j]/limit).to_f32(),step*j.to_f64())
-            d.scene.tris.push(mermaid.SceneTri { a:center,b:prior,c:p })
-            segment(mut d,prior.x,prior.y,p.x,p.y,c)
-            box(mut d,p.x-3.0,p.y-3.0,6.0,6.0,c,3.0)
-            prior = p
+            // Interpolate radius, keeping every authored sample on
+            // its axis and never overshooting either adjacent value.
+            let v = series.values[(j+axes.len()-1)%axes.len()]
+            for k in 1u64..13 {
+                let t = k.to_f64()/12.0
+                let radius = v+(series.values[j]-v)*t*t*(3.0-2.0*t)
+                let p = radial(center,(140.0*radius/limit).to_f32(),step*(j.to_f64()-1.0+t))
+                d.scene.tris.push(mermaid.SceneTri { a:center,b:prior,c:p })
+                segment(mut d,prior.x,prior.y,p.x,p.y,c)
+                prior = p
+            }
         }
         let shade = c
         shade.a = 0.19
-        d.scene.fills.push(.Tris { from:start,len:axes.len().to_u32(),color:shade,layer:0 })
+        d.scene.fills.push(.Tris { from:start,len:12*axes.len().to_u32(),color:shade,layer:0 })
         let y = center.y+(i.to_f32()-curves.len().to_f32()/2.0)*96.0+12.0
         box(mut d,498.0,y+pt*0.3,12.0,12.0,c,3.0)
         let values = measure("${series.target} / ${decimal(limit)}",m,pt*0.8,170.0)

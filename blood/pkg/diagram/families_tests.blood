@@ -59,7 +59,7 @@ test "diagram.treemap proportional groups and missing leaf" {
 test "diagram.radar values and refusals" {
     let src = "radar-beta\ntitle Writing tools\naxis speed[\"Speed\"], size[\"Size\"], ease[\"Ease\"], reach[\"Reach\"]\ncurve first[\"Draft\"]{4, 2, 3, 5}\ncurve last[\"Revision\"]{3, 4, 5, 2}\nmax 5"
     let d = example(src)
-    assert(d.error.is_empty() && d.items.len()==6 && d.scene.labels.len()>=9 && d.scene.tris.len()==8)
+    assert(d.error.is_empty() && d.items.len()==6 && d.scene.labels.len()>=9 && d.scene.tris.len()==96)
     assert(d.items[5].text=="Revision" && d.items[4].values[2]==3.0)
     assert(example(src.replace("4, 2, 3","2, 3")).line==4)
     assert(example(src.replace("max 5","max 3")).line>0)

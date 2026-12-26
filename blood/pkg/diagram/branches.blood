@@ -21,6 +21,10 @@ fn branch_node(mut d: Drawing,n: mermaid.FlowNode,at: Range,r: mermaid.Rect,shap
     d.items.push(Item { role:"node",at,id:n.key.clone(),text:n.label.clone(),group:n.id.raw_u32() })
 }
 
+priv fn commit_dot(mut d: Drawing,p: mermaid.Pt,r: f32,c: color.Rgba) {
+    d.scene.fills.push(.Rect { x:p.x-r,y:p.y-r,w:2.0*r,h:2.0*r,color:c,radius:r,corners:.Rounded,layer:3 })
+}
+
 fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermaid.Style,m: M) {
     let count = g.nodes.len()
     if count>600 { problem(mut d,a.header,"expected 1 to 600 commits")
@@ -97,10 +101,10 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         let r = mermaid.Rect.new(xy.x-7.0,xy.y-7.0,14.0,14.0)
         branch_node(mut d,n,at,r,.Circle)
         let c = series_color(track[k],dark)
-        box(mut d,r.x,r.y,r.w,r.h,c,7.0)
+        commit_dot(mut d,xy,7.0,c)
         if merged[k] {
-            box(mut d,xy.x-5.0,xy.y-5.0,10.0,10.0,st.surface,5.0)
-            box(mut d,xy.x-2.5,xy.y-2.5,5.0,5.0,c,2.5)
+            commit_dot(mut d,xy,5.0,st.surface)
+            commit_dot(mut d,xy,2.5,c)
         }
         let text = after(n.label,"\n")
         let label = if h { point(h,u,col+11.0) } else { point(h,u-10.0,col+seq_width(text,m,size)/2.0+13.0) }
