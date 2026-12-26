@@ -13,6 +13,7 @@ pub struct Settings {
     prefs: Preferences = Preferences {}
     priv applied: Preferences = Preferences {}
     issue: str = ""
+    reported: str = ""
     priv exists: bool = false
     reload: bool = false
     retry: u64 = 0
@@ -149,8 +150,9 @@ priv fn Settings.refresh(mut s: Settings, initial: bool) needs { std.sys.Fs, Mac
     let exists = status%2 == 1
     let source = ""
     if exists {
-        let bytes = std.sys.Fs.read_regular_bounded(path,999_999) catch { _ => return }
-        source = std.text.from_utf8(bytes.view_of().to_vec()) catch { _ => return }
+        let bytes = std.sys.Fs.read_regular_bounded(path,999_999) catch { std.sys.IoError => return }
+        let value: Option<str> = try std.text.from_utf8(bytes.view_of().to_vec())
+        source = value ?? { return }
     }
     s.issue = ""
     if initial {
@@ -173,7 +175,8 @@ priv fn Settings.refresh(mut s: Settings, initial: bool) needs { std.sys.Fs, Mac
     else if s.exists { s.issue = "Config missing. Using defaults." }
     let c = parse_config(source)
     s.applied = c.prefs
-    if c.problems != 0 { s.issue = "${c.problems} config problem(s). ${c.first}" }
+    if c.problems == 1 { s.issue = "1 config problem. ${c.first}" }
+    if c.problems > 1 { s.issue = "${c.problems} config problems. ${c.first}" }
 }
 
 fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac, ui.WindowHost, page.Shaper } {
@@ -182,8 +185,13 @@ fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac,
     let before = d.office.settings.applied
     if before != d.office.settings.prefs || d.office.settings.reload || (retry > 0 && retry <= now) {
         d.office.settings.refresh(false)
+        d.office.settings.show(false)
     }
     if d.office.settings.retry == 1 { d.office.settings.retry = now+2000 }
+    if !d.panes.is_empty() && d.office.settings.reported != d.office.settings.issue {
+        d.office.settings.reported = d.office.settings.issue.clone()
+        if d.office.settings.issue != "" { d.panes[0].tell(d.office.settings.issue) }
+    }
     let prefs = d.office.settings.prefs
     if before != prefs {
         for p in mut d.panes {
@@ -196,5 +204,30 @@ fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac,
             }
         }
         d.restyle(papers)
+    }
+}
+
+priv fn toggle(on: bool) -> u32 { if on { 1 } else { 0 } }
+
+fn Settings.show(s: Settings, open: bool) needs { Mac } {
+    let p = s.prefs
+    Mac.preferences(toggle(open),[p.theme,p.light,p.dark,toggle(p.github),p.reading_size-10,
+        toggle(p.wrap),toggle(p.numbers),toggle(p.spelling),p.mode,p.paper],s.issue)
+}
+
+fn Preferences.select(mut p: Preferences, field: i32, option: u64) {
+    let n = option.to_u32()
+    match field {
+        0 => if n < 3 { p.theme = n }
+        1 => if n < 4 { p.light = n }
+        2 => if n < 4 { p.dark = n }
+        3 => p.github = n == 1
+        4 => if !p.github && n <= 30 { p.reading_size = n+10 }
+        5 => p.wrap = n == 1
+        6 => p.numbers = n == 1
+        7 => p.spelling = n == 1
+        8 => if n < 3 { p.mode = n }
+        9 => if n < 3 { p.paper = n }
+        _ => ()
     }
 }

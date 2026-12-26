@@ -47,7 +47,8 @@ priv fn flag(value: str) -> Option<bool> {
 
 priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
     let value = if raw.starts_with("\"") {
-        std.json.decode_bytes<str>(std.bytes.of_str(raw)) catch { _ => return "Invalid quoted value for $key." }
+        let text: Option<str> = try std.json.decode_bytes<str>(std.bytes.of_str(raw))
+        text ?? { return "Invalid quoted value for $key." }
     } else { raw.clone() }
     let v = value.lower()
     match key {

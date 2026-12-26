@@ -655,6 +655,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         if tag == PALETTE || tag == QUICK || tag == SIBLINGS || tag == TASKS { return d.pick(k, tag, papers) }
     }
     match tag {
+        SETTINGS => return d.office.settings.show(true)
         QUIT => {
             d.office.quitting = true
             for p in mut d.panes { p.closing = true }
@@ -689,21 +690,21 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         EDITORIAL | GITHUB | SOLARIZED | CONTRAST => {
             let family = (tag - EDITORIAL).to_u32()
             if d.office.dark { d.office.settings.prefs.dark = family } else { d.office.settings.prefs.light = family }
-            return d.restyle(papers)
+            return
         }
         GITHUB_STYLE => {
             d.office.settings.prefs.github = !d.office.settings.prefs.github
-            return d.restyle(papers)
+            return
         }
         BIG_TEXT | SMALL_TEXT => {
             if d.office.settings.prefs.github { return }
             let size = d.office.settings.prefs.reading_size
             d.office.settings.prefs.reading_size = std.num.clamp(if tag == BIG_TEXT { size+2 } else { size-2 },10,40)
-            return d.restyle(papers)
+            return
         }
         SYSTEM | LIGHT | DARK => {
             d.office.settings.prefs.theme = (tag - SYSTEM).to_u32()
-            return d.restyle(papers)
+            return
         }
         LARGER | SMALLER | ACTUAL => {
             d.office.settings.zoom = if tag == ACTUAL { 1.0 } else { page.zoom_step(d.office.settings.zoom, tag == LARGER) }

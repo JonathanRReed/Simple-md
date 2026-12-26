@@ -529,6 +529,7 @@ void sm_test_copy(const uint8_t *s, size_t n) {
 
 #include "find.inc"
 #include "picker.inc"
+#include "settings.inc"
 
 uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *b, size_t m, float x, float y) {
     @autoreleasepool {
@@ -539,7 +540,17 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         }
         NSView *v = w.contentView.subviews.lastObject;
         NSString *step = text_of(a, n), *value = text_of(b, m);
-        if ([step isEqual:@"chrome"]) {
+        if ([step isEqual:@"setting"] || [step isEqual:@"setting-is"]) {
+            NSArray *parts = [value componentsSeparatedByString:@" "];
+            if (!preferences || parts.count != 2) return 0;
+            NSPopUpButton *button = preferences.fields[[parts[0] integerValue]];
+            if ([step isEqual:@"setting-is"]) return button.indexOfSelectedItem == [parts[1] integerValue];
+            if (!button.enabled) return 0;
+            [button selectItemAtIndex:[parts[1] integerValue]];
+            return [button sendAction:button.action to:button.target];
+        } else if ([step isEqual:@"settings-issue"]) {
+            return preferences && [preferences.notice.stringValue containsString:value];
+        } else if ([step isEqual:@"chrome"]) {
             NSView *strip = titleStrip(w);
             BOOL hidden = value.boolValue;
             fprintf(stderr, "chrome height %.1f top %.1f tabs %lu hidden %d\n",

@@ -76,6 +76,7 @@ pub extern service Mac {
     fn open_link(url: [u8]) -> u32 = "sm_open_link"
     fn reveal(path: [u8]) = "sm_reveal"
     fn look_up(host: u64, word: [u8], x: f32, y: f32) = "sm_look_up"
+    fn preferences(open: u32, values: [u32], issue: [u8]) = "sm_preferences"
     fn config_watch(path: [u8]) -> i32 = "sm_config_watch"
     fn watch(id: i32, path: [u8]) = "sm_watch"
     fn unwatch(id: i32) = "sm_unwatch"

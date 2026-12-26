@@ -402,6 +402,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                     } else { d.panes[k].tell("Cannot open ${name[dot..name.len()]} files.") }
                 }
             }
+            9 => d.office.settings.prefs.select(o.tag,o.host)
             ORDER_COLORS => d.restyle(papers)
             ORDER_REOPEN => { if d.panes.is_empty() { let _ = d.open_window(0) } }
             ORDER_FILE => if o.tag == -1 { d.office.settings.reload = true } else if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
