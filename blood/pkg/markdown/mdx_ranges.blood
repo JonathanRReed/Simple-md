@@ -69,10 +69,15 @@ priv fn tag_syntax(mut r: MdxRange,d: [u8],at: u64) {
     }
 }
 
-priv fn MdxRanges.tag(mut r: MdxRanges,mut stack: Vec<u64>,d: [u8],a: u64,b: u64,flow: bool) {
+priv fn MdxRanges.tag(mut r: MdxRanges,mut stack: Vec<u64>,d: [u8],a: u64,b: u64,flow: bool,html: bool) {
     let close = peek(d,a+1)=='/'
     let at = if close { a+2 } else { a+1 }
     let name = std.text.from_utf8_lossy(d[at..name_end(d,at)])
+    let empty=html && match name {
+        "br" | "img" | "hr" | "source" | "input" | "meta" | "link" | "wbr" => true
+        _ => false
+    }
+    if empty && close { return }
     if close {
         let index = stack.pop() ?? { return r.error(a,"Unexpected closing tag $name") }
         if r.ranges[index].name!=name { return r.error(a,"Expected closing tag for ${r.ranges[index].name}") }
@@ -82,7 +87,7 @@ priv fn MdxRanges.tag(mut r: MdxRanges,mut stack: Vec<u64>,d: [u8],a: u64,b: u64
     }
     let item = MdxRange { kind:if flow { "jsx-flow" } else { "jsx-text" },name,start:a,end:b }
     tag_syntax(mut item,d[0..b],at)
-    if d[b-2]!='/' {
+    if !empty && d[b-2]!='/' {
         if stack.len()>=128 { return r.error(a,"Nested MDX shown as source") }
         stack.push(r.ranges.len())
     }
@@ -145,7 +150,7 @@ pub fn Tree.component_ranges(tree: Tree,d: [u8],fences: bool) -> MdxRanges {
                 }
             }
             flow = flow || a<flow_end
-            if k==MDX_TAG { out.tag(mut stack,d,a,end,flow); return }
+            if k==MDX_TAG { out.tag(mut stack,d,a,end,flow,fences); return }
         }
         let kind = if k==MDX_ESM { "esm" } else if k==MDX_COMMENT { "mdx-comment" } else if flow { "expression-flow" } else { "expression-text" }
         let syntax = if k==MDX_ESM { "esm" } else if k==MDX_COMMENT { "comment" } else { "expression" }

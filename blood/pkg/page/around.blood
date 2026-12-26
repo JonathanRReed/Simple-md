@@ -243,6 +243,10 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     for frame in me.frames { if frame.kind==markdown.MDX_TAG { content = std.mem.take(mut out.marks); break } }
     for i in 0..reaches.len() {
         if reaches[i].cut & 2 != 0 { reaches[i].to = out.height }
+        if room.printing && me.frames[i].kind==markdown.MDX_TAG {
+            if i>=shared { out.open_frames+=1 }
+            if i>=kept { out.close_frames+=1 }
+        }
         draw_frame(mut out, me.frames[i], reaches[i], t)
     }
     if !content.is_empty() { out.marks.append_copy(content) }

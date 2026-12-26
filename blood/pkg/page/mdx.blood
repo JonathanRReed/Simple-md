@@ -10,7 +10,6 @@ struct Component {
     group: u64 = 0
     panel: u32 = 0
     accent: u32
-    directive: bool = false
     framed: bool
     grid: bool
     card: bool
@@ -37,6 +36,7 @@ struct Panel { at: u64, label: str }
 struct TabRow { items: Vec<str> = [], code: bool = false, panels: Vec<Panel> = [], selected: u64 = 0 }
 
 struct Components {
+    silent: Map<u64,bool> = Map.new()
     directives: Map<u64,u64> = Map.new()
     grids: Map<u64,Vec<CardPart>> = Map.new()
     headings: Map<u64,u64> = Map.new()
@@ -201,7 +201,16 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.directives.insert(end,r.end)
         }
         let body = if directive { r.syntax[1].end } else if fence { r.start } else { markdown.tag_end(source,r.start) }
-        let fold = end<r.end && (r.name=="Accordion" || r.name=="Details" || r.name=="Expandable")
+        let silent=end<r.end && (r.name=="head" || r.name=="script" || r.name=="style")
+        if silent {
+            out.silent.insert(r.start,true)
+            out.cuts.push(r.start)
+            out.cuts.push(r.end)
+        }
+        if r.name=="summary" && parent>0 && out.frames[parent-1].fold {
+            out.cuts.push(r.end)
+        }
+        let fold = end<r.end && (r.name=="Accordion" || r.name=="Details" || r.name=="details" || r.name=="Expandable")
         let group: u64 = 0
         let panel: u64 = 0
         if r.name=="Tabs" || r.name=="CodeGroup" {
@@ -225,13 +234,13 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         if framed || card || grid || panel>0 {
             out.cuts.push(r.start)
             out.cuts.push(r.end)
-            if directive || fold || (group>0 && panel==0) || grid { out.cuts.push(body) }
+            if directive || (fold && r.name!="details") || (group>0 && panel==0) || grid { out.cuts.push(body) }
             if end<r.end && !card { out.cuts.push(end) }
         }
         if framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.image!="" {
             out.captions.insert(r.start,move label)
         }
-        out.frames.push(Component { directive,start:r.start,end,after:r.end,body,framed,grid,card,parent,accent:if r.name=="Step" { STEP_LINE } else { color },fold,group,panel:panel.to_u32() })
+        out.frames.push(Component { start:r.start,end,after:r.end,body,framed,grid,card,parent,accent:if r.name=="Step" { STEP_LINE } else { color },fold,group,panel:panel.to_u32() })
         parent = out.frames.len()
     }
     // Some sites write a heading for each step instead of a Step tag.
@@ -269,12 +278,13 @@ fn Components.summary(c: Components,at: u64) -> bool {
 }
 
 fn Components.hidden_by(c: Components,at: u64,flipped: Vec<u64>) -> Option<u64> {
-    if c.expand { return .None }
+    if c.expand && c.silent.is_empty() { return .None }
     let i = c.last_start(at)
     while i>0 {
         let f = c.frames[i-1]
-        if f.panel>0 && at<f.end && c.rows[f.group-1].selected+1!=f.panel.to_u64() { return .Some(f.start) }
-        if f.fold && at>f.start && at<f.end && !flipped.contains(f.start) { return .Some(f.start) }
+        if at<f.end && c.silent.get_view(f.start) is .Some(_) { return .Some(f.start) }
+        if !c.expand && f.panel>0 && at<f.end && c.rows[f.group-1].selected+1!=f.panel.to_u64() { return .Some(f.start) }
+        if !c.expand && f.fold && at>f.start && at<f.end && !flipped.contains(f.start) { return .Some(f.start) }
         i = f.parent
     }
     .None
@@ -409,7 +419,7 @@ pub fn Page.tag_pair(p: Page,at: u64) -> Option<TagPair> {
     let i = c.last_start(at)
     while i>0 {
         let f = c.frames[i-1]
-        if !f.directive && f.start<at && f.body>f.start && f.end<f.after && at<f.after {
+        if c.directives.get_view(f.start) is .None && f.start<at && f.body>f.start && f.end<f.after && at<f.after {
             return .Some(TagPair { start:f.start,body:f.body,close:f.end,after:f.after })
         }
         i = f.parent
@@ -420,7 +430,7 @@ pub fn Page.tag_pair(p: Page,at: u64) -> Option<TagPair> {
 pub fn Page.tag_names(p: Page,now: text.Content) -> Vec<str> {
     let names: Vec<str> = []
     for f in p.facts.components.frames {
-        if f.directive || f.body<=f.start || f.body>now.len() { continue }
+        if p.facts.components.directives.get_view(f.start) is .Some(_) || f.body<=f.start || f.body>now.len() { continue }
         let d = now.bytes(f.start,f.body)
         let i: u64 = 1
         while i<d.len() && d[i]>32 && d[i]!='>' && d[i]!='/' { i+=1 }

@@ -243,6 +243,7 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 let at: u64 = if d[1]=='/' { 2 } else { 1 }
                 if d[at]>='a' && d[at]<='z' {
                     let (tag,_) = read_tag(d)
+                    if tag.close && (tag.name=="br" || tag.name=="img" || tag.name=="source") { return }
                     if tag.name=="p" || tag.name=="div" || tag.name=="summary" || tag.name=="li" || tag.name=="section" {
                         if !tag.close && !ends_open(r) { break_line(mut r,t.from,d.len()) }
                     } else { let _ = inline_tag(mut r,tag,t.from,d.len()) }

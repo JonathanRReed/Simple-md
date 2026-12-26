@@ -118,3 +118,23 @@ test "MDX labels come from static attributes and HTML uses the reader's inline s
         assert p.source(tree,doc.text(),0,tree.len)==source
     }
 }
+
+test "MDX HTML details disclose their children and void tags leave the parent balanced" {
+    let source="<head><title>metadata</title></head>\n\n<details><summary>More</summary><div>Before<br></br>After<img src='40x30.png' alt='Bird'></div></details>"
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        assert p.facts.components.problem==""
+        assert p.plain(tree,doc.text(),0,tree.len).trim()=="More"
+        p.fold(tree,doc.text(),p.facts.components.frames[2].start)
+        let words=p.plain(tree,doc.text(),0,tree.len)
+        assert words.contains("Before\nAfter") && !words.contains("metadata")
+        assert p.source(tree,doc.text(),0,tree.len)==source
+    }
+}

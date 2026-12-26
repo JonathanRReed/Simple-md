@@ -79,8 +79,8 @@ fn make_html(tree: markdown.Tree, now: text.Content, folder: str) -> Vec<u8> nee
     out.push("<style>body{color-scheme:light;background:white;color:#242426;font:19px/1.68 Charter,Georgia,serif;max-width:58ch;margin:2em auto;padding:0 24px;overflow-wrap:anywhere}h1,h2,h3,h4,h5,h6{line-height:1.25}a{color:#315cc5}pre,code{background:#f2f2f4;font:14px/1.55 monospace}pre{padding:1em;white-space:pre-wrap}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dedee2;text-align:left;padding:.4em}th{border-color:#65656b}</style></head><body><article>")
     while p.next_block(tree,now) is .Some(l) {
         defer l.drop()
+        for _ in 0..l.open_frames { out.push("<aside style=\"border-left:3px solid #986128;padding-left:1em\">") }
         if l.shown.cards { out.push("<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14em),1fr));gap:1em\">") }
-        if l.shown.alert>0 { out.push("<aside style=\"border-left:3px solid #986128;padding-left:1em\">") }
         let card: u64 = 0
         for piece in l.shown.pieces {
             if piece.card!=card {
@@ -115,7 +115,7 @@ fn make_html(tree: markdown.Tree, now: text.Content, folder: str) -> Vec<u8> nee
         }
         if card>0 { out.push("</div>") }
         if l.shown.cards { out.push("</div>") }
-        if l.shown.alert>0 { out.push("</aside>") }
+        for _ in 0..l.close_frames { out.push("</aside>") }
         for tag in l.shown.tags { out.push("<details><summary>…</summary><code>${escaped(tag)}</code></details>") }
     }
     out.push("</article></body></html>")

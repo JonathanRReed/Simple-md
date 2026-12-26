@@ -200,9 +200,9 @@ fn Page.read(p: Page, tree: markdown.Tree, now: text.Content, f: Found, leaf: ma
 
 /// Lays out an entry.
 fn Page.lay(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Block needs { Shaper } {
+    p.facts.components.compact = tree.options.mdx && !p.room.printing
     let a = p.around(tree, now, f)
     let from = p.source_of(f.from)
-    p.facts.components.compact = tree.options.mdx && !p.room.printing
     let shown = p.read(tree, now, f, a.me.leaf)
     p.facts.components.compact = false
     if a.me.leaf.kind==markdown.TABLE && f.from==a.me.leaf.from && f.entry.flags & COUNTS!=0 {
