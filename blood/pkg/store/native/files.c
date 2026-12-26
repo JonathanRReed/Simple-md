@@ -134,3 +134,22 @@ int smd_sync(const char *s, size_t n) {
     close(fd);
     return rc;
 }
+
+int smd_private(const char *s, size_t n) {
+    char p[PATH_MAX];
+    struct stat st;
+    if (!path(p,s,n) || p[0] != '/') return -8;
+    if (mkdir(p,0700) && errno != EEXIST) return error();
+    if (lstat(p,&st)) return error();
+    return S_ISDIR(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 077) ? 0 : -2;
+}
+int smd_claim(const char *s, size_t n) {
+    char p[PATH_MAX];
+    struct stat st;
+    if (!path(p,s,n)) return -8;
+    int fd = open(p,O_RDONLY|O_EXLOCK|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK|O_NOCTTY);
+    if (fd < 0) return error();
+    if (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
+        st.st_nlink != 1 || (st.st_mode & 077)) { close(fd); return -2; }
+    return fd;
+}

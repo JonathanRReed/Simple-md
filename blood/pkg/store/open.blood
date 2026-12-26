@@ -15,11 +15,13 @@ pub enum Problem {
     InvalidPath
     HardLinks
     Encoding
+    Corrupt
+    Sequence
     Conflict(str)
     Io
 }
 
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 @repr(C)
 pub struct Identity {
     pub device: u64 = 0
@@ -40,7 +42,9 @@ pub struct File {
     pub bytes: Vec<u8>
 }
 
-pub service Disk {
+pub shareable service Disk {
+    fn secure(dir: str) fails { Problem }
+    fn claim(path: str) -> i32 fails { Problem }
     fn nonce() -> u64
     fn create(path: str) -> i32 fails { Problem }
     fn write(fd: i32, data: [u8]) fails { Problem }

@@ -1,0 +1,44 @@
+namespace store
+
+test "two private journals, exclusive recovery, a replacement, an undo and a torn tail" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-journal")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let dir = "$root/private"
+        let path = "$root/note.md"
+        let doc = text.Document.open(std.bytes.of_str("﻿a\r\nb"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        create(path, shot)?
+        let j = begin(dir, path, shot)?
+        defer j.close()?
+        let second = begin(dir, path, shot)?
+        defer second.close()?
+        assert drafts(dir)?.len() == 2
+        if (try recover(j.path)) is .Ok(live) { live.close()?; assert false }
+        let delta = doc.replace(0, 1, "é")?
+        j.append([record(doc, delta)?])?
+        let .Some(undo) = doc.undo() else { assert false; return }
+        j.append([record(doc, undo.delta)?])?
+        let other = doc.replace(3, 4, "🐱")?
+        j.append([record(doc, other)?])?
+        assert j.flush()? == doc.rev()
+        let copy = "$dir/draft-copy.smd"
+        let bytes = std.sys.Fs.read(j.path)?
+        let fd = Disk.create(copy)?
+        Disk.write(fd, bytes)?
+        Disk.write(fd, b"half")?
+        Disk.close(fd)?
+        let recovered = recover(copy)?
+        defer recovered.close()?
+        assert recovered.torn && recovered.rev == doc.rev()
+        assert recovered.doc.text().bytes(0, 100) == doc.text().bytes(0, 100)
+        assert recovered.disk is .Ok(_)
+        let last = doc.snapshot()
+        defer last.close()
+        j.compact(path, last)?
+        assert drafts(dir)?.len() == 3
+    }
+}

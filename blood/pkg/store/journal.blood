@@ -1,0 +1,136 @@
+namespace store
+
+priv const CAP: u64 = 536_870_912
+priv const MAGIC: u64 = 0x534d444c4f470001
+
+/// One log per editing session. The exclusive lock lasts until close.
+pub linear struct Journal {
+    pub path: str
+    priv fd: i32
+    priv hash: u64
+    priv length: u64
+    priv rev: u64
+    priv failed: bool = false
+}
+
+// FNV-1a chained through all previous records including the exact base.
+priv fn checksum(seed: u64, data: [u8]) -> u64 {
+    let h = seed
+    for c in data { h = (h ^ c.to_u64()).wrapping_mul(1099511628211) }
+    h
+}
+
+pub fn begin(dir: str, path: str, shot: text.Snapshot) -> Journal needs { Disk } fails { Problem } {
+    Disk.secure(dir)?
+    let log = "$dir/draft-${Disk.nonce()}.smd"
+    let base = encoded(shot)?
+    let header = std.bytes.Bytes.new()
+    header.push_u64_le(MAGIC)
+    header.push_u64_le(shot.rev)
+    header.push_u64_le(path.len())
+    header.push_u64_le(base.len())
+    header.push_str(path)
+    header.push_bytes(base)
+    let hash = checksum(MAGIC, header)
+    header.push_u64_le(hash)
+    let fd = Disk.create(log)?
+    errdefer { let _ = try Disk.close(fd) }
+    Disk.write(fd, header)?
+    Disk.flush(fd)?
+    Disk.sync(dir)?
+    Journal { path: log, fd, hash, length: header.len(), rev: shot.rev }
+}
+
+pub struct Record {
+    priv rev: u64
+    priv body: Vec<u8>
+}
+
+/// On the editing thread, copy only the inserted spans. Send in revision order.
+pub fn record(doc: text.Document, delta: text.Delta) -> Record fails { Problem } {
+    if doc.rev() != delta.rev || delta.is_empty() { fail .Sequence }
+    let body = std.bytes.Bytes.new()
+    for i in 0..delta.len() {
+        let s = delta.splice(i)
+        body.push_u64_le(s.at)
+        body.push_u64_le(s.gone)
+        body.push_u64_le(s.added)
+        doc.text().read(s.now, s.now + s.added) { part => body.push_bytes(part) }
+    }
+    Record { rev: delta.rev, body: std.bytes.Bytes.into_vec(move body) }
+}
+
+/// A failed write poisons the stream. Never append beyond a possible torn record.
+pub fn Journal.append(mut j: Journal, batch: [Record]) needs { Disk } fails { Problem } {
+    if j.failed { fail .Sequence }
+    let bytes = std.bytes.Bytes.new()
+    let rev = j.rev
+    let hash = j.hash
+    for r in batch {
+        if r.rev != rev + 1 { fail .Sequence }
+        let start = bytes.len()
+        bytes.push_u64_le(r.body.len())
+        bytes.push_bytes(r.body)
+        hash = checksum(hash, bytes.view_of()[start..bytes.len()])
+        bytes.push_u64_le(hash)
+        rev = r.rev
+    }
+    if j.length + bytes.len() > CAP { fail .Full }
+    j.failed = true
+    Disk.write(j.fd, bytes)?
+    j.failed = false
+    j.rev = rev
+    j.hash = hash
+    j.length += bytes.len()
+}
+
+pub fn Journal.flush(j: Journal) -> u64 needs { Disk } fails { Problem } {
+    if j.failed { fail .Sequence }
+    Disk.flush(j.fd)?
+    j.rev
+}
+
+pub fn Journal.close(move j: Journal) needs { Disk } fails { Problem } {
+    let Journal { fd, .. } = move j
+    Disk.close(fd)?
+}
+
+/// Only after a durable successor at this exact revision.
+pub fn Journal.retire(move j: Journal, saved_rev: u64) needs { Disk } fails { Problem } {
+    defer j.close()?
+    if j.failed || j.rev != saved_rev { fail .Sequence }
+    Disk.remove(j.path)?
+    Disk.sync(folder(j.path))?
+}
+
+pub fn Journal.compact(mut j: Journal, path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
+    if shot.rev != j.rev || j.failed { fail .Sequence }
+    let next = begin(folder(j.path), path, shot)?
+    let Journal { fd, path: log, hash, rev, length, .. } = move next
+    let old = j.fd
+    let prior = j.path.clone()
+    j.path = log
+    j.fd = fd
+    j.hash = hash
+    j.rev = rev
+    j.length = length
+    defer Disk.close(old)?
+    Disk.remove(prior)?
+    Disk.sync(folder(prior))?
+}
+
+/// Run in a worker. Closing the input drains it. Observe progress with acquire loads.
+pub fn drain(move j: Journal, input: std.sync.Channel<Record>, written: std.sync.Atomic<u64>, durable: std.sync.Atomic<u64>) needs { Disk } fails { Problem } {
+    defer j.close()?
+    loop {
+        let .Ok(first) = try input.recv() else { return }
+        let batch: Vec<Record> = [move first]
+        while batch.len() < 256 {
+            let .Ok(item) = input.try_recv() else { break }
+            batch.push(move item)
+        }
+        j.append(batch)?
+        written.store(j.rev, .Release)
+        durable.store(j.flush()?, .Release)
+    }
+}

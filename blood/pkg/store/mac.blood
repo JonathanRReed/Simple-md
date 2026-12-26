@@ -1,6 +1,8 @@
 namespace store
 
-pub extern service Native {
+pub shareable extern service Native {
+    fn secure(dir: [u8]) -> i32 = "smd_private"
+    fn claim(path: [u8]) -> i32 = "smd_claim"
     fn nonce() -> u64 = "smd_nonce"
     fn create(path: [u8]) -> i32 = "smd_create"
     fn write(fd: i32, data: [u8]) -> i32 = "smd_write"
@@ -30,6 +32,8 @@ priv fn checked(n: i32) -> i32 fails { Problem } {
 }
 
 pub layer Mac: Disk needs { Native } {
+    fn secure(dir: str) fails { Problem } { let _ = checked(Native.secure(std.bytes.of_str(dir)))? }
+    fn claim(path: str) -> i32 fails { Problem } { checked(Native.claim(std.bytes.of_str(path)))? }
     fn nonce() -> u64 { Native.nonce() }
     fn create(path: str) -> i32 fails { Problem } { checked(Native.create(std.bytes.of_str(path)))? }
     fn write(fd: i32, data: [u8]) fails { Problem } { let _ = checked(Native.write(fd, data))? }
