@@ -3681,6 +3681,10 @@ void blood_ui_suspend_document(uint64_t host, bool hidden) {
         return;
     }
     set_display_link_active(s, false);
+    if (cpu_documents) {
+        ui_cpu_suspend((__bridge void *)s->metal_view.layer);
+        return;
+    }
     // A 1x1 resize alone leaves the last full-size drawable in the layer's
     // queue. Retire that queue with the hidden layer. ui_metal_bind configures
     // the new one before the synchronous return frame. Keep the view and its
@@ -3688,7 +3692,7 @@ void blood_ui_suspend_document(uint64_t host, bool hidden) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     s->metal_view.layer = [s->metal_view makeBackingLayer];
-    if (!cpu_documents) ((CAMetalLayer *)s->metal_view.layer).drawableSize = CGSizeMake(1, 1);
+    ((CAMetalLayer *)s->metal_view.layer).drawableSize = CGSizeMake(1, 1);
     ((CAMetalLayer *)s->overlay_metal_view.layer).drawableSize = CGSizeMake(1, 1);
     [CATransaction commit];
 }

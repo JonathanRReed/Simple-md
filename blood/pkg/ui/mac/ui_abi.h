@@ -80,6 +80,7 @@ void       ui_mac_a11y_destroy(UiMacA11y *a);
 typedef struct UiMetal UiMetal;
 UiMetal *ui_metal_create(void *ca_metal_layer_or_null, uint32_t width_pt, uint32_t height_pt, float scale, bool headless);
 bool ui_cpu_documents(void);
+void ui_cpu_suspend(void *layer);
 UiMetal *ui_metal_prepare_text(void);
 void ui_metal_bind(UiMetal *m, void *layer, uint32_t width, uint32_t height, float scale);
 void ui_metal_end_frame(UiMetal *m, bool keep_pixels);

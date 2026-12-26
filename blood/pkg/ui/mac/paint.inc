@@ -1,6 +1,22 @@
-// The document renderer borrows the window layer for one call. Its buffer history
-// dies with the layer, including when the shell retires a hidden tab.
+// Each visible window owns its surfaces. A hidden window lends its last
+// image to the next one, which compares commands before using any pixels.
 typedef struct { IOSurfaceRef surface; Painted frame; int start; } PageBuffer;
+static void discard_buffer(PageBuffer *b) {
+    if (b->surface) CFRelease(b->surface);
+    free(b->frame.items);
+    *b=(PageBuffer){0};
+}
+
+static char buffer_key;
+static PageBuffer spare[2];
+static dispatch_source_t expire_spares;
+
+static void drop_spares(void) {
+    for (int i=0;i<2;i++) discard_buffer(spare+i);
+    if (expire_spares) dispatch_source_cancel(expire_spares);
+    expire_spares=nil;
+}
+
 @interface UiPageBuffers : NSObject {
 @public
     PageBuffer slots[3];
@@ -10,12 +26,36 @@ typedef struct { IOSurfaceRef surface; Painted frame; int start; } PageBuffer;
 @end
 @implementation UiPageBuffers
 - (void)dealloc {
-    for (int i=0;i<3;i++) {
-        if (slots[i].surface) CFRelease(slots[i].surface);
-        free(slots[i].frame.items);
-    }
+    for (int i=0;i<3;i++) discard_buffer(slots+i);
 }
 @end
+
+void ui_cpu_suspend(void *layer) {
+    CALayer *page=(__bridge CALayer *)layer;
+    UiPageBuffers *pool=objc_getAssociatedObject(page,&buffer_key);
+    if (!pool || !pool->shown) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    pool->upper.contents=pool->lower.contents=page.contents=nil;
+    [CATransaction commit];
+    // Both tabs may suspend before either one resumes. Bound the cache
+    // independently of tab count and avoid pinning giant display buffers.
+    if (IOSurfaceGetAllocSize(pool->shown->surface)<=12*1024*1024) {
+        if (!expire_spares) {
+            expire_spares=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
+            dispatch_source_set_event_handler(expire_spares,^{ drop_spares(); });
+            dispatch_activate(expire_spares);
+        }
+        dispatch_source_set_timer(expire_spares,dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),
+                                  DISPATCH_TIME_FOREVER,NSEC_PER_MSEC*50);
+        discard_buffer(spare+1);
+        spare[1]=spare[0];
+        spare[0]=*pool->shown;
+        *pool->shown=(PageBuffer){0};
+    }
+    pool->shown=NULL;
+    for (int i=0;i<3;i++) discard_buffer(pool->slots+i);
+}
 
 static ClipRect bounds[MAX_CLIPS];
 static InstanceBuffer letters;
@@ -26,6 +66,7 @@ static Painted offscreen;
 static uint8_t *pixels;
 
 static void close_paint(void) {
+    drop_spares();
     free(masks); masks=NULL; next_photo=PHOTOS;
     memset(photos,0,sizeof(photos));
     free(list); list=NULL; capacity=0;
@@ -168,20 +209,42 @@ static bool present_page(bool capture,float scale) {
         }
         return true;
     }
-    static char key;
-    UiPageBuffers *pool=objc_getAssociatedObject(plain,&key);
+    UiPageBuffers *pool=objc_getAssociatedObject(plain,&buffer_key);
     if (!pool) {
         pool=[UiPageBuffers new];
-        objc_setAssociatedObject(plain,&key,pool,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!pool) return false;
+        objc_setAssociatedObject(plain,&buffer_key,pool,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     bool wrap=true;
     if (pool->shown && same_frame(pool->shown->frame,next) &&
         (wrap ? pool->upper.contents : plain.contents)==(__bridge id)pool->shown->surface && plain.contentsScale==scale) return true;
     size_t stride=(4*pw+63)&~63ul;
-    PageBuffer *b=acquire_buffer(pool,stride);
-    if (!b) return false;
-    repaint(IOSurfaceGetBaseAddress(b->surface),stride,&b->frame,next,wrap?&b->start:NULL);
-    IOSurfaceUnlock(b->surface,0,NULL);
+    PageBuffer *b=NULL;
+    if (!pool->shown) {
+        // An exact match needs no writes, even while CA reads it. Otherwise
+        // prefer the oldest available buffer. acquire_buffer checks the lock.
+        PageBuffer *reuse=NULL;
+        for (int i=0;i<2;i++) {
+            if (!spare[i].surface) continue;
+            if (same_frame(spare[i].frame,next)) {
+                reuse=spare+i;
+                b=pool->slots;
+                break;
+            }
+            if (!IOSurfaceIsInUse(spare[i].surface)) reuse=spare+i;
+        }
+        if (reuse) {
+            discard_buffer(pool->slots);
+            pool->slots[0]=*reuse;
+            *reuse=(PageBuffer){0};
+        }
+    }
+    if (!b) {
+        b=acquire_buffer(pool,stride);
+        if (!b) return false;
+        repaint(IOSurfaceGetBaseAddress(b->surface),stride,&b->frame,next,wrap?&b->start:NULL);
+        IOSurfaceUnlock(b->surface,0,NULL);
+    }
     pool->shown=b;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];

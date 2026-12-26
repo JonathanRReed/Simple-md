@@ -51,6 +51,9 @@ def install(root, stage, patch):
     patch("app/measure.blood","let start = ui.WindowHost.now_ns()", "Bell.mark(27)\n        let start = ui.WindowHost.now_ns()")
     patch("app/measure.blood",'if mode != "large" {','if mode == "scroll" {')
     tabs=(root/"app/proof/tabs.in").read_text().replace("LAYER_TRIAL","true")
+    if os.getenv("READER_PAINT")=="prepare":
+        import tab_pairs
+        tabs=tab_pairs.install(tabs).replace("2_200_000_000","1_100_000_000")
     tabs=tabs.replace("0..20u64","0..200u64").replace("0.02)","0.003)").replace("2_200_000_000","300_000_000")
     patch("app/measure.blood",'    if mode != "cold" {',tabs+'    if mode != "cold" {')
 
