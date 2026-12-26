@@ -20,7 +20,8 @@ typedef struct { IOSurfaceRef surface; Painted frame; int start; } PageBuffer;
 static ClipRect bounds[MAX_CLIPS];
 static InstanceBuffer letters;
 static PaintItem *list;
-static unsigned count,capacity,pw,ph;
+static unsigned count,capacity;
+static int pw,ph;
 static Painted offscreen;
 static uint8_t *pixels;
 
@@ -73,7 +74,7 @@ static void repaint(uint8_t *dst,size_t stride,Painted *old,Painted next,int *st
         if (area!=(size_t)next.w*next.h) origin=(*start-d.dy+next.h)%next.h;
         *start=origin;
     } else if (d.dy) memmove(dst+MAX(0,d.dy)*stride,dst+MAX(0,-d.dy)*stride,(next.h-abs(d.dy))*stride);
-    // Clip the list once, then submit all rectangles in a single Blood call.
+    // Clip the list once. Split the draw only where the rows wrap.
     unsigned n=0;
     PaintItem *work=NULL;
     size_t cap=0;
@@ -212,7 +213,7 @@ static uint64_t draw_page(UiMetal *m, bool capture, const QuadInst *quads, unsig
     uint64_t start=now_ns(m);
     float z=m->scale;
     pw=roundf(m->width_pt*z); ph=roundf(m->height_pt*z);
-    if (!pw || !ph || pw>32768 || ph>32768 || cn>MAX_CLIPS) return 0;
+    if (pw<=0 || ph<=0 || pw>16384 || ph>16384 || cn>MAX_CLIPS) return 0;
     if (atomic_exchange(&m->atlas_reset_bits,0) || m->atlas_overflowed) {
         m->atlas_overflowed=false;
         memset(m->glyph_map,0,sizeof(m->glyph_map));
