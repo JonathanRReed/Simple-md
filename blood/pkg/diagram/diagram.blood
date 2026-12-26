@@ -38,6 +38,16 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
         graph_layout(move g,mut d,a,st,m,src)
         return d
     }
+    let context = d.kind=="C4Context" || d.kind=="C4Container" || d.kind=="C4Component"
+    if context || d.kind=="requirementDiagram" || d.kind=="architecture-beta" {
+        if !d.items.is_empty() || !a.styles.is_empty() {
+            problem(mut d,a.header,"unsupported diagram configuration or link")
+            return d
+        }
+        let g = if context { c4(mut d,mut a) } else if d.kind=="architecture-beta" { architecture(mut d,mut a) } else { requirements(mut d,mut a) }
+        if d.line==0 { graph_layout(move g,mut d,a,st,m,src) }
+        return d
+    }
     if d.kind=="sequenceDiagram" {
         sequence(mut d,a,st,m)
         return d

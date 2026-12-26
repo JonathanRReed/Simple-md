@@ -1,0 +1,34 @@
+namespace diagram
+
+test "diagram.requirement fields and reverse relations" {
+    let src = "requirementDiagram\nrequirement choice {\nid: R1\ntext: \"Preserve this: all of it\"\nrisk: high\nverifymethod: test\n}\nelement checker {\ntype: script\ndocref: file.txt\n}\nchoice <- verifies - checker"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.nodes.len()==2 && d.scene.edges.len()==1)
+    assert(d.items[1].text=="Preserve this: all of it" && d.items[5].text=="file.txt")
+    assert(d.scene.edges[0].from.index()==1 && d.scene.edges[0].label_lines[0]=="verifies")
+    assert(example(src.replace("high","oops")).line==5)
+    assert(example(src.replace("risk: high","id: R2")).line==5)
+    assert(example(src.replace("verifies","omits")).line>0)
+}
+
+test "diagram.C4 quotes boundaries and unsupported macros" {
+    let src = "C4Context\ntitle Accounts\nPerson(a, \"A, B\")\nSystem_Boundary(team, \"Team\") {\nSystem(b, \"Site\", \"Runs locally\")\n}\nBiRel(a, b, \"Uses\", \"HTTPS\")"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.subgraphs.len()==1)
+    assert(d.scene.nodes[0].lines[0]=="A, B" && d.scene.nodes[1].lines[2]=="Runs locally")
+    assert(d.scene.edges[0].head_from==.Normal && d.scene.edges[0].label_lines[1]=="[HTTPS]")
+    assert(example(src.replace("BiRel","Rel_Up")).line==7)
+    assert(example(src.replace("a, b","a, c")).line==7)
+    assert(example(src.replace("A, B","A\", \"B\", \"C")).line==3)
+}
+
+test "diagram.architecture service ports and limits" {
+    let src = "architecture-beta\ngroup api(cloud)[API]\nservice db(database)[Users] in api\nservice app(server)[App] in api\ndb:R --> L:app"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.nodes.len()==2)
+    assert(d.scene.nodes[0].shape==.Cylinder && d.scene.nodes[0].rect.x<d.scene.nodes[1].rect.x)
+    assert(d.scene.edges[0].head_to==.Normal)
+    assert(example(src.replace("L:app","B:app")).line==5)
+    assert(example(src.replace("server","custom")).line==4)
+    assert(example(src.replace("in api","in elsewhere")).line==3)
+}

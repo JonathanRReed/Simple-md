@@ -1,0 +1,79 @@
+namespace diagram
+
+// Opposing faces on a single axis have an unambiguous layered layout.
+// Mixed axes, junctions and arbitrary icon packs need different constraints.
+fn architecture(mut d: Drawing,mut a: Source) -> Graph {
+    let g = Graph { dir:.Right }
+    let groups: Map<str,u64> = Map.new()
+    let icons: Vec<str> = ["cloud","database","disk","internet","server"]
+    for r in a.rows {
+        let s = r.text
+        let line = r.at.line
+        if line==a.header && s=="architecture-beta" { continue }
+        let role = part(s)
+        if role=="group" || role=="service" {
+            let rest = after(s," ")
+            let id = before(rest,"(")
+            let icon = before(after(rest,"("),")")
+            let name = before(after(rest,"["),"]")
+            let tail = after(rest,"]")
+            let suffix = if tail.is_empty() { "" } else { " $tail" }
+            if !block_id(id) || groups.contains(id) || g.ids.contains(id) || !icons.contains(icon) || name.is_empty() || rest!="$id($icon)[$name]$suffix" {
+                problem(mut d,line,"expected a unique service or group with an icon and label")
+                break
+            }
+            let owner: Option<mermaid.SubgraphId> = .None
+            if !tail.is_empty() {
+                let key = after(tail," ")
+                if !tail.starts_with("in ") || !groups.contains(key) { problem(mut d,line,"unknown architecture group")
+                    break }
+                owner = .Some(mermaid.SubgraphId.of(groups.get(key) ?? 0))
+            }
+            let text = "$name\n«$icon»"
+            a.sites.insert(id.clone(),r.at)
+            if role=="group" {
+                let k = g.groups.len()
+                if k>=200 { problem(mut d,line,"group limit exceeded")
+                    break }
+                let depth: u64 = 0
+                let parent = owner
+                while parent is .Some(v) {
+                    parent = g.groups[v.index()].parent
+                    depth+=1
+                }
+                if depth>=8 { problem(mut d,line,"group nesting limit exceeded")
+                    break }
+                groups.insert(id.clone(),k)
+                g.groups.push(mermaid.Subgraph { id:mermaid.SubgraphId.of(k),key:id.clone(),title:move text,parent:owner })
+            } else {
+                if g.nodes.len()>=600 { problem(mut d,line,"service limit exceeded")
+                    break }
+                let i = vertex(mut g,id,text)
+                g.nodes[i].subgraph = owner
+                if icon=="database" || icon=="disk" { g.nodes[i].shape = .Cylinder }
+            }
+            continue
+        }
+        let left = before(s,":")
+        let right = after(after(s,":"),":")
+        let ports = before(after(s,":"),":").replace(" ","")
+        let sides = ports.replace("<","").replace(">","")
+        let dir: mermaid.Dir = match sides { "L--R"=>.Left,"T--B"=>.Up,"B--T"=>.Down,_=>.Right }
+        let start = before(sides,"-")
+        let end = after(sides,"--")
+        let valid = ports==sides || ports=="$start-->$end" || ports=="$start<--$end" || ports=="$start<-->$end"
+        if !valid || (sides!="R--L" && dir==.Right) || (!g.edges.is_empty() && dir!=g.dir) || !g.ids.contains(left) || !g.ids.contains(right) || g.edges.len()>=1500 {
+            problem(mut d,line,"expected opposing service ports on one axis")
+            break
+        }
+        g.dir = dir
+        let u = g.ids.get(left) ?? 0
+        let v = g.ids.get(right) ?? 0
+        if u==v { problem(mut d,line,"a self loop cannot use opposing ports")
+            break }
+        connect(mut g,u,v,ports,"")
+        a.edges.push(r.at)
+        a.edge_labels.push(r.at)
+    }
+    g
+}

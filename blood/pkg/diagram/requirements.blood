@@ -1,0 +1,72 @@
+namespace diagram
+
+// Keep the property names as well as their values. In particular a link
+// is just text. This grammar has no URL handler or executable directives.
+fn required_field(key: str,value: str,element: bool) -> bool {
+    if value.is_empty() || value.contains("\"") || value.contains("{") || value.contains("}") { return false }
+    if element { return key=="type" || key=="docref" }
+    if key=="risk" { let valid: Vec<str> = ["low","medium","high"]
+        return valid.contains(value.lower()) }
+    if key=="verifymethod" { let valid: Vec<str> = ["analysis","inspection","test","demonstration"]
+        return valid.contains(value.lower()) }
+    key=="id" || key=="text"
+}
+
+fn requirements(mut d: Drawing,mut a: Source) -> Graph {
+    let g = Graph {}
+    let current = ""
+    let element = false
+    let fields: Set<str> = Set.new()
+    let types: Vec<str> = ["requirement","functionalrequirement","interfacerequirement","performancerequirement","physicalrequirement","designconstraint","element"]
+    let relations: Vec<str> = ["contains","copies","derives","satisfies","verifies","refines","traces"]
+    for r in a.rows {
+        let s = r.text
+        let line = r.at.line
+        if line==a.header && s=="requirementDiagram" { continue }
+        if !current.is_empty() {
+            if s=="}" { current = ""
+                fields = Set.new()
+                continue }
+            let key = before(s,":").lower()
+            let raw = after(s,":")
+            let value = unquote(raw)
+            if !fields.insert(key.clone()) || !required_field(key,value,element) || value.len()>1024 {
+                problem(mut d,line,"expected a unique requirement property")
+                break
+            }
+            let id = g.nodes.len()-1
+            g.nodes[id].label.push("\n${before(s,":")}: $value")
+            d.items.push(Item { role:"property",at:r.at,id:current.clone(),target:move key,text:move value })
+            continue
+        }
+        if s.ends_with("{") {
+            let kind = part(s)
+            let name = unquote(after(s[0..s.len()-1].trim()," "))
+            let typ = kind.lower()
+            if !types.contains(typ) || name.is_empty() || name.contains("{") || name.contains("\"") || g.ids.contains(name) || g.nodes.len()>=600 {
+                problem(mut d,line,"expected a unique requirement or element")
+                break
+            }
+            element = typ=="element"
+            current = name.clone()
+            let _ = vertex(mut g,name,"«$kind»\n$name")
+            a.sites.insert(name.clone(),r.at)
+            continue
+        }
+        let forward = s.contains("->")
+        let from = unquote(if forward { before(s," -") } else { after(s," - ") })
+        let to = unquote(if forward { after(s,"->") } else { before(s,"<-") })
+        let rel = if forward { before(after(s," -"),"->") } else { before(after(s,"<-")," - ") }
+        if !relations.contains(rel.lower()) || !g.ids.contains(from) || !g.ids.contains(to) || g.edges.len()>=1500 {
+            problem(mut d,line,"expected a relationship between declared requirements")
+            break
+        }
+        let u = g.ids.get(from) ?? 0
+        let v = g.ids.get(to) ?? 0
+        connect(mut g,u,v,"-.->",rel)
+        a.edges.push(r.at)
+        a.edge_labels.push(r.at)
+    }
+    if !current.is_empty() { problem(mut d,a.header,"expected closing brace") }
+    g
+}

@@ -1,0 +1,101 @@
+namespace diagram
+
+// Only quoted commas are literal. Reject escapes and misplaced quotes
+// instead of guessing which field the remaining text belongs to.
+fn arguments(body: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let quoted = false
+    let begin: u64 = 0
+    for i in 0..body.len()+1 {
+        if i<body.len() {
+            let ch = body.byte(i)
+            if ch==92 { return [] }
+            if ch==34 { quoted = !quoted }
+            if quoted || ch!=44 { continue }
+        }
+        let field = body[begin..i].trim()
+        let value = unquote(field)
+        if quoted || field.is_empty() || value.contains("\"") || value.contains("`") || field.starts_with("$") || out.len()>=5 { return [] }
+        if !field.starts_with("\"") && !block_id(field) { return [] }
+        out.push(move value)
+        begin = i+1
+    }
+    out
+}
+
+fn c4(mut d: Drawing,mut a: Source) -> Graph {
+    let g = Graph {}
+    let stack: Vec<mermaid.SubgraphId> = []
+    let keys: Set<str> = Set.new()
+    let types: Vec<str> = ["Person","System","SystemDb","SystemQueue","Container","ContainerDb","ContainerQueue","Component","ComponentDb","ComponentQueue"]
+    let frames: Vec<str> = ["Boundary","Enterprise_Boundary","System_Boundary","Container_Boundary"]
+    for r in a.rows {
+        let s = r.text
+        let line = r.at.line
+        if line==a.header && s==d.kind { continue }
+        if s.starts_with("title ") && g.title is .None {
+            g.title = .Some(after(s," "))
+            continue
+        }
+        if s=="}" && !stack.is_empty() {
+            let _ = stack.pop() ?? mermaid.SubgraphId.of(0)
+            continue
+        }
+        let op = before(s,"(")
+        let frame = frames.contains(op)
+        let rest = after(s,"(")
+        if frame && rest.ends_with("{") { rest = rest[0..rest.len()-1].trim() }
+        else if frame { problem(mut d,line,"expected a boundary body")
+            break }
+        if !rest.ends_with(")") { problem(mut d,line,"expected a C4 declaration")
+            break }
+        let fields = arguments(rest[0..rest.len()-1])
+        if fields.len()<2 || fields[1].is_empty() || !block_id(fields[0]) {
+            problem(mut d,line,"expected a C4 alias and label")
+            break
+        }
+        let key = fields[0]
+        if op=="Rel" || op=="BiRel" {
+            if fields.len()<3 || fields.len()>4 || !g.ids.contains(key) || !g.ids.contains(fields[1]) || g.edges.len()>=1500 {
+                problem(mut d,line,"expected two declared C4 endpoints and a label")
+                break
+            }
+            let label = fields[2].clone()
+            if fields.len()==4 && !fields[3].is_empty() { label.push("\n[${fields[3]}]") }
+            let u = g.ids.get(key) ?? 0
+            let v = g.ids.get(fields[1]) ?? 0
+            connect(mut g,u,v,if op=="Rel" { "-->" } else { "<-->" },label)
+            a.edges.push(r.at)
+            a.edge_labels.push(r.at)
+            continue
+        }
+        let kind = if op.ends_with("_Ext") { op[0..op.len()-4].clone() } else { op.clone() }
+        let max_fields: u64 = if frame || kind=="Person" || kind.starts_with("System") { 3 } else { 4 }
+        if !keys.insert(key.clone()) || fields.len()>max_fields || (!frame && !types.contains(kind)) {
+            problem(mut d,line,"unsupported or duplicate C4 declaration")
+            break
+        }
+        let owner: Option<mermaid.SubgraphId> = if stack.is_empty() { .None } else { .Some(stack[stack.len()-1]) }
+        let text = "${fields[1]}\n«$op»"
+        for i in 2..fields.len() {
+            if !fields[i].is_empty() { text.push("\n${fields[i]}") }
+        }
+        a.sites.insert(key.clone(),r.at)
+        if frame {
+            if stack.len()>=8 || g.groups.len()>=200 { problem(mut d,line,"boundary limit exceeded")
+                break }
+            let id = mermaid.SubgraphId.of(g.groups.len())
+            g.groups.push(mermaid.Subgraph { id,key:key.clone(),title:clean(text),parent:owner })
+            stack.push(id)
+        } else {
+            if g.nodes.len()>=600 { problem(mut d,line,"node limit exceeded")
+                break }
+            let id = vertex(mut g,key,text)
+            g.nodes[id].subgraph = owner
+            if kind=="Person" { g.nodes[id].shape = .Rounded }
+            if kind.ends_with("Db") { g.nodes[id].shape = .Cylinder }
+        }
+    }
+    if !stack.is_empty() { problem(mut d,a.header,"expected the end of a boundary") }
+    g
+}
