@@ -15,7 +15,7 @@
 | Work per typed letter, p95 | at most 0.47 ms, 5 MB file | 1.2 to 1.5 ms, 100,000 characters | 600 letters, not the same file |
 | App size | 3.7 MB | 274 MB | |
 
-Correction: "ten files" means opened, with only the last one shown. After every one of ten native tabs has been shown, Blood needs 168 to 178 MiB ([how](../../pkg/paint/NUMBERS.md#ten-native-tabs)). The old app has not been measured that way.
+Correction: "ten files" means opened, without switching through them. After every one of ten native tabs has been shown, Blood needs 168 to 178 MiB ([how](../../pkg/paint/NUMBERS.md#ten-native-tabs)). The old app has not been measured that way.
 
 Medians. Memory is the footprint macOS charges, all processes together, 2 to 6 s after the first readable page.
 
