@@ -61,6 +61,21 @@ Jonathan, 2026-12-26: "if bloods isn't good enough build a better one using bloo
 | `math.tex` | readable, but it draws with stand-in measurements and a text font | our own drawing with the font's real glyphs and metrics |
 | `syntax` | 20 of the old app's 73 languages | ours for the missing 53, by need |
 
+## What the compiler itself costs
+
+`blood test` builds every test it picks into one program, so its memory grows with the number of tests. Measured on 2026-12-26 in our workspace (`--engine native --release`, 2 jobs, one after another in the queue, load 14, one run each):
+
+| Tests picked | Peak memory | Time |
+| --- | --- | --- |
+| 1 of `store` | 0.6 GB | 2 s |
+| all 18 of `store` | 0.6 GB | 4 s |
+| all 27 of `text`, in its own small workspace | 0.3 GB | 4 s |
+| 31 of `ui.doc` | 0.6 GB | 2 s |
+| 72 of `ui` | 1.4 GB | 24 s |
+| all 1,547, by leaving out the name | 14 GB, then stopped | over 107 s |
+
+Smallest case that shows it: `bloodw test --engine native --release` in any folder of the workspace, without `-k`. Our store code is not involved. So `bloodw` demands a name and sends every test run through the queue, one at a time.
+
 ## Experiments, in order, each small and with a number that can fail
 
 1. Time to the glass. Done in part: drawing at once saves 8 ms over waiting for a tick; two waiting frames alone and a held 120 Hz change nothing. Open: film display sync off with two drawables. Fails above 10 ms.
