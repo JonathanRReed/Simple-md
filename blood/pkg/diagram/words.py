@@ -12,14 +12,16 @@ def words(text):
 def check(split):
     totals = defaultdict(Counter)
     for path,(_,_,family) in json.loads(Path('.run/'+split+'.json').read_text()).items():
+        total = totals[family]
+        total['cases'] += 1
         native = json.loads(Path(path+'.new').read_text())
         if native['error']:
             continue
-        total = totals[family]
         original = words(Path(path).read_text())
         drawn = words(' '.join(native['labels']))
         absent = original-drawn
         total['drawn']+=1
+        total['literal']+=not absent
         total['source']+=sum(original.values())
         total['absent']+=sum(absent.values())
         if 'error' in json.loads(Path(path+'.old').read_text()):
@@ -31,8 +33,9 @@ def check(split):
         missing = absent & (visible-drawn)
         total['paired']+=1
         total['missing']+=sum(missing.values())
+        total['covered']+=not missing
         total['flagged']+=bool(missing)
-        if missing and split!='round':
+        if missing and split not in ('round','third','sample'):
             print(path,dict(missing))
     for kind,stats in sorted(totals.items()):
         print(split,kind,dict(stats))
