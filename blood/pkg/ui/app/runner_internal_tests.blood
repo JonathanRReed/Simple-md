@@ -646,6 +646,14 @@ test "R1 regressions: unwind restoration, reactive resize, wait clock, reveal, d
         r.live[1u64].session.dirty = false; r.live[1u64].session.scene.pending = .Idle; r.live[1u64].session.scene.staged = false
         r.set_idle_wait_ms(5_000u64)
         assert compute_wait_ms(r) == ui.app.ACTIVE_WAIT_MS
+        if std.os.target_os() == OS_MACOS {
+            r.headless = false
+            assert compute_wait_ms(r) == 5_000u64
+            r.live[1u64].session.dirty = true
+            assert compute_wait_ms(r) == 0u64
+            r.live[1u64].session.dirty = false
+            r.headless = true
+        }
 
         // 7d. FloatingPanel min.h expanding past unchanged size.h updates viewport against prev snapshot.
         let pm0 = ui.app.WindowSpec {

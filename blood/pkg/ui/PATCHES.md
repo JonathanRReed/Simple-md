@@ -9,3 +9,8 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
   test dependency verify with Blood 0.0.23. Run `./bloodw pkg lock` in
   blood before the first check. Run `spikes/host/test.sh` through mac-slot
   for the UI tests and a headless menus build with workspace dependencies.
+* app/runner.blood. Live Mac windows share NSApp and check all inboxes
+  before a blocking poll. Let two quiet windows use the same idle wait as
+  one. Keep the 16 ms fallback elsewhere. The 7c case in
+  app/runner_internal_tests.blood checks idle and dirty secondary windows.
+  The host spike counts loop returns and task interrupt wakes.

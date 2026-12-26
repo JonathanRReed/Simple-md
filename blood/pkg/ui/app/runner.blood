@@ -1235,8 +1235,10 @@ priv fn compute_wait_ms<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> u64 {
     } else {
         r.idle_wait_ms
     }
-    // Cap multi-window wait so secondary windows without a shared wake queue do not stall indefinitely.
-    if r.live.len() > 1u64 && cap > ui.app.ACTIVE_WAIT_MS {
+    // AppKit polls one NSApp queue and checks every live inbox before sleeping.
+    // Keep the fallback for headless shells and hosts with separate queues.
+    let shared_queue = std.os.target_os() == OS_MACOS && !r.headless
+    if !shared_queue && r.live.len() > 1u64 && cap > ui.app.ACTIVE_WAIT_MS {
         cap = ui.app.ACTIVE_WAIT_MS
     }
     let best = ui.Wakeup.wait_ms(r.sh.wakeup(), r.now_ns(), cap)
