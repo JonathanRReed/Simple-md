@@ -43,6 +43,67 @@ passed check. The app and paint passed lint and
 all three paint tests passed. Both changed Mac translation units passed
 Clang with -Wall -Wextra -Werror.
 
+### Window scrolling
+
+I alternated Metal, CPU and the CPU copy control, then reversed the
+order on the next pass. Each of five runs per path scheduled 120
+requests at 120 Hz, each scrolling 42 points. The generated inputs
+were 70 paragraphs, 70 code and table sections, and a 5,000,000-byte
+file of headings and cabin sentences. One-minute load ranged from
+7.35 to 11.13. Each cell gives the median of five runs.
+
+| Input | Renderer | Scroll MiB | Rest MiB | p95 ms | Late per 120 | Process mJ | Idle mJ |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Prose | Metal | 178.49 | 64.31 | 5.206 | 1 | 1634.11 | 0.91 |
+| Prose | CPU | 55.39 | 55.69 | 2.013 | 0 | 535.24 | 0.75 |
+| Code and tables | Metal | 178.70 | 64.74 | 9.159 | 9 | 1646.10 | 0.87 |
+| Code and tables | CPU | 55.19 | 55.56 | 3.816 | 0 | 1281.82 | 0.72 |
+| 5 MB | Metal | 192.19 | 78.05 | 3.702 | 0 | 619.21 | 0.94 |
+| 5 MB | CPU | 68.05 | 68.70 | 1.996 | 0 | 515.23 | 0.72 |
+
+Memory is the largest sampled task footprint during the run, sampled
+every 20 requests and at the end. The largest CPU sample across all
+runs was 68.56 MiB. Rest follows a jump and a 2.2 second pause. Idle
+energy covers the last 1.1 seconds. Process energy uses ri_energy_nj.
+Across all requests CPU was late 0 of 1,800 times. Metal was late
+17 times on prose, 54 on code and tables and zero on 5 MB. Late
+means over 8.33 ms through readiness. Physical presentation is unknown.
+
+Moving rows cost 622.10, 1321.09 and 580.09 mJ in the same order.
+The wrapped path used less energy on every input. The copy control
+used less memory on 5 MB at 57.49 MiB. I kept the wrapped path.
+
+| Input | Renderer | GPU mJ scroll / idle | WindowServer CPU ms scroll / idle | Metal GPU ms |
+| --- | --- | ---: | ---: | ---: |
+| Prose | Metal | 1143 / 500 | 530 / 427 | 219.48 |
+| Prose | CPU | 706 / 616 | 560 / 527 | 0 |
+| Code and tables | Metal | 1293 / 673 | 550 / 455 | 257.23 |
+| Code and tables | CPU | 548 / 715 | 490 / 455 | 0 |
+| 5 MB | Metal | 22299 / 21826 | 450 / 427 | 55.22 |
+| 5 MB | CPU | 20275 / 22340 | 560 / 482 | 0 |
+
+The parent sampled the whole GPU and WindowServer over the scroll
+interval and normalized their idle readings to one second. The GPU
+counter sometimes returned zero and idle use exceeded 22 J on 5 MB.
+Other applications shared the GPU. These readings cannot establish
+system energy savings. Metal GPU time sums the app's own command
+buffer intervals. Both paths still use the compositor.
+
+One earlier code run lost 19 submissions when the pool could not supply
+a writable buffer. The fix releases our reference to a busy buffer
+and draws into a new one. Core Animation keeps its reference. I reran
+the whole series. No submission failed. The copy control retired one
+busy buffer and the wrapped path needed none. A separate debug pass
+forced the busy case on frame 20. All 124 draws, including 120 scrolls,
+matched full CPU draws. One earlier launch stopped with active 1.
+The guard waited and retried.
+
+Each renderer switched 200 times across ten tabs. Median and p95
+were 2.51 and 8.61 ms on CPU, 2.08 and 7.36 ms on Metal. The inactive
+proofs exercised editing, tab changes and scripted resize. Physical
+input methods, two displays at different scales, sleep and wake,
+full screen and dragging a window edge remain unverified.
+
 ### Launch stages
 
 I started the reader with spikes/page/sample.md in 20 alternating
