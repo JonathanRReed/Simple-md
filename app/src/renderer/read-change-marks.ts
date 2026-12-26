@@ -6,7 +6,7 @@ export interface RemovalMarkOptions {
 }
 
 export interface RemovalPopoverOptions {
-  copy(text: string): void;
+  copy(text: string): Promise<boolean>;
   restore?(text: string): void;
 }
 
@@ -69,10 +69,13 @@ export function openRemovalPopover(button: HTMLButtonElement, options: RemovalPo
   copyBtn.type = "button";
   copyBtn.className = "change-popover-copy";
   copyBtn.textContent = "Copy";
-  copyBtn.addEventListener("click", () => {
-    options.copy(deleted);
-    copyBtn.textContent = "Copied";
+  let copyAttempt = 0;
+  copyBtn.addEventListener("click", async () => {
+    const attempt = ++copyAttempt;
     clearTimeout(copyTimer);
+    copyBtn.textContent = "Copy";
+    if (!await options.copy(deleted) || attempt !== copyAttempt || !copyBtn.isConnected) return;
+    copyBtn.textContent = "Copied";
     copyTimer = window.setTimeout(() => {
       if (copyBtn.isConnected) copyBtn.textContent = "Copy";
     }, 1500);

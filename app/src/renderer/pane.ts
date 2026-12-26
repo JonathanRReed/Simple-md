@@ -2818,9 +2818,9 @@ export function createPane(container: HTMLElement, paneId: PaneId, options: {
       const line = block ? Number(block.dataset.sourceStart) : NaN;
       closeRemovalPopover = openRemovalPopover(removalBtn, {
         copy: text => {
-          void simplemd.writeClipboard(text).then(
-            () => toast("Copied deleted text."),
-            () => toast("Couldn’t copy deleted text."),
+          return simplemd.writeClipboard(text).then(
+            () => { toast("Copied deleted text."); return true; },
+            () => { toast("Couldn’t copy deleted text."); return false; },
           );
         },
         restore: canRestore && Number.isFinite(line) ? (deleted => {

@@ -218,27 +218,33 @@ export async function runBatch() {
     const copied: string[] = [];
     const restored: string[] = [];
     const close1 = openRemovalPopover(btn, {
-      copy: text => copied.push(text),
+      copy: async text => { copied.push(text); return true; },
       restore: text => restored.push(text),
     });
     const pop1 = document.querySelector<HTMLElement>(".change-popover")!;
     assert(pop1 && pop1.getAttribute("role") === "dialog", "Popover not opened");
     assert(pop1.querySelector(".change-popover-text")?.textContent === longDeleted, "Popover text wrong");
     pop1.querySelector<HTMLButtonElement>(".change-popover-copy")!.click();
+    await Promise.resolve();
+    assert(pop1.querySelector(".change-popover-copy")?.textContent === "Copied", "Missing copy confirmation");
     assert(copied[0] === longDeleted, "Popover Copy failed");
     pop1.querySelector<HTMLButtonElement>(".change-popover-restore")!.click();
     assert(restored[0] === longDeleted && !pop1.isConnected, "Popover Restore failed");
     close1();
 
     // Popover without Restore omits Restore button and closes on Escape
-    openRemovalPopover(btn, { copy: text => copied.push(text) });
+    openRemovalPopover(btn, { copy: async () => false });
     const pop2 = document.querySelector<HTMLElement>(".change-popover")!;
+    const failedCopy = pop2.querySelector<HTMLButtonElement>(".change-popover-copy")!;
+    failedCopy.click();
+    await Promise.resolve();
+    assert(failedCopy.textContent === "Copy", "Failed copy showed a confirmation");
     assert(!pop2.querySelector(".change-popover-restore"), "Read-only popover should omit Restore");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     assert(!pop2.isConnected && document.activeElement === btn, "Escape did not close popover & restore focus");
 
     // Outside click dismisses popover
-    openRemovalPopover(btn, { copy: text => copied.push(text) });
+    openRemovalPopover(btn, { copy: async text => { copied.push(text); return true; } });
     const pop3 = document.querySelector<HTMLElement>(".change-popover")!;
     assert(pop3.isConnected, "Third popover did not open");
     document.body.click();
