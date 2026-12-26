@@ -1,0 +1,18 @@
+namespace page
+
+test "paper keeps headings, table rows and pictures whole" {
+    let rows: Vec<Band> = [
+        Band { top: 0.0, bottom: 20.0, head: true }
+        Band { top: 20.0, bottom: 65.0 }
+        Band { top: 65.0, bottom: 101.0 }
+    ]
+    let parts = paginate(rows, 1.0, 45.0, 100.0, 0.0, 0.0)
+    assert parts.len() == 2 && parts[0].next && !parts[0].repeat_head
+    assert parts[0].bottom == 65.0 && parts[1].top == 65.0
+    assert parts[1].next && parts[1].repeat_head && parts[1].y == 20.0
+    let title: Vec<Band> = [Band { top: 0.0, bottom: 30.0 }]
+    assert paginate(title, 1.0, 60.0, 100.0, 20.0, 0.0)[0].next
+    let tall: Vec<Band> = [Band { top: 0.0, bottom: 500.0 }]
+    let l = Laid.new(Shown.new())
+    assert l.print_scale(200.0,100.0,tall) == 0.2
+}

@@ -1,0 +1,110 @@
+/// Paper uses the reader's shaped lines. Keep only the current block, the
+/// next one for heading breaks and the first slice of a continued table.
+namespace page
+
+pub fn paper(tree: markdown.Tree, now: text.Content, folder: str, width: f32, height: f32) -> Page needs { Shaper } {
+    let theme = Theme.make(false, 0.75)
+    theme.measure = width
+    theme.code_measure = width
+    theme.side = 0.0
+    theme.back = 0xffffff
+    let read = read_document(tree, now, theme.measures(width))
+    let p = Page.open(move read, move theme, folder, width, height, 1.0)
+    p.room.printing = true
+    p.room.width = width
+    p
+}
+
+pub fn Page.next_block(mut p: Page, tree: markdown.Tree, now: text.Content) -> Option<Laid> needs { Shaper } {
+    while p.shown_from(p.first, false) is .Some(f) {
+        p.first = f.i + 1
+        let block = p.lay(tree, now, f)
+        if block.laid.height > 0.0 { return .Some(block.laid) }
+        block.laid.drop()
+    }
+    .None
+}
+
+@derive(Copy)
+pub struct Band { pub top: f32, pub bottom: f32, pub head: bool = false }
+
+pub fn Laid.heading(l: Laid) -> str {
+    for piece in l.shown.pieces {
+        if piece.part is .Heading { .. } { return l.shown.plain(piece.from, piece.to) }
+    }
+    ""
+}
+
+/// A row of cells can contain multiple lines at different baselines.
+pub fn Laid.bands(l: Laid) -> Vec<Band> {
+    let out: Vec<Band> = []
+    let cell: u64 = 0
+    for row in l.rows {
+        while cell < l.table_rows.len() && l.table_rows[cell].bottom <= row.top {
+            out.push(l.table_rows[cell])
+            cell += 1
+        }
+        if cell < l.table_rows.len() && row.top >= l.table_rows[cell].top { continue }
+        if out.is_empty() || row.top >= out[out.len()-1].bottom - 0.01 {
+            out.push(Band { top: row.top, bottom: row.top + row.height })
+        }
+    }
+    while cell < l.table_rows.len() { out.push(l.table_rows[cell]); cell += 1 }
+    if out.is_empty() { out.push(Band { top: l.top, bottom: l.height }) }
+    // Keep any code title, borders and padding with their adjacent line.
+    for i in 0..out.len() {
+        out[i].bottom = if i+1 < out.len() { out[i+1].top } else { l.height }
+    }
+    out[0].top = 0.0
+    out
+}
+
+pub fn Laid.print_scale(l: Laid, width: f32, height: f32, bands: [Band]) -> f32 {
+    let w = width
+    for r in l.rows { w = std.num.max(w,r.x + r.width) }
+    for a in l.areas { w = std.num.max(w,a.x + a.inner) }
+    for pic in l.pics { w = std.num.max(w,pic.x + pic.w) }
+    let scale = width / w
+    let head: f32 = 0.0
+    for band in bands {
+        let h = band.bottom - band.top
+        if h + head > height { scale = std.num.min(scale, height / (h + head)) }
+        if band.head { head = h }
+    }
+    scale
+}
+
+@derive(Copy)
+pub struct Slice {
+    pub top: f32
+    pub bottom: f32
+    pub y: f32
+    pub next: bool
+    pub repeat_head: bool
+}
+
+/// Return the longest run of whole lines or table rows that fits.
+pub fn paginate(bands: [Band], scale: f32, used: f32, height: f32, keep: f32, header: f32) -> Vec<Slice> {
+    let out: Vec<Slice> = []
+    let i: u64 = 0
+    let y = used
+    let head = header
+    while i < bands.len() {
+        let top = bands[i].top
+        let last = if bands[i].head && i+1 < bands.len() { i+1 } else { i }
+        let need = if i == 0 && keep > 0.0 { bands[bands.len()-1].bottom * scale + keep }
+            else { (bands[last].bottom - top) * scale }
+        let next = y > 0.0 && y + need > height
+        let repeat_head = next && !bands[i].head && head > 0.0
+        if next { y = if repeat_head { head } else { 0.0 } }
+        let start = y
+        loop {
+            if bands[i].head { head = (bands[i].bottom - bands[i].top) * scale }
+            y = start + (bands[i].bottom - top) * scale
+            i += 1
+            if i == bands.len() || start + (bands[i].bottom - top) * scale > height + 0.001 { break }
+        }
+        out.push(Slice { top, bottom: bands[i-1].bottom, y: start, next, repeat_head })
+    }
+    out
+}

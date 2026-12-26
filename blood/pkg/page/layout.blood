@@ -115,6 +115,7 @@ pub struct Laid {
     pub top: f32
     pub shown: Shown
     pub rows: Vec<Row>
+    pub table_rows: Vec<Band> = []
     pub labels: Vec<Label>
     pub marks: Vec<Mark>
     pub icons: Vec<Icon>
@@ -133,6 +134,7 @@ pub struct Room {
     pub folder: str
     /// Blocks of code whose long lines are broken.
     pub wrapped: Vec<u64>
+    pub printing: bool = false
     pub charts: Map<str, Chart> = Map.new()
     pub copied: u64
 }
