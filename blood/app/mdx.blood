@@ -107,3 +107,48 @@ fn Pane.offer_tags(mut p: Pane,s: session.Session) needs { ui.WindowHost } {
     }
     if words!="" { p.tell(words) }
 }
+
+struct ImportBudget { left: u64 = 524288, count: u64 = 0, stack: Vec<str> = [] }
+
+priv fn fill_imports(mut items: Vec<page.Include>,folder: str,prefix: str,mut budget: ImportBudget) needs { Bell } {
+    if budget.stack.len()>=4 { return }
+    for item in mut items {
+        if budget.count>=24 || budget.left==0 { return }
+        let file="$prefix${item.file}"
+        if budget.stack.contains(file) { continue }
+        budget.count+=1
+        let buf=Vec.filled<u8>(std.num.min(budget.left,131072u64)+1,0)
+        let n=Bell.local_target(folder,file,mut buf)
+        if n<=0 { continue }
+        budget.left-=n.to_u64()
+        buf.truncate(n.to_u64())
+        let doc=text.Document.open(move buf,text.Options {}) catch { _ => continue }
+        defer doc.close()
+        let now=doc.text()
+        if now.file().nul_at is .Some(_) || now.file().damaged_at is .Some(_) { continue }
+        let tree=markdown.parse(now.bytes(0,now.len()),markdown.Options.for_path(file))
+        defer tree.close()
+        let read=page.read_document(tree,now,page.Measures { width:640.0,size:18.0,line:28.0,code_line:22.0 })
+        let nested=read.facts.includes()
+        if !nested.is_empty() {
+            budget.stack.push(file.clone())
+            let dir=folder_of(file)
+            fill_imports(mut nested,folder,if dir=="." { "" } else { "$dir/" },mut budget)
+            budget.stack.truncate(budget.stack.len()-1)
+            read.facts.fill(nested)
+        }
+        let words=read.excerpt(tree,now)
+        if words.len()<=budget.left {
+            budget.left-=words.len()
+            item.words=move words
+        }
+    }
+}
+
+fn resolve_imports(mut p: page.Page) needs { Bell } {
+    let items=p.facts.includes()
+    if items.is_empty() { return }
+    let budget=ImportBudget {}
+    fill_imports(mut items,p.room.folder,"",mut budget)
+    p.facts.fill(items)
+}

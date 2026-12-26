@@ -51,7 +51,70 @@ fn Components.constants(mut c: Components,tree: markdown.Tree,source: [u8],range
     for r in ranges {
         if r.kind!="esm" || r.end-r.start>65536 { continue }
         for line in std.text.from_utf8_lossy(source[r.start..r.end]).lines() {
+            if line.starts_with("import ") { local_import(mut c,line) }
             if line.starts_with("export const ") { binding(mut c,line[13..line.len()],false) }
         }
     }
+}
+
+/// Constrain even the names passed to the host. The host also checks every
+/// directory and the final file through descriptors rooted at the document.
+priv fn local_import(mut c: Components,line: str) {
+    let i=std.bytes.find(std.bytes.of_str(line),7,line.len()," from ")
+    if i<=7 || i+6>=line.len() { return }
+    let name=line[7..i].trim()
+    if name=="" || name.contains(" ") || name.contains("{") { return }
+    let tail=line[i+6..line.len()].trim()
+    if tail.ends_with(";") { tail=tail[0..tail.len()-1].trim() }
+    let path=scalar(tail,false)
+    if !path.starts_with("./") || path.contains(":") || path.contains("/.") || path.contains("//") { return }
+    let file=path[2..path.len()]
+    let ext=file.lower()
+    if ext.ends_with(".mdx") || ext.ends_with(".md") {
+        c.files.insert(name.clone(),file.clone())
+    } else if ext.ends_with(".png") || ext.ends_with(".jpg") || ext.ends_with(".jpeg") || ext.ends_with(".gif") || ext.ends_with(".webp") {
+        c.pictures.insert(name.clone(),file.clone())
+    }
+}
+
+pub struct Include { pub at: u64, pub file: str, pub words: str = "" }
+
+/// Imported text is a projection. No imported byte becomes a document offset.
+pub fn Facts.includes(f: Facts) -> Vec<Include> { f.components.includes.clone() }
+
+pub fn Facts.fill(mut f: Facts,items: Vec<Include>) {
+    for item in items {
+        if f.components.by_start.get_view(item.at) is .Some(i) && f.components.includes[i].file==item.file {
+            f.components.includes[i].words=item.words.clone()
+        }
+    }
+}
+
+pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content) -> str {
+    read.facts.components.expand=true
+    let rules=code.rules()
+    let colors=code.light()
+    let words=""
+    for i in 0..read.index.count {
+        let f=read.index.at(i)
+        let end=f.from+f.entry.len
+        if end>tree.len || f.entry.kind==START || f.entry.kind.to_u32()==markdown.FRONT { continue }
+        if read.facts.components.hidden_by(f.from,[]) is .Some(_) { continue }
+        let raw: [u8]=now.bytes(f.from,end)
+        if raw.starts_with("import ") || raw.starts_with("export ") { continue }
+        let kind=f.entry.kind.to_u32()
+        let leaf=markdown.Token { kind,value:0,from:f.from,to:end }
+        for node in tree.open_at(f.from+1) { if node.kind==kind { leaf=node } }
+        let s=read_block(tree,now,read.facts,leaf,f.from,end,true,rules,colors)
+        let text=s.plain(0,s.here())
+        if text!="" {
+            if words!="" { words.push("\n") }
+            words.push(text)
+        }
+        for item in s.items {
+            if item.thing is .Picture { alt,.. } { words.push(" [Picture: $alt]") }
+        }
+        if words.len()>131072 { return "" }
+    }
+    words
 }

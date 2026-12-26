@@ -55,15 +55,17 @@ fn Desk.sync_splits(mut d: Desk, papers: Vec<Paper>) needs { page.Shaper } {
             let path = d.panes[other].path.clone()
             let at = if d.panes[k].split.right.is_empty() { d.panes[other].page.reading() }
                 else { d.panes[k].split.right[0].reading() }
-            d.panes[k].second_page(papers[i],path,rev,at)
+            let imports=d.panes[other].page.facts.includes()
+            d.panes[k].second_page(papers[i],path,rev,at,imports)
         }
     }
 }
 
-fn Pane.second_page(mut p: Pane, other: Paper, path: str, revision: u64, at: (u64,f32)) needs { page.Shaper } {
+fn Pane.second_page(mut p: Pane, other: Paper, path: str, revision: u64, at: (u64,f32),imports: Vec<page.Include>) needs { page.Shaper } {
     let w = p.w-p.column()
     let read = page.read_document(other.syntax(),other.content(),p.theme.measures(w))
     let r = page.Page.open(move read,p.theme.clone(),folder_of(path),w,p.room(),p.scale)
+    r.facts.fill(imports)
     r.go(other.syntax(),other.content(),std.num.min(at.0,other.content().len()),at.1)
     for old in mut p.split.right { old.forget_all() }
     p.split.right.clear()

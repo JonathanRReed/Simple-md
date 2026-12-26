@@ -40,7 +40,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             }
         }
         if first == "--headless-render" && args.len() >= 4 && (args[3] == "--pdf" || args[3] == "--html") {
-            provide { Mac, store.Native, store.Mac } {
+            provide { Bell, Mac, store.Native, store.Mac } {
                 return render_output(args[1],args[2],args[3] == "--html")?
             }
         }
@@ -49,7 +49,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 std.sys.Stdio.eprintln("simplemd-blood --headless-render IN OUT [--width N] [--height N] [--theme light|dark] [--scroll N] [--zoom N]")
                 return 1
             }
-            return render_page(job)?
+            provide { Bell } { return render_page(job)? }
         }
         let steps: Option<str> = .None
         let window = first == "--window-drive"

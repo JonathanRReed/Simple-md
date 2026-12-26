@@ -172,6 +172,16 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
         n.close()
         return false
     }
+    if n.imports is .Some(items) {
+        if n.turn==p.turn && n.path==p.path && p.ready && !p.part {
+            p.page.facts.fill(items)
+            p.page.forget_all()
+            p.revision+=1
+            p.dirty=true
+        }
+        n.close()
+        return false
+    }
     if p.editor.active && n.photo is .None { n.close(); return false }
     let recent = false
     if n.photo is .Some(x) {

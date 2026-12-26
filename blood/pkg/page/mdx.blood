@@ -38,6 +38,10 @@ struct Panel { at: u64, label: str }
 struct TabRow { items: Vec<str> = [], code: bool = false, panels: Vec<Panel> = [], selected: u64 = 0 }
 
 struct Components {
+    files: Map<str,str> = Map.new()
+    pictures: Map<str,str> = Map.new()
+    by_start: Map<u64,u64> = Map.new()
+    includes: Vec<Include> = []
     values: Map<str,str> = Map.new()
     silent: Map<u64,bool> = Map.new()
     directives: Map<u64,u64> = Map.new()
@@ -79,7 +83,7 @@ priv fn literal(d: [u8],a: u64,end: u64) -> Option<text.Span> {
     .Some(text.Span { from:i+1,to })
 }
 
-priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
+priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>) -> u32 {
     let color = accent(r.name)
     let key = ""
     let field = r.name=="ParamField" || r.name=="ResponseField"
@@ -90,6 +94,9 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
         if mark.kind=="expression" {
             c.extra=true
             let value = std.text.from_utf8_lossy(d[mark.start+1..mark.end-1]).trim().clone()
+            if key=="src" && (r.name=="Image" || r.name=="img" || r.name=="Frame") {
+                if pictures.get_view(value) is .Some(file) { c.image=file.to_owned() }
+            }
             if key=="items" && r.name=="Tabs" { c.items=tab_items(std.bytes.of_str(value)) }
             if key=="cols" { c.columns=column_count(value) }
             if key=="required" { required=value=="true" }
@@ -124,7 +131,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
                 _ => 1
             }
         }
-        if r.name=="Image" || r.name=="Frame" {
+        if r.name=="Image" || r.name=="Frame" || r.name=="img" {
             if key=="src" { c.image = std.text.from_utf8_lossy(d[span.from..span.to]) }
             if key=="alt" { c.alt = std.text.from_utf8_lossy(d[span.from..span.to]) }
         }
@@ -190,7 +197,13 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let owner = if parent>0 { out.frames[parent-1].group } else { 0u64 }
         if fence && (owner==0 || !out.rows[owner-1].code || out.frames[parent-1].panel!=0) { continue }
         let label = Caption {}
-        let color = caption(mut label,r,source)
+        let color = caption(mut label,r,source,out.pictures)
+        if out.files.get_view(r.name) is .Some(path) && source[r.end-2]=='/' && out.includes.len()<32 {
+            out.by_start.insert(r.start,out.includes.len())
+            out.includes.push(Include { at:r.start,file:path.to_owned() })
+            out.cuts.push(r.start)
+            out.cuts.push(r.end)
+        }
         if r.name=="Step" && parent>0 {
             out.frames[parent-1].steps+=1
             label.number = out.frames[parent-1].steps.to_u64()
@@ -396,7 +409,9 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
 
 pub fn Page.restore_components(mut p: Page,tree: markdown.Tree,now: text.Content) needs { Shaper } {
     if !tree.options.mdx { return }
+    let old=p.facts.includes()
     p.facts.components = components(tree,now)
+    p.facts.fill(old)
     p.forget_all()
 }
 

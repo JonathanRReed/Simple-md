@@ -70,8 +70,9 @@ priv fn table_html(mut out: str, l: page.Laid, cells: [page.Cell], columns: u32,
     if last { out.push("</table>") }
 }
 
-fn make_html(tree: markdown.Tree, now: text.Content, folder: str) -> Vec<u8> needs { Mac, page.Shaper } {
+fn make_html(tree: markdown.Tree, now: text.Content, folder: str,imports: Vec<page.Include>) -> Vec<u8> needs { Mac, page.Shaper } {
     let p = page.paper(tree,now,folder,735.0,900.0)
+    p.facts.fill(imports)
     let title = page.Summary.new()
     while !title.done { title.step(tree,now) }
     let name = escaped(title.title_of(""))
