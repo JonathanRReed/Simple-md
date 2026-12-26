@@ -53,6 +53,10 @@ with candidate(mirror) as stage:
         patch(metal,"m->last_frame = lf;", "m->last_frame = lf; sm_resources(m,target_tex,ri);")
         patch("app/measure.blood","times.push(", "if i%20==0 { Bell.mark(40+i.to_u32()) }\n            times.push(")
     if os.getenv("READER_PAIRED"):
+        if os.getenv("READER_LAYER_TRIAL"):
+            replace = "s->metal_view.layer = [s->metal_view makeBackingLayer];"
+            patch("pkg/ui/mac/shell_mac.m",replace,
+                  'if (getenv("SMD_REPLACE_LAYER")) '+replace)
         native = stage/"app/native"
         shutil.copy(app/"proof/tab_cost.inc",native/"tab_cost.inc")
         patch("app/native/app.m",'#include "measure.inc"','static void tab_cost(void);\n#include "measure.inc"')
@@ -61,7 +65,9 @@ with candidate(mirror) as stage:
             file.write('\n#include "tab_cost.inc"\n')
         create = "win = [[NSWindow alloc] initWithContentRect:rect styleMask:mask backing:NSBackingStoreBuffered defer:NO];"
         patch("pkg/ui/mac/shell_mac.m",create,"sm_mark(24); "+create+" sm_mark(25);")
-        patch("app/measure.blood","    if mode != \"cold\" {",(app/"proof/tabs.in").read_text()+'    if mode != "cold" {')
+        tabs = (app/"proof/tabs.in").read_text()
+        tabs = tabs.replace("LAYER_TRIAL","true" if os.getenv("READER_LAYER_TRIAL") else "false")
+        patch("app/measure.blood",'    if mode != "cold" {',tabs+'    if mode != "cold" {')
         patch("app/measure.blood",'if mode != "large" {','if mode == "scroll" {')
     exe = stage/"probe"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)

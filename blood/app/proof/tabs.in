@@ -1,4 +1,5 @@
     if mode=="tabs" {
+        let trial = LAYER_TRIAL
         for file in path.lines() {
             let desk = std.hot.box_take<Desk>(id)
             desk.open_file(file,Mac.key(),jobs)
@@ -23,10 +24,30 @@
             let d = std.hot.box_take<Desk>(id)
             let hidden: u64 = 0
             for p in mut d.panes {
-                if p.suspended { p.page.forget_all(); hidden+=1 }
+                if p.suspended {
+                    if !trial && i==0 { p.page.forget_all() }
+                    hidden+=1
+                }
             }
             assert hidden+1==d.panes.len()
             std.hot.box_put<Desk>(id,move d)
+        }
+        if trial && path.lines().len()==10 {
+            for i in 0..20u64 {
+                let d = std.hot.box_take<Desk>(id)
+                let k = i%10
+                let next = d.panes[k].host
+                assert d.panes[k].suspended
+                let start = ui.WindowHost.now_ns()
+                Mac.front(next)
+                let _ = d.serve(mut papers,jobs)
+                finished(next)
+                let elapsed = ui.WindowHost.now_ns()-start
+                assert Mac.key()==next && !d.panes[k].suspended && !d.panes[k].stage.seen.words.is_empty()
+                std.sys.Stdio.eprintln("switch $elapsed")
+                std.hot.box_put<Desk>(id,move d)
+                Mac.pump(0.02)
+            }
         }
         return 0
     }

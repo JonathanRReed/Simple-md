@@ -3669,9 +3669,13 @@ void blood_ui_suspend_document(uint64_t host, bool hidden) {
         return;
     }
     set_display_link_active(s, false);
-    // A zero size is ignored. Clearing contents detaches the image queue.
+    // A 1x1 resize alone leaves the last full-size drawable in the layer's
+    // queue. Retire that queue with the hidden layer. ui_metal_bind configures
+    // the new one before the synchronous return frame. Keep the view and its
+    // text input client intact.
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
+    s->metal_view.layer = [s->metal_view makeBackingLayer];
     ((CAMetalLayer *)s->metal_view.layer).drawableSize = CGSizeMake(1, 1);
     ((CAMetalLayer *)s->overlay_metal_view.layer).drawableSize = CGSizeMake(1, 1);
     [CATransaction commit];

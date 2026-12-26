@@ -16,24 +16,43 @@ def measure(root, stage, exe, report):
                     "-framework","Metal","-framework","QuartzCore","-o",bare],check=True)
     gate = root/"tools/when-free"
     sample = root/"spikes/page/sample.md"
-    def run(steps, label):
+    def run(steps, label, replace=False):
         (stage/"steps").write_text(steps)
+        env = dict(os.environ,SIMPLEMD_BLOOD_HOME=str(stage/label))
+        env.pop("SMD_REPLACE_LAYER",None)
+        if replace: env["SMD_REPLACE_LAYER"]="1"
         result = subprocess.run([gate,exe,"--window-drive",stage/"steps"],capture_output=True,
-            text=True,env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(stage/label)))
+            text=True,env=env)
         (report/(label+".log")).write_text(result.stderr)
-        if result.returncode: raise RuntimeError(result.stderr[-900:])
+        if result.returncode or "command buffer failed" in result.stderr or "dropped" in result.stderr:
+            raise RuntimeError(result.stderr[-900:])
         marks = {}
+        times = []
         for line in result.stderr.splitlines():
+            if line.startswith("switch "): times.append(int(line.split()[1])/1e6)
             if line.startswith("owners "): print(label,line,flush=True)
             if line.startswith("mark "):
                 _,key,*values=line.split()
                 marks.setdefault(int(key),list(map(float,values)))
+        if times:
+            assert len(times)==20
+            print("switch",label,"median",statistics.median(times),"p95",sorted(times)[18],"under 8",sum(x<8 for x in times),flush=True)
         return marks
 
     def baseline():
         output = subprocess.check_output([gate,bare,"m","2"],text=True)
         return [float(next(x for x in output.splitlines() if x.startswith(key)).split(" ms")[0].split()[-1])
                 for key in ["window object","GPU finished"]]
+    if os.getenv("READER_LAYER_TRIAL"):
+        notes = [stage/f"sample{i}.md" for i in range(10)]
+        for note in notes: note.write_bytes(sample.read_bytes())
+        files = "\n".join(map(str,notes))
+        for i in range(3):
+            for replace in ([False,True] if i%2==0 else [True,False]):
+                label = f"replace-{replace}-{i}"
+                marks = run(f"tabs {files}",label,replace)
+                print(label,os.getloadavg(),marks[12][1:3],flush=True)
+        return
     rows = []
     for i in range(20):
         if i%2==0: base = baseline()
