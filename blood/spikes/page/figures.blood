@@ -1,0 +1,84 @@
+namespace page
+
+fn rgba(c: color.Rgba) -> ui.Color { ui.Color { r: c.r, g: c.g, b: c.b, a: c.a } }
+fn rgb(c: ui.Color) -> color.Rgba { color.Rgba { r: c.r, g: c.g, b: c.b, a: c.a } }
+fn pt(a: mermaid.Pt, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x+a.x,y+a.y) }
+
+fn edges(mut c: ui.canvas.Ctx, a: Chart, y: f32) {
+    for s in a.scene.strokes {
+        let pen = ui.canvas.StrokeStyle { width: s.width, ink: rgba(s.color),
+            dash_period: s.dash_period, dash_duty: s.dash_duty, caps: if s.dash_period>0.0 { ui.CAP_DASH } else { ui.CAP_ROUND } }
+        let from = pt(s.p0,a.x,y)
+        let to = pt(s.p1,a.x,y)
+        match s.kind {
+            .Line => c.line(from,to,pen)
+            .QuadBezier => c.quad_bezier(from,pt(s.ctrl,a.x,y),to,pen)
+            .Arc => c.arc(from,s.p1.x,s.ctrl.x,s.ctrl.y,pen)
+        }
+    }
+    for f in a.scene.fills {
+        if f is .Tris { from,len,color: col,.. } {
+            for i in from.to_u64()..(from+len).to_u64() {
+                let t = a.scene.tris[i]
+                c.tri_solid(pt(t.a,a.x,y),pt(t.b,a.x,y),pt(t.c,a.x,y),rgba(col),t.sharp_bits)
+            }
+        }
+    }
+    assert(c.dropped()==0)
+}
+
+fn diagram(mut p: Paper, sh: ui.Window, text: str) needs { ui.WindowHost } {
+    let d = mermaid.parse(text) ?? { return }
+    let st = if p.dark { mermaid.Style.dark() } else { mermaid.Style.light() }
+    st.text = rgb(p.fg)
+    st.node_fill = rgb(p.bg.mix_srgb(p.fg,0.05))
+    st.node_border = rgb(p.bg.mix_srgb(p.fg,0.18))
+    st.line = rgb(p.bg.mix_srgb(p.fg,0.55))
+    st.font_pt = 14.0
+    st.max_width = COL
+    let scene = mermaid.layout(d,st) ?? { return }
+    let ox = (WIDTH-scene.width)/2.0
+    let oy = p.y
+    for f in scene.fills {
+        if f is .Rect { x,y,w,h,radius,color: col,.. } {
+            p.fill(ox+x,oy+y,w,h,rgba(col),radius)
+        }
+    }
+    for l in scene.labels {
+        let size = l.font.size_pt
+        let w = sh.measure_text(l.text,size,0,"")
+        p.label(ox+l.x+(l.w-w)/2.0,oy+l.y+l.h/2.0,l.text,size,0,rgba(l.color),w,"")
+    }
+    p.y += scene.height+20.9
+    p.charts.push(Chart { x: ox, y: oy, scene: move scene })
+}
+
+fn equation(mut p: Paper, src: str, x: f32, baseline: f32, display: bool) -> f32 {
+    let opts = if display { math.tex.LayoutOptions.display(23.0) } else { math.tex.LayoutOptions.inline(23.0) }
+    let box = math.tex.typeset(src,opts) ?? { return 0.0 }
+    let ox = if display { (WIDTH-box.width)/2.0 } else { x }
+    let oy = if display { p.y+box.height } else { baseline }
+    for it in box.items {
+        match it {
+            .Glyph { x: gx,y,size,codepoint,.. } => {
+                let s = ""
+                std.text.push_scalar(mut s,codepoint)
+                p.label(ox+gx,oy-y-size*0.3,s,size,19,p.fg,size*2.0,"")
+            }
+            .Rule { x: rx,y,width,height } => p.fill(ox+rx,oy-y-height,width,height,p.fg,0.0)
+            .Line { x0,y0,x1,y1,thickness } => {
+                let n: u64 = 32
+                for i in 0..n {
+                    let t = i.to_f32()/n.to_f32()
+                    p.fill(ox+x0+t*(x1-x0),oy-y0-t*(y1-y0),thickness,thickness,p.fg,0.0)
+                }
+            }
+            .Text { x: tx,y,size,byte_off,byte_len } => {
+                let s = box.text[byte_off.to_u64()..(byte_off+byte_len).to_u64()].clone()
+                p.label(ox+tx,oy-y-size*0.3,s,size,19,p.fg,box.width,"")
+            }
+        }
+    }
+    if display { p.y += box.height+box.depth+19.0 }
+    box.width
+}
