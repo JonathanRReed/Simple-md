@@ -27,7 +27,7 @@ class Article(HTMLParser):
             self.text += data
 
 with tempfile.TemporaryDirectory() as tmp:
-    root = Path(tmp)
+    root = Path(tmp).resolve()
     def render(name, text):
         source = root/(name+".MDX")
         source.write_text(text)
@@ -49,6 +49,12 @@ with tempfile.TemporaryDirectory() as tmp:
     deep = "<Box>"*129+"still here"+"</Box>"*129
     c = render("nested",deep)
     assert "Nested MDX shown as source" in c.text and deep in c.text, c.text[:140]
+    steps = root/"steps"
+    nested = root/"nested.MDX"
+    steps.write_text(f"open {nested}\nmenu 51\ntype fixed\nmenu 52\nmenu 7\nquit?\n")
+    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"settings"), SIMPLEMD_BLOOD_EDIT_ONLY=str(root.resolve()))
+    subprocess.run([binary,"--headless-drive",steps],env=env,check=True,timeout=10)
+    assert nested.read_text()=="fixed"+deep
     marker = root/"ran"
     render("unsafe",f"import './missing'\n\nexport const x = Bun.write('{marker}', 'oops')\n\n{{Bun.write('{marker}', 'oops')}}\n\n<Chart src={{fetch('https://example.invalid')}} />")
     assert not marker.exists()

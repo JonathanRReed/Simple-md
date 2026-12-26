@@ -1,8 +1,9 @@
 namespace mdxprobe
 
-pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, text.Refused } {
     provide { std.sys.Host } {
         for path in std.os.args() {
+            if path=="typing" { typing()?; continue }
             let raw = std.sys.Fs.read(path)?
             let tree = markdown.parse(raw,markdown.Options.for_path(path))
             defer tree.close()
@@ -12,4 +13,49 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         }
         0
     }
+}
+
+fn measure(mut doc: text.Document, mut tree: markdown.Tree, i: u64) -> u64 fails { text.Refused } {
+    let at = 2_500_011u64
+    let before = std.perf.now_ns()
+    let delta = doc.replace(at,at+i%2,if i%2==0 { "x" } else { "" })?
+    let (next,changes) = tree.edited(doc.text(),delta)
+    std.mem.replace(mut tree,move next).close()
+    std.u64.black_box(changes.parts.len())
+    std.perf.now_ns()-before
+}
+
+fn typing() needs { std.sys.Stdio } fails { text.Refused } {
+    let body = ""
+    let line = "A line of prose with **bold** and an ordinary word. "
+    while body.len()+line.len()<=998 { body.push(line) }
+    while body.len()<998 { body.push("a") }
+    body.push("\n\n")
+    let source = ""
+    for _ in 0..5000 { source.push(body) }
+    let plain = text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer plain.close()
+    let rich = text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer rich.close()
+    let md = markdown.parse(source,markdown.Options.github())
+    defer md.close()
+    let mdx = markdown.parse(source,markdown.Options.for_path("test.mdx"))
+    defer mdx.close()
+    let a: Vec<u64> = []
+    let b: Vec<u64> = []
+    for i in 0..220 {
+        let x: u64 = 0
+        let y: u64 = 0
+        if i%2==0 {
+            x = measure(mut plain,mut md,i)?
+            y = measure(mut rich,mut mdx,i)?
+        } else {
+            y = measure(mut rich,mut mdx,i)?
+            x = measure(mut plain,mut md,i)?
+        }
+        if i>=20 { a.push(x); b.push(y) }
+    }
+    a.sort()
+    b.sort()
+    std.sys.Stdio.eprintln("5 MB, 200 pairs after 20 warmups. MD median ${a[99]} ns p95 ${a[189]} ns. MDX median ${b[99]} ns p95 ${b[189]} ns.")
 }
