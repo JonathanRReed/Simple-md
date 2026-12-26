@@ -14,8 +14,8 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Bytes kept on open and save | old byte fixtures, corpus, random files | 100%, no exceptions | 120 of 120 real files through the app (CRLF, BOM, tags and rights too), 51 of 51 fixtures and corpus files |
 | Random edits, undo all, redo all | property test against a plain string | 0 differences in 10,000,000 edits | 0 in 1,116,000 (`pkg/text`) |
 | Kill during save | crash at every step of a save | old or new file, never a mix, 100% | every step on a simulated disk, plus 10,240 real kills around saves: never a mix |
-| Typing lost after a kill or power cut | kill at 10,000 random moments | nothing; at most 10 ms of typing | mixed work in three documents, 6,000 kills on six seeds: all 108,726 acknowledged states came back. Written after 0.06 ms, fully flushed after 5.1 ms (p95). A real power cut can't be tested |
-| Two writers, conflict and merge | `verify` model plus old cases | no reachable loss | in 1,200,000 mixed steps on 24 seeds: no reachable loss. No `verify` model |
+| Typing lost after a kill or power cut | kill at 10,000 random moments | nothing; at most 10 ms of typing | mixed work in three documents, 7,000 kills on seven seeds: all 126,676 acknowledged states came back. Written after 0.06 ms, fully flushed after 5.1 ms (p95). A real power cut can't be tested |
+| Two writers, conflict and merge | `verify` model plus old cases | no reachable loss | in 1,400,000 mixed steps on 28 seeds: no reachable loss. No `verify` model |
 | Text input: emoji, dead keys, CJK, dictation | in process, then by hand | every case exact | 200,000 random input-method steps on two seeds, 0 differences; 5 MB in one commit. In process only: a real keyboard, dictation and candidate windows still need a person |
 | **Fast** | | | |
 | Key to screen | the system's shown-at time, then a 240 fps video | median under 10 ms | 21.5 ms, the same as a bare window. Display sync off with 2 drawables reports 4 to 5 ms: **unproven until filmed** |
@@ -26,26 +26,37 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Scroll, 5 MB file, p95 frame | Read and Source | under 4 ms | Read at 120 Hz, p95 5.13 to 6.96 ms to the GPU fence, 4 late requests of 360. Source 1.7 ms offscreen in the earlier prototype. |
 | Markdown, full parse of 5 MB | prose, tables, READMEs; 100 runs | under 5 ms | **1.5 to 2.7 ms** on all cores, p95 at most 4.1 (`pkg/markdown`); GitHub's `cmark-gfm` 38 to 204 ms on the same files |
 | Markdown after one typed character, 5 MB | 11 kinds of place | p95 under 0.05 ms in ordinary blocks | 0.004 to 0.027 ms; 0.19 in a label used 1,000 times; **missed:** 3.8 in one 5 MB line, 7.1 when a fence opens before everything |
+<<<<<<< HEAD
 | Cold start to readable text | 20 starts | under 120 ms (old gate 800) | **missed narrowly:** 100 starts in turn with the version before, loads 9 to 10: medians 133.6 and 139.3 ms (before 131.8 and 143.1, no real difference), best 118. 152.7 ms in another run on a busy Mac. A bare window alone takes 95. [Stages](pkg/page/NUMBERS.md#final-20-starts) |
+=======
+| Cold start to readable text | 20 starts | under 120 ms (old gate 800) | 20 alternating pairs, median 174.13 ms vs bare 129.55. No reader trial under 120. See [paired stages](pkg/page/NUMBERS.md#paired-launch-and-hidden-tab-costs). |
+>>>>>>> t3/blood-settings-link-check-missing
 | Warm open to readable text | 20 opens | under 16 ms (old gate 150) | 4.13 to 5.12 ms to the first screen for 5 and 50 MB, three opens each. |
 | First screen of a 20 MB file | 20 opens | under 16 ms, app running (old gate 200) | 4.13 to 4.56 ms for 50 MB, three opens. The 20 MB trial remains open. |
-| Switch to an open tab, 100,000 characters | 20 switches | under 8 ms (old gate 50) | Median 4.29 ms to GPU completion. 19 of 20 under 8 ms, maximum 12.45 ms. |
-| Find in 5 MB, first match shown | literal and pattern | under 1 ms and under 10 ms | First hit at byte 18, median GPU completion 3.50 ms literal and 1.75 ms pattern, three runs each. Literal missed. No physical display timing. |
+| Switch to an open tab, 100,000 characters | 20 switches | under 8 ms (old gate 50) | On caa6ea0, 2.69 ms median, 7.42 ms p95 to GPU completion. 19 of 20 under 8 ms, maximum 11.14 ms. |
+| Find in 5 MB, first match shown | literal and pattern | under 1 ms and under 10 ms | First hit at byte 18, median GPU completion 2.36 ms literal and 2.56 ms pattern on caa6ea0, three runs each. Literal missed. No physical display timing. |
 | **Light** | | | |
+<<<<<<< HEAD
 | Memory, one file and ten files | macOS memory footprint, 2 s after the last frame, and while typing | under 60 MB and under 100 MB at rest | **missed except for one page:** one page 46 MiB, ten files in ten tabs 184 MiB, 5 MB file 69 MiB at rest and 183 while scrolling (was 267). [By owner](pkg/page/NUMBERS.md#metal-memory-by-owner) |
+=======
+| Memory, one file and ten files | macOS memory footprint, 2 s after the last frame, and while typing | under 60 MB and under 100 MB at rest | At rest, 5 MB file 69.19 to 69.47 MiB. Ten sample tabs fell from 180.58 to 76.30 MiB median after replacing hidden layers. [Paired results](pkg/page/NUMBERS.md#paired-launch-and-hidden-tab-costs). |
+>>>>>>> t3/blood-settings-link-check-missing
 | Idle processor use | 60 s, window open | 0 wake-ups we cause | reader at most 0.07% of one core, editor 0.03% once the caret stops blinking, measuring included |
 | App size, installed | all files | under 30 MB | **3.3 MB**, without Quick Look |
 | **Correct** | | | |
 | CommonMark spec examples | official file | all | **652 of 652** |
 | GitHub dialect examples and real READMEs | official file, old corpus, real files | all, or named with a reason | **672 of 672** examples; 672 real files from this Mac the same as `cmark-gfm`; 34 of 41 saved github.com pages, the other 7 for named reasons |
-| Math, diagram types, code languages | old app's list, then rivals' | at least the longest list | diagrams 14 of the old app's 33. 150 unseen examples: **126 drawn without a fault**, 140 drawn at all; old app 121 and 145 (historical judge before the activation checks). 50 nodes laid out in 0.067 ms. Code languages 73 of 73: 95.3% of characters colored right in the top 20, 89.1% in the other 53. Common math drawn |
+| Math, diagram types, code languages | old app's list, then rivals' | at least the longest list | diagrams 17 of the old app's 33. [Packet, Kanban and Sankey](pkg/diagram/RESULT.md) matched the checked data for 26 of 32 applicable examples. Earlier set follows. 150 unseen examples: **126 drawn without a fault**, 140 drawn at all; old app 121 and 145 (historical judge before the activation checks). 50 nodes laid out in 0.067 ms. Code languages 73 of 73: 95.3% of characters colored right in the top 20, 89.1% in the other 53. Common math drawn |
 | Hostile documents | fuzzing, old security cases | no crash, no script, no blocked load | 7 kinds of hostile file: no crash, no script, no request, at most 0.29 s and 70 MB. No fuzzing of the whole app yet |
 | **For everyone** | | | |
 | VoiceOver: read, move, edit, hear changes | checklist, by hand | every step | text area answers correctly in process; not heard by a person yet |
-| Everything by keyboard | walk every command | 100% | 105 menu items walked. 56 shortcuts, 39 palette matches, 3 recent paths, 7 menu only. Execution of every command by keyboard remains open. |
+| Everything by keyboard | walk every command | 100% | 108 menu items walked. 58 shortcuts, 40 palette matches, 3 recent paths, 7 menu only. Execution of every command by keyboard remains open. |
 | Contrast and larger text | every theme | WCAG AA in all themes | **met** in all eight: lowest 4.51 (AA asks for 4.5) |
 | **Complete** | | | |
-| Feature checks that work | `FEATURES.md` | 1,813 of 1,813 | 0 |
+| Feature checks that work | [Proof map](FEATURES.md) | 1,813 of 1,813 | 109 works, 139 partly, 1,536 missing, 29 other platform. Of the missing, 1,510 lack a mapped proof and 26 are Vim checks. Excludes 109 old internals. |
+| MDX parser | [Frozen public documents](pkg/page/MDX.md) against 0.5.0 | All ranges and syntax | First held run 280 of 288 exact with syntax. Fixture correction and repeat 281 of 288, with 2,100 of 2,106 ranges matched. After excluding duplicates and development content, 270 of 277 exact with syntax. All 40 development files matched. |
+| MDX editing | 200 alternating pairs on 5 MB of prose, p95 | As fast as Markdown | MDX 0.01046 ms, Markdown 0.01075 ms for text replacement and incremental parse. Full key to screen timing remains open. |
+| MDX display and safety | [Reader comparison](pkg/page/pictures/mdx/components.png), app/proof/mdx, mdx_output.py and hostile.py | Static content and editable fallback | Children, static attributes, expressions, module disclosure, diagnostics, JSX comments and deep fallback tested. No component execution observed. Interactive tabs and accordions remain open. |
 
 ## What no test here can show
 

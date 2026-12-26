@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+printf 'nearby-roots\ncmd q\nquit?\n' >"$tmp/steps"
+SIMPLEMD_BLOOD_HOME="$tmp/home" "$1" --window-drive "$tmp/steps"

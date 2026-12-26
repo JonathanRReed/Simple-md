@@ -1,0 +1,23 @@
+namespace app
+
+test "links resolve references, repeated headings and footnotes outside code" {
+    let text = "# First\n# First\n[ok](#first-1) [doc][file] [^x] [^y] ![](moon.png)\n\n[file]: other.md#title\n\n[^x]: Exists\n\n`[^ignored]` [net](https://example.org)\n\n<a id=\"third\"></a>"
+    let list = inventory(text,true)
+    assert list.anchors.contains("first-1") && list.anchors.contains("third")
+    assert list.targets.len() == 4
+    assert list.targets[0].url == "#first-1" && list.targets[1].url == "other.md#title"
+    assert list.targets[2].foot && list.targets[2].url == "[^y]"
+    assert list.targets[3].picture
+}
+
+test "links bound targets and addresses" {
+    let long = "[a]("
+    for _ in 0..8193 { long.push("a") }
+    long.push(")")
+    let list = inventory(long,true)
+    assert list.incomplete && list.targets.is_empty()
+    let many = ""
+    for _ in 0..201 { many.push("[a](x.md) ") }
+    let full = inventory(many,true)
+    assert full.incomplete && full.targets.len() == 200
+}

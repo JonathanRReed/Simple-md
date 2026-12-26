@@ -7,6 +7,7 @@
 #include <stdatomic.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <sys/stat.h>
 
 extern void blood_ui_prepare_documents(bool);
 extern void blood_ui_suspend_document(uint64_t, bool);
@@ -469,11 +470,27 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
         if (!watches) watches = [NSMutableDictionary new];
         NSString *p = text_of(path, n);
         dispatch_source_t file = source_of(p.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_ATTRIB | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME);
-        dispatch_source_t folder = source_of(p.stringByDeletingLastPathComponent.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE);
+        dispatch_source_t folder = source_of(p.stringByDeletingLastPathComponent.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME);
         NSMutableArray *sources = [NSMutableArray new];
         if (file) [sources addObject:file];
         if (folder) [sources addObject:folder];
         watches[@(id)] = sources;
+    }
+}
+
+// Watch before reading. A missing file needs only its directory.
+// Bit 0 means present. Bit 1 asks the loop to retry a failed watch.
+int32_t sm_config_watch(const uint8_t *path, size_t n) {
+    @autoreleasepool {
+        NSString *file = text_of(path,n);
+        struct stat st;
+        sm_unwatch(-1);
+        if (!file.isAbsolutePath || memchr(path,0,n)) return -1;
+        if (!lstat(file.stringByDeletingLastPathComponent.fileSystemRepresentation,&st) && !S_ISDIR(st.st_mode)) return -1;
+        int found = !lstat(file.fileSystemRepresentation,&st);
+        if (found ? (!S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_size >= 1000000) : errno != ENOENT) return -1;
+        sm_watch(-1,path,n);
+        return found | (watches[@(-1)].count == (NSUInteger)(1+found) ? 0 : 2);
     }
 }
 
@@ -512,6 +529,7 @@ void sm_test_copy(const uint8_t *s, size_t n) {
 
 #include "find.inc"
 #include "picker.inc"
+#include "settings.inc"
 
 uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *b, size_t m, float x, float y) {
     @autoreleasepool {
@@ -522,7 +540,23 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         }
         NSView *v = w.contentView.subviews.lastObject;
         NSString *step = text_of(a, n), *value = text_of(b, m);
-        if ([step isEqual:@"chrome"]) {
+        if ([step isEqual:@"nearby-roots"]) {
+            NSString *home = @"/Users/Proof";
+            for (NSString *name in @[@"/",@"/Users",home,@"/Users/Proof/Library",@"/users/proof/library/Notes"])
+                if (nearbyRoot(name,home)) return 0;
+            return nearbyRoot(@"/Users/Proof/Docs",home) && nearbyRoot(@"/tmp/project",home);
+        }
+        if ([step isEqual:@"setting"] || [step isEqual:@"setting-is"]) {
+            NSArray *parts = [value componentsSeparatedByString:@" "];
+            if (!preferences || parts.count != 2) return 0;
+            NSPopUpButton *button = preferences.fields[[parts[0] integerValue]];
+            if ([step isEqual:@"setting-is"]) return button.indexOfSelectedItem == [parts[1] integerValue];
+            if (!button.enabled) return 0;
+            [button selectItemAtIndex:[parts[1] integerValue]];
+            return [button sendAction:button.action to:button.target];
+        } else if ([step isEqual:@"settings-issue"]) {
+            return preferences && [preferences.notice.stringValue containsString:value];
+        } else if ([step isEqual:@"chrome"]) {
             NSView *strip = titleStrip(w);
             BOOL hidden = value.boolValue;
             fprintf(stderr, "chrome height %.1f top %.1f tabs %lu hidden %d\n",
@@ -709,3 +743,4 @@ uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap
 
 #include "review.inc"
 #include "paper.inc"
+#include "links.inc"

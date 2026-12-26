@@ -1,0 +1,141 @@
+/// The worker gets a bounded snapshot, never the editor or its live tree.
+namespace app
+
+const CHECK_LINKS: i32 = 98
+const LINK_LIMIT: u64 = 262_144
+struct Target { url: str, at: u64, picture: bool = false, foot: bool = false }
+struct Report { items: Vec<Choice> = [], incomplete: bool = false }
+struct Inventory {
+    targets: Vec<Target> = []
+    anchors: Map<str,bool> = Map.new()
+    incomplete: bool = false
+}
+
+priv fn Inventory.add(mut list: Inventory, url: str, at: u64, picture: bool, foot: bool) {
+    if !foot && (url == "" || url == "#" || page.is_far(url) || (picture && url.starts_with("#"))) { return }
+    if url.len() > 8192 || list.targets.len() >= 200 { list.incomplete = true; return }
+    let i = list.targets.len()
+    list.targets.push(Target { url: url.clone(), at, picture, foot })
+    while i > 0 && list.targets[i-1].at > at { list.targets.swap(i,i-1); i -= 1 }
+}
+
+fn inventory(source: str, collect: bool) -> Inventory {
+    let bytes = std.bytes.of_str(source)
+    let options = markdown.Options.github()
+    let tree = markdown.parse(bytes,options)
+    defer tree.close()
+    let list = Inventory {}
+    for h in tree.headings_in(bytes) { list.anchors.insert(h.anchor.clone(),true) }
+    if collect {
+        for link in tree.links(bytes) { list.add(link.url,link.at.from,link.image,false) }
+        let notes: Map<u64,bool> = Map.new()
+        for def in tree.definitions(bytes) { if def.note { notes.insert(def.key,true) } }
+        tree.tokens(0,bytes.len()) { token =>
+            if token.kind == markdown.FOOT_REF {
+                let text = bytes[token.from..token.to]
+                if !notes.contains(markdown.note_key_of(text,options)) {
+                    list.add(std.text.from_utf8_lossy(text),token.from,false,true)
+                }
+            }
+        }
+    }
+    for node in tree.html_nodes(bytes) {
+        for attr in node.attributes {
+            if attr.name == "id" || (node.name == "a" && attr.name == "name") {
+                list.anchors.insert(attr.value.clone(),true)
+            }
+            if !collect { continue }
+            if (node.name == "a" && attr.name == "href") || (node.name == "img" && attr.name == "src") {
+                list.add(attr.value,node.at.from,node.name == "img",false)
+            }
+            if node.name == "source" && attr.name == "srcset" { list.incomplete = true }
+        }
+    }
+    list
+}
+
+priv fn Inventory.has(list: Inventory, fragment: str) -> bool {
+    list.anchors.contains(fragment) || list.anchors.contains(fragment.lower())
+}
+
+priv struct Targets {
+    files: Map<str,u64> = Map.new()
+    pages: Vec<Inventory> = []
+    buffer: Vec<u8> = []
+}
+
+priv fn Targets.check(mut cache: Targets, folder: str, here: Inventory, target: Target) -> str needs { Bell } {
+    if target.foot { return "Footnote" }
+    let (url,hash) = cut(target.url,'#')
+    let (path,_) = cut(url,'?')
+    let file = unescaped(path)
+    let anchor = if target.picture { "" } else { unescaped(hash) }
+    if file == "" { return if anchor == "" || here.has(anchor) { "" } else { "Heading" } }
+    if folder == "" { return "Incomplete" }
+    if file.starts_with("/") || file.contains(":") { return "Incomplete" }
+    if anchor == "" {
+        let empty: Vec<u8> = []
+        return match Bell.local_target(folder,file,mut empty) {
+            0 => ""
+            -1 => if target.picture { "Picture" } else { "File" }
+            _ => "Incomplete"
+        }
+    }
+    if !markdown_path(file) { return "Incomplete" }
+    if !cache.files.contains(file) {
+        if cache.pages.len() >= 16 { return "Incomplete" }
+        if cache.buffer.is_empty() { cache.buffer = Vec.filled<u8>(LINK_LIMIT+1,0) }
+        let n = Bell.local_target(folder,file,mut cache.buffer)
+        if n == -1 { return "File" }
+        if n < 0 { return "Incomplete" }
+        let raw: Option<str> = try std.text.from_utf8(cache.buffer.view_of()[0..n.to_u64()].to_vec())
+        let source = raw ?? { return "Incomplete" }
+        cache.files.insert(file.clone(),cache.pages.len())
+        cache.pages.push(inventory(source,false))
+    }
+    let i = cache.files.get(file) ?? { return "Incomplete" }
+    if cache.pages[i].has(anchor) { "" } else { "Heading" }
+}
+
+fn check_links(source: str, folder: str) -> Report needs { Bell } {
+    let deadline = std.perf.now_ns()+1_500_000_000
+    let list = inventory(source,true)
+    let report = Report { incomplete: list.incomplete }
+    let cache = Targets {}
+    for target in list.targets {
+        if std.perf.now_ns() >= deadline { report.incomplete = true; break }
+        let issue = cache.check(folder,list,target)
+        if issue == "Incomplete" { report.incomplete = true }
+        else if issue != "" { report.items.push(Choice { title: target.url.clone(), hint: issue, at: target.at }) }
+    }
+    report
+}
+
+fn Pane.start_links(mut p: Pane, papers: Vec<Paper>, jobs: std.sync.Channel<Job>) needs { Mac, ui.WindowHost } {
+    if !p.ready || p.part || p.split.focused || p.editor.marked.at != ui.MAC_NONE { return }
+    let i = paper_of(papers,p.id) ?? { return }
+    let content = papers[i].content()
+    if content.file().damaged_at is .Some(_) { return p.tell("Link checking needs UTF-8 text.") }
+    if content.len() > LINK_LIMIT { return p.tell("Link check incomplete. File exceeds 256 KiB.") }
+    p.choice += 1
+    let folder = if p.editor.authorized && p.path != "" { folder_of(p.path) } else { "" }
+    p.picker = Picker { kind: CHECK_LINKS, loading: true, revision: p.revision, deadline: ui.WindowHost.now_ns()+2_500_000_000 }
+    p.dirty = true
+    Mac.picker(p.host,1)
+    let _ = jobs.send(.Links { pane: p.id, turn: p.choice.to_u64(), folder, source: source_string(content,0,content.len()) })
+}
+
+fn Pane.link_results(mut p: Pane, papers: Vec<Paper>, turn: u64, report: Report) needs { Mac,ui.WindowHost } {
+    if p.picker.kind != CHECK_LINKS || p.choice.to_u64() != turn || !p.picker.loading { return }
+    if p.picker.revision != p.revision || !p.ready { return p.dismiss_picker() }
+    let i = paper_of(papers,p.id) ?? { return p.dismiss_picker() }
+    p.picker.loading = false
+    p.picker.deadline = 0
+    p.picker.incomplete = report.incomplete
+    for issue in report.items {
+        let line = papers[i].content().point_at(issue.at).line+1
+        p.picker.items.push(Choice { title: issue.title.clone(), hint: "${issue.hint} · L$line", at: issue.at })
+    }
+    p.picker.filter()
+    p.dirty = true
+}

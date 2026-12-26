@@ -10,7 +10,7 @@ files = {p.relative_to(root).as_posix() for p in (root / "app/test").rglob("*") 
 ids, covered, references = set(), set(), set()
 core, internals, indexed = set(), set(), set()
 old_state = "not applicable: old internals"
-states = {"not started", "works", "partly", "Blood can't yet", old_state}
+states = {"missing", "works", "partly", "does not apply", old_state}
 errors = []
 section = ""
 for number, line in enumerate(document.splitlines(), 1):

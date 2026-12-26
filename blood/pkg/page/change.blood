@@ -49,6 +49,23 @@ priv fn ahead(d: [u8], at: u64) -> Vec<u64> {
     out
 }
 
+/// After the short search misses, try a long insertion or deletion.
+/// Demand a second matching line unless the anchor ends both files.
+priv fn resume_at(d: [u8],start: u64,other: [u8],at: u64,mut budget: u64) -> Option<u64> {
+    let end = line_end(other,at)
+    let second = line_end(other,end)
+    let i = start
+    while i<d.len() && budget>0 && i-start<1048576 {
+        budget-=1
+        let next = line_end(d,i)
+        if d[i..next]==other[at..end] && d[next..line_end(d,next)]==other[end..second] {
+            return .Some(i)
+        }
+        i = next
+    }
+    .None
+}
+
 /// Prefer the closest pair of equal lines. Bound the work for documents
 /// with no common lines or thousands of separate edits.
 pub fn change_marks(old: [u8], now: [u8]) -> Vec<Match> {
@@ -88,6 +105,16 @@ pub fn change_marks(old: [u8], now: [u8]) -> Vec<Match> {
                         break
                     }
                 }
+            }
+            if best==50 {
+                let available = std.num.min(budget,2048)
+                let forward = resume_at(now,right[right.len()-1],old,i,mut available)
+                budget-=std.num.min(budget,2048)-available
+                if forward is .Some(after) { j = after; break }
+                available = std.num.min(budget,2048)
+                let back = resume_at(old,left[left.len()-1],now,j,mut available)
+                budget-=std.num.min(budget,2048)-available
+                if back is .Some(before) { i = before; break }
             }
             i = x
             j = y

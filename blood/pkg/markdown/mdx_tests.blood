@@ -1,0 +1,71 @@
+namespace markdown
+
+test "MDX keeps JSX inert, parses Markdown children and protects code" {
+    let source = "import X from 'x'\nexport const v=1\n\n<Callout>\n    **bold** {v}\n</Callout>\n\n<Chart data={[1,2,3]} />\n\n`<No />`\n\n~~~js\n<No/>\n~~~\n"
+    let t = parse(source,Options.for_path("note.MDX"))
+    defer t.close()
+    assert t.fault(source) is .None
+    let tags: u64 = 0
+    let esm: u64 = 0
+    let bold = false
+    let value = false
+    t.tokens(0,t.len) { k =>
+        if k.kind==MDX_TAG { tags+=1 }
+        if k.kind==MDX_ESM { esm+=1 }
+        if k.kind==MDX_EXPRESSION { value = true }
+        if k.kind==STRONG_OPEN { bold = true }
+    }
+    assert tags==3 && esm==2 && bold && value
+    assert Options.for_path("post.md")==Options.github()
+}
+
+test "MDX incremental edits equal a fresh parse" {
+    let made: u64 = 0
+    let wrong = prove_mdx(227,500,mut made)
+    provide { std.sys.Host } { if wrong!="" { std.sys.Stdio.eprintln(wrong) } }
+    assert wrong=="" && made>400
+}
+
+test "MDX spans include children, attributes and exact byte positions" {
+    let s = "import X from 'm'\nexport const x=1\n\n<Note>\n<A b={1}>hi</A>\n</Note>\n\n{/* text */}"
+    let t = parse(s,Options.for_path("page.mdx"))
+    defer t.close()
+    let r = t.mdx_ranges(s)
+    assert r.problem=="" && r.ranges.len()==4
+    assert r.ranges[0].kind=="esm" && r.ranges[0].end==34
+    assert r.ranges[1].kind=="jsx-flow" && r.ranges[1].end>r.ranges[2].end
+    assert r.ranges[2].kind=="jsx-text" && r.ranges[2].syntax.len()==4
+    assert r.ranges[2].syntax[1].kind=="attribute" && r.ranges[2].syntax[2].kind=="expression"
+    assert r.ranges[3].kind=="mdx-comment"
+}
+
+test "MDX rejects unclosed and excessively nested components without discarding source" {
+    let s = ""
+    for _ in 0..129 { s.push("<X>") }
+    let t = parse(s,Options.for_path("doc.mdx"))
+    defer t.close()
+    assert t.mdx_ranges(s).problem=="Nested MDX shown as source"
+    for v in ["<Note>","x {value","<X value={a}","</Other>"] {
+        let tree = parse(v,Options.for_path("doc.mdx"))
+        assert tree.fault(v) is .None && tree.mdx_ranges(v).problem!=""
+        tree.close()
+    }
+}
+
+test "MDX fences can be indented without swallowing the next element" {
+    let s = "    ```js\n    <Hidden />\n    ```\n\n<Card\n  title=\"One\"\n>\nBody\n</Card>"
+    let tree = parse(s,Options.for_path("p.mdx"))
+    defer tree.close()
+    assert tree.fault(s) is .None
+    let r = tree.mdx_ranges(s)
+    assert r.problem=="" && r.ranges.len()==1 && r.ranges[0].name=="Card"
+}
+
+test "MDX adjacent tags and expressions share flow context" {
+    let s = "<Note>{answer}</Note>\n\n<Note>plain</Note>"
+    let t = parse(s,Options.for_path("page.mdx"))
+    defer t.close()
+    let r = t.mdx_ranges(s)
+    assert r.ranges.len()==3 && r.ranges[0].kind=="jsx-flow"
+    assert r.ranges[1].kind=="expression-flow" && r.ranges[2].kind=="jsx-text"
+}

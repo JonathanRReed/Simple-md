@@ -34,7 +34,7 @@ Normal launches open documents in Read. Users can edit files they opened directl
 | FIND-15 | works | The window opened the native editor bar, rejected an invalid pattern and previewed two matches. |
 | FIND-17 | works | Replaced two regex matches around a CJK character and undid them together. A separate test checks dense replacements and mixed endings. |
 | SPELL-01 | partly | Source asks NSSpellChecker about visible prose. The exclusion test covers code, URLs and tags. Live underlines and dictionary checks remain open. |
-| VIM-02 | missing | Vim is outside the brief. |
+| VIM-02 | missing | Vim is opt-in in 0.5.0. Blood lacks its modal interpreter. |
 | SAVE-07 | works | BOM fixtures passed. Outside BOM changes survived undo, redo and recovery. |
 | SAVE-08 | works | The session preserves mixed endings and uses the dominant ending on paste. |
 | SAVE-56 | works | Ten editable fixtures and 41 corpus copies matched after saving the edit and saving the undo. Five encoded fixtures refused editing. |
@@ -45,6 +45,6 @@ Normal launches open documents in Read. Users can edit files they opened directl
 | SAVE-41 | works | A restart recovered all three unsaved drafts. The mixed kill proof checked each document after interruption. |
 | SAVE-228 | partly | A held save finished after Save As without reclaiming the document. No test of an actual stalled volume. |
 | SAVE-232 | partly | Compare Versions shows both texts with the same actions as File. Session tests verify conflicting versions and stale comparison rejection. The sheet needs a manual trial. |
-| LINK-01 | missing | Link checking is outside the brief. |
+| LINK-01 | works | app/proof/links checks files, pictures, fragments and footnotes in an unsaved buffer. It rejects a FIFO and paths outside the folder, filters issues and edits the selected source line. |
 
 FIND-03 is a Reader ID. The editor bar supports regular expressions and a literal replacement. The rendered reader supports literals and regular expressions within a block. The pattern bar declines empty matches and stops on an invalid pattern, excessive results or a progress timeout.

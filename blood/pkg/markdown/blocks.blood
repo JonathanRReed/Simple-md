@@ -4,7 +4,7 @@ namespace markdown
 /// Makes room for a new block at `ink`: closes what doesn't go on. False when the line must be read
 /// again after a cut. The indent of code and raw HTML isn't written yet, because it belongs to them.
 priv fn make_room(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, item: bool, cut: bool) -> bool {
-    let bare = p.indent >= 4 || d[p.ink] == '<'
+    let bare = !p.o.mdx && (p.indent >= 4 || d[p.ink] == '<')
     // cmark finishes the list first, when a paragraph with only definitions still counts as a child.
     if box == IN_LIST && !item && p.s.leaf.kind == IN_PARA && p.s.frames.len() == level + 1 && p.s.frames[level].filled && p.s.frames[level].child_blank { loosen(mut p, level - 1) }
     if cut && p.s.leaf.kind == IN_PARA {
@@ -20,7 +20,7 @@ priv fn make_room(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, ite
 /// paragraph, `more` that new containers are allowed.
 priv fn open_block(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, lazy: bool, more: bool, cut: bool) -> u8 {
     let b = d[p.ink]
-    if p.indent >= 4 {
+    if p.indent >= 4 && !p.o.mdx {
         if lazy { return NOTHING }
         if !make_room(mut p, d, known, level, box, false, cut) { return AGAIN }
         return open_code(mut p, d)
@@ -28,6 +28,7 @@ priv fn open_block(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, la
     if (is_alpha(b) || b >= 0x80) && box != BOX_TABLE { return NOTHING }
     let deep = level >= MAX_DEPTH
     if b == '>' && !deep {
+        if p.o.mdx && lazy && p.ink+1==p.end { return NOTHING }
         if !make_room(mut p, d, known, level, box, false, cut) { return AGAIN }
         open_frame(mut p, Frame { kind: IN_QUOTE }, token_of(QUOTE, 0))
         skip_quote_mark(mut p, d)
@@ -50,7 +51,7 @@ priv fn open_block(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, la
             return USED
         }
     }
-    if b == '<' {
+    if b == '<' && !p.o.mdx {
         let rule = html_rule(d[p.ink..p.end], box != BOX_PARA && !(lazy && p.o.modern), p.o.modern)
         if rule > 0 {
             if !make_room(mut p, d, known, level, box, false, cut) { return AGAIN }
@@ -158,7 +159,7 @@ priv fn open_fence(mut p: Parser, d: [u8], size: u64) {
     write_to(mut p, SPACE, p.end)
     write_to(mut p, LINE_END, p.next)
     // cmark keeps the length in one byte, and counts a tab before the fence as one space.
-    p.s.leaf = Leaf { kind: IN_FENCE, mark: d[p.ink], rule: (p.ink - p.at).to_u8(), size: std.num.min(size, 255).to_u32() }
+    p.s.leaf = Leaf { kind: IN_FENCE, mark: d[p.ink], rule: std.num.min(p.ink-p.at,255).to_u8(), size: std.num.min(size, 255).to_u32() }
 }
 
 /// Three or more of the same mark with only spaces between them.

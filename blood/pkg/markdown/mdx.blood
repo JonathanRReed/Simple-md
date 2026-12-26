@@ -1,0 +1,93 @@
+/// MDX is source data. This scanner neither loads modules nor interprets JavaScript.
+namespace markdown
+
+pub const MDX_TAG: u32 = 35
+pub const MDX_EXPRESSION: u32 = 36
+pub const MDX_COMMENT: u32 = 37
+pub const MDX_ESM: u32 = 38
+pub const MDX_ERROR: u32 = 39
+
+pub fn Options.for_path(path: str) -> Options {
+    Options { mdx:path.lower().ends_with(".mdx"), ..Options.github() }
+}
+
+priv fn esm_at(d: [u8],i: u64) -> bool {
+    i+6<d.len() && is_blank_byte(d[i+6]) && (d[i..i+6]==std.bytes.of_str("import") || d[i..i+6]==std.bytes.of_str("export"))
+}
+
+fn js_end(d: [u8],start: u64,esm: bool) -> u64 {
+    let i = start
+    let depth: u64 = 0
+    let quote: u8 = 0
+    while i<d.len() {
+        let b = d[i]
+        i+=1
+        if quote!=0 {
+            if b==92 && i<d.len() { i+=1 }
+            else if b==quote { quote = 0 }
+        } else if b==34 || b==39 || b==96 { quote = b }
+        else if b=='/' && peek(d,i)=='/' {
+            while i<d.len() && d[i]!=10 && d[i]!=13 { i+=1 }
+        } else if b=='/' && peek(d,i)=='*' {
+            i+=1
+            while i+1<d.len() && !(d[i]=='*' && d[i+1]=='/') { i+=1 }
+            if i+1>=d.len() { return 0 }
+            i+=2
+        } else if b=='{' || b=='[' || b=='(' { depth+=1 }
+        else if b=='}' || b==']' || b==')' {
+            if depth==0 { return 0 }
+            depth-=1
+            if !esm && depth==0 { return if b=='}' { i } else { 0 } }
+        } else if esm && (b==10 || b==13) && depth==0 { return i-1 }
+    }
+    if esm && depth==0 && quote==0 { i } else { 0 }
+}
+
+priv fn tag_end(d: [u8],at: u64) -> u64 {
+    let i = at+1
+    let quote: u8 = 0
+    while i<d.len() {
+        let b = d[i]
+        if quote!=0 { if b==quote { quote = 0 } }
+        else if b==34 || b==39 { quote = b }
+        else if b=='{' {
+            i = js_end(d,i,false)
+            if i==0 { return 0 }
+            continue
+        } else if b=='>' { return i+1 }
+        else if b=='<' { return 0 }
+        i+=1
+    }
+    0
+}
+
+fn mdx_token(d: [u8],i: u64) -> (u32,u64) {
+    if d[i]=='{' {
+        let end = js_end(d,i,false)
+        let a = skip_blanks(d,i+1)
+        let comment = peek(d,a)=='/' && (peek(d,a+1)=='*' || peek(d,a+1)=='/')
+        return (if comment { MDX_COMMENT } else { MDX_EXPRESSION },end)
+    }
+    if d[i]!='<' { return (MDX_ESM,js_end(d,i,true)) }
+    if i+4<=d.len() && d[i..i+4]==std.bytes.of_str("<!--") {
+        let j = std.bytes.find(d,i+4,d.len(),std.bytes.of_str("-->"))
+        return (MDX_COMMENT,if j<d.len() { j+3 } else { 0 })
+    }
+    (MDX_TAG,tag_end(d,i))
+}
+
+priv fn mdx_start(d: [u8],i: u64) -> bool {
+    if i>=d.len() { return false }
+    if d[i]=='{' || esm_at(d,i) { return true }
+    if d[i]!='<' { return false }
+    let b = peek(d,i+1)
+    is_alpha(b) || b=='/' || b=='>' || b=='!' || b=='_'
+}
+
+/// The ordinary SIMD stop table with bit 6 set for the low half of '{'.
+priv const LOW_HALF_MDX: [u8; 16] = [0x18, 0, 0, 0, 2, 0, 2, 0x80, 0, 0, 7, 0x60, 0x24, 0x21, 0x40, 0x20]
+
+@inline
+priv fn mdx_stop(d: [u8],from: u64,to: u64) -> u64 {
+    find_stop(d,from,to,LOW_HALF_MDX,'{')
+}

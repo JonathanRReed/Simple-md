@@ -1,0 +1,20 @@
+namespace app
+
+test "config keeps invalid lines, quoted hashes, both line endings and duplicate keys" {
+    let source = "# read\r\nunknown = \"#\"\r\nappearance=light # first\n  appearance = \"D\\u0061RK\"\r\nappearance = bad\nwrong\nsource-wrap = No"
+    let c = parse_config(source)
+    assert c.prefs.theme == 2 && !c.prefs.wrap
+    assert c.problems == 3 && c.first.starts_with("Line 2:")
+    let next = c.prefs
+    next.theme = 0
+    next.numbers = true
+    assert patch_config(source,c.prefs,next,false) == "# read\r\nunknown = \"#\"\r\nappearance=system # first\n  appearance = system\r\nappearance = system\nwrong\nsource-wrap = No\r\nsource-line-numbers = true\r\n"
+}
+
+test "config accepts separate palettes and ignores bad settings" {
+    let c = parse_config("theme-light=github-light\ntheme-dark=solarized-dark\nsource-line-numbers=YES\nsource-wrap=off\nreading-font-size=30\nreading-font-size=41\nspellcheck=0\nmode=split\npaper-size=A4")
+    assert c.prefs.light == 1 && c.prefs.dark == 2
+    assert c.prefs.numbers && !c.prefs.wrap && c.prefs.spelling
+    assert c.prefs.reading_size == 30 && c.problems == 2
+    assert c.prefs.mode == 1 && c.prefs.paper == 1
+}

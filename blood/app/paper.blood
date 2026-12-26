@@ -47,8 +47,8 @@ priv fn draw_band(anchors: Map<str,bool>, l: page.Laid, y: f32, top: f32, bottom
     }
 }
 
-fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str) -> Vec<u8> needs { Mac, page.Shaper } {
-    let letter = Mac.letter() != 0
+fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32) -> Vec<u8> needs { Mac, page.Shaper } {
+    let letter = size == 2 || (size == 0 && Mac.letter() != 0)
     let w: f32 = if letter { 612.0 } else { 595.28 }
     let h: f32 = if letter { 792.0 } else { 841.89 }
     if Mac.begin_pdf(w,h) == 0 { return [] }
@@ -116,7 +116,7 @@ fn Pane.output(mut p: Pane, o: Office, paper: Paper, tag: i32) needs { Mac, page
         if !allowed(o,path) { return p.tell("Choose a file in the editing folder.") }
     }
     let bytes = if tag == HTML { make_html(paper.syntax(),paper.content(),folder_of(p.path)) }
-        else { make_pdf(paper.syntax(),paper.content(),folder_of(p.path)) }
+        else { make_pdf(paper.syntax(),paper.content(),folder_of(p.path),o.settings.prefs.paper) }
     if bytes.is_empty() { return p.tell("Could not prepare the document.") }
     if tag == PRINT {
         if Mac.print_pdf(bytes) == 0 { p.tell("Printing cancelled.") }
@@ -134,12 +134,12 @@ fn render_output(file: str, out: str, html: bool) -> u8 needs { Mac, page.Shaper
     let bytes = std.sys.Fs.read(file)?
     let doc = text.Document.open(move bytes,text.Options {}) catch { _ => { std.sys.Stdio.eprintln("Could not open $file."); return 2 } }
     defer doc.close()
-    let tree = markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.github())
+    let tree = markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.for_path(file))
     defer tree.close()
     let data = if html { make_html(tree,doc.text(),folder_of(file)) } else {
         let p = page.paper(tree,doc.text(),folder_of(file),520.0,700.0)
         std.sys.Stdio.write_out(p.plain(tree,doc.text(),0,p.index.bytes))?
-        make_pdf(tree,doc.text(),folder_of(file))
+        make_pdf(tree,doc.text(),folder_of(file),0)
     }
     if data.is_empty() { return 3 }
     store.create_bytes(out,data) catch { e => { std.sys.Stdio.eprintln(session.reason(e)); return 4 } }

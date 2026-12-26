@@ -10,41 +10,31 @@ pub struct Recent {
 
 pub struct Settings {
     priv dir: str
-    /// 0 as the system, 1 light, 2 dark.
-    pub theme: u32
-    pub wrap: bool = true
-    pub numbers: bool = false
-    pub family: u32 = 0
-    pub github: bool = false
-    pub reading_size: u32 = 19
+    prefs: Preferences = Preferences {}
+    priv applied: Preferences = Preferences {}
+    issue: str = ""
+    reported: str = ""
+    priv exists: bool = false
+    reload: bool = false
+    retry: u64 = 0
     pub zoom: f32
     pub frame: [f32; 4]
     pub recent: Vec<Recent>
     pins: Vec<str> = []
-    priv config_was: str
     priv state_was: str
 }
 
 priv const MOST_RECENT: u64 = 30
 
 /// Reads the settings. Without files, or with strange ones, everything has its usual value.
-pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs } {
+pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
     let dir = std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "/tmp"}/.config/simplemd-blood"
-    let s = Settings { dir, theme: 0, zoom: 1.0, frame: [0.0, 0.0, 0.0, 0.0], recent: [], config_was: "", state_was: "" }
-    s.config_was = file_text("${s.dir}/config")
+    let s = Settings { dir, zoom: 1.0, frame: [0.0, 0.0, 0.0, 0.0], recent: [], state_was: "" }
+    s.refresh(true)
     s.state_was = file_text("${s.dir}/state")
-    for l in s.config_was.clone().lines() {
-        let (key, value) = pair(l)
-        if key == "wrap" { s.wrap = value != "false" }
-        if key == "line_numbers" { s.numbers = value == "true" }
-        if key == "theme" { s.theme = if value == "light" { 1 } else if value == "dark" { 2 } else { 0 } }
-        if key == "palette" { s.family = std.num.min(std.num.parse_u64(value) ?? 0,3).to_u32() }
-        if key == "github_style" { s.github = value == "true" }
-        if key == "reading_size" { s.reading_size = std.num.clamp(std.num.parse_u64(value) ?? 19,10,40).to_u32() }
-        if key == "zoom" { s.zoom = std.num.clamp(std.num.parse_f64(value) ?? 1.0, 0.5, 3.0).to_f32() }
-    }
     for l in s.state_was.clone().lines() {
         let (key, value) = pair(l)
+        if key == "zoom" { s.zoom = std.num.clamp(std.num.parse_f64(value) ?? 1.0,0.5,3.0).to_f32() }
         if key == "window" {
             let i: u64 = 0
             for w in value.split_whitespace() {
@@ -81,11 +71,9 @@ priv fn cut(s: str, at: u8) -> (str, str) {
 
 /// Writes what changed.
 pub fn Settings.save(mut s: Settings) needs { std.sys.Fs } {
-    let config = "# SimpleMD Blood\ntheme = ${if s.theme == 1 { "light" } else if s.theme == 2 { "dark" } else { "system" }}\nzoom = ${s.zoom}\npalette = ${s.family}\ngithub_style = ${s.github}\nreading_size = ${s.reading_size}\nwrap = ${s.wrap}\nline_numbers = ${s.numbers}\n"
-    let state = "window = ${s.frame[0]} ${s.frame[1]} ${s.frame[2]} ${s.frame[3]}\n"
+    let state = "zoom = ${s.zoom}\nwindow = ${s.frame[0]} ${s.frame[1]} ${s.frame[2]} ${s.frame[3]}\n"
     for path in s.pins { state.push("pin = $path\n") }
     for r in s.recent { state.push("recent = ${r.place} ${r.down} ${r.path}\n") }
-    if config != s.config_was && write_file(s.dir, "config", config) { s.config_was = config }
     if state != s.state_was && write_file(s.dir, "state", state) { s.state_was = state }
 }
 
@@ -143,4 +131,103 @@ fn Settings.pin(mut s: Settings, path: str, on: bool) {
         return
     }
     if on { s.pins.push(path.clone()) }
+}
+
+fn Preferences.edit_mode(p: Preferences) -> i32 {
+    if p.mode == 0 { LIVE } else if p.mode == 1 { SIDE } else { SOURCE }
+}
+
+/// Read again before a patch. A window closing never writes preferences.
+priv fn Settings.refresh(mut s: Settings, initial: bool) needs { std.sys.Fs, Mac } {
+    let path = "${s.dir}/config"
+    let status = Mac.config_watch(path)
+    s.reload = false
+    s.retry = if status < 0 || status >= 2 { 1 } else { 0 }
+    s.issue = "Cannot read the config. Check its size, type and permissions."
+    let changed = s.prefs != s.applied
+    defer s.prefs = s.applied
+    if status < 0 { return }
+    let exists = status%2 == 1
+    let source = ""
+    if exists {
+        let bytes = std.sys.Fs.read_regular_bounded(path,999_999) catch { std.sys.IoError => return }
+        let value: Option<str> = try std.text.from_utf8(bytes.view_of().to_vec())
+        source = value ?? { return }
+    }
+    s.issue = ""
+    if initial {
+        for line in source.lines() {
+            let (key,value) = pair(line)
+            if key == "zoom" { s.zoom = std.num.clamp(std.num.parse_f64(value) ?? 1.0,0.5,3.0).to_f32() }
+        }
+    }
+    if changed || (initial && !exists) {
+        let patched = patch_config(source,s.applied,s.prefs,!exists)
+        if patched.len() >= 1_000_000 || !write_file(s.dir,"config",patched) {
+            s.issue = "Could not save the config."
+            return
+        }
+        source = patched
+        let watch = Mac.config_watch(path)
+        s.retry = if watch == 1 { 0 } else { 1 }
+        s.exists = true
+    } else if exists { s.exists = true }
+    else if s.exists { s.issue = "Config missing. Using defaults." }
+    let c = parse_config(source)
+    s.applied = c.prefs
+    if c.problems == 1 { s.issue = "1 config problem. ${c.first}" }
+    if c.problems > 1 { s.issue = "${c.problems} config problems. ${c.first}" }
+}
+
+fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac, ui.WindowHost, page.Shaper } {
+    let now = ui.WindowHost.now_ns()/1_000_000
+    let retry = d.office.settings.retry
+    let before = d.office.settings.applied
+    if before != d.office.settings.prefs || d.office.settings.reload || (retry > 0 && retry <= now) {
+        d.office.settings.refresh(false)
+        d.office.settings.show(false)
+    }
+    if d.office.settings.retry == 1 { d.office.settings.retry = now+2000 }
+    if !d.panes.is_empty() && d.office.settings.reported != d.office.settings.issue {
+        d.office.settings.reported = d.office.settings.issue.clone()
+        if d.office.settings.issue != "" { d.panes[0].tell(d.office.settings.issue) }
+    }
+    let prefs = d.office.settings.prefs
+    if before != prefs {
+        for p in mut d.panes {
+            p.editor.source.wrap = prefs.wrap
+            p.editor.source.numbers = prefs.numbers
+            if p.editor.spelling != prefs.spelling {
+                p.editor.spelling = prefs.spelling
+                p.editor.errors.clear()
+                p.editor.spell_at = now+1
+            }
+        }
+        d.restyle(papers)
+    }
+}
+
+priv fn toggle(on: bool) -> u32 { if on { 1 } else { 0 } }
+
+fn Settings.show(s: Settings, open: bool) needs { Mac } {
+    let p = s.prefs
+    Mac.preferences(toggle(open),[p.theme,p.light,p.dark,toggle(p.github),p.reading_size-10,
+        toggle(p.wrap),toggle(p.numbers),toggle(p.spelling),p.mode,p.paper],s.issue)
+}
+
+fn Preferences.select(mut p: Preferences, field: i32, option: u64) {
+    let n = option.to_u32()
+    match field {
+        0 => if n < 3 { p.theme = n }
+        1 => if n < 4 { p.light = n }
+        2 => if n < 4 { p.dark = n }
+        3 => p.github = n == 1
+        4 => if !p.github && n <= 30 { p.reading_size = n+10 }
+        5 => p.wrap = n == 1
+        6 => p.numbers = n == 1
+        7 => p.spelling = n == 1
+        8 => if n < 3 { p.mode = n }
+        9 => if n < 3 { p.paper = n }
+        _ => ()
+    }
 }

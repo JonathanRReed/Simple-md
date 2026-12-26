@@ -1,0 +1,19 @@
+#!/bin/sh
+# proofs APP [NAME...]: runs the window proofs, all of them without names. Run through mac-slot.
+# Each one asks when-free again: one check for the whole list would let later ones take the keyboard.
+here=$(cd "$(dirname "$0")" && pwd)
+app=$1; shift
+[ $# -gt 0 ] || set -- window editor actions picker output viewer tables fold split right zen nearby drop long-table \
+    review patterns controls navigation typography large run links mdx outline-zen settings.py writer.py
+bad=0
+for p in "$@"; do
+    for try in 1 2 3; do
+        case $p in *.py) set -- python3 -B "$here/../app/proof/$p" ;; *) set -- "$here/../app/proof/$p" ;; esac
+        if out=$("$here/when-free" "$@" "$app" 2>&1); then echo "ok $p"; continue 2; fi
+        # The test app came forward because of another program. Wait, then ask again.
+        echo "$out" | grep -q 'active 1' || break
+        sleep 20
+    done
+    bad=1; echo "FAIL $p"; echo "$out" | tail -3
+done
+exit $bad

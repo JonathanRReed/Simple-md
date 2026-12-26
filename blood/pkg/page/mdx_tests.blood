@@ -1,0 +1,20 @@
+namespace page
+
+test "MDX module disclosure keeps the complete source and broken tags show a diagnostic" {
+    let body = "import Chart from 'x'\nexport const z=2\n\n"
+    let t = markdown.parse(body,markdown.Options.for_path("a.mdx"))
+    defer t.close()
+    let f = Facts.new()
+    let closed = mdx_section(t,body,f,0,t.len) ?? { assert false; return }
+    assert closed.pieces[0].part is .Summary { fold:0,open:false }
+    f.flipped.push(0)
+    let opened = mdx_section(t,body,f,0,t.len) ?? { assert false; return }
+    assert opened.pieces.len()==2 && opened.plain(opened.pieces[1].from,opened.pieces[1].to)==body
+    let broken = "Hello\n\n<X a={"
+    let doc = text.Document.open(std.bytes.of_str(broken),text.Options {})?
+    defer doc.close()
+    let tree = markdown.parse(broken,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    f.components = components(tree,doc.text())
+    assert f.components.problem.starts_with("Line 3")
+}

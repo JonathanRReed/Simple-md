@@ -121,7 +121,9 @@ fn clear_of_edges(s: mermaid.Scene,r: mermaid.Rect) -> bool {
 }
 
 fn free_label(d: Drawing,x: f32,y: f32,w: f32,h: f32) -> mermaid.Pt {
-    for (dx,dy) in [(0.0f32,0.0f32),(0.0,-1.0),(0.0,1.0),(1.0,0.0),(-1.0,0.0),(0.0,-2.0),(0.0,2.0)] {
+    for (dx,dy) in [(0.0f32,0.0f32),(0.0,-1.0),(0.0,1.0),(1.0,0.0),(-1.0,0.0),(0.0,-2.0),(0.0,2.0),
+                    (-2.0,0.0),(2.0,0.0),(-3.0,0.0),(3.0,0.0),(-4.0,0.0),(4.0,0.0)] {
+        if std.f32.abs(dx)>1.0 && d.kind!="classDiagram" { break }
         let cx = std.num.max(w/2.0+6.0,x+dx*(w+4.0))
         let top = std.num.max(2.0,y+dy*(h+2.0))
         let r = mermaid.Rect.new(cx-w/2.0,top,w,h)

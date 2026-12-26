@@ -401,3 +401,116 @@ The 50 MB preview took 4.34, 4.13 and 4.56 ms at one-minute loads of
 10.40, 9.73 and 10.63. Neither file has a 20-open sample. The high
 load and missing presentation timestamps limit comparisons with earlier
 measurements.
+
+## Paired launch and hidden tab costs
+
+I used an M4 Pro and the 900 by 820 point inactive window. Run these
+from blood in mac-slot with 4 GB, each window proof through when-free.
+The measurements use a disposable profile and the same locked instrument
+folder. The paired test adds 24 lines of native measurement code from
+app/proof/tab_cost.inc. The native change in shell_mac.m adds four net
+lines. It replaces a layer and keeps the view.
+
+```sh
+READER_PAIRED=1 tools/when-free python3 -B app/proof/measure.py
+READER_PAIRED=1 READER_LAYER_TRIAL=1 tools/when-free python3 -B app/proof/measure.py
+tools/when-free python3 -B app/proof/commands.py
+```
+
+### Start
+
+On 920969b I alternated the order of a bare Metal window and the reader
+for 20 pairs, with spikes/page/sample.md. Load was 16.35, 16.65, 13.46
+at entry and 22.03 to 23.55 on the one-minute reading during the pairs.
+The timer starts inside each process. The bare window clears the drawable.
+The reader ends at the GPU fence for a frame containing text. Neither
+time includes process loading or a physical display measurement.
+
+| Median in ms | Bare | Reader |
+|---|---:|---:|
+| Through construction of NSWindow | 111.05 | 116.58 |
+| Through first GPU completion | 129.55 | 174.13 |
+
+The median of the paired differences at the fence was 46.93 ms.
+No reader trial met 120 ms. Inside the reader I measured 7.54 ms before
+entering the AppKit initialization path, 82.16 ms in setup preceding
+window construction, 24.82 ms in the actual NSWindow initializer and
+56.76 ms between its return and first GPU completion. These are separate
+medians. Setup includes our renderer preparation alongside AppKit. Calling
+the whole interval window construction overstates its cost. The bare
+window alone was 9.55 ms over the goal in this run.
+
+### Memory
+
+One and ten tabs alternated three times at one-minute loads of 14.08
+to 21.97. The same sample was copied to ten distinct paths. I waited
+2.2 seconds after settling the last tab and checked that no text client
+was active or paused. The median went from 46.89 to 181.27 MiB, about
+14.93 MiB per extra tab. The graphics ledger read 5.94 MiB throughout.
+Discarding nine hidden page layouts in the probe saved 0.25, 0.24 and
+0.29 MiB after another 2.2 seconds. This was too small to keep.
+
+Nine of the ten layers already reported 1 by 1 pixel. Device allocations
+still grew from 15,958,016 to 124,485,632 bytes. The difference divided
+by nine is 11.5 MiB per layer, close to one 1800 by 1640 pixel BGRA
+drawable at 11.26 MiB. Device allocations and the process ledger overlap.
+They cannot be added. The remaining cost includes AppKit windows,
+document and page storage. I did not isolate every allocation.
+
+In a second instrumented build I changed only whether a hidden view
+keeps its old layer. Three pairs reversed order on alternate trials.
+Starting load was 15.43, 16.49, 13.88, with one-minute loads from 12.08
+to 14.28. Each run made 20 switches among the ten tabs. The check verifies
+the selected host, visible words and GPU completion. A person still needs
+to check for flashes, resize artifacts and physical display latency.
+
+| Layer policy | Ten tabs at rest in MiB | Median switch in ms | p95 in ms | Under 8 ms |
+|---|---|---:|---:|---:|
+| Resize | 185.17, 181.03, 180.11 | 3.68 | 7.04 | 59/60 |
+| Replace | 77.17, 77.05, 77.20 | 3.86 | 7.37 | 57/60 |
+
+Replacement reduced device allocations to 15,958,016 bytes. Median
+process footprint fell 103.86 MiB. One individual 20-switch trial had
+p95 8.61 ms. The pooled p95 met the goal. The app keeps page layouts,
+text, undo history and journals. A hidden view gets a fresh backing
+layer. On return the renderer binds it before synchronous presentation.
+
+The 5 MB generated file in measure.py used 69.19, 69.47 and 69.22 MiB
+at rest. Even removing the entire 5.42 MiB graphics ledger from the
+median leaves 63.80 MiB, 3.80 above a 60 MiB target. This is the
+single-window case. The hidden layer change does not address it.
+
+### Commands
+
+At load 15.76, 16.65, 13.84 the commands probe on 920969b took
+4.39 ms median on 20 switches between 100,000-character notes, with
+19 under 8 ms. Three literal searches for cabin in the generated 5 MB
+file alternated with three regular expressions. The first match was at
+byte 18. Literal submission took 1.26 ms median, GPU completion 3.01 ms.
+The fastest completion was 1.62 ms, 0.62 over the goal. The median
+interval after submission alone was 2.52 ms. Patterns took 3.36 ms
+median at the fence. The menu walk counted 58 shortcuts, 40 palette
+matches, three recent paths and seven menu-only actions.
+
+### Final layer and command checks on caa6ea0
+
+The same layer trial at load 9.58, 11.83, 12.48 gave the following
+results in three more alternating pairs. The ten tabs used the sample
+file again. The one-minute readings ranged from 9.47 to 10.19.
+
+| Policy | Ten tabs at rest in MiB | Median switch in ms | p95 in ms | Under 8 ms |
+|---|---|---:|---:|---:|
+| Resize | 183.95, 180.58, 179.89 | 3.54 | 5.68 | 60/60 |
+| Replace | 76.36, 76.11, 76.30 | 3.17 | 5.31 | 59/60 |
+
+The slowest switch with replacement took 15.15 ms. An 8 ms deadline
+on every switch is still open. The device allocation totals repeated.
+The memory saving was 104.28 MiB at the median.
+
+The commands probe at load 8.65, 10.81, 11.98 recorded 20 switches
+between 100,000-character notes. GPU completion was 2.69 ms median,
+7.42 ms p95 and 11.14 ms maximum. Nineteen met 8 ms. The same six
+alternating searches took 2.36 ms median literal and 2.56 ms median
+pattern. Literal submission took 0.47 ms median. Its median wait
+after submission was 1.89 ms. No physical display time is available.
+These separate runs do not attribute a speed difference to the patch.

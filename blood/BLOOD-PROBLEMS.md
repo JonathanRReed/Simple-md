@@ -120,3 +120,14 @@ Files of one package share their `priv` functions, except for
 `priv fn Type.name(...)`: `x.name()` from another file gives `dot_call: no method`,
 and `Type.name(x)` gives `trait_impl`.
 Write `priv fn name(t: Type, ...)` instead.
+
+## Checking a dependency's tests in the app mirror
+
+With Blood 0.0.23, `app/alone check session` rejected 15 test definitions
+at caa6ea0. The first refusal was the provider in
+`pkg/session/actions_tests.blood` line 4. The diagnostic says the package
+cannot provide store.Native without FFI. The session dependency on store
+already declares allow_ffi. Running `./alone check session` and
+`./alone lint session` from pkg/session succeeded on the same source.
+Use the session mirror for its tests and the app mirror for the app.
+The difference between the two workspace layouts remains unexplained.

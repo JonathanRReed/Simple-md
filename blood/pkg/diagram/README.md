@@ -1,6 +1,6 @@
 # Native diagrams
 
-This package parses and lays out fourteen Mermaid families in Blood 0.0.23.
+This package parses and lays out seventeen Mermaid families in Blood 0.0.23.
 It uses Pele 1.8.0 as the reference. See [NOTICES](NOTICES) for the license.
 Blood's mermaid package supplies the scene types, text measurement interface,
 palette and headless SVG exporter. No parser or layout call goes to that package.
@@ -33,7 +33,7 @@ and adjust its fields before rendering. Coordinates and font sizes use points.
 
 Use `Drawing.kind` for dispatch. The shared `scene` stores flat fills, triangles,
 strokes and text runs. Its own kind field has only the four Blood variants.
-Use the drawing's kind for the other ten. The page spike shows the paint order.
+Use the drawing's kind for the other thirteen. The page spike shows the paint order.
 For a vertical XY title, rotate the run at `Drawing.vertical_label` by minus
 90 degrees around the center of its box. The probe does this when exporting
 SVG. The existing page spike does not handle rotation. The scene has no page
@@ -62,7 +62,7 @@ which do not establish complexity for dense or adversarial graphs.
 
 ## Coverage
 
-The tests cover the fourteen diagram families in [RESULT.md](RESULT.md).
+The tests cover the seventeen diagram families in [RESULT.md](RESULT.md).
 The package does not meet the replacement criteria. Remaining work includes
 the full set of extended shape outlines, compound styles, inline font changes,
 routing across container boundaries, some arrow variants, nested namespaces

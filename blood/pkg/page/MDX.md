@@ -1,0 +1,112 @@
+# MDX in Blood
+
+Only a path ending in .mdx, in any case, selects the new tokens. Open
+[components.mdx](../../app/proof/components.mdx) in Read, click Imports
+and exports, then use Command+E or a mode shortcut to edit. Command+/
+toggles JSX comments. The Markdown command uses HTML comments.
+
+The [comparison](pictures/mdx/components.png) shows 0.5.0 on the left and
+Blood on the right in both themes. I reviewed both with the same file,
+the old reference driver and a 760 by 760 headless render. The first
+picture showed import lines expanded and ran Badge into its child.
+The final one separates them. The old app uses less vertical space.
+Blood shows the Chart data attribute and preserves comment text.
+
+## Evidence
+
+The [manifest](../markdown/mdx.tsv) at 3b09556 pins 82 files each from
+withastro/docs, facebook/docusaurus, vercel/swr-site and
+cloudflare/cloudflare-docs. I selected files under 90,000 bytes in
+SHA-256 order of repository name and path, first 10 per repository
+for development, next 72 held back. There were no test files in the
+installed micromark MDX extension. The other fixture comes from
+the old app's test/fixtures/mdx-editing.mdx.
+
+Run these from blood inside mac-slot. The probe builds with bloodw
+in the app's fixed mirror. Each comparison uses the installed old
+app's findMdxRanges. It reads source as data. It converts UTF-16 to
+UTF-8 offsets and compares kinds, names, nesting bounds, the presence
+of an error, and the kinds and positions of syntax spans.
+
+```sh
+python3 -B pkg/markdown/mdx_fetch.py
+pkg/markdown/mdx_compare dev
+pkg/markdown/mdx_compare held
+cp ../app/test/fixtures/mdx-editing.mdx build/mdx/fixture-0.mdx
+pkg/markdown/mdx_compare builds
+app/alone test -k markdown.MDX -k page.MDX --engine native --release
+tools/when-free app/proof/mdx "$bin"
+python3 -B app/proof/mdx_output.py "$bin"
+python3 -B app/proof/hostile.py "$bin"
+```
+
+The first development run failed a token assertion. The parser had
+counted indentation as part of a fence marker. After separating the
+prefix, 35 of 40 matched. Accepting indented closing fences and handling
+multiline and adjacent tags brought that to 40. All 193 ranges matched.
+
+| Run | Files | Exact ranges | Also exact syntax | Matching ranges |
+|---|---:|---:|---:|---:|
+| First held run at 9f73f36 | 288 | 281 | 280 | 2096 of 2106 |
+| Repeat after the fixture fix at cd917b3 | 288 | 282 | 281 | 2100 of 2106 |
+| Old app fixture after the fix | 1 | 1 | 1 | 13 of 13 |
+
+Each row used one run. Load was 8.95, 9.22, 9.50 for the first held
+run and 10.94, 9.96, 9.77 for the repeat. The fixture first matched
+9 of 13 ranges. Its adjacent tags and expressions belonged to the same
+flow. I fixed that case before repeating the comparison without reading
+individual held failures. The fixture rerun started at 11.18, 9.92, 9.75.
+The comparison does not check every error location or JS grammar rule.
+
+* MDX-01 through MDX-05. The hostile file made no request to a loopback
+  listener. The export proof checks for a side effect, active elements,
+  escaped source after 128 levels, a line number and editing that source.
+* MDX-06 through MDX-08 and MDX-12. Source and Live use the same incremental
+  token tape and metadata parser. A randomized test at seed 227 makes
+  500 edit attempts and compares each accepted tree to a fresh parse.
+  The window proof switches through Side by Side. It checks source bytes.
+  No comparison covers every rendered editor frame.
+* MDX-09 through MDX-11. The inactive editor proof exercises Command+/
+  and undo on a disposable uppercase file, followed by Read. It checks
+  the Markdown variant too. The range probe uses a release build.
+  At load 10.31, 12.74, 12.85 the default and release probes emitted
+  byte-identical range, syntax and error JSON for all 329 inputs in one
+  run of the builds command.
+
+## Limits
+
+This is a lexical scanner. It recognizes quotes, comments and balanced
+expressions but does not validate JavaScript. Regular expression literals,
+complex templates, multiline expressions crossing block boundaries and
+invalid JSX can disagree with the old parser. Static frames show attributes
+and Markdown children. Callout, Info, Note, Warning and Tip use alert colors.
+Tabs, steps, cards, accordions and code groups lack their own interaction
+or layout. Closing tags remain visible. The fallback applies to paragraph
+blocks. Full component framing is deferred for live edits above 128 KiB
+until returning to Read. Source uses the incremental tape without building
+that frame list. Opening and editing under one extension is covered.
+Changing the extension with Save As during a session needs a separate test.
+
+## Edit cost
+
+`pkg/markdown/mdx_compare typing` in mac-slot measures text replacement
+and incremental parsing in two 5,000,000-byte prose files, one for each
+mode. It alternates the order, drops 20 warmups and keeps 200 pairs.
+At load 8.03, 8.36, 8.92 the first pass took 8,375 ns median and
+15,000 ns p95 for Markdown, 10,167 and 16,417 for MDX. I moved the
+brace lookup into the existing SIMD scan. At load 14.27, 10.02, 9.50
+the same command gave 8,416 and 10,750 for Markdown, 8,333 and
+10,458 for MDX. The range scores repeated unchanged. This is a paired
+comparison of the two modes on prose. It excludes layout, input,
+journal and display costs and does not establish parity on complex JSX.
+
+## Duplicate content
+
+The split used repository paths. Ten held paths repeat other held
+content and one repeats a development file. After both sets have been
+fetched, run `MDX_UNIQUE=1 pkg/markdown/mdx_compare held` to exclude
+them by SHA-256. At load 22.12, 17.85, 13.96, one pass of the judge
+over the final probe output matched 271 of 277 distinct unseen files
+on ranges and 270 on ranges plus syntax. It matched 2,020 of 2,026
+reference spans and emitted 2,020. These documents share repositories,
+templates and translations. They are not 277 independent grammars.

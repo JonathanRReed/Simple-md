@@ -36,3 +36,16 @@ test "reader section keeps subheadings and original endings" {
     assert section(tree,doc.text(),0) == ""
     assert section(tree,doc.text(),11) == "# First\r\n\r\n## Inside\r\n\r\nText"
 }
+
+test "prose counts static HTML and MDX children but skips scripts and expressions" {
+    assert summarize("<div><p>One</p><p>Two</p></div>").words==2
+    assert summarize("<script>not prose</script>\n\nHello").words==1
+    let source = "import { X } from 'x'\n\n<Card title=\"Not prose\">\n\nHello **world** {count + 1}\n\n</Card>"
+    let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree = markdown.parse(source,markdown.Options.for_path("note.mdx"))
+    defer tree.close()
+    let s = Summary {}
+    s.step(tree,doc.text())
+    assert s.words==2
+}

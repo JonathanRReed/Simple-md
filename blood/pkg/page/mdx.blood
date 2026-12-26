@@ -1,0 +1,105 @@
+namespace page
+
+@derive(Copy)
+struct Component { start: u64, end: u64, parent: u64, accent: u32 }
+
+struct Components {
+    frames: Vec<Component> = []
+    problem: str = ""
+    at: u64 = 0
+    nested: bool = false
+    expand: bool = false
+}
+
+priv fn accent(name: str) -> u32 {
+    match name {
+        "Callout" | "Info" | "Note" => 1
+        "Tip" => 2
+        "Warning" => 4
+        "Tabs" | "Tab" | "Steps" | "Step" | "CodeGroup" => 3
+        _ => 0
+    }
+}
+
+/// Store parents by index. Finding an enclosing component needs one
+/// binary search and a walk up the nesting chain.
+fn components(tree: markdown.Tree,now: text.Content) -> Components {
+    let out = Components {}
+    if !tree.options.mdx { return out }
+    let spans = tree.mdx_ranges(now.bytes(0,tree.len))
+    if spans.problem!="" {
+        out.at = spans.offset
+        out.nested = spans.problem=="Nested MDX shown as source"
+        out.problem = "Line ${now.point_at(spans.offset).line+1}: ${spans.problem}"
+    }
+    let parent: u64 = 0
+    for r in spans.ranges {
+        if r.kind!="jsx-flow" { continue }
+        while parent>0 && out.frames[parent-1].end<=r.start { parent = out.frames[parent-1].parent }
+        out.frames.push(Component { start:r.start,end:r.end,parent,accent:accent(r.name) })
+        parent = out.frames.len()
+    }
+    out
+}
+
+fn Components.enclosing(c: Components,at: u64) -> Vec<Frame> {
+    let out: Vec<Frame> = []
+    let lo: u64 = 0
+    let hi = c.frames.len()
+    while lo<hi {
+        let mid = (lo+hi)/2
+        if c.frames[mid].start<=at { lo = mid+1 } else { hi = mid }
+    }
+    while lo>0 {
+        let f = c.frames[lo-1]
+        if f.end>at {
+            out.push(Frame { kind:markdown.MDX_TAG,from:f.start,value:f.accent })
+            if out.len()>=6 { break }
+        }
+        lo = f.parent
+    }
+    for i in 0..out.len()/2 { out.swap(i,out.len()-1-i) }
+    out
+}
+
+fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> Option<Shown> {
+    let info: view Components = facts.components
+    let problem = info.problem!="" && info.at>=from && info.at<to
+    if problem || (info.nested && from>=info.at) {
+        let out = Shown.new()
+        if problem {
+            out.add(info.problem,info.at,0,Look { to:0,bits:BOLD })
+            out.text.push_byte(10)
+        }
+        out.add(src,from,src.len(),Look { to:0,bits:CODE })
+        out.pieces.push(Piece { part:.Text,from:0,to:out.here() })
+        return .Some(move out)
+    }
+    if info.expand || !(src.starts_with("import ") || src.starts_with("export ")) { return .None }
+    let esm = false
+    let only = true
+    tree.tokens(from,to) { t =>
+        if t.from>=to || t.kind==markdown.BLANK { return }
+        if t.kind==markdown.MDX_ESM { esm = true }
+        else if t.kind<128 && t.kind!=markdown.PREFIX && t.kind!=markdown.SPACE && t.kind!=markdown.HARD_BREAK &&
+            t.kind!=markdown.SOFT_BREAK && t.kind!=markdown.LINE_END { only = false }
+    }
+    if !esm || !only { return .None }
+    let out = Shown.new()
+    let open = facts.flipped.contains(from)
+    out.add("Imports and exports",from,0,Look { to:0,bits:MUTED })
+    out.pieces.push(Piece { part:.Summary { fold:from,open },from:0,to:out.here() })
+    if open {
+        out.text.push_byte(10)
+        let start = out.here()
+        out.add(src,from,src.len(),Look { to:0,bits:CODE })
+        out.pieces.push(Piece { part:.Text,from:start,to:out.here() })
+    }
+    .Some(move out)
+}
+
+pub fn Page.restore_components(mut p: Page,tree: markdown.Tree,now: text.Content) needs { Shaper } {
+    if !tree.options.mdx { return }
+    p.facts.components = components(tree,now)
+    p.forget_all()
+}

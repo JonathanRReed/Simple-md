@@ -382,3 +382,60 @@ test "diagram.small rank shifts stay straight through a label" {
     for p in t.points { assert(p.y==20.0) }
     assert(t.label.center().y==20.0)
 }
+
+test "diagram.ownership counts clear their own edges" {
+    let d = example("classDiagram\nDocument \"1\" *-- \"1\" Session : owns\nWindow ..> Session : reads")
+    let counts: u64 = 0
+    for label in d.scene.labels {
+        if label.text!="1" { continue }
+        counts+=1
+        assert(clear_of_edges(d.scene,mermaid.Rect.new(label.x,label.y,label.w,label.h)))
+    }
+    assert(counts==2)
+}
+
+test "diagram.loop sits inside both sides of an alternative" {
+    let d = example("sequenceDiagram\nalt valid\nA->>B: Read\nloop retry\nB-->>A: Wait\nend\nelse invalid\nB-->>A: Stop\nend")
+    let borders: Vec<f32> = []
+    for line in d.scene.strokes {
+        if line.p0.x==line.p1.x && line.p1.y-line.p0.y>50.0 && line.dash_period==0.0 { borders.push(line.p0.x) }
+    }
+    assert(borders.len()==4)
+    assert(borders[0]>=borders[2]+8.0 && borders[1]<=borders[3]-8.0)
+}
+
+test "diagram.packet splits fields at bit 32 and declines gaps" {
+    for style in [mermaid.Style.light(),mermaid.Style.dark()] {
+        let d = render("packet-beta\ntitle Flags\n0: \"S\"\n+7: \"Size\"\n8-39: \"Data\"",style,mermaid.HeadlessMeasure {})
+        assert(d.error.is_empty() && d.items.len()==4)
+        assert(d.items[2].values[1]==31.0 && d.items[3].values[0]==32.0)
+        assert(d.items[3].text=="Data" && d.items[3].values[1]==39.0)
+    }
+    for bad in ["2: \"gap\"","0: x","0-2: \"a\"\n2: \"b\"","+0: \"z\"","0-2048: \"x\""] {
+        assert(example("packet\n$bad").line>0)
+    }
+}
+
+test "diagram.kanban keeps card order and refuses decorations" {
+    let d = example("kanban\n  todo[To do]\n    a[Read]\n    Write\n  Done\n    Send")
+    assert(d.error.is_empty() && d.items.len()==5 && d.scene.labels.len()==5)
+    assert(d.scene.labels[0].text=="To do  2" && d.scene.labels[3].text=="Done  1")
+    assert(d.items[1].id=="a" && d.items[1].text=="Read" && d.items[2].group==0)
+    assert(d.items[4].group==1 && d.scene.labels[4].x>d.scene.labels[1].x)
+    for bad in ["A\n  B\n    C","A\n  B@{priority: High}","A[bad","A\n  :::color"] {
+        assert(example("kanban\n$bad").line>0)
+    }
+}
+
+test "diagram.sankey keeps direction and relative thickness" {
+    let d = example("sankey-beta\nA,B,2\nA,C,1\nC,D,1")
+    assert(d.error.is_empty() && d.items.len()==3 && d.scene.labels.len()==4)
+    assert(d.scene.labels[0].text=="A  3" && d.scene.labels[1].text=="B  2")
+    assert(d.items[0].id=="A" && d.items[0].target=="B")
+    let a = d.scene.tris[0]
+    let b = d.scene.tris[64]
+    assert(std.f32.abs((a.b.y-a.a.y)-2.0*(b.b.y-b.a.y))<0.01)
+    for bad in ["A,B,1\nB,A,1","a,b,-1","a,b","a,b,1\nb,c,1\na,c,1"] {
+        assert(example("sankey\n$bad").line>0)
+    }
+}

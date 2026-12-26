@@ -81,6 +81,13 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         } else { p.tell("No section at the caret.") }
         return
     }
+    if tag == COMMENT {
+        if p.editor.marked.at != ui.MAC_NONE { return p.tell("Finish composing first.") }
+        let plan = comment_edit(s.text(),sel,s.tree().options.mdx)
+        if plan.changes.is_empty() { return p.tell("The selection contains a comment delimiter.") }
+        let _ = p.execute_plan(mut s,move plan,now)
+        return
+    }
     if writing_command(tag, o.headless) is .Some(command) {
         let _ = p.planned(mut s, command, now)
         return
@@ -151,8 +158,6 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
                 let _ = p.planned(mut s, .Link(value), now)
             } else if value != "" { p.commit(mut s, value, .Other, now) }
         }
-        LINE_NUMBERS => { p.editor.source.numbers = !p.editor.source.numbers; o.settings.numbers = p.editor.source.numbers }
-        WRAP => { p.editor.source.wrap = !p.editor.source.wrap; o.settings.wrap = p.editor.source.wrap }
         _ => return
     }
     p.dirty = true
@@ -348,6 +353,11 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
 priv fn Pane.planned(mut p: Pane, mut s: session.Session, command: session.Command, now: u64) -> bool
     needs { ui.MacTextHost, ui.WindowHost, page.Shaper } {
     let plan = session.plan(s.text(), s.place.selection, command)
+    p.execute_plan(mut s,move plan,now)
+}
+
+priv fn Pane.execute_plan(mut p: Pane, mut s: session.Session, move plan: session.Plan, now: u64) -> bool
+    needs { ui.MacTextHost, ui.WindowHost, page.Shaper } {
     let session.Plan { changes, after, consumed, .. } = move plan
     if changes.is_empty() {
         if after is .Some(sel) { p.select(mut s, sel.head, false); return true }

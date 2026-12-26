@@ -192,8 +192,38 @@ priv fn read_inline(mut x: Inline, t: [u8], from: u64, to: u64, o: Options, know
     x.no_math = 0
     x.line = from
     let d = t[0..to]
-    let i = next_stop(t, from, to)
+    let i = if o.mdx { from } else { next_stop(t, from, to) }
+    let flow = false
     while i < to {
+        if o.mdx {
+            if (d[i]=='<' || d[i]=='{' || i==x.line) && mdx_start(d,i) {
+                let (kind,end) = mdx_token(d,i)
+                let last = end
+                if end==0 {
+                    last = i+1
+                    while last<to && d[last]!=10 && d[last]!=13 { last+=1 }
+                }
+                add_bytes(mut x,if end==0 { MDX_ERROR } else { kind },i,last)
+                flow = i==x.line
+                i = last
+                continue
+            }
+            i = mdx_stop(d,i,to)
+            if i>=to { break }
+            if d[i]=='{' || (d[i]=='<' && mdx_start(d,i)) { continue }
+            if d[i]=='<' { i+=1; continue }
+            if d[i]==10 || d[i]==13 {
+                let at = skip_blanks(d,skip_eol(d,i))
+                if flow || mdx_start(d,at) {
+                    add_bytes(mut x,HARD_BREAK,i,skip_eol(d,i))
+                    add_bytes(mut x,SPACE,skip_eol(d,i),at)
+                    x.line = at
+                    i = at
+                    flow = false
+                    continue
+                }
+            }
+        }
         let b = d[i]
         i = if b == '\n' || b == '\r' { read_break(mut x, d, i, o) }
             else if b == '*' || b == '_' { read_run(mut x, d, i, o) }
@@ -208,7 +238,7 @@ priv fn read_inline(mut x: Inline, t: [u8], from: u64, to: u64, o: Options, know
             else if b == 'w' { if o.autolinks { read_www(mut x, d, i, from, o) } else { i + 1 } }
             else if b == ':' { read_colon(mut x, d, i, from, o) }
             else { if o.math { read_math(mut x, d, i, from) } else { i + 1 } }
-        i = next_stop(t, i, to)
+        if !o.mdx { i = next_stop(t, i, to) }
     }
     match_runs(mut x, 0, o)
     x.runs.clear()

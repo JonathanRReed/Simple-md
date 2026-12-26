@@ -19,6 +19,7 @@ pub fn read_document(tree: markdown.Tree, now: text.Content, m: Measures) -> Rea
     let s = survey(tree, now, 0, len, m)
     let index = Index.of(entries_of(s.starts, 0, len))
     let facts = Facts.new()
+    if tree.options.mdx { facts.components = components(tree,now) }
     let Survey { refs, notes, marks, .. } = s
     facts.refs = refs
     facts.notes = notes

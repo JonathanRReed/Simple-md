@@ -1,0 +1,103 @@
+"""Map reviewed Blood evidence to old checks. Never infer coverage from matching words."""
+from collections import Counter
+from pathlib import Path
+import re
+import sys
+
+root = Path(__file__).resolve().parents[1]
+path = root/'FEATURES.md'
+proofs = {}
+
+def map_checks(state, source, ids):
+    assert (root/source).is_file(), source
+    for key in ids.split():
+        assert key not in proofs, key
+        proofs[key] = state, f'`blood/{source}`'
+
+for book in ['READER','EDITOR']:
+    doc = f'pkg/page/{book}.md'
+    for key,state in re.findall(r'^\| ([A-Z0-9]+-\d+) \| (works|partly|missing) \|', (root/doc).read_text(),re.M):
+        map_checks(state,doc,key)
+
+def works(source, ids):
+    map_checks('works',source,ids)
+
+def partly(source, ids):
+    map_checks('partly',source,ids)
+
+works('app/config_tests.blood','CFG-04 CFG-05 CFG-06 CFG-07 CFG-08 CFG-09 CFG-11 CFG-12 CFG-25 CFG-26 CFG-27 CFG-40 CFG-41 CFG-64 CFG-72')
+works('app/proof/settings.py','CFG-10 CFG-15 CFG-21 CFG-22 CFG-28 CFG-30 CFG-58 CFG-63')
+partly('app/proof/settings.py','CFG-01 CFG-03 CFG-17 CFG-46 CFG-47 CFG-67 CFG-83 CFG-120 CFG-121 CFG-134 CFG-135 CFG-138 CFG-147 CFG-148')
+partly('app/proof/typography','CFG-115')
+partly('app/proof/themes.py','CFG-108 CFG-111')
+works('app/proof/links','LINK-02 LINK-03 LINK-04')
+works('app/links_tests.blood','LINK-07')
+partly('app/links_tests.blood','LINK-05 LINK-08 LINK-16')
+partly('app/proof/links','LINK-14 LINK-15 LINK-19')
+works('app/proof/mdx','MDX-09 MDX-10 MDX-14')
+works('app/proof/mdx_output.py','MDX-02 MDX-03 MDX-04 MDX-05')
+partly('app/proof/mdx_output.py','MDX-24 MDX-29 MDX-51')
+partly('app/proof/mdx','MDX-08')
+partly('pkg/markdown/mdx_tests.blood','MDX-22 MDX-23 MDX-26 MDX-38 MDX-42 MDX-44 MDX-45 MDX-46 MDX-48')
+works('pkg/markdown/mdx_compare','MDX-11')
+partly('pkg/markdown/mdx_compare','MDX-25 MDX-34 MDX-35 MDX-36 MDX-37 MDX-40 MDX-41')
+works('pkg/page/change_tests.blood','WATCH-02')
+works('app/proof/review','LOCK-02')
+partly('app/proof/review','LOCK-03 LOCK-04')
+partly('app/proof/picker','A11Y-01 A11Y-03 A11Y-15')
+partly('app/proof/patterns','FIND-12 FIND-14')
+partly('app/proof/hostile.py','READ-71 READ-72')
+works('pkg/page/summary_tests.blood','READ-49')
+partly('pkg/page/summary_tests.blood','READ-45')
+partly('pkg/diagram/diagram_tests.blood','READ-107')
+partly('pkg/markdown/extras_tests.blood','GH-13 GH-16 GH-17 GH-18 GH-21 CFG-84 CFG-85')
+works('pkg/markdown/extras_tests.blood','GH-02')
+partly('pkg/markdown/ranges_tests.blood','GH-15 GH-20')
+partly('pkg/page/source_tests.blood','LIVE-01 LIVE-13 LIVE-23')
+partly('pkg/session/commands_tests.blood','FMT-01 FMT-86 SRC-33 SRC-34 SRC-40')
+works('pkg/session/commands_tests.blood','SPELL-02 SPELL-04 SPELL-05')
+partly('pkg/session/commands_tests.blood','SPELL-13 SPELL-17 SPELL-18')
+partly('app/proof/editor','SRC-53')
+partly('pkg/store/open_tests.blood','SAVE-04')
+partly('pkg/store/save_tests.blood','SAVE-01 SAVE-29 SAVE-63 SAVE-95 SAVE-115 SAVE-122 SAVE-191')
+works('pkg/store/save_tests.blood','SAVE-114')
+works('pkg/store/merge_tests.blood','SAVE-207 SAVE-208 SAVE-209 SAVE-210 SAVE-211 SAVE-212')
+partly('pkg/store/merge_tests.blood','SAVE-213')
+partly('pkg/store/model_tests.blood','SAVE-21 SAVE-22 SAVE-23 SAVE-24 SAVE-55 SAVE-109 SAVE-188')
+partly('pkg/session/session_tests.blood','SAVE-16 SAVE-42 SAVE-60 SAVE-66 SAVE-117')
+partly('app/proof/actions','SAVE-76')
+partly('app/proof/writer.py','SAVE-119')
+works('pkg/page/NUMBERS.md','PERF-04 PERF-07')
+partly('pkg/page/NUMBERS.md','PERF-01 PERF-02 PERF-03 PERF-08')
+
+counts = Counter()
+missing = Counter()
+seen = set()
+lines = path.read_text().splitlines()
+for i,line in enumerate(lines):
+    if not re.match(r'^\| [A-Z0-9]+-\d+ \|',line):
+        continue
+    key,description,old,plan,state = (s.strip() for s in line.strip('|').split('|'))
+    if state=='not applicable: old internals':
+        continue
+    seen.add(key)
+    plan = plan.split('<br>Blood: ')[0]
+    if description.startswith('later: other platform'):
+        state,why = 'does not apply','Other platform'
+    elif key in proofs:
+        state,why = proofs[key]
+    elif key.startswith('VIM-'):
+        state,why = 'missing','No Vim command interpreter'
+    else:
+        state,why = 'missing','No mapped proof'
+        missing[key.split('-')[0]] += 1
+    counts[state] += 1
+    lines[i] = f'| {key} | {description} | {old} | {plan}<br>Blood: {why} | {state} |'
+assert not proofs.keys()-seen, proofs.keys()-seen
+assert len(seen)==1813
+result = '\n'.join(lines)+'\n'
+if '--write' in sys.argv:
+    path.write_text(result)
+elif result!=path.read_text():
+    sys.exit('Coverage changed. Review and run tools/coverage.py --write.')
+print(dict(counts), 'unmapped',sum(missing.values()))

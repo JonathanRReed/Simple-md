@@ -35,3 +35,14 @@ test "deleted paragraph does not mark the next paragraph as rewritten" {
     assert marks[0] == Match { from: 3, to: 3 }
     assert marks[1] == Match { from: 6, to: 8 }
 }
+
+test "a long insertion does not absorb the next isolated rewrite" {
+    let added = ""
+    for _ in 0..120 { added.push("inserted\n") }
+    let old = "start\nanchor\nunchanged\nold\nend\n"
+    let now = "start\n${added}anchor\nunchanged\nnew\nend\n"
+    let forward = change_marks(old,now)
+    assert forward.len()==2 && forward[0].from==6 && forward[0].to==6+added.len()
+    let back = change_marks(now,old)
+    assert back.len()==2 && back[0].from==6 && back[0].to==6
+}

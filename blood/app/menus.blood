@@ -1,6 +1,8 @@
 /// The menu bar and its commands. AppKit handles the keys and calls back with a number.
 namespace app
 
+pub const COMMENT: i32 = 99
+pub const SETTINGS: i32 = 97
 pub const QUIT: i32 = 7
 pub const OPEN: i32 = 1
 pub const NEW_WINDOW: i32 = 2
@@ -125,6 +127,7 @@ fn menu_book(editable: bool) -> MenuBook {
     let book = MenuBook {}
     book.menu_again("SimpleMD Blood")
     book.item(-1, "About SimpleMD Blood", "", 0)
+    book.item(SETTINGS, "Settings…", ",", CMD)
     book.item(QUIT, "Quit SimpleMD Blood", "q", CMD)
     book.menu("File", 1, 0)
     book.item(NEW_WINDOW, "New Window", "n", CMD)
@@ -158,6 +161,7 @@ fn menu_book(editable: bool) -> MenuBook {
         book.item(REDO, "Redo", "Z", CMD | SHIFT)
         book.item(0, "", "", 0)
         book.item(CUT, "Cut", "x", CMD)
+        book.item(COMMENT, "Toggle Comment", "/", CMD)
         book.item(BOLD, "Bold", "b", CMD)
         book.item(ITALIC, "Italic", "i", CMD)
         book.item(LINK, "Link", "k", CMD)
@@ -200,6 +204,7 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(PREV_CHANGE, "Previous Change", "\u{F700}", CMD | ALT)
     book.item(MARK_SEEN, "Mark Seen", "M", CMD | SHIFT)
     book.item(FOLLOW, "Follow Tail", "", 0)
+    book.item(CHECK_LINKS, "Check Local Links", "", 0)
     book.item(TASKS, "Tasks", "", 0)
     book.item(SECTION, "Copy Section", "", 0)
     book.item(WRAP_CODE, "Wrap Code", "", 0)
@@ -248,6 +253,7 @@ fn menu_book(editable: bool) -> MenuBook {
 /// What the menus show as possible and chosen. Only changes go to AppKit.
 @derive(Copy, Eq)
 pub struct MenuState {
+    links: bool = false
     editing: bool = false
     watch: bool = false
     locked: bool = false
@@ -283,6 +289,8 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if first || was.page != now.page { for t in [RELOAD, REVEAL, ALL, FIND, OUTLINE, TOP, BOTTOM, SIBLINGS] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
     if first || was.picked != now.picked { for t in [COPY, COPY_SOURCE, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
+    Mac.state(COMMENT,if now.editing { 1 } else { 0 },0)
+    Mac.state(CHECK_LINKS,if now.links { 1 } else { 0 },0)
     Mac.state(WRAP_CODE,if now.fence { 1 } else { 0 },if now.wrapped { 1 } else { 0 })
     Mac.state(COPY_CODE,if now.fence { 1 } else { 0 },0)
     Mac.state(REGEX,if now.reader { 1 } else { 0 },if now.pattern { 1 } else { 0 })
