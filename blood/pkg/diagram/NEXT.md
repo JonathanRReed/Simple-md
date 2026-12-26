@@ -8,4 +8,5 @@ State of 2026-12-26, seen by the lead on the sheets of `0a47412`. Most important
 4. 45 overlapping label pairs in the held-out set, none in work or real files. Find a work case that shows it before changing anything.
 5. Weak on unseen files: state 7 of 12, Gantt 6, flowchart 8, Git and mind map 9. Those held-out files count as used from now on.
 6. State titles needn't be bold; text wraps at the measured width, so "The state with a note" stays on one line.
-7. The 21 other types.
+7. In the app (`pictures/diagrams-light.png`): a faint vertical seam runs through a diamond where its two triangles meet, so draw it as one shape; the dashed life line of a sequence runs over the activation bar and belongs behind it; the bar is a cold gray on the warm page and should take its color from the theme.
+8. The 21 other types.
