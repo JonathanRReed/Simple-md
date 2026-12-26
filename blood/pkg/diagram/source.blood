@@ -1,0 +1,207 @@
+namespace diagram
+
+@derive(Copy, std.Json)
+pub struct Range {
+    pub start: u64 = 0
+    pub end: u64 = 0
+    pub line: u64 = 1
+}
+
+@derive(std.Json)
+pub struct Item {
+    pub at: Range
+    pub role: str
+    pub text: str
+    pub id: str = ""
+    pub target: str = ""
+    pub values: Vec<f64> = []
+}
+
+pub struct Drawing {
+    pub kind: str = ""
+    pub title: str = ""
+    pub description: str = ""
+    pub scene: mermaid.Scene = mermaid.Scene {}
+    pub items: Vec<Item> = []
+    pub labels: Vec<Range> = []
+    pub error: str = ""
+    pub line: u64 = 0
+}
+
+fn problem(mut d: Drawing, line: u64, message: str) {
+    if d.line == 0 {
+        d.line = line
+        d.error = "Line $line: $message"
+    }
+}
+
+struct Row {
+    at: Range
+    text: str
+    indent: u64
+}
+
+struct Source {
+    rows: Vec<Row> = []
+    words: Map<str,Range> = Map.new()
+    edges: Vec<Range> = []
+    styles: Vec<Row> = []
+    header: u64 = 0
+}
+
+fn unquote(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2 && ((t.starts_with("\"") && t.ends_with("\"")) || (t.starts_with("`") && t.ends_with("`"))) {
+        return t[1..t.len()-1].clone()
+    }
+    t
+}
+
+fn after(s: str, sep: str) -> str {
+    let i = s.find(sep) ?? { return "" }
+    s[i+sep.len()..s.len()].trim()
+}
+
+fn before(s: str, sep: str) -> str {
+    s[0..s.find(sep) ?? s.len()].trim()
+}
+
+fn part(s: str) -> str { before(s.replace("\t"," "), " ") }
+
+fn index_words(mut a: Source, text: str, at: Range) {
+    let start: u64 = 0
+    for i in 0..=text.len() {
+        if i < text.len() {
+            let c = text.byte(i)
+            if c >= 128 || c == 95 || (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122) { continue }
+        }
+        if i > start {
+            let word = text[start..i].clone()
+            if !a.words.contains(word) { a.words.insert(move word,at) }
+        }
+        start = i+1
+    }
+}
+
+fn tokenize(src: str, mut d: Drawing) -> Source {
+    let a = Source {}
+    let front = false
+    let desc = false
+    let directive = false
+    let start: u64 = 0
+    let line: u64 = 1
+    for raw in src.split("\n") {
+        let at = Range { start, end: start+raw.len(), line }
+        start += raw.len()+1
+        line += 1
+        let t = raw.trim()
+        if t.is_empty() { continue }
+        if t=="---" && a.rows.is_empty() { front = !front
+            continue }
+        if t.starts_with("%%{") { directive = true }
+        if directive || front {
+            d.items.push(Item { at, role: "config", text: t.clone() })
+            if t.contains("}%%") { directive = false }
+            continue
+        }
+        if t.starts_with("%%") { continue }
+        if desc || t.starts_with("accDescr {") {
+            let body = if desc { t.clone() } else { after(t,"{") }
+            if !d.description.is_empty() { d.description.push("\n") }
+            d.description.push(before(body,"}"))
+            desc = !body.contains("}")
+            continue
+        }
+        if t.starts_with("accTitle:") { d.title = after(t,":")
+            continue }
+        if t.starts_with("accDescr:") { d.description = after(t,":")
+            continue }
+        if a.rows.is_empty() {
+            a.header = at.line
+            d.kind = before(part(t),";")
+        }
+        if t.starts_with("click ") || t.starts_with("link ") || t.starts_with("links ") || t.starts_with("href ") {
+            d.items.push(Item { at, role: "link", text: t })
+            continue
+        }
+        let row = Row { at, text: t.clone(), indent: raw.find(t) ?? 0 }
+        if t.starts_with("linkStyle ") { a.styles.push(move row)
+            continue }
+        if t.contains("--") || t.contains("->") || t.contains("==") || t.contains("-.") || t.contains("..") || t.contains("~~") || t.contains("-x") || t.contains("-)") {
+            a.edges.push(at)
+        }
+        index_words(mut a,t,at)
+        a.rows.push(move row)
+        if a.rows.len()>4096 { problem(mut d,at.line,"expected at most 4096 statements")
+            break }
+    }
+    if front || desc || directive { problem(mut d,line-1,"expected closing delimiter") }
+    a
+}
+
+fn location(a: Source, key: str) -> Range {
+    a.words.get(key) ?? (a.words.get(part(key)) ?? a.rows[0].at)
+}
+
+fn edge_at(a: Source, i: u64) -> Range {
+    if a.edges.is_empty() { return a.rows[0].at }
+    a.edges[std.num.min(i,a.edges.len()-1)]
+}
+
+fn normalize(src: str) -> str {
+    let s = src.replace("\"`","\"").replace("`\"","\"").replace("**","")
+    if s.contains("\"*") { s = s.replace("\"*","\"").replace("*\"","\"") }
+    if !s.contains("@{") { return s }
+    let out = ""
+    for line in s.split("\n") {
+        let spec = after(line,"@{")
+        if !spec.contains("shape:") || !spec.contains("}") { out.push(line) }
+        else {
+            let prefix = before(line,"@{")
+            let props = before(spec,"}")
+            let shape = before(after(props,"shape:"),",")
+            let name = unquote(before(after(props,"label:"),","))
+            let label = if name.is_empty() { prefix.trim() } else { name.clone() }
+            let brackets = match shape {
+                "circle" | "sm-circ" | "start" => ("((","))")
+                "dbl-circ" | "stop" | "fr-circ" => ("(((",")))")
+                "diam" | "diamond" | "decision" => ("{","}")
+                "hex" | "hexagon" | "prepare" => ("{{","}}")
+                "rounded" | "event" => ("(",")")
+                "stadium" | "terminal" => ("([","])")
+                "cyl" | "cylinder" | "database" | "db" => ("[(",")]")
+                "subproc" | "subroutine" | "fr-rect" => ("[[","]]")
+                "trap-b" | "trapezoid" => ("[/","\\]")
+                "trap-t" => ("[\\","/]")
+                "lean-r" => ("[/","/]")
+                "lean-l" => ("[\\","\\]")
+                "odd" => (">","]")
+                _ => ("[","]")
+            }
+            let (left,right) = brackets
+            out.push("$prefix$left\"$label\"$right")
+            out.push(after(spec,"}"))
+        }
+        out.push("\n")
+    }
+    out
+}
+
+fn links(mut s: mermaid.Scene, a: Source) {
+    if a.styles.is_empty() { return }
+    let colors: Map<u64,color.Rgba> = Map.new()
+    let base = s.subgraphs.len()+s.nodes.len()
+    for row in a.styles {
+        let ids = part(after(row.text," "))
+        let code = before(after(row.text,"stroke:"),",")
+        if color.parse_hex(code) is .Some(bits) {
+            for id in ids.split(",") {
+                let n = std.num.parse_u64(id) ?? { continue }
+                if n<s.edges.len() { colors.insert(base+n,color.from_rgba_u32(bits)) }
+            }
+        }
+    }
+    for p in mut s.strokes {
+        if colors.lookup(p.group.to_u64()) is .Some(c) { p.color = c }
+    }
+}

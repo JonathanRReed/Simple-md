@@ -1,0 +1,95 @@
+namespace diagram
+
+pub fn draw(bytes: [u8], style: mermaid.Style) -> Drawing {
+    if bytes.len()>262144 { return Drawing { error: "Line 1: expected at most 262144 bytes", line: 1 } }
+    let src = std.text.from_utf8_slice(bytes) ?? { return Drawing { error: "Line 1: expected UTF-8", line: 1 } }
+    render(src,style,mermaid.HeadlessMeasure {})
+}
+
+pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> Drawing {
+    let d = Drawing {}
+    if src.len()>262144 { problem(mut d,1,"expected at most 262144 bytes")
+        return d }
+    let a = tokenize(src,mut d)
+    if a.rows.is_empty() { problem(mut d,1,"expected a diagram header") }
+    if d.line>0 { return d }
+    let st = style.clone()
+    st.limits.max_nodes = 600
+    st.limits.max_edges = 1500
+    let input = normalize(src)
+    let parsed = mermaid.parse_with_limits(input,st.limits) catch {
+        mermaid.Error.UnsupportedDiagram { header,line,.. } => {
+            problem(mut d,line.to_u64(),"unknown diagram $header")
+            return d
+        }
+        mermaid.Error.Syntax { line,message,.. } => {
+            problem(mut d,line.to_u64(),"expected valid ${d.kind}: $message")
+            let n = line.to_u64()
+            if n<=1 { return d }
+            let cut: u64 = 0
+            for row in a.rows { if row.at.line>=n { cut = row.at.start
+                break } }
+            if cut==0 { return d }
+            mermaid.parse_with_limits(src[0..cut],st.limits) ?? { return d }
+        }
+        mermaid.Error.LimitExceeded { kind,limit,line,.. } => {
+            problem(mut d,line.to_u64(),"$kind limit $limit exceeded")
+            return d
+        }
+        mermaid.Error.Empty => { problem(mut d,1,"expected a diagram")
+            return d }
+    }
+    d.scene = mermaid.layout_with(parsed,st,m) ?? { problem(mut d,1,"expected a smaller diagram")
+        return d }
+    if parsed is .Sequence(seq) {
+        for p in seq.participants {
+            d.items.push(Item { role:"node", at:location(a,p.key), id:p.key.clone(), text:p.label.clone() })
+        }
+        let i: u64 = 0
+        for e in seq.events {
+            if e is .Message { from,to,label,.. } {
+                d.items.push(Item { role:"edge", at:edge_at(a,i), id:seq.participants[from.to_u64()].key.clone(), target:seq.participants[to.to_u64()].key.clone(), text:label.clone() })
+                i+=1
+            }
+        }
+    }
+    annotate(mut d,a,st,src)
+    d
+}
+
+fn luminance(c: color.Rgba) -> f32 { c.r*0.2126+c.g*0.7152+c.b*0.0722 }
+
+fn ink(fg: color.Rgba, bg: color.Rgba) -> color.Rgba {
+    let f = luminance(fg)+0.05
+    let b = luminance(bg)+0.05
+    if f>=4.5*b || b>=4.5*f { return fg }
+    if b>0.229 { color.from_rgba_u32(0x000000ff) } else { color.from_rgba_u32(0xffffffff) }
+}
+
+fn annotate(mut d: Drawing,a: Source,st: mermaid.Style,src: str) {
+    let s = std.mem.replace(mut d.scene, mermaid.Scene {})
+    for n in s.nodes {
+        d.items.push(Item { at:location(a,n.key),role:"node",id:n.key.clone(),text:std.text.join(n.lines,"\n") })
+    }
+    for e in s.edges {
+        d.items.push(Item { at:edge_at(a,e.id.index()),role:"edge",id:s.nodes[e.from.index()].key.clone(),target:s.nodes[e.to.index()].key.clone(),text:std.text.join(e.label_lines,"\n") })
+    }
+    let base = s.subgraphs.len()
+    links(mut s,a)
+    for l in mut s.labels {
+        let g = l.group.to_u64()
+        let at = location(a,l.text)
+        let bg = st.surface
+        if l.is_edge_label && g>=base+s.nodes.len() { at = edge_at(a,g-base-s.nodes.len()) }
+        else if g>=base && g<base+s.nodes.len() && s.kind!=mermaid.DiagramKind.Sequence {
+            let node = s.nodes[g-base]
+            at = location(a,node.key)
+            bg = node.style.fill ?? st.node_fill
+        }
+        l.color = ink(l.color,bg)
+        if src[at.start..at.end].contains("**") { l.font.weight = 700 }
+        if src[at.start..at.end].contains("\"*") && l.font.weight!=700 { l.font.italic = true }
+        d.labels.push(at)
+    }
+    d.scene = move s
+}

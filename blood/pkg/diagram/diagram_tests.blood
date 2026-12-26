@@ -1,0 +1,27 @@
+namespace diagram
+
+fn example(src: str) -> Drawing {
+    render(src,mermaid.Style.light(),mermaid.HeadlessMeasure {})
+}
+
+test "diagram.flowchart" {
+    let d = example("flowchart LR\r\naccTitle: Map\r\nA[\"**猫**\"] -->|yes| B\r\nstyle A fill:#000,color:#000\r\nclick A \"https://example.com\"")
+    assert(d.error.is_empty() && d.title=="Map")
+    assert(d.scene.nodes.len()==2 && d.scene.edges.len()==1)
+    assert(d.labels.len()==d.scene.labels.len() && d.labels[0].line==3)
+    assert(d.items[0].role=="link")
+    assert(luminance(d.scene.labels[0].color)>0.5)
+}
+
+test "diagram.sequence" {
+    let d = example("sequenceDiagram\nparticipant A as Alice\nA->>B: Hi\nB-->>A: Hello")
+    assert(d.error.is_empty() && d.items.len()==4)
+    assert(d.items[3].at.line==4 && d.items[3].target=="A")
+}
+
+test "diagram.errors" {
+    assert(example("fishChart\nA").error.contains("fishChart"))
+    assert(example("graph TD\nA --> B\nC[").line>0)
+    let bad: Vec<u8> = [255]
+    assert(draw(bad,mermaid.Style.dark()).line==1)
+}

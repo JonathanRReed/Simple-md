@@ -1,0 +1,11 @@
+namespace probe
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        for path in std.os.args() {
+            let src = std.sys.Fs.read_text(path)?
+            let d = diagram.render(src,mermaid.Style.light(),mermaid.HeadlessMeasure {})
+            std.sys.Stdio.write_out("${d.kind} ${d.error} ${d.scene.labels.len()}\n")?
+        }
+        0
+    }
+}
