@@ -49,3 +49,6 @@ int proof_plain(const char *a,size_t n,const char *b,size_t m,const char *data,s
         close(fd) || rename(x,y)) return -1;
     return 0;
 }
+
+void proof_step(void) { if (getchar() != '.') _exit(44); }
+void proof_signal(void) { if (write(STDOUT_FILENO, ".", 1) != 1) _exit(45); }

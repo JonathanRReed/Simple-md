@@ -1,0 +1,61 @@
+namespace storebench
+
+priv fn race(path: str, rounds: u64) needs { store.Disk, Proof, std.sys.Stdio } fails { store.Problem, text.Refused, std.sys.IoError } {
+    for i in 0..rounds {
+        Proof.step()
+        let .Ok(base) = try store.open(path) else {
+            std.sys.Stdio.write_out("busy\n")?
+            continue
+        }
+        let doc = text.Document.open(std.bytes.of_str("local$i"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        let seen = std.text.from_utf8_slice(base.bytes) catch { _ => fail store.Problem.Encoding }
+        let result = match try store.save(base, shot) {
+            .Ok(_) => "saved"
+            .Err(.Conflict(_)) => "conflict"
+            .Err(.Full) => "full"
+            .Err(.Busy) => "busy"
+            .Err(.ReadOnly) => "readonly"
+            .Err(_) => "failed"
+        }
+        std.sys.Stdio.write_out("$result $seen\n")?
+    }
+}
+
+priv fn interrupt(root: str, op: str) needs { store.Disk, Proof, std.sys.Fs, std.sys.Stdio } fails { store.Problem, text.Refused, std.sys.IoError } {
+    let path = "$root/doc"
+    let dir = "$root/log"
+    if op == "recover" || op == "clear" || op == "inspect" {
+        let logs = store.drafts(dir)?
+        let found = false
+        for log in logs {
+            let .Ok(draft) = try store.recover(log) else { continue }
+            if draft.doc.text().bytes(0, 100) != std.bytes.of_str("base") { draft.close()?; fail .Corrupt }
+            found = true
+            if op == "recover" { Proof.signal(); Proof.done() }
+            if op == "clear" { Proof.signal(); draft.clear_saved()?; Proof.done() }
+            else { draft.close()? }
+        }
+        if !found { fail .Corrupt }
+        return
+    }
+    let doc = text.Document.open(std.bytes.of_str("base"), text.Options {})?
+    defer doc.close()
+    let base = doc.snapshot()
+    defer base.close()
+    let j = store.begin(dir, path, base)?
+    defer j.close()?
+    if op == "burst" {
+        let ch = std.sync.Channel.new<store.Record>(0)
+        defer std.sync.Channel.release(move ch)
+        for i in 4u64..10004 {
+            let edit = doc.replace(i, i, "x")?
+            if ch.try_send(store.record(doc, edit)?) is .Err(_) { fail .Io }
+        }
+    }
+    Proof.signal()
+    if op == "compact" { j.compact(path, base)? }
+    Proof.done()
+}

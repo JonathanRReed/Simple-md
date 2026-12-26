@@ -1,0 +1,62 @@
+namespace storebench
+
+priv fn draw(mut seed: u64, n: u64) -> u64 {
+    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    (seed >> 32) % n
+}
+
+priv fn side(rows: [str], word: str, mut seed: u64) -> str {
+    let at = draw(mut seed, rows.len() + 1)
+    let drop = draw(mut seed, 3)
+    let end = ["\n", "\r", "\r\n", if at == rows.len() { "" } else { "\n" }]
+    let out = if draw(mut seed, 5) == 0 { "﻿" } else { "" }
+    for i in 0u64..rows.len() + 1 {
+        if i == at { out.push(word); out.push(end[draw(mut seed, 4)]) }
+        if i < rows.len() && (i < at || i >= at + drop) { out.push(rows[i]) }
+    }
+    out
+}
+
+priv fn once(s: str, c: u8) -> bool {
+    let b = std.bytes.of_str(s)
+    let n: u64 = 0
+    for i in 0..b.len() {
+        if b[i] != c { continue }
+        if i > 0 && b[i - 1] != '\r' && b[i - 1] != '\n' && !(i == 3 && s.starts_with("﻿")) { return false }
+        n += 1
+    }
+    n == 1
+}
+
+priv fn random_merges() needs { std.sys.Stdio } fails { std.sys.IoError, store.Problem } {
+    let seed: u64 = 220705
+    let pool = ["a\n", "b\r", "c\r\n", "d\n", "\n", "🐱\n", "é\r\n"]
+    let clean: u64 = 0
+    for i in 0u64..250_000 {
+        let rows: Vec<str> = []
+        let base = ""
+        for _ in 0u64..draw(mut seed, 10) {
+            let row = pool[draw(mut seed, pool.len())]
+            rows.push(row.clone())
+            base.push(row)
+        }
+        let a = side(rows, "X", mut seed)
+        let b = side(rows, "Y", mut seed)
+        if store.merge(base, a, a) != .Clean(a.clone()) || store.merge(base, base, b) != .Clean(b.clone()) ||
+            store.merge(base, a, base) != .Clean(a.clone()) { fail .Corrupt }
+        let swapped = store.merge(base, b, a)
+        match store.merge(base, a, b) {
+            .Clean(value) => {
+                if swapped != .Clean(value.clone()) || !once(value, 'X') || !once(value, 'Y') {
+                    std.sys.Stdio.write_out("failed $i [$base] [$a] [$b] [$value]\n")?
+                    fail .Corrupt
+                }
+                clean += 1
+            }
+            .Conflict { regions, .. } => {
+                if swapped != (.Conflict { base: base.clone(), local: b.clone(), disk: a.clone(), regions }) { fail .Corrupt }
+            }
+        }
+    }
+    std.sys.Stdio.write_out("250000 merges, $clean clean\n")?
+}

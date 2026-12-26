@@ -8,7 +8,7 @@ pub shareable extern service Native {
     fn nonce() -> u64 = "smd_nonce"
     fn create(path: [u8]) -> i32 = "smd_create"
     fn write(fd: i32, data: [u8]) -> i32 = "smd_write"
-    fn metadata(fd: i32, path: [u8], id: Identity) -> i32 = "smd_metadata"
+    fn metadata(fd: i32, path: [u8], id: Identity, mut names: [u8]) -> i32 = "smd_metadata"
     fn flush(fd: i32) -> i32 = "smd_flush"
     fn publish(a: [u8], b: [u8], op: i32) -> i32 = "smd_publish"
     fn remove(path: [u8]) -> i32 = "smd_remove"
@@ -56,8 +56,27 @@ pub layer Mac: Disk needs { Native } {
     fn nonce() -> u64 { Native.nonce() }
     fn create(path: str) -> i32 fails { Problem } { checked(Native.create(std.bytes.of_str(path)))? }
     fn write(fd: i32, data: [u8]) fails { Problem } { let _ = checked(Native.write(fd, data))? }
-    fn metadata(fd: i32, file: File) fails { Problem } {
-        let _ = checked(Native.metadata(fd, std.bytes.of_str(file.resolved), file.id))?
+    fn metadata(fd: i32, file: File) -> Notice fails { Problem } {
+        let names = Vec.filled<u8>(65536, 0)
+        let flags = checked(Native.metadata(fd, std.bytes.of_str(file.resolved), file.id, mut names))?
+        let lost: Vec<str> = []
+        let i: u64 = 0
+        while i < names.len() && names[i] != 0 {
+            let start = i
+            while i < names.len() && names[i] != 0 { i += 1 }
+            let key = std.text.from_utf8_slice(names[start..i]) catch { std.Malformed => "<invalid UTF-8>" }
+            lost.push(key)
+            i += 1
+        }
+        Notice {
+            owner_lost: (flags & 1) != 0
+            group_lost: (flags & 2) != 0
+            mode_changed: (flags & 4) != 0
+            acl_lost: (flags & 8) != 0
+            birth_time_lost: (flags & 16) != 0
+            attributes_unknown: (flags & 32) != 0
+            lost_attributes: move lost
+        }
     }
     fn flush(fd: i32) fails { Problem } { let _ = checked(Native.flush(fd))? }
     fn close(fd: i32) fails { Problem } { let _ = checked(Native.finish(fd))? }

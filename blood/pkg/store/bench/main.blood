@@ -1,6 +1,8 @@
 namespace storebench
 
 priv extern service Proof {
+    fn step() = "proof_step"
+    fn signal() = "proof_signal"
     fn run() -> i32 = "proof_run"
     fn ack() = "proof_ack"
     fn done() = "proof_done"
@@ -54,6 +56,9 @@ priv fn kill_one() needs { store.Disk, Proof, std.sys.Fs, std.sys.Env } fails { 
 pub fn main() fails { store.Problem, text.Refused, std.sys.IoError } {
     provide { std.sys.Host, store.Native, store.Mac, Proof, std.tasks.PoolTasks } {
         let args = std.os.args()
+        if args[0] == "merge" { random_merges()?; return }
+        if args[0] == "race" { race(args[1], std.num.parse_u64(args[2]) ?? 0)?; return }
+        if args.len() == 2 { interrupt(args[1], args[0])?; return }
         let count = std.num.parse_u64(args[0]) ?? 0
         if count == 0 { measure()?; return }
         for i in 0..count {

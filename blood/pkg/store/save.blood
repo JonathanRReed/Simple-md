@@ -3,9 +3,16 @@ namespace store
 @derive(Copy)
 pub enum Publish { Swap, Exclusive, Link }
 
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub struct Notice {
     pub other_links: u64 = 0
+    pub owner_lost: bool = false
+    pub group_lost: bool = false
+    pub mode_changed: bool = false
+    pub acl_lost: bool = false
+    pub birth_time_lost: bool = false
+    pub attributes_unknown: bool = false
+    pub lost_attributes: Vec<str> = []
 }
 
 priv fn folder(path: str) -> str {
@@ -23,13 +30,14 @@ priv fn encoded(shot: text.Snapshot) -> Vec<u8> fails { Problem } {
     bytes
 }
 
-priv fn stage(tmp: str, data: [u8], base: Option<view File>) needs { Disk } fails { Problem } {
+priv fn stage(tmp: str, data: [u8], base: Option<view File>) -> Notice needs { Disk } fails { Problem } {
     let fd = Disk.create(tmp)?
     errdefer { let _ = try Disk.remove(tmp) }
     defer Disk.close(fd)?
     Disk.write(fd, data)?
-    if base is .Some(file) { Disk.metadata(fd, file)? }
+    let notice = if base is .Some(file) { Disk.metadata(fd, file)? } else { Notice {} }
     Disk.flush(fd)?
+    notice
 }
 
 /// New documents and conflict copies share the same exclusive publication path.
@@ -37,7 +45,7 @@ pub fn create(path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
     let dir = folder(path)
     let tmp = "$dir/.simplemd-${Disk.nonce()}"
     let data = encoded(shot)?
-    stage(tmp, data, .None)?
+    let _ = stage(tmp, data, .None)?
     errdefer { let _ = try Disk.remove(tmp) }
     Disk.publish(tmp, path, .Exclusive) catch {
         Problem.Unsupported => {
@@ -73,7 +81,7 @@ pub fn save(base: File, shot: text.Snapshot) -> Notice needs { Disk } fails { Pr
     let dir = folder(base.resolved)
     let tmp = "$dir/simplemd-conflict-${Disk.nonce()}"
     let data = encoded(shot)?
-    stage(tmp, data, .Some(base))?
+    let notice = stage(tmp, data, .Some(base))?
     let staged = Disk.read(tmp, false, LIMIT)?
     if staged.bytes != data || staged.id.links != 1 { fail .Conflict(tmp) }
     let current = open(base.path)?
@@ -95,5 +103,6 @@ pub fn save(base: File, shot: text.Snapshot) -> Notice needs { Disk } fails { Pr
         !matches(tmp, base.bytes, base.id) || (try Disk.remove(tmp)) is .Err(_) {
         rollback(tmp, base.resolved, data, staged.id)?
     }
-    Notice { other_links: base.id.links.saturating_sub(1) }
+    notice.other_links = base.id.links.saturating_sub(1)
+    notice
 }

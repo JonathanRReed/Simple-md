@@ -47,7 +47,15 @@ priv layer Sim(m: Shared<std.sync.Mutex<Medium>>): Disk {
             s.temp.push_bytes(data)
         }
     }
-    fn metadata(_fd: i32, _file: File) fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)? } }
+    fn metadata(_fd: i32, _file: File) -> Notice fails { Problem } {
+        Shared.with_mutex(m) { mut s =>
+            tick(mut s) catch {
+                Problem.Io => return Notice { lost_attributes: ["com.apple.metadata:_kMDItemUserTags"] }
+                _ => ?
+            }
+            Notice {}
+        }
+    }
     fn flush(_fd: i32) fails { Problem } {
         Shared.with_mutex(m) { mut s => tick(mut s)?; s.flushed = s.temp.clone() }
     }
@@ -179,4 +187,18 @@ test "a failed flush stops the stream even if typing continues" {
         let next = d.replace(2, 2, "c")?
         assert (try j.append([record(d, next)?])) is .Err(.Sequence)
     }
+}
+
+test "a metadata warning still publishes the new text" {
+    let d = text.Document.open([98], text.Options {})?
+    defer d.close()
+    let shot = d.snapshot()
+    defer shot.close()
+    let m = Shared.new_mutex(Medium { at: 3, fault: 0 })
+    defer Shared.release_mutex(move m)
+    provide { Sim(m) } {
+        let notice = save(simulated([97], 1), shot)?
+        assert notice == Notice { lost_attributes: ["com.apple.metadata:_kMDItemUserTags"] }
+    }
+    Shared.with_mutex(m) { mut s => assert s.target == [98] }
 }

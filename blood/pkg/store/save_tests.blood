@@ -152,3 +152,19 @@ test "maximum component, oversized sparse file, alias retarget, deletion and per
         assert (try save(open("$root/a/note")?, shot)) is .Err(.ReadOnly)
     }
 }
+
+test "staging must not grant an inherited ACL to a private note" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-inherit")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note"
+        run("chmod", ["+a", "everyone allow read,file_inherit", root.clone()])?
+        let doc = text.Document.open([97], text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        create(path, shot)?
+        run("sh", ["-ec", "! ls -le \"$1\" | grep -q 'everyone allow read'", "test", path])?
+    }
+}

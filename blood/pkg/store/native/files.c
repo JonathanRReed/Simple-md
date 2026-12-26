@@ -78,7 +78,8 @@ int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, siz
 }
 int smd_close(int fd) { return close(fd) ? error() : 0; }
 
-#include <copyfile.h>
+#include <sys/acl.h>
+#include <sys/xattr.h>
 #include <sys/attr.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -93,7 +94,19 @@ int smd_create(const char *s, size_t n) {
     char p[PATH_MAX];
     if (!path(p,s,n)) return -8;
     int fd = open(p,O_CREAT|O_EXCL|O_CLOEXEC|O_WRONLY|O_NOFOLLOW|O_EXLOCK|O_NONBLOCK,0600);
-    return fd < 0 ? error() : fd;
+    if (fd < 0) return error();
+    // A parent ACL can grant access even with mode 0600. Strip it before the first byte.
+    acl_t inherited = acl_get_fd(fd);
+    if (inherited) {
+        acl_free(inherited);
+        acl_t empty = acl_init(0);
+        int rc = !empty || acl_set_fd(fd,empty);
+        if (empty) acl_free(empty);
+        if (rc) { close(fd); unlink(p); return -2; }
+    } else if (errno != ENOENT && errno != ENOTSUP) {
+        int e = error(); close(fd); unlink(p); return e;
+    }
+    return fd;
 }
 int smd_write(int fd, const char *data, size_t len) {
     while (len) {
@@ -105,19 +118,57 @@ int smd_write(int fd, const char *data, size_t len) {
     return 0;
 }
 int smd_flush(int fd) { return fcntl(fd,F_FULLFSYNC) ? error() : 0; }
-int smd_metadata(int fd, const char *s, size_t n, const Identity *expected) {
+enum { OWNER=1, GROUP=2, MODE=4, ACL=8, BIRTH=16, ATTR_LIST=32 };
+
+// Compact failed names into the front of the list, keeping the trailing NULs.
+static int attributes(int src, int dst, char *names, size_t cap) {
+    ssize_t len = flistxattr(src,names,cap,0);
+    size_t used = 0;
+    if (len < 0 || (size_t)len > cap) { names[0] = 0; return ATTR_LIST; }
+    for (size_t i=0; i<(size_t)len;) {
+        char *key = names+i;
+        size_t n = strnlen(key,len-i)+1;
+        if (n > (size_t)len-i) { names[used] = 0; return ATTR_LIST; }
+        ssize_t size = fgetxattr(src,key,NULL,0,0,0);
+        void *data = size >= 0 && size <= 64*1024*1024 ? malloc(size ? size : 1) : NULL;
+        if (!data || fgetxattr(src,key,data,size,0,0) != size || fsetxattr(dst,key,data,size,0,0)) {
+            memmove(names+used,key,n);
+            used += n;
+        }
+        free(data);
+        i += n;
+    }
+    if (used < cap) names[used] = 0;
+    return 0;
+}
+
+int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char *names, size_t cap) {
     char p[PATH_MAX];
-    struct stat st;
-    if (!path(p,s,n)) return -8;
+    struct stat st, dest;
+    if (!path(p,s,n) || !cap) return -8;
     int src = open(p,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC|O_NOCTTY);
     if (src < 0) return error();
-    int rc = 0;
+    int rc = -6;
+    if (fstat(src,&st) || !S_ISREG(st.st_mode) || !same(*expected,identity(st))) goto done;
+    rc = attributes(src,fd,names,cap);
     struct attrlist attrs = {.bitmapcount=ATTR_BIT_MAP_COUNT, .commonattr=ATTR_CMN_CRTIME};
-    if (fstat(src,&st) || !S_ISREG(st.st_mode) || !same(*expected,identity(st))) rc = -6;
-    else if (fchown(fd,st.st_uid,st.st_gid) || fchmod(fd,st.st_mode & 0777) ||
-             fcopyfile(src,fd,NULL,COPYFILE_XATTR|COPYFILE_ACL) ||
-             fsetattrlist(fd,&attrs,&st.st_birthtimespec,sizeof st.st_birthtimespec,0)) rc = error();
-    close(src);
+    if (fsetattrlist(fd,&attrs,&st.st_birthtimespec,sizeof st.st_birthtimespec,0)) rc |= BIRTH;
+    if (fstat(fd,&dest)) { rc = error(); goto done; }
+    if (dest.st_uid != st.st_uid && fchown(fd,st.st_uid,-1)) rc |= OWNER;
+    if (dest.st_gid != st.st_gid && fchown(fd,-1,st.st_gid)) rc |= GROUP;
+    // Losing a deny entry or changing the group can make the original mode unsafe.
+    acl_t acl = acl_get_fd(src);
+    if (acl) {
+        if ((rc & (OWNER|GROUP)) || acl_set_fd(fd,acl)) rc |= ACL;
+        acl_free(acl);
+    } else if (errno != ENOENT) rc |= ACL;
+    mode_t mode = (rc & (OWNER|GROUP|ACL)) ? 0600 : (st.st_mode & 0777);
+    if (mode != (dest.st_mode & 0777) && fchmod(fd,mode)) rc |= MODE;
+    if (fstat(fd,&dest)) { rc = error(); goto done; }
+    if (dest.st_mode & 07777 & ~mode) { rc = -2; goto done; }
+    if ((dest.st_mode & 07777) != (st.st_mode & 07777)) rc |= MODE;
+done:
+    if (close(src) && rc >= 0) return error();
     return rc;
 }
 int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
