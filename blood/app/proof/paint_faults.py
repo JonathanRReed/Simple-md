@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 allocations = {"list":"realloc(list,", "history":"realloc(old->items,", "pixels":"realloc(pixels,",
-               "scratch":"realloc(work,", "glyphs":"calloc(letters.capacity,"}
+               "reference":"calloc(1,size)", "scratch":"realloc(work,", "glyphs":"calloc(letters.capacity,"}
 
 
 def install(stage):

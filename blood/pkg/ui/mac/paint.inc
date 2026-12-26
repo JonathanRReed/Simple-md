@@ -188,7 +188,10 @@ static void repaint(uint8_t *dst,size_t stride,Painted *old,Painted next,int *st
 complete:
     if (getenv("SMD_CHECK_PAINT")) {
         uint8_t *ref=calloc(1,size);
-        if (!ref) abort();
+        if (!ref) {
+            fprintf(stderr,"paint check skipped: no comparison buffer\n");
+            goto remember;
+        }
         sm_paint(ref,size,stride,next.w,0,next.items,next.count,masks,next_photo,area);
         for (int y=0;y<next.h;y++) if (memcmp(ref+y*stride,dst+((y+origin)%next.h)*stride,next.w*4)) {
             fprintf(stderr,"paint mismatch row %d dy %d area %zu\n",y,d.dy,area);
@@ -199,6 +202,7 @@ complete:
         }
         free(ref);
     }
+remember:
     PaintItem *saved=realloc(old->items,next.count*sizeof(*saved));
     if (next.count && !saved) {
         free(old->items);
