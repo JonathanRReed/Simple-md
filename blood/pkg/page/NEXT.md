@@ -193,3 +193,33 @@ python3 -B app/proof/html_export.py "$bin"
   through `--colors 3`, `--reading-size N` and `--github-style`.
 * In Source, choose Fold or Unfold with the caret in a heading section.
   A selection or edit expands folds. Try composition and VoiceOver by hand.
+
+## Split, Zen, tables and nearby files
+
+Use the release executable and a private TMPDIR. Run these from blood
+through mac-slot. Each command gets its own inactive window guard.
+
+```sh
+for proof in right zen long-table nearby drop
+do
+  tools/when-free "app/proof/$proof" "$bin" || exit 1
+done
+```
+
+* A local link in the right reader opens in a separate read-only tab.
+  Following an anchor stays on the right. The copy proof checks the
+  private clipboard. It records a web address without opening it.
+* Zen hides the strip containing the standard close button. This relies
+  on the AppKit view hierarchy on macOS 27.4. A missing strip or one
+  taller than 160 points falls back to hiding just the title and footer.
+  Check a real tab group and full screen before shipping.
+* Sorting temporarily joins table slices and restores them before edits
+  or another sort. Multi-block tables above 512 KiB or an estimated
+  8,192 cells remain sliced. The estimate allows 33 rows per slice.
+* Open Quickly starts with tabs and recent files. Typing starts a folder
+  walk only for a directly opened document. It skips links, dot entries,
+  node_modules and .app folders. It stops at depth six or 20,000 entries
+  and shows up to 200 matches. No Git ignore rules or Spotlight results.
+* Native app.m has 711 lines, picker.inc has 88, and the shared Metal
+  renderer grew by 22. Test code adds 15 lines in walk.inc, 24 in
+  resources.inc and 57 in metal_cost.m.
