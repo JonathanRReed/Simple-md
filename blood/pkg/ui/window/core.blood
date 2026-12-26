@@ -70,7 +70,7 @@ pub fn button_from_mods(bits: u32) -> ui.Button {
 priv fn input_meta_from_host(ev: HostEvent, now_ns: u64) -> InputMeta {
     let time_ns = if ev.t_ns != 0u64 { ev.t_ns } else { now_ns }
     if ev.kind == EV_DOWN || ev.kind == EV_UP {
-        InputMeta { button: button_from_mods(ev.mods), mods: mac_mods(ev.mods), time_ns }
+        InputMeta { clicks: ev.mods >> 18u32, button: button_from_mods(ev.mods), mods: mac_mods(ev.mods), time_ns }
     } else if ev.kind == EV_MOVE || ev.kind == EV_SCROLL {
         InputMeta { mods: mac_mods(ev.mods), time_ns }
     } else if ev.kind == EV_KEY {

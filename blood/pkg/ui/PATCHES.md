@@ -22,3 +22,6 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
   a temporary copy for tests that compare backends. Batch 0 builds menus
   against local dependencies and compares its image at 2x. The other
   batches split native compiler work to limit memory.
+* Mac pointer events. Route right, Control-left and middle presses over
+  Metal to the existing button decoder. Carry AppKit click counts in
+  bits 18 to 31 and keep the scene tracker for hosts that send zero.
