@@ -97,7 +97,14 @@ pub fn Desk.pane_of(d: Desk, id: u64, host: u64) -> Option<u64> {
 pub fn Desk.open_file(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     for i in 0..d.panes.len() {
         if d.panes[i].path == path && d.panes[i].ready {
-            d.panes[i].editor.authorized = true
+            if !d.panes[i].editor.authorized {
+                d.panes[i].editor.authorized = true
+                d.panes[i].toast = ""
+                d.panes[i].toast_until = 0
+                d.panes[i].hover = ""
+                if d.panes[i].editor.status == "Read only. Use Open to edit this file." { d.panes[i].editor.status = "" }
+                d.panes[i].dirty = true
+            }
             Mac.front(d.panes[i].host)
             return
         }
