@@ -90,6 +90,7 @@ pub struct Piece {
 }
 
 pub struct Shown {
+    join_table: bool = false
     pub text: std.bytes.Bytes
     pub looks: Vec<Look>
     pub map: Vec<Stretch>

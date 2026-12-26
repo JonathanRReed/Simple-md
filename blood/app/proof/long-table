@@ -1,0 +1,40 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home"
+printf '| Name | Count |\n| --- | ---: |\n' >"$tmp/expected"
+asc='Name|Count'
+desc='Name|Count'
+for i in $(seq 1 150); do
+    n=$((151-i))
+    printf '| Item%s | %s |\n' "$n" "$n" >>"$tmp/expected"
+    asc="$asc;Item$i|$i"
+    desc="$desc;Item$n|$n"
+done
+cp "$tmp/expected" "$tmp/note.md"
+cat > "$tmp/steps" <<STEPS
+open $tmp/note.md
+at Item150
+at-column 1
+click
+at Item1
+menu 86
+table-board $asc
+menu 85
+choices Name|Count
+key 63233 0
+key 13 0
+at Item150
+menu 86
+table-board $desc
+at-column 1
+click
+at Item150
+menu 86
+table-board $desc
+cmd q
+quit?
+STEPS
+"$1" --window-drive "$tmp/steps"
+cmp "$tmp/expected" "$tmp/note.md"

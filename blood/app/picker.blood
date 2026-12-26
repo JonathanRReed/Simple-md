@@ -205,6 +205,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         d.panes[k].dismiss_picker()
         if picker.kind == SORT_TABLE {
             d.panes[k].page.cycle(page.Column { at: item.at, index: picker.rows[picker.selected] })
+            if d.panes[k].find.open && !d.panes[k].split.focused { d.panes[k].look_for() }
         } else if picker.kind == TASKS {
             let i = paper_of(papers,d.panes[k].id) ?? { return }
             d.panes[k].glide = .None

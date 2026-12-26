@@ -48,3 +48,38 @@ test "TSV includes rows below the loaded slices" {
         assert p.table_tsv(tree,doc.text()) == want
     }
 }
+
+test "sort the complete table across slices and restore its index" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "| Name | Count |\n| --- | ---: |\n"
+        let asc = "Name\tCount"
+        let desc = asc.clone()
+        for i in 0..250u64 {
+            let k = 249-i
+            raw.push("| Row $k | $k |\n")
+            asc.push("\nRow $i\t$i")
+            desc.push("\nRow $k\t$k")
+        }
+        raw.push("\nAfter the table.\n")
+        let doc = text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        defer p.forget_all()
+        let n = p.index.count
+        assert n>3
+        for i in 0..4u64 {
+            while !p.settle(tree,doc.text()) {}
+            let choice = p.table_choice() ?? { assert false; return }
+            assert choice.labels.len()==2
+            assert p.table_tsv(tree,doc.text())==if i==1 { asc } else { desc }
+            assert p.index.bytes==raw.len()
+            if i==3 { assert p.index.count==n; break }
+            p.cycle(Column { at:choice.at,index:1 })
+        }
+        assert doc.text().bytes(0,doc.text().len())==std.bytes.of_str(raw)
+    }
+}

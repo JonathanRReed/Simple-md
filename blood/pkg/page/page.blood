@@ -40,6 +40,7 @@ pub struct Page {
     pub first: u64
     pub into: f32
     priv sideways: Vec<Sideways>
+    priv table_slices: Vec<Entry> = []
     priv tables: Tables
     priv maths: Maths
     priv numbers: Numbers
@@ -166,6 +167,9 @@ fn Page.lay(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Bl
     let a = p.around(tree, now, f)
     let from = p.source_of(f.from)
     let shown = p.read(tree, now, f, a.me.leaf)
+    if a.me.leaf.kind==markdown.TABLE && f.from==a.me.leaf.from && f.entry.flags & COUNTS!=0 {
+        shown.join_table = p.table_end(f,a.me.leaf.value)>f.i+1
+    }
     let knows = signature(a)
     p.made += 1
     let laid = lay_block(shown, a, p.facts, p.room, p.theme, mut p.tables, mut p.maths)

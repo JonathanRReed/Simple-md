@@ -417,7 +417,10 @@ fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed)
                 p.page.copied(.Some(at))
                 p.copied_until = ui.WindowHost.now_ns() + SECOND * 3 / 2
             }
-            .Sort { col } => p.page.cycle(col)
+            .Sort { col } => {
+                p.page.cycle(col)
+                if p.find.open { p.look_for() }
+            }
             .Wrap { at } => p.page.wrap(at)
             .Fold { at } => p.page.fold(papers[i].syntax(), now, at)
             .Back { at } => p.page.go(papers[i].syntax(), now, at, 60.0)

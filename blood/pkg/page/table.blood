@@ -9,9 +9,54 @@ pub fn Page.cycle(mut p: Page, col: Column) needs { Shaper } {
     if p.room.order is .Some(old) && old.at == col.at && old.index == col.index {
         next = if old.descending { .None } else { .Some(Column { descending: true, ..col }) }
     }
-    p.room.order = next
+    let columns: u32 = 0
+    for b in p.blocks {
+        if b.from==col.at && b.around.me.leaf.kind==markdown.TABLE { columns = b.around.me.leaf.value; break }
+    }
     p.picked = .None
     p.forget_all()
+    p.restore_table()
+    if next is .Some(_) && columns>0 {
+        let first = p.index.holding(col.at)
+        let end = p.table_end(first,columns)
+        if end>first.i+1 {
+            let joined = first.entry
+            for i in first.i..end {
+                let e = p.index.at(i).entry
+                p.table_slices.push(e)
+                if i!=first.i { joined.len+=e.len; joined.height+=e.height }
+            }
+            p.index.replace(first.i,end,[joined])
+        }
+    }
+    p.room.order = next
+}
+
+// Sorting needs all of the cells at once. Leave very large tables in
+// slices. A slice has at most TABLE_LINES plus one row.
+fn Page.table_end(p: Page,first: Found,columns: u32) -> u64 {
+    let stop = first.i+1
+    let bytes = first.entry.len
+    while stop<p.index.count {
+        let f = p.index.at(stop)
+        if f.from>=p.len || f.entry.kind.to_u32()!=markdown.TABLE || f.entry.flags & COUNTS!=0 { break }
+        bytes+=f.entry.len
+        stop+=1
+        if bytes>524288 || (stop-first.i)*(TABLE_LINES+1)*columns.to_u64()>8192 { return first.i+1 }
+    }
+    stop
+}
+
+// A sort starts at a visible header, so preceding entries keep their
+// indices. Put the slices back before editing or sorting another table.
+fn Page.restore_table(mut p: Page) {
+    if p.table_slices.is_empty() { return }
+    let col = p.room.order ?? { return }
+    let i = p.index.holding(col.at).i
+    let from = p.index.at(p.first).from
+    let slices = std.mem.take(mut p.table_slices)
+    p.index.replace(i,i+1,slices)
+    p.first = p.index.holding(from).i
 }
 
 priv struct Key { row: u64, words: str, number: Option<f64> }
@@ -58,7 +103,7 @@ pub fn Page.table_choice(p: Page) -> Option<TableChoice> {
         for piece in b.laid.shown.pieces {
             if piece.part is .Table { columns, cells, first, last } {
                 let labels: Vec<str> = []
-                if first && last && cells.len() >= columns.to_u64()*3 {
+                if first && (last || b.laid.shown.join_table) && cells.len() >= columns.to_u64()*3 {
                     for j in 0..columns.to_u64() {
                         let cell = cells[j]
                         let title = b.laid.shown.plain(cell.from,cell.to)
