@@ -1,0 +1,77 @@
+namespace store
+
+// Values are revisions. 1 is the durable base, 2 the local edit, 3 the outside writer.
+@derive(Eq, Ord, Hash, Copy)
+priv struct State {
+    phase: u8 = 0
+    file: u8 = 1
+    sibling: u8 = 0
+    log: u8 = 1
+    durable: u8 = 1
+    acknowledged: u8 = 1
+    outside: bool = false
+}
+
+@derive(Eq, Ord, Hash, Copy)
+priv enum Action { Advance, Write, Kill, Power }
+
+@derive(Copy)
+priv struct Model { save: bool }
+
+impl verify.Model<State, Action> for Model {
+    fn init(_m: Self, mut out: Vec<State>) { out.push(State {}) }
+    fn actions(m: Self, s: State, mut out: Vec<Action>) {
+        if s.phase >= 12 { return }
+        out.push(.Kill)
+        out.push(.Power)
+        if m.save && !s.outside { out.push(.Write) }
+        out.push(.Advance)
+    }
+    fn step(m: Self, before: State, a: Action) -> Option<State> {
+        let s = before
+        match a {
+            .Kill => { s.phase = 12 }
+            .Power => {
+                s.phase = 12
+                s.log = s.durable
+                if s.sibling == 2 && s.acknowledged == 1 { s.sibling = 0 }
+            }
+            .Write => { s.file = 3; s.outside = true }
+            .Advance => {
+                match s.phase {
+                    0 => {} // partial append, invisible to replay
+                    1 => { s.log = 2 }
+                    2 => { s.durable = s.log }
+                    3 => { s.acknowledged = 2 }
+                    4 => { s.sibling = 2 }
+                    5 => {} // flush sibling
+                    6 => { if s.file != 1 { s.phase = 11 } }
+                    7 => { s.sibling = s.file; s.file = 2 }
+                    8 => { if s.sibling == 3 { s.sibling = s.file; s.file = 3 } }
+                    9 => {} // sync directory
+                    10 => { if s.sibling == 1 { s.sibling = 0 } }
+                    _ => {}
+                }
+                s.phase += 1
+                if !m.save && s.phase == 4 { s.phase = 12 }
+            }
+        }
+        .Some(s)
+    }
+    fn check(_m: Self, s: State, mut broken: Vec<verify.FailureId>) {
+        if s.acknowledged == 2 && s.log != 2 && s.file != 2 && s.sibling != 2 {
+            broken.push(verify.FailureId.invariant("local", verify.FailureKind.Custom("lost")))
+        }
+        if s.outside && s.file != 3 && s.sibling != 3 {
+            broken.push(verify.FailureId.invariant("outside", verify.FailureKind.Custom("lost")))
+        }
+    }
+}
+
+test "verify save with a competing writer" {
+    let _ = verify.spec<Model, State, Action>(Model { save: true }).explore(.{ name: "save", deadlock: false })
+}
+
+test "verify recovery across append, flush and acknowledgement" {
+    let _ = verify.spec<Model, State, Action>(Model { save: false }).explore(.{ name: "log", deadlock: false })
+}

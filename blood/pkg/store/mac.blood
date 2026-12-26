@@ -1,0 +1,80 @@
+namespace store
+
+pub shareable extern service Native {
+    fn locate(fd: i32, mut target: [u8]) -> i32 = "smd_locate"
+    fn secure(dir: [u8]) -> i32 = "smd_private"
+    fn claim(path: [u8]) -> i32 = "smd_claim"
+    fn nonce() -> u64 = "smd_nonce"
+    fn create(path: [u8]) -> i32 = "smd_create"
+    fn write(fd: i32, data: [u8]) -> i32 = "smd_write"
+    fn metadata(fd: i32, path: [u8], id: Identity) -> i32 = "smd_metadata"
+    fn flush(fd: i32) -> i32 = "smd_flush"
+    fn publish(a: [u8], b: [u8], op: i32) -> i32 = "smd_publish"
+    fn remove(path: [u8]) -> i32 = "smd_remove"
+    fn sync(dir: [u8]) -> i32 = "smd_sync"
+    fn reader(path: [u8], follow: i32, mut id: Identity, mut target: [u8]) -> i32 = "smd_reader"
+    fn load(fd: i32, path: [u8], id: Identity, mut out: [u8]) -> i32 = "smd_load"
+    fn finish(fd: i32) -> i32 = "smd_close"
+}
+
+priv fn checked(n: i32) -> i32 fails { Problem } {
+    if n >= 0 { return n }
+    match -n {
+        1 => fail .Missing
+        2 => fail .ReadOnly
+        3 => fail .Full
+        4 => fail .Occupied
+        5 => fail .Unsupported
+        6 => fail .Busy
+        7 => fail .NotRegular
+        8 => fail .InvalidPath
+        _ => fail .Io
+    }
+}
+
+pub layer Mac: Disk needs { Native } {
+    fn track(file: File) -> i32 fails { Problem } {
+        let id = Identity {}
+        let target = Vec.filled<u8>(1024, 0)
+        let fd = checked(Native.reader(std.bytes.of_str(file.path), 1, mut id, mut target))?
+        if id != file.id { let _ = Native.finish(fd); fail .Busy }
+        fd
+    }
+    fn locate(fd: i32) -> str fails { Problem } {
+        let target = Vec.filled<u8>(1024, 0)
+        let _ = checked(Native.locate(fd, mut target))?
+        let n: u64 = 0
+        while n < target.len() && target[n] != 0 { n += 1 }
+        std.text.from_utf8_slice(target[0..n]) catch { _ => fail .InvalidPath }
+    }
+    fn secure(dir: str) fails { Problem } { let _ = checked(Native.secure(std.bytes.of_str(dir)))? }
+    fn claim(path: str) -> i32 fails { Problem } { checked(Native.claim(std.bytes.of_str(path)))? }
+    fn nonce() -> u64 { Native.nonce() }
+    fn create(path: str) -> i32 fails { Problem } { checked(Native.create(std.bytes.of_str(path)))? }
+    fn write(fd: i32, data: [u8]) fails { Problem } { let _ = checked(Native.write(fd, data))? }
+    fn metadata(fd: i32, file: File) fails { Problem } {
+        let _ = checked(Native.metadata(fd, std.bytes.of_str(file.resolved), file.id))?
+    }
+    fn flush(fd: i32) fails { Problem } { let _ = checked(Native.flush(fd))? }
+    fn close(fd: i32) fails { Problem } { let _ = checked(Native.finish(fd))? }
+    fn publish(a: str, b: str, operation: Publish) fails { Problem } {
+        let op: i32 = match operation { .Swap => 1, .Exclusive => 0, .Link => 2 }
+        let _ = checked(Native.publish(std.bytes.of_str(a), std.bytes.of_str(b), op))?
+    }
+    fn remove(path: str) fails { Problem } { let _ = checked(Native.remove(std.bytes.of_str(path)))? }
+    fn sync(dir: str) fails { Problem } { let _ = checked(Native.sync(std.bytes.of_str(dir)))? }
+    fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } {
+        let name = std.bytes.of_str(path)
+        let target = Vec.filled<u8>(1024, 0)
+        let id = Identity {}
+        let fd = checked(Native.reader(name, if follow { 1 } else { 0 }, mut id, mut target))?
+        defer { let _ = Native.finish(fd) }
+        if id.size > limit { fail .TooLarge }
+        let data = Vec.filled<u8>(id.size, 0)
+        let _ = checked(Native.load(fd, name, id, mut data))?
+        let n: u64 = 0
+        while n < target.len() && target[n] != 0 { n += 1 }
+        let resolved = std.text.from_utf8_slice(target[0..n]) catch { _ => fail .InvalidPath }
+        File { path: path.clone(), resolved, id, bytes: move data }
+    }
+}

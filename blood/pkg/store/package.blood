@@ -1,0 +1,11 @@
+Package {
+    name: "store"
+    caps: []
+    test_caps: [.Fs, .Stdio, .Env, .Process, .Clock, .Scheduler]
+    deps: [Dep { name: "text", source: .Path { path: "../text" } }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+    ffi: Ffi {
+        symbols: ["smd_*"]
+        macos: Link { c_sources: ["native/files.c"] }
+    }
+}

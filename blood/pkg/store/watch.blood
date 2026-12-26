@@ -1,0 +1,71 @@
+namespace store
+
+@derive(Eq, Show)
+pub enum Change {
+    Waiting
+    Unchanged
+    Reload
+    Conflict
+    Replaced
+    Moved(str)
+    Deleted
+    PermissionLost
+    Invalid
+}
+
+pub linear struct Watch {
+    priv fd: i32
+    priv base: File
+    priv candidate: Option<Result<File, Problem>> = .None
+    priv since: u64 = 0
+}
+
+pub fn watch(move base: File) -> Watch needs { Disk } fails { Problem } {
+    let fd = Disk.track(base)?
+    Watch { fd, base: move base }
+}
+
+pub fn Watch.close(move w: Watch) needs { Disk } fails { Problem } {
+    let Watch { fd, .. } = move w
+    Disk.close(fd)?
+}
+
+priv fn classify(base: File, fd: i32, sample: Result<File, Problem>, dirty: bool) -> Change needs { Disk } fails { Problem } {
+    match sample {
+        .Err(.Missing) => {
+            let .Ok(path) = try Disk.locate(fd) else { return .Deleted }
+            let .Ok(at) = try open(path) else { return .Deleted }
+            if at.id.inode == base.id.inode && at.id.device == base.id.device && path != base.resolved {
+                return .Moved(path)
+            }
+            .Deleted
+        }
+        .Err(.ReadOnly) => .PermissionLost
+        .Err(e) => fail e.clone()
+        .Ok(file) => {
+            if !std.bytes.is_valid_utf8(file.bytes) || file.bytes.contains(0) { return .Invalid }
+            if base.id.writable != 0 && file.id.writable == 0 { return .PermissionLost }
+            if base.id.inode != file.id.inode || base.id.device != file.id.device { return .Replaced }
+            if base.bytes == file.bytes { return .Unchanged }
+            if dirty { .Conflict } else { .Reload }
+        }
+    }
+}
+
+/// Poll on a worker with a monotonic clock. Re-arm after accepting a change.
+pub fn Watch.poll(mut w: Watch, ms: u64, dirty: bool) -> Change needs { Disk } fails { Problem } {
+    let next = try open(w.base.path)
+    if next is .Err(.Busy) { w.candidate = .None; return .Waiting }
+    if w.candidate is .Some(last) {
+        if last == next {
+            if ms.saturating_sub(w.since) < 80 { return .Waiting }
+            return classify(w.base, w.fd, next, dirty)?
+        }
+    }
+    w.since = ms
+    w.candidate = .Some(move next)
+    .Waiting
+}
+
+/// Read this after poll settles, before polling again. It is the version classified by poll.
+pub fn Watch.sample(w: Watch) -> view Option<Result<File, Problem>> from { w } { w.candidate }

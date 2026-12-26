@@ -1,0 +1,28 @@
+namespace store
+
+test "two stable observations after an external write, replacement, move or deletion" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-watch")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/a"
+        std.sys.write_text(path, "a")?
+        let w = watch(open(path)?)?
+        defer w.close()?
+        assert w.poll(0, false)? == .Waiting && w.poll(80, false)? == .Unchanged
+        run("sh", ["-ec", "printf b > \"$1\"", "test", path.clone()])?
+        assert w.poll(81, false)? == .Waiting
+        run("sh", ["-ec", "printf bb > \"$1\"", "test", path.clone()])?
+        assert w.poll(162, false)? == .Waiting
+        assert w.poll(242, false)? == .Reload && w.poll(243, true)? == .Conflict
+        run("sh", ["-ec", "printf \'\\377\' > \"$1\"", "test", path.clone()])?
+        assert w.poll(244, true)? == .Waiting && w.poll(324, true)? == .Invalid
+        run("mv", [path.clone(), "$root/b"])?
+        assert w.poll(325, false)? == .Waiting && w.poll(405, false)? is .Moved(_)
+        std.sys.write_text(path, "c")?
+        assert w.poll(406, false)? == .Waiting && w.poll(486, false)? == .Replaced
+        Disk.remove(path)?
+        Disk.remove("$root/b")?
+        assert w.poll(487, false)? == .Waiting && w.poll(567, false)? == .Deleted
+    }
+}

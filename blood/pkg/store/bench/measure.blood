@@ -1,0 +1,93 @@
+namespace storebench
+
+priv fn report(name: str, mut t: Vec<u64>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.sort()
+    let n = t.len()
+    std.sys.Stdio.write_out("$name ns n=$n ${t[(n - 1) / 2]} / ${t[(n * 95 - 1) / 100]} / ${t[n - 1]}\n")?
+}
+
+priv fn measure() needs { Proof, store.Disk, std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { store.Problem, text.Refused, std.sys.IoError } {
+    let td = std.r#test.TempDir.with_prefix("store-measure")?
+    defer std.r#test.TempDir.close_quiet(move td)
+    let root = std.r#test.TempDir.path(td)
+    for size in [5_000_000u64, 50_000_000] {
+        let doc = text.Document.open(Vec.filled<u8>(size, 'a'), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        let path = "$root/doc$size"
+        store.create(path, shot)?
+        let plain: Vec<u64> = []
+        let save: Vec<u64> = []
+        for _ in 0u64..11 {
+            let base = store.open(path)?
+            let a = std.perf.now_ns()
+            if Proof.plain(std.bytes.of_str("$root/tmp"), std.bytes.of_str("$root/plain"), base.bytes) != 0 { fail store.Problem.Io }
+            plain.push(std.perf.now_ns() - a)
+            let b = std.perf.now_ns()
+            store.save(base, shot)?
+            save.push(std.perf.now_ns() - b)
+        }
+        report("plain $size", mut plain)?
+        report("save $size", mut save)?
+    }
+    let doc = text.Document.open(Vec.filled<u8>(5_000_000, 'a'), text.Options {})?
+    defer doc.close()
+    let ch = std.sync.Channel.new<store.Record>(0)
+    defer std.sync.Channel.release(move ch)
+    let ready = std.sync.Atomic.new<u64>(0)
+    let written = std.sync.Atomic.new<u64>(0)
+    let durable = std.sync.Atomic.new<u64>(0)
+    let edits: Vec<u64> = []
+    let writes: Vec<u64> = []
+    let flushes: Vec<u64> = []
+    scope {
+        let worker = fork {
+            let base = text.Document.open(Vec.filled<u8>(5_000_000, 'a'), text.Options {}) catch { _ => fail store.Problem.Io }
+            defer base.close()
+            let first = base.snapshot()
+            defer first.close()
+            let j = store.begin("$root/log", "$root/doc5000000", first)?
+            ready.store(1, .Release)
+            store.drain(move j, ch, written, durable)?
+        }
+        while ready.load(.Acquire) == 0 {}
+        let produced = try produce(mut doc, ch, written, durable, mut edits, mut writes, mut flushes)
+        std.sync.Channel.close(ch)
+        std.tasks.Task.join(move worker)?
+        produced?
+    }
+    report("edit", mut edits)?
+    report("write", mut writes)?
+    report("flush", mut flushes)?
+    let log = store.drafts("$root/log")?[0].clone()
+    let size = store.open(log)?.id.size
+    std.sys.Stdio.write_out("log size $size\n")?
+    let recovery: Vec<u64> = []
+    for _ in 0u64..7 {
+        let start = std.perf.now_ns()
+        let draft = store.recover(log)?
+        defer draft.close()?
+        recovery.push(std.perf.now_ns() - start)
+        if draft.rev != 100_000 || draft.doc.text().bytes(0, 5_100_000) != doc.text().bytes(0, 5_100_000) {
+            fail store.Problem.Corrupt
+        }
+    }
+    report("recover", mut recovery)?
+}
+
+priv fn produce(mut doc: text.Document, ch: std.sync.Channel<store.Record>, written: std.sync.Atomic<u64>, durable: std.sync.Atomic<u64>, mut edits: Vec<u64>, mut writes: Vec<u64>, mut flushes: Vec<u64>) fails { store.Problem } {
+        for i in 0u64..100_000 {
+            let start = std.perf.now_ns()
+            let change = doc.replace(i, i, "x") catch { _ => fail store.Problem.Io }
+            let r = store.record(doc, change)?
+            if ch.try_send(move r) is .Err(_) { fail store.Problem.Io }
+            edits.push(std.perf.now_ns() - start)
+            if i < 200 {
+                while written.load(.Acquire) < i + 1 {}
+                writes.push(std.perf.now_ns() - start)
+                while durable.load(.Acquire) < i + 1 {}
+                flushes.push(std.perf.now_ns() - start)
+            }
+        }
+}

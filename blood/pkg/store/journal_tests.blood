@@ -1,0 +1,92 @@
+namespace store
+
+test "two private journals, exclusive recovery, a replacement, an undo and a torn tail" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-journal")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let dir = "$root/private"
+        let path = "$root/note.md"
+        let doc = text.Document.open(std.bytes.of_str("﻿a\r\nb"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        create(path, shot)?
+        let j = begin(dir, path, shot)?
+        defer j.close()?
+        let second = begin(dir, path, shot)?
+        defer second.close()?
+        assert drafts(dir)?.len() == 2
+        if (try recover(j.path)) is .Ok(live) { live.close()?; assert false }
+        let delta = doc.replace(0, 1, "é")?
+        j.append([record(doc, delta)?])?
+        let .Some(undo) = doc.undo() else { assert false; return }
+        j.append([record(doc, undo.delta)?])?
+        let other = doc.replace(3, 4, "🐱")?
+        j.append([record(doc, other)?])?
+        assert j.flush()? == doc.rev()
+        let copy = "$dir/draft-copy.smd"
+        let bytes = std.sys.Fs.read(j.path)?
+        let fd = Disk.create(copy)?
+        Disk.write(fd, bytes)?
+        Disk.write(fd, b"half")?
+        Disk.close(fd)?
+        let recovered = recover(copy)?
+        defer recovered.close()?
+        assert recovered.torn && recovered.rev == doc.rev()
+        assert recovered.doc.text().bytes(0, 100) == doc.text().bytes(0, 100)
+        assert recovered.disk is .Ok(_)
+        let last = doc.snapshot()
+        defer last.close()
+        j.compact(path, last)?
+        assert drafts(dir)?.len() == 3
+    }
+}
+
+test "refuse skipped revisions and corrupt tails, clear only a saved draft" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-clean")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc"
+        let dir = "$root/log"
+        let doc = text.Document.open([97], text.Options {})?
+        defer doc.close()
+        let base = doc.snapshot()
+        defer base.close()
+        create(path, base)?
+        let log = {
+            let j = begin(dir, path, base)?
+            defer j.close()?
+            let first = doc.replace(1, 1, "b")?
+            let a = record(doc, first)?
+            let second = doc.replace(2, 2, "c")?
+            let b = record(doc, second)?
+            assert (try j.append([b.clone()])) is .Err(.Sequence)
+            j.append([move a, move b])?
+            let _ = j.flush()?
+            j.path.clone()
+        }
+        let resumed = recover(log)?.take_document()?
+        defer resumed.close()
+        assert resumed.undo() is .Some(_) && resumed.text().bytes(0, 10) == [97, 98]
+        let stale = recover(log)?
+        assert (try stale.clear_saved()) is .Err(.Conflict(_))
+        let bytes = std.sys.Fs.read(log)?
+        let last = bytes.len() - 1
+        bytes[last] = bytes[last] ^ 1
+        let copy = "$dir/draft-bad.smd"
+        let fd = Disk.create(copy)?
+        Disk.write(fd, bytes)?
+        Disk.close(fd)?
+        let partial = recover(copy)?
+        defer partial.close()?
+        assert partial.torn && partial.doc.text().bytes(0, 10) == [97, 98]
+        let done = doc.snapshot()
+        defer done.close()
+        save(open(path)?, done)?
+        let saved = recover(log)?
+        saved.clear_saved()?
+        assert drafts(dir)?.len() == 1
+    }
+}

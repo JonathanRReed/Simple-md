@@ -1,0 +1,64 @@
+namespace storebench
+
+priv extern service Proof {
+    fn run() -> i32 = "proof_run"
+    fn ack() = "proof_ack"
+    fn done() = "proof_done"
+    fn plain(a: [u8], b: [u8], bytes: [u8]) -> i32 = "proof_plain"
+}
+
+priv fn child(root: str) needs { store.Disk, Proof } fails { store.Problem, text.Refused } {
+    let path = "$root/doc"
+    let doc = text.Document.open([], text.Options {})?
+    defer doc.close()
+    let start = doc.snapshot()
+    defer start.close()
+    let j = store.begin("$root/log", path, start)?
+    defer j.close()?
+    for i in 0u64..32 {
+        let d = doc.replace(i, i, if i % 2 == 0 { "a" } else { "b" })?
+        j.append([store.record(doc, d)?])?
+        Proof.ack()
+        if i == 15 || i == 31 {
+            let _ = j.flush()?
+            let shot = doc.snapshot()
+            defer shot.close()
+            if i == 15 { store.create(path, shot)? } else { store.save(store.open(path)?, shot)? }
+        }
+    }
+    Proof.done()
+}
+
+priv fn kill_one() needs { store.Disk, Proof, std.sys.Fs, std.sys.Env } fails { store.Problem, text.Refused, std.sys.IoError } {
+    let td = std.r#test.TempDir.with_prefix("store-kill")?
+    defer std.r#test.TempDir.close_quiet(move td)
+    let root = std.r#test.TempDir.path(td)
+    let count = Proof.run()
+    if count < 0 { child(root)?; fail store.Problem.Corrupt }
+    let logs = store.drafts("$root/log")?
+    if logs.len() != 1 { fail store.Problem.Corrupt }
+    let d = store.recover(logs[0])?
+    defer d.close()?
+    let bytes = d.doc.text().bytes(0, 100)
+    if bytes.len() < count.to_u64() || bytes.len() > 32 { fail store.Problem.Corrupt }
+    for i in 0..bytes.len() {
+        if bytes[i] != (if i % 2 == 0 { 'a' } else { 'b' }) { fail store.Problem.Corrupt }
+    }
+    if d.disk is .Ok(file) {
+        if (file.bytes.len() != 16 && file.bytes.len() != 32) || file.bytes != bytes.slice(0, file.bytes.len()) {
+            fail store.Problem.Corrupt
+        }
+    }
+}
+
+pub fn main() fails { store.Problem, text.Refused, std.sys.IoError } {
+    provide { std.sys.Host, store.Native, store.Mac, Proof, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let count = std.num.parse_u64(args[0]) ?? 0
+        if count == 0 { measure()?; return }
+        for i in 0..count {
+            kill_one()?
+            if (i + 1) % 500 == 0 { std.sys.Stdio.write_out("verified ${i + 1}\n")? }
+        }
+    }
+}

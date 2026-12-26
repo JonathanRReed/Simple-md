@@ -1,0 +1,102 @@
+namespace store
+
+priv fn number(b: [u8], at: u64) -> u64 {
+    let x: u64 = 0
+    for i in 0u64..8 { x = (x << 8) | b[at + 7 - i].to_u64() }
+    x
+}
+
+priv fn replay(mut doc: text.Document, body: [u8]) fails { Problem } {
+    let changes: Vec<text.Change> = []
+    let i: u64 = 0
+    while i < body.len() {
+        if body.len() - i < 24 { fail .Corrupt }
+        let from = number(body, i)
+        let gone = number(body, i + 8)
+        let n = number(body, i + 16)
+        i += 24
+        if n > body.len() - i || from > doc.text().len() || gone > doc.text().len() - from { fail .Corrupt }
+        let value = std.text.from_utf8_slice(body[i..i + n]) catch { _ => fail .Corrupt }
+        changes.push(text.Change { from, to: from + gone, text: value })
+        i += n
+    }
+    let _ = doc.edit(changes, [], text.Context {}) catch { _ => fail .Corrupt }
+}
+
+pub linear struct Draft {
+    pub path: str
+    pub doc: text.Document
+    pub rev: u64
+    pub torn: bool
+    pub disk: Result<File, Problem>
+    priv lock: i32
+    priv log: str
+}
+
+pub fn Draft.close(move d: Draft) needs { Disk } fails { Problem } {
+    let Draft { doc, lock, .. } = move d
+    doc.close()
+    Disk.close(lock)?
+}
+
+/// Remove only when a fresh read agrees with the recovered bytes.
+pub fn Draft.clear_saved(move d: Draft) needs { Disk } fails { Problem } {
+    defer d.close()?
+    let now = open(d.path)?
+    let bytes: Vec<u8> = []
+    d.doc.text().read_file() { part => bytes.push_bytes(part) }
+    if now.bytes != bytes || d.torn { fail .Conflict(d.log.clone()) }
+    Disk.remove(d.log)?
+    Disk.sync(folder(d.log))?
+}
+
+pub fn drafts(dir: str) -> Vec<str> needs { Disk, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    Disk.secure(dir)?
+    let paths: Vec<str> = []
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.name.starts_with("draft-") && entry.name.ends_with(".smd") {
+            paths.push("$dir/${entry.name}")
+        }
+    }
+    paths
+}
+
+pub fn recover(log: str) -> Draft needs { Disk } fails { Problem } {
+    let lock = Disk.claim(log)?
+    errdefer { let _ = try Disk.close(lock) }
+    let file = Disk.read(log, false, CAP)?
+    let b = file.bytes.view_of()
+    if b.len() < 40 || number(b, 0) != MAGIC { fail .Corrupt }
+    let rev = number(b, 8)
+    let p = number(b, 16)
+    let n = number(b, 24)
+    if p > b.len() || n > LIMIT || p + n + 40 > b.len() { fail .Corrupt }
+    let at = 32 + p + n
+    let hash = checksum(MAGIC, b[0..at])
+    if hash != number(b, at) { fail .Corrupt }
+    let path = std.text.from_utf8_slice(b[32..32 + p]) catch { _ => fail .Corrupt }
+    let doc = text.Document.open(file.bytes.slice(32 + p, at), text.Options {}) catch { _ => fail .Corrupt }
+    errdefer doc.close()
+    at += 8
+    while b.len() - at >= 16 {
+        let size = number(b, at)
+        if size > b.len() - at - 16 { break }
+        let end = at + 8 + size
+        hash = checksum(hash, b[at..end])
+        if hash != number(b, end) { break }
+        replay(mut doc, b[at + 8..end])?
+        at = end + 8
+        rev += 1
+    }
+    let disk = try open(path)
+    Draft { path, doc: move doc, rev, torn: at != b.len(), disk, lock, log: log.clone() }
+}
+
+/// Transfer the reconstructed document and its undo history. Keep the recovery file until
+/// the caller has a durable replacement.
+pub fn Draft.take_document(move d: Draft) -> text.Document needs { Disk } fails { Problem } {
+    let Draft { doc, lock, .. } = move d
+    errdefer doc.close()
+    Disk.close(lock)?
+    move doc
+}

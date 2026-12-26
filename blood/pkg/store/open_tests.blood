@@ -1,0 +1,31 @@
+namespace store
+
+test "open returns the original 15 byte fixtures" {
+    provide { std.sys.Host, Native, Mac } {
+        for name in ["astral", "binary-looking", "bom-crlf", "cr", "crlf", "invalid-utf8", "irregular-table", "lf", "metadata", "mixed", "no-final-newline", "utf16be-bom", "utf16be", "utf16le-bom", "utf16le"] {
+            let path = "../../../app/test/fixtures/bytes/$name.md"
+            let file = open(path)?
+            assert file.bytes == std.sys.Fs.read(path)?
+            assert file.id.size == file.bytes.len() && file.id.inode != 0
+        }
+        assert (try open(".")) is .Err(.NotRegular)
+    }
+}
+
+test "encoded fixtures cannot be overwritten" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-encoding")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let doc = text.Document.open([97], text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        for name in ["invalid-utf8", "utf16le-bom", "utf16be-bom", "utf16le", "utf16be"] {
+            let bytes = std.sys.Fs.read("../../../app/test/fixtures/bytes/$name.md")?
+            let path = "${std.r#test.TempDir.path(td)}/$name"
+            std.sys.Fs.write(path, bytes)?
+            assert (try save(open(path)?, shot)) is .Err(.Encoding)
+            assert open(path)?.bytes == bytes
+        }
+    }
+}
