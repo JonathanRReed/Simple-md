@@ -208,3 +208,15 @@ test "image import preserves nontext bytes and reuses sibling images" {
         assert std.sys.Fs.read_text(doc)? == "note"
     }
 }
+
+test "binary export refuses an occupied name" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-export")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path = "${std.r#test.TempDir.path(td)}/note.pdf"
+        let bytes: Vec<u8> = [37, 80, 68, 70, 0, 255]
+        create_bytes(path, bytes)?
+        assert (try create_bytes(path, [1u8])) is .Err(.Occupied)
+        assert std.sys.Fs.read(path)? == bytes
+    }
+}

@@ -45,7 +45,8 @@ pub fn create(path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
     create_bytes(path,encoded(shot)?)?
 }
 
-priv fn create_bytes(path: str, data: [u8]) needs { Disk } fails { Problem } {
+/// Publish binary exports under an unused name, just like a new document.
+pub fn create_bytes(path: str, data: [u8]) needs { Disk } fails { Problem } {
     let dir = folder(path)
     let tmp = "$dir/.simplemd-${Disk.nonce()}"
     let _ = stage(tmp, data, .None)?
