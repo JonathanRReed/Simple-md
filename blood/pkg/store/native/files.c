@@ -161,8 +161,12 @@ int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char
     if (acl) {
         if ((rc & (OWNER|GROUP)) || acl_set_fd(fd,acl)) rc |= ACL;
         acl_free(acl);
-    } else if (errno != ENOENT) rc |= ACL;
-    mode_t mode = (rc & (OWNER|GROUP|ACL)) ? 0600 : (st.st_mode & 0777);
+    } else if (errno != ENOENT && errno != ENOTSUP) rc |= ACL;
+    mode_t mode = st.st_mode & 0777;
+    // The owner or group is someone else now, so both get only what group and others shared.
+    mode_t shared = mode & (mode >> 3) & 7;
+    if (rc & (OWNER|GROUP)) mode = (mode & 0700) | (shared << 3) | shared;
+    if (rc & ACL) mode &= 0700;
     if (mode != (dest.st_mode & 0777) && fchmod(fd,mode)) rc |= MODE;
     if (fstat(fd,&dest)) { rc = error(); goto done; }
     if (dest.st_mode & 07777 & ~mode) { rc = -2; goto done; }

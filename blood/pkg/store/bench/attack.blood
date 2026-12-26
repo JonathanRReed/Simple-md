@@ -24,7 +24,7 @@ priv fn race(path: str, rounds: u64) needs { store.Disk, Proof, std.sys.Stdio } 
     }
 }
 
-priv fn interrupt(root: str, op: str) needs { store.Disk, Proof, std.sys.Fs, std.sys.Stdio } fails { store.Problem, text.Refused, std.sys.IoError } {
+priv fn interrupt(root: str, op: str) needs { store.Disk, Proof, std.sys.Fs } fails { store.Problem, text.Refused, std.sys.IoError } {
     let path = "$root/doc"
     let dir = "$root/log"
     if op == "recover" || op == "clear" || op == "inspect" {
