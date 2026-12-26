@@ -1,6 +1,6 @@
 # Native diagrams
 
-This package parses and lays out subsets of 22 Mermaid families in Blood 0.0.23.
+This package parses and lays out subsets of 33 Mermaid families in Blood 0.0.23.
 It uses Pele 1.8.0 as the reference. See [NOTICES](NOTICES) for the license.
 Blood's mermaid package supplies the scene types, text measurement interface,
 palette and headless SVG exporter. No parser or layout call goes to that package.
@@ -23,7 +23,12 @@ blocks. This is a local compaction heuristic inspired by [Brandes and Köpf](htt
 and the [directed graph drawing paper](https://emden.github.io/_pages/Documentation/TSE93.pdf).
 It does not implement the full four-way Brandes and Köpf procedure.
 [Routing](routes.blood) draws quadratic bends between ranks, reserves intermediate slots for return
-edges and leaves a gap for measured edge text. Self-loops reserve space beside their host.
+edges and leaves a gap for measured edge text when a label cannot sit beside a
+single straight connection. Self-loops reserve space on the far side of
+the node. The rank alignment still uses the center of the box.
+The renderer can try both directions for graphs without a specified
+direction and keep the alternate if it fits within 700 points. It also
+packs loose boxes into rows.
 
 [The route solver](solver.blood) indexes the occupied rectangles and strokes
 in strips 96 points wide. It tests both halves of a proposed bend before
@@ -33,8 +38,14 @@ The reader then shows the source. The search has a budget of 400,000 strip
 entries and comparisons. The input and intermediate layout caps still apply.
 These bounds do not constitute a wall clock deadline.
 
-Git and mind maps supply their own positions and initial paths. Block grids
-supply fixed cell positions. All three pass through the same solver.
+Git places commits in time order on branch rows. Mind maps balance
+subtrees on both sides of the root. Block grids preserve authored cells.
+The rank passes can reorder siblings, which would violate time and grid
+order. A single rank direction also loses the two sides of the mind map.
+These three layouts still use the same collision solver. Architecture
+uses the graph engine's group partition and a grid inside each group.
+The grid solves the horizontal and vertical port constraints separately.
+It can drop row or column alignment when the constraints conflict.
 Sequences keep their own layout and use its collision checks on message
 strokes and labels. The independent Python checker reads the resulting
 geometry and Pele SVG. It also checks normal arrow positions and flowchart
@@ -92,12 +103,35 @@ Journey accepts plain steps, optional people, section headings and integer
 scores from 1 to 5. Block requires an explicit column count and one square
 block per statement. A stack can contain a single column of square blocks.
 C4 accepts context, container and component headers, named boundaries,
-plain declarations, Rel and BiRel. Architecture accepts service groups and
-opposing ports on one axis. Requirements support named elements, properties
-and relations between previously declared nodes. Radar accepts three to
-eight axes, up to four curves in axis order and a positive maximum.
-Treemap accepts quoted positive leaves with at most one level of named
-groups. The new parsers reject unsupported statements and configuration.
+Node, dotted aliases, Rel, Rel_Back and BiRel. It records recognized
+style and layout hints as metadata. The reader controls color and spacing.
+Architecture supports junctions, mixed axes and local symbols. An external
+icon name appears as text. The renderer never loads an icon pack.
+Requirements support forward references, directions, class styles and
+properties. Radar accepts three to eight axes, up to four curves in axis
+order and a positive maximum. Treemap accepts quoted positive leaves
+with at most one level of named groups.
+
+### Additional syntax
+
+The [tests](outline_tests.blood) give small inputs and check labels and
+refusals. These are narrow subsets. Unsupported statements should show
+the source. A family count alone says little about document coverage.
+
+| Header | Accepted input |
+| --- | --- |
+| treeView-beta | Indented file and directory names with an optional title |
+| ishikawa, ishikawa-beta | An effect, causes and one level of details |
+| info | The header alone identifies the local renderer |
+| usecase-beta | Actors, named use cases and plain associations |
+| agentflow-beta | Simple named steps with square labels and directed links |
+| swimlane-beta | Named subgraphs and plain steps with directed links |
+| eventmodeling | Numbered tf frames with a kind and an entity |
+| venn-beta | Two equal sets with quoted text and an optional intersection |
+| cynefin-beta | Named domains and quoted items |
+| wardley-beta | Anchors, components with coordinates and dependencies |
+| railroad-ebnf-beta | Named sequences of literals and references |
+
 The page adapter and accessibility tree are outside this package.
 
 ## Reproducing the checks
@@ -130,3 +164,24 @@ The gallery writes both sizes of each sheet in `.run`. The gallery IDs above
 
 The comparison uses Bun only to call installed Pele 1.8.0. The headless sheet
 builder uses resvg-py and Pillow through uv. See [results](RESULT.md).
+
+
+Run the comparison commands below inside the Mac queue after building the
+release probe. The public trial guard refuses a second run in the same
+directory. Keep the anonymous sheets and their key separate until you
+have written the choices. The second batch excludes the first batch's
+paths. The two batches use development drawings, separate from the
+[public trial](round.tsv).
+
+```sh
+bash trial.sh .run/native round
+uv run --python "$HOME/.local/bin/python3.12" beauty.py round
+python3 -B edits.py .run/native
+python3 -B words.py work real trial round
+uv run --python "$HOME/.local/bin/python3.12" blind.py first .run/native
+```
+
+The anonymous sheet command needs probe and oracle results for work, real
+and trial in the same directory. Run it with `second` for the next batch.
+The committed choices refer to the original keys. A new shuffle needs a
+new set of choices.
