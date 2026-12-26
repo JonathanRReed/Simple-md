@@ -54,3 +54,8 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
   a line of it, and the function set with ui_metal_set_prepared hands over
   the fonts, glyphs and places. They use the same atlas, clips and order as
   all other text. pkg/mactext is the only user.
+* a11y.blood, ui_host_abi.h and mac/a11y_mac.m. Add link, image, table
+  and cell roles after the existing values. For headings only, pos_in_set
+  carries the level, 1 to 6. On macOS 26 and later use AXHeading. Older
+  systems keep the static text and the heading role description.
+  app/proof/window reads the Metal view's accessibility children in process.

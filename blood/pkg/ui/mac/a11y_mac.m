@@ -32,7 +32,13 @@ static NSAccessibilityRole ns_role_for(uint8_t role) {
         case UI_A11Y_ROLE_SCROLL_VIEW: return NSAccessibilityScrollAreaRole;
         case UI_A11Y_ROLE_LIST:        return NSAccessibilityListRole;
         case UI_A11Y_ROLE_LIST_ITEM:   return NSAccessibilityRowRole;
-        case UI_A11Y_ROLE_HEADING:     return NSAccessibilityStaticTextRole;
+        case UI_A11Y_ROLE_LINK:        return NSAccessibilityLinkRole;
+        case UI_A11Y_ROLE_IMAGE:       return NSAccessibilityImageRole;
+        case UI_A11Y_ROLE_TABLE:       return NSAccessibilityTableRole;
+        case UI_A11Y_ROLE_CELL:        return NSAccessibilityCellRole;
+        case UI_A11Y_ROLE_HEADING:
+            if (@available(macOS 26.0, *)) return NSAccessibilityHeadingRole;
+            return NSAccessibilityStaticTextRole;
         case UI_A11Y_ROLE_LABEL:       return NSAccessibilityStaticTextRole;
         case UI_A11Y_ROLE_BUTTON:      return NSAccessibilityButtonRole;
         case UI_A11Y_ROLE_TEXT_FIELD:  return NSAccessibilityTextFieldRole;
@@ -123,6 +129,11 @@ static NSString *utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
 
 - (NSAccessibilityRole)accessibilityRole {
     return ns_role_for(self.roleRaw);
+}
+
+- (NSNumber *)accessibilityHeadingLevel {
+    if (self.roleRaw != UI_A11Y_ROLE_HEADING || self.posInSet < 1 || self.posInSet > 6) return nil;
+    return @(self.posInSet);
 }
 
 - (NSAccessibilitySubrole)accessibilitySubrole {

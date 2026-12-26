@@ -1,0 +1,44 @@
+namespace app
+
+priv fn role_of(r: page.Role) -> ui.engine.Role {
+    match r {
+        .Heading => .Heading
+        .Link => .Link
+        .Picture => .Image
+        .List => .List
+        .Item => .ListItem
+        .Table => .Table
+        .Cell => .Cell
+        .Group => .Group
+        .Button => .Button
+        .Text | .Code => .Label
+    }
+}
+
+/// AppKit owns its own copy. Children use their parent's origin, roots the window's.
+fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let bytes = std.bytes.Bytes.new()
+    let ids: Vec<u64> = []
+    let removed: Vec<u64> = []
+    let voices = if p.ready { p.page.voices() } else { [] }
+    let origin: Map<u64, page.Rect> = Map.new()
+    for v in voices {
+        let x = v.at.x
+        let y = v.at.y + p.down()
+        if origin.get_view(v.parent) is .Some(parent) {
+            x -= parent.x
+            y = v.at.y - parent.y
+        }
+        origin.insert(v.id, v.at)
+        ids.push(v.id)
+        nodes.push(ui.engine.A11yNode {
+            id: v.id, parent: v.parent, x, y, w: v.at.w, h: v.at.h
+            label_at: bytes.len().to_u32(), label_len: v.label.len().to_u32(), value_at: 0, value_len: 0
+            pos_in_set: v.level, set_size: 0, role: role_of(v.role).raw(), flags: 0, reserved: 0, pad: 0
+        })
+        bytes.push_str(v.label)
+    }
+    for id in p.voices { if origin.get_view(id) is .None { removed.push(id) } }
+    if ui.WindowHost.a11y_update(p.host, nodes, removed, bytes.view_of(), 0, 0) != 0 { p.voices = ids }
+}

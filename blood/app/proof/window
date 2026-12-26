@@ -8,6 +8,8 @@ tmp=$(mktemp -d)
 trap 'chmod 600 "$tmp/locked.md" 2>/dev/null || :; rm -rf "$tmp"' EXIT
 mkdir -p "$out"
 cp "$here/first.md" "$here/second.md" "$tmp"
+cp "$here/../../spikes/page/moon.png" "$tmp"
+printf '# Sky\n\n![Moon](moon.png)\n' > "$tmp/sky.md"
 printf '\000binary' > "$tmp/data.md"
 touch "$tmp/locked.md"
 chmod 000 "$tmp/locked.md"
@@ -26,6 +28,7 @@ cmd o
 resize {780, 620}
 resize {720, 600}
 appearance light
+tree
 state
 shot $out/light.png
 at cellone
@@ -47,7 +50,10 @@ close
 cmd q
 quit?
 STEPS
-grep -Fq 'words [Read something]' "$out/open.log"
+for node in 'AXHeading 1 Alpha guide' 'AXLink 0 weblink' 'AXList 0 list' 'AXTable 0 table' 'AXCell 0 cellone'; do
+    grep -Fq "$node" "$out/open.log"
+done
+grep -Fq 'words [Read something]'  "$out/open.log"
 grep -Fq 'find [cellone]' "$out/open.log"
 grep -q 'dark false .*size 720.0 600.0' "$out/open.log"
 grep -q 'dark true .*size 720.0 600.0' "$out/open.log"
@@ -99,10 +105,13 @@ finder $tmp/large.md
 state
 finder $tmp/gone.md
 state
+finder $tmp/sky.md
+tree
 cmd q
 quit?
 STEPS
 grep -q 'file first.md ready true' "$out/files.log"
+grep -Fq 'AXImage 0 Moon' "$out/files.log"
 for text in "locked.md can't be read" "data.md isn't text" "large.md is too large" "gone.md isn't there"; do
     grep -Fq "$text" "$out/files.log"
 done

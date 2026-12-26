@@ -400,6 +400,16 @@ void sm_pump(double seconds) {
     }
 }
 
+static void read_tree(NSArray *nodes) {
+    for (id<NSAccessibility> node in nodes) {
+        NSString *role = node.accessibilityRole;
+        id label = node.accessibilityLabel ?: node.accessibilityValue ?: node.accessibilityTitle;
+        NSNumber *level = [role isEqual:@"AXHeading"] ? [(id)node valueForKey:@"accessibilityHeadingLevel"] : nil;
+        fprintf(stderr, "%s %d %s\n", role.UTF8String, level.intValue, [[label description] UTF8String] ?: "");
+        read_tree(node.accessibilityChildren);
+    }
+}
+
 // --window-drive uses the app's event queue. No global events, clipboard or modal UI.
 @interface SmDrop : NSObject
 @end
@@ -464,6 +474,8 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             NSApp.appearance = [NSAppearance appearanceNamed:[value isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
         } else if ([step isEqual:@"pause"]) {
             [NSThread sleepForTimeInterval:0.15];
+        } else if ([step isEqual:@"tree"]) {
+            read_tree(v.accessibilityChildren);
         } else if ([step isEqual:@"state"]) {
             fprintf(stderr, "frame %s tabs %lu visible %d\n", NSStringFromRect(w.frame).UTF8String,
                 (unsigned long)w.tabbedWindows.count, w.visible);

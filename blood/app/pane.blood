@@ -45,6 +45,7 @@ pub struct Pane {
     pub back: Vec<Stop>
     pub ahead: Vec<Stop>
     pub dirty: bool
+    voices: Vec<u64> = []
     pub closing: bool
 }
 

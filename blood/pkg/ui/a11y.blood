@@ -26,6 +26,10 @@ pub enum Role {
     Switch
     Dialog
     Embed
+    Link
+    Image
+    Table
+    Cell
 }
 
 /// Wire discriminant of `Role` matching `UI_A11Y_ROLE_*` in `ui_host_abi.h`.
@@ -44,6 +48,10 @@ pub fn Role.raw(r: ui.engine.Role) -> u8 {
         ui.engine.Role.Switch => 9u8
         ui.engine.Role.Dialog => 10u8
         ui.engine.Role.Embed => 11u8
+        ui.engine.Role.Link => 12u8
+        ui.engine.Role.Image => 13u8
+        ui.engine.Role.Table => 14u8
+        ui.engine.Role.Cell => 15u8
     }
 }
 

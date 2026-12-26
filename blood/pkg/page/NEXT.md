@@ -32,7 +32,7 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 
 1. Do the five manual checks above.
 2. Numbers through the queue against the targets: first readable frame 120 ms, 5 and 50 MB opened in 16 ms, scrolling 5 MB at 120 Hz with 0 dropped frames, 60 MB at rest, 0 processor use when idle, app under 30 MB. Method: `spikes/glass/RESULT.md`. Suspects: the math font (about 30 ms at its first use), Metal's memory, `Tree.open_at` in 50 MB, finding and copying very large selections.
-3. VoiceOver: `Page.voices()` gives headings, links, lists, tables and pictures, but the app doesn't hand them to macOS. `pkg/ui` lacks roles for links, pictures and heading levels.
+3. Try VoiceOver speech by hand. The process reads its own AppKit tree in `app/proof/window`, including levels, links, list rows, cells and image alt text.
 4. Hostile documents: deep nesting, huge tables, giant lines, broken pictures, picture bombs, `javascript:` links, scripts in HTML and SVG. The limits are written (`native/picture.m`, `raw.blood`, `Pane.follow`), the proof is not.
 5. Proof pictures: 12 pages, light and dark, the old app on the left (`spikes/page/reference.ts`), and 6 kept in `pkg/page/pictures`. So far only a few single pages were looked at.
 6. The table of all core Reader IDs in `FEATURES.md`: works, partly, missing.
@@ -50,8 +50,8 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 - Edits go through `markdown.Changes` and block signatures, so one typed character lays out only its block. The editor builds on `edited.blood`.
 - The document and its tree (`Paper`) are linear and stay outside the box that holds `Desk`. AppKit runs its own loop while an edge is dragged, and `live` may then use only the box; `Page.stretch` lays out what is there without the tree.
 - Text is shaped once as whole paragraphs and drawn as prepared glyphs.
-- Only the main thread uses `mactext.Native` and `Mac`. Workers may use `mactext.Pixels` and `Bell`, which are marked `shareable` because they keep nothing between calls.
+- Only the main thread uses `mactext.Native` and `Mac`. Workers may use `mactext.Pixels` , `ChartInk` and `Bell`, which are marked `shareable` because they keep nothing between calls.
 - Nothing is fetched. Only `http`, `https` and `mailto` go to the browser, after a click.
 - Files are watched by system events and read with `store.open`, not `store.watch`, which would keep a second copy.
 - The app registers for Markdown with rank `None`, so it never becomes the default.
-- Mac code: `app/native/app.m` 473 lines, `app/native/chart.m` 90 lines, `pkg/mactext/native` 687 lines.
+- Mac code: `app/native/app.m` 485 lines, `app/native/chart.m` 90 lines, `pkg/mactext/native` 687 lines.

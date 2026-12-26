@@ -325,6 +325,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             let _ = p.frame(papers, at, now)
             let moving = p.glide is .Some(_) || p.pulls()
             p.draw(recent, if moving { 7 } else { 6 } | off)
+            if !d.office.headless { p.publish_voices() }
             let wanted = std.mem.take(mut p.photos.wanted)
             for w in wanted {
                 if page.is_chart(w.path) {
