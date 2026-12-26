@@ -17,6 +17,12 @@ pub fn Glimpse.close(move g: Glimpse) {
     tree.close()
 }
 
+/// Only the tree, for a document whose first screens it has.
+pub fn Glimpse.into_tree(move g: Glimpse) -> Tree {
+    let Glimpse { tree, .. } = move g
+    tree
+}
+
 /// How far back a line to start at is looked for.
 priv const LOOK_BACK: u64 = 4096
 
