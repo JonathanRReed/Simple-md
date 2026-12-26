@@ -1,0 +1,96 @@
+namespace typing
+
+extern service Probe {
+    fn peak() -> u64 = "typing_peak"
+}
+
+struct Stock {
+    book: ui.SharedDocument
+    pane: ui.authority.Owner
+}
+
+fn draw_stock(s: Stock, mut v: ui.View<u64>) {
+    v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
+        v.editor("source", "Markdown", s.book, s.pane)
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host, ui.WindowHost, Probe } {
+        let args = std.os.args()
+        let middle = std.num.parse_u64(args[2])?
+        let begin = now()
+        let source = std.sys.Fs.read_text(args[1])?
+        let sh = ui.Window.open(880.0, 600.0, "SimpleMD Blood", .Light, .Headless {})
+        if !sh.is_open() { return 2 }
+        defer sh.close()
+        if args[0] != "stock" { return 3 }
+        stock(move source, middle, mut sh, begin)
+        std.sys.Stdio.eprintln("peak ${Probe.peak()}")
+        0
+    }
+}
+
+fn ignore(mut _s: Stock, move _msg: u64, move cmds: ui.Cmds<u64>) -> ui.Cmds<u64> { cmds }
+
+fn now() -> u64 needs { ui.WindowHost } { ui.WindowHost.now_ns() }
+
+fn sample(label: str, begin: u64, encoded: u64, end: u64) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("frame $label ${encoded - begin} ${end - begin}")
+}
+
+fn stock_frame(mut w: ui.Scene<u64>, mut sh: ui.Window, s: Stock, label: str, begin: u64)
+    needs { ui.WindowHost, std.sys.Stdio } {
+    let kind = w.step_host_with(s, mut sh, draw_stock)
+    let encoded = now()
+    assert !(kind is .Idle)
+    let _ = sh.present_offscreen(mut w, kind, false)
+    sample(label, begin, encoded, now())
+}
+
+fn stock(move source: str, middle: u64, mut sh: ui.Window, begin: u64)
+    needs { ui.WindowHost, std.sys.Stdio } {
+    let n = source.len()
+    let w = ui.Scene.open_in<u64>(1, 64, 880.0, 600.0)
+    let .Some(book) = ui.SharedDocument.new(ui.key("md"), move source, ui.doc.HistoryLimit {}, 1) else { assert false; return }
+    let .Some(pane) = book.mount(ui.key("pane"), 1) else { assert false; return }
+    let s = Stock { book: move book, pane }
+    let scroll = ui.key("scroll")
+    let id = scroll.child("source")
+    stock_frame(mut w, mut sh, s, "first", begin)
+    let .Some(box) = w.rect_of(id) else { assert false; return }
+    std.sys.Stdio.eprintln("height ${box.h}")
+    w.input_with(mut s, .Focus(id), draw_stock, ignore)
+    for i in 0..20 {
+        let t = now()
+        let old = w.scroll_of(scroll)
+        w.input_with(mut s, .Wheel { x: 100.0, y: 120.0, dy: if i < 10 { 24.0 } else { -24.0 } }, draw_stock, ignore)
+        if old == w.scroll_of(scroll) { std.sys.Stdio.eprintln("no scroll"); break }
+        stock_frame(mut w, mut sh, s, "scroll", t)
+        if now() - begin > 2000000000 { break }
+    }
+    let rev: u64 = 0
+    for pos in 0u64..3u64 {
+        let at = rev + (if pos == 0 { 0 } else if pos == 1 { middle } else { n })
+        let target = std.num.max<f32>(0.0, box.h - 600.0) * pos.to_f32() / 2.0
+        let dy = target - w.scroll_of(scroll)
+        w.input_with(mut s, .Wheel { x: 100.0, y: 100.0, dy }, draw_stock, ignore)
+        assert s.book.position(pane, rev, ui.doc.Selection { anchor: at, caret: at }, target)
+        w.invalidate()
+        stock_frame(mut w, mut sh, s, "seek", now())
+        let start = now()
+        for i in 0u64..100u64 {
+            let t = now()
+            let event = ui.Input.Commit { text: "x" }
+            // Multiline input has no automatic edit binding. Translate the event here.
+            let .Commit { text, .. } = move event else { assert false; return }
+            let .Some(p) = s.book.session(pane) else { assert false; return }
+            assert p.selection.caret == at + i
+            let d = w.edit_document(mut s.book, id, rev, .Replace { selection: p.selection, text: move text })
+            assert d is .Some(_)
+            rev += 1
+            stock_frame(mut w, mut sh, s, "$pos", t)
+            if i >= 4 && now() - start > 1800000000 { return }
+        }
+    }
+}
