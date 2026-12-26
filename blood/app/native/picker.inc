@@ -59,6 +59,15 @@ static void collectNotes(int fd, NSString *folder, unsigned depth, unsigned *lef
     closedir(dir);
 }
 
+// Check both the requested directory and the descriptor's physical path.
+// A document at the home boundary never grants a search of that tree.
+static BOOL nearbyRoot(NSString *path, NSString *home) {
+    if (!path.isAbsolutePath || path.length < 2 || !home.isAbsolutePath) return NO;
+    NSString *folder = [path.lowercaseString stringByAppendingString:@"/"];
+    NSString *base = [home.lowercaseString stringByAppendingString:@"/"];
+    return ![base hasPrefix:folder] && ![folder hasPrefix:[base stringByAppendingString:@"library/"]];
+}
+
 void sm_nearby(uint64_t host, int32_t turn, const uint8_t *path, size_t n) {
     @autoreleasepool {
         NSString *folder = text_of(path,n);
@@ -66,9 +75,15 @@ void sm_nearby(uint64_t host, int32_t turn, const uint8_t *path, size_t n) {
             @autoreleasepool {
                 unsigned left = 20000;
                 NSMutableArray *paths = [NSMutableArray array];
-                if (folder.length > 1 && ![folder isEqual:NSHomeDirectory()]) {
+                NSString *home = NSHomeDirectory();
+                if (nearbyRoot(folder.stringByStandardizingPath,home)) {
                     int fd = open(folder.fileSystemRepresentation,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-                    collectNotes(fd,folder,0,&left,paths);
+                    char physical[PATH_MAX];
+                    if (fd >= 0) {
+                        if (!fcntl(fd,F_GETPATH,physical) && nearbyRoot([NSString stringWithUTF8String:physical],home))
+                            collectNotes(fd,folder,0,&left,paths);
+                        else close(fd);
+                    }
                 }
                 [paths sortUsingSelector:@selector(localizedStandardCompare:)];
                 NSMutableString *batch = [NSMutableString string];

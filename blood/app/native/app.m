@@ -540,6 +540,12 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         }
         NSView *v = w.contentView.subviews.lastObject;
         NSString *step = text_of(a, n), *value = text_of(b, m);
+        if ([step isEqual:@"nearby-roots"]) {
+            NSString *home = @"/Users/Proof";
+            for (NSString *name in @[@"/",@"/Users",home,@"/Users/Proof/Library",@"/users/proof/library/Notes"])
+                if (nearbyRoot(name,home)) return 0;
+            return nearbyRoot(@"/Users/Proof/Docs",home) && nearbyRoot(@"/tmp/project",home);
+        }
         if ([step isEqual:@"setting"] || [step isEqual:@"setting-is"]) {
             NSArray *parts = [value componentsSeparatedByString:@" "];
             if (!preferences || parts.count != 2) return 0;
