@@ -23,15 +23,15 @@ A tie at a perfect score is the end of the road for that metric. Then the effort
 
 ## What gets us there
 
-**1. The keystroke.** Our work is already about 2 ms to a drawn frame, so the rest is waiting. Draw at once when the key arrives instead of at the next tick. Test two waiting frames instead of `ui`'s three. Keep the display at 120 Hz for a second after the last key, which is what cured Zed's stutters (https://zed.dev/blog/120fps). Measure with the time the system reports each frame was shown, not with our own clock. No memory allocation on the typing path, enforced by the compiler's `@budget`.
+**1. The keystroke.** Our work is already about 2 ms to a drawn frame, so the rest is waiting. Draw at once when the key arrives instead of at the next tick. Test two waiting frames instead of `ui`'s three. Keep the display at 120 Hz for a second after the last key, which is what cured Zed's stutters (https://zed.dev/blog/120fps). Measure with the time the system reports each frame was shown, not with our own clock. No memory allocation on the typing path. `@budget` stops the program when that rule is broken, so tests catch it; the released app doesn't carry the trap.
 
-**2. The document.** A balanced piece tree with line, UTF-16 and block counts in every node, so any position in any file is found in a few steps, also after 100,000 scattered edits. The original file stays mapped and untouched. The prototype's flat lists don't scale to that.
+**2. The document.** A balanced piece tree with line, UTF-16 and block counts in every node, so any position in any file is found in a few steps, also after 100,000 scattered edits. The original is read into memory once and never changed there. It is not mapped: another program may rewrite the file under us, and reading 5 MB costs only 0.1 ms. The prototype's flat lists don't scale to that.
 
 **3. Our own Markdown parser, if `md` is too slow or not exact.** One edit parses only the blocks it touches. The first screen is parsed first; the rest runs on all cores, split at safe places and checked where the pieces meet. Read, Live Preview, outline, find, word count and link check all use this one result, so they can never disagree.
 
 **4. Layout only for what is visible.** Heights below are estimated, corrected in the background and never allowed to move the line you are reading. Shaped lines, math and diagrams are cached by content, so switching mode or theme redraws nothing it doesn't have to.
 
-**5. Opening.** The app stays ready with one hidden, warm window. A cold start does only what the first picture needs: map the file, parse one screen, draw. Fonts, menus, history and spelling come after.
+**5. Opening.** The app stays ready with one hidden, warm window. A cold start does only what the first picture needs: read the file, parse one screen, draw. Fonts, menus, history and spelling come after.
 
 **6. Never lose a word, even when killed.** Every keystroke goes to a small journal beside the save, flushed fully in the background. It also gives undo that survives quitting, and a history of the document, for free. Saving, merging and undo get `verify` models. A test kills the app at every single step of a save, thousands of times.
 
