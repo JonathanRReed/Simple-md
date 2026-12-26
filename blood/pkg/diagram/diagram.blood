@@ -41,13 +41,15 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
         return d
     }
     if d.kind=="mindmap" {
+        a.edges.clear()
         let g = mindmap(mut d,mut a)
-        graph_layout(move g,mut d,a,st,m,src)
+        branches(mut d,g,a,st,m)
         return d
     }
     if d.kind=="gitGraph" || d.kind=="gitGraph:" {
+        a.edges.clear()
         let g = history(mut d,mut a)
-        graph_layout(move g,mut d,a,st,m,src)
+        git_layout(mut d,g,a,st,m)
         return d
     }
     if d.kind=="timeline" { timeline(mut d,a,st,m)

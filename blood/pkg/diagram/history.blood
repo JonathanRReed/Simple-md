@@ -58,6 +58,7 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
             display = if branch.is_empty() { "cherry-pick:$raw" } else { "cherry-pick:$raw|parent:$branch" }
         }
         let label = if display.is_empty() { current.clone() } else { "$current\n$display" }
+        if op=="cherry-pick" && !tag.is_empty() { label = current.clone() }
         if !tag.is_empty() { label.push("\n$tag") }
         let id = vertex(mut g,key,label)
         a.words.insert(key.clone(),r.at)

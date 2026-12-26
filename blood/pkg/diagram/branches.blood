@@ -1,0 +1,172 @@
+namespace diagram
+
+fn branch_edge(mut d: Drawing,e: mermaid.FlowEdge,at: Range,p: mermaid.Pt,q: mermaid.Pt,c: color.Rgba,h: bool) {
+    let i = e.from.index()
+    let j = e.to.index()
+    let group = 2000+e.id.raw_u32()
+    let pen = mermaid.Stroke { kind:.Line,p0:p,p1:q,color:c,width:1.5,group }
+    bend(mut d.scene,h,along(p,h),along(p,!h),along(q,h),along(q,!h),group,pen)
+    d.scene.edges.push(mermaid.LayoutEdge { id:e.id,from:e.from,to:e.to,line:.Solid,head_from:.None,head_to:.None,reversed:false,self_loop:false,waypoints:[p,q] })
+    d.items.push(Item { role:"edge",id:d.scene.nodes[i].key.clone(),target:d.scene.nodes[j].key.clone(),at,text:"",group })
+}
+
+fn branch_node(mut d: Drawing,n: mermaid.FlowNode,at: Range,r: mermaid.Rect,shape: mermaid.NodeShape) {
+    d.scene.nodes.push(mermaid.LayoutNode { id:n.id,key:n.key.clone(),shape,rect:r,lines:n.label.split("\n"),style:mermaid.NodeStyle {},rank:0,order:n.id.raw_u32() })
+    d.items.push(Item { role:"node",at,id:n.key.clone(),text:n.label.clone(),group:n.id.raw_u32() })
+}
+
+fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermaid.Style,m: M) {
+    let count = g.nodes.len()
+    if count==0 || count>600 { problem(mut d,a.header,"expected 1 to 600 commits")
+        return }
+    let lanes: Map<str,u64> = Map.new()
+    let track: Vec<u64> = []
+    let size = st.font_pt
+    let h = g.dir==.Right
+    let left: f32 = 0.0
+    let widths: Vec<f32> = []
+    let step: f32 = 100.0
+    let dark = luminance(st.surface)<0.3
+    for n in g.nodes {
+        let name = before(n.label,"\n")
+        if !lanes.contains(name) {
+            let k = lanes.len()
+            lanes.insert(name.clone(),k)
+        }
+        track.push(lanes.get(name) ?? 0)
+        left = std.num.max(left,seq_width(name,m,size)+42.0)
+        let w = seq_width(n.label,m,size)+26.0
+        widths.push(w)
+        if !h { step = std.num.max(step,w*2.0) }
+    }
+    let origin = if h { left } else { 64.0 }
+    let cursor = origin
+    let lane = step/2.0
+    for k in 0..count {
+        let n = g.nodes[k]
+        let at = location(a,n.key)
+        let stride = if h { widths[k] } else { 70.0 }
+        let col = lane+track[k].to_f32()*step
+        let u = cursor+stride/2.0
+        let xy = point(h,u,col)
+        let r = mermaid.Rect.new(xy.x-7.0,xy.y-7.0,14.0,14.0)
+        branch_node(mut d,n,at,r,.Circle)
+        let c = series_color(track[k],dark)
+        box(mut d,r.x,r.y,r.w,r.h,c,7.0)
+        let text = after(n.label,"\n")
+        let label = if h { point(h,u,col+13.0) } else { point(h,u-10.0,col+seq_width(text,m,size)/2.0+13.0) }
+        let _ = multiline(mut d,m,at,text,label.x,label.y,st.text,size,1000+k.to_u32())
+        cursor+=stride
+    }
+    let keys = lanes.keys_view()
+    for i in 0..keys.len() {
+        let key = keys[i]
+        let col = lane+i.to_f32()*step
+        let c = series_color(i,dark)
+        let center = point(h,origin/2.0,col)
+        let w = seq_width(key,m,size)+22.0
+        box(mut d,center.x-w/2.0,center.y-17.0,w,34.0,c,5.0)
+        let _ = multiline(mut d,m,location(a,key),key,center.x,center.y-size*0.675,ink(st.text,c),size,1800+i.to_u32())
+        let p = point(h,origin,col)
+        let q = point(h,cursor,col)
+        rule(mut d,p.x,p.y,q.x,q.y,st.node_border,true)
+    }
+    for e in g.edges {
+        let i = e.from.index()
+        let j = e.to.index()
+        let p = d.scene.nodes[i].rect.center()
+        let q = d.scene.nodes[j].rect.center()
+        let p0 = point(h,along(p,h)+7.0,along(p,!h))
+        let p1 = point(h,along(q,h)-7.0,along(q,!h))
+        let c = series_color(track[j],dark)
+        branch_edge(mut d,e,edge_at(a,e.id.index()),p0,p1,c,h)
+    }
+    let end = point(h,cursor+12.0,step*lanes.len().to_f32()+16.0)
+    d.scene.width = std.num.max(d.scene.width,end.x)
+    d.scene.height = end.y
+}
+
+fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermaid.Style,m: M) {
+    let n = g.nodes.len()
+    if n==0 || n>600 { problem(mut d,a.header,"expected 1 to 600 topics")
+        return }
+    let parent: Vec<u64> = Vec.filled(n,0u64)
+    let side: Vec<f32> = Vec.filled(n,1.0f32)
+    let offset: Vec<f32> = Vec.filled(n,0.0f32)
+    let level: Vec<u64> = Vec.filled(n,0u64)
+    let group: Vec<u64> = Vec.filled(n,0u64)
+    let sizes: Vec<mermaid.Rect> = []
+    let span: Vec<f32> = Vec.filled(n,0.0f32)
+    let size = st.font_pt
+    for node in g.nodes {
+        let w = seq_width(node.label,m,size)+28.0
+        let h = node.label.split("\n").len().to_f32()*size*1.35+16.0
+        sizes.push(mermaid.Rect.new(0.0,0.0,w,h))
+    }
+    for e in g.edges {
+        let i = e.from.index()
+        let j = e.to.index()
+        parent[j] = i
+        level[j] = level[i]+1
+    }
+    for k in 0..n {
+        let i = n-1-k
+        span[i] = std.num.max(span[i],sizes[i].h+16.0)
+        if i>0 { span[parent[i]]+=span[i] }
+    }
+    let total = [0.0f32,0.0]
+    let color_index: u64 = 0
+    let minx: f32 = 0.0
+    let maxx = sizes[0].w
+    for i in 1..n {
+        let p = parent[i]
+        if p==0 {
+            let k: u64 = if total[0]<=total[1] { 0 } else { 1 }
+            side[i] = if k==0 { 1.0 } else { -1.0 }
+            total[k]+=span[i]
+            group[i] = color_index
+            color_index+=1
+        } else { side[i] = side[p]
+            group[i] = group[p] }
+        let left = if side[i]>0.0 { sizes[p].right()+44.0 } else { sizes[p].x-44.0-sizes[i].w }
+        sizes[i].x = left
+        minx = std.num.min(minx,left)
+        maxx = std.num.max(maxx,sizes[i].right())
+    }
+    let height = std.num.max(sizes[0].h+32.0,std.num.max(total[0],total[1])+24.0)
+    let first = [(height-total[0])/2.0,(height-total[1])/2.0]
+    d.scene.width = maxx-minx+32.0
+    d.scene.height = height
+    let dark = luminance(st.surface)<0.3
+    for i in 0..n {
+        let p = parent[i]
+        let n0 = g.nodes[i]
+        let at = location(a,n0.key)
+        let center = height/2.0
+        if i>0 {
+            let k: u64 = if side[i]>0.0 { 0 } else { 1 }
+            let top = if p==0 { first[k] } else { offset[p] }
+            center = top+span[i]/2.0
+            if p==0 { first[k]+=span[i] } else { offset[p]+=span[i] }
+            offset[i] = top
+        }
+        sizes[i].x+=16.0-minx
+        sizes[i].y = center-sizes[i].h/2.0
+        let r = sizes[i]
+        let c = series_color(group[i],dark)
+        let fill = if i==0 { st.node_fill } else { color.Rgba { r:(c.r+st.surface.r*5.0)/6.0,g:(c.g+st.surface.g*5.0)/6.0,b:(c.b+st.surface.b*5.0)/6.0,a:1.0 } }
+        if level[i]<=1 { box(mut d,r.x,r.y,r.w,r.h,fill,if i==0 { r.h/2.0 } else { 6.0 }) }
+        else { rule(mut d,r.x,r.bottom(),r.right(),r.bottom(),c,false) }
+        branch_node(mut d,n0,at,r,.Rect)
+        let _ = multiline(mut d,m,at,n0.label,r.center().x,r.y+8.0,ink(st.text,fill),size,i.to_u32())
+    }
+    for e in g.edges {
+        let i = e.from.index()
+        let j = e.to.index()
+        let p = sizes[i].center()
+        let q = sizes[j].center()
+        let from = mermaid.Pt.new(p.x+side[j]*sizes[i].w/2.0,p.y)
+        let to = mermaid.Pt.new(q.x-side[j]*sizes[j].w/2.0,q.y)
+        branch_edge(mut d,e,edge_at(a,e.id.index()),from,to,series_color(group[j],dark),true)
+    }
+}
