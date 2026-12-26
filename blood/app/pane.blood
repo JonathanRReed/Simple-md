@@ -15,6 +15,7 @@ fn Paper.syntax(p: Paper) -> view markdown.Tree from { p } {
 }
 
 pub struct Pane {
+    output_tag: i32 = 0
     pub id: u64
     pub sh: ui.Window
     pub host: u64

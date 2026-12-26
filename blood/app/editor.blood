@@ -170,6 +170,11 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
     let now = ui.WindowHost.now_ns() / 1_000_000
     let copies: Vec<(u64,str)> = []
     for p in mut d.panes {
+        if p.output_tag != 0 {
+            let tag = p.output_tag
+            p.output_tag = 0
+            if p.ready && paper_of(papers,p.id) is .Some(i) { p.output(d.office,papers[i],tag) }
+        }
         if !p.editor.active && !p.editor.commands.is_empty() {
             p.begin_edit(d.office, mut papers) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); continue } }
         }
@@ -338,7 +343,7 @@ fn Desk.reopen_draft(mut d: Desk) needs { store.Disk, std.sys.Fs, Mac, ui.Window
     }
 }
 
-priv fn allowed(o: Office, path: str) -> bool needs { Mac } {
+fn allowed(o: Office, path: str) -> bool needs { Mac } {
     if !path.starts_with("/") || path.starts_with("${o.logs}/") { return false }
     if o.guard == "" { return o.logs != "" && !o.headless && !o.testing }
     Mac.allowed(o.guard,path) != 0

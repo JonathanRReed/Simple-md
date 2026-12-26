@@ -70,6 +70,8 @@ pub const REOPEN_TAB: i32 = 38
 pub const MARK_SEEN: i32 = 42
 pub const FOLLOW: i32 = 43
 pub const LOCK: i32 = 44
+pub const PRINT: i32 = 45
+pub const PDF: i32 = 46
 pub const PIN: i32 = 39
 pub const SECTION: i32 = 40
 pub const TASKS: i32 = 41
@@ -123,6 +125,9 @@ fn menu_book(editable: bool) -> MenuBook {
         book.item(ACCEPT, "Use Disk Version", "", 0)
         book.item(0, "", "", 0)
     }
+    book.item(PDF, "Export as PDF…", "", 0)
+    book.item(PRINT, "Print…", "p", CMD)
+    book.item(0, "", "", 0)
     book.item(RELOAD, "Reload", "r", CMD)
     book.item(REVEAL, "Show in Finder", "", 0)
     book.menu("Edit", 2, 0)
@@ -227,7 +232,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(MARK_SEEN, if now.changed { 1 } else { 0 }, 0)
     Mac.state(FOLLOW, if now.watch { 1 } else { 0 }, if now.following { 1 } else { 0 })
     Mac.state(PIN, if now.saved { 1 } else { 0 }, if now.pinned { 1 } else { 0 })
-    for tag in [SECTION, TASKS] { Mac.state(tag, if now.reader { 1 } else { 0 }, 0) }
+    for tag in [SECTION, TASKS, PDF, PRINT] { Mac.state(tag, if now.reader { 1 } else { 0 }, 0) }
     Mac.state(BACK, if now.back { 1 } else { 0 }, 0)
     Mac.state(FORWARD, if now.forward { 1 } else { 0 }, 0)
     for k in 0..3u32 { Mac.state(SYSTEM + k.to_i32(), 1, if k == now.theme { 1 } else { 0 }) }

@@ -23,6 +23,7 @@ pub fn Page.received(mut p: Page, key: str, chart: Chart) needs { Shaper } {
 }
 
 priv fn lay_chart(mut out: Laid, p: Piece, x: f32, y: f32, width: f32, key: u64, room: Room, t: Theme, mut maths: Maths) -> f32 needs { Shaper } {
+    if room.printing { return lay_code(mut out,p,"",true,true,x,y,width,key,room,t,mut maths) }
     let src = std.text.from_utf8_lossy(out.shown.text.view_of())
     let path = if t.dark { "D:$src" } else { "L:$src" }
     let w = width

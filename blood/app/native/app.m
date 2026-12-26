@@ -571,7 +571,7 @@ uint32_t sm_allowed(const uint8_t *root, size_t n, const uint8_t *path, size_t m
     }
 }
 
-uint64_t sm_save_panel(const uint8_t *root, size_t n, uint8_t *out, size_t cap) {
+static uint64_t savePanel(const uint8_t *root, size_t n, NSString *name, uint8_t *out, size_t cap) {
     @autoreleasepool {
         NSString *path = nil;
         BOOL approved = !testBoard || panelApproved;
@@ -580,7 +580,7 @@ uint64_t sm_save_panel(const uint8_t *root, size_t n, uint8_t *out, size_t cap) 
         else {
             NSSavePanel *panel = NSSavePanel.savePanel;
             if (n) panel.directoryURL = [NSURL fileURLWithPath:text_of(root,n) isDirectory:YES];
-            panel.nameFieldStringValue = @"Untitled.md";
+            panel.nameFieldStringValue = name;
             if ([panel runModal] == NSModalResponseOK) path = panel.URL.path;
         }
         NSData *data = [path dataUsingEncoding:NSUTF8StringEncoding];
@@ -590,6 +590,14 @@ uint64_t sm_save_panel(const uint8_t *root, size_t n, uint8_t *out, size_t cap) 
         BOOL existing = approved && [NSFileManager.defaultManager fileExistsAtPath:path];
         return data.length + (existing ? cap : 0);
     }
+}
+
+uint64_t sm_save_panel(const uint8_t *root, size_t n, uint8_t *out, size_t cap) {
+    return savePanel(root,n,@"Untitled.md",out,cap);
+}
+
+uint64_t sm_export_panel(const uint8_t *root, size_t n, const uint8_t *name, size_t m, uint8_t *out, size_t cap) {
+    @autoreleasepool { return savePanel(root,n,text_of(name,m),out,cap) % cap; }
 }
 
 // Values return to Blood, which owns the edit and the undo step.
@@ -647,3 +655,4 @@ uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap
 }
 
 #include "review.inc"
+#include "paper.inc"

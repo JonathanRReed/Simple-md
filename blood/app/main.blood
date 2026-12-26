@@ -34,6 +34,11 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 return result ?? 1
             }
         }
+        if first == "--headless-render" && args.len() >= 4 && args[3] == "--pdf" {
+            provide { Mac, store.Native, store.Mac } {
+                return render_pdf(args[1],args[2])?
+            }
+        }
         if first == "--headless-render" {
             let job = render_job(args) ?? {
                 std.sys.Stdio.eprintln("simplemd-blood --headless-render IN OUT [--width N] [--height N] [--theme light|dark] [--scroll N] [--zoom N]")

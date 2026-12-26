@@ -104,3 +104,43 @@ the others appended. The locked reader showed the final 2,596 bytes,
 finished zero points from the bottom, refused to enter Source and cleared
 the marks. The test checks the final state and the unchanged bytes on disk.
 It does not establish a latency bound during the burst.
+
+## Reader print and PDF, December 26
+
+I used mac-slot with 4 GB and 275 seconds on the M4 Pro. Run these from
+blood with the release binary, project folder and private TMPDIR from NEXT.md.
+
+```sh
+clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation -framework PDFKit -framework CoreGraphics app/proof/read_pdf.m -o build/read_pdf
+python3 -B app/proof/paper.py "$bin" "$project" large
+python3 -B app/proof/paper.py "$bin" "$project"
+tools/when-free app/proof/output "$bin"
+app/proof/printed "$bin"
+```
+
+One 5,000,000 byte note took 3.48 seconds. Peak child RSS was 94,846,976
+bytes and the PDF was 16,430,412 bytes at load 4.71, 5.91, 7.84. This
+includes starting the process, returning Copy text and writing the file.
+The separate text readback passed.
+
+One pass over the 120 real.py copies started at load 4.50, 5.84, 7.81.
+After NFKC normalization and removal of whitespace, all 120 matched the
+PDF structure tree's ActualText. PDFKit character bounds and Poppler word
+bounds stayed on the page. Poppler raw extraction matched 115. It dropped
+variation selectors in cases 20 and 22 and word joiners in 50 and 86.
+It read 口 as 又 in 32. The script still fails on these differences.
+
+Early runs included code labels, badge text and repeated headings in Copy.
+The first matched 39. The single span test reader assumed an array and
+aborted on case 26. It now accepts a single dictionary too. I saw missing
+PDF object warnings with the older tag API and unresolved anchors. The
+last run used the macOS 27 structure API and only linked known anchors.
+Earlier macOS versions still need a check.
+
+The pictures show the old reader at left and the exported first page at
+right. Both appearances produced the same printed pixels. The last page
+shows the repeated table header and wrapped code. Print uses that PDF.
+The proof never opens a print dialog. A person needs to check Cmd-P,
+paper choice and physical margins. Long exports block the main thread.
+Diagrams print as source. The native code has 658 lines in app.m and
+237 in paper.inc. The PDF reader is a separate test program.

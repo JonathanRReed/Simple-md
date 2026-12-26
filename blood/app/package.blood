@@ -19,7 +19,7 @@ Package {
         macos: Link {
             c_sources: ["native/app.m", "native/chart.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
-            frameworks: ["AppKit"]
+            frameworks: ["AppKit", "PDFKit", "ImageIO", "CoreGraphics", "CoreText"]
         }
     }
 }

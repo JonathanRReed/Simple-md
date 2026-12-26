@@ -93,7 +93,8 @@ priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, 
     let z = t.zoom
     if !is_far(address) && address.len() > 0 {
         let path = path_of(room.folder, address)
-        let size = Shaper.picture(path)
+        let inside = room.folder.starts_with("/") && room.folder != "/" && path.starts_with("${room.folder}/")
+        let size = if room.printing && !inside { Size { w: 0.0, h: 0.0 } } else { Shaper.picture(path) }
         if size.w > 0.0 && size.h > 0.0 {
             let w = if part > 0.0 { width * part } else if own_w > 0.0 { own_w * z } else if own_h > 0.0 { own_h * z * size.w / size.h } else { size.w * z }
             let h = if own_h > 0.0 && own_w > 0.0 { own_h * z } else { w * size.h / size.w }

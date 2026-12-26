@@ -1,0 +1,144 @@
+namespace app
+
+fn external_link(url: str) -> bool {
+    let low = url.lower()
+    low.starts_with("#") || low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:")
+}
+
+priv fn links_on_line(anchors: Map<str,bool>, shown: page.Shown, r: page.Row) needs { Mac, page.Shaper } {
+    for link in shown.links {
+        let a = std.num.max(r.from,link.at)
+        let z = std.num.min(r.to,link.to)
+        if a >= z || !external_link(link.url) { continue }
+        if link.url.starts_with("#") && anchors.get_view(link.url) is .None { continue }
+        let spans: Vec<f32> = []
+        page.Shaper.spans(r.text,r.line,a-r.origin,z-r.origin,mut spans)
+        let i: u64 = 0
+        while i+1 < spans.len() {
+            Mac.pdf_link(link.url,r.x+spans[i],r.top,spans[i+1]-spans[i],r.height)
+            i += 2
+        }
+    }
+}
+
+priv fn draw_band(anchors: Map<str,bool>, l: page.Laid, y: f32, top: f32, bottom: f32, scale: f32, repeated: bool) needs { Mac, page.Shaper } {
+    Mac.band(y,top,scale)
+    for m in l.marks {
+        let a = std.num.max(m.y,top)
+        let z = std.num.min(m.y+m.h,bottom)
+        if !m.quiet && z > a && m.w > 0.0 { Mac.rect(m.x,a,m.w,z-a,m.fill,m.edge,m.line,m.radii[0]) }
+    }
+    for icon in l.icons {
+        if icon.name == page.ICON_CHECK && icon.y >= top && icon.y < bottom { Mac.tick(icon.x,icon.y,icon.size) }
+    }
+    for pic in l.pics {
+        if pic.y >= top && pic.y < bottom { Mac.pdf_picture(pic.path,pic.x,pic.y,pic.w,pic.h) }
+    }
+    for row in l.rows {
+        if row.base < top || row.base >= bottom { continue }
+        let actual = !repeated && row.to > row.from
+        if actual { Mac.actual(l.shown.plain(row.from,row.to)) }
+        Mac.line(row.text,row.line,row.x,row.base,if repeated { 1 } else { 0 })
+        if actual { Mac.end_actual() }
+        links_on_line(anchors,l.shown,row)
+    }
+    for label in l.labels {
+        if !label.quiet && label.base >= top && label.base < bottom { Mac.line(label.text,0,label.x,label.base,1) }
+    }
+}
+
+fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str) -> Vec<u8> needs { Mac, page.Shaper } {
+    let letter = Mac.letter() != 0
+    let w: f32 = if letter { 612.0 } else { 595.28 }
+    let h: f32 = if letter { 792.0 } else { 841.89 }
+    if Mac.begin_pdf(w,h) == 0 { return [] }
+    Mac.sheet()
+    let width = w - 86.4
+    let height = h - 86.4
+    let p = page.paper(tree,now,folder,width,height)
+    let anchors: Map<str,bool> = Map.new()
+    for h in tree.headings_in(now.bytes(0,now.len())) {
+        if h.anchor != "" && h.anchor == markdown.anchor_of(h.title) { anchors.insert("#${h.anchor}",true) }
+    }
+    let used: f32 = 0.0
+    let header: Option<page.Laid> = .None
+    let head_height: f32 = 0.0
+    let head_scale: f32 = 1.0
+    let next = p.next_block(tree,now)
+    while std.mem.take(mut next) is .Some(l) {
+        next = p.next_block(tree,now)
+        let bands = l.bands()
+        let room = if !bands[0].head && !l.table_rows.is_empty() { height - head_height*head_scale } else { height }
+        let scale = l.print_scale(width,std.num.max(room,1.0),bands)
+        let heading = l.heading()
+        let keep: f32 = 0.0
+        if heading != "" && next is .Some(after) {
+            let following = after.bands()
+            keep = following[if following[0].head && following.len() > 1 { 1u64 } else { 0u64 }].bottom * after.print_scale(width,height,following)
+        }
+        if bands[0].head || l.table_rows.is_empty() {
+            if std.mem.take(mut header) is .Some(old) { old.drop() }
+            head_height = 0.0
+        }
+        let slices = page.paginate(bands,scale,used,height,keep,head_height*head_scale)
+        for s in slices {
+            if s.next { Mac.sheet() }
+            if s.repeat_head {
+                if bands[0].head { draw_band(anchors,l,0.0,0.0,bands[0].bottom,scale,true) }
+                else if header is .Some(prev) { draw_band(anchors,prev,0.0,0.0,head_height,head_scale,true) }
+            }
+            draw_band(anchors,l,s.y,s.top,s.bottom,scale,false)
+            if s.top == 0.0 && heading != "" { Mac.heading(heading,markdown.anchor_of(heading),l.top) }
+            used = s.y + (s.bottom - s.top)*scale
+        }
+        if bands[0].head {
+            head_height = bands[0].bottom
+            head_scale = scale
+            header = .Some(move l)
+        } else { l.drop() }
+    }
+    if header is .Some(last) { last.drop() }
+    let n = Mac.finish_pdf()
+    let bytes = Vec.filled<u8>(n,0)
+    Mac.pdf_bytes(mut bytes)
+    bytes
+}
+
+fn Pane.output(mut p: Pane, o: Office, paper: Paper, tag: i32) needs { Mac, page.Shaper, ui.WindowHost, store.Disk } {
+    if p.part || p.editor.client != 0 || o.headless { return }
+    if tag == PRINT && o.testing { return }
+    let path = ""
+    if tag != PRINT {
+        let buf = Vec.filled<u8>(4096,0)
+        let n = Mac.export_panel(o.guard,"Document.pdf",mut buf)
+        if n == 0 { return }
+        path = std.text.from_utf8_lossy(buf.view_of()[0..n])
+        if !allowed(o,path) { return p.tell("Choose a file in the editing folder.") }
+    }
+    let bytes = make_pdf(paper.syntax(),paper.content(),folder_of(p.path))
+    if bytes.is_empty() { return p.tell("Could not prepare the document.") }
+    if tag == PRINT {
+        if Mac.print_pdf(bytes) == 0 { p.tell("Printing cancelled.") }
+        return
+    }
+    store.create_bytes(path,bytes) catch {
+        store.Problem.Occupied => return p.tell("File already exists. Choose a new name.")
+        e => return p.tell(session.reason(e))
+    }
+    p.tell("Exported")
+}
+
+/// Proof mode prints the reader's copy text for independent PDF readback.
+fn render_pdf(file: str, out: str) -> u8 needs { Mac, page.Shaper, store.Disk, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(file)?
+    let doc = text.Document.open(move bytes,text.Options {}) catch { _ => { std.sys.Stdio.eprintln("Could not open $file."); return 2 } }
+    defer doc.close()
+    let tree = markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.github())
+    defer tree.close()
+    let p = page.paper(tree,doc.text(),folder_of(file),520.0,700.0)
+    std.sys.Stdio.write_out(p.plain(tree,doc.text(),0,p.index.bytes))?
+    let data = make_pdf(tree,doc.text(),folder_of(file))
+    if data.is_empty() { return 3 }
+    store.create_bytes(out,data) catch { e => { std.sys.Stdio.eprintln(session.reason(e)); return 4 } }
+    0
+}

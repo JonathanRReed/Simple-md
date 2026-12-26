@@ -1,0 +1,25 @@
+#!/bin/sh
+# Run from blood through mac-slot with the release binary as the first argument.
+bin=$1
+set -eu
+work=$(mktemp -d "$PWD/build/printed.XXXXXX")
+echo "$work"
+mkdir -p "$work"
+cp app/proof/live.md "$work/note.md"
+cp spikes/page/moon.png "$work/moon.png"
+printf '\n![Moon](moon.png)\n\n## Waypoints\n\n| Stop | Distance | Time |\n|:--|--:|--:|\n' >>"$work/note.md"
+for i in $(seq 1 40); do printf '| Station %s | %s km | 30 min |\n' "$i" "$i"; done >>"$work/note.md"
+printf '\n```text\n' >>"$work/note.md"
+printf 'abcdefghij%.0s' $(seq 1 40) >>"$work/note.md"
+printf '\n```\n' >>"$work/note.md"
+for mode in light dark; do
+  "$bin" --headless-render "$work/note.md" "$work/$mode.pdf" --pdf --theme "$mode" >"$work/$mode.txt"
+  pdftoppm -scale-to 780 -png "$work/$mode.pdf" "$work/$mode"
+  build/read_pdf "$work/$mode.pdf" "Notes from the west trail" >"$work/$mode.body"
+  pdfimages -list "$work/$mode.pdf" | head -5
+done
+cmp "$work/light-1.png" "$work/dark-1.png"
+READER_OUT="$work" READER_FILE="$work/note.md" bun spikes/page/reference.ts >"$work/old.log" 2>&1
+for mode in light dark; do
+  magick "$work/old-$mode.png" -resize x780 "$work/$mode-1.png" -gravity North +append -resize 1080x -strip "$work/print-$mode.png"
+done
