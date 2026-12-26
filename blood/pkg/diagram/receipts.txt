@@ -1,0 +1,73 @@
+[mac-slot] started after 0 s
+ok listed=0 picked=14 executed=14 passed=14 failed=0 skipped=0 refused=0
+Apple M4 Pro
+ 3:40  up 2 days,  8:38, 2 users, load averages: 7.89 8.94 10.00
+ok: built probe.main -> .run/native
+.run/bench-class.mmd 18417 ns 713 labels
+.run/bench-er.mmd 19375 ns 713 labels
+.run/bench-flowchart-10.mmd 10167 ns 310 labels
+.run/bench-flowchart-50.mmd 57250 ns 1550 labels
+.run/bench-flowchart-500.mmd 502208 ns 15500 labels
+.run/bench-gantt.mmd 7834 ns 465 labels
+.run/bench-git.mmd 20167 ns 744 labels
+.run/bench-mindmap.mmd 14000 ns 372 labels
+.run/bench-pie.mmd 10416 ns 682 labels
+.run/bench-quadrant.mmd 8417 ns 372 labels
+.run/bench-sequence.mmd 7791 ns 496 labels
+.run/bench-state.mmd 12708 ns 372 labels
+.run/bench-timeline.mmd 8500 ns 744 labels
+.run/bench-xy.mmd 3417 ns 589 labels
+.run/bench-class.mmd 0.15408299999999997
+.run/bench-er.mmd 0.11470800000000025
+.run/bench-flowchart-10.mmd 0.112957999999999
+.run/bench-flowchart-50.mmd 0.3085829999999987
+.run/bench-flowchart-500.mmd 1.9891250000000014
+.run/bench-gantt.mmd 0.07191600000001586
+.run/bench-git.mmd 0.05133299999999963
+.run/bench-mindmap.mmd 0.047167000000001735
+.run/bench-pie.mmd 0.04149999999998499
+.run/bench-quadrant.mmd 0.03591600000001449
+.run/bench-sequence.mmd 0.06662500000001614
+.run/bench-state.mmd 0.07641699999999219
+.run/bench-timeline.mmd 0.04016699999999673
+.run/bench-xy.mmd 0.05683300000001168
+ 3:40  up 2 days,  8:38, 2 users, load averages: 7.89 8.94 10.00
+300000 cases, 67863 accepted, 0 over 50 ms, max 106500 ns
+ 3:40  up 2 days,  8:38, 2 users, load averages: 7.58 8.86 9.97
+[mac-slot] started after 0 s
+Apple M4 Pro
+ 3:40  up 2 days,  8:38, 2 users, load averages: 7.67 8.81 9.93
+ok: built probe.main -> .run/compare
+work 474
+held 102
+work flowchart 108 / 147 {'same': 108, 'accept': 17, 'edges': 7, 'text': 15}
+work sequence 15 / 50 {'accept': 5, 'same': 15, 'text': 27, 'edges': 3}
+work class 20 / 49 {'same': 20, 'text': 26, 'edges': 3}
+work state 16 / 33 {'edges': 14, 'text': 2, 'same': 16, 'accept': 1}
+work er 5 / 13 {'text': 8, 'same': 5}
+work gantt 6 / 25 {'unverified': 11, 'same': 6, 'accept': 6, 'text': 2}
+work pie 11 / 15 {'values': 1, 'same': 11, 'accept': 2, 'text': 1}
+work git 36 / 49 {'text': 11, 'same': 36, 'accept': 2}
+work mindmap 20 / 27 {'same': 20, 'edges': 1, 'text': 5, 'accept': 1}
+work timeline 18 / 26 {'same': 18, 'text': 8}
+work quadrant 10 / 15 {'same': 10, 'values': 2, 'text': 3}
+work xy 14 / 21 {'same': 14, 'text': 3, 'accept': 4}
+work c4 0 / 1 {'accept': 1}
+work info 0 / 1 {'accept': 1}
+work invalid 1 / 1 {'same': 1}
+work journey 0 / 1 {'accept': 1}
+work {'drawings': 445, 'node overlaps': 0, 'label overlaps': 0, 'outside': 0, 'label on node': 0, 'text outside node': 0, 'checked ends': 1974, 'off border': 2, 'Pele rectangles': 656, 'Pele overlaps': 0, 'Pele drawings checked': 216, 'Pele outside': 0}
+held flowchart 12 / 14 {'same': 12, 'text': 1, 'edges': 1}
+held sequence 1 / 6 {'text': 3, 'accept': 2, 'same': 1}
+held class 4 / 6 {'same': 4, 'text': 2}
+held state 1 / 6 {'edges': 2, 'text': 1, 'accept': 2, 'same': 1}
+held er 4 / 28 {'text': 17, 'same': 4, 'edges': 5, 'unverified': 2}
+held gantt 1 / 6 {'unverified': 3, 'text': 2, 'same': 1}
+held pie 4 / 6 {'same': 4, 'accept': 1, 'text': 1}
+held git 6 / 6 {'same': 6}
+held mindmap 6 / 6 {'same': 6}
+held timeline 4 / 6 {'same': 4, 'text': 1, 'values': 1}
+held quadrant 4 / 6 {'same': 4, 'text': 1, 'values': 1}
+held xy 1 / 6 {'same': 1, 'text': 5}
+held {'drawings': 97, 'node overlaps': 0, 'label overlaps': 2, 'outside': 0, 'text outside node': 0, 'label on node': 0, 'Pele rectangles': 209, 'Pele overlaps': 0, 'checked ends': 428, 'off border': 0, 'Pele drawings checked': 56, 'Pele outside': 0}
+ 3:40  up 2 days,  8:38, 2 users, load averages: 7.09 8.65 9.86
