@@ -200,6 +200,21 @@ test "MDX headings use static values and preserve the original expressions" {
         defer p.forget_all()
         let words=p.plain(tree,doc.text(),0,tree.len)
         assert words.contains("Growth in 2026")
+        while !p.settle(tree,doc.text()) {}
+        let hover=false
+        let y= -p.into
+        for block in p.blocks {
+            for e in block.laid.shown.expressions {
+                if e.source!="{year}" { continue }
+                for row in block.laid.rows {
+                    if e.at<row.from || e.at>=row.to { continue }
+                    let x=p.left+row.x+Shaper.caret(row.text,row.line,e.at-row.origin)+1.0
+                    if p.under(x,y+row.top+row.height*0.5) is .Hint { full } { hover=full=="{year}" }
+                }
+            }
+            y+=block.laid.height
+        }
+        assert hover
         assert words.contains("Hello, London. {bad}")
         assert words.contains("Note")
         assert p.source(tree,doc.text(),0,tree.len)==source

@@ -54,6 +54,7 @@ fn Shown.append_leaf(mut out: Shown,move child: Shown,at: u64,key: u64,card: u64
     for l in child.looks { out.looks.push(Look { to:l.to+base,link:if l.link>0 { links+l.link } else { 0 },..l }) }
     for l in move child.links { l.at+=base; l.to+=base; out.links.push(move l) }
     for item in move child.items { item.at+=base; out.items.push(move item) }
+    for e in move child.expressions { e.at+=base; e.to+=base; out.expressions.push(move e) }
     for detail in move child.details { detail.at+=base; out.details.push(move detail) }
     for tag in move child.tags { out.tags.push(move tag) }
     for piece in move child.pieces {

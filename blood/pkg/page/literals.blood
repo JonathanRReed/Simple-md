@@ -106,7 +106,11 @@ pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,f
         if end>tree.len || f.entry.kind==START || f.entry.kind.to_u32()==markdown.FRONT { continue }
         if read.facts.components.hidden_by(f.from,[]) is .Some(_) { continue }
         let raw: [u8]=now.bytes(f.from,end)
-        if raw.starts_with("import ") || raw.starts_with("export ") { continue }
+        if tree.options.mdx && (raw.starts_with("import ") || raw.starts_with("export ")) {
+            let esm=false
+            tree.tokens(f.from,end) { t => if t.kind==markdown.MDX_ESM && t.from==f.from { esm=true } }
+            if esm { continue }
+        }
         let kind=f.entry.kind.to_u32()
         let leaf=markdown.Token { kind,value:0,from:f.from,to:end }
         for node in tree.open_at(f.from+1) { if node.kind==kind { leaf=node } }

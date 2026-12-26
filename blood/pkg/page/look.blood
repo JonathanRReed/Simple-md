@@ -95,7 +95,9 @@ pub struct Piece {
 }
 
 struct Detail { at: u32, source: str }
+struct Expression { at: u32, to: u32, source: str }
 pub struct Shown {
+    expressions: Vec<Expression> = []
     details: Vec<Detail> = []
     group: u64 = 0
     step: u64 = 0

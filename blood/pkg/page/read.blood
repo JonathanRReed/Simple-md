@@ -277,8 +277,12 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
             if kind==markdown.MDX_EXPRESSION && d.len()>2 && d.len()<=160 {
                 let key=std.text.from_utf8_lossy(d[1..d.len()-1]).trim()
                 if facts.components.values.get_view(key) is .Some(value) {
-                    if facts.components.compact { r.out.details.push(Detail { at:r.out.here(),source:std.text.from_utf8_lossy(d) }) }
-                    r.out.add(value,t.from,d.len(),look_now(r))
+                    let at=r.out.here()
+                    let look=look_now(r)
+                    r.out.map.push(Stretch { at,from:t.from,len:d.len().to_u32(),same:false })
+                    r.out.text.push_str(value)
+                    r.out.dress(look)
+                    if facts.components.compact { r.out.expressions.push(Expression { at,to:r.out.here(),source:std.text.from_utf8_lossy(d) }) }
                     return
                 }
             }
