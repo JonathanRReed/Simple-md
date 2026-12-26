@@ -26,6 +26,7 @@ pub const LIGHT: i32 = 24
 pub const DARK: i32 = 25
 pub const BACK: i32 = 30
 pub const FORWARD: i32 = 31
+pub const OUTLINE: i32 = 34
 pub const TOP: i32 = 32
 pub const BOTTOM: i32 = 33
 
@@ -60,6 +61,8 @@ pub fn build_menus() needs { Mac } {
     Mac.item(PREVIOUS, "Find Previous", "g", CMD | SHIFT)
     Mac.item(FIND_SELECTED, "Use Selection for Find", "e", CMD | ALT)
     Mac.menu("View", 3, 0)
+    Mac.item(OUTLINE, "Outline", "O", CMD | ALT | SHIFT)
+    line()
     Mac.item(LARGER, "Zoom In", "+", CMD)
     Mac.item(LARGER, "Zoom In", "=", CMD | HIDDEN)
     Mac.item(SMALLER, "Zoom Out", "-", CMD)
@@ -96,7 +99,7 @@ pub struct MenuState {
 pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if was == now { return }
     let first = was.theme == 9
-    if first || was.page != now.page { for t in [RELOAD, REVEAL, ALL, FIND, TOP, BOTTOM] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
+    if first || was.page != now.page { for t in [RELOAD, REVEAL, ALL, FIND, OUTLINE, TOP, BOTTOM] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
     if first || was.picked != now.picked { for t in [COPY, COPY_SOURCE, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
     Mac.state(BACK, if now.back { 1 } else { 0 }, 0)

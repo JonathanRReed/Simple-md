@@ -1,0 +1,100 @@
+namespace app
+
+struct Outline {
+    open: bool = false
+    focus: bool = false
+    query: str = ""
+    headings: Vec<markdown.Heading> = []
+    rows: Vec<u64> = []
+    first: u64 = 0
+    wheel: f32 = 0.0
+    active: u64 = std.u64.MAX
+}
+
+fn Pane.column(p: Pane) -> f32 {
+    if p.outline.open { p.w - std.num.min(228.0, p.w * 0.36) } else { p.w }
+}
+
+fn Outline.load(mut o: Outline, paper: Paper) {
+    o.headings = paper.tree.headings_in(paper.doc.text().bytes(0, paper.tree.len))
+    o.filter()
+}
+
+fn Outline.filter(mut o: Outline) {
+    o.rows.clear()
+    let query = o.query.lower()
+    for i in 0..o.headings.len() {
+        if query == "" || o.headings[i].title.lower().contains(query) { o.rows.push(i) }
+    }
+    o.first = 0
+    o.active = std.u64.MAX
+}
+
+fn Pane.toggle_outline(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
+    let i = paper_of(papers, p.id) ?? { return }
+    if p.outline.open { p.outline = Outline {} } else {
+        p.find.focus = false
+        p.outline.open = true
+        p.outline.focus = true
+        p.outline.load(papers[i])
+    }
+    p.fit(papers)
+}
+
+fn Pane.outline_count(p: Pane) -> u64 { (std.num.max(p.room() - 44.0, 0.0) / 26.0).to_u64() }
+
+fn Pane.outline_click(mut p: Pane, papers: Vec<Paper>, y: f32) needs { page.Shaper } {
+    p.find.focus = false
+    p.outline.focus = y < 42.0
+    p.dirty = true
+    if y < 42.0 { return }
+    let row = p.outline.first + ((y - 42.0) / 26.0).to_u64()
+    if row >= p.outline.rows.len() { return }
+    let i = paper_of(papers, p.id) ?? { return }
+    let at = p.outline.headings[p.outline.rows[row]].from
+    p.glide = .None
+    p.page.go(papers[i].tree, papers[i].doc.text(), at, 8.0)
+}
+
+fn Outline.follow(mut o: Outline, at: u64, count: u64) {
+    let lo: u64 = 0
+    let hi = o.headings.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if o.headings[mid].from <= at { lo = mid + 1 } else { hi = mid }
+    }
+    let active = lo.saturating_sub(1)
+    if o.active == active { return }
+    o.active = active
+    if o.query == "" && (active < o.first || active >= o.first + count) { o.first = active.saturating_sub(count / 2) }
+}
+
+fn Pane.draw_outline(mut p: Pane) needs { page.Shaper } {
+    let x = p.column()
+    let y = p.down()
+    let width = p.w - x
+    let count = p.outline_count()
+    p.outline.follow(p.page.reading().0, count)
+    let all = box(x, y, width, p.room())
+    let ink = page.solid(p.theme.ink, 255)
+    let link = page.solid(p.theme.link, 255)
+    let muted = page.solid(p.theme.muted, 255)
+    p.stage.quad(plain(all, all, page.solid(p.theme.code_back, 255), 0, 0.0), false)
+    let field = box(x + 9.0, y + 7.0, width - 18.0, 27.0)
+    p.stage.quad(plain(field, all, page.solid(p.theme.back, 255), if p.outline.focus { link } else { 0 }, 5.0), false)
+    let q = p.outline.query.clone()
+    let _ = p.stage.say(if q == "" { "Filter headings" } else { q.clone() }, x + 16.0, y + 25.0, 12.0, 400, if q == "" { muted } else { ink }, field, false)
+    if p.outline.rows.is_empty() {
+        let _ = p.stage.say(if q == "" { "No headings" } else { "No matches" }, x + 14.0, y + 61.0, 13.0, 400, muted, all, false)
+    }
+    let top = y + 42.0
+    for i in p.outline.first..std.num.min(p.outline.first + count, p.outline.rows.len()) {
+        let k = p.outline.rows[i]
+        let h: view markdown.Heading = p.outline.headings[k]
+        let row = box(x + 6.0, top, width - 12.0, 26.0)
+        let on = k == p.outline.active
+        if on || row.holds(p.mouse.0, p.mouse.1) { p.stage.quad(plain(row, all, page.solid(p.theme.link, if on { 27 } else { 13 }), 0, 5.0), false) }
+        let _ = p.stage.say(h.title, x + 13.0 + h.level.saturating_sub(1).to_f32() * 10.0, top + 17.0, 13.0, if on { 600 } else { 400 }, if on { link } else { ink }, row, false)
+        top += 26.0
+    }
+}

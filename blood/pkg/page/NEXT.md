@@ -36,7 +36,6 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 4. Hostile documents: deep nesting, huge tables, giant lines, broken pictures, picture bombs, `javascript:` links, scripts in HTML and SVG. The limits are written (`native/picture.m`, `raw.blood`, `Pane.follow`), the proof is not.
 5. Proof pictures: 12 pages, light and dark, the old app on the left (`spikes/page/reference.ts`), and 6 kept in `pkg/page/pictures`. So far only a few single pages were looked at.
 6. The table of all core Reader IDs in `FEATURES.md`: works, partly, missing.
-9. Outline from the headings.
 10. Smaller: Look Up (`Mac.look_up` exists, no menu item), finding by pattern, sorting tables and copying them as TSV, an app icon, READMEs for `page`, `mactext` and `app`.
 
 ## Known faults

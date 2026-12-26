@@ -106,4 +106,22 @@ grep -q 'file first.md ready true' "$out/files.log"
 for text in "locked.md can't be read" "data.md isn't text" "large.md is too large" "gone.md isn't there"; do
     grep -Fq "$text" "$out/files.log"
 done
+run outline <<STEPS
+finder $tmp/first.md
+resize {840, 650}
+cmd O
+state
+type Section 42
+state
+shot $out/outline.png
+to 700 92
+click
+state
+cmd O
+state
+cmd q
+quit?
+STEPS
+grep -Fq 'outline rows 1 active 42 query [Section 42]' "$out/outline.log"
+test "$(grep -c '^outline rows' "$out/outline.log")" = 3
 echo "Passed. Pictures and logs in $out"

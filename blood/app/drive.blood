@@ -129,6 +129,7 @@ fn Desk.say_state(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Stdio } {
     let k = d.panes.len() - 1
     if d.office.testing {
         let p: view Pane = d.panes[k]
+        if p.outline.open { std.sys.Stdio.eprintln("outline rows ${p.outline.rows.len()} active ${p.outline.active} query [${p.outline.query}]") }
         let r = if p.ready { p.page.reading() } else { (0u64, 0.0f32) }
         std.sys.Stdio.eprintln("dark ${d.office.dark} words [${p.words.0}] place ${r.0} ${r.1} size ${p.w} ${p.h}")
     }

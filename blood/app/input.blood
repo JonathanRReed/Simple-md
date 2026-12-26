@@ -16,10 +16,11 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
         if same { picked = p.page.picked }
         p.page.forget_all()
     }
-    let x = page.Page.open(move read, p.theme.clone(), folder_of(p.path), p.w, p.room(), p.scale)
+    let x = page.Page.open(move read, p.theme.clone(), folder_of(p.path), p.column(), p.room(), p.scale)
     x.picked = picked
     x.room.charts = std.mem.take(mut p.page.room.charts)
     if place is .Some(at) { x.go(paper.tree, paper.doc.text(), at.0, at.1) }
+    if p.outline.open { p.outline.load(paper) }
     p.page = x
     p.ready = true
     p.find.search = page.Search.new(p.find.query, p.find.search.exact)
@@ -28,7 +29,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
 
 /// Another size or theme of the window.
 pub fn Pane.fit(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
-    let (w, h, theme) = (p.w, p.room(), p.theme.clone())
+    let (w, h, theme) = (p.column(), p.room(), p.theme.clone())
     if paper_of(papers, p.id) is .Some(i) { if p.ready { p.page.change(papers[i].tree, papers[i].doc.text(), move theme, w, h) } }
     p.dirty = true
 }
@@ -148,11 +149,26 @@ fn Pane.wheel(mut p: Pane, x: f32, y: f32) {
     // What was under the mouse has moved away.
     p.hover = ""
     if !p.ready { return }
+    if p.outline.open && p.mouse.0 >= p.column() {
+        let n = p.outline.rows.len().saturating_sub(p.outline_count())
+        p.outline.wheel -= y
+        let rows = (p.outline.wheel / 26.0).to_i32().to_f32()
+        p.outline.wheel -= rows * 26.0
+        p.outline.first = std.num.clamp(p.outline.first.to_f32() + rows, 0.0, n.to_f32()).to_u64()
+        p.dirty = true
+        return
+    }
     if std.f32.abs(x) > std.f32.abs(y) { if p.page.area_at(p.mouse.0, p.mouse.1 - p.down()) is .Some(a) { let _ = p.page.slide(a, -x) } } else { p.page.scroll_by(-y) }
     p.dirty = true
 }
 
 fn Pane.typed(mut p: Pane, c: u32) {
+    if p.outline.focus {
+        p.outline.query.push_char(std.text.Char(c))
+        p.outline.filter()
+        p.dirty = true
+        return
+    }
     if !p.find.focus { return }
     p.find.query.push_char(std.text.Char(c))
     p.look_for()
@@ -168,6 +184,7 @@ pub fn Pane.look_for(mut p: Pane) {
 
 fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } {
     p.mouse = (x, y)
+    if p.outline.open { p.dirty = true }
     let down = p.down()
     let shape: u32 = 0
     let hover = ""
@@ -194,7 +211,7 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
         }
         p.page.mouse = if y >= down { .Some((x, y - down)) } else { .None }
         if y >= down {
-            if x > p.w - 16.0 { over = 1 } else {
+            if x > p.column() - 16.0 { over = 1 } else {
                 over = 2 + (p.page.first + 1) * 4
                 match p.page.under(x, y - down) {
                     .Link { url, note, .. } => {
@@ -226,6 +243,8 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
 }
 
 fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, shift: bool, clicks: u32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    p.outline.focus = false
+    if p.outline.open && x >= p.column() && y >= p.down() { return p.outline_click(papers, y - p.down()) }
     let act: Option<Act> = .None
     for b in p.buttons { if b.at.holds(x, y) { act = .Some(b.act.clone()) } }
     if act is .Some(a) {
@@ -252,7 +271,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
     p.find.focus = false
     if !p.ready { return }
     let at = y - down
-    if x > p.w - 16.0 {
+    if x > p.column() - 16.0 {
         if p.page.knob() is .Some(r) {
             let inside = at >= r.y && at < r.y + r.h
             p.drag = .Knob { at: if inside { at - r.y } else { r.h / 2.0 } }
@@ -426,6 +445,19 @@ fn Pane.close_find(mut p: Pane) {
 
 fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.WindowHost, Mac, page.Shaper } {
     if mods & 1 != 0 { return }
+    if p.outline.focus {
+        if key == 27 { return p.toggle_outline(papers) }
+        if key == 13 { return p.outline_click(papers, 43.0) }
+        if key == 127 {
+            let q = p.outline.query.clone()
+            let at = q.len().saturating_sub(1)
+            while at > 0 && !q.is_char_boundary(at) { at -= 1 }
+            p.outline.query = q[0..at].clone()
+            p.outline.filter()
+            p.dirty = true
+        }
+        return
+    }
     if key == 27 { return p.close_find() }
     if p.find.focus {
         if key == 13 { return p.step(papers, mods & 2 == 0) }
@@ -525,7 +557,9 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
                 p.look_for()
             }
         }
+        OUTLINE => p.toggle_outline(papers)
         FIND | FIND_SELECTED => {
+            p.outline.focus = false
             if p.page.chosen() is .Some(r) { if r.1 - r.0 < 200 && (tag == FIND_SELECTED || p.find.query == "") { p.find.query = first_line(p.page.plain(papers[i].tree, now, r.0, r.1)) } }
             if !p.find.open {
                 // The text stays where it is; the bar comes over it.
