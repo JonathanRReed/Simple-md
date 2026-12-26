@@ -113,3 +113,11 @@ test "diagram.branch routing" {
         assert(r.w>0.0 && r.right()+12.0<e.waypoints[1].x)
     }
 }
+
+test "diagram.sequence events" {
+    let src = "sequenceDiagram\nautonumber 10.1 .01\nparticipant API@{ \"type\": \"boundary\", \"alias\": \"Gateway\" }\nactor User\nalt found\nUser->>+API: GET\nelse missed\nAPI-->>-User: 404\nend\nNote left of User: retry"
+    let d = example(src)
+    assert(d.error.is_empty() && d.items[0].text=="Gateway")
+    assert(d.items[2].id=="User" && d.items[3].target=="User")
+    assert(d.items[4].role=="note" && d.items[4].at.line==10)
+}

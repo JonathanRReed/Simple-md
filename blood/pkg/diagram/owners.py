@@ -44,3 +44,45 @@ def flow(m,n,svg,norm,join=True):
             if role=='node' or label:result.append((role,ident,label))
         return sorted(result)
     return 'same' if canon(blood,edges)==canon(pele,links) else 'owner or text'
+
+def sequence(m,n,svg,norm,join=True):
+    def lines(el):
+        return norm(' '.join(visible(t,join) for t in el.iter('{http://www.w3.org/2000/svg}text')))
+    actor_ids=[i['id'] for i in n['items'] if i['role']=='node']
+    messages=[(i['id'],i['target'],i['role']) for i in n['items'] if i['role'] in ('edge','note')]
+    expected=[]
+    text={}
+    actors={}
+    extras=[]
+    claimed=set()
+    for el in svg.iter():
+        classes=el.get('class','').split()
+        ident=el.get('data-id')
+        if 'pele-actor' in classes:
+            if ident in actors and actors[ident]!=lines(el):return 'actor'
+            actors[ident]=lines(el)
+        elif 'pele-edge-label' in classes or 'pele-note' in classes:
+            text[ident]=lines(el)
+        elif 'pele-frame-kind' in classes or 'pele-frame-label' in classes or 'pele-cluster-label' in classes or 'pele-sequence-number' in classes:
+            extras.append(lines(el))
+        else:continue
+        claimed.update(el.iter('{http://www.w3.org/2000/svg}text'))
+    for t in svg.iter('{http://www.w3.org/2000/svg}text'):
+        if t not in claimed:extras.append(lines(t))
+    for i,e in enumerate(m['messages']):
+        if not e.get('from') or not e.get('to'):continue
+        expected.append((e['from'],e['to'],'note' if e['type']==2 else 'edge',text.get('i'+str(i),'')))
+    if messages!=[v[:3] for v in expected]:return 'edges'
+    if actor_ids!=list(m['actors']):return 'actors'
+    actual=collections.defaultdict(list)
+    for s,b in zip(n['labels'],n['boxes']):actual[int(b[4])].append(s)
+    for i,key in enumerate(actor_ids):
+        vals=actual.pop(i,[])
+        if len(vals)%2==0 and vals[:len(vals)//2]==vals[len(vals)//2:]:vals=vals[:len(vals)//2]
+        if norm(' '.join(vals))!=actors.get(key):return 'actor'
+    events=[e for e in n['items'] if e['role'] in ('edge','note')]
+    for e,v in zip(events,expected):
+        vals=actual.pop(e['group'],[])
+        if norm(' '.join(vals))!=v[3]:return 'owner or text'
+    if collections.Counter(norm(s) for group in actual.values() for s in group)!=collections.Counter(extras):return 'frame or number'
+    return 'same'

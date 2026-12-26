@@ -14,6 +14,7 @@ pub struct Item {
     pub text: str
     pub id: str = ""
     pub target: str = ""
+    pub group: u32 = 0
     pub values: Vec<f64> = []
 }
 

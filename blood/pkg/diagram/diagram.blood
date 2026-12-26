@@ -35,6 +35,10 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
         graph_layout(move g,mut d,a,st,m,src)
         return d
     }
+    if d.kind=="sequenceDiagram" {
+        sequence(mut d,a,st,m)
+        return d
+    }
     if d.kind=="mindmap" {
         let g = mindmap(mut d,mut a)
         graph_layout(move g,mut d,a,st,m,src)
@@ -87,18 +91,6 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     if parsed is .Pie(pie) {
         for slice in pie.slices {
             d.items.push(Item { role:"slice",at:location(a,slice.label),text:slice.label.clone(),values:[slice.value] })
-        }
-    }
-    if parsed is .Sequence(seq) {
-        for p in seq.participants {
-            d.items.push(Item { role:"node", at:location(a,p.key), id:p.key.clone(), text:p.label.clone() })
-        }
-        let i: u64 = 0
-        for e in seq.events {
-            if e is .Message { from,to,label,.. } {
-                d.items.push(Item { role:"edge", at:edge_at(a,i), id:seq.participants[from.to_u64()].key.clone(), target:seq.participants[to.to_u64()].key.clone(), text:label.clone() })
-                i+=1
-            }
         }
     }
     annotate(mut d,a,st,src)
