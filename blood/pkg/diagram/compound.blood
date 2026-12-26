@@ -75,9 +75,10 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
     for child in b.children[id] { plane.nodes.push(vertex_size(b.rects[child],h)) }
     plane.edges = std.mem.take(mut b.local[id])
     if !split_edges(mut plane,b.tracks,mut b.budget) { return false }
-    let space: f32 = if g.table { 42.0 } else { 28.0 }
+    let space: f32 = if g.table { 42.0 } else if g.state { 21.0 } else { 28.0 }
     let size = arrange(mut plane,std.num.max(28.0,st.node_spacing),std.num.max(space,st.rank_spacing/2.0))
-    let pad: f32 = if inner { 20.0 } else { st.padding }
+    let anonymous = inner && (g.groups[id-n].key.starts_with("note-group-") || g.groups[id-n].key.starts_with("divider-id-"))
+    let pad: f32 = if anonymous { 3.0 } else if inner { 18.0 } else { st.padding }
     let title = b.rects[id]
     let dx = pad+std.num.max(0.0,(title.w-size.x)/2.0)
     let dy = pad+title.h
@@ -108,7 +109,7 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
             let z = plane.nodes[e.to]
             let label_cross = if h { text.h } else { text.w }
             let label_along = if h { text.w } else { text.h }
-            let lane = outer+30.0+label_cross/2.0
+            let lane = outer+if g.state { 18.0+label_cross/2.0 } else { 30.0+label_cross/2.0 }
             outer = lane+label_cross/2.0
             let u = a.y
             let v = z.y
@@ -138,6 +139,18 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
         b.tracks[e.id].label = at_center(text,center)
     }
     let shift = point(h,margin,0.0)
+    // Balance a note group on its state, so alternating left and right
+    // annotations do not push an otherwise straight transition sideways.
+    let extra: f32 = 0.0
+    if inner && g.groups[id-n].key.starts_with("note-group-") {
+        for child in b.children[id] {
+            if child>=n || g.nodes[child].key.contains("----note-") { continue }
+            let delta = size.x+2.0*dx-2.0*b.rects[child].center().x
+            extra = std.f32.abs(delta)
+            shift.x+=std.num.max(0.0,delta)
+            break
+        }
+    }
     for child in b.children[id] {
         b.rects[child].x+=shift.x
         b.rects[child].y+=shift.y
@@ -151,7 +164,7 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
         b.tracks[e.id] = move track
     }
     let bounds = point(h,main+2.0*margin,outer)
-    b.rects[id] = mermaid.Rect.new(0.0,0.0,bounds.x+2.0*dx,bounds.y+dy+pad)
+    b.rects[id] = mermaid.Rect.new(0.0,0.0,bounds.x+2.0*dx+extra,bounds.y+dy+pad)
     true
 }
 

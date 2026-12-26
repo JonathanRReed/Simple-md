@@ -5,6 +5,7 @@ struct Text {
     w: f32 = 0.0
     h: f32 = 0.0
     pitch: f32 = 0.0
+    heading_lines: u64 = 0
 }
 
 fn measure<M: mermaid.TextMeasure>(s: str,m: M,pt: f32,limit: f32) -> Text {
@@ -12,6 +13,7 @@ fn measure<M: mermaid.TextMeasure>(s: str,m: M,pt: f32,limit: f32) -> Text {
     if s.is_empty() { return t }
     let font = mermaid.FontSpec { size_pt:pt }
     for row in s.split("\n") {
+        if t.heading_lines==0 && !t.lines.is_empty() { t.heading_lines = t.lines.len() }
         let b = m.measure_line(row,font)
         t.pitch = std.num.max(t.pitch,std.num.max(pt*1.25,b.h))
         if b.w<=limit || !row.contains(" ") {
@@ -36,6 +38,7 @@ fn measure<M: mermaid.TextMeasure>(s: str,m: M,pt: f32,limit: f32) -> Text {
         t.lines.push(move line)
         t.w = std.num.max(t.w,width)
     }
+    if t.heading_lines==0 { t.heading_lines = t.lines.len() }
     t.h = t.pitch*t.lines.len().to_f32()
     t
 }
@@ -132,12 +135,12 @@ fn build_scene<M: mermaid.TextMeasure>(g: Graph,mut d: Drawing,st: mermaid.Style
     let n = g.nodes.len()
     let base = g.groups.len()
     for node in g.nodes {
-        let t = measure(node.label,m,st.font_pt,if g.table { 3000.0 } else if g.state && node.label.contains("\n") { 252.0 } else { 200.0 })
+        let t = measure(node.label,m,st.font_pt,if g.table { 3000.0 } else if g.state && node.label.contains("\n") { 272.0 } else { 200.0 })
         let r = dimensions(node,t,st)
         let er = d.kind=="erDiagram"
         if g.table || (g.state && t.lines.len()>1 && node.label.contains("\n") && !node.key.contains("----note-")) {
             r.h = t.h+16.0
-            for k in 1..t.lines.len() { if break_before(t.lines,k,er,g.state) { r.h+=12.0 } }
+            for k in 1..t.lines.len() { if break_before(t,k,er,g.state) { r.h+=12.0 } }
             if er && t.lines.len()>1 {
                 let widths = widths(t.lines,m,mermaid.FontSpec { size_pt:st.font_pt })
                 r.w = std.num.max(m.measure_line(t.lines[0],mermaid.FontSpec { size_pt:st.font_pt,weight:600 }).w+38.0,widths[0]+widths[1]+widths[2]+widths[3]+4.0)
@@ -217,9 +220,10 @@ fn build_scene<M: mermaid.TextMeasure>(g: Graph,mut d: Drawing,st: mermaid.Style
     true
 }
 
-priv fn break_before(lines: Vec<str>,i: u64,er: bool,state: bool) -> bool {
+priv fn break_before(t: Text,i: u64,er: bool,state: bool) -> bool {
     if i==0 { return false }
-    if er || state { return i==1 }
+    if er || state { return i==t.heading_lines }
+    let lines = t.lines
     if lines[i-1].starts_with("«") { return false }
     if i==1 || (i>1 && lines[i-2].starts_with("«")) { return true }
     lines[i].contains("(") && !lines[i-1].contains("(")
@@ -230,7 +234,7 @@ priv fn compartments(mut d: Drawing,t: Text,r: mermaid.Rect,st: mermaid.Style,gr
     let header = true
     let width = r.w-24.0
     for i in 0..t.lines.len() {
-        if break_before(t.lines,i,er,state) {
+        if break_before(t,i,er,state) {
             top+=6.0
             rule(mut d,r.x,top,r.right(),top,st.node_border,false)
             top+=6.0
