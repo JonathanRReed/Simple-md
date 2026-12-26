@@ -6,7 +6,7 @@ mkdir -p "$d/build"
 mkdir "$d/menus"
 trap 'rm -rf "$d/menus"' EXIT
 cp -R spikes/menus/{native,*.blood} "$d/menus/"
-sed 's/source: .Blood, //g' spikes/menus/package.blood > "$d/menus/package.blood"
+sed 's/source: .Blood, //g; s/, allow_callbacks: .*]/ /' spikes/menus/package.blood > "$d/menus/package.blood"
 ./bloodw pkg lock
 uptime
 ./bloodw build menus.main --dev -o "$d/build/menus" &
