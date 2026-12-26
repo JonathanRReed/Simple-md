@@ -72,11 +72,14 @@ priv fn Targets.check(mut cache: Targets, folder: str, here: Inventory, target: 
     let anchor = if target.picture { "" } else { unescaped(hash) }
     if file == "" { return if anchor == "" || here.has(anchor) { "" } else { "Heading" } }
     if folder == "" { return "Incomplete" }
-    if file.starts_with("/") || file.contains(":") { return "Blocked" }
+    if file.starts_with("/") || file.contains(":") { return "Incomplete" }
     if anchor == "" {
         let empty: Vec<u8> = []
-        if Bell.local_target(folder,file,mut empty) < 0 { return if target.picture { "Picture" } else { "File" } }
-        return ""
+        return match Bell.local_target(folder,file,mut empty) {
+            0 => ""
+            -1 => if target.picture { "Picture" } else { "File" }
+            _ => "Incomplete"
+        }
     }
     if !markdown_path(file) { return "Incomplete" }
     if !cache.files.contains(file) {

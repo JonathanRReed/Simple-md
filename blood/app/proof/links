@@ -30,7 +30,7 @@ cmd P
 type Check Local Links
 choices Check Local Links
 key 13 0
-choices #none|a%20b.md#bad|absent.png|[^missing]|escape.md|../other.md|fifo.md|missing.md
+choices #none|a%20b.md#bad|absent.png|[^missing]|missing.md
 type absent
 choices absent.png
 key 13 0
