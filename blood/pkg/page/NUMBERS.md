@@ -314,3 +314,90 @@ Metal worker. At load 5.88, 6.26, 6.56, three starts took 163.43, 158.38
 and 120.47 ms. The three scrolling runs used 182.56, 183.03 and 182.67
 MiB and had 9, 0 and 0 late frames. I dropped the pipeline change.
 The earlier bare window median of 94.8 ms was a separate experiment.
+
+## Tabs, Find and keyboard access
+
+I ran `tools/when-free python3 -B app/proof/commands.py` in the Mac queue
+on the M4 Pro. The first paced run used 4 GB and 120 seconds at load
+7.79, 6.63, 6.63. The second used the final reader in a 4 GB, 265 second
+job at load 15.70, 11.15, 9.18. Each process switched between two open
+100,000 character ASCII notes 20 times. The third note was 5,000,000
+bytes. Three literal queries for `cabin` alternated with three patterns
+for `c.b.n`. The first match starts at byte 18. The probe checks that
+the page contains a visible current-match highlight. It lets the count
+finish between queries. These runs say nothing about a match near EOF.
+
+| Run and action | Median submission ms | Median fence ms | Maximum fence ms |
+|---|---:|---:|---:|
+| First, tab | 3.06 | 3.29 | 7.98 |
+| First, literal | 0.55 | 1.34 | 1.71 |
+| First, pattern | 0.62 | 1.16 | 2.03 |
+| Final, tab | 1.88 | 4.29 | 12.45 |
+| Final, literal | 1.10 | 3.50 | 4.99 |
+| Final, pattern | 0.73 | 1.75 | 2.36 |
+
+The timer starts at native tab selection or the query change and ends
+after submission or at GPU completion. No physical display timestamp
+was available. In the final run 19 switches met 8 ms. Pattern search
+met 10 ms. Literal search missed 1 ms. The first pass now reads about
+4 KB before submitting a frame. Earlier trials issued searches back to
+back without waiting for the previous count. Their times include contention
+for the next drawable and cannot establish the size of the improvement.
+
+The program walked 105 visible menu leaves. It found 56 shortcuts, 39
+exact palette matches and three recent paths. Seven depended on menu
+navigation alone. These were About, Show All, Clear Menu, Zoom and the
+three window names. The palette test uses reader and editor states with
+contextual options enabled. It verifies the first filtered row for each
+name. The walk does not execute all commands, prove keyboard focus or
+detect every shortcut collision. Keyboard coverage remains open.
+
+## Final 20 starts
+
+I ran the following on 25f34da on the M4 Pro in the same final queue
+slot as commands.py. Load was 14.44, 11.02, 9.16 at build time. The
+one-minute load ranged between 10.64 and 12.99 during the starts.
+
+```sh
+READER_STARTS=20 READER_RESOURCES=1 tools/when-free python3 -B app/proof/measure.py
+```
+
+Cumulative milliseconds for spikes/page/sample.md follow. Each row
+summarizes its own distribution. The app reads and prepares Metal in
+parallel with AppKit. Two starts beat 120 ms.
+
+| Stage | Minimum | Median | Maximum |
+|---|---:|---:|---:|
+| Font metrics | 5.63 | 6.83 | 17.91 |
+| Enter AppKit | 5.66 | 6.86 | 17.94 |
+| Read | 5.75 | 7.08 | 18.07 |
+| Text index | 5.78 | 7.12 | 18.11 |
+| Markdown parsed | 5.88 | 7.26 | 18.24 |
+| Block estimates and count | 5.92 | 7.40 | 18.29 |
+| Metal ready | 12.72 | 15.04 | 34.14 |
+| Window created | 79.98 | 107.82 | 164.42 |
+| Attached | 84.04 | 115.67 | 182.81 |
+| Visible layout starts | 86.77 | 118.84 | 185.97 |
+| Metal submission starts | 90.66 | 123.36 | 190.91 |
+| Submission returns | 103.18 | 139.85 | 219.91 |
+| Readable frame fence | 114.31 | 152.68 | 237.04 |
+
+The 5 MB file used the same two drawables and frame 120 allocations as
+the owner table above. No display timestamps came back.
+
+| Measurement | 1 | 2 | 3 |
+|---|---:|---:|---:|
+| One-minute load | 11.52 | 10.83 | 10.53 |
+| First readable frame ms | 4.46 | 4.30 | 5.12 |
+| Full file ms | 15.09 | 18.46 | 14.46 |
+| Scrolling MiB | 183.11 | 183.31 | 182.97 |
+| Graphics during scroll MiB | 119.78 | 119.78 | 119.78 |
+| Rest MiB | 69.00 | 69.16 | 68.86 |
+| Graphics at rest MiB | 5.42 | 5.42 | 5.42 |
+| Scroll p95 ms | 5.27 | 6.96 | 5.13 |
+| Late requests out of 120 | 1 | 3 | 0 |
+
+The 50 MB preview took 4.34, 4.13 and 4.56 ms at one-minute loads of
+10.40, 9.73 and 10.63. Neither file has a 20-open sample. The high
+load and missing presentation timestamps limit comparisons with earlier
+measurements.

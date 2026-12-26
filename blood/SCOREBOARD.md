@@ -23,26 +23,26 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Typing, 5 MB file, p95 to drawn frame | 100 keys at start, middle, end | under 2 ms | our work at most **0.47 ms**; with the wait for the GPU at most 2.20 ms (offscreen) |
 | Typing, 50 MB file, p95 | same | under 2 ms | same run: at most 0.47 ms and 2.20 ms |
 | Typing after 100,000 scattered edits | same | under 2 ms | same run: at most 0.47 ms and 2.20 ms |
-| Scroll, 5 MB file, p95 frame | Read and Source | under 4 ms | Read, real window at 120 Hz: 4.7 to 6.1 ms until the GPU is done, 0 of 360 frames late. Source 1.7 ms offscreen (prototype) |
+| Scroll, 5 MB file, p95 frame | Read and Source | under 4 ms | Read at 120 Hz, p95 5.13 to 6.96 ms to the GPU fence, 4 late requests of 360. Source 1.7 ms offscreen in the earlier prototype. |
 | Markdown, full parse of 5 MB | prose, tables, READMEs; 100 runs | under 5 ms | **1.5 to 2.7 ms** on all cores, p95 at most 4.1 (`pkg/markdown`); GitHub's `cmark-gfm` 38 to 204 ms on the same files |
 | Markdown after one typed character, 5 MB | 11 kinds of place | p95 under 0.05 ms in ordinary blocks | 0.004 to 0.027 ms; 0.19 in a label used 1,000 times; **missed:** 3.8 in one 5 MB line, 7.1 when a fence opens before everything |
-| Cold start to readable text | 20 starts | under 120 ms (old gate 800) | **missed narrowly:** 127 to 133 ms (was 175); a bare window alone takes 95 |
-| Warm open to readable text | 20 opens | under 16 ms (old gate 150) | **5 to 8 ms** for 5 MB and 50 MB (3 runs each) |
-| First screen of a 20 MB file | 20 opens | under 16 ms, app running (old gate 200) | **5 to 8 ms** for 50 MB |
-| Switch to an open tab, 100,000 characters | 20 switches | under 8 ms (old gate 50) | not built |
-| Find in 5 MB, first match shown | literal and pattern | under 1 ms and under 10 ms | not built |
+| Cold start to readable text | 20 starts | under 120 ms (old gate 800) | 20 starts, median 152.68 ms, 2 under 120. Earlier bare window median 94.8 ms. See [stage times](pkg/page/NUMBERS.md#final-20-starts). |
+| Warm open to readable text | 20 opens | under 16 ms (old gate 150) | 4.13 to 5.12 ms to the first screen for 5 and 50 MB, three opens each. |
+| First screen of a 20 MB file | 20 opens | under 16 ms, app running (old gate 200) | 4.13 to 4.56 ms for 50 MB, three opens. The 20 MB trial remains open. |
+| Switch to an open tab, 100,000 characters | 20 switches | under 8 ms (old gate 50) | Median 4.29 ms to GPU completion. 19 of 20 under 8 ms, maximum 12.45 ms. |
+| Find in 5 MB, first match shown | literal and pattern | under 1 ms and under 10 ms | First hit at byte 18, median GPU completion 3.50 ms literal and 1.75 ms pattern, three runs each. Literal missed. No physical display timing. |
 | **Light** | | | |
-| Memory, one file and ten files | macOS memory footprint, 2 s after the last frame, and while typing | under 60 MB and under 100 MB at rest | one page **47 MB**; 5 MB file 68 (goal 60), 266 while scrolling; **20 open files 26 MB** (measured by the lead, without windows) |
+| Memory, one file and ten files | macOS memory footprint, 2 s after the last frame, and while typing | under 60 MB and under 100 MB at rest | 5 MB file at rest 68.86 to 69.16 MiB. Scrolling fell from 267 to 183 MiB, above 120. Earlier 20 files without windows 26 MiB. See [owner breakdown](pkg/page/NUMBERS.md#metal-memory-by-owner). |
 | Idle processor use | 60 s, window open | 0 wake-ups we cause | reader at most 0.07% of one core, editor 0.03% once the caret stops blinking, measuring included |
 | App size, installed | all files | under 30 MB | **3.3 MB**, without Quick Look |
 | **Correct** | | | |
 | CommonMark spec examples | official file | all | **652 of 652** |
 | GitHub dialect examples and real READMEs | official file, old corpus, real files | all, or named with a reason | **672 of 672** examples; 672 real files from this Mac the same as `cmark-gfm`; 34 of 41 saved github.com pages, the other 7 for named reasons |
-| Math, diagram types, code languages | old app's list, then rivals' | at least the longest list | diagrams 14 of the old app's 33. 150 unseen examples: **126 drawn without a fault**, 140 drawn at all; old app 121 and 145 (Astra's count, it misses arrow tips behind a bar). 50 nodes laid out in 0.067 ms. Code languages 73 of 73: 95.3% of characters colored right in the top 20, 89.1% in the other 53. Common math drawn |
+| Math, diagram types, code languages | old app's list, then rivals' | at least the longest list | diagrams 14 of the old app's 33. 150 unseen examples: **126 drawn without a fault**, 140 drawn at all; old app 121 and 145 (historical judge before the activation checks). 50 nodes laid out in 0.067 ms. Code languages 73 of 73: 95.3% of characters colored right in the top 20, 89.1% in the other 53. Common math drawn |
 | Hostile documents | fuzzing, old security cases | no crash, no script, no blocked load | 7 kinds of hostile file: no crash, no script, no request, at most 0.29 s and 70 MB. No fuzzing of the whole app yet |
 | **For everyone** | | | |
 | VoiceOver: read, move, edit, hear changes | checklist, by hand | every step | text area answers correctly in process; not heard by a person yet |
-| Everything by keyboard | walk every command | 100% | not built |
+| Everything by keyboard | walk every command | 100% | 105 menu items walked. 56 shortcuts, 39 palette matches, 3 recent paths, 7 menu only. Execution of every command by keyboard remains open. |
 | Contrast and larger text | every theme | WCAG AA in all themes | **met** in all eight: lowest 4.51 (AA asks for 4.5) |
 | **Complete** | | | |
 | Feature checks that work | `FEATURES.md` | 1,813 of 1,813 | 0 |
