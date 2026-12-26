@@ -67,8 +67,8 @@ partly('pkg/store/model_tests.blood','SAVE-21 SAVE-22 SAVE-23 SAVE-24 SAVE-55 SA
 partly('pkg/session/session_tests.blood','SAVE-16 SAVE-42 SAVE-60 SAVE-66 SAVE-117')
 partly('app/proof/actions','SAVE-76')
 partly('app/proof/writer.py','SAVE-119')
-works('pkg/page/NUMBERS.md','PERF-07')
-partly('pkg/page/NUMBERS.md','PERF-01 PERF-02 PERF-03 PERF-04 PERF-08')
+works('pkg/page/NUMBERS.md','PERF-04 PERF-07')
+partly('pkg/page/NUMBERS.md','PERF-01 PERF-02 PERF-03 PERF-08')
 
 counts = Counter()
 missing = Counter()

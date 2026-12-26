@@ -491,3 +491,26 @@ The fastest completion was 1.62 ms, 0.62 over the goal. The median
 interval after submission alone was 2.52 ms. Patterns took 3.36 ms
 median at the fence. The menu walk counted 58 shortcuts, 40 palette
 matches, three recent paths and seven menu-only actions.
+
+### Final layer and command checks on caa6ea0
+
+The same layer trial at load 9.58, 11.83, 12.48 gave the following
+results in three more alternating pairs. The ten tabs used the sample
+file again. The one-minute readings ranged from 9.47 to 10.19.
+
+| Policy | Ten tabs at rest in MiB | Median switch in ms | p95 in ms | Under 8 ms |
+|---|---|---:|---:|---:|
+| Resize | 183.95, 180.58, 179.89 | 3.54 | 5.68 | 60/60 |
+| Replace | 76.36, 76.11, 76.30 | 3.17 | 5.31 | 59/60 |
+
+The slowest switch with replacement took 15.15 ms. An 8 ms deadline
+on every switch is still open. The device allocation totals repeated.
+The memory saving was 104.28 MiB at the median.
+
+The commands probe at load 8.65, 10.81, 11.98 recorded 20 switches
+between 100,000-character notes. GPU completion was 2.69 ms median,
+7.42 ms p95 and 11.14 ms maximum. Nineteen met 8 ms. The same six
+alternating searches took 2.36 ms median literal and 2.56 ms median
+pattern. Literal submission took 0.47 ms median. Its median wait
+after submission was 1.89 ms. No physical display time is available.
+These separate runs do not attribute a speed difference to the patch.

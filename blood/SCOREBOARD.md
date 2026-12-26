@@ -29,10 +29,10 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Cold start to readable text | 20 starts | under 120 ms (old gate 800) | 20 alternating pairs, median 174.13 ms vs bare 129.55. No reader trial under 120. See [paired stages](pkg/page/NUMBERS.md#paired-launch-and-hidden-tab-costs). |
 | Warm open to readable text | 20 opens | under 16 ms (old gate 150) | 4.13 to 5.12 ms to the first screen for 5 and 50 MB, three opens each. |
 | First screen of a 20 MB file | 20 opens | under 16 ms, app running (old gate 200) | 4.13 to 4.56 ms for 50 MB, three opens. The 20 MB trial remains open. |
-| Switch to an open tab, 100,000 characters | 20 switches | under 8 ms (old gate 50) | On 920969b, 4.39 ms median to GPU completion, 19 of 20 under 8 ms, maximum 9.04 ms. |
-| Find in 5 MB, first match shown | literal and pattern | under 1 ms and under 10 ms | First hit at byte 18, median GPU completion 3.01 ms literal and 3.36 ms pattern on 920969b, three runs each. Literal missed. No physical display timing. |
+| Switch to an open tab, 100,000 characters | 20 switches | under 8 ms (old gate 50) | On caa6ea0, 2.69 ms median, 7.42 ms p95 to GPU completion. 19 of 20 under 8 ms, maximum 11.14 ms. |
+| Find in 5 MB, first match shown | literal and pattern | under 1 ms and under 10 ms | First hit at byte 18, median GPU completion 2.36 ms literal and 2.56 ms pattern on caa6ea0, three runs each. Literal missed. No physical display timing. |
 | **Light** | | | |
-| Memory, one file and ten files | macOS memory footprint, 2 s after the last frame, and while typing | under 60 MB and under 100 MB at rest | At rest, 5 MB file 69.19 to 69.47 MiB. Ten sample tabs fell from 181.03 to 77.17 MiB median after replacing hidden layers. [Paired results](pkg/page/NUMBERS.md#paired-launch-and-hidden-tab-costs). |
+| Memory, one file and ten files | macOS memory footprint, 2 s after the last frame, and while typing | under 60 MB and under 100 MB at rest | At rest, 5 MB file 69.19 to 69.47 MiB. Ten sample tabs fell from 180.58 to 76.30 MiB median after replacing hidden layers. [Paired results](pkg/page/NUMBERS.md#paired-launch-and-hidden-tab-costs). |
 | Idle processor use | 60 s, window open | 0 wake-ups we cause | reader at most 0.07% of one core, editor 0.03% once the caret stops blinking, measuring included |
 | App size, installed | all files | under 30 MB | **3.3 MB**, without Quick Look |
 | **Correct** | | | |
@@ -45,7 +45,7 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Everything by keyboard | walk every command | 100% | 108 menu items walked. 58 shortcuts, 40 palette matches, 3 recent paths, 7 menu only. Execution of every command by keyboard remains open. |
 | Contrast and larger text | every theme | WCAG AA in all themes | **met** in all eight: lowest 4.51 (AA asks for 4.5) |
 | **Complete** | | | |
-| Feature checks that work | [Proof map](FEATURES.md) | 1,813 of 1,813 | 108 works, 140 partly, 1,536 missing, 29 other platform. Of the missing, 1,510 lack a mapped proof and 26 are Vim checks. Excludes 109 old internals. |
+| Feature checks that work | [Proof map](FEATURES.md) | 1,813 of 1,813 | 109 works, 139 partly, 1,536 missing, 29 other platform. Of the missing, 1,510 lack a mapped proof and 26 are Vim checks. Excludes 109 old internals. |
 | MDX parser | [Frozen public documents](pkg/page/MDX.md) against 0.5.0 | All ranges and syntax | First held run 280 of 288 exact with syntax. Fixture correction and repeat 281 of 288, with 2,100 of 2,106 ranges matched. After excluding duplicates and development content, 270 of 277 exact with syntax. All 40 development files matched. |
 | MDX editing | 200 alternating pairs on 5 MB of prose, p95 | As fast as Markdown | MDX 0.01046 ms, Markdown 0.01075 ms for text replacement and incremental parse. Full key to screen timing remains open. |
 | MDX display and safety | [Reader comparison](pkg/page/pictures/mdx/components.png), app/proof/mdx, mdx_output.py and hostile.py | Static content and editable fallback | Children, static attributes, expressions, module disclosure, diagnostics, JSX comments and deep fallback tested. No component execution observed. Interactive tabs and accordions remain open. |
