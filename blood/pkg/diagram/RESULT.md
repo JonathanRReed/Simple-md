@@ -1,5 +1,22 @@
 # Native diagram results
 
+## Stroke checks on the work and repository files
+
+The new judge found the return line from "Show error message" through the box and text of "Order confirmed" in work flowchart 17. It also found two small bends. Pele had none of those faults there.
+
+| Renderer | Drawn | Clean | Through node | Through text | Shared path | Text overlaps | Overflow | Detached head | Kink | Outside |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Blood before | 770 | 654 | 38 | 87 | 246 | 0 | 0 | 1 | 83 | 0 |
+| Pele | 773 | 703 | 3 | 43 | 64 | 8 | 1 | 34 | 6 | 0 |
+
+I ran the probe and oracle on the same 720 work and 60 repository sources, then ran `uv run --python 3.12 judge.py work real` once in the Mac queue. The baseline used the drawing code from `af2b2f7` with extra probe fields and message IDs. Load averages were 7.50, 8.78, 9.19 for rendering and 14.17, 9.44, 9.23 for scoring. Clean counts only drawings with no measured faults. The text and connection checks below are separate.
+
+The judge samples curves, checks node interiors with half a point of clearance and measures text with Helvetica at the sheet font size. It counts each pair of paths sharing more than four points, each label pair with more than one square point of overlap and each bent path with 0.4 to 8 points of sideways travel over at least 12 points. A line through a word in a box counts twice.
+
+These are estimates. The text rectangles omit glyph overhang and font substitution. A curve can leave and return to its sampled path between samples. The overlap check misses nearly coincident paths. Blood checks normal arrow tips against the expected outline. Pele checks triangular tips against nearby outlines, including life lines. Other markers, arbitrary SVG styling, stroke thickness in Pele and ungrouped decorative rules have incomplete coverage. A clean score does not guarantee a faithful diagram.
+
+## Previous comparison
+
 Candidate `daadc30fdc9c174d34ef00f2e85d1233fab50626` matched Pele on 119 of 144 held-out examples, 51 of 60 repository examples and 670 of 716 work examples. The targets were 90% for each type and 95% overall.
 
 | Type | Held out | Repositories | Work | Without joining | Blood ms | Pele ms |

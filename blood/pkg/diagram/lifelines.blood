@@ -192,7 +192,9 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             if created { q.actors[e.dst].born = y-height/2.0
                 creating = .None }
             if e.op.ends_with("+") { q.actors[e.dst].active.push(y) }
+            let first = d.scene.strokes.len()
             y = message(mut d,e,start_x,end_x,y,st)
+            for j in first..d.scene.strokes.len() { d.scene.strokes[j].group = g }
             if created { y+=height/2.0 }
             if e.op.ends_with("-") && !e.op.ends_with("--") && !e.op.contains("/") { close_bar(mut d,mut q.actors[e.src],x,y,st,blocked[e.src]) }
             if pending is .Some(id) { q.actors[id].died = y+13.0

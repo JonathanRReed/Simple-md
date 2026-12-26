@@ -12,6 +12,12 @@ struct Report {
     shapes: Vec<str> = []
     clusters: Vec<str> = []
     ends: Vec<Vec<f32>> = []
+    strokes: Vec<Vec<f32>> = []
+    rects: Vec<Vec<f32>> = []
+    groups: Vec<Vec<f32>> = []
+    tips: Vec<Vec<f32>> = []
+    heads: Vec<Vec<f32>> = []
+    fonts: Vec<Vec<f32>> = []
     outside: u64 = 0
 }
 
@@ -22,12 +28,18 @@ fn outside(p: mermaid.Pt,s: mermaid.Scene) -> bool {
 fn report(d: diagram.Drawing) -> str {
     let s = d.scene
     let r = Report { kind:d.kind.clone(),error:d.error.clone(),items:d.items.clone(),size:[s.width,s.height] }
-    for group in s.subgraphs { r.clusters.push(group.key.clone()) }
+    for group in s.subgraphs {
+        r.clusters.push(group.key.clone())
+        r.groups.push([group.rect.x,group.rect.y,group.rect.w,group.rect.h])
+    }
     for n in s.nodes {
         r.nodes.push([n.rect.x,n.rect.y,n.rect.w,n.rect.h])
         r.shapes.push("${n.shape}")
     }
     for l in s.labels {
+        let align: f32 = match l.align { .Center => 0.5, .Left => 0.0, .Right => 1.0 }
+        let turn: f32 = if d.vertical_label == .Some(r.labels.len()) { 1.0 } else { 0.0 }
+        r.fonts.push([l.font.size_pt,l.font.weight.to_f32(),align,turn])
         r.labels.push(l.text.clone())
         r.boxes.push([l.x,l.y,l.w,l.h,l.group.to_f32()-s.subgraphs.len().to_f32()])
     }
@@ -35,16 +47,27 @@ fn report(d: diagram.Drawing) -> str {
         if e.waypoints.len()>=2 {
             let a = e.waypoints[0]
             let b = e.waypoints[e.waypoints.len()-1]
+            let u = if e.from_subgraph is .Some(id) { s.nodes.len()+id.index() } else { e.from.index() }
+            let v = if e.to_subgraph is .Some(id) { s.nodes.len()+id.index() } else { e.to.index() }
+            if e.head_from==.Normal { r.heads.push([a.x,a.y,u.to_f32()]) }
+            if e.head_to==.Normal { r.heads.push([b.x,b.y,v.to_f32()]) }
             if e.from_subgraph is .None { r.ends.push([a.x,a.y,e.from.index().to_f32()]) }
             if e.to_subgraph is .None { r.ends.push([b.x,b.y,e.to.index().to_f32()]) }
         }
     }
     for p in s.strokes {
+        let kind: f32 = match p.kind { .Line => 0.0, .QuadBezier => 1.0, .Arc => 2.0 }
+        r.strokes.push([p.group.to_f32(),kind,p.p0.x,p.p0.y,p.ctrl.x,p.ctrl.y,p.p1.x,p.p1.y,p.width])
         if outside(p.p0,s) || (p.kind!=.Arc && outside(p.p1,s)) { r.outside+=1 }
     }
     for t in s.tris { if outside(t.a,s) || outside(t.b,s) || outside(t.c,s) { r.outside+=1 } }
     for f in s.fills {
+        if f is .Tris { from,len:1,.. } {
+            let t = s.tris[from.to_u64()]
+            r.tips.push([t.a.x,t.a.y])
+        }
         if f is .Rect { x,y,w,h,.. } {
+            r.rects.push([x,y,w,h])
             if outside(mermaid.Pt.new(x,y),s) || outside(mermaid.Pt.new(x+w,y+h),s) { r.outside+=1 }
         }
     }

@@ -10,6 +10,6 @@ bun oracle.mjs "${files[@]}" &
 oracle=$!
 .run/compare "${files[@]}"
 wait "$oracle"
-python3 judge.py work held real
+uv run --python "$HOME/.local/bin/python3.12" judge.py work held real
 while read -r kind a b c; do sh gallery.sh "$kind" "$a" "$b" "$c"; done < gallery.txt
 uptime
