@@ -46,8 +46,14 @@ fn Pane.commit(mut p: Pane, mut s: session.Session, value: str, kind: text.Kind,
     needs { ui.MacTextHost, ui.WindowHost, page.Shaper } {
     let old = s.snapshot()
     defer old.close()
+    if s.tree().options.mdx && p.editor.marked.at==ui.MAC_NONE {
+        let sel = s.place.selection
+        let plan = mdx_plan(p.page,s.tree(),s.text(),std.num.min(sel.anchor,sel.head),std.num.max(sel.anchor,sel.head),value)
+        if !plan.changes.is_empty() { let _ = p.execute_plan(mut s,move plan,now); return }
+    }
     let update = s.insert(value, kind, now) catch { e => { p.tell("Could not edit: $e"); return } }
     if update is .Some(u) { p.changed(s, old.text(), u) }
+    if s.tree().options.mdx && value!="" { p.offer_tags(s) }
 }
 
 fn Pane.select(mut p: Pane, mut s: session.Session, at: u64, extend: bool) needs { ui.MacTextHost } {
@@ -186,6 +192,25 @@ fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now:
     let row = p.editor.source.row(head)
     if key != 0xF700 && key != 0xF701 { p.editor.column = .None }
     if del && sel.anchor != head { p.commit(mut s, "", .Deleting, now); return }
+    if s.tree().options.mdx && !shift && !cmd && !alt && sel.anchor==head {
+        if key==9 {
+            let options = suggestions(p.page,s.tree(),s.text(),head)
+            if !options.is_empty() {
+                let prefix = unfinished(s.tree(),s.text(),head)
+                let name = options[0].clone()
+                if name.len()+1>prefix.len() { p.commit(mut s,name[prefix.len()-1..name.len()],.Typing,now); return }
+            }
+            if p.page.tag_pair(head) is .Some(f) && head>=f.body && head<=f.close {
+                let pad = indentation(s.text(),head)
+                p.commit(mut s,if pad.contains("\t") { "\t" } else { "  " },.Typing,now)
+                return
+            }
+        }
+        if key==13 {
+            let plan = mdx_plan(p.page,s.tree(),s.text(),head,head,"\n")
+            if !plan.changes.is_empty() { let _ = p.execute_plan(mut s,move plan,now); return }
+        }
+    }
     if key == 13 && !shift && p.planned(mut s, .Continue, now) { return }
     if key == 9 {
         if p.planned(mut s, if shift { .PreviousCell } else { .NextCell }, now) { return }
@@ -238,6 +263,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
     let c = ui.MacClient.take(id)
     let provisional = if c.mark.at == ui.MAC_NONE { "" } else { ui.mac_slice(c.host, c.mark) }
     let activity = !c.pending.is_empty() || c.mark != p.editor.marked || provisional != p.editor.preedit
+    let assist = s.tree().options.mdx && p.editor.marked.at==ui.MAC_NONE && c.mark.at==ui.MAC_NONE && c.pending.len()==1
     p.editor.preedit = provisional
     p.editor.marked = c.mark
     let pending = std.mem.take(mut c.pending)
@@ -253,6 +279,26 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
             failed = true
             p.editor.recovery.push(change.value.clone())
             continue
+        }
+        if assist {
+            let plan = mdx_plan(p.page,s.tree(),s.text(),a,b,change.value)
+            if !plan.changes.is_empty() {
+                // The text client already holds this keystroke. Mirror just
+                // the paired changes, with the post-edit UTF-16 offsets.
+                let update = s.apply(.Edit { changes:plan.changes.clone(),kind:.Other,after:plan.after },now) catch { e => { p.tell("Could not pair: $e"); .None } }
+                if update is .Some(u) {
+                    let sel = client_range(s.text(),s.place.selection)
+                    if plan.changes.len()==1 {
+                        let units = ui.edit_utf16(change.value,0,change.value.len(),change.value.len()).to_u64()
+                        assert c.external(ui.MacRange { at:change.range.at,len:units },plan.changes[0].text,sel,0)
+                    } else {
+                        let last = u.delta.splice(1)
+                        assert c.external(ui.MacRange { at:s.text().utf16_at(last.now),len:last.gone },plan.changes[1].text,sel,0)
+                    }
+                    p.updated(s,u)
+                    continue
+                }
+            }
         }
         if a < b && pending.len() == 1 && c.mark.at == ui.MAC_NONE && change.value.len() == 1 &&
             "`*_~$$[(".contains(change.value) {
@@ -285,6 +331,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
         activity = true
     }
     ui.MacClient.put(id, move c)
+    if assist { p.offer_tags(s) }
     if !p.editor.recovery.is_empty() { p.tell("Input retained. Press Command-Shift-V to insert it.") }
     let events = std.mem.take(mut p.editor.input)
     if p.editor.marked.at == ui.MAC_NONE {

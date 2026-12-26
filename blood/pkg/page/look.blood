@@ -92,7 +92,13 @@ pub struct Piece {
 
 struct Hint { from: u32, to: u32, full: str }
 
+struct Detail { at: u32, source: str }
 pub struct Shown {
+    details: Vec<Detail> = []
+    group: u64 = 0
+    step: u64 = 0
+    pub alert: u32 = 0
+    pub tags: Vec<str> = []
     hints: Vec<Hint> = []
     pub cards: bool = false
     join_table: bool = false

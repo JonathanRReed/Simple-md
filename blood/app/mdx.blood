@@ -1,0 +1,109 @@
+namespace app
+
+priv fn component_name(name: str) -> bool {
+    if name=="" || name.byte(0)<'A' || name.byte(0)>'Z' { return false }
+    for b in std.bytes.of_str(name) {
+        if (b<'A' || b>'Z') && (b<'a' || b>'z') && (b<'0' || b>'9') && b!='.' && b!='_' && b!='-' { return false }
+    }
+    true
+}
+
+/// Use only the scanner's unfinished tag. Angle brackets in code, quoted
+/// values, comments and expressions must not start an edit.
+priv fn unfinished(tree: markdown.Tree,c: text.Content,at: u64) -> str {
+    if at==0 || !tree.options.mdx { return "" }
+    let result = ""
+    tree.tokens(at-1,at) { t =>
+        if t.kind!=markdown.MDX_ERROR || at<=t.from+1 || at-t.from>8192 { return }
+        let raw = source_string(c,t.from,at)
+        if !raw.starts_with("<") { return }
+        result = raw
+    }
+    result
+}
+
+priv fn suggestions(p: page.Page,tree: markdown.Tree,c: text.Content,at: u64) -> Vec<str> {
+    let raw = unfinished(tree,c,at)
+    let out: Vec<str> = []
+    if raw=="" { return out }
+    let prefix = raw[1..raw.len()]
+    if !component_name(prefix) { return out }
+    let names = p.tag_names(c)
+    for name in ["Callout","Tip","Note","Warning","Info","Danger","Tabs","Tab","TabItem","CodeGroup","Accordion","Steps","Step","Card","CardGroup","Badge","Kbd","Image","Frame"] {
+        if !names.contains(name) { names.push(name.clone()) }
+    }
+    for name in names {
+        if name.starts_with(prefix) { out.push(name.clone()) }
+        if out.len()==6 { break }
+    }
+    out
+}
+
+priv fn indentation(c: text.Content,at: u64) -> str {
+    let start = c.line_start(c.point_at(at).line)
+    let i = start
+    for b in c.bytes(start,at) { if b!=32 && b!=9 { break }; i+=1 }
+    source_string(c,start,i)
+}
+
+/// Return an empty plan to let the regular editor handle the keystroke.
+fn mdx_plan(p: page.Page,tree: markdown.Tree,c: text.Content,a: u64,b: u64,value: str) -> session.Plan {
+    let plan = session.Plan {}
+    if !tree.options.mdx { return plan }
+    let edit = text.Change { from:a,to:b,text:value.clone() }
+    let next = a+value.len()
+    if value==">" && a==b {
+        let raw = unfinished(tree,c,a)
+        if raw=="" || raw.ends_with("/") { return plan }
+        let tag = "$raw>"
+        if markdown.tag_end(std.bytes.of_str(tag),0)!=tag.len() { return plan }
+        let i: u64 = 1
+        while i<raw.len() && raw.byte(i)>32 { i+=1 }
+        let name = raw[1..i]
+        if !component_name(name) { return plan }
+        let close = "</$name>"
+        if source_string(c,a,std.num.min(c.len(),a+close.len()))==close { return plan }
+        edit.text.push(close)
+        plan.changes.push(move edit)
+    } else {
+        let f = p.tag_pair(a) ?? { return plan }
+        if a>=f.start+1 && b<f.body {
+            let n = f.after-f.close-3
+            if a>f.start+1+n || b>f.start+1+n { return plan }
+            let old = source_string(c,f.close+2,f.close+2+n)
+            if !component_name(old) || source_string(c,f.start+1,f.start+1+n)!=old { return plan }
+            let name = "${source_string(c,f.start+1,a)}$value${source_string(c,b,f.start+1+n)}"
+            if !component_name(name) { return plan }
+            plan.changes.push(move edit)
+            plan.changes.push(text.Change { from:f.close+2,to:f.close+2+n,text:move name })
+        } else if a>=f.body && b<=f.close && value.contains("\n") {
+            let prefix = indentation(c,a)
+            let unit = if prefix.contains("\t") { "\t" } else { "  " }
+            if value=="\n" {
+                let line = c.point_at(a).line
+                let eol = if line+1<c.line_count() && c.line_start(line+1)-c.line_span(line).to==2 { "\r\n" } else { "\n" }
+                edit.text = "$eol$prefix"
+                if a==f.body { edit.text.push(unit) }
+                next = a+edit.text.len()
+                if a==f.body && b==f.close { edit.text.push("$eol$prefix") }
+            } else {
+                if prefix=="" { return plan }
+                edit.text = value.replace("\n","\n$prefix")
+                next = a+edit.text.len()
+            }
+            plan.changes.push(move edit)
+        } else { return plan }
+    }
+    plan.after = .Some(text.Selection.caret(next))
+    plan
+}
+
+fn Pane.offer_tags(mut p: Pane,s: session.Session) needs { ui.WindowHost } {
+    let names = suggestions(p.page,s.tree(),s.text(),s.place.selection.head)
+    let words = ""
+    for name in names {
+        if words!="" { words.push("   ") }
+        words.push("<$name>")
+    }
+    if words!="" { p.tell(words) }
+}

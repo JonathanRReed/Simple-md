@@ -1,0 +1,36 @@
+namespace app
+
+test "MDX completion, indentation and paired edits stay within matched tags" {
+    let state = std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, page.Even(state) } {
+        for source in ["  <Tip></Tip>\r\nend","<Catalog />\n\n<Ca","<Callout title='safe'","`<Tip`","<Card /","<Tip x={a"] {
+            let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+            defer doc.close()
+            let tree = markdown.parse(source,markdown.Options.for_path("a.mdx"))
+            defer tree.close()
+            let now = doc.text()
+            let theme = page.Theme.make(false,1.0)
+            let read = page.read_document(tree,now,theme.measures(640.0))
+            let p = page.Page.open(move read,move theme,".",640.0,800.0,1.0)
+            if source.starts_with("  ") {
+                let rename = mdx_plan(p,tree,now,3,6,"Note")
+                assert rename.changes.len()==2 && rename.changes[1].from==9 && rename.changes[1].to==12
+                assert rename.changes[1].text=="Note"
+                let enter = mdx_plan(p,tree,now,7,7,"\n")
+                assert enter.changes[0].text=="\r\n    \r\n  "
+                assert mdx_plan(p,tree,now,7,7,"one\ntwo").changes[0].text=="one\n  two"
+            } else if source.ends_with("<Ca") {
+                let names = suggestions(p,tree,now,now.len())
+                assert names.contains("Catalog") && names.contains("Callout")
+            } else {
+                let at = if source.starts_with("`") { 5u64 } else { now.len() }
+                let insert = mdx_plan(p,tree,now,at,at,">")
+                if source.starts_with("<Callout") {
+                    assert insert.changes.len()==1 && insert.changes[0].text=="></Callout>"
+                    assert insert.after==.Some(text.Selection.caret(at+1))
+                } else { assert insert.changes.is_empty() }
+            }
+        }
+    }
+}

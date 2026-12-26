@@ -110,7 +110,9 @@ pub struct Hit {
     pub area: u32
 }
 
+struct Target { rect: Rect, detail: str = "", url: str = "" }
 pub struct Laid {
+    targets: Vec<Target> = []
     pub height: f32
     /// Where the block itself starts, below the room above it.
     pub top: f32

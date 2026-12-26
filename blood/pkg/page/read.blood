@@ -235,8 +235,15 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
     if kind != markdown.LINK_END && kind != markdown.IMAGE_END && kind != markdown.LINK && kind != markdown.IMAGE { note_raw(mut r, kind, d) }
     match kind {
         markdown.MDX_TAG | markdown.MDX_EXPRESSION | markdown.MDX_COMMENT | markdown.MDX_ESM | markdown.MDX_ERROR => {
-            if kind==markdown.MDX_TAG && (d==std.bytes.of_str("<Kbd>") || d==std.bytes.of_str("</Kbd>")) {
+            if kind==markdown.MDX_TAG && (d==std.bytes.of_str("</Badge>") || d==std.bytes.of_str("</Key>") || d==std.bytes.of_str("</Kbd>") || d==std.bytes.of_str("</kbd>")) {
                 let _ = inline_tag(mut r,Tag { name:"kbd",close:d[1]=='/',attributes:[] },t.from,d.len())
+                return
+            }
+            if kind==markdown.MDX_TAG && (d==std.bytes.of_str("</Card>") || d==std.bytes.of_str("</LinkCard>")) {
+                if !r.worn.is_empty() && r.worn[r.worn.len()-1].name=="card" {
+                    let w = r.worn.pop() ?? { return }
+                    r.out.links[w.link.to_u64()-1].to = r.out.here()
+                }
                 return
             }
             if kind==markdown.MDX_TAG && (d.starts_with("</") || d==std.bytes.of_str("<>")) { return }
@@ -245,6 +252,7 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 let end = if d[d.len()-2]=='/' { d.len()-2 } else { d.len()-1 }
                 let n: u64 = 1
                 while n<end && d[n]>32 { n+=1 }
+                if n>1 && component_label(mut r,t,d,facts.components) { return }
                 if n>1 {
                     r.out.add(d[1..n],t.from+1,n-1,Look { to:0,bits:CAPTION | MUTED })
                     if facts.components.captions.get_view(t.from) is .Some(c) {
@@ -481,6 +489,10 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
 
 priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, first: bool) -> Shown {
     let r = new_reader(tree.options)
+    if tree.options.mdx && leaf.kind==markdown.HEADING && facts.components.headings.get_view(from) is .Some(number) {
+        r.out.step = number.to_owned()
+        if !facts.components.compact { r.out.add("$number. ",from,0,Look { to:0,bits:BOLD }) }
+    }
     // A later slice goes on with what is open where it starts.
     if !first {
         for t in tree.open_at(from) { if t.kind == markdown.LINK || t.kind == markdown.AUTO { inline_token(mut r, t, "", facts) } }
@@ -499,25 +511,36 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
     }
     let done = false
     let cards: Vec<u32> = []
+    let j = facts.components.last_start(from)
+    let card_end: u64 = 0
+    let grid = j>0 && facts.components.frames[j-1].start==from && facts.components.frames[j-1].card
     tree.tokens(from, to) { t =>
         if done || t.from >= to && t.kind < 128 { return }
+        // Card boundaries already separate the pieces. A line or a
+        // paragraph break between siblings adds no line inside either one.
+        if grid && card_end>0 && t.from>=card_end && (t.kind==markdown.PARA_END || t.kind==markdown.HARD_BREAK || t.kind==markdown.SOFT_BREAK) { return }
         if t.kind == markdown.PARA_END || t.kind == markdown.HEADING_END {
-            if t.from > from { done = true }
+            if grid && t.from>from && t.from<to { break_line(mut r,t.from,0) }
+            else if t.from > from { done = true }
             return
         }
         if t.kind == markdown.PARA || t.kind == markdown.HEADING { return }
         if tree.options.mdx && t.kind==markdown.HARD_BREAK && (r.out.here()==0 || t.to==to) { return }
         let a = std.num.max(t.from, from)
         let b = std.num.min(t.to, to)
-        if t.kind==markdown.MDX_TAG && is_card(src[a-from..b-from]) && (a==from || !cards.is_empty()) {
-            cards.push(r.out.here())
+        if grid && t.kind==markdown.MDX_TAG {
+            let at = facts.components.last_start(a)
+            if at>0 && facts.components.frames[at-1].start==a && facts.components.frames[at-1].card {
+                card_end = facts.components.frames[at-1].after
+                cards.push(r.out.here())
+            }
         }
         inline_token(mut r, markdown.Token { from: a, to: b, ..t }, src[a - from..b - from], facts)
     }
     finish(mut r)
     let level = leaf.value & 7
     let to_here = r.out.here()
-    if tree.options.mdx && to_here==0 { return Shown.new() }
+    if tree.options.mdx && to_here==0 && r.out.group==0 && r.out.details.is_empty() { return Shown.new() }
     if !cards.is_empty() && leaf.kind==markdown.PARA {
         r.out.cards = true
         for i in 0..cards.len() {
@@ -760,4 +783,61 @@ priv fn front_summary(src: [u8]) -> str {
         }
     }
     if out.is_empty() { "Metadata" } else { out }
+}
+
+/// Draw literal values in source order. Keep the opening tag available
+/// as data even when its name and punctuation have no place on the page.
+priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -> bool {
+    let i = c.last_start(t.from)
+    if i==0 { return false }
+    let f = c.frames[i-1]
+    if f.start!=t.from || f.body!=t.to { return false }
+    let label = c.captions.get_view(t.from) ?? { return false }
+    let pill = d.starts_with("<Badge") || d.starts_with("<Kbd") || d.starts_with("<kbd") || d.starts_with("<Key")
+    if !pill && !f.card && !f.grid && !f.fold && f.group==0 && f.accent==0 && label.number==0 { return false }
+    let at = r.out.here()
+    if !c.compact { r.out.tags.push(std.text.from_utf8_lossy(d)) }
+    if label.extra && c.compact { r.out.details.push(Detail { at,source:std.text.from_utf8_lossy(d) }) }
+    if pill && d[d.len()-2]!='/' {
+        let _ = inline_tag(mut r,Tag { name:"kbd",close:false,attributes:[] },t.from,d.len())
+    }
+    if f.group>0 && f.panel==0 && !c.expand { r.out.group = f.group }
+    if f.panel>0 && !c.expand && c.compact && label.chips.is_empty() { return true }
+    if f.accent>0 && f.group==0 && !d.starts_with("<Steps") { r.out.alert = f.accent }
+    if label.number>0 {
+        r.out.step = label.number
+        if !c.compact { r.out.add("${label.number}. ",t.from,1,Look { to:0,bits:BOLD }) }
+    }
+    let link = if label.href!="" { begin_link(mut r) } else { 0u32 }
+    if link>0 {
+        r.out.links[link.to_u64()-1].url = label.href.clone()
+        r.worn.push(Worn { name:"card",bits:0,link })
+    }
+    if f.fold && label.title is .None { r.out.add("Details",t.from,1,Look { to:0,bits:BOLD }) }
+    if r.out.alert>0 && label.title is .None && !c.compact {
+        r.out.add(alert_name(f.accent),t.from,1,Look { to:0,bits:BOLD })
+    }
+    let spans: Vec<text.Span> = []
+    if label.title is .Some(title) && (f.panel==0 || c.expand || !c.compact) { spans.push(title) }
+    if label.icon is .Some(icon) { spans.push(icon) }
+    spans.append_copy(label.chips)
+    let order: Vec<u64> = []
+    for span in spans { order.push(span.from) }
+    order.sort()
+    let chip: u64 = 0
+    for start in order {
+        let bits = CODE
+        let stop = start
+        if label.title is .Some(title) && title.from==start { bits = if pill { KBD } else { BOLD }; stop = title.to }
+        else if label.icon is .Some(icon) && icon.from==start { bits = CAPTION | MUTED; stop = icon.to }
+        else { stop = label.chips[chip].to; chip+=1 }
+        if start>=stop || stop>t.to { continue }
+        if r.out.here()>at && !ends_open(r) { r.out.add(" ",start,0,Look { to:0,bits:0 }) }
+        r.out.add(d[start-t.from..stop-t.from],start,stop-start,Look { to:0,bits,link })
+    }
+    if r.out.here()>at && !pill && !f.fold && !f.grid && f.group==0 {
+        if (f.card || label.number>0) && f.body<f.end { break_line(mut r,t.to-1,1) }
+        else { r.out.add(" ",t.to-1,1,Look { to:0,bits:0 }) }
+    }
+    true
 }

@@ -92,6 +92,11 @@ priv fn MdxRanges.tag(mut r: MdxRanges,mut stack: Vec<u64>,d: [u8],a: u64,b: u64
 /// Byte offsets in the original document. Source uses Content.utf16_at
 /// only when crossing the native text input boundary.
 pub fn Tree.mdx_ranges(tree: Tree,d: [u8]) -> MdxRanges {
+    tree.component_ranges(d,false)
+}
+
+/// The page also needs fenced blocks in document order for CodeGroup.
+pub fn Tree.component_ranges(tree: Tree,d: [u8],fences: bool) -> MdxRanges {
     let out = MdxRanges {}
     if !tree.options.mdx || tree.len!=d.len() { return out }
     let stack: Vec<u64> = []
@@ -101,6 +106,13 @@ pub fn Tree.mdx_ranges(tree: Tree,d: [u8]) -> MdxRanges {
     tree.tokens(0,tree.len) { token =>
         let a = token.from
         let k = token.kind
+        if fences && k==CODE && token.value==1 && a>=until {
+            out.ranges.push(MdxRange { kind:"fence",start:a,end:a })
+        }
+        if fences && k==CODE_END && !out.ranges.is_empty() {
+            let i = out.ranges.len()-1
+            if out.ranges[i].kind=="fence" { out.ranges[i].end = a }
+        }
         if k<MDX_TAG || k>MDX_ERROR || a<until { return }
         // A blank line ends a Markdown paragraph, but can be inside a
         // JSX attribute or comment. Bound failed lookahead across the file.
