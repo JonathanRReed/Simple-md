@@ -11,12 +11,12 @@ So the target for each metric is its floor: what the machine itself needs, with 
 | Open a 4.5 MB file, app running | iA Writer 320 ms (from launch) | read 0.1 ms, find all lines 0.2 ms, then one refresh | next refresh or the one after, 16 ms | about 20 times |
 | Cold start to a usable window | iA Writer 250 ms | about 80 ms for an empty Mac app | 120 ms | about 2 times. **10 is impossible**: macOS alone takes 80 |
 | Work per keystroke, 5 MB file | not published | tens of microseconds | under 0.5 ms | unknown until measured |
-| Key to light | Sublime about 35 ms with a light sensor on an older Mac | up to one 8.3 ms refresh, plus the system's own composition and the panel | the first refresh the system allows, every time | at most 2 to 3 times. The display sets this limit |
+| Key to light | Sublime about 35 ms with a light sensor on an older Mac | 21 ms with normal settings, for a bare window too. About 5 ms reported with display sync off and 2 drawables | under 10 ms | 2 times for sure is not shown yet; up to 5 times if a 240 fps video confirms it |
 | Parse Markdown | about 250 MiB/s on one core (parsers' own claims) | memory speed on 14 cores | 5 MB in under 5 ms; one edit under 0.05 ms | about 4 times whole, 100 times or more per edit |
 | Find a word in 5 MB | not published | 2.6 ms with the system's search | under 1 ms, on several cores | unknown until measured |
 | Typing lost after a crash | seconds, in apps that autosave on a timer | journal write 0.08 ms | nothing after a crash; at most 10 ms of typing after a power cut | a different class |
 | Save 5 MB, safe on disk | not published | 7.4 ms with a full flush | under 10 ms, never on the typing thread | at the floor |
-| Memory, 5 MB file | not published | not known yet: measure an empty Blood window first | under 60 MB | our page prototype takes 285 MB, so this is work, not a gift |
+| Memory, 5 MB file | not published | 34 to 39 MB for a bare window at rest, about 153 MB while it draws (`spikes/glass`) | under 60 MB at rest | possible. The 285 MB of the page prototype was mostly the driver's peak |
 | Frames dropped while scrolling | 0 (iA, Sublime, BBEdit) | 0 | 0, also with tables, math and pictures on screen | a tie at best. Rivals did it with plain source |
 
 A tie at a perfect score is the end of the road for that metric. Then the effort moves to the next one.
@@ -63,7 +63,7 @@ Jonathan, 2026-12-26: "if bloods isn't good enough build a better one using bloo
 
 ## Experiments, in order, each small and with a number that can fail
 
-1. Time to the glass: draw at once, two or three waiting frames, 120 Hz kept or not. Fails if more than 1 in 100 keys misses the first possible refresh.
+1. Time to the glass. Done in part: drawing at once saves 8 ms over waiting for a tick; two waiting frames alone and a held 120 Hz change nothing. Open: film display sync off with two drawables. Fails above 10 ms.
 2. Cold start of an almost empty Blood window with one line of text. Fails above 120 ms.
 3. Parser core on 5 MB: all lines, all blocks, on one core and on ten. Fails above 20 ms and 5 ms.
 4. Piece tree with 100,000 scattered edits. Fails above 0.5 ms per key.
