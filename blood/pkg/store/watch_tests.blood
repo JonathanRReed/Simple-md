@@ -26,3 +26,18 @@ test "two stable observations after an external write, replacement, move or dele
         assert w.poll(487, false)? == .Waiting && w.poll(567, false)? == .Deleted
     }
 }
+
+test "case-only rename updates the observed name" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-case")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note"
+        std.sys.write_text(path, "a")?
+        let w = watch(open(path)?)?
+        defer w.close()?
+        run("mv", [path.clone(), "$root/NOTE"])?
+        assert w.poll(0, false)? == .Waiting
+        assert w.poll(80, false)? is .Moved(_)
+    }
+}

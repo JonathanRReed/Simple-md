@@ -46,6 +46,7 @@ priv fn classify(base: File, fd: i32, sample: Result<File, Problem>, dirty: bool
             if !std.bytes.is_valid_utf8(file.bytes) || file.bytes.contains(0) { return .Invalid }
             if base.id.writable != 0 && file.id.writable == 0 { return .PermissionLost }
             if base.id.inode != file.id.inode || base.id.device != file.id.device { return .Replaced }
+            if base.resolved != file.resolved { return .Moved(file.resolved.clone()) }
             if base.bytes == file.bytes { return .Unchanged }
             if dirty { .Conflict } else { .Reload }
         }
