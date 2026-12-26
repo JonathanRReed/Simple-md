@@ -117,6 +117,12 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
             end = std.num.max(q.x,std.num.max(q.cx,q.ex))+pad
             bottom = std.num.max(q.y,std.num.max(q.cy,q.ey))+pad
         }
+        if q.kind==BOX && (q.radius>0.0 || q.tr>0.0 || q.br>0.0 || q.bl>0.0) {
+            x-=0.5
+            y-=0.5
+            end+=0.5
+            bottom+=0.5
+        }
         if bottom<=first.to_f32() || y>=last.to_f32() { continue }
         let top = std.num.max(first,edge(std.num.max(q.top,y),last))
         let stop = edge(std.num.min(q.bottom,bottom),last)
@@ -193,11 +199,20 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
 
 /// Repaint a contiguous range of rows. Each worker owns whole rows.
 pub fn draw(mut dst: [u8], stride: u64, width: u64, first: u64, items: [Item], bank: [u8]) needs { std.tasks.Tasks } {
+    draw_area(mut dst,stride,width,first,items,bank,dst.len()/4)
+}
+
+/// The caller clips commands to disjoint rectangles before submitting them.
+pub fn draw_area(mut dst: [u8], stride: u64, width: u64, first: u64, items: [Item], bank: [u8], area: u64) needs { std.tasks.Tasks } {
     if stride==0 || width>stride/4 || dst.len()%stride!=0 { return }
     let linear = [0.0f32; 256]
     let gamma = [0u8; 4097]
     for i in 0..256 { linear[i] = decode(i.to_f32()/255.0) }
     for i in 0..4097 { gamma[i] = byte(encode(i.to_f32()/4096.0)) }
+    if area<1_500_000 {
+        band(mut dst,stride,first,width,items,bank,linear,gamma)
+        return
+    }
     let rows = std.num.max(64u64,(dst.len()/stride+7)/8)
     std.tasks.par_for_chunks_mut(mut dst,rows*stride) { n, mut chunk =>
         band(mut chunk,stride,first+n*rows,width,items,bank,linear,gamma)

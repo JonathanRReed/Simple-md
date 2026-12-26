@@ -1868,7 +1868,10 @@ static void clear_image_ring(UiMetal *m) {
     }
 }
 
+#include "paint_cache.inc"
+
 uint32_t ui_metal_upload_image(UiMetal *m, uint32_t image, const uint8_t *rgba, uint64_t len, uint32_t w, uint32_t h) {
+    if (m && !m->device) return upload_photo(image,rgba,len,w,h);
     if (!m || !m->device || !rgba || w == 0 || h == 0 || w > 16384 || h > 16384) return 0;
     if ((uint64_t)w * (uint64_t)h * 4u > len) return 0;
     uint32_t slot;
@@ -1916,6 +1919,7 @@ uint32_t ui_metal_upload_image(UiMetal *m, uint32_t image, const uint8_t *rgba, 
 }
 
 void ui_metal_release_image(UiMetal *m, uint32_t image) {
+    if (m && !m->device) { release_photo(image); return; }
     if (!m || image == 0 || image > MAX_IMAGES || !m->images[image - 1]) return;
     invalidate_last_frame_for_image(m, image);
     uint32_t slot = image - 1u;
@@ -2073,11 +2077,16 @@ static uint16_t *glyph_textures(const InstanceBuffer *b) {
 
 static bool grow_glyphs(UiMetal *m, InstanceBuffer *b) {
     InstanceBuffer next = {0};
-    if (!reserve_instances(m, &next, (uint64_t)b->capacity + 1, sizeof(GlyphInst) + sizeof(uint16_t), 1024)) return false;
+    if (!m->device) {
+        next.capacity=b->capacity*2;
+        next.items=calloc(next.capacity,sizeof(GlyphInst)+sizeof(uint16_t));
+        if (!next.items) return false;
+    } else if (!reserve_instances(m, &next, (uint64_t)b->capacity + 1, sizeof(GlyphInst) + sizeof(uint16_t), 1024)) return false;
     if (b->capacity) {
         memcpy(next.items, b->items, (size_t)b->capacity * sizeof(GlyphInst));
         memcpy(glyph_textures(&next), glyph_textures(b), (size_t)b->capacity * sizeof(uint16_t));
     }
+    if (!m->device) free(b->items);
     *b = next;
     return true;
 }
@@ -2675,7 +2684,7 @@ static inline bool glyph_col_has_ink(const uint8_t *scratch, size_t stride, int 
 static const AtlasEntry *atlas_lookup_or_raster(
     UiMetal *m, CTFontRef font, uint32_t font_id, CGGlyph glyph, uint8_t subbin, bool is_color
 ) {
-    if (!is_color && !m->atlas_tex) return NULL;
+    if (m->device && !is_color && !m->atlas_tex) return NULL;
     if (font_id == 0u) return glyph_fallback(m);
     // Exact collision-free 51-bit key: color (1) | monotonic font_id (32) | CGGlyph (16) | subpixel bin (2).
     uint64_t key = (is_color ? COLOR_GLYPH_KEY_BIT : 0uLL) |
@@ -2741,7 +2750,7 @@ miss:;
     uint16_t next_sx = cur_sx, next_sy = cur_sy, next_sh = cur_sh;
     uint32_t shelf_base_h = cur_sh;
     if (!dedicated) {
-        if (is_color && !ensure_color_glyph_atlas(m)) goto fallback;
+        if (m->device && is_color && !ensure_color_glyph_atlas(m)) goto fallback;
         // Compute candidate shelf position; commit only after rasterization & staging succeed.
         // Overflow spills to the bounded dedicated cache instead of wiping live glyphs mid-frame.
         uint32_t x = cur_sx, y = cur_sy, sh = cur_sh;
@@ -2832,7 +2841,23 @@ miss:;
         next_sx = (uint16_t)(ax + (uint32_t)gw + 1u);
         next_sh = (uint16_t)MAX(shelf_base_h, (uint32_t)gh);
     }
-    if (dedicated) {
+    if (!m->device) {
+        unsigned pitch=is_color ? 4*COLOR_ATLAS_SIZE : ATLAS_SIZE;
+        unsigned offset=(is_color ? ATLAS_SIZE*ATLAS_SIZE : 0)+ay*pitch+ax*bpp;
+        if (dedicated) {
+            pitch=row_bytes;
+            offset=LARGE+m->large_glyph_bytes;
+            large_start[m->large_glyph_count++]=offset;
+            m->large_glyph_bytes+=bytes;
+            texture=m->large_glyph_count | (is_color ? GLYPH_COLOR_BIT : 0);
+        } else if (is_color) {
+            m->color_shelf_x=next_sx; m->color_shelf_y=next_sy; m->color_shelf_h=next_sh;
+            texture=GLYPH_COLOR_BIT;
+        } else {
+            m->shelf_x=next_sx; m->shelf_y=next_sy; m->shelf_h=next_sh;
+        }
+        for (int row=0;row<gh;row++) memcpy(masks+offset+row*pitch,src+row*scratch_stride,row_bytes);
+    } else if (dedicated) {
         // Freshly allocated texture has never been sampled by any in-flight command buffer.
         // Upload directly from the persistent bitmap scratch with its row stride (avoids a 4 MiB copy).
         MTLPixelFormat fmt = is_color ? MTLPixelFormatBGRA8Unorm : MTLPixelFormatR8Unorm;
@@ -4412,7 +4437,7 @@ static const AtlasEntry *lookup_or_raster_icon(
     const uint8_t *bytes,
     uint32_t len
 ) {
-    if (!m->icon_atlas_tex || !bytes || len == 0) return NULL;
+    if ((m->device && !m->icon_atlas_tex) || !bytes || len == 0) return NULL;
     uint8_t key_w = weight;
     uint16_t key_sm = size_milli;
     if (kind == UI_ICON_EMOJI) {
@@ -4455,7 +4480,7 @@ static const AtlasEntry *lookup_or_raster_icon(
         return lookup_or_raster_icon(m, UI_ICON_FILE, 0u, 0u, pw, ph, pw, ph, (const uint8_t *)ext, 3u);
     }
 
-    if (!icon_stage_fits(m, pw, ph)) return NULL;
+    if (m->device && !icon_stage_fits(m, pw, ph)) return NULL;
     size_t bpr = (size_t)pw * 4u;
     memset(m->icon_raster_buf, 0, bpr * (size_t)ph);
 
@@ -4576,7 +4601,7 @@ static const AtlasEntry *lookup_or_raster_icon(
     }
 
     uint16_t ax = 0, ay = 0;
-    if (!icon_upload(m, pw, ph, m->icon_raster_buf, &ax, &ay)) return NULL;
+    if (!(m->device ? icon_upload(m,pw,ph,m->icon_raster_buf,&ax,&ay) : symbol_mask(m,pw,ph,m->icon_raster_buf,&ax,&ay))) return NULL;
     m->icon_map[insert_ix] = (AtlasEntry){
         .key = key, .ax = ax, .ay = ay, .w = pw, .h = ph, .used = true, .evicted = false,
     };
@@ -5352,6 +5377,11 @@ UiMetal *ui_metal_create(void *ca_metal_layer_or_null, uint32_t width_pt, uint32
     m->icon_mu_init = true;
     m->pso_mu_init = true;
 
+    if (headless && ui_cpu_documents()) {
+        masks=malloc(PHOTOS);
+        if (!masks) { ui_metal_destroy(m); return NULL; }
+        return m;
+    }
     m->device = ui_default_device();
     if (!m->device) { ui_metal_destroy(m); return NULL; }
     m->queue = [m->device newCommandQueue];
@@ -5453,6 +5483,7 @@ static bool fit_atlases(UiMetal *m, InstanceBuffer *b, uint32_t n) {
 UiMetal *ui_metal_prepare_text(void) {
     UiMetal *m = ui_metal_create(NULL, 1, 1, 2, true);
     if (!m) return NULL;
+    if (!m->device) return m;
     m->compact_atlas = true;
     if (!ensure_glyph_atlas(m)) return m;
     id<MTLCommandBuffer> cb = [m->queue commandBuffer];
@@ -5466,7 +5497,13 @@ UiMetal *ui_metal_prepare_text(void) {
 
 // The document app serializes submissions on the main thread. A window owns
 // its layer. Only the command queue, atlases and image IDs span submissions.
+static CALayer *plain;
 void ui_metal_bind(UiMetal *m, void *layer, uint32_t w, uint32_t h, float scale) {
+    if (!m->device) {
+        plain=(__bridge CALayer *)layer;
+        ui_metal_resize(m,w,h,scale);
+        return;
+    }
     m->layer = (__bridge CAMetalLayer *)layer;
     if (m->headless && layer) m->headless = false;
     ui_metal_resize(m, w, h, scale);
@@ -5490,6 +5527,7 @@ void ui_metal_bind(UiMetal *m, void *layer, uint32_t w, uint32_t h, float scale)
 // Metal retains resources through completion. Drop our references even on
 // a failed submission. Only an explicit offscreen readback needs the pixels.
 void ui_metal_end_frame(UiMetal *m, bool keep_pixels) {
+    if (!m->device) { plain=nil; return; }
     m->last_frame.valid = false;
     m->layer = nil;
     m->overlay_layer = nil;
@@ -5886,6 +5924,7 @@ static bool encode_frame_passes(
 // ticket finished: a group is never entered until the prior leave.
 uint64_t ui_metal_gpu_fence(UiMetal *m, uint64_t ticket) {
     if (!m) return 0;
+    if (!m->device) return 0;
     if (!ticket) ticket = m->gpu_serial;
     for (uint32_t i = 0; i < RING_COUNT; i++) {
         if (m->gpu_ticket[i] == ticket)
@@ -6147,6 +6186,8 @@ void ui_metal_test_reset_icon_atlas_idle(UiMetal *m) {
 
 // The host only borrows the input slices. Every submitted instance belongs
 // to this frame's ring slot.
+#include "paint.inc"
+
 uint64_t ui_metal_render_frame(
     UiMetal *m,
     const QuadInst *quads, uint32_t quad_count,
@@ -6164,6 +6205,12 @@ uint64_t ui_metal_render_frame(
     bool offscreen_only = (flags & UI_METAL_FRAME_OFFSCREEN) != 0u;
     bool no_glyph_budget = (flags & UI_METAL_FRAME_NO_GLYPH_BUDGET) != 0u;
     if (!m) return 0;
+    if (!m->device) {
+        @autoreleasepool {
+            return draw_page(m,offscreen_only,quads,quad_count,runs,run_count,text_bytes,text_len,
+                icons,icon_count,images,image_count,strokes,stroke_count,clips,clip_count);
+        }
+    }
     // Without a queue and its permits every frame would wait forever for a signal nothing sends.
     if (!m->queue || !m->inflight) return 0;
     @autoreleasepool {
@@ -6911,17 +6958,18 @@ static bool flat_ui_frame(const UiMetal *m) {
 }
 
 bool ui_metal_save_png(UiMetal *m, const char *path) {
-    if (!m || !m->offscreen_tex || !path) return false;
+    if (!m || (m->device ? !m->offscreen_tex : !pixels) || !path) return false;
     @autoreleasepool {
-        NSUInteger w = m->offscreen_tex.width;
-        NSUInteger h = m->offscreen_tex.height;
+        NSUInteger w = m->device ? m->offscreen_tex.width : offscreen.w;
+        NSUInteger h = m->device ? m->offscreen_tex.height : offscreen.h;
         if (w == 0 || h == 0 || (size_t)w > SIZE_MAX / 4u) return false;
         size_t bpr = (size_t)w * 4u;
         if ((size_t)h > SIZE_MAX / bpr) return false;
         size_t total = bpr * (size_t)h;
         uint8_t *px = malloc(total);
         if (!px) return false;
-        [m->offscreen_tex getBytes:px bytesPerRow:bpr fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
+        if (!m->device) memcpy(px,pixels,total);
+        else [m->offscreen_tex getBytes:px bytesPerRow:bpr fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
 
         // Metal writes linear-premultiplied texels into BGRA8Unorm_sRGB (srgb(C_lin * a), a).
         // Un-premultiply in linear space and encode to straight-alpha RGBA8 gamma-sRGB for PNG.
@@ -7052,6 +7100,7 @@ static bool ensure_offscreen_rendered(UiMetal *m) {
 
 bool ui_metal_screenshot(UiMetal *m, const char *path) {
     if (!m || !path || !path[0]) return false;
+    if (!m->device) return ui_metal_save_png(m,path);
     if (!ensure_offscreen_rendered(m)) {
         release_windowed_offscreen(m, false);
         return false;
@@ -7063,6 +7112,17 @@ bool ui_metal_screenshot(UiMetal *m, const char *path) {
 
 uint64_t ui_metal_read_pixels(UiMetal *m, uint8_t *dst, uint64_t dst_cap) {
     if (!m) return 0uLL;
+    if (!m->device) {
+        if (!dst_cap) {
+            uint32_t w,h;
+            offscreen_target_dims(m,&w,&h);
+            return ((uint64_t)w<<32)|h;
+        }
+        size_t size=(size_t)offscreen.w*offscreen.h*4;
+        if (!pixels || !dst || dst_cap<size) return 0;
+        memcpy(dst,pixels,size);
+        return size;
+    }
     uint32_t def_w, def_h;
     offscreen_target_dims(m, &def_w, &def_h);
     if (dst_cap == 0uLL) {
@@ -7094,6 +7154,7 @@ uint64_t ui_metal_read_pixels(UiMetal *m, uint8_t *dst, uint64_t dst_cap) {
 
 void ui_metal_destroy(UiMetal *m) {
     if (!m) return;
+    if (!m->device && masks) close_paint();
     ui_metal_set_post_pass(m, NULL, NULL);
     atomic_store_explicit(&m->icon_shutdown, true, memory_order_release);
     atomic_store(&m->shader_shutdown, true);
