@@ -52,10 +52,10 @@ fn graph_layout<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,a: Source,s
         if node.label.len()>4096 || node.label.split("\n").len()>64 { problem(mut d,a.header,"expected a shorter label")
             return }
     }
-    g.flexible = d.kind.starts_with("C4") || d.kind=="requirementDiagram" || d.kind=="classDiagram" || d.kind=="erDiagram" ||
+    g.flexible = g.state || d.kind.starts_with("C4") || d.kind=="requirementDiagram" || d.kind=="classDiagram" || d.kind=="erDiagram" ||
         ((d.kind=="graph" || d.kind=="flowchart") && before(a.rows[0].text,";")==d.kind)
     if g.flexible {
-        for row in a.rows { if part(row.text)=="direction" { g.flexible = false } }
+        for row in a.rows { if part(row.text)=="direction" || row.text.starts_with("direction;") { g.flexible = false } }
     }
     if !build_scene(move g,mut d,st,m) { problem(mut d,a.header,"graph exceeds routing or canvas limit")
         return }

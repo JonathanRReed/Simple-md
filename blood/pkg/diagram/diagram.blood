@@ -33,6 +33,9 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
     st.font_pt = std.num.max(11.0,st.font_pt)
     st.edge_font_pt = st.font_pt
     d.font_pt = st.font_pt
+    if st.padding==20.0 { st.padding = 14.0 }
+    if st.node_spacing==36.0 { st.node_spacing = 24.0 }
+    if st.rank_spacing==44.0 { st.rank_spacing = 36.0 }
     configure(mut st,d)
     st.limits.max_nodes = 600
     st.limits.max_edges = 1500
