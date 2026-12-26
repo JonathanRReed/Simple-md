@@ -1,10 +1,11 @@
 # Native diagrams
 
-Use Blood's MIT mermaid package for parsing flowcharts, sequences, states and pies,
-and for graph layout, routing, text measurement and drawing. It already handles
-grouping, cycle breaking and label clearance. Keep those paths until a replacement
-beats them on the same inputs without a regression. Extend the scene with source
-locations, accessibility data and the other diagram types here.
+Follow the Mermaid grammar and drawing conventions used by Pele 1.8.0.
+See [NOTICES](NOTICES) for its MIT license. Use Blood 0.0.23 for the
+drawing commands, text measurement interface and the existing layered graph
+engine. Flowchart and sequence parsing, adjacent flowchart routes, sequence
+layout and the seven chart and tree layouts live here. The state parser and
+graph placement still depend on Blood. The port remains incomplete.
 
 ## Calling the package
 
@@ -16,14 +17,19 @@ and adjust its fields before rendering. Coordinates and font sizes use points.
 Use `Drawing.kind` for dispatch. The shared `scene` stores flat fills, triangles,
 strokes and text runs. Its own kind field has only the four Blood variants.
 Use the drawing's kind for the other eight. The page spike shows the paint order.
-No code here imports UI or macOS libraries. The old app runs only in the judge.
+For a vertical XY title, rotate the run at `Drawing.vertical_label` by minus
+90 degrees around the center of its box. The probe does this when exporting
+SVG. The existing page spike does not handle rotation. The scene has no page
+frame. No code in the library imports UI or macOS libraries. The judge calls
+the installed copy of Pele in a separate process.
 
 `items` holds node names, edge endpoints, chart values and inert link and config
 statements. `labels[i]` gives the source range for `scene.labels[i].text`.
-Ranges cover a source line, with zero-based byte offsets and an exclusive end.
-Line numbers start at one. The four built-in parsers discard spans. The package
-reconstructs these by word and edge order. Repeated words, chains, generated
-labels and multiline declarations can point to the wrong line or the header.
+Offsets count UTF-8 bytes and exclude the end. Lines start at one. Flowchart
+tokens retain source offsets, including those for chained arrows and their
+labels. Sequences and charts keep statement ranges. Class, ER and state still
+rely in part on a word index and edge order. Those ranges can be wrong for
+repeated identifiers, groups, wrapped text and implicit or generated labels.
 `title` and `description` carry accessibility metadata. On error, inspect
 `line` and `error`. A syntax error can leave a prefix drawing. Keep the last
 good scene in the caller if an edit leaves no usable prefix.
@@ -37,17 +43,15 @@ which do not establish complexity for dense or adversarial graphs.
 
 ## Coverage
 
-This is a first implementation. It does not pass the no-regression rule.
-Classic flowchart shapes use Blood. Extended shapes map to classic outlines,
-with a rectangle fallback. The shared tokenizer tracks source rows, metadata
-and links. Blood still tokenizes the four built-in grammars internally.
-Config applies selected spacing and font settings and XY data labels.
-Link styling covers indexed hex stroke colors. Emphasis applies to whole
-runs. Complex Markdown, additional shape properties, nested class namespaces,
-crowded charts, ER attribute columns and some sequence syntax need work.
-Gantt supports ISO dates, durations and earlier dependencies. It still lacks
-exclusions and other calendars. Git and mind map use layered graphs.
-The app adapter, UI accessibility tree and editor integration remain separate.
+The tests cover the twelve diagram families in [RESULT.md](RESULT.md).
+The package does not meet the replacement criteria. Remaining work includes
+the full set of extended shape outlines, compound styles, inline font changes,
+group and cycle routing, actor glyphs and arrow variants, nested namespaces,
+class notes and calendars beyond ISO dates. Gantt supports durations, exclusions,
+inclusions, dependency dates, milestones and day or week ticks. Its calendar
+loop has a 50000-day work budget. Some point and relation label searches scan
+earlier labels and have quadratic worst cases within the caps. The page adapter
+and accessibility tree are outside this package.
 
 ## Reproducing the checks
 
