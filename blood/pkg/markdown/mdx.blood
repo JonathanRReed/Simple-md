@@ -43,7 +43,7 @@ fn js_end(d: [u8],start: u64,esm: bool) -> u64 {
     if esm && depth==0 && quote==0 { i } else { 0 }
 }
 
-priv fn tag_end(d: [u8],at: u64) -> u64 {
+pub fn tag_end(d: [u8],at: u64) -> u64 {
     let i = at+1
     let quote: u8 = 0
     while i<d.len() {

@@ -128,6 +128,12 @@ pub fn Page.under(p: Page, x: f32, y: f32) -> Under needs { Shaper } {
         let b: view Block = p.blocks[k]
         if top > y { break }
         if y < top + b.laid.height {
+            for target in b.laid.targets {
+                let r = target.rect
+                if x<p.left+r.x || x>=p.left+r.x+r.w || y<top+r.y || y>=top+r.y+r.h { continue }
+                if target.detail!="" { return .Hint { full:target.detail.clone() } }
+                return .Link { url:target.url.clone(),title:"",note:0 }
+            }
             for h in b.laid.hits {
                 let left = p.left + h.x - p.shift_of(b, h.area)
                 if x >= left && x < left + h.w && y >= top + h.y && y < top + h.y + h.h { return .Press { what: h.what } }
@@ -192,6 +198,7 @@ pub fn Page.plain(mut p: Page, tree: markdown.Tree, now: text.Content, from: u64
 
 /// The source between two places. Marks around what is taken as a whole come with it.
 pub fn Page.source(mut p: Page, tree: markdown.Tree, now: text.Content, from: u64, to: u64) -> str {
+    if tree.options.mdx && from==0 && to>=p.len { return std.text.from_utf8_lossy(now.bytes(0,p.len)) }
     let first: Option<u64> = .None
     let last: u64 = 0
     let out = std.bytes.Bytes.new()

@@ -57,10 +57,6 @@ pub fn survey(tree: markdown.Tree, now: text.Content, from: u64, to: u64, m: Mea
     let boxes: Vec<Box> = []
     // The end of a block that ends right at `from` isn't one of ours.
     let leaf: Option<u64> = .None
-    let paragraph = false
-    let sliced = false
-    let line_start = false
-    let card = false
     let value: u32 = 0
     let noted: u64 = 0
     // What is open already: its first block came before, or is the first one here.
@@ -74,20 +70,6 @@ pub fn survey(tree: markdown.Tree, now: text.Content, from: u64, to: u64, m: Mea
     tree.tokens(from, to) { t =>
         let kind = t.kind
         if kind < 128 {
-            // A flow tag following another tag can share its paragraph.
-            // Give it a slice so a panel never hides the next panel.
-            if tree.options.mdx && paragraph {
-                let next_card = kind==markdown.MDX_TAG && is_card(now.bytes(t.from,std.num.min(t.to,t.from+10)))
-                if line_start && kind==markdown.MDX_TAG && leaf is .Some(at) && t.from>at && !(card && next_card) {
-                    let first = out.starts.len()
-                    add_leaf(mut out,now,markdown.PARA,value,at,t.from,m,if noted>0 { NOTED } else { 0 })
-                    if sliced { out.starts[first].flags &= COUNTS ^ 255 }
-                    sliced = true
-                    leaf = .Some(t.from)
-                }
-                if kind==markdown.MDX_TAG { card = next_card }
-                if kind!=markdown.SPACE && kind!=markdown.PREFIX { line_start = kind==markdown.HARD_BREAK }
-            }
             if kind == markdown.FOOT_REF { out.refs.push(NoteRef { at: t.from, key: markdown.note_key_of(now.bytes(t.from, t.to), tree.options) }) } else if kind == markdown.FOOT_MARK && !out.notes.is_empty() {
                 out.notes[out.notes.len() - 1].key = markdown.note_key_of(now.bytes(t.from, t.to), tree.options)
             } else if kind == markdown.RULE {
@@ -97,18 +79,11 @@ pub fn survey(tree: markdown.Tree, now: text.Content, from: u64, to: u64, m: Mea
             return
         }
         if is_leaf(kind) {
-            paragraph = kind==markdown.PARA
-            line_start = false
-            card = false
-            sliced = false
             leaf = .Some(t.from)
             value = t.value
             for b in mut boxes { b.filled = true }
         } else if kind & 1 == 1 && is_leaf(kind - 1) {
-            let first = out.starts.len()
             if leaf is .Some(at) { add_leaf(mut out, now, kind - 1, value, at, t.from, m, if noted > 0 { NOTED } else { 0 }) }
-            if sliced && first<out.starts.len() { out.starts[first].flags &= COUNTS ^ 255 }
-            paragraph = false
             leaf = .None
         } else if is_container(kind) {
             boxes.push(Box { from: t.from, filled: false })
@@ -275,4 +250,37 @@ priv fn entries_of(starts: [Start], from: u64, to: u64) -> Vec<Entry> {
         out.push(Entry { len: end - starts[i].at, height: starts[i].guess, kind: starts[i].kind, flags: starts[i].flags })
     }
     out
+}
+
+/// Component boundaries can divide a paragraph, or span several paragraphs.
+/// Only join ordinary paragraphs. A table or a fence keeps its own renderer.
+fn Survey.divide(mut s: Survey,c: Components,len: u64) {
+    if c.cuts.is_empty() { return }
+    let starts = std.mem.take(mut s.starts)
+    let next: u64 = 0
+    let joined: u64 = 0
+    for i in 0..starts.len() {
+        let block = starts[i]
+        let end = if i+1<starts.len() { starts[i+1].at } else { len }
+        let a = block.at
+        while a<end {
+            while next<c.cuts.len() && c.cuts[next]<=a { next+=1 }
+            let b = if block.kind.to_u32()==markdown.PARA && next<c.cuts.len() { std.num.min(end,c.cuts[next]) } else { end }
+            if a>=joined {
+                let flags = if a==block.at { block.flags } else { block.flags & (COUNTS ^ 255) }
+                s.starts.push(Start { at:a,flags,..block })
+                let j = c.last_start(a)
+                if j>0 && c.frames[j-1].start==a && c.frames[j-1].card && block.kind.to_u32()==markdown.PARA {
+                    let parent = c.frames[j-1].parent
+                    if parent>0 && c.frames[parent-1].grid {
+                        let stop = c.frames[parent-1].end
+                        let k = i
+                        while k<starts.len() && starts[k].at<stop && starts[k].kind.to_u32()==markdown.PARA { k+=1 }
+                        if k==starts.len() || starts[k].at>=stop { joined = stop }
+                    }
+                }
+            }
+            a = b
+        }
+    }
 }

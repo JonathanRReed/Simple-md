@@ -1,0 +1,73 @@
+namespace page
+
+/// The external sample is optional. The offline tests use small fixtures.
+test "MDX frozen component sample" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let root = std.sys.Env.var_non_empty("MDX_SAMPLE") ?? { return }
+        let result = ""
+        for i in 0..72 {
+            let bytes = std.sys.Fs.read("$root/view-$i.mdx")?
+            let tree = markdown.parse(bytes,markdown.Options.for_path("view.mdx"))
+            defer tree.close()
+            let doc = text.Document.open(move bytes,text.Options {})?
+            defer doc.close()
+            let p = new_page(tree,doc.text())
+            defer p.forget_all()
+            let n: u64 = 0
+            let failed: u64 = 0
+            let now = doc.text()
+            if p.facts.components.problem!="" { failed+=1 }
+            let ranges = tree.mdx_ranges(now.bytes(0,tree.len))
+            for r in ranges.ranges {
+                if r.name=="" { continue }
+                n+=1
+                let found = p.index.holding(r.start)
+                let block = p.lay(tree,now,found)
+                defer block.laid.drop()
+                if !presented(p.facts.components,r,block.laid,now) { failed+=1 }
+            }
+            result.push("$i\t$n\t$failed\n")
+        }
+        std.sys.write_text("$root/display.tsv",result)?
+    }
+}
+
+priv fn presented(c: Components,r: markdown.MdxRange,l: Laid,now: text.Content) -> bool {
+    let s: view Shown = l.shown
+    let text_out = s.plain(0,s.here())
+    let i = c.last_start(r.start)
+    if i==0 || c.frames[i-1].start!=r.start { return false }
+    let f = c.frames[i-1]
+    let label = c.captions.get_view(r.start)
+    if f.group>0 {
+        if f.panel>0 { return l.shown.group==0 && !text_out.contains("title=") }
+        let row: view TabRow = c.rows[f.group-1]
+        if row.panels.is_empty() || l.hits.len()<row.panels.len() { return false }
+        for panel in row.panels { if panel.label=="" { return false } }
+        return true
+    }
+    if f.grid { return !text_out.contains("cols=") }
+    if r.name=="Badge" || r.name=="Key" || r.name=="Kbd" || r.name=="kbd" {
+        for look in s.looks { if look.bits & KBD!=0 { return true } }
+        return false
+    }
+    if f.accent==0 && !f.card && !f.fold && r.name!="Step" { return text_out.contains(r.name) }
+    if label is .Some(a) {
+        if a.title is .Some(t) {
+            if !text_out.contains(std.text.from_utf8_lossy(now.bytes(t.from,t.to))) || s.look_at(s.place_of(t.from)).bits & BOLD==0 { return false }
+        }
+        if a.icon is .Some(t) && s.look_at(s.place_of(t.from)).bits & CAPTION==0 { return false }
+        if a.href!="" {
+            let linked = false
+            for target in l.targets { if target.url==a.href { linked = true } }
+            if !linked { return false }
+        }
+    }
+    if f.card { return s.cards }
+    if f.fold { return !l.hits.is_empty() && !l.icons.is_empty() }
+    if r.name=="Step" { return s.step>0 && !l.labels.is_empty() }
+    if r.name=="Steps" { return f.steps>0 }
+    s.alert==f.accent && !l.icons.is_empty()
+}
