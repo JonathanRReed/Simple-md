@@ -125,3 +125,22 @@ pub fn Draft.take_document(move d: Draft) -> text.Document needs { Disk } fails 
     Disk.close(lock)?
     move doc
 }
+
+/// Keep the old lock until the successor's header and directory are durable.
+pub fn Draft.restart(move d: Draft, dir: str) -> (text.Document, Journal) needs { Disk } fails { Problem } {
+    let Draft { doc, path, lock, log, .. } = move d
+    errdefer doc.close()
+    let shot = doc.snapshot()
+    defer shot.close()
+    let j = begin(dir, path, shot) catch { e => { Disk.close(lock)?; fail e } }
+    errdefer { let _ = try j.close() }
+    remove_old(lock, log)?
+    (move doc, move j)
+}
+
+priv fn remove_old(lock: i32, log: str) needs { Disk } fails { Problem } {
+    defer Disk.close(lock)?
+    Disk.verify_name(lock, log)?
+    Disk.remove(log)?
+    Disk.sync(folder(log))?
+}

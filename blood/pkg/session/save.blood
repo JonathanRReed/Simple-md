@@ -36,7 +36,13 @@ fn Write.close(move job: Write) {
 /// Save As uses exclusive creation. A cancelled panel never submits a request.
 /// Move the baseline to the worker so scheduling stays independent of file size.
 pub fn Session.save(mut s: Session, w: Workers, now: u64, path: str) -> bool {
-    if w.source.load(.Acquire) != s.doc.source() || s.started is .Some(_) { return false }
+    if w.source.load(.Acquire) != s.doc.source() { return false }
+    if s.started is .Some(_) {
+        if !path.is_empty() || s.requests.is_empty() || !s.requests[s.requests.len()-1].is_empty() {
+            s.requests.push(path.clone())
+        }
+        return true
+    }
     if path.is_empty() && (s.incoming is .Some(_) || s.base is .None) { return false }
     s.allowed = true
     if path.is_empty() && s.saved() { return false }
@@ -103,6 +109,7 @@ pub fn Workers.finish(w: Workers) {
 /// Wait only when flushing for close. Typing after a request stays dirty.
 pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
     if w.source.load(.Acquire) != s.doc.source() || s.started is .None { return false }
+    let started = s.started ?? 0
     let r = if wait {
         w.done.recv() catch { std.sync.ChannelClosed => { s.failure = .Some(.Io); s.started = .None; return false } }
     } else {
@@ -118,6 +125,12 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
         s.doc.mark_saved(state)
         s.notice = move notice
         s.incoming = .None
+        if s.base is .Some(f) { s.path = f.path.clone() }
+    }
+    while !s.requests.is_empty() {
+        let path = s.requests[0].clone()
+        s.requests.drop_front(1)
+        if s.save(w, started, path) { break }
     }
     true
 }
@@ -141,7 +154,7 @@ pub fn reason(p: store.Problem) -> str {
 pub fn Session.flush(mut s: Session, w: Workers, now: u64) fails { store.Problem } {
     if w.source.load(.Acquire) != s.doc.source() { fail .Sequence }
     let _ = s.poll(w, now, false)
-    if s.started is .Some(_) { let _ = s.receive(w, true) }
+    while s.started is .Some(_) { if !s.receive(w, true) { fail .Io } }
     if s.failure is .Some(e) { fail e.clone() }
     if s.log_error is .Some(e) { fail e.clone() }
     if s.incoming is .Some(f) { fail .Conflict(f.path.clone()) }
@@ -172,10 +185,7 @@ pub fn Session.check_closed(s: Session, w: Workers) needs { store.Disk } fails {
 pub fn Session.poll(mut s: Session, w: Workers, now: u64, autosave: bool) -> bool {
     if w.source.load(.Acquire) != s.doc.source() { return false }
     let changed = s.receive(w, false)
-    if w.errors.try_recv() is .Ok(e) {
-        s.log_error = .Some(e)
-        changed = true
-    }
+    changed = s.journal(w, now) || changed
     if autosave && s.due(now) { return s.save(w, now, "") }
     changed
 }

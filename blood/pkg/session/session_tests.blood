@@ -193,6 +193,7 @@ test "untitled work survives close, failed exclusive creation and retry" {
         defer io.close()?
         let next = resume("$root/log", store.recover(s.log)?, io)?
         defer next.close()
+        assert store.drafts("$root/log")?.len() == 1
         assert !next.saved() && next.text().bytes(0, 20) == std.bytes.of_str("New 🐾")
         scope {
             let worker = fork { io.save_files() }
@@ -265,5 +266,33 @@ test "idle save reaches disk, a competing writer wins and Save As keeps both ver
         assert store.drafts("$root/log")?.is_empty()
         assert store.open(path)?.bytes == std.bytes.of_str("foreign")
         assert store.open("$root/copy.md")?.bytes == std.bytes.of_str("paste\r\nline\r\nlocala\r\nb\r\nc\n")
+    }
+}
+
+test "save while saving persists later input and preserves queued Save As" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-again")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log", .None, false, w)?
+        defer s.close()
+        let _ = s.insert("a", .Typing, 1)?
+        assert s.save(w, 2, "$root/a")
+        let _ = s.insert("b", .Typing, 3)?
+        assert s.save(w, 4, "") && s.save(w, 5, "$root/b")
+        scope {
+            let worker = fork { w.save_files() }
+            defer std.tasks.Task.join_ok(move worker)
+            defer w.finish()
+            assert s.receive(w, true) && !s.saved()
+            assert s.receive(w, true) && s.saved()
+            assert s.receive(w, true) && s.path == "$root/b"
+            s.flush(w, 6)?
+        }
+        w.drain()?
+        s.check_closed(w)?
+        assert std.sys.Fs.read_text("$root/a")? == "ab" && std.sys.Fs.read_text("$root/b")? == "ab"
     }
 }
