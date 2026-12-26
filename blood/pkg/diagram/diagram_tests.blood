@@ -25,3 +25,10 @@ test "diagram.errors" {
     let bad: Vec<u8> = [255]
     assert(draw(bad,mermaid.Style.dark()).line==1)
 }
+
+test "diagram.graphs" {
+    for src in ["classDiagram\nA <|-- B : inherits\nA : +read()", "erDiagram\nA ||--o{ B : owns\nB { int id }","stateDiagram-v2\nA --> B : ok"] {
+        let d = example(src)
+        assert(d.error.is_empty() && d.scene.nodes.len()==2 && d.scene.edges.len()==1)
+    }
+}

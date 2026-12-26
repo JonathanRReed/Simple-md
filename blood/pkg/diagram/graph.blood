@@ -1,0 +1,105 @@
+namespace diagram
+
+struct Graph {
+    nodes: Vec<mermaid.FlowNode> = []
+    edges: Vec<mermaid.FlowEdge> = []
+    ids: Map<str,u64> = Map.new()
+    dir: mermaid.Dir = .Down
+    title: Option<str> = .None
+}
+
+fn clean(text: str) -> str {
+    unquote(text).replace("<br />","\n").replace("<br/>","\n").replace("<br>","\n").replace("&lt;","<").replace("&gt;",">").replace("&amp;","&")
+}
+
+fn vertex(mut g: Graph,key: str,label: str) -> u64 {
+    if g.ids.lookup(key) is .Some(i) { return i }
+    let i = g.nodes.len()
+    g.nodes.push(mermaid.FlowNode { id:mermaid.NodeId.of(i),key:key.clone(),label:clean(label),declared:true })
+    g.ids.insert(key.clone(),i)
+    i
+}
+
+fn connect(mut g: Graph,from: u64,to: u64,op: str,label: str) {
+    let line: mermaid.EdgeLine = if op.contains(".") { .Dotted } else { .Solid }
+    let left: mermaid.ArrowHead = if op.contains("<") { .Normal } else if op.starts_with("o") { .Circle } else { .None }
+    let right: mermaid.ArrowHead = if op.contains(">") { .Normal } else if op.ends_with("o") { .Circle } else { .None }
+    g.edges.push(mermaid.FlowEdge { id:mermaid.EdgeId.of(g.edges.len()),from:mermaid.NodeId.of(from),to:mermaid.NodeId.of(to),line,head_from:left,head_to:right,label:if label.is_empty() { .None } else { .Some(clean(label)) } })
+}
+
+fn graph_layout<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,a: Source,st: mermaid.Style,m: M,src: str) {
+    if g.nodes.is_empty() { problem(mut d,a.header,"expected a node")
+        return }
+    if g.nodes.len()>600 || g.edges.len()>1500 { problem(mut d,a.header,"expected at most 600 nodes and 1500 edges")
+        return }
+    let graph = mermaid.Flowchart {
+        dir:g.dir,title:move g.title,nodes:std.arena.Arena.from_vec(move g.nodes),
+        edges:std.arena.Arena.from_vec(move g.edges),subgraphs:std.arena.Arena.from_vec([]),classes:std.arena.Arena.from_vec([])
+    }
+    d.scene = mermaid.layout_flowchart(graph,st,m) ?? { problem(mut d,a.header,"expected a smaller graph")
+        return }
+    annotate(mut d,a,st,src)
+}
+
+fn entity(mut g: Graph,s: str) -> u64 {
+    let name = before(before(s,"["),"{")
+    let key = unquote(before(name,"~"))
+    let alias = before(after(s,"["),"]")
+    let text = if alias.is_empty() { name.replace("~","") } else { alias.clone() }
+    let i = vertex(mut g,key,text)
+    if !alias.is_empty() { g.nodes[i].label = clean(alias) }
+    i
+}
+
+fn member(mut g: Graph,i: u64,text: str) {
+    if !text.is_empty() {
+        g.nodes[i].label.push("\n")
+        g.nodes[i].label.push(clean(text))
+    }
+}
+
+fn entities(mut d: Drawing,a: Source) -> Graph {
+    let g = Graph {}
+    let block: Option<u64> = .None
+    for row in a.rows {
+        if row.at.line==a.header { continue }
+        let s = row.text.replace("\t"," ")
+        if block is .Some(i) {
+            member(mut g,i,before(s,"}"))
+            if s.contains("}") { block = .None }
+            continue
+        }
+        if s.starts_with("direction ") {
+            g.dir = match after(s," ") { "LR"=>.Right,"RL"=>.Left,"BT"=>.Up,_=>.Down }
+            continue
+        }
+        if s=="}" || s.starts_with("namespace ") || s.starts_with("classDef ") || s.starts_with("style ") || s.starts_with("note ") { continue }
+        let words = s.split(" ").filter { v => !v.is_empty() }
+        let rel = words.len()>=3 && (words[1].contains("-") || words[1].contains("..") || (words.len()>=4 && words[1].starts_with("\"")))
+        if rel {
+            let k: u64 = if words[1].starts_with("\"") { 2 } else { 1 }
+            let j = if words[k+1].starts_with("\"") && k+2<words.len() { k+2 } else { k+1 }
+            let from = entity(mut g,words[0])
+            let to = entity(mut g,if words[j].contains("::") { words[j].clone() } else { before(words[j],":") })
+            let label = after(after(s,words[k]),":")
+            connect(mut g,from,to,words[k],label)
+            d.items.push(Item { at:row.at,role:"relation",text:words[k].clone(),id:if k==2 { unquote(words[1]) } else { "" },target:if j>k+1 { unquote(words[k+1]) } else { "" } })
+        } else if s.starts_with("<<") && words.len()>1 {
+            let i = entity(mut g,words[1])
+            member(mut g,i,words[0])
+        } else {
+            let name = if s.starts_with("class ") { after(s," ") } else { s.clone() }
+            let key = if name.contains("::") { name.clone() } else { before(name,":") }
+            if key.is_empty() { problem(mut d,row.at.line,"expected an entity name")
+                break }
+            let i = entity(mut g,key)
+            if name.contains("{") {
+                member(mut g,i,before(after(name,"{"),"}"))
+                if !name.contains("}") { block = .Some(i) }
+            } else if !name.contains("::") { member(mut g,i,after(name,":")) }
+        }
+        if g.nodes.len()>600 || g.edges.len()>1500 { break }
+    }
+    if block is .Some(_) { problem(mut d,a.rows[a.rows.len()-1].at.line,"expected }") }
+    g
+}

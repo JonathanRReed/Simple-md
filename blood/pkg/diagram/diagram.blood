@@ -16,6 +16,11 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     let st = style.clone()
     st.limits.max_nodes = 600
     st.limits.max_edges = 1500
+    if d.kind=="erDiagram" || d.kind=="classDiagram" || d.kind=="classDiagram-v2" {
+        let g = entities(mut d,a)
+        graph_layout(move g,mut d,a,st,m,src)
+        return d
+    }
     let input = normalize(src)
     let parsed = mermaid.parse_with_limits(input,st.limits) catch {
         mermaid.Error.UnsupportedDiagram { header,line,.. } => {
