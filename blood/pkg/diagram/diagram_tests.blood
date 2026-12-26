@@ -110,7 +110,7 @@ test "diagram.branch routing" {
     assert(curves>=4)
     for e in d.scene.edges {
         let r = e.label_rect ?? mermaid.Rect {}
-        assert(r.w>0.0 && r.right()+12.0<e.waypoints[1].x)
+        assert(r.w>0.0 && r.right()+12.0<e.waypoints[e.waypoints.len()-1].x)
     }
 }
 
@@ -143,4 +143,29 @@ test "diagram.empty pie" {
     let d = example("pie title Counts\n\"A\" : 0\n\"B\" : 0")
     assert(d.error.is_empty() && d.items.len()==2 && d.scene.tris.is_empty())
     assert(d.scene.labels.len()==3)
+}
+
+test "diagram.layered" {
+    let d = example("flowchart TD\nCustomer --> Order\nOrder --> Item\nCart --> Item\nItem -->|back| Order")
+    let s = d.scene
+    assert(d.error.is_empty())
+    assert(s.nodes[3].rank==s.nodes[1].rank && s.nodes[1].rank==1)
+    assert(s.edges[3].reversed)
+    for a in s.nodes {
+        for b in s.nodes {
+            if a.id!=b.id { assert(!a.rect.overlaps(b.rect,0.0)) }
+        }
+    }
+    let chain = example("flowchart TD\nA --> BB --> CCC --> D")
+    for n in chain.scene.nodes { assert(std.f32.abs(n.rect.center().x-chain.scene.nodes[0].rect.center().x)<0.01) }
+}
+
+test "diagram.long label rank and clusters" {
+    let d = example("graph TD\nA --> B --> C\nA -->|shortcut| C")
+    let .Some(r) = d.scene.edges[2].label_rect else { assert(false)
+        return }
+    for n in d.scene.nodes { assert(!r.overlaps(n.rect,0.0)) }
+    let sub = example("flowchart LR\nsubgraph Team\ndirection TB\nX --> Y\nend\nTeam --> Z")
+    assert(sub.scene.nodes[0].rect.y<sub.scene.nodes[1].rect.y)
+    assert(sub.scene.subgraphs[0].rect.contains_rect(sub.scene.nodes[0].rect,0.01))
 }

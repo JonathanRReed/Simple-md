@@ -1,0 +1,181 @@
+namespace diagram
+
+struct Text {
+    lines: Vec<str> = []
+    w: f32 = 0.0
+    h: f32 = 0.0
+    pitch: f32 = 0.0
+}
+
+fn measure<M: mermaid.TextMeasure>(s: str,m: M,pt: f32,limit: f32) -> Text {
+    let t = Text {}
+    if s.is_empty() { return t }
+    let font = mermaid.FontSpec { size_pt:pt }
+    for row in s.split("\n") {
+        let b = m.measure_line(row,font)
+        t.pitch = std.num.max(t.pitch,std.num.max(pt*1.25,b.h))
+        if b.w<=limit || !row.contains(" ") {
+            t.lines.push(row.clone())
+            t.w = std.num.max(t.w,b.w)
+            continue
+        }
+        let line = ""
+        let width: f32 = 0.0
+        for word in row.split(" ") {
+            if word.is_empty() { continue }
+            let next = if line.is_empty() { word.clone() } else { "$line $word" }
+            let size = m.measure_line(next,font).w
+            if size>limit && !line.is_empty() {
+                t.lines.push(move line)
+                t.w = std.num.max(t.w,width)
+                line = word.clone()
+                width = m.measure_line(word,font).w
+            } else { line = move next
+                width = size }
+        }
+        t.lines.push(move line)
+        t.w = std.num.max(t.w,width)
+    }
+    t.h = t.pitch*t.lines.len().to_f32()
+    t
+}
+
+fn text_runs(mut s: mermaid.Scene,t: Text,r: mermaid.Rect,group: u32,pt: f32,col: color.Rgba,edge: bool) {
+    let top = r.center().y-t.h/2.0
+    for i in 0..t.lines.len() {
+        if !t.lines[i].is_empty() {
+            s.labels.push(mermaid.Label { key:s.labels.len(),text:t.lines[i].clone(),x:r.center().x-t.w/2.0,
+                y:top+t.pitch*i.to_f32(),w:t.w,h:t.pitch,font:mermaid.FontSpec { size_pt:pt },color:col,group,is_edge_label:edge })
+        }
+    }
+}
+
+fn dimensions(node: mermaid.FlowNode,t: Text,st: mermaid.Style) -> mermaid.Rect {
+    let w = std.num.max(st.min_node_w,t.w+28.0)
+    let h = std.num.max(st.min_node_h,t.h+20.0)
+    match node.shape {
+        .Diamond => { w = t.w+h+20.0
+            h = t.h+std.num.max(48.0,t.w*0.68+12.0) }
+        .Circle | .DoubleCircle => { w = std.f32.hypot(t.w,t.h)+26.0
+            h = w }
+        .Hexagon | .Trapezoid | .TrapezoidAlt | .Parallelogram | .ParallelogramAlt | .Subroutine | .Asymmetric => { w+=18.0 }
+        .Cylinder => { h+=16.0 }
+        .Stadium => { w+=14.0 }
+        _ => {}
+    }
+    mermaid.Rect.new(0.0,0.0,w,h)
+}
+
+fn polygon(mut d: Drawing,r: mermaid.Rect,shape: mermaid.NodeShape,fill: color.Rgba,border: color.Rgba) {
+    let x = r.x
+    let y = r.y
+    let w = r.w
+    let h = r.h
+    let u = x+w
+    let v = y+h
+    let cx = x+w/2.0
+    let cy = y+h/2.0
+    let a = std.num.min(h*0.25,w*0.2)
+    let b = std.num.min(h*0.28,w*0.25)
+    let vertices: Vec<(f32,f32)> = match shape {
+        .Diamond => [(cx,y),(u,cy),(cx,v),(x,cy)]
+        .Hexagon => [(x+b,y),(u-b,y),(u,cy),(u-b,v),(x+b,v),(x,cy)]
+        .Asymmetric => [(x,y),(u,y),(u,v),(x,v),(x+std.num.min(h*0.3,w*0.22),cy)]
+        .Parallelogram => [(x+a,y),(u,y),(u-a,v),(x,v)]
+        .ParallelogramAlt => [(x,y),(u-a,y),(u,v),(x+a,v)]
+        .Trapezoid => [(x+a,y),(u-a,y),(u,v),(x,v)]
+        _ => [(x,y),(u,y),(u-a,v),(x+a,v)]
+    }
+    let start = d.scene.tris.len().to_u32()
+    for i in 0..vertices.len() {
+        let (sx,sy) = vertices[i]
+        let (ex,ey) = vertices[(i+1)%vertices.len()]
+        d.scene.tris.push(mermaid.SceneTri { a:r.center(),b:mermaid.Pt.new(sx,sy),c:mermaid.Pt.new(ex,ey),sharp_bits:mermaid.TRI_SHARP_AB+mermaid.TRI_SHARP_CA })
+        rule(mut d,sx,sy,ex,ey,border,false)
+    }
+    d.scene.fills.push(.Tris { from:start,len:vertices.len().to_u32(),color:fill,layer:2 })
+}
+
+fn draw_shape(mut d: Drawing,n: mermaid.FlowNode,r: mermaid.Rect,st: mermaid.Style) {
+    let c = n.style.fill ?? st.node_fill
+    let border = n.style.stroke ?? st.node_border
+    let sw = n.style.stroke_width ?? st.stroke_width
+    let first = d.scene.strokes.len()
+    match n.shape {
+        .Rect | .Rounded | .Circle | .DoubleCircle | .Stadium | .Subroutine | .Cylinder => {
+            let radius: f32 = match n.shape {
+                .Circle | .DoubleCircle | .Stadium => r.h/2.0
+                .Rounded | .Cylinder => 8.0
+                _ => 1.0
+            }
+            box(mut d,r.x,r.y,r.w,r.h,border,radius)
+            let inset = std.num.clamp(sw,0.25,std.num.min(r.w,r.h)/3.0)
+            box(mut d,r.x+inset,r.y+inset,r.w-inset*2.0,r.h-inset*2.0,c,std.num.max(0.0,radius-inset))
+            if n.shape==.DoubleCircle { ring(mut d,r.center().x,r.center().y,r.h/2.0-5.0,border) }
+            if n.shape==.Subroutine {
+                for x in [r.x+8.0,r.right()-8.0] { rule(mut d,x,r.y,x,r.bottom(),border,false) }
+            }
+            if n.shape==.Cylinder {
+                d.scene.strokes.push(mermaid.Stroke { kind:.QuadBezier,p0:mermaid.Pt.new(r.x,r.y+8.0),ctrl:mermaid.Pt.new(r.center().x,r.y+20.0),p1:mermaid.Pt.new(r.right(),r.y+8.0),color:border })
+            }
+        }
+        _ => polygon(mut d,r,n.shape,c,border)
+    }
+    for k in first..d.scene.strokes.len() { d.scene.strokes[k].width = sw }
+}
+
+fn build_scene<M: mermaid.TextMeasure>(g: Graph,mut d: Drawing,st: mermaid.Style,m: M) -> bool {
+    let b = Placement {}
+    let text: Vec<Text> = []
+    let captions: Vec<Text> = []
+    let titles: Vec<Text> = []
+    let n = g.nodes.len()
+    let base = g.groups.len()
+    for node in g.nodes {
+        let t = measure(node.label,m,st.font_pt,if g.table { 3000.0 } else { 200.0 })
+        b.rects.push(dimensions(node,t,st))
+        text.push(move t)
+    }
+    for group in g.groups {
+        let t = measure(group.title,m,st.font_pt,250.0)
+        b.rects.push(mermaid.Rect.new(0.0,0.0,t.w,if t.h>0.0 { t.h+15.0 } else { 0.0 }))
+        titles.push(move t)
+    }
+    let title = measure(g.title ?? "",m,st.font_pt,500.0)
+    b.rects.push(mermaid.Rect.new(0.0,0.0,title.w,if title.h>0.0 { title.h+16.0 } else { 0.0 }))
+    for edge in g.edges {
+        let t = measure(edge.label ?? "",m,st.edge_font_pt,200.0)
+        let track = Track {}
+        if t.h>0.0 { track.label = mermaid.Rect.new(0.0,0.0,t.w+8.0,t.h+6.0) }
+        b.tracks.push(move track)
+        captions.push(move t)
+    }
+    if !place(mut b,g,st) { return false }
+    let page = b.rects[n+base]
+    if page.w>1000000.0 || page.h>1000000.0 { return false }
+    d.scene.width = page.w
+    d.scene.height = page.h
+    d.scene.dir = g.dir
+    d.scene.title = g.title.clone()
+    for i in 0..base {
+        let sub = g.groups[i]
+        let r = b.rects[n+i]
+        let t = titles[i]
+        let area = mermaid.Rect.new(r.x,r.y+10.0,r.w,t.h)
+        d.scene.subgraphs.push(mermaid.LayoutSubgraph { id:sub.id,key:sub.key.clone(),title:sub.title.clone(),parent:sub.parent,rect:r,title_rect:area,title_lines:t.lines.clone() })
+        box(mut d,r.x,r.y,r.w,r.h,st.cluster_fill,6.0)
+        outline(mut d,r.x,r.y,r.w,r.h,st.cluster_border)
+        text_runs(mut d.scene,t,area,i.to_u32(),st.font_pt,st.text,false)
+    }
+    for i in 0..n {
+        let node = g.nodes[i]
+        let r = b.rects[i]
+        draw_shape(mut d,node,r,st)
+        let t = text[i]
+        d.scene.nodes.push(mermaid.LayoutNode { id:node.id,key:node.key.clone(),shape:node.shape,rect:r,lines:t.lines.clone(),style:node.style.clone(),rank:b.ranks[i],order:i.to_u32() })
+        text_runs(mut d.scene,t,r,(base+i).to_u32(),st.font_pt,node.style.text_color ?? st.text,false)
+    }
+    route_graph(mut d,g,b,captions,st)
+    text_runs(mut d.scene,title,mermaid.Rect.new(0.0,st.padding,page.w,title.h),std.u32.MAX,st.font_pt,st.text,false)
+    true
+}

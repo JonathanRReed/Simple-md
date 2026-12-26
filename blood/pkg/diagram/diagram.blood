@@ -26,13 +26,6 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     st.limits.max_edges = 1500
     if d.kind=="flowchart" || d.kind=="graph" {
         let g = flow(mut d,mut a,src)
-        st.auto_turn = false
-        st.rank_spacing = std.num.max(80.0,st.rank_spacing)
-        for e in g.edges {
-            if e.label is .Some(name) && (g.dir==.Right || g.dir==.Left) {
-                st.rank_spacing = std.num.max(st.rank_spacing,m.measure_line(name,mermaid.FontSpec { size_pt:st.edge_font_pt }).w+78.0)
-            }
-        }
         graph_layout(move g,mut d,a,st,m,src)
         return d
     }
@@ -64,7 +57,7 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
         return d }
     if d.kind=="erDiagram" || d.kind=="classDiagram" || d.kind=="classDiagram-v2" {
         st.wrap_width = 3000.0
-        st.rank_spacing = if d.kind=="erDiagram" { 94.0 } else { 142.0 }
+        st.rank_spacing = 76.0
         let g = entities(mut d,a)
         if d.kind=="erDiagram" { size_tables(mut g,st,m) }
         graph_layout(move g,mut d,a,st,m,src)
@@ -128,7 +121,7 @@ fn annotate(mut d: Drawing,a: Source,st: mermaid.Style,src: str) {
     }
     let base = s.subgraphs.len()
     links(mut s,a)
-    if d.kind=="flowchart" || d.kind=="graph" { smooth(mut s,st) }
+
     for l in mut s.labels {
         let g = l.group.to_u64()
         let at = location(a,l.text)

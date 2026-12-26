@@ -1,6 +1,7 @@
 namespace diagram
 
 struct Graph {
+    table: bool = false
     nodes: Vec<mermaid.FlowNode> = []
     edges: Vec<mermaid.FlowEdge> = []
     groups: Vec<mermaid.Subgraph> = []
@@ -37,11 +38,7 @@ fn graph_layout<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,a: Source,s
         if node.label.len()>4096 || node.label.split("\n").len()>64 { problem(mut d,a.header,"expected a shorter label")
             return }
     }
-    let graph = mermaid.Flowchart {
-        dir:g.dir,title:move g.title,nodes:std.arena.Arena.from_vec(move g.nodes),
-        edges:std.arena.Arena.from_vec(move g.edges),subgraphs:std.arena.Arena.from_vec(move g.groups),classes:std.arena.Arena.from_vec([])
-    }
-    d.scene = mermaid.layout_flowchart(graph,st,m) ?? { problem(mut d,a.header,"expected a smaller graph")
+    if !build_scene(g,mut d,st,m) { problem(mut d,a.header,"graph exceeds routing or canvas limit")
         return }
     annotate(mut d,a,st,src)
 }
@@ -64,7 +61,7 @@ fn member(mut g: Graph,i: u64,text: str) {
 }
 
 fn entities(mut d: Drawing,a: Source) -> Graph {
-    let g = Graph {}
+    let g = Graph { table:true }
     let er = d.kind=="erDiagram"
     for item in d.items {
         if item.role=="config" && item.text.starts_with("title:") { g.title = .Some(unquote(after(item.text,":"))) }
