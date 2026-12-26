@@ -4,8 +4,10 @@ test "MDX reported pages keep frame edges, steps and columns inside the measure"
     let state = std.sync.Shared.new_mutex(EvenState.new())
     defer std.sync.Shared.release_mutex(move state)
     provide { std.sys.Host, Even(state) } {
+        // The runner starts in blood or in this package.
+        let folder=if std.sys.Fs.exists("pkg/page/examples")? { "pkg/page/examples" } else { "examples" }
         for name in ["a","b","d"] {
-            let bytes=std.sys.Fs.read("pkg/page/examples/$name.mdx")?
+            let bytes=std.sys.Fs.read("$folder/$name.mdx")?
             let tree=markdown.parse(bytes,markdown.Options.for_path("page.mdx"))
             defer tree.close()
             let doc=text.Document.open(move bytes,text.Options {})?
