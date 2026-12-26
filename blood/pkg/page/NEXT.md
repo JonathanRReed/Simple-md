@@ -183,7 +183,9 @@ python3 -B app/proof/html_export.py "$bin"
   and GitHub typography. The footer has Outline and reading size controls.
 * Open two files. Command and backslash show the previous tab on the right.
   Command, Option and Right moves keyboard scrolling between the panes.
-  Check resize and links by hand. The right pane scrolls independently.
+  The right pane scrolls independently. app/proof/right checks Copy, Find,
+  anchor navigation, web dispatch and relative file links. File links open
+  read only in a separate tab. Use BY-HAND.md for the manual checks.
   Editing and Outline return to one pane. Cmd-Shift-J hides the footer.
 * In Read, Return opens a loaded picture. Use the arrow keys and Escape.
   In Side by Side, choose View Picture through the command palette.

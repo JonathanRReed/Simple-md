@@ -20,7 +20,7 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | READ-03 | works | controls clicks Copy and compares the private clipboard including the final newline and no fences. |
 | READ-04 | works | The math picture shows inline fractions, roots and scripts. |
 | READ-05 | works | The math picture shows display integrals, cases, matrices and sums. |
-| READ-06 | partly | Two diagram kinds and a fallback in charts.md. The package supports twelve families. |
+| READ-06 | partly | Two diagram kinds and a fallback in charts.md. The package supports parts of fourteen families. See pkg/diagram/RESULT.md for activation, routing and multiplicity checks. |
 | READ-25 | partly | app/proof/viewer opens with Return in Read, cycles visible pictures and opens View Picture with Return in the Side by Side palette. It checks the original bytes. Split editing keeps plain Return for newlines. Individual pictures lack keyboard focus. See pictures/viewer. |
 | READ-11 | partly | Pane.wheel routes horizontal deltas to area_at and slide. No trackpad check. |
 | READ-13 | partly | tables clicks a header, uses the column picker and compares the original file. Page tests cover numeric sorting, ties, blanks and return to source order. Only Markdown tables laid out in one block sort. Unit conversion and locale sorting remain open. |
@@ -41,7 +41,7 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | TAB-41 | partly | Window performClose worked. The shell owns Cmd-W. |
 | TAB-22 | works | The picker proof closes a saved file and reopens it in the session. Cmd-Shift-T uses up to 40 recent direct opens. A missing file shows the open error. |
 | TAB-46 | partly | Pin Tab protects a tab against ordinary close. Pinned tabs come first in Open Quickly. The picker proof unpins and closes. review restores the pin when the user reopens that path after restart. Pins do not open files on launch. Native tab order still differs. |
-| TAB-25 | partly | split opens a second reader with Command+backslash and checks independent scrolling, focus and resize. The right side shows the previous open document. Editing or opening Outline ends the split. Selection and links still belong to the left side. See pictures/split. |
+| TAB-25 | partly | split checks scrolling, focus and resize. right checks selection, Copy, Find Next, an anchor, a recorded web link and a local link that opens read only in a separate tab. The right reader borrows the previous document. Editing or Outline ends the split. The by-hand session remains open. |
 | TAB-31 | partly | Cmd-Shift-P filters the menu list with shortcut hints. The picker proof runs Outline by typing otln. Native window commands and some editor availability rules remain open. |
 | OPEN-14 | works | Cmd-Shift-O searches open paths and recent files. The picker proof filters two names, switches tabs and checks the front window. No project or machine search. |
 | OPEN-01 | partly | Files in This Folder lists visible Markdown siblings on request. The picker proof checks Finder order, mixed extensions, a hidden file and a subfolder. Large folders show the first 300 or no rows beyond 20,000 entries. |
