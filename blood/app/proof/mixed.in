@@ -88,7 +88,12 @@ priv fn save_model(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>,
             std.hot.box_put<Desk>(id,move desk)
         }
         let _ = round(id,mut papers,jobs,news,io,1)
-        assert ui.WindowHost.now_ns() < end
+        if ui.WindowHost.now_ns() >= end {
+            let t: view session.Session = papers[i].writing[0]
+            let why = if t.failure is .Some(e) { session.reason(e) } else { "none" }
+            std.sys.Stdio.eprintln("save stuck: saved ${t.saved()} checking ${t.checking} conflict ${t.incoming is .Some(_)} failure $why rev ${t.rev()} durable ${papers[i].io.durable()}")
+            assert false
+        }
     }
     let data = std.sys.Fs.read(m.path) ?? { assert false; return }
     assert data == std.bytes.of_str(m.steps[m.index])

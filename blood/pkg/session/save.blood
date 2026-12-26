@@ -80,7 +80,11 @@ pub fn Session.request(mut s: Session, w: Workers, now: u64, move request: Reque
         }
     }
     if request.action != .Duplicate { s.allowed = true }
-    if !named && s.saved() { return false }
+    if !named && s.saved() {
+        // Undo can return to the saved text after a failed write. Compare
+        // with the file, so the old error does not stay forever.
+        return s.failure is .Some(_) && s.check_disk(w)
+    }
     s.doc.end_step()
     let Request { path, action, approved } = move request
     let base: Option<store.File> = if escape { .None } else { std.mem.replace(mut s.base,.None) }

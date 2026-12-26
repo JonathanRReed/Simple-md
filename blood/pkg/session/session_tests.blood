@@ -341,3 +341,35 @@ test "outside BOM alone is undoable and a stale merge cannot replace later typin
         assert d.doc.text().bytes(0, 100) == s.text().bytes(0, 100)
     }
 }
+
+test "a failed save clears after undoing back to the file" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-stuck")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path, "a")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log", .Some(store.open(path)?), false, w)?
+        defer s.close()
+        let _ = s.insert("local", .Other, 1)?
+        scope {
+            let save = fork { w.save_files() }
+            defer std.tasks.Task.join_ok(move save)
+            defer w.finish()
+            std.sys.write_text(path, "foreign")?
+            assert s.save(w, 2, "") && s.receive(w, true) && s.state(3) == .Failed
+            std.sys.write_text(path, "a")?
+            let _ = s.apply(.Undo, 4)?
+            assert s.saved() && s.state(5) == .Failed
+            assert s.save(w, 6, "") && s.checking
+            assert s.outside(w, 7, true)? is .None
+            assert s.state(8) == .Saved && !s.save(w, 9, "")
+            assert store.open(path)?.bytes == std.bytes.of_str("a")
+            s.flush(w, 10)?
+        }
+        w.drain()?
+        s.check_closed(w)?
+    }
+}
