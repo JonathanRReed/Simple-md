@@ -17,6 +17,7 @@ def digest(data):
 
 
 def freeze():
+    prior = {line.split()[1] for line in Path("sources.txt").read_text().splitlines()}
     used = {line.split()[-1] for name in ['fresh','repositories','trial','round']
             for line in Path(name+'.tsv').read_text().splitlines()}
     seen = {b' '.join(p.read_bytes().split()) for name in ('held','work','real','trial','round')
@@ -27,6 +28,8 @@ def freeze():
             folder = root/'packages/conformance/src/quadrant' if kind=='quadrant' else root/'e2e/diagrams'/folders.get(kind,kind)
             remaining = count
             for p in sorted(folder.rglob('*.mmd'),key=lambda f:order(str(f.relative_to(root)))):
+                if str(p.relative_to(root)) in prior:
+                    continue
                 raw = p.read_bytes()
                 key = b' '.join(raw.split())
                 if not key or key in seen or digest(raw) in used:

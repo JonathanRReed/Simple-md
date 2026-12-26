@@ -18,14 +18,18 @@ and paths into page coordinates.
 longest paths and a reverse pass that moves sources closer to their neighbors.
 Odd ranks reserve space for labels. Long routes also occupy slots through
 intermediate node ranks. Four median and adjacent-swap passes reorder the ranks.
-Six alternating passes align vertices to neighbor medians and pool overlapping
-blocks. This is a local compaction heuristic inspired by [Brandes and Köpf](https://d-nb.info/1104942232/34)
+A final swap pass counts crossings on both faces. Six alternating passes
+align vertices to neighbor medians and pool overlapping blocks.
+Return slots affect rank cost and ordering. Forward neighbors take priority
+during alignment. A chain with one vertex per rank skips both sweeps. This is a local compaction heuristic inspired by [Brandes and Köpf](https://d-nb.info/1104942232/34)
 and the [directed graph drawing paper](https://emden.github.io/_pages/Documentation/TSE93.pdf).
 It does not implement the full four-way Brandes and Köpf procedure.
 [Routing](routes.blood) draws quadratic bends between ranks, reserves intermediate slots for return
 edges and leaves a gap for measured edge text when a label cannot sit beside a
 single straight connection. Self-loops reserve space on the far side of
-the node. The rank alignment still uses the center of the box.
+the node. The rank alignment uses the center of the box. The solver tests a direct
+line across continuous runs in flowcharts and C4 before accepting bends.
+It preserves ports and label gaps.
 The renderer can try both directions for graphs without a specified
 direction and keep the alternate if it fits within 700 points. It also
 packs loose boxes into rows.
@@ -38,8 +42,9 @@ The reader then shows the source. The search has a budget of 400,000 strip
 entries and comparisons. The input and intermediate layout caps still apply.
 These bounds do not constitute a wall clock deadline.
 
-Git places commits in time order on branch rows. Mind maps balance
-subtrees on both sides of the root. Block grids preserve authored cells.
+Git places commits in time order on branch rows. Mind maps assign the tallest
+remaining subtree to the shorter side, then draw siblings in source order.
+Strokes get thinner with depth. Block grids preserve authored cells.
 The rank passes can reorder siblings, which would violate time and grid
 order. A single rank direction also loses the two sides of the mind map.
 These three layouts still use the same collision solver. Architecture
@@ -103,7 +108,9 @@ Journey accepts plain steps, optional people, section headings and integer
 scores from 1 to 5. Block requires an explicit column count and one square
 block per statement. A stack can contain a single column of square blocks.
 C4 accepts context, container and component headers, named boundaries,
-Node, dotted aliases, Rel, Rel_Back and BiRel. It records recognized
+Node, dotted aliases, forward references, Rel, Rel_Back, BiRel and
+the short directional Rel suffixes. These suffixes preserve the relationship
+direction. They do not force a specific side of a box. It records recognized
 style and layout hints as metadata. The reader controls color and spacing.
 Architecture supports junctions, mixed axes and local symbols. An external
 icon name appears as text. The renderer never loads an icon pack.
@@ -185,3 +192,39 @@ The anonymous sheet command needs probe and oracle results for work, real
 and trial in the same directory. Run it with `second` for the next batch.
 The committed choices refer to the original keys. A new shuffle needs a
 new set of choices.
+
+
+## Third public trial
+
+The [trial](third.tsv) and [additional families](sample.tsv) use Mermaid
+fixtures at the revision in [sources.py](sources.py). Each row records the
+family, upstream path and digest. Prepare the offline inputs in this
+directory before running the probe. The test scripts alone use the network.
+
+```sh
+mkdir -p .run/pub
+rev=$(python3 -B -c 'import sources; print(sources.rev)')
+curl -fsSL "https://codeload.github.com/mermaid-js/mermaid/tar.gz/$rev" -o .run/m.tgz
+tar -xzf .run/m.tgz -C .run/pub --strip-components 1 --include '*.mmd'
+python3 -B public.py sample
+```
+
+The selection used files outside [sources.txt](sources.txt). It excluded
+hashes in the repository splits and whitespace-normalized duplicates in
+work, held, real, trial and round. Run the following commands inside the
+Mac queue with the release probe and earlier development results available.
+
+```sh
+py="$HOME/.local/bin/python3.12"
+.run/native .run/sample-*.mmd
+bun oracle.mjs .run/sample-*.mmd
+uv run --python "$py" judge.py sample
+uv run --python "$py" blind.py third .run/native
+bash trial.sh .run/native third
+uv run --python "$py" beauty.py third
+python3 -B words.py third sample
+```
+
+The anonymous sheets use nine development files per family. Record each
+choice and reason before opening the new key. The trial guard checks the
+local score file. Reusing the published manifests gives a replay.
