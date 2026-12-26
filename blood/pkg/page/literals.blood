@@ -77,7 +77,7 @@ priv fn local_import(mut c: Components,line: str) {
     }
 }
 
-pub struct Include { pub at: u64, pub file: str, pub words: str = "" }
+pub struct Include { pub at: u64, pub file: str, pub preview: Option<Shown> = .None }
 
 /// Imported text is a projection. No imported byte becomes a document offset.
 pub fn Facts.includes(f: Facts) -> Vec<Include> { f.components.includes.clone() }
@@ -85,16 +85,21 @@ pub fn Facts.includes(f: Facts) -> Vec<Include> { f.components.includes.clone() 
 pub fn Facts.fill(mut f: Facts,items: Vec<Include>) {
     for item in items {
         if f.components.by_start.get_view(item.at) is .Some(i) && f.components.includes[i].file==item.file {
-            f.components.includes[i].words=item.words.clone()
+            f.components.includes[i].preview=item.preview.clone()
         }
     }
 }
 
-pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content) -> str {
+pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,file: str) -> Shown {
     read.facts.components.expand=true
     let rules=code.rules()
     let colors=code.light()
-    let words=""
+    let out=Shown.new()
+    out.add("From $file",0,0,Look { to:0,bits:CAPTION | MUTED })
+    out.pieces.push(Piece { part:.Text,from:0,to:out.here() })
+    let folder=file.len()
+    while folder>0 && file.byte(folder-1)!=47 { folder-=1 }
+    let prefix=file[0..folder]
     for i in 0..read.index.count {
         let f=read.index.at(i)
         let end=f.from+f.entry.len
@@ -106,15 +111,36 @@ pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content) 
         let leaf=markdown.Token { kind,value:0,from:f.from,to:end }
         for node in tree.open_at(f.from+1) { if node.kind==kind { leaf=node } }
         let s=read_block(tree,now,read.facts,leaf,f.from,end,true,rules,colors)
-        let text=s.plain(0,s.here())
-        if text!="" {
-            if words!="" { words.push("\n") }
-            words.push(text)
+        if s.pieces.is_empty() { continue }
+        // No commands, note destinations or fold offsets in a foreign document.
+        for piece in mut s.pieces {
+            piece.imported=true
+            if piece.part is .Summary { .. } || piece.part is .Diagram { .. } { piece.part=.Text }
         }
-        for item in s.items {
-            if item.thing is .Picture { alt,.. } { words.push(" [Picture: $alt]") }
+        for link in mut s.links {
+            link.note=0
+            if !link.url.starts_with("https://") && !link.url.starts_with("http://") { link.url="" }
         }
-        if words.len()>131072 { return "" }
+        for item in mut s.items {
+            if item.thing is .Picture { address,alt,width,height,part,.. } {
+                let path=if address.starts_with("/") || address.contains(":") || address.contains("..") || address.contains("%") { "" } else { "$prefix$address" }
+                item.thing=.Picture { address:path,night:"",alt:alt.clone(),width,height,part }
+            }
+        }
+        s.tags.clear()
+        s.details.clear()
+        out.append_leaf(move s,0,0,0,0,"")
+        if out.here()>131072 || out.pieces.len()>2048 { return Shown.new() }
     }
-    words
+    out.map.clear()
+    out
+}
+
+fn included(facts: Facts,at: u64) -> Option<Shown> {
+    let i=facts.components.by_start.get_view(at) ?? { return .None }
+    if facts.components.includes[i].preview is .None { return .None }
+    let frame=facts.components.frames[facts.components.last_start(at)-1]
+    let out=facts.components.includes[i].preview.clone() ?? { return .None }
+    out.map.push(Stretch { at:0,from:at,len:(frame.after-at).to_u32(),same:false })
+    .Some(move out)
 }

@@ -39,30 +39,35 @@ fn Page.read_cards(p: Page,tree: markdown.Tree,now: text.Content,parts: Vec<Card
                 last_item=f.from
             }
         }
-        if !out.pieces.is_empty() { out.add("\n",part.at,0,Look { to:0,bits:0 }) }
-        let base=out.here()
-        let links=out.links.len().to_u32()
-        out.text.push_bytes(child.text.view_of())
-        for m in child.map { out.map.push(Stretch { at:m.at+base,..m }) }
-        for l in child.looks { out.looks.push(Look { to:l.to+base,link:if l.link>0 { links+l.link } else { 0 },..l }) }
-        for l in move child.links { l.at+=base; l.to+=base; out.links.push(move l) }
-        for item in move child.items { item.at+=base; out.items.push(move item) }
-        for detail in move child.details { detail.at+=base; out.details.push(move detail) }
-        for tag in move child.tags { out.tags.push(move tag) }
-        for piece in move child.pieces {
-            piece.from+=base
-            piece.to+=base
-            piece.key=leaf.from
-            piece.card=part.card
-            piece.indent+=indent
-            if mark!="" { piece.mark=mark.clone() }
-            if piece.part is .Table { columns,cells,first,last } {
-                let shifted: Vec<Cell> = []
-                for cell in cells { shifted.push(Cell { from:cell.from+base,to:cell.to+base,..cell }) }
-                piece.part = .Table { columns,cells:move shifted,first,last }
-            }
-            out.pieces.push(move piece)
-        }
+        out.append_leaf(move child,part.at,leaf.from,part.card,indent,mark)
     }
     out
+}
+
+/// Shift all offsets together, including the ranges in table cells.
+fn Shown.append_leaf(mut out: Shown,move child: Shown,at: u64,key: u64,card: u64,indent: u32,mark: str) {
+    if !out.pieces.is_empty() { out.add("\n",at,0,Look { to:0,bits:0 }) }
+    let base=out.here()
+    let links=out.links.len().to_u32()
+    out.text.push_bytes(child.text.view_of())
+    for m in child.map { out.map.push(Stretch { at:m.at+base,..m }) }
+    for l in child.looks { out.looks.push(Look { to:l.to+base,link:if l.link>0 { links+l.link } else { 0 },..l }) }
+    for l in move child.links { l.at+=base; l.to+=base; out.links.push(move l) }
+    for item in move child.items { item.at+=base; out.items.push(move item) }
+    for detail in move child.details { detail.at+=base; out.details.push(move detail) }
+    for tag in move child.tags { out.tags.push(move tag) }
+    for piece in move child.pieces {
+        piece.from+=base
+        piece.to+=base
+        piece.key=key
+        piece.card=card
+        piece.indent+=indent
+        if mark!="" { piece.mark=mark.clone() }
+        if piece.part is .Table { columns,cells,first,last } {
+            let shifted: Vec<Cell> = []
+            for cell in cells { shifted.push(Cell { from:cell.from+base,to:cell.to+base,..cell }) }
+            piece.part = .Table { columns,cells:move shifted,first,last }
+        }
+        out.pieces.push(move piece)
+    }
 }

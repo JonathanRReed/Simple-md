@@ -98,7 +98,7 @@ priv fn lay_code(mut out: Laid, p: Piece, language: str, first: bool, last: bool
     let cut: u8 = (if first { 0u8 } else { 1u8 }) | (if last { 0u8 } else { 2u8 })
     let headed = language.len() > 0
     let edge = solid(mix(t.ink, t.code_back, 12), OPAQUE)
-    let wraps = room.printing || room.wrapped.contains(key)
+    let wraps = room.printing || p.imported || room.wrapped.contains(key)
     let style = Style { size: t.code_size, line: t.code_line, weight: 400, ink: solid(t.ink, OPAQUE), bits: 0, face: 2, tabular: false, track: 0.0 }
     let small = Style { size: 11.0 * z, line: 16.0 * z, weight: 500, ink: solid(t.muted, OPAQUE), ..style }
     let head: f32 = if headed { std.f32.round(29.0 * z) } else { 0.0 }
@@ -129,7 +129,7 @@ priv fn lay_code(mut out: Laid, p: Piece, language: str, first: bool, last: bool
     box.radii = [8.0, 8.0, 8.0, 8.0]
     box.cut = cut
     put_below(mut out, place, box)
-    if first && !room.printing {
+    if first && !room.printing && !p.imported {
         let sans = Style { face: 1, ..small }
         let done = room.copied == key + 1
         let right = x + w - if headed { 5.0 } else { 9.0 }

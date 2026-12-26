@@ -137,10 +137,11 @@ priv fn fill_imports(mut items: Vec<page.Include>,folder: str,prefix: str,mut bu
             budget.stack.truncate(budget.stack.len()-1)
             read.facts.fill(nested)
         }
-        let words=read.excerpt(tree,now)
-        if words.len()<=budget.left {
-            budget.left-=words.len()
-            item.words=move words
+        let child=read.excerpt(tree,now,item.file)
+        let size=child.here().to_u64()
+        if size>0 && size<=budget.left {
+            budget.left-=size
+            item.preview=.Some(move child)
         }
     }
 }

@@ -242,12 +242,9 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
             if kind==markdown.MDX_TAG && d.len()>2 {
                 if facts.components.by_start.get_view(t.from) is .Some(i) {
                     let item: view Include=facts.components.includes[i]
-                    let title=if item.words=="" { "Missing ${item.file}" } else { "From ${item.file}" }
-                    r.out.add(title,t.from,0,Look { to:0,bits:CAPTION | MUTED })
-                    if item.words!="" {
-                        r.out.add("\n",t.from,0,Look { to:0,bits:0 })
-                        r.out.add(item.words,t.from,d.len(),Look { to:0,bits:0 })
-                    }
+                    if item.preview is .Some(child) {
+                        r.out.add(child.plain(0,child.here()),t.from,d.len(),Look { to:0,bits:0 })
+                    } else { r.out.add("Missing ${item.file}",t.from,d.len(),Look { to:0,bits:CAPTION | MUTED }) }
                     return
                 }
                 if facts.components.captions.get_view(t.from) is .Some(label) && label.image!="" && d.starts_with("<img ") {
@@ -495,6 +492,7 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
     let src = now.bytes(from, to)
     let first = leaf.from == from
     if tree.options.mdx && leaf.kind==markdown.PARA {
+        if included(facts,from) is .Some(child) { return child }
         if mdx_section(tree,src,facts,from,to) is .Some(out) { return out }
     }
     match leaf.kind {
