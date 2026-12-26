@@ -1,0 +1,241 @@
+namespace diagram
+
+// Reserve the drawing itself. The route builder can propose a curve, but
+// cannot make an obstacle disappear by putting it in a different rank.
+struct Paper {
+    width: f32
+    height: f32
+    horizontal: bool
+    strips: Vec<Vec<u64>>
+    occupied: Vec<mermaid.Rect> = []
+    lines: Vec<mermaid.Stroke> = []
+    paths: Vec<Vec<u64>>
+    ports: Vec<(mermaid.Pt,mermaid.Pt)> = []
+    remaining: u64 = 400000
+}
+
+fn strip(x: f32) -> u64 { (std.num.max(0.0,x)/96.0).to_u64() }
+
+fn interval(r: mermaid.Rect,h: bool) -> (u64,u64) {
+    if h { (strip(r.x),strip(r.right())) } else { (strip(r.y),strip(r.bottom())) }
+}
+
+fn reserve(mut p: Paper,r: mermaid.Rect) -> bool {
+    if r.x< -0.1 || r.y< -0.1 || r.right()>p.width+0.1 || r.bottom()>p.height+0.1 { return false }
+    let (lo,hi) = interval(r,p.horizontal)
+    for k in lo..hi+1 {
+        if p.strips[k].len()+1>p.remaining { return false }
+        p.remaining-=p.strips[k].len()+1
+        for i in p.strips[k] {
+            let b = p.occupied[i]
+            if r.x<b.right()-0.1 && b.x<r.right()-0.1 && r.y<b.bottom()-0.1 && b.y<r.bottom()-0.1 { return false }
+        }
+        p.strips[k].push(p.occupied.len())
+    }
+    p.occupied.push(r)
+    true
+}
+
+fn middle(a: mermaid.Pt,b: mermaid.Pt) -> mermaid.Pt {
+    mermaid.Pt.new((a.x+b.x)/2.0,(a.y+b.y)/2.0)
+}
+
+// Every routed quadratic is monotone. Subdivision bounds the *whole*
+// stroke, including the spaces between samples on a long, shallow curve.
+fn hits(a: mermaid.Pt,b: mermaid.Pt,c: mermaid.Pt,r: mermaid.Rect,depth: u64) -> bool {
+    if std.num.max(a.x,b.x)<=r.x+0.01 || std.num.min(a.x,b.x)>=r.right()-0.01 ||
+       std.num.max(a.y,b.y)<=r.y+0.01 || std.num.min(a.y,b.y)>=r.bottom()-0.01 { return false }
+    if depth==0 || a.x==b.x || a.y==b.y { return true }
+    let l = middle(a,c)
+    let z = middle(b,c)
+    let q = middle(l,z)
+    hits(a,q,l,r,depth-1) || hits(q,b,z,r,depth-1)
+}
+
+fn coincident(p: Paper,a: mermaid.Stroke,b: mermaid.Stroke) -> bool {
+    if a.group==b.group { return false }
+    // Forks can share their first segment and joins their last. Reversing
+    // the direction is different, even when both ends coincide.
+    if !p.ports.is_empty() {
+        let (start,end) = p.ports[a.group.to_u64()-2000]
+        let (other,last) = p.ports[b.group.to_u64()-2000]
+        let shared = (a.p0==start && b.p0==start && start==other) || (a.p1==end && b.p1==end && end==last)
+        let dot = (a.p1.x-a.p0.x)*(b.p1.x-b.p0.x)+(a.p1.y-a.p0.y)*(b.p1.y-b.p0.y)
+        if shared && dot>0.0 { return false }
+    }
+    if a.kind!=.Line || b.kind!=.Line {
+        return a.kind==b.kind && a.ctrl==b.ctrl && ((a.p0==b.p0 && a.p1==b.p1) || (a.p0==b.p1 && a.p1==b.p0))
+    }
+    let h = std.f32.abs(a.p1.x-a.p0.x)>std.f32.abs(a.p1.y-a.p0.y)
+    let x = along(a.p0,h)
+    let y = along(a.p1,h)
+    let u = along(b.p0,h)
+    let v = along(b.p1,h)
+    if std.num.min(std.num.max(x,y),std.num.max(u,v))-std.num.max(std.num.min(x,y),std.num.min(u,v))<0.5 { return false }
+    let slope = (along(a.p1,!h)-along(a.p0,!h))/(y-x)
+    std.f32.abs(along(b.p0,!h)-along(a.p0,!h)-(u-x)*slope)<0.5 &&
+    std.f32.abs(along(b.p1,!h)-along(a.p0,!h)-(v-x)*slope)<0.5
+}
+
+fn span_of(s: mermaid.Stroke,h: bool) -> (u64,u64) {
+    let x = strip(along(s.p0,h))
+    let y = strip(along(s.p1,h))
+    (std.num.min(x,y),std.num.max(x,y))
+}
+
+fn lane_free(mut p: Paper,s: mermaid.Stroke,from: u64,to: u64) -> bool {
+    let (lo,hi) = span_of(s,p.horizontal)
+    let c = if s.kind==.Line { middle(s.p0,s.p1) } else { s.ctrl }
+    for k in lo..hi+1 {
+        let cost = p.strips[k].len()+p.paths[k].len()+1
+        if cost>p.remaining { p.remaining = 0
+            return false }
+        p.remaining-=cost
+        for i in p.strips[k] {
+            if i==from || i==to { continue }
+            if hits(s.p0,s.p1,c,p.occupied[i],10) { return false }
+        }
+        for i in p.paths[k] { if coincident(p,s,p.lines[i]) { return false } }
+    }
+    true
+}
+
+fn keep(mut p: Paper,s: mermaid.Stroke) {
+    let (lo,hi) = span_of(s,p.horizontal)
+    for k in lo..hi+1 { p.paths[k].push(p.lines.len()) }
+    p.lines.push(s)
+}
+
+// Search the clear lanes on both sides, in increasing distance order.
+// A candidate is atomic. No part of a rejected path reserves a lane.
+fn detour(mut p: Paper,s: mermaid.Stroke) -> bool {
+    let a = s.p0
+    let b = s.p1
+    let horizontal = std.f32.abs(a.x-b.x)>std.f32.abs(a.y-b.y)
+    for h in [horizontal,!horizontal] {
+        if detour_axis(mut p,s,h) { return true }
+    }
+    false
+}
+
+fn detour_axis(mut p: Paper,s: mermaid.Stroke,h: bool) -> bool {
+    let a = s.p0
+    let b = s.p1
+    let start = along(a,h)
+    let end = along(b,h)
+    let center = (along(a,!h)+along(b,!h))/2.0
+    for i in 0u64..33 {
+        let offset = ((i+1)/2).to_f32()*12.0
+        let lane = center+if i%2==0 { offset } else { -offset }
+        if lane<3.0 || lane>(if h { p.height } else { p.width })-3.0 { continue }
+        let first = s
+        first.kind = .Line
+        first.p1 = point(h,start,lane)
+        let last = first
+        last.p0 = point(h,end,lane)
+        last.p1 = b
+        let run = first
+        run.p0 = first.p1
+        run.p1 = last.p0
+        if p.remaining==0 { break }
+        if !lane_free(mut p,run,std.u64.MAX,std.u64.MAX) || !lane_free(mut p,first,std.u64.MAX,std.u64.MAX) || !lane_free(mut p,last,std.u64.MAX,std.u64.MAX) { continue }
+        if first.p0!=first.p1 { keep(mut p,first) }
+        keep(mut p,run)
+        if last.p0!=last.p1 { keep(mut p,last) }
+        return true
+    }
+    false
+}
+
+fn solve(mut d: Drawing,branch: bool) -> bool {
+    let s = std.mem.replace(mut d.scene,mermaid.Scene {})
+    let w = s.width
+    let h = s.height
+    if w<=0.0 || h<=0.0 || w>1000000.0 || h>1000000.0 { return false }
+    let count = strip(std.num.max(w,h))+2
+    let p = Paper { width:w,height:h,horizontal:w>h,strips:Vec.filled(count,[]),paths:Vec.filled(count,[]) }
+    let sequence = d.kind=="sequenceDiagram"
+    let n = s.nodes.len()
+    let base = s.subgraphs.len()
+    for node in s.nodes { if !reserve(mut p,node.rect) { return false } }
+    for l in s.labels {
+        let id = l.group.to_u64()
+        if id>=base && id<base+n {
+            let r = s.nodes[id-base].rect
+            if !r.contains_rect(mermaid.Rect.new(l.x,l.y,l.w,l.h),0.5) { return false }
+            continue
+        }
+        let pad: f32 = if id>=10000 && id<11500 { 1.5 } else if branch { 2.0 } else { 0.0 }
+        let dy = if branch { 0.0 } else { pad }
+        if !reserve(mut p,mermaid.Rect.new(l.x-pad,l.y-dy,l.w+pad*2.0,l.h+dy*2.0)) { return false }
+    }
+    if sequence {
+        for stroke in s.strokes {
+            if stroke.group==0 || stroke.kind==.Arc { continue }
+            for q in [stroke.p0,stroke.p1] {
+                if q.x<0.0 || q.y<0.0 || q.x>w || q.y>h { return false }
+            }
+            if !lane_free(mut p,stroke,std.u64.MAX,std.u64.MAX) { return false }
+            keep(mut p,stroke)
+        }
+        d.scene = move s
+        return true
+    }
+    // Use the actual filled tips. An edge may have a head at either end.
+    let tips: Vec<Vec<mermaid.Pt>> = Vec.filled(count,[])
+    for f in s.fills {
+        if f is .Tris { from,len:1,layer:1,.. } {
+            let a = s.tris[from.to_u64()].a
+            if a.x<0.0 || a.y<0.0 || a.x>w || a.y>h { return false }
+            let u = along(a,p.horizontal)
+            for k in strip(u-2.0)..strip(u+2.0)+1 {
+                for b in tips[k] {
+                    if (a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)<4.0 { return false }
+                }
+            }
+            tips[strip(u)].push(a)
+        }
+    }
+    let offset = if branch { 2000 } else { base+n }
+    if branch {
+        for e in s.edges { p.ports.push((e.waypoints[0],e.waypoints[e.waypoints.len()-1])) }
+    }
+    let cursor: u64 = 0
+    while cursor<s.strokes.len() {
+        let stroke = s.strokes[cursor]
+        cursor+=1
+        let id = stroke.group.to_u64()
+        if id==0 || id<offset || id-offset>=s.edges.len() { p.lines.push(stroke)
+            continue }
+        for q in [stroke.p0,stroke.p1] {
+            if q.x<0.0 || q.y<0.0 || q.x>w || q.y>h { return false }
+        }
+        let e = s.edges[id-offset]
+        let from = if e.from_subgraph is .None { e.from.index() } else { std.u64.MAX }
+        let to = if e.to_subgraph is .None { e.to.index() } else { std.u64.MAX }
+        // Decide on both halves of a bend together. Its midpoint can
+        // itself be inside a box, so fixing one half cannot work.
+        let clear = lane_free(mut p,stroke,from,to)
+        if !branch && stroke.kind==.QuadBezier && cursor<s.strokes.len() {
+            let next = s.strokes[cursor]
+            if next.group==stroke.group && next.kind==.QuadBezier && next.p0==stroke.p1 {
+                if next.p1.x<0.0 || next.p1.y<0.0 || next.p1.x>w || next.p1.y>h { return false }
+                cursor+=1
+                if clear && lane_free(mut p,next,from,to) {
+                    keep(mut p,stroke)
+                    keep(mut p,next)
+                } else {
+                    let whole = stroke
+                    whole.p1 = next.p1
+                    if !detour(mut p,whole) { return false }
+                }
+                continue
+            }
+        }
+        if clear { keep(mut p,stroke) }
+        else if !detour(mut p,stroke) { return false }
+    }
+    s.strokes = move p.lines
+    d.scene = move s
+    true
+}

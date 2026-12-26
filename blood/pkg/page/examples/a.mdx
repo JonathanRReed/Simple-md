@@ -1,0 +1,34 @@
+---
+title: Hello
+---
+import { Chart } from './chart'
+export const year = 2026
+
+# Growth in {year}
+
+<Callout type="warning" title="Careful">
+  Some **bold** text inside a component, and a [link](https://example.com).
+</Callout>
+
+<Chart data={[1,2,3]} title="Sales" />
+
+Plain text with {1 + 1} in it, and an <Badge color="red">inline badge</Badge> too.
+
+<Tabs>
+  <Tab title="npm">
+    ```sh
+    npm install thing
+    ```
+  </Tab>
+  <Tab title="bun">Use **bun**.</Tab>
+</Tabs>
+
+<Steps>
+  <Step title="Download">Get the file.</Step>
+  <Step title="Open">
+    Double-click it, then:
+
+    - check one
+    - check two
+  </Step>
+</Steps>

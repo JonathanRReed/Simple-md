@@ -69,10 +69,11 @@ def read(svg):
             return item
         if classes & {'pele-node','pele-note','pele-commit'}:
             owner = ('node',id(el))
+            pic.names[owner] = ident
         if 'pele-task' in classes:
             owner = ('task',id(el))
         if classes & {'pele-cluster','pele-activation'}:
-            owner = ('target',id(el))
+            owner = ('target',id(el),ident if 'pele-cluster' in classes else None)
         if classes & {'pele-commit-label','pele-tag','pele-actor-figure'}:
             owner = ('caption',id(el))
         if classes & {'pele-edge','pele-edge-label'}:
@@ -116,6 +117,8 @@ def read(svg):
         if geom is not None:
             geom = place(geom)
             pic.check_bounds(geom)
+            if owner and owner[0]=='target' and owner[2] and tag=='rect':
+                pic.groups.setdefault(owner[2],geom)
             if owner and owner[0] in ('caption','task') and tag=='rect':
                 pic.frames.setdefault(owner,geom)
             if owner and owner[0]=='node' and owner not in pic.nodes:
@@ -128,6 +131,7 @@ def read(svg):
             visit(child,transforms,None if caption else owner,size,align,bold)
     visit(svg)
     targets.extend(node.boundary for node in pic.nodes.values())
+    pic.tips = tips
     for tip in tips:
         if not any(t.distance(tip)<=.6 for t in targets):
             pic.faults['detached head'] += 1

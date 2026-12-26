@@ -44,7 +44,15 @@ fn heading<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
             let t = row.text[6..row.text.len()].trim()
             caption(mut d,m,row.at,t,d.scene.width/2.0,10.0,st.text,true)
             if d.title.is_empty() { d.title = unquote(t) }
-            break
+            return
+        }
+    }
+    for item in d.items {
+        if item.role=="config" && item.text.starts_with("title:") {
+            let title = unquote(after(item.text,":"))
+            caption(mut d,m,item.at,title,d.scene.width/2.0,10.0,st.text,true)
+            if d.title.is_empty() { d.title = title.clone() }
+            return
         }
     }
 }

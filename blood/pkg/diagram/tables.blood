@@ -126,7 +126,8 @@ fn free_label(d: Drawing,x: f32,y: f32,w: f32,h: f32) -> mermaid.Pt {
         if std.f32.abs(dx)>1.0 && d.kind!="classDiagram" { break }
         let cx = std.num.max(w/2.0+6.0,x+dx*(w+4.0))
         let top = std.num.max(2.0,y+dy*(h+2.0))
-        let r = mermaid.Rect.new(cx-w/2.0,top,w,h)
+        let pad: f32 = if d.kind.starts_with("classDiagram") { 3.5 } else { 0.0 }
+        let r = mermaid.Rect.new(cx-w/2.0-pad,top-pad,w+2.0*pad,h+2.0*pad)
         let clear = for n in d.scene.nodes { if n.rect.overlaps(r,0.0) { break false } } else { true }
         if !clear { continue }
         let ok = for l in d.scene.labels {

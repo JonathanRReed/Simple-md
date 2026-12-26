@@ -1,0 +1,93 @@
+namespace diagram
+
+struct Strip {
+    title: str
+    at: Range
+    total: f64 = 0.0
+    leaves: Vec<Item> = []
+}
+
+// Two levels, with a common header height so the area ratio holds even
+// between leaves in different groups. Decline a cell too small for its text.
+fn treemap<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    if a.rows.len()<2 { problem(mut d,a.header,"expected a treemap leaf")
+        return }
+    let strips: Vec<Strip> = []
+    let top = a.rows[1].indent
+    let child: u64 = 0
+    let total: f64 = 0.0
+    for i in 1..a.rows.len() {
+        let row = a.rows[i]
+        let s = row.text
+        let parts = s.split("\"")
+        if parts.len()!=3 || !parts[0].is_empty() || parts[1].is_empty() || parts[1].contains("\\") || i>128 {
+            problem(mut d,row.at.line,"expected a quoted treemap name")
+            return
+        }
+        let name = parts[1].clone()
+        let tail = parts[2].trim()
+        if tail.is_empty() {
+            if row.indent!=top || (!strips.is_empty() && (strips[0].title.is_empty() || strips[strips.len()-1].leaves.is_empty())) {
+                problem(mut d,row.at.line,"expected a group of weighted leaves")
+                return
+            }
+            strips.push(Strip { title:move name,at:row.at })
+            continue
+        }
+        if strips.is_empty() { strips.push(Strip { title:"",at:row.at }) }
+        let j = strips.len()-1
+        if total==0.0 { child = row.indent }
+        let value = number(after(tail,":")) ?? 0.0
+        if !tail.starts_with(":") || value<=0.0 || row.indent!=child || (if strips[j].title.is_empty() { child!=top } else { child<=top }) {
+            problem(mut d,row.at.line,"expected a positive weight at the same depth")
+            return
+        }
+        total+=value
+        strips[j].total+=value
+        let owner = strips[j].title.clone()
+        strips[j].leaves.push(Item { role:"leaf",at:row.at,id:move owner,text:move name,target:after(tail,":"),values:[value] })
+    }
+    if strips.is_empty() || strips[strips.len()-1].leaves.is_empty() {
+        problem(mut d,a.header,"expected a treemap leaf")
+        return
+    }
+    let x: f32 = 12.0
+    let pitch = st.font_pt*1.4
+    let start = if strips[0].title.is_empty() { 12.0 } else { 20.0+pitch }
+    let height = std.num.max(340.0,pitch*11.0)
+    d.scene.width = 672.0
+    d.scene.height = start+height+12.0
+    for i in 0..strips.len() {
+        let strip = strips[i]
+        let width = (strip.total/total).to_f32()*648.0
+        let sum = decimal(strip.total)
+        let tw = seq_width(strip.title,m,st.font_pt)
+        let sw = seq_width(sum,m,st.font_pt)
+        if !strip.title.is_empty() && width<tw+sw+24.0 {
+            problem(mut d,strip.at.line,"treemap group too narrow")
+            return
+        }
+        if !strip.title.is_empty() {
+            let key = 2000+i.to_u32()
+            let _ = multiline(mut d,m,strip.at,strip.title,x+4.0+tw/2.0,12.0,st.text,st.font_pt,key)
+            let _ = multiline(mut d,m,strip.at,sum,x+width-6.0-sw/2.0,12.0,st.muted,st.font_pt,key)
+        }
+        let y = start
+        for j in 0..strip.leaves.len() {
+            let leaf = strip.leaves[j]
+            let h = (leaf.values[0]/strip.total).to_f32()*height
+            let text = "${leaf.text}\n${leaf.target}"
+            if h<2.0*pitch+12.0 || width<seq_width(text,m,st.font_pt)+16.0 {
+                problem(mut d,leaf.at.line,"treemap label does not fit its area")
+                return
+            }
+            let tint = series_color(if strips.len()==1 { j } else { i },luminance(st.surface)<0.3)
+            let fill = over_page(color.Rgba { r:tint.r,g:tint.g,b:tint.b,a:if j%2==0 { 1.0 } else { 0.87 } },st.surface)
+            box(mut d,x,y,width-2.0,h-2.0,fill,3.0)
+            let _ = multiline(mut d,m,leaf.at,text,x+width/2.0,y+h/2.0-pitch,ink(st.text,fill),st.font_pt,1000+d.items.len().to_u32())
+            d.items.push(leaf.clone())
+            y+=h
+        }
+        x+=width
+    }
+}

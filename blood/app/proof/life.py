@@ -13,6 +13,7 @@ def install(app,stage,patch):
     patch("native/app.m",'if ([step isEqual:@"nearby-roots"])', '''if ([step isEqual:@"life"]) return transition(w,v,value);
         if ([step isEqual:@"nearby-roots"])''')
     patch("native/app.m","testBoard ? (!testWindow", "testBoard && !cover ? (!testWindow")
+    patch("native/app.m","NSApp.hidden && !testBoard", "NSApp.hidden")
     patch("native.blood","fn start(", 'fn until(deadline: u64) = "sm_until"\n    fn submissions() -> u32 = "sm_submissions"\n    fn start(')
     patch("drive.blood",'        if what == "benchmark-picker"',(app/"proof/life.in").read_text()+'        if what == "benchmark-picker"')
     patch("../pkg/ui/mac/shell_mac.m","    [NSApp finishLaunching];",'''    const char *file=getenv("SMD_LAUNCH_FILE");

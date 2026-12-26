@@ -1,0 +1,120 @@
+namespace diagram
+
+fn named_axis(s: str,at: Range) -> Option<Item> {
+    let key = before(s,"[")
+    if !block_id(key) { return .None }
+    let name = key.clone()
+    if s!=key {
+        let parts = s.split("\"")
+        if parts.len()!=3 || parts[0]!="$key[" || parts[2]!="]" || parts[1].is_empty() { return .None }
+        name = parts[1].clone()
+    }
+    .Some(Item { role:"axis",id:move key,text:move name,at })
+}
+
+fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    let axes: Vec<Item> = []
+    let curves: Vec<Item> = []
+    let seen: Set<str> = Set.new()
+    let limit: f64 = 0.0
+    let largest: f64 = 0.0
+    let title = ""
+    let title_at = a.rows[0].at
+    for i in 1..a.rows.len() {
+        let row = a.rows[i]
+        let s = row.text
+        if s.starts_with("title ") && title.is_empty() {
+            title = after(s," ")
+            title_at = row.at
+        } else if s.starts_with("axis ") && curves.is_empty() {
+            for field in after(s," ").split(",") {
+                let .Some(axis) = named_axis(field.trim(),row.at) else { problem(mut d,row.at.line,"expected a radar axis")
+                    return }
+                if !seen.insert(axis.id.clone()) || axes.len()>=8 { problem(mut d,row.at.line,"expected up to eight unique axes")
+                    return }
+                axes.push(move axis)
+            }
+        } else if s.starts_with("curve ") && s.ends_with("}") && curves.len()<4 {
+            let .Some(series) = named_axis(before(after(s," "),"{"),row.at) else { problem(mut d,row.at.line,"expected a named curve")
+                return }
+            series.role = "curve"
+            series.target = before(after(s,"{"),"}")
+            if !seen.insert(series.id.clone()) || (s.find("}") ?? 0)!=s.len()-1 { problem(mut d,row.at.line,"expected a unique curve")
+                return }
+            for entry in series.target.split(",") {
+                let value = number(entry) ?? -1.0
+                if value<0.0 || series.values.len()>=axes.len() { problem(mut d,row.at.line,"expected one nonnegative value per axis")
+                    return }
+                largest = std.num.max(largest,value)
+                series.values.push(value)
+            }
+            if series.values.len()!=axes.len() { problem(mut d,row.at.line,"missing radar value")
+                return }
+            curves.push(move series)
+        } else if s.starts_with("max ") && limit==0.0 {
+            limit = number(after(s," ")) ?? 0.0
+            if limit<=0.0 { problem(mut d,row.at.line,"expected a positive maximum")
+                return }
+        } else { problem(mut d,row.at.line,"unsupported radar statement")
+            return }
+    }
+    if limit==0.0 { limit = largest }
+    if axes.len()<3 || curves.is_empty() || limit<=0.0 || largest>limit {
+        problem(mut d,a.header,"expected at least three axes and a curve within range")
+        return
+    }
+    let pt = st.font_pt
+    let center = mermaid.Pt.new(246.0,240.0)
+    let step = std.f64.TAU/axes.len().to_f64()
+    d.scene.width = 696.0
+    d.scene.height = 466.0
+    let _ = multiline(mut d,m,title_at,title,center.x,8.0,st.text,pt,2000)
+    for j in 1u64..6 { ring(mut d,center.x,center.y,j.to_f32()*28.0,st.node_border) }
+    for i in 0..axes.len() {
+        let axis = axes[i]
+        let angle = step*i.to_f64()
+        let p = radial(center,140.0,angle)
+        segment(mut d,center.x,center.y,p.x,p.y,st.node_border)
+        let q = radial(center,193.0,angle)
+        if seq_width(axis.text,m,pt)>96.0 || pt>22.0 { problem(mut d,axis.at.line,"radar label too wide")
+            return }
+        let _ = multiline(mut d,m,axis.at,axis.text,q.x,q.y-pt*0.675,st.text,pt,i.to_u32())
+        d.items.push(axis.clone())
+    }
+    for i in 0..curves.len() {
+        let series = curves[i]
+        let c = series_color(i,luminance(st.surface)<0.3)
+        let start = d.scene.tris.len().to_u32()
+        let prior = radial(center,(140.0*series.values[axes.len()-1]/limit).to_f32(),step*(axes.len()-1).to_f64())
+        for j in 0..axes.len() {
+            // Interpolate radius, keeping every authored sample on
+            // its axis and never overshooting either adjacent value.
+            let v = series.values[(j+axes.len()-1)%axes.len()]
+            for k in 1u64..13 {
+                let t = k.to_f64()/12.0
+                let radius = v+(series.values[j]-v)*t*t*(3.0-2.0*t)
+                let p = radial(center,(140.0*radius/limit).to_f32(),step*(j.to_f64()-1.0+t))
+                d.scene.tris.push(mermaid.SceneTri { a:center,b:prior,c:p })
+                segment(mut d,prior.x,prior.y,p.x,p.y,c)
+                prior = p
+            }
+        }
+        let shade = c
+        shade.a = 0.19
+        d.scene.fills.push(.Tris { from:start,len:12*axes.len().to_u32(),color:shade,layer:0 })
+        let y = center.y+(i.to_f32()-curves.len().to_f32()/2.0)*96.0+12.0
+        box(mut d,498.0,y+pt*0.3,12.0,12.0,c,3.0)
+        let values = measure("${series.target} / ${decimal(limit)}",m,pt*0.8,170.0)
+        if seq_width(series.text,m,pt)>170.0 || values.w>170.0 || values.h+pt*1.4>90.0 {
+            problem(mut d,series.at.line,"radar key too wide")
+            return
+        }
+        let key = 1000+i.to_u32()
+        let top = multiline(mut d,m,series.at,series.text,519.0+seq_width(series.text,m,pt)/2.0,y,st.text,pt,key)
+        for line in values.lines {
+            let w = seq_width(line,m,pt*0.8)
+            top = multiline(mut d,m,series.at,line,519.0+w/2.0,top,st.muted,pt*0.8,key)
+        }
+        d.items.push(series.clone())
+    }
+}

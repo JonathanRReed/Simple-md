@@ -81,6 +81,8 @@ pub enum Part {
 
 /// A stretch of the text that is laid out in one way.
 pub struct Piece {
+    pub card: u64 = 0
+    key: u64 = 0
     pub part: Part
     pub from: u32
     pub to: u32
@@ -90,8 +92,6 @@ pub struct Piece {
     pub mark: str = ""
 }
 
-struct Hint { from: u32, to: u32, full: str }
-
 struct Detail { at: u32, source: str }
 pub struct Shown {
     details: Vec<Detail> = []
@@ -99,7 +99,7 @@ pub struct Shown {
     step: u64 = 0
     pub alert: u32 = 0
     pub tags: Vec<str> = []
-    hints: Vec<Hint> = []
+    columns: u64 = 0
     pub cards: bool = false
     join_table: bool = false
     pub text: std.bytes.Bytes

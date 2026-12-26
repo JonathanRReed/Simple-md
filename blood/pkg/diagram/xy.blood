@@ -70,9 +70,6 @@ fn xy<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
                 names.push(unquote(after(point.trim()," ")))
                 vs.push(num)
             }
-            if !cats.is_empty() {
-                while vs.len()>cats.len() { let _ = vs.pop() ?? 0.0 }
-            }
             tags.push(move names)
             count+=vs.len()
             if vs.is_empty() || count>1500 { problem(mut d,row.at.line,"expected up to 1500 numeric values in brackets")
@@ -88,6 +85,9 @@ fn xy<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     }
     if n==0 { problem(mut d,a.header,"expected bar or line data")
         return }
+    if cats.len()>1500 { problem(mut d,xat.line,"too many categories")
+        return }
+    n = std.num.max(n,cats.len())
     if hide_titles { xname = ""
         yname = "" }
     if !fixed && bars>0 { lo = std.num.min(0.0,lo)
@@ -101,7 +101,7 @@ fn xy<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let has_title = a.rows.filter { r => r.text.starts_with("title ") }.len()>0
     let top: f32 = if has_title { 58.0 } else { 30.0 }
     let bottom: f32 = if xname.is_empty() && !horizontal { 454.0 } else { 430.0 }
-    if horizontal && data { bottom = std.num.max(bottom,top+34.0*n.to_f32()) }
+    if horizontal && (data || !cats.is_empty()) { bottom = std.num.max(bottom,top+std.num.max(34.0,size*1.5)*n.to_f32()) }
     let height = bottom-top
     let desired = if horizontal { std.num.clamp(((configured-150.0)/80.0).to_i64(),2i64,10i64).to_u64() } else { (height/56.0).to_u64() }
     let inc = increment(hi-lo,desired)
@@ -121,7 +121,7 @@ fn xy<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let label_width: f32 = 0.0
     for cat in cats { label_width = std.num.max(label_width,seq_width(unquote(cat),m,size)) }
     if horizontal { left = std.num.max(left,label_width+52.0) }
-    if !horizontal { step = std.num.max(step,std.num.min(label_width+10.0,142.0)) }
+    if !horizontal { step = std.num.max(step,label_width+10.0) }
     let w = if horizontal { std.num.max(550.0,configured.to_f32()-150.0) } else { step*n.to_f32() }
     let right = left+w
     let axis = Scale { lo,hi,origin:if horizontal { left } else { bottom },span:if horizontal { w } else { -height } }
@@ -170,10 +170,7 @@ fn xy<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
                 caption(mut d,m,xat,decimal(v),if horizontal { left-30.0 } else { x },if horizontal { x-size*0.67 } else { bottom+6.0 },st.muted,false)
             }
         } else {
-            let spacing_limit = if horizontal { step } else { std.num.min(step,std.num.max(40.0,(configured.to_f32()-100.0)/n.to_f32())) }
-            let stride = std.num.max(1.0,std.f32.ceil((if horizontal { size*1.35 } else { label_width+6.0 })/spacing_limit)).to_u64()
             for i in 0..std.num.min(n,cats.len()) {
-                if i%stride!=0 { continue }
                 let name = unquote(cats[i])
                 let x = first+step*(i.to_f32()+0.5)
                 caption(mut d,m,xat,name,if horizontal { left-label_width/2.0-10.0 } else { x },if horizontal { x-size*0.67 } else { bottom+6.0 },st.muted,false)

@@ -1,15 +1,13 @@
 // Only the document app links paint. Its windows share one renderer on the main
-// thread. Other ui clients can link the Mac host without the app callback.
+// thread. Other ui clients link this fallback in its place and draw with Metal.
 #include "damage.h"
-extern void sm_paint(void *,size_t,uint64_t,uint64_t,uint64_t,const PaintItem *,size_t,
-    const void *,size_t,uint64_t) __attribute__((weak_import));
+__attribute__((weak)) void sm_paint(void *rows,size_t size,uint64_t stride,uint64_t width,uint64_t y,
+    const PaintItem *items,size_t count,const void *bank,size_t len,uint64_t area) { abort(); }
 
+// The one place that decides. Metal until tabs and resizing pass with the CPU too.
 bool ui_cpu_documents(void) {
-    if (!sm_paint) return false;
     const char *choice=getenv("SIMPLEMD_BLOOD_DRAW");
-    if (choice && !strcmp(choice,"metal")) return false;
-    if (choice && !strcmp(choice,"cpu")) return true;
-    return false; // Default until the window and launch checks pass.
+    return choice && !strcmp(choice,"cpu");
 }
 
 enum { SYMBOLS=ATLAS_SIZE*ATLAS_SIZE + 4*COLOR_ATLAS_SIZE*COLOR_ATLAS_SIZE,

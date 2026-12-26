@@ -22,16 +22,16 @@ fn bend(mut s: mermaid.Scene,h: bool,u: f32,v: f32,x: f32,y: f32,group: u32,pen:
     p.group = group
     p.p0 = point(h,u,v)
     p.p1 = point(h,x,y)
-    if std.f32.abs(v-y)<0.01 { p.kind = .Line
+    if std.f32.abs(v-y)<0.01 || (std.f32.abs(v-y)<=8.0 && std.f32.abs(u-x)>12.0) { p.kind = .Line
         s.strokes.push(p)
         return }
     let mid = (u+x)/2.0
     p.kind = .QuadBezier
-    p.ctrl = point(h,mid,v)
+    p.ctrl = point(h,(mid+u)/2.0,v)
     p.p1 = point(h,mid,(v+y)/2.0)
     s.strokes.push(p)
     p.p0 = p.p1
-    p.ctrl = point(h,mid,y)
+    p.ctrl = point(h,(mid+x)/2.0,y)
     p.p1 = point(h,x,y)
     s.strokes.push(p)
 }
@@ -42,10 +42,18 @@ fn anchor(r: mermaid.Rect,shape: mermaid.NodeShape,h: bool,sign: f32,delta: f32)
     let cross = (if h { r.h } else { r.w })/2.0
     let offset = std.num.clamp(delta,-cross*0.45,cross*0.45)
     match shape {
-        .Rect | .Rounded | .Subroutine => {},
+        .Rect | .Rounded | .Subroutine => {
+            let room = std.num.max(cross*0.45,cross-8.0)
+            offset = std.num.clamp(delta,-room,room)
+        },
         .Diamond => { extent*=1.0-std.f32.abs(offset)/cross },
         .Circle | .DoubleCircle => { extent = std.f32.sqrt(std.num.max(0.0,extent*extent-offset*offset)) },
-        .Stadium | .Cylinder => { offset = 0.0 },
+        .Cylinder => {},
+        .Stadium => {
+            let radius = std.num.min(cross,extent)
+            let bend = std.num.max(0.0,std.f32.abs(offset)-cross+radius)
+            extent+=std.f32.sqrt(std.num.max(0.0,radius*radius-bend*bend))-radius
+        },
         .Asymmetric => {
             offset = 0.0
             if h && sign<0.0 { extent-=std.num.min(0.3*r.h,0.22*r.w) }
@@ -107,7 +115,8 @@ fn ports(g: Graph,b: Placement) -> Vec<f32> {
             faces[face].push(((std.num.max(0.0,x)*100.0).to_u64(),i*2+j))
         }
     }
-    for face in mut faces {
+    for index in 0..faces.len() {
+        let face = std.mem.take(mut faces[index])
         if face.is_empty() { continue }
         if face.len()>1 { face.sort() }
         let fits = true
@@ -131,9 +140,12 @@ fn ports(g: Graph,b: Placement) -> Vec<f32> {
                 continue
             }
         }
+        let r = b.rects[index/4]
+        let across = if index%4>=2 { r.h } else { r.w }
+        let step = std.num.min(16.0,std.num.max(across*0.45,across-16.0)/std.num.max(1.0,(face.len()-1).to_f32()))
         for k in 0..face.len() {
             let (_,idx) = face[k]
-            offsets[idx] = (k.to_f32()-(face.len()-1).to_f32()/2.0)*16.0
+            offsets[idx] = (k.to_f32()-(face.len()-1).to_f32()/2.0)*step
         }
     }
     offsets
@@ -152,7 +164,23 @@ fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mer
     let u = along(p,h)
     let v = along(p,!h)
     let boundary = if h { if sign>0.0 { r.right() } else { r.x } } else if sign>0.0 { r.bottom() } else { r.y }
-    if (boundary-u)*sign<group_padding(b,parent)+6.0 { return p }
+    let node = b.rects[id]
+    let face = if h { if sign>0.0 { node.right() } else { node.x } } else if sign>0.0 { node.bottom() } else { node.y }
+    if (boundary-face)*sign<group_padding(b,parent)+6.0 { return p }
+    if h {
+        // Unequal widths alone do not justify a trip around the group.
+        let open = for sibling in b.children[parent] {
+            if sibling==id { continue }
+            let other = b.rects[sibling]
+            if other.y<=v && other.bottom()>=v && (other.center().x-face)*sign>0.0 { break false }
+        } else { true }
+        if open { return p }
+    }
+    // Leave the bounding rectangle before turning past a sloping face.
+    if (face-u)*sign>0.1 {
+        bend(mut s,h,u,v,face,v,stroke.group,stroke)
+        u = face
+    }
     let left = !h && v<r.center().x
     let slot = 3*(parent-g.nodes.len())+if h { 0 } else if left { 1 } else { 2 }
     let inset = 7.0+lanes[slot].to_f32()*7.0
@@ -189,6 +217,7 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
     let n = g.nodes.len()
     let base = g.groups.len()+n
     let offsets = ports(g,b)
+    let loops = Vec.filled(base,0u64)
     let lanes = Vec.filled(g.groups.len()*3,0u64)
     let rels: Vec<str> = []
     for it in d.items { if it.role=="relation" { rels.push(it.text.replace(".","-")) } }
@@ -201,8 +230,10 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
         let side = if t.looped { !h } else { h }
         let sign: f32 = if t.looped || along(b.rects[u].center(),h)<=along(b.rects[v].center(),h) { 1.0 } else { -1.0 }
         let back = if t.looped { sign } else { -sign }
-        let a = if t.looped { -10.0 } else { offsets[2*i] }
-        let z = if t.looped { 10.0 } else { offsets[2*i+1] }
+        let port = if t.compact { 5.0+6.0*loops[u].to_f32() } else { 6.0+8.0*loops[u].to_f32() }
+        if t.looped { loops[u]+=1 }
+        let a = if t.looped { -port } else { offsets[2*i] }
+        let z = if t.looped { port } else { offsets[2*i+1] }
         let start = anchor(b.rects[u],if u<n { g.nodes[u].shape } else { .Rect },side,sign,a)
         let end = anchor(b.rects[v],if v<n { g.nodes[v].shape } else { .Rect },side,back,z)
         let path: Vec<mermaid.Pt> = [start]
@@ -218,7 +249,25 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
             let last = cap(mut d,e.head_to,end,side,back,st.line,relation_space(after(op,"--"),er))
             path.push(point(side,along(start,side)+sign*20.0,along(start,!side)))
             let current = first
-            if t.looped && t.points.len()>=2 {
+            if t.compact {
+                let p = t.points[0]
+                let q = t.points[1]
+                let radius = (q.y-p.y)/2.0
+                let curve = stroke
+                curve.kind = .QuadBezier
+                curve.p0 = mermaid.Pt.new(p.x-radius,p.y)
+                bend(mut d.scene,true,first.x,first.y,curve.p0.x,p.y,group,stroke)
+                curve.ctrl = p
+                curve.p1 = middle(p,q)
+                d.scene.strokes.push(curve)
+                curve.p0 = curve.p1
+                curve.ctrl = q
+                curve.p1 = mermaid.Pt.new(q.x-radius,q.y)
+                d.scene.strokes.push(curve)
+                bend(mut d.scene,true,curve.p1.x,q.y,last.x,last.y,group,stroke)
+                path.push(p)
+                path.push(q)
+            } else if t.looped && t.points.len()>=2 {
                 let p = t.points[0]
                 let q = t.points[1]
                 let from = along(p,h)
@@ -259,11 +308,24 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
                 let delta = along(last,!h)-along(current,!h)
                 let run = along(last,h)-along(current,h)
                 let shallow = t.points.len()==1 && std.f32.abs(delta)<=8.0 && std.f32.abs(run)>12.0 && std.f32.abs(along(t.points[0],!h)-along(current,!h))<=8.0 && std.f32.abs(along(t.points[0],!h)-along(last,!h))<=8.0
+                // A single straight connection owns this corridor. Move
+                // its text off the shaft if it still fits the container.
+                let beside = false
+                if has && shallow && t.alone && std.f32.abs(delta)<0.1 {
+                    let frame = b.rects[t.container]
+                    if h && current.y-r.h-3.0>=frame.y {
+                        r.y = current.y-r.h-3.0
+                        beside = true
+                    } else if !h && current.x+r.w+3.0<=frame.right() {
+                        r.x = current.x+3.0
+                        beside = true
+                    }
+                }
                 let bridge = !has && t.points.len()==1 && along(current,h)!=along(first,h) && along(last,h)!=along(entry,h)
                 let steps = if bridge { 0 } else { t.points.len() }
                 for j in 0..steps {
                     let p = t.points[j]
-                    let gap = if has && j==((t.points.len()+1)/4)*2 { sign*((if h { r.w } else { r.h })/2.0+1.0) } else { 0.0 }
+                    let gap = if !beside && has && j==((t.points.len()+1)/4)*2 { sign*((if h { r.w } else { r.h })/2.0+1.0) } else { 0.0 }
                     let x = along(p,h)
                     let y = along(p,!h)
                     // Stay in this edge's own slot for the full depth of each

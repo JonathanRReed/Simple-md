@@ -245,7 +245,9 @@ uint32_t sm_visible(uint64_t host) {
         NSWindow *w = window_of(host);
         if (!w) return 1;
         // macOS ignores the first try while a test app still changes its policy.
-        BOOL awake = !screensAsleep && !NSApp.hidden && !w.isMiniaturized;
+        // "Hide Others" also hides a test app, which must go on drawing.
+        BOOL hidden = NSApp.hidden && !testBoard;
+        BOOL awake = !screensAsleep && !hidden && !w.isMiniaturized;
         if (awake && testBoard && w == testWindow && !w.visible) [w orderBack:nil];
         BOOL visible = awake && (testBoard ? (!testWindow || w == testWindow) :
             (w.isVisible && (w.occlusionState & NSWindowOcclusionStateVisible)));

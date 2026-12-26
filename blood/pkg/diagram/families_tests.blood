@@ -1,0 +1,140 @@
+namespace diagram
+
+test "diagram.requirement fields and reverse relations" {
+    let src = "requirementDiagram\nrequirement choice {\nid: R1\ntext: \"Preserve this: all of it\"\nrisk: high\nverifymethod: test\n}\nelement checker {\ntype: script\ndocref: file.txt\n}\nchoice <- verifies - checker"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.nodes.len()==2 && d.scene.edges.len()==1)
+    assert(d.items[1].text=="Preserve this: all of it" && d.items[5].text=="file.txt")
+    assert(d.scene.edges[0].from.index()==1 && d.scene.edges[0].label_lines[0]=="verifies")
+    assert(example(src.replace("high","oops")).line==5)
+    assert(example(src.replace("risk: high","id: R2")).line==5)
+    assert(example(src.replace("verifies","omits")).line>0)
+}
+
+test "diagram.C4 quotes boundaries and unsupported macros" {
+    let src = "C4Context\ntitle Accounts\nPerson(a, \"A, B\")\nSystem_Boundary(team, \"Team\") {\nSystem(b, \"Site\", \"Runs locally\")\n}\nBiRel(a, b, \"Uses\", \"HTTPS\")"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.subgraphs.len()==1)
+    assert(d.scene.nodes[0].lines[0]=="A, B" && d.scene.nodes[1].lines[2]=="Runs locally")
+    assert(d.scene.edges[0].head_from==.Normal && d.scene.edges[0].label_lines[1]=="[HTTPS]")
+    assert(example(src.replace("BiRel","Rel_Up")).line==7)
+    assert(example(src.replace("a, b","a, c")).line==7)
+    assert(example(src.replace("A, B","A\", \"B\", \"C")).line==3)
+}
+
+test "diagram.architecture service ports and limits" {
+    let src = "architecture-beta\ngroup api(cloud)[API]\nservice db(database)[Users] in api\nservice app(server)[App] in api\ndb:R --> L:app"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.nodes.len()==2)
+    assert(d.scene.nodes[0].shape==.Cylinder && d.scene.nodes[0].rect.x<d.scene.nodes[1].rect.x)
+    assert(d.scene.edges[0].head_to==.Normal)
+    assert(example(src.replace("L:app","Q:app")).line==5)
+    assert(example(src.replace("server","custom")).line==4)
+    assert(example(src.replace("in api","in elsewhere")).line==3)
+}
+
+test "diagram.treemap proportional groups and missing leaf" {
+    let src = "treemap-beta\n  \"Library\"\n    \"Books\": 9\n    \"Music\": 5\n  \"Office\"\n    \"Files\": 6\n    \"Mail\": 4"
+    let d = example(src)
+    assert(d.error.is_empty() && d.items.len()==4 && d.scene.labels.len()==12)
+    assert(d.scene.labels[1].text=="14" && d.scene.labels[7].text=="10")
+    for k in 0..4 {
+        let .Rect { color:bg,.. } = d.scene.fills[k] else { assert(false)
+            return }
+        let f = luminance(d.scene.labels[if k<2 { 2+k*2 } else { 4+k*2 }].color)+0.05
+        let b = luminance(bg)+0.05
+        assert(f>=4.5*b || b>=4.5*f)
+    }
+    assert(d.items[0].id=="Library" && d.items[3].values[0]==4.0)
+    let .Rect { w:left,.. } = d.scene.fills[0] else { assert(false)
+        return }
+    let .Rect { w:right,.. } = d.scene.fills[2] else { assert(false)
+        return }
+    assert(std.f32.abs((left+2.0)/(right+2.0)-1.4)<0.001)
+    assert(example("treemap-beta").line==1)
+    assert(example(src.replace(": 9",": -1")).line==3)
+    assert(example(src.replace("Files","Files\":::class")).line>0)
+}
+
+test "diagram.radar values and refusals" {
+    let src = "radar-beta\ntitle Writing tools\naxis speed[\"Speed\"], size[\"Size\"], ease[\"Ease\"], reach[\"Reach\"]\ncurve first[\"Draft\"]{4, 2, 3, 5}\ncurve last[\"Revision\"]{3, 4, 5, 2}\nmax 5"
+    let d = example(src)
+    assert(d.error.is_empty() && d.items.len()==6 && d.scene.labels.len()>=9 && d.scene.tris.len()==96)
+    assert(d.items[5].text=="Revision" && d.items[4].values[2]==3.0)
+    assert(example(src.replace("4, 2, 3","2, 3")).line==4)
+    assert(example(src.replace("max 5","max 3")).line>0)
+    assert(example(src.replace("max 5","unknown")).line==6)
+}
+
+test "diagram.requirement forward reference and direction" {
+    let src = "requirementDiagram\ndirection LR\na - satisfies -> b\nelement a {\ntype: device\n}\nrequirement b:::pass {\ntext: Starts<br/>quickly\n}\nclassDef pass fill:#ff0000"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.edges.len()==1)
+    assert(d.scene.nodes[0].rect.right()<d.scene.nodes[1].rect.x)
+    assert(d.scene.nodes[1].style.fill==.Some(color.from_rgba_u32(0xff0000ff)))
+    assert(example(src.replace("-> b","-> missing")).line==3)
+}
+
+test "diagram.C4 preserves captions and validates layout hints" {
+    let src = "C4Context\nPerson(me, \"Reader\")\nNode(app, \"Local\") {\nSystem(app.db, \"Notes\", \"SQLite\", \"Offline\")\n}\nRel_Back(me, app.db, \"Reads\")\nUpdateLayoutConfig($$c4ShapeInRow=\"3\")"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.edges[0].head_from==.Normal)
+    assert(d.scene.subgraphs[0].title=="Local" && d.scene.nodes[1].lines[3]=="Offline")
+    assert(d.items[0].role=="config" && example(src.replace("c4ShapeInRow","unknown")).line==7)
+}
+
+test "diagram.architecture mixed axes and junction" {
+    let src = "architecture-beta\ngroup api(cloud)[Service]\nservice db(database)[Users] in api\nservice web(server)[Web] in api\njunction link in api\nweb:R --> L:link\ndb:T -- B:link"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.edges.len()==2)
+    let dot = d.scene.nodes[2].rect.center()
+    assert(dot.x==d.scene.nodes[0].rect.center().x && dot.y==d.scene.nodes[1].rect.center().y)
+    assert(d.scene.subgraphs[0].title=="Service")
+    assert(example(src.replace("B:link","X:link")).line==7)
+}
+
+test "diagram.vertical fan places targets alongside each other" {
+    let src = "architecture-beta\nservice app(server)[App]\nservice db(database)[Data]\nservice disk(disk)[Files]\napp:B --> T:db\napp:B --> T:disk"
+    let d = example(src)
+    assert(d.error.is_empty())
+    let a = d.scene.nodes[1].rect.center()
+    let b = d.scene.nodes[2].rect.center()
+    assert(a.y==b.y && a.x!=b.x)
+}
+
+test "diagram.requirement fields share a value column" {
+    let d = example("requirementDiagram\nrequirement A {\nid: R1\ntext: Keep the file\n}")
+    assert(d.error.is_empty() && d.scene.labels.len()==6)
+    assert(d.scene.labels[3].text=="R1" && d.scene.labels[5].text=="Keep the file")
+    assert(d.scene.labels[3].x==d.scene.labels[5].x)
+}
+
+test "diagram.mind map uses authored silhouettes" {
+    let d = example("mindmap\nroot((Cell))\n  a[Box]\n  b{{Hex}}\n  c)Cloud(\n  d))Bang((")
+    assert(d.error.is_empty() && d.scene.nodes[0].shape==.Circle)
+    assert(d.scene.nodes[2].shape==.Hexagon && d.scene.tris.len()>=40)
+}
+
+test "diagram.emphasis leaves code literal" {
+    let d = example("---\nconfig:\n  markdownAlwaysOn: true\n---\nstateDiagram-v2\nA : **Open** and `x_1`\nA --> B : *close*")
+    assert(d.error.is_empty() && d.scene.nodes[0].lines[0]=="Open and `x_1`")
+    assert(d.scene.edges[0].label_lines[0]=="close")
+    let flow = example("graph TD\nA[\"<strong>Read</strong>\"] --> B")
+    assert(flow.scene.labels[0].text=="Read" && flow.scene.labels[0].font.weight==700)
+}
+
+test "diagram.keep branch headings and named categories" {
+    let d = example("xychart\nx-axis [Jan,Feb]\nbar [2,4,6]")
+    assert(d.error.is_empty() && d.items[0].values.len()==3)
+    drawn_words("gitGraph\ntitle Release flow\ncommit","Release flow")
+    drawn_words("---\ntitle: Schedule\n---\nmindmap Project\n  Design","Schedule Project Design")
+    drawn_words("---\ntitle: Campaigns\n---\nquadrantChart\nA: [0.3,0.6]","Campaigns")
+    drawn_words("xychart-beta\nx-axis [alloc, churn, tree, generational, concurrent]\nbar [2,1,2,1,2]","alloc churn tree generational concurrent")
+}
+
+test "diagram.member brackets and escaped tags stay in their own labels" {
+    let d = example("classDiagram\nclass Bucket {list[Entry] slots}\nBucket --> Index")
+    assert(d.error.is_empty() && d.scene.nodes[0].lines[0]=="Bucket")
+    assert(d.scene.nodes[0].lines[1]=="list[Entry] slots")
+    drawn_words("timeline\n2003 : a &lt;b&gt; b : <b>bold</b>","a <b> b bold")
+}

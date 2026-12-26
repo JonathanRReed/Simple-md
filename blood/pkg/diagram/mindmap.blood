@@ -4,6 +4,7 @@ fn mindmap<M: mermaid.TextMeasure>(mut d: Drawing,mut a: Source,m: M,size: f32) 
     let g = Graph { dir:.Right }
     let markdown = true
     for item in d.items {
+        if item.role=="config" && item.text.starts_with("title:") { g.title = .Some(unquote(after(item.text,":"))) }
         if item.role=="config" && item.text.replace(" ","")=="markdownAlwaysOn:false" { markdown = false }
     }
     let levels: Vec<u64> = []
@@ -28,7 +29,12 @@ fn mindmap<M: mermaid.TextMeasure>(mut d: Drawing,mut a: Source,m: M,size: f32) 
             indent = r.indent
             continue
         }
-        if r.at.line==a.header || r.text.starts_with("::") { continue }
+        if r.at.line==a.header {
+            let root = after(r.text," ")
+            if root.is_empty() { continue }
+            r.text = move root
+        }
+        if r.text.starts_with("::") { continue }
         while !levels.is_empty() && levels[levels.len()-1]>=r.indent {
             let _ = levels.pop() ?? 0
             let _ = parents.pop() ?? 0
@@ -37,10 +43,12 @@ fn mindmap<M: mermaid.TextMeasure>(mut d: Drawing,mut a: Source,m: M,size: f32) 
             break }
         let label = r.text.clone()
         let shape: mermaid.NodeShape = .Rect
+        let form = ""
         for (left,right) in [("((","))"),("[","]"),("(",")"),("{{","}}"),("))","(("),(")","(")] {
             if r.text.contains(left) && r.text.ends_with(right) {
                 let inner = after(r.text,left)
                 if inner.ends_with(right) { label = inner[0..inner.len()-right.len()].trim() }
+                form = left.clone()
                 shape = match left { "(("=>.Circle,"["=>.Rect,"{{"=>.Hexagon,"("=>.Rounded,_=>.Rect }
                 break
             }
@@ -52,6 +60,7 @@ fn mindmap<M: mermaid.TextMeasure>(mut d: Drawing,mut a: Source,m: M,size: f32) 
         let wrapped = std.text.join(t.lines,"\n")
         let id = vertex(mut g,key,wrapped)
         g.nodes[id].shape = shape
+        if !form.is_empty() { g.icons.insert(key.clone(),form) }
         a.sites.insert(key.clone(),r.at)
         if !parents.is_empty() {
             connect(mut g,parents[parents.len()-1],id,"--","")
@@ -63,4 +72,30 @@ fn mindmap<M: mermaid.TextMeasure>(mut d: Drawing,mut a: Source,m: M,size: f32) 
     }
     if !pending.is_empty() { problem(mut d,initial.line,"expected closing markdown string") }
     g
+}
+
+// Alternate peaks and valleys around the measured topic. Rounded peaks
+// form a cloud. Straight sides form the burst.
+fn topic_outline(mut d: Drawing,r: mermaid.Rect,cloud: bool,fill: color.Rgba,c: color.Rgba) {
+    let start = d.scene.tris.len().to_u32()
+    let center = r.center()
+    let n: u64 = if cloud { 12 } else { 28 }
+    let prev = mermaid.Pt.new(r.right(),center.y)
+    for k in 1..n+1 {
+        let angle = std.f64.TAU*k.to_f64()/n.to_f64()
+        let (s,u) = std.f64.sin_cos(angle)
+        let scale: f32 = if !cloud && k%2==1 { 0.84 } else { 1.0 }
+        let x = u.to_f32()
+        let y = s.to_f32()
+        let edge = std.num.max(std.f32.abs(x),std.f32.abs(y))
+        let p = mermaid.Pt.new(center.x+scale*r.w*x/(2.0*edge),center.y+scale*r.h*y/(2.0*edge))
+        d.scene.tris.push(mermaid.SceneTri { a:center,b:prev,c:p })
+        if cloud {
+            let mid = middle(prev,p)
+            let ctl = mermaid.Pt.new(mid.x+(mid.x-center.x)*0.15,mid.y+(mid.y-center.y)*0.3)
+            d.scene.strokes.push(mermaid.Stroke { kind:.QuadBezier,p0:prev,p1:p,ctrl:ctl,color:c })
+        } else { rule(mut d,prev.x,prev.y,p.x,p.y,c,false) }
+        prev = p
+    }
+    d.scene.fills.push(.Tris { from:start,len:n.to_u32(),color:fill,layer:0 })
 }

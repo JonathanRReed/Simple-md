@@ -54,6 +54,7 @@ fn shape(name: str) -> mermaid.NodeShape {
 
 fn decoded(text: str) -> str {
     let s = clean(unquote(text)).replace("**","").replace("#quot;","\"").replace("#amp;","&").replace("#colon;",":").replace("#semi;",";").replace("&quot;","\"")
+    if s.starts_with("<strong>") && s.ends_with("</strong>") && s.len()>17 { s = s[8..s.len()-9].clone() }
     if s.starts_with("fa:fa-") || s.starts_with("fab:fa-") || s.starts_with("fas:fa-") { s = after(s," ") }
     if s.contains("_") && text.contains("`") { s = s.replace("_","") }
     if s.starts_with("*") && s.ends_with("*") && s.len()>=2 { s = s[1..s.len()-1].clone() }
