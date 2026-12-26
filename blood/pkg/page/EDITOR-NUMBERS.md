@@ -173,3 +173,53 @@ The mixed run at load 8.04, 8.03, 7.64 took 94.72 seconds. Seeds 17, 51,
 227 and 1229 each verified 50,000 operations. The 1,000 interruptions
 at load 11.14, 9.51, 8.28 took 174.13 seconds. All 18,342 acknowledged
 states met the recovery check. No interruption test failed or timed out.
+
+## Settings, links, MDX and the hidden layer
+
+The last product change in this checkout was caa6ea0. On the M4 Pro,
+the release executable passed each of the following through mac-slot,
+with private TMPDIR and the profile and document copies made by each
+script. Starting load was 10.86, 14.91, 13.50. Each proof ran once on
+that version. No safety assertion failed.
+
+```sh
+for name in window editor actions picker output viewer tables fold split right zen nearby drop long-table review patterns controls navigation typography links mdx nearby-roots outline-zen
+do
+  tools/when-free "app/proof/$name" "$bin" || exit 1
+done
+tools/when-free python3 -B app/proof/settings.py "$bin"
+tools/when-free python3 -B app/proof/writer.py "$bin"
+python3 -B app/proof/real.py "$bin" "$project"
+tools/when-free python3 -B app/proof/open_policy.py
+python3 -B app/proof/mdx_output.py "$bin"
+app/proof/run "$bin" "$PWD/build/tmp"
+python3 -B app/proof/hostile.py "$bin"
+```
+
+All 120 real file copies matched. The headless drive matched 13 lines.
+The seven hostile inputs passed at load 8.57, 12.85, 12.89 without
+a loopback request. The activated window guard and the test clipboard
+remain in use. The measurements cover no physical keyboard or display.
+
+I ran `python3 -B app/proof/editor_measure.py mixed 50000` once through
+mac-slot at load 10.60, 14.50, 13.40. Seeds 17, 51, 227 and 1229 each
+verified 50,000 steps. I ran the same command with `kills 1000` at
+load 9.83, 12.97, 12.93. All 1,000 restarts recovered an allowed version
+across 18,326 acknowledged states. The commands ran in sequence in
+the same build directory. They took 93.76 and 190.86 seconds.
+
+On earlier runs, output stopped because build/read_pdf was missing.
+I compiled app/proof/read_pdf.m as in NUMBERS.md. The editor guard
+stopped on active 1 and its next attempt waited out a 50 second
+foreground limit without starting. Both proofs passed on guarded reruns.
+One overlapping build superseded a named test selection after 117 passes.
+The final isolated release selection ran 123 tests with zero refusals.
+
+```sh
+app/alone test --engine native --release -k 'markdown.' -k 'page.' -k 'diagram.' -k 'app.config' -k 'app.links' -k 'store.three-way-merge' -k 'store.save keeps mixed' -k 'session.spelling checks'
+```
+
+The app, markdown, page, diagram, session and store passed check and
+lint in their documented mirrors. Page lint still advises renaming the
+existing Theme.make constructor. See BLOOD-PROBLEMS.md for the service
+wiring diagnostic when checking session in the app mirror.
