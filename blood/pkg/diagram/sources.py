@@ -7,11 +7,11 @@ root=Path('../../..')
 def order(p): return hashlib.sha256(p.encode()).digest()
 def freeze():
     paths=[x['path'] for x in json.load(open('.run/tree'))['tree']]
-    prior=[line.split()[1] for line in Path("sources.txt").read_text().splitlines()[:216]]
+    prior=[line.split()[1] for line in Path("sources.txt").read_text().splitlines()[:360]]
     manifest=["work "+p for p in prior]
     for kind in ('flowchart sequence class-diagram state-diagram-v2 er-diagram gantt pie git mindmap timeline quadrant-chart xychart'.split()):
         files=sorted([p for p in paths if p.startswith('e2e/diagrams/'+kind+'/') and p.endswith('.mmd') and p not in prior],key=order)[:12]
-        assert len(files)==12
+        assert len(files)==12 or (kind=="quadrant-chart" and len(files)==8)
         manifest.extend("held "+p for p in files)
     Path('sources.txt').write_text('\n'.join(manifest)+'\n')
 def fetch(group):

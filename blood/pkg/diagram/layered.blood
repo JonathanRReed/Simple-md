@@ -23,6 +23,7 @@ struct Arc {
 
 struct Track {
     points: Vec<mermaid.Pt> = []
+    clearance: Vec<f32> = []
     label: mermaid.Rect = mermaid.Rect {}
     horizontal: bool = false
     reverse: bool = false

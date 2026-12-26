@@ -1,11 +1,17 @@
 namespace diagram
 
-fn branch_edge(mut d: Drawing,e: mermaid.FlowEdge,at: Range,p: mermaid.Pt,q: mermaid.Pt,c: color.Rgba,h: bool) {
+fn branch_edge(mut d: Drawing,e: mermaid.FlowEdge,at: Range,p: mermaid.Pt,q: mermaid.Pt,c: color.Rgba,h: bool,turn: Option<f32>) {
     let i = e.from.index()
     let j = e.to.index()
     let group = 2000+e.id.raw_u32()
     let pen = mermaid.Stroke { kind:.Line,p0:p,p1:q,color:c,width:1.5,group }
-    bend(mut d.scene,h,along(p,h),along(p,!h),along(q,h),along(q,!h),group,pen)
+    if turn is .Some(x) {
+        let a = along(p,!h)
+        let b = along(q,!h)
+        bend(mut d.scene,h,along(p,h),a,x-10.0,a,group,pen)
+        bend(mut d.scene,h,x-10.0,a,x+10.0,b,group,pen)
+        bend(mut d.scene,h,x+10.0,b,along(q,h),b,group,pen)
+    } else { bend(mut d.scene,h,along(p,h),along(p,!h),along(q,h),along(q,!h),group,pen) }
     d.scene.edges.push(mermaid.LayoutEdge { id:e.id,from:e.from,to:e.to,line:.Solid,head_from:.None,head_to:.None,reversed:false,self_loop:false,waypoints:[p,q] })
     d.items.push(Item { role:"edge",id:d.scene.nodes[i].key.clone(),target:d.scene.nodes[j].key.clone(),at,text:"",group })
 }
@@ -87,18 +93,8 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         let p0 = point(h,along(p,h)+7.0,along(p,!h))
         let p1 = point(h,along(q,h)-7.0,along(q,!h))
         let c = series_color(track[j],dark)
-        let prev = d.scene.strokes.len()
-        branch_edge(mut d,e,edge_at(a,e.id.index()),p0,p1,c,h)
-        if track[i]!=track[j] {
-            while d.scene.strokes.len()>prev { let _ = d.scene.strokes.pop() ?? { break } }
-            let u = along(p0,h)
-            let v = along(p1,h)
-            let turn = if h { v-widths[j]/2.0-4.0 } else { v-34.0 }
-            let pen = mermaid.Stroke { kind:.Line,p0,p1,color:c,width:1.5 }
-            bend(mut d.scene,h,u,along(p0,!h),turn-10.0,along(p0,!h),0,pen)
-            bend(mut d.scene,h,turn-10.0,along(p0,!h),turn+10.0,along(p1,!h),0,pen)
-            bend(mut d.scene,h,turn+10.0,along(p1,!h),v,along(p1,!h),0,pen)
-        }
+        let turn: Option<f32> = if track[i]==track[j] { .None } else { .Some(along(p1,h)-if h { widths[j]/2.0+4.0 } else { 34.0 }) }
+        branch_edge(mut d,e,edge_at(a,e.id.index()),p0,p1,c,h,turn)
     }
     let end = point(h,cursor+12.0,step*lanes.len().to_f32()+16.0)
     d.scene.width = std.num.max(d.scene.width,end.x)
@@ -186,6 +182,6 @@ fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermai
         let q = sizes[j].center()
         let from = mermaid.Pt.new(p.x+side[j]*sizes[i].w/2.0,p.y)
         let to = mermaid.Pt.new(q.x-side[j]*sizes[j].w/2.0,q.y)
-        branch_edge(mut d,e,edge_at(a,e.id.index()),from,to,series_color(group[j],dark),true)
+        branch_edge(mut d,e,edge_at(a,e.id.index()),from,to,series_color(group[j],dark),true,.None)
     }
 }

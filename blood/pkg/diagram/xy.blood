@@ -122,7 +122,7 @@ fn xy<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     for cat in cats { label_width = std.num.max(label_width,seq_width(unquote(cat),m,size)) }
     if horizontal { left = std.num.max(left,label_width+52.0) }
     if !horizontal { step = std.num.max(step,std.num.min(label_width+10.0,142.0)) }
-    let w = if horizontal { 550.0 } else { step*n.to_f32() }
+    let w = if horizontal { std.num.max(550.0,configured.to_f32()-150.0) } else { step*n.to_f32() }
     let right = left+w
     let axis = Scale { lo,hi,origin:if horizontal { left } else { bottom },span:if horizontal { w } else { -height } }
     d.scene.width = right+30.0

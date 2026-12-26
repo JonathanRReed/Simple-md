@@ -161,8 +161,18 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
                     let gap = if has && j==((t.points.len()+1)/4)*2 { sign*((if h { r.w } else { r.h })/2.0+1.0) } else { 0.0 }
                     let x = along(p,h)
                     let y = along(p,!h)
-                    bend(mut d.scene,h,along(current,h),along(current,!h),x-gap,y,group,stroke)
-                    current = point(h,x+gap,y)
+                    // Stay in this edge's own slot for the full depth of each
+                    // rank. Bend only in the clear corridor between ranks.
+                    let reach = sign*std.num.max(t.clearance[j],std.f32.abs(gap))
+                    bend(mut d.scene,h,along(current,h),along(current,!h),x-reach,y,group,stroke)
+                    if reach!=gap {
+                        if gap==0.0 { bend(mut d.scene,h,x-reach,y,x+reach,y,group,stroke) }
+                        else {
+                            bend(mut d.scene,h,x-reach,y,x-gap,y,group,stroke)
+                            bend(mut d.scene,h,x+gap,y,x+reach,y,group,stroke)
+                        }
+                    }
+                    current = point(h,x+reach,y)
                     path.push(p)
                 }
                 bend(mut d.scene,h,along(current,h),along(current,!h),along(last,h),along(last,!h),group,stroke)

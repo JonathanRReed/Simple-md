@@ -26,12 +26,12 @@ def flow(m,n,svg,norm,join=True):
         classes=el.get('class','').split()
         if 'pele-node' in classes: key=('node',el.get('data-id'))
         elif 'pele-edge-label' in classes: key=('edge',el.get('data-id'))
-        elif 'pele-cluster' in classes: key=('extra',el.get('data-id'))
+        elif 'pele-cluster' in classes or 'pele-cluster-title' in classes: key=('extra',el.get('data-id'))
         else:continue
         pele[key]
         for text in el.iter('{http://www.w3.org/2000/svg}text'):
             claimed.add(text)
-            pele[key].append(visible(text,join))
+            if text.get('fill')!='none':pele[key].append(visible(text,join))
     for i,text in enumerate(svg.iter('{http://www.w3.org/2000/svg}text')):
         if text not in claimed:pele['extra',i].append(visible(text,join))
     def canon(data,edgekeys):
@@ -97,7 +97,7 @@ def graph(m,n,svg,norm,connections,join=True):
     if m['type']=='state':
         keys={e['id']:(e['start'],e['end']) for e in m['graph']['edges']}
     elif m['type']=='class':
-        keys={f'id_{a}_{b}_{i+1}':(a,b) for i,(a,b) in enumerate(target)}
+        keys={f'id_{a}_{b}_{i+1}':(a,b) for i,(a,b) in enumerate(target[:len(m['relations'])])}
     else:
         keys={f"id_{e['entityA']}_{e['entityB']}_{i}":target[i] for i,e in enumerate(m['relationships'])}
     ours=collections.defaultdict(list)
@@ -108,6 +108,7 @@ def graph(m,n,svg,norm,connections,join=True):
         if 0<=i<len(native):owner=('node',native[i]['id'])
         elif len(native)<=i<len(native)+len(edges):owner=('edge',edges[i-len(native)])
         elif 10000<=i<10000+len(edges):owner=('end',edges[i-10000])
+        elif i<0 and 'clusters' in n:owner=('cluster',n['clusters'][i])
         else:owner=('extra','')
         ours[owner].append(s)
     claimed=set()
@@ -116,6 +117,7 @@ def graph(m,n,svg,norm,connections,join=True):
         ident=el.get('data-id')
         if 'pele-node' in classes or 'pele-note' in classes:owner=('node',ident)
         elif 'pele-edge-label' in classes:owner=('edge',keys[ident])
+        elif 'pele-cluster' in classes and 'clusters' in n:owner=('cluster',ident)
         else:continue
         old[owner]
         for t in el.iter('{http://www.w3.org/2000/svg}text'):
@@ -128,7 +130,7 @@ def graph(m,n,svg,norm,connections,join=True):
     for t in svg.iter('{http://www.w3.org/2000/svg}text'):
         if t not in claimed and t.get('class')!='pele-cardinality':old['extra',''].append(visible(t,join))
     def canon(d):
-        return {k:(norm(' '.join(v)) if join else tuple(map(norm,v))) for k,v in d.items()}
+        return {k:(norm(' '.join(v)) if join else tuple(map(norm,v))) for k,v in d.items() if k[0]!='cluster' or v}
     return 'same' if canon(ours)==canon(old) else 'owner or text'
 
 def branches(m,n,svg,norm,join=True):

@@ -38,7 +38,13 @@ def corpus(group):
             cases[path]=[p,j,kind]
     for i,line in enumerate(Path('sources.txt').read_text().splitlines()):
         split,p=line.split()
-        if split==group: add(p,Path('.run',str(i)).read_text(),kinds[i//18 if i<216 else (i-216)//12])
+        if split==group:
+            family=p.split("/")[2] if p.startswith("e2e/") else ""
+            kind=dict(zip("flowchart sequence class-diagram state-diagram-v2 er-diagram gantt pie git mindmap timeline quadrant-chart xychart".split(),kinds)).get(family)
+            add(p,Path(".run",str(i)).read_text(),kind or kinds[i//18])
+    if group in ("held","real"):
+        from external import fetch
+        fetch(group,cases)
     paths=subprocess.check_output(['git','-C',str(root),'ls-files','app/test','app/docs','docs','*.md'],text=True).splitlines()
     files=sorted([x for x in paths if not x.startswith('blood/') and x.endswith(('.md','.mmd','.js','.ts','.tsx','.mdx','.markdown','.json','.txt'))],key=order)
     for i,p in enumerate(files):

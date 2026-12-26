@@ -88,6 +88,11 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
         b.rects[target] = at_center(b.rects[target],mermaid.Pt.new(p.x+dx,p.y+dy))
         b.ranks[target] = (v.rank/2).to_u32()
     }
+    let bands: Vec<f32> = Vec.filled(plane.layers.len(),0.0f32)
+    for node in plane.nodes {
+        let half = std.num.max(bands[node.rank],node.along/2.0)
+        bands[node.rank] = half
+    }
     let outer = along(size,!h)
     let main = along(size,h)
     let margin: f32 = 0.0
@@ -97,6 +102,7 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
         let mid = if e.middle.is_empty() { 0 } else { ((e.middle.len()+1)/4)*2 }
         let points: Vec<mermaid.Pt> = []
         let center = mermaid.Pt {}
+        let clear: Vec<f32> = []
         if e.reverse {
             let a = plane.nodes[e.from]
             let z = plane.nodes[e.to]
@@ -121,9 +127,11 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
                 let p = point(h,v.y,v.x)
                 if i==mid { center = p }
                 points.push(p)
+                clear.push(bands[v.rank])
             }
         }
         b.tracks[e.id].points = move points
+        b.tracks[e.id].clearance = move clear
         b.tracks[e.id].horizontal = h
         b.tracks[e.id].reverse = e.reverse
         b.tracks[e.id].looped = e.from==e.to
