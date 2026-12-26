@@ -8,6 +8,8 @@ Rivals: SimpleMD 0.5.0 (Electron) first, because it is the app we replace. Then 
 
 Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead's own, set before the reader exists. They may get stricter. Loosening one needs a reason written here.
 
+**Against SimpleMD 0.5.0, measured in turn on this Mac ([how](bench/old-app/README.md)):** readable 2.7 times as fast (175 ms against 475 from launch), 4.4 times less memory with one file (46 MiB against 203), 11 times less with a 5 MB file (65 against 744), 74 times smaller (3.7 MB against 274). The old app ran as a renamed, re-signed copy in its test mode: no updater, login item or system recent list. Its complete feature list is still ahead of ours.
+
 | Metric | How | Target | Now |
 | --- | --- | --- | --- |
 | **Never loses a word** | | | |
