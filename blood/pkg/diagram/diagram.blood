@@ -49,6 +49,8 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
         return d }
     if d.kind=="block-beta" || d.kind=="block" { blocks(mut d,a,st,m)
         return d }
+    if d.kind=="sankey" || d.kind=="sankey-beta" { sankey(mut d,a,st,m)
+        return d }
     if d.kind=="kanban" { kanban(mut d,a,st,m)
         return d }
     if d.kind=="packet" || d.kind=="packet-beta" { packet(mut d,a,st,m)

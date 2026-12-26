@@ -425,3 +425,15 @@ test "diagram.kanban keeps card order and refuses decorations" {
         assert(example("kanban\n$bad").line>0)
     }
 }
+
+test "diagram.sankey keeps direction and relative thickness" {
+    let d = example("sankey-beta\nA,B,2\nA,C,1\nC,D,1")
+    assert(d.error.is_empty() && d.items.len()==3 && d.scene.labels.len()==4)
+    assert(d.items[0].id=="A" && d.items[0].target=="B")
+    let a = d.scene.tris[0]
+    let b = d.scene.tris[64]
+    assert(std.f32.abs((a.b.y-a.a.y)-2.0*(b.b.y-b.a.y))<0.01)
+    for bad in ["A,B,1\nB,A,1","a,b,-1","a,b","a,b,1\nb,c,1\na,c,1"] {
+        assert(example("sankey\n$bad").line>0)
+    }
+}

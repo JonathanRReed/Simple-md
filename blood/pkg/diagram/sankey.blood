@@ -1,0 +1,133 @@
+namespace diagram
+
+priv struct Station {
+    name: str
+    at: Range
+    rank: u64 = 0
+    incoming: f64 = 0.0
+    outgoing: f64 = 0.0
+    x: f32 = 0.0
+    left: f32 = 0.0
+    right: f32 = 0.0
+}
+
+priv struct Stream { a: u64, b: u64, value: f64 }
+
+priv fn station(mut nodes: Vec<Station>,name: str,at: Range) -> u64 {
+    for i in 0..nodes.len() { if nodes[i].name==name { return i } }
+    nodes.push(Station { name:name.clone(),at })
+    nodes.len()-1
+}
+
+// Equal values always have the same thickness. The upper and lower
+// boundaries follow the same smoothstep curve with horizontal ends.
+priv fn ribbon(mut d: Drawing,x: f32,y: f32,u: f32,v: f32,h: f32,c: color.Rgba) {
+    let from = d.scene.tris.len().to_u32()
+    let a = mermaid.Pt.new(x,y)
+    let b = mermaid.Pt.new(x,y+h)
+    for i in 1..33 {
+        let t = i.to_f32()/32.0
+        let next = mermaid.Pt.new(x+(u-x)*t,y+(v-y)*t*t*(3.0-2.0*t))
+        let bottom = mermaid.Pt.new(next.x,next.y+h)
+        d.scene.tris.push(mermaid.SceneTri { a,b,c:next })
+        d.scene.tris.push(mermaid.SceneTri { a:next,b,c:bottom })
+        a = next
+        b = bottom
+    }
+    d.scene.fills.push(.Tris { from,len:64,color:color.Rgba { a:0.46,..c },layer:0 })
+}
+
+fn sankey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text!=d.kind || a.rows.len()<2 || a.rows.len()>301 {
+        problem(mut d,a.header,"expected a Sankey header and 1 to 300 flows")
+        return
+    }
+    let nodes: Vec<Station> = []
+    let links: Vec<Stream> = []
+    let gap: f32 = 230.0
+    for i in 1..a.rows.len() {
+        let row = a.rows[i]
+        let parts = row.text.split(",")
+        if parts.len()!=3 || row.text.contains("\"") || row.text.contains("<") {
+            problem(mut d,row.at.line,"expected plain source,target,value")
+            return
+        }
+        let from = parts[0].trim()
+        let to = parts[1].trim()
+        let value = number(parts[2]) ?? 0.0
+        if from.is_empty() || to.is_empty() || value<=0.0 || from==to {
+            problem(mut d,row.at.line,"expected two names and a positive value")
+            return
+        }
+        let left = station(mut nodes,from,row.at)
+        let right = station(mut nodes,to,row.at)
+        nodes[left].outgoing+=value
+        nodes[right].incoming+=value
+        links.push(Stream { a:left,b:right,value })
+        d.items.push(Item { role:"flow",id:from,target:to,text:"",values:[value],at:row.at })
+    }
+    let ranks: u64 = 1
+    for pass in 0..nodes.len() {
+        let changed = false
+        for link in links {
+            if nodes[link.a].rank>=nodes[link.b].rank {
+                nodes[link.b].rank = nodes[link.a].rank+1
+                ranks = std.num.max(ranks,nodes[link.b].rank+1)
+                changed = true
+            }
+        }
+        if !changed { break }
+        if pass+1==nodes.len() { problem(mut d,a.header,"expected an acyclic flow")
+            return }
+    }
+    for link in links {
+        if nodes[link.b].rank!=nodes[link.a].rank+1 {
+            problem(mut d,a.header,"expected flows between adjacent columns")
+            return
+        }
+    }
+    let sums = Vec.filled<f64>(ranks,0.0)
+    let rows = Vec.filled<u64>(ranks,0)
+    let max_sum: f64 = 0.0
+    let height: f32 = 0.0
+    let space = st.font_pt*2.5
+    for node in nodes {
+        let k = node.rank
+        sums[k]+=std.num.max(node.incoming,node.outgoing)
+        rows[k]+=1
+        max_sum = std.num.max(max_sum,sums[k])
+        height = std.num.max(height,rows[k].to_f32()*space)
+        gap = std.num.max(gap,seq_width(node.name,m,st.font_pt)+30.0)
+    }
+    let scale = 280.0/max_sum
+    let top = Vec.filled<f32>(ranks,0.0)
+    for k in 0..ranks {
+        top[k] = 8.0+(height-rows[k].to_f32()*space+280.0-(sums[k]*scale).to_f32())/2.0
+    }
+    for node in mut nodes {
+        let k = node.rank
+        let h = (std.num.max(node.incoming,node.outgoing)*scale).to_f32()
+        node.x = gap*(k.to_f32()+0.5)
+        node.left = top[k]+space
+        node.right = node.left
+        top[k] = node.left+h
+    }
+    let dark = luminance(st.surface)<0.3
+    for link in links {
+        let h = (link.value*scale).to_f32()
+        if !(h>=0.5 && h<=281.0) { problem(mut d,a.header,"flow too small to show")
+            return }
+        ribbon(mut d,nodes[link.a].x+6.0,nodes[link.a].right,nodes[link.b].x-6.0,nodes[link.b].left,h,series_color(link.a,dark))
+        nodes[link.a].right+=h
+        nodes[link.b].left+=h
+    }
+    d.scene.width = gap*ranks.to_f32()
+    d.scene.height = height+304.0
+    for i in 0..nodes.len() {
+        let node = nodes[i]
+        let h = (std.num.max(node.incoming,node.outgoing)*scale).to_f32()
+        let y = std.num.max(node.left,node.right)-h
+        box(mut d,node.x-6.0,y,12.0,h,series_color(i,dark),1.0)
+        let _ = multiline(mut d,m,node.at,node.name,node.x,y-st.font_pt*1.9,st.text,st.font_pt,0)
+    }
+}
