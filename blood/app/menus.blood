@@ -89,6 +89,7 @@ pub fn build_menus(editable: bool) needs { Mac } {
     Mac.menu("View", 3, 0)
     if editable {
         Mac.item(EDIT, "Read or Edit", "e", CMD)
+        Mac.item(LIVE, "Live Preview", "1", CMD | ALT)
         Mac.item(SOURCE, "Source", "3", CMD | ALT)
         Mac.item(LINE_NUMBERS, "Line Numbers", "", 0)
         Mac.item(WRAP, "Wrap Lines", "", 0)

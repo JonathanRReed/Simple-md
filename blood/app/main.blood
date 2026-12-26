@@ -10,7 +10,7 @@ priv fn render_job(args: [str]) -> Option<RenderJob> {
         let a: str = args[i]
         let next = if i + 1 < args.len() { args[i + 1].clone() } else { "" }
         i += 2
-        if a == "--width" { job.width = number(next, 900.0).to_f32() } else if a == "--height" { job.height = number(next, 1200.0).to_f32() } else if a == "--scroll" { job.scroll = number(next, 0.0) } else if a == "--zoom" { job.zoom = number(next, 1.0).to_f32() } else if a == "--theme" { job.dark = next == "dark" } else {
+        if a == "--caret" { job.caret = .Some(std.num.parse_u64(next) ?? 0) } else if a == "--width" { job.width = number(next, 900.0).to_f32() } else if a == "--height" { job.height = number(next, 1200.0).to_f32() } else if a == "--scroll" { job.scroll = number(next, 0.0) } else if a == "--zoom" { job.zoom = number(next, 1.0).to_f32() } else if a == "--theme" { job.dark = next == "dark" } else {
             i -= 1
             if job.file.len() == 0 { job.file = a.clone() } else { job.out = a.clone() }
         }

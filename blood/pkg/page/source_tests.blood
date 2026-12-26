@@ -22,3 +22,39 @@ test "Source wraps, hits every visible ASCII stop and reveals a distant caret" {
         }
     }
 }
+
+test "Live Preview keeps all other painted lines fixed at each caret stop" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "# Notes\n\nSome **bold** and [the link](https://example.com).\n\n- One\n- [x] Two\n\n|a|b|\n|-|-|\n|1|2|\n\n```swift\nlet a = 2\n```\n\nInline $$x^2$$ plus `code`.\n"
+        let doc = text.Document.open(std.bytes.of_str(raw), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        defer p.forget_all()
+        while !p.settle(tree, doc.text()) {}
+        let old = Picture.new()
+        let now = Picture.new()
+        p.paint(mut old)
+        for at in 0..=raw.len() {
+            let live = p.focus(tree, doc.text(), at)
+            defer live.close()
+            p.paint_live(live, true, mut now)
+            for a in old.words {
+                if live.hidden.contains((a.text, a.line)) { continue }
+                let found = false
+                for b in now.words {
+                    if a.text == b.text && a.line == b.line && a.x == b.x && a.base == b.base { found = true; break }
+                }
+                assert found
+            }
+        }
+        for pair in [("bold", "**bold**"), ("the link", "[the link](https://example.com)"), ("x^2", "$$x^2$$")] {
+            let live = p.focus(tree, doc.text(), raw.find(pair.0)? + 1)
+            defer live.close()
+            assert live.id != 0 && std.text.from_utf8_lossy(live.shown.text.view_of()).contains(pair.1)
+        }
+    }
+}

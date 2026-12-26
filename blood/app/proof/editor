@@ -26,6 +26,9 @@ cmd s
 state
 cmd e
 menu 51
+menu 59
+editor-value a日本note
+menu 51
 editor-value a日本note
 key 63235 0
 stroke 7 x

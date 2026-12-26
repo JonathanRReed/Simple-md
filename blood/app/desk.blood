@@ -249,6 +249,7 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
             d.office.settings.left(p.path, p.page.reading())
         }
         p.editor.source.clear()
+        p.editor.preview.close()
         if p.editor.client != 0 { ui.MacClient.close(p.host, p.editor.client) }
         p.page.forget_all()
         let f: [f32; 4] = [0.0, 0.0, 0.0, 0.0]

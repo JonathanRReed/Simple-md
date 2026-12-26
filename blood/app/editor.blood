@@ -4,6 +4,8 @@ struct Editor {
     active: bool = false
     draft: str = ""
     client: u64 = 0
+    live: bool = false
+    preview: page.Live = page.Live {}
     source: page.Source = page.Source.new()
     input: Vec<ui.engine.HostEvent> = []
     commands: Vec<i32> = []
@@ -88,9 +90,11 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         ui.MacClient.close(p.host, p.editor.client)
         p.editor.client = 0
         p.editor.source.clear()
+        p.editor.preview.close()
+        p.editor.preview = page.Live {}
         let sel = s.place.selection
         p.page.picked = .Some((sel.anchor, sel.head))
-        p.page.go(s.tree(), s.text(), p.editor.source.top, 8.0)
+        if !p.editor.live { p.page.go(s.tree(), s.text(), p.editor.source.top, 8.0) }
     }
     p.dirty = true
 }
@@ -145,7 +149,15 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     if p.editor.client != 0 { p.input_turn(mut s, mut o, now) }
     let commands = std.mem.take(mut p.editor.commands)
     for tag in commands {
-        if tag == EDIT || tag == SOURCE { p.mode(mut s, tag == SOURCE || p.editor.client == 0) }
+        if tag == EDIT || tag == SOURCE || tag == LIVE {
+            if tag != EDIT {
+                if tag == LIVE && !p.editor.live && p.editor.client != 0 { p.page.go(s.tree(), s.text(), p.editor.source.top, 8.0) }
+                if tag == SOURCE && p.editor.live { p.editor.source.top = p.page.reading().0 }
+                p.editor.live = tag == LIVE
+            }
+            p.mode(mut s, tag != EDIT || p.editor.client == 0)
+            p.dirty = true
+        }
         else if tag == KEEP || tag == ACCEPT {
             if s.checking || p.editor.marked.at != ui.MAC_NONE { continue }
             let .Some(f) = s.incoming else { continue }

@@ -205,11 +205,27 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
                 p.editor.scroll -= y
                 let n = (p.editor.scroll / p.editor.source.pitch).to_i32()
                 p.editor.scroll -= n.to_f32() * p.editor.source.pitch
-                p.editor.source.scroll(n)
+                if p.editor.live { p.page.scroll_by(-y) } else { p.editor.source.scroll(n) }
                 p.editor.reveal = false
                 p.dirty = true
             } else if ev.kind == 4 || (ev.kind == 3 && p.editor.drag) {
-                let at = p.editor.source.hit(x, y - p.down())
+                if p.editor.live && ev.kind == 4 {
+                    if p.page.task_at(s.tree(), s.text(), x, y - p.down()) is .Some(mark) {
+                        let old = s.snapshot()
+                        defer old.close()
+                        let change = text.Change { from: mark, to: mark + 1, text: if s.text().bytes(mark, mark + 1)[0] == 32 { "x" } else { " " } }
+                        let action = session.Action.Edit { changes: [move change], kind: .Other, after: .Some(s.place.selection) }
+                        let update = s.apply(move action, now) catch { e => { p.tell("Could not change task: $e"); continue } }
+                        if update is .Some(u) { p.changed(s, old.text(), u) }
+                        continue
+                    }
+                }
+                let at = if p.editor.live {
+                    let hit = p.editor.preview.hit(x, y - p.down())
+                    if hit is .Some(pos) { pos }
+                    else if p.page.piece_at(x, y - p.down(), .Letter) is .Some(r) { r.0 }
+                    else { s.text().len() }
+                } else { p.editor.source.hit(x, y - p.down()) }
                 p.select(mut s, at, ev.kind == 3 || ev.mods & 2 != 0)
                 p.editor.drag = true
                 p.editor.column = .None

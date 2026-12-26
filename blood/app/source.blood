@@ -4,8 +4,28 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
     let id = p.editor.client
     let c = ui.MacClient.take(id)
     if c.mark.at == ui.MAC_NONE {
+        if p.editor.live {
+            let sel = s.place.selection
+            let head = sel.head
+            p.page.picked = .Some((sel.anchor, head))
+            while !p.page.settle(s.tree(), s.text()) {}
+            p.editor.preview.close()
+            p.editor.preview = p.page.focus(s.tree(), s.text(), head)
+            if p.editor.reveal && (!p.editor.preview.found || p.editor.preview.y < 0.0 ||
+                p.editor.preview.y + p.editor.preview.height > p.room() - 24.0) {
+                p.page.go(s.tree(), s.text(), head, p.room() * 0.45)
+                while !p.page.settle(s.tree(), s.text()) {}
+                p.editor.preview.close()
+                p.editor.preview = p.page.focus(s.tree(), s.text(), head)
+            }
+            p.editor.source.top = p.page.reading().0
+        }
         p.layout_source(s.text(), s.tree(), s.place.selection, mut c)
-        s.place.top = p.editor.source.top
+        if p.editor.live {
+            s.place.top = p.page.reading().0
+            let l: view page.Live = p.editor.preview
+            c.rows = [ui.MacRow { stops: [s.text().utf16_at(s.place.selection.head)], xs: [l.caret], y: p.down() + l.y, h: l.height }]
+        } else { s.place.top = p.editor.source.top }
     } else {
         // The input method owns the provisional text. Keep it out of history and the log.
         let n = s.text().sum().utf16() - c.original.len + c.mark.len
