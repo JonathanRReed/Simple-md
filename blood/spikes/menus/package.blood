@@ -1,0 +1,16 @@
+Package {
+    name: "menus"
+    entry: "menus.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["sm_menu_*"]
+        macos: Link {
+            c_sources: ["native/menus.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
+            frameworks: ["AppKit"]
+        }
+    }
+}
