@@ -41,11 +41,11 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | TAB-41 | partly | Window performClose worked. The shell owns Cmd-W. |
 | TAB-22 | works | The picker proof closes a saved file and reopens it in the session. Cmd-Shift-T uses up to 40 recent direct opens. A missing file shows the open error. |
 | TAB-46 | partly | Pin Tab protects a tab against ordinary close. Pinned tabs come first in Open Quickly. The picker proof unpins and closes. review restores the pin when the user reopens that path after restart. Pins do not open files on launch. Native tab order still differs. |
-| TAB-25 | missing | A pane owns one window with no split. |
+| TAB-25 | partly | split opens a second reader with Command+backslash and checks independent scrolling, focus and resize. The right side shows the previous open document. Editing or opening Outline ends the split. Selection and links still belong to the left side. See pictures/split. |
 | TAB-31 | partly | Cmd-Shift-P filters the menu list with shortcut hints. The picker proof runs Outline by typing otln. Native window commands and some editor availability rules remain open. |
 | OPEN-14 | works | Cmd-Shift-O searches open paths and recent files. The picker proof filters two names, switches tabs and checks the front window. No project or machine search. |
 | OPEN-01 | partly | Files in This Folder lists visible Markdown siblings on request. The picker proof checks Finder order, mixed extensions, a hidden file and a subfolder. Large folders show the first 300 or no rows beyond 20,000 entries. |
-| TAB-42 | missing | No Zen command in menus. |
+| TAB-42 | partly | split checks Command+Shift+J in both directions. Zen hides the footer and closes Outline. The native title and tab bars remain. |
 | CFG-122 | partly | The window followed both app appearance changes. System switching needs a person. |
 | CFG-118 | works | typography clicks the reader toolbar, exercises 10 and 40 px, switches to fixed 16 px, restores 21 px and checks restart. |
 | CFG-16 | works | The page test checks the 16 px body, 24 px line, 980 px limit and reflow. GitHub style uses the system face. See pictures/themes for all four color pairs. |

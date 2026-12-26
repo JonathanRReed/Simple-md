@@ -503,7 +503,7 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         } else if ([step isEqual:@"editor-value"]) {
             return [[v accessibilityValue] isEqual:value];
         } else if ([step isEqual:@"cmd"]) {
-            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | ([value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : [value isEqual:@"P"] ? NSEventModifierFlagShift : 0)
+            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | ([value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : ([value isEqual:@"P"] || [value isEqual:@"J"]) ? NSEventModifierFlagShift : 0)
                 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
                 characters:value charactersIgnoringModifiers:value isARepeat:NO keyCode:0];
             if (!w) return [NSApp.mainMenu performKeyEquivalent:e];

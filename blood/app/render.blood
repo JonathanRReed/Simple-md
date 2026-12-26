@@ -7,6 +7,7 @@ pub struct RenderJob {
     pub width: f32 = 900.0
     pub height: f32 = 1200.0
     pub scroll: f64 = 0.0
+    beside: str = ""
     viewer: bool = false
     family: u32 = 0
     github: bool = false
@@ -50,7 +51,7 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
     defer tree.close()
     let t1 = std.sys.Clock.now()
     let theme = page.Theme.styled(job.dark,job.zoom,page.Appearance { family: job.family, github: job.github, reading_size: job.size })
-    let width = if job.side { job.width*0.5 } else { job.width }
+    let width = if job.side || job.beside != "" { job.width*0.5 } else { job.width }
     let read = page.read_document(tree, doc.text(), theme.measures(width - theme.side * 2.0))
     let t2 = std.sys.Clock.now()
     let height = if job.caret is .None && !job.side { std.num.max(40.0,job.height-FOOTER) } else { job.height }
@@ -67,6 +68,21 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
         p.scroll_to(job.scroll)
     }
     while !p.settle(tree, doc.text()) {}
+    let split = Split {}
+    defer split.clear()
+    if job.beside != "" {
+        let bytes2 = std.sys.Fs.read(job.beside)?
+        let other = text.Document.open(move bytes2,text.Options {}) catch {
+            _ => { std.sys.Stdio.eprintln("Cannot open ${job.beside}."); return 3 }
+        }
+        defer other.close()
+        let right_tree = markdown.parse(other.text().bytes(0,other.text().len()),markdown.Options.github())
+        defer right_tree.close()
+        let right = page.read_document(right_tree,other.text(),p.theme.measures(width))
+        let r = page.Page.open(move right,p.theme.clone(),folder_of(job.beside),width,height,scale)
+        while !r.settle(right_tree,other.text()) {}
+        split.right.push(move r)
+    }
     let t3 = std.sys.Clock.now()
     let source = page.Source.new()
     defer source.clear()
@@ -101,6 +117,7 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
         showing = !g.items.is_empty()
         if showing { g.picture(mut s,mut photos,p.theme,back.clip,0.0,scale) }
         else { s.page(mut photos, scale, 0.0) }
+        for r in split.right { s.right_page(r,mut photos,scale,0.0,width,back.clip,false) }
         let wanted = std.mem.take(mut photos.wanted)
         if wanted.is_empty() { break }
         for w in wanted {

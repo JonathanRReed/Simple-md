@@ -12,6 +12,7 @@ struct Outline {
 }
 
 fn Pane.column(p: Pane) -> f32 {
+    if p.split.id != 0 && p.editor.client == 0 { return std.f32.floor(p.w/2.0) }
     if p.editor.split && p.editor.client != 0 { return std.f32.floor(p.w/2.0) }
     if p.outline.open { p.w - std.num.min(228.0, p.w * 0.36) } else { p.w }
 }

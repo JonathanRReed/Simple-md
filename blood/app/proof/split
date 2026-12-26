@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home"
+cp app/proof/first.md app/proof/second.md "$tmp/"
+cat >"$tmp/steps" <<STEPS
+open $tmp/first.md
+open $tmp/second.md
+cmd \\
+split 0 0
+cmd P
+type Focus Other Pane
+choices Focus Other Pane
+key 13 0
+key 63233 0
+split 0 1
+to 100 100
+scroll -200
+split 1 1
+cmd J
+zen 1
+size 1100 600
+split 1 1
+cmd J
+zen 0
+menu 92
+split closed
+cmd q
+quit?
+STEPS
+perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps"
+cmp app/proof/first.md "$tmp/first.md"
+cmp app/proof/second.md "$tmp/second.md"
+echo 'Independent scrolling, resize and Zen passed'

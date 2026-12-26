@@ -16,6 +16,9 @@ fn Paper.syntax(p: Paper) -> view markdown.Tree from { p } {
 
 pub struct Pane {
     output_tag: i32 = 0
+    split: Split = Split {}
+    zen: bool = false
+    revision: u64 = 0
     pub id: u64
     pub sh: ui.Window
     pub host: u64
@@ -115,7 +118,7 @@ pub fn Pane.down(p: Pane) -> f32 { p.top + if p.editor.search { 64.0 } else if p
 const FOOTER: f32 = 32.0
 
 pub fn Pane.room(p: Pane) -> f32 {
-    let footer = if p.editor.client == 0 { FOOTER } else { 0.0 }
+    let footer = if !p.zen && p.editor.client == 0 { FOOTER } else { 0.0 }
     std.num.max(p.h - p.down() - footer, 40.0)
 }
 
@@ -157,6 +160,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         p.page.paint(mut p.stage.seen)
         p.stage.page(mut p.photos, p.scale, down)
         p.stage.quad(plain(box(0.0, 0.0, p.w, down), all, page.solid(p.theme.back, 255), 0, 0.0), true)
+        for r in p.split.right { p.stage.right_page(r,mut p.photos,p.scale,down,p.page.width,all,p.split.focused) }
         if p.page.offset() > 8.0 { p.stage.quad(plain(box(0.0, down - 0.5, p.w, 0.5), all, page.solid(p.theme.rule, 255), 0, 0.0), true) }
     } else { p.draw_words(recent, all) }
     if p.ready && p.outline.open { p.draw_outline() }
@@ -175,7 +179,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         p.stage.quad(plain(bar, all, page.solid(p.theme.back, 255), 0, 0.0), true)
         let _ = p.stage.say(p.editor.status, 16.0, p.h - 8.0, 12.0, 400, muted, bar, true)
     }
-    if p.ready && p.editor.client == 0 && p.summary.done && p.editor.status == "" && chip == "" {
+    if !p.zen && p.ready && p.editor.client == 0 && p.summary.done && p.editor.status == "" && chip == "" {
         footer(mut p.stage,p.summary,p.theme,p.w,p.h)
     }
     if p.ready && p.editor.client == 0 && (p.locked || p.following || p.page.changed is .Some(_)) {

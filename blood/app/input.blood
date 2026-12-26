@@ -21,6 +21,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
     x.room.charts = std.mem.take(mut p.page.room.charts)
     if place is .Some(at) { x.go(paper.syntax(), paper.content(), at.0, at.1) }
     if p.outline.open { p.outline.load(paper) }
+    p.revision += 1
     p.page = x
     p.summary = page.Summary.new()
     p.ready = true
@@ -95,6 +96,7 @@ priv fn anchor_in(paper: Paper, name: str) -> Option<u64> {
 pub fn Pane.frame(mut p: Pane, papers: Vec<Paper>, at: Option<u64>, now: u64) -> bool needs { page.Shaper } {
     let i = at ?? { return false }
     if p.editor.client != 0 { return true }
+    p.right_frame(papers)
     let text = papers[i].content()
     let down = p.down()
     let pulls = p.pulls()
@@ -144,7 +146,8 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         return
     }
     let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
-    if ev.kind == 4 && d.panes[k].ready && d.panes[k].editor.client == 0 && y >= d.panes[k].h-FOOTER {
+    if d.panes[k].split_event(ev) { return }
+    if ev.kind == 4 && !d.panes[k].zen && d.panes[k].ready && d.panes[k].editor.client == 0 && y >= d.panes[k].h-FOOTER {
         if d.panes[k].outline_button(x,y) && (ev.mods >> 16) & 3 == 0 {
             return d.panes[k].toggle_outline(papers)
         }
@@ -578,6 +581,18 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             return
         }
         if d.panes[k].picker.kind != 0 { d.panes[k].dismiss_picker() }
+        if tag == SPLIT_READ { return d.split_reader(k,papers) }
+        if tag == FOCUS_OTHER && d.panes[k].split.id != 0 {
+            d.panes[k].split.focused = !d.panes[k].split.focused
+            d.panes[k].find.focus = false
+            d.panes[k].dirty = true
+            return
+        }
+        if tag == ZEN {
+            d.panes[k].zen = !d.panes[k].zen
+            if d.panes[k].zen { d.panes[k].outline = Outline {} }
+            return d.panes[k].fit(papers)
+        }
         if tag == SORT_TABLE && d.panes[k].editor.client == 0 { return d.pick(k,tag,papers) }
         if tag == PICTURE { return d.panes[k].view_picture() }
         if tag == PALETTE || tag == QUICK || tag == SIBLINGS || tag == TASKS { return d.pick(k, tag, papers) }
@@ -756,6 +771,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         }
         OUTLINE => p.toggle_outline(papers)
         FIND | FIND_SELECTED => {
+            p.split.focused = false
             p.outline.focus = false
             if p.page.chosen() is .Some(r) { if r.1 - r.0 < 200 && (tag == FIND_SELECTED || p.find.query == "") { p.find.query = first_line(p.page.plain(papers[i].syntax(), now, r.0, r.1)) } }
             if !p.find.open {

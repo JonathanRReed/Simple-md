@@ -1,0 +1,127 @@
+/// A second reader borrows another open document. It has its own layout
+/// and scroll state. The original tab still owns editing and file watching.
+namespace app
+
+struct Split {
+    id: u64 = 0
+    revision: u64 = 0
+    right: Vec<page.Page> = []
+    focused: bool = false
+}
+
+fn Split.clear(mut s: Split) needs { page.Shaper } {
+    for r in mut s.right { r.forget_all() }
+    s.right.clear()
+    s.id = 0
+    s.focused = false
+}
+
+fn Desk.split_reader(mut d: Desk, k: u64, papers: Vec<Paper>) needs { ui.WindowHost, page.Shaper } {
+    if d.panes[k].split.id != 0 {
+        d.panes[k].split.clear()
+        return d.panes[k].fit(papers)
+    }
+    if !d.panes[k].ready || d.panes[k].part || d.panes[k].editor.client != 0 { return }
+    for n in 1..d.panes.len() {
+        let other = (k + d.panes.len() - n)%d.panes.len()
+        if !d.panes[other].ready || d.panes[other].part || d.panes[other].closing { continue }
+        let id = d.panes[other].id
+        d.panes[k].outline = Outline {}
+        d.panes[k].split.id = id
+        d.panes[k].fit(papers)
+        return
+    }
+    d.panes[k].tell("Open a second document to split the window.")
+}
+
+fn Desk.sync_splits(mut d: Desk, papers: Vec<Paper>) needs { page.Shaper } {
+    for k in 0..d.panes.len() {
+        let id = d.panes[k].split.id
+        if id == 0 { continue }
+        let other = d.pane_of(id,0) ?? d.panes.len()
+        let i = paper_of(papers,id) ?? papers.len()
+        if other == d.panes.len() || i == papers.len() || !d.panes[other].ready || d.panes[other].part ||
+            d.panes[k].editor.client != 0 || !d.panes[k].ready || d.panes[k].outline.open {
+            d.panes[k].split.clear()
+            d.panes[k].fit(papers)
+            continue
+        }
+        let rev = d.panes[other].revision
+        if d.panes[k].split.right.is_empty() || rev != d.panes[k].split.revision {
+            let path = d.panes[other].path.clone()
+            let at = if d.panes[k].split.right.is_empty() { d.panes[other].page.reading() }
+                else { d.panes[k].split.right[0].reading() }
+            d.panes[k].second_page(papers[i],path,rev,at)
+        }
+    }
+}
+
+fn Pane.second_page(mut p: Pane, other: Paper, path: str, revision: u64, at: (u64,f32)) needs { page.Shaper } {
+    let w = p.w-p.column()
+    let read = page.read_document(other.syntax(),other.content(),p.theme.measures(w))
+    let r = page.Page.open(move read,p.theme.clone(),folder_of(path),w,p.room(),p.scale)
+    r.go(other.syntax(),other.content(),std.num.min(at.0,other.content().len()),at.1)
+    for old in mut p.split.right { old.forget_all() }
+    p.split.right.clear()
+    p.split.right.push(move r)
+    p.split.revision = revision
+    p.dirty = true
+}
+
+fn Pane.right_frame(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
+    if p.split.right.is_empty() { return }
+    let i = paper_of(papers,p.split.id) ?? { return }
+    let w = p.w-p.column()
+    let h = p.room()
+    for r in mut p.split.right {
+        if r.width != w || r.height != h || r.theme.size != p.theme.size || r.theme.zoom != p.theme.zoom ||
+            r.theme.dark != p.theme.dark || r.theme.family != p.theme.family || r.theme.github != p.theme.github {
+            r.change(papers[i].syntax(),papers[i].content(),p.theme.clone(),w,h)
+        }
+        while !r.settle(papers[i].syntax(),papers[i].content()) {}
+    }
+}
+
+fn Pane.split_event(mut p: Pane, ev: ui.engine.HostEvent) -> bool {
+    if p.split.right.is_empty() { return false }
+    let x = ev.a.to_f32()/16.0
+    let y = ev.b.to_f32()/16.0
+    if ev.kind == 3 || ev.kind == 4 {
+        if ev.kind == 4 {
+            p.split.focused = x >= p.column()
+            p.find.focus = false
+            p.dirty = true
+        }
+        if x >= p.column() { p.mouse = (x,y); return true }
+    }
+    if ev.kind == 6 && p.mouse.0 >= p.column() {
+        p.split.right[0].scroll_by(-y)
+        p.dirty = true
+        return true
+    }
+    if ev.kind == 7 && p.split.focused && ev.mods & 1 == 0 {
+        let room = p.room()-48.0
+        match ev.a {
+            32 | 0xF72D => p.split.right[0].scroll_by(room)
+            0xF72C => p.split.right[0].scroll_by(-room)
+            0xF700 => p.split.right[0].scroll_by(-60.0)
+            0xF701 => p.split.right[0].scroll_by(60.0)
+            0xF729 => p.split.right[0].scroll_to(0.0)
+            0xF72B => { let end = p.split.right[0].most(); p.split.right[0].scroll_to(end) }
+            _ => return false
+        }
+        p.dirty = true
+        return true
+    }
+    false
+}
+
+fn Stage.right_page(mut s: Stage, r: page.Page, mut photos: Photos, scale: f32, down: f32, split: f32, all: page.Rect, focused: bool) needs { page.Shaper } {
+    let left = std.mem.replace(mut s.seen,page.Picture.new())
+    r.paint(mut s.seen)
+    s.shift(split)
+    s.page(mut photos,scale,down)
+    s.seen = move left
+    let edge = if focused { r.theme.link } else { r.theme.rule }
+    s.quad(plain(box(split,down,1.0,r.height),all,page.solid(edge,255),0,0.0),true)
+}

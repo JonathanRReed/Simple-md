@@ -116,6 +116,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
         }
         "menu" => d.command(papers, n.to_i32(), host, jobs)
+        "split" => {
+            let p: view Pane = d.panes[k]
+            if rest == "closed" { return p.split.right.is_empty() }
+            if p.split.right.is_empty() || p.page.width != p.column() { return false }
+            return (p.page.offset() > 0.1) == (n != 0.0) && (p.split.right[0].offset() > 0.1) == (m != 0.0)
+        }
+        "zen" => return d.panes[k].zen == (n != 0.0)
         "control" => {
             let p: view Pane = d.panes[k]
             for v in p.page.voices() {

@@ -35,6 +35,9 @@ pub const WRAP_CODE: i32 = 88
 pub const COPY_CODE: i32 = 89
 pub const NEXT_CHANGE: i32 = 90
 pub const PREV_CHANGE: i32 = 91
+pub const SPLIT_READ: i32 = 92
+pub const FOCUS_OTHER: i32 = 93
+pub const ZEN: i32 = 94
 pub const REGEX: i32 = 87
 pub const COPY_TSV: i32 = 86
 pub const PICTURE: i32 = 49
@@ -199,6 +202,9 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(COPY_CODE, "Copy Code", "", 0)
     book.item(SORT_TABLE, "Sort Table by Column…", "", 0)
     book.item(COPY_TSV, "Copy Table as TSV", "", 0)
+    book.item(SPLIT_READ, "Left and Right Panes", "\\", CMD)
+    book.item(FOCUS_OTHER, "Focus Other Pane", "\u{F703}", CMD | ALT)
+    book.item(ZEN, "Zen Mode", "J", CMD | SHIFT)
     book.item(PICTURE, "View Picture", "", 0)
     book.item(OUTLINE, "Outline", "O", CMD | ALT | SHIFT)
     book.item(0, "", "", 0)
@@ -251,6 +257,8 @@ pub struct MenuState {
     wrapped: bool = false
     pattern: bool = false
     sortable: bool = false
+    zen: bool = false
+    split: bool = false
     preview: bool = false
     reader: bool = false
     pub page: bool = false
@@ -275,6 +283,9 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(REGEX,if now.reader { 1 } else { 0 },if now.pattern { 1 } else { 0 })
     Mac.state(SORT_TABLE,if now.sortable { 1 } else { 0 },0)
     Mac.state(COPY_TSV,if now.table { 1 } else { 0 },0)
+    Mac.state(SPLIT_READ,if now.reader { 1 } else { 0 },if now.split { 1 } else { 0 })
+    Mac.state(FOCUS_OTHER,if now.split { 1 } else { 0 },0)
+    Mac.state(ZEN,if now.reader { 1 } else { 0 },if now.zen { 1 } else { 0 })
     Mac.state(PICTURE,if now.reader || now.preview { 1 } else { 0 },0)
     Mac.state(REOPEN_TAB, if now.closed { 1 } else { 0 }, 0)
     Mac.state(LOCK, if now.watch { 1 } else { 0 }, if now.locked { 1 } else { 0 })

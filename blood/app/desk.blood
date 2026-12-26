@@ -39,6 +39,7 @@ pub fn live(host: u64, ev: ui.engine.HostEvent, box_id: u64) -> u64 needs { ui.W
             let room = p.room()
             let w = p.column()
             if p.ready { p.page.stretch(w, room) }
+            for r in mut p.split.right { r.stretch(p.w-w,room) }
             p.draw(d.office.settings.recent, ui.PRESENT_SYNC_TX | 6)
             p.dirty = true
             done = 1
@@ -315,6 +316,7 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
         Mac.unwatch(p.id.to_i32())
         p.stage.tidy()
         p.stage.tidy()
+        p.split.clear()
         p.photos.close(p.host)
         p.sh.close()
         if paper_of(papers, p.id) is .Some(i) {
@@ -392,6 +394,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
 /// Timers, searching, drawing. It returns how many milliseconds there is nothing to do.
 fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) -> u64 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost, store.Disk } {
     d.sweep(mut papers)
+    d.sync_splits(papers)
     let wait = IDLE
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
     let recent = d.office.settings.recent.clone()
@@ -451,6 +454,8 @@ fn Desk.state(d: Desk) -> MenuState needs { Mac } {
 
 fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     let out = MenuState { theme: d.office.settings.theme, family: d.office.settings.family, github: d.office.settings.github, size: d.office.settings.reading_size, closed: !d.office.closed.is_empty() }
+    out.zen = d.panes[k].zen
+    out.split = d.panes[k].split.id != 0
     out.back = !d.panes[k].back.is_empty()
     out.forward = !d.panes[k].ahead.is_empty()
     if d.panes[k].ready {
