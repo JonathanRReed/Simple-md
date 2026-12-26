@@ -8,6 +8,13 @@ struct Preferences {
     dark: u32 = 0
     github: bool = false
     reading_size: u32 = 19
+    face: u32 = 0
+    height: u32 = 168
+    width: u32 = 58
+    window: bool = false
+    folders: bool = true
+    autosave: bool = true
+    everywhere: bool = false
     wrap: bool = true
     numbers: bool = false
     spelling: bool = true
@@ -30,7 +37,9 @@ priv const DARK_NAMES: [str;4] = ["editorial-dark","github-dark","solarized-dark
 priv const LOOKS: [str;3] = ["system","light","dark"]
 priv const MODES: [str;3] = ["live","split","source"]
 priv const PAPER_SIZES: [str;3] = ["auto","a4","letter"]
-priv const KEYS: [str;10] = ["appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size"]
+priv const FONTS: [str;5] = ["charter","system-ui","georgia","times new roman","helvetica"]
+priv const KEYS: [str;17] = ["appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
+    "reading-font-family","reading-line-height","content-width","open-in","folder-files","autosave","open-quickly-scope"]
 
 priv fn choice(value: str, names: [str]) -> Option<u32> {
     for i in 0..names.len() { if names[i] == value { return .Some(i.to_u32()) } }
@@ -66,6 +75,29 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             if n < 10 || n > 40 { return "Expected a whole number between 10 and 40." }
             p.reading_size = n.to_u32()
         }
+        "reading-font-family" => {
+            p.face = choice(v,FONTS) ?? { return "Unknown reading font. Choose a font in Settings." }
+        }
+        "reading-line-height" => {
+            let n = std.num.parse_f64(value) ?? 0.0
+            if !(n >= 1.0 && n <= 2.5) { return "Expected a line height between 1 and 2.5." }
+            p.height = (n*100.0+0.5).to_u32()
+        }
+        "content-width" => {
+            let n = std.num.parse_u64(value) ?? 0
+            if n < 40 || n > 160 { return "Expected a width between 40 and 160." }
+            p.width = n.to_u32()
+        }
+        "open-in" => {
+            if v != "tab" && v != "window" { return "Expected tab or window." }
+            p.window = v == "window"
+        }
+        "open-quickly-scope" => {
+            if v != "repo" && v != "everywhere" { return "Expected repo or everywhere." }
+            p.everywhere = v == "everywhere"
+        }
+        "folder-files" => p.folders = flag(v) ?? { return "Expected true or false for $key." }
+        "autosave" => p.autosave = flag(v) ?? { return "Expected true or false for $key." }
         "palette" => {
             let n = std.num.parse_u64(raw) ?? 4
             if n > 3 { return "Expected a palette between 0 and 3." }
@@ -97,6 +129,13 @@ priv fn Preferences.value(p: Preferences, key: str) -> str {
         "reading-font-size" | "reading_size" => "${p.reading_size}"
         "source-wrap" | "wrap" => "${p.wrap}"
         "source-line-numbers" | "line_numbers" => "${p.numbers}"
+        "reading-font-family" => FONTS[p.face.to_u64()].clone()
+        "reading-line-height" => "${p.height/100}.${p.height/10%10}${p.height%10}"
+        "content-width" => "${p.width}"
+        "open-in" => if p.window { "window" } else { "tab" }
+        "folder-files" => "${p.folders}"
+        "autosave" => "${p.autosave}"
+        "open-quickly-scope" => if p.everywhere { "everywhere" } else { "repo" }
         "spellcheck" => "${p.spelling}"
         _ => ""
     }
