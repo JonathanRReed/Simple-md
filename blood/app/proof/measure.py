@@ -84,6 +84,9 @@ with candidate(mirror) as stage:
             raise SystemExit(0)
     exe = stage/"probe"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
+    if trial=="prepare":
+        shutil.copy(exe,out/"probe")
+        raise SystemExit(0)
     if trial in ("pictures","gallery"):
         paint.pictures(root,stage,exe,out)
         raise SystemExit(0)

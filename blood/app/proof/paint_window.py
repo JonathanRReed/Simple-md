@@ -14,10 +14,12 @@ lib=ctypes.CDLL(None)
 lib.mach_absolute_time.restype=ctypes.c_uint64
 scale=(ctypes.c_uint32*2)()
 assert lib.mach_timebase_info(scale)==0
-ws=subprocess.check_output(["pgrep","-x","WindowServer"],text=True).split()[0]
-energy=ctypes.CDLL(str(exe.parent/"energy.dylib"))
-energy.gpu_mj.restype=ctypes.c_double
-energy.gpu_mj()
+scroll=(exe.parent/"steps").read_text().startswith("scroll ")
+if scroll:
+    ws=subprocess.check_output(["pgrep","-x","WindowServer"],text=True).split()[0]
+    energy=ctypes.CDLL(str(exe.parent/"energy.dylib"))
+    energy.gpu_mj.restype=ctypes.c_double
+    energy.gpu_mj()
 with log.open("w") as stream:
     print("spawn",lib.mach_absolute_time()*scale[0]//scale[1],file=stream,flush=True)
     with subprocess.Popen([exe,"--window-drive",exe.parent/"steps"],stderr=subprocess.PIPE,text=True) as result:
@@ -25,7 +27,7 @@ with log.open("w") as stream:
         timeout.start()
         for line in result.stderr:
             stream.write(line)
-            if line.startswith(("mark 27 ","mark 8 ","mark 11 ","mark 12 ")):
+            if scroll and line.startswith(("mark 27 ","mark 8 ","mark 11 ","mark 12 ")):
                 print("chip",line.split()[1],energy.gpu_mj(),file=stream)
                 value=subprocess.check_output(["ps","-p",ws,"-o","time="],text=True).strip()
                 minutes,seconds=value.split(":")
