@@ -3,6 +3,7 @@ namespace page
 @derive(Copy)
 struct Component { start: u64, end: u64, parent: u64, accent: u32, fold: bool, steps: u64 = 0, group: u64 = 0, panel: u64 = 0 }
 
+@derive(Copy)
 struct Attribute { span: text.Span, prominent: bool }
 struct Caption {
     values: Vec<Attribute> = []
@@ -29,7 +30,7 @@ struct Components {
 
 priv fn accent(name: str) -> u32 {
     match name {
-        "Callout" | "Info" | "Note" => 1
+        "Callout" | "Admonition" | "Info" | "Note" => 1
         "Tip" => 2
         "Warning" => 4
         "Danger" | "Caution" => 5
@@ -65,7 +66,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
         if key=="title" || key=="label" || (key=="value" && c.tab=="") {
             c.tab = std.text.from_utf8_lossy(d[span.from..span.to])
         }
-        if key=="type" && r.name=="Callout" {
+        if key=="type" && (r.name=="Callout" || r.name=="Admonition") {
             color = match std.text.from_utf8_lossy(d[span.from..span.to]).lower() {
                 "tip" | "success" => 2
                 "important" => 3
@@ -108,8 +109,13 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let panel: u64 = 0
         if spans.problem=="" && r.kind=="jsx-flow" {
             if r.name=="Tabs" || r.name=="CodeGroup" {
-                out.rows.push(TabRow {})
-                group = out.rows.len()
+                // Only hide panels when the group has its own header.
+                let line = r.start
+                while line>0 && (source[line-1]==32 || source[line-1]==9) { line-=1 }
+                if line==0 || source[line-1]==10 || source[line-1]==13 {
+                    out.rows.push(TabRow {})
+                    group = out.rows.len()
+                }
             } else if parent>0 && (r.name=="Tab" || r.name=="TabItem" || r.name=="TabPanel") {
                 group = out.frames[parent-1].group
                 if group>0 && out.frames[parent-1].panel==0 {

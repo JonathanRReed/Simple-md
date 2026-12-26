@@ -505,6 +505,7 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
             return
         }
         if t.kind == markdown.PARA || t.kind == markdown.HEADING { return }
+        if tree.options.mdx && t.kind==markdown.HARD_BREAK && (r.out.here()==0 || t.to==to) { return }
         let a = std.num.max(t.from, from)
         let b = std.num.min(t.to, to)
         inline_token(mut r, markdown.Token { from: a, to: b, ..t }, src[a - from..b - from], facts)
@@ -512,6 +513,7 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
     finish(mut r)
     let level = leaf.value & 7
     let to_here = r.out.here()
+    if tree.options.mdx && to_here==0 { return Shown.new() }
     let formula = is_formula(r.out, 0, to_here)
     r.out.pieces.push(Piece { part: if leaf.kind == markdown.HEADING { Part.Heading { level } } else { Part.Text }, from: 0, to: to_here, align: if formula { CENTER } else { facts.regions.align_at(from) } })
     if tree.options.mdx && facts.components.summary(from) {

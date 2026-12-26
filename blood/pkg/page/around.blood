@@ -187,10 +187,16 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         } else { reaches[k].cut |= 2 }
     }
     out.height = if continues { y } else { std.f32.ceil(y) }
+    // Component fills go behind code backgrounds, tab underlines and rules.
+    let content: Vec<Mark> = []
+    if !me.frames.is_empty() && me.frames[0].kind==markdown.MDX_TAG {
+        content = std.mem.take(mut out.marks)
+    }
     for i in 0..reaches.len() {
         if reaches[i].cut & 2 != 0 { reaches[i].to = out.height }
         draw_frame(mut out, me.frames[i], reaches[i], t)
     }
+    if !content.is_empty() { out.marks.append_copy(content) }
     let numbered = if same { me.frames.len() } else { shared }
     let base = first_base(out, style)
     let place: f32 = 0.0
