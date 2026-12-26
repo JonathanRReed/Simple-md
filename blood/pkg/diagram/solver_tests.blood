@@ -1,0 +1,33 @@
+namespace diagram
+
+test "diagram.route reserves foreign boxes and separates coincident lines" {
+    let p = Paper { width:180.0,height:90.0,horizontal:true,strips:Vec.filled(3,[]),paths:Vec.filled(3,[]) }
+    let r = mermaid.Rect.new(40.0,24.0,50.0,32.0)
+    assert(reserve(mut p,r))
+    let line = mermaid.Stroke { p0:mermaid.Pt.new(10.0,40.0),p1:mermaid.Pt.new(140.0,40.0),kind:.Line,group:1,color:mermaid.Style.light().line }
+    assert(!lane_free(mut p,line,1,2))
+    assert(detour(mut p,line))
+    assert(p.lines.len()==3)
+    for s in p.lines { assert(!hits(s.p0,s.p1,middle(s.p0,s.p1),r,10)) }
+    let second = p.lines[1]
+    second.group = 2
+    assert(!lane_free(mut p,second,1,2))
+    assert(!reserve(mut p,mermaid.Rect.new(38.0,22.0,30.0,19.0)))
+}
+
+test "diagram.same size edit leaves ranks and routes alone" {
+    for dir in ["LR","RL","TB","BT"] {
+        let prefix = "flowchart $dir\nA --> B --> C\nB --> D\nX --> Y\nD"
+        let a = example("${prefix}[Send]")
+        let b = example("${prefix}[Read]")
+        let c = example("${prefix}[Send]")
+        assert(a.error.is_empty() && b.error.is_empty() && c.error.is_empty())
+        for i in 0..a.scene.nodes.len() {
+            assert(a.scene.nodes[i].rect==b.scene.nodes[i].rect)
+        }
+        for i in 0..a.scene.edges.len() {
+            assert(a.scene.edges[i].waypoints==b.scene.edges[i].waypoints)
+            assert(a.scene.edges[i].waypoints==c.scene.edges[i].waypoints)
+        }
+    }
+}
