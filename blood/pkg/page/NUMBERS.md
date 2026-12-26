@@ -199,3 +199,118 @@ pass at load 8.10, 8.27, 7.60 passed all 120 tagged text and bounds
 checks. Ordinary extraction again matched 115. The same five differences
 listed above failed the final assertion. I saw no PDF object warnings on
 this run.
+
+## Metal memory by owner
+
+On the M4 Pro with macOS 27.4 I used a queue slot with 4 GB and 190
+seconds for each release run. The private TMPDIR was build/tmp. Each run
+used three fresh processes per document. The window was inactive, 900 by
+820 points at twice the resolution. The 5 MB file repeats headings and
+paragraphs. Each process scrolled 120 times at 120 Hz. The first reading
+follows the last GPU fence. The second follows two 1.1 second waits.
+
+```sh
+READER_RESOURCES=1 tools/when-free python3 -B app/proof/measure.py
+```
+
+The probe logs each new IOSurface ID once. Frame 120 of the original
+reader gave the same allocations in all three processes. These are MiB.
+
+| Owner | Allocation | How I counted it |
+|---|---:|---|
+| Layer drawables | 22.98 | Two IOSurfaces of 12,049,408 bytes each, including padding |
+| Mono glyph atlas | 1.03 | 1,081,344 bytes |
+| Color glyph atlas | 0 | No color glyphs here |
+| Icon atlas | 1.02 | 1,064,960 bytes |
+| Instance buffers | 0.13 | 135,168 bytes across the seven buffer types |
+| Glyph and icon staging | 0 | The frame had no new uploads |
+| Remaining live device allocations | 1.17 | Difference against the Metal device total |
+| Metal device total | 26.33 | 27,607,040 bytes |
+
+The two drawables are the layer surfaces. Counting them again would
+double the cost. Each requires at least 1,800 × 1,640 × 4 bytes, or
+11.26 MiB. The graphics footprint that macOS charges is a separate
+measure. It reached 117.30 MiB when the worker cleared the first atlas,
+before the window attached, and 203.89 MiB during scrolling.
+
+I ran the following control three times in a 2 GB, 40 second queue slot
+at load 8.02, 6.38, 6.64. It has no AppKit, window, layer, font or app code.
+
+```sh
+clang -O2 -Wall -Werror -fobjc-arc -framework Metal -framework Foundation app/proof/metal_cost.m -o build/metal_cost
+for i in 1 2 3; do build/metal_cost; done
+```
+
+| Stage | Graphics footprint in MiB | Live Metal allocations in MiB |
+|---|---:|---:|
+| Device | 0.016 | 0.078 |
+| Queue | 0.078 | 0.453 |
+| One pixel, encoded | 0.672 | 0.906 |
+| One pixel, GPU clear finished | 115.656 | 0.906 |
+| One pixel, buffer copy finished | 211.734 | 0.906 |
+| Window size texture, GPU clear finished | 225.344 | 12.812 |
+| Idle after 2.2 seconds | 3.125 | 0.906 |
+
+The clear and copy each trigger a large transient graphics charge.
+The control isolates the commands. It cannot name the driver's internal
+allocations or assign the control's exact deltas to the app. The one pixel
+clear alone leaves 4.34 MiB under 120. Even the file spans 4.77 MiB.
+The target looks out of reach for this Metal path on this Mac. The
+drawables alone would fit. Other rendering paths remain untested.
+
+In c5af077, when all frame slots are idle, the CPU writes mono glyphs and
+icons into shared textures. A busy GPU, private texture, color glyph,
+atlas clear or growth keeps the ordered copy path. I ran the reader at
+load 6.11, 6.04, 6.68 before and 6.82, 6.26, 6.58 after the change.
+
+| 5 MB case | 1 | 2 | 3 |
+|---|---:|---:|---:|
+| Before, scrolling MiB | 266.34 | 267.42 | 267.28 |
+| After, scrolling MiB | 183.33 | 183.06 | 183.27 |
+| After, graphics MiB | 119.78 | 119.78 | 119.78 |
+| Before, rest MiB | 68.09 | 69.14 | 69.06 |
+| After, rest MiB | 69.22 | 68.91 | 69.11 |
+| Before, p95 ms | 4.85 | 4.54 | 4.52 |
+| After, p95 ms | 7.56 | 4.54 | 4.65 |
+| After, late frames | 4 | 0 | 0 |
+
+No requests were late before. The app reported no drops. The change
+saved about 84 MiB when scrolling. It missed both memory goals. The
+four shared atlas pictures in atlases.py matched fresh renders exactly.
+The Metal file grew by 22 lines. The resource trace and independent
+control contain 24 and 57 lines of Objective C.
+
+I tried larger parser pieces in an isolated build at load 4.88, 5.70,
+6.45. Two runs with 524,288 byte pieces rested at 68.95 and 69.17 MiB.
+A request for malloc to release spare pages returned zero. Serial parsing
+in two runs at load 6.86, 6.07, 6.53 took 66.31 and 66.88 MiB at rest.
+I kept the parallel parser. The first temporary driver failed to import
+instrument. Setting PYTHONPATH to app/proof fixed the driver.
+
+## Startup stages
+
+These are cumulative milliseconds in the same three c5af077 runs with
+spikes/page/sample.md. The clock starts in run. The app reads in parallel
+with window setup. The fence excludes physical presentation.
+
+| Stage | 1 | 2 | 3 |
+|---|---:|---:|---:|
+| Font metrics | 9.1 | 6.7 | 5.6 |
+| Enter AppKit | 9.2 | 6.7 | 5.7 |
+| Read | 9.5 | 6.9 | 5.8 |
+| Index | 9.6 | 6.9 | 5.9 |
+| Parse | 9.9 | 7.0 | 5.9 |
+| Block estimates and count | 10.0 | 7.0 | 5.9 |
+| Metal ready | 20.3 | 14.3 | 13.3 |
+| Window created | 144.4 | 95.4 | 86.3 |
+| Attached | 150.4 | 99.9 | 90.7 |
+| Visible layout starts | 154.6 | 103.1 | 93.5 |
+| Metal submission starts | 169.4 | 107.6 | 97.5 |
+| Submission returns | 213.1 | 121.0 | 110.2 |
+| Readable frame fence | 229.12 | 132.70 | 121.10 |
+
+A separate trial prepared the glyph, color and icon pipelines on the
+Metal worker. At load 5.88, 6.26, 6.56, three starts took 163.43, 158.38
+and 120.47 ms. The three scrolling runs used 182.56, 183.03 and 182.67
+MiB and had 9, 0 and 0 late frames. I dropped the pipeline change.
+The earlier bare window median of 94.8 ms was a separate experiment.
