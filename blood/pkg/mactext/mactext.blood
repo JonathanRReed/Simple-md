@@ -17,10 +17,14 @@ pub extern service Native {
     fn glyph_boxes(font: u32, from: u32, count: u32, mut out: [f32]) -> u64 = "smt_glyph_boxes"
     fn word(text: [u8], at: u32) -> u64 = "smt_word"
     fn picture_size(path: [u8], mut out: page.Size) -> u32 = "smt_picture_size"
-    /// Any thread may call it. Fills in pixels of a size: RGBA, premultiplied.
-    fn picture_pixels(path: [u8], w: u32, h: u32, mut out: [u8]) -> u32 = "smt_picture_pixels"
     /// Lets the Metal renderer ask for lines.
     fn connect() = "smt_connect"
+}
+
+/// Any thread may call it: it keeps nothing between two calls.
+pub shareable extern service Pixels {
+    /// Fills in pixels of a size: RGBA, premultiplied.
+    fn picture_pixels(path: [u8], w: u32, h: u32, mut out: [u8]) -> u32 = "smt_picture_pixels"
 }
 
 priv const NO_LINE: page.Line = page.Line {}

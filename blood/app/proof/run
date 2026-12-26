@@ -1,0 +1,11 @@
+#!/bin/sh
+# Plays steps.in on the built app without a window and compares what it says with expected.txt:
+# proof/run BINARY [folder for the pictures]. `UPDATE=1 proof/run ...` accepts what it says now.
+here="$(cd "$(dirname "$0")" && pwd)"
+out="${2:-$(mktemp -d)}"
+home="$(mktemp -d)"
+sed "s#@HERE@#$here#; s#@OUT@#$out#" "$here/steps.in" > "$home/steps"
+SIMPLEMD_BLOOD_HOME="$home/settings" "$1" --headless-drive "$home/steps" > "$out/said.txt" 2>&1 || echo "exit $?" >> "$out/said.txt"
+rm -rf "$home"
+[ "$UPDATE" ] && cp "$out/said.txt" "$here/expected.txt"
+diff "$here/expected.txt" "$out/said.txt" && echo "same as expected: $(wc -l < "$out/said.txt") lines"

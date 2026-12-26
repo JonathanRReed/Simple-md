@@ -1,0 +1,103 @@
+/// The menu bar and its commands. AppKit handles the keys and calls back with a number.
+namespace app
+
+pub const OPEN: i32 = 1
+pub const NEW_WINDOW: i32 = 2
+pub const NEW_TAB: i32 = 3
+pub const RELOAD: i32 = 4
+pub const REVEAL: i32 = 5
+pub const CLEAR_RECENT: i32 = 6
+pub const COPY: i32 = 10
+pub const COPY_SOURCE: i32 = 11
+pub const PASTE: i32 = 12
+pub const ALL: i32 = 13
+pub const FIND: i32 = 14
+pub const NEXT: i32 = 15
+pub const PREVIOUS: i32 = 16
+pub const FIND_SELECTED: i32 = 17
+pub const COPY_LINK: i32 = 18
+pub const LOOK_UP: i32 = 19
+pub const LARGER: i32 = 20
+pub const SMALLER: i32 = 21
+pub const ACTUAL: i32 = 22
+pub const SYSTEM: i32 = 23
+pub const LIGHT: i32 = 24
+pub const DARK: i32 = 25
+pub const BACK: i32 = 30
+pub const FORWARD: i32 = 31
+pub const TOP: i32 = 32
+pub const BOTTOM: i32 = 33
+
+priv const CMD: u32 = 1
+priv const SHIFT: u32 = 2
+priv const ALT: u32 = 4
+priv const HIDDEN: u32 = 16
+
+priv fn line() needs { Mac } { Mac.item(0, "", "", 0) }
+
+pub fn build_menus() needs { Mac } {
+    Mac.menu_again("SimpleMD Blood")
+    Mac.item(-1, "About SimpleMD Blood", "", 0)
+    Mac.menu("File", 1, 0)
+    Mac.item(NEW_WINDOW, "New Window", "n", CMD)
+    Mac.item(NEW_TAB, "New Tab", "t", CMD)
+    Mac.item(OPEN, "Open…", "o", CMD)
+    Mac.menu("Open Recent", -1, 2)
+    Mac.menu_again("File")
+    line()
+    Mac.item(RELOAD, "Reload", "r", CMD)
+    Mac.item(REVEAL, "Show in Finder", "", 0)
+    Mac.menu("Edit", 2, 0)
+    Mac.item(COPY, "Copy", "c", CMD)
+    Mac.item(COPY_SOURCE, "Copy as Markdown", "c", CMD | ALT)
+    Mac.item(PASTE, "Paste", "v", CMD)
+    Mac.item(ALL, "Select All", "a", CMD)
+    line()
+    Mac.item(FIND, "Find…", "f", CMD)
+    Mac.item(NEXT, "Find Next", "g", CMD)
+    Mac.item(PREVIOUS, "Find Previous", "g", CMD | SHIFT)
+    Mac.item(FIND_SELECTED, "Use Selection for Find", "e", CMD | ALT)
+    Mac.menu("View", 3, 0)
+    Mac.item(LARGER, "Zoom In", "+", CMD)
+    Mac.item(LARGER, "Zoom In", "=", CMD | HIDDEN)
+    Mac.item(SMALLER, "Zoom Out", "-", CMD)
+    Mac.item(ACTUAL, "Actual Size", "0", CMD)
+    line()
+    Mac.item(SYSTEM, "Match System", "", 0)
+    Mac.item(LIGHT, "Light", "", 0)
+    Mac.item(DARK, "Dark", "", 0)
+    line()
+    Mac.item(-4, "Enter Full Screen", "f", CMD | 8)
+    Mac.menu("Go", 4, 0)
+    Mac.item(BACK, "Back", "[", CMD)
+    Mac.item(FORWARD, "Forward", "]", CMD)
+    line()
+    Mac.item(TOP, "Top", "\u{F700}", CMD)
+    Mac.item(BOTTOM, "Bottom", "\u{F701}", CMD)
+    Mac.menu_again("Window")
+    line()
+    Mac.item(-3, "Show Previous Tab", "{", CMD | SHIFT)
+    Mac.item(-2, "Show Next Tab", "}", CMD | SHIFT)
+}
+
+/// What the menus show as possible and chosen. Only changes go to AppKit.
+@derive(Copy, Eq)
+pub struct MenuState {
+    pub page: bool = false
+    pub picked: bool = false
+    pub found: bool = false
+    pub back: bool = false
+    pub forward: bool = false
+    pub theme: u32 = 9
+}
+
+pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
+    if was == now { return }
+    let first = was.theme == 9
+    if first || was.page != now.page { for t in [RELOAD, REVEAL, COPY_SOURCE, ALL, FIND, TOP, BOTTOM] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
+    if first || was.picked != now.picked { for t in [COPY, COPY_SOURCE, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
+    if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
+    Mac.state(BACK, if now.back { 1 } else { 0 }, 0)
+    Mac.state(FORWARD, if now.forward { 1 } else { 0 }, 0)
+    for k in 0..3u32 { Mac.state(SYSTEM + k.to_i32(), 1, if k == now.theme { 1 } else { 0 }) }
+}

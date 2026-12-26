@@ -19,7 +19,7 @@ pub fn folder_of(path: str) -> str {
     if i == 0 { "." } else if i == 1 { "/" } else { path[0..i - 1].clone() }
 }
 
-pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, page.Shaper, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, mactext.Pixels, page.Shaper, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let bytes = std.sys.Fs.read(job.file)?
     let sh = ui.Window.open(job.width, job.height, "SimpleMD Blood", if job.dark { .Dark } else { .Light }, .Headless {})
     defer sh.close()
@@ -29,7 +29,12 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
     let px = sh.pixel_size()
     let scale = px.w.to_f32() / job.width
     let t0 = std.sys.Clock.now()
-    let doc = text.Document.open(move bytes, text.Options {}) catch { _ => return 3 }
+    let doc = text.Document.open(move bytes, text.Options {}) catch {
+        _ => {
+            std.sys.Stdio.eprintln("${job.file} is too large to open.")
+            return 3
+        }
+    }
     defer doc.close()
     let tree = markdown.parse(doc.text().bytes(0, doc.text().len()), markdown.Options.github())
     defer tree.close()
@@ -52,7 +57,7 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
         p.paint(mut s.seen)
         let back = page.Quad { at: page.Rect { x: 0.0, y: 0.0, w: job.width, h: job.height }, clip: page.Rect { x: 0.0, y: 0.0, w: job.width, h: job.height }, fill: page.solid(p.theme.back, 255), edge: 0, line: 0.0, radii: [0.0, 0.0, 0.0, 0.0] }
         s.quad(back, false)
-        s.page(mut photos, scale)
+        s.page(mut photos, scale, 0.0)
         let wanted = std.mem.take(mut photos.wanted)
         for w in wanted {
             let d = pixels_of(w.path, w.w, w.h)

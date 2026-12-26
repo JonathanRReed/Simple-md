@@ -1,0 +1,43 @@
+open @HERE@/first.md
+size 800 600
+say
+shot @OUT@/1.png
+at cellone
+click 2
+say
+menu 10
+say
+at paragraph
+drag words
+menu 10
+menu 11
+say
+at weblink
+say
+click
+say
+scroll -900
+say
+menu 14
+type needle
+say
+menu 15
+menu 15
+say
+shot @OUT@/2.png
+key 27 0
+menu 32
+at jumplink
+click
+say
+at finalword
+menu 30
+say
+menu 32
+at filelink
+click
+say
+at middleword
+shot @OUT@/3.png
+menu 30
+say

@@ -52,7 +52,7 @@ pub fn Photos.put(mut p: Photos, host: u64, path: str, w: u32, h: u32, pixels: [
         if p.list[old].path == path { break }
         size -= std.num.min(p.list[old].w.to_u64() * p.list[old].h.to_u64() * 4, size)
         if p.list[old].id != 0 { let _ = ui.WindowHost.release_image(host, p.list[old].id.to_u64()) }
-        let _ = try p.list.remove(old)
+        if (try p.list.remove(old)) is .Err(_) { assert false }
     }
 }
 
@@ -62,8 +62,8 @@ pub fn Photos.close(mut p: Photos, host: u64) needs { ui.WindowHost } {
 }
 
 /// Decodes a picture. Any thread can do it.
-pub fn pixels_of(path: str, w: u32, h: u32) -> Vec<u8> needs { mactext.Native } {
+pub fn pixels_of(path: str, w: u32, h: u32) -> Vec<u8> needs { mactext.Pixels } {
     let out: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
-    if mactext.Native.picture_pixels(path, w, h, mut out) == 0 { out.clear() }
+    if mactext.Pixels.picture_pixels(path, w, h, mut out) == 0 { out.clear() }
     out
 }

@@ -1,0 +1,115 @@
+/// What is remembered between two starts: `config`, which a person can edit, and `state`.
+namespace app
+
+pub struct Recent {
+    pub path: str
+    /// The byte at the top of the view and how far its line was below the top.
+    pub place: u64
+    pub down: f32
+}
+
+pub struct Settings {
+    priv dir: str
+    /// 0 as the system, 1 light, 2 dark.
+    pub theme: u32
+    pub zoom: f32
+    pub frame: [f32; 4]
+    pub recent: Vec<Recent>
+    priv config_was: str
+    priv state_was: str
+}
+
+priv const MOST_RECENT: u64 = 30
+
+/// Reads the settings. Without files, or with strange ones, everything has its usual value.
+pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs } {
+    let dir = std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "/tmp"}/.config/simplemd-blood"
+    let s = Settings { dir, theme: 0, zoom: 1.0, frame: [0.0, 0.0, 0.0, 0.0], recent: [], config_was: "", state_was: "" }
+    s.config_was = file_text("${s.dir}/config")
+    s.state_was = file_text("${s.dir}/state")
+    for l in s.config_was.clone().lines() {
+        let (key, value) = pair(l)
+        if key == "theme" { s.theme = if value == "light" { 1 } else if value == "dark" { 2 } else { 0 } }
+        if key == "zoom" { s.zoom = std.num.clamp(std.num.parse_f64(value) ?? 1.0, 0.5, 3.0).to_f32() }
+    }
+    for l in s.state_was.clone().lines() {
+        let (key, value) = pair(l)
+        if key == "window" {
+            let i: u64 = 0
+            for w in value.split_whitespace() {
+                if i < 4 { s.frame[i] = std.num.clamp(std.num.parse_f64(w) ?? 0.0, -50_000.0, 50_000.0).to_f32() }
+                i += 1
+            }
+        }
+        if key == "recent" && s.recent.len() < MOST_RECENT {
+            let (place, rest) = cut(value, ' ')
+            let (down, path) = cut(rest, ' ')
+            if path.len() > 0 { s.recent.push(Recent { path, place: std.num.parse_u64(place) ?? 0, down: (std.num.parse_f64(down) ?? 0.0).to_f32() }) }
+        }
+    }
+    s
+}
+
+priv fn file_text(path: str) -> str needs { std.sys.Fs } {
+    let d = std.sys.Fs.read_regular_bounded(path, 1_000_000) catch { std.sys.IoError => return "" }
+    std.text.from_utf8_lossy(d.view_of())
+}
+
+priv fn pair(line: str) -> (str, str) {
+    let (key, value) = cut(line, '=')
+    (key.trim().clone(), value.trim().clone())
+}
+
+/// The text before and after the first `at`.
+priv fn cut(s: str, at: u8) -> (str, str) {
+    let d = std.bytes.of_str(s)
+    let i = std.bytes.find_byte(d, 0, d.len(), at)
+    if i >= d.len() { (s.clone(), "") } else { (s[0..i].clone(), s[i + 1..s.len()].clone()) }
+}
+
+/// Writes what changed.
+pub fn Settings.save(mut s: Settings) needs { std.sys.Fs } {
+    let config = "# SimpleMD Blood\ntheme = ${if s.theme == 1 { "light" } else if s.theme == 2 { "dark" } else { "system" }}\nzoom = ${s.zoom}\n"
+    let state = "window = ${s.frame[0]} ${s.frame[1]} ${s.frame[2]} ${s.frame[3]}\n"
+    for r in s.recent { state.push("recent = ${r.place} ${r.down} ${r.path}\n") }
+    if config != s.config_was && write_file(s.dir, "config", config) { s.config_was = config }
+    if state != s.state_was && write_file(s.dir, "state", state) { s.state_was = state }
+}
+
+priv fn write_file(dir: str, name: str, content: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write_atomic("$dir/$name", content)?
+        true
+    } catch { std.sys.IoError => false }
+}
+
+/// Puts a file at the top of the recent ones, with its place if that is known.
+pub fn Settings.seen(mut s: Settings, path: str, place: Option<(u64, f32)>) {
+    if path.contains("\n") { return }
+    let now = Recent { path: path.clone(), place: 0, down: 0.0 }
+    let rest: Vec<Recent> = []
+    let old = std.mem.take(mut s.recent)
+    for r in move old { if r.path == path { now = r } else { rest.push(r) } }
+    if place is .Some(p) {
+        now.place = p.0
+        now.down = p.1
+    }
+    s.recent.push(now)
+    for r in move rest { if s.recent.len() < MOST_RECENT { s.recent.push(r) } }
+}
+
+/// Keeps the place of a file without moving it up in the list.
+pub fn Settings.left(mut s: Settings, path: str, place: (u64, f32)) {
+    for r in mut s.recent {
+        if r.path == path {
+            r.place = place.0
+            r.down = place.1
+        }
+    }
+}
+
+pub fn Settings.place_in(s: Settings, path: str) -> Option<(u64, f32)> {
+    for r in s.recent { if r.path == path { return .Some((r.place, r.down)) } }
+    .None
+}

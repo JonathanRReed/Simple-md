@@ -11,9 +11,13 @@ pub struct Stage {
     strokes: Vec<ui.engine.StrokeInst>
     names: std.bytes.Bytes
     seen: page.Picture
+    /// Words of the window itself, kept as long as they are used.
+    said: Vec<Said>
 }
 
-pub fn Stage.new() -> Stage { Stage { quads: [], icons: [], runs: [], images: [], clips: [], strokes: [], names: std.bytes.Bytes.new(), seen: page.Picture.new() } }
+priv struct Said { text: str, size: f32, weight: u32, rgba: u32, id: u32, width: f32, used: bool }
+
+pub fn Stage.new() -> Stage { Stage { quads: [], icons: [], runs: [], images: [], clips: [], strokes: [], names: std.bytes.Bytes.new(), seen: page.Picture.new(), said: [] } }
 
 pub fn Stage.clear(mut s: Stage) {
     s.quads.clear()
@@ -36,11 +40,11 @@ pub fn Stage.quad(mut s: Stage, q: page.Quad, over: bool) {
 }
 
 /// A line that `mactext` keeps, with its baseline at `base`.
-pub fn Stage.words(mut s: Stage, w: page.Words) {
+pub fn Stage.words(mut s: Stage, w: page.Words, over: bool) {
     // The renderer clips at the box of the run, which has to hold every letter that sticks out.
     let up: f32 = 200.0
     let box = ui.Rect.new(w.x - 16.0, w.base - up, 100_000.0, up + 200.0)
-    s.runs.push(ui.engine.text_run(box, rect(w.clip), w.text, w.line, up, 255, 0, 0, 0, 0, 255))
+    s.runs.push(ui.engine.text_run(box, rect(w.clip), w.text, w.line, up, 255, if over { 128 } else { 0 }, 0, 0, 0, 255))
 }
 
 /// An SF Symbol.
@@ -64,9 +68,31 @@ priv fn symbol_of(name: u32) -> str {
     }
 }
 
-/// Adds what a page painted into `seen`.
-pub fn Stage.page(mut s: Stage, mut photos: Photos, z: f32) {
+/// Adds what a page painted into `seen`, `down` points further down.
+pub fn Stage.page(mut s: Stage, mut photos: Photos, z: f32, down: f32) {
     let seen = std.mem.replace(mut s.seen, page.Picture.new())
+    if down > 0.0 {
+        for q in mut seen.quads {
+            q.at.y += down
+            q.clip.y += down
+        }
+        for q in mut seen.over {
+            q.at.y += down
+            q.clip.y += down
+        }
+        for q in mut seen.shots {
+            q.at.y += down
+            q.clip.y += down
+        }
+        for q in mut seen.icons {
+            q.icon.y += down
+            q.clip.y += down
+        }
+        for q in mut seen.words {
+            q.base += down
+            q.clip.y += down
+        }
+    }
     for q in seen.quads { s.quad(q, false) }
     for q in seen.shots {
         if photos.find(q.path, q.at.w * z, q.at.h * z) is .Some(id) {
@@ -78,11 +104,38 @@ pub fn Stage.page(mut s: Stage, mut photos: Photos, z: f32) {
         }
     }
     for i in seen.icons { s.symbol(symbol_of(i.icon.name), i.icon.x, i.icon.y, i.icon.size, i.icon.rgba, i.clip, if i.icon.name == page.ICON_CHECK { 7 } else { 4 }, false) }
-    for w in seen.words { s.words(w) }
+    for w in seen.words { s.words(w, false) }
     for q in seen.over { s.quad(q, true) }
     s.seen = seen
 }
 
 pub fn Stage.show(s: Stage, host: u64, flags: u64) -> u64 needs { ui.WindowHost } {
     ui.WindowHost.present_frame(host, s.quads, [], s.icons, s.runs, s.names, s.strokes, s.images, s.clips, flags, 0)
+}
+
+/// Small text of the window. It returns how wide it is.
+pub fn Stage.say(mut s: Stage, text: str, x: f32, base: f32, size: f32, weight: u32, rgba: u32, clip: page.Rect, over: bool) -> f32 needs { page.Shaper } {
+    if text.len() == 0 { return 0.0 }
+    let k = s.said.len()
+    for i in 0..s.said.len() { if s.said[i].text == text && s.said[i].size == size && s.said[i].weight == weight && s.said[i].rgba == rgba { k = i } }
+    if k == s.said.len() {
+        let font = page.Shaper.font("sans", size, weight, 0)
+        let lines: Vec<page.Line> = []
+        let id = page.Shaper.shape(std.bytes.of_str(text), [page.Run { to: text.len().to_u32(), font: font.id, rgba }], 100_000.0, 0.0, page.KEEP_LINES, mut lines)
+        s.said.push(Said { text: text.clone(), size, weight, rgba, id, width: if lines.is_empty() { 0.0 } else { lines[0].width }, used: true })
+    }
+    s.said[k].used = true
+    s.words(page.Words { text: s.said[k].id, line: 0, x, base, clip }, over)
+    s.said[k].width
+}
+
+/// Gives back words that weren't used since the last call.
+pub fn Stage.tidy(mut s: Stage) needs { page.Shaper } {
+    let old = std.mem.take(mut s.said)
+    for w in move old {
+        if w.used {
+            w.used = false
+            s.said.push(w)
+        } else { page.Shaper.drop(w.id) }
+    }
 }

@@ -19,15 +19,73 @@ priv fn render_job(args: [str]) -> Option<RenderJob> {
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host, ui.WindowHost, mactext.Native, mactext.CoreText } {
+    provide { std.sys.Host, ui.WindowHost, mactext.Native, mactext.Pixels, mactext.CoreText } {
         let args = std.os.args()
-        if args.len() > 0 && args[0] == "--headless-render" {
+        let first = if args.len() > 0 { args[0].clone() } else { "" }
+        if first == "--headless-render" {
             let job = render_job(args) ?? {
                 std.sys.Stdio.eprintln("simplemd-blood --headless-render IN OUT [--width N] [--height N] [--theme light|dark] [--scroll N] [--zoom N]")
                 return 1
             }
             return render_page(job)?
         }
-        0
+        let steps: Option<str> = .None
+        if first == "--headless-drive" && args.len() == 2 {
+            if std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME") is .None {
+                std.sys.Stdio.eprintln("Set SIMPLEMD_BLOOD_HOME to an empty folder: a test must not change the real settings.")
+                return 1
+            }
+            steps = .Some(std.text.from_utf8_lossy(std.sys.Fs.read(args[1])?)) }
+        let files: Vec<str> = []
+        if steps is .None {
+            let here = std.sys.Env.var("PWD") ?? "/"
+            // Finder may add arguments of its own, like -psn_0_123.
+            for a in args { if !a.starts_with("-") { files.push(joined(here, a)) } }
+        }
+        provide { Mac, Bell, store.Native, store.Mac, std.tasks.PoolTasks } { return run(files, steps) }
     }
+}
+
+/// The app from its first window to its last.
+fn run(files: [str], steps: Option<str>) -> u8 needs { ui.WindowHost, Mac, Bell, mactext.Native, mactext.Pixels, page.Shaper, store.Disk, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    mactext.Native.connect()
+    Mac.start()
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
+    let news: std.sync.Channel<News> = std.sync.Channel.new(0)
+    let code: u8 = 0
+    scope {
+        let one = fork { work(jobs, news) }
+        let two = fork { work(jobs, news) }
+        let settings = read_settings()
+        let d = new_desk(settings, steps is .Some(_))
+        for f in files { d.open_file(f, 0, jobs) }
+        if d.panes.is_empty() { let _ = d.open_window(0) }
+        let papers = Vec.new_linear<Paper>()
+        let id = std.hot.box_new<Desk>(move d)
+        if steps is .Some(s) { code = drive(s, id, mut papers, jobs, news) } else {
+            let wait: u64 = 0
+            loop {
+                wait = round(id, mut papers, jobs, news, wait)
+                if is_over(id) { break }
+            }
+        }
+        let end = std.hot.box_into_inner<Desk>(id)
+        for p in mut end.panes { p.closing = true }
+        end.sweep(mut papers)
+        Vec.drain_with(move papers) { move p => p.close() }
+        std.sync.Channel.close(jobs)
+        std.tasks.Task.join_ok(move one)
+        std.tasks.Task.join_ok(move two)
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.close(news)
+    std.sync.Channel.close_drain(move news) { move n => n.close() }
+    code
+}
+
+fn is_over(id: u64) -> bool {
+    let d = std.hot.box_take<Desk>(id)
+    let over = d.office.quitting && d.panes.is_empty()
+    std.hot.box_put<Desk>(id, move d)
+    over
 }
