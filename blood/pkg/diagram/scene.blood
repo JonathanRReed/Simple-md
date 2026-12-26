@@ -6,6 +6,8 @@ struct Text {
     h: f32 = 0.0
     pitch: f32 = 0.0
     heading_lines: u64 = 0
+    fields: Vec<str> = []
+    column: f32 = 0.0
 }
 
 fn measure<M: mermaid.TextMeasure>(s: str,m: M,pt: f32,limit: f32) -> Text {
@@ -136,6 +138,7 @@ fn build_scene<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,st: mermaid.
     let base = g.groups.len()
     for node in g.nodes {
         let t = measure(node.label,m,st.font_pt,if g.table { 3000.0 } else if g.state { 300.0 } else { 200.0 })
+        if d.kind=="requirementDiagram" && node.label.contains("\n") { t = property_text(node.label,m,st.font_pt) }
         let r = dimensions(node,t,st)
         if g.icons.lookup(node.key) is .Some(icon) {
             if icon=="junction" { r = mermaid.Rect.new(0.0,0.0,10.0,10.0) }
@@ -239,6 +242,8 @@ fn build_scene<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,st: mermaid.
         d.scene.nodes.push(mermaid.LayoutNode { id:node.id,key:node.key.clone(),shape:node.shape,rect:r,lines:t.lines.clone(),style:node.style.clone(),rank:b.ranks[i],order:i.to_u32() })
         if g.table || (g.state && t.lines.len()>1 && node.label.contains("\n") && !node.key.contains("----note-")) {
             compartments(mut d,t,r,st,(base+i).to_u32(),d.kind=="erDiagram",g.state)
+        } else if d.kind=="requirementDiagram" {
+            properties(mut d,t,r,st,(base+i).to_u32())
         } else {
             let body = r
             if !icon.is_empty() && icon!="junction" {

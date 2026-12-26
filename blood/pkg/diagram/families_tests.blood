@@ -101,3 +101,10 @@ test "diagram.vertical fan places targets alongside each other" {
     let b = d.scene.nodes[2].rect.center()
     assert(a.y==b.y && a.x!=b.x)
 }
+
+test "diagram.requirement fields share a value column" {
+    let d = example("requirementDiagram\nrequirement A {\nid: R1\ntext: Keep the file\n}")
+    assert(d.error.is_empty() && d.scene.labels.len()==6)
+    assert(d.scene.labels[3].text=="R1" && d.scene.labels[5].text=="Keep the file")
+    assert(d.scene.labels[3].x==d.scene.labels[5].x)
+}
