@@ -33,6 +33,6 @@ def sheet(kind,cases):
                 image.paste(t,(880*col+(880-t.width)//2,top+52+(526-t.height)//2))
                 title=('Blood' if col==0 else 'Pele')+'   /   '+kind+'   /   '+theme+'   /   '+case
                 draw.text((880*col+24,top+16),title,font=ImageFont.truetype('/System/Library/Fonts/Helvetica.ttc',19),fill=fg)
-    image.save('pictures/'+kind+'.png')
+    image.save('.run/full-'+kind+'.png')
     image.resize((740,1514),Image.Resampling.LANCZOS).save('.run/'+kind+'.png')
 sheet(sys.argv[1],sys.argv[2:])

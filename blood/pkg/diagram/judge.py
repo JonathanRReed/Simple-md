@@ -153,6 +153,7 @@ def run(split):
         c=result[k]
         print(split,k,c['same'],'/',sum(c.values()),dict(c))
     for k,c in sorted(totals.items()):print(split,k,dict(c))
+    print(split,'total',dict(sum(totals.values(),collections.Counter())))
     for name,c in faults.items():print(split,name,dict(c))
     if details:Path('.run/'+split+'.faults').write_text(json.dumps(details,indent=1))
     if before:print("without line joining",dict(before))
