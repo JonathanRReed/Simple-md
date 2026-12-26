@@ -35,9 +35,15 @@ priv fn measure() needs { Proof, store.Disk, std.tasks.Tasks, std.sys.Stdio, std
     defer doc.close()
     let ch = std.sync.Channel.new<store.Record>(0)
     defer std.sync.Channel.release(move ch)
-    let first = doc.snapshot()
-    let journal = store.begin("$root/log", "$root/doc5000000", first)?
-    first.close()
+    let start_box = std.sync.Channel.new<text.Snapshot>(1)
+    defer std.sync.Channel.close_drain(move start_box) { move item => item.close() }
+    match start_box.send(doc.snapshot()) {
+        .Ok(_) => {}
+        .Err(back) => match move back {
+            .Full { item } => { item.close(); fail store.Problem.Io }
+            .Closed { item } => { item.close(); fail store.Problem.Io }
+        }
+    }
     let written = std.sync.Atomic.new<u64>(0)
     let durable = std.sync.Atomic.new<u64>(0)
     let edits: Vec<u64> = []
@@ -45,6 +51,9 @@ priv fn measure() needs { Proof, store.Disk, std.tasks.Tasks, std.sys.Stdio, std
     let flushes: Vec<u64> = []
     scope {
         let worker = fork {
+            let first = start_box.recv() catch { _ => fail store.Problem.Io }
+            defer first.close()
+            let journal = store.begin("$root/log", "$root/doc5000000", first)?
             store.drain(move journal, ch, written, durable)?
         }
         let produced = try produce(mut doc, ch, written, durable, mut edits, mut writes, mut flushes)
