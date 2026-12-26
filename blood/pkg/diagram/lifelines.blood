@@ -211,7 +211,8 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
                 pending = .None }
             y+=26.0
         } else if e.kind=="note" {
-            let w = seq_width(e.text,m,size)+24.0
+            let span = if e.op=="over" { std.f32.abs(xs[e.src]-xs[e.dst]) } else { 0.0 }
+            let w = std.num.max(span,seq_width(e.text,m,size))+24.0
             let x = if e.op=="left" { xs[e.src]-w/2.0-12.0 } else if e.op=="right" { xs[e.src]+w/2.0+12.0 } else { (xs[e.src]+xs[e.dst])/2.0 }
             x = std.num.max(x,w/2.0+6.0)
             d.scene.width = std.num.max(d.scene.width,x+w/2.0+6.0)
@@ -246,9 +247,19 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
                 let _ = multiline(mut d,m,e.at,e.kind,x+w/2.0,y+5.0,st.text,size,g)
                 tx+=w
             }
+            let right = if e.kind=="divider" { tx-5.0 } else { x+w }
             if !e.text.is_empty() {
                 let label = "[${e.text}]"
+                right = tx+seq_width(label,m,size)+5.0
+                box(mut d,tx-5.0,y+2.0,right-tx+5.0,size*1.35+6.0,st.surface,2.0)
+                d.scene.width = std.num.max(d.scene.width,right+6.0)
                 let _ = multiline(mut d,m,e.at,label,tx+seq_width(label,m,size)/2.0,y+5.0,st.text,size,g)
+            }
+            let left = if e.kind=="divider" { tx-5.0 } else { x }
+            for j in 0..n {
+                if xs[j]+5.0+q.actors[j].active.len().to_f32()*4.0>=left && xs[j]-5.0<=right {
+                    blocked[j].push(mermaid.Rect.new(left,y,right-left,size*1.35+10.0))
+                }
             }
             y+=size*1.35+21.0
         }
