@@ -16,7 +16,8 @@ priv fn image_html(l: page.Laid, at: u32, alt: str) -> str needs { Mac } {
         Mac.png_bytes(mut data)
         return "<img alt=\"$label\" src=\"data:image/png;base64,${std.text.from_utf8_lossy(data)}\"/>"
     }
-    label
+    let caption=if label=="" { "Picture unavailable" } else { label }
+    "<span role=\"img\" aria-label=\"$caption\" style=\"display:inline-block;font:12px sans-serif;padding:3px 6px;border:1px solid #dedee2;border-radius:4px\">$caption</span>"
 }
 
 priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32) needs { Mac } {
@@ -28,7 +29,14 @@ priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32) needs { Mac 
         while i < s.items.len() && s.items[i].at < at { i += 1 }
         if i < s.items.len() && s.items[i].at == at {
             match s.items[i].thing.clone() {
-                .Picture { alt, .. } => out.push(image_html(l,at,alt))
+                .Picture { alt, .. } => {
+                    let image=image_html(l,at,alt)
+                    let link=s.look_at(at).link.to_u64()
+                    if link>0 && link<=s.links.len() && external_link(s.links[link-1].url) {
+                        image="<a rel=\"noreferrer\" href=\"${escaped(s.links[link-1].url)}\">$image</a>"
+                    }
+                    out.push(image)
+                }
                 .Formula { source, .. } => out.push("<code>${escaped(source)}</code>")
                 .Check { done } => out.push(if done { "☑ " } else { "☐ " })
             }
@@ -40,6 +48,7 @@ priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32) needs { Mac 
         if i < s.items.len() { end = std.num.min(end,s.items[i].at) }
         if end <= at { end = to }
         let words = escaped(std.text.from_utf8_lossy(s.text.view_of()[at.to_u64()..end.to_u64()]))
+        if look.bits & page.CODE==0 { words=words.replace("\n","<br/>") }
         if look.ink!=0 {
             let c=look.ink
             words="<span style=\"color:rgb(${c>>16},${(c>>8)&255},${c&255})\">$words</span>"
@@ -102,6 +111,10 @@ fn article_html(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
     p.facts.fill(imports)
     while p.next_block(tree,now) is .Some(l) {
         defer l.drop()
+        if l.quote {
+            out.push("<blockquote>")
+            if l.callout!="" { out.push("<strong>${escaped(l.callout)}</strong><br/>") }
+        }
         for _ in 0..l.open_frames { out.push("<aside style=\"border-left:3px solid #986128;padding-left:1em\">") }
         if l.shown.cards { out.push("<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14em),1fr));gap:1em\">") }
         let card: u64 = 0
@@ -111,23 +124,27 @@ fn article_html(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
                 out.push("<div style=\"border:1px solid #dedee2;border-radius:8px;padding:1em;min-width:0;overflow:auto\">")
                 card=piece.card
             }
-            if copy && piece.part is .Summary { .. } { continue }
+
             match piece.part {
                 .Heading { level } => {
                     let anchor = escaped(markdown.anchor_of(l.shown.plain(piece.from,piece.to)))
-                    out.push("<h$level id=\"$anchor\">")
+                    out.push("<h$level id=\"$anchor\"${alignment(piece.align)}>")
                     inline_html(mut out,l,piece.from,piece.to)
                     out.push("</h$level>")
                 }
                 .Code { first, last, .. } => {
                     if first { out.push("<pre><code>") }
-                    if copy { inline_html(mut out,l,piece.from,piece.to) }
-                    else { out.push(escaped(l.shown.plain(piece.from,piece.to))) }
+                    inline_html(mut out,l,piece.from,piece.to)
                     if last { out.push("</code></pre>") }
                 }
                 .Diagram { .. } => out.push("<pre>${escaped(l.shown.plain(piece.from,piece.to))}</pre>")
                 .Table { columns, cells, first, last } => table_html(mut out,l,cells,columns,first,last)
                 .Rule => out.push("<hr/>")
+                .Summary { .. } => {
+                    out.push("<p><strong>")
+                    inline_html(mut out,l,piece.from,piece.to)
+                    out.push("</strong></p>")
+                }
                 _ => {
                     let mark=if piece.from==0 && l.list_mark!="" { l.list_mark.trim().clone() } else { piece.mark.clone() }
                     let close="</p>"
@@ -148,9 +165,10 @@ fn article_html(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
         if card>0 { out.push("</div>") }
         if l.shown.cards { out.push("</div>") }
         for _ in 0..l.close_frames { out.push("</aside>") }
+        if l.quote { out.push("</blockquote>") }
         if copy { continue }
         for tag in l.shown.tags { out.push("<details><summary>…</summary><code>${escaped(tag)}</code></details>") }
     }
     out.push("</article>")
-    out
+    out.replace("</ul><ul>","")
 }

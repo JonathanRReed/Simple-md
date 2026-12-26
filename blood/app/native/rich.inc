@@ -7,27 +7,32 @@
 
 @implementation SmRich
 - (void)parser:(NSXMLParser *)parser foundCharacters:(NSString *)text {
+    NSUInteger start=0;
     for (NSUInteger i=0; i<text.length; ++i) {
         unichar c = [text characterAtIndex:i];
+        if (c>=32 && c<127 && c!='{' && c!='}' && c!='\\') continue;
+        if (i>start) [_body appendString:[text substringWithRange:NSMakeRange(start,i-start)]];
+        start=i+1;
         if (c=='\n') [_body appendString:@"\\line "];
         else if (c=='\t') [_body appendString:@"\\tab "];
         else if (c>=127) [_body appendFormat:@"\\u%d?", (int16_t)c];
         else if (c>=32) [_body appendFormat:@"%s%c", c=='{' || c=='}' || c=='\\' ? "\\" : "", c];
     }
+    if (start<text.length) [_body appendString:[text substringFromIndex:start]];
 }
 - (void)parser:(NSXMLParser *)parser didStartElement:(NSString *)tag namespaceURI:(NSString *)uri
  qualifiedName:(NSString *)q attributes:(NSDictionary *)a {
     [_body appendString:@"{"];
-    NSString *style = @{@"h1":@"\\b\\fs40 ",@"h2":@"\\b\\fs34 ",@"h3":@"\\b\\fs30 ",
+    NSString *style = @{@"h1":@"\\b\\fs46\\sa240 ",@"h2":@"\\b\\fs34 ",@"h3":@"\\b\\fs30 ",
         @"h4":@"\\b ",@"h5":@"\\b ",@"h6":@"\\b ",@"strong":@"\\b ",@"th":@"\\b ",
         @"em":@"\\i ",@"s":@"\\strike ",@"small":@"\\fs20 ",@"code":@"\\f1\\fs22 ",
-        @"kbd":@"\\f1\\b ",@"aside":@"\\li360\\brdrl\\brdrs\\brdrw20 ",@"br":@"\\line "}[tag];
+        @"kbd":@"\\f1\\b ",@"p":@"\\sa150 ",@"pre":@"\\sb100\\sa140 ",@"blockquote":@"\\li360\\sa120 ",@"aside":@"\\li360\\brdrl\\brdrs\\brdrw20 ",@"br":@"\\line "}[tag];
     if (style) [_body appendString:style];
     if ([tag isEqual:@"ol"]) _number = MAX(1,[a[@"start"] integerValue]);
     if ([tag isEqual:@"ul"]) _number = 0;
     if ([tag isEqual:@"li"]) {
         if (_number) [_body appendFormat:@"%ld. ",(long)_number++];
-        else [_body appendString:@"\\bullet "];
+        else [_body appendString:@"\\bullet\\~ "];
     }
     if ([tag isEqual:@"a"]) {
         [_body appendString:@"\\field{\\*\\fldinst HYPERLINK \""];
@@ -78,7 +83,7 @@ static NSData *sm_rtf(NSData *article) {
     parser.delegate=rich;
     parser.shouldResolveExternalEntities=NO;
     if (![parser parse]) return nil;
-    NSString *rtf=[NSString stringWithFormat:@"{\\rtf1\\ansi\\uc1{\\fonttbl{\\f0 Helvetica;}{\\f1 Menlo;}}{\\colortbl ;%@}\\f0\\fs24 %@}",rich.colors,rich.body];
+    NSString *rtf=[NSString stringWithFormat:@"{\\rtf1\\ansi\\uc1{\\fonttbl{\\f0 Georgia;}{\\f1 Menlo;}}{\\colortbl ;%@}\\f0\\fs28\\sa80 %@}",rich.colors,rich.body];
     return [rtf dataUsingEncoding:NSASCIIStringEncoding];
 }
 
