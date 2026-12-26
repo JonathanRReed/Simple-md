@@ -1,5 +1,185 @@
 # Native diagram results
 
+## Second routing trial, December 26
+
+I froze [150 public examples](round.tsv) at `56b1e91`. I searched public
+Markdown on GitHub for ten diagram headers and selected distinct projects
+within each family. I excluded earlier manifest digests and work examples.
+Each row includes the revision, URL, fence index and digest. A dash in the license
+field means I did not verify it. This sample measures syntax in
+public files. It cannot tell us how often readers use each family.
+
+I ran `bash trial.sh .run/native round` once at `814d127` on the Apple M4
+Pro, in mac-slot at load 7.23, 10.33, 12.52. I did not reopen individual
+held-out drawings. Blood drew four fewer files. One C4 and five flowchart
+drawings had measured faults. The checker counted ten shared paths, one
+kink and one group membership mismatch. Pele's architecture score is
+especially suspect because its SVG places captions outside icon tiles.
+See the geometry limits below.
+
+Every row covers 15 frozen sources. The two preference columns count
+Blood choices out of six and three separate development pairs per type.
+I recorded the choices in `af48a3c` and `00a76ac` before reading each key.
+
+| Family | Blood drawn | Blood clean | Pele drawn | Pele clean | First | Second |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Architecture | 14 | 14 | 15 | 0 | 4 | 1 |
+| C4 | 10 | 9 | 15 | 8 | 3 | 1 |
+| Class | 14 | 14 | 15 | 10 | 5 | 2 |
+| ER | 15 | 15 | 15 | 15 | 4 | 3 |
+| Flowchart | 15 | 10 | 14 | 11 | 3 | 0 |
+| Git | 11 | 11 | 11 | 5 | 1 | 1 |
+| Mind map | 15 | 15 | 14 | 8 | 0 | 1 |
+| Requirement | 15 | 15 | 11 | 11 | 1 | 2 |
+| Sequence | 15 | 15 | 15 | 15 | 4 | 2 |
+| State | 11 | 11 | 14 | 11 | 1 | 1 |
+| Total | 135 | 129 | 139 | 94 | 26 | 14 |
+
+### Visual review
+
+I judged the [first 60 pairs](first.txt) before opening their key.
+The first sheet job started at load 13.50, 15.31, 14.74. The second
+started at 9.10, 10.96, 12.82. I ran `blind.py` once per batch in mac-slot. I picked
+Blood 26 times. I preferred Pele for every mind map. The plain underlines
+looked like disconnected lines, and a cloud, burst and square all looked
+alike. The Git drawings made it hard to follow a cherry-pick. The rows of
+properties in requirements lacked a common left edge.
+
+I added distinct topic outlines, removed the underlines and marked
+cherry-picks with a dashed path. Requirements now have a header rule
+and columns for names and values. I also fixed literal emphasis marks
+in state text and a flowchart label.
+
+Each sheet hid the names and used random sides. Each pair shows one
+theme, alternating light and dark across each batch. The sheets scale each
+drawing to its half of the page. I knew the renderers' styles and had seen
+some source material. These are one agent's preferences. They do not
+establish a human preference. The blind sets use development cases.
+The second batch uses different files. The public trial uses neither batch.
+
+I picked Blood in 14 of the [next 30 pairs](second.txt). I still
+preferred Pele's storage shape, spacing at Git forks and grouping in
+large C4 diagrams. Its mind maps still had clearer silhouettes.
+Blood's requirement values and sequence lifelines were easier to read.
+The [key](sides.tsv) lists the file and the side showing Blood in each pair.
+
+See the six comparison sheets for [Git](pictures/fork.png),
+[state loops](pictures/loops.png), [C4](pictures/context.png),
+[architecture](pictures/architecture.png), [radar](pictures/radar.png)
+and [treemap](pictures/treemap.png). Blood is on the left in both themes.
+
+### Measurements
+
+In the table below each cell lists Blood first and Pele second. Figures
+are medians over pairs where both returned a drawing and both had a
+measurement for that column. The probe uses fixed font metrics. The SVG
+reader samples paths and estimates text bounds. A dash means no paired
+measurement. The old reader and the probe use different font metrics.
+Neither the pictures nor these measurements establish native page fit.
+
+[The script](beauty.py) averages bends, absolute turning in degrees and
+length divided by chord over the lines of one drawing. A bend is a run of
+turns in one direction exceeding two degrees after simplification to
+0.2 points. A straight line has no such bend. Length includes the distance
+across label gaps. Crossings count intersecting pairs with a proper crossing.
+Area uses thousands of square points. Aspect is width divided by height.
+Empty space excludes the union of recognized nodes and label bounds.
+Gap is the distance from a label box to its identified line. Offset is
+the distance of a parent from the midpoint of two same-rank children with
+areas within five percent. Edge ownership, curve sampling and endpoint
+matching limit these estimates. Missing SVG classes can hide geometry.
+
+Type | Pairs | Bends | Degrees | Stretch | Straight | Crossings | Area kpt² | W/H | Empty | Gap | Offset
+---|---|---|---|---|---|---|---|---|---|---|---
+architecture | 14 | 0.00/0.00 | 0.00/0.00 | 1.00/1.00 | 1.00/1.00 | 0.00/0.00 | 149.39/61.78 | 1.40/1.21 | 0.81/0.81 | - | -
+c4 | 10 | 2.40/0.30 | 145.42/44.84 | 1.21/1.02 | 0.17/0.75 | 0.00/1.00 | 896.65/604.87 | 0.76/2.40 | 0.75/0.73 | 22.94/4.05 | -
+class | 14 | 1.60/1.69 | 107.86/107.62 | 1.15/1.09 | 0.23/0.20 | 0.00/0.00 | 1118.81/683.64 | 1.17/1.09 | 0.64/0.60 | 8.60/0.00 | 0.00/94.44
+er | 15 | 1.86/2.19 | 112.60/172.10 | 1.12/1.22 | 0.26/0.12 | 0.50/0.00 | 800.81/688.46 | 1.04/1.02 | 0.66/0.66 | 6.96/0.00 | -
+flowchart | 14 | 1.55/1.14 | 107.33/86.39 | 1.10/1.06 | 0.37/0.45 | 0.00/0.00 | 708.91/524.30 | 1.12/1.29 | 0.85/0.81 | 6.80/0.00 | -
+git | 11 | 0.71/0.71 | 55.07/51.36 | 1.08/1.03 | 0.65/0.65 | 0.00/0.00 | 271.81/150.02 | 5.05/2.00 | 0.94/0.93 | - | -
+mindmap | 14 | 1.79/1.78 | 97.93/94.98 | 1.03/1.04 | 0.11/0.11 | 0.00/0.00 | 530.81/325.32 | 1.79/2.75 | 0.76/0.82 | - | 0.00/0.00
+requirement | 11 | 0.00/0.00 | 0.00/0.00 | 1.00/1.00 | 1.00/1.00 | 0.00/0.00 | 121.27/87.67 | 0.93/0.83 | 0.44/0.35 | 20.09/0.00 | -
+sequence | 15 | 0.00/0.00 | 0.00/0.00 | 1.00/1.00 | 1.00/1.00 | 0.00/0.00 | 709.66/345.98 | 1.50/1.56 | 0.90/0.85 | 8.80/7.50 | -
+state | 10 | 1.69/1.41 | 106.26/110.10 | 1.10/1.11 | 0.43/0.50 | 1.00/0.00 | 351.63/302.12 | 0.59/0.77 | 0.88/0.85 | 9.82/0.00 | -
+
+The area median is larger for Blood in every family. The biggest routing
+gap is in C4, where the median drawing has 17% straight connections
+against Pele's 75%. The ER drawings have less turning but more crossings.
+The zero median for Git crossings does not rule out individual regressions.
+
+### Coverage and limits
+
+The previous 150 cases now serve as development examples. The probe
+draws all 15 architecture and all 15 C4 examples and the 14 requirements
+Pele accepts. One C4 case has two shared paths and a small bend.
+The new family parsers cover the [specific forms in the README](README.md).
+The 33 headers do not establish complete support for any family. The
+additional syntaxes have local tests and no independent public sample here.
+
+The word comparison reads each source as a multiset of word tokens.
+It counts occurrences missing from the drawing, then checks which of
+those the reference also displays. Syntax, aliases, markup, automatic
+ticks and repeated labels can affect the counts. The test can miss
+text omitted by both renderers, changed punctuation or a word moved to
+another node. It cannot prove that no text ever disappears.
+On the 128 pairs that both renderers drew in the public trial, it found
+no missing source words shown by Pele. The word check reused saved output.
+I ran it at load 7.71, 10.15, 12.38 after fixing a Python 3.9 incompatibility.
+
+The second visual pass and development word check exposed a missing Git
+title, an inline mind map root, missing front matter titles and skipped
+XY categories. I fixed those and added room for wide glyphs in requirement
+values at `48d90c6`. The blind and held-out scores above predate that
+change. I did not repeat them.
+
+### Final source checks
+
+At `b857382` I corrected a class parser that used an array member's
+brackets as the class alias, and kept escaped markup literal in timeline
+labels. I ran the following checks once on that source through mac-slot
+with 4 GB and a 300 second limit. Load at entry was 8.36, 9.56, 11.63 on
+an Apple M4 Pro.
+
+* `../../bloodw check` and `../../bloodw lint` passed. The 76 tests in
+  `../../bloodw test -k diagram.` passed, two from cache.
+  `geometry_tests.py` and the eight examples passed.
+* I built `probe.main` with `../../bloodw build probe.main --release -o .run/native`.
+  I ran it on the work, real and trial files from `cases.py`. I used the saved
+  Pele output from `bun oracle.mjs` and ran `judge.py work real trial`.
+  Blood drew 715 of 720 work examples and 57 of 60 repository examples.
+  All 772 drawn examples passed the geometry checks. Eight fell back to
+  source. The separate previous trial gave 144 drawn and 137 clean.
+* `python3 -B words.py work real trial` still flagged six of the 780 and
+  five of the previous 150. They include calendar ticks, markup and
+  type names. Full text parity remains open.
+* The release probe took 0.076250 ms for the 50-node chain and 0.848167 ms
+  for 500. The 500-node cycle took 1.094250 ms. The 5,000-node chain hit
+  the statement limit at line 4097 in 0.190625 ms. Each figure is the
+  median of 31 warm runs on the flowcharts in `cases.py` and `stress.py`.
+* `python3 -B edits.py .run/native` widened one label by one to five
+  letters in each of 200 generated trees. The median movement of the
+  other centers was 5.04 points, measured as the median of each tree's
+  median. The 90th percentile was 28.80 points, with a maximum of 48.
+  Only 129 of 200 edited charts fit within 700 points. All four
+  directions were explicit.
+* I ran `.run/native --fuzz` once on the work files, trial files 0 through
+  44, radar and treemap. With seed 2519 it handled 300,000 inputs without
+  a crash, accepted 88,515 and took at most 1.461 ms per input.
+* I built the PDF reader with the command in `pkg/page/NUMBERS.md`.
+  At load 7.48, 9.24, 11.44, `app/alone build app.main --release` and
+  `tools/proofs APP window viewer output run` passed on the same source.
+
+### Failures during development
+
+The first direction retry made two class examples and one C4 example
+unroutable. I limited it to alternatives that fit the page. Colliding
+service positions moved a target above its input. Reserving the whole
+split before assigning the next rank fixed the example. The first
+architecture sheet used the reserved word service as an ID. I changed
+the ID to api. One package test caught a wrong error line after info.
+I fixed the line number. I also fixed a shadowed name reported by lint.
+The system Python lacks Counter.total. The word check now sums counts.
+
 ## Shared routing trial, December 26
 
 **The replacement target remains open.** Blood drew 26 fewer examples
