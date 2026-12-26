@@ -8,9 +8,9 @@ namespace app
 @derive(Copy)
 struct Driver { x: f32 = 0.0, y: f32 = 0.0 }
 
-fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>) -> u8 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, std.sys.Stdio } {
+fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Workers) -> u8 needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs, std.sys.Stdio } {
     let at = Driver {}
-    settle(id, mut papers, jobs, news)
+    settle(id, mut papers, jobs, news, io)
     for line in steps.lines() {
         if line.trim() == "" { continue }
         let (what, rest) = cut(line.trim(), ' ')
@@ -21,7 +21,7 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             std.sys.Stdio.eprintln("FAILED ${line}")
             return 1
         }
-        settle(id, mut papers, jobs, news)
+        settle(id, mut papers, jobs, news, io)
         if what == "say" || what == "state" {
             let d = std.hot.box_take<Desk>(id)
             d.say_state(papers)
@@ -32,12 +32,12 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
 }
 
 /// Rounds until nothing has come for a while and no document is awaited, for 5 seconds at most.
-fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>) needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs } {
+fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Workers) needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs } {
     let quiet: u64 = 0
     let end = ui.WindowHost.now_ns() + 5_000_000_000
     let rounds: u64 = 12
     while quiet < rounds && ui.WindowHost.now_ns() < end {
-        let wait = round(id, mut papers, jobs, news, 0)
+        let wait = round(id, mut papers, jobs, news, io, 0)
         Mac.pump(0.01)
         let d = std.hot.box_take<Desk>(id)
         if d.office.testing { rounds = 2 }
@@ -111,13 +111,13 @@ fn event(kind: u32, mods: u32, x: f32, y: f32) -> ui.engine.HostEvent {
 /// Where a word stands on the screen, by asking the page like the mouse does.
 fn Pane.place_of(mut p: Pane, papers: Vec<Paper>, word: str) -> Option<(f32, f32)> needs { page.Shaper } {
     let i = paper_of(papers, p.id) ?? { return .None }
-    let now = papers[i].doc.text()
+    let now = papers[i].content()
     let y: f32 = 3.0
     while y < p.room() {
         let x: f32 = p.theme.side
         while x < p.w {
             let there = !(p.page.under(x, y) is .Nothing)
-            if there && p.page.piece_at(x, y, .Word) is .Some(r) { if p.page.plain(papers[i].tree, now, r.0, r.1) == word { return .Some((x + 8.0, y + 4.0 + p.down())) } }
+            if there && p.page.piece_at(x, y, .Word) is .Some(r) { if p.page.plain(papers[i].syntax(), now, r.0, r.1) == word { return .Some((x + 8.0, y + 4.0 + p.down())) } }
             x += 4.0
         }
         y += 4.0
@@ -134,6 +134,6 @@ fn Desk.say_state(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Stdio } {
         std.sys.Stdio.eprintln("dark ${d.office.dark} words [${p.words.0}] place ${r.0} ${r.1} size ${p.w} ${p.h}")
     }
     let chosen = ""
-    if d.panes[k].ready { if d.panes[k].page.chosen() is .Some(r) { if paper_of(papers, d.panes[k].id) is .Some(i) { chosen = d.panes[k].page.plain(papers[i].tree, papers[i].doc.text(), r.0, r.1) } } }
+    if d.panes[k].ready { if d.panes[k].page.chosen() is .Some(r) { if paper_of(papers, d.panes[k].id) is .Some(i) { chosen = d.panes[k].page.plain(papers[i].syntax(), papers[i].content(), r.0, r.1) } } }
     std.sys.Stdio.eprintln("windows ${d.panes.len()} file ${name_of(d.panes[k].path)} ready ${d.panes[k].ready} offset ${d.panes[k].page.offset()} chosen [${chosen}] copied [${d.office.copied}] hover [${d.panes[k].hover}] find [${d.panes[k].find.query}] matches ${d.panes[k].page.matches.len()} toast [${d.panes[k].toast}]")
 }

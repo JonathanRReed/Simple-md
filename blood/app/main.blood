@@ -52,31 +52,37 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             // Finder may add arguments of its own, like -psn_0_123.
             for a in args { if !a.starts_with("-") { files.push(joined(here, a)) } }
         }
-        provide { Mac, Bell, store.Native, store.Mac, std.tasks.PoolTasks } { return run(files, steps, window) }
+        provide { Mac, ui.MacTextHost, Bell, store.Native, store.Mac, std.tasks.PoolTasks } { return run(files, steps, window) }
     }
 }
 
 /// The app from its first window to its last.
-fn run(files: [str], steps: Option<str>, window: bool) -> u8 needs { ui.WindowHost, Mac, Bell, mactext.Native, ChartInk, mactext.Pixels, page.Shaper, store.Disk, store.Native, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+fn run(files: [str], steps: Option<str>, window: bool) -> u8 needs { ui.WindowHost, ui.MacTextHost, Mac, Bell, mactext.Native, ChartInk, mactext.Pixels, page.Shaper, store.Disk, store.Native, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     mactext.Native.connect()
     Mac.start(if window { 1 } else if steps is .Some(_) { 2 } else { 0 })
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
     let news: std.sync.Channel<News> = std.sync.Channel.new(0)
     let code: u8 = 0
+    let io = session.Workers.new()
+    let guard = std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_EDIT_ONLY") ?? ""
     scope {
+        let journal = fork { try io.drain() }
+        let saver = fork { io.save_files() }
         let one = fork { work(jobs, news) }
         let two = fork { work(jobs, news) }
         let settings = read_settings()
         let d = new_desk(settings, !window && steps is .Some(_))
         d.office.testing = window
+        if guard.starts_with("/") && guard != "/" { d.office.guard = guard }
         for f in files { d.open_file(f, 0, jobs) }
+        if d.office.guard != "" { d.reopen_draft() }
         if d.panes.is_empty() { let _ = d.open_window(0) }
         let papers = Vec.new_linear<Paper>()
         let id = std.hot.box_new<Desk>(move d)
-        if steps is .Some(s) { code = drive(s, id, mut papers, jobs, news) } else {
+        if steps is .Some(s) { code = drive(s, id, mut papers, jobs, news, io) } else {
             let wait: u64 = 0
             loop {
-                wait = round(id, mut papers, jobs, news, wait)
+                wait = round(id, mut papers, jobs, news, io, wait)
                 if is_over(id) { break }
             }
         }
@@ -84,10 +90,14 @@ fn run(files: [str], steps: Option<str>, window: bool) -> u8 needs { ui.WindowHo
         for p in mut end.panes { p.closing = true }
         end.sweep(mut papers)
         Vec.drain_with(move papers) { move p => p.close() }
+        io.finish()
+        std.tasks.Task.join_ok(move saver)
+        if std.tasks.Task.join_ok(move journal) is .Err(_) { code = 1 }
         std.sync.Channel.close(jobs)
         std.tasks.Task.join_ok(move one)
         std.tasks.Task.join_ok(move two)
     }
+    if (try io.close()) is .Err(_) { code = 1 }
     std.sync.Channel.release(move jobs)
     std.sync.Channel.close(news)
     std.sync.Channel.close_drain(move news) { move n => n.close() }

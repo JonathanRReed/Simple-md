@@ -1,0 +1,61 @@
+#!/bin/sh
+# Editor events use the inactive Metal window and a private pasteboard.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$here/../../build"
+tmp=$(mktemp -d "$here/../../build/editor.XXXXXX")
+tmp=$(cd "$tmp" && pwd -P)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/settings" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
+printf 'note' > "$tmp/one.md"
+cat > "$tmp/steps" <<STEPS
+open $tmp/one.md
+cmd e
+editor-value note
+stroke 0 a
+editor-value anote
+mark に
+mark 日本
+commit 日本
+editor-value a日本note
+cmd z
+editor-value note
+menu 55
+editor-value a日本note
+cmd s
+state
+cmd e
+menu 51
+editor-value a日本note
+key 63235 0
+stroke 7 x
+editor-value a日本nxote
+panel $tmp/two.md
+menu 53
+state
+close
+STEPS
+perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps"
+test "$(cat "$tmp/one.md")" = 'a日本note'
+test "$(cat "$tmp/two.md")" = 'a日本nxote'
+echo "Editor window passed"
+test -z "$(find "$tmp/.drafts" -name '*.smd' -print)"
+cat > "$tmp/steps" <<STEPS
+cmd n
+stroke 0 a
+stroke 7 x
+editor-value ax
+close
+STEPS
+perl -e 'alarm 6; exec @ARGV' "$1" --window-drive "$tmp/steps"
+test "$(find "$tmp/.drafts" -name '*.smd' | wc -l)" -eq 1
+cat > "$tmp/steps" <<STEPS
+editor-value ax
+panel $tmp/new.md
+menu 53
+close
+STEPS
+perl -e 'alarm 6; exec @ARGV' "$1" --window-drive "$tmp/steps"
+test "$(cat "$tmp/new.md")" = 'ax'
+test -z "$(find "$tmp/.drafts" -name '*.smd' -print)"
+echo "Untitled recovery passed"

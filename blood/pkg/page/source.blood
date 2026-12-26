@@ -1,0 +1,141 @@
+namespace page
+
+/// A visual row owns no text. Its paragraph stays alive until the next layout.
+@derive(Copy)
+pub struct SourceRow {
+    pub id: u32
+    pub line: u32
+    pub number: u64
+    pub origin: u64
+    pub from: u64
+    pub to: u64
+    pub x: f32
+    pub y: f32
+}
+
+pub struct Source {
+    pub rows: Vec<SourceRow> = []
+    priv ids: Vec<u32> = []
+    pub top: u64 = 0
+    pub pitch: f32 = 23.0
+    pub height: f32 = 0.0
+    pub numbers: bool = false
+    pub wrap: bool = true
+    pub horizontal: f32 = 0.0
+}
+
+pub fn Source.clear(mut s: Source) needs { Shaper } {
+    for id in s.ids { Shaper.drop(id) }
+    s.ids.clear()
+    s.rows.clear()
+}
+
+pub fn SourceRow.caret(r: SourceRow, at: u64) -> f32 needs { Shaper } {
+    if r.id == 0 { return r.x }
+    r.x + Shaper.caret(r.id, r.line, (std.num.clamp(at, r.from, r.to) - r.origin).to_u32())
+}
+
+pub fn SourceRow.hit(r: SourceRow, x: f32) -> u64 needs { Shaper } {
+    if r.id == 0 { return r.from }
+    std.num.clamp(r.origin + Shaper.at(r.id, r.line, x - r.x).to_u64(), r.from, r.to)
+}
+
+pub fn Source.row(s: Source, at: u64) -> Option<u64> {
+    for i in 0..s.rows.len() {
+        if at < s.rows[i].from || at > s.rows[i].to { continue }
+        if i + 1 < s.rows.len() && s.rows[i+1].from == at { continue }
+        return .Some(i)
+    }
+    .None
+}
+
+pub fn Source.hit(s: Source, x: f32, y: f32) -> u64 needs { Shaper } {
+    if s.rows.is_empty() { return 0 }
+    for r in s.rows { if y < r.y + s.pitch { return r.hit(x) } }
+    s.rows[s.rows.len()-1].hit(x)
+}
+
+priv fn source_color(t: Theme, kind: u32) -> u32 {
+    match kind {
+        markdown.CODE_TEXT | markdown.MATH_TEXT | markdown.INFO => t.string_ink
+        markdown.TARGET | markdown.LABEL | markdown.TASK_BOX => t.link
+        markdown.TEXT | markdown.PLAIN_CELL | markdown.SPACE => t.ink
+        _ => t.muted
+    }
+}
+
+priv fn source_runs(tree: markdown.Tree, t: Theme, span: text.Span, font: u32) -> Vec<Run> {
+    let runs: Vec<Run> = []
+    let end = span.from
+    tree.tokens(span.from, span.to) { token =>
+        if token.to > end && token.kind < 128 {
+            end = std.num.min(token.to, span.to)
+            let rgba = solid(source_color(t, token.kind), 255)
+            runs.push(Run { to: (end - span.from).to_u32(), font, rgba })
+        }
+    }
+    if end < span.to { runs.push(Run { to: (span.to - span.from).to_u32(), font, rgba: solid(t.ink, 255) }) }
+    move runs
+}
+
+/// Keep one preceding logical line for vertical motion. Scroll positions are
+/// source offsets, including when the top row starts inside a wrapped line.
+pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: Theme, width: f32, height: f32,
+    head: u64, reveal: bool) needs { Shaper } {
+    s.clear()
+    s.height = height
+    s.pitch = t.code_line + 2.0
+    let font = Shaper.font("mono", t.code_size + 1.0, 400, CODE_FONT)
+    let left: f32 = if s.numbers { 78.0 } else { 28.0 }
+    let room = if s.wrap { std.num.max(width - left - 22.0, 40.0) } else { 1_000_000.0 }
+    let capacity = std.num.max(1u64, (std.num.max(0.0, height - 12.0) / s.pitch).to_u64())
+    let at = c.point_at(s.top).line
+    let line = at.saturating_sub(1)
+    let start = 0u64
+    while line < c.line_count() {
+        let span = c.line_span(line)
+        let raw = c.bytes(span.from, span.to)
+        let lines: Vec<Line> = []
+        let runs = source_runs(tree, t, span, font.id)
+        let id = if raw.is_empty() { 0u32 } else {
+            Shaper.shape(raw, runs, room, font.zero * 4.0, if s.wrap { 0 } else { KEEP_LINES }, mut lines)
+        }
+        if id != 0 { s.ids.push(id) }
+        if lines.is_empty() { lines.push(Line {}) }
+        for i in 0..lines.len() {
+            let a = span.from + lines[i].from.to_u64()
+            if line == at && a <= s.top { start = s.rows.len() }
+            s.rows.push(SourceRow { id, line: i.to_u32(), number: line, origin: span.from, from: a,
+                to: span.from + lines[i].to.to_u64(), x: left + lines[i].x, y: 0.0 })
+        }
+        if line >= at && s.rows.len() > start + capacity + 1 { break }
+        line += 1
+    }
+    if reveal {
+        if s.row(head) is .Some(i) {
+            if i < start { start = i }
+            if i >= start + capacity { start = i + 1 - capacity }
+            if !s.wrap {
+                let x = s.rows[i].caret(head)
+                s.horizontal = std.num.max(0.0, std.num.clamp(s.horizontal, x - width + 18.0, x - left))
+            }
+        } else {
+            s.top = head
+            return s.layout(tree, c, t, width, height, head, false)
+        }
+    }
+    if s.wrap { s.horizontal = 0.0 }
+    if !s.rows.is_empty() { s.top = s.rows[start].from }
+    for i in 0..s.rows.len() {
+        s.rows[i].y = 8.0 + (i.to_f32() - start.to_f32()) * s.pitch
+        s.rows[i].x -= s.horizontal
+    }
+}
+
+pub fn Source.scroll(mut s: Source, by: i32) {
+    if s.rows.is_empty() { return }
+    let first = s.row(s.top) ?? 0
+    let i = std.num.clamp(first.to_i32() + by, 0, s.rows.len().to_i32()-1)
+    s.top = s.rows[i.to_u64()].from
+}
+pub fn Source.new() -> Source { Source {} }

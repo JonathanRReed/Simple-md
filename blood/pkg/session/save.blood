@@ -113,6 +113,7 @@ pub fn Workers.save_files(w: Workers) needs { store.Disk } {
 }
 
 pub fn Workers.finish(w: Workers) {
+    std.sync.Channel.close(w.first)
     std.sync.Channel.close(w.jobs)
     std.sync.Channel.close(w.records)
 }

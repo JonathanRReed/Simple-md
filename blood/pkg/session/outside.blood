@@ -48,6 +48,7 @@ fn inspect(move job: Write) -> Sample needs { store.Disk } {
 
 fn compare_disk(shot: text.Snapshot, base: store.File) -> Comparison needs { store.Disk } fails { store.Problem } {
     let file = store.open(base.path)?
+    if file.resolved != base.resolved || file.id.links != base.id.links { fail .ReadOnly }
     if file.bytes == base.bytes { return Comparison { file: move file } }
     if file.bytes.contains(0) { fail .Encoding }
     let disk = std.text.from_utf8(file.bytes) catch { _ => fail .Encoding }
@@ -107,5 +108,26 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     s.incoming = .None
     s.failure = .None
     queued(mut s, w, now)
+    move update
+}
+
+/// The user's choice always refers to the bytes actually offered. store.save
+/// compares that baseline again before replacing anything.
+pub fn Session.choose(mut s: Session, disk: bool, now: u64) -> Option<Update> fails { store.Problem } {
+    if s.checking || s.started is .Some(_) { fail .Busy }
+    let .Some(f) = s.incoming else { fail .Sequence }
+    let update: Option<Update> = .None
+    if disk {
+        if f.bytes.contains(0) { fail .Encoding }
+        let raw = std.text.from_utf8(f.bytes) catch { _ => fail .Encoding }
+        let bom = raw.starts_with("﻿")
+        let offset: u64 = if bom { 3 } else { 0 }
+        let change = text.Change { from: 0, to: s.text().len(), text: raw[offset..raw.len()].clone() }
+        let action = Action.Edit { changes: [move change], kind: .Other, after: .Some(text.Selection {}) }
+        update = apply_file(mut s, move action, now, .Some(bom)) catch { _ => fail .Encoding }
+        s.doc.mark_saved(s.doc.state())
+    } else { s.doc.mark_saved(std.u64.MAX) }
+    s.failure = .None
+    s.base = std.mem.replace(mut s.incoming, .None)
     move update
 }

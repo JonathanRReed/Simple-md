@@ -441,7 +441,20 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         if (!testBoard || NSApp.active) return 0;
         NSView *v = w.contentView.subviews.lastObject;
         NSString *step = text_of(a, n), *value = text_of(b, m);
-        if ([step isEqual:@"cmd"]) {
+        if ([step isEqual:@"stroke"]) {
+            NSArray *parts = [value componentsSeparatedByString:@" "];
+            if (parts.count != 2) return 0;
+            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
+                characters:parts[1] charactersIgnoringModifiers:parts[1] isARepeat:NO keyCode:[parts[0] intValue]];
+            [NSApp postEvent:e atStart:NO];
+        } else if ([step isEqual:@"commit"]) {
+            [(id<NSTextInputClient>)v insertText:value replacementRange:NSMakeRange(NSNotFound,0)];
+        } else if ([step isEqual:@"mark"]) {
+            [(id<NSTextInputClient>)v setMarkedText:value selectedRange:NSMakeRange(value.length,0) replacementRange:NSMakeRange(NSNotFound,0)];
+        } else if ([step isEqual:@"editor-value"]) {
+            return [[v accessibilityValue] isEqual:value];
+        } else if ([step isEqual:@"cmd"]) {
             NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | ([value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : 0)
                 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
                 characters:value charactersIgnoringModifiers:value isARepeat:NO keyCode:0];
@@ -492,5 +505,36 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
                 (unsigned long)w.tabbedWindows.count, w.visible);
         } else return 0;
         return 1;
+    }
+}
+
+// Save As always asks store.create for an unused name. The guard compares
+// physical parents, so a directory symlink cannot take a write outside.
+uint32_t sm_allowed(const uint8_t *root, size_t n, const uint8_t *path, size_t m) {
+    @autoreleasepool {
+        NSString *base = text_of(root,n), *name = text_of(path,m);
+        if (!base.isAbsolutePath || !name.isAbsolutePath || [base isEqual:@"/"]) return 0;
+        char a[PATH_MAX], b[PATH_MAX];
+        if (!realpath(base.fileSystemRepresentation,a) ||
+            !realpath(name.stringByDeletingLastPathComponent.fileSystemRepresentation,b)) return 0;
+        if (!strcmp(a,"/") || (strcmp(a,b) && (strncmp(a,b,strlen(a)) || b[strlen(a)] != '/'))) return 0;
+        return ![name.lastPathComponent isEqual:@"."] && ![name.lastPathComponent isEqual:@".."];
+    }
+}
+
+uint64_t sm_save_panel(const uint8_t *root, size_t n, uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        NSString *path = nil;
+        if (testBoard) { path = panelPath; panelPath = nil; }
+        else {
+            NSSavePanel *panel = NSSavePanel.savePanel;
+            panel.directoryURL = [NSURL fileURLWithPath:text_of(root,n) isDirectory:YES];
+            panel.nameFieldStringValue = @"Untitled.md";
+            if ([panel runModal] == NSModalResponseOK) path = panel.URL.path;
+        }
+        NSData *data = [path dataUsingEncoding:NSUTF8StringEncoding];
+        if (!data.length || data.length > cap) return 0;
+        memcpy(out,data.bytes,data.length);
+        return data.length;
     }
 }

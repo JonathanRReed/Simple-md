@@ -1,0 +1,240 @@
+namespace app
+
+fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page.Shaper } {
+    p.page.edited(s.tree(), s.text(), u.delta, u.changes)
+    p.page.matches.clear()
+    p.page.picked = .None
+    p.editor.reveal = true
+    p.editor.column = .None
+    p.dirty = true
+}
+
+/// Mirror replacements backwards, so all UTF-16 ranges refer to the same snapshot.
+fn Pane.changed(mut p: Pane, s: session.Session, old: text.Content, u: session.Update)
+    needs { page.Shaper, ui.MacTextHost } {
+    p.updated(s, u)
+    let id = p.editor.client
+    if id == 0 { return }
+    let c = ui.MacClient.take(id)
+    let sel = client_range(s.text(), s.place.selection)
+    let n = u.delta.len()
+    while n > 0 {
+        n -= 1
+        let part = u.delta.splice(n)
+        let range = client_range(old, text.Selection { anchor: part.at, head: part.at + part.gone })
+        let value = source_string(s.text(), part.now, part.now + part.added)
+        assert c.external(range, value, sel, 0)
+    }
+    ui.MacClient.put(id, move c)
+    let _ = ui.MacTextHost.notify(p.host, 3)
+}
+
+fn Pane.commit(mut p: Pane, mut s: session.Session, value: str, kind: text.Kind, now: u64)
+    needs { ui.MacTextHost, ui.WindowHost, page.Shaper } {
+    let old = s.snapshot()
+    defer old.close()
+    let update = s.insert(value, kind, now) catch { e => { p.tell("Could not edit: $e"); return } }
+    if update is .Some(u) { p.changed(s, old.text(), u) }
+}
+
+fn Pane.select(mut p: Pane, mut s: session.Session, at: u64, extend: bool) needs { ui.MacTextHost } {
+    s.end_step()
+    s.place.selection = text.Selection { head: at, anchor: if extend { s.place.selection.anchor } else { at } }
+    let c = ui.MacClient.take(p.editor.client)
+    c.selection = client_range(s.text(), s.place.selection)
+    ui.MacClient.put(p.editor.client, move c)
+    let _ = ui.MacTextHost.notify(p.host, 2)
+    p.editor.reveal = true
+    p.dirty = true
+}
+
+fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i32, now: u64)
+    needs { ui.WindowHost, ui.MacTextHost, Mac, page.Shaper } {
+    if p.editor.marked.at != ui.MAC_NONE { return }
+    let sel = s.place.selection
+    let a = std.num.min(sel.anchor, sel.head)
+    let b = std.num.max(sel.anchor, sel.head)
+    match tag {
+        UNDO | REDO => {
+            let old = s.snapshot()
+            defer old.close()
+            let update = s.apply(if tag == UNDO { .Undo } else { .Redo }, now) catch { e => { p.tell("Could not restore the edit: $e"); return } }
+            if update is .Some(u) {
+                p.editor.source.top = s.place.top
+                p.changed(s, old.text(), u)
+            }
+        }
+        ALL => { s.place.selection.anchor = 0; p.select(mut s, s.text().len(), true) }
+        CUT | COPY | COPY_SOURCE => {
+            if a == b && tag != COPY_SOURCE { return }
+            let value = if a == b { source_string(s.text(), 0, s.text().len()) } else { source_string(s.text(), a, b) }
+            p.put_away(mut o, value)
+            if tag == CUT { p.commit(mut s, "", .Other, now) }
+        }
+        PASTE => {
+            let value = o.copied.clone()
+            if !o.testing && !o.headless {
+                let empty: Vec<u8> = []
+                let buf = empty.items.slice_mut(0, 0)
+                let n = ui.WindowHost.clipboard_read(p.host, mut buf)
+                if n == 0 { return }
+                let data = Vec.filled<u8>(n, 0)
+                let out = data.items.slice_mut(0, n)
+                if ui.WindowHost.clipboard_read(p.host, mut out) != n { return }
+                value = std.text.from_utf8_lossy(out)
+            }
+            if value != "" { p.commit(mut s, value, .Other, now) }
+        }
+        LINE_NUMBERS => p.editor.source.numbers = !p.editor.source.numbers
+        WRAP => p.editor.source.wrap = !p.editor.source.wrap
+        _ => return
+    }
+    p.dirty = true
+}
+
+priv fn adjacent(c: text.Content, at: u64, right: bool, word: bool) -> u64 {
+    let line = c.point_at(at).line
+    if !right && line > 0 && at == c.line_start(line) { line -= 1 }
+    let a = c.line_start(line)
+    let b = if line + 1 < c.line_count() { c.line_start(line + 1) } else { c.len() }
+    let raw = c.bytes(a, b)
+    a + ui.edit_step(raw, 0, raw.len(), at - a, right, if word { .Word } else { .Grapheme })
+}
+
+fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now: u64)
+    needs { ui.MacTextHost, ui.WindowHost, page.Shaper } {
+    let sel = s.place.selection
+    let head = sel.head
+    let cmd = mods & 1 != 0
+    let shift = mods & 2 != 0
+    let alt = mods & 4 != 0
+    let line = s.text().point_at(head).line
+    let span = s.text().line_span(line)
+    let at = head
+    let del = key == 127 || key == 0xF728
+    let row = p.editor.source.row(head)
+    if key != 0xF700 && key != 0xF701 { p.editor.column = .None }
+    if del && sel.anchor != head { p.commit(mut s, "", .Deleting, now); return }
+    if key == 13 || key == 9 || key == 32 {
+        p.commit(mut s, if key == 13 { "\n" } else if key == 9 { "\t" } else { " " }, .Typing, now)
+        return
+    }
+    if key == 0xF702 || key == 0xF703 || del {
+        let right = key == 0xF703 || key == 0xF728
+        if !shift && !alt && !cmd && sel.head != sel.anchor {
+            at = if right { std.num.max(sel.head,sel.anchor) } else { std.num.min(sel.head,sel.anchor) }
+        } else if cmd && row is .Some(_) {
+            let i = row ?? 0
+            at = if right { p.editor.source.rows[i].to } else { p.editor.source.rows[i].from }
+        } else { at = adjacent(s.text(), head, right, alt) }
+    } else if key == 0xF729 || key == 0xF72B {
+        at = span.to
+        if key == 0xF729 {
+            at = span.from
+            let raw = s.text().bytes(span.from, span.to)
+            for b in raw { if b != 32 && b != 9 { break }; at += 1 }
+            if at == head { at = span.from }
+        }
+    } else if key == 0xF700 || key == 0xF701 || key == 0xF72C || key == 0xF72D {
+        let down = key == 0xF701 || key == 0xF72D
+        if cmd { at = if down { s.text().len() } else { 0 } }
+        else if alt { at = if down { span.to } else { span.from } }
+        else if row is .Some(i) {
+            let r = p.editor.source.rows[i]
+            let x = p.editor.column ?? r.caret(head)
+            p.editor.column = .Some(x)
+            let step = if key >= 0xF72C { std.num.max(1u64, (p.room() / p.editor.source.pitch).to_u64()-1) } else { 1u64 }
+            let target = if down { i + step } else { i.saturating_sub(step) }
+            at = p.editor.source.rows[std.num.min(target, p.editor.source.rows.len()-1)].hit(x)
+        }
+    } else { return }
+    if del {
+        if at != head {
+            s.place.selection = text.Selection { anchor: head, head: at }
+            p.commit(mut s, "", .Deleting, now)
+        }
+    } else { p.select(mut s, at, shift) }
+}
+
+fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
+    needs { ui.WindowHost, ui.MacTextHost, Mac, page.Shaper } {
+    let id = p.editor.client
+    let c = ui.MacClient.take(id)
+    let provisional = if c.mark.at == ui.MAC_NONE { "" } else { ui.mac_slice(c.host, c.mark) }
+    let activity = !c.pending.is_empty() || c.mark != p.editor.marked || provisional != p.editor.preedit
+    p.editor.preedit = provisional
+    p.editor.marked = c.mark
+    let pending = std.mem.take(mut c.pending)
+    let failed = false
+    for change in pending {
+        if failed || change.refused {
+            p.editor.recovery.push(change.value.clone())
+            continue
+        }
+        let a = s.text().from_utf16(change.range.at)
+        let b = s.text().from_utf16(change.range.at + change.range.len)
+        if client_range(s.text(), text.Selection { anchor: a, head: b }) != change.range {
+            failed = true
+            p.editor.recovery.push(change.value.clone())
+            continue
+        }
+        let edit = text.Change { from: a, to: b, text: change.value.clone() }
+        let action = session.Action.Edit { changes: [move edit], kind: if a == b { .Typing } else { .Other },
+            after: .Some(text.Selection.caret(a + change.value.len())) }
+        let update = s.apply(move action, now) catch { e => {
+            p.tell("Input refused: $e")
+            failed = true
+            p.editor.recovery.push(change.value.clone())
+            continue
+        } }
+        if update is .Some(u) { p.updated(s, u) }
+    }
+    if c.mark.at == ui.MAC_NONE && c.selection != client_range(s.text(), s.place.selection) {
+        s.place.selection = text.Selection { anchor: s.text().from_utf16(c.selection.at), head: s.text().from_utf16(c.selection.at+c.selection.len) }
+        s.end_step()
+        activity = true
+    }
+    ui.MacClient.put(id, move c)
+    if !p.editor.recovery.is_empty() { p.tell("Input retained. Press Command-Shift-V to insert it.") }
+    let events = std.mem.take(mut p.editor.input)
+    if p.editor.marked.at == ui.MAC_NONE {
+        for ev in events {
+            let x = ev.a.to_f32()/16.0
+            let y = ev.b.to_f32()/16.0
+            if ev.kind == 6 {
+                p.editor.scroll -= y
+                let n = (p.editor.scroll / p.editor.source.pitch).to_i32()
+                p.editor.scroll -= n.to_f32() * p.editor.source.pitch
+                p.editor.source.scroll(n)
+                p.editor.reveal = false
+                p.dirty = true
+            } else if ev.kind == 4 || (ev.kind == 3 && p.editor.drag) {
+                let at = p.editor.source.hit(x, y - p.down())
+                p.select(mut s, at, ev.kind == 3 || ev.mods & 2 != 0)
+                p.editor.drag = true
+                p.editor.column = .None
+                activity = true
+            } else if ev.kind == 5 { p.editor.drag = false }
+            else if ev.kind == 7 {
+                if ev.a == 118 && ev.mods & 3 == 3 && !p.editor.recovery.is_empty() {
+                    let value = p.editor.recovery[0].clone()
+                    p.editor.recovery.drop_front(1)
+                    p.commit(mut s, value, .Other, now)
+                } else { p.press_key(mut s, ev.a, ev.mods, now) }
+                activity = true
+            } else if ev.kind == 8 && ev.b >= 32 && ev.b != 127 {
+                let value = ""
+                value.push_char(std.text.Char(ev.b.to_u32()))
+                p.commit(mut s, value, .Typing, now)
+                activity = true
+            }
+        }
+    }
+    if activity {
+        p.editor.visible = true
+        p.editor.reveal = true
+        p.editor.blink = now + 750
+        p.dirty = true
+    }
+    let _ = o
+}

@@ -211,3 +211,5 @@ pub fn Session.insert(mut s: Session, value: str, kind: text.Kind, now: u64) -> 
     let after = text.Selection.caret(from + data.len())
     s.apply(.Edit { changes: [text.Change { from, to, text: move data }], kind, after: .Some(after) }, now)?
 }
+
+pub fn Session.snapshot(mut s: Session) -> text.Snapshot { s.doc.snapshot() }

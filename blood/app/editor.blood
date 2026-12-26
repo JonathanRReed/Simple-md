@@ -1,0 +1,242 @@
+namespace app
+
+struct Editor {
+    active: bool = false
+    draft: str = ""
+    client: u64 = 0
+    source: page.Source = page.Source.new()
+    input: Vec<ui.engine.HostEvent> = []
+    commands: Vec<i32> = []
+    at: Option<u64> = .None
+    status: str = ""
+    drag: bool = false
+    column: Option<f32> = .None
+    reveal: bool = true
+    preedit: str = ""
+    marked: ui.MacRange = ui.MacRange {}
+    recovery: Vec<str> = []
+    blink: u64 = 0
+    visible: bool = true
+    scroll: f32 = 0.0
+    closing: bool = false
+    last: text.Selection = text.Selection {}
+}
+
+fn source_string(c: text.Content, a: u64, b: u64) -> str { std.text.from_utf8_lossy(c.bytes(a, b)) }
+
+fn client_range(c: text.Content, sel: text.Selection) -> ui.MacRange {
+    let start = c.utf16_at(std.num.min(sel.anchor, sel.head))
+    ui.MacRange { at: start, len: c.utf16_at(std.num.max(sel.anchor, sel.head)) - start }
+}
+
+fn Pane.begin_edit(mut p: Pane, guard: str, mut papers: Vec<Paper>, io: session.Workers)
+    needs { ui.WindowHost, Mac, store.Disk, page.Shaper } fails { store.Problem } {
+    if !io.available() { p.tell("Another document is being edited."); p.editor.commands.clear(); return }
+    if p.part || (!p.path.is_empty() && !p.ready) { fail .Busy }
+    let base: Option<store.File> = .None
+    if !p.path.is_empty() {
+        if Mac.allowed(guard, p.path) == 0 { fail .ReadOnly }
+        let f = store.open(p.path)?
+        if Mac.allowed(guard, f.resolved) == 0 || f.id.links != 1 { fail .ReadOnly }
+        if p.identity != .Some(f.id.clone()) { fail .Busy }
+        base = .Some(move f)
+    }
+    let s = if p.editor.draft != "" {
+        let draft = store.recover(p.editor.draft)?
+        session.resume("$guard/.drafts", move draft, io)?
+    } else { session.open("$guard/.drafts", move base, p.path != "", io)? }
+    let old = paper_of(papers, p.id)
+    if old is .Some(i) {
+        papers.swap(i, papers.len()-1)
+        if move (try papers.pop_linear()) is .Ok(item) { item.close() }
+    }
+    let empty = text.Document.open([], text.Options {}) catch { _ => { s.close(); fail .Io } }
+    let blank = markdown.parse("", markdown.Options.github())
+    let paper = Paper { id: p.id, doc: move empty, tree: move blank }
+    paper.writing.push_linear(move s)
+    papers.push_linear(move paper)
+    p.editor.active = true
+    p.turn += 1
+    if !p.ready {
+        let i = papers.len()-1
+        let read = page.read_document(papers[i].syntax(), papers[i].content(), p.theme.measures(p.column()))
+        p.show(papers[i], move read, .None, false)
+    }
+}
+
+fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacTextHost, page.Shaper, ui.WindowHost } {
+    if edit && p.editor.client == 0 {
+        p.close_find()
+        p.outline.open = false
+        p.glide = .None
+        let id = ui.MacClient.open(p.host, source_string(s.text(), 0, s.text().len()))
+        if id == 0 { p.tell("Could not start text input."); return }
+        p.editor.client = id
+        p.editor.visible = true
+        p.editor.blink = ui.WindowHost.now_ns() / 1_000_000 + 750
+        let (top, _) = p.page.reading()
+        p.editor.source.top = top
+        if p.page.picked is .Some(sel) { s.place.selection = text.Selection { anchor: sel.0, head: sel.1 } }
+        if p.editor.at is .Some(at) { s.place.selection = text.Selection.caret(at) }
+        p.editor.reveal = p.editor.at is .Some(_)
+        p.editor.at = .None
+        let c = ui.MacClient.take(id)
+        c.selection = client_range(s.text(), s.place.selection)
+        ui.MacClient.put(id, move c)
+    } else if !edit && p.editor.client != 0 {
+        if p.editor.marked.at != ui.MAC_NONE { p.tell("Finish composing first."); return }
+        ui.MacClient.close(p.host, p.editor.client)
+        p.editor.client = 0
+        p.editor.source.clear()
+        let sel = s.place.selection
+        p.page.picked = .Some((sel.anchor, sel.head))
+        p.page.go(s.tree(), s.text(), p.editor.source.top, 8.0)
+    }
+    p.dirty = true
+}
+
+fn save_name(guard: str) -> str needs { Mac } {
+    let bytes = Vec.filled<u8>(4096, 0)
+    let out = bytes.items.slice_mut(0, 4096)
+    let n = Mac.save_panel(guard, mut out)
+    std.text.from_utf8_lossy(out[0..n])
+}
+
+fn status(s: session.Session, io: session.Workers, now: u64) -> str {
+    if s.log_error is .Some(_) { return "Recovery unavailable. Retrying…" }
+    if s.incoming is .Some(file) {
+        let draft = source_string(s.text(), 0, 48).replace("\n", " ")
+        let disk = std.text.from_utf8_lossy(file.bytes.view_of()[0..std.num.min(file.bytes.len(),48)]).replace("\n", " ")
+        return "Draft: $draft    Disk: $disk    Choose a version in File."
+    }
+    if s.failure is .Some(e) { return session.reason(e) }
+    if s.pending(io) > 0 { return "Writing recovery draft…" }
+    match s.state(now) {
+        .Slow => "Still saving…"
+        .Saving => "Saving…"
+        .Editing => "Editing"
+        _ => if s.path.is_empty() { "Untitled" } else { "Saved" }
+    }
+}
+
+fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, io: session.Workers) -> u64
+    needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper } {
+    let wait = 86_400_000u64
+    let now = ui.WindowHost.now_ns() / 1_000_000
+    for p in mut d.panes {
+        if !p.editor.active && !p.editor.commands.is_empty() {
+            p.begin_edit(d.office.guard, mut papers, io) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); continue } }
+        }
+        if !p.editor.active { continue }
+        let i = paper_of(papers, p.id) ?? { continue }
+        wait = std.num.min(wait, p.edit_turn(mut papers[i].writing[0], io, mut d.office, now))
+    }
+    wait
+}
+
+fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut o: Office, now: u64) -> u64
+    needs { ui.WindowHost, ui.MacTextHost, Mac, page.Shaper, store.Disk } {
+    let _ = s.poll(io, now, true)
+    if p.editor.closing && io.stopped() {
+        s.check_closed(io) catch { e => { p.tell(session.reason(e)); p.closing = false; return 500 } }
+        p.closing = true
+        return 0
+    }
+    if p.editor.client != 0 { p.input_turn(mut s, mut o, now) }
+    let commands = std.mem.take(mut p.editor.commands)
+    for tag in commands {
+        if tag == EDIT || tag == SOURCE { p.mode(mut s, tag == SOURCE || p.editor.client == 0) }
+        else if tag == KEEP || tag == ACCEPT {
+            if s.checking || p.editor.marked.at != ui.MAC_NONE { continue }
+            let .Some(f) = s.incoming else { continue }
+            if Mac.allowed(o.guard, f.path) == 0 || Mac.allowed(o.guard, f.resolved) == 0 || f.id.links != 1 { p.tell("Use Save As inside the editing folder."); continue }
+            let old = s.snapshot()
+            defer old.close()
+            let u = s.choose(tag == ACCEPT, now) catch { e => { p.tell(session.reason(e)); continue } }
+            if u is .Some(update) { p.changed(s, old.text(), update) }
+            if tag == KEEP { let _ = s.save(io, now, "") }
+        }
+        else if tag == SAVE || tag == SAVE_AS {
+            if p.editor.marked.at != ui.MAC_NONE { p.tell("Finish composing first."); continue }
+            let path = if tag == SAVE_AS || s.path == "" {
+                if o.headless { continue }
+                let path = save_name(o.guard)
+                if path == "" { continue }
+                if Mac.allowed(o.guard, path) == 0 { p.tell("Choose a file in the editing folder."); continue }
+                path
+            } else { "" }
+            let _ = s.save(io, now, path)
+        } else if p.editor.client != 0 { p.edit_command(mut s, mut o, tag, now) }
+    }
+    if s.path != p.path {
+        p.path = s.path.clone()
+        Mac.title(p.host, name_of(p.path), p.path)
+        Mac.watch(p.id.to_i32(), p.path)
+    }
+    if p.check_at != 0 && now >= p.check_at / 1_000_000 && (s.incoming is .Some(_) || s.check_disk(io)) { p.check_at = 0 }
+    if s.checking && p.editor.marked.at == ui.MAC_NONE {
+        let old = s.snapshot()
+        defer old.close()
+        let update = s.outside(io, now, false) catch { e => { p.tell(session.reason(e)); .None } }
+        if update is .Some(u) { p.changed(s, old.text(), u) }
+        if !s.checking && s.path != "" { Mac.watch(p.id.to_i32(), s.path) }
+    }
+    let words = status(s, io, now)
+    if words != p.editor.status { p.editor.status = words; p.dirty = true }
+    if p.closing || p.editor.closing {
+        if s.failure is .Some(_) || s.incoming is .Some(_) || s.log_error is .Some(_) || p.editor.marked.at != ui.MAC_NONE || !p.editor.recovery.is_empty() {
+            p.closing = false
+            o.quitting = false
+            p.editor.closing = false
+            p.tell("Finish editing or save a copy before closing.")
+        } else if s.checking || io.durable() < s.rev() || s.state(now) == .Saving || s.state(now) == .Slow {
+            p.closing = false
+            p.editor.closing = true
+            return 5
+        } else {
+            s.flush(io, now) catch { e => { p.tell(session.reason(e)); p.closing = false; o.quitting = false; return 50 } }
+            p.editor.closing = true
+            p.closing = false
+            return 5
+        }
+    }
+    let wait = if s.pending(io) > 0 || s.checking || s.state(now) == .Saving || s.state(now) == .Slow { 10u64 } else { 500u64 }
+    if p.editor.client != 0 {
+        if now >= p.editor.blink {
+            p.editor.visible = !p.editor.visible
+            p.editor.blink = now + 530
+            p.dirty = true
+        }
+        if p.dirty { p.prepare_source(mut s) }
+        wait = std.num.min(wait, p.editor.blink.saturating_sub(now))
+    }
+    wait
+}
+
+/// A crash between checkpoint and cleanup may leave two logs. Never discard
+/// one on the strength of a path alone.
+fn Desk.reopen_draft(mut d: Desk) needs { store.Disk, std.sys.Fs, Mac, ui.WindowHost, page.Shaper } {
+    let dir = "${d.office.guard}/.drafts"
+    let logs: Option<Vec<str>> = try store.drafts(dir)
+    let .Some(paths) = logs else { return }
+    for path in paths {
+        let .Ok(draft) = try store.recover(path) else { continue }
+        let identical = false
+        if draft.disk is .Ok(f) {
+            let raw: Vec<u8> = []
+            draft.doc.text().read_file() { part => raw.push_bytes(part) }
+            identical = !draft.torn && raw == f.bytes
+        }
+        if identical {
+            if (try draft.clear_saved()) is .Err(_) { return }
+            continue
+        }
+        if (try draft.close()) is .Err(_) { return }
+        let id = d.open_window(0)
+        if d.pane_of(id, 0) is .Some(i) {
+            d.panes[i].editor.draft = path.clone()
+            d.panes[i].editor.commands.push(SOURCE)
+        }
+        return
+    }
+}

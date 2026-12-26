@@ -30,6 +30,19 @@ pub const OUTLINE: i32 = 34
 pub const TOP: i32 = 32
 pub const BOTTOM: i32 = 33
 
+pub const EDIT: i32 = 50
+pub const SOURCE: i32 = 51
+pub const SAVE: i32 = 52
+pub const SAVE_AS: i32 = 53
+pub const UNDO: i32 = 54
+pub const REDO: i32 = 55
+pub const LINE_NUMBERS: i32 = 56
+pub const CUT: i32 = 57
+pub const WRAP: i32 = 58
+pub const LIVE: i32 = 59
+pub const KEEP: i32 = 60
+pub const ACCEPT: i32 = 61
+
 priv const CMD: u32 = 1
 priv const SHIFT: u32 = 2
 priv const ALT: u32 = 4
@@ -37,7 +50,7 @@ priv const HIDDEN: u32 = 16
 
 priv fn line() needs { Mac } { Mac.item(0, "", "", 0) }
 
-pub fn build_menus() needs { Mac } {
+pub fn build_menus(editable: bool) needs { Mac } {
     Mac.menu_again("SimpleMD Blood")
     Mac.item(-1, "About SimpleMD Blood", "", 0)
     Mac.item(QUIT, "Quit SimpleMD Blood", "q", CMD)
@@ -48,9 +61,22 @@ pub fn build_menus() needs { Mac } {
     Mac.menu("Open Recent", -1, 2)
     Mac.menu_again("File")
     line()
+    if editable {
+        Mac.item(SAVE, "Save", "s", CMD)
+        Mac.item(SAVE_AS, "Save As…", "S", CMD | SHIFT)
+        Mac.item(KEEP, "Save My Version", "", 0)
+        Mac.item(ACCEPT, "Use Disk Version", "", 0)
+        line()
+    }
     Mac.item(RELOAD, "Reload", "r", CMD)
     Mac.item(REVEAL, "Show in Finder", "", 0)
     Mac.menu("Edit", 2, 0)
+    if editable {
+        Mac.item(UNDO, "Undo", "z", CMD)
+        Mac.item(REDO, "Redo", "Z", CMD | SHIFT)
+        line()
+        Mac.item(CUT, "Cut", "x", CMD)
+    }
     Mac.item(COPY, "Copy", "c", CMD)
     Mac.item(COPY_SOURCE, "Copy as Markdown", "c", CMD | ALT)
     Mac.item(PASTE, "Paste", "v", CMD)
@@ -61,6 +87,13 @@ pub fn build_menus() needs { Mac } {
     Mac.item(PREVIOUS, "Find Previous", "g", CMD | SHIFT)
     Mac.item(FIND_SELECTED, "Use Selection for Find", "e", CMD | ALT)
     Mac.menu("View", 3, 0)
+    if editable {
+        Mac.item(EDIT, "Read or Edit", "e", CMD)
+        Mac.item(SOURCE, "Source", "3", CMD | ALT)
+        Mac.item(LINE_NUMBERS, "Line Numbers", "", 0)
+        Mac.item(WRAP, "Wrap Lines", "", 0)
+        line()
+    }
     Mac.item(OUTLINE, "Outline", "O", CMD | ALT | SHIFT)
     line()
     Mac.item(LARGER, "Zoom In", "+", CMD)

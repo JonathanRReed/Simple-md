@@ -7,6 +7,7 @@ pub struct Workers {
     samples: std.sync.Channel<Sample>
     first: std.sync.Channel<store.Journal>
     records: std.sync.Channel<Entry>
+    ended: std.sync.Atomic<bool>
     source: std.sync.Atomic<u64>
     errors: std.sync.Channel<Result<str, store.Problem>>
     written: std.sync.Atomic<u64>
@@ -15,7 +16,7 @@ pub struct Workers {
 
 pub fn Workers.new() -> Workers {
     Workers { samples: std.sync.Channel.new(1), jobs: std.sync.Channel.new(1), done: std.sync.Channel.new(1), first: std.sync.Channel.new(1), records: std.sync.Channel.new(0),
-        source: std.sync.Atomic.new(0), errors: std.sync.Channel.new(0),
+        ended: std.sync.Atomic.new(false), source: std.sync.Atomic.new(0), errors: std.sync.Channel.new(0),
         written: std.sync.Atomic.new(0), durable: std.sync.Atomic.new(0) }
 }
 
@@ -48,7 +49,8 @@ fn append(mut j: store.Journal, batch: [store.Record], w: Workers) needs { store
 }
 
 pub fn Workers.drain(w: Workers) needs { store.Disk } fails { store.Problem } {
-    let j = w.first.recv() catch { _ => fail .Sequence }
+    defer w.ended.store(true, .Release)
+    let j = w.first.recv() catch { std.sync.ChannelClosed => return }
     defer j.close()?
     let broken = false
     loop {
@@ -119,3 +121,7 @@ pub fn Workers.durable(w: Workers) -> u64 { w.durable.load(.Acquire) }
 
 /// Read the counters on the UI thread. A queued record alone has no crash guarantee.
 pub fn Session.pending(s: Session, w: Workers) -> u64 { s.rev().saturating_sub(w.written()) }
+
+pub fn Workers.available(w: Workers) -> bool { w.source.load(.Acquire) == 0 }
+
+pub fn Workers.stopped(w: Workers) -> bool { w.ended.load(.Acquire) }

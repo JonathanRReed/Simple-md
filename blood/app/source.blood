@@ -1,0 +1,85 @@
+namespace app
+
+fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper, ui.MacTextHost } {
+    let id = p.editor.client
+    let c = ui.MacClient.take(id)
+    if c.mark.at == ui.MAC_NONE {
+        p.layout_source(s.text(), s.tree(), s.place.selection, mut c)
+        s.place.top = p.editor.source.top
+    } else {
+        // The input method owns the provisional text. Keep it out of history and the log.
+        let n = s.text().sum().utf16() - c.original.len + c.mark.len
+        let raw = ui.mac_slice(c.host, ui.MacRange { at: 0, len: n })
+        let doc = text.Document.open(std.bytes.of_str(raw), text.Options {}) catch { text.Refused.TooLong => { ui.MacClient.put(id, move c); return }, e => { p.editor.status = "Composition error: $e"; ui.MacClient.put(id, move c); return } }
+        defer doc.close()
+        let tree = markdown.parse(raw, markdown.Options.github())
+        defer tree.close()
+        let at = doc.text().from_utf16(c.selection.at + c.selection.len)
+        p.layout_source(doc.text(), tree, text.Selection.caret(at), mut c)
+    }
+    ui.MacClient.put(id, move c)
+    let _ = ui.MacTextHost.notify(p.host, 0)
+}
+
+fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: text.Selection, mut c: ui.MacClient)
+    needs { page.Shaper } {
+    let down = p.down()
+    let height = p.room() - 24.0
+    p.editor.source.layout(tree, now, p.theme, p.w, height, sel.head, p.editor.reveal)
+    p.editor.reveal = false
+    p.editor.last = sel
+    c.rows.clear()
+    for r in p.editor.source.rows {
+        if r.y + p.editor.source.pitch < 0.0 || r.y >= height { continue }
+        let raw = now.bytes(r.from, r.to)
+        let stops: Vec<u64> = []
+        let xs: Vec<f32> = []
+        let at = 0u64
+        let pos = now.utf16_at(r.from)
+        loop {
+            stops.push(pos)
+            xs.push(r.caret(r.from + at))
+            if at == raw.len() { break }
+            let (cp, size) = ui.utf8_scalar(raw, at, raw.len())
+            pos += if cp > 65535 { 2 } else { 1 }
+            at += size
+        }
+        c.rows.push(ui.MacRow { stops: move stops, xs: move xs, y: down + r.y, h: p.editor.source.pitch })
+    }
+}
+
+fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
+    let down = p.down()
+    let clip = box(0.0, down, p.w, p.h - down - 24.0)
+    let pitch = p.editor.source.pitch
+    let sel = p.editor.last
+    let lo = std.num.min(sel.anchor, sel.head)
+    let hi = std.num.max(sel.anchor, sel.head)
+    let caret = p.editor.source.row(sel.head)
+    for i in 0..p.editor.source.rows.len() {
+        let r = p.editor.source.rows[i]
+        let y = down + r.y
+        if y + pitch < down || y > p.h { continue }
+        let base = y + pitch * 0.74
+        if p.editor.source.numbers && r.line == 0 {
+            let _ = p.stage.say("${r.number + 1}", 15.0, base, 12.0, 400, page.solid(p.theme.muted, 180), clip, false)
+        }
+        if r.id != 0 {
+            if hi > r.from && lo < r.to {
+                let spans: Vec<f32> = []
+                page.Shaper.spans(r.id, r.line, (std.num.max(lo, r.from) - r.origin).to_u32(),
+                    (std.num.min(hi, r.to) - r.origin).to_u32(), mut spans)
+                for k in 0..(spans.len()/2) {
+                    let x = spans[k*2]
+                    p.stage.quad(plain(box(r.x + x, y, spans[k*2+1]-x, pitch), clip, page.solid(p.theme.select, 255), 0, 0.0), false)
+                }
+            }
+            p.stage.words(page.Words { text: r.id, line: r.line, x: r.x, base, clip }, false)
+        }
+        if caret == .Some(i) && lo == hi && p.editor.visible {
+            let x = std.f32.round(r.caret(sel.head) * p.scale) / p.scale
+            p.stage.quad(plain(box(x, y + 1.0, 2.0/p.scale, pitch - 2.0), clip, page.solid(p.theme.link, 255), 0, 0.0), true)
+        }
+    }
+    let _ = all
+}

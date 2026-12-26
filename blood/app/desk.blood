@@ -18,6 +18,7 @@ pub struct Office {
     /// The last thing that was copied or opened outside, for tests.
     pub copied: str
     pub quitting: bool
+    guard: str = ""
 }
 
 priv const IDLE: u64 = 86_400_000
@@ -64,7 +65,7 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
     let p = new_pane(id, sh, w, h, d.theme())
     if !p.sh.is_open() { return 0 }
     let first = d.panes.is_empty() && d.office.menu.theme == 9 && !d.office.headless
-    if first { build_menus() }
+    if first { build_menus(d.office.guard != "") }
     Mac.attach(p.host, beside)
     if known && beside == 0 && !d.office.headless {
         // The next window doesn't hide the one before.
@@ -100,7 +101,7 @@ pub fn Desk.open_file(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<
         }
     }
     let k = d.pane_of(0, if host != 0 { host } else { Mac.key() }) ?? { if d.panes.is_empty() { std.u64.MAX } else { d.panes.len() - 1 } }
-    if k == std.u64.MAX || d.panes[k].path != "" {
+    if k == std.u64.MAX || d.panes[k].path != "" || d.panes[k].editor.active {
         let beside = if k == std.u64.MAX { 0 } else { d.panes[k].host }
         let id = d.open_window(beside)
         k = d.pane_of(id, 0) ?? { return }
@@ -128,6 +129,7 @@ priv fn ask(p: Pane, jobs: std.sync.Channel<Job>) {
 
 /// Takes what a worker brings. True when there is a new document.
 pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: News) -> bool needs { ui.WindowHost, Mac, page.Shaper } {
+    if p.editor.active && n.photo is .None { n.close(); return false }
     let recent = false
     if n.photo is .Some(x) {
         if x.chart is .Some(c) { p.page.received(x.path, c) }
@@ -190,7 +192,8 @@ pub fn paper_of(papers: Vec<Paper>, id: u64) -> Option<u64> {
 }
 
 pub fn Paper.close(move p: Paper) {
-    let Paper { doc, tree, .. } = move p
+    let Paper { doc, tree, writing, .. } = move p
+    Vec.drain_with(move writing) { move s => s.close() }
     doc.close()
     tree.close()
 }
@@ -232,7 +235,7 @@ pub fn Desk.restyle(mut d: Desk, papers: Vec<Paper>) needs { ui.WindowHost, Mac,
 }
 
 /// Closes the windows that want to and remembers where they were.
-pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs } {
+pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost } {
     let any = false
     for p in d.panes { if p.closing { any = true } }
     if !any { return }
@@ -245,6 +248,8 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
         if p.ready && !p.part {
             d.office.settings.left(p.path, p.page.reading())
         }
+        p.editor.source.clear()
+        if p.editor.client != 0 { ui.MacClient.close(p.host, p.editor.client) }
         p.page.forget_all()
         let f: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
         Mac.frame(p.host, mut f)
@@ -263,7 +268,7 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
 }
 
 /// One round: waits, takes what came, draws what changed. False when the app should end.
-pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, wait: u64) -> u64 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs } {
+pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Workers, wait: u64) -> u64 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost, store.Disk } {
     let evs: [ui.engine.HostEvent; 64] = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 64]
     let hosts: Vec<u64> = []
     let peek = std.hot.box_take<Desk>(box_id)
@@ -286,7 +291,10 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
             .Err(_) => break
         }
     }
-    let next = d.serve(mut papers, jobs)
+    let editing = if d.office.guard != "" {
+        d.editors(mut papers, io)
+    } else { IDLE }
+    let next = std.num.min(editing, d.serve(mut papers, jobs))
     std.hot.box_put<Desk>(box_id, move d)
     next
 }
@@ -309,14 +317,14 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
 }
 
 /// Timers, searching, drawing. It returns how many milliseconds there is nothing to do.
-fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) -> u64 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs } {
+fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) -> u64 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost } {
     d.sweep(mut papers)
     let wait = IDLE
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
     let recent = d.office.settings.recent.clone()
     for p in mut d.panes {
         let now = ui.WindowHost.now_ns()
-        if !p.part && p.check_at != 0 && now >= p.check_at {
+        if !p.editor.active && !p.part && p.check_at != 0 && now >= p.check_at {
             p.check_at = 0
             Mac.watch(p.id.to_i32(), p.path)
             ask(p, jobs)
@@ -332,7 +340,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             let _ = p.frame(papers, at, now)
             let moving = p.glide is .Some(_) || p.pulls()
             p.draw(recent, if moving { 7 } else { 6 } | off)
-            if !d.office.headless { p.publish_voices() }
+            if !d.office.headless && p.editor.client == 0 { p.publish_voices() }
             let wanted = std.mem.take(mut p.photos.wanted)
             for w in wanted {
                 if page.is_chart(w.path) {
@@ -358,6 +366,7 @@ fn Desk.state(d: Desk) -> MenuState needs { Mac } {
     out.forward = !d.panes[k].ahead.is_empty()
     if d.panes[k].ready {
         out.page = true
+        if d.panes[k].editor.client != 0 { out.picked = true; return out }
         out.picked = d.panes[k].page.chosen() is .Some(_) || d.panes[k].find.focus
         out.found = d.panes[k].find.query != ""
     }

@@ -1,0 +1,24 @@
+namespace page
+
+test "Source wraps, hits every visible ASCII stop and reveals a distant caret" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "# First\r\n\r\nThis is a long wrapped paragraph that goes behind the edge of the view.\nLast\n"
+        let doc = text.Document.open(std.bytes.of_str(raw), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw, markdown.Options.github())
+        defer tree.close()
+        let s = Source.new()
+        defer s.clear()
+        let theme = Theme.make(false, 1.0)
+        for i in 0..=raw.len() {
+            if i > 0 && i < raw.len() && raw.byte(i-1) == 13 && raw.byte(i) == 10 { continue }
+            s.layout(tree, doc.text(), theme, 190.0, 110.0, i, true)
+            let row = s.row(i) ?? { assert false; return }
+            let r = s.rows[row]
+            assert r.y >= 0.0 && r.y + s.pitch <= 110.0
+            assert r.hit(r.caret(i)) == i
+        }
+    }
+}
