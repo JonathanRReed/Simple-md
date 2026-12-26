@@ -24,6 +24,7 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
         if p.editor.live {
             s.place.top = p.page.reading().0
             let l: view page.Live = p.editor.preview
+            p.editor.geometry.clear()
             c.rows = [ui.MacRow { stops: [s.text().utf16_at(s.place.selection.head)], xs: [l.caret], y: p.down() + l.y, h: l.height }]
         } else { s.place.top = p.editor.source.top }
     } else {
@@ -48,14 +49,26 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
     p.editor.source.layout(tree, now, p.theme, p.w, height, sel.head, p.editor.reveal)
     p.editor.reveal = false
     p.editor.last = sel
-    c.rows.clear()
+    let old = std.mem.take(mut c.rows)
+    let keys = std.mem.take(mut p.editor.geometry)
     for r in p.editor.source.rows {
         if r.y + p.editor.source.pitch < 0.0 || r.y >= height { continue }
+        let key = (r.generation, r.line, r.x)
+        p.editor.geometry.push(key)
+        let pos = now.utf16_at(r.from)
+        let reused = for i in 0..keys.len() {
+            if keys[i] != key || old[i].stops.is_empty() { continue }
+            let row = ui.MacRow { stops: std.mem.take(mut old[i].stops), xs: std.mem.take(mut old[i].xs), y: down+r.y, h: p.editor.source.pitch }
+            let first = row.stops[0]
+            if first != pos { for offset in mut row.stops { offset = offset - first + pos } }
+            c.rows.push(move row)
+            break true
+        } else { false }
+        if reused { continue }
         let raw = now.bytes(r.from, r.to)
         let stops: Vec<u64> = []
         let xs: Vec<f32> = []
         let at = 0u64
-        let pos = now.utf16_at(r.from)
         loop {
             stops.push(pos)
             xs.push(r.caret(r.from + at))

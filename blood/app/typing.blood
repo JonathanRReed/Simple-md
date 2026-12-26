@@ -1,7 +1,9 @@
 namespace app
 
 fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page.Shaper } {
-    p.page.edited(s.tree(), s.text(), u.delta, u.changes)
+    if p.editor.client != 0 && !p.editor.live {
+        p.page.edited_in_source(s.tree(), s.text(), u.delta, u.changes)
+    } else { p.page.edited(s.tree(), s.text(), u.delta, u.changes) }
     p.page.matches.clear()
     p.page.picked = .None
     p.editor.reveal = true
@@ -13,7 +15,7 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
 fn Pane.changed(mut p: Pane, s: session.Session, old: text.Content, u: session.Update)
     needs { page.Shaper, ui.MacTextHost } {
     p.updated(s, u)
-    let id = p.editor.client
+    let id = if p.editor.client != 0 { p.editor.client } else { p.editor.paused }
     if id == 0 { return }
     let c = ui.MacClient.take(id)
     let sel = client_range(s.text(), s.place.selection)

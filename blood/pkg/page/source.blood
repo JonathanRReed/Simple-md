@@ -3,6 +3,7 @@ namespace page
 /// A visual row owns no text. Its paragraph stays alive until the next layout.
 @derive(Copy)
 pub struct SourceRow {
+    pub generation: u64
     pub id: u32
     pub line: u32
     pub number: u64
@@ -13,9 +14,20 @@ pub struct SourceRow {
     pub y: f32
 }
 
+priv struct Paragraph {
+    id: u32
+    generation: u64
+    lines: Vec<Line>
+    raw: Vec<u8>
+    runs: Vec<Run>
+    room: f32
+    wrap: bool
+}
+
 pub struct Source {
     pub rows: Vec<SourceRow> = []
-    priv ids: Vec<u32> = []
+    priv cache: Vec<Paragraph> = []
+    priv generation: u64 = 0
     pub top: u64 = 0
     pub pitch: f32 = 23.0
     pub height: f32 = 0.0
@@ -25,8 +37,8 @@ pub struct Source {
 }
 
 pub fn Source.clear(mut s: Source) needs { Shaper } {
-    for id in s.ids { Shaper.drop(id) }
-    s.ids.clear()
+    for entry in s.cache { Shaper.drop(entry.id) }
+    s.cache.clear()
     s.rows.clear()
 }
 
@@ -82,7 +94,8 @@ priv fn source_runs(tree: markdown.Tree, t: Theme, span: text.Span, font: u32) -
 /// source offsets, including when the top row starts inside a wrapped line.
 pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: Theme, width: f32, height: f32,
     head: u64, reveal: bool) needs { Shaper } {
-    s.clear()
+    let old = std.mem.take(mut s.cache)
+    s.rows.clear()
     s.height = height
     s.pitch = t.code_line + 2.0
     let font = Shaper.font("mono", t.code_size + 1.0, 400, CODE_FONT)
@@ -97,20 +110,38 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
         let raw = c.bytes(span.from, span.to)
         let lines: Vec<Line> = []
         let runs = source_runs(tree, t, span, font.id)
-        let id = if raw.is_empty() { 0u32 } else {
-            Shaper.shape(raw, runs, room, font.zero * 4.0, if s.wrap { 0 } else { KEEP_LINES }, mut lines)
+        let id = 0u32
+        let generation = 0u64
+        if !raw.is_empty() {
+            for item in mut old {
+                if item.id != 0 && item.room == room && item.wrap == s.wrap && item.raw == raw && item.runs == runs {
+                    generation = item.generation
+                    id = item.id
+                    item.id = 0
+                    lines = std.mem.take(mut item.lines)
+                    break
+                }
+            }
+            if id == 0 {
+                id = Shaper.shape(raw, runs, room, font.zero * 4.0, if s.wrap { 0 } else { KEEP_LINES }, mut lines)
+                s.generation += 1
+                generation = s.generation
+            }
+            if id != 0 {
+                s.cache.push(Paragraph { id, generation, raw: move raw, runs: move runs, lines: lines.clone(), room, wrap: s.wrap })
+            }
         }
-        if id != 0 { s.ids.push(id) }
         if lines.is_empty() { lines.push(Line {}) }
         for i in 0..lines.len() {
             let a = span.from + lines[i].from.to_u64()
             if line == at && a <= s.top { start = s.rows.len() }
-            s.rows.push(SourceRow { id, line: i.to_u32(), number: line, origin: span.from, from: a,
+            s.rows.push(SourceRow { generation, id, line: i.to_u32(), number: line, origin: span.from, from: a,
                 to: span.from + lines[i].to.to_u64(), x: left + lines[i].x, y: 0.0 })
         }
         if line >= at && s.rows.len() > start + capacity + 1 { break }
         line += 1
     }
+    for entry in old { if entry.id != 0 { Shaper.drop(entry.id) } }
     if reveal {
         if s.row(head) is .Some(i) {
             if i < start { start = i }

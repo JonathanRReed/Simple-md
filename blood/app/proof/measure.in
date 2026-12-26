@@ -5,13 +5,13 @@ priv fn finished(host: u64) needs { ui.WindowHost } {
     while token != 0 { token = ui.WindowHost.gpu_fence(host, token) }
 }
 
-fn measure(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>) -> u8 needs { ui.WindowHost, Mac, Bell, page.Shaper, std.sys.Fs, std.sys.Stdio } {
+fn measure(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Workers) -> u8 needs { ui.WindowHost, Mac, Bell, ui.MacTextHost, store.Disk, page.Shaper, std.sys.Fs, std.sys.Stdio } {
     let (mode, path) = cut(steps, ' ')
     let d = std.hot.box_take<Desk>(id)
     let host = d.panes[0].host
     std.hot.box_put<Desk>(id, move d)
     if mode != "cold" {
-        settle(id, mut papers, jobs, news)
+        settle(id, mut papers, jobs, news, io)
         finished(host)
         let desk = std.hot.box_take<Desk>(id)
         Bell.mark(2)
@@ -20,7 +20,7 @@ fn measure(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<J
     }
     let first = true
     loop {
-        let _ = round(id, mut papers, jobs, news, 4)
+        let _ = round(id, mut papers, jobs, news, io, 4)
         let desk = std.hot.box_take<Desk>(id)
         let ready = desk.panes[0].ready && !desk.panes[0].stage.seen.words.is_empty()
         let part = desk.panes[0].part
@@ -35,7 +35,7 @@ fn measure(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<J
     }
     finished(host)
     Bell.mark(7)
-    settle(id, mut papers, jobs, news)
+    settle(id, mut papers, jobs, news, io)
     if mode == "scroll" {
         let start = ui.WindowHost.now_ns()
         let times: Vec<u64> = []
@@ -45,7 +45,7 @@ fn measure(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<J
             let d = std.hot.box_take<Desk>(id)
             d.panes[0].wheel(0.0, -42.0)
             std.hot.box_put<Desk>(id, move d)
-            let _ = round(id, mut papers, jobs, news, 0)
+            let _ = round(id, mut papers, jobs, news, io, 0)
             finished(host)
             times.push(ui.WindowHost.now_ns() - target)
         }
@@ -57,7 +57,7 @@ fn measure(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<J
         d.panes[0].page.scroll_to(y)
         d.panes[0].dirty = true
         std.hot.box_put<Desk>(id, move d)
-        let _ = round(id, mut papers, jobs, news, 0)
+        let _ = round(id, mut papers, jobs, news, io, 0)
         finished(host)
         Bell.mark(10)
     }
@@ -67,7 +67,7 @@ fn measure(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<J
             let end = ui.WindowHost.now_ns() + 1_100_000_000
             while ui.WindowHost.now_ns() < end {
                 let left = end.saturating_sub(ui.WindowHost.now_ns()) / 1_000_000
-                wait = round(id, mut papers, jobs, news, std.num.min(wait, left + 1))
+                wait = round(id, mut papers, jobs, news, io, std.num.min(wait, left + 1))
             }
             Bell.mark(11 + k.to_u32())
         }

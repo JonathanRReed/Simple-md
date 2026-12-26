@@ -4,6 +4,7 @@ struct Editor {
     active: bool = false
     draft: str = ""
     client: u64 = 0
+    paused: u64 = 0
     live: bool = false
     preview: page.Live = page.Live {}
     source: page.Source = page.Source.new()
@@ -14,6 +15,7 @@ struct Editor {
     drag: bool = false
     column: Option<f32> = .None
     reveal: bool = true
+    geometry: Vec<(u64,u32,f32)> = []
     preedit: str = ""
     marked: ui.MacRange = ui.MacRange {}
     recovery: Vec<str> = []
@@ -71,7 +73,12 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         p.close_find()
         p.outline.open = false
         p.glide = .None
-        let id = ui.MacClient.open(p.host, source_string(s.text(), 0, s.text().len()))
+        let id = if p.editor.paused != 0 {
+            if ui.MacTextHost.activate(p.host, p.editor.paused) == 0 { return }
+            let previous = p.editor.paused
+            p.editor.paused = 0
+            previous
+        } else { ui.MacClient.open(p.host, source_string(s.text(), 0, s.text().len())) }
         if id == 0 { p.tell("Could not start text input."); return }
         p.editor.client = id
         p.editor.visible = true
@@ -87,9 +94,9 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         ui.MacClient.put(id, move c)
     } else if !edit && p.editor.client != 0 {
         if p.editor.marked.at != ui.MAC_NONE { p.tell("Finish composing first."); return }
-        ui.MacClient.close(p.host, p.editor.client)
+        if ui.MacTextHost.activate(p.host, 0) == 0 { return }
+        p.editor.paused = p.editor.client
         p.editor.client = 0
-        p.editor.source.clear()
         p.editor.preview.close()
         p.editor.preview = page.Live {}
         let sel = s.place.selection
@@ -214,12 +221,13 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     }
     let wait = if s.pending(io) > 0 || s.checking || s.state(now) == .Saving || s.state(now) == .Slow { 10u64 } else { 500u64 }
     if p.editor.client != 0 {
+        let layout = p.dirty
         if now >= p.editor.blink {
             p.editor.visible = !p.editor.visible
             p.editor.blink = now + 530
             p.dirty = true
         }
-        if p.dirty { p.prepare_source(mut s) }
+        if layout { p.prepare_source(mut s) }
         wait = std.num.min(wait, p.editor.blink.saturating_sub(now))
     }
     wait

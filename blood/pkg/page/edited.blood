@@ -7,7 +7,18 @@ namespace page
 /// Definitions and what footnotes and tags like `<details>` reach are read again as a whole, but only in
 /// documents that have them and, for definitions, only when one changed.
 pub fn Page.edited(mut p: Page, tree: markdown.Tree, now: text.Content, delta: text.Delta, changes: markdown.Changes) needs { Shaper } {
-    let (place, down) = p.reading()
+    p.refresh(tree, now, delta, changes, true)
+}
+
+/// Source needs the index for switching modes but has its own scroll
+/// anchor. Avoid shaping an invisible reader paragraph on every key.
+pub fn Page.edited_in_source(mut p: Page, tree: markdown.Tree, now: text.Content, delta: text.Delta, changes: markdown.Changes) needs { Shaper } {
+    p.forget_all()
+    p.refresh(tree, now, delta, changes, false)
+}
+
+priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta: text.Delta, changes: markdown.Changes, visible: bool) needs { Shaper } {
+    let (place, down) = if visible { p.reading() } else { (0u64, 0.0f32) }
     let noted = place >= p.len && !p.moved.is_empty()
     let body = p.index.count - p.moved.len()
     let had = has_far(p.facts)
@@ -42,7 +53,7 @@ pub fn Page.edited(mut p: Page, tree: markdown.Tree, now: text.Content, delta: t
         add_notes(mut p.index, mut p.moved, p.facts, p.len, tree, now, m)
     }
     if all { p.forget_all() } else { p.check_neighbors(tree, now) }
-    if p.index.count == 0 { return }
+    if !visible || p.index.count == 0 { return }
     p.go(tree, now, if noted { p.len } else { delta.map(place, .After) }, down)
 }
 

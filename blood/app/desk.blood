@@ -251,6 +251,7 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
         p.editor.source.clear()
         p.editor.preview.close()
         if p.editor.client != 0 { ui.MacClient.close(p.host, p.editor.client) }
+        if p.editor.paused != 0 { ui.MacClient.close(p.host, p.editor.paused) }
         p.page.forget_all()
         let f: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
         Mac.frame(p.host, mut f)

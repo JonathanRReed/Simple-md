@@ -58,3 +58,31 @@ test "Live Preview keeps all other painted lines fixed at each caret stop" {
         }
     }
 }
+
+test "Source edits update the reader index without shaping a hidden reader" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "First\n\nLast"
+        let d = text.Document.open(std.bytes.of_str(raw), text.Options {})?
+        defer d.close()
+        let t = markdown.parse(raw,markdown.Options.github())
+        defer t.close()
+        let p = new_page(t,d.text())
+        defer p.forget_all()
+        while !p.settle(t,d.text()) {}
+        let made = p.made
+        let delta = d.replace(0,0,"# Title\n\n")?
+        let (next,changes) = t.edited(d.text(),delta)
+        defer next.close()
+        p.edited_in_source(next,d.text(),delta,changes)
+        assert p.made == made && p.blocks.is_empty()
+        p.go(next,d.text(),0,8.0)
+        while !p.settle(next,d.text()) {}
+        let fresh = new_page(next,d.text())
+        defer fresh.forget_all()
+        while !fresh.settle(next,d.text()) {}
+        assert p.blocks.len() == fresh.blocks.len()
+        for i in 0..p.blocks.len() { assert portrait(p.blocks[i]) == portrait(fresh.blocks[i]) }
+    }
+}
