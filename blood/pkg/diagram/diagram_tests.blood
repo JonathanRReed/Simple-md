@@ -59,3 +59,9 @@ test "diagram.timeline" {
     let d = example("timeline\n2021 : One : Two\n : Three")
     assert(d.error.is_empty() && d.items.len()==4)
 }
+
+test "diagram.quadrant" {
+    let d = example("quadrantChart\nA: [0, 1]")
+    assert(d.error.is_empty() && d.items[0].values[1]==1.0)
+    assert(example("quadrantChart\nA: [2, 0]").line==2)
+}

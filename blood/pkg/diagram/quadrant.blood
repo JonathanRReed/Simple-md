@@ -1,0 +1,56 @@
+namespace diagram
+
+fn values(text: str) -> Vec<f64> {
+    let out: Vec<f64> = []
+    if !text.contains("]") { return out }
+    for token in before(after(text,"["),"]").split(",") {
+        let .Some(v) = number(token) else { return [] }
+        out.push(v)
+    }
+    out
+}
+
+fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    d.scene.width = 640.0
+    d.scene.height = 490.0
+    heading(mut d,a,st,m)
+    let xs = Scale { lo:0.0,hi:1.0,origin:120.0,span:460.0 }
+    let ys = Scale { lo:0.0,hi:1.0,origin:430.0,span: -360.0 }
+    for i in 0u64..4 {
+        let x: f32 = if i==0 || i==3 { 350.0 } else { 120.0 }
+        let y: f32 = if i<=1 { 70.0 } else { 250.0 }
+        box(mut d,x,y,229.0,179.0,if i==0 || i==2 { st.node_fill } else { st.cluster_fill },3.0)
+    }
+    segment(mut d,350.0,70.0,350.0,430.0,st.line)
+    segment(mut d,120.0,250.0,580.0,250.0,st.line)
+    let points: u64 = 0
+    for row in a.rows {
+        let t = row.text
+        let key = part(t)
+        let v = after(t," ")
+        if key=="x-axis" || key=="y-axis" {
+            let x = key=="x-axis"
+            caption(mut d,m,row.at,before(v,"-->"),if x { 144.0 } else { 54.0 },if x { 450.0 } else { 412.0 },st.text,false)
+            caption(mut d,m,row.at,after(v,"-->"),if x { 550.0 } else { 54.0 },if x { 450.0 } else { 70.0 },st.text,false)
+        } else if key.starts_with("quadrant-") {
+            let right = key=="quadrant-1" || key=="quadrant-4"
+            let top = key=="quadrant-1" || key=="quadrant-2"
+            caption(mut d,m,row.at,v,if right { 465.0 } else { 235.0 },if top { 42.0 } else { 432.0 },st.muted,true)
+        } else if t.contains("[") {
+            let vs = values(t)
+            if vs.len()!=2 || vs[0]<0.0 || vs[0]>1.0 || vs[1]<0.0 || vs[1]>1.0 {
+                problem(mut d,row.at.line,"expected [x,y] in the unit square")
+                break
+            }
+            let x = project(xs,vs[0])
+            let y = project(ys,vs[1])
+            let name = unquote(before(t,":"))
+            box(mut d,x-4.0,y-4.0,8.0,8.0,st.node_border,4.0)
+            caption(mut d,m,row.at,name,x,y+6.0,st.text,false)
+            d.items.push(Item { role:"point",text:move name,values:move vs,at:row.at })
+            points+=1
+            if points>600 { problem(mut d,row.at.line,"expected at most 600 points")
+                break }
+        }
+    }
+}
