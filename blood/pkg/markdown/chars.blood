@@ -66,6 +66,18 @@ priv fn skip_white(d: [u8], from: u64) -> u64 {
     i
 }
 
+/// What cmark trims and splits at. GitHub's parser doesn't count a vertical tab and a form feed here,
+/// but its patterns for tags, tables and links do.
+@inline
+priv fn is_space(b: u8, modern: bool) -> bool { b == ' ' || b == 9 || b == 10 || b == 13 || (modern && (b == 11 || b == 12)) }
+
+@inline
+priv fn skip_space(d: [u8], from: u64, modern: bool) -> u64 {
+    let i = from
+    while i < d.len() && is_space(d[i], modern) { i += 1 }
+    i
+}
+
 @inline
 priv fn skip_blanks(d: [u8], from: u64) -> u64 {
     let i = from
@@ -85,9 +97,9 @@ priv fn line_stop(d: [u8], from: u64, to: u64) -> u64 { std.num.min(std.bytes.fi
 
 /// Without the whitespace at the end of `d[from..to]`.
 @inline
-priv fn trim_end(d: [u8], from: u64, to: u64) -> u64 {
+priv fn trim_end(d: [u8], from: u64, to: u64, modern: bool) -> u64 {
     let end = to
-    while end > from && is_white(d[end - 1]) { end -= 1 }
+    while end > from && is_space(d[end - 1], modern) { end -= 1 }
     end
 }
 

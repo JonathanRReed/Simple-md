@@ -95,7 +95,7 @@ priv fn open_table(mut p: Parser, d: [u8], known: [u64]) -> bool {
     write_row(mut p, d, known, head.from, head_end, true)
     write_to(mut p, LINE_END, head.to)
     write_to(mut p, PREFIX, p.ink)
-    write_to(mut p, TABLE_LINE, trim_end(d, p.ink, p.end))
+    write_to(mut p, TABLE_LINE, trim_end(d, p.ink, p.end, true))
     write_to(mut p, SPACE, p.end)
     write_to(mut p, LINE_END, p.next)
     // cmark counts the row of dashes as a blank line at the end of the table.
@@ -109,8 +109,8 @@ priv fn write_text_above(mut p: Parser, d: [u8], known: [u64], count: u64) {
     gather(mut p, d, count, true)
     let text = std.mem.take(mut p.text)
     let t = text.view_of()
-    let from = skip_white(t, 0)
-    let to = trim_end(t, from, t.len())
+    let from = skip_space(t, 0, false)
+    let to = trim_end(t, from, t.len(), false)
     let eol = text_eol(t, to)
     begin_child(mut p)
     p.leaves += 1
@@ -141,12 +141,12 @@ priv fn write_row(mut p: Parser, d: [u8], known: [u64], from: u64, to: u64, head
             write_pipe(mut p, pipe)
             pipe = false
             write_to(mut p, SPACE, i)
-            write_to(mut p, EXTRA, trim_end(d, i, to))
+            write_to(mut p, EXTRA, trim_end(d, i, to, false))
             break
         }
         let (stop, odd) = read_cell_text(d, i, to)
-        let start = std.num.min(skip_white(d[0..stop], i), stop)
-        let end = trim_end(d, start, stop)
+        let start = std.num.min(skip_space(d[0..stop], i, false), stop)
+        let end = trim_end(d, start, stop, false)
         // The cells of the header say how columns are aligned, so they are always written in full.
         if head || odd == 2 || !write_plain_cell(mut p, d, known, pipe, start, end, stop, odd == 1) {
             write_pipe(mut p, pipe)

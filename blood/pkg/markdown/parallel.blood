@@ -34,7 +34,7 @@ pub fn parse_all(snapshot: text.Snapshot, options: Options, stop: std.sync.Atomi
 priv fn parse_pieces(snapshot: text.Snapshot, options: Options, stop: std.sync.Atomic<bool>, size: u64) -> Option<Tree> needs { std.tasks.Tasks } {
     let len = snapshot.text().len()
     let starts = piece_starts(snapshot.text(), size)
-    let guess = guess_all(snapshot, starts)
+    let guess = guess_all(snapshot, starts, options.modern)
     let reads = read_pieces(snapshot, options, guess, starts, stop)
     if stop.load(.Relaxed) {
         Vec.drain_with(move reads) { move r => release_read(move r) }
@@ -150,21 +150,21 @@ priv fn safe_line(now: text.Content, from: u64, to: u64) -> u64 {
 }
 
 /// Every label that may be defined somewhere, as a table.
-priv fn guess_all(snapshot: text.Snapshot, starts: [u64]) -> Vec<u64> needs { std.tasks.Tasks } {
+priv fn guess_all(snapshot: text.Snapshot, starts: [u64], modern: bool) -> Vec<u64> needs { std.tasks.Tasks } {
     let jobs = job_box(snapshot, starts)
     let all: Vec<u64> = []
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<Vec<u64>, std.tasks.NoError>>()
-        for _ in 0..std.num.min(std.tasks.Tasks.width(), starts.len()) { tasks.push_linear(fork { guess_jobs(jobs) }) }
+        for _ in 0..std.num.min(std.tasks.Tasks.width(), starts.len()) { tasks.push_linear(fork { guess_jobs(jobs, modern) }) }
         Vec.drain_with(move tasks) { move t => for key in std.tasks.Task.join_ok(move t) { all.push(key) } }
     }
     std.sync.Channel.close_drain(move jobs) { move job => close_job(move job) }
     label_table(all)
 }
 
-priv fn guess_jobs(jobs: std.sync.Channel<Job>) -> Vec<u64> {
+priv fn guess_jobs(jobs: std.sync.Channel<Job>, modern: bool) -> Vec<u64> {
     let keys: Vec<u64> = []
-    empty_box(jobs) { now, from, to => now.read(from, std.num.min(to, now.len())) { d => guess_into(mut keys, d) } }
+    empty_box(jobs) { now, from, to => now.read(from, std.num.min(to, now.len())) { d => guess_into(mut keys, d, modern) } }
     keys
 }
 

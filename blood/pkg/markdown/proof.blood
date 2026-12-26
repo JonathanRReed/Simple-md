@@ -3,8 +3,9 @@
 /// must be true.
 namespace markdown
 
-priv const BITS: [str; 84] = [
-    "a", "foo", "x y", " ", " ", "  ", "    ", "\t", "\n", "\n", "\n", "\n\n", "\n\n", "\r\n", "\r", "\r", "*", "**", "_", "`", "``", "```", "\n```\n", "\n~~~\n", "~~",
+priv const BITS: [str; 95] = [
+    "a", "foo", "x y", "\u{B}", "\u{C}", " ", " ", "  ", "    ", "\t", "\n", "\n", "\n", "\n\n", "\n\n", "\r\n", "\r", "\r", "*", "**", "_", "`", "``", "```", "\n```\n", "\n~~~\n", "~~",
+    "<a href=\"x\" b=c>", "</a>", "<h1 align='x'>", "</h1>", "\n<h2\nid=a/>", "\n<details>\n\n", "\n</details>\n", "<img src=x\n>", "</p >",
     "[a]", "[foo]", "[b][a]", "[a]: /x\n", "\n\n[a]: /y 'z'\n", "\n[foo]: <u>\n\n", "[^a]", "\n\n[^a]: note\n", "[^b]: x\n\n    y\n", "[", "]", "](", "](/u)", "![",
     "<div>\n", "\n</div>\n\n", "<!-- ", "-->", "<pre>", "</pre>", "\n<script>\n", "<b>", "</b>", "<?", "?>",
     "# ", "\n## ", "\n===\n", "\n---\n", "---\n", "- ", "\n- ", "\n- ", "\n\n- ", "\n  - ", "\n1. ", "\n2) ", "\n    ", "\n  ", "- [ ] ", "\n> ", "\n> ", "\n>\n", "> > ", "\n> - ", "> [!NOTE]\n",
@@ -246,6 +247,7 @@ pub fn prove_edits(seed: u64, size: u64, count: u64, mut made: u64) -> str {
             wrong.push("\nbefore [[${std.text.from_utf8_lossy(was)}]]")
             for i in 0..delta.len() { let x = delta.splice(i); wrong.push(" at ${x.at} gone ${x.gone} added ${x.added}") }
         }
+        if wrong == "" && made % 8 == 0 { wrong = check_reading(next, is, spot % (is.len() + 1), 40) }
         std.mem.replace(mut tree, move next).close()
         seen = now
         was = is
@@ -268,6 +270,8 @@ pub fn prove_pieces(seed: u64, length: u64, size: u64) -> str needs { std.tasks.
     let wrong = ""
     if parse_pieces(shot, options, stop, size) is .Some(tree) {
         wrong = check_same(tree, source).wrong
+        for _ in 0u64..6 { if wrong == "" { wrong = check_reading(tree, source, dice.next(source.len() + 1), dice.next(300)) } }
+        if wrong == "" { wrong = check_html(tree.html_nodes(source), source) }
         tree.close()
     } else { wrong = "no tree" }
     if wrong == "" { wrong = check_glimpse(shot.text(), source, options, dice.next(source.len() + 1)) }
@@ -317,4 +321,93 @@ priv fn tape_until(t: Tree, to: u64) -> Vec<u32> {
         }
     }
     tape
+}
+
+/// What the views ask at one place must be what a walk through all tokens finds.
+priv fn check_reading(t: Tree, source: [u8], place: u64, size: u64) -> str {
+    let nodes: Vec<Token> = []
+    let open: Vec<u64> = []
+    let near: Vec<Token> = []
+    let to = std.num.min(place + size, source.len())
+    let facts = read_facts(t, source)
+    let lists: u64 = 0
+    each_segment(t) { s, from =>
+        let at = from
+        for token in s.tape {
+            let kind = kind_of(token)
+            let one = Token { kind, value: value_of(token), from: at, to: at + bytes_of(token) }
+            if if kind < NODE { one.to > place && at < to } else { at >= place && at <= to } { near.push(one) }
+            if is_open(kind) {
+                open.push(nodes.len())
+                if kind == LIST {
+                    if facts.loose[lists] { one.value |= 1 }
+                    lists += 1
+                }
+                nodes.push(one)
+            } else if is_end(kind) { nodes[open.pop() ?? 0].to = at }
+            at = one.to
+        }
+    }
+    let i: u64 = 0
+    let wrong = ""
+    t.tokens(place, to) { token =>
+        if i >= near.len() || near[i] != token { if wrong == "" { wrong = "tokens from $place to $to: number $i is ${token.kind} at ${token.from}" } }
+        i += 1
+    }
+    if wrong == "" && i != near.len() { wrong = "tokens from $place to $to: $i of ${near.len()}" }
+    let found = t.nodes_around(place)
+    let k: u64 = 0
+    for n in nodes {
+        if n.from > place || n.to < place { continue }
+        if wrong == "" && (k >= found.len() || found[k] != n) { wrong = "nodes around $place: number $k isn't ${n.kind} ${n.value} from ${n.from} to ${n.to}" }
+        k += 1
+    }
+    if wrong == "" && k != found.len() { wrong = "nodes around $place: ${found.len()} for $k" }
+    let last: u64 = 0
+    for l in t.links(source) {
+        if l.at.from < last || l.at.to <= l.at.from || l.at.to > source.len() { wrong = "a link from ${l.at.from} to ${l.at.to}" }
+        last = l.at.from
+    }
+    for d in t.definitions(source) { if source[d.at.from] != '[' || d.at.to > source.len() { wrong = "a definition from ${d.at.from} to ${d.at.to}" } }
+    let shown = t.shown_text(source, place, to)
+    if shown.len() > size * 40 + 100 { wrong = "${shown.len()} bytes shown for $size" }
+    if wrong == "" { wrong } else { "$wrong in [[${std.text.from_utf8_lossy(source)}]]" }
+}
+
+priv fn check_html(nodes: [HtmlNode], source: [u8]) -> str {
+    let last: u64 = 0
+    for i in 0..nodes.len() {
+        let n = nodes[i]
+        let start = source[std.num.min(n.at.from, source.len() - 1)]
+        if n.at.from < last || n.at.to <= n.at.from || n.at.to > source.len() { return "raw HTML from ${n.at.from} to ${n.at.to}" }
+        if n.kind != HTML_TEXT && start != '<' { return "raw HTML at ${n.at.from} isn't a tag" }
+        if n.end.to > 0 && (n.kind != HTML_ELEMENT || n.end.from < n.at.to || source[n.end.from] != '<' || source[n.end.to - 1] != '>' && n.end.to < source.len()) { return "the end of ${n.name} from ${n.end.from} to ${n.end.to}" }
+        if n.parent != NO_PARENT && (n.parent >= i || nodes[n.parent].kind != HTML_ELEMENT) { return "raw HTML at ${n.at.from} is inside of ${n.parent}" }
+        for a in n.attributes {
+            if a.name_at.from < n.at.from || a.name_at.to > n.at.to || a.value_at.to > n.at.to { return "an attribute of ${n.name} at ${n.at.from}" }
+        }
+        last = n.at.to
+    }
+    ""
+}
+
+/// Random bytes, damaged characters among them, between marks that mean something. Nothing may crash,
+/// and the tokens must be the source. Whether a token stands between whole characters can't be asked
+/// where there are none.
+pub fn prove_noise(seed: u64, length: u64) -> str {
+    let dice = new_dice(seed)
+    let d: Vec<u8> = []
+    while d.len() < length {
+        if dice.next(3) == 0 { for b in std.bytes.of_str(BITS[dice.next(BITS.len())]) { d.push(b) } } else { d.push(dice.next(256).to_u8()) }
+    }
+    let t = parse(d, if dice.next(2) == 0 { Options.gfm() } else { Options.github() })
+    if !t.covers(d.len()) {
+        t.close()
+        return "the tokens don't cover the ${d.len()} bytes of $d"
+    }
+    let size = t.to_html(d, HtmlOptions { raw: true, anchors: true }).len() + t.links(d).len() + t.headings_in(d).len()
+    let wrong = if size > 1000 * (length + 100) { "$size bytes for $length" } else { check_html(t.html_nodes(d), d) }
+    if wrong == "" { let _ = t.nodes_around(dice.next(d.len() + 1)) }
+    t.close()
+    wrong
 }

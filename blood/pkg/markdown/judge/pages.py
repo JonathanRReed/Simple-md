@@ -91,6 +91,7 @@ def main():
         name = os.path.basename(md)[:-3]
         want, want_ids = tokens(open(md[:-3] + ".html", encoding="utf-8").read(), False)
         got, got_ids = tokens(subprocess.run([bench, "html", md, "github"], stdout=subprocess.PIPE).stdout.decode(), True)
+        got_ids = subprocess.run([bench, "outline", md], stdout=subprocess.PIPE).stdout.decode().split("\n")[:-1]
         pages += 1
         if open(md, "rb").read(3) == b"---":
             # GitHub shows frontmatter as a table, we as code.

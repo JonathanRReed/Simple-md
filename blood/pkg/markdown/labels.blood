@@ -18,14 +18,15 @@ priv fn finish_hash(h: u64) -> u64 {
 
 /// Names a link label: two labels that differ only in case or in the amount of whitespace have the
 /// same number, and 0 means there is nothing in it. Labels are compared by this number alone.
-pub fn label_key(d: [u8]) -> u64 {
+/// `modern` is the one of the options.
+pub fn label_key(d: [u8], modern: bool) -> u64 {
     let h: u64 = 0x51_7CC1_B727_220A
     let any = false
     let gap = false
     let i: u64 = 0
     while i < d.len() {
         let b = d[i]
-        if is_white(b) {
+        if is_space(b, modern) {
             gap = any
             i += 1
             continue
@@ -46,9 +47,11 @@ pub fn label_key(d: [u8]) -> u64 {
 
 /// Names a footnote by its label with the `^`. It is never the key of a link label.
 @inline
-priv fn note_key(d: [u8]) -> u64 { std.num.max(label_key(d) ^ 0x5F0E_1D2C_3B4A_5968, 1) }
+priv fn note_key(d: [u8], modern: bool) -> u64 { std.num.max(label_key(d, modern) ^ 0x5F0E_1D2C_3B4A_5968, 1) }
 
 priv fn mix_folded(h: u64, c: u32) -> u64 {
+    // Damaged bytes can give a number that is no character.
+    if c > 0x10_FFFF || (c >= 0xD800 && c < 0xE000) { return mix(h, c.to_u64()) }
     let lo: u64 = 0
     let hi: u64 = EXPANSIONS.len()
     while lo < hi {

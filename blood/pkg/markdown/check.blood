@@ -43,6 +43,18 @@ pub fn Tree.fault(t: Tree, text: [u8]) -> Option<str> {
     fault
 }
 
+/// Whether the tokens of every segment add up to its bytes, and those to `len`.
+pub fn Tree.covers(t: Tree, len: u64) -> bool {
+    let at: u64 = 0
+    let good = true
+    each_segment(t) { s, from =>
+        if from != at { good = false }
+        for token in s.tape { at += bytes_of(token) }
+        if at != from + s.len { good = false }
+    }
+    good && at == len
+}
+
 priv fn may_hold(outer: u32, inner: u32) -> bool {
     if outer == LIST { return inner == ITEM }
     if outer == TABLE { return inner == ROW }
@@ -97,7 +109,7 @@ priv fn fits_cell(t: [u8], c: CellParts) -> bool {
     let from = c.pipe + c.lead
     let to = from + c.text
     if (c.pipe == 1 && t[0] != '|') || !only(t[c.pipe..from], " \t\u{B}\u{C}") || !only(t[to..t.len()], " \t\u{B}\u{C}") { return false }
-    c.text == 0 || (std.bytes.find_byte(t, from, to, '|') == to && !is_white(t[from]) && !is_white(t[to - 1]))
+    c.text == 0 || (std.bytes.find_byte(t, from, to, '|') == to && !is_space(t[from], false) && !is_space(t[to - 1], false))
 }
 
 /// How many bytes the tree takes, without what the allocator adds.

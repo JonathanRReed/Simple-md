@@ -121,7 +121,7 @@ priv fn each_segment(t: Tree, f: |Segment, u64| -> ()) {
 
 /// Reads a whole document in one pass.
 pub fn parse(text: [u8], options: Options) -> Tree {
-    let guess = guess_labels(text)
+    let guess = guess_labels(text, options.modern)
     let front = NO_FRONT
     let list = parse_serial(text, options, guess, mut front)
     let known = defined_labels(list.view_linear())
@@ -143,13 +143,13 @@ priv fn parse_serial(text: [u8], options: Options, known: [u64], mut front: u8) 
 
 /// Every label that may be defined: whatever stands before a `]:`. Most documents have none, and
 /// where the guess is wrong the segments that asked for the label are read again.
-priv fn guess_labels(d: [u8]) -> Vec<u64> {
+priv fn guess_labels(d: [u8], modern: bool) -> Vec<u64> {
     let keys: Vec<u64> = []
-    guess_into(mut keys, d)
+    guess_into(mut keys, d, modern)
     label_table(keys)
 }
 
-priv fn guess_into(mut keys: Vec<u64>, d: [u8]) {
+priv fn guess_into(mut keys: Vec<u64>, d: [u8], modern: bool) {
     let i: u64 = 1
     while i < d.len() {
         i = std.bytes.find_byte(d, i, d.len(), ':')
@@ -157,9 +157,9 @@ priv fn guess_into(mut keys: Vec<u64>, d: [u8]) {
             let from = i - 1
             while from > 0 && i - from <= MAX_LABEL + 1 && d[from] != '[' { from -= 1 }
             if d[from] == '[' {
-                let key = label_key(d[from + 1..i - 1])
+                let key = label_key(d[from + 1..i - 1], modern)
                 if key != 0 { keys.push(key) }
-                if d[from + 1] == '^' { keys.push(note_key(d[from + 1..i - 1])) }
+                if d[from + 1] == '^' { keys.push(note_key(d[from + 1..i - 1], modern)) }
             }
         }
         i += 1

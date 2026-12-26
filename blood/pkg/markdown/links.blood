@@ -30,10 +30,10 @@ priv fn close_bracket(mut x: Inline, d: [u8], i: u64, o: Options, known: [u64]) 
         return i + 1
     }
     let end = read_target(mut x, d, i, o)
-    if end == 0 { end = read_label(mut x, d, i, b, known) }
+    if end == 0 { end = read_label(mut x, d, i, b, o, known) }
     if end == 0 {
         x.brackets.truncate(x.brackets.len() - 1)
-        if o.footnotes && is_foot_ref(mut x, d, b, i, known) { make_foot_ref(mut x, b, i + 1) }
+        if o.footnotes && is_foot_ref(mut x, d, b, i, o, known) { make_foot_ref(mut x, b, i + 1) }
         return i + 1
     }
     let start = place_of(x.events[b.slot])
@@ -83,13 +83,13 @@ priv fn add_title(mut x: Inline, from: u64, to: u64) {
 }
 
 /// `][label]`, `][]` or only `]`.
-priv fn read_label(mut x: Inline, d: [u8], i: u64, b: Bracket, known: [u64]) -> u64 {
+priv fn read_label(mut x: Inline, d: [u8], i: u64, b: Bracket, o: Options, known: [u64]) -> u64 {
     let end = if peek(d, i + 1) == '[' { scan_label(d, i + 1) } else { 0 }
-    let own = end == 0 || skip_white(d, i + 2) + 1 >= end
+    let own = end == 0 || skip_space(d, i + 2, o.modern) + 1 >= end
     if own && b.outer { return 0 }
     let label = if own { d[b.at.to_u64()..i] } else { d[i + 2..end - 1] }
     if label.len() == 0 || label.len() > MAX_LABEL { return 0 }
-    let key = label_key(label)
+    let key = label_key(label, o.modern)
     if key == 0 { return 0 }
     x.wanted.push(key)
     if !is_known(known, key) { return 0 }
@@ -113,7 +113,7 @@ priv fn read_label(mut x: Inline, d: [u8], i: u64, b: Bracket, known: [u64]) -> 
 
 /// Whether `[^...]` has only plain text in it, or raw HTML and there is a footnote with that name.
 /// GitHub's parser drops whatever else there is, which would lose words, so then this is no footnote.
-priv fn is_foot_ref(mut x: Inline, d: [u8], b: Bracket, i: u64, known: [u64]) -> bool {
+priv fn is_foot_ref(mut x: Inline, d: [u8], b: Bracket, i: u64, o: Options, known: [u64]) -> bool {
     let at = b.at.to_u64()
     let first = if d[at] == '\\' { at + 1 } else { at }
     if d[first] != '^' || first + 1 >= i { return false }
@@ -126,7 +126,7 @@ priv fn is_foot_ref(mut x: Inline, d: [u8], b: Bracket, i: u64, known: [u64]) ->
     }
     if !tags { return true }
     if i - at > MAX_LABEL { return false }
-    let key = note_key(d[at..i])
+    let key = note_key(d[at..i], o.modern)
     x.wanted.push(key)
     is_known(known, key)
 }
@@ -255,7 +255,7 @@ priv fn read_www(mut x: Inline, d: [u8], i: u64, first: u64, o: Options) -> u64 
     if peek(d, i + 1) != 'w' || peek(d, i + 2) != 'w' || peek(d, i + 3) != '.' || x.brackets.len() > 0 { return i + 1 }
     if i > first {
         let b = d[i - 1]
-        if b != '*' && b != '_' && b != '~' && b != '(' && !is_white(b) && !(b == '<' && !o.slips) { return i + 1 }
+        if b != '*' && b != '_' && b != '~' && b != '(' && !is_space(b, false) && !(b == '<' && !o.slips) { return i + 1 }
     }
     let t = d[i..d.len()]
     let end = finish_address(t, scan_host(t, false), o)
@@ -269,7 +269,7 @@ priv fn read_www(mut x: Inline, d: [u8], i: u64, first: u64, o: Options) -> u64 
 priv fn finish_address(d: [u8], host: u64, o: Options) -> u64 {
     if host == 0 { return 0 }
     let end = host
-    while end < d.len() && !is_white(d[end]) && d[end] != '<' && !(d[end] == '>' && !o.slips) { end += 1 }
+    while end < d.len() && !is_space(d[end], false) && d[end] != '<' && !(d[end] == '>' && !o.slips) { end += 1 }
     trim_address(d, end)
 }
 

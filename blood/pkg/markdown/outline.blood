@@ -10,6 +10,8 @@ pub struct Heading {
     pub title: str
     /// What stands after the `#` in a link to it.
     pub anchor: str
+    /// Written as raw HTML, like `<h1 align="center">`.
+    pub raw: bool
 }
 
 /// Makes anchors unlike the ones before: `a`, `a-1`, `a-2`.
@@ -17,27 +19,98 @@ priv struct Anchors {
     seen: Map<str, u64>
 }
 
+/// Every heading in order, those written as raw `<h1>` too, because GitHub gives them anchors.
 pub fn Tree.headings_in(t: Tree, text: [u8]) -> Vec<Heading> {
     let out: Vec<Heading> = []
+    each_segment(t) { s, from => if s.heads.len() > 0 { add_headings(mut out, s, text[from..from + s.len], from, t.options.modern) } }
+    if holds_raw_heading(text) { add_raw_headings(mut out, t, text) }
     let names = Anchors { seen: Map.new() }
-    each_segment(t) { s, from => if s.heads.len() > 0 { add_headings(mut out, mut names, s, text[from..from + s.len], from, t.options.modern) } }
+    for h in mut out { h.anchor = unique_anchor(mut names, anchor_of(h.title)) }
     out
 }
 
 /// `d` is the source of the segment, which starts at `base`.
-priv fn add_headings(mut out: Vec<Heading>, mut names: Anchors, s: Segment, d: [u8], base: u64, modern: bool) {
+priv fn add_headings(mut out: Vec<Heading>, s: Segment, d: [u8], base: u64, modern: bool) {
     let next: u64 = 0
     let at: u64 = 0
     for i in 0..s.tape.len() {
         if next < s.heads.len() && s.heads[next].to_u64() == i {
             next += 1
-            out.push(heading_at(mut names, s, d, i, at, base, modern))
+            out.push(heading_at(s, d, i, at, base, modern))
         }
         at += bytes_of(s.tape[i])
     }
 }
 
-priv fn heading_at(mut names: Anchors, s: Segment, d: [u8], start: u64, from: u64, base: u64, modern: bool) -> Heading {
+priv fn holds_raw_heading(d: [u8]) -> bool {
+    let i: u64 = 0
+    loop {
+        i = std.bytes.find_byte(d, i, d.len(), '<')
+        if i + 2 >= d.len() { return false }
+        if (d[i + 1] == 'h' || d[i + 1] == 'H') && is_digit(d[i + 2]) { return true }
+        i += 1
+    }
+}
+
+priv fn heading_level(name: str) -> u32 {
+    if name.len() == 2 && name.byte(0) == 'h' && name.byte(1) >= '1' && name.byte(1) <= '6' { (name.byte(1) - '0').to_u32() } else { 0 }
+}
+
+/// Adds the raw headings and sorts them in. One inside another is a part of that.
+priv fn add_raw_headings(mut out: Vec<Heading>, t: Tree, text: [u8]) {
+    let nodes = t.html_nodes(text)
+    let list: Vec<Heading> = []
+    // Where the text of each is.
+    let spans: Vec<Span> = []
+    let done: u64 = 0
+    for n in nodes {
+        let level = heading_level(n.name)
+        if n.kind != HTML_ELEMENT || level == 0 || n.end.to == 0 || n.at.from < done { continue }
+        done = n.end.to
+        list.push(Heading { level, from: n.at.from, to: n.end.to, title: "", anchor: "", raw: true })
+        spans.push(Span { from: n.at.to, to: n.end.from })
+    }
+    if list.is_empty() { return }
+    read_raw_titles(mut list, spans, nodes, t, text)
+    for h in move list { out.push(move h) }
+    out.sort_by_key { h => h.from }
+}
+
+/// The text of a raw heading comes from its own block and from paragraphs between its tags.
+priv fn read_raw_titles(mut list: Vec<Heading>, spans: [Span], nodes: [HtmlNode], t: Tree, text: [u8]) {
+    let i: u64 = 0
+    let node: u64 = 0
+    let deep: u64 = 0
+    each_segment(t) { s, from =>
+        let at = from
+        for token in s.tape {
+            let kind = kind_of(token)
+            let end = at + bytes_of(token)
+            while i < spans.len() && spans[i].to <= at { i += 1 }
+            if kind == RAW {
+                while node < nodes.len() && nodes[node].at.from < end {
+                    let n = nodes[node].at
+                    while i < spans.len() && spans[i].to <= n.from { i += 1 }
+                    if nodes[node].kind == HTML_TEXT && i < spans.len() && n.from >= spans[i].from { list[i].title.push(decoded(text[n.from..n.to], t.options.modern)) }
+                    node += 1
+                }
+            } else if kind == IMAGE { deep += 1 } else if kind == IMAGE_END { deep -= 1 } else if deep == 0 && end > at && i < spans.len() && at >= spans[i].from {
+                let shown = std.bytes.Bytes.new()
+                push_shown(mut shown, kind, text[at..end], t.options.modern)
+                list[i].title.push(std.text.from_utf8_lossy(shown.view_of()))
+            }
+            at = end
+        }
+    }
+}
+
+priv fn decoded(d: [u8], modern: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    push_references(mut out, d, modern)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn heading_at(s: Segment, d: [u8], start: u64, from: u64, base: u64, modern: bool) -> Heading {
     let title = std.bytes.Bytes.new()
     let at = from
     let deep: u64 = 0
@@ -50,9 +123,7 @@ priv fn heading_at(mut names: Anchors, s: Segment, d: [u8], start: u64, from: u6
         at += size
         i += 1
     }
-    let name = std.text.from_utf8_lossy(title.view_of())
-    let anchor = unique_anchor(mut names, anchor_of(name))
-    Heading { level: value_of(s.tape[start]) & 7, from: base + from, to: base + at, title: name, anchor }
+    Heading { level: value_of(s.tape[start]) & 7, from: base + from, to: base + at, title: std.text.from_utf8_lossy(title.view_of()), anchor: "", raw: false }
 }
 
 /// Adds what a token shows as plain text. An emoji keeps its name, as in GitHub's anchors.

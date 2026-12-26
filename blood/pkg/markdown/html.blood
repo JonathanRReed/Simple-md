@@ -15,6 +15,12 @@ pub struct HtmlOptions {
 /// Empty cells the writer adds to rows that are too short, in a whole document. From cmark-gfm.
 priv const MAX_ADDED_CELLS: u64 = 0x80000
 
+/// One long address can be used by many links. When what definitions gave is more than this many times
+/// the document and more than `MIN_GIVEN` bytes, the links after that lead nowhere. cmark does the same
+/// at one time the document, and then takes them for text.
+priv const MOST_GIVEN: u64 = 10
+priv const MIN_GIVEN: u64 = 1_000_000
+
 /// Where a definition or footnote is.
 @derive(Copy)
 priv struct Place {
@@ -84,6 +90,8 @@ priv struct Html {
     head: bool
     body: bool
     added: u64
+    /// Bytes definitions may still give.
+    left: u64
     /// The number of the footnote that is being written, and whether its way back is written.
     note: u64
     returned: bool
@@ -94,8 +102,8 @@ priv struct Html {
 /// The whole document. `text` is what the tree was made from.
 pub fn Tree.to_html(t: Tree, text: [u8], how: HtmlOptions) -> str {
     let facts = read_facts(t, text)
-    if how.anchors { for h in t.headings_in(text) { facts.slugs.push(h.anchor.clone()) } }
-    let h = new_html(how, t.options, move facts)
+    if how.anchors { for h in t.headings_in(text) { if !h.raw { facts.slugs.push(h.anchor.clone()) } } }
+    let h = new_html(how, t.options, move facts, text.len())
     let list = share_segments(t)
     let all: [Shared<Segment>] = list.view_linear()
     write_blocks(mut h, all, text, Place { segment: 0, token: 0, at: 0 })
@@ -116,11 +124,12 @@ priv fn share_segments(t: Tree) -> Vec<Shared<Segment>> {
     out
 }
 
-priv fn new_html(how: HtmlOptions, o: Options, move facts: Facts) -> Html {
+priv fn new_html(how: HtmlOptions, o: Options, move facts: Facts, size: u64) -> Html {
+    let left = std.num.max(size * MOST_GIVEN, MIN_GIVEN)
     Html {
         out: std.bytes.Bytes.new(), how, o, facts, boxes: [], loose: [], lists: 0, headings: 0, spans: [], plain: 0, ends: [],
         seen: 0, raw: std.bytes.Bytes.new(), titles: [], in_tag: false, in_raw: false, code: false, aligns: [], cell: 0, head: false,
-        body: false, added: 0, note: 0, returned: false, skip: 0,
+        body: false, added: 0, left, note: 0, returned: false, skip: 0,
     }
 }
 
@@ -142,7 +151,7 @@ priv fn read_facts(t: Tree, text: [u8]) -> Facts {
                 f.loose.push(value_of(token) & 1 == 1)
             } else if kind == QUOTE || kind == ITEM || kind == FOOTNOTE { stack.push(0) } else if kind == LIST_END || kind == QUOTE_END || kind == ITEM_END || kind == FOOTNOTE_END { stack.truncate(stack.len() - 1) } else if kind == FOOT_MARK {
                 let name = text[at + 2..at + bytes_of(token) - 2]
-                let key = label_key(name)
+                let key = label_key(name, t.options.modern)
                 def += 1
                 if note_with(f.notes, key).is_none() { f.notes.push(Note { key, place: Place { segment: index, token: i + 1, at: at + bytes_of(token) }, name: std.text.from_utf8_slice(name) ?? "", lists: f.loose.len(), headings, number: 0, uses: 0, seen: 0 }) }
             } else if kind == HEADING { headings += 1 } else if kind == DEFINITION {
@@ -192,7 +201,7 @@ priv fn foot_name(d: [u8], modern: bool) -> std.bytes.Bytes {
     name
 }
 
-priv fn foot_key(d: [u8], modern: bool) -> u64 { label_key(foot_name(d, modern).view_of()) }
+priv fn foot_key(d: [u8], modern: bool) -> u64 { label_key(foot_name(d, modern).view_of(), modern) }
 
 /// Adds text with its escapes and references decoded in one go.
 priv fn push_text_decoded(mut out: std.bytes.Bytes, d: [u8], modern: bool) {

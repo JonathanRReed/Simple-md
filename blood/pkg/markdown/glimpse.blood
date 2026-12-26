@@ -31,7 +31,7 @@ pub fn glimpse(now: text.Content, options: Options, at: u64, want: u64) -> Glimp
     let whole = from + w.text.len() == now.len()
     if !whole { cut_character(mut w.text) }
     let guess: Vec<u64> = []
-    guess_into(mut guess, w.text)
+    guess_into(mut guess, w.text, options.modern)
     let known = label_table(guess)
     let p = new_parser(options, new_state(), 0)
     let out = Vec.new_linear<Shared<Segment>>()

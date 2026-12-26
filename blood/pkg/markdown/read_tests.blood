@@ -1,0 +1,66 @@
+// What views ask a tree for, with answers written by hand.
+namespace markdown
+
+fn html_list(source: str) -> str {
+    let t = parse(source, Options.github())
+    let out = ""
+    for n in t.html_nodes(source) {
+        out.push("${n.kind}:${n.name}'${source[n.at.from..n.at.to]}'")
+        if n.end.to > 0 { out.push("..'${source[n.end.from..n.end.to]}'") }
+        if n.parent != NO_PARENT { out.push(" in ${n.parent}") }
+        for a in n.attributes { out.push(" ${a.name}=${a.value}(${source[a.name_at.from..a.name_at.to]}|${source[a.value_at.from..a.value_at.to]})") }
+        out.push("; ")
+    }
+    t.close()
+    out
+}
+
+test "raw HTML has names, attributes, places and nesting" {
+    assert html_list("a <B Title='x &amp; y' hidden>b</b> <br/>") == "1:b'<B Title='x &amp; y' hidden>'..'</b>' title=x & y(Title|'x &amp; y') hidden=(hidden|); 1:br'<br/>'; "
+    // Across blocks with Markdown between them.
+    assert html_list("<details>\n<summary>S</summary>\n\n*x* <i>y</i>\n\n</details>").starts_with("1:details'<details>'..'</details>'; 2:'\n' in 0; 1:summary'<summary>'..'</summary>' in 0; 2:'S' in 2; 2:'\n' in 0; 1:i'<i>'..'</i>' in 0; ")
+    // Not out of a list item or a paragraph.
+    assert html_list("- <b>x\n\ny</b>") == "1:b'<b>'; 5:b'</b>'; "
+    // Marks of a quote aren't part of the text.
+    assert html_list("> <pre>\n> a\n> </pre>") == "1:pre'<pre>'..'</pre>'; 2:'\n' in 0; 2:'a\n' in 0; "
+}
+
+test "scripts stay text and unclosed things end with their block" {
+    assert html_list("<script>if (a < b) '</b>'</script>") == "1:script'<script>'..'</script>'; 2:'if (a < b) '</b>'' in 0; "
+    assert html_list("<!-- a\n\nb") == "3:'<!-- a\n\nb'; "
+    assert html_list("<div a=\"b\n\n</div>") == "1:div'<div a=\"b\n'..'</div>' a=b\n(a|\"b\n); "
+}
+
+test "raw headings are in the outline and count for anchors" {
+    let source = "# Go\n\n<h1 align=center>\n  <img src=x> Go &amp; run\n</h1>\n\n<h2>Go</h2>\n\nGo\n--\n"
+    let t = parse(source, Options.github())
+    let out = ""
+    for h in t.headings_in(source) { out.push("${h.level} ${h.anchor} ${h.raw}, ") }
+    t.close()
+    assert out == "1 go false, 1 ---go--run true, 2 go-1 true, 2 go-2 false, "
+}
+
+test "links and definitions say where they lead" {
+    let source = "[a](b 'c') ![d][e] <http://f> www.g.h [j]\n\n[e]: <k l> \"m\"\n[E]: n\n[^o]: p\n"
+    let t = parse(source, Options.github())
+    let out = ""
+    for l in t.links(source) { out.push("${if l.image { "!" } else { "" }}${source[l.at.from..l.at.to]} > ${l.url} ${l.title}; ") }
+    assert out == "[a](b 'c') > b c; !![d][e] > k l m; <http://f> > http://f ; www.g.h > http://www.g.h ; "
+    out = ""
+    for d in t.definitions(source) { out.push("${source[d.at.from..d.at.to]} > ${d.url} ${d.title} ${d.note} ${d.unused}; ") }
+    assert out == "[e]: <k l> \"m\" > k l m false false; [E]: n > n  false true; [^o]: >   true false; "
+    assert is_safe_address("https://a") && !is_safe_address("JavaScript:a")
+    t.close()
+}
+
+test "nodes around a place, and what a reader sees" {
+    let source = "- a\n\n- *b **c***\n\n|x|y|\n|-|-|\n|1|`2`|\n\n&amp; :rocket: <b>z</b>"
+    let t = parse(source, Options.github())
+    let at = std.bytes.find_byte(source, 0, source.len(), 'c')
+    let out = ""
+    for n in t.nodes_around(at) { out.push("${n.kind}/${n.value} ${n.from}-${n.to}, ") }
+    // The list is loose because of a line behind its first item.
+    assert out == "130/1 0-17, 132/0 5-17, 134/0 7-16, "
+    assert t.shown_text(source, 0, source.len()) == "a\nb c\nx\ty\t\n1\t2\t\n& 🚀 z\n"
+    t.close()
+}

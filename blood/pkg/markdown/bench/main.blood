@@ -10,6 +10,10 @@
 ///   md FILE...                        Blood's own `md` on the same files
 ///   again FILE                        parses a file 1,000 times, for a profiler
 ///   typing FOLDER                     one typed character in every kind of block
+///   outline FILE                      the anchors of all headings, one in a line
+///   noise SEED COUNT                  random bytes
+///   hostile SIZE [NAME]               documents made to be slow, at SIZE bytes and ten times that
+///   covers FILE ENGINE                fails when the tokens don't add up to the file
 ///   html FILE ENGINE                  writes a file as HTML
 namespace mdbench
 
@@ -23,6 +27,16 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, text.Refused } {
         if args[0] == "speed" { provide { std.tasks.PoolTasks } { for file in args[1..args.len()] { measure_file(file)? } } }
         if args[0] == "md" { for file in args[1..args.len()] { measure_md(file)? } }
         if args[0] == "again" { parse_again(args[1])? }
+        if args[0] == "outline" { show_outline(args[1])? }
+        if args[0] == "hostile" { return run_traps(std.num.parse_u64(args[1]) ?? 100_000, if args.len() > 2 { args[2] } else { "" }) }
+        if args[0] == "noise" { return prove_noise(std.num.parse_u64(args[1]) ?? 0, std.num.parse_u64(args[2]) ?? 1)? }
+        if args[0] == "covers" {
+            let source = std.sys.Fs.read(args[1])?
+            let tree = markdown.parse(source, options_of(args[2]))
+            let good = tree.covers(source.len())
+            tree.close()
+            return if good { 0 } else { 1 }
+        }
         if args[0] == "typing" { measure_typing(args[1])? }
         if args[0] == "serve" { return serve(args[1])? }
         if args[0] == "compare" && args.len() > 2 && args[2] == "dump" { return compare(args[1], NO_SHOW)? }
@@ -56,6 +70,26 @@ fn prove_pieces(seed: u64, count: u64) -> u8 needs { std.sys.Stdio, std.tasks.Ta
         return 1
     }
     std.sys.Stdio.write_out("${count * 2} documents from seed $seed: pieces and first screens agree with one pass\n")?
+    0
+}
+
+fn show_outline(file: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let source = std.sys.Fs.read(file)?
+    let tree = markdown.parse(source, markdown.Options.github())
+    let list = ""
+    for h in tree.headings_in(source) { list.push("${h.anchor}\n") }
+    tree.close()
+    std.sys.Stdio.write_out(list)?
+}
+
+fn prove_noise(seed: u64, count: u64) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for i in seed..seed + count {
+        let wrong = markdown.prove_noise(i, 1 + i % 700)
+        if wrong == "" { continue }
+        std.sys.Stdio.write_out("seed $i: $wrong\n")?
+        return 1
+    }
+    std.sys.Stdio.write_out("$count documents of random bytes from seed $seed: no fault\n")?
     0
 }
 

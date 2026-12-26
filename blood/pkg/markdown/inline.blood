@@ -195,7 +195,7 @@ priv fn read_inline(mut x: Inline, t: [u8], from: u64, to: u64, o: Options, know
     let i = next_stop(t, from, to)
     while i < to {
         let b = d[i]
-        i = if b == '\n' || b == '\r' { read_break(mut x, d, i) }
+        i = if b == '\n' || b == '\r' { read_break(mut x, d, i, o) }
             else if b == '*' || b == '_' { read_run(mut x, d, i, o) }
             else if b == '`' { read_code(mut x, d, i, o) }
             else if b == '[' { open_bracket(mut x, d, i, from, o) }
@@ -217,15 +217,16 @@ priv fn read_inline(mut x: Inline, t: [u8], from: u64, to: u64, o: Options, know
     if x.mail && o.autolinks { find_mail(mut x, d, first, from, to, o) }
 }
 
-priv fn read_break(mut x: Inline, d: [u8], i: u64) -> u64 {
-    let text_end = trim_end(d, x.line, i)
+priv fn read_break(mut x: Inline, d: [u8], i: u64, o: Options) -> u64 {
+    let text_end = trim_end(d, x.line, i, o.modern)
     add_bytes(mut x, SPACE, text_end, i)
     let hard = i >= x.line + 2 && d[i - 1] == ' ' && d[i - 2] == ' '
     let next = skip_eol(d, i)
     add_bytes(mut x, if hard { HARD_BREAK } else { SOFT_BREAK }, i, next)
-    x.line = next
     let content = skip_blanks(d, next)
     add_bytes(mut x, SPACE, next, content)
+    // A line can go on with whitespace that isn't blank, such as a vertical tab.
+    x.line = content
     content
 }
 

@@ -116,7 +116,7 @@ priv fn is_filtered(d: [u8]) -> bool {
     let to = scan_tag_name(d, from)
     if to == 0 { return false }
     let after = peek(d, to)
-    if to < d.len() && !(is_white(after) || after == '>' || (after == '/' && peek(d, to + 1) == '>')) { return false }
+    if to < d.len() && !(is_space(after, false) || after == '>' || (after == '/' && peek(d, to + 1) == '>')) { return false }
     for name in ["title", "textarea", "style", "xmp", "iframe", "noembed", "noframes", "script", "plaintext"] { if same_letters(d[from..to], name) { return true } }
     false
 }
@@ -143,7 +143,7 @@ priv fn write_link_token(mut h: Html, all: [Shared<Segment>], s: Segment, here: 
             if kind == IMAGE { h.plain += 1 }
             return
         }
-        let (url, title) = link_parts(h, all, s, end, here, text)
+        let (url, title) = link_parts(mut h, all, s, end, here, text)
         h.spans.push(kind)
         h.out.push_str(if kind == LINK { "<a href=\"" } else { "<img src=\"" })
         write_url(mut h, url)
@@ -175,8 +175,15 @@ priv fn write_title(mut h: Html, title: [u8]) {
     push_escaped(mut h.out, title)
 }
 
-/// The address of a bare or `<...>` link is its text.
 priv fn write_auto(mut h: Html, s: Segment, here: Here, form: u32, text: [u8]) {
+    let url = auto_url(s, here, form, text, h.o.modern)
+    h.out.push_str("<a href=\"")
+    write_url(mut h, url)
+    h.out.push_str("\">")
+}
+
+/// The address of a bare or `<...>` link is its text.
+priv fn auto_url(s: Segment, here: Here, form: u32, text: [u8], modern: bool) -> std.bytes.Bytes {
     let url = std.bytes.Bytes.new()
     if form == AUTO_WWW { url.push_str("http://") } else if form == AUTO_MAIL { url.push_str("mailto:") }
     let at = here.at
@@ -184,17 +191,15 @@ priv fn write_auto(mut h: Html, s: Segment, here: Here, form: u32, text: [u8]) {
     while kind_of(s.tape[k]) != AUTO_END {
         let kind = kind_of(s.tape[k])
         let d = text[at..at + bytes_of(s.tape[k])]
-        if kind == TEXT { url.push_bytes(d) } else if kind == ESCAPE || kind == ENTITY { push_text_decoded(mut url, d, h.o.modern) }
+        if kind == TEXT { url.push_bytes(d) } else if kind == ESCAPE || kind == ENTITY { push_text_decoded(mut url, d, modern) }
         at += d.len()
         k += 1
     }
-    h.out.push_str("<a href=\"")
-    write_url(mut h, url)
-    h.out.push_str("\">")
+    url
 }
 
 /// The target and title of a link: from its own tail, or from the definition of its label.
-priv fn link_parts(h: Html, all: [Shared<Segment>], s: Segment, end: LinkEnd, here: Here, text: [u8]) -> (std.bytes.Bytes, std.bytes.Bytes) {
+priv fn link_parts(mut h: Html, all: [Shared<Segment>], s: Segment, end: LinkEnd, here: Here, text: [u8]) -> (std.bytes.Bytes, std.bytes.Bytes) {
     let value = value_of(s.tape[end.token])
     let k = end.token - (value >> 2).to_u64()
     let at = end.at
@@ -207,12 +212,14 @@ priv fn link_parts(h: Html, all: [Shared<Segment>], s: Segment, end: LinkEnd, he
         let first = here.token + 1
         push_all(mut label, s, first + 1, k, here.at + bytes_of(s.tape[first]), text)
     }
-    let place = h.facts.links.get(label_key(label)) ?? { return (std.bytes.Bytes.new(), std.bytes.Bytes.new()) }
+    let place = h.facts.links.get(label_key(label, h.o.modern)) ?? { return (std.bytes.Bytes.new(), std.bytes.Bytes.new()) }
     let parts = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
     Shared.with(all[place.segment]) { from =>
         let last = place.token
+        if h.left == 0 { return }
         while kind_of(from.tape[last]) != DEFINITION_END { last += 1 }
         parts = read_parts(from, place.token, place.at, last, text, h.o)
+        h.left = h.left.saturating_sub(parts.0.len() + parts.1.len())
     }
     parts
 }
@@ -221,8 +228,8 @@ priv fn read_parts(s: Segment, first: u64, at: u64, last: u64, text: [u8], o: Op
     let raw = std.bytes.Bytes.new()
     push_kind(mut raw, s, first, last, at, TARGET, text)
     let url = std.bytes.Bytes.new()
-    let from = skip_white(raw, 0)
-    push_decoded(mut url, raw.view_of()[from..trim_end(raw, from, raw.len())], o.modern)
+    let from = skip_space(raw, 0, o.modern)
+    push_decoded(mut url, raw.view_of()[from..trim_end(raw, from, raw.len(), o.modern)], o.modern)
     raw.clear()
     push_kind(mut raw, s, first, last, at, TITLE, text)
     let title = std.bytes.Bytes.new()

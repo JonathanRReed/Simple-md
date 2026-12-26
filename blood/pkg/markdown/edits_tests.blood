@@ -21,3 +21,5 @@ test "a document read in pieces" (seed: u64) {
     provide { std.sys.Host } { if wrong != "" { std.sys.Stdio.eprintln(wrong) } }
     assert wrong == ""
 }
+
+test "random bytes" (seed: u64) { assert prove_noise(seed, 1 + seed % 700) == "" }

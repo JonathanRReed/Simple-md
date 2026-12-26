@@ -69,7 +69,7 @@ priv fn write_paragraph(mut p: Parser, t: [u8], known: [u64], blank: bool) {
     }
     begin_child(mut p)
     if p.o.alerts { from = read_alert(mut p, t, from) }
-    let to = trim_end(t, from, t.len())
+    let to = trim_end(t, from, t.len(), p.o.modern)
     let eol = text_eol(t, to)
     if from == t.len() {
         flush_text(mut p, t.len())
@@ -126,7 +126,7 @@ priv fn read_definitions(mut p: Parser, t: [u8]) -> u64 {
 /// `[label]: target "title"`, or 0.
 priv fn read_definition(mut p: Parser, t: [u8], at: u64) -> u64 {
     let label = scan_label(t, at)
-    if label == 0 || peek(t, label) != ':' || skip_white(t, at + 1) + 1 == label { return 0 }
+    if label == 0 || peek(t, label) != ':' || skip_space(t, at + 1, p.o.modern) + 1 == label { return 0 }
     let from = skip_line_gap(t, label + 1)
     let to = scan_target(t, from, true, p.o.modern) ?? { return 0 }
     if to == from { return 0 }
@@ -139,7 +139,7 @@ priv fn read_definition(mut p: Parser, t: [u8], at: u64) -> u64 {
         last = skip_blanks(t, to)
         if !(last == t.len() || is_eol(t[last])) { return 0 }
     }
-    let key = label_key(t[at + 1..label - 1])
+    let key = label_key(t[at + 1..label - 1], p.o.modern)
     p.defs.push(Def { key, token: 0 })
     p.leaves += 1
     add_node(mut p.x, at, DEFINITION, 0)
@@ -167,7 +167,7 @@ priv fn read_alert(mut p: Parser, t: [u8], from: u64) -> u64 {
     let kind = alert_kind(t[from..end])
     if kind == 0 { return from }
     p.tape[p.opened[0]] = token_of(QUOTE, kind)
-    let mark = trim_end(t, from, end)
+    let mark = trim_end(t, from, end, true)
     add_bytes(mut p.x, ALERT_MARK, from, mark)
     add_bytes(mut p.x, SPACE, mark, end)
     let next = skip_eol(t, end)
@@ -186,7 +186,7 @@ priv fn make_heading(mut p: Parser, d: [u8], known: [u64], level: u32) -> bool {
     let from = if t[0] == '[' { read_definitions(mut p, t) } else { 0 }
     let empty = from == t.len() || is_empty_text(t, from)
     if !empty {
-        let to = trim_end(t, from, t.len())
+        let to = trim_end(t, from, t.len(), p.o.modern)
         let eol = text_eol(t, to)
         begin_child(mut p)
         p.leaves += 1
@@ -204,7 +204,7 @@ priv fn make_heading(mut p: Parser, d: [u8], known: [u64], level: u32) -> bool {
     if empty { return false }
     p.s.leaf = Leaf {}
     write_to(mut p, PREFIX, p.ink)
-    write_to(mut p, UNDERLINE, trim_end(d, p.ink, p.end))
+    write_to(mut p, UNDERLINE, trim_end(d, p.ink, p.end, true))
     write_to(mut p, SPACE, p.end)
     p.tape.push(token_of(HEADING_END, 0))
     end_child(mut p, false, false)

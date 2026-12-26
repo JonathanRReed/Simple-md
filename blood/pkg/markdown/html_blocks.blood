@@ -211,7 +211,7 @@ priv fn write_language(mut h: Html, s: Segment, here: Here, text: [u8]) {
     let info = std.bytes.Bytes.new()
     push_decoded(mut info, text[at..at + bytes_of(s.tape[k])], h.o.modern)
     let end: u64 = 0
-    while end < info.len() && !is_white(info.byte(end)) { end += 1 }
+    while end < info.len() && !is_space(info.byte(end), h.o.modern) { end += 1 }
     h.out.push_str(if h.o.modern && info.view_of().len() >= 9 && std.bytes.eq(info.view_of()[0..9], "language-") { " class=\"" } else { " class=\"language-" })
     push_escaped(mut h.out, info.view_of()[0..end])
     h.out.push_byte('"')
