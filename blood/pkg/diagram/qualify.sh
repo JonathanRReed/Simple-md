@@ -4,6 +4,8 @@ set -eu
 sysctl -n machdep.cpu.brand_string
 uptime
 ../../bloodw build probe.main --release -o .run/native
+python3 stress.py
+.run/native .run/stress-*.mmd
 .run/native .run/bench-*.mmd
 bun oracle.mjs .run/bench-*.mmd
 uptime

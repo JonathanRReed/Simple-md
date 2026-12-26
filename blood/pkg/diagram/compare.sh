@@ -11,5 +11,5 @@ oracle=$!
 .run/compare "${files[@]}"
 wait "$oracle"
 python3 judge.py work held
-sh pictures.sh
+while read -r kind a b c; do sh gallery.sh "$kind" "$a" "$b" "$c"; done < gallery.txt
 uptime

@@ -1,0 +1,88 @@
+namespace diagram
+
+fn radial(center: mermaid.Pt,r: f32,a: f64) -> mermaid.Pt {
+    let (s,c) = std.f64.sin_cos(a)
+    mermaid.Pt.new(center.x+r*s.to_f32(),center.y-r*c.to_f32())
+}
+
+fn pie<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    let slices: Vec<Item> = []
+    let seen: Set<str> = Set.new()
+    let sum: f64 = 0.0
+    let title = ""
+    let title_at = a.rows[0].at
+    let show = false
+    for prop in d.items {
+        if prop.role=="config" && prop.text.starts_with("title:") { title = after(prop.text,":")
+            title_at = prop.at }
+    }
+    for r in a.rows {
+        let s = r.text
+        if r.at.line==a.header || s.starts_with("title ") {
+            if s.contains("showData") { show = true }
+            if s.contains("title ") { title = after(s,"title ")
+                title_at = r.at }
+            continue
+        }
+        if !s.starts_with("\"") && !s.starts_with("'") { problem(mut d,r.at.line,"expected a quoted slice label")
+            break }
+        let i: u64 = 1
+        while i<s.len() && (s.byte(i)!=s.byte(0) || s.byte(i-1)==92) { i+=1 }
+        if i>=s.len() { problem(mut d,r.at.line,"expected closing quote")
+            break }
+        let suffix = s[i+1..s.len()].trim()
+        let .Some(v) = number(before(before(after(suffix,":"),"%%"),";")) else { problem(mut d,r.at.line,"expected a slice value")
+            break }
+        if v<0.0 || slices.len()>=600 { problem(mut d,r.at.line,"expected up to 600 nonnegative values")
+            break }
+        let label = decoded(s[1..i].clone().replace("\\\"","\"")).replace("\\n","\n")
+        if !seen.insert(label.clone()) { continue }
+        slices.push(Item { role:"slice",text:move label,values:[v],at:r.at })
+        sum+=v
+    }
+    if slices.is_empty() { problem(mut d,a.header,"expected a pie slice")
+        return }
+    let size = st.font_pt
+    let line = size*1.35+9.0
+    let height = std.num.max(350.0,line*slices.len().to_f32())
+    d.scene.width = 540.0
+    d.scene.height = height+100.0
+    d.scene.kind = .Pie
+    let center = mermaid.Pt.new(198.0,height/2.0+70.0)
+    let _ = multiline(mut d,m,title_at,clean(title),265.0,10.0,st.text,size,2000)
+    let y = center.y-line*slices.len().to_f32()/2.0
+    let angle: f64 = 0.0
+    let colors = [0x4c78a8ffu32,0xe68a32ff,0x49955dff,0xd75056ff,0x7d6badff,0x48a5a6ff,0xb9855aff,0xb94f89ff,0x9b9d48ff,0x759ec7ff,0x98656cff,0x7a8792ff]
+    if sum==0.0 { ring(mut d,center.x,center.y,146.0,st.node_border) }
+    for i in 0..slices.len() {
+        let slice = slices[i]
+        let c = color.from_rgba_u32(colors[i%12])
+        let value = slice.values[0]
+        let fraction = if sum>0.0 { value/sum } else { 0.0 }
+        let sweep = fraction*std.f64.TAU
+        if fraction>0.0 {
+            let count = 2+(fraction*256.0).to_u64()
+            let first = d.scene.tris.len().to_u32()
+            let p = radial(center,146.0,angle)
+            for j in 1..=count {
+                let q = radial(center,146.0,angle+sweep*j.to_f64()/count.to_f64())
+                d.scene.tris.push(mermaid.SceneTri { a:center,b:p,c:q,sharp_bits:mermaid.TRI_SHARP_AB+mermaid.TRI_SHARP_CA })
+                p = q
+            }
+            d.scene.fills.push(.Tris { from:first,len:count.to_u32(),color:c,layer:2 })
+            let percent = std.f64.round(fraction*100.0).to_u64()
+            let outside = fraction<0.048
+            let pos = radial(center,if outside { 170.0 } else { 98.0 },angle+sweep/2.0)
+            let text = "$percent%"
+            let b = if outside { free_label(d,pos.x,pos.y-size*0.67,seq_width(text,m,size),size*1.35) } else { mermaid.Pt.new(pos.x,pos.y-size*0.67) }
+            let _ = multiline(mut d,m,slice.at,text,b.x,b.y,if outside { st.text } else { ink(st.text,c) },size,i.to_u32())
+            angle+=sweep
+        }
+        let legend = if show { "${slice.text} [${decimal(value)}]" } else { slice.text.clone() }
+        box(mut d,394.0,y+4.0,13.0,13.0,c,2.0)
+        let bottom = multiline(mut d,m,slice.at,legend,420.0+seq_width(legend,m,size)/2.0,y,st.text,size,1000+i.to_u32())
+        y = bottom+9.0
+        d.scene.height = std.num.max(d.scene.height,y+10.0)
+        d.items.push(slice.clone())
+    }
+}

@@ -2,19 +2,6 @@
 from sources import Path,order,root,subprocess,sys
 import re,json
 kinds='flowchart sequence class state er gantt pie git mindmap timeline quadrant xy'.split()
-samples=[
-'flowchart LR\nA[Draft] --> B{Ready?}\nB -->|yes| C[Publish]\nB -->|no| D[Revise]',
-'sequenceDiagram\nparticipant A as Alice\nparticipant B as Bob\nA->>B: Ready?\nB-->>A: Yes\nNote over A,B: Ship it',
-'classDiagram\nDocument <|-- Note\nDocument : +String title\nNote : +save()\nNote --> Folder : stored in',
-'stateDiagram-v2\n[*] --> Draft\nDraft --> Ready : approve\nReady --> Sent\nSent --> [*]',
-'erDiagram\nAUTHOR ||--o{ BOOK : writes\nAUTHOR { string name }\nBOOK { string title }',
-'gantt\ntitle Release\nsection Build\nDesign :a, 2026-01-01, 4d\nImplement :b, after a, 5d\nsection Verify\nTest :after b, 3d',
-'pie showData\ntitle Time\n"Writing" : 50\n"Reading" : 30\n"Review" : 20',
-'gitGraph\ncommit id: "init"\nbranch dev\ncommit id: "edit"\ncheckout main\ncommit id: "fix"\nmerge dev id: "ship"',
-'mindmap\n  root((Editor))\n    Write\n      Markdown\n      Tables\n    Read\n      Diagrams',
-'timeline\ntitle Editions\nsection Alpha\n2024 : Editor : Tables\nsection Beta\n2025 : Diagrams\n2026 : Export',
-'quadrantChart\ntitle Projects\nx-axis Small --> Large\ny-axis Low --> High\nquadrant-1 Plan\nquadrant-2 Do\nquadrant-3 Later\nquadrant-4 Review\nA: [0.3, 0.7]\nB: [0.8, 0.4]',
-'xychart-beta\ntitle "Reads"\nx-axis [Jan, Feb, Mar, Apr, May]\ny-axis "Visits" 0 --> 100\nbar [20,30,55,50,80]\nline [15,25,35,55,70]']
 def bench(k,n=12):
     lines={
     'flowchart':['flowchart TD']+[f'N{i} --> N{i+1}' for i in range(n-1)],
@@ -31,8 +18,7 @@ def bench(k,n=12):
     'xy':['xychart-beta','bar '+str(list(range(n))),'line '+str(list(range(n,0,-1)))]}
     return '\n'.join(lines[k])
 def examples():
-    for k,s in zip(kinds,samples):
-        Path('.run/sheet-'+k+'.mmd').write_text(s)
+    for k in kinds:
         if k!='flowchart': Path('.run/bench-'+k+'.mmd').write_text(bench(k))
     for n in (10,50,500): Path(f'.run/bench-flowchart-{n}.mmd').write_text(bench('flowchart',n))
 def extract(p,s):
@@ -57,6 +43,9 @@ def corpus(group):
     files=sorted([x for x in paths if not x.startswith('blood/') and x.endswith(('.md','.mmd','.js','.ts','.tsx','.mdx','.markdown','.json','.txt'))],key=order)
     for i,p in enumerate(files):
         if group=='work': add(p,(root/p).read_text(errors='replace'))
+    if group=="work":
+        for line in Path("gallery.txt").read_text().splitlines():
+            for i in line.split()[1:]:Path(f".run/sheet-{i}.mmd").write_bytes(Path(f".run/work-{i}.mmd").read_bytes())
     Path('.run/'+group+'.json').write_text(json.dumps(cases))
     print(group,len(cases))
 if __name__=='__main__':

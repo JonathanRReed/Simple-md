@@ -106,7 +106,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
                 let other = diagram.render(src,dark,mermaid.HeadlessMeasure {})
                 std.sys.write_text("$path.dark.svg",svg(other,dark))?
             }
-            if path.contains("bench-") && std.sys.Env.var("MAC_SLOT_HELD") is .Some(_) {
+            if (path.contains("bench-") || path.contains("stress-")) && std.sys.Env.var("MAC_SLOT_HELD") is .Some(_) {
                 let times: Vec<u64> = []
                 let count: u64 = 0
                 for _ in 0u64..31 {
@@ -116,7 +116,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
                     count+=out.scene.labels.len()
                 }
                 times.sort()
-                std.sys.Stdio.write_out("$path ${times[15]} ns $count labels ${d.error}\n")?
+                std.sys.Stdio.write_out("$path ${times[15]} ns max ${times[30]} ns $count labels ${d.error}\n")?
             }
         }
         if !seeds.is_empty() && std.sys.Env.var("MAC_SLOT_HELD") is .Some(_) { fuzz(seeds)? }

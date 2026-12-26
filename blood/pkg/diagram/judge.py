@@ -25,7 +25,16 @@ def connections(m):
 def day(s):
     return (datetime.date.fromisoformat(s)-datetime.date(1970,1,1)).days
 def tasks(m):
-    if m['excludes'] or m['includes'] or m['inclusiveEndDates']: raise ValueError('calendar')
+    def excluded(day):
+        date=datetime.date(1970,1,1)+datetime.timedelta(days=day)
+        weekday=date.strftime('%A').lower()
+        weekend=date.weekday() in ((4,5) if m.get('weekend')=='friday' else (5,6))
+        names={weekday,date.isoformat()}
+        return not names.intersection(m['includes']) and (names.intersection(m['excludes']) or weekend and 'weekends' in m['excludes'])
+    starts={}
+    for task in m['tasks']:
+        start=(task['raw'].get('start') or '').strip()
+        if re.fullmatch(r'\d{4}-\d{2}-\d{2}',start):starts[task['id']]=day(start)
     ends={}
     prev=0
     for task in m['tasks']:
@@ -34,9 +43,18 @@ def tasks(m):
         end=raw['end'].strip()
         if start.startswith('after '): start=max(ends[k] for k in start.split()[1:])
         else: start=day(start) if start else prev
-        if re.fullmatch(r'[0-9.]+[dhwm]',end): prev=start+float(end[:-1])*dict(d=1,h=1/24,w=7,m=1/1440)[end[-1]]
+        starts[task['id']]=start
+        if re.fullmatch(r'[0-9.]+[dhwm]',end):
+            prev=start+float(end[:-1])*dict(d=1,h=1/24,w=7,m=1/1440)[end[-1]]
+            cursor=int(start)
+            if m['excludes']:
+                while cursor<prev:
+                    if cursor-start>50000:raise ValueError('range')
+                    if excluded(cursor):prev+=1
+                    cursor+=1
+        elif end.startswith('until '):prev=min(starts[key] for key in end.split()[1:])
         elif end=='0': prev=start
-        else: prev=day(end)
+        else: prev=day(end)+int(m['inclusiveEndDates'])
         ends[task['id']]=prev
         yield (norm(task['task']),[start,prev])
 def values(m,items):
@@ -50,16 +68,29 @@ def values(m,items):
     return True
 def mapped(k):
     return {'__st_start_0_0':'root_start','__st_end_0_0':'root_end'}.get(k,k)
-def compare(m,n,p):
+def compare(m,n,p,join=True):
     if 'error' in m or n['error']: return 'same' if 'error' in m and n['error'] else 'accept'
-    if m['type'] in ('class','er','state'):return owners.graph(m,n,oldsvg(p),norm,connections)
-    if m['type']=='sequence': return owners.sequence(m,n,oldsvg(p),norm)
+    if m['type'] in ('class','er','state'):return owners.graph(m,n,oldsvg(p),norm,connections,join)
+    if m['type']=='sequence': return owners.sequence(m,n,oldsvg(p),norm,join)
     if m['type']=='flowchart':
-        return owners.flow(m,n,oldsvg(p),norm)
+        return owners.flow(m,n,oldsvg(p),norm,join)
     edges=[(mapped(i['id']),mapped(i['target']),norm(i['text'])) for i in n['items'] if i['role']=='edge']
     if sorted(edges)!=sorted(connections(m)): return 'edges'
     if not values(m,n['items']):return 'values'
-    if labels(oldsvg(p))!={norm(x) for x in n['labels'] if norm(x)}: return 'text'
+    svg=oldsvg(p)
+    if m['type'] in ('gitGraph','mindmap'):
+        if not owners.branches(m,n,svg,norm,join):return 'owner or text'
+        if m['type']=='mindmap':return 'same'
+    if m['type']=='gitGraph' and join:
+        groups=collections.Counter(norm(t) for t,b in zip(n['labels'],n['boxes']) if int(b[4])>=1800)
+        old=collections.Counter(norm(owners.visible(t,True)) for el in svg.iter() if 'pele-branch' in el.get('class','').split() for t in el.iter('{http://www.w3.org/2000/svg}text'))
+        return 'same' if groups==old else 'branch'
+    if m['type']=='gantt':
+        tasks_in_order=[norm(i['text']) for i in n['items'] if i['role']=='task']
+        drawn=[norm(' '.join(owners.visible(t,join) for t in el.iter('{http://www.w3.org/2000/svg}text'))) for el in svg.iter() if 'pele-task' in el.get('class','').split()]
+        if tasks_in_order!=drawn:return 'task'
+    old={norm(owners.visible(t,join)) for t in svg.iter('{http://www.w3.org/2000/svg}text') if norm(owners.visible(t,join))}
+    if old!={norm(x) for x in n['labels'] if norm(x)}: return 'text'
     return 'same'
 def overlap(a,b):
     return all(min(a[i]+a[i+2],b[i]+b[i+2])-max(a[i],b[i])>0.1 for i in range(2))
@@ -145,6 +176,7 @@ def run(split):
     cases=json.loads(Path('.run/'+split+'.json').read_text())
     result=collections.defaultdict(collections.Counter)
     geo=collections.Counter()
+    before=collections.Counter()
     with open(split+'.tsv','w') as out:
         for p,(source,j,k) in cases.items():
             n=json.loads(Path(p+'.new').read_text())
@@ -155,12 +187,14 @@ def run(split):
             try:
                 if 'error' not in m: pele_geometry(oldsvg(p),geo)
                 reason=compare(m,n,p)
-            except (ValueError,KeyError,TypeError,ET.ParseError,IndexError): reason='unverified'
+                if split=='work' and compare(m,n,p,False)=='same':before[kind]+=1
+            except (ValueError,KeyError,TypeError,ET.ParseError,IndexError,OverflowError): reason='unverified'
             result[kind][reason]+=1
             print(source,j,kind,reason,sep='\t',file=out)
     for k in kinds+sorted(set(result)-set(kinds)):
         c=result[k]
         print(split,k,c['same'],'/',sum(c.values()),dict(c))
     print(split,dict(geo))
+    if before:print("without line joining",dict(before))
 if __name__=='__main__':
     for split in sys.argv[1:]:run(split)

@@ -27,12 +27,12 @@ fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
     let occupied: Vec<mermaid.Rect> = []
     let axes: Map<str,u64> = Map.new()
     for row in a.rows {
-        let t = row.text
+        let t = row.text.replace("<b>","").replace("</b>","").replace("<i>","").replace("</i>","").replace("<sub>","").replace("</sub>","").replace("**","").replace("`","")
         let key = part(t)
         let v = after(t," ")
         if key=="x-axis" || key=="y-axis" {
             let x = key=="x-axis"
-            let start = before(v,"-->")
+            let start = if v.ends_with("-->") { "${before(v,"-->")} ⟶" } else { before(v,"-->") }
             if !start.is_empty() {
                 if axes.lookup(key) is .Some(i) {
                     d.scene.labels[i].text = unquote(start)
@@ -47,7 +47,11 @@ fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
         } else if key.starts_with("quadrant-") {
             let right = key=="quadrant-1" || key=="quadrant-4"
             let top = key=="quadrant-1" || key=="quadrant-2"
-            caption(mut d,m,row.at,v,if right { 465.0 } else { 235.0 },if top { 42.0 } else { 432.0 },st.muted,true)
+            let text = clean(v).replace("\n"," ")
+            let w = seq_width(text,m,st.font_pt)
+            let cx = if right { std.num.max(465.0,352.0+w/2.0) } else { std.num.min(235.0,347.0-w/2.0) }
+            let pos = free_label(d,cx,if top { 42.0 } else { 432.0 },w,st.font_pt*1.35)
+            caption(mut d,m,row.at,text,pos.x,pos.y,st.muted,true)
         } else if t.contains("[") {
             let vs = values(t)
             if vs.len()!=2 || vs[0]<0.0 || vs[0]>1.0 || vs[1]<0.0 || vs[1]>1.0 {

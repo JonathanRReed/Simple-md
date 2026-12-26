@@ -52,6 +52,8 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
         git_layout(mut d,g,a,st,m)
         return d
     }
+    if d.kind=="pie" { pie(mut d,a,st,m)
+        return d }
     if d.kind=="timeline" { timeline(mut d,a,st,m)
         return d }
     if d.kind=="quadrantChart" { quadrant(mut d,a,st,m)
@@ -101,11 +103,6 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     d.scene = mermaid.layout_with(parsed,st,m) ?? { problem(mut d,1,"expected a smaller diagram")
         return d }
     if parsed is .State { state_names(mut d,mut a) }
-    if parsed is .Pie(pie) {
-        for slice in pie.slices {
-            d.items.push(Item { role:"slice",at:location(a,slice.label),text:slice.label.clone(),values:[slice.value] })
-        }
-    }
     annotate(mut d,a,st,src)
     d
 }

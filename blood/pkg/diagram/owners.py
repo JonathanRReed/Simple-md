@@ -130,3 +130,22 @@ def graph(m,n,svg,norm,connections,join=True):
     def canon(d):
         return {k:(norm(' '.join(v)) if join else tuple(map(norm,v))) for k,v in d.items()}
     return 'same' if canon(ours)==canon(old) else 'owner or text'
+
+def branches(m,n,svg,norm,join=True):
+    git=m['type']=='gitGraph'
+    expected={}
+    for el in svg.iter():
+        if ('pele-commit' if git else 'pele-node') in el.get('class','').split():
+            expected[el.get('data-id')]=[visible(t,join) for t in el.iter('{http://www.w3.org/2000/svg}text')]
+    groups=collections.defaultdict(list)
+    for label,b in zip(n['labels'],n['boxes']):groups[int(b[4])].append(label)
+    nodes=[item for item in n['items'] if item['role']=='node']
+    for i,node in enumerate(nodes):
+        ident=node['id'] if git else m['nodes'][i]['nodeId']
+        if ident not in expected:return False
+        ours=groups[i+1000 if git else i]
+        theirs=expected[ident]
+        if join:
+            if norm(' '.join(ours))!=norm(' '.join(theirs)):return False
+        elif ours!=theirs:return False
+    return len(expected)==len(nodes)
