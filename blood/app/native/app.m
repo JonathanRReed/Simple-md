@@ -211,6 +211,8 @@ uint32_t sm_visible(uint64_t host) {
     @autoreleasepool {
         NSWindow *w = window_of(host);
         if (!w) return 1;
+        // macOS ignores the first try while a test app still changes its policy.
+        if (testBoard && w == testWindow && !w.visible) [w orderBack:nil];
         BOOL visible = testBoard ? (!testWindow || w == testWindow) :
             (w.isVisible && !w.isMiniaturized && (w.occlusionState & NSWindowOcclusionStateVisible));
         blood_ui_suspend_document(host, !visible);

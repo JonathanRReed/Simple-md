@@ -149,6 +149,9 @@ Markdown to produce static RTF. Only text and fonts go into the result.
 The input stops at 512 KiB. No JavaScript, web view or network entitlement.
 The first test link failed when two Swift filenames differed only in case. Renaming the fixture fixed it.
 
+The normal build leaves the extension out, because opening the app registers
+it (seen on 2026-12-26). Add it to the build again when the app is installed.
+
 At installation, sign the extension with its sandbox entitlements before
 signing the enclosing application. Install the complete bundle. Let macOS
 discover the embedded extension and enable the preview in System Settings
