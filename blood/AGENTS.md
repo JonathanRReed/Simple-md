@@ -1,0 +1,24 @@
+# SimpleMD Blood: rules for everyone who works here
+
+A second SimpleMD, written in Blood, native, for macOS on Apple Silicon first. The Electron app in `../app` stays the main version.
+
+## Limits
+- Change only files under `blood/`. `../app` is read-only reference. No web view, JavaScript or Electron.
+- Never touch `~/Downloads/Simple-md`, `/Applications/SimpleMD.app`, `~/.config/simplemd`, `~/Library/Application Support/SimpleMD`, `~/.blood`, `~/.t3/projects/bloodshot-lab` or any of Jonathan's documents. Test on copies or generated files.
+- Commit locally only. No push, pull request, release, signing or notarizing. Post nothing to the Blood project.
+- Names: app "SimpleMD Blood", bundle id `com.jonathanrreed.simplemd-blood`, settings `~/.config/simplemd-blood`, CLI `simplemd-blood`.
+- No screen capture and nothing that triggers a macOS permission prompt. Make pictures with `--headless-render`. If a real window is unavoidable, open it for a few seconds and close it.
+
+## Tools
+- Compiler: `blood/bloodw`, never a bare `blood`. It pins 0.0.23 and keeps caches in the project folder. Blood's source: `~/.t3/projects/simple-md-blood/blood-src` (read `skills/blood`, `docs/guide`, `pkg/NAME/README.md`). Don't edit it.
+- `check` runs directly. Every `build`, full test run, benchmark and stress test goes through the Mac's queue: `~/.local/bin/mac-slot run --project Simple-md-Blood -- CMD`. Stress tests add `--gb 2 --limit SECONDS`. Never go around the queue or change its order.
+- The queue can take many minutes, so submit it as a background job, go on with other work, and put everything you need into one script per turn. Inside it, run independent parts at the same time, at most two compilers at once.
+- A script that measures something should finish in about a minute unless a longer run is needed for a reliable number. Never skip a check to save time.
+- Disk is tight. Delete your own build output when done. No second toolchain and no Electron download. If you need the old app's renderer, there is one shared copy: `~/.t3/projects/simple-md-blood/old-app` (made from `app/`, installed with `bun install --frozen-lockfile --ignore-scripts`). Never install into `app/`.
+
+## Code
+- Nothing in a document ever runs, and no word is ever lost or changed. Saves keep every byte.
+- Keep the core (parsing, documents, saving, settings, commands) free of Mac code. Mac code goes in `native/`, thin, with its line count stated.
+- Plain names, short functions, tests beside the code as `NAME_tests.blood`.
+- Report numbers with the command, file, machine load and number of runs. Say plainly what failed or was not tried.
+- A Blood bug or gap goes in `BLOOD-PROBLEMS.md` with the smallest example.
