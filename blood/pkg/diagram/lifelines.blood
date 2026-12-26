@@ -65,12 +65,18 @@ fn message_tip(mut d: Drawing,x: f32,y: f32,sign: f32,op: str,st: mermaid.Style)
     }
 }
 
+// Nested bars extend the right face. The left face stays at the outer bar.
+fn bar_edge(x: f32,depth: u64,right: bool) -> f32 {
+    if depth==0 { return x }
+    if right { x+5.0+4.0*(depth-1).to_f32() } else { x-5.0 }
+}
+
 fn message(mut d: Drawing,e: Event,x: f32,u: f32,y: f32,st: mermaid.Style) -> f32 {
     let op = e.op
     let sign: f32 = if x<=u { 1.0 } else { -1.0 }
     let end = y
     let start = x
-    if x==u {
+    if e.src==e.dst {
         rule(mut d,x,y,x+42.0,y,st.line,false)
         rule(mut d,x+42.0,y,x+42.0,y+24.0,st.line,false)
         end+=24.0
@@ -180,24 +186,24 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             let w = seq_width(e.text,m,size)
             let sign: f32 = if x<=u { 1.0 } else { -1.0 }
             let created = creating is .Some(id) && id==e.dst
-            let end_x = if created { u-sign*widths[e.dst]/2.0 } else { u }
-            let cx = if x==u { x+16.0+w/2.0 } else { (x+end_x)/2.0 }
+            let start_x = bar_edge(x,q.actors[e.src].active.len(),x<=u)
+            let depth = q.actors[e.dst].active.len()+if e.op.ends_with("+") { 1 } else { 0 }
+            let end_x = if created { u-sign*widths[e.dst]/2.0 } else { bar_edge(u,depth,x>=u) }
+            let cx = if x==u { start_x+18.0+w/2.0 } else { (start_x+end_x)/2.0 }
             y = multiline(mut d,m,e.at,e.text,cx,y,st.text,size,g)+6.0
-            let start_x = x
             if !e.number.is_empty() {
                 let diameter = size*1.35+4.0
                 let wnum = std.num.max(diameter,seq_width(e.number,m,size)+12.0)
-                let pad = mermaid.Rect.new(x-wnum/2.0,y-diameter/2.0,wnum,diameter)
+                let pad = mermaid.Rect.new(start_x-wnum/2.0,y-diameter/2.0,wnum,diameter)
                 badges.push(.Rect { x:pad.x,y:pad.y,w:wnum,h:diameter,radius:diameter/2.0,corners:.Capsule,color:st.line,layer:2 })
-                let _ = multiline(mut d,m,e.at,e.number,x,y-size*0.675,ink(st.surface,st.line),size,3000+k.to_u32())
-                blocked[e.src].push(pad)
-                if x!=u { start_x+=sign*wnum/2.0 }
+                let _ = multiline(mut d,m,e.at,e.number,start_x,y-size*0.675,ink(st.surface,st.line),size,3000+k.to_u32())
+                start_x+=sign*wnum/2.0
             }
             if created { q.actors[e.dst].born = y-height/2.0
                 creating = .None }
-            if e.op.ends_with("+") { q.actors[e.dst].active.push(y) }
             let first = d.scene.strokes.len()
             y = message(mut d,e,start_x,end_x,y,st)
+            if e.op.ends_with("+") { q.actors[e.dst].active.push(y) }
             for j in first..d.scene.strokes.len() { d.scene.strokes[j].group = g }
             if created { y+=height/2.0 }
             if e.op.ends_with("-") && !e.op.ends_with("--") && !e.op.contains("/") { close_bar(mut d,mut q.actors[e.src],x,y,st,blocked[e.src]) }
