@@ -51,18 +51,17 @@ fn check_piece(c: Content, p: Entry, mut last: u8) {
 
 fn check_history(d: Document, mut uses: Vec<u64>) {
     let h = d.history
-    assert h.oldest <= h.next && h.next <= reel_end(h.steps)
+    assert h.oldest <= h.next && h.next <= h.steps.end
     let weight: u64 = 0
-    for i in h.oldest..reel_end(h.steps) {
+    for i in h.oldest..h.steps.end {
         let step = step_at(h, i)
-        let mine = STEP_WEIGHT + step.turn_count.to_u64() * TURN_WEIGHT
+        let mine = STEP_WEIGHT + step.turn_count.to_u64() * TURN_WEIGHT + step.before_count.to_u64() * SELECTION_WEIGHT
         for k in 0..step.turn_count.to_u64() {
             let t = turn_at(h, step.turns + k)
-            let at = t.pieces - h.pieces.first
-            let mid = at + t.gone_count
-            let all = h.pieces.items.view_of()
-            assert size_of_pieces(all[at..mid]) == t.gone && size_of_pieces(all[mid..mid + t.added_count]) == t.added
-            for p in all[at..mid + t.added_count] {
+            let all = items(h.pieces, t.pieces, t.pieces + t.gone_count + t.added_count)
+            assert size_of_pieces(all.view_of()[0..t.gone_count]) == t.gone
+            assert size_of_pieces(all.view_of()[t.gone_count..all.len()]) == t.added
+            for p in all {
                 mine += weight_of(p)
                 uses[high(p.key)] += p.sum.bytes()
             }

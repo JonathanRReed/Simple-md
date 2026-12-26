@@ -174,7 +174,7 @@ pub fn Document.end_step(mut d: Document) { d.history.open = false }
 pub fn Document.can_undo(d: Document) -> bool { d.history.next > d.history.oldest }
 
 @inline
-pub fn Document.can_redo(d: Document) -> bool { d.history.next < reel_end(d.history.steps) }
+pub fn Document.can_redo(d: Document) -> bool { d.history.next < d.history.steps.end }
 
 /// Replaces one range, as an undo step of its own.
 pub fn Document.replace(mut d: Document, from: u64, to: u64, text: str) -> Delta fails { Refused } {

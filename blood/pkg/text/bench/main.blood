@@ -84,20 +84,22 @@ fn measure(name: str, move file: str) needs { std.sys.Stdio } fails { text.Refus
     say("$name heap bytes asked for by load, beyond the file: ${held / 1024} KB of ${size / 1024} KB")
     measure_document("$name fresh", mut d)
     let seed: u64 = 42
-    let begin = std.perf.now_ns()
-    for i in 0..SCATTERED { scatter(mut d, mut seed, i) }
-    say("$name $SCATTERED scattered edits took ${(std.perf.now_ns() - begin) / 1_000_000} ms")
+    for i in 0..SCATTERED { times.push(scatter(mut d, mut seed, i)) }
+    report("$name the scattered edits themselves", mut times)
     say("$name memory added by them: ${((std.perf.rss_bytes() ?? 0).saturating_sub(copied)) / 1024} KB")
     measure_document("$name edited", mut d)
     measure_replace_all("$name", mut d)
     d.close()
 }
 
-fn scatter(mut d: text.Document, mut seed: u64, i: u64) {
+fn scatter(mut d: text.Document, mut seed: u64, i: u64) -> u64 {
     let at = place(d, mut seed)
     let to = if i % 4 == 0 { d.text().from_utf16(d.text().utf16_at(at) + 3) } else { at }
+    let start = std.perf.now_ns()
     let done = try d.replace(at, to, if i % 4 == 0 { "" } else if i % 4 == 1 { "word " } else { "x" })
+    let time = std.perf.now_ns() - start
     assert done is .Ok(_)
+    time
 }
 
 fn type_char(mut d: text.Document, at: u64, ms: u64) -> u64 {

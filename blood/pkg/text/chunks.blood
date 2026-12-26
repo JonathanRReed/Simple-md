@@ -58,15 +58,14 @@ priv fn part(c: Chunks, p: Entry, from: u64, to: u64) -> Entry {
 priv fn push_piece(mut list: Vec<Entry>, base: u64, p: Entry) {
     if p.sum.bytes() == 0 { return }
     let n = list.len()
-    if n > base {
-        let last = list[n - 1]
-        let size = last.sum.bytes()
-        if last.key + size == p.key && size + p.sum.bytes() <= PIECE_BYTES {
-            list[n - 1].sum = last.sum.plus(p.sum)
-            return
-        }
-    }
-    list.push(p)
+    if n > base && continues(list[n - 1], p) { list[n - 1].sum = list[n - 1].sum.plus(p.sum) } else { list.push(p) }
+}
+
+/// Whether two neighbors can be one piece.
+@inline
+priv fn continues(last: Entry, p: Entry) -> bool {
+    let size = last.sum.bytes()
+    last.key + size == p.key && size + p.sum.bytes() <= PIECE_BYTES
 }
 
 /// Lists the pieces of `d`, which lies at `key` in the store. The part before `from` is left out.

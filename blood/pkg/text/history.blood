@@ -1,21 +1,58 @@
 namespace text
 
-/// A list that loses old items at the front and new ones at the back. Places never shift.
+priv const BLOCK: u64 = 1_024
+
+/// A list that loses old items at the front and new ones at the back. Places never shift. The items
+/// lie in blocks that are never moved: growing one long `Vec` stopped typing for up to 3 ms.
 priv struct Reel<T> {
-    items: Vec<T>
+    blocks: Vec<Vec<T>>
+    /// The place of the first item of the first block, always a multiple of `BLOCK`.
     first: u64
+    end: u64
 }
 
-priv fn reel_end<T>(r: Reel<T>) -> u64 { r.first + r.items.len() }
+priv fn new_reel<T>() -> Reel<T> { Reel { blocks: [], first: 0, end: 0 } }
 
-priv fn cut_back<T>(mut r: Reel<T>, end: u64) { r.items.truncate(end - r.first) }
+@inline
+priv fn item<T: std.Copy>(r: Reel<T>, i: u64) -> T { r.blocks[(i - r.first) / BLOCK][i % BLOCK] }
 
-/// Forgets the items before `start`, once that is worth moving the others.
-priv fn cut_front<T>(mut r: Reel<T>, start: u64) {
-    let n = start - r.first
-    if n * 2 < r.items.len() || n == 0 { return }
-    r.items.drop_front(n)
-    r.first = start
+@inline
+priv fn set_item<T: std.Copy>(mut r: Reel<T>, i: u64, move x: T) { r.blocks[(i - r.first) / BLOCK][i % BLOCK] = move x }
+
+priv fn push_item<T: std.Copy>(mut r: Reel<T>, move x: T) {
+    let block = (r.end - r.first) / BLOCK
+    if block == r.blocks.len() { r.blocks.push(if block == 0 { [] } else { Vec.with_capacity<T>(BLOCK) }) }
+    r.blocks[block].push(move x)
+    r.end += 1
+}
+
+priv fn items<T: std.Copy + std.Clone>(r: Reel<T>, from: u64, to: u64) -> Vec<T> {
+    let out: Vec<T> = []
+    let at = from
+    while at < to {
+        let lo = at % BLOCK
+        let hi = std.num.min(BLOCK, lo + to - at)
+        out.append_move(r.blocks[(at - r.first) / BLOCK].slice(lo, hi))
+        at += hi - lo
+    }
+    out
+}
+
+/// Forgets the items from `end` on.
+priv fn cut_back<T: std.Copy>(mut r: Reel<T>, end: u64) {
+    if end == r.end { return }
+    let left = end - r.first
+    r.blocks.truncate((left + BLOCK - 1) / BLOCK)
+    if left % BLOCK > 0 { r.blocks[left / BLOCK].truncate(left % BLOCK) }
+    r.end = end
+}
+
+/// Forgets the items before `start`, a whole block at a time.
+priv fn cut_front<T: std.Copy>(mut r: Reel<T>, start: u64) {
+    let count = (start - r.first) / BLOCK
+    if count == 0 { return }
+    r.blocks.drop_front(count)
+    r.first += count * BLOCK
 }
 
 /// One replaced range of a step, in positions of the text before the step. `pieces` is where its
@@ -77,10 +114,10 @@ priv struct History {
 
 priv fn new_history(limit: u64) -> History {
     History {
-        steps: Reel { items: [], first: 0 }
-        turns: Reel { items: [], first: 0 }
-        pieces: Reel { items: [], first: 0 }
-        selections: Reel { items: [], first: 0 }
+        steps: new_reel()
+        turns: new_reel()
+        pieces: new_reel()
+        selections: new_reel()
         next: 0
         oldest: 0
         open: false
@@ -90,21 +127,18 @@ priv fn new_history(limit: u64) -> History {
 }
 
 @inline
-priv fn step_at(h: History, i: u64) -> Step { h.steps.items[i - h.steps.first] }
+priv fn step_at(h: History, i: u64) -> Step { item(h.steps, i) }
 
 @inline
-priv fn turn_at(h: History, i: u64) -> Turn { h.turns.items[i - h.turns.first] }
+priv fn turn_at(h: History, i: u64) -> Turn { item(h.turns, i) }
 
-priv const STEP_WEIGHT: u64 = 80
+priv const STEP_WEIGHT: u64 = 64
+/// A selection before the step and one after it.
+priv const SELECTION_WEIGHT: u64 = 32
 priv const TURN_WEIGHT: u64 = 64
 priv const PIECE_WEIGHT: u64 = 24
 
 /// What a piece in the history costs: its own record, and its text unless that lies in the file.
 priv fn weight_of(p: Entry) -> u64 {
     PIECE_WEIGHT + if high(p.key) == FILE_CHUNK { 0 } else { p.sum.bytes() }
-}
-
-priv fn selections_of(h: History, from: u64, count: u64) -> Vec<Selection> {
-    let at = from - h.selections.first
-    h.selections.items.slice(at, at + count)
 }

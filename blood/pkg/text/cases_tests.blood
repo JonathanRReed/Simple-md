@@ -343,3 +343,18 @@ test "the byte fixtures of the old app come back identical" {
         assert files == 15
     }
 }
+
+test "the example in the README" {
+    let d = Document.open(bytes_of("one two three\nfour five\nsix"), Options {})?
+    let caret = Selection.caret(5)
+    let typed = Change { from: 5, to: 5, text: "x" }
+    let delta = must(mut d, [typed], [caret], Context { kind: .Typing, at_ms: 0 })
+    let mark = delta.map(16, .After)
+    let line = d.text().line_span(d.text().point_at(mark).line)
+    let out: Vec<u8> = []
+    d.text().read(line.from, line.to) { chunk => out.push_bytes(chunk) }
+    let shot = d.snapshot()
+    assert mark == 17 && out == bytes_of("four five") && says(d, "one txwo three\nfour five\nsix")
+    shot.close()
+    d.close()
+}
