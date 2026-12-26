@@ -99,6 +99,33 @@ priv fn blend(v: f32, old: u8, inv: f32, linear: [f32], gamma: [u8]) -> u8 {
     gamma[(unit(v+linear[old.to_u64()]*inv)*4096.0+0.5).to_u64()]
 }
 
+/// Symbols store one byte of coverage. Photos store straight sRGB and
+/// alpha. Metal decodes their color channels before linear interpolation.
+priv fn sample(q: Item, px: f32, py: f32, bank: [u8], linear: [f32]) -> [f32; 4] {
+    let color = [0.0f32; 4]
+    let x = std.num.clamp((px-q.x)*q.sx-0.5,0.0,q.cx-1.0)
+    let y = std.num.clamp((py-q.y)*q.sy-0.5,0.0,q.cy-1.0)
+    let ix = x.to_u64()
+    let iy = y.to_u64()
+    let dx = x-ix.to_f32()
+    let dy = y-iy.to_f32()
+    let bytes = if q.kind==MASK { 1u64 } else { 4u64 }
+    for j in 0u64..2 {
+        let row = std.num.min(iy+j,q.cy.to_u64()-1)
+        for i in 0u64..2 {
+            let col = std.num.min(ix+i,q.cx.to_u64()-1)
+            let at = q.offset.to_u64()+row*q.pitch.to_u64()+col*bytes
+            if at+bytes>bank.len() { continue }
+            let mix = (if i==0 { 1.0-dx } else { dx })*(if j==0 { 1.0-dy } else { dy })
+            color[3]+=mix*bank[at+bytes-1].to_f32()/255.0
+            if bytes==4 {
+                for k in 0u64..3 { color[k]+=mix*linear[bank[at+k].to_u64()] }
+            }
+        }
+    }
+    color
+}
+
 priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], bank: [u8], linear: [f32], gamma: [u8]) {
     let last = first+dst.len()/stride
     let weights = [0.0f32; 256]
@@ -154,7 +181,16 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
                 let g = q.g
                 let r = q.r
                 let alpha = q.a
-                if q.kind==MASK || q.kind==PICTURE {
+                if (q.kind==MASK || q.kind==PICTURE) && q.cx>=1.0 && q.cy>=1.0 {
+                    let tex = sample(q,px,py,bank,linear)
+                    a = tex[3]
+                    if q.kind==PICTURE {
+                        if q.radius>0.0 { a*=unit(rounded(q,px,py)) }
+                        b*=tex[0]
+                        g*=tex[1]
+                        r*=tex[2]
+                    }
+                } else if q.kind==MASK || q.kind==PICTURE {
                     let size = if q.kind==MASK { 1u64 } else { 4u64 }
                     let ix = ((px-q.x)*q.sx).to_u64()*size
                     let iy = ((py-q.y)*q.sy).to_u64()
@@ -171,7 +207,7 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
                         r = decode(bank[at+2].to_f32()/(255.0*alpha))*alpha
                     }
                 } else if q.kind==CURVE {
-                    a = unit(0.5+(q.radius-distance(q,px,py))/1.5)
+                    a = unit(0.5+(q.radius-distance(q,px,py))/0.75)
                 } else if round || q.edge>0.0 {
                     let d = rounded(q,px,py)
                     if round { a = unit(d) }

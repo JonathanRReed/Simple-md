@@ -28,3 +28,16 @@ test "paint a rounded corner and a curve across row boundaries" {
     assert pixels[3]==0 && pixels[33]==255 && pixels[64*64+34]==255
     for i in 0..256 { assert pixels[62*64+i]==strip[i] }
 }
+
+test "paint interpolates straight color in linear light and scales symbol coverage" {
+    let items = [
+        Item { kind: PICTURE, x: 0.0, y: 0.0, w: 1.0, h: 1.0, b: 1.0, pitch: 8, cx: 2.0, cy: 1.0, sx: 2.0 }
+        Item { kind: MASK, x: 1.0, y: 0.0, w: 1.0, h: 1.0, r: 1.0, pitch: 2, cx: 2.0, cy: 1.0, sx: 2.0, offset: 8 }
+    ]
+    let pixels = [0u8; 8]
+    provide { std.tasks.PoolTasks } {
+        draw(mut pixels,8,2,0,items,[0u8,0,0,255,255,0,0,255,0,255])
+    }
+    assert pixels[0]==188 && pixels[3]==255
+    assert pixels[6]==188 && pixels[7]==128
+}

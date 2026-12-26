@@ -232,7 +232,14 @@ static uint64_t draw_page(UiMetal *m, bool capture, const QuadInst *quads, unsig
             PaintItem *it=append_item(2,im.rect,im.clip,im.tint,z);
             it->pitch=4*imdata.w; it->offset=imdata.start;
             it->sx=imdata.w/it->w; it->sy=imdata.h/it->h;
-            it->radius=5*z;
+            it->cx=imdata.w; it->cy=imdata.h;
+            if ((im.flags&32) && (im.flags>>16)<cn) {
+                ClipRect cr=bounds[im.flags>>16];
+                it->radius=cr.radii[0]*z; it->tr=cr.radii[1]*z;
+                it->br=cr.radii[2]*z; it->bl=cr.radii[3]*z;
+                it->left=cr.rect[0]*z; it->top=cr.rect[1]*z;
+                it->right=it->left+cr.rect[2]*z; it->bottom=it->top+cr.rect[3]*z;
+            }
         }
         unsigned n=0, side=1024;
         while (ni>letters.capacity) if (!grow_glyphs(m,&letters)) return 0;
@@ -244,6 +251,7 @@ static uint64_t draw_page(UiMetal *m, bool capture, const QuadInst *quads, unsig
             PaintItem *q=list+count-1;
             q->pitch=side; q->offset=SYMBOLS+(unsigned)(g.uv_pos[1]*side)*side+(unsigned)(g.uv_pos[0]*side);
             q->sx=g.uv_size[0]*side/q->w; q->sy=g.uv_size[1]*side/q->h;
+            if (q->sx!=1 || q->sy!=1) { q->cx=g.uv_size[0]*side; q->cy=g.uv_size[1]*side; }
             q->polarity=4;
         }
         n=0;
