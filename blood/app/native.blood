@@ -17,6 +17,7 @@ pub const ORDER_REOPEN: u32 = 4
 pub const ORDER_FILE: u32 = 5
 
 pub extern service Mac {
+    fn edit_prompt(kind: u32, mut out: [u8]) -> u64 = "sm_edit_prompt"
     fn allowed(root: [u8], path: [u8]) -> u32 = "sm_allowed"
     fn save_panel(root: [u8], mut out: [u8]) -> u64 = "sm_save_panel"
     fn start(testing: u32) = "sm_start"

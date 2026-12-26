@@ -1,0 +1,54 @@
+namespace session
+
+priv fn check(input: str, a: u64, b: u64, cmd: Command, expected: str) fails { text.Refused } {
+    let d = text.Document.open(std.bytes.of_str(input), text.Options {})?
+    defer d.close()
+    let selection = text.Selection { anchor: a, head: b }
+    let p = plan(d.text(),selection,cmd)
+    let _ = d.edit(p.changes,[selection],text.Context {})?
+    let out = raw(d.text(),0,d.text().len())
+    assert out == expected
+    assert d.undo() is .Some(_) && d.is_saved() && raw(d.text(),0,d.text().len()) == input
+}
+
+test "old inline examples preserve endings, distinguish emphasis and escape link labels" {
+    check("Hello\r\n",0,7,.Bold,"**Hello**\r\n")?
+    check("Hello\r\n",7,7,.Bold,"Hello\r\n****\r\n")?
+    check("**word**",2,6,.Italic,"***word***")?
+    check("***word***",3,7,.Bold,"*word*")?
+    check("***word***",0,10,.Italic,"**word**")?
+    check("****",2,2,.Bold,"")?
+    check("a]b",0,3,.Link(""),"[a\\]b](url)")?
+    check("one\r\ntwo\nlast",0,13,.Link(""),"[one\r\ntwo\nlast](url)")?
+    check("word",0,4,.Link("https://example.org"),"[word](https://example.org)")?
+    check("",0,0,.Image("picture.png"),"![](picture.png)")?
+    for mark in ["*", "_", "`", "~", "$$"] { check("a word",2,6,.Wrap(mark.clone()),"a ${mark}word$mark")? }
+}
+
+test "list continuation, nesting, headings, tasks and code blocks" {
+    for pair in [("- a","- a\n- "),("- [x] a","- [x] a\n- [ ] "),("> a","> a\n> "),("3. a","3. a\n4. "),
+        ("- a\r\n- ","- a\r\n"),("1. a\n2. ","1. a\n"),("- [ ] a\n- [ ] ","- [ ] a\n")] {
+        check(pair.0,pair.0.len(),pair.0.len(),.Continue,pair.1)?
+    }
+    check("1. a\n2. b",8,8,.Indent,"1. a\n   2. b")?
+    check("> 1. a\n> 2. b",11,11,.Indent,"> 1. a\n>    2. b")?
+    check("- a\n  - b",8,8,.Outdent,"- a\n- b")?
+    check("> Title\n> Other",2,7,.Heading(2),"> ## Title\n> Other")?
+    let tasks = "> - [ ] one\r\n  2. [X] two\nordinary [ ] prose"
+    check(tasks,0,tasks.len(),.Task,"> - [x] one\r\n  2. [ ] two\nordinary [ ] prose")?
+    let input = "one ``` and ````\r\ntwo"
+    check(input,0,input.len(),.Code,"`````\r\none ``` and ````\r\ntwo\r\n`````")?
+    check("",0,0,.Code,"```\n\n```")?
+}
+
+test "table insertion, alignment widths, cell motion, line motion and replace all" {
+    check("beforeafter",6,6,.Table,"before\n\n| Header | Header |\n| --- | --- |\n|  |  |\n|  |  |\n\nafter")?
+    let narrow = "| A | B | C | D |\n|---|:---|:---:|---:|\n| 1 | 2 | 3 | 4 |"
+    check(narrow,2,2,.FormatTable,"| A   | B    | C     | D    |\n| --- | :--- | :---: | ---: |\n| 1   | 2    | 3     | 4    |")?
+    let d = text.Document.open(std.bytes.of_str("a | b\n--- | ---\none | two"),text.Options {})?
+    defer d.close()
+    assert plan(d.text(),text.Selection.caret(4),.NextCell).after == .Some(text.Selection.caret(16))
+    assert plan(d.text(),text.Selection.caret(16),.PreviousCell).after == .Some(text.Selection.caret(4))
+    assert plan(d.text(),text.Selection {},.Line(3)).after == .Some(text.Selection.caret(16))
+    check("a cat\r\ncat\n",0,0,.Replace { search: "cat", value: "🐈", all: true },"a 🐈\r\n🐈\n")?
+}

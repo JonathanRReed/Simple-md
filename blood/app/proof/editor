@@ -22,6 +22,14 @@ cmd z
 editor-value note
 menu 55
 editor-value a日本note
+cmd a
+cmd b
+editor-value **a日本note**
+cmd i
+editor-value ***a日本note***
+cmd z
+cmd z
+editor-value a日本note
 cmd s
 state
 cmd e
@@ -30,6 +38,10 @@ menu 59
 editor-value a日本note
 menu 51
 editor-value a日本note
+key 63232 1
+key 63235 0
+key 63235 0
+key 63235 0
 key 63235 0
 stroke 7 x
 editor-value a日本nxote

@@ -538,3 +538,36 @@ uint64_t sm_save_panel(const uint8_t *root, size_t n, uint8_t *out, size_t cap) 
         return data.length;
     }
 }
+
+// Values return to Blood, which owns the edit and the undo step.
+uint64_t sm_edit_prompt(uint32_t kind, uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        NSString *value = nil;
+        if (testBoard) { value = panelPath; panelPath = nil; }
+        else {
+            NSAlert *alert = [NSAlert new];
+            alert.messageText = kind == 70 ? @"Go to Line" : @"Find and Replace";
+            NSTextField *first = [[NSTextField alloc] initWithFrame:NSMakeRect(0,0,320,24)];
+            NSTextField *second = [[NSTextField alloc] initWithFrame:NSMakeRect(0,0,320,24)];
+            first.placeholderString = kind == 70 ? @"Line number" : @"Find";
+            second.placeholderString = @"Replace with";
+            NSStackView *fields = [NSStackView stackViewWithViews:kind == 70 ? @[first] : @[first,second]];
+            fields.orientation = NSUserInterfaceLayoutOrientationVertical;
+            fields.frame = NSMakeRect(0,0,320,kind == 70 ? 24 : 56);
+            alert.accessoryView = fields;
+            [alert addButtonWithTitle:kind == 70 ? @"Go" : @"Replace"];
+            if (kind != 70) [alert addButtonWithTitle:@"Replace All"];
+            [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
+            alert.window.initialFirstResponder = first;
+            NSModalResponse choice = [alert runModal];
+            if (kind == 70 && choice == NSAlertFirstButtonReturn) value = first.stringValue;
+            if (kind != 70 && choice != NSAlertThirdButtonReturn && first.stringValue.length)
+                value = [NSString stringWithFormat:@"%@\n%@\n%@",choice == NSAlertSecondButtonReturn ? @"all" : @"one",
+                    first.stringValue,second.stringValue];
+        }
+        NSData *data = [value dataUsingEncoding:NSUTF8StringEncoding];
+        if (!data.length || data.length > cap) return 0;
+        memcpy(out,data.bytes,data.length);
+        return data.length;
+    }
+}

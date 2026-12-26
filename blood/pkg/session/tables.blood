@@ -1,0 +1,131 @@
+namespace session
+
+priv fn cells(row: str, prefix: u64) -> Vec<text.Span> {
+    let out: Vec<text.Span> = []
+    let start = prefix
+    let escaped = false
+    let code = 0u64
+    let i = prefix
+    while i <= row.len() {
+        if i < row.len() && row.byte(i) == 96 && !escaped {
+            let a = i
+            while i < row.len() && row.byte(i) == 96 { i += 1 }
+            if code == 0 { code = i-a } else if code == i-a { code = 0 }
+            continue
+        }
+        if i == row.len() || (row.byte(i) == 124 && !escaped && code == 0) {
+            let a = start
+            let b = i
+            while a < b && row.byte(a) == 32 { a += 1 }
+            while b > a && row.byte(b-1) == 32 { b -= 1 }
+            if a < b || (start != prefix && i < row.len()) { out.push(text.Span { from: a, to: b }) }
+            start = i + 1
+        }
+        escaped = i < row.len() && !escaped && row.byte(i) == 92
+        i += 1
+    }
+    out
+}
+
+priv fn divider(row: str, prefix: u64) -> bool {
+    let parts = cells(row,prefix)
+    if parts.is_empty() { return false }
+    for p in parts {
+        let item = row[p.from..p.to].clone()
+        if !item.contains("-") || item.replace("-", "").replace(":", "") != "" { return false }
+    }
+    true
+}
+
+fn table(c: text.Content, a: u64, b: u64, line: u64, cmd: Command) -> Plan {
+    let nl = c.file().ending().text()
+    if cmd is .Table {
+        let left = if a == 0 { "" } else { "$nl$nl" }
+        let right = if b == c.len() { "" } else { "$nl$nl" }
+        let data = "${left}| Header | Header |${nl}| --- | --- |${nl}|  |  |${nl}|  |  |$right"
+        let x = a + left.len() + 2
+        return replace(a,b,move data,x,x+6)
+    }
+    let current = line_text(c,line)
+    if !current.contains("|") { return Plan {} }
+    let prefix = marker(current).quote
+    let lead = current[0..prefix]
+    let first = line
+    let last = line
+    while first > 0 {
+        let row = line_text(c,first-1)
+        if !row.starts_with(lead) || !row.contains("|") { break }
+        first -= 1
+    }
+    while last+1 < c.line_count() {
+        let row = line_text(c,last+1)
+        if !row.starts_with(lead) || !row.contains("|") { break }
+        last += 1
+    }
+    if last == first || !divider(line_text(c,first+1),prefix) { return Plan {} }
+    let header = cells(line_text(c,first),prefix)
+    let cols = header.len()
+    if cols == 0 { return Plan {} }
+    let widths = Vec.filled<u64>(cols,3)
+    let stops: Vec<text.Span> = []
+    for i in first..=last {
+        let row = line_text(c,i)
+        let parts = cells(row,prefix)
+        if parts.len() != cols { return Plan {} }
+        let base = c.line_start(i)
+        for j in 0..cols {
+            let r = parts[j]
+            if i != first+1 {
+                stops.push(text.Span { from: base+r.from, to: base+r.to })
+                widths[j] = std.num.max(widths[j], r.to-r.from)
+            } else {
+                let item = row[r.from..r.to]
+                let n: u64 = if item.starts_with(":") { 4 } else { 3 }
+                widths[j] = std.num.max(widths[j], n + if item.ends_with(":") { 1 } else { 0 })
+            }
+        }
+    }
+    if cmd is .NextCell || cmd is .PreviousCell {
+        let k = 0u64
+        for i in 0..stops.len() { if stops[i].from <= a { k = i } }
+        if cmd is .NextCell && k+1 == stops.len() {
+            let pos = c.line_span(last).to
+            let value = "$nl$lead|${repeat("  |",cols)}"
+            let after = pos + nl.len() + prefix + 2
+            return replace(pos,pos,move value,after,after)
+        }
+        let target = if cmd is .NextCell { k+1 } else { k.saturating_sub(1) }
+        return Plan { after: .Some(text.Selection.caret(stops[target].from)) }
+    }
+    let plan = Plan {}
+    let removed = 0u64
+    let added = 0u64
+    for i in first..=last {
+        let row = line_text(c,i)
+        let parts = cells(row,prefix)
+        let base = c.line_start(i)
+        let new = "$lead|"
+        for j in 0..cols {
+            let r = parts[j]
+            let item = row[r.from..r.to]
+            new.push(" ")
+            if base+r.from <= a && a <= base+r.to {
+                plan.after = .Some(text.Selection.caret(base - removed + added + new.len() + a - base - r.from))
+            }
+            if i == first+1 {
+                let left = if item.starts_with(":") { ":" } else { "" }
+                let right = if item.ends_with(":") { ":" } else { "" }
+                new.push("$left${repeat("-",widths[j]-left.len()-right.len())}$right")
+            } else {
+                new.push(item)
+                new.push(repeat(" ",widths[j]-item.len()))
+            }
+            new.push(" |")
+        }
+        if new == row { continue }
+        removed += row.len()
+        added += new.len()
+        plan.changes.push(text.Change { from: base, to: base + row.len(), text: move new })
+    }
+    move plan
+}
