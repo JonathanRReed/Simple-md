@@ -1,0 +1,55 @@
+# How good can it get? The limits, and how to reach them
+
+Jonathan, 2026-12-26: as good as physically and computationally possible, 10 times better than the competition or more, extreme measures welcome.
+
+So the target for each metric is its floor: what the machine itself needs, with nothing of ours in the way. Floors below were measured on this Mac (M4 Pro, 120 Hz display, macOS 27.4, load 9 to 13, C with NEON, 15 to 25 runs, medians). Rival numbers come from iA's own test of 21 apps, published November 24, 2026 (https://ia.net/topics/the-fastest-markdown-editor): an M2 MacBook Air, screen recordings, plus or minus 17 ms. It comes from one of the competitors and ran on another Mac, so it tells us whom to beat, not that we beat them. We rerun everything here before claiming a win.
+
+## Where 10 times is possible, and where it isn't
+
+| Metric | Best rival | Floor here | Our target | Against the best rival |
+| --- | --- | --- | --- | --- |
+| Open a 4.5 MB file, app running | iA Writer 320 ms (from launch) | read 0.1 ms, find all lines 0.2 ms, then one refresh | next refresh or the one after, 16 ms | about 20 times |
+| Cold start to a usable window | iA Writer 250 ms | about 80 ms for an empty Mac app | 120 ms | about 2 times. **10 is impossible**: macOS alone takes 80 |
+| Work per keystroke, 5 MB file | not published | tens of microseconds | under 0.5 ms | unknown until measured |
+| Key to light | Sublime about 35 ms with a light sensor on an older Mac | up to one 8.3 ms refresh, plus the system's own composition and the panel | the first refresh the system allows, every time | at most 2 to 3 times. The display sets this limit |
+| Parse Markdown | about 250 MiB/s on one core (parsers' own claims) | memory speed on 14 cores | 5 MB in under 5 ms; one edit under 0.05 ms | about 4 times whole, 100 times or more per edit |
+| Find a word in 5 MB | not published | 2.6 ms with the system's search | under 1 ms, on several cores | unknown until measured |
+| Typing lost after a crash | seconds, in apps that autosave on a timer | journal write 0.08 ms | nothing after a crash; at most 10 ms of typing after a power cut | a different class |
+| Save 5 MB, safe on disk | not published | 7.4 ms with a full flush | under 10 ms, never on the typing thread | at the floor |
+| Memory, 5 MB file | not published | 45 MB in our prototype | under 60 MB | unknown until measured |
+| Frames dropped while scrolling | 0 (iA, Sublime, BBEdit) | 0 | 0, also with tables, math and pictures on screen | a tie at best. Rivals did it with plain source |
+
+A tie at a perfect score is the end of the road for that metric. Then the effort moves to the next one.
+
+## What gets us there
+
+**1. The keystroke.** Our work is already about 2 ms to a drawn frame, so the rest is waiting. Draw at once when the key arrives instead of at the next tick. Test two waiting frames instead of `ui`'s three. Keep the display at 120 Hz for a second after the last key, which is what cured Zed's stutters (https://zed.dev/blog/120fps). Measure with the time the system reports each frame was shown, not with our own clock. No memory allocation on the typing path, enforced by the compiler's `@budget`.
+
+**2. The document.** A balanced piece tree with line, UTF-16 and block counts in every node, so any position in any file is found in a few steps, also after 100,000 scattered edits. The original file stays mapped and untouched. The prototype's flat lists don't scale to that.
+
+**3. Our own Markdown parser, if `md` is too slow or not exact.** One edit parses only the blocks it touches. The first screen is parsed first; the rest runs on all cores, split at safe places and checked where the pieces meet. Read, Live Preview, outline, find, word count and link check all use this one result, so they can never disagree.
+
+**4. Layout only for what is visible.** Heights below are estimated, corrected in the background and never allowed to move the line you are reading. Shaped lines, math and diagrams are cached by content, so switching mode or theme redraws nothing it doesn't have to.
+
+**5. Opening.** The app stays ready with one hidden, warm window. A cold start does only what the first picture needs: map the file, parse one screen, draw. Fonts, menus, history and spelling come after.
+
+**6. Never lose a word, even when killed.** Every keystroke goes to a small journal beside the save, flushed fully in the background. It also gives undo that survives quitting, and a history of the document, for free. Saving, merging and undo get `verify` models. A test kills the app at every single step of a save, thousands of times.
+
+**7. Proof instead of hope.** Every CommonMark and GitHub example. GitHub's own `cmark-gfm` as the judge in a fuzzer that compares millions of random documents. Incremental parsing must equal a full parse after every random edit. Every speed target becomes a test that fails when we get slower.
+
+**8. Text input and VoiceOver as a real Mac text view.** `ui` drops explicit replacements and cuts long input, which can lose words. Two ways: a thin bridge of our own, or a copy of `ui` in our repo with these fixes (MIT, so allowed). The copy also solves right click, redrawing while a menu is open and the number of waiting frames, but every Blood update then costs us work. Decide after the menu test, with both counted.
+
+**9. Better, not only faster.** Live Preview where nothing jumps when the caret enters a block. Follow a file that an agent is writing at full speed, with every change marked. Tables that stay fast with 100,000 rows. Math and every common diagram type drawn natively. The same page in Read, Live Preview, print and PDF.
+
+## Experiments, in order, each small and with a number that can fail
+
+1. Time to the glass: draw at once, two or three waiting frames, 120 Hz kept or not. Fails if more than 1 in 100 keys misses the first possible refresh.
+2. Cold start of an almost empty Blood window with one line of text. Fails above 120 ms.
+3. Parser core on 5 MB: all lines, all blocks, on one core and on ten. Fails above 20 ms and 5 ms.
+4. Piece tree with 100,000 scattered edits. Fails above 0.5 ms per key.
+5. Journal: kill at random moments 10,000 times. Fails if one character is missing.
+6. Text client: bridge or our own copy of `ui`. Fails if any input case loses or changes a byte.
+
+## What we won't do
+
+Faster by drawing something false: no picture of an old window shown as if it were ready, no text that appears before it is stored, no estimate shown as a fact. No feature from the "Not planned" list. No benchmark tuned to one file: every number runs on prose, tables, code, math, one giant line and CJK.

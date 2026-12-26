@@ -4,30 +4,32 @@ Jonathan's goal (2026-12-26): "use Blood to make the single best MD editor ever 
 
 A row is **won** only when the same test, on the same Mac and the same files, has run for us and for every rival that can do the job, and we are ahead or tied at a perfect score. Until then it is open. We never claim a win from a published number, a prototype or a guess. A row we lose stays here, with the reason.
 
-Rivals: SimpleMD 0.5.0 (Electron) first, because it is the app we replace. Then the strongest in each field: native Markdown apps, live-preview apps, and fast general editors. Which ones, and in which version, gets fixed before the first comparison. Nothing is installed on Jonathan's Mac for this without asking.
+Rivals: SimpleMD 0.5.0 (Electron) first, because it is the app we replace. Then the strongest in each field: native Markdown apps, live-preview apps, and fast general editors. First list: iA Writer, Typora, Obsidian, Bear, MarkEdit, BBEdit, Sublime Text, Zed and VS Code. Versions get fixed before the first comparison. Nothing is installed on Jonathan's Mac for this without asking.
 
-The targets are the lead's own, set before the reader exists. They may get stricter. Loosening one needs a reason written here.
+Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead's own, set before the reader exists. They may get stricter. Loosening one needs a reason written here.
 
 | Metric | How | Target | Now |
 | --- | --- | --- | --- |
 | **Never loses a word** | | | |
 | Bytes kept on open and save | old byte fixtures, corpus, random files | 100%, no exceptions | not built |
-| Random edits, undo all, redo all | property test against a plain string | 0 differences in 1,000,000 edits | 0 in 4,000 (prototype) |
+| Random edits, undo all, redo all | property test against a plain string | 0 differences in 10,000,000 edits | 0 in 4,000 (prototype) |
 | Kill during save | crash at every step of a save | old or new file, never a mix, 100% | not built |
+| Typing lost after a kill or power cut | kill at 10,000 random moments | nothing; at most 10 ms of typing | not built |
 | Two writers, conflict and merge | `verify` model plus old cases | no reachable loss | not built |
 | Text input: emoji, dead keys, CJK, dictation | in process, then by hand | every case exact | in-process cases pass; explicit replacement and long commits missing |
 | **Fast** | | | |
-| Typing, 5 MB file, p95 to drawn frame | 100 keys at start, middle, end | under 4 ms | 2.0 ms offscreen (prototype) |
-| Typing, 50 MB file, p95 | same | under 8 ms | not tried |
-| Typing after 100,000 scattered edits | same | under 4 ms | not tried |
+| Keys shown at the first possible refresh | the system's own shown-at time | 99 in 100 | not measured |
+| Typing, 5 MB file, p95 to drawn frame | 100 keys at start, middle, end | under 2 ms | 2.0 ms offscreen (prototype) |
+| Typing, 50 MB file, p95 | same | under 2 ms | not tried |
+| Typing after 100,000 scattered edits | same | under 2 ms | not tried |
 | Scroll, 5 MB file, p95 frame | Read and Source | under 4 ms | Source 1.7 ms offscreen (prototype) |
-| Cold start to readable text | 20 starts | under 250 ms (old gate 800) | not built |
-| Warm open to readable text | 20 opens | under 50 ms (old gate 150) | not built |
-| First screen of a 20 MB file | 20 opens | under 100 ms (old gate 200) | not built |
-| Switch to an open tab, 100,000 characters | 20 switches | under 16 ms (old gate 50) | not built |
-| Find in 5 MB, first match shown | literal and pattern | under 16 ms and under 100 ms | not built |
+| Cold start to readable text | 20 starts | under 120 ms (old gate 800) | not built |
+| Warm open to readable text | 20 opens | under 16 ms (old gate 150) | not built |
+| First screen of a 20 MB file | 20 opens | under 16 ms, app running (old gate 200) | not built |
+| Switch to an open tab, 100,000 characters | 20 switches | under 8 ms (old gate 50) | not built |
+| Find in 5 MB, first match shown | literal and pattern | under 1 ms and under 10 ms | not built |
 | **Light** | | | |
-| Memory, one file and ten files | whole process tree | under 80 MB and under 150 MB | 45 MB, 5 MB file (prototype) |
+| Memory, one file and ten files | whole process tree | under 60 MB and under 100 MB | 45 MB, 5 MB file (prototype) |
 | Idle processor use | 60 s, window open | 0 wake-ups we cause | not measured |
 | App size, installed | all files | under 30 MB | not measured |
 | **Correct** | | | |
