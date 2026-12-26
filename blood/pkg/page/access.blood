@@ -61,6 +61,7 @@ fn Page.tell(p: Page, b: Block, y: f32, mut t: Teller) needs { Shaper } {
         let id = name_of(b.place, n)
         n += 1
         match x.part {
+            .Summary { open, .. } => t.out.push(Voice { id,parent,role:.Button,at,label:shown.plain(x.from,x.to),level:0,pressed:.Some(open) })
             .Heading { level } => t.out.push(Voice { id, parent, role: .Heading, at, label: shown.plain(x.from, x.to), level })
             .Table { cells, .. } => {
                 t.out.push(Voice { id, parent, role: .Table, at, label: "table", level: 0 })

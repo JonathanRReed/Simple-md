@@ -263,6 +263,14 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
             }
             if kind==markdown.MDX_TAG && (d.starts_with("</") || d==std.bytes.of_str("<>")) { return }
             fill_gap(mut r,"x")
+            if kind==markdown.MDX_EXPRESSION && d.len()>2 && d.len()<=160 {
+                let key=std.text.from_utf8_lossy(d[1..d.len()-1]).trim()
+                if facts.components.values.get_view(key) is .Some(value) {
+                    if facts.components.compact { r.out.details.push(Detail { at:r.out.here(),source:std.text.from_utf8_lossy(d) }) }
+                    r.out.add(value,t.from,d.len(),look_now(r))
+                    return
+                }
+            }
             if kind==markdown.MDX_TAG && d.len()>2 && d[0]=='<' && d[d.len()-1]=='>' && !d.starts_with("</") {
                 let end = if d[d.len()-2]=='/' { d.len()-2 } else { d.len()-1 }
                 let n: u64 = 1
@@ -777,7 +785,9 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     if !c.compact { r.out.tags.push(std.text.from_utf8_lossy(d)) }
     if label.extra && c.compact && !f.grid { r.out.details.push(Detail { at,source:std.text.from_utf8_lossy(d) }) }
     if label.field!="" {
-        r.out.add(label.field,t.from,d.len(),Look { to:0,bits:BOLD })
+        r.out.add(label.field,t.from,d.len(),Look { to:0,bits:CODE })
+        if label.kind!="" { r.out.add("  ${label.kind}",t.to,0,Look { to:0,bits:MUTED }) }
+        if label.required { r.out.add("  required",t.to,0,Look { to:0,bits:CAPTION }) }
         if f.body<f.end { break_line(mut r,t.to,0) }
         return true
     }

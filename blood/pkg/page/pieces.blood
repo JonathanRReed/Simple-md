@@ -31,6 +31,9 @@ priv fn lay_range(mut out: Laid,mut pieces: [Piece],x: f32,y: f32,width: f32,sty
         at += above
         let left = x + std.num.min(p.indent.to_f32() * em * 1.5, width * 0.6)
         let room_here = x + width - left
+        if p.card>0 && i==0 && p.part is .Text {
+            for detail in out.shown.details { if detail.at==p.from { room_here=std.num.max(em,room_here-em*1.5) } }
+        }
         let bottom = at
         waiting = em * 0.9
         match p.part {
@@ -85,7 +88,7 @@ priv fn lay_range(mut out: Laid,mut pieces: [Piece],x: f32,y: f32,width: f32,sty
 
 /// A block of code, or a slice of a long one. The box around it goes on through all slices.
 priv fn lay_code(mut out: Laid, p: Piece, language: str, first: bool, last: bool, x: f32, y: f32, width: f32, key: u64, room: Room, t: Theme, mut maths: Maths) -> f32 needs { Shaper } {
-    let w = std.num.min(width, t.code_measure + 34.0)
+    let w = if p.card>0 { width } else { std.num.min(width, t.code_measure + 34.0) }
     let z = t.zoom
     let at = y
     let cut: u8 = (if first { 0u8 } else { 1u8 }) | (if last { 0u8 } else { 2u8 })
@@ -477,7 +480,7 @@ priv fn lay_cards(mut out: Laid,x: f32,y: f32,width: f32,s: Style,me: Side,room:
                     inset+=s.size*1.5
                 }
             }
-            bottom = std.num.max(bottom,lay_range(mut out,mut pieces[starts[i]..starts[i+1]],left+gap,top+gap,std.num.max(1.0,w-gap-inset),s,me,room,t,mut tables,mut maths)+gap)
+            bottom = std.num.max(bottom,lay_range(mut out,mut pieces[starts[i]..starts[i+1]],left+gap,top+gap,std.num.max(1.0,w-gap-gap),s,me,room,t,mut tables,mut maths)+gap)
         }
         for i in first..last {
             let box = plain_mark(x+(i-first).to_f32()*(w+gap),top,w,bottom-top,0)

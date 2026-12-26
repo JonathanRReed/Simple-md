@@ -24,6 +24,8 @@ struct Caption {
     extra: bool = false
     description: Option<text.Span> = .None
     field: str = ""
+    kind: str = ""
+    required: bool = false
     items: Vec<str> = []
     columns: u64 = 0
     image: str = ""
@@ -36,6 +38,7 @@ struct Panel { at: u64, label: str }
 struct TabRow { items: Vec<str> = [], code: bool = false, panels: Vec<Panel> = [], selected: u64 = 0 }
 
 struct Components {
+    values: Map<str,str> = Map.new()
     silent: Map<u64,bool> = Map.new()
     directives: Map<u64,u64> = Map.new()
     grids: Map<u64,Vec<CardPart>> = Map.new()
@@ -128,8 +131,8 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
     }
     if field {
         c.field=if name=="" { "Field" } else { name }
-        if kind!="" { c.field.push("  $kind") }
-        if required { c.field.push("  required") }
+        c.kind=move kind
+        c.required=required
     }
     color
 }
@@ -171,6 +174,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         out.problem = "Line ${now.point_at(spans.offset).line+1}: ${spans.problem}"
     }
     if out.nested { return out }
+    out.constants(tree,source,spans.ranges)
     if out.problem!="" {
         let line = now.line_span(now.point_at(out.at).line)
         out.cuts.push(line.from)
@@ -242,6 +246,26 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         }
         out.frames.push(Component { start:r.start,end,after:r.end,body,framed,grid,card,parent,accent:if r.name=="Step" { STEP_LINE } else { color },fold,group,panel:panel.to_u32() })
         parent = out.frames.len()
+    }
+    // A grid is one selectable block. Give interactive cards their own
+    // blocks instead, so nested controls keep normal focus and hit order.
+    let stacked: Map<u64,bool> = Map.new()
+    for f in out.frames {
+        if !f.fold && f.group==0 { continue }
+        let j=f.parent
+        while j>0 {
+            let parent=out.frames[j-1]
+            if parent.card || parent.grid { stacked.insert(j,true) }
+            j=parent.parent
+        }
+    }
+    for i in 0..out.frames.len() {
+        let f=out.frames[i]
+        if !f.card || !(stacked.contains(i+1) || stacked.contains(f.parent)) { continue }
+        out.frames[i].card=false
+        out.frames[i].framed=true
+        out.cuts.push(f.body)
+        out.cuts.push(f.end)
     }
     // Some sites write a heading for each step instead of a Step tag.
     for i in 0..out.frames.len() {
@@ -333,8 +357,17 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
         while a<b && src[a]<=32 { a+=1 }
         while b>a && src[b-1]<=32 { b-=1 }
         if b>a+1 && src[a]=='[' && src[b-1]==']' { a+=1; b-=1 }
-        if a==b { a=name; b=end }
-        out.add(src[a..b],from+a,b-a,Look { to:0,bits:BOLD })
+        let title=std.text.from_utf8_lossy(src[a..b])
+        if a==b {
+            a=name
+            b=end
+            title=match std.text.from_utf8_lossy(src[a..b]) {
+                "note" => "Note", "tip" => "Tip", "danger" => "Danger", "caution" => "Caution"
+                "info" => "Info", "important" => "Important", "warning" => "Warning"
+                _ => std.text.from_utf8_lossy(src[a..b])
+            }
+        }
+        out.add(title,from+a,b-a,Look { to:0,bits:BOLD })
         out.pieces.push(Piece { part:.Text,from:0,to:out.here() })
         return .Some(move out)
     }

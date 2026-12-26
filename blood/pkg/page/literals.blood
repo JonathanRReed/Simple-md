@@ -1,0 +1,57 @@
+namespace page
+
+/// Only accept a single scalar. In particular a quote at either end of
+/// an expression does not make a concatenation a string literal.
+priv fn scalar(s: str,front: bool) -> str {
+    if s=="" || s.len()>1024 { return "" }
+    let d=std.bytes.of_str(s)
+    if d[0]==34 || d[0]==39 {
+        if d.len()<2 || d[d.len()-1]!=d[0] { return "" }
+        for b in d[1..d.len()-1] { if b==d[0] || b==92 { return "" } }
+        return s[1..s.len()-1].clone()
+    }
+    if front {
+        if s.contains("#") || s.contains(": ") || s.starts_with("[") || s.starts_with("{") || s.starts_with("|") || s.starts_with(">") || s.starts_with("&") || s.starts_with("*") || s.starts_with("!") { return "" }
+        return s.clone()
+    }
+    let dot=false
+    for i in 0..d.len() {
+        if i==0 && d[i]=='-' && d.len()>1 { continue }
+        if d[i]=='.' && !dot && i>0 && i+1<d.len() && d[i-1]!='-' { dot=true; continue }
+        if d[i]<'0' || d[i]>'9' { return "" }
+    }
+    s.clone()
+}
+
+priv fn binding(mut c: Components,line: str,front: bool) {
+    let d=std.bytes.of_str(line)
+    let end=std.bytes.find_byte(d,0,d.len(),if front { 58u8 } else { 61u8 })
+    if end==0 || end>=d.len() || end>128 { return }
+    let key=line[0..end].trim()
+    for b in std.bytes.of_str(key) {
+        if b!='_' && (b<'A' || b>'Z') && (b<'a' || b>'z') && (b<'0' || b>'9') { return }
+    }
+    let value=line[end+1..line.len()].trim()
+    if !front && value.ends_with(";") { value=value[0..value.len()-1].trim() }
+    let raw=scalar(value,front)
+    if key=="" || raw=="" { return }
+    if front { c.values.insert("frontmatter.$key",raw.clone()) }
+    c.values.insert(key.clone(),move raw)
+}
+
+fn Components.constants(mut c: Components,tree: markdown.Tree,source: [u8],ranges: Vec<markdown.MdxRange>) {
+    if source.starts_with("---") {
+        tree.tokens(0,std.num.min(65536u64,source.len())) { t =>
+            if t.kind!=markdown.FRONT_END || t.from>65536 { return }
+            for line in std.text.from_utf8_lossy(source[0..t.from]).lines() {
+                if !line.starts_with(" ") { binding(mut c,line,true) }
+            }
+        }
+    }
+    for r in ranges {
+        if r.kind!="esm" || r.end-r.start>65536 { continue }
+        for line in std.text.from_utf8_lossy(source[r.start..r.end]).lines() {
+            if line.starts_with("export const ") { binding(mut c,line[13..line.len()],false) }
+        }
+    }
+}

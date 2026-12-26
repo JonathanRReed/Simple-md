@@ -186,3 +186,54 @@ test "MDX step line and indent survive code and table before a grid with local p
         assert spoken=="hillsea"
     }
 }
+
+test "MDX headings use static values and preserve the original expressions" {
+    let source="---\ncity: London\n---\nexport const year = 2026;\nexport const label = 'Hello'\nexport const bad = 'a' + 'b'\n\n# Growth in {year}\n\n{label}, {frontmatter.city}. {bad}\n\n:::note\nText\n:::\n"
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let words=p.plain(tree,doc.text(),0,tree.len)
+        assert words.contains("Growth in 2026")
+        assert words.contains("Hello, London. {bad}")
+        assert words.contains("Note")
+        assert p.source(tree,doc.text(),0,tree.len)==source
+    }
+}
+
+test "MDX nested controls follow source order inside a card" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source="<Cards><Card title='Install'><Steps><Step title='Choose'><Tabs><Tab title='Mac'><Accordion title='More'>Extra</Accordion></Tab><Tab title='Linux'>Shell</Tab></Tabs></Step></Steps></Card><Card title='Next'>Done</Card></Cards>"
+        let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(source,markdown.Options.for_path("a.mdx"))
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.height=3000.0
+        while !p.settle(tree,doc.text()) {}
+        let controls: Vec<u64>=[]
+        for block in p.blocks {
+            for hit in block.laid.hits { if hit.what is .Fold { at } { controls.push(at) } }
+        }
+        assert controls.len()==3
+        let buttons=""
+        for voice in p.voices() { if voice.role==Role.Button { buttons.push(voice.label.trim()) } }
+        assert buttons=="MacLinuxMore"
+        p.fold(tree,doc.text(),controls[2])
+        assert p.plain(tree,doc.text(),0,tree.len).contains("Extra")
+        p.fold(tree,doc.text(),controls[1])
+        let second=p.plain(tree,doc.text(),0,tree.len)
+        assert second.contains("Shell") && !second.contains("Extra")
+        assert p.next_panel(false)
+        assert p.plain(tree,doc.text(),0,tree.len).contains("Extra")
+        assert p.source(tree,doc.text(),0,tree.len)==source
+    }
+}
