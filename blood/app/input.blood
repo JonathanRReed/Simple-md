@@ -1,6 +1,7 @@
 /// What keys, the mouse and commands do to a window.
 namespace app
 
+priv const OUTLINE_SECTION: i32 = 100
 priv const SECOND: u64 = 1_000_000_000
 
 pub fn Pane.tell(mut p: Pane, words: str) needs { ui.WindowHost } {
@@ -164,7 +165,16 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         return d.command(papers,ZEN,host,jobs)
     }
     let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
-    if ev.kind == 4 && !d.panes[k].zen && d.panes[k].ready && d.panes[k].editor.client == 0 && y >= d.panes[k].h-FOOTER {
+    if ev.kind==3 && d.panes[k].zen && d.panes[k].drag is .Nothing {
+        let reveal = if d.panes[k].revealed { y<d.panes[k].top+24.0 || y>=d.panes[k].h-FOOTER } else { y<=6.0 || y>=d.panes[k].h-6.0 }
+        if reveal!=d.panes[k].revealed {
+            d.panes[k].revealed = reveal
+            Mac.zen(host,if reveal { 0 } else { 1 })
+            d.panes[k].top = Mac.top(host)
+            d.panes[k].fit(papers)
+        }
+    }
+    if ev.kind == 4 && (!d.panes[k].zen || d.panes[k].revealed) && d.panes[k].ready && d.panes[k].editor.client == 0 && y >= d.panes[k].h-FOOTER {
         if d.panes[k].outline_button(x,y) && (ev.mods >> 16) & 3 == 0 {
             return d.panes[k].toggle_outline(papers)
         }
@@ -544,6 +554,13 @@ pub fn joined(folder: str, path: str) -> str {
 fn Pane.ask_menu(mut p: Pane, mut o: Office, x: f32, y: f32) needs { ui.WindowHost, Mac, page.Shaper } {
     let down = p.down()
     if !p.ready { return }
+    if p.outline.open && x>=p.column() && !p.part {
+        let at = p.outline_row(y-down) ?? { return }
+        p.outline.context = .Some((at,p.revision))
+        Mac.popup()
+        Mac.item(OUTLINE_SECTION,"Copy Section","",0)
+        return Mac.popup_show(p.host,x,y)
+    }
     let link = if p.page.under(x, y - down) is .Link { url, .. } { url.clone() } else { "" }
     Mac.popup()
     Mac.item(COPY, "Copy", "", 0)
@@ -646,6 +663,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             return
         }
         if tag == ZEN {
+            d.panes[k].revealed = false
             d.panes[k].zen = !d.panes[k].zen
             Mac.zen(host,if d.panes[k].zen { 1 } else { 0 })
             d.panes[k].top = Mac.top(host)
@@ -727,6 +745,21 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
 }
 
 fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    if tag == SECTION || tag == OUTLINE_SECTION {
+        if !p.ready || p.part || p.editor.client != 0 { return }
+        let i = paper_of(papers,p.id) ?? { return }
+        let at = p.page.source_of(p.page.reading().0)
+        if tag == OUTLINE_SECTION {
+            let picked = std.mem.take(mut p.outline.context) ?? { return }
+            if p.revision!=picked.1 { return p.tell("The document changed. Choose the section again.") }
+            at = picked.0
+        }
+        let source = page.section(papers[i].syntax(),papers[i].content(),at)
+        if source == "" { return p.tell("No Markdown section at this position.") }
+        if o.testing || o.headless { p.put_away(mut o,source) }
+        else if ui.WindowHost.clipboard_write(p.host,std.bytes.of_str(source)) == 0 { p.tell("Could not write to the clipboard.") }
+        return
+    }
     if tag == WRAP_CODE || tag == COPY_CODE {
         if !p.ready || p.part || p.editor.client != 0 { return }
         if p.page.fence() is .Some(at) {
@@ -825,13 +858,6 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
     let copy = ""
     match tag {
         COPY | COPY_SOURCE => { if p.find.focus { copy = p.find.query.clone() } else if p.page.chosen() is .Some(r) { copy = if tag == COPY { p.page.plain(papers[i].syntax(), now, r.0, r.1) } else { p.page.source(papers[i].syntax(), now, r.0, r.1) } } }
-        SECTION => {
-            if p.part || p.editor.client != 0 { return }
-            let source = page.section(papers[i].syntax(),now,p.page.source_of(p.page.reading().0))
-            if source == "" { return p.tell("No section at the reading position.") }
-            if o.testing || o.headless { p.put_away(mut o,source) }
-            else if ui.WindowHost.clipboard_write(p.host,std.bytes.of_str(source)) == 0 { p.tell("Could not write to the clipboard.") }
-        }
         COPY_LINK => copy = o.asked.1.clone()
         ALL => { if !p.part { p.page.pick_all() } }
         PASTE => {

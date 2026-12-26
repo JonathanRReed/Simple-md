@@ -8,6 +8,7 @@ struct Outline {
     rows: Vec<u64> = []
     first: u64 = 0
     wheel: f32 = 0.0
+    context: Option<(u64,u64)> = .None
     active: u64 = std.u64.MAX
 }
 
@@ -45,15 +46,21 @@ fn Pane.toggle_outline(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
 
 fn Pane.outline_count(p: Pane) -> u64 { (std.num.max(p.room() - 44.0, 0.0) / 26.0).to_u64() }
 
+fn Pane.outline_row(p: Pane,y: f32) -> Option<u64> {
+    if !p.outline.open || y<42.0 { return .None }
+    let i = ((y-42.0)/26.0).to_u64()
+    let row = p.outline.first+i
+    if i>=p.outline_count() || row>=p.outline.rows.len() { return .None }
+    .Some(p.outline.headings[p.outline.rows[row]].from)
+}
+
 fn Pane.outline_click(mut p: Pane, papers: Vec<Paper>, y: f32) needs { page.Shaper } {
     p.find.focus = false
     p.outline.focus = y < 42.0
     p.dirty = true
     if y < 42.0 { return }
-    let row = p.outline.first + ((y - 42.0) / 26.0).to_u64()
-    if row >= p.outline.rows.len() { return }
+    let at = p.outline_row(y) ?? { return }
     let i = paper_of(papers, p.id) ?? { return }
-    let at = p.outline.headings[p.outline.rows[row]].from
     p.glide = .None
     p.page.go(papers[i].syntax(), papers[i].content(), at, 8.0)
 }

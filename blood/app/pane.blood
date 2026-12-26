@@ -18,6 +18,7 @@ pub struct Pane {
     output_tag: i32 = 0
     split: Split = Split {}
     zen: bool = false
+    revealed: bool = false
     damaged: bool = false
     revision: u64 = 0
     pub id: u64
@@ -180,7 +181,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         p.stage.quad(plain(bar, all, page.solid(p.theme.back, 255), 0, 0.0), true)
         let _ = p.stage.say(p.editor.status, 16.0, p.h - 8.0, 12.0, 400, muted, bar, true)
     }
-    if !p.zen && p.ready && p.editor.client == 0 && p.summary.done && p.editor.status == "" && chip == "" {
+    if (!p.zen || p.revealed) && p.ready && p.editor.client == 0 && p.summary.done && p.editor.status == "" && chip == "" {
         footer(mut p.stage,p.summary,p.theme,p.w,p.h)
     }
     if p.ready && p.editor.client == 0 && (p.locked || p.following || p.page.changed is .Some(_)) {
