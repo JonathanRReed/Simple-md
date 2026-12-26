@@ -1,0 +1,47 @@
+namespace store
+
+priv fn clean(a: str, b: str, c: str, expected: str) {
+    assert merge(a, b, c) == .Clean(expected.clone())
+    assert merge(a, c, b) == .Clean(expected.clone())
+}
+
+priv fn rejected(a: str, b: str, c: str, count: u64) {
+    assert merge(a, b, c) == conflict(a, b, c, count)
+    assert merge(a, c, b) == conflict(a, c, b, count)
+}
+
+test "three-way-merge.test.ts clean results byte for byte in both directions" {
+    clean("a\nb\n", "a\nb\n", "a\nb\n", "a\nb\n")
+    clean("a\nb\n", "A\nb\n", "a\nb\n", "A\nb\n")
+    clean("a\nb\n", "a\nb\n", "a\nB\n", "a\nB\n")
+    clean("a\nb\n", "X\nY\n", "X\nY\n", "X\nY\n")
+    clean("# Title\n\nIntro\n\nMiddle\n\nOutro\n", "# Better Title\n\nIntro\n\nMiddle\n\nOutro\n",
+        "# Title\n\nIntro\n\nMiddle\n\nUpdated Outro\nAdded line\n", "# Better Title\n\nIntro\n\nMiddle\n\nUpdated Outro\nAdded line\n")
+    clean("﻿# Heading\r\nFirst\r\nSecond\rThird\nFourth\r\n", "﻿# Local Heading\r\nFirst\r\nSecond\rThird\nFourth\r\n",
+        "﻿# Heading\r\nFirst\r\nSecond\rThird\nDisk Fourth\r\n", "﻿# Local Heading\r\nFirst\r\nSecond\rThird\nDisk Fourth\r\n")
+    clean("﻿# Title\r\nBody\r\nEnd\r\n", "﻿# Title\r\nBody\r\nEnd local\r\n",
+        "﻿<!-- note -->\r\n# Title\r\nBody\r\nEnd\r\n", "﻿<!-- note -->\r\n# Title\r\nBody\r\nEnd local\r\n")
+    clean("one\ntwo\nthree", "ONE\ntwo\nthree", "one\ntwo\nTHREE", "ONE\ntwo\nTHREE")
+    clean("one\ntwo\nthree", "ONE\ntwo\nthree", "one\ntwo\nthree\n", "ONE\ntwo\nthree\n")
+    clean("a\nb\nc\nd\ne\n", "A\nb\nC-local\nd\ne\n", "A\nb\nc\nd\nE-disk\n", "A\nb\nC-local\nd\nE-disk\n")
+    clean("first\nsecond\nthird\n", "first\nsame\nsecond\nthird\n", "first\nsame\nsecond\nTHIRD\n", "first\nsame\nsecond\nTHIRD\n")
+}
+
+test "three-way-merge.test.ts conflict regions keep all three inputs" {
+    rejected("a\nb\nc\nd\ne\n", "a\nB-local\nc\nD-local\ne\n", "a\nB-disk\nc\nD-disk\ne\n", 2)
+    rejected("a\nb\nc\nd\ne\n", "a\nB-local\nC-local\nd\ne\n", "a\nb\nC-disk\nD-disk\ne\n", 1)
+    rejected("first\nsecond\n", "first\nlocal-insert\nsecond\n", "first\ndisk-insert\nsecond\n", 1)
+    rejected("first\nsecond\n", "top-local\nfirst\nsecond\n", "top-disk\nfirst\nsecond\n", 1)
+    rejected("first\nsecond\n", "first\nsecond\nend-local\n", "first\nsecond\nend-disk\n", 1)
+    rejected("", "local\n", "disk\n", 1)
+    rejected("a\nb\nc\nd\n", "a\nreplaced\nd\n", "a\nb\ninserted\nc\nd\n", 1)
+    let chunk = ""
+    for _ in 0u64..266867 { chunk.push("line\n") }
+    rejected(chunk, "local\n$chunk", "${chunk}disk\n", 1)
+}
+
+test "word replacements require the same whitespace and separate words" {
+    clean("one two three\r\n", "1 two three\r\n", "one two 3\r\n", "1 two 3\r\n")
+    rejected("one two", "1 two", "ONE two", 1)
+    rejected("one two", "1 two", "one new two", 1)
+}

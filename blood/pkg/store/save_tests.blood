@@ -26,7 +26,7 @@ test "save keeps mixed endings, BOM, birth time and mode and never replaces on c
 
 priv fn run(program: str, args: [str]) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let cmd = std.sys.command(program)
-    for arg in args { std.sys.arg(mut cmd, arg.clone()) }
+    for arg in args { std.sys.arg(mut cmd, arg) }
     let _ = std.sys.Process.run(cmd)?
 }
 

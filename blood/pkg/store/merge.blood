@@ -1,0 +1,167 @@
+namespace store
+
+@derive(Eq, Show)
+pub enum Merge {
+    Clean(str)
+    Conflict { base: str, local: str, disk: str, regions: u64 }
+}
+
+priv struct Hunk { start: u64, end: u64, value: str, count: u64 }
+
+priv fn lines(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = if s.starts_with("﻿") { 3 } else { 0 }
+    let i = start
+    while i < s.len() {
+        let c = s.byte(i)
+        i += 1
+        if c == '\r' || c == '\n' {
+            if c == '\r' && i < s.len() && s.byte(i) == '\n' { i += 1 }
+            out.push(s[start..i].clone())
+            start = i
+        }
+    }
+    if start < s.len() { out.push(s[start..s.len()].clone()) }
+    out
+}
+
+priv fn positions(rows: [str]) -> Map<str, u64> {
+    let map = Map.new<str, u64>()
+    for i in 0..rows.len() {
+        let at = if map.contains(rows[i]) { std.u64.MAX } else { i }
+        map.insert(rows[i].clone(), at)
+    }
+    map
+}
+
+priv fn gap(a: [str], b: [str], x: u64, y: u64, end: u64, stop: u64, mut out: Vec<Hunk>) {
+    let i = x
+    let j = y
+    let u = end
+    let v = stop
+    while i < u && j < v && a[i] == b[j] { i += 1; j += 1 }
+    while i < u && j < v && a[u - 1] == b[v - 1] { u -= 1; v -= 1 }
+    if i == u && j == v { return }
+    let value = ""
+    for k in j..v { value.push(b[k]) }
+    out.push(Hunk { start: i, end: u, value, count: v - j })
+}
+
+// Only lines unique in both inputs can split a gap.
+priv fn differences(a: [str], b: [str]) -> Vec<Hunk> {
+    let left = positions(a)
+    let right = positions(b)
+    let out: Vec<Hunk> = []
+    let x: u64 = 0
+    let y: u64 = 0
+    for i in 0..a.len() {
+        if left.lookup(a[i]) != .Some(i) { continue }
+        let j = right.lookup(a[i]) ?? std.u64.MAX
+        if j == std.u64.MAX { continue }
+        if j < y {
+            out.clear()
+            gap(a, b, 0, 0, a.len(), b.len(), mut out)
+            return out
+        }
+        gap(a, b, x, y, i, j, mut out)
+        x = i + 1
+        y = j + 1
+    }
+    gap(a, b, x, y, a.len(), b.len(), mut out)
+    out
+}
+
+priv fn blank(c: u8) -> bool { c == ' ' || c == '\t' || c == '\r' || c == '\n' }
+
+priv fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let start = i
+        let space = blank(s.byte(i))
+        while i < s.len() && blank(s.byte(i)) == space { i += 1 }
+        out.push(s[start..i].clone())
+    }
+    out
+}
+
+// Keep word boundaries and whitespace fixed. Insertions and deletions need a person.
+priv fn refine(base: str, local: str, disk: str) -> Option<str> {
+    let a = words(base)
+    let b = words(local)
+    let c = words(disk)
+    if a.len() != b.len() || a.len() != c.len() { return .None }
+    let result = ""
+    for i in 0..a.len() {
+        if a[i] == b[i] && a[i] == c[i] { result.push(a[i]); continue }
+        if blank(a[i].byte(0)) || blank(b[i].byte(0)) || blank(c[i].byte(0)) { return .None }
+        if b[i] == c[i] || a[i] == c[i] { result.push(b[i]) }
+        else if a[i] == b[i] { result.push(c[i]) }
+        else { return .None }
+    }
+    .Some(result)
+}
+
+priv fn before(a: Hunk, b: Hunk) -> bool {
+    a.end < b.start || (a.end == b.start && (a.start != a.end || b.start != b.end))
+}
+
+priv fn emit(mut out: str, rows: [str], mut pos: u64, h: Hunk) {
+    for k in pos..h.start { out.push(rows[k]) }
+    out.push(h.value)
+    pos = h.end
+}
+
+priv fn conflict(a: str, b: str, c: str, regions: u64) -> Merge {
+    .Conflict { base: a.clone(), local: b.clone(), disk: c.clone(), regions }
+}
+
+pub fn merge(base: str, local: str, disk: str) -> Merge {
+    if local == disk || base == disk { return .Clean(local.clone()) }
+    if base == local { return .Clean(disk.clone()) }
+    if base.len() + local.len() + disk.len() > 4_000_000 { return conflict(base, local, disk, 1) }
+    let rows = lines(base)
+    let a = differences(rows, lines(local))
+    let b = differences(rows, lines(disk))
+    let bom = if base.starts_with("﻿") == local.starts_with("﻿") { disk.starts_with("﻿") } else { local.starts_with("﻿") }
+    let out = if bom { "﻿" } else { "" }
+    let pos: u64 = 0
+    let i: u64 = 0
+    let j: u64 = 0
+    let regions: u64 = 0
+    while i < a.len() || j < b.len() {
+        if j == b.len() || (i < a.len() && before(a[i], b[j])) {
+            emit(mut out, rows, mut pos, a[i])
+            i += 1
+            continue
+        }
+        if i == a.len() || before(b[j], a[i]) {
+            emit(mut out, rows, mut pos, b[j])
+            j += 1
+            continue
+        }
+        let x = a[i]
+        let y = b[j]
+        i += 1
+        j += 1
+        if x.start == y.start && x.end == y.end {
+            if x.value == y.value { emit(mut out, rows, mut pos, x); continue }
+            if x.start + 1 == x.end && x.count == 1 && y.count == 1 {
+                if refine(rows[x.start], x.value, y.value) is .Some(value) {
+                    emit(mut out, rows, mut pos, Hunk { start: x.start, end: x.end, value, count: 1 })
+                    continue
+                }
+            }
+        }
+        regions += 1
+        let end = std.num.max(x.end, y.end)
+        while (i < a.len() && a[i].start < end) || (j < b.len() && b[j].start < end) {
+            if i < a.len() && a[i].start < end { end = std.num.max(end, a[i].end); i += 1 }
+            if j < b.len() && b[j].start < end { end = std.num.max(end, b[j].end); j += 1 }
+        }
+        pos = end
+    }
+    if regions > 0 { return conflict(base, local, disk, regions) }
+    for k in pos..rows.len() { out.push(rows[k]) }
+    .Clean(out)
+}
