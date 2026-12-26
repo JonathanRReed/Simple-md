@@ -110,6 +110,7 @@ pub fn Journal.close(move j: Journal) needs { Disk } fails { Problem } {
 pub fn Journal.retire(move j: Journal, saved_rev: u64) needs { Disk } fails { Problem } {
     defer j.close()?
     if j.failed || j.rev != saved_rev { fail .Sequence }
+    Disk.verify_name(j.fd, j.path)?
     Disk.remove(j.path)?
     Disk.sync(folder(j.path))?
 }
@@ -126,6 +127,7 @@ pub fn Journal.compact(mut j: Journal, path: str, shot: text.Snapshot) needs { D
     j.rev = rev
     j.length = length
     defer Disk.close(old)?
+    Disk.verify_name(old, prior)?
     Disk.remove(prior)?
     Disk.sync(folder(prior))?
 }

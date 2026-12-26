@@ -47,6 +47,7 @@ pub fn Draft.clear_saved(move d: Draft) needs { Disk } fails { Problem } {
     let bytes: Vec<u8> = []
     d.doc.text().read_file() { part => bytes.push_bytes(part) }
     if now.bytes != bytes || d.torn { fail .Conflict(d.log.clone()) }
+    Disk.verify_name(d.lock, d.log)?
     Disk.remove(d.log)?
     Disk.sync(folder(d.log))?
 }
@@ -66,6 +67,7 @@ pub fn recover(log: str) -> Draft needs { Disk } fails { Problem } {
     let lock = Disk.claim(log)?
     errdefer { let _ = try Disk.close(lock) }
     let file = Disk.read(log, false, CAP)?
+    Disk.verify_name(lock, log)?
     let b = file.bytes.view_of()
     if b.len() < 40 || number(b, 0) != MAGIC { fail .Corrupt }
     let rev = number(b, 8)

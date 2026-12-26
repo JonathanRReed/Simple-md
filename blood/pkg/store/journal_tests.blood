@@ -188,3 +188,22 @@ test "an unlinked journal cannot acknowledge a flush" {
         assert draft.doc.text().bytes(0, 10) == [97, 120, 121]
     }
 }
+
+test "cleanup refuses a different log at the locked name" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-retire")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let d = text.Document.open([97], text.Options {})?
+        defer d.close()
+        let base = d.snapshot()
+        defer base.close()
+        let dir = "${std.r#test.TempDir.path(td)}/log"
+        let j = begin(dir, "", base)?
+        let path = j.path.clone()
+        let moved: Option<()> = try run("mv", [path.clone(), "$dir/old"])
+        if moved is .None { j.close()?; assert false; return }
+        if (try std.sys.write_text(path, "new")) is .Err(_) { j.close()?; assert false; return }
+        assert (try j.retire(0)) is .Err(_)
+        assert std.sys.Fs.read_text(path)? == "new"
+    }
+}
