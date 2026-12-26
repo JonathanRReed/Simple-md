@@ -43,6 +43,8 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 - The scroll bar's length is an estimate until the blocks were seen. The text doesn't move, the knob may a little.
 - A cell that ends in a character like `&amp;` in the last column still copies a line break when taken by itself.
 - `drive.blood` types only ASCII.
+- `<script>alert(1)</script>` leaves a lone `>` on the page (seen by the lead with `<details>` in the paragraph before).
+- The limits of an integral stand too far from its sign.
 
 ## Decisions that must stay
 
