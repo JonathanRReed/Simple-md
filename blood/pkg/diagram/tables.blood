@@ -1,0 +1,153 @@
+namespace diagram
+
+fn type_args(text: str) -> str {
+    let parts = text.split("~")
+    let out = ""
+    for i in 0..parts.len() {
+        if i>0 { out.push(if i%2==1 { "<" } else { ">" }) }
+        out.push(parts[i])
+    }
+    out
+}
+
+fn signature(text: str) -> str {
+    let s = type_args(text)
+    if s.ends_with("$") || s.ends_with("*") { s = s[0..s.len()-1].trim() }
+    if s.contains(") ") && !s.contains(") :") { s = s.replace(") ",") : ") }
+    s
+}
+
+fn fields(text: str) -> Vec<str> {
+    let before_comment = before(text,"\"")
+    let name = part(after(before_comment," "))
+    let flags = after(after(before_comment," ")," ").replace(", ",",").replace(",",", ")
+    [part(before_comment),name,flags,before(after(text,"\""),"\"")]
+}
+
+fn widths<M: mermaid.TextMeasure>(lines: Vec<str>,m: M,font: mermaid.FontSpec) -> Vec<f32> {
+    let cols = [0.0f32,0.0,0.0,0.0]
+    for i in 1..lines.len() {
+        let cells = fields(lines[i])
+        for j in 0u64..4 {
+            if cells[j].is_empty() { continue }
+            cols[j] = std.num.max(cols[j],m.measure_line(cells[j],font).w+20.0)
+        }
+    }
+    [cols[0],cols[1],cols[2],cols[3]]
+}
+
+fn size_tables<M: mermaid.TextMeasure>(mut g: Graph,st: mermaid.Style,m: M) {
+    let font = mermaid.FontSpec { size_pt:st.font_pt }
+    for n in mut g.nodes {
+        let lines = n.label.split("\n")
+        if lines.len()<2 { continue }
+        let cols = widths(lines,m,font)
+        let need = cols[0]+cols[1]+cols[2]+cols[3]
+        let w = m.measure_line(" ",font).w
+        if w<=0.0 || need>3000.0 { continue }
+        let last = m.measure_line(lines[lines.len()-1],font).w
+        let pad = ""
+        while pad.len()<512 && last+pad.len().to_f32()*w<need { pad.push(" ") }
+        n.label = std.text.join(lines,"\n")
+        n.label.push(pad)
+    }
+}
+
+fn columns<M: mermaid.TextMeasure>(mut d: Drawing,st: mermaid.Style,m: M) {
+    let labels = std.mem.take(mut d.scene.labels)
+    let ranges = std.mem.take(mut d.labels)
+    let base = d.scene.subgraphs.len()
+    let seen: Set<u32> = Set.new()
+    let cols: Vec<Vec<f32>> = []
+    for n in d.scene.nodes { cols.push(widths(n.lines,m,mermaid.FontSpec { size_pt:st.font_pt })) }
+    for i in 0..labels.len() {
+        let l = labels[i]
+        let g = l.group.to_u64()
+        if g<base || g>=base+cols.len() || l.is_edge_label || seen.insert(l.group) {
+            d.scene.labels.push(l.clone())
+            d.labels.push(ranges[i])
+            continue
+        }
+        let r = d.scene.nodes[g-base].rect
+        let c = cols[g-base]
+        let cells = fields(l.text)
+        let x = r.x+8.0
+        for j in 0u64..4 {
+            if !cells[j].is_empty() {
+                let cell = l.clone()
+                cell.text = cells[j].clone()
+                cell.align = .Left
+                cell.x = x
+                cell.w = m.measure_line(cell.text,cell.font).w
+                cell.key = d.labels.len()+100000
+                d.scene.labels.push(move cell)
+                d.labels.push(ranges[i])
+            }
+            x+=c[j]
+        }
+        rule(mut d,r.x,l.y+l.h,r.right(),l.y+l.h,st.surface_border,false)
+    }
+}
+
+fn class_end(mut d: Drawing,p: mermaid.Pt,q: mermaid.Pt,op: str,st: mermaid.Style) {
+    if !op.contains("|") && !op.contains("*") && !op.contains("o") && !op.contains("()") { return }
+    let length = std.f32.hypot(q.x-p.x,q.y-p.y)
+    if length<1.0 { return }
+    let u = (q.x-p.x)/length
+    let v = (q.y-p.y)/length
+    let x = p.x+u*10.0
+    let y = p.y+v*10.0
+    if op.contains("()") {
+        ring(mut d,x,y,5.0,st.line)
+        return
+    }
+    let left = mermaid.Pt.new(x+v*5.0,y-u*5.0)
+    let right = mermaid.Pt.new(x-v*5.0,y+u*5.0)
+    let back = mermaid.Pt.new(x+u*9.0,y+v*9.0)
+    let fill = if op.contains("*") { st.line } else { st.surface }
+    let idx = d.scene.tris.len().to_u32()
+    d.scene.tris.push(mermaid.SceneTri { a:p,b:left,c:right })
+    rule(mut d,p.x,p.y,left.x,left.y,st.line,false)
+    rule(mut d,p.x,p.y,right.x,right.y,st.line,false)
+    if op.contains("|") { rule(mut d,left.x,left.y,right.x,right.y,st.line,false) }
+    else {
+        d.scene.tris.push(mermaid.SceneTri { a:back,b:left,c:right })
+        rule(mut d,back.x,back.y,left.x,left.y,st.line,false)
+        rule(mut d,back.x,back.y,right.x,right.y,st.line,false)
+    }
+    d.scene.fills.push(.Tris { from:idx,len:d.scene.tris.len().to_u32()-idx,color:fill,layer:1 })
+}
+
+fn ring(mut d: Drawing,x: f32,y: f32,r: f32,c: color.Rgba) {
+    d.scene.strokes.push(mermaid.Stroke { kind:.Arc,p0:mermaid.Pt.new(x,y),p1:mermaid.Pt.new(r,0.0),ctrl:mermaid.Pt.new(0.0,std.f32.TAU),color:c,width:1.0 })
+}
+
+fn free_label(d: Drawing,x: f32,y: f32,w: f32,h: f32) -> mermaid.Pt {
+    for (dx,dy) in [(0.0f32,0.0f32),(0.0,-1.0),(0.0,1.0),(1.0,0.0),(-1.0,0.0),(0.0,-2.0),(0.0,2.0)] {
+        let cx = std.num.max(w/2.0+6.0,x+dx*(w+4.0))
+        let top = std.num.max(2.0,y+dy*(h+2.0))
+        let r = mermaid.Rect.new(cx-w/2.0,top,w,h)
+        let clear = for n in d.scene.nodes { if n.rect.overlaps(r,0.0) { break false } } else { true }
+        if !clear { continue }
+        let ok = for l in d.scene.labels {
+            if mermaid.Rect.new(l.x,l.y,l.w,l.h).overlaps(r,0.0) { break false }
+        } else { true }
+        if ok { return mermaid.Pt.new(cx,top) }
+    }
+    mermaid.Pt.new(x,y)
+}
+
+fn class_order(text: str) -> str {
+    let data = text.split("\n")
+    if data.len()<2 { return text.clone() }
+    let out: Vec<str> = []
+    for v in data { if v.starts_with("«") { out.push(v.clone()) } }
+    out.push(data[0].clone())
+    for i in 1..data.len() {
+        if !data[i].starts_with("«") && !data[i].contains("(") { out.push(data[i].clone()) }
+    }
+    for i in 1..data.len() {
+        if !data[i].starts_with("«") && data[i].contains("(") { out.push(data[i].clone()) }
+    }
+    std.text.join(out,"\n")
+}

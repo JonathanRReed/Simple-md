@@ -121,3 +121,13 @@ test "diagram.sequence events" {
     assert(d.items[2].id=="User" && d.items[3].target=="User")
     assert(d.items[4].role=="note" && d.items[4].at.line==10)
 }
+
+test "diagram.grouped fields" {
+    let d = example("erDiagram\nAuthor {\nstring name PK \"primary\"\n}\nAuthor ||--o{ Book : writes")
+    assert(d.error.is_empty() && d.scene.labels.len()==7)
+    assert(d.scene.labels[1].text=="string" && d.scene.labels[2].text=="name")
+    let c = example("classDiagram\nclass Shape {\n+draw() void\n+int sides\n}")
+    assert(c.scene.labels[1].text=="+int sides")
+    let s = example("stateDiagram-v2\nstate Ready {\n[*] --> Idle\n}")
+    assert(s.scene.nodes[0].key=="Ready_start")
+}

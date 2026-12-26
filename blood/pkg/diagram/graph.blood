@@ -47,7 +47,7 @@ fn graph_layout<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,a: Source,s
 }
 
 fn entity(mut g: Graph,s: str) -> u64 {
-    let name = before(before(s,"["),"{")
+    let name = before(before(before(s,"["),"{"),":::")
     let key = unquote(before(name,"~"))
     let alias = before(after(s,"["),"]")
     let text = if alias.is_empty() { if name.contains("~") { "$key<${before(after(name,"~"),"~")}>" } else { name.clone() } } else { alias.clone() }
@@ -65,12 +65,17 @@ fn member(mut g: Graph,i: u64,text: str) {
 
 fn entities(mut d: Drawing,a: Source) -> Graph {
     let g = Graph {}
+    let er = d.kind=="erDiagram"
+    for item in d.items {
+        if item.role=="config" && item.text.starts_with("title:") { g.title = .Some(unquote(after(item.text,":"))) }
+    }
+    let ns: Vec<mermaid.SubgraphId> = []
     let block: Option<u64> = .None
     for row in a.rows {
         if row.at.line==a.header { continue }
         let s = row.text.replace("\t"," ")
         if block is .Some(i) {
-            member(mut g,i,before(s,"}"))
+            member(mut g,i,if er { before(s,"}") } else { signature(before(s,"}")) })
             if s.contains("}") { block = .None }
             continue
         }
@@ -78,8 +83,34 @@ fn entities(mut d: Drawing,a: Source) -> Graph {
             g.dir = match after(s," ") { "LR"=>.Right,"RL"=>.Left,"BT"=>.Up,_=>.Down }
             continue
         }
-        if s=="}" || s.starts_with("namespace ") || s.starts_with("classDef ") || s.starts_with("style ") || s.starts_with("note ") { continue }
+        if s.starts_with("namespace ") || s.starts_with("subgraph ") {
+            let group_text = before(after(s," "),"{")
+            let name = unquote(before(group_text,"["))
+            let label = if group_text.contains("[") { unquote(before(after(group_text,"["),"]")) } else { unquote(name) }
+            if ns.len()>=8 || g.groups.len()>=200 { problem(mut d,row.at.line,"namespace limit exceeded")
+                break }
+            let id = mermaid.SubgraphId.of(g.groups.len())
+            let parent: Option<mermaid.SubgraphId> = if ns.is_empty() { .None } else { .Some(ns[ns.len()-1]) }
+            g.groups.push(mermaid.Subgraph { id,key:name.clone(),title:move label,parent })
+            ns.push(id)
+            continue
+        }
+        if s=="}" || s=="end" { let _ = ns.pop() ?? mermaid.SubgraphId.of(0)
+            continue }
+        if s.starts_with("callback ") || s.starts_with("classDef ") || s.starts_with("cssClass ") || s.starts_with("style ") || s.starts_with("note ") { continue }
+        if s.starts_with("`") && s.contains("` --> `") {
+            let src = entity(mut g,before(s," --> "))
+            let dst = entity(mut g,after(s," --> "))
+            connect(mut g,src,dst,"-->","")
+            continue
+        }
         let words = s.split(" ").filter { v => !v.is_empty() }
+        if er && s.contains(" to ") && s.contains(":") {
+            let lhs = before(s,":").split(" ")
+            if lhs.len()>2 { words = [lhs[0].clone(),"||--o{",lhs[lhs.len()-1].clone()] }
+        } else if er && words.len()>0 && words[0].contains("||--||") {
+            words = [before(s,"||--||"),"||--||",before(after(s,"||--||"),":")]
+        }
         if words.is_empty() { continue }
         let rel = words.len()>=3 && (words[1].contains("-") || words[1].contains("..") || (words.len()>=4 && words[1].starts_with("\"")))
         if rel {
@@ -89,8 +120,11 @@ fn entities(mut d: Drawing,a: Source) -> Graph {
             let j = if words[k+1].starts_with("\"") && k+2<words.len() { k+2 } else { k+1 }
             let from = entity(mut g,words[0])
             let to = entity(mut g,if words[j].contains("::") { words[j].clone() } else { before(words[j],":") })
-            let label = if words[j].contains("::") { after(after(s,words[j]),":") } else { after(after(s,words[k]),":") }
+            let label = if er { after(s.replace(":::","@"),":") } else if words[j].contains("::") { after(after(s,words[j]),":") } else { after(after(s,words[k]),":") }
             connect(mut g,from,to,words[k],label)
+            let last = g.edges.len()-1
+            if !er && (words[k].starts_with("<|") || words[k].starts_with("o")) { g.edges[last].head_from = .None }
+            if !er && (words[k].ends_with("|>") || words[k].ends_with("o")) { g.edges[last].head_to = .None }
             d.items.push(Item { at:row.at,role:"relation",text:words[k].clone(),id:if k==2 { unquote(words[1]) } else { "" },target:if j>k+1 { unquote(words[k+1]) } else { "" } })
         } else if s.starts_with("<<") && words.len()>1 {
             let i = entity(mut g,words[1])
@@ -100,14 +134,17 @@ fn entities(mut d: Drawing,a: Source) -> Graph {
             let key = if name.contains("::") { name.clone() } else { before(name,":") }
             if key.is_empty() { problem(mut d,row.at.line,"expected an entity name")
                 break }
-            let i = entity(mut g,key)
+            let i = entity(mut g,before(key," <<"))
+            if !ns.is_empty() { g.nodes[i].subgraph = .Some(ns[ns.len()-1]) }
+            if key.contains(" <<") { member(mut g,i,after(key," ")) }
             if name.contains("{") {
                 member(mut g,i,before(after(name,"{"),"}"))
                 if !name.contains("}") { block = .Some(i) }
-            } else if !name.contains("::") { member(mut g,i,after(name,":")) }
+            } else if !name.contains("::") { member(mut g,i,if er { after(name,":") } else { signature(after(name,":")) }) }
         }
         if g.nodes.len()>600 || g.edges.len()>1500 { break }
     }
+    if !er { for node in mut g.nodes { node.label = class_order(node.label) } }
     if block is .Some(_) { problem(mut d,a.rows[a.rows.len()-1].at.line,"expected }") }
     g
 }
@@ -127,13 +164,13 @@ fn marker(mut d: Drawing,p: mermaid.Pt,q: mermaid.Pt,token: str,c: color.Rgba) {
         segment(mut d,p.x+u*4.0+v*5.0,p.y+v*4.0-u*5.0,p.x+u*4.0-v*5.0,p.y+v*4.0+u*5.0,c)
     }
     if token.contains("o") {
-        box(mut d,x+u*3.0-3.0,y+v*3.0-3.0,6.0,6.0,c,3.0)
+        ring(mut d,x+u*7.0,y+v*7.0,3.5,c)
     } else {
         segment(mut d,x+u*3.0+v*5.0,y+v*3.0-u*5.0,x+u*3.0-v*5.0,y+v*3.0+u*5.0,c)
     }
 }
 
-fn decorate(mut d: Drawing,st: mermaid.Style) {
+fn decorate<M: mermaid.TextMeasure>(mut d: Drawing,st: mermaid.Style,m: M) {
     let groups: Set<u32> = Set.new()
     let rules: Vec<mermaid.Rect> = []
     for label in mut d.scene.labels {
@@ -145,12 +182,16 @@ fn decorate(mut d: Drawing,st: mermaid.Style) {
                 let r = d.scene.nodes[i].rect
                 rules.push(mermaid.Rect.new(r.x,label.y+label.h,r.w,0.0))
             }
+        } else if d.kind!="erDiagram" {
+            label.align = .Left
+            label.x+=12.0
+            label.w = std.num.max(1.0,label.w-24.0)
         }
     }
     for r in rules { segment(mut d,r.x,r.y,r.x+r.w,r.y,st.surface_border) }
-    if d.kind!="erDiagram" { return }
-    let rels: Vec<str> = []
-    for e in d.items { if e.role=="relation" { rels.push(e.text.clone()) } }
+    let er = d.kind=="erDiagram"
+    let rels: Vec<Item> = []
+    for e in d.items { if e.role=="relation" { rels.push(e.clone()) } }
     for i in 0..std.num.min(rels.len(),d.scene.edges.len()) {
         let path = d.scene.edges[i].waypoints
         let n = path.len()
@@ -159,7 +200,27 @@ fn decorate(mut d: Drawing,st: mermaid.Style) {
         let b = path[1]
         let c = path[n-1]
         let e = path[n-2]
-        let op = rels[i].replace(".","-")
+        let op = rels[i].text.replace(".","-")
+        if !er {
+            class_end(mut d,a,b,before(op,"--"),st)
+            class_end(mut d,c,e,after(op,"--"),st)
+            for first in [true,false] {
+                let value = if first { rels[i].id } else { rels[i].target }
+                if value.is_empty() { continue }
+                let p = if first { a } else { c }
+                let q = if first { b } else { e }
+                let len = std.num.max(1.0,std.f32.hypot(q.x-p.x,q.y-p.y))
+                let u = (q.x-p.x)/len
+                let v = (q.y-p.y)/len
+                let x = p.x+23.0*u-18.0*v
+                let y = std.num.max(1.0,p.y+23.0*v+16.0*u-9.0)
+                let w = seq_width(value,m,st.font_pt)
+                let chosen = free_label(d,x,y,w,st.font_pt*1.35)
+                let _ = multiline(mut d,m,rels[i].at,value,chosen.x,chosen.y,st.muted,st.font_pt,10000+i.to_u32())
+                d.scene.height = std.num.max(d.scene.height,chosen.y+st.font_pt*1.35+5.0)
+            }
+            continue
+        }
         marker(mut d,a,b,before(op,"--"),st.line)
         marker(mut d,c,e,after(op,"--"),st.line)
     }

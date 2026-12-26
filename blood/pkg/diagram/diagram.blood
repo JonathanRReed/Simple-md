@@ -58,12 +58,21 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     if d.kind=="gantt" { gantt(mut d,a,st,m)
         return d }
     if d.kind=="erDiagram" || d.kind=="classDiagram" || d.kind=="classDiagram-v2" {
+        st.wrap_width = 3000.0
+        st.rank_spacing = if d.kind=="erDiagram" { 94.0 } else { 142.0 }
         let g = entities(mut d,a)
+        if d.kind=="erDiagram" { size_tables(mut g,st,m) }
         graph_layout(move g,mut d,a,st,m,src)
-        decorate(mut d,st)
+        decorate(mut d,st,m)
+        if d.kind=="erDiagram" { columns(mut d,st,m) }
         return d
     }
     let input = if src.contains("@{") || src.contains("*") || src.contains("`") { normalize(src) } else { src.clone() }
+    if d.kind=="stateDiagram" || d.kind=="stateDiagram-v2" {
+        input = state_input(a,src)
+        st.wrap_width = 324.0
+        st.rank_spacing = 68.0
+    }
     let parsed = mermaid.parse_with_limits(input,st.limits) catch {
         mermaid.Error.UnsupportedDiagram { header,line,.. } => {
             problem(mut d,line.to_u64(),"unknown diagram $header")
@@ -88,6 +97,7 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     }
     d.scene = mermaid.layout_with(parsed,st,m) ?? { problem(mut d,1,"expected a smaller diagram")
         return d }
+    if parsed is .State { state_names(mut d,mut a) }
     if parsed is .Pie(pie) {
         for slice in pie.slices {
             d.items.push(Item { role:"slice",at:location(a,slice.label),text:slice.label.clone(),values:[slice.value] })

@@ -86,3 +86,47 @@ def sequence(m,n,svg,norm,join=True):
         if norm(' '.join(vals))!=v[3]:return 'owner or text'
     if collections.Counter(norm(s) for group in actual.values() for s in group)!=collections.Counter(extras):return 'frame or number'
     return 'same'
+
+def graph(m,n,svg,norm,connections,join=True):
+    """Use rendered data-id for each visible label. Keep parallel edges distinct."""
+    native=[i for i in n['items'] if i['role']=='node']
+    edges=[(i['id'],i['target']) for i in n['items'] if i['role']=='edge']
+    target=[(x,y) for x,y,_ in connections(m)]
+    if edges!=target and sorted(edges)!=sorted(target):return 'edges'
+    keys={}
+    if m['type']=='state':
+        keys={e['id']:(e['start'],e['end']) for e in m['graph']['edges']}
+    elif m['type']=='class':
+        keys={f'id_{a}_{b}_{i+1}':(a,b) for i,(a,b) in enumerate(target)}
+    else:
+        keys={f"id_{e['entityA']}_{e['entityB']}_{i}":target[i] for i,e in enumerate(m['relationships'])}
+    ours=collections.defaultdict(list)
+    old=collections.defaultdict(list)
+    for node in native:ours['node',node['id']]
+    for s,b in zip(n['labels'],n['boxes']):
+        i=int(b[4])
+        if 0<=i<len(native):owner=('node',native[i]['id'])
+        elif len(native)<=i<len(native)+len(edges):owner=('edge',edges[i-len(native)])
+        elif 10000<=i<10000+len(edges):owner=('end',edges[i-10000])
+        else:owner=('extra','')
+        ours[owner].append(s)
+    claimed=set()
+    for el in svg.iter():
+        classes=el.get('class','').split()
+        ident=el.get('data-id')
+        if 'pele-node' in classes or 'pele-note' in classes:owner=('node',ident)
+        elif 'pele-edge-label' in classes:owner=('edge',keys[ident])
+        else:continue
+        old[owner]
+        for t in el.iter('{http://www.w3.org/2000/svg}text'):
+            claimed.add(t)
+            old[owner].append(visible(t,join))
+    if m['type']=='class':
+        for edge,rel in zip(target,m['relations']):
+            for k in ('relationTitle1','relationTitle2'):
+                if rel.get(k) not in (None,'none',''):old['end',edge].append(rel[k])
+    for t in svg.iter('{http://www.w3.org/2000/svg}text'):
+        if t not in claimed and t.get('class')!='pele-cardinality':old['extra',''].append(visible(t,join))
+    def canon(d):
+        return {k:(norm(' '.join(v)) if join else tuple(map(norm,v))) for k,v in d.items()}
+    return 'same' if canon(ours)==canon(old) else 'owner or text'

@@ -52,6 +52,7 @@ def mapped(k):
     return {'__st_start_0_0':'root_start','__st_end_0_0':'root_end'}.get(k,k)
 def compare(m,n,p):
     if 'error' in m or n['error']: return 'same' if 'error' in m and n['error'] else 'accept'
+    if m['type'] in ('class','er','state'):return owners.graph(m,n,oldsvg(p),norm,connections)
     if m['type']=='sequence': return owners.sequence(m,n,oldsvg(p),norm)
     if m['type']=='flowchart':
         return owners.flow(m,n,oldsvg(p),norm)
