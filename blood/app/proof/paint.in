@@ -1,0 +1,8 @@
+namespace app
+
+@export("sm_paint")
+pub fn paint_rows(mut dst: [u8], stride: u64, width: u64, first: u64, items: [paint.Item], bank: [u8]) {
+    provide { std.tasks.PoolTasks } {
+        paint.draw(mut dst,stride,width,first,items,bank)
+    }
+}

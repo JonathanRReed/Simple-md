@@ -1,0 +1,30 @@
+namespace paint
+
+test "paint a clipped mask and a picture over an opaque row with padding" {
+    let items = [
+        Item { x: 0.0, y: 0.0, w: 10.0, h: 1.0, r: 1.0 }
+        Item { kind: MASK, x: 0.0, y: 0.0, w: 3.0, h: 1.0, pitch: 3, left: 1.0, right: 2.0 }
+        Item { kind: PICTURE, x: 9.0, y: 0.0, w: 1.0, h: 1.0, pitch: 4, offset: 3 }
+    ]
+    let pixels = [0u8; 44]
+    provide { std.tasks.PoolTasks } {
+        draw(mut pixels,44,10,0,items,[255u8,255,255,255,0,0,255])
+    }
+    assert pixels[2]==255 && pixels[6]==0 && pixels[10]==255
+    assert pixels[36]==255 && pixels[38]==0 && pixels[39]==255 && pixels[40]==0
+}
+
+test "paint a rounded corner and a curve across row boundaries" {
+    let items = [
+        Item { x: 0.0, y: 0.0, w: 16.0, h: 130.0, radius: 6.0, g: 1.0 }
+        Item { kind: CURVE, x: 0.0, y: 60.0, w: 0.0, h: 0.0, cx: 8.0, cy: 68.0, ex: 16.0, ey: 60.0, radius: 2.0, r: 1.0 }
+    ]
+    let pixels = [0u8; 8320]
+    let strip = [0u8; 256]
+    provide { std.tasks.PoolTasks } {
+        draw(mut pixels,64,16,0,items,[])
+        draw(mut strip,64,16,62,items,[])
+    }
+    assert pixels[3]==0 && pixels[33]==255 && pixels[64*64+34]==255
+    for i in 0..256 { assert pixels[62*64+i]==strip[i] }
+}
