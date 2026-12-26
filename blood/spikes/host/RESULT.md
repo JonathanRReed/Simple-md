@@ -178,3 +178,38 @@ section and after each key variant. It omits invalid timestamps from
 the memory and idle runs. [Memory excerpts](memory.txt) show the three
 inspection tools. The first attempt timed out running all three on one
 window. Each now gets a fresh process.
+
+## Copy checks
+
+The first commit, f4ad0b2, contains unchanged files from Blood f3fc22cb.
+[Patch notes](../../pkg/ui/PATCHES.md) list the Mac dependency changes,
+the guide example removal and the idle patch. The original and patched
+runner both passed the menus geometry checks at 1x and 2x. Both 2x
+headless PNGs matched the original menus fixture byte for byte.
+
+Run these commands in blood. The workspace lock is generated locally.
+Each test batch creates its own workspace and restores the source files
+that the upstream cross-platform comparisons read.
+
+```sh
+./bloodw pkg lock
+./bloodw check pkg/ui/ spikes/host/app
+# Use N = 0 through 5, one batch per job.
+~/.local/bin/mac-slot run --project Simple-md-Blood --gb 8 --limit 200 -- ./spikes/host/test.sh "$N"
+```
+
+The source check passed. The six selections ran 231, 325, 316, 222,
+283 and 127 cases. The first four ran in the working tree. The compiler
+also refused one stale filename for the removed guide, which had no test
+cases. Eleven cases depended on upstream fixtures. All eleven passed
+when we reran their eight files in the disposable workspace, 180 of 180.
+The last two selections ran there too. One-minute loads ranged from 8.96
+to 19.92. The initial combined jobs exceeded their memory limits at
+5 and 8 GB. A later 6 GB job stopped after four selections. The two
+remaining selections and fixture rerun completed in a 10 GB job.
+
+One failure remains across 1,504 selected cases. The offline shader check
+at mac_smoke_tests.blood line 61 returned 72. Command Line Tools could
+not find metal. Xcode's launcher reported the Metal Toolchain missing.
+We installed nothing. The embedded library check, source reload, native
+Metal smoke tests and the runner regression passed.
