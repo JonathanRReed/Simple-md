@@ -270,7 +270,12 @@ fn decorate<M: mermaid.TextMeasure>(mut d: Drawing,st: mermaid.Style,m: M) {
                 let x = p.x+23.0*u-18.0*v
                 let y = std.num.max(1.0,p.y+23.0*v+16.0*u-9.0)
                 let w = seq_width(value,m,st.font_pt)
-                let chosen = free_label(d,x,y,w,st.font_pt*1.35)
+                let h = st.font_pt*1.35
+                if !clear_of_edges(d.scene,mermaid.Rect.new(x-w/2.0,y,w,h)) {
+                    x+=36.0*v
+                    y-=32.0*u
+                }
+                let chosen = free_label(d,x,y,w,h)
                 let _ = multiline(mut d,m,rels[i].at,value,chosen.x,chosen.y,st.muted,st.font_pt,10000+i.to_u32())
                 d.scene.height = std.num.max(d.scene.height,chosen.y+st.font_pt*1.35+5.0)
             }
