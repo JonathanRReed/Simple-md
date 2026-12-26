@@ -42,7 +42,7 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
         let raw = ui.mac_slice(c.host, ui.MacRange { at: 0, len: n })
         let doc = text.Document.open(std.bytes.of_str(raw), text.Options {}) catch { text.Refused.TooLong => { ui.MacClient.put(id, move c); return }, e => { p.editor.status = "Composition error: $e"; ui.MacClient.put(id, move c); return } }
         defer doc.close()
-        let tree = markdown.parse(raw, markdown.Options.github())
+        let tree = markdown.parse(raw, markdown.Options.for_path(p.path))
         defer tree.close()
         let at = doc.text().from_utf16(c.selection.at + c.selection.len)
         p.layout_source(doc.text(), tree, text.Selection.caret(at), mut c)

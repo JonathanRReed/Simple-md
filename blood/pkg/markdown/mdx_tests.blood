@@ -1,0 +1,27 @@
+namespace markdown
+
+test "MDX keeps JSX inert, parses Markdown children and protects code" {
+    let source = "import X from 'x'\nexport const v=1\n\n<Callout>\n    **bold** {v}\n</Callout>\n\n<Chart data={[1,2,3]} />\n\n`<No />`\n\n~~~js\n<No/>\n~~~\n"
+    let t = parse(source,Options.for_path("note.MDX"))
+    defer t.close()
+    assert t.fault(source) is .None
+    let tags: u64 = 0
+    let esm: u64 = 0
+    let bold = false
+    let value = false
+    t.tokens(0,t.len) { k =>
+        if k.kind==MDX_TAG { tags+=1 }
+        if k.kind==MDX_ESM { esm+=1 }
+        if k.kind==MDX_EXPRESSION { value = true }
+        if k.kind==STRONG_OPEN { bold = true }
+    }
+    assert tags==3 && esm==2 && bold && value
+    assert Options.for_path("post.md")==Options.github()
+}
+
+test "MDX incremental edits equal a fresh parse" {
+    let made: u64 = 0
+    let wrong = prove_mdx(227,500,mut made)
+    provide { std.sys.Host } { if wrong!="" { std.sys.Stdio.eprintln(wrong) } }
+    assert wrong=="" && made>400
+}

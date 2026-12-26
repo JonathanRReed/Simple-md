@@ -134,7 +134,7 @@ fn render_output(file: str, out: str, html: bool) -> u8 needs { Mac, page.Shaper
     let bytes = std.sys.Fs.read(file)?
     let doc = text.Document.open(move bytes,text.Options {}) catch { _ => { std.sys.Stdio.eprintln("Could not open $file."); return 2 } }
     defer doc.close()
-    let tree = markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.github())
+    let tree = markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.for_path(file))
     defer tree.close()
     let data = if html { make_html(tree,doc.text(),folder_of(file)) } else {
         let p = page.paper(tree,doc.text(),folder_of(file),520.0,700.0)

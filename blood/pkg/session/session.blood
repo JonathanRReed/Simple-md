@@ -103,8 +103,8 @@ priv fn connect(move doc: text.Document, move base: Option<store.File>, reading:
     io.durable.store(doc.rev(), .Release)
     let tree = if base is .Some(f) {
         let skip: u64 = if doc.text().file().bom { 3 } else { 0 }
-        markdown.parse(f.bytes.view_of()[skip..f.bytes.len()], markdown.Options.github())
-    } else { markdown.parse(doc.text().bytes(0, doc.text().len()), markdown.Options.github()) }
+        markdown.parse(f.bytes.view_of()[skip..f.bytes.len()], markdown.Options.for_path(path))
+    } else { markdown.parse(doc.text().bytes(0, doc.text().len()), markdown.Options.for_path(path)) }
     Session { doc: move doc, tree: move tree, base: move base, log, path: path.clone(), records: io.records.sink(), allowed: !reading }
 }
 

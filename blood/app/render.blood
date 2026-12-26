@@ -47,7 +47,7 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
         }
     }
     defer doc.close()
-    let tree = markdown.parse(doc.text().bytes(0, doc.text().len()), markdown.Options.github())
+    let tree = markdown.parse(doc.text().bytes(0, doc.text().len()), markdown.Options.for_path(job.file))
     defer tree.close()
     let t1 = std.sys.Clock.now()
     let theme = page.Theme.styled(job.dark,job.zoom,page.Appearance { family: job.family, github: job.github, reading_size: job.size })
@@ -76,7 +76,7 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
             _ => { std.sys.Stdio.eprintln("Cannot open ${job.beside}."); return 3 }
         }
         defer other.close()
-        let right_tree = markdown.parse(other.text().bytes(0,other.text().len()),markdown.Options.github())
+        let right_tree = markdown.parse(other.text().bytes(0,other.text().len()),markdown.Options.for_path(job.beside))
         defer right_tree.close()
         let right = page.read_document(right_tree,other.text(),p.theme.measures(width))
         let r = page.Page.open(move right,p.theme.clone(),folder_of(job.beside),width,height,scale)

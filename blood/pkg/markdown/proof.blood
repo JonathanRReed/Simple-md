@@ -216,7 +216,19 @@ priv fn random_change(mut dice: Dice, d: [u8], from: u64, to: u64) -> text.Chang
 pub fn prove_edits(seed: u64, size: u64, count: u64, mut made: u64) -> str {
     let dice = new_dice(seed)
     let options = if dice.next(3) == 0 { Options.gfm() } else { Options.github() }
-    let doc = text.Document.open(std.bytes.of_str(random_document(mut dice, size)), text.Options {}) ?? { return "refused" }
+    let source = random_document(mut dice,size)
+    edits_with(move dice,source,options,size,count,mut made)
+}
+
+fn prove_mdx(seed: u64,count: u64,mut made: u64) -> str {
+    let dice = new_dice(seed)
+    let source = "import A from 'file'\n\n<Note>\n**bold** {name}\n</Note>\n\n<Chart data={[1]} />\n"
+    source.push(random_document(mut dice,5000))
+    edits_with(move dice,source,Options.for_path("proof.mdx"),5000,count,mut made)
+}
+
+priv fn edits_with(move dice: Dice,source: str,options: Options,size: u64,count: u64,mut made: u64) -> str {
+    let doc = text.Document.open(std.bytes.of_str(source), text.Options {}) ?? { return "refused" }
     let was = doc.text().bytes(0, doc.text().len())
     let tree = parse(was, options)
     let seen = check_same(tree, was)

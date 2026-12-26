@@ -45,7 +45,7 @@ priv fn write_plain(mut h: Html, kind: u32, d: [u8]) {
 
 /// Writes a token that covers source. Marks and spaces that don't show give nothing.
 priv fn write_source_token(mut h: Html, kind: u32, d: [u8]) {
-    if kind == TEXT { push_escaped(mut h.out, d) } else if kind == CODE_TEXT {
+    if kind == TEXT || (kind>=MDX_TAG && kind<=MDX_ERROR) { push_escaped(mut h.out, d) } else if kind == CODE_TEXT {
         push_escaped(mut h.out, d)
         h.code = true
     } else if kind == SOFT_BREAK { h.out.push_byte('\n') } else if kind == HARD_BREAK { h.out.push_str("<br />\n") } else if kind == ESCAPE { push_escaped(mut h.out, d[1..2]) } else if kind == ENTITY {

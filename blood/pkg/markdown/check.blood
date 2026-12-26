@@ -71,6 +71,7 @@ priv fn fits(d: [u8], from: u64, to: u64, token: u32) -> bool {
     if to < d.len() && (d[to] & 0xC0 == 0x80 || (d[to] == '\n' && d[to - 1] == '\r')) { return false }
     let t = d[from..to]
     let b = t[0]
+    if kind>=MDX_TAG && kind<=MDX_ERROR { return true }
     if kind == PLAIN_CELL { return fits_cell(t, cell_parts(token)) }
     if kind == ESCAPE { return t.len() == 2 && b == '\\' }
     if kind == ENTITY { return b == '&' && t[t.len() - 1] == ';' }

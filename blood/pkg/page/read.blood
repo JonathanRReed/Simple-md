@@ -233,6 +233,12 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
     let kind = t.kind
     if kind != markdown.LINK_END && kind != markdown.IMAGE_END && kind != markdown.LINK && kind != markdown.IMAGE { note_raw(mut r, kind, d) }
     match kind {
+        markdown.MDX_TAG | markdown.MDX_EXPRESSION | markdown.MDX_COMMENT | markdown.MDX_ESM | markdown.MDX_ERROR => {
+            fill_gap(mut r,"x")
+            r.code = true
+            show(mut r,d,t.from,d.len())
+            r.code = false
+        }
         markdown.TEXT => show(mut r, d, t.from, d.len())
         markdown.CODE_TEXT => show(mut r, d, t.from, d.len())
         markdown.ESCAPE => if d.len() > 1 { show(mut r, d[1..d.len()], t.from + 1, d.len() - 1) }

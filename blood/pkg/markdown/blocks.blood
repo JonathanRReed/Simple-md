@@ -20,7 +20,7 @@ priv fn make_room(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, ite
 /// paragraph, `more` that new containers are allowed.
 priv fn open_block(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, lazy: bool, more: bool, cut: bool) -> u8 {
     let b = d[p.ink]
-    if p.indent >= 4 {
+    if p.indent >= 4 && !p.o.mdx {
         if lazy { return NOTHING }
         if !make_room(mut p, d, known, level, box, false, cut) { return AGAIN }
         return open_code(mut p, d)
@@ -50,7 +50,7 @@ priv fn open_block(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, la
             return USED
         }
     }
-    if b == '<' {
+    if b == '<' && !p.o.mdx {
         let rule = html_rule(d[p.ink..p.end], box != BOX_PARA && !(lazy && p.o.modern), p.o.modern)
         if rule > 0 {
             if !make_room(mut p, d, known, level, box, false, cut) { return AGAIN }
