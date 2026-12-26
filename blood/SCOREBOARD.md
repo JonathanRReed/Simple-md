@@ -26,21 +26,13 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Scroll, 5 MB file, p95 frame | Read and Source | under 4 ms | Read at 120 Hz, p95 5.13 to 6.96 ms to the GPU fence, 4 late requests of 360. Source 1.7 ms offscreen in the earlier prototype. |
 | Markdown, full parse of 5 MB | prose, tables, READMEs; 100 runs | under 5 ms | **1.5 to 2.7 ms** on all cores, p95 at most 4.1 (`pkg/markdown`); GitHub's `cmark-gfm` 38 to 204 ms on the same files |
 | Markdown after one typed character, 5 MB | 11 kinds of place | p95 under 0.05 ms in ordinary blocks | 0.004 to 0.027 ms; 0.19 in a label used 1,000 times; **missed:** 3.8 in one 5 MB line, 7.1 when a fence opens before everything |
-<<<<<<< HEAD
-| Cold start to readable text | 20 starts | under 120 ms (old gate 800) | **missed narrowly:** 100 starts in turn with the version before, loads 9 to 10: medians 133.6 and 139.3 ms (before 131.8 and 143.1, no real difference), best 118. 152.7 ms in another run on a busy Mac. A bare window alone takes 95. [Stages](pkg/page/NUMBERS.md#final-20-starts) |
-=======
-| Cold start to readable text | 20 starts | under 120 ms (old gate 800) | 20 alternating pairs, median 174.13 ms vs bare 129.55. No reader trial under 120. See [paired stages](pkg/page/NUMBERS.md#paired-launch-and-hidden-tab-costs). |
->>>>>>> t3/blood-settings-link-check-missing
+| Cold start to readable text | 20 starts | under 120 ms (old gate 800) | **missed narrowly:** 100 starts in turn with the version before, loads 9 to 10: medians 133.6 and 139.3 ms (before 131.8 and 143.1, no real difference), best 118. 152.7 ms in another run on a busy Mac. A later run of 20 pairs on a busier Mac: 174 ms, bare window 130. So we add about 40 ms to a bare window. [Stages](pkg/page/NUMBERS.md#final-20-starts) |
 | Warm open to readable text | 20 opens | under 16 ms (old gate 150) | 4.13 to 5.12 ms to the first screen for 5 and 50 MB, three opens each. |
 | First screen of a 20 MB file | 20 opens | under 16 ms, app running (old gate 200) | 4.13 to 4.56 ms for 50 MB, three opens. The 20 MB trial remains open. |
 | Switch to an open tab, 100,000 characters | 20 switches | under 8 ms (old gate 50) | On caa6ea0, 2.69 ms median, 7.42 ms p95 to GPU completion. 19 of 20 under 8 ms, maximum 11.14 ms. |
 | Find in 5 MB, first match shown | literal and pattern | under 1 ms and under 10 ms | First hit at byte 18, median GPU completion 2.36 ms literal and 2.56 ms pattern on caa6ea0, three runs each. Literal missed. No physical display timing. |
 | **Light** | | | |
-<<<<<<< HEAD
-| Memory, one file and ten files | macOS memory footprint, 2 s after the last frame, and while typing | under 60 MB and under 100 MB at rest | **missed except for one page:** one page 46 MiB, ten files in ten tabs 184 MiB, 5 MB file 69 MiB at rest and 183 while scrolling (was 267). [By owner](pkg/page/NUMBERS.md#metal-memory-by-owner) |
-=======
-| Memory, one file and ten files | macOS memory footprint, 2 s after the last frame, and while typing | under 60 MB and under 100 MB at rest | At rest, 5 MB file 69.19 to 69.47 MiB. Ten sample tabs fell from 180.58 to 76.30 MiB median after replacing hidden layers. [Paired results](pkg/page/NUMBERS.md#paired-launch-and-hidden-tab-costs). |
->>>>>>> t3/blood-settings-link-check-missing
+| Memory, one file and ten files | macOS memory footprint, 2 s after the last frame, and while typing | under 60 MB and under 100 MB at rest | one page 46 MiB and ten files in ten tabs **76 MiB** (was 181): **met**. 5 MB file **missed**: 69 MiB at rest and 183 while scrolling (was 267). [By owner](pkg/page/NUMBERS.md#metal-memory-by-owner), [tabs](pkg/page/NUMBERS.md#paired-launch-and-hidden-tab-costs) |
 | Idle processor use | 60 s, window open | 0 wake-ups we cause | reader at most 0.07% of one core, editor 0.03% once the caret stops blinking, measuring included |
 | App size, installed | all files | under 30 MB | **3.3 MB**, without Quick Look |
 | **Correct** | | | |
