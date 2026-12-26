@@ -159,9 +159,9 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.rows[group-1].panels.push(Panel { at:r.start,label:title })
         }
         let grid = r.name=="CardGrid" || r.name=="CardGroup" || r.name=="Cards"
-        let card = r.name=="Card" || r.name=="LinkCard"
+        let card = (r.name=="Card" || r.name=="LinkCard") && (end<r.end || source[r.end-2]=='/')
         let pill = r.name=="Badge" || r.name=="Kbd" || r.name=="kbd" || r.name=="Key"
-        let framed = !pill && panel==0 && !card && !grid && r.name!="Step" && (color>0 || fold || r.name=="Frame" || r.name=="Image")
+        let framed = r.name=="Step" || !pill && panel==0 && !card && !grid && r.name!="Step" && (color>0 || fold || r.name=="Frame" || r.name=="Image")
         if framed || card || grid || panel>0 || r.name=="Step" {
             out.cuts.push(r.start)
             out.cuts.push(r.end)
@@ -171,7 +171,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         if color>0 || card || grid || panel>0 || fold || pill || r.name=="Step" || !label.values.is_empty() || label.image!="" || label.number>0 {
             out.captions.insert(r.start,move label)
         }
-        out.frames.push(Component { start:r.start,end,after:r.end,body,framed,grid,card,parent,accent:color,fold,group,panel:panel.to_u32() })
+        out.frames.push(Component { start:r.start,end,after:r.end,body,framed,grid,card,parent,accent:if r.name=="Step" { STEP_LINE } else { color },fold,group,panel:panel.to_u32() })
         parent = out.frames.len()
     }
     // Some sites write a heading for each step instead of a Step tag.
@@ -241,7 +241,7 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
         let out = Shown.new()
         if problem {
             out.add(info.problem,info.at,0,Look { to:0,bits:BOLD })
-            out.text.push_byte(10)
+            out.add("\n",info.at,0,Look { to:0,bits:0 })
         }
         let n = src.len()
         if !info.nested { while n>0 && (src[n-1]==10 || src[n-1]==13) { n-=1 } }

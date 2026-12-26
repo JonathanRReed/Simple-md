@@ -22,6 +22,8 @@ pub struct Around {
 @derive(Copy)
 priv struct Reach { from: f32, to: f32, x: f32, w: f32, cut: u8 }
 
+const STEP_LINE: u32 = 6
+
 priv fn is_alert(f: Frame) -> bool { f.kind == markdown.QUOTE && f.value > 0 }
 
 /// The size of the text in some frames, for a text size of 1.
@@ -72,7 +74,7 @@ priv fn inset(frames: [Frame], size: f32) -> (f32, f32) {
         if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { left += em * 1.5 } else if is_alert(f) {
             left += em + 3.0
             right += em
-        } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG { left += em + 2.0 }
+        } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG { left += em + 2.0; if f.kind==markdown.MDX_TAG && f.value!=STEP_LINE { right+=em*0.6 } }
     }
     // Deep nesting leaves the text some room.
     (left, right)
@@ -104,8 +106,10 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     let out = Laid.new(move shown)
     if out.shown.pieces.is_empty() && me.leaf.kind != 2 { return out }
     let em = t.size * size_in(me.frames)
-    let same = if around.before is .Some(b) { b.leaf.from == me.leaf.from && b.leaf.kind == me.leaf.kind } else { false }
     let shared = if around.before is .Some(b) { shared_frames(b.frames, me.frames) } else { 0 }
+    let same = if around.before is .Some(b) {
+        b.leaf.from == me.leaf.from && b.leaf.kind == me.leaf.kind && shared==b.frames.len() && shared==me.frames.len()
+    } else { false }
     let y: f32 = 0.0
     let waiting: f32 = 0.0
     let adds = shared == 0
@@ -119,6 +123,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         adds = false
     }
     let (left, right) = inset(me.frames, t.size)
+    right = std.num.min(right,std.num.max(room.width-em*6.0,0.0)*0.4)
     let most_left = std.num.max(room.width - right - em * 6.0, 0.0)
     let x = std.num.min(left, most_left)
     let width = std.num.max(room.width - x - right, em * 2.0)
@@ -134,9 +139,16 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { edge += em * 1.5 } else if is_alert(f) {
             edge += em + 3.0
             far += em
-        } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG { edge += em + 2.0 }
+        } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG { edge += em + 2.0; if f.kind==markdown.MDX_TAG && f.value!=STEP_LINE { far=std.num.min(right,far+em*0.6) } }
         if i >= shared {
             if f.kind == markdown.ITEM && i > 0 && i - 1 < shared && !same { waiting = std.num.max(waiting, em * 0.25) }
+            if f.kind==markdown.MDX_TAG && f.value!=STEP_LINE {
+                y+=waiting
+                waiting=0.0
+                adds=false
+                r.from=y
+                y+=em*0.45
+            }
             if is_alert(f) {
                 y += waiting
                 waiting = 0.0
@@ -153,12 +165,14 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     if t.github && !same && around.before is .Some(_) && me.frames.is_empty() {
         y += if me.leaf.kind == markdown.HEADING { 24.0 } else { 16.0 }
     } else { y += if adds { waiting + above } else { std.num.max(waiting, above) } }
-    for i in 0..reaches.len() { if i >= shared && !is_alert(me.frames[i]) { reaches[i].from = y } }
+    for i in 0..reaches.len() { if i >= shared && !is_alert(me.frames[i]) && (me.frames[i].kind!=markdown.MDX_TAG || me.frames[i].value==STEP_LINE) { reaches[i].from = y } }
 
     out.top = y
     let style = text_style(t, em, me)
+    let step = false
+    for frame in me.frames { if frame.kind==markdown.MDX_TAG && frame.value==STEP_LINE { step=true } }
     let marker = out.shown.alert>0 || (out.shown.step>0 && !room.printing)
-    let offset = if marker { em*1.3 } else { 0.0 }
+    let offset = if marker && !step { em*1.3 } else { 0.0 }
     let detail = !out.shown.details.is_empty() && !out.shown.cards
     let usable = if marker || detail { std.num.max(em,width-offset-if detail { em*1.6 } else { 0.0 }) } else { width }
     let bottom = lay_pieces(mut out, x+offset, y, usable, style, me, room, t, mut tables, mut maths)
@@ -176,7 +190,8 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
             out.icons.push(Icon { name:out.shown.alert,x,y:mid-8.0,size:16.0,rgba:color })
         } else {
             let radius = em*0.53
-            out.marks.push(plain_mark(x+radius-0.75,y,1.5,bottom-y,solid(t.link,OPAQUE)))
+            if step { x-=em+2.0 }
+            else { out.marks.push(plain_mark(x+radius-0.75,y,1.5,bottom-y,solid(t.link,OPAQUE))) }
             let disk = plain_mark(x,mid-radius,2.0*radius,2.0*radius,solid(t.link,OPAQUE))
             disk.radii = [radius,radius,radius,radius]
             out.marks.push(disk)
@@ -198,6 +213,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     for i in 0..me.frames.len() {
         let k = me.frames.len() - 1 - i
         if k >= kept {
+            if me.frames[k].kind==markdown.MDX_TAG && me.frames[k].value!=STEP_LINE { y+=em*0.45 }
             if is_alert(me.frames[k]) { y += em * 0.6 }
             reaches[k].to = y
         } else { reaches[k].cut |= 2 }
@@ -205,9 +221,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     out.height = if continues { y } else { std.f32.ceil(y) }
     // Component fills go behind code backgrounds, tab underlines and rules.
     let content: Vec<Mark> = []
-    if !me.frames.is_empty() && me.frames[0].kind==markdown.MDX_TAG {
-        content = std.mem.take(mut out.marks)
-    }
+    for frame in me.frames { if frame.kind==markdown.MDX_TAG { content = std.mem.take(mut out.marks); break } }
     for i in 0..reaches.len() {
         if reaches[i].cut & 2 != 0 { reaches[i].to = out.height }
         draw_frame(mut out, me.frames[i], reaches[i], t)
@@ -251,6 +265,10 @@ priv fn alert_title(mut out: Laid, value: u32, x: f32, y: f32, em: f32, t: Theme
 }
 
 priv fn draw_frame(mut out: Laid, f: Frame, r: Reach, t: Theme) {
+    if f.kind==markdown.MDX_TAG && f.value==STEP_LINE {
+        out.marks.push(plain_mark(r.x+t.size*0.53-0.75,r.from,1.5,r.to-r.from,solid(t.link,OPAQUE)))
+        return
+    }
     if f.kind == markdown.MDX_TAG && f.value==0 {
         let color = t.muted
         out.marks.push(plain_mark(r.x,r.from,3.0,r.to-r.from,solid(color,OPAQUE)))

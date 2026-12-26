@@ -525,7 +525,7 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
             return
         }
         if t.kind == markdown.PARA || t.kind == markdown.HEADING { return }
-        if tree.options.mdx && t.kind==markdown.HARD_BREAK && (r.out.here()==0 || t.to==to) { return }
+        if tree.options.mdx && t.kind==markdown.HARD_BREAK && (ends_open(r) || t.to==to) { return }
         let a = std.num.max(t.from, from)
         let b = std.num.min(t.to, to)
         if grid && t.kind==markdown.MDX_TAG {
@@ -803,7 +803,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     }
     if f.group>0 && f.panel==0 && !c.expand { r.out.group = f.group }
     if f.panel>0 && !c.expand && c.compact && label.chips.is_empty() { return true }
-    if f.accent>0 && f.group==0 && !d.starts_with("<Steps") { r.out.alert = f.accent }
+    if f.accent>0 && f.accent!=STEP_LINE && f.group==0 && !d.starts_with("<Steps") { r.out.alert = f.accent }
     if label.number>0 {
         r.out.step = label.number
         if !c.compact { r.out.add("${label.number}. ",t.from,1,Look { to:0,bits:BOLD }) }

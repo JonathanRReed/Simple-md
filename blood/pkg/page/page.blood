@@ -123,21 +123,43 @@ fn Page.side(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> S
     let frames = frames_of(nodes, tree, now, p.facts.notes, p.facts.order, mut p.numbers)
     if tree.options.mdx {
         let outer = p.facts.components.enclosing(from)
-        outer.append_copy(frames)
+        // A component can contain a list or start inside its item.
+        for frame in frames {
+            let at = outer.len()
+            outer.push(frame)
+            while at>0 && outer[at-1].from>frame.from {
+                outer.swap(at-1,at)
+                at-=1
+            }
+        }
         return Side { leaf,frames:move outer }
     }
     Side { leaf,frames:move frames }
+}
+
+// Tags, indentation and hidden panels can stand between visible siblings.
+// They take no height and cannot start or continue a painted frame.
+priv fn Page.neighbor(mut p: Page,tree: markdown.Tree,now: text.Content,i: u64,back: bool) -> Option<Found> {
+    let next = i
+    while p.shown_from(next,back) is .Some(f) {
+        if p.facts.components.cuts.is_empty() || f.entry.kind.to_u32()!=markdown.PARA { return .Some(f) }
+        let side = p.side(tree,now,f)
+        let shown = p.read(tree,now,f,side.leaf)
+        if !shown.pieces.is_empty() { return .Some(f) }
+        next = if back { f.i } else { f.i+1 }
+    }
+    .None
 }
 
 fn Page.around(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Around {
     let before: Option<Side> = .None
     let after: Option<Side> = .None
     let notes_start = false
-    if p.shown_from(f.i, true) is .Some(b) {
+    if p.neighbor(tree,now,f.i,true) is .Some(b) {
         before = .Some(p.side(tree, now, b))
         notes_start = f.from >= p.len && b.from < p.len && !p.moved.is_empty()
     }
-    if p.shown_from(f.i + 1, false) is .Some(a) { if !(f.from < p.len && a.from >= p.len) { after = .Some(p.side(tree, now, a)) } }
+    if p.neighbor(tree,now,f.i+1,false) is .Some(a) { if !(f.from < p.len && a.from >= p.len) { after = .Some(p.side(tree, now, a)) } }
     Around { before, me: p.side(tree, now, f), after, notes_start }
 }
 
