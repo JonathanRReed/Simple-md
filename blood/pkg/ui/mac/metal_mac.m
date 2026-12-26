@@ -2499,14 +2499,14 @@ static CFDictionaryRef font_attrs_for_ctfont(UiMetal *m, CTFontRef font) {
     return NULL;
 }
 
-// No atlas allocation in windows without text. The private texture is cleared
+// No atlas allocation in windows without text. The texture is cleared
 // to zero on the GPU before first use and after each atlas reset so
 // uninitialized 1 px gutters cannot bleed along glyph edges.
 static bool ensure_glyph_atlas(UiMetal *m) {
     if (m->atlas_tex) return true;
     MTLTextureDescriptor *ad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:ATLAS_SIZE height:(m->compact_atlas ? 512 : ATLAS_SIZE) mipmapped:NO];
     ad.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
-    ad.storageMode = MTLStorageModePrivate;
+    ad.storageMode = m->compact_atlas && m->device.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModePrivate;
     id<MTLTexture> atlas = [m->device newTextureWithDescriptor:ad];
     MTLTextureDescriptor *fd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:16 height:24 mipmapped:NO];
     fd.usage = MTLTextureUsageShaderRead;
@@ -6093,6 +6093,28 @@ static uint32_t consume_async_failures(UiMetal *m) {
     return failed;
 }
 
+// A blit can start a second GPU workload for just one new letter.
+// With no outstanding readers we can update shared atlas pages directly.
+// Keep command ordering for clears, growth, private textures and busy frames.
+static bool upload_idle_atlas(UiMetal *m, uint32_t ri) {
+    if (!m->compact_atlas || m->icon_atlas_prev || m->atlas_needs_clear ||
+        m->color_atlas_needs_clear || m->atlas_tex.storageMode != MTLStorageModeShared ||
+        !m->device.hasUnifiedMemory) return false;
+    for (unsigned i = 0; i < RING_COUNT; ++i) if (!slot_is_gpu_idle(m,i)) return false;
+    for (unsigned i = 0; i < m->glyph_blit_n; ++i) if (m->glyph_blits[i].color) return false;
+    for (unsigned i = 0; i < m->glyph_blit_n; ++i) {
+        const __auto_type g = m->glyph_blits[i];
+        [m->atlas_tex replaceRegion:MTLRegionMake2D(g.x,g.y,g.w,g.h) mipmapLevel:0
+            withBytes:(uint8_t *)m->glyph_stage[ri].contents + g.off bytesPerRow:g.w];
+    }
+    for (unsigned i = 0; i < m->icon_upload_n; ++i) {
+        const __auto_type g = m->icon_uploads[i];
+        [m->icon_atlas_tex replaceRegion:MTLRegionMake2D(g.x,g.y,g.w,g.h) mipmapLevel:0
+            withBytes:(uint8_t *)m->icon_stage[ri].contents + g.off bytesPerRow:g.w*4u];
+    }
+    return true;
+}
+
 // Caller must have drained all RING_COUNT in-flight permits before wiping icon_atlas_tex.
 static void reset_icon_atlas_idle(UiMetal *m) {
     if (!m->headless) m->immediate_wake_needed = true;
@@ -6629,7 +6651,7 @@ uint64_t ui_metal_render_frame(
             if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
             return drop_frame(m);
         }
-        if (m->icon_atlas_prev || m->icon_upload_n > 0 || m->glyph_blit_n > 0) {
+        if ((m->icon_atlas_prev || m->icon_upload_n > 0 || m->glyph_blit_n > 0) && !upload_idle_atlas(m, ri)) {
             id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
             if (!blit) {
                 if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
