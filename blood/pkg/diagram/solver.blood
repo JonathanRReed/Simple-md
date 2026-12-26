@@ -116,7 +116,7 @@ fn detour(mut p: Paper,s: mermaid.Stroke) -> bool {
     let end = along(b,h)
     let center = (along(a,!h)+along(b,!h))/2.0
     for i in 0u64..33 {
-        let offset = ((i+1)/2).to_f32()*8.0
+        let offset = ((i+1)/2).to_f32()*12.0
         let lane = center+if i%2==0 { offset } else { -offset }
         if lane<3.0 || lane>(if h { p.height } else { p.width })-3.0 { continue }
         let first = s
@@ -145,13 +145,47 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
     if w<=0.0 || h<=0.0 || w>1000000.0 || h>1000000.0 { return false }
     let count = strip(std.num.max(w,h))+2
     let p = Paper { width:w,height:h,horizontal:w>h,strips:Vec.filled(count,[]),paths:Vec.filled(count,[]) }
+    let sequence = d.kind=="sequenceDiagram"
     let n = s.nodes.len()
     let base = s.subgraphs.len()
     for node in s.nodes { if !reserve(mut p,node.rect) { return false } }
     for l in s.labels {
         let id = l.group.to_u64()
-        if id>=base && id<base+n { continue }
-        if !reserve(mut p,mermaid.Rect.new(l.x,l.y,l.w,l.h)) { return false }
+        if id>=base && id<base+n {
+            let r = s.nodes[id-base].rect
+            if !r.contains_rect(mermaid.Rect.new(l.x,l.y,l.w,l.h),0.5) { return false }
+            continue
+        }
+        let pad: f32 = if id>=10000 && id<11500 { 1.5 } else if branch { 2.0 } else { 0.0 }
+        let dy = if branch { 0.0 } else { pad }
+        if !reserve(mut p,mermaid.Rect.new(l.x-pad,l.y-dy,l.w+pad*2.0,l.h+dy*2.0)) { return false }
+    }
+    if sequence {
+        for stroke in s.strokes {
+            if stroke.group==0 || stroke.kind==.Arc { continue }
+            for q in [stroke.p0,stroke.p1] {
+                if q.x<0.0 || q.y<0.0 || q.x>w || q.y>h { return false }
+            }
+            if !lane_free(mut p,stroke,std.u64.MAX,std.u64.MAX) { return false }
+            keep(mut p,stroke)
+        }
+        d.scene = move s
+        return true
+    }
+    // Use the actual filled tips. An edge may have a head at either end.
+    let tips: Vec<Vec<mermaid.Pt>> = Vec.filled(count,[])
+    for f in s.fills {
+        if f is .Tris { from,len:1,layer:1,.. } {
+            let a = s.tris[from.to_u64()].a
+            if a.x<0.0 || a.y<0.0 || a.x>w || a.y>h { return false }
+            let u = along(a,p.horizontal)
+            for k in strip(u-2.0)..strip(u+2.0)+1 {
+                for b in tips[k] {
+                    if (a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)<4.0 { return false }
+                }
+            }
+            tips[strip(u)].push(a)
+        }
     }
     let offset = if branch { 2000 } else { base+n }
     if branch {

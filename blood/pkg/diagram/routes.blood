@@ -42,10 +42,18 @@ fn anchor(r: mermaid.Rect,shape: mermaid.NodeShape,h: bool,sign: f32,delta: f32)
     let cross = (if h { r.h } else { r.w })/2.0
     let offset = std.num.clamp(delta,-cross*0.45,cross*0.45)
     match shape {
-        .Rect | .Rounded | .Subroutine => {},
+        .Rect | .Rounded | .Subroutine => {
+            let room = std.num.max(cross*0.45,cross-8.0)
+            offset = std.num.clamp(delta,-room,room)
+        },
         .Diamond => { extent*=1.0-std.f32.abs(offset)/cross },
         .Circle | .DoubleCircle => { extent = std.f32.sqrt(std.num.max(0.0,extent*extent-offset*offset)) },
-        .Stadium | .Cylinder => { offset = 0.0 },
+        .Cylinder => {},
+        .Stadium => {
+            let radius = std.num.min(cross,extent)
+            let bend = std.num.max(0.0,std.f32.abs(offset)-cross+radius)
+            extent+=std.f32.sqrt(std.num.max(0.0,radius*radius-bend*bend))-radius
+        },
         .Asymmetric => {
             offset = 0.0
             if h && sign<0.0 { extent-=std.num.min(0.3*r.h,0.22*r.w) }
@@ -134,7 +142,7 @@ fn ports(g: Graph,b: Placement) -> Vec<f32> {
         }
         let r = b.rects[index/4]
         let across = if index%4>=2 { r.h } else { r.w }
-        let step = std.num.min(16.0,0.45*across/std.num.max(1.0,(face.len()-1).to_f32()))
+        let step = std.num.min(16.0,std.num.max(across*0.45,across-16.0)/std.num.max(1.0,(face.len()-1).to_f32()))
         for k in 0..face.len() {
             let (_,idx) = face[k]
             offsets[idx] = (k.to_f32()-(face.len()-1).to_f32()/2.0)*step

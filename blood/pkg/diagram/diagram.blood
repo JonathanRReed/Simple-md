@@ -8,9 +8,12 @@ pub fn draw(bytes: [u8], style: mermaid.Style) -> Drawing {
 
 pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> Drawing {
     let d = layout(src,style,m)
-    if d.error.is_empty() && !d.scene.nodes.is_empty() && d.kind!="sequenceDiagram" {
+    if d.error.is_empty() && (!d.scene.nodes.is_empty() || !d.scene.subgraphs.is_empty() || d.kind=="sequenceDiagram") {
         let branch = d.kind=="mindmap" || d.kind.starts_with("gitGraph")
-        if !solve(mut d,branch) { problem(mut d,1,"cannot separate diagram lines and labels") }
+        if !solve(mut d,branch) {
+            d.labels.clear()
+            problem(mut d,1,"cannot separate diagram lines and labels")
+        }
     }
     d
 }
