@@ -106,6 +106,20 @@ fn ring(mut d: Drawing,x: f32,y: f32,r: f32,c: color.Rgba) {
     d.scene.strokes.push(mermaid.Stroke { kind:.Arc,p0:mermaid.Pt.new(x,y),p1:mermaid.Pt.new(r,0.0),ctrl:mermaid.Pt.new(0.0,std.f32.TAU),color:c,width:1.0 })
 }
 
+// Each half of a routed bend is monotone on both axes. Its endpoint
+// bounds include the entire curve, including space between dashes.
+fn clear_of_edges(s: mermaid.Scene,r: mermaid.Rect) -> bool {
+    for line in s.strokes {
+        if line.group==0 { continue }
+        let a = line.p0
+        let b = line.p1
+        if std.num.max(a.x,b.x)<r.x-3.0 || std.num.min(a.x,b.x)>r.right()+3.0 { continue }
+        if std.num.max(a.y,b.y)<r.y-3.0 || std.num.min(a.y,b.y)>r.bottom()+3.0 { continue }
+        return false
+    }
+    true
+}
+
 fn free_label(d: Drawing,x: f32,y: f32,w: f32,h: f32) -> mermaid.Pt {
     for (dx,dy) in [(0.0f32,0.0f32),(0.0,-1.0),(0.0,1.0),(1.0,0.0),(-1.0,0.0),(0.0,-2.0),(0.0,2.0)] {
         let cx = std.num.max(w/2.0+6.0,x+dx*(w+4.0))
@@ -116,7 +130,7 @@ fn free_label(d: Drawing,x: f32,y: f32,w: f32,h: f32) -> mermaid.Pt {
         let ok = for l in d.scene.labels {
             if mermaid.Rect.new(l.x,l.y,l.w,l.h).overlaps(r,0.0) { break false }
         } else { true }
-        if ok { return mermaid.Pt.new(cx,top) }
+        if ok && (d.kind!="classDiagram" || clear_of_edges(d.scene,r)) { return mermaid.Pt.new(cx,top) }
     }
     mermaid.Pt.new(x,y)
 }
