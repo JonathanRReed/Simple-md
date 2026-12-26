@@ -16,15 +16,27 @@ priv struct Read {
     front: u8
 }
 
-/// The tree of a text, read by all cores. `stop` can end it early from another thread, and then there
-/// is no tree.
-pub fn parse_all(snapshot: text.Snapshot, options: Options, stop: std.tasks.CancelSource) -> Option<Tree> needs { std.tasks.Tasks } {
-    let cores = std.tasks.Tasks.width()
+/// What a worker takes: where a piece is, and the text to read it from.
+priv linear struct Job {
+    shot: text.Snapshot
+    from: u64
+    /// Where the piece ends; the last one has no end.
+    to: u64
+}
+
+/// The tree of a text, read by all cores. Another thread can set `stop` to end it early, and then
+/// there is no tree.
+pub fn parse_all(snapshot: text.Snapshot, options: Options, stop: std.sync.Atomic<bool>) -> Option<Tree> needs { std.tasks.Tasks } {
+    let size = snapshot.text().len() / (std.tasks.Tasks.width() * 4) + 1
+    parse_pieces(snapshot, options, stop, std.num.max(PIECE, size))
+}
+
+priv fn parse_pieces(snapshot: text.Snapshot, options: Options, stop: std.sync.Atomic<bool>, size: u64) -> Option<Tree> needs { std.tasks.Tasks } {
     let len = snapshot.text().len()
-    let starts = piece_starts(snapshot.text(), std.num.max(PIECE, len / (cores * 4) + 1))
+    let starts = piece_starts(snapshot.text(), size)
     let guess = guess_all(snapshot, starts)
     let reads = read_pieces(snapshot, options, guess, starts, stop)
-    if stop.is_cancelled() {
+    if stop.load(.Relaxed) {
         Vec.drain_with(move reads) { move r => release_read(move r) }
         return .None
     }
@@ -38,29 +50,67 @@ pub fn parse_all(snapshot: text.Snapshot, options: Options, stop: std.tasks.Canc
     .Some(move tree)
 }
 
-priv fn read_pieces(snapshot: text.Snapshot, options: Options, known: [u64], starts: [u64], stop: std.tasks.CancelSource) -> Vec<Read> needs { std.tasks.Tasks } {
+/// A closed box with a job for every piece. Workers empty it, so a slow piece holds up nobody.
+priv fn job_box(snapshot: text.Snapshot, starts: [u64]) -> std.sync.Channel<Job> {
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
+    for i in 0..starts.len() {
+        let to = if i + 1 < starts.len() { starts[i + 1] } else { std.u64.MAX }
+        match jobs.try_send(Job { shot: snapshot.share(), from: starts[i], to }) {
+            .Ok(_) => {}
+            .Err(back) => match move back { .Full { item } => close_job(move item), .Closed { item } => close_job(move item) }
+        }
+    }
+    std.sync.Channel.close(jobs)
+    jobs
+}
+
+priv fn close_job(move job: Job) {
+    let Job { shot, .. } = move job
+    shot.close()
+}
+
+/// Gives every job in the box to `work`, on this thread.
+priv fn empty_box(jobs: std.sync.Channel<Job>, work: |text.Content, u64, u64| -> ()) {
+    loop {
+        match jobs.try_recv() {
+            .Ok(job) => {
+                work(job.shot.text(), job.from, job.to)
+                close_job(move job)
+            }
+            .Err(_) => return
+        }
+    }
+}
+
+priv fn read_pieces(snapshot: text.Snapshot, options: Options, known: [u64], starts: [u64], stop: std.sync.Atomic<bool>) -> Vec<Read> needs { std.tasks.Tasks } {
+    let jobs = job_box(snapshot, starts)
     let reads = Vec.new_linear<Read>()
     scope {
-        let tasks = Vec.new_linear<std.tasks.Task<Read, std.tasks.NoError>>()
-        for i in 0..starts.len() {
-            let from = starts[i]
-            let to = piece_end(starts, i)
-            let own = snapshot.share()
-            let flag = stop.share()
-            tasks.push_linear(fork {
-                let r = read_piece(own.text(), options, known, from, to, flag.is_cancelled())
-                own.close()
-                flag.close()
-                r
-            })
+        let tasks = Vec.new_linear<std.tasks.Task<Vec<Read>, std.tasks.NoError>>()
+        for _ in 0..std.num.min(std.tasks.Tasks.width(), starts.len()) {
+            tasks.push_linear(fork { read_jobs(jobs, options, known, stop) })
         }
-        Vec.drain_with(move tasks) { move t => reads.push_linear(std.tasks.Task.join_ok(move t)) }
+        Vec.drain_with(move tasks) { move t => Vec.drain_with(std.tasks.Task.join_ok(move t)) { move r => put_in_order(mut reads, move r) } }
     }
+    std.sync.Channel.close_drain(move jobs) { move job => close_job(move job) }
     reads
 }
 
-/// Where a piece ends; the last one has no end.
-priv fn piece_end(starts: [u64], i: u64) -> u64 { if i + 1 < starts.len() { starts[i + 1] } else { std.u64.MAX } }
+priv fn read_jobs(jobs: std.sync.Channel<Job>, options: Options, known: [u64], stop: std.sync.Atomic<bool>) -> Vec<Read> {
+    let done = Vec.new_linear<Read>()
+    empty_box(jobs) { now, from, to => if !stop.load(.Relaxed) { done.push_linear(read_piece(now, options, known, from, to)) } }
+    done
+}
+
+priv fn put_in_order(mut reads: Vec<Read>, move r: Read) {
+    let from = r.from
+    reads.push_linear(move r)
+    let i = reads.len_linear() - 1
+    while i > 0 && reads.view_linear()[i - 1].from > from {
+        std.slice.swap(mut reads, i - 1, i)
+        i -= 1
+    }
+}
 
 priv fn release_read(move r: Read) {
     let Read { list, .. } = move r
@@ -101,28 +151,25 @@ priv fn safe_line(now: text.Content, from: u64, to: u64) -> u64 {
 
 /// Every label that may be defined somewhere, as a table.
 priv fn guess_all(snapshot: text.Snapshot, starts: [u64]) -> Vec<u64> needs { std.tasks.Tasks } {
+    let jobs = job_box(snapshot, starts)
     let all: Vec<u64> = []
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<Vec<u64>, std.tasks.NoError>>()
-        for i in 0..starts.len() {
-            let from = starts[i]
-            let to = piece_end(starts, i)
-            let own = snapshot.share()
-            tasks.push_linear(fork {
-                let keys: Vec<u64> = []
-                own.text().read(from, to) { d => guess_into(mut keys, d) }
-                own.close()
-                keys
-            })
-        }
+        for _ in 0..std.num.min(std.tasks.Tasks.width(), starts.len()) { tasks.push_linear(fork { guess_jobs(jobs) }) }
         Vec.drain_with(move tasks) { move t => for key in std.tasks.Task.join_ok(move t) { all.push(key) } }
     }
+    std.sync.Channel.close_drain(move jobs) { move job => close_job(move job) }
     label_table(all)
 }
 
-priv fn read_piece(now: text.Content, options: Options, known: [u64], from: u64, to: u64, stopped: bool) -> Read {
+priv fn guess_jobs(jobs: std.sync.Channel<Job>) -> Vec<u64> {
+    let keys: Vec<u64> = []
+    empty_box(jobs) { now, from, to => now.read(from, std.num.min(to, now.len())) { d => guess_into(mut keys, d) } }
+    keys
+}
+
+priv fn read_piece(now: text.Content, options: Options, known: [u64], from: u64, to: u64) -> Read {
     let r = Read { from, list: Vec.new_linear<Shared<Segment>>(), p: new_parser(options, new_state(), 0), w: Window { from, text: [] }, front: NO_FRONT }
-    if stopped { return r }
     if from == 0 && options.frontmatter { r.front = read_front_from(mut r.p, mut r.w, now, mut r.list) }
     r.p.mark = if to == std.u64.MAX { to } else { to - from }
     grow_window(mut r.w, now, if to == std.u64.MAX { now.len() } else { to + LOOK_AHEAD })

@@ -4,6 +4,8 @@
 ///   compare ENGINE [SHOW]             reads documents and HTML from `judge gen` and counts differences
 ///   compare ENGINE dump               writes the documents that differ as records, for `shrink.py`
 ///   serve ENGINE                      answers each record from stdin with a record of HTML
+///   edits SEED COUNT                  random edits, each compared with a fresh parse
+///   pieces SEED COUNT                 documents read by all cores in small pieces, and first screens
 ///   html FILE ENGINE                  writes a file as HTML
 namespace mdbench
 
@@ -12,12 +14,41 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         let args = std.os.args()
         if args.len() < 2 { return 2 }
         if args[0] == "examples" { return run_examples(args[1], args[2], args.len() > 3)? }
+        if args[0] == "edits" { return prove_edits(std.num.parse_u64(args[1]) ?? 0, std.num.parse_u64(args[2]) ?? 1)? }
+        if args[0] == "pieces" { provide { std.tasks.PoolTasks } { return prove_pieces(std.num.parse_u64(args[1]) ?? 0, std.num.parse_u64(args[2]) ?? 1)? } }
         if args[0] == "serve" { return serve(args[1])? }
         if args[0] == "compare" && args.len() > 2 && args[2] == "dump" { return compare(args[1], NO_SHOW)? }
         if args[0] == "compare" { return compare(args[1], if args.len() > 2 { std.num.parse_u64(args[2]) ?? 5 } else { 5 })? }
         if args[0] == "html" { std.sys.Stdio.write_out(render(args[2], std.sys.Fs.read(args[1])?))? }
         0
     }
+}
+
+/// Small texts and texts of many segments, `count` of each. Stops at the first fault.
+fn prove_edits(seed: u64, count: u64) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let made: u64 = 0
+    for i in seed..seed + count {
+        let wrong = markdown.prove_edits(i, 60, 200, mut made)
+        if wrong == "" { wrong = markdown.prove_edits(i, 20000, 60, mut made) }
+        if wrong == "" { continue }
+        std.sys.Stdio.write_out("seed $i: $wrong\n")?
+        return 1
+    }
+    std.sys.Stdio.write_out("$made edits in ${count * 2} documents from seed $seed: always the tree of a fresh parse\n")?
+    0
+}
+
+/// Documents of a few lines and of many segments, in pieces from a few bytes to a few segments.
+fn prove_pieces(seed: u64, count: u64) -> u8 needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    for i in seed..seed + count {
+        let wrong = markdown.prove_pieces(i, 100, 1 + i % 60)
+        if wrong == "" { wrong = markdown.prove_pieces(i, 12000, 1 + i * 7 % 6000) }
+        if wrong == "" { continue }
+        std.sys.Stdio.write_out("seed $i: $wrong\n")?
+        return 1
+    }
+    std.sys.Stdio.write_out("${count * 2} documents from seed $seed: pieces and first screens agree with one pass\n")?
+    0
 }
 
 fn run_examples(file: str, engine: str, show: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {

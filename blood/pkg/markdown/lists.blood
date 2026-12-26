@@ -2,28 +2,35 @@
 /// anywhere makes the whole list loose.
 namespace markdown
 
-/// Which of the blocks that are open at the start of a row of segments are lists that something in
-/// them makes loose.
-priv fn loosened(list: [Shared<Segment>]) -> Vec<u32> {
-    let out: Vec<u32> = []
+/// What a row of segments says about lists that go on around it or behind it.
+priv struct Loosened {
+    /// Which of the blocks that are open at the start are lists that something in the row makes loose.
+    levels: Vec<u32>
+    /// A segment makes a list loose that starts in an earlier one of the row.
+    inner: bool
+}
+
+priv fn loosened(list: [Shared<Segment>]) -> Loosened {
+    let out = Loosened { levels: [], inner: false }
     let open: u64 = std.u64.MAX
     for i in 0..list.len() {
         Shared.with(list[i]) { s =>
             open = std.num.min(open, s.start.frames.len())
-            for level in s.loose { if level.to_u64() < open && !out.contains(level) { out.push(level) } }
+            for level in s.loose { if level.to_u64() >= open { out.inner = true } else if !out.levels.contains(level) { out.levels.push(level) } }
             open = std.num.min(open, s.kept)
         }
     }
-    out.sort()
+    out.levels.sort()
     out
 }
 
-priv fn same_loosened(a: [Shared<Segment>], b: [Shared<Segment>]) -> bool {
+/// Whether two rows in the same place can make different lists loose.
+priv fn may_loosen(a: [Shared<Segment>], b: [Shared<Segment>]) -> bool {
     let x = loosened(a)
     let y = loosened(b)
-    if x.len() != y.len() { return false }
-    for i in 0..x.len() { if x[i] != y[i] { return false } }
-    true
+    if x.inner || y.inner || x.levels.len() != y.levels.len() { return true }
+    for i in 0..x.levels.len() { if x.levels[i] != y.levels[i] { return true } }
+    false
 }
 
 /// A list: where its first token is, and whether it is loose.

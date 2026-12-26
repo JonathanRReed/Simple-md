@@ -1,9 +1,18 @@
 // The official examples, read from `examples/`. Every one of them must pass.
 namespace mdbench
 
+/// Tests can start in this package, beside it, or in the project's folder.
+fn read_example_file(file: str) -> str needs { std.sys.Fs } {
+    for folder in ["examples", "../examples", "markdown/examples", "pkg/markdown/examples"] {
+        let found = std.sys.Fs.read_text("$folder/$file") ?? ""
+        if found != "" { return found }
+    }
+    ""
+}
+
 /// How many examples of a file there are, and how many don't give the HTML they ask for.
 fn count_examples(file: str, engine: str) -> (u64, u64) needs { std.sys.Fs } {
-    let all = read_examples(std.sys.Fs.read_text("../examples/$file") ?? std.sys.Fs.read_text("examples/$file") ?? "")
+    let all = read_examples(read_example_file(file))
     let bad: u64 = 0
     for e in all { if !passes(engine, e) { bad += 1 } }
     (all.len(), bad)

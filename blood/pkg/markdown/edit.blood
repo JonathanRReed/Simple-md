@@ -141,7 +141,9 @@ priv fn read_region(t: Tree, now: text.Content, delta: text.Delta, mut next: u64
     let w = Window { from, text: [] }
     let out = Vec.new_linear<Shared<Segment>>()
     take_edit(mut r, mut c, pages, delta, mut next, mut shift, 0)
-    if from == 0 && t.options.frontmatter { front = read_front_from(mut p, mut w, now, mut out) }
+    // Without an edit in the first line, only a new closing line can make frontmatter where there was none.
+    let known_front = front == t.front && front != HAS_FRONT && t.len > 0 && edit.at > now.line_span(0).to + 1
+    if from == 0 && t.options.frontmatter && !known_front { front = read_front_from(mut p, mut w, now, mut out) }
     loop {
         let more = reach(mut c, pages, 0)
         p.mark = if more { moved(c.at, shift) - from } else { std.u64.MAX }
@@ -149,7 +151,11 @@ priv fn read_region(t: Tree, now: text.Content, delta: text.Delta, mut next: u64
         let last = from + w.text.len() == now.len()
         let end = AT_END
         Shared.with(t.known) { known => end = run(mut p, w.text, known, last, mut out) }
-        if end == AT_END { break }
+        if end == AT_END {
+            // The last line may have been read over the start of an old segment.
+            if more { take_edit(mut r, mut c, pages, delta, mut next, mut shift, std.u64.MAX) }
+            break
+        }
         if end == NEEDS_MORE {
             let has = w.from + w.text.len()
             let want = std.num.max(has + w.text.len(), if more { from + p.mark + LOOK_AHEAD } else { now.len() })
