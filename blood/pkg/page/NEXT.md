@@ -59,27 +59,52 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 - The app registers for Markdown with rank `None`, so it never becomes the default.
 - Mac code: `app/native/app.m` 496 lines, `app/native/chart.m` 90 lines, test only `app/native/measure.inc` 20 lines, `pkg/mactext/native` 687 lines.
 
-## Editor checkpoint on t3/blood-the-editor
+## Guarded editor on t3/blood-the-editor
 
-The window still reads files. Only the headless journal proof can edit. It requires `SIMPLEMD_BLOOD_EDIT_ONLY` to name a private directory ending in `/session-proof`. Keep the guard. The proof creates its own files there and never takes a document name. No Mac code changed.
+Code through 05da307. EDITOR.md covers all 42 core IDs. EDITOR-NUMBERS.md gives the exact measurement commands, timings, kill counts and limits. The app remains a reader unless the environment names a test folder. No signing or installation is needed.
 
-- `e23c40a` fixes a recovery failure. Removing x between CR and LF joins them. Undo splits them again. Replay now replaces the whole break where necessary.
-- `15d42c0` adds `pkg/session`. Give each open document its own `Workers`. Call `open` on an opening worker. Run `drain` and `save_files` concurrently. Use `Session.apply` for every edit and pass its delta and changes to `Page.edited`. Keep the session outside the Desk box.
-- `18105c5` adds `--journal-probe`, `--journal-read` and `app/proof/kills.py`. The headless app types alternating ASCII and CJK characters. It creates a file after six characters and replaces it after fifteen. Each dot on stdout acknowledges one journal write. The supervisor kills the app and starts the same binary to recover the log.
-- `6708f8f` fixes the caret after a deletion joins CR and LF. It adds the corpus, refusal and competing writer tests. Call `poll` with monotonic milliseconds at save deadlines and worker completions. Show `pending`, `log_error`, `state`, `failure` and `notice` separately. Stop input, call `flush`, join both workers and call `check_closed` before releasing the session. A failed flush needs a choice while the session is still open.
+### Try it on generated files
 
-### What remains
+From `blood/`, run these commands to make an unsigned local binary. The compiler supplies the executable's usual link signature. Keep all generated input in the project.
 
-Source comes next. Connect the Mac client and the page engine to the same session. Replace the reader's wholesale document reload with `outside` for stable samples. Recheck after a busy save. Add file identity and resolved path checks under the edit guard before allowing any window write. A window must never edit the initial partial read.
+```sh
+mkdir -p build/tmp
+export TMPDIR="$PWD/build/tmp/"
+app/alone light build app.main --release -o simplemd-blood
+cache="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}/cache/alone"
+binary="$cache/$(printf %s "$PWD/app" | shasum | cut -c1-12)/simplemd-blood"
+case_dir=$(mktemp -d "$PWD/build/try.XXXXXX")
+cp app/proof/live.md "$case_dir/note.md"
+SIMPLEMD_BLOOD_HOME="$case_dir/settings" SIMPLEMD_BLOOD_EDIT_ONLY="$case_dir" "$binary" "$case_dir/note.md"
+```
 
-A changed BOM currently keeps both versions as a conflict. A second save request during a write returns false. The caller must retain that request. Recovery opens an unsaved copy because the log alone cannot establish the current disk baseline. The prior log stays on disk, so repeated recovery can produce duplicates. Startup discovery, journal failure recovery, stalled volumes, conflict choices, watcher events and quit still need app integration.
+Cmd-E switches between reading and editing. Cmd-Option-3 selects Source. Cmd-Option-1 selects Live Preview. Cmd-S saves and Cmd-Shift-S creates a file with an unused name. The File menu offers disk and draft choices on conflict. A document must have finished loading. A window refuses a file or resolved target outside the guard and refuses hard links.
 
-See EDITOR.md for all 42 IDs. Ten have partial evidence. The other 32 include folding, Vim and link checking, which are outside this task. No Source, Live Preview, command, split, accessibility, event, picture, line movement or editor frame measurements yet.
+The latest queued run built the app and ran 24 named native tests. The reader drive matched all 13 lines. The large-file, inactive reader and editor window proofs passed. No general clipboard, permission prompts or screen capture were used. Test input included real NSEvents and direct calls to the AppKit text client for marked text. The test checked the accessible value, undo, redo, formatting, mode switches, saving, a relative PNG reference, untitled recovery and a symlink leaving the guard. The checks used these commands through the queue, with `binary` and `TMPDIR` as above.
 
-### Reproduce the checks
+```sh
+(cd pkg/session && ./alone test --engine native --release -k "page.Source" -k "page.Live" -k "session." -k "store.recovery replays" -k "store.a BOM change" -k "text.file BOM" -k "markdown.local open")
+app/proof/run "$binary" "$PWD/build/tmp"
+app/proof/large "$binary"
+app/proof/window "$binary" "$PWD/build/tmp"
+app/proof/editor "$binary"
+```
 
-From `blood/pkg/session`, run `./alone check session`, `./alone lint session` and repeat for `store`. Run `./alone test --engine native --release -k 'session.' -k 'store.recovery replays' -k 'store.two private journals' -k 'store.refuse skipped'`. All 12 passed. The byte checks cover 41 corpus files and ten editable fixtures on copies. Five encoded fixtures refused editing. The random test runs 50,000 steps on each of four seeds. It compares plain text, tokens, selection boundaries and reader row geometry with the Even shaper. It undoes to empty and replays the journal. It does not drive the input method or modes.
+The production app, text, store, Markdown, session and page passed check and lint. Use `app/alone check app` and `app/alone lint app`. Use `./alone check NAME` and `./alone lint NAME` in `pkg/session` for the others. Mac code in this pass added 111 net lines to `app/native/app.m`, now 607, and nine lines to `pkg/ui/mac/editor.inc`, now 115.
 
-From `blood`, run `app/alone check app`, `app/alone lint app` and `app/alone light build app.main --release -o simplemd-blood`. The binary lives in the mirror named by `app/alone`. Use that path as BINARY. The reader drive matched all 13 lines. Both a missing guard and a non-proof folder returned 2.
+### How the editor fits together
 
-Run `~/.local/bin/mac-slot run --project Simple-md-Blood --gb 2 --limit 240 -- python3 app/proof/kills.py BINARY`. On 6708f8f the final run shared a 5 GB, 320 second queue job with the build, native tests and reader drive. Apple M4 Pro load was 4.66, 5.33, 4.35 before the kills. One run recovered all 13,528 acknowledged edits across 1,000 kills. This checks generated input through the app's session and store. A kill can lose pending edits. It does not simulate power failure or exercise the window.
+- `Paper` owns the active session outside the Desk box. The old reader document and tree become empty when editing starts. `content()` and `syntax()` borrow the active document and tree. The Mac text mirror stays allocated but stops receiving input while reading.
+- `Session.apply` is the edit path. A worker receives the save snapshot and file baseline by move. Another worker appends journal records in order. A poisoned journal retries with a new checkpoint after 100 ms, then 200 ms and so on up to 30 seconds. A resumed draft retains its old log until the replacement checkpoint is durable.
+- `check_disk` sends the comparison to the file worker. `outside` retries a stale result. The UI only applies a current revision. The store records a BOM change as metadata in the same undo step. Older readers of the journal format cannot replay such records.
+- `Page.edited_in_source` updates the index without shaping the hidden reader. Source caches visible paragraphs and caret stops. Live Preview keeps the reader layout and reshapes the affected row or rows when the caret touches a marker. The rendered reader remains the reference for surrounding geometry.
+
+### What still blocks ordinary editing
+
+Keep SIMPLEMD_BLOOD_EDIT_ONLY. The mixed random test does not yet include input method composition, scrolling, file saves and competing writers in one run. The kill and random proofs used different instrumented revisions. Run the complete matrix against one final candidate before reconsidering the guard.
+
+1. The app creates one pair of session workers per process. A second window can read but cannot edit. Relaunch to edit another file. Startup resumes only one draft. An interruption during log replacement can leave two copies. Empty untitled logs and closing after a failed cleanup need attention.
+2. Opening an editor still rereads and checkpoints a complete file before accepting input. A slow final flush can delay closing. Recovery and save failures need more choices. A changed volume, moved file and deleted file need distinct actions. There is no Duplicate or Move command.
+3. Input needs real keyboard and VoiceOver trials. Check Japanese reconversion, accents, dictation, bidirectional selection, dragging text, visual up and down at viewport boundaries, and large marked replacements. Live Preview currently falls back to Source during composition and only publishes the active caret bounds. Source rebuilds provisional text for the whole document.
+4. Check long URLs, nested styles, HTML, formulae and drawings at narrow widths. A marker can overlap other content, and the live hit map on a second wrapped row can differ from the painted text. Diagrams and pictures need more work. The calm walk only proves unaffected text baselines in three files.
+5. Six key timing cases missed 2 ms. Profile the current paragraph, mirror and presentation separately. Replace All timing still excludes updating the Mac client and frame. See EDITOR.md for missing command cases. Spelling and side by side remain open. Folding, Vim and link checking are outside the task.
