@@ -252,35 +252,45 @@ priv fn entries_of(starts: [Start], from: u64, to: u64) -> Vec<Entry> {
     out
 }
 
-/// Component boundaries can divide a paragraph, or span several paragraphs.
-/// Only join ordinary paragraphs. A table or a fence keeps its own renderer.
-fn Survey.divide(mut s: Survey,c: Components,len: u64) {
+@derive(Copy)
+struct CardPart { at: u64, to: u64, kind: u32, card: u64 }
+
+/// Split paragraphs at tag boundaries. Keep the original leaf ranges inside
+/// each card so the grid can lay them out together at the final column width.
+fn Survey.divide(mut s: Survey,mut c: Components,len: u64) {
     if c.cuts.is_empty() { return }
     let starts = std.mem.take(mut s.starts)
     let next: u64 = 0
-    let joined: u64 = 0
+    let stop: u64 = 0
+    let first: u64 = 0
+    let owner: u64 = 0
+    let parts: Vec<CardPart> = []
     for i in 0..starts.len() {
         let block = starts[i]
         let end = if i+1<starts.len() { starts[i+1].at } else { len }
         let a = block.at
         while a<end {
             while next<c.cuts.len() && c.cuts[next]<=a { next+=1 }
-            let b = if block.kind.to_u32()==markdown.PARA && next<c.cuts.len() { std.num.min(end,c.cuts[next]) } else { end }
-            if a>=joined {
+            let kind = block.kind.to_u32()
+            let b = if kind==markdown.PARA && next<c.cuts.len() { std.num.min(end,c.cuts[next]) } else { end }
+            let j = c.last_start(a)
+            let card = j>0 && c.frames[j-1].start==a && c.frames[j-1].card && kind==markdown.PARA
+            if a>=stop {
+                if !parts.is_empty() { c.grids.insert(first,std.mem.take(mut parts)) }
                 let flags = if a==block.at { block.flags } else { block.flags & (COUNTS ^ 255) }
                 s.starts.push(Start { at:a,flags,..block })
-                let j = c.last_start(a)
-                if j>0 && c.frames[j-1].start==a && c.frames[j-1].card && block.kind.to_u32()==markdown.PARA {
-                    let parent = c.frames[j-1].parent
-                    if parent>0 && c.frames[parent-1].grid {
-                        let stop = c.frames[parent-1].end
-                        let k = i
-                        while k<starts.len() && starts[k].at<stop && starts[k].kind.to_u32()==markdown.PARA { k+=1 }
-                        if k==starts.len() || starts[k].at>=stop { joined = stop }
-                    }
+                if card {
+                    first=a
+                    let f = c.frames[j-1]
+                    stop = if f.parent>0 && c.frames[f.parent-1].grid { c.frames[f.parent-1].end } else { f.after }
                 }
             }
-            a = b
+            if a<stop {
+                if card { owner=j }
+                parts.push(CardPart { at:a,to:b,kind,card:owner })
+            }
+            a=b
         }
     }
+    if !parts.is_empty() { c.grids.insert(first,move parts) }
 }

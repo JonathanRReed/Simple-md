@@ -69,11 +69,29 @@ with candidate(mirror) as stage:
         tabs = tabs.replace("LAYER_TRIAL","true" if os.getenv("READER_LAYER_TRIAL") else "false")
         patch("app/measure.blood",'    if mode != "cold" {',tabs+'    if mode != "cold" {')
         patch("app/measure.blood",'if mode != "large" {','if mode == "scroll" {')
+    trial = os.getenv("READER_PAINT")
+    if trial:
+        import paint
+        paint.install(root,stage,patch)
+        if trial == "objects":
+            # IR emission cannot see calls from the native adapter. Root the
+            # callback explicitly in this copy, never in the executable.
+            patch("app/main.blood","let args = std.os.args()", """let args = std.os.args()
+        let probe = [0u8; 4]
+        paint_rows(mut probe,4,1,0,[paint.Item { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }],[])""")
+            subprocess.run([root/"tools/target-objects","--instrument"],cwd=stage,check=True)
+            raise SystemExit(0)
     exe = stage/"probe"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
+    if trial == "pictures":
+        paint.pictures(root,stage,exe,out)
+        raise SystemExit(0)
     for size in [5,50]:
         para = b"## A heading\n\n" + b"The cabin stood at the far side of the lake. "*10 + b"\n\n"
         (stage/f"{size}.md").write_bytes((para*(size*1000000//len(para)+1))[:size*1000000])
+    if trial=="windows":
+        paint.windows(root,stage,exe,out)
+        raise SystemExit(0)
     if os.getenv("READER_PAIRED"):
         from paired import measure
         measure(root,stage,exe,out)

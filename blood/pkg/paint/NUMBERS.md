@@ -1,0 +1,201 @@
+# Drawing the page on the processor
+
+Metal remains the default. Only the instrumented app has the switch.
+The shared part is paint.draw. It accepts a list in device pixels, a
+read-only bank of masks and pictures, and rows of BGRA memory. It splits
+the rows among Blood tasks. Opaque spans use eight-lane SIMD stores.
+For text it blends in linear light with the same polarity adjustment
+as the shader. A straight stroke uses the midpoint as its control point.
+
+The experiment reuses the Mac shaper and rasterizes glyphs and symbols
+once per cache entry. app/native/paint.inc has 239 lines, including
+the frame timer and comparison code. app/proof/paint.py patches only
+the disposable measurement copy. Its adapter handles one document
+window at one scale for a short run. The ordinary app has no dependency
+on paint. Keep the code for headless tests. Do not enable it for editing.
+
+## Without a window
+
+I ran the release build on the M4 Pro at load 10.23, 10.00, 8.34.
+Each time is in milliseconds, with one warmup and 20 measured draws.
+The pictures use spikes/page/sample.md with the default 2x scale.
+Metal rendered first in light mode and second in dark mode. The times
+cover CPU drawing from prepared commands, excluding layout, shaping,
+glyph rasterization and PNG encoding.
+
+| Pixels | Full light median / p95 | Full dark | One letter | Scroll |
+| --- | ---: | ---: | ---: | ---: |
+| 1800 x 1640 | 1.773 / 1.907 | 1.839 / 2.032 | 0.079 / 0.086 | 0.396 / 0.418 |
+| 5120 x 2880 | 5.406 / 5.544 | 5.329 / 5.705 | 0.095 / 0.102 | 1.288 / 1.406 |
+
+For the last two columns I used the generated cabin note in paint.py.
+I inserted an s at the end of a short paragraph. The reference frames
+give the 20 affected rows before timing. The scroll moves the existing
+pixels by 84 rows, keeps the footer, and redraws the exposed strip and
+24-pixel scrollbar gutter. The first attempt moved the scrollbar too
+and failed the byte comparison at the top of the page. After the gutter
+fix every incremental frame matched the corresponding full CPU draw.
+The window trial redraws whole frames. It has no damage tracker.
+
+I allowed two levels per 8-bit RGBA channel for rounding the sRGB
+lookup table and the GPU blend. One pixel beyond that fails the page.
+I compared decoded channels with Pillow and NumPy. The initial
+ImageMagick output was fractional and unsuitable for this count.
+
+| Picture | Changed pixels | Above two | Largest difference |
+| --- | ---: | ---: | ---: |
+| 1800 light | 2278 | 115 | 23 |
+| 1800 dark | 3402 | 118 | 87 |
+| 5120 light | 6351 | 315 | 23 |
+| 5120 dark | 8216 | 473 | 87 |
+
+Early renders omitted borders and symbols because the icon staging
+check required a GPU texture. Both are now drawn. The worst remaining
+pixel at 291,942 on the smaller page is on the checkbox edge. The CPU
+clips work to the pixel centers inside the box. Metal shades outside
+the box as well for fractional edge coverage. The sample has no image
+or stroke commands. Package tests exercise those paths. They do not
+prove image filtering, arbitrary nested clips, dedicated oversized
+glyphs, fractional text motion, dashed lines or complete shader parity.
+
+## In a window
+
+I alternated order on each pair. The M4 Pro started at load 13.03,
+10.88, 8.91. I used a 900 by 820 point inactive document window at
+2x. Each process had a private profile. The instrumented app used the
+original menu timing for both renderers. Metal drew into its usual
+layer. Paint used a plain CALayer and up to three IOSurfaces. It
+skipped device creation and reused the existing CoreText glyph cache.
+
+The generated 5,000,000-byte file repeats a heading and ten cabin
+sentences. Each of three pairs scheduled 120 requests at 120 Hz.
+The clock ran from the requested time through the Metal fence or
+the CPU draw and transaction flush. These are readiness measurements.
+The display supplied no usable physical presentation times.
+
+| Run | Load | Scroll MiB | Rest MiB | p95 ms | Late | CPU ms | Process mJ | Idle CPU ms | Idle mJ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Metal 1 | 13.33 | 194.28 | 80.19 | 12.543 | 74 | 177.365 | 780.848 | 0.633 | 0.870 |
+| Paint 1 | 12.50 | 69.27 | 69.49 | 2.439 | 0 | 375.772 | 1772.058 | 0.367 | 0.691 |
+| Paint 2 | 12.50 | 69.41 | 69.66 | 1.726 | 0 | 379.770 | 1780.979 | 0.424 | 0.853 |
+| Metal 2 | 12.30 | 193.52 | 79.39 | 4.147 | 0 | 234.028 | 1080.624 | 0.483 | 0.888 |
+| Metal 3 | 9.19 | 193.89 | 79.80 | 6.455 | 1 | 362.369 | 1827.135 | 0.467 | 0.845 |
+| Paint 3 | 8.78 | 58.34 | 69.88 | 1.860 | 0 | 390.934 | 1713.205 | 0.352 | 0.687 |
+
+Scroll memory is the largest task footprint sampled every 20 frames
+and at the end. Rest is 2.2 seconds after a jump to the middle.
+Idle counters cover the last 1.1 seconds. CPU time sums user and
+system time. Energy is the change in proc_pid_rusage ri_energy_nj
+for this process. It excludes a whole-machine or wall-power comparison.
+
+Paint stayed 10.59 MiB below 80 at its largest sample. Median scroll
+footprint fell by 124.62 MiB. Pooled p95 was 1.866 ms against 11.804
+for Metal. No Paint request missed 8.33 ms. Metal missed 75 of 360,
+74 in the first run. Neither renderer reported drops. The variation
+between Metal runs makes a fixed speed ratio unreliable.
+
+Paint used 379.77 ms of CPU against 234.03 ms at the median. It spent
+1772.06 mJ against 1080.62, 64% more. Repainting all rows in parallel
+keeps the elapsed time short but occupies several cores. The process
+energy comparison alone misses the goal. Pictures and launch also
+missed. Metal stays on.
+
+## Start
+
+I launched the inactive reader with spikes/page/sample.md in 20 pairs
+per comparison. The parent reads mach_absolute_time before spawning
+the executable. The child uses the same clock when the first page with
+words is ready. This includes process creation, excluding Finder and
+physical presentation. I discarded the pilot's cross-process launch
+times because its Python monotonic clock had a process-relative origin.
+
+With the original menus, the Metal median was 205.42 ms and Paint
+225.83 ms. Paint was faster in 9 pairs. The median of paired differences
+was 4.26 ms slower. One-minute load ranged from 12.94 to 16.63.
+
+I also moved construction of the native menus out of AppKit launch.
+The delegate still accepts file opens during startup. The document
+app asks for the base menus when it installs its commands. Other ui
+clients keep their original startup order. The shell gained 11 lines
+and the app gained two. The probe also requests the menus after the
+first timestamp if the command loop has not requested them yet.
+
+| Stage, median ms | Original Metal | Deferred menus |
+| --- | ---: | ---: |
+| Spawn through readable | 209.45 | 189.95 |
+| Spawn through entry into run | 7.23 | 7.12 |
+| Run through entering AppKit | 8.20 | 7.91 |
+| AppKit through window and layer setup | 138.07 | 113.86 |
+| Window setup through visible layout start | 16.34 | 15.32 |
+| Visible layout | 4.78 | 4.65 |
+| Submission | 14.95 | 18.55 |
+| Submission return through readiness | 18.67 | 19.92 |
+
+Each stage has its own median. One-minute load ranged from 13.79 to
+14.92. The change was faster in 15 of 20 pairs. Median paired saving
+was 18.59 ms. The new launch median still exceeds 120 ms by 69.95 ms.
+The earlier bare-window comparison used another load and a clock that
+started inside the process. It cannot isolate a fixed 40 ms here.
+The work before drawing includes file watches, settings, the initial
+theme and text metrics. The reader already overlaps reading and Metal
+setup with AppKit. I kept the watch before the read so a replacement
+during launch still triggers another read.
+
+## Reproduction
+
+Run from blood in separate queue jobs. The window command writes
+build/measure/windows.txt and the per-process logs. Each launch goes
+through tools/proofs again. The early-menu control is confined to the
+measurement copy.
+
+```sh
+READER_PAINT=pictures ~/.local/bin/mac-slot run --project Simple-md-Blood --gb 4 --limit 180 -- python3 -B app/proof/measure.py
+READER_PAINT=windows ~/.local/bin/mac-slot run --project Simple-md-Blood --gb 4 --limit 295 -- tools/proofs "$PWD/build/measure" measure.py
+```
+
+## Verification
+
+I ran these checks through mac-slot with the default renderer. The
+release executable came from app/alone. APP below is its absolute path
+and PROJECT is the shared simple-md-blood project. TMPDIR pointed into
+this checkout's build folder. The window run used 4 GB at starting
+load 23.04, 14.86, 11.04. All 26 window proofs passed. All 120 file
+copies kept their expected bytes and metadata. Four shared atlas pages
+matched fresh renders. The policy and menu probes passed separately
+at load 17.68, 14.57, 11.13.
+
+```sh
+clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation -framework PDFKit -framework CoreGraphics app/proof/read_pdf.m -o build/read_pdf
+app/alone build app.main --release -o simplemd-blood
+tools/proofs "$APP"
+tools/proofs "$APP" open_policy.py commands.py
+python3 -B app/proof/real.py "$APP" "$PROJECT"
+python3 -B app/proof/atlases.py "$APP"
+```
+
+The first output proof lacked build/read_pdf. Compiling the existing
+helper fixed it. The app and paint passed check and lint. Session
+passed check, lint and 24 native release tests with a 150 second
+per-test timeout in pkg/session/alone. Four app tests passed.
+The UI check passed. UI lint reported 102 advisories in unchanged
+Blood definitions. No UI Blood definition changed.
+
+The combined paint, UI menu and Mac smoke selection passed 30 of 31.
+The offline shader test returned 72 because Command Line Tools could
+not find metal. With DEVELOPER_DIR set to the installed Xcode, its
+launcher reported a missing Metal Toolchain. The test then took its
+built-in early return. Offline shader compilation remains unverified.
+The embedded library check and native Metal smoke passed. The separate
+slab, layout, motion and accessibility selection passed 144 of 144.
+
+I reran the headless safety checks after the menu change, one queue
+job each with 5 GB. At load 12.95, 13.53, 11.27, seeds 17, 51, 227
+and 1229 verified 50,000 steps each in 111.69 seconds. At load 11.55,
+12.73, 11.46, all 1,000 kills recovered an allowed version across
+18,335 acknowledgements in 213.81 seconds. These are process kills.
+They do not test loss of power.
+
+```sh
+python3 -B app/proof/editor_measure.py mixed 50000
+python3 -B app/proof/editor_measure.py kills 1000
+```

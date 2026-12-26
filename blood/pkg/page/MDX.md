@@ -288,3 +288,175 @@ after the fixes. The app test workspace refused 15 session tests at the
 native service boundary. The session runner passed them. I built the
 missing read_pdf helper for the output proof and used a fresh destination
 after the exporter refused to overwrite an earlier HTML file.
+
+## Frames and site pages, December 26
+
+The index keeps a card's original Markdown leaves together. The renderer
+measures the leaves at column width and keeps their source offsets.
+Tabs, disclosures, lists and steps use source order to decide which
+frames continue across a block. Blank tag slices no longer decide
+the margins between visible blocks.
+
+[Docusaurus 3](https://docusaurus.io/docs/markdown-features#mdx-vs-commonmark)
+uses MDX for both extensions by default. It also lets a project choose
+CommonMark. Blood has no project setting for that choice. Only MDX
+recognizes [admonitions](https://docusaurus.io/docs/markdown-features/admonitions).
+Ordinary Markdown still shows the colons. A directive needs a matching
+closing line. Code fences keep the text as written.
+
+### Source and layout checks
+
+The three reported files are [a](examples/a.mdx), [b](examples/b.mdx)
+and [d](examples/d.mdx). [Geometry tests](mdx_geometry_tests.blood)
+check both 340 and 660 point columns with the test shaper. They cover
+the end of Tabs, the start of Steps, list indentation, card boundaries,
+code and table placement, visible text and the bounds of rows, marks
+and horizontal scrolling areas. A separate [card test](mdx_tests.blood)
+checks a list and the exact Mermaid input sent to the chart renderer.
+
+I used the release executable at 3bd0718. All 130 app, page and Markdown
+tests passed in one queued run at load 7.83, 8.23, 10.01. Check passed.
+Lint reported zero findings for Markdown and app. Page still has the
+existing advice on Theme.make. The session package uses that public name.
+At 5886954 I added coverage of step rails beside code and tables,
+local picture bounds and accessibility order. All 131 tests passed
+at load 24.10, 23.55, 16.67 with the same check and lint results.
+
+```sh
+app/alone check app
+for package in page markdown app; do app/alone lint "$package"; done
+app/alone test -k page. -k markdown. -k app. --engine native --release --timeout 120
+python3 -B app/proof/mdx_pages.py "$bin"
+python3 -B app/proof/mdx_output.py "$bin"
+python3 -B app/proof/hostile.py "$bin"
+```
+
+The last three ran once at starting load 6.78, 8.11, 10.02. The first
+checked HTML structure, PDF export and the accompanying plain text.
+It selected and deleted a closing tag and the next character, then
+checked the saved bytes with and without undo in Source, Live and split
+view. The suffix included a second tab, a non-ASCII letter and CRLF.
+The hostile inputs made no connection to the local listener.
+
+Earlier runs exposed an inline code box below its heading and a step
+line that crossed the gap above its frame. A paired HTML break in row
+65 left a closing tag on the JSX stack. I fixed all three. Two older
+tests assumed one piece per card and the first hit target was always
+a link. They now check how the pieces group and that the link and
+attribute disclosure both exist. The compiler also caught a borrowed
+vector mismatch and a moved tag name.
+
+### Reading 80 public pages
+
+I froze [the paths](mdx-sites.tsv) at 73e171a. I took the first 16
+paths by SHA-256 of the path under each of five documentation roots,
+with file sizes of 500 through 24,000 bytes. The first six per site
+were for development. All 80 downloaded files had distinct hashes.
+None of these repositories occurs in the earlier MDX manifests.
+
+Run `python3 -B pkg/markdown/mdx_fetch.py sites` in mac-slot. The
+zero-based row number and split give `build/mdx/site-SPLIT-N.mdx`.
+I used one HTML export and two first-screen renders per file on the
+final pass. I reran development during the work. The 50 held files
+ran once, at load 9.40, 8.55, 10.07. All 80 opened and exported with
+unchanged source bytes. None emitted a line diagnostic or active
+script, iframe, object, embed or button element.
+
+```sh
+"$bin" --headless-render "$file" "$html" --html
+"$bin" --headless-render "$file" "$light" --width 760 --height 1020 --theme light
+"$bin" --headless-render "$file" "$dark" --width 760 --height 1020 --theme dark
+```
+
+I inspected the first screen of all 80 in both themes on contact sheets.
+For the 30 development pages I checked the text
+of the public sites against the local output. I did not compare
+browser screenshots. I counted a screen if I could read its main
+text, examples and structure without an unresolved example, missing
+preview, missing picture or stray source. Folded imports, a text
+description of an icon and horizontal scrolling in code were acceptable.
+This is a judgment about the first screen only.
+
+| Site | Development | Held | Misses by row |
+| --- | ---: | ---: | --- |
+| [Nextra](https://nextra.site/docs/guide/image) | 5/6 | 4/10 | 5, 6, 8, 9, 11, 14, 15 need generated examples, API docs or server exports. |
+| [Starlight](https://starlight.astro.build/components/card-grids/) | 5/6 | 9/10 | 21 shows an icon name. 27 lacks the badge preview. |
+| [Fumadocs](https://fumadocs.dev/docs/ui/components/tabs) | 2/6 | 1/10 | 32, 34, 36, 37, 39 through 44 and 47 lack generated setup or category content. 45 lacks screenshots. 46 shows type source. |
+| [Ionic](https://ionicframework.com/docs/theming/css-variables) | 5/6 | 4/10 | 50, 54, 56 through 59 and 61 have unresolved demos, API lists or property panels. |
+| [LangSmith](https://docs.langchain.com/langsmith/agent-server) | 6/6 | 6/10 | 75 and 78 need imported content. 76 and 79 lack pictures. |
+
+I counted 23 of 30 development screens and 24 of 50 held screens,
+or 47 of 80 overall. Some imported examples depend on a build step,
+other files or remote pictures. The reader leaves them inert. It
+cannot reproduce the generated site from those files alone.
+
+### Edit cost on 5 MB of prose
+
+One run of `pkg/markdown/mdx_compare typing` per build alternated 200
+pairs after 20 warmups. At 857be7d, starting load 10.52, 11.89, 11.81,
+replacement and incremental parse took 8,708 ns p95 for Markdown and
+8,791 ns for MDX. At 3bd0718, load 6.78, 8.11, 10.02, those times
+were 8,708 and 8,625 ns.
+
+I also ran the fresh typing section of `app/proof/editor_measure.py`
+in a disposable copy of each revision. I used menu 51 and the script's
+5 MB prose file with each extension. Each run inserted 100 characters
+at each position. The cells below are medians of three p95 measurements
+in milliseconds. Work excludes the GPU wait. The last column includes
+it and gives the slowest p95 across all nine samples.
+
+| Build | File | Start | Middle | End | Slowest work | Slowest with GPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 857be7d | .md | 0.7001 | 0.5065 | 0.2611 | 0.7198 | 6.9189 |
+| 3bd0718 | .md | 0.6920 | 0.5073 | 0.2573 | 0.7150 | 6.9288 |
+| 857be7d | .mdx | 0.6977 | 0.4721 | 0.2478 | 0.7067 | 6.5479 |
+| 3bd0718 | .mdx | 0.7310 | 0.5201 | 0.2667 | 1.6899 | 7.8798 |
+
+Load at the first sample was 6.79, 8.18, 10.08 before and 10.75,
+9.54, 10.23 after. The worst Markdown work time fell, but the middle
+median rose by 0.0008 ms. The results do not establish zero overhead.
+Work stayed below 2 ms. The offscreen GPU time exceeded that budget
+on both builds. Neither test measures physical display time or
+bounds the cost of rebuilding the reading index on a large JSX page.
+
+### Pictures and limits
+
+I kept five 760 point headless renders from one pass at load 9.47,
+9.27, 10.16. [Tabs and Steps](examples/a-light.jpg) and
+[the dark version](examples/a-dark.jpg) use height 920.
+[Broken input](examples/b-light.jpg) uses 800.
+[Columns and fields](examples/d-light.jpg) and
+[the dark version](examples/d-dark.jpg) use 1,230.
+
+The grid preserves Markdown blocks, but interactive components nested
+inside a card still share its layout. They do not have all the controls
+of standalone panels. File trees use indentation and rules. Code-driven
+labels, custom icons and site-generated examples cannot be resolved
+in general. Long tab labels and narrow nested grids still need review.
+PDF and HTML expand panels, and diagrams print as source. Copy preserves
+MDX source. There is no rich-text clipboard writer in this build.
+Tests inspect accessibility nodes. I did not listen to VoiceOver.
+
+### Window and recovery checks
+
+All 26 default names in `tools/proofs "$bin"` passed across two runs.
+The first started at load 9.49, 8.62, 10.05. The output proof needed
+`build/read_pdf`. I compiled it with the command in
+[NUMBERS.md](NUMBERS.md). I stopped the first batch while the focus
+guard waited at long-table and released the slot. At load 18.59,
+22.49, 16.99 I resumed with output, long-table through writer.py and
+open_policy.py. Every name in that batch passed.
+
+One run of `python3 -B app/proof/editor_measure.py mixed 50000` with
+disposable seed substitutions verified 200,000 steps on seeds 83177,
+83183, 83189 and 83203. Load was 10.80, 9.63, 10.24. This harness
+uses three Markdown documents. It checks the source, native text
+client, selection and layout against a fresh parse.
+
+One run of `python3 -B app/proof/editor_measure.py kills 1000` with
+seed offsets 83323 and 84911 verified all 17,772 acknowledgements
+across 1,000 interruptions. Load was 14.53, 20.35, 16.64. I changed
+only the seeds in disposable copies of the two proof drivers.
+
+One run of `tools/proofs "$bin" start` passed at load 8.74, 11.86,
+15.86 after 1,600 seconds in the queue.
