@@ -1,5 +1,151 @@
 # Native diagram results
 
+## Shared routing trial, December 26
+
+**The replacement target remains open.** Blood drew 26 fewer examples
+than Pele. Seven of the Blood drawings had measured faults. The checker
+counted 43 shared path pairs and three small bends. Pele had 45 flagged
+drawings. The SVG checks are particularly uncertain for architecture and
+C4, where labels can sit outside the shapes they describe.
+
+I froze [150 public Markdown fences](trial.tsv) at `593a732`, before
+rendering them. I searched GitHub code by header and selected 15 distinct
+projects per family. I excluded repositories and hashes in the earlier
+public manifests and hashes of the 720 work examples. The manifest pins
+each revision, fence number and SHA-256. A dash means I did not collect
+the license. The split measures variety. It cannot establish popularity.
+
+I ran `bash trial.sh .run/native` once on `f2a7c6a` through mac-slot on
+an Apple M4 Pro at load 15.73, 18.28, 18.68. I used 2 GB and a 160-second
+limit. I did not inspect individual failures or retune the renderer on this
+split. Drawn means the probe or Pele returned a drawing. Clean means the
+geometry checks found no fault. This trial did not score semantic parity.
+
+| Family | Cases | Blood drawn | Blood clean | Pele drawn | Pele clean |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| architecture | 15 | 3 | 2 | 15 | 1 |
+| c4 | 15 | 2 | 2 | 15 | 4 |
+| class | 15 | 14 | 13 | 14 | 12 |
+| er | 15 | 15 | 13 | 13 | 13 |
+| flowchart | 15 | 14 | 12 | 15 | 14 |
+| git | 15 | 13 | 13 | 13 | 8 |
+| mindmap | 15 | 15 | 15 | 15 | 11 |
+| requirement | 15 | 12 | 12 | 14 | 13 |
+| sequence | 15 | 15 | 15 | 15 | 12 |
+| state | 15 | 14 | 13 | 14 | 10 |
+| total | 150 | 117 | 110 | 143 | 98 |
+
+### What the checker found before the fixes
+
+I built the six original examples with the probe and renderer at `b0e0616`.
+I passed each report to `geometry.native` in one Mac queue run at load
+6.43, 10.54, 11.56. The checker found faults in all six.
+
+| Example | Faults in the earlier picture |
+| --- | --- |
+| activation | Five unprotected headings, three wrong activation endpoints, one short note and one line through text |
+| ends | Six wrong activation endpoints |
+| bend | One small bend |
+| class | One line through text |
+| lanes | Four small bends and a shared path |
+| queue | One small bend. The separate Queue test also checks which way the edge leaves the box. |
+
+The checker reads the exported strokes, fills and text boxes or Pele SVG.
+For flowcharts, it compares containment with the members in Pele's parsed
+source when that model is available. It samples curves and estimates text
+bounds with Helvetica. It can miss differences in glyphs, clipping, shape
+outlines and stroke thickness. Sequence activation checks use Blood's
+message IDs. SVG inspection has less information about the target of an
+arrow and the ownership of labels. Some newer Pele families use shapes that
+the SVG extractor does not classify as nodes or edges. A clean result
+means no measured fault. It cannot establish that every source detail
+survived or that the reader will accept the image size.
+
+### Picture review
+
+I inspected the 42 pairs in [the gallery list](gallery.txt) in both themes.
+These are fixed-metric probe drawings with Blood on the left and Pele on
+the right. Pele places the counts closer to the correct relationship in
+class 205. Its sequence 165 takes less vertical space. Its colored branches
+are easier to follow in mind map 437, and its faces make the highs and lows
+easier to scan in journey 801. In Git 375 the two renderers differ on the
+labels and symbols for commit types. A clear line does not settle that issue.
+
+The six smaller comparisons show [parallel forks](pictures/fork.png),
+[repeat state loops](pictures/loops.png), [C4](pictures/context.png),
+[architecture](pictures/architecture.png), [radar](pictures/radar.png) and
+[treemap](pictures/treemap.png). Pele keeps the state path straight, keeps
+branches on their own rows, draws service icons, and gives a total for each
+treemap group. Blood labels the service type and lists the radar values.
+
+### Development and speed
+
+I ran the same checker on 720 work examples and 60 earlier public examples.
+The starting tree `095f65a` drew 770 and had 726 clean. Candidate `f2a7c6a`
+drew 771 and had 771 clean. Pele drew 773 and had 701 clean. No previously
+clean Blood example went missing or gained a measured fault. The dense
+class example now needs 5970 by 3670 points, beyond the reader's pixel
+budget. The comparison uses the probe and counts that example as drawn.
+
+I used the Mac queue on an Apple M4 Pro. The development pass used
+`python3 cases.py work real`, the release probe, `bun oracle.mjs` and
+`uv run --python 3.12 judge.py work real`. Baseline scoring started at
+load 6.43, 10.54, 11.56 and the final comparison at 21.50, 14.31, 12.01.
+The same judge passed all eight local examples on the candidate.
+
+At load 19.50, 14.22, 12.01 I ran `../../bloodw check`, `../../bloodw lint`,
+`../../bloodw test -k diagram.` and `geometry_tests.py`. All 58 Blood tests
+passed, one from cache. Check and lint were clean. I built the probe with
+`../../bloodw build probe.main --release -o .run/native`. The timings are
+medians of 31 warm calls with fixed text measurements on the flowcharts in
+`cases.py` and `stress.py`, including parsing. The chains took 0.071458 ms
+for 50 nodes and 0.789541 ms for 500. The 500-node cycle took 1.128959 ms.
+The 5000-node chain stopped at statement 4097 in 0.209750 ms.
+
+I ran `.run/native --fuzz .run/work-*.mmd .run/sheet-{treemap,radar}.mmd`
+once with seed 2519. It processed 300,000 inputs, accepted 93,424 and took
+at most 15.443 ms per input without a crash. The caps bound individual
+parts of the work. They do not prove a maximum time or memory cost.
+The app still measures Charter and renders on the picture workers.
+The palette proof covered eight themes and the unit test included
+mid-gray, white and translucent fills. Series colors and arbitrary text
+are outside that proof.
+
+### Still open
+
+The seven layered graph families share placement. Git, mind maps and
+block grids still supply their own positions. The solver checks the
+emitted paths and searches nearby lanes. It cannot certify every outline,
+every near-parallel curve or every marker. It does not guarantee a minimum
+crossing count, a 700-point fit or stability after edits that change text
+widths. The stability test changes a label without changing its width.
+
+The five new grammars cover subsets. Architecture needs mixed port axes
+and junctions. C4 needs more macros. Requirements need forward references.
+Radar needs named values and more options. Treemap needs deeper nesting.
+Journey still requires whole scores from one to five. The other eleven
+Pele families and ZenUML remain open. The current Pele package lists no
+ZenUML family.
+
+### App and failures
+
+At load 29.44, 16.50, 12.85 I ran `app/alone build app.main --release`,
+`python3 -B app/proof/themes.py` and `tools/proofs APP window viewer output run`.
+The output proof needed the missing PDF reader. I compiled
+`app/proof/read_pdf.m` with the command in `pkg/page/NUMBERS.md` and ran
+all four proofs again at 15.73, 18.28, 18.68. All four passed. These
+exercise the release binary. The comparison pictures use the probe.
+
+The first route test rejected a valid shared Git exit. The first fix
+also allowed unrelated lines sharing one point. The solver now requires
+the same port and direction for that exception. The first example script
+copied only the six original files and missed the two later fixtures.
+I copied all eight and reran the check. The gallery script needed
+`sh gallery.sh`. Pele rejected an unquoted type in a separate requirement
+example. Quoting it fixed the comparison. The eight-theme proof checks
+the page palette. The separate diagram tests use those eight backgrounds,
+text colors and node fills.
+
 ## Stroke checks on the work and repository files
 
 The new judge found the return line from "Show error message" through the box and text of "Order confirmed" in work flowchart 17. It also found two small bends. Pele had none of those faults there. At `05d8108`, flowchart 17 and states 265 and 266 all scored clean in Blood. On the 60 repository sources alone, Blood went from 45 clean to 51, against 54 for Pele.
