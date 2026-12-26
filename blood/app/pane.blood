@@ -197,6 +197,14 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     p.dirty = false
 }
 
+fn markdown_path(path: str) -> bool {
+    let lower = path.lower()
+    for ext in [".md",".mdx",".markdown",".mdown",".mkd"] {
+        if lower.ends_with(ext) { return true }
+    }
+    false
+}
+
 fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.Shaper } {
     if p.words.0 == "" { return }
     let x = std.f32.floor(std.num.max((p.w - 420.0) / 2.0, 24.0))
@@ -208,15 +216,19 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
     let w = p.stage.say("Open a file…", x, y + 62.0, 14.0, 500, page.solid(p.theme.link, 255), all, false)
     p.buttons.push(Press { at: box(x - 6.0, y + 44.0, w + 12.0, 28.0), act: .Panel })
     let at = y + 108.0
-    if recent.is_empty() { return }
+    let any = for r in recent { if markdown_path(r.path) { break true } } else { false }
+    if !any { return }
     let _ = p.stage.say("Recent", x, at, 12.0, 600, page.solid(p.theme.muted, 255), all, false)
     at += 28.0
+    let shown: u64 = 0
     for r in recent {
-        if at > p.h - 20.0 || p.buttons.len() > 8 { break }
+        if !markdown_path(r.path) { continue }
+        if at > p.h - 20.0 || shown==5 { break }
+        shown+=1
         let row = box(x - 8.0, at - 18.0, 436.0, 26.0)
         if row.holds(p.mouse.0, p.mouse.1) { p.stage.quad(plain(row, all, page.solid(p.theme.code_back, 255), 0, 6.0), false) }
         let n = p.stage.say(name_of(r.path), x, at, 14.0, 400, page.solid(p.theme.ink, 255), box(0.0, 0.0, x + 420.0, p.h), false)
-        let _ = p.stage.say(folder_of(r.path), x + n + 10.0, at, 12.0, 400, page.solid(p.theme.muted, 255), box(0.0, 0.0, x + 420.0, p.h), false)
+        let _ = p.stage.say(name_of(folder_of(r.path)), x + n + 10.0, at, 12.0, 400, page.solid(p.theme.muted, 255), box(0.0, 0.0, x + 420.0, p.h), false)
         p.buttons.push(Press { at: row, act: .Open { path: r.path.clone() } })
         at += 28.0
     }

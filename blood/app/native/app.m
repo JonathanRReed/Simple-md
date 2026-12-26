@@ -2,6 +2,7 @@
 // tabs, light and dark, and changes of files. Everything the user does arrives as an order in one list,
 // which the main loop empties. No document is read here.
 #import <AppKit/AppKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #include <stdatomic.h>
 #include <fcntl.h>
@@ -143,7 +144,15 @@ static NSDragOperation drag_in(id me, SEL what, id<NSDraggingInfo> info) {
 static BOOL drop(NSView *me, SEL what, id<NSDraggingInfo> info) {
     (void)what;
     NSArray<NSURL *> *urls = dropped(info);
-    for (NSURL *u in urls) add(2, 0, host_of(me.window), u.path);
+    for (NSURL *u in urls) {
+        if (u.hasDirectoryPath) {
+            add(8,1,host_of(me.window),nil);
+            continue;
+        }
+        NSString *ext = u.pathExtension;
+        if (ext.length && [[UTType typeWithFilenameExtension:ext] conformsToType:UTTypeImage]) continue;
+        add(8,0,host_of(me.window),u.path);
+    }
     return urls.count > 0;
 }
 

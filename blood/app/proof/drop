@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home"
+mkdir "$tmp/home" "$tmp/chapter.md"
+for name in a.md b.txt c.MDX d.markdown e.mkd f.mdown g.md; do
+    echo "recent = 0 0 $tmp/$name" >>"$tmp/home/state"
+    echo "plain text" >"$tmp/$name"
+done
+touch "$tmp/loose.png" "$tmp/source.zip"
+echo README >"$tmp/README"
+cat > "$tmp/steps" <<STEPS
+welcome a.md|c.MDX|d.markdown|e.mkd|f.mdown
+drop $tmp/loose.png
+state
+drop $tmp/chapter.md
+state
+drop $tmp/source.zip
+state
+drop $tmp/b.txt
+front-file b.txt
+drop $tmp/README
+front-file README
+drop $tmp/e.mkd
+front-file e.mkd
+state
+cmd q
+quit?
+STEPS
+"$1" --window-drive "$tmp/steps" >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit 1; }
+cat "$tmp/log"
+grep -Fq 'Drop individual files here instead of a folder.' "$tmp/log"
+grep -Fq 'Cannot open .zip files.' "$tmp/log"
+grep -Fq 'windows 3 file e.mkd' "$tmp/log"

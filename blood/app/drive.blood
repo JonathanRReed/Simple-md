@@ -199,6 +199,16 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let expected = p.editor.source.top
             return p.page.index.holding(anchor).i == p.page.index.holding(expected).i
         }
+        "welcome" => {
+            let rows = ""
+            for button in d.panes[k].buttons {
+                if button.act is .Open { path } {
+                    if rows!="" { rows.push("|") }
+                    rows.push(name_of(path))
+                }
+            }
+            return rows==rest
+        }
         "choices" => {
             let p: view Picker = d.panes[k].picker
             let names = ""

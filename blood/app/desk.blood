@@ -390,6 +390,17 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                     }
                 }
             }
+            8 => if d.pane_of(0,o.host) is .Some(k) {
+                if o.tag==1 { d.panes[k].tell("Drop individual files here instead of a folder.") }
+                else if path!="" {
+                    let name = name_of(path)
+                    let dot: u64 = 0
+                    for j in 0..name.len() { if name.byte(j)==46 { dot = j } }
+                    if dot==0 || markdown_path(name) || name.lower().ends_with(".txt") {
+                        d.open_file(path,o.host,jobs)
+                    } else { d.panes[k].tell("Cannot open ${name[dot..name.len()]} files.") }
+                }
+            }
             ORDER_COLORS => d.restyle(papers)
             ORDER_REOPEN => { if d.panes.is_empty() { let _ = d.open_window(0) } }
             ORDER_FILE => if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
