@@ -47,9 +47,9 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | OPEN-01 | partly | Files in This Folder lists visible Markdown siblings on request. The picker proof checks Finder order, mixed extensions, a hidden file and a subfolder. Large folders show the first 300 or no rows beyond 20,000 entries. |
 | TAB-42 | missing | No Zen command in menus. |
 | CFG-122 | partly | The window followed both app appearance changes. System switching needs a person. |
-| CFG-118 | missing | View zoom changes the full page. No separate reading size control. |
-| CFG-16 | missing | Theme.make uses Editorial only. |
-| READ-57 | partly | The View menu binds Command+= to zoom_step. No physical keyboard check. |
+| CFG-118 | works | typography clicks the reader toolbar, exercises 10 and 40 px, switches to fixed 16 px, restores 21 px and checks restart. |
+| CFG-16 | works | The page test checks the 16 px body, 24 px line, 980 px limit and reflow. GitHub style uses the system face. See pictures/themes for all four color pairs. |
+| READ-57 | works | The inactive window received Command+= and verified zoom 1.1 with reading size still 21 px. |
 | WATCH-01 | partly | ChangesOnDisk compares against the first version until Mark Seen. A page test covers two rewrites and reversion. A single highlight spans disjoint edits. Pure deletions have no new text to highlight. |
 | WATCH-03 | works | Mark Seen clears the baseline and visible span. The writer proof checks the flag after the menu action for Cmd-Shift-M. |
 | WATCH-06 | partly | Follow Tail anchors a reader at the end after a reload. Scrolling up cancels it. The writer proof checks the final size and distance to the bottom. |

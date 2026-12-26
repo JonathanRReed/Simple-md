@@ -82,7 +82,7 @@ fn Pane.draw_outline(mut p: Pane) needs { page.Shaper } {
     let muted = page.solid(p.theme.muted, 255)
     p.stage.quad(plain(all, all, page.solid(p.theme.code_back, 255), 0, 0.0), false)
     let field = box(x + 9.0, y + 7.0, width - 18.0, 27.0)
-    p.stage.quad(plain(field, all, page.solid(p.theme.back, 255), if p.outline.focus { link } else { 0 }, 5.0), false)
+    p.stage.quad(plain(field, all, page.solid(p.theme.back, 255), if p.outline.focus { link } else { muted }, 5.0), false)
     let q = p.outline.query.clone()
     let _ = p.stage.say(if q == "" { "Filter headings" } else { q.clone() }, x + 16.0, y + 25.0, 12.0, 400, if q == "" { muted } else { ink }, field, false)
     if p.outline.rows.is_empty() {
@@ -94,7 +94,7 @@ fn Pane.draw_outline(mut p: Pane) needs { page.Shaper } {
         let h: view markdown.Heading = p.outline.headings[k]
         let row = box(x + 6.0, top, width - 12.0, 26.0)
         let on = k == p.outline.active
-        if on || row.holds(p.mouse.0, p.mouse.1) { p.stage.quad(plain(row, all, page.solid(p.theme.link, if on { 27 } else { 13 }), 0, 5.0), false) }
+        if on || row.holds(p.mouse.0, p.mouse.1) { p.stage.quad(plain(row, all, page.solid(p.theme.select,255), 0, 5.0), false) }
         let _ = p.stage.say(h.title, x + 13.0 + h.level.saturating_sub(1).to_f32() * 10.0, top + 17.0, 13.0, if on { 600 } else { 400 }, if on { link } else { ink }, row, false)
         top += 26.0
     }

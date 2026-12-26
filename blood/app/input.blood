@@ -137,6 +137,8 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     }
     let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
     if ev.kind == 4 && d.panes[k].ready && d.panes[k].editor.client == 0 && y >= d.panes[k].h-FOOTER {
+        let tag = d.panes[k].size_button(x,y)
+        if tag != 0 && (ev.mods >> 16) & 3 == 0 { return d.command(papers,tag,host,jobs) }
         if d.panes[k].has_task_button(x,y) { d.pick(k,TASKS,papers) }
         return
     }
@@ -582,6 +584,20 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         CLEAR_RECENT => {
             d.office.settings.recent.clear()
             return d.list_recent()
+        }
+        EDITORIAL | GITHUB | SOLARIZED | CONTRAST => {
+            d.office.settings.family = (tag - EDITORIAL).to_u32()
+            return d.restyle(papers)
+        }
+        GITHUB_STYLE => {
+            d.office.settings.github = !d.office.settings.github
+            return d.restyle(papers)
+        }
+        BIG_TEXT | SMALL_TEXT => {
+            if d.office.settings.github { return }
+            let size = d.office.settings.reading_size
+            d.office.settings.reading_size = std.num.clamp(if tag == BIG_TEXT { size+2 } else { size-2 },10,40)
+            return d.restyle(papers)
         }
         SYSTEM | LIGHT | DARK => {
             d.office.settings.theme = (tag - SYSTEM).to_u32()

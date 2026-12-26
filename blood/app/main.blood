@@ -10,6 +10,9 @@ priv fn render_job(args: [str]) -> Option<RenderJob> {
         let a: str = args[i]
         let next = if i + 1 < args.len() { args[i + 1].clone() } else { "" }
         i += 2
+        if a == "--colors" { job.family = std.num.min(std.num.parse_u64(next) ?? 0,3).to_u32(); continue }
+        if a == "--reading-size" { job.size = std.num.clamp(std.num.parse_u64(next) ?? 19,10,40).to_u32(); continue }
+        if a == "--github-style" { job.github = true; i -= 1; continue }
         if a == "--previous" { job.previous = next; continue }
         if a == "--palette" { job.picker = PALETTE; job.query = next; continue }
         if a == "--quick" { job.picker = QUICK; job.query = next; continue }

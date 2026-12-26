@@ -116,6 +116,10 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
         }
         "menu" => d.command(papers, n.to_i32(), host, jobs)
+        "typography" => {
+            let t: view page.Theme = d.panes[k].page.theme
+            return t.reading_size.to_f64() == n && std.f32.abs(t.zoom - m.to_f32()) < 0.001
+        }
         "linked" => {
             let p: view Pane = d.panes[k]
             if !p.editor.split || p.editor.source.top == 0 { return false }

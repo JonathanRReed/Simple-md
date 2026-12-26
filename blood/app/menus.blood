@@ -24,6 +24,13 @@ pub const ACTUAL: i32 = 22
 pub const SYSTEM: i32 = 23
 pub const LIGHT: i32 = 24
 pub const DARK: i32 = 25
+pub const SMALL_TEXT: i32 = 8
+pub const BIG_TEXT: i32 = 9
+pub const EDITORIAL: i32 = 26
+pub const GITHUB: i32 = 27
+pub const SOLARIZED: i32 = 28
+pub const CONTRAST: i32 = 29
+pub const GITHUB_STYLE: i32 = 48
 pub const BACK: i32 = 30
 pub const FORWARD: i32 = 31
 pub const OUTLINE: i32 = 34
@@ -184,6 +191,15 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(SMALLER, "Zoom Out", "-", CMD)
     book.item(ACTUAL, "Actual Size", "0", CMD)
     book.item(0, "", "", 0)
+    book.item(SMALL_TEXT, "Decrease Reading Size", "", 0)
+    book.item(BIG_TEXT, "Increase Reading Size", "", 0)
+    book.item(GITHUB_STYLE, "GitHub Style", "", 0)
+    book.item(0, "", "", 0)
+    book.item(EDITORIAL, "Editorial Colors", "", 0)
+    book.item(GITHUB, "GitHub Colors", "", 0)
+    book.item(SOLARIZED, "Solarized Colors", "", 0)
+    book.item(CONTRAST, "High Contrast Colors", "", 0)
+    book.item(0, "", "", 0)
     book.item(SYSTEM, "Match System", "", 0)
     book.item(LIGHT, "Light", "", 0)
     book.item(DARK, "Dark", "", 0)
@@ -220,6 +236,9 @@ pub struct MenuState {
     pub found: bool = false
     pub back: bool = false
     pub forward: bool = false
+    family: u32 = 0
+    github: bool = false
+    size: u32 = 19
     pub theme: u32 = 9
 }
 
@@ -237,5 +256,9 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     for tag in [SECTION, TASKS, PDF, HTML, PRINT] { Mac.state(tag, if now.reader { 1 } else { 0 }, 0) }
     Mac.state(BACK, if now.back { 1 } else { 0 }, 0)
     Mac.state(FORWARD, if now.forward { 1 } else { 0 }, 0)
+    Mac.state(GITHUB_STYLE,1,if now.github { 1 } else { 0 })
+    Mac.state(SMALL_TEXT,if !now.github && now.size > 10 { 1 } else { 0 },0)
+    Mac.state(BIG_TEXT,if !now.github && now.size < 40 { 1 } else { 0 },0)
+    for k in 0..4u32 { Mac.state(EDITORIAL + k.to_i32(),1,if k == now.family { 1 } else { 0 }) }
     for k in 0..3u32 { Mac.state(SYSTEM + k.to_i32(), 1, if k == now.theme { 1 } else { 0 }) }
 }

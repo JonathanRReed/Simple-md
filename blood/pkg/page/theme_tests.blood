@@ -1,0 +1,26 @@
+namespace page
+
+test "GitHub style fixes body metrics and changing colors replaces old blocks" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "Words with a [link](https://example.org/)\n"
+        let doc = text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let t = Theme.styled(false,1.0,Appearance { family: 1, github: true, reading_size: 38 })
+        assert t.size == 16.0 && t.line == 24.0 && t.measure == 980.0
+        let read = read_document(tree,doc.text(),t.measures(1200.0))
+        let p = Page.open(move read,move t,"/",1200.0,600.0,1.0)
+        defer p.forget_all()
+        assert p.settle(tree,doc.text())
+        assert p.room.width == 980.0
+        let before = p.made
+        p.change(tree,doc.text(),Theme.styled(false,1.0,Appearance { family: 2, github: true, reading_size: 38 }),1200.0,600.0)
+        assert p.settle(tree,doc.text())
+        assert p.made > before && p.theme.back == 0xfdf6e3
+        p.change(tree,doc.text(),Theme.styled(false,1.0,Appearance { family: 2, github: false, reading_size: 38 }),1200.0,600.0)
+        assert p.theme.size == 38.0
+    }
+}

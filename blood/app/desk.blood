@@ -53,7 +53,7 @@ pub fn new_desk(settings: Settings, headless: bool) -> Desk needs { Mac } {
     Desk { panes: [], office: Office { settings: settings.clone(), dark, next: 1, menu: MenuState {}, asked: (0, "", "", 0.0, 0.0), headless, copied: "", quitting: false } }
 }
 
-fn Desk.theme(d: Desk) -> page.Theme needs { page.Shaper } { page.Theme.make(d.office.dark, d.office.settings.zoom) }
+fn Desk.theme(d: Desk) -> page.Theme needs { page.Shaper } { page.Theme.styled(d.office.dark, d.office.settings.zoom, page.Appearance { family: d.office.settings.family, github: d.office.settings.github, reading_size: d.office.settings.reading_size }) }
 
 /// Opens a window, beside the tabs of another one if `beside` isn't 0. It gives its number.
 pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, Mac, page.Shaper } {
@@ -442,13 +442,13 @@ fn Desk.update_menus(mut d: Desk) needs { Mac } {
 }
 
 fn Desk.state(d: Desk) -> MenuState needs { Mac } {
-    let out = MenuState { theme: d.office.settings.theme, closed: !d.office.closed.is_empty() }
+    let out = MenuState { theme: d.office.settings.theme, family: d.office.settings.family, github: d.office.settings.github, size: d.office.settings.reading_size, closed: !d.office.closed.is_empty() }
     let k = d.pane_of(0, Mac.key()) ?? { return out }
     d.menu_for(k)
 }
 
 fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
-    let out = MenuState { theme: d.office.settings.theme, closed: !d.office.closed.is_empty() }
+    let out = MenuState { theme: d.office.settings.theme, family: d.office.settings.family, github: d.office.settings.github, size: d.office.settings.reading_size, closed: !d.office.closed.is_empty() }
     out.back = !d.panes[k].back.is_empty()
     out.forward = !d.panes[k].ahead.is_empty()
     if d.panes[k].ready {

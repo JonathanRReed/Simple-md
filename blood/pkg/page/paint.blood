@@ -163,13 +163,13 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
     let size = p.block_len(b)
     if p.changed is .Some(span) {
         if span.1 > b.place && span.0 < b.place + size {
-            p.paint_range(b, y, clips, shifts, span.0, span.1, solid(p.theme.link, 45), false, mut out)
+            p.paint_range(b, y, clips, shifts, span.0, span.1, solid(p.theme.select, OPAQUE), false, mut out)
         }
     }
     for k in p.matches_in(b.place, b.place + size) {
         let m = p.matches[k]
         let now = k == p.match_now
-        p.paint_range(b, y, clips, shifts, m.from, m.to, if now { 0xff960073 } else { 0xffd5004d }, false, mut out)
+        p.paint_range(b, y, clips, shifts, m.from, m.to, solid(if now { mix(0xff9600,p.theme.back,12) } else { mix(0xffd500,p.theme.back,8) },OPAQUE), false, mut out)
     }
     if p.picked is .Some(range) {
         let (from, to) = if range.0 < range.1 { range } else { (range.1, range.0) }

@@ -103,7 +103,7 @@ priv fn source_runs(tree: markdown.Tree, c: text.Content, t: Theme, span: text.S
             if rules is .Some(scanner) {
                 let data = std.bytes.Bytes.new()
                 c.read(span.from,span.to) { part => data.push_bytes(part) }
-                let colors = if t.dark { code.dark() } else { code.light() }
+                let colors = t.syntax()
                 let looks = color_code(c,data,lang,leaf,span.from,scanner,colors)
                 runs.clear()
                 for look in looks {

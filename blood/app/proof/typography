@@ -1,0 +1,42 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/settings"
+printf 'Reading size\n' >"$tmp/note.md"
+{
+cat <<STEPS
+open $tmp/note.md
+size 800 600
+typography 19 1
+to 653 585
+click
+typography 21 1
+cmd =
+typography 21 1.1
+menu 22
+cmd P
+type GitHub Style
+choices GitHub Style
+key 13 0
+typography 16 1
+menu 8
+typography 16 1
+menu 48
+typography 21 1
+STEPS
+for i in $(seq 1 12); do echo 'menu 9'; done
+echo 'typography 40 1'
+for i in $(seq 1 17); do echo 'menu 8'; done
+cat <<STEPS
+typography 10 1
+menu 28
+cmd q
+quit?
+STEPS
+} >"$tmp/steps"
+perl -e 'alarm 10; exec @ARGV' "$1" --window-drive "$tmp/steps"
+grep -q 'palette = 2' "$tmp/settings/config"
+grep -q 'reading_size = 10' "$tmp/settings/config"
+printf 'open %s/note.md\ntypography 10 1\ncmd q\nquit?\n' "$tmp" >"$tmp/steps"
+perl -e 'alarm 5; exec @ARGV' "$1" --window-drive "$tmp/steps"

@@ -7,6 +7,9 @@ pub struct RenderJob {
     pub width: f32 = 900.0
     pub height: f32 = 1200.0
     pub scroll: f64 = 0.0
+    family: u32 = 0
+    github: bool = false
+    size: u32 = 19
     pub zoom: f32 = 1.0
     pub dark: bool = false
     pub caret: Option<u64> = .None
@@ -45,7 +48,7 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
     let tree = markdown.parse(doc.text().bytes(0, doc.text().len()), markdown.Options.github())
     defer tree.close()
     let t1 = std.sys.Clock.now()
-    let theme = page.Theme.make(job.dark, job.zoom)
+    let theme = page.Theme.styled(job.dark,job.zoom,page.Appearance { family: job.family, github: job.github, reading_size: job.size })
     let width = if job.side { job.width*0.5 } else { job.width }
     let read = page.read_document(tree, doc.text(), theme.measures(width - theme.side * 2.0))
     let t2 = std.sys.Clock.now()

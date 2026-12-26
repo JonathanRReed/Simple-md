@@ -150,7 +150,9 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     }
     let above = if around.before is .None { 0.0 } else if same { 0.0 } else { margin_above(me, em) }
     if adds && me.leaf.kind == markdown.HEADING && me.frames.is_empty() { above = std.num.max(above - t.size * 0.9, 0.0) }
-    y += if adds { waiting + above } else { std.num.max(waiting, above) }
+    if t.github && !same && around.before is .Some(_) && me.frames.is_empty() {
+        y += if me.leaf.kind == markdown.HEADING { 24.0 } else { 16.0 }
+    } else { y += if adds { waiting + above } else { std.num.max(waiting, above) } }
     for i in 0..reaches.len() { if i >= shared && !is_alert(me.frames[i]) { reaches[i].from = y } }
 
     out.top = y
@@ -203,13 +205,13 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
 priv fn first_base(out: Laid, style: Style) -> f32 needs { Shaper } {
     let y = out.top
     for r in out.rows { return r.base }
-    let (up, _) = strut(style, Shaper.font(READING, style.size, 400, 0))
+    let (up, _) = strut(style, face_of(style, 0))
     y + up
 }
 
 priv fn alert_title(mut out: Laid, value: u32, x: f32, y: f32, em: f32, t: Theme) -> f32 needs { Shaper } {
     let color = solid(mix(t.ink, alert_color(value, t), 35), OPAQUE)
-    let style = Style { size: em, line: em * 1.68, weight: 600, ink: color, bits: 0, tabular: false, track: 0.0, face: 0 }
+    let style = Style { size: em, line: em * if t.github { 1.5 } else { 1.68 }, weight: 600, ink: color, bits: 0, tabular: false, track: 0.0, face: if t.github { 1 } else { 0 } }
     let (up, _) = strut(style, face_of(style, 0))
     out.icons.push(Icon { name: value, x, y: y + (style.line - 16.0) / 2.0, size: 16.0, rgba: color })
     let _ = put_label(mut out, alert_name(value), style, x + 22.0, y + up, 0, false)

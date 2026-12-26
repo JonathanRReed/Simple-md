@@ -1,8 +1,10 @@
-/// Sizes, distances and colors: the old app's Editorial Light and Dark. The numbers are those of its
-/// style.css, where `em` is the size of the text around.
+/// The reader uses the sizes and colors of the old app.
 namespace page
 
 pub struct Theme {
+    pub family: u32 = 0
+    pub github: bool = false
+    pub reading_size: u32 = 19
     pub dark: bool
     pub zoom: f32
     /// 0xRRGGBB.
@@ -49,32 +51,41 @@ pub fn zoom_step(zoom: f32, up: bool) -> f32 {
 }
 
 pub fn Theme.make(dark: bool, zoom: f32) -> Theme needs { Shaper } {
-    let size: f32 = 19.0 * zoom
+    Theme.styled(dark,zoom,Appearance {})
+}
+
+fn Theme.syntax(t: Theme) -> code.Theme {
+    code.Theme { foreground: t.ink, keyword: t.keyword, string: t.string_ink, number: t.number, comment: t.comment, name: t.name, parameter: t.type_ink, link: t.link }
+}
+
+@derive(Copy)
+pub struct Appearance {
+    pub family: u32 = 0
+    pub github: bool = false
+    pub reading_size: u32 = 19
+}
+
+pub fn Theme.styled(dark: bool, zoom: f32, a: Appearance) -> Theme needs { Shaper } {
+    let (family,github,reading_size) = (a.family,a.github,a.reading_size)
+    let px = if github { 16u32 } else { std.num.clamp(reading_size,10,40) }
+    let size = px.to_f32() * zoom
     let code_size: f32 = 14.0 * zoom
-    let colors = if dark { editorial_dark() } else { editorial_light() }
+    let colors = palette(family,dark)
     let zero = Shaper.font(READING, size, 400, 0).zero
     let code_zero = Shaper.font("mono", code_size, 400, CODE_FONT).zero
     Theme {
-        dark, zoom
-        size, line: size * 1.68
+        dark, zoom, github, family, reading_size: px
+        size, line: size * if github { 1.5 } else { 1.68 }
         code_size, code_line: code_size * 1.55
-        measure: zero * 58.0
+        measure: if github { 980.0 } else { zero * 58.0 }
         code_measure: code_zero * 100.0
         top: 16.0, bottom: 96.0, side: 24.0
         ..colors
     }
 }
 
-priv fn plain_theme() -> Theme {
+fn plain_theme() -> Theme {
     Theme { dark: false, zoom: 1.0, back: 0, ink: 0, muted: 0, link: 0, rule: 0, code_back: 0, table_back: 0, select: 0, keyword: 0, string_ink: 0, number: 0, comment: 0, name: 0, type_ink: 0, size: 19.0, line: 32.0, code_size: 14.0, code_line: 21.7, measure: 600.0, code_measure: 800.0, top: 16.0, bottom: 96.0, side: 24.0 }
-}
-
-priv fn editorial_light() -> Theme {
-    Theme { back: 0xf9f6f0, ink: 0x1d1b18, muted: 0x57524a, link: 0x26557d, rule: 0xd8d0c3, code_back: 0xf2ede4, table_back: 0xebe5da, select: 0xc9d9ec, keyword: 0x992638, string_ink: 0x265d3b, number: 0x225a8c, comment: 0x5e5a50, name: 0x66439e, type_ink: 0x874717, ..plain_theme() }
-}
-
-priv fn editorial_dark() -> Theme {
-    Theme { back: 0x181614, ink: 0xede7dc, muted: 0xb5ac9c, link: 0x82b4da, rule: 0x4a443c, code_back: 0x201d1a, table_back: 0x272420, select: 0x33465a, keyword: 0xf2968b, string_ink: 0xa9cc8e, number: 0x8ec0ea, comment: 0xa8a095, name: 0xcfaef0, type_ink: 0xe5be82, ..plain_theme() }
 }
 
 /// `part` of 100 of color `a` in color `b`: `color-mix(in srgb, a part%, b)`.
@@ -106,4 +117,17 @@ pub fn heading_size(level: u32) -> HeadingSize {
         5 => HeadingSize { size: 0.83, line: 1.68 }
         _ => HeadingSize { size: 0.67, line: 1.68 }
     }
+}
+
+fn Theme.heading(t: Theme, level: u32) -> HeadingSize {
+    if !t.github { return heading_size(level) }
+    let size: f32 = match level {
+        1 => 2.0
+        2 => 1.5
+        3 => 1.25
+        4 => 1.0
+        5 => 0.875
+        _ => 0.85
+    }
+    HeadingSize { size, line: 1.25 }
 }

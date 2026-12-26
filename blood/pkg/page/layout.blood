@@ -181,9 +181,9 @@ pub fn plain_mark(x: f32, y: f32, w: f32, h: f32, fill: u32) -> Mark {
 
 priv fn text_style(t: Theme, em: f32, me: Side) -> Style {
     let bits: u32 = 0
-    for f in me.frames { if f.kind == markdown.QUOTE && f.value == 0 { bits |= ITALIC } }
+    for f in me.frames { if !t.github && f.kind == markdown.QUOTE && f.value == 0 { bits |= ITALIC } }
     let noted = em < t.size
-    Style { size: em, line: em * 1.68, weight: 400, ink: solid(if noted { t.muted } else { t.ink }, OPAQUE), bits, face: 0, tabular: false, track: 0.0 }
+    Style { size: em, line: em * if t.github { 1.5 } else { 1.68 }, weight: 400, ink: solid(if noted { t.muted } else { t.ink }, OPAQUE), bits, face: if t.github { 1 } else { 0 }, tabular: false, track: 0.0 }
 }
 
 priv fn face_of(s: Style, bits: u32) -> Font needs { Shaper } {
@@ -342,7 +342,7 @@ priv fn dress_row(mut out: Laid, r: Row, s: Style, t: Theme) needs { Shaper } {
             let a = r.x + spans[k]
             let b = r.x + spans[k + 1]
             k += 2
-            if bits & MARKED != 0 { out.marks.push(area_mark(plain_mark(a - 1.0, r.base - s.size * 0.92, b - a + 2.0, s.size * 1.22, 0xffd50060), r.area)) }
+            if bits & MARKED != 0 { out.marks.push(area_mark(plain_mark(a - 1.0, r.base - s.size * 0.92, b - a + 2.0, s.size * 1.22, solid(mix(0xffd500,t.back,8),OPAQUE)), r.area)) }
             if boxed {
                 let small = bits & KBD != 0
                 let size = code_size_in(s, t) * if small { 6.0 / 7.0 } else { 1.0 }

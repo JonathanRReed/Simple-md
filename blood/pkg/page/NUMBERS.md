@@ -144,3 +144,16 @@ The proof never opens a print dialog. A person needs to check Cmd-P,
 paper choice and physical margins. Long exports block the main thread.
 Diagrams print as source. The native code has 658 lines in app.m and
 256 in paper.inc. The PDF reader is a separate test program.
+
+## Reader themes
+
+From blood under mac-slot, run `python3 -B app/proof/themes.py`,
+`python3 -B app/proof/theme_pictures.py "$bin"` and
+`tools/when-free app/proof/typography "$bin"`. One pass at load
+7.16, 7.02, 7.67 checked all eight palettes. The lowest text contrast
+was 4.511 to 1 in Solarized Light. The program checks the generated
+reader colors against page, code, table, selection, button, alert and
+search fills. It checks control ink at 3 to 1. It excludes decorative
+rules, OS controls, diagrams, user pictures and composited screen pixels.
+The old reader appears on the left of each pair. I checked both appearances
+and added GitHub heading rules, table borders and alternating row fills.
