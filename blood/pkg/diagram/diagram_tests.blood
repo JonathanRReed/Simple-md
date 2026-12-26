@@ -306,3 +306,11 @@ test "diagram.mind map retains repeated topics and literal emphasis" {
     assert(d.scene.nodes[3].lines[0]=="**Review**" && d.scene.nodes[4].lines[0]=="**Review**")
     assert(d.scene.edges[1].from.index()==1)
 }
+
+test "diagram.state label uses the measured line" {
+    let st = mermaid.Style.light()
+    st.font_pt = 16.0
+    let d = render("stateDiagram-v2\nA: The state with a note\nA: second line",st,mermaid.HeadlessMeasure {})
+    assert(d.error.is_empty() && d.scene.labels.len()==2)
+    assert(d.scene.labels[0].font.weight==400)
+}
