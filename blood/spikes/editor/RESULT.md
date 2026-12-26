@@ -17,6 +17,29 @@ and long commits. Add accessibility and spelling separately. The 49 lines in
 `native/input.m` drive the existing client and read peak memory for this test.
 They do not implement those production services.
 
+## Input and correctness
+
+The in-process test attaches the real `UiMetalView` to a headless shell.
+It calls `insertText:replacementRange:`, `setMarkedText:selectedRange:replacementRange:`
+and `unmarkText`. Each call goes through the host queue, `Window.event_input`,
+`Scene.input_with` and the editor's `on_input`. The replacement range is
+`NSNotFound`. Arrows, Backspace and undo are local scene events.
+
+The LF and CRLF runs passed. Each of 🦦, 👨‍👩‍👧‍👦 and 🇯🇵 moved as one grapheme,
+deleted in one Backspace and returned with one undo. A second undo removed
+the insert and redo restored it. The acute mark cancelled without a write,
+then committed as é on a second attempt. The Japanese updates were に, にほ,
+にほん and 日本 before the final 日本 commit. The test checked the whole
+document after each provisional update and each committed change. It queried
+`firstRectForCharacterRange:actualRange:` after each mark and compared it to
+the rectangle used for the painted caret, in view points. No window was shown.
+
+The VM refused the random edit test at its 64 MiB byte cap. All three tests
+passed with the native engine. Across eight seeds the property test made
+4,000 UTF-8 splices, checked bytes and line starts against a plain string
+after each edit, undid every edit and redid all of them. Focused tests check
+word movement, Shift selection, CRLF deletion and redo invalidation.
+
 ## Reproduce
 
 From the repository root run
@@ -25,7 +48,7 @@ From the repository root run
 cd blood/spikes/editor
 ../../bloodw check
 ../../bloodw lint
-~/.local/bin/mac-slot run --project Simple-md-Blood --gb 2 --limit 180 -- bash run.sh
+~/.local/bin/mac-slot run --project Simple-md-Blood --gb 2 --limit 135 -- bash run.sh
 ```
 
 The lock pins Blood packages at f3fc22cb0. The script builds with
@@ -42,8 +65,9 @@ window creation and indexing. Process launch and file generation are excluded.
 Each typing sample starts at a committed "x" and ends after
 `Scene.step_host_with` returns an encoded frame. The second timer includes
 `present_offscreen` and, for the custom editor, publishing the IME cursor.
-Neither measures physical keyboard latency, display scanout or a GPU completion
-fence. The runner checks the host submission token and logs unchanged tokens.
+The offscreen Metal path waits for a command buffer. Its fence query returns
+zero for completed work, so an unchanged token does not prove a dropped frame.
+Neither timer includes physical keyboard latency or display scanout.
 Peak memory is process peak RSS before window close, measured by `getrusage`.
 
 Stock routes each commit by hand through `Scene.edit_document`. Its selection
@@ -53,8 +77,17 @@ through `Scene.input_with`, `v.on_input`, the piece table and a fresh layout.
 It checks that every typed character advances the caret and keeps it in view.
 Each position gets 100 consecutive insertions. Repositioning happens outside
 the samples. Wheel runs use 10 steps down and 10 up, 24 points for stock and
-one 25-point row for custom. Stock stops a position after 1.8 seconds and at
-least five edits. The process timeout is 12 seconds per file.
+one 25-point row for custom. Above 10 KB the stock script stops that size
+after 1.8 seconds at a position and at least five edits. It ends scrolling
+early if the first frame and scroll take over two seconds. The process timeout
+is 12 seconds per file.
+
+The first queued attempt used the same command with a 180-second limit at
+commit 31391c1. It stopped on stock 5 MB at a 2.4 GB job footprint against
+the 2 GB limit. That is the queue's group measurement, not peak process RSS.
+The retry skips Metal submission for stock 5 MB only. Its timings still
+include host measurement, layout and GPU encoding. We cannot claim that a
+stock 5 MB file reached the display.
 
 ## Desktop behavior and missing work
 
