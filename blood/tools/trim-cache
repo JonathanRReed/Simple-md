@@ -1,0 +1,17 @@
+#!/bin/sh
+# Deletes this project's build stores (they can be rebuilt) for finished checkouts.
+# usage: trim-cache [--dry-run] CHECKOUT...   CHECKOUT is a folder name such as t3-1234. Stores whose folder is gone go too.
+ws="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}/cache/blood/v1/ws"
+dry=; [ "$1" = "--dry-run" ] && { dry=1; shift; }
+cd "$ws" || exit 1
+for d in *; do
+  [ -f "$d/origin" ] || continue
+  path=$(grep -aoE '/[A-Za-z0-9_./ -]+' "$d/origin" | head -1)
+  [ -n "$path" ] || continue
+  why=
+  [ -e "$path" ] || why="folder is gone"
+  for w in "$@"; do case "$path/" in */"$w"/*) why="finished: $w";; esac; done
+  [ -n "$why" ] || continue
+  echo "$(du -sm "$d" | cut -f1) MB  $path  ($why)"
+  [ -n "$dry" ] || rm -rf "./$d"
+done
