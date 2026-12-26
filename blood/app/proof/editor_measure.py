@@ -87,6 +87,10 @@ void sm_compose(uint64_t host) {
     if mix:
         subprocess.run([sys.executable,app/"proof"/("mixed.py" if sys.argv[1]=="mixed" else "mixed_kills.py"),exe,*sys.argv[2:]],check=True)
         sys.exit(0)
+    if len(sys.argv)>1 and sys.argv[1] == "paint":
+        import paint
+        paint.typing(root,stage,exe)
+        sys.exit(0)
     if len(sys.argv)>1 and sys.argv[1] == "many":
         subprocess.run([sys.executable,app/"proof/many.py",exe,"measure"],check=True)
         sys.exit(0)

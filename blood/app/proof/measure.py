@@ -78,7 +78,7 @@ with candidate(mirror) as stage:
             # callback explicitly in this copy, never in the executable.
             patch("app/main.blood","let args = std.os.args()", """let args = std.os.args()
         let probe = [0u8; 4]
-        paint_rows(mut probe,4,1,0,[paint.Item { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }],[])""")
+        paint_rows(mut probe,4,1,0,[paint.Item { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }],[],1)""")
             subprocess.run([root/"tools/target-objects","--instrument"],cwd=stage,check=True)
             raise SystemExit(0)
     exe = stage/"probe"
