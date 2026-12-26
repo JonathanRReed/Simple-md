@@ -10,6 +10,15 @@ fn Pane.copy_reader(mut p: Pane,mut o: Office,tree: markdown.Tree,now: text.Cont
     let source=if whole { source_string(now,0,tree.len) } else { p.page.source(tree,now,range.0,range.1) }
     if tag==COPY_SOURCE { p.put_away(mut o,source); return }
     let plain=source.clone()
+    // Never introduce hidden HTML into ordinary Copy. The explicit source
+    // command above still preserves every byte for authors.
+    if tag==COPY && !tree.options.mdx && source.contains("<") {
+        let raw=false
+        tree.tokens(range.0,std.num.min(range.1,tree.len)) { t =>
+            if t.kind==markdown.HTML || t.kind==markdown.RAW { raw=true }
+        }
+        if raw { plain=p.page.plain(tree,now,range.0,range.1) }
+    }
     // A word picked inside a styled run copies the word itself. The explicit
     // Markdown command also includes any surrounding matched delimiters.
     if tag==COPY && !tree.options.mdx && range.1<=now.len() && range.1-range.0<1024 {
@@ -24,7 +33,7 @@ fn Pane.copy_reader(mut p: Pane,mut o: Office,tree: markdown.Tree,now: text.Cont
 
 fn fragment(source: str,options: markdown.Options,folder: str) -> str needs { Mac,page.Shaper } {
     if source.len()>8388608 { return "" }
-    let doc=text.Document.open(std.bytes.of_str(source),text.Options {}) catch { _ => return "" }
+    let doc=match try text.Document.open(std.bytes.of_str(source),text.Options {}) { .Ok(d) => move d, .Err(_) => return "" }
     defer doc.close()
     let tree=markdown.parse(source,options)
     defer tree.close()

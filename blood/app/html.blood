@@ -133,7 +133,13 @@ fn article_html(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
                     out.push("</h$level>")
                 }
                 .Code { first, last, .. } => {
-                    if first { out.push("<pre><code>") }
+                    if first {
+                        // Announce short snippets as a single line across syntax spans.
+                        let label=if last && piece.to-piece.from<=256 && !copy {
+                            " aria-label=\"${escaped(l.shown.plain(piece.from,piece.to))}\""
+                        } else { "" }
+                        out.push("<pre><code$label>")
+                    }
                     inline_html(mut out,l,piece.from,piece.to)
                     if last { out.push("</code></pre>") }
                 }

@@ -409,7 +409,7 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
     let out = Shown.new()
     let open = facts.flipped.contains(from)
     if src.starts_with("export default function ") {
-        let title=if info.values.get_view("description") is .Some(value) { value.to_owned() } else { "Generated content".clone() }
+        let title=if info.values.get_view("description") is .Some(value) { value.to_owned() } else { "Generated content" }
         out.add("$title  ·  Preview unavailable",from,0,Look { to:0,bits:MUTED })
     } else { out.add("Imports and exports",from,0,Look { to:0,bits:MUTED }) }
     out.pieces.push(Piece { part:.Summary { fold:from,open },from:0,to:out.here() })
