@@ -17,6 +17,7 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
     let curves: Vec<Item> = []
     let seen: Set<str> = Set.new()
     let limit: f64 = 0.0
+    let ticks: u64 = 5
     let largest: f64 = 0.0
     let title = ""
     let title_at = a.rows[0].at
@@ -51,6 +52,11 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
             if series.values.len()!=axes.len() { problem(mut d,row.at.line,"missing radar value")
                 return }
             curves.push(move series)
+        } else if s=="showLegend true" || s=="graticule circle" { continue }
+        else if s.starts_with("ticks ") {
+            ticks = std.num.parse_u64(after(s," ")) ?? 0
+            if ticks<1 || ticks>20 { problem(mut d,row.at.line,"expected 1 to 20 rings")
+                return }
         } else if s.starts_with("max ") && limit==0.0 {
             limit = number(after(s," ")) ?? 0.0
             if limit<=0.0 { problem(mut d,row.at.line,"expected a positive maximum")
@@ -69,16 +75,17 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
     d.scene.width = 696.0
     d.scene.height = 466.0
     let _ = multiline(mut d,m,title_at,title,center.x,8.0,st.text,pt,2000)
-    for j in 1u64..6 { ring(mut d,center.x,center.y,j.to_f32()*28.0,st.node_border) }
+    for j in 1u64..ticks+1 { ring(mut d,center.x,center.y,j.to_f32()*140.0/ticks.to_f32(),st.node_border) }
     for i in 0..axes.len() {
         let axis = axes[i]
         let angle = step*i.to_f64()
         let p = radial(center,140.0,angle)
         segment(mut d,center.x,center.y,p.x,p.y,st.node_border)
         let q = radial(center,193.0,angle)
-        if seq_width(axis.text,m,pt)>96.0 || pt>22.0 { problem(mut d,axis.at.line,"radar label too wide")
+        let t = measure(axis.text,m,pt,96.0)
+        if t.w>96.0 || t.lines.len()>2 || pt>22.0 { problem(mut d,axis.at.line,"radar label too wide")
             return }
-        let _ = multiline(mut d,m,axis.at,axis.text,q.x,q.y-pt*0.675,st.text,pt,i.to_u32())
+        let _ = multiline(mut d,m,axis.at,std.text.join(t.lines,"\n"),q.x,q.y-t.h/2.0,st.text,pt,i.to_u32())
         d.items.push(axis.clone())
     }
     for i in 0..curves.len() {
