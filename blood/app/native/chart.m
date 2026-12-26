@@ -12,13 +12,29 @@ void sm_advances(const uint8_t *text, size_t n, float *out, size_t cap) {
     @autoreleasepool {
         NSString *s = [[NSString alloc] initWithBytes:text length:n encoding:NSUTF8StringEncoding];
         CTFontRef font = CTFontCreateWithName(CFSTR("Charter"), 100, NULL);
+        NSMutableDictionary<NSString *, NSNumber *> *fallback = nil;
         for (NSUInteger i=0, j=0; i<s.length && j<cap; j++) {
             UniChar c[2] = {[s characterAtIndex:i++], 0};
             CGGlyph g[2];
             int count = 1;
             if (CFStringIsSurrogateHighCharacter(c[0]) && i<s.length) { c[1] = [s characterAtIndex:i++]; count++; }
-            CTFontGetGlyphsForCharacters(font, c, g, count);
-            out[j] = (float)(CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, g, NULL, count)/100);
+            if (CTFontGetGlyphsForCharacters(font, c, g, count)) {
+                out[j] = (float)(CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, g, NULL, count)/100);
+                continue;
+            }
+            // Use the same fallback as the painter for CJK and other missing glyphs.
+            if (!fallback) fallback = [NSMutableDictionary dictionary];
+            NSString *key = [NSString stringWithCharacters:c length:count];
+            NSNumber *value = fallback[key];
+            if (!value) {
+                NSDictionary *attr = @{(__bridge NSString *)kCTFontAttributeName:(__bridge id)font};
+                NSAttributedString *str = [[NSAttributedString alloc] initWithString:key attributes:attr];
+                CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)str);
+                value = @(CTLineGetTypographicBounds(line, NULL, NULL, NULL)/100);
+                CFRelease(line);
+                fallback[key] = value;
+            }
+            out[j] = value.floatValue;
         }
         CFRelease(font);
     }
