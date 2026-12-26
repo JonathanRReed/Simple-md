@@ -1,0 +1,6 @@
+Package {
+    name: "diagram-probe"
+    entry: "probe.main"
+    caps: [.Env, .Fs, .Stdio, .Clock]
+    deps: [Dep { name: "diagram", source: .Path { path: ".." } }, Dep { name: "mermaid", source: .Blood }]
+}

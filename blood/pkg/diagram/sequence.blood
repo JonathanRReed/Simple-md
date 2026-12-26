@@ -1,0 +1,170 @@
+namespace diagram
+
+struct Actor {
+    id: str
+    name: str
+    at: Range
+    kind: str = "participant"
+    born: f32 = 0.0
+    died: f32 = 0.0
+    active: Vec<f32> = []
+}
+
+struct Event {
+    at: Range
+    kind: str
+    text: str = ""
+    src: u64 = 0
+    dst: u64 = 0
+    op: str = ""
+    number: str = ""
+}
+
+struct Sequence {
+    names: Map<str,u64> = Map.new()
+    actors: Vec<Actor> = []
+    events: Vec<Event> = []
+    frames: Vec<u64> = []
+    counter: f64 = 1.0
+    step: f64 = 1.0
+    numbered: bool = false
+    depth: u64 = 0
+}
+
+fn actor(mut q: Sequence,id: str,at: Range) -> u64 {
+    if q.names.lookup(id) is .Some(i) { return i }
+    let i = q.actors.len()
+    q.names.insert(id.clone(),i)
+    q.actors.push(Actor { id:id.clone(),name:id.clone(),at })
+    i
+}
+
+fn message_op(s: str) -> Option<Range> {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c!=45 && c!=40 && c!=60 && c!=47 && c!=92 && c!=124 { continue }
+        let j = i
+        if starts(s,j,"()") { j+=2 }
+        if starts(s,j,"<<") || starts(s,j,"//") || starts(s,j,"/|") || starts(s,j,"\\\\") || starts(s,j,"\\|") || starts(s,j,"|/") || starts(s,j,"|\\") { j+=2 }
+        if !starts(s,j,"-") { continue }
+        j+=1
+        if starts(s,j,"-") { j+=1 }
+        if starts(s,j,">>") || starts(s,j,"//") || starts(s,j,"\\\\") || starts(s,j,"|/") || starts(s,j,"|\\") { j+=2 }
+        else if starts(s,j,">") || starts(s,j,"x") || starts(s,j,")") { j+=1 }
+        else if s.byte(i)==45 && j==i+1 { continue }
+        if starts(s,j,"()") { j+=2 }
+        if starts(s,j,"+") || starts(s,j,"-") { j+=1 }
+        return .Some(Range { start:i,end:j })
+    }
+    .None
+}
+
+fn seq_text(s: str) -> str {
+    if s.starts_with("wrap:") || s.starts_with("nowrap:") { return decoded(after(s,":")) }
+    decoded(s).replace("#infin;","∞")
+}
+
+fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
+    let t = r.text
+    let cmd = part(t)
+    let body = after(t," ")
+    let at = r.at
+    if cmd=="autonumber" {
+        q.numbered = body!="off"
+        if number(part(body)) is .Some(n) { q.counter = n }
+        if number(after(body," ")) is .Some(step) { q.step = step }
+        return
+    }
+    if cmd=="participant" || cmd=="actor" || cmd=="create" {
+        let spec = if cmd=="create" { after(body," ") } else { body.clone() }
+        let id = before(before(spec,"@{")," as ")
+        if id.is_empty() { problem(mut d,at.line,"expected a participant name")
+            return }
+        let i = actor(mut q,id,at)
+        let kind = unquote(before(before(after(spec,":"),","),"}"))
+        q.actors[i].kind = if spec.contains("@{") { kind.clone() } else if cmd=="create" { part(body) } else { cmd.clone() }
+        let alias = before(after(after(spec,"alias"),":"),"}")
+        let name = if spec.contains(" as ") || alias.is_empty() { after(spec," as ") } else { unquote(alias) }
+        if !name.is_empty() { q.actors[i].name = seq_text(name) }
+        if cmd=="create" { q.events.push(Event { at,kind:"create",src:i }) }
+        return
+    }
+    if cmd=="activate" || cmd=="deactivate" || cmd=="destroy" {
+        let i = actor(mut q,body,at)
+        q.events.push(Event { at,kind:cmd.clone(),src:i })
+        return
+    }
+    if cmd=="end" {
+        let k = q.frames.pop() ?? { problem(mut d,at.line,"expected an open block")
+            return }
+        if q.events[k].kind=="box" { q.events[k].dst = q.actors.len() }
+        else { q.events.push(Event { at,kind:"end" }) }
+        return
+    }
+    if cmd=="loop" || cmd=="alt" || cmd=="opt" || cmd=="par" || cmd=="par_over" || cmd=="critical" || cmd=="break" || cmd=="rect" || cmd=="box" {
+        if q.frames.len()>=12 { problem(mut d,at.line,"sequence depth limit 12 exceeded")
+            return }
+        q.frames.push(q.events.len())
+        q.depth = std.num.max(q.depth,q.frames.len())
+        let title = if cmd=="box" && body.contains(")") { after(body,")") } else { body.clone() }
+        q.events.push(Event { at,kind:cmd.clone(),text:move title,src:q.actors.len() })
+        return
+    }
+    if cmd=="else" || cmd=="and" || cmd=="option" {
+        if q.frames.is_empty() { problem(mut d,at.line,"expected an open block")
+            return }
+        q.events.push(Event { at,kind:"divider",text:body.clone() })
+        return
+    }
+    if cmd=="title" || cmd=="title:" { d.title = body.clone()
+        q.events.push(Event { at,kind:"title",text:body.clone() })
+        return }
+    if cmd=="properties" || cmd=="links" || cmd=="link" { return }
+    let head = before(t,":")
+    let text = seq_text(after(t,":"))
+    if cmd=="note" || cmd=="Note" || cmd=="NOTE" {
+        let mode = part(after(head," "))
+        let who = if mode=="over" { after(head,"over ") } else { after(head," of ") }
+        let ids = who.split(",")
+        if who.is_empty() { problem(mut d,at.line,"expected note participants")
+            return }
+        let src = actor(mut q,ids[0].trim(),at)
+        let dst = actor(mut q,ids[ids.len()-1].trim(),at)
+        q.events.push(Event { at,kind:"note",src,dst,op:mode.clone(),text:move text })
+        return
+    }
+    let .Some(span) = message_op(head) else { problem(mut d,at.line,"expected a message arrow")
+        return }
+    let left = head[0..span.start].trim()
+    let right = head[span.end..head.len()].trim()
+    if left.is_empty() || right.is_empty() || !t.contains(":") { problem(mut d,at.line,"expected sender, receiver and message")
+        return }
+    let src = actor(mut q,left,at)
+    let dst = actor(mut q,right,at)
+    let op = head[span.start..span.end].clone()
+    let num = if q.numbered { decimal(std.f64.round(q.counter*1000000.0)/1000000.0) } else { "" }
+    if q.numbered { q.counter+=q.step }
+    q.events.push(Event { at,kind:"message",src,dst,op:move op,text:move text,number:move num })
+}
+
+fn sequence<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    let q = Sequence {}
+    for r in a.rows {
+        if r.at.line==a.header { continue }
+        seq_row(mut q,mut d,r)
+        if d.line!=0 { break }
+        if q.actors.len()>600 || q.events.len()>1500 { problem(mut d,r.at.line,"sequence limit exceeded")
+            return }
+    }
+    if q.actors.is_empty() { problem(mut d,a.header,"expected a participant")
+        return }
+    if !q.frames.is_empty() { problem(mut d,a.rows[a.rows.len()-1].at.line,"expected end") }
+    for p in q.actors { d.items.push(Item { role:"node",at:p.at,id:p.id.clone(),text:p.name.clone() }) }
+    for k in 0..q.events.len() {
+        let e = q.events[k]
+        if e.kind=="message" || e.kind=="note" {
+            d.items.push(Item { role:if e.kind=="note" { "note" } else { "edge" },at:e.at,id:q.actors[e.src].id.clone(),target:q.actors[e.dst].id.clone(),text:e.text.clone(),group:1000+k.to_u32() })
+        }
+    }
+    sequence_layout(mut d,mut q,st,m)
+}

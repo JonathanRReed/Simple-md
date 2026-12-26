@@ -1,0 +1,81 @@
+namespace diagram
+
+struct Period {
+    at: Range
+    text: str
+    section: u64
+    events: Vec<Item> = []
+    width: f32 = 120.0
+}
+
+fn timeline<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    let periods: Vec<Period> = []
+    let sections: Vec<str> = [""]
+    let section_at: Vec<Range> = [a.rows[0].at]
+    let size = st.font_pt
+    let count: u64 = 0
+    for r in a.rows {
+        if r.at.line==a.header || r.text.starts_with("title ") { continue }
+        if r.text.starts_with("section ") {
+            sections.push(after(r.text," "))
+            section_at.push(r.at)
+            continue
+        }
+        let name = before(r.text,":")
+        if !name.is_empty() {
+            let w = std.num.max(120.0,seq_width(name,m,size)+28.0)
+            periods.push(Period { text:name.clone(),at:r.at,section:sections.len()-1,width:w })
+        }
+        if periods.is_empty() || periods.len()>600 { problem(mut d,r.at.line,"expected 1 to 600 time periods")
+            return }
+        let i = periods.len()-1
+        for e in after(r.text,":").split(":") {
+            if e.trim().is_empty() { continue }
+            count+=1
+            if count>1500 { problem(mut d,r.at.line,"event limit exceeded")
+                return }
+            let text = clean(e).replace("<b>","").replace("</b>","").replace("<i>","").replace("</i>","").replace("<u>","").replace("</u>","").replace("<s>","").replace("</s>","")
+            let w = seq_width(text,m,size)+28.0
+            periods[i].width = std.num.max(periods[i].width,w)
+            periods[i].events.push(Item { role:"event",text:move text,at:r.at,id:name.clone() })
+        }
+    }
+    if periods.is_empty() { problem(mut d,a.header,"expected a time period")
+        return }
+    let x: f32 = 14.0
+    let y: f32 = if sections.len()>1 { 90.0 } else { 46.0 }
+    let start = x
+    let height = size*1.35+18.0
+    let dark = luminance(st.surface)<0.3
+    for i in 0..periods.len() {
+        let p = periods[i]
+        let group = if sections.len()>1 { std.num.max(1u64,p.section)-1 } else { i }
+        let col = series_color(group,dark)
+        let cx = x+p.width/2.0
+        let right = x+p.width
+        if p.section!=0 && (i+1==periods.len() || periods[i+1].section!=p.section) {
+            box(mut d,start,44.0,right-start,height,col,3.0)
+            caption(mut d,m,section_at[p.section],sections[p.section],(start+right)/2.0,52.0,ink(st.text,col),true)
+            start = right+12.0
+        }
+        let fill = color.Rgba { r:(col.r+st.surface.r*4.0)/5.0,g:(col.g+st.surface.g*4.0)/5.0,b:(col.b+st.surface.b*4.0)/5.0,a:1.0 }
+        box(mut d,x,y,p.width,height,col,3.0)
+        caption(mut d,m,p.at,p.text,cx,y+8.0,ink(st.text,col),true)
+        d.items.push(Item { role:"period",text:p.text.clone(),at:p.at })
+        let top = y+height+32.0
+        for event in p.events {
+            let h = event.text.split("\n").len().to_f32()*size*1.35+16.0
+            box(mut d,x,top,p.width,h,fill,3.0)
+            let _ = multiline(mut d,m,event.at,event.text,cx,top+8.0,ink(st.text,fill),size,i.to_u32())
+            rule(mut d,cx,top-10.0,cx,top,st.node_border,true)
+            top+=h+10.0
+            d.items.push(event.clone())
+        }
+        d.scene.height = std.num.max(d.scene.height,top+12.0)
+        x = right+12.0
+    }
+    d.scene.width = std.num.max(d.scene.width,x+8.0)
+    rule(mut d,10.0,y+height+16.0,x,y+height+16.0,st.line,false)
+    let _ = arrow(mut d.scene,mermaid.Pt.new(x,y+height+16.0),true,-1.0,st.line)
+    heading(mut d,a,st,m)
+}

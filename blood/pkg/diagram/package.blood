@@ -1,0 +1,5 @@
+Package {
+    name: "diagram"
+    caps: []
+    deps: [Dep { name: "mermaid", source: .Blood }, Dep { name: "color", source: .Blood }]
+}

@@ -1,0 +1,146 @@
+namespace diagram
+
+fn example(src: str) -> Drawing {
+    render(src,mermaid.Style.light(),mermaid.HeadlessMeasure {})
+}
+
+test "diagram.flowchart" {
+    let d = example("flowchart LR\r\naccTitle: Map\r\nA[\"**猫**\"] -->|yes| B\r\nstyle A fill:#000,color:#000\r\nclick A \"https://example.com\"")
+    assert(d.error.is_empty() && d.title=="Map")
+    assert(d.scene.nodes.len()==2 && d.scene.edges.len()==1)
+    assert(d.labels.len()==d.scene.labels.len() && d.labels[0].line==3)
+    assert(d.items[0].role=="link")
+    assert(luminance(d.scene.labels[0].color)>0.5)
+}
+
+test "diagram.sequence" {
+    let d = example("sequenceDiagram\nparticipant A as Alice\nA->>B: Hi\nB-->>A: Hello")
+    assert(d.error.is_empty() && d.items.len()==4)
+    assert(d.items[3].at.line==4 && d.items[3].target=="A")
+}
+
+test "diagram.errors" {
+    assert(example("fishChart\nA").error.contains("fishChart"))
+    assert(example("graph TD\nA --> B\nC[").line>0)
+    let bad: Vec<u8> = [255]
+    assert(draw(bad,mermaid.Style.dark()).line==1)
+}
+
+test "diagram.graphs" {
+    for src in ["classDiagram\nA <|-- B : inherits\nA : +read()", "erDiagram\nA ||--o{ B : owns\nB { int id }","stateDiagram-v2\nA --> B : ok"] {
+        let d = example(src)
+        assert(d.error.is_empty() && d.scene.nodes.len()==2 && d.scene.edges.len()==1)
+    }
+}
+
+test "diagram.gantt" {
+    let d = example("gantt\nBuild :a, 2024-02-28, 2d\nShip :after a, 1d")
+    assert(d.error.is_empty() && d.items.len()==2)
+    assert(d.items[1].values[0]==(date("2024-03-01") ?? 0.0))
+}
+
+test "diagram.pie" {
+    let d = example("pie showData\n\"A\" : 2.5\n\"B\" : 1")
+    assert(d.error.is_empty() && d.items[0].values[0]==2.5)
+}
+
+test "diagram.git" {
+    let d = example("gitGraph\ncommit\nbranch next\ncommit\ncheckout main\ncommit\nmerge next")
+    assert(d.error.is_empty() && d.scene.edges.len()==4)
+}
+
+test "diagram.mindmap" {
+    let d = example("mindmap\nroot((Plan))\n  Do\n    More\n  Done")
+    assert(d.error.is_empty() && d.scene.edges.len()==3)
+    assert(d.scene.edges[2].from.index()==0)
+}
+
+test "diagram.timeline" {
+    let d = example("timeline\n2021 : One : Two\n : Three")
+    assert(d.error.is_empty() && d.items.len()==4)
+}
+
+test "diagram.quadrant" {
+    let d = example("quadrantChart\nA: [0, 1]")
+    assert(d.error.is_empty() && d.items[0].values[1]==1.0)
+    assert(example("quadrantChart\nA: [2, 0]").line==2)
+}
+
+test "diagram.xy" {
+    let d = example("xychart-beta\nx-axis [A,B]\nbar [-1, 0]\nline [1, 2]")
+    assert(d.error.is_empty() && d.items.len()==2 && d.items[0].values[0]== -1.0)
+}
+
+test "diagram.limits" {
+    let s = "graph LR\n"
+    for i in 0u64..601 { s.push("A$i\n") }
+    assert(example(s).error.contains("limit"))
+    let d = example("graph LR\nA --> B\nX[")
+    assert(d.line==3 && d.scene.nodes.len()==2)
+}
+
+test "diagram.stability" {
+    let st = mermaid.Style.dark()
+    let src = "%%{init: {nodeSpacing: 38}}%%\nflowchart LR\nA@{shape: circle, label: \"Hi\"} --> B\nlinkStyle 0 stroke:#ff0000"
+    let a = render(src,st,mermaid.HeadlessMeasure {})
+    let b = render(src,st,mermaid.HeadlessMeasure {})
+    assert(a.error.is_empty() && a.scene.nodes[0].shape==.Circle)
+    assert(mermaid.to_svg(a.scene,st)==mermaid.to_svg(b.scene,st))
+}
+
+test "diagram.truncated relation" {
+    assert(example("classDiagram\nA \"-- B").line==2)
+}
+
+test "diagram.token ranges" {
+    let src = "flowchart LR\r\n  A[\"猫\"] -->|cats| B -->|dogs| A\r\n"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.edges.len()==2)
+    let n = d.items[0].at
+    assert(src[n.start..n.end]=="A[\"猫\"]")
+    let l = d.labels[3]
+    assert(src[l.start..l.end]=="dogs")
+    assert(d.items[2].at.end<d.items[3].at.start)
+}
+
+test "diagram.branch routing" {
+    let d = example("graph LR\nA{Ready?} -->|yes| B\nA -->|no| C")
+    let curves: u64 = 0
+    for s in d.scene.strokes { if s.kind==.QuadBezier { curves+=1 } }
+    assert(curves>=4)
+    for e in d.scene.edges {
+        let r = e.label_rect ?? mermaid.Rect {}
+        assert(r.w>0.0 && r.right()+12.0<e.waypoints[1].x)
+    }
+}
+
+test "diagram.sequence events" {
+    let src = "sequenceDiagram\nautonumber 10.1 .01\nparticipant API@{ \"type\": \"boundary\", \"alias\": \"Gateway\" }\nactor User\nalt found\nUser->>+API: GET\nelse missed\nAPI-->>-User: 404\nend\nNote left of User: retry"
+    let d = example(src)
+    assert(d.error.is_empty() && d.items[0].text=="Gateway")
+    assert(d.items[2].id=="User" && d.items[3].target=="User")
+    assert(d.items[4].role=="note" && d.items[4].at.line==10)
+}
+
+test "diagram.grouped fields" {
+    let d = example("erDiagram\nAuthor {\nstring name PK \"primary\"\n}\nAuthor ||--o{ Book : writes")
+    assert(d.error.is_empty() && d.scene.labels.len()==7)
+    assert(d.scene.labels[1].text=="string" && d.scene.labels[2].text=="name")
+    let c = example("classDiagram\nclass Shape {\n+draw() void\n+int sides\n}")
+    assert(c.scene.labels[1].text=="+int sides")
+    let s = example("stateDiagram-v2\nstate Ready {\n[*] --> Idle\n}")
+    assert(s.scene.nodes[0].key=="Ready_start")
+}
+
+test "diagram.weekends and titles" {
+    let g = example("gantt\nexcludes weekends\nPlan :a, 2024-01-05, 2d\nShip :after a, 1d")
+    assert(g.error.is_empty() && g.items[1].values[0]==(date("2024-01-09") ?? 0.0))
+    let d = example("xychart\ny-axis \"Visits\" 0 --> 100\nbar [25,45]\nline [20 \"Start\",35]")
+    assert(d.vertical_label is .Some(_) && d.error.is_empty())
+}
+
+test "diagram.empty pie" {
+    let d = example("pie title Counts\n\"A\" : 0\n\"B\" : 0")
+    assert(d.error.is_empty() && d.items.len()==2 && d.scene.tris.is_empty())
+    assert(d.scene.labels.len()==3)
+}

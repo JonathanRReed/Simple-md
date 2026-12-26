@@ -1,0 +1,77 @@
+ok listed=0 picked=20 executed=20 passed=20 failed=0 skipped=0 refused=0
+Apple M4 Pro
+ 4:10  up 2 days,  9:09, 2 users, load averages: 9.79 8.41 7.97
+ok: built probe.main -> .run/native
+.run/stress-cycle.mmd 668000 ns max 828084 ns 15500 labels
+.run/stress-depth.mmd 196583 ns max 211542 ns 0 labels Line 4097: statement limit exceeded
+.run/stress-label.mmd 9000 ns max 42292 ns 0 labels Line 2: expected lines up to 16384 bytes and at most 8192 lines
+.run/stress-lines.mmd 351625 ns max 370916 ns 0 labels Line 4097: statement limit exceeded
+.run/stress-nesting.mmd 10959 ns max 28667 ns 0 labels Line 10: subgraph limit exceeded
+.run/bench-class.mmd 19709 ns max 67500 ns 713 labels
+.run/bench-er.mmd 20667 ns max 67250 ns 713 labels
+.run/bench-flowchart-10.mmd 12209 ns max 54000 ns 310 labels
+.run/bench-flowchart-50.mmd 60084 ns max 120459 ns 1550 labels
+.run/bench-flowchart-500.mmd 615083 ns max 734834 ns 15500 labels
+.run/bench-gantt.mmd 9959 ns max 30208 ns 465 labels
+.run/bench-git.mmd 10333 ns max 23666 ns 403 labels
+.run/bench-mindmap.mmd 10334 ns max 31042 ns 372 labels
+.run/bench-pie.mmd 11584 ns max 38875 ns 744 labels
+.run/bench-quadrant.mmd 11583 ns max 28583 ns 372 labels
+.run/bench-sequence.mmd 9250 ns max 20750 ns 496 labels
+.run/bench-state.mmd 13458 ns max 56083 ns 372 labels
+.run/bench-timeline.mmd 9166 ns max 18500 ns 744 labels
+.run/bench-xy.mmd 4333 ns max 21625 ns 589 labels
+.run/bench-class.mmd 0.14158299999999713
+.run/bench-er.mmd 0.11933299999999747
+.run/bench-flowchart-10.mmd 0.10508399999999796
+.run/bench-flowchart-50.mmd 0.3180419999999984
+.run/bench-flowchart-500.mmd 2.0419160000000005
+.run/bench-gantt.mmd 0.06774999999998954
+.run/bench-git.mmd 0.04800000000000182
+.run/bench-mindmap.mmd 0.040375000000011596
+.run/bench-pie.mmd 0.039709000000016204
+.run/bench-quadrant.mmd 0.03520800000001145
+.run/bench-sequence.mmd 0.05666599999997857
+.run/bench-state.mmd 0.07762500000001182
+.run/bench-timeline.mmd 0.03912500000001273
+.run/bench-xy.mmd 0.0508750000000191
+ 4:10  up 2 days,  9:09, 2 users, load averages: 9.79 8.41 7.97
+300000 cases, 86945 accepted, 0 over 50 ms, max 632791 ns
+ 4:10  up 2 days,  9:09, 2 users, load averages: 9.25 8.32 7.94
+Apple M4 Pro
+ 4:10  up 2 days,  9:09, 2 users, load averages: 9.25 8.32 7.94
+ok: built probe.main -> .run/compare
+work 576
+held 144
+work flowchart 154 / 161 {'same': 154, 'owner or text': 6, 'accept': 1}
+work sequence 56 / 56 {'same': 56}
+work class 47 / 55 {'same': 47, 'owner or text': 6, 'edges': 2}
+work state 37 / 39 {'same': 37, 'owner or text': 2}
+work er 35 / 41 {'same': 35, 'owner or text': 4, 'unverified': 2}
+work gantt 12 / 31 {'task': 2, 'text': 12, 'same': 12, 'unverified': 2, 'accept': 3}
+work pie 18 / 21 {'same': 18, 'values': 2, 'accept': 1}
+work git 47 / 55 {'same': 47, 'branch': 5, 'accept': 2, 'owner or text': 1}
+work mindmap 31 / 33 {'same': 31, 'edges': 1, 'owner or text': 1}
+work timeline 25 / 32 {'same': 25, 'text': 6, 'values': 1}
+work quadrant 17 / 21 {'same': 17, 'values': 3, 'text': 1}
+work xy 13 / 27 {'text': 14, 'same': 13}
+work c4 0 / 1 {'accept': 1}
+work info 0 / 1 {'accept': 1}
+work invalid 1 / 1 {'same': 1}
+work journey 0 / 1 {'accept': 1}
+work {'drawings': 565, 'node overlaps': 0, 'label overlaps': 1, 'outside': 0, 'text outside node': 0, 'label on node': 0, 'Pele rectangles': 865, 'Pele overlaps': 0, 'checked ends': 2459, 'off border': 0, 'Pele drawings checked': 272, 'Pele outside': 0}
+without line joining {'flowchart': 135, 'sequence': 49, 'class': 46, 'state': 31, 'er': 34, 'gantt': 12, 'pie': 18, 'git': 46, 'mindmap': 26, 'timeline': 22, 'quadrant': 17, 'xy': 13, 'invalid': 1}
+held flowchart 9 / 12 {'same': 9, 'owner or text': 3}
+held sequence 10 / 12 {'same': 10, 'accept': 1, 'owner or text': 1}
+held class 7 / 12 {'same': 7, 'edges': 4, 'owner or text': 1}
+held state 11 / 12 {'same': 11, 'owner or text': 1}
+held er 7 / 12 {'same': 7, 'accept': 1, 'owner or text': 4}
+held gantt 3 / 12 {'text': 6, 'accept': 1, 'same': 3, 'unverified': 1, 'task': 1}
+held pie 11 / 12 {'same': 11, 'text': 1}
+held git 8 / 12 {'same': 8, 'owner or text': 1, 'accept': 3}
+held mindmap 11 / 12 {'same': 11, 'owner or text': 1}
+held timeline 12 / 12 {'same': 12}
+held quadrant 12 / 12 {'same': 12}
+held xy 2 / 12 {'text': 9, 'same': 2, 'values': 1}
+held {'drawings': 141, 'node overlaps': 0, 'label overlaps': 1, 'outside': 0, 'text outside node': 0, 'label on node': 0, 'checked ends': 709, 'off border': 0, 'Pele rectangles': 231, 'Pele overlaps': 0, 'Pele drawings checked': 58, 'Pele outside': 0}
+ 4:11  up 2 days,  9:09, 2 users, load averages: 7.96 8.08 7.86

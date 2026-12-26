@@ -1,0 +1,88 @@
+namespace diagram
+
+fn field(t: str,key: str) -> str {
+    let v = after(t,key)
+    if v.starts_with("\"") { before(v[1..v.len()],"\"") } else { part(v) }
+}
+
+fn history(mut d: Drawing,mut a: Source) -> Graph {
+    let g = Graph { dir:.Right }
+    let tips: Map<str,u64> = Map.new()
+    let current = "main"
+    let empty: u64 = 1000
+    tips.insert("main",empty)
+    for r in a.rows {
+        let s = if r.at.line==a.header { after(r.text,":") } else { r.text.clone() }
+        if r.at.line==a.header {
+            if r.text.contains(" BT") { g.dir = .Up }
+            if r.text.contains(" TB") { g.dir = .Down }
+        }
+        if s.is_empty() { continue }
+        let op = part(s)
+        let arg = unquote(part(after(s," ")))
+        let parent = tips.get(current) ?? empty
+        if op=="branch" {
+            if arg.is_empty() || tips.contains(arg) { problem(mut d,r.at.line,"expected a new branch")
+                break }
+            tips.insert(arg.clone(),parent)
+            current = move arg
+            continue
+        }
+        if op=="checkout" || op=="switch" {
+            if !tips.contains(arg) { problem(mut d,r.at.line,"expected an existing branch")
+                break }
+            current = move arg
+            continue
+        }
+        if op!="commit" && op!="merge" && op!="cherry-pick" {
+            problem(mut d,r.at.line,"expected commit, branch, checkout or merge")
+            break
+        }
+        let other = tips.get(arg) ?? empty
+        if op=="cherry-pick" {
+            other = g.ids.get(field(s,"id:")) ?? empty
+            if other==empty { problem(mut d,r.at.line,"expected a known commit")
+                break }
+        }
+        if op=="merge" && (other==empty || arg==current) { problem(mut d,r.at.line,"expected another branch with commits")
+            break }
+        let raw = field(s,"id:")
+        let key = if raw.is_empty() || op=="cherry-pick" { commit_id(g.nodes.len()) } else { raw.clone() }
+        if g.ids.contains(key) { problem(mut d,r.at.line,"expected a unique commit id")
+            break }
+        let tag = field(s,"tag:")
+        let display = key.clone()
+        if op=="merge" && raw.is_empty() { display = "" }
+        if op=="cherry-pick" {
+            let branch = field(s,"parent:")
+            display = if branch.is_empty() { "cherry-pick:$raw" } else { "cherry-pick:$raw|parent:$branch" }
+        }
+        let label = if display.is_empty() { current.clone() } else { "$current\n$display" }
+        if op=="cherry-pick" && !tag.is_empty() { label = current.clone() }
+        if !tag.is_empty() { label.push("\n$tag") }
+        let id = vertex(mut g,key,label)
+        a.words.insert(key.clone(),r.at)
+        g.nodes[id].shape = .Rect
+        if parent!=empty { connect(mut g,parent,id,"-->","")
+            a.edges.push(r.at) }
+        if op=="merge" || op=="cherry-pick" { connect(mut g,other,id,"-->","")
+            a.edges.push(r.at) }
+        tips.insert(current.clone(),id)
+        if id>=600 { break }
+    }
+    g
+}
+
+// Match Pele's seven-digit synthetic commit ids so labels survive migration.
+fn commit_id(n: u64) -> str {
+    let digits = "0123456789abcdef"
+    let bits = ((n+1)*2654435761)%4294967296
+    let out = "$n-"
+    let div: u64 = 268435456
+    for _ in 0u64..7 {
+        let i = (bits/div)%16
+        out.push(digits[i..i+1])
+        div/=16
+    }
+    out
+}

@@ -1,0 +1,68 @@
+namespace diagram
+
+@derive(Copy)
+struct Scale {
+    lo: f64
+    hi: f64
+    origin: f32
+    span: f32
+}
+
+fn project(axis: Scale,v: f64) -> f32 {
+    if axis.hi<=axis.lo { return axis.origin }
+    axis.origin + axis.span*std.num.clamp((v-axis.lo)/(axis.hi-axis.lo),0.0,1.0).to_f32()
+}
+
+fn box(mut d: Drawing,x: f32,y: f32,w: f32,h: f32,c: color.Rgba,r: f32) {
+    d.scene.fills.push(.Rect { x,y,w,h,color:c,radius:r,corners:.Rounded,layer:0 })
+}
+
+fn segment(mut d: Drawing,x: f32,y: f32,u: f32,v: f32,c: color.Rgba) {
+    d.scene.strokes.push(mermaid.Stroke { kind:.Line,p0:mermaid.Pt.new(x,y),p1:mermaid.Pt.new(u,v),width:1.5,color:c })
+}
+
+fn caption<M: mermaid.TextMeasure>(mut d: Drawing,m: M,at: Range,text: str,cx: f32,y: f32,c: color.Rgba,bold: bool) {
+    let font = mermaid.FontSpec { size_pt:d.font_pt,weight:if bold { 700 } else { 400 } }
+    let label = clean(text).replace("\n"," ")
+    if label.is_empty() { return }
+    let size = m.measure_line(label,font)
+    let x = std.num.max(6.0,cx-size.w/2.0)
+    d.scene.width = std.num.max(d.scene.width,x+size.w+10.0)
+    d.scene.height = std.num.max(d.scene.height,y+size.h+10.0)
+    d.scene.labels.push(mermaid.Label { key:d.labels.len(),text:move label,x,y,w:size.w,h:size.h,font,color:c })
+    d.labels.push(at)
+}
+
+fn number(s: str) -> Option<f64> {
+    let n = std.num.parse_f64(s.trim()) ?? { return .None }
+    if n>= -1000000000000.0 && n<=1000000000000.0 { .Some(n) } else { .None }
+}
+
+fn heading<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    for row in a.rows {
+        if row.text.starts_with("title ") || row.text.starts_with("title:") {
+            let t = row.text[6..row.text.len()].trim()
+            caption(mut d,m,row.at,t,d.scene.width/2.0,10.0,st.text,true)
+            if d.title.is_empty() { d.title = unquote(t) }
+            break
+        }
+    }
+}
+
+fn tick_size(span: f64) -> f64 {
+    let unit: f64 = 1.0
+    while span/unit>10.0 { unit*=10.0 }
+    while span/unit<1.0 && unit>0.000000001 { unit/=10.0 }
+    if span/unit<=1.25 { unit*0.2 } else if span/unit<=2.8 { unit*0.5 } else if span/unit<=6.0 { unit } else { unit*2.0 }
+}
+
+fn decimal(v: f64) -> str {
+    if v>= -1e13 && v<=1e13 && v.to_i64().to_f64()==v { return "${v.to_i64()}" }
+    "$v"
+}
+
+fn series_color(i: u64,dark: bool) -> color.Rgba {
+    let light = [0x426fa8ffu32,0xc55b24ff,0x258377ff,0x8053a2ff]
+    let night = [0x82b8f4ffu32,0xffac72ff,0x63c5abff,0xc8a8edff]
+    color.from_rgba_u32(if dark { night[i%4] } else { light[i%4] })
+}

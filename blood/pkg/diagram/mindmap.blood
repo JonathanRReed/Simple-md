@@ -1,0 +1,69 @@
+namespace diagram
+
+fn mindmap(mut d: Drawing,mut a: Source) -> Graph {
+    let g = Graph { dir:.Right }
+    let levels: Vec<u64> = []
+    let parents: Vec<u64> = []
+    let pending = ""
+    let initial = Range {}
+    let indent: u64 = 0
+    for row in a.rows {
+        let r = row.clone()
+        if !pending.is_empty() {
+            pending.push("\n")
+            pending.push(row.text)
+            if pending.len()>4096 { problem(mut d,row.at.line,"topic label too long")
+                break }
+            if !row.text.contains("`\"") { continue }
+            r.text = std.mem.take(mut pending)
+            r.indent = indent
+            r.at = Range { start:initial.start,end:row.at.end,line:initial.line }
+        } else if r.text.contains("\"`") && !r.text.contains("`\"") {
+            pending = r.text.clone()
+            initial = r.at
+            indent = r.indent
+            continue
+        }
+        if r.at.line==a.header || r.text.starts_with("::") { continue }
+        while !levels.is_empty() && levels[levels.len()-1]>=r.indent {
+            let _ = levels.pop() ?? 0
+            let _ = parents.pop() ?? 0
+        }
+        if levels.is_empty() && !g.nodes.is_empty() { problem(mut d,r.at.line,"expected one root and indented children")
+            break }
+        let label = r.text.clone()
+        let shape: mermaid.NodeShape = .Rect
+        for (left,right) in [("((","))"),("[","]"),("(",")"),("{{","}}"),("))","(("),(")","(")] {
+            if r.text.contains(left) && r.text.ends_with(right) {
+                let inner = after(r.text,left)
+                if inner.ends_with(right) { label = inner[0..inner.len()-right.len()].trim() }
+                shape = match left { "(("=>.Circle,"["=>.Rect,"{{"=>.Hexagon,"("=>.Rounded,_=>.Rect }
+                break
+            }
+        }
+        let key = "n${g.nodes.len()}"
+        let display = decoded(label)
+        let wrapped = ""
+        let length: u64 = 0
+        for word in display.split(" ") {
+            if word.is_empty() { continue }
+            if length>0 && length+word.len()>28 { wrapped.push("\n")
+                length = 0 }
+            if length>0 { wrapped.push(" ") }
+            wrapped.push(word)
+            length+=word.len()+1
+        }
+        let id = vertex(mut g,key,wrapped)
+        g.nodes[id].shape = shape
+        a.words.insert(key.clone(),r.at)
+        if !parents.is_empty() {
+            connect(mut g,parents[parents.len()-1],id,"--","")
+            a.edges.push(r.at)
+        }
+        levels.push(r.indent)
+        parents.push(id)
+        if id>=600 { break }
+    }
+    if !pending.is_empty() { problem(mut d,initial.line,"expected closing markdown string") }
+    g
+}
