@@ -16,7 +16,7 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Kill during save | crash at every step of a save | old or new file, never a mix, 100% | not built |
 | Typing lost after a kill or power cut | kill at 10,000 random moments | nothing; at most 10 ms of typing | not built |
 | Two writers, conflict and merge | `verify` model plus old cases | no reachable loss | not built |
-| Text input: emoji, dead keys, CJK, dictation | in process, then by hand | every case exact | in-process cases pass; explicit replacement and long commits missing |
+| Text input: emoji, dead keys, CJK, dictation | in process, then by hand | every case exact | 200,000 random input-method steps on two seeds, 0 differences; 5 MB in one commit. In process only: a real keyboard, dictation and candidate windows still need a person |
 | **Fast** | | | |
 | Key to screen | the system's shown-at time, then a 240 fps video | median under 10 ms | 21.5 ms, the same as a bare window. Display sync off with 2 drawables reports 4 to 5 ms: **unproven until filmed** |
 | Document work per typed character, p95 | 50 MB file, after 100,000 scattered edits | under 0.05 ms | **0.002 ms** (`pkg/text`) |
@@ -40,7 +40,7 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Math, diagram types, code languages | old app's list, then rivals' | at least the longest list | diagrams 4 of the old app's 33, code languages 20 of 73, common math drawn |
 | Hostile documents | fuzzing, old security cases | no crash, no script, no blocked load | not built |
 | **For everyone** | | | |
-| VoiceOver: read, move, edit, hear changes | checklist, by hand | every step | not built |
+| VoiceOver: read, move, edit, hear changes | checklist, by hand | every step | text area answers correctly in process; not heard by a person yet |
 | Everything by keyboard | walk every command | 100% | not built |
 | Contrast and larger text | every theme | WCAG AA in all themes | not measured |
 | **Complete** | | | |

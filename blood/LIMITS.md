@@ -54,7 +54,7 @@ Jonathan, 2026-12-26: "if bloods isn't good enough build a better one using bloo
 | Part | Verdict so far | Next |
 | --- | --- | --- |
 | `ui` editor | failed: 50 ms per key at 5 MB, one style per field | ours |
-| `ui` text input | failed: ignores explicit replacements, cuts long input | fixed in our copy of `ui`, first of all patches |
+| `ui` text input | failed: ignored explicit replacements, cut long input | **replaced** in our copy of `ui`. Left to do with the real editor: macOS holds a full second copy of the text (about 2 bytes per letter, and an edit near the start moves the rest). Let it read the document directly instead |
 | `ui` window and drawing | menus and right click work through our 130-line bridge. Drawing and timers stop while a right-click menu is open | **decided 2026-12-26: our own copy of `ui`,** pinned at f3fc22cb, in `blood/pkg/ui`, every change kept as a separate small patch. The bridge stays for menus |
 | `md` | fast: 5 MB in 16.4 ms on one core, level with the best parsers' claims. No raw HTML tree, heading IDs or GitHub extras; no parsing of only the changed part | run the official CommonMark and GitHub examples, then extend it or write ours |
 | `mermaid` | 4 of the old app's 33 types | ours for the missing 29, the common ones first |
