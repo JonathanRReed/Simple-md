@@ -103,7 +103,11 @@ priv fn refine(base: str, local: str, disk: str) -> Option<str> {
 }
 
 priv fn before(a: Hunk, b: Hunk) -> bool {
-    a.end < b.start || (a.end == b.start && (a.start != a.end || b.start != b.end))
+    if a.end != b.start { return a.end < b.start }
+    if a.start == a.end && b.start == b.end { return false }
+    // Two edits can meet at a line boundary only if it survives the join.
+    if a.value.is_empty() || b.value.is_empty() { return true }
+    a.value.ends_with("\n") || (a.value.ends_with("\r") && !b.value.starts_with("\n"))
 }
 
 priv fn emit(mut out: str, rows: [str], mut pos: u64, h: Hunk) {

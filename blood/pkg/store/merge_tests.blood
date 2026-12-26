@@ -45,3 +45,8 @@ test "word replacements require the same whitespace and separate words" {
     rejected("one two", "1 two", "ONE two", 1)
     rejected("one two", "1 two", "one new two", 1)
 }
+
+test "an edit that removes the last newline must not swallow an appended word" {
+    rejected("one\n", "first", "one\nsecond\n", 1)
+    rejected("one\n", "first\r", "one\n\nsecond\n", 1)
+}
