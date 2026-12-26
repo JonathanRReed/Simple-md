@@ -73,10 +73,35 @@ fn group_padding(b: Placement,id: u64) -> f32 {
     std.num.max(18.0,b.exits[id].to_f32()*7.0+7.0)
 }
 
+priv fn pack_nodes(mut b: Placement,id: u64,pad: f32) {
+    let heading = b.rects[id]
+    let x = pad
+    let y = pad+heading.h
+    let bottom = y
+    let width = heading.w+2.0*pad
+    for child in b.children[id] {
+        let r = b.rects[child]
+        if x>pad && x+r.w+pad>700.0 {
+            x = pad
+            y = bottom+24.0
+        }
+        b.rects[child].x = x
+        b.rects[child].y = y
+        width = std.num.max(width,x+r.w+pad)
+        bottom = std.num.max(bottom,y+r.h)
+        x+=r.w+24.0
+    }
+    b.rects[id] = mermaid.Rect.new(0.0,0.0,width,bottom+pad)
+}
+
 fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool {
     if !g.ports.is_empty() { return service_group(mut b,id,g,st) }
     let n = g.nodes.len()
     let root = n+g.groups.len()
+    if g.flexible && id==root && g.groups.is_empty() && g.edges.is_empty() && n>4 {
+        pack_nodes(mut b,id,st.padding)
+        return true
+    }
     let inner = id!=root
     let dir = if inner { g.groups[id-n].dir ?? g.dir } else { g.dir }
     let h = dir==.Left || dir==.Right

@@ -114,3 +114,11 @@ test "diagram.single caption can sit above a continuous horizontal line" {
     for stroke in d.scene.strokes { if stroke.group==2 { lines+=1 } }
     assert(lines==1)
 }
+
+test "diagram.pack loose nodes unless direction was specified" {
+    let src = "flowchart\nA[January]\nB[February]\nC[March]\nD[April]\nE[May]\nF[June]\nG[July]\nH[August]\nI[September]"
+    let loose = example(src)
+    let fixed = example(src.replace("flowchart","flowchart LR"))
+    assert(loose.error.is_empty() && loose.scene.width<=700.0 && loose.scene.nodes.len()==9)
+    assert(fixed.error.is_empty() && fixed.scene.dir==.Right)
+}

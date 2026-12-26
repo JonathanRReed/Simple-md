@@ -127,7 +127,7 @@ fn draw_shape(mut d: Drawing,n: mermaid.FlowNode,r: mermaid.Rect,st: mermaid.Sty
     for k in first..d.scene.strokes.len() { d.scene.strokes[k].width = sw }
 }
 
-fn build_scene<M: mermaid.TextMeasure>(g: Graph,mut d: Drawing,st: mermaid.Style,m: M) -> bool {
+fn build_scene<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,st: mermaid.Style,m: M) -> bool {
     let b = Placement {}
     let text: Vec<Text> = []
     let captions: Vec<Text> = []
@@ -175,7 +175,18 @@ fn build_scene<M: mermaid.TextMeasure>(g: Graph,mut d: Drawing,st: mermaid.Style
         b.tracks.push(move track)
         captions.push(move t)
     }
+    let other = Placement {}
+    if g.flexible {
+        other.rects = b.rects.clone()
+        other.tracks = b.tracks.clone()
+    }
     if !place(mut b,g,st) { return false }
+    if b.rects[n+base].w>700.0 && g.flexible {
+        let original = g.dir
+        g.dir = if original==.Right { .Down } else { .Right }
+        if place(mut other,g,st) && other.rects[n+base].w<=700.0 && other.rects[n+base].h<=8192.0 { b = move other }
+        else { g.dir = original }
+    }
     let page = b.rects[n+base]
     if page.w>1000000.0 || page.h>1000000.0 { return false }
     d.scene.width = page.w

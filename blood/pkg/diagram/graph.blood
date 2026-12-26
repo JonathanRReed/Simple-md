@@ -3,6 +3,7 @@ namespace diagram
 struct Graph {
     icons: Map<str,str> = Map.new()
     ports: Vec<(str,str)> = []
+    flexible: bool = false
     state: bool = false
     joins: Set<u64> = Set.new()
     branches: Vec<(u64,u64,str)> = []
@@ -50,7 +51,12 @@ fn graph_layout<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,a: Source,s
         if node.label.len()>4096 || node.label.split("\n").len()>64 { problem(mut d,a.header,"expected a shorter label")
             return }
     }
-    if !build_scene(g,mut d,st,m) { problem(mut d,a.header,"graph exceeds routing or canvas limit")
+    g.flexible = d.kind.starts_with("C4") || d.kind=="requirementDiagram" || d.kind=="classDiagram" || d.kind=="erDiagram" ||
+        ((d.kind=="graph" || d.kind=="flowchart") && before(a.rows[0].text,";")==d.kind)
+    if g.flexible {
+        for row in a.rows { if part(row.text)=="direction" { g.flexible = false } }
+    }
+    if !build_scene(move g,mut d,st,m) { problem(mut d,a.header,"graph exceeds routing or canvas limit")
         return }
     annotate(mut d,a,st,src)
 }
