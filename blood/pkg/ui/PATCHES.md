@@ -25,3 +25,9 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
 * Mac pointer events. Route right, Control-left and middle presses over
   Metal to the existing button decoder. Carry AppKit click counts in
   bits 18 to 31 and keep the scene tracker for hosts that send zero.
+* MacClient in mac/client.blood, shell_mac.m and editor*.inc. A full-view
+  editor can opt into a Blood-owned queue and publish measured rows for
+  NSTextInputClient and AXTextArea. AppKit holds a UTF-16 mirror. Blood
+  splices changed ranges, handles composition and retains rejected requests.
+  Take and return the box on the main thread, outside AppKit calls. Drain
+  before external edits. Stock fields keep their existing event ABI.
