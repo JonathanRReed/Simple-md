@@ -330,6 +330,7 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
                         if note == 0 { hover = url.clone() }
                     }
                     .Press { .. } => shape = 1
+                    .Hint { full } => { hover = full.clone(); shape = 2 }
                     .Text => shape = 2
                     _ => ()
                 }

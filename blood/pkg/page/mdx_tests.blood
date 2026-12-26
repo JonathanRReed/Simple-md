@@ -124,3 +124,21 @@ test "MDX panels switch across a code block by click, arrow and search" {
         p.forget_all()
     }
 }
+
+test "MDX long attributes keep UTF8, hover text and full Copy" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let value = "012345678901234567890123456789🙂abcdefghijklmnopqrstuvwxyz"
+        let source = "<Chart data='$value' />"
+        let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source,markdown.Options.for_path("a.mdx"))
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        p.go(tree,doc.text(),0,0.0)
+        assert p.blocks[0].laid.shown.hints[0].full==value
+        assert p.plain(tree,doc.text(),0,source.len()).contains(value)
+        p.forget_all()
+    }
+}

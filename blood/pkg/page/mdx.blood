@@ -3,8 +3,9 @@ namespace page
 @derive(Copy)
 struct Component { start: u64, end: u64, parent: u64, accent: u32, fold: bool, steps: u64 = 0, group: u64 = 0, panel: u64 = 0 }
 
+struct Attribute { span: text.Span, prominent: bool }
 struct Caption {
-    values: Vec<text.Span> = []
+    values: Vec<Attribute> = []
     image: str = ""
     alt: str = ""
     number: u64 = 0
@@ -23,6 +24,7 @@ struct Components {
     at: u64 = 0
     nested: bool = false
     expand: bool = false
+    compact: bool = false
 }
 
 priv fn accent(name: str) -> u32 {
@@ -52,12 +54,14 @@ priv fn literal(d: [u8],a: u64,end: u64) -> Option<text.Span> {
 priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
     let color = accent(r.name)
     for mark in r.syntax {
+        if mark.kind=="expression" && mark.end-mark.start>42 {
+            c.values.push(Attribute { span:text.Span { from:mark.start,to:mark.end },prominent:false })
+        }
         if mark.kind!="attribute" { continue }
         let span = literal(d,mark.end,r.end) ?? { continue }
         let key = std.text.from_utf8_lossy(d[mark.start..mark.end])
-        if key=="title" || key=="type" || key=="label" || key=="href" || key=="icon" || key=="caption" {
-            c.values.push(span)
-        }
+        let prominent = key=="title" || key=="type" || key=="label" || key=="href" || key=="icon" || key=="caption"
+        if prominent || span.to-span.from>42 { c.values.push(Attribute { span,prominent }) }
         if key=="title" || key=="label" || (key=="value" && c.tab=="") {
             c.tab = std.text.from_utf8_lossy(d[span.from..span.to])
         }
@@ -250,4 +254,16 @@ pub fn Page.next_panel(mut p: Page,right: bool) -> bool needs { Shaper } {
     p.facts.components.rows[i].selected = (at+if right { 1 } else { n-1 })%n
     p.forget_all()
     true
+}
+
+/// Only the on-screen layout shortens values. Search, Copy and paper read the full tag.
+fn Shown.attribute(mut s: Shown,d: [u8],a: Attribute,compact: bool) {
+    let look = Look { to:0,bits:if a.prominent { CAPTION } else { CAPTION | MUTED } }
+    if !compact || a.prominent || d.len()<=42 { s.add(d,a.span.from,d.len(),look); return }
+    let n: u64 = 32
+    while n>0 && (d[n] & 192)==128 { n-=1 }
+    let from = s.here()
+    s.add(d[0..n],a.span.from,n,look)
+    s.add("…",a.span.from+n,d.len()-n,look)
+    s.hints.push(Hint { from,to:s.here(),full:std.text.from_utf8_lossy(d) })
 }
