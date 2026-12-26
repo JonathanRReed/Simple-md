@@ -1,0 +1,5 @@
+Package {
+    name: "paint"
+    caps: []
+    test_caps: [.Scheduler]
+}

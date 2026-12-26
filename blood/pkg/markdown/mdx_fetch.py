@@ -12,7 +12,7 @@ out.mkdir(parents=True, exist_ok=True)
 def fetch(pair):
     index,row = pair
     split,repo,commit,path = row.split('\t')
-    name = out/f'{split}-{index}.mdx'
+    name = out/f'{"site-" if manifest.stem == "mdx-sites" else ""}{split}-{index}.mdx'
     if name.exists():
         return True
     url = f'https://raw.githubusercontent.com/{repo}/{commit}/{path}'
@@ -23,5 +23,7 @@ def fetch(pair):
     return True
 
 manifest = home.parent/'page/mdx-components.tsv' if sys.argv[1:] == ['components'] else home/'mdx.tsv'
+if sys.argv[1:] == ["sites"]:
+    manifest = home.parent/"page/mdx-sites.tsv"
 with ThreadPoolExecutor(2) as pool:
     print('Fetched', sum(pool.map(fetch, enumerate(manifest.read_text().splitlines()))))

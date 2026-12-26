@@ -1,0 +1,68 @@
+namespace page
+
+/// One source map for the whole grid. The same leaf readers supply text,
+/// table cells, images and code for the screen, paper and selection.
+fn Page.read_cards(p: Page,tree: markdown.Tree,now: text.Content,parts: Vec<CardPart>) -> Shown {
+    let out = Shown.new()
+    out.cards=true
+    let parent=p.facts.components.frames[parts[0].card-1].parent
+    if parent>0 && p.facts.components.captions.get_view(p.facts.components.frames[parent-1].start) is .Some(label) {
+        out.columns=label.columns
+        if label.extra && p.facts.components.compact && p.facts.components.frames[parent-1].grid {
+            let grid=p.facts.components.frames[parent-1]
+            out.details.push(Detail { at:0,source:std.text.from_utf8_lossy(now.bytes(grid.start,grid.body)) })
+        }
+    }
+    let last_item: u64 = std.u64.MAX
+    let numbers = Numbers.new()
+    for i in 0..parts.len() {
+        let part = parts[i]
+        let card = p.facts.components.frames[part.card-1]
+        let nodes = tree.open_at(part.at+1)
+        let leaf = markdown.Token { kind:part.kind,value:0,from:part.at,to:part.to }
+        for node in nodes { if node.kind==part.kind { leaf=node } }
+        let last=true
+        if i+1<parts.len() && parts[i+1].kind==part.kind && part.kind!=markdown.PARA {
+            for node in tree.open_at(part.to+1) {
+                if node.kind==leaf.kind && node.from==leaf.from { last=false }
+            }
+        }
+        let child = read_block(tree,now,p.facts,leaf,part.at,part.to,last,p.rules,p.colors)
+        if child.pieces.is_empty() { continue }
+        let indent: u32 = 0
+        let mark = ""
+        for f in frames_of(nodes,tree,now,p.facts.notes,p.facts.order,mut numbers) {
+            if f.from<card.body { continue }
+            if f.kind==markdown.LIST || f.kind==markdown.QUOTE { indent+=1 }
+            if f.kind==markdown.ITEM && f.from!=last_item {
+                mark=if f.number>0 { "${f.number}." } else { "•" }
+                last_item=f.from
+            }
+        }
+        if !out.pieces.is_empty() { out.add("\n",part.at,0,Look { to:0,bits:0 }) }
+        let base=out.here()
+        let links=out.links.len().to_u32()
+        out.text.push_bytes(child.text.view_of())
+        for m in child.map { out.map.push(Stretch { at:m.at+base,..m }) }
+        for l in child.looks { out.looks.push(Look { to:l.to+base,link:if l.link>0 { links+l.link } else { 0 },..l }) }
+        for l in move child.links { l.at+=base; l.to+=base; out.links.push(move l) }
+        for item in move child.items { item.at+=base; out.items.push(move item) }
+        for detail in move child.details { detail.at+=base; out.details.push(move detail) }
+        for tag in move child.tags { out.tags.push(move tag) }
+        for piece in move child.pieces {
+            piece.from+=base
+            piece.to+=base
+            piece.key=leaf.from
+            piece.card=part.card
+            piece.indent+=indent
+            if mark!="" { piece.mark=mark.clone() }
+            if piece.part is .Table { columns,cells,first,last } {
+                let shifted: Vec<Cell> = []
+                for cell in cells { shifted.push(Cell { from:cell.from+base,to:cell.to+base,..cell }) }
+                piece.part = .Table { columns,cells:move shifted,first,last }
+            }
+            out.pieces.push(move piece)
+        }
+    }
+    out
+}

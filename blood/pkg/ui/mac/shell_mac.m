@@ -2484,6 +2484,16 @@ static bool menu_bar_perform_key(NSEvent *e, bool skip_close_key) {
     return false;
 }
 
+// The document app fills its menus after submitting its first page.
+// Keep the delegate installed during launch for Finder open events.
+static NSString *pending_menu_title;
+void blood_ui_document_menus(void) {
+    NSString *title = pending_menu_title;
+    if (!title) return;
+    pending_menu_title = nil;
+    build_native_menus(g_app_delegate, title);
+}
+
 static void ensure_app_initialized(NSString *title) {
     if (g_app_inited) return;
     [NSApplication sharedApplication];
@@ -2491,7 +2501,8 @@ static void ensure_app_initialized(NSString *title) {
     [NSApp setActivationPolicy:quiet_app ? NSApplicationActivationPolicyProhibited : NSApplicationActivationPolicyRegular];
     g_app_delegate = [[UiAppDelegate alloc] init];
     [NSApp setDelegate:g_app_delegate];
-    build_native_menus(g_app_delegate, title);
+    if (document_mode) pending_menu_title = title;
+    else build_native_menus(g_app_delegate, title);
     [NSApp finishLaunching];
     if (quiet_app) [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
