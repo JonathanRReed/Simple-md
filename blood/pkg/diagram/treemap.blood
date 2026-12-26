@@ -60,11 +60,18 @@ fn treemap<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
     for i in 0..strips.len() {
         let strip = strips[i]
         let width = (strip.total/total).to_f32()*648.0
-        if width<seq_width(strip.title,m,st.font_pt)+16.0 {
+        let sum = decimal(strip.total)
+        let tw = seq_width(strip.title,m,st.font_pt)
+        let sw = seq_width(sum,m,st.font_pt)
+        if !strip.title.is_empty() && width<tw+sw+24.0 {
             problem(mut d,strip.at.line,"treemap group too narrow")
             return
         }
-        let _ = multiline(mut d,m,strip.at,strip.title,x+width/2.0,12.0,st.text,st.font_pt,2000+i.to_u32())
+        if !strip.title.is_empty() {
+            let key = 2000+i.to_u32()
+            let _ = multiline(mut d,m,strip.at,strip.title,x+4.0+tw/2.0,12.0,st.text,st.font_pt,key)
+            let _ = multiline(mut d,m,strip.at,sum,x+width-6.0-sw/2.0,12.0,st.muted,st.font_pt,key)
+        }
         let y = start
         for j in 0..strip.leaves.len() {
             let leaf = strip.leaves[j]
@@ -75,7 +82,7 @@ fn treemap<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
                 return
             }
             let tint = series_color(if strips.len()==1 { j } else { i },luminance(st.surface)<0.3)
-            let fill = over_page(color.Rgba { r:tint.r,g:tint.g,b:tint.b,a:if j%2==0 { 0.28 } else { 0.16 } },st.surface)
+            let fill = over_page(color.Rgba { r:tint.r,g:tint.g,b:tint.b,a:if j%2==0 { 1.0 } else { 0.87 } },st.surface)
             box(mut d,x,y,width-2.0,h-2.0,fill,3.0)
             let _ = multiline(mut d,m,leaf.at,text,x+width/2.0,y+h/2.0-pitch,ink(st.text,fill),st.font_pt,1000+d.items.len().to_u32())
             d.items.push(leaf.clone())

@@ -64,18 +64,18 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
         return
     }
     let pt = st.font_pt
-    let center = mermaid.Pt.new(330.0,274.0)
+    let center = mermaid.Pt.new(246.0,240.0)
     let step = std.f64.TAU/axes.len().to_f64()
-    d.scene.width = 660.0
-    d.scene.height = 525.0+(pt*1.4+8.0)*curves.len().to_f32()
+    d.scene.width = 696.0
+    d.scene.height = 466.0
     let _ = multiline(mut d,m,title_at,title,center.x,8.0,st.text,pt,2000)
-    for j in 1u64..6 { ring(mut d,center.x,center.y,j.to_f32()*32.0,st.node_border) }
+    for j in 1u64..6 { ring(mut d,center.x,center.y,j.to_f32()*28.0,st.node_border) }
     for i in 0..axes.len() {
         let axis = axes[i]
         let angle = step*i.to_f64()
-        let p = radial(center,160.0,angle)
+        let p = radial(center,140.0,angle)
         segment(mut d,center.x,center.y,p.x,p.y,st.node_border)
-        let q = radial(center,213.0,angle)
+        let q = radial(center,193.0,angle)
         if seq_width(axis.text,m,pt)>96.0 || pt>22.0 { problem(mut d,axis.at.line,"radar label too wide")
             return }
         let _ = multiline(mut d,m,axis.at,axis.text,q.x,q.y-pt*0.675,st.text,pt,i.to_u32())
@@ -84,20 +84,31 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
     for i in 0..curves.len() {
         let series = curves[i]
         let c = series_color(i,luminance(st.surface)<0.3)
-        let prior = radial(center,(160.0*series.values[axes.len()-1]/limit).to_f32(),step*(axes.len()-1).to_f64())
+        let start = d.scene.tris.len().to_u32()
+        let prior = radial(center,(140.0*series.values[axes.len()-1]/limit).to_f32(),step*(axes.len()-1).to_f64())
         for j in 0..axes.len() {
-            let p = radial(center,(160.0*series.values[j]/limit).to_f32(),step*j.to_f64())
+            let p = radial(center,(140.0*series.values[j]/limit).to_f32(),step*j.to_f64())
+            d.scene.tris.push(mermaid.SceneTri { a:center,b:prior,c:p })
             segment(mut d,prior.x,prior.y,p.x,p.y,c)
             box(mut d,p.x-3.0,p.y-3.0,6.0,6.0,c,3.0)
             prior = p
         }
-        let y = 520.0+i.to_f32()*(pt*1.4+8.0)
-        let label = "${series.text}   ${series.target}   /   ${decimal(limit)}"
-        let w = seq_width(label,m,pt)
-        if w>580.0 { problem(mut d,series.at.line,"radar key too wide")
-            return }
-        segment(mut d,20.0,y+pt*0.65,40.0,y+pt*0.65,c)
-        let _ = multiline(mut d,m,series.at,label,50.0+w/2.0,y,st.text,pt,1000+i.to_u32())
+        let shade = c
+        shade.a = 0.19
+        d.scene.fills.push(.Tris { from:start,len:axes.len().to_u32(),color:shade,layer:0 })
+        let y = center.y+(i.to_f32()-curves.len().to_f32()/2.0)*96.0+12.0
+        box(mut d,498.0,y+pt*0.3,12.0,12.0,c,3.0)
+        let values = measure("${series.target} / ${decimal(limit)}",m,pt*0.8,170.0)
+        if seq_width(series.text,m,pt)>170.0 || values.w>170.0 || values.h+pt*1.4>90.0 {
+            problem(mut d,series.at.line,"radar key too wide")
+            return
+        }
+        let key = 1000+i.to_u32()
+        let top = multiline(mut d,m,series.at,series.text,519.0+seq_width(series.text,m,pt)/2.0,y,st.text,pt,key)
+        for line in values.lines {
+            let w = seq_width(line,m,pt*0.8)
+            top = multiline(mut d,m,series.at,line,519.0+w/2.0,top,st.muted,pt*0.8,key)
+        }
         d.items.push(series.clone())
     }
 }
