@@ -2,6 +2,7 @@ namespace diagram
 
 struct Graph {
     state: bool = false
+    joins: Set<u64> = Set.new()
     branches: Vec<(u64,u64,str)> = []
     show_branches: bool = true
     show_commits: bool = true

@@ -96,7 +96,8 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
         g.nodes[id].shape = .Rect
         if parent!=empty { connect(mut g,parent,id,"-->","")
             a.edges.push(r.at) }
-        if op=="merge" || op=="cherry-pick" { connect(mut g,other,id,"-->","")
+        if op=="merge" || op=="cherry-pick" { let _ = g.joins.insert(g.edges.len())
+            connect(mut g,other,id,"-->","")
             a.edges.push(r.at) }
         tips.insert(current.clone(),id)
         if id>=600 { break }

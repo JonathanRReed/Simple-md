@@ -96,3 +96,12 @@ test "diagram.loops leave the main line straight and captions outside the return
     assert(a.x==b.x && a.bottom()<=b.y+0.01)
     assert(inner.waypoints[2].x<outer.waypoints[2].x && outer.waypoints[2].x<a.x)
 }
+
+test "diagram.git keeps color through merge and marks the destination" {
+    let d = example("gitGraph\ncommit id: \"root\"\nbranch fix\ncommit\ncheckout main\nbranch docs\ncommit\ncheckout main\nmerge fix\nmerge docs")
+    assert(d.error.is_empty() && d.scene.edges.len()==6)
+    let colors: Vec<color.Rgba> = []
+    for s in d.scene.strokes { if s.group>=2000 { colors.push(s.color) } }
+    assert(colors[0]==colors[9] && colors[0]!=colors[4])
+    assert(d.scene.fills.len()==12)
+}

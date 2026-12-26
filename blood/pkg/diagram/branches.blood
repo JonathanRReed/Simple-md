@@ -1,23 +1,15 @@
 namespace diagram
 
-fn branch_edge(mut d: Drawing,e: mermaid.FlowEdge,at: Range,p: mermaid.Pt,q: mermaid.Pt,c: color.Rgba,h: bool,turn: Option<(f32,f32,f32)>) {
+fn branch_edge(mut d: Drawing,e: mermaid.FlowEdge,at: Range,p: mermaid.Pt,q: mermaid.Pt,c: color.Rgba,h: bool,turn: Option<(f32,f32)>) {
     let i = e.from.index()
     let j = e.to.index()
     let group = 2000+e.id.raw_u32()
     let pen = mermaid.Stroke { kind:.Line,p0:p,p1:q,color:c,width:1.5,group }
-    if turn is .Some((x,y,lane)) {
-        // Cross branch rows in the gaps between commit labels. The long
-        // part of a merge or fork runs clear of the branch's own history.
+    if turn is .Some((x,y)) {
         let a = along(p,!h)
         let b = along(q,!h)
         bend(mut d.scene,h,along(p,h),a,x,a,group,pen)
-        if y-x<40.0 {
-            bend(mut d.scene,h,x,a,y,b,group,pen)
-        } else {
-            bend(mut d.scene,h,x,a,x+20.0,lane,group,pen)
-            bend(mut d.scene,h,x+20.0,lane,y-20.0,lane,group,pen)
-            bend(mut d.scene,h,y-20.0,lane,y,b,group,pen)
-        }
+        bend(mut d.scene,h,x,a,y,b,group,pen)
         bend(mut d.scene,h,y,b,along(q,h),b,group,pen)
     } else { bend(mut d.scene,h,along(p,h),along(p,!h),along(q,h),along(q,!h),group,pen) }
     d.scene.edges.push(mermaid.LayoutEdge { id:e.id,from:e.from,to:e.to,line:.Solid,head_from:.None,head_to:.None,reversed:false,self_loop:false,waypoints:[p,q] })
@@ -39,7 +31,7 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
     let h = g.dir==.Right
     let left: f32 = 0.0
     let widths: Vec<f32> = []
-    let step: f32 = 82.0
+    let step: f32 = 72.0
     let parallel = false
     for item in d.items {
         if item.role=="config" && item.text.replace(" ","").contains("parallelCommits:true") { parallel = true }
@@ -60,26 +52,16 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         track.push(lanes.get(name) ?? 0)
         left = std.num.max(left,seq_width(name,m,size)+42.0)
         let w = std.num.max(18.0,seq_width(after(n.label,"\n"),m,size))
+        if h && n.label.split("\n").len()>2 { step = 84.0 }
         widths.push(w)
         if !h { step = std.num.max(step,w*2.0) }
     }
-    // Interval coloring keeps long forks out of both the commit labels
-    // above and the tags below. Reuse a lane after a merge finishes.
-    let slots = Vec.filled(g.edges.len(),0u64)
-    let ends: Vec<Vec<u64>> = Vec.filled(lanes.len(),[])
-    if h {
-        for e in g.edges {
-            let i = e.from.index()
-            let j = e.to.index()
-            if track[i]==track[j] || j<=i+1 { continue }
-            let band = std.num.min(track[i],track[j])
-            let slot: u64 = 0
-            while slot<ends[band].len() && ends[band][slot]>i { slot+=1 }
-            if slot==ends[band].len() { ends[band].push(j) }
-            else { ends[band][slot] = j }
-            slots[e.id.index()] = slot
-            step = std.num.max(step,82.0+slot.to_f32()*7.0)
-        }
+    let merged = Vec.filled(count,false)
+    let forks = Vec.filled(count,0u64)
+    for e in g.edges {
+        let i = e.from.index()
+        if g.joins.contains(e.id.index()) { merged[e.to.index()] = true }
+        else if track[i]!=track[e.to.index()] { forks[i]+=1 }
     }
     let origin = if !g.show_branches { 16.0 } else if h { left } else { 64.0 }
     let cursor = origin
@@ -116,6 +98,10 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         branch_node(mut d,n,at,r,.Circle)
         let c = series_color(track[k],dark)
         box(mut d,r.x,r.y,r.w,r.h,c,7.0)
+        if merged[k] {
+            box(mut d,xy.x-5.0,xy.y-5.0,10.0,10.0,st.surface,5.0)
+            box(mut d,xy.x-2.5,xy.y-2.5,5.0,5.0,c,2.5)
+        }
         let text = after(n.label,"\n")
         let label = if h { point(h,u,col+11.0) } else { point(h,u-10.0,col+seq_width(text,m,size)/2.0+13.0) }
         let tag = after(text,"\n")
@@ -149,20 +135,24 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         let sign: f32 = if g.dir==.Up { -1.0 } else { 1.0 }
         let p0 = point(h,along(p,h)+sign*7.0,along(p,!h))
         let p1 = point(h,along(q,h)-sign*7.0,along(q,!h))
-        let c = series_color(track[j],dark)
-        let turn: Option<(f32,f32,f32)> = .None
+        let merge = g.joins.contains(e.id.index())
+        let c = series_color(if merge { track[i] } else { track[j] },dark)
+        let turn: Option<(f32,f32)> = .None
         if h && track[i]!=track[j] {
-            let x = p.x+widths_by_column[columns[i]]/2.0+4.0
-            let y = q.x-widths_by_column[columns[j]]/2.0-4.0
-            if y-x>=52.0 {
-                // Fork after an incoming merge in the same inter-column gap.
-                x+=4.0
-                y-=4.0
+            // A fork enters the new row immediately. A merge stays on
+            // that row until the last open gap before its destination.
+            let x = p.x+widths_by_column[columns[i]]/2.0+3.0
+            let y = q.x-widths_by_column[columns[j]]/2.0-3.0
+            let offset: f32 = if p.y<q.y { 3.5 } else { -3.5 }
+            if merge {
+                p1 = mermaid.Pt.new(q.x-6.0,q.y-offset)
+                turn = .Some((y-22.0,y))
+            } else {
+                p0 = mermaid.Pt.new(p.x+6.0,p.y+offset)
+                let rows = std.f32.abs(q.y-p.y)/step
+                let span = if forks[i]>1 { 14.0+8.0/rows } else { 22.0 }
+                turn = .Some((x,x+span))
             }
-            let lane = std.num.min(p.y,q.y)+38.0+slots[e.id.index()].to_f32()*7.0
-            p0 = mermaid.Pt.new(p.x+6.0,p.y+if p.y<q.y { 3.5 } else { -3.5 })
-            p1 = mermaid.Pt.new(q.x-6.0,q.y+if p.y<q.y { -3.5 } else { 3.5 })
-            turn = .Some((x,y,lane))
         }
         branch_edge(mut d,e,edge_at(a,e.id.index()),p0,p1,c,h,turn)
     }
