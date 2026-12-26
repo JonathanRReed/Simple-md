@@ -262,9 +262,8 @@ fn run_trial(seed: u64, edits: u64, limit: u64, longest: u64, most: u64, wide: u
     let first = random_text(mut s, next_random(mut s) % (longest / 4))
     let t = new_trial(first, s, limit)?
     while t.edits < edits {
-        random_step(mut t, most, wide)
+        if t.plain.len() > longest { shrink(mut t) } else { random_step(mut t, most, wide) }
         check_trial(mut t)
-        if t.plain.len() > longest { shrink(mut t) }
     }
     assert t.edits == edits
     if limit == std.u64.MAX { finish_trial(move t, bytes_of(first)) } else { close_trial(move t) }
