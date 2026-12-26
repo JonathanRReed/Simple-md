@@ -1,0 +1,25 @@
+namespace typing
+
+test "word motion, shift selection and CRLF deletion" {
+    let s = Editor { doc: Table.open("First word\r\nNext") }
+    press(mut s, .Right, ui.Mods { opt: true })
+    assert s.caret == 5 && s.anchor == 5
+    press(mut s, .Right, ui.Mods { cmd: true, shift: true })
+    assert s.caret == 10 && s.anchor == 5
+    replace_selection(mut s, " line")
+    assert extract(s.doc, 0, s.doc.size) == "First line\r\nNext"
+    press(mut s, .Right, ui.Mods {})
+    assert s.caret == 12
+    press(mut s, .Backspace, ui.Mods {})
+    assert extract(s.doc, 0, s.doc.size) == "First lineNext"
+    assert s.caret == 10 && s.units == 10
+}
+
+test "an edit after undo discards redo" {
+    let t = Table.open("")
+    change(mut t, 0, 0, "A")
+    assert undo(mut t) is .Some(_)
+    change(mut t, 0, 0, "B")
+    assert redo(mut t) is .None
+    assert extract(t, 0, t.size) == "B"
+}

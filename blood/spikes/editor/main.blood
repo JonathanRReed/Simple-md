@@ -49,7 +49,9 @@ fn stock_frame(mut w: ui.Scene<u64>, mut sh: ui.Window, s: Stock, label: str, be
     let kind = w.step_host_with(s, mut sh, draw_stock)
     let encoded = now()
     assert !(kind is .Idle)
+    let token = ui.WindowHost.gpu_fence(sh.host_handle(), 0)
     let _ = sh.present_offscreen(mut w, kind, false)
+    if token == ui.WindowHost.gpu_fence(sh.host_handle(), 0) { std.sys.Stdio.eprintln("no new fence") }
     sample(label, begin, encoded, now())
 }
 
@@ -95,7 +97,10 @@ fn stock(move source: str, middle: u64, mut sh: ui.Window, begin: u64)
             assert d is .Some(_)
             rev += 1
             stock_frame(mut w, mut sh, s, "$pos", t)
-            if i >= 4 && now() - start > 1800000000 { return }
+            if i >= 4 && now() - start > 1800000000 {
+                std.sys.Stdio.eprintln("stop after 1.8s at position $pos")
+                return
+            }
         }
     }
 }

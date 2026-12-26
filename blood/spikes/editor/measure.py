@@ -26,10 +26,12 @@ def generate(n, nl):
     half = n // 2
     copies, rest = divmod(half, len(block))
     # End padding on a line boundary. The middle always starts a heading.
-    if rest < len(nl):
+    # Keep the final paragraph visible even on the EOF typing pass.
+    tail = (nl + "Last observation." + nl).encode()
+    if rest < len(tail):
         copies -= 1
         rest += len(block)
-    data = block * copies + b"." * (rest - len(nl)) + nl.encode()
+    data = block * copies + b"." * (rest - len(tail)) + tail
     path = Path(f"build/{n}.md")
     path.write_bytes(data * 2)
     assert path.stat().st_size == n
@@ -62,6 +64,13 @@ def run(mode, size, nl, extra=()):
             print(line)
     for label, (ready, submit) in groups.items():
         print(label, len(ready), summary(ready), summary(submit))
+    print("exit", p.returncode, flush=True)
+    if mode == "own":
+        assert_counts = {"0": 100, "1": 100, "2": 100, "scroll": 20, "first": 1}
+        if any(len(groups.get(k, ([],))[0]) != v for k, v in assert_counts.items()):
+            return False
+    if mode == "ime" and "IME bytes verified" not in log:
+        return False
     return p.returncode == 0
 
 
