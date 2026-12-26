@@ -7,6 +7,8 @@ priv const AT_END: u8 = 0
 priv const NEEDS_MORE: u8 = 1
 /// A segment can end at `mark`. The caller ends it.
 priv const AT_MARK: u8 = 2
+/// No segment could end at `mark`, and it is behind now.
+priv const PAST_MARK: u8 = 3
 
 /// Reads lines until `d` ends, or until a segment can end at `p.mark`. `last` means the document ends
 /// with `d`, and then the last segment is left for the caller; otherwise the last line is only read when the text goes on after it.
@@ -17,11 +19,12 @@ priv fn run(mut p: Parser, d: [u8], known: [u64], last: bool, mut out: Vec<Share
             close_all(mut p, d, known)
             return AT_END
         }
+        if p.from > p.mark { return PAST_MARK }
         p.end = line_stop(d, p.from, d.len())
         p.next = skip_eol(d, p.end)
         if !last && p.next == d.len() { return NEEDS_MORE }
         let marked = p.from == p.mark
-        let due = p.from > p.segment_from && (marked || (!p.whole && p.from - p.segment_from >= segment_size(p)))
+        let due = p.from > p.segment_from && (marked || (!p.whole && is_full(p)))
         if due && can_cut(p) {
             if marked { return AT_MARK }
             out.push_linear(end_segment(mut p))
@@ -34,6 +37,15 @@ priv fn run(mut p: Parser, d: [u8], known: [u64], last: bool, mut out: Vec<Share
 /// Segments grow with the depth of the blocks around them, so that noting those stays cheap.
 @inline
 priv fn segment_size(p: Parser) -> u64 { std.num.max(SEGMENT_BYTES, p.s.frames.len() * 64) }
+
+/// Whether the segment is long enough. A cut right before `mark` would leave a tiny segment, and with
+/// every edit another one.
+@inline
+priv fn is_full(p: Parser) -> bool {
+    let size = segment_size(p)
+    let has = p.from - p.segment_from
+    has >= size && (p.mark == std.u64.MAX || p.mark - p.from >= size / 2 || has >= size * 2)
+}
 
 priv fn can_cut(p: Parser) -> bool {
     if p.s.leaf.kind == IN_PARA || p.held > 0 || p.code_tape != std.u64.MAX { return false }

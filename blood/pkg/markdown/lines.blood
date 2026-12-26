@@ -143,7 +143,7 @@ priv fn continue_leaf(mut p: Parser, d: [u8]) -> bool {
 priv fn write_code_line(mut p: Parser, blank: bool) {
     if !blank { p.code_tape = std.u64.MAX } else if p.code_tape == std.u64.MAX {
         p.code_tape = p.tape.len()
-        p.code_last = p.tape[p.tape.len() - 1]
+        if p.tape.len() > 0 { p.code_last = p.tape[p.tape.len() - 1] }
         p.code_done = p.done
     }
     write_rest(mut p, CODE_TEXT)

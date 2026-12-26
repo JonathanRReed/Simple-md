@@ -1,0 +1,232 @@
+/// The tree after an edit. Only the segments around the edit are read again, until a line where the
+/// new text and the old one have the same blocks open. Everything else is shared with the old tree.
+namespace markdown
+
+/// Text read past the end of a region at first, for the line that decides whether it can end there.
+priv const LOOK_AHEAD: u64 = 256
+
+/// One stretch of segments that was read again.
+priv struct Region {
+    old_from: u64
+    old_to: u64
+    from: u64
+    to: u64
+    old_leaves: u64
+    leaves: u64
+    /// The edited place in the old text.
+    edit_from: u64
+    edit_to: u64
+    /// The block without blocks in it that is open at the start, or 0.
+    open: u32
+    /// The old segments, and the ones in their place. Links in those may still be wrong.
+    gone: Vec<Shared<Segment>>
+    made: Vec<Shared<Segment>>
+}
+
+/// A copy of a part of the text that grows at its end.
+priv struct Window {
+    from: u64
+    text: Vec<u8>
+}
+
+priv fn grow_window(mut w: Window, now: text.Content, to: u64) {
+    let has = w.from + w.text.len()
+    if to > has { now.copy_into(has, to, mut w.text) }
+}
+
+/// The tree of the text `now`, which `delta` made out of the text of `t`. The old tree stays right
+/// for the old text, and both must be closed.
+pub fn Tree.edited(t: Tree, now: text.Content, delta: text.Delta) -> (Tree, Changes) {
+    let pages: [Shared<Page>] = t.pages.view_linear()
+    let g = new_grow()
+    let c = new_cursor()
+    let regions = Vec.new_linear<Region>()
+    let front = t.front
+    let next: u64 = 0
+    let shift: u64 = 0
+    if !delta.is_empty() && front == OPEN_FRONT && closes_front(now, delta) { front = HAS_FRONT }
+    while next < delta.len() {
+        if front != t.front && next == 0 { let _ = reach(mut c, pages, 0) } else { find_start(mut c, pages, mut g, now, delta.splice(next), shift) }
+        regions.push_linear(read_region(t, now, delta, mut next, mut shift, mut c, pages, mut g, mut front))
+    }
+    copy_rest(mut c, pages, mut g)
+    release_cursor(move c)
+    let Grow { pages: list, loose, .. } = move g
+    release_segments(move loose)
+    if list.len_linear() == 0 { list.push_linear(make_page(Vec.new_linear<Shared<Segment>>())) }
+    let tree = Tree { pages: move list, options: t.options, len: now.len(), known: Shared.share(t.known), front }
+    let relinked = Vec.new_linear<Relinked>()
+    if has_other_labels(regions.view_linear()) {
+        let table = label_table(tree_labels(tree))
+        tree = relink(move tree, now, table, mut relinked)
+    }
+    let changes = tell_changes(t, tree, regions.view_linear(), relinked.view_linear())
+    Vec.drain_with(move regions) { move r =>
+        let Region { gone, made, .. } = move r
+        release_segments(move gone)
+        release_segments(move made)
+    }
+    release_relinked(move relinked)
+    (move tree, move changes)
+}
+
+priv fn release_cursor(move c: Cursor) {
+    let Cursor { list, .. } = move c
+    release_segments(move list)
+}
+
+/// Whether an edit made a line that closes frontmatter, in a text whose first line opens it.
+priv fn closes_front(now: text.Content, delta: text.Delta) -> bool {
+    for i in 0..delta.len() {
+        let s = delta.splice(i)
+        let from = now.line_span(now.point_at(s.now).line).from
+        let last = now.line_span(now.point_at(s.now + s.added).line).to
+        let d = now.bytes(from, last)
+        let at: u64 = 0
+        loop {
+            if front_line(d, at) > 0 { return true }
+            at = skip_eol(d, line_stop(d, at, d.len()))
+            if at >= d.len() { break }
+        }
+    }
+    false
+}
+
+/// Moves to the segment where reading must start: the one with the edit, or the one before it when
+/// the edit is in the first line, because that line decided that the one before could end.
+priv fn find_start(mut c: Cursor, pages: [Shared<Page>], mut g: Grow, now: text.Content, s: text.Splice, shift: u64) {
+    if !copy_until(mut c, pages, mut g, s.at) || !reach(mut c, pages, 1) { return }
+    let after = c.at + next_len(c)
+    if s.at < after { return }
+    if has_line(now, moved(after, shift), s.now) {
+        put_segment(mut g, share_next(c))
+        step(mut c)
+    }
+}
+
+/// Whether a line ends in `[from, to)` whatever comes after `to`.
+priv fn has_line(now: text.Content, from: u64, to: u64) -> bool {
+    let found = false
+    now.read(from, to) { d =>
+        if !found {
+            let eol = line_stop(d, 0, d.len())
+            // A lone CR at the end may get an LF.
+            found = eol < d.len() && (d[eol] == '\n' || eol + 1 < d.len())
+        }
+    }
+    found
+}
+
+/// Where a place of the old text is, after edits that made the text longer by `shift` (which wraps).
+@overflow(wrap)
+priv fn moved(at: u64, shift: u64) -> u64 { at + shift }
+
+@overflow(wrap)
+priv fn shift_after(shift: u64, s: text.Splice) -> u64 { shift + s.added - s.gone }
+
+/// Reads from the segment the cursor stands on until the old tree is right again. Takes all the
+/// edits on the way.
+priv fn read_region(t: Tree, now: text.Content, delta: text.Delta, mut next: u64, mut shift: u64, mut c: Cursor, pages: [Shared<Page>], mut g: Grow, mut front: u8) -> Region {
+    let from = moved(c.at, shift)
+    let edit = delta.splice(next)
+    let r = Region { old_from: c.at, old_to: 0, from, to: 0, old_leaves: c.leaves, leaves: g.leaves, edit_from: edit.at, edit_to: 0, open: 0, gone: Vec.new_linear<Shared<Segment>>(), made: Vec.new_linear<Shared<Segment>>() }
+    let state = new_state()
+    if reach(mut c, pages, 0) {
+        let first = share_next(c)
+        Shared.with(first) { s => state = copy_state(s.start) }
+        r.open = open_block_of(state)
+        Shared.release(move first)
+    }
+    let p = new_parser(t.options, move state, 0)
+    let w = Window { from, text: [] }
+    let out = Vec.new_linear<Shared<Segment>>()
+    take_edit(mut r, mut c, pages, delta, mut next, mut shift, 0)
+    if from == 0 && t.options.frontmatter { front = read_front_from(mut p, mut w, now, mut out) }
+    loop {
+        let more = reach(mut c, pages, 0)
+        p.mark = if more { moved(c.at, shift) - from } else { std.u64.MAX }
+        if w.text.len() == 0 { grow_window(mut w, now, if more { from + p.mark + LOOK_AHEAD } else { now.len() }) }
+        let last = from + w.text.len() == now.len()
+        let end = AT_END
+        Shared.with(t.known) { known => end = run(mut p, w.text, known, last, mut out) }
+        if end == AT_END { break }
+        if end == NEEDS_MORE {
+            let has = w.from + w.text.len()
+            let want = std.num.max(has + w.text.len(), if more { from + p.mark + LOOK_AHEAD } else { now.len() })
+            grow_window(mut w, now, want)
+            continue
+        }
+        if end == AT_MARK && can_stop(p, c, delta, next) { break }
+        // This old segment is of no use. Go on to the next one that can still be reached.
+        take_edit(mut r, mut c, pages, delta, mut next, mut shift, if end == AT_MARK { from + p.from } else { from + p.from - 1 })
+    }
+    if p.from > p.segment_from { out.push_linear(end_segment(mut p)) }
+    r.old_to = c.at
+    r.to = from + p.from
+    Vec.drain_with(move out) { move s =>
+        r.made.push_linear(Shared.share(s))
+        put_segment(mut g, move s)
+    }
+    r
+}
+
+/// Drops the old segment under the cursor, and every other one that an edit touches or that starts
+/// at `reached` in the new text or before it.
+priv fn take_edit(mut r: Region, mut c: Cursor, pages: [Shared<Page>], delta: text.Delta, mut next: u64, mut shift: u64, reached: u64) {
+    let first = true
+    while reach(mut c, pages, 0) {
+        let end = c.at + next_len(c)
+        let taken = false
+        while next < delta.len() && delta.splice(next).at <= end {
+            let s = delta.splice(next)
+            shift = shift_after(shift, s)
+            r.edit_to = s.at + s.gone
+            next += 1
+            taken = true
+        }
+        if !first && !taken && c.at >= r.edit_to && moved(c.at, shift) > reached { return }
+        first = false
+        r.gone.push_linear(share_next(c))
+        step(mut c)
+    }
+    while next < delta.len() {
+        let s = delta.splice(next)
+        shift = shift_after(shift, s)
+        r.edit_to = s.at + s.gone
+        next += 1
+    }
+}
+
+/// Whether the old segment under the cursor starts with the same blocks open as the parser has now,
+/// and no small piece would be left behind.
+priv fn can_stop(p: Parser, c: Cursor, delta: text.Delta, next: u64) -> bool {
+    let len = next_len(c)
+    if next < delta.len() && delta.splice(next).at <= c.at + len { return false }
+    let has = p.from - p.segment_from
+    if has > 0 && has < SEGMENT_BYTES / 2 && len <= SEGMENT_BYTES { return false }
+    let same = false
+    let old = share_next(c)
+    Shared.with(old) { s => same = same_state(p.s, s.start) }
+    Shared.release(move old)
+    same
+}
+
+/// Looks for frontmatter in a text that may have some now, and makes a segment of it.
+priv fn read_front_from(mut p: Parser, mut w: Window, now: text.Content, mut out: Vec<Shared<Segment>>) -> u8 {
+    grow_window(mut w, now, LOOK_AHEAD)
+    loop {
+        let whole = w.text.len() == now.len()
+        let line = line_stop(w.text, 0, w.text.len())
+        if whole || line + 1 < w.text.len() {
+            if front_line(w.text, 0) == 0 { return NO_FRONT }
+            let close = find_front_end(w.text, front_line(w.text, 0))
+            if close > 0 && (whole || line_stop(w.text, close, w.text.len()) + 1 < w.text.len()) {
+                let _ = read_front(mut p, w.text)
+                out.push_linear(end_segment(mut p))
+                return HAS_FRONT
+            }
+            if whole { return OPEN_FRONT }
+        }
+        grow_window(mut w, now, w.text.len() * 4)
+    }
+}

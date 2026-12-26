@@ -9,6 +9,31 @@ priv struct Page {
     list: Vec<Shared<Segment>>
     len: u64
     leaves: u64
+    defs: u64
+    heads: u64
+    /// A Bloom filter of the labels its segments looked up.
+    wants: Bloom
+}
+
+/// Says for certain that a label isn't in a set, and otherwise that it may be.
+@derive(Copy)
+priv struct Bloom {
+    a: u64 = 0
+    b: u64 = 0
+    c: u64 = 0
+    d: u64 = 0
+}
+
+@overflow(wrap)
+priv fn add_key(mut f: Bloom, key: u64) {
+    f.a |= 1 << (key & 63)
+    f.b |= 1 << ((key >> 6) & 63)
+    f.c |= 1 << ((key >> 12) & 63)
+    f.d |= 1 << ((key >> 18) & 63)
+}
+
+priv fn may_have(f: Bloom, key: u64) -> bool {
+    (f.a >> (key & 63)) & (f.b >> ((key >> 6) & 63)) & (f.c >> ((key >> 12) & 63)) & (f.d >> ((key >> 18) & 63)) & 1 == 1
 }
 
 pub linear struct Tree {
@@ -18,19 +43,31 @@ pub linear struct Tree {
     pub len: u64
     /// The labels that are defined, as a hash table.
     priv known: Shared<Vec<u64>>
+    priv front: u8
 }
+
+/// Whether the text starts with frontmatter: no, yes, or only with a `---` that nothing closes.
+priv const NO_FRONT: u8 = 0
+priv const HAS_FRONT: u8 = 1
+priv const OPEN_FRONT: u8 = 2
 
 priv fn make_page(move list: Vec<Shared<Segment>>) -> Shared<Page> {
     let len: u64 = 0
     let leaves: u64 = 0
+    let defs: u64 = 0
+    let heads: u64 = 0
+    let wants = Bloom {}
     let all: [Shared<Segment>] = list.view_linear()
     for i in 0..all.len() {
         Shared.with(all[i]) { s =>
             len += s.len
             leaves += s.leaves
+            defs += s.defs.len()
+            heads += s.heads.len()
+            for key in s.wanted { add_key(mut wants, key) }
         }
     }
-    Shared.new(Page { list: move list, len, leaves })
+    Shared.new(Page { list: move list, len, leaves, defs, heads, wants })
 }
 
 priv fn make_pages(move list: Vec<Shared<Segment>>) -> Vec<Shared<Page>> {
@@ -51,11 +88,13 @@ pub fn Tree.close(move t: Tree) {
 }
 
 priv fn release_pages(move pages: Vec<Shared<Page>>) {
-    Vec.drain_with(move pages) { move page =>
-        Shared.release_with(move page) { move all =>
-            let Page { list, .. } = move all
-            release_segments(move list)
-        }
+    Vec.drain_with(move pages) { move page => release_page(move page) }
+}
+
+priv fn release_page(move page: Shared<Page>) {
+    Shared.release_with(move page) { move all =>
+        let Page { list, .. } = move all
+        release_segments(move list)
     }
 }
 
@@ -83,16 +122,20 @@ priv fn each_segment(t: Tree, f: |Segment, u64| -> ()) {
 /// Reads a whole document in one pass.
 pub fn parse(text: [u8], options: Options) -> Tree {
     let guess = guess_labels(text)
-    let list = parse_serial(text, options, guess)
+    let front = NO_FRONT
+    let list = parse_serial(text, options, guess, mut front)
     let known = defined_labels(list.view_linear())
     let list = repair_links(text, options, guess, known, move list)
-    Tree { pages: make_pages(move list), options, len: text.len(), known: Shared.new(known) }
+    Tree { pages: make_pages(move list), options, len: text.len(), known: Shared.new(known), front }
 }
 
-priv fn parse_serial(text: [u8], options: Options, known: [u64]) -> Vec<Shared<Segment>> {
+priv fn parse_serial(text: [u8], options: Options, known: [u64], mut front: u8) -> Vec<Shared<Segment>> {
     let out = Vec.new_linear<Shared<Segment>>()
     let p = new_parser(options, new_state(), 0)
-    if options.frontmatter && read_front(mut p, text) { out.push_linear(end_segment(mut p)) }
+    if options.frontmatter && front_line(text, 0) > 0 {
+        front = if read_front(mut p, text) { HAS_FRONT } else { OPEN_FRONT }
+        if front == HAS_FRONT { out.push_linear(end_segment(mut p)) }
+    }
     let _ = run(mut p, text, known, true, mut out)
     if p.from > p.segment_from { out.push_linear(end_segment(mut p)) }
     out
@@ -102,6 +145,11 @@ priv fn parse_serial(text: [u8], options: Options, known: [u64]) -> Vec<Shared<S
 /// where the guess is wrong the segments that asked for the label are read again.
 priv fn guess_labels(d: [u8]) -> Vec<u64> {
     let keys: Vec<u64> = []
+    guess_into(mut keys, d)
+    label_table(keys)
+}
+
+priv fn guess_into(mut keys: Vec<u64>, d: [u8]) {
     let i: u64 = 1
     while i < d.len() {
         i = std.bytes.find_byte(d, i, d.len(), ':')
@@ -116,7 +164,6 @@ priv fn guess_labels(d: [u8]) -> Vec<u64> {
         }
         i += 1
     }
-    label_table(keys)
 }
 
 priv fn defined_labels(list: [Shared<Segment>]) -> Vec<u64> {
@@ -168,7 +215,8 @@ priv fn repair_links(text: [u8], options: Options, before: [u64], after: [u64], 
     out
 }
 
-/// Reads one segment again with other definitions. `d` starts with its text.
+/// Reads one segment again with other definitions. `d` starts with its text, and goes on for at least
+/// one line unless the document ends there.
 priv fn read_again(d: [u8], options: Options, known: [u64], s: Segment) -> Shared<Segment> {
     let p = new_parser(options, copy_state(s.start), 0)
     p.whole = true

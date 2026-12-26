@@ -247,7 +247,7 @@ priv fn close_leaf(mut p: Parser, d: [u8], known: [u64]) {
 priv fn hold_code_blanks(mut p: Parser) {
     if p.code_tape == std.u64.MAX { return }
     p.tape.truncate(p.code_tape)
-    p.tape[p.code_tape - 1] = p.code_last
+    if p.code_tape > 0 { p.tape[p.code_tape - 1] = p.code_last }
     p.held = p.done - p.code_done
     p.done = p.code_done
     p.code_tape = std.u64.MAX

@@ -1,0 +1,261 @@
+// After every random edit the tree must be the one a fresh parse gives, and the report of what
+// changed must be true.
+namespace markdown
+
+const BITS: [str; 84] = [
+    "a", "foo", "x y", " ", " ", "  ", "    ", "\t", "\n", "\n", "\n", "\n\n", "\n\n", "\r\n", "\r", "\r", "*", "**", "_", "`", "``", "```", "\n```\n", "\n~~~\n", "~~",
+    "[a]", "[foo]", "[b][a]", "[a]: /x\n", "\n\n[a]: /y 'z'\n", "\n[foo]: <u>\n\n", "[^a]", "\n\n[^a]: note\n", "[^b]: x\n\n    y\n", "[", "]", "](", "](/u)", "![",
+    "<div>\n", "\n</div>\n\n", "<!-- ", "-->", "<pre>", "</pre>", "\n<script>\n", "<b>", "</b>", "<?", "?>",
+    "# ", "\n## ", "\n===\n", "\n---\n", "---\n", "- ", "\n- ", "\n- ", "\n\n- ", "\n  - ", "\n1. ", "\n2) ", "\n    ", "\n  ", "- [ ] ", "\n> ", "\n> ", "\n>\n", "> > ", "\n> - ", "> [!NOTE]\n",
+    "|", "\n|a|b|\n|-|-|\n|c|d|\n", "\na|b\n-|-\n", "\n|c|d|", "\n", "é", "日本", "$$x$$", "\n$$$$\ny\n$$$$\n", ":rocket:", "www.a.b", "a@b.c", "\\",
+]
+
+struct Dice { state: u64 }
+
+@overflow(wrap)
+fn Dice.next(mut d: Dice, below: u64) -> u64 {
+    d.state ^= d.state << 13
+    d.state ^= d.state >> 7
+    d.state ^= d.state << 17
+    ((d.state * 0x2545F4914F6CDD1D) >> 32) % std.num.max(below, 1)
+}
+
+@overflow(wrap)
+fn new_dice(seed: u64) -> Dice {
+    let d = Dice { state: (seed + 1) * 0x9E3779B97F4A7C15 }
+    let _ = d.next(2)
+    d
+}
+
+fn random_text(mut dice: Dice, pieces: u64) -> str {
+    let s = ""
+    for _ in 0..pieces { s.push(BITS[dice.next(BITS.len())]) }
+    s
+}
+
+/// A document of many segments, with stretches of ordinary text so that they differ in length.
+fn random_document(mut dice: Dice, pieces: u64) -> str {
+    let s = ""
+    if dice.next(4) == 0 { s.push("---\nx: 1\n") }
+    if dice.next(6) == 0 { s.push("---\n") }
+    while s.len() < pieces {
+        let kind = dice.next(12)
+        if kind == 0 { for i in 0..dice.next(40) { s.push("- item $i\n") } } else if kind == 1 {
+            s.push("\n|a|b|\n|-|-|\n")
+            for i in 0..dice.next(40) { s.push("|$i|[a]|\n") }
+        } else if kind == 2 {
+            s.push("\n```\n")
+            for i in 0..dice.next(60) { s.push("code $i\n") }
+            if dice.next(5) > 0 { s.push("```\n") }
+        } else if kind < 6 { s.push("Some *plain* text with a [foo] in it, and more of it.\n\n") } else { s.push(random_text(mut dice, 6)) }
+    }
+    s
+}
+
+/// One leaf block of a tree: where it is, its tokens, and the list right around it.
+struct Leaf1 {
+    from: u64
+    to: u64
+    tape: Vec<u32>
+    list: u64
+    loose: bool
+}
+
+/// Everything a view can see of a tree.
+struct Seen {
+    wrong: str
+    tape: Vec<u32>
+    leaves: Vec<Leaf1>
+    lists: Vec<bool>
+    defs: Map<u64, str>
+}
+
+/// Segments can end inside a run of code lines, which then is two tokens instead of one.
+fn push_joined(mut tape: Vec<u32>, token: u32) {
+    let kind = kind_of(token)
+    // Whether a list is loose is compared apart: something in a later segment can say so.
+    if kind < NODE { write_token(mut tape, kind, bytes_of(token)) } else { tape.push(if kind == LIST { token & 0xFFFF_FFFE } else { token }) }
+}
+
+fn see(t: Tree, source: [u8]) -> Seen {
+    let seen = Seen { wrong: "", tape: [], leaves: [], lists: [], defs: Map.new() }
+    let facts = read_facts(t, source)
+    let around: Vec<u64> = []
+    let starts: Vec<u64> = []
+    let inside: u32 = 0
+    let here = Leaf1 { from: 0, to: 0, tape: [], list: 0, loose: false }
+    each_segment(t) { s, from =>
+        let at = from
+        let def: u64 = 0
+        for token in s.tape {
+            let kind = kind_of(token)
+            let end = at + bytes_of(token)
+            push_joined(mut seen.tape, token)
+            if kind == FOOT_MARK || kind == DEFINITION {
+                let line = line_stop(source, at, source.len())
+                let key = s.defs[def].key
+                def += 1
+                if !seen.defs.contains(key) { seen.defs.insert(key, if kind == FOOT_MARK { "" } else { std.text.from_utf8_lossy(source[at..line]) }) }
+            }
+            if inside == 0 && (is_leaf(kind) || kind == RULE) {
+                let list = if around.is_empty() { std.u64.MAX } else { around[around.len() - 1] }
+                here = Leaf1 { from: at, to: 0, tape: [], list: if list == std.u64.MAX { list } else { starts[list] }, loose: list != std.u64.MAX && facts.loose[list] }
+                inside = if kind == RULE { RULE } else { kind + 1 }
+            }
+            if inside > 0 { push_joined(mut here.tape, token) }
+            if inside == kind {
+                here.to = end
+                seen.leaves.push(std.mem.replace(mut here, Leaf1 { from: 0, to: 0, tape: [], list: 0, loose: false }))
+                inside = 0
+            }
+            if kind == LIST { around.push(starts.len()); starts.push(at) } else if kind == LIST_END { around.truncate(around.len() - 1) }
+            at = end
+        }
+        assert def == s.defs.len()
+    }
+    seen.lists = facts.loose
+    seen
+}
+
+fn first_difference(a: [u32], b: [u32], source: [u8]) -> str {
+    let at: u64 = 0
+    for i in 0..std.num.max(a.len(), b.len()) {
+        let x = if i < a.len() { a[i] } else { 0 }
+        let y = if i < b.len() { b[i] } else { 0 }
+        if x != y {
+            let around = std.text.from_utf8_lossy(source[at.saturating_sub(100)..std.num.min(at + 100, source.len())])
+            return "at $at token ${kind_of(x)} ${value_of(x)}, fresh ${kind_of(y)} ${value_of(y)}, in [[$around]]"
+        }
+        at += bytes_of(x)
+    }
+    ""
+}
+
+fn check_same(t: Tree, source: [u8]) -> Seen {
+    let fresh = parse(source, t.options)
+    let a = see(t, source)
+    let b = see(fresh, source)
+    assert t.len == source.len() && t.front == fresh.front
+    a.wrong = if t.fault(source) is .Some(fault) { "$fault in [[${std.text.from_utf8_lossy(source)}]]" } else { "" }
+    if a.wrong == "" { a.wrong = first_difference(a.tape, b.tape, source) }
+    if a.wrong != "" {
+        fresh.close()
+        return a
+    }
+    assert a.lists == b.lists
+    let sum: u64 = 0
+    let pages: [Shared<Page>] = t.pages.view_linear()
+    for i in 0..pages.len() { Shared.with(pages[i]) { p => sum += p.leaves } }
+    assert sum == b.leaves.len()
+    // Both tables know the same labels.
+    let x = copy_u64(t.known)
+    let y = copy_u64(fresh.known)
+    for key in x { if key != 0 && !is_known(y, key) { a.wrong = "label $key is known: ${b.defs.contains(key)}" } }
+    for key in y { if key != 0 && !is_known(x, key) && a.wrong == "" { a.wrong = "label $key isn't known, defined ${b.defs.contains(key)}: ${b.defs.get(key) ?? ""}" } }
+    fresh.close()
+    a
+}
+
+fn show_parts(c: Changes) -> str {
+    let s = ""
+    for p in c.parts { s.push("${p.old.from}-${p.old.to} > ${p.now.from}-${p.now.to}, ") }
+    s
+}
+
+/// Says what is wrong in the report, or nothing.
+fn check_changes(c: Changes, a: Seen, b: Seen, was: [u8], is: [u8]) -> str {
+    let i: u64 = 0
+    let x: u64 = 0
+    let k: u64 = 0
+    let y: u64 = 0
+    for n in 0..=c.parts.len() {
+        let end = Part { old: Span { from: was.len(), to: was.len() }, now: Span { from: is.len(), to: is.len() }, old_block: a.leaves.len(), old_blocks: 0, block: b.leaves.len(), blocks: 0 }
+        let p = if n < c.parts.len() { c.parts[n] } else { end }
+        assert p.old.from >= x && p.now.from >= y && p.old_block + 1 >= i
+        assert p.old.from - x == p.now.from - y && p.old_block + k == p.block + i
+        assert std.bytes.eq(was[x..p.old.from], is[y..p.now.from])
+        while i < p.old_block {
+            let l = a.leaves[i]
+            let m = b.leaves[k]
+            if !(l.from >= x && l.to <= p.old.from && l.from - x == m.from - y) { return "$i ${l.from} ${l.to} ${std.text.from_utf8_lossy(was[l.from..l.to])} parts ${show_parts(c)} / $k ${m.from} ${m.to}" }
+            if l.tape != m.tape { return "$i ${l.from} ${l.to} ${std.text.from_utf8_lossy(was[l.from..l.to])} parts ${show_parts(c)} / $k ${m.from} ${m.to}" }
+            if l.loose != m.loose && !c.lists.contains(m.list) { return "${m.list} of ${std.text.from_utf8_lossy(was[p.old.from..p.old.to])} at ${l.from} ${show_parts(c)} / " }
+            i += 1
+            k += 1
+        }
+        // A long block can be in two parts.
+        i = p.old_block + p.old_blocks
+        k = p.block + p.blocks
+        x = p.old.to
+        y = p.now.to
+    }
+    for key in a.defs.keys() { if (a.defs.get(key) ?? "") != (b.defs.get(key) ?? "\n") { if !c.labels.contains(key) { return "label $key [${a.defs.get(key) ?? "-"}] [${b.defs.get(key) ?? "-"}] ${show_parts(c)}" } } }
+    for key in b.defs.keys() { if !a.defs.contains(key) { if !c.labels.contains(key) { return "label $key [${a.defs.get(key) ?? "-"}] [${b.defs.get(key) ?? "-"}] ${show_parts(c)}" } } }
+    ""
+}
+
+/// A place that isn't inside a character or a CRLF.
+fn good_place(d: [u8], at: u64) -> u64 {
+    let i = at
+    while i > 0 && i < d.len() && (d[i] & 0xC0 == 0x80 || (d[i] == '\n' && d[i - 1] == '\r')) { i -= 1 }
+    i
+}
+
+fn random_change(mut dice: Dice, d: [u8], from: u64, to: u64) -> text.Change {
+    let a = good_place(d, from + dice.next(to - from + 1))
+    let gone = if dice.next(3) == 0 { dice.next(if dice.next(10) == 0 { 3000 } else { 12 }) } else { 0 }
+    let b = std.num.max(good_place(d, std.num.min(a + gone, to)), a)
+    let count = 1 + dice.next(3)
+    text.Change { from: a, to: b, text: if dice.next(4) == 0 { "" } else { random_text(mut dice, count) } }
+}
+
+fn run_edits(seed: u64, size: u64, count: u64) -> str {
+    let dice = new_dice(seed)
+    let options = if dice.next(3) == 0 { Options.gfm() } else { Options.github() }
+    let doc = text.Document.open(std.bytes.of_str(random_document(mut dice, size)), text.Options {}) ?? { return "refused" }
+    let was = doc.text().bytes(0, doc.text().len())
+    let tree = parse(was, options)
+    let seen = check_same(tree, was)
+    let spot: u64 = 0
+    let wrong = ""
+    for _ in 0..count {
+        // Most edits are near the one before, as when somebody types.
+        if dice.next(4) == 0 { spot = dice.next(was.len() + 1) }
+        let changes: Vec<text.Change> = []
+        let many: u64 = if dice.next(8) == 0 { 1 + dice.next(5) } else { 1 }
+        let from: u64 = if many > 1 { 0 } else { spot.saturating_sub(20) }
+        for n in 0..many {
+            let to = if many > 1 { was.len() * (n + 1) / many } else { std.num.min(spot + 20, was.len()) }
+            if good_place(was, from) > to { continue }
+            let c = random_change(mut dice, was, from, std.num.max(to, from))
+            from = c.to + 1
+            changes.push(c)
+            if from >= was.len() { break }
+        }
+        let delta = doc.edit(changes, [], text.Context { kind: .Other, at_ms: 0 }) ?? { continue }
+        let is = doc.text().bytes(0, doc.text().len())
+        let (next, told) = tree.edited(doc.text(), delta)
+        let now = check_same(next, is)
+        wrong = now.wrong.clone()
+        if wrong == "" { wrong = check_changes(told, seen, now, was, is) }
+        std.mem.replace(mut tree, move next).close()
+        seen = now
+        was = is
+        if was.len() > size * 3 || wrong != "" { break }
+    }
+    tree.close()
+    doc.close()
+    wrong
+}
+
+test "random edits in small texts" (seed: u64) {
+    let wrong = run_edits(seed, 60, 200)
+    provide { std.sys.Host } { if wrong != "" { std.sys.Stdio.eprintln(wrong) } }
+    assert wrong == ""
+}
+
+test "random edits in texts of many segments" (seed: u64) {
+    let wrong = run_edits(seed, 20000, 60)
+    provide { std.sys.Host } { if wrong != "" { std.sys.Stdio.eprintln(wrong) } }
+    assert wrong == ""
+}

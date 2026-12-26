@@ -68,7 +68,6 @@ priv fn write_paragraph(mut p: Parser, t: [u8], known: [u64], blank: bool) {
         return
     }
     begin_child(mut p)
-    p.leaves += 1
     if p.o.alerts { from = read_alert(mut p, t, from) }
     let to = trim_end(t, from, t.len())
     let eol = text_eol(t, to)
@@ -77,6 +76,7 @@ priv fn write_paragraph(mut p: Parser, t: [u8], known: [u64], blank: bool) {
         end_child(mut p, blank, false)
         return
     }
+    p.leaves += 1
     add_node(mut p.x, from, PARA, 0)
     if p.o.math && is_math_block(t[from..to]) {
         add_bytes(mut p.x, MATH_BLOCK_OPEN, from, from + 2)

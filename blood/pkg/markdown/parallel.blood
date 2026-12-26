@@ -1,0 +1,186 @@
+/// Reads a document on every core. Each piece starts at a line where most likely no block is open.
+/// Where two pieces meet the open blocks are compared, and as long as they differ reading goes on
+/// over the border. So the result is always the one of a single pass.
+namespace markdown
+
+/// Pieces are at least this long.
+priv const PIECE: u64 = 65536
+
+/// One piece that was read as if no block was open at its start.
+priv struct Read {
+    from: u64
+    list: Vec<Shared<Segment>>
+    /// The parser where it stopped: at the end of the piece or a little behind it.
+    p: Parser
+    w: Window
+    front: u8
+}
+
+/// The tree of a text, read by all cores. `stop` can end it early from another thread, and then there
+/// is no tree.
+pub fn parse_all(snapshot: text.Snapshot, options: Options, stop: std.tasks.CancelSource) -> Option<Tree> needs { std.tasks.Tasks } {
+    let cores = std.tasks.Tasks.width()
+    let len = snapshot.text().len()
+    let starts = piece_starts(snapshot.text(), std.num.max(PIECE, len / (cores * 4) + 1))
+    let guess = guess_all(snapshot, starts)
+    let reads = read_pieces(snapshot, options, guess, starts, stop)
+    if stop.is_cancelled() {
+        Vec.drain_with(move reads) { move r => release_read(move r) }
+        return .None
+    }
+    let front = NO_FRONT
+    let list = join_reads(move reads, snapshot.text(), guess, mut front)
+    let known = defined_labels(list.view_linear())
+    let tree = Tree { pages: make_pages(move list), options, len, known: Shared.new(guess), front }
+    let relinked = Vec.new_linear<Relinked>()
+    tree = relink(move tree, snapshot.text(), known, mut relinked)
+    release_relinked(move relinked)
+    .Some(move tree)
+}
+
+priv fn read_pieces(snapshot: text.Snapshot, options: Options, known: [u64], starts: [u64], stop: std.tasks.CancelSource) -> Vec<Read> needs { std.tasks.Tasks } {
+    let reads = Vec.new_linear<Read>()
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<Read, std.tasks.NoError>>()
+        for i in 0..starts.len() {
+            let from = starts[i]
+            let to = piece_end(starts, i)
+            let own = snapshot.share()
+            let flag = stop.share()
+            tasks.push_linear(fork {
+                let r = read_piece(own.text(), options, known, from, to, flag.is_cancelled())
+                own.close()
+                flag.close()
+                r
+            })
+        }
+        Vec.drain_with(move tasks) { move t => reads.push_linear(std.tasks.Task.join_ok(move t)) }
+    }
+    reads
+}
+
+/// Where a piece ends; the last one has no end.
+priv fn piece_end(starts: [u64], i: u64) -> u64 { if i + 1 < starts.len() { starts[i + 1] } else { std.u64.MAX } }
+
+priv fn release_read(move r: Read) {
+    let Read { list, .. } = move r
+    release_segments(move list)
+}
+
+/// Where pieces start: at the first line after a blank one that isn't indented, or at any line.
+priv fn piece_starts(now: text.Content, size: u64) -> Vec<u64> {
+    let starts: Vec<u64> = [0]
+    let at = size
+    while at < now.len() {
+        let start = safe_line(now, at, std.num.min(at + size / 2, now.len()))
+        if start > starts[starts.len() - 1] && start < now.len() { starts.push(start) }
+        at += size
+    }
+    starts
+}
+
+/// The best place to start in `[from, to)`, or 0 when no line starts there.
+priv fn safe_line(now: text.Content, from: u64, to: u64) -> u64 {
+    let any: u64 = 0
+    let at = from
+    while at < to {
+        let end = std.num.min(at + 4096, to)
+        let d = now.bytes(at, end)
+        let i = std.bytes.find_byte(d, 0, d.len(), '\n')
+        while i + 2 < d.len() {
+            if any == 0 { any = at + i + 1 }
+            let next = if d[i + 1] == '\r' { i + 2 } else { i + 1 }
+            if d[next] == '\n' && next + 1 < d.len() && !is_white(d[next + 1]) { return at + next + 1 }
+            i = std.bytes.find_byte(d, i + 1, d.len(), '\n')
+        }
+        if at > from + 16384 && any > 0 { return any }
+        at = if end == to { to } else { end - 3 }
+    }
+    any
+}
+
+/// Every label that may be defined somewhere, as a table.
+priv fn guess_all(snapshot: text.Snapshot, starts: [u64]) -> Vec<u64> needs { std.tasks.Tasks } {
+    let all: Vec<u64> = []
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<Vec<u64>, std.tasks.NoError>>()
+        for i in 0..starts.len() {
+            let from = starts[i]
+            let to = piece_end(starts, i)
+            let own = snapshot.share()
+            tasks.push_linear(fork {
+                let keys: Vec<u64> = []
+                own.text().read(from, to) { d => guess_into(mut keys, d) }
+                own.close()
+                keys
+            })
+        }
+        Vec.drain_with(move tasks) { move t => for key in std.tasks.Task.join_ok(move t) { all.push(key) } }
+    }
+    label_table(all)
+}
+
+priv fn read_piece(now: text.Content, options: Options, known: [u64], from: u64, to: u64, stopped: bool) -> Read {
+    let r = Read { from, list: Vec.new_linear<Shared<Segment>>(), p: new_parser(options, new_state(), 0), w: Window { from, text: [] }, front: NO_FRONT }
+    if stopped { return r }
+    if from == 0 && options.frontmatter { r.front = read_front_from(mut r.p, mut r.w, now, mut r.list) }
+    r.p.mark = if to == std.u64.MAX { to } else { to - from }
+    grow_window(mut r.w, now, if to == std.u64.MAX { now.len() } else { to + LOOK_AHEAD })
+    let _ = run_on(mut r.p, mut r.w, now, known, mut r.list)
+    if r.p.from > r.p.segment_from && (r.p.from == r.p.mark || from + r.p.from == now.len()) { r.list.push_linear(end_segment(mut r.p)) }
+    r
+}
+
+/// Runs until the mark or the end of the document, and gets more text when it is needed.
+priv fn run_on(mut p: Parser, mut w: Window, now: text.Content, known: [u64], mut out: Vec<Shared<Segment>>) -> u8 {
+    loop {
+        let end = run(mut p, w.text, known, w.from + w.text.len() == now.len(), mut out)
+        if end != NEEDS_MORE { return end }
+        grow_window(mut w, now, w.from + w.text.len() * 2 + LOOK_AHEAD)
+    }
+}
+
+/// Joins the pieces. Where one started with the wrong blocks open, the parser of the one before it
+/// goes on until both agree.
+priv fn join_reads(move reads: Vec<Read>, now: text.Content, known: [u64], mut front: u8) -> Vec<Shared<Segment>> {
+    let out = Vec.new_linear<Shared<Segment>>()
+    let p = new_parser(Options {}, new_state(), 0)
+    let w = Window { from: 0, text: [] }
+    let first = true
+    Vec.drain_with(move reads) { move r =>
+        let Read { from, list, p: next, w: text, front: found } = move r
+        if first { front = found }
+        let at = from
+        let joined = first
+        Vec.drain_with(move list) { move s =>
+            Shared.with(s) { one =>
+                if !joined { joined = meets(mut p, mut w, now, known, at, one.start, mut out) }
+                at += one.len
+            }
+            if joined { out.push_linear(move s) } else { Shared.release(move s) }
+        }
+        // A piece without a whole segment has only its parser.
+        // The segment its parser is still in.
+        if !joined { joined = meets(mut p, mut w, now, known, from + next.segment_from, next.start, mut out) }
+        if joined {
+            p = next
+            w = text
+        }
+        first = false
+    }
+    p.mark = std.u64.MAX
+    grow_window(mut w, now, now.len())
+    let _ = run_on(mut p, mut w, now, known, mut out)
+    if p.from > p.segment_from { out.push_linear(end_segment(mut p)) }
+    out
+}
+
+/// Runs the parser to the start of a segment, at `at`. True when it has the same blocks open there.
+priv fn meets(mut p: Parser, mut w: Window, now: text.Content, known: [u64], at: u64, state: State, mut out: Vec<Shared<Segment>>) -> bool {
+    if w.from + p.from > at { return false }
+    p.mark = at - w.from
+    if run_on(mut p, mut w, now, known, mut out) != AT_MARK { return false }
+    let same = same_state(p.s, state)
+    if same && p.from > p.segment_from { out.push_linear(end_segment(mut p)) }
+    same
+}

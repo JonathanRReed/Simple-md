@@ -1,0 +1,136 @@
+/// Links far away from a definition that came or went.
+namespace markdown
+
+/// A segment that was read again only because of its links.
+priv struct Relinked {
+    /// Where it starts in the new text, and the blocks before it.
+    at: u64
+    leaves: u64
+    old: Shared<Segment>
+    now: Shared<Segment>
+}
+
+/// Whether other labels are defined in what the regions are now than in what they were.
+priv fn has_other_labels(regions: [Region]) -> bool {
+    let before: Vec<u64> = []
+    let after: Vec<u64> = []
+    for i in 0..regions.len() {
+        add_labels(mut before, regions[i].gone.view_linear())
+        add_labels(mut after, regions[i].made.view_linear())
+    }
+    before.sort()
+    after.sort()
+    let was = unique(before)
+    let is = unique(after)
+    if was.len() != is.len() { return true }
+    for i in 0..was.len() { if was[i] != is[i] { return true } }
+    false
+}
+
+priv fn add_labels(mut out: Vec<u64>, list: [Shared<Segment>]) {
+    for i in 0..list.len() { Shared.with(list[i]) { s => for d in s.defs { out.push(d.key) } } }
+}
+
+/// Gives the tree another table of labels, and reads every segment again that asked for a label and
+/// got another answer than now.
+priv fn relink(move t: Tree, now: text.Content, table: [u64], mut out: Vec<Relinked>) -> Tree {
+    let Tree { pages, options, len, known, front } = move t
+    let old = copy_u64(known)
+    Shared.release(move known)
+    let flipped: Vec<u64> = []
+    for key in old { if key != 0 && !is_known(table, key) { flipped.push(key) } }
+    for key in table { if key != 0 && !is_known(old, key) { flipped.push(key) } }
+    if flipped.is_empty() { return Tree { pages: move pages, options, len, known: Shared.new(copy_table(table)), front } }
+    let list = Vec.new_linear<Shared<Page>>()
+    let at: u64 = 0
+    let leaves: u64 = 0
+    Vec.drain_with(move pages) { move page =>
+        let asked = false
+        let size: u64 = 0
+        let count: u64 = 0
+        Shared.with(page) { p =>
+            size = p.len
+            count = p.leaves
+            asked = may_ask(p.wants, flipped) && page_asks(p, old, table)
+            if asked { list.push_linear(relink_page(p, now, options, old, table, at, leaves, mut out)) }
+        }
+        if asked { release_page(move page) } else { list.push_linear(move page) }
+        at += size
+        leaves += count
+    }
+    Tree { pages: move list, options, len, known: Shared.new(copy_table(table)), front }
+}
+
+priv fn copy_u64(known: Shared<Vec<u64>>) -> Vec<u64> {
+    let to: Vec<u64> = []
+    Shared.with(known) { from => to = copy_table(from) }
+    to
+}
+
+priv fn copy_table(from: [u64]) -> Vec<u64> {
+    let to = Vec.with_capacity<u64>(from.len())
+    for v in from { to.push(v) }
+    to
+}
+
+priv fn release_relinked(move list: Vec<Relinked>) {
+    Vec.drain_with(move list) { move r =>
+        let Relinked { old, now: s, .. } = move r
+        Shared.release(move old)
+        Shared.release(move s)
+    }
+}
+
+priv fn may_ask(wants: Bloom, keys: [u64]) -> bool {
+    for key in keys { if may_have(wants, key) { return true } }
+    false
+}
+
+priv fn page_asks(p: Page, before: [u64], after: [u64]) -> bool {
+    let list: [Shared<Segment>] = p.list.view_linear()
+    let asks = false
+    for i in 0..list.len() { if !asks { Shared.with(list[i]) { s => asks = asked_wrong(s, before, after) } } }
+    asks
+}
+
+priv fn relink_page(p: Page, now: text.Content, options: Options, before: [u64], after: [u64], from: u64, leaves_before: u64, mut out: Vec<Relinked>) -> Shared<Page> {
+    let made = Vec.new_linear<Shared<Segment>>()
+    let list: [Shared<Segment>] = p.list.view_linear()
+    let at = from
+    let leaves = leaves_before
+    for i in 0..list.len() {
+        Shared.with(list[i]) { s =>
+            if asked_wrong(s, before, after) {
+                let fresh = read_segment(now, at, options, after, s)
+                out.push_linear(Relinked { at, leaves, old: Shared.share(list[i]), now: Shared.share(fresh) })
+                made.push_linear(move fresh)
+            } else { made.push_linear(Shared.share(list[i])) }
+            at += s.len
+            leaves += s.leaves
+        }
+    }
+    make_page(move made)
+}
+
+/// Reads one segment again. It ends where it did, so only the line after it is needed besides it.
+priv fn read_segment(now: text.Content, at: u64, options: Options, known: [u64], s: Segment) -> Shared<Segment> {
+    let w = Window { from: at, text: [] }
+    let size = s.len + LOOK_AHEAD
+    loop {
+        grow_window(mut w, now, at + size)
+        if at + w.text.len() == now.len() || next_line_end(w.text, s.len) < w.text.len() { return read_again(w.text, options, known, s) }
+        size *= 2
+    }
+}
+
+priv fn next_line_end(d: [u8], from: u64) -> u64 { line_stop(d, from, d.len()) + 1 }
+
+/// Every label that is defined in a tree.
+priv fn tree_labels(t: Tree) -> Vec<u64> {
+    let keys: Vec<u64> = []
+    let pages: [Shared<Page>] = t.pages.view_linear()
+    for i in 0..pages.len() {
+        Shared.with(pages[i]) { p => if p.defs > 0 { add_labels(mut keys, p.list.view_linear()) } }
+    }
+    keys
+}
