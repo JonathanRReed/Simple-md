@@ -1,7 +1,8 @@
 namespace diagram
 
-// Opposing faces on a single axis have an unambiguous layered layout.
-// Mixed axes, junctions and arbitrary icon packs need different constraints.
+fn east_west(side: str) -> bool { side=="R" || side=="L" }
+fn positive(side: str) -> bool { side=="R" || side=="B" }
+
 fn architecture(mut d: Drawing,mut a: Source) -> Graph {
     let g = Graph { dir:.Right }
     let groups: Map<str,u64> = Map.new()
@@ -11,25 +12,33 @@ fn architecture(mut d: Drawing,mut a: Source) -> Graph {
         let line = r.at.line
         if line==a.header && s=="architecture-beta" { continue }
         let role = part(s)
-        if role=="group" || role=="service" {
+        if role=="group" || role=="service" || role=="junction" {
             let rest = after(s," ")
-            let id = before(rest,"(")
-            let icon = before(after(rest,"("),")")
+            let tail = after(if rest.contains("]") { after(rest,"]") } else { rest },"in ")
+            let suffix = if tail.is_empty() { "" } else { " in $tail" }
+            let id = before(before(before(rest,"("),"[")," ")
+            let icon = before(after(before(rest,"["),"("),")")
             let name = before(after(rest,"["),"]")
-            let tail = after(rest,"]")
-            let suffix = if tail.is_empty() { "" } else { " $tail" }
-            if !block_id(id) || groups.contains(id) || g.ids.contains(id) || !icons.contains(icon) || name.is_empty() || rest!="$id($icon)[$name]$suffix" {
-                problem(mut d,line,"expected a unique service or group with an icon and label")
+            let glyph = if icon.is_empty() { "" } else { "($icon)" }
+            let caption = if name.is_empty() { "" } else { "[$name]" }
+            let pack = icon.contains(":") && alias_id(before(icon,":")) && alias_id(after(icon,":"))
+            if !alias_id(id) || groups.contains(id) || g.ids.contains(id) || (!icon.is_empty() && !icons.contains(icon) && !pack) ||
+                rest!="$id$glyph$caption$suffix" || (role=="junction" && (!name.is_empty() || !icon.is_empty())) {
+                problem(mut d,line,"expected a unique service, group or junction")
                 break
             }
             let owner: Option<mermaid.SubgraphId> = .None
             if !tail.is_empty() {
-                let key = after(tail," ")
-                if !tail.starts_with("in ") || !groups.contains(key) { problem(mut d,line,"unknown architecture group")
+                let key = tail
+                if !groups.contains(key) { problem(mut d,line,"unknown architecture group")
                     break }
                 owner = .Some(mermaid.SubgraphId.of(groups.get(key) ?? 0))
             }
-            let text = "$name\n«$icon»"
+            let text = if name.is_empty() { id.clone() } else { unquote(name) }
+            if pack { text.push("\n$icon") }
+            if role=="junction" { text = ""
+                icon = "junction" }
+            if !icon.is_empty() && !pack { g.icons.insert(id.clone(),icon.clone()) }
             a.sites.insert(id.clone(),r.at)
             if role=="group" {
                 let k = g.groups.len()
@@ -58,15 +67,15 @@ fn architecture(mut d: Drawing,mut a: Source) -> Graph {
         let right = after(after(s,":"),":")
         let ports = before(after(s,":"),":").replace(" ","")
         let sides = ports.replace("<","").replace(">","")
-        let dir: mermaid.Dir = match sides { "L--R"=>.Left,"T--B"=>.Up,"B--T"=>.Down,_=>.Right }
         let start = before(sides,"-")
         let end = after(sides,"--")
         let valid = ports==sides || ports=="$start-->$end" || ports=="$start<--$end" || ports=="$start<-->$end"
-        if !valid || (sides!="R--L" && dir==.Right) || (!g.edges.is_empty() && dir!=g.dir) || !g.ids.contains(left) || !g.ids.contains(right) || g.edges.len()>=1500 {
-            problem(mut d,line,"expected opposing service ports on one axis")
+        let faces: Vec<str> = ["L","R","T","B"]
+        if !valid || !faces.contains(start) || !faces.contains(end) || start==end || !g.ids.contains(left) || !g.ids.contains(right) || g.edges.len()>=1500 {
+            problem(mut d,line,"expected two service ports")
             break
         }
-        g.dir = dir
+        g.ports.push((start,end))
         let u = g.ids.get(left) ?? 0
         let v = g.ids.get(right) ?? 0
         if u==v { problem(mut d,line,"a self loop cannot use opposing ports")
@@ -76,4 +85,146 @@ fn architecture(mut d: Drawing,mut a: Source) -> Graph {
         a.edge_labels.push(r.at)
     }
     g
+}
+
+// Solve each group independently. A horizontal link advances the column
+// and aligns rows. A perpendicular pair advances both coordinates.
+fn service_axis(edges: Vec<Arc>,g: Graph,n: u64,h: bool,align: bool) -> Vec<u64> {
+    let pos = Vec.filled(n,0u64)
+    for pass in 0..n {
+        let changed = false
+        for e in edges {
+            let (a,b) = g.ports[e.id]
+            let start = east_west(a)==h
+            let end = east_west(b)==h
+            if !align && !start && !end { continue }
+            let forward = if start { positive(a) } else { !positive(b) }
+            let up = if forward { e.from } else { e.to }
+            let down = if forward { e.to } else { e.from }
+            let step: u64 = if start || end { 1 } else { 0 }
+            let next = pos[up]+step
+            if pos[down]<next { pos[down] = next
+                changed = true }
+            else if step==0 && pos[up]<pos[down] {
+                let v = pos[down]
+                pos[up] = v
+                changed = true
+            }
+        }
+        if !changed { return pos }
+    }
+    if align { return service_axis(edges,g,n,h,false) }
+    // Collapsing a group can turn a path through two of its children
+    // into a cycle. Use the same back-edge rule as a flowchart.
+    let plane = Plane { horizontal:h,flipped:false }
+    for _ in 0..n { plane.nodes.push(Vertex { across:0.0,along:0.0 }) }
+    for e in edges {
+        let (a,z) = g.ports[e.id]
+        if east_west(a)!=h && east_west(z)!=h { continue }
+        let forward = if east_west(a)==h { positive(a) } else { !positive(z) }
+        plane.edges.push(Arc { id:e.id,from:if forward { e.from } else { e.to },to:if forward { e.to } else { e.from },length:1 })
+    }
+    let _ = ranks(mut plane)
+    for k in 0..n { pos[k] = plane.nodes[k].rank/2 }
+    pos
+}
+
+fn service_group(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool {
+    let children = b.children[id]
+    let n = children.len()
+    if n==0 { return false }
+    let cols = service_axis(b.local[id],g,n,true,true)
+    let rows = service_axis(b.local[id],g,n,false,true)
+    if cols.is_empty() || rows.is_empty() { return false }
+    let used: Set<u64> = Set.new()
+    let widths = Vec.filled(n,0.0f32)
+    let heights = Vec.filled(2*n,0.0f32)
+    for i in 0..n {
+        while !used.insert(cols[i]+rows[i]*n) { rows[i]+=1 }
+        let r = b.rects[children[i]]
+        let w = std.num.max(widths[cols[i]],r.w)
+        let h = std.num.max(heights[rows[i]],r.h)
+        widths[cols[i]] = w
+        heights[rows[i]] = h
+    }
+    let pad = std.num.max(22.0,st.padding)
+    let title = b.rects[id]
+    let x = pad
+    let y = pad+title.h
+    for w in mut widths {
+        if w==0.0 { continue }
+        let next = x+w+54.0
+        w = x+w/2.0
+        x = next
+    }
+    for h in mut heights {
+        if h==0.0 { continue }
+        let next = y+h+54.0
+        h = y+h/2.0
+        y = next
+    }
+    for i in 0..n {
+        let p = mermaid.Pt.new(widths[cols[i]],heights[rows[i]])
+        let r = at_center(b.rects[children[i]],p)
+        b.rects[children[i]] = r
+    }
+    b.rects[id] = mermaid.Rect.new(0.0,0.0,std.num.max(title.w+2.0*pad,x+pad-54.0),y+pad-54.0)
+    true
+}
+
+fn service_routes(mut d: Drawing,b: Placement,g: Graph,st: mermaid.Style) {
+    let degree: Map<str,u64> = Map.new()
+    let used: Map<str,u64> = Map.new()
+    for e in g.edges {
+        let (a,z) = g.ports[e.id.index()]
+        for key in ["${e.from.index()}$a","${e.to.index()}$z"] {
+            let count = degree.get(key) ?? 0
+            degree.insert(key.clone(),count+1)
+        }
+    }
+    for e in g.edges {
+        let (a,z) = g.ports[e.id.index()]
+        let ends: Vec<mermaid.Pt> = []
+        let line: Vec<mermaid.Pt> = []
+        for first in [true,false] {
+            let side = if first { a } else { z }
+            let v = if first { e.from.index() } else { e.to.index() }
+            let key = "$v$side"
+            let count = degree.get(key) ?? 1
+            let slot = used.get(key) ?? 0
+            used.insert(key.clone(),slot+1)
+            let sign: f32 = if positive(side) { 1.0 } else { -1.0 }
+            let h = east_west(side)
+            let p = anchor(b.rects[v],g.nodes[v].shape,h,sign,(slot.to_f32()-(count-1).to_f32()/2.0)*14.0)
+            ends.push(p)
+            line.push(cap(mut d,if first { e.head_from } else { e.head_to },p,h,sign,st.line,0.0))
+        }
+        let group = (g.nodes.len()+g.groups.len()+e.id.index()).to_u32()
+        let p = line[0]
+        let q = line[1]
+        let pen = mermaid.Stroke { p0:p,p1:q,group,kind:.Line,color:st.line,width:st.stroke_width }
+        let h = east_west(a)
+        if h==east_west(z) {
+            let sign: f32 = if positive(a) { 1.0 } else { -1.0 }
+            let start = along(p,h)
+            let end = along(q,h)
+            let x = along(p,!h)
+            let y = along(q,!h)
+            if (end-start)*sign<=0.0 {
+                let lane = std.num.max(x,y)+if h { b.rects[e.to.index()].h/2.0+14.0 } else { b.rects[e.to.index()].w/2.0+14.0 }
+                let u = start+sign*14.0
+                let v = end-sign*14.0
+                bend(mut d.scene,h,start,x,u,x,group,pen)
+                bend(mut d.scene,!h,x,u,lane,u,group,pen)
+                bend(mut d.scene,h,u,lane,v,lane,group,pen)
+                bend(mut d.scene,!h,lane,v,y,v,group,pen)
+                bend(mut d.scene,h,v,y,end,y,group,pen)
+            } else { bend(mut d.scene,h,start,x,end,y,group,pen) }
+        } else {
+            pen.kind = .QuadBezier
+            pen.ctrl = point(h,along(q,h),along(p,!h))
+            d.scene.strokes.push(pen)
+        }
+        d.scene.edges.push(mermaid.LayoutEdge { id:e.id,from:e.from,to:e.to,line:e.line,head_from:e.head_from,head_to:e.head_to,reversed:false,self_loop:false,waypoints:move ends })
+    }
 }

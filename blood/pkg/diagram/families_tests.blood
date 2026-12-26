@@ -28,7 +28,7 @@ test "diagram.architecture service ports and limits" {
     assert(d.error.is_empty() && d.scene.nodes.len()==2)
     assert(d.scene.nodes[0].shape==.Cylinder && d.scene.nodes[0].rect.x<d.scene.nodes[1].rect.x)
     assert(d.scene.edges[0].head_to==.Normal)
-    assert(example(src.replace("L:app","B:app")).line==5)
+    assert(example(src.replace("L:app","Q:app")).line==5)
     assert(example(src.replace("server","custom")).line==4)
     assert(example(src.replace("in api","in elsewhere")).line==3)
 }
@@ -81,4 +81,14 @@ test "diagram.C4 preserves captions and validates layout hints" {
     assert(d.error.is_empty() && d.scene.edges[0].head_from==.Normal)
     assert(d.scene.subgraphs[0].title=="Local" && d.scene.nodes[1].lines[3]=="Offline")
     assert(d.items[0].role=="config" && example(src.replace("c4ShapeInRow","unknown")).line==7)
+}
+
+test "diagram.architecture mixed axes and junction" {
+    let src = "architecture-beta\ngroup api(cloud)[Service]\nservice db(database)[Users] in api\nservice web(server)[Web] in api\njunction link in api\nweb:R --> L:link\ndb:T -- B:link"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.edges.len()==2)
+    let dot = d.scene.nodes[2].rect.center()
+    assert(dot.x==d.scene.nodes[0].rect.center().x && dot.y==d.scene.nodes[1].rect.center().y)
+    assert(d.scene.subgraphs[0].title=="Service")
+    assert(example(src.replace("B:link","X:link")).line==7)
 }

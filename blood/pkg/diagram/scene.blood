@@ -248,7 +248,8 @@ fn build_scene<M: mermaid.TextMeasure>(g: Graph,mut d: Drawing,st: mermaid.Style
             }
         }
     }
-    route_graph(mut d,g,b,captions,st)
+    if !g.ports.is_empty() { service_routes(mut d,b,g,st) }
+    else { route_graph(mut d,g,b,captions,st) }
     text_runs(mut d.scene,title,mermaid.Rect.new(0.0,st.padding,page.w,title.h),std.u32.MAX,st.font_pt,st.text,false)
     true
 }

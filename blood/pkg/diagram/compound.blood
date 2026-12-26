@@ -74,6 +74,7 @@ fn group_padding(b: Placement,id: u64) -> f32 {
 }
 
 fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool {
+    if !g.ports.is_empty() { return service_group(mut b,id,g,st) }
     let n = g.nodes.len()
     let root = n+g.groups.len()
     let inner = id!=root
