@@ -355,3 +355,18 @@ test "diagram.block grid and fallback" {
         assert(d.line>0 && d.scene.nodes.is_empty())
     }
 }
+
+test "diagram.nested target enters through group padding" {
+    let d = example("flowchart TB\nOutside --> Last\nsubgraph Team\nFirst --> Last\nend")
+    assert(d.error.is_empty() && d.scene.nodes.len()==3)
+    let first = d.scene.nodes[2].rect
+    let side = false
+    for line in d.scene.strokes {
+        if line.group!=4 || line.kind!=.Line { continue }
+        if line.p0.y>first.bottom() && line.p1.y<first.y {
+            assert(line.p0.x==line.p1.x && (line.p0.x>first.right() || line.p0.x<first.x))
+            side = true
+        }
+    }
+    assert(side)
+}
