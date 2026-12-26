@@ -225,3 +225,17 @@ test "diagram.gantt fit and coincident markers" {
     let n = d.scene.labels.len()
     assert(d.scene.labels[n-2].y+d.scene.labels[n-2].h<=d.scene.labels[n-1].y)
 }
+
+test "diagram.return edge avoids the sibling on its rank" {
+    let d = example("flowchart TD\nPay --> Valid{Accepted?}\nValid -->|No| Retry[Show error message]\nRetry --> Pay\nValid -->|Yes| Confirm[Order confirmed]\nConfirm --> Done")
+    let s = d.scene
+    assert(d.error.is_empty() && s.edges[2].reversed)
+    let r = s.nodes[3].rect
+    for line in s.strokes {
+        if line.group!=7 { continue }
+        for p in [line.p0,line.p1,line.ctrl] {
+            assert(p.x<r.x || p.x>r.right() || p.y<r.y || p.y>r.bottom())
+        }
+    }
+    assert(s.edges[2].waypoints.len()>=7)
+}

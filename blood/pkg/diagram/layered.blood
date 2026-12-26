@@ -110,12 +110,16 @@ fn split_edges(mut p: Plane,tracks: Vec<Track>,mut budget: u64) -> bool {
     p.layers = Vec.filled(last+1,[])
     for i in 0..p.nodes.len() { p.layers[p.nodes[i].rank].push(i) }
     for k in 0..p.edges.len() {
-        let u = p.edges[k].from
-        let v = p.edges[k].to
+        // Reserve a slot on every intervening rank in layout order.
+        // Return paths traverse these slots in the opposite direction.
+        let back = p.edges[k].reverse
+        let u = if back { p.edges[k].to } else { p.edges[k].from }
+        let v = if back { p.edges[k].from } else { p.edges[k].to }
         let a = p.nodes[u].rank
         let b = p.nodes[v].rank
         if a>=b { continue }
-        let middle = a+((b-a)/4)*2+1
+        let offset = ((b-a)/4)*2+1
+        let middle = if back { b-offset } else { a+offset }
         let prior = u
         for j in a+1..b {
             if budget==0 { return false }

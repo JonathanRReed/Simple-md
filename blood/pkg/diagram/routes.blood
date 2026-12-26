@@ -108,9 +108,9 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
         let u = end_id(e,true,n)
         let v = end_id(e,false,n)
         let h = t.horizontal
-        let side = if t.reverse { !h } else { h }
-        let sign: f32 = if t.reverse || along(b.rects[u].center(),h)<=along(b.rects[v].center(),h) { 1.0 } else { -1.0 }
-        let back = if t.reverse { sign } else { -sign }
+        let side = if t.looped { !h } else { h }
+        let sign: f32 = if t.looped || along(b.rects[u].center(),h)<=along(b.rects[v].center(),h) { 1.0 } else { -1.0 }
+        let back = if t.looped { sign } else { -sign }
         let a = if t.looped { -10.0 } else { fan(mut src,out,u) }
         let z = if t.looped { 10.0 } else { fan(mut dst,inc,v) }
         let start = anchor(b.rects[u],if u<n { g.nodes[u].shape } else { .Rect },side,sign,a)
@@ -127,7 +127,7 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
             let last = cap(mut d,e.head_to,end,side,back,st.line,relation_space(after(op,"--"),er))
             path.push(point(side,along(start,side)+sign*20.0,along(start,!side)))
             let current = first
-            if t.reverse && t.points.len()>=2 {
+            if t.looped && t.points.len()>=2 {
                 let p = t.points[0]
                 let q = t.points[1]
                 let from = along(p,h)
