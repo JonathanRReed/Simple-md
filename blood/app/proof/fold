@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
+printf '# First\n\nBody\n\n## Child\n\n雪\n\n# Peer\n' >"$tmp/note.md"
+cp "$tmp/note.md" "$tmp/expected"
+cat >"$tmp/steps" <<STEPS
+open $tmp/note.md
+menu 51
+cmd P
+type Fold
+key 13 0
+folded 1
+menu 96
+folded 0
+menu 95
+folded 1
+stroke 7 x
+folded 0
+cmd z
+cmd s
+cmd q
+quit?
+STEPS
+perl -e 'alarm 9; exec @ARGV' "$1" --window-drive "$tmp/steps"
+cmp "$tmp/expected" "$tmp/note.md"
+echo 'Fold, unfold, edit and undo passed'

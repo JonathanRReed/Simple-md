@@ -38,6 +38,8 @@ pub const PREV_CHANGE: i32 = 91
 pub const SPLIT_READ: i32 = 92
 pub const FOCUS_OTHER: i32 = 93
 pub const ZEN: i32 = 94
+pub const FOLD: i32 = 95
+pub const UNFOLD: i32 = 96
 pub const REGEX: i32 = 87
 pub const COPY_TSV: i32 = 86
 pub const PICTURE: i32 = 49
@@ -188,6 +190,8 @@ fn menu_book(editable: bool) -> MenuBook {
         book.item(SIDE, "Side by Side", "2", CMD | ALT)
         book.item(SOURCE, "Source", "3", CMD | ALT)
         book.item(LINE_NUMBERS, "Line Numbers", "", 0)
+        book.item(FOLD, "Fold", "", 0)
+        book.item(UNFOLD, "Unfold", "", 0)
         book.item(WRAP, "Wrap Lines", "", 0)
         book.item(0, "", "", 0)
     }
@@ -259,6 +263,7 @@ pub struct MenuState {
     sortable: bool = false
     zen: bool = false
     split: bool = false
+    source: bool = false
     preview: bool = false
     reader: bool = false
     pub page: bool = false
@@ -286,6 +291,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(SPLIT_READ,if now.reader { 1 } else { 0 },if now.split { 1 } else { 0 })
     Mac.state(FOCUS_OTHER,if now.split { 1 } else { 0 },0)
     Mac.state(ZEN,if now.reader { 1 } else { 0 },if now.zen { 1 } else { 0 })
+    for t in [FOLD,UNFOLD] { Mac.state(t,if now.source { 1 } else { 0 },0) }
     Mac.state(PICTURE,if now.reader || now.preview { 1 } else { 0 },0)
     Mac.state(REOPEN_TAB, if now.closed { 1 } else { 0 }, 0)
     Mac.state(LOCK, if now.watch { 1 } else { 0 }, if now.locked { 1 } else { 0 })

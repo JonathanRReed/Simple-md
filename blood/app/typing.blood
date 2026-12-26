@@ -4,6 +4,7 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
     if p.editor.client != 0 && !p.editor.live && !p.editor.split {
         p.page.edited_in_source(s.tree(), s.text(), u.delta, u.changes)
     } else { p.page.edited(s.tree(), s.text(), u.delta, u.changes) }
+    p.editor.source.folds.clear()
     p.revision += 1
     p.summary = page.Summary.new()
     p.page.matches.clear()
@@ -68,6 +69,16 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
     let b = std.num.max(sel.anchor, sel.head)
     if tag == FIND || tag == REPLACE || tag == NEXT || tag == PREVIOUS || (tag >= 76 && tag <= 81) {
         if !o.headless { p.find_source(mut s,tag,now) }
+        return
+    }
+    if tag == FOLD || tag == UNFOLD {
+        if p.editor.live { return p.tell("Switch to Source to fold a heading.") }
+        if tag == UNFOLD {
+            p.editor.source.unfold_heading(s.text(),sel.head)
+            p.dirty = true
+        } else if p.editor.source.fold_heading(s.tree(),s.text(),sel.head) is .Some(at) {
+            p.select(mut s,at,false)
+        } else { p.tell("No section at the caret.") }
         return
     }
     if writing_command(tag, o.headless) is .Some(command) {

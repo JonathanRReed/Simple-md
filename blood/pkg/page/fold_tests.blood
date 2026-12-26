@@ -1,0 +1,24 @@
+namespace page
+
+test "Source folds a heading through children and restores hidden caret rows" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "Title\r\n=====\r\nfirst\r\n## Child\r\n雪\r\n# Peer\r\nlast"
+        let doc = text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let s = Source.new()
+        defer s.clear()
+        let t = Theme.make(false,1.0)
+        let c = doc.text()
+        let pos = s.fold_heading(tree,c,c.line_span(2).from) ?? { assert false; return }
+        s.layout(tree,c,t,500.0,400.0,pos,true)
+        assert s.folded(1) && s.row(c.line_span(2).from) is .None
+        assert s.row(c.line_span(4).from) is .None && s.row(c.line_span(5).from) is .Some(_)
+        s.layout(tree,c,t,500.0,400.0,c.line_span(4).from,true)
+        assert s.folds.is_empty() && s.row(c.line_span(4).from) is .Some(_)
+        assert c.bytes(0,c.len()) == std.bytes.of_str(raw)
+    }
+}

@@ -12,7 +12,7 @@ Normal launches open documents in Read. Users can edit files they opened directl
 | READ-62 | works | The window entered Source, typed, checked accessible text and saved. |
 | SIDE-01 | works | The window scrolled Source and compared the top block in both panes. |
 | SRC-08 | partly | A session test checks line three. The Control-G prompt still needs a keyboard trial. |
-| SRC-09 | missing | Folding is outside the brief. |
+| SRC-09 | works | Source folds the heading at the caret through its children. The page test checks setext, CRLF, a peer and revealing a hidden caret. fold uses the palette, unfolds, edits, undoes and compares saved bytes. Editing clears folds. |
 | SRC-24 | works | The page followed a wrapped caret. The window test changed both settings and checked the config file. |
 | SRC-04 | works | Session tests cover continuing and ending numbered lists, tasks and quotes, including CRLF. |
 | SRC-06 | works | Session tests cover marker width, the first sibling, quotes, children, continuation lines and a selection ending at column zero. |

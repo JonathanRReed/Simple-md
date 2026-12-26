@@ -467,6 +467,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
         out.pinned = d.panes[k].pinned
         out.saved = !d.panes[k].part && d.panes[k].path != ""
         out.pattern = d.panes[k].find.pattern
+        out.source = d.panes[k].editor.client != 0 && !d.panes[k].editor.live
         out.preview = d.panes[k].editor.split && !d.panes[k].part
         out.reader = !d.panes[k].part && d.panes[k].editor.client == 0
         if d.panes[k].editor.client != 0 { out.editing = true; out.picked = true; out.found = d.panes[k].editor.search; return out }

@@ -1,0 +1,46 @@
+/// Folded ranges contain logical line numbers, not bytes. Editing or
+/// starting composition expands them before the next layout.
+namespace page
+
+pub fn Source.fold_heading(mut s: Source, tree: markdown.Tree, c: text.Content, head: u64) -> Option<u64> {
+    let headings = tree.headings_in(c.bytes(0,c.len()))
+    let i = headings.len()
+    while i > 0 && headings[i-1].from > head { i -= 1 }
+    if i == 0 { return .None }
+    let h: view markdown.Heading = headings[i-1]
+    let line = c.point_at(h.to.saturating_sub(1)).line
+    let end = c.line_count()
+    while i < headings.len() {
+        if headings[i].level <= h.level { end = c.point_at(headings[i].from).line; break }
+        i += 1
+    }
+    if end <= line+1 { return .None }
+    let old = std.mem.take(mut s.folds)
+    for f in old {
+        if f.to <= line || f.from >= end { s.folds.push(f) }
+    }
+    s.folds.push(text.Span { from: line+1, to: end })
+    s.top = std.num.min(s.top,c.line_span(line).from)
+    .Some(c.line_span(line).to)
+}
+
+pub fn Source.unfold_heading(mut s: Source, c: text.Content, head: u64) {
+    let line = c.point_at(head).line
+    let old = std.mem.take(mut s.folds)
+    for f in old { if f.from != line+1 { s.folds.push(f) } }
+}
+
+pub fn Source.folded(s: Source, line: u64) -> bool {
+    for f in s.folds { if f.from == line+1 { return true } }
+    false
+}
+
+fn Source.before_fold(s: Source, line: u64) -> u64 {
+    for f in s.folds { if line >= f.from && line < f.to { return f.from-1 } }
+    line
+}
+
+fn Source.after_fold(s: Source, line: u64) -> u64 {
+    for f in s.folds { if line >= f.from && line < f.to { return f.to } }
+    line
+}

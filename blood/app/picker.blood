@@ -69,6 +69,7 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
             }
             continue
         }
+        if (t == FOLD || t == UNFOLD) && !state.source { continue }
         if state.locked && t >= EDIT { continue }
         if t == REOPEN_TAB && !state.closed { continue }
         if t <= 0 || t == QUIT || t == PALETTE || t == COPY || t == PASTE || t == ALL || t == CUT || e.keys & HIDDEN != 0 { continue }

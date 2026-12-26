@@ -36,6 +36,7 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
             }
         }
     } else {
+        p.editor.source.folds.clear()
         // The input method owns the provisional text. Keep it out of history and the log.
         let n = s.text().sum().utf16() - c.original.len + c.mark.len
         let raw = ui.mac_slice(c.host, ui.MacRange { at: 0, len: n })
@@ -54,6 +55,7 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
     needs { page.Shaper } {
     let down = p.down()
     let height = p.room() - 24.0
+    if sel.anchor != sel.head { p.editor.source.folds.clear() }
     p.editor.source.layout(tree, now, p.theme, p.column(), height, sel.head, p.editor.reveal)
     p.editor.reveal = false
     p.editor.last = sel
@@ -116,8 +118,11 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
         let y = down + r.y
         if y + pitch < down || y > p.h { continue }
         let base = y + pitch * 0.74
+        if r.line == 0 && p.editor.source.folded(r.number) {
+            p.stage.symbol("chevron.right",3.0,y+6.0,11.0,page.solid(p.theme.link,255),clip,5,false)
+        }
         if p.editor.source.numbers && r.line == 0 {
-            let _ = p.stage.say("${r.number + 1}", 15.0, base, 12.0, 400, page.solid(p.theme.muted, 180), clip, false)
+            let _ = p.stage.say("${r.number + 1}", 15.0, base, 12.0, 400, page.solid(p.theme.muted, 255), clip, false)
         }
         if r.id != 0 {
             while match_index < p.editor.matches.len() && p.editor.matches[match_index].to <= r.from { match_index += 1 }

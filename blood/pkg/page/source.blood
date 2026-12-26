@@ -25,6 +25,7 @@ priv struct Paragraph {
 }
 
 pub struct Source {
+    pub folds: Vec<text.Span> = []
     pub rows: Vec<SourceRow> = []
     priv cache: Vec<Paragraph> = []
     priv rules: Option<code.Rules> = .None
@@ -129,8 +130,12 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
     let left: f32 = if s.numbers { 78.0 } else { 28.0 }
     let room = if s.wrap { std.num.max(width - left - 22.0, 40.0) } else { 1_000_000.0 }
     let capacity = std.num.max(1u64, (std.num.max(0.0, height - 12.0) / s.pitch).to_u64())
-    let at = c.point_at(s.top).line
-    let line = at.saturating_sub(1)
+    if reveal && !s.folds.is_empty() {
+        let cursor = c.point_at(head).line
+        if s.before_fold(cursor) != cursor { s.folds.clear() }
+    }
+    let at = s.before_fold(c.point_at(s.top).line)
+    let line = s.before_fold(at.saturating_sub(1))
     let start = 0u64
     while line < c.line_count() {
         let span = c.line_span(line)
@@ -166,7 +171,7 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
                 to: span.from + lines[i].to.to_u64(), x: left + lines[i].x, y: 0.0 })
         }
         if line >= at && s.rows.len() > start + capacity + 1 { break }
-        line += 1
+        line = s.after_fold(line+1)
     }
     for entry in old { if entry.id != 0 { Shaper.drop(entry.id) } }
     if reveal {

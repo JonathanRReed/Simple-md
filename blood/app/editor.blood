@@ -211,6 +211,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     let commands = std.mem.take(mut p.editor.commands)
     for tag in commands {
         if tag == EDIT || tag == SOURCE || tag == LIVE || tag == SIDE {
+            p.editor.source.folds.clear()
             if tag != EDIT {
                 if tag == LIVE && !p.editor.live && p.editor.client != 0 { let place = p.page.display_place(p.editor.source.top); p.page.go(s.tree(), s.text(), place, 8.0) }
                 if tag == SOURCE && p.editor.live { p.editor.source.top = p.page.source_of(p.page.reading().0) }
