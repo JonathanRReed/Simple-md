@@ -1,0 +1,128 @@
+namespace typing
+
+extern service Probe {
+    fn send(host: u64, op: u64, at: u64, len: u64, bytes: [u8]) -> u64 = "typing_send"
+    fn check(host: u64, at: u64, len: u64, x: f32, y: f32, bytes: [u8]) -> u64 = "typing_check"
+}
+
+fn frame(mut w: ui.Scene<ui.InputEvent>, mut sh: ui.Window, mut s: Editor, mut d: text.Document,
+    id: u64, mut recovery: Vec<ui.MacChange>, live: bool) -> u64 needs { ui.WindowHost, ui.MacTextHost } {
+    let c = ui.MacClient.take(id)
+    drain(mut d, mut c, mut recovery)
+    layout(mut s, sh, d, mut c)
+    ui.MacClient.put(id, move c)
+    w.invalidate()
+    let kind = w.step_host_with(s, mut sh, draw)
+    assert !(kind is .Idle)
+    let end = ui.WindowHost.now_ns()
+    if live { let _ = sh.present(mut w, kind, false) }
+    else { let _ = sh.present_offscreen(mut w, kind, false) }
+    end
+}
+
+fn live_loop(mut w: ui.Scene<ui.InputEvent>, mut sh: ui.Window, mut s: Editor, mut d: text.Document,
+    id: u64, mut recovery: Vec<ui.MacChange>) needs { ui.WindowHost, ui.MacTextHost, std.sys.Stdio } {
+    let host = sh.host_handle()
+    let zero = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
+    let events: [ui.engine.HostEvent; 1] = [zero]
+    let _ = frame(mut w, mut sh, mut s, mut d, id, mut recovery, true)
+    w.input_with(mut s, .Focus(ui.key("page")), draw, on)
+    loop {
+        let n = sh.poll(1000, mut events)
+        let c = ui.MacClient.take(id)
+        let old = recovery.len()
+        drain(mut d, mut c, mut recovery)
+        if recovery.len() > old { std.sys.Stdio.eprintln("Refused input retained at recovery index $old") }
+        let quit = false
+        let flags = 0u64
+        for i in 0..n {
+            let ev = events[i]
+            if ev.kind == ui.engine.EV_QUIT { quit = true; break }
+            s.event = .None
+            let _ = ui.engine.dispatch_host_event_with(ev, mut w, mut s, draw, on)
+            if s.event is .Some(e) {
+                match e.kind {
+                    .Key { key, .. } => {
+                        if press(mut d, mut c, key, e.mods) { flags = 3 }
+                        else { std.sys.Stdio.eprintln("Unhandled editor key") }
+                    }
+                    .Wheel { dy, .. } => wheel(mut s, dy)
+                    .Down { button: .Left, .. } | .Move => {
+                        if (s.dragging || e.kind is .Down { .. }) && !s.rows.is_empty() && c.mark.at == ui.MAC_NONE {
+                            let at = hit(s, e.x, e.y)
+                            let anchor = if s.dragging || e.mods.shift { s.anchor } else { at }
+                            c.selection = ui.MacRange { at: std.num.min(anchor, at), len: std.num.max(anchor, at) - std.num.min(anchor, at) }
+                            s.dragging = true
+                            flags = 2
+                        }
+                    }
+                    .Up { .. } | .Cancel | .Blur => s.dragging = false
+                    _ => ()
+                }
+            }
+        }
+        ui.MacClient.put(id, move c)
+        if quit { break }
+        let _ = frame(mut w, mut sh, mut s, mut d, id, mut recovery, true)
+        if flags != 0 { let _ = ui.MacTextHost.notify(host, flags) }
+    }
+}
+
+fn bench(mut sh: ui.Window, source: str) needs { ui.WindowHost, ui.MacTextHost, Probe, std.sys.Stdio }
+    fails { text.Refused } {
+    let d = text.Document.open(std.bytes.of_str(source), text.Options {})?
+    defer d.close()
+    let w = ui.Scene.open_in<ui.InputEvent>(1, 512, 880.0, 600.0)
+    let s = Editor {}
+    let host = sh.host_handle()
+    let id = ui.MacClient.open(host, source)
+    assert id != 0
+    defer ui.MacClient.close(host, id)
+    let recovery: Vec<ui.MacChange> = []
+    for pos in 0u64..3u64 {
+        let at = pos * 2500100
+        let c = ui.MacClient.take(id)
+        c.selection = range(d, at, at)
+        s.top = d.text().point_at(at).line
+        if pos == 2 { s.top -= 1 }
+        ui.MacClient.put(id, move c)
+        let _ = frame(mut w, mut sh, mut s, mut d, id, mut recovery, false)
+        for i in 0u64..100u64 {
+            let t = ui.WindowHost.now_ns()
+            let _ = Probe.send(host, 1, ui.MAC_NONE, 0, "x")
+            let end = frame(mut w, mut sh, mut s, mut d, id, mut recovery, false)
+            assert s.cursor.h > 0.0 && d.text().from_utf16(s.caret) == at + i + 1
+            std.sys.Stdio.eprintln("sample $pos ${end-t}")
+        }
+        assert extract(d, at, at+100).replace("x", "").is_empty() && recovery.is_empty()
+    }
+}
+
+pub fn main() -> u8 fails { text.Refused, std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host, ui.WindowHost, ui.MacTextHost, Probe } {
+        let args = std.os.args()
+        let live = args.len() > 0 && args[0] == "live"
+        let mode: ui.SurfaceMode = if live { .Standard {} } else { .Headless {} }
+        let sh = ui.Window.open(880.0, 600.0, "SimpleMD Blood", .Light, mode)
+        assert sh.is_open()
+        defer sh.close()
+        if live {
+            let source = "Select 日本 and start composing.\nA second line.\n"
+            let d = text.Document.open(std.bytes.of_str(source), text.Options {})?
+            defer d.close()
+            let w = ui.Scene.open_in<ui.InputEvent>(1, 512, 880.0, 600.0)
+            let s = Editor {}
+            let id = ui.MacClient.open(sh.host_handle(), source)
+            assert id != 0
+            defer ui.MacClient.close(sh.host_handle(), id)
+            let recovery: Vec<ui.MacChange> = []
+            live_loop(mut w, mut sh, mut s, mut d, id, mut recovery)
+        } else if args.len() > 0 && args[0] == "bench" {
+            bench(mut sh, std.sys.Fs.read_text(args[1])?)?
+        } else {
+            cases(mut sh)?
+            random_input(sh.host_handle(), if args.len() > 0 { 100000 } else { 2000 })?
+        }
+        0
+    }
+}

@@ -35,3 +35,5 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
   when an external Delta moves both. Keep unaffected clause runs on partial
   updates and refuse split selections. Only a fresh substring read clears
   the stale flag before an explicit replacement.
+* spikes/input exercises the local Mac client on pkg/text. Its run.sh
+  stages both packages under build so the root workspace stays unchanged.
