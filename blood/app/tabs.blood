@@ -1,0 +1,157 @@
+namespace app
+
+// Only the selected pane polls the window and owns its frame and AX tree.
+// Leave pending edits on the old document, including the end of composition.
+fn Pane.park(mut p: Pane) needs { Mac, ui.WindowHost, page.Shaper } {
+    if p.editor.search { p.end_search() }
+    if p.picker.kind != 0 { p.dismiss_picker() }
+    let box = p.editor.client | p.editor.paused
+    if box != 0 {
+        let key = Mac.park(p.host)
+        let c = ui.MacClient.take(box)
+        c.host = key
+        ui.MacClient.put(box, move c)
+    }
+    p.selected = false
+    p.suspended = true
+    p.drag = .Nothing
+    p.editor.drag = false
+    p.glide = .None
+    p.stage.tidy()
+    p.stage.tidy()
+    p.stage = Stage.new()
+    p.photos.close(p.host)
+}
+
+fn Pane.resume(mut p: Pane) needs { Mac } {
+    let box = p.editor.client | p.editor.paused
+    if box != 0 {
+        let c = ui.MacClient.take(box)
+        let key = c.host
+        c.host = p.host
+        ui.MacClient.put(box, move c)
+        Mac.resume(p.host,key,p.editor.client)
+    }
+    p.selected = true
+    p.dirty = true
+    p.tab_changed = true
+    p.needs_fit = true
+    Mac.zen(p.host,if p.zen && !p.revealed { 1 } else { 0 })
+    let title = if p.path != "" { p.summary.title_of(name_of(p.path)) } else { "Untitled" }
+    Mac.title(p.host,title,p.path)
+}
+
+fn Desk.select_tab(mut d: Desk, k: u64) needs { Mac, ui.WindowHost, page.Shaper } {
+    let host = d.panes[k].host
+    if !d.panes[k].selected {
+        if d.pane_of(0,host) is .Some(i) {
+            d.panes[i].park()
+            let voices = std.mem.take(mut d.panes[i].voices)
+            d.panes[k].voices = voices
+            d.panes[k].w = d.panes[i].w
+            d.panes[k].h = d.panes[i].h
+            d.panes[k].scale = d.panes[i].scale
+        }
+        d.panes[k].resume()
+    }
+    if !d.office.headless && Mac.key() != host { Mac.front(host) }
+}
+
+fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } {
+    let changed = false
+    for p in mut d.panes { if std.mem.take(mut p.tab_changed) { changed = true } }
+    if !changed { return }
+    for k in 0..d.panes.len() {
+        if !d.panes[k].selected { continue }
+        let host = d.panes[k].host
+        let count = 0u64
+        for other in d.panes { if other.host == host { count += 1 } }
+        Mac.tabs(host,count,d.panes[k].id,d.panes[k].theme.back,d.panes[k].theme.ink)
+        for other in d.panes {
+            if other.host != host { continue }
+            let flags = if other.editor.active && !other.editor.clean { 1u32 } else { 0u32 }
+            Mac.tab(host,other.id,other.path,flags | if other.pinned { 2 } else { 0 })
+        }
+        let top = Mac.top(host)
+        if d.panes[k].needs_fit || top != d.panes[k].top {
+            d.panes[k].needs_fit = false
+            d.panes[k].top = top
+            d.panes[k].fit(papers)
+        }
+    }
+}
+
+fn Desk.close_tab(mut d: Desk, k: u64) needs { Mac, ui.WindowHost, page.Shaper } {
+    if d.panes[k].pinned {
+        d.select_tab(k)
+        d.panes[k].tell("Unpin this tab to close it.")
+    } else { d.panes[k].closing = true }
+}
+
+fn Desk.tab_order(mut d: Desk, k: u64, tag: i32) needs { ui.WindowHost, Mac, page.Shaper } {
+    let host = d.panes[k].host
+    let group: Vec<u64> = []
+    let at = 0u64
+    for j in 0..d.panes.len() {
+        if d.panes[j].host != host { continue }
+        if j == k { at = group.len() }
+        group.push(j)
+    }
+    let n = group.len()
+    match tag {
+        CLOSE_TAB => d.close_tab(k)
+        NEXT_TAB => d.select_tab(group[(at+1)%n])
+        PREV_TAB => d.select_tab(group[(at+n-1)%n])
+        MOVE_LEFT | MOVE_RIGHT => {
+            let j = if tag==MOVE_LEFT { at.saturating_sub(1) } else { std.num.min(at+1,n-1) }
+            d.panes[k].tab_changed = true
+            d.panes.swap(k,group[j])
+        }
+        DETACH => if n>1 { d.move_tab(k,0,0) }
+        MERGE => {
+            let selected = d.panes[k].id
+            let others: Vec<u64> = []
+            for p in d.panes { if p.host!=host { others.push(p.id) } }
+            for id in others {
+                if d.pane_of(id,0) is .Some(j) { d.move_tab(j,host,0) }
+            }
+            if d.pane_of(selected,0) is .Some(i) { d.select_tab(i) }
+        }
+        _ => {
+            let index = if tag == NUMBER_TAB+8 { n-1 } else { (tag-NUMBER_TAB).to_u64() }
+            if index<n { d.select_tab(group[index]) }
+        }
+    }
+}
+
+// Transfer the pane itself. Paper, workers, file watch and draft keep their
+// original IDs. Acquire a new host before letting go of the old one.
+fn Desk.move_tab(mut d: Desk, k: u64, destination: u64, near: u64) needs { ui.WindowHost, Mac, page.Shaper } {
+    let old = d.panes[k].host
+    let target = d.pane_of(near,0)
+    if old != destination {
+        let peer: Option<u64> = .None
+        for i in 0..d.panes.len() {
+            if i!=k && d.panes[i].host==old { peer = .Some(i) }
+        }
+        if destination == 0 && peer is .None { return }
+        let j = if destination == 0 {
+            if d.open_window(0)==0 { return }
+            d.panes.len()-1
+        } else { d.pane_of(0,destination) ?? { return } }
+        if d.panes[k].selected {
+            if peer is .Some(i) { d.select_tab(i) }
+            else { d.panes[k].park() }
+        }
+        if peer is .None { d.panes[k].sh.close() }
+        d.panes[k].sh = d.panes[j].sh.clone()
+        d.panes[k].host = d.panes[j].host
+        d.select_tab(k)
+        if destination==0 { let _ = try d.panes.pop() }
+    }
+    let index = target ?? (d.panes.len()-1)
+    let i = k
+    while i<index { d.panes.swap(i,i+1); i+=1 }
+    while i>index { d.panes.swap(i,i-1); i-=1 }
+    d.panes[i].tab_changed = true
+}

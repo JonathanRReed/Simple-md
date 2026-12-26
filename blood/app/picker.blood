@@ -155,7 +155,7 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
             picker.items.push(Choice { title, hint: "Line ${line+1}", at })
         }
     } else if kind == QUICK {
-        for pinned in [true, false] { for p in d.panes { if p.pinned == pinned { picker.file(p.path, p.host) } } }
+        for pinned in [true, false] { for p in d.panes { if p.pinned == pinned { picker.file(p.path, p.id) } } }
         for path in d.office.settings.pins { picker.file(path,0) }
         for r in d.office.settings.recent { picker.file(r.path, 0) }
     } else {
@@ -240,7 +240,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             d.panes[k].page.go(papers[i].syntax(),papers[i].content(),item.at,12.0)
         } else if item.tag != 0 { d.command(papers, item.tag, host, jobs) }
         else if item.host != 0 {
-            if d.pane_of(0, item.host) is .Some(_) { Mac.front(item.host) }
+            if d.pane_of(item.host,0) is .Some(i) { d.select_tab(i) }
         } else { d.open_file(item.path, host, jobs) }
         return
     }

@@ -31,8 +31,57 @@ NSView *blood_ui_editor_view(uint64_t host) {
     return s ? s->metal_view : nil;
 }
 
+// Hidden documents keep their UTF-16 mirrors for disk changes and pending
+// edits. Only the selected document has a callback on the input view.
+static NSMutableDictionary<NSNumber *, NSMutableString *> *parked;
+static UiEditorRequest request;
+static NSMutableString *editor_buffer(uint64_t host) {
+    // Slot zero is reserved by ui_host_table.
+    if (!(host & 0xffff)) return parked[@(host)];
+    return ((UiMetalView *)blood_ui_editor_view(host)).buffer;
+}
+
+uint64_t blood_ui_editor_park(uint64_t host) {
+    @autoreleasepool {
+        UiMetalView *v = (UiMetalView *)blood_ui_editor_view(host);
+        if (v.editorBox && v.hasMarkedText) {
+            [v unmarkText];
+            [v.inputContext discardMarkedText];
+        }
+        if (!parked) parked = [NSMutableDictionary new];
+        static uint64_t serial;
+        uint64_t key = ++serial << 16;
+        parked[@(key)] = v.buffer;
+        request = v.editorRequest;
+        v.editorBox = 0;
+        v.editorRequest = NULL;
+        v.buffer = nil;
+        return key;
+    }
+}
+
+void blood_ui_editor_resume(uint64_t host, uint64_t key, uint64_t box) {
+    @autoreleasepool {
+        if (host) {
+            BORROW_SHELL(s, host);
+            if (!s) return;
+            if (s->headless && !s->metal_view) {
+                UiMetalView *view = [[UiMetalView alloc] initWithFrame:NSMakeRect(0, 0, s->w_pt, s->h_pt)];
+                view.shellHandle = host;
+                s->metal_view = view;
+            }
+            UiMetalView *v = (UiMetalView *)s->metal_view;
+            v.buffer = parked[@(key)];
+            v.editorRequest = request;
+            v.editorBox = box;
+            [v.inputContext invalidateCharacterCoordinates];
+        }
+        [parked removeObjectForKey:@(key)];
+    }
+}
+
 uint64_t blood_ui_editor_boundary(uint64_t host, uint64_t at) {
-    NSString *s = ((UiMetalView *)blood_ui_editor_view(host)).buffer;
+    NSString *s = editor_buffer(host);
     if (at == 0 || at == s.length) return 1;
     if (at > s.length) return 0;
     unichar c = [s characterAtIndex:at];
@@ -40,7 +89,7 @@ uint64_t blood_ui_editor_boundary(uint64_t host, uint64_t at) {
 }
 
 uint64_t blood_ui_editor_splice(uint64_t host, uint64_t at, uint64_t len, const void *bytes, uint64_t n) {
-    NSMutableString *s = ((UiMetalView *)blood_ui_editor_view(host)).buffer;
+    NSMutableString *s = editor_buffer(host);
     NSString *value = [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding];
     if (!value || at > s.length || len > s.length - at) return 0;
     [s replaceCharactersInRange:NSMakeRange(at, len) withString:value];
@@ -48,7 +97,7 @@ uint64_t blood_ui_editor_splice(uint64_t host, uint64_t at, uint64_t len, const 
 }
 
 uint64_t blood_ui_editor_read(uint64_t host, uint64_t at, uint64_t len, void *out, uint64_t cap) {
-    NSString *s = ((UiMetalView *)blood_ui_editor_view(host)).buffer;
+    NSString *s = editor_buffer(host);
     NSUInteger n = 0;
     if (len && ![s getBytes:out maxLength:cap usedLength:&n encoding:NSUTF8StringEncoding
                 options:0 range:NSMakeRange(at, len) remainingRange:NULL]) return UINT64_MAX;
@@ -103,7 +152,7 @@ static NSRect editor_rect(UiMetalView *v, NSRange r, NSRangePointer actual, int 
 }
 
 uint64_t blood_ui_editor_line(uint64_t host, uint64_t at) {
-    NSString *s = ((UiMetalView *)blood_ui_editor_view(host)).buffer;
+    NSString *s = editor_buffer(host);
     NSUInteger end, contents;
     [s getLineStart:NULL end:&end contentsEnd:&contents forRange:NSMakeRange(at, 0)];
     return end > contents ? end : NSNotFound;

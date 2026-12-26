@@ -152,6 +152,9 @@ fn Pane.glide_by(mut p: Pane, by: f32) needs { ui.WindowHost } {
 
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
+    if ev.kind==7 && ev.a==9 && ev.mods & 8!=0 {
+        return d.tab_order(k,if ev.mods & 2!=0 { PREV_TAB } else { NEXT_TAB })
+    }
     if d.panes[k].picker.kind != 0 && ev.kind >= 3 && ev.kind <= 8 {
         if d.panes[k].picker.kind == PICTURE { return d.panes[k].picture_event(ev) }
         d.pick_event(k, papers, ev, jobs)
@@ -220,12 +223,12 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             if ev.mods & 1 != 0 {
                 d.office.quitting = true
                 for p in mut d.panes { p.closing = true }
-            } else if d.panes[k].pinned {
-                d.panes[k].tell("Unpin this tab to close it.")
-                for p in d.panes {
-                    if p.host != host && !p.closing { Mac.front(p.host); break }
+            } else {
+                for i in 0..d.panes.len() {
+                    if d.panes[i].host==host && d.panes[i].pinned { return d.close_tab(i) }
                 }
-            } else { d.panes[k].closing = true }
+                for p in mut d.panes { if p.host==host { p.closing = true } }
+            }
         }
         12 | 13 => {
             d.panes[k].top = Mac.top(host)
@@ -655,6 +658,7 @@ fn Pane.step(mut p: Pane, papers: Vec<Paper>, next: bool) needs { page.Shaper } 
 /// A command of a menu, for the window `host`.
 pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     if d.pane_of(0, host) is .Some(k) {
+        if tag>=CLOSE_TAB && tag<=NUMBER_TAB+8 { return d.tab_order(k,tag) }
         if d.panes[k].picker.kind == PICTURE && (tag == LARGER || tag == SMALLER || tag == ACTUAL) {
             d.panes[k].picker.magnify(tag)
             d.panes[k].dirty = true
@@ -834,6 +838,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         if p.ready && !p.part && p.path != "" {
             p.pinned = !p.pinned
             o.settings.pin(p.path,p.pinned)
+            p.tab_changed = true
             p.tell(if p.pinned { "Tab pinned" } else { "Tab unpinned" })
         }
         return

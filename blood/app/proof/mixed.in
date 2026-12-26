@@ -126,6 +126,8 @@ fn mixed(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std
         let i = choose_paper(papers,path)
         let d = std.hot.box_take<Desk>(id)
         let k = d.pane_of(papers[i].id,0) ?? { assert false; 0 }
+        d.select_tab(k)
+        assert d.panes[k].selected
         let client = d.panes[k].editor.client
         let before = models[j].steps[models[j].index].clone()
         let n = before.len()
