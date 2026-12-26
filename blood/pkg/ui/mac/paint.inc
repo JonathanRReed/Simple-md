@@ -1,10 +1,11 @@
 // The document renderer borrows the window layer for one call. Its buffer history
 // dies with the layer, including when the shell retires a hidden tab.
-typedef struct { IOSurfaceRef surface; Painted frame; } PageBuffer;
+typedef struct { IOSurfaceRef surface; Painted frame; int start; } PageBuffer;
 @interface UiPageBuffers : NSObject {
 @public
     PageBuffer slots[3];
     PageBuffer *shown;
+    CALayer *upper,*lower;
 }
 @end
 @implementation UiPageBuffers
@@ -54,7 +55,7 @@ static bool same_frame(Painted a,Painted b) {
         (!a.count || !memcmp(a.items,b.items,a.count*sizeof(PaintItem)));
 }
 
-static void repaint(uint8_t *dst,size_t stride,Painted *old,Painted next) {
+static void repaint(uint8_t *dst,size_t stride,Painted *old,Painted next,int *start) {
     Damage d=changes(*old,next);
     size_t area=0;
     for (int k=0;k<d.n;k++) {
@@ -65,14 +66,20 @@ static void repaint(uint8_t *dst,size_t stride,Painted *old,Painted next) {
         d=(Damage){.n=1,.rect={{0,0,next.w,next.h}}};
         area=(size_t)next.w*next.h;
     }
-    if (d.dy) memmove(dst+MAX(0,d.dy)*stride,dst+MAX(0,-d.dy)*stride,(next.h-abs(d.dy))*stride);
+    // Logical row zero can wrap inside the buffer. Offscreen exports still
+    // need contiguous memory, so those move rows instead.
+    int origin=0;
+    if (start) {
+        if (area!=(size_t)next.w*next.h) origin=(*start-d.dy+next.h)%next.h;
+        *start=origin;
+    } else if (d.dy) memmove(dst+MAX(0,d.dy)*stride,dst+MAX(0,-d.dy)*stride,(next.h-abs(d.dy))*stride);
     // Clip the list once, then submit all rectangles in a single Blood call.
     unsigned n=0;
     PaintItem *work=NULL;
     size_t cap=0;
     for (int k=0;k<d.n;k++) {
         PaintRect r=d.rect[k];
-        for (int y=r.t;y<r.b;y++) memset(dst+y*stride+r.l*4,0,(r.r-r.l)*4);
+        for (int y=r.t;y<r.b;y++) memset(dst+((y+origin)%next.h)*stride+r.l*4,0,(r.r-r.l)*4);
     }
     for (unsigned i=0;i<next.count;i++) {
         PaintRect box=extent(next.items+i);
@@ -91,15 +98,19 @@ static void repaint(uint8_t *dst,size_t stride,Painted *old,Painted next) {
         }
     }
     size_t size=next.h*stride;
-    if (n) sm_paint(dst,size,stride,next.w,0,work,n,masks,next_photo,area);
+    if (n) {
+        size_t split=next.h-origin;
+        sm_paint(dst+origin*stride,split*stride,stride,next.w,0,work,n,masks,next_photo,area);
+        if (origin) sm_paint(dst,origin*stride,stride,next.w,split,work,n,masks,next_photo,area);
+    }
     free(work);
     if (getenv("SMD_CHECK_PAINT")) {
         uint8_t *ref=calloc(1,size);
         sm_paint(ref,size,stride,next.w,0,next.items,next.count,masks,next_photo,area);
-        for (int y=0;y<next.h;y++) if (memcmp(ref+y*stride,dst+y*stride,next.w*4)) {
+        for (int y=0;y<next.h;y++) if (memcmp(ref+y*stride,dst+((y+origin)%next.h)*stride,next.w*4)) {
             fprintf(stderr,"paint mismatch row %d dy %d area %zu\n",y,d.dy,area);
-            for (int x=0;x<next.w;x++) if(memcmp(ref+y*stride+x*4,dst+y*stride+x*4,4)) {
-                fprintf(stderr,"x %d ref %x dst %x\n",x,*(unsigned*)(ref+y*stride+x*4),*(unsigned*)(dst+y*stride+x*4)); break;
+            for (int x=0;x<next.w;x++) if(memcmp(ref+y*stride+x*4,dst+((y+origin)%next.h)*stride+x*4,4)) {
+                fprintf(stderr,"x %d ref %x dst %x\n",x,*(unsigned*)(ref+y*stride+x*4),*(unsigned*)(dst+((y+origin)%next.h)*stride+x*4)); break;
             }
             abort();
         }
@@ -117,7 +128,7 @@ static bool present_page(bool capture,float scale) {
         if (!same_frame(offscreen,next)) {
             pixels=realloc(pixels,(size_t)pw*ph*4);
             if (!pixels) return false;
-            repaint(pixels,pw*4,&offscreen,next);
+            repaint(pixels,pw*4,&offscreen,next,NULL);
         }
         return true;
     }
@@ -127,18 +138,33 @@ static bool present_page(bool capture,float scale) {
         pool=[UiPageBuffers new];
         objc_setAssociatedObject(plain,&key,pool,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    bool wrap=true;
     if (pool->shown && same_frame(pool->shown->frame,next) &&
-        plain.contents==(__bridge id)pool->shown->surface && plain.contentsScale==scale) return true;
+        (wrap ? pool->upper.contents : plain.contents)==(__bridge id)pool->shown->surface && plain.contentsScale==scale) return true;
     size_t stride=(4*pw+63)&~63ul;
     PageBuffer *b=acquire_buffer(pool,stride);
     if (!b) return false;
-    repaint(IOSurfaceGetBaseAddress(b->surface),stride,&b->frame,next);
+    repaint(IOSurfaceGetBaseAddress(b->surface),stride,&b->frame,next,wrap?&b->start:NULL);
     IOSurfaceUnlock(b->surface,0,NULL);
     pool->shown=b;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     plain.contentsScale=scale;
-    plain.contents=(__bridge id)b->surface;
+    if (wrap) {
+        if (!pool->upper) {
+            plain.masksToBounds=YES;
+            pool->upper=[CALayer layer]; pool->lower=[CALayer layer];
+            [plain addSublayer:pool->upper]; [plain addSublayer:pool->lower];
+        }
+        // Both layers refer to the same surface. Crop at the parent bounds.
+        CGFloat w=pw/scale,h=ph/scale,offset=b->start/scale;
+        bool flipped=plain.geometryFlipped;
+        pool->upper.frame=CGRectMake(0,flipped ? -offset : offset,w,h);
+        pool->lower.frame=CGRectMake(0,flipped ? h-offset : offset-h,w,h);
+        pool->upper.contentsScale=pool->lower.contentsScale=scale;
+        pool->upper.contents=(__bridge id)b->surface;
+        pool->lower.contents=offset ? (__bridge id)b->surface : nil;
+    } else plain.contents=(__bridge id)b->surface;
     [CATransaction commit];
     [CATransaction flush];
     return true;

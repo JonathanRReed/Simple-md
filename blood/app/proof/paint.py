@@ -14,8 +14,9 @@ def install(root, stage, patch):
     patch(cpu,"static bool present_page(", '#include "paint_random.inc"\nstatic bool present_page(')
     patch(cpu,"    Painted next={list,", "    paint_random();\n    Painted next={list,")
     patch(cpu,"m->dropped_frames++;", 'fprintf(stderr,"dropped\\n"); m->dropped_frames++;')
-    patch(cpu,"    if (d.dy) memmove", '''    if (getenv("SMD_DAMAGE")) fprintf(stderr,"damage %d %zu %d\\n",d.dy,area,d.n);
-    if (d.dy) memmove''')
+    patch(cpu,"    bool wrap=true;",'    bool wrap=!getenv("SMD_COPY");')
+    patch(cpu,"    int origin=0;", '''    if (getenv("SMD_DAMAGE")) fprintf(stderr,"damage %d %zu %d\\n",d.dy,area,d.n);
+    int origin=0;''')
     patch(cpu,"    if (!present_page(capture,z))",'''    static bool first=true;
     if (first) { sm_mark(36); first=false; }
     if (!present_page(capture,z))''')
@@ -125,6 +126,7 @@ def windows(root,stage,exe,out):
         path=out/(label+".log")
         env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(stage/label),SMD_REPORT=str(path),
                  SIMPLEMD_BLOOD_DRAW=backend)
+        if backend=="copy": env.update(SIMPLEMD_BLOOD_DRAW="cpu",SMD_COPY="1")
         if debug: env.update(SMD_CHECK_PAINT="1",SMD_DAMAGE="1")
         subprocess.run([root/"tools/proofs",exe,"paint_window.py"],env=env,check=True)
         data=path.read_text()
@@ -134,9 +136,10 @@ def windows(root,stage,exe,out):
         cold=name=="cold"
         src=root/"spikes/page/sample.md" if cold else stage/(name+".md")
         steps=("cold " if cold else "scroll ")+str(src)
-        results={"metal":[],"cpu":[]}
+        order=["metal","cpu"] if cold else ["metal","cpu","copy"]
+        results={backend:[] for backend in order}
         for i in range(pairs):
-            for which in (["metal","cpu"] if i%2==0 else ["cpu","metal"]):
+            for which in (order if i%2==0 else reversed(order)):
                 label=f"{name}-{i}-{which}"
                 data=launch(steps,label,which)
                 marks,energy,frames,ws={},{},[],{}

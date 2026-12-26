@@ -8,6 +8,7 @@ static void paint_random(void) {
     uint32_t seed=795261;
     #define DRAW(n) ((seed=seed*1664525u+1013904223u)>>8)%(n)
     Painted history[3]={0};
+    int origin[3]={0};
     uint8_t *frames[3]={0};
     uint8_t bank[2048];
     for (int i=0;i<2048;i++) bank[i]=DRAW(256);
@@ -47,7 +48,7 @@ static void paint_random(void) {
         Damage d=changes(history[i],next);
         if (d.dy) scrolls++;
         if (d.n>1) partial++;
-        repaint(frames[i],w*4,&history[i],next);
+        repaint(frames[i],w*4,&history[i],next,i ? origin+i : NULL);
     }
     for (int i=0;i<3;i++) { free(frames[i]); free(history[i].items); }
     masks=saved; next_photo=end;
