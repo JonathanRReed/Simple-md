@@ -21,3 +21,20 @@ test "links bound targets and addresses" {
     let full = inventory(many,true)
     assert full.incomplete && full.targets.len() == 200
 }
+
+test "links normalize parents inside a project only after decoding" {
+    assert project_path("src/posts",unescaped("%2e%2e/../a%20b.md")) == .Some("a b.md")
+    assert project_path("src","../../escape.md") is .None
+    assert project_path("","../outside.md") is .None
+    assert project_path("",unescaped("%2F%2Fserver/path")) is .None
+    assert project_path("src","./note.md") == .Some("src/note.md")
+}
+
+test "links prefer Astro collections then pages and never include scripts" {
+    let paths = route_files("blog/note")
+    assert paths.len() == 8 && paths[0] == "src/content/blog/note.md"
+    assert paths[7] == "src/pages/blog/note/index.mdx"
+    assert route_files("about")[0] == "src/pages/about.md"
+    assert route_files("")[0] == "src/pages/index.md"
+    assert route_files("logo.png").is_empty()
+}

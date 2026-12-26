@@ -1,0 +1,46 @@
+#!/bin/sh
+set -eu
+root=$(mktemp -d "$PWD/build/site.XXXXXX")
+trap 'rm -rf "$root"' EXIT
+export SIMPLEMD_BLOOD_HOME="$root/profile" SIMPLEMD_BLOOD_EDIT_ONLY="$root"
+mkdir -p "$root/site/notes" "$root/site/src/content/blog" "$root/site/src/pages/about" "$root/site/public" "$root/else"
+printf 'throw new Error("must not run")' >"$root/site/astro.config.mjs"
+printf '# Top\n' >"$root/site/src/content/blog/story.md"
+printf '# Info\n' >"$root/site/src/pages/about/index.mdx"
+printf 'hi' >"$root/site/public/found.png"
+printf 'hi' >"$root/site/other.md"
+printf 'hi' >"$root/else/faraway.md"
+touch "$root/else/package.json"
+ln -s "$root/else" "$root/site/escape"
+cat >"$root/site/notes/current.md" <<'NOTE'
+[ok](../other.md) [missing](../missing.md)
+[story](/blog/story#top) [wrong](/blog/story#absent)
+[page](/about/#info) [wrong](/about/#no)
+![logo](/found.png) ![missing](/missing.png)
+[blocked](../../outside.md) [blocked](../escape/ghost.md)
+NOTE
+cat >"$root/steps" <<STEPS
+open $root/else/start.md
+open $root/site/notes/current.md
+menu 98
+choices ../missing.md|/blog/story#absent|/about/#no|/missing.png
+key 27 0
+menu 35
+type story
+choices story.md
+key 27 0
+menu 35
+type faraway
+choices
+key 27 0
+cmd ,
+setting 16 1
+menu 35
+type faraway
+choices faraway.md
+key 27 0
+cmd q
+quit?
+STEPS
+echo start >"$root/else/start.md"
+"$1" --window-drive "$root/steps"
