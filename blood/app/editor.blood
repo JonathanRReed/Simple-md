@@ -1,6 +1,7 @@
 namespace app
 
 struct Editor {
+    jump: Option<(u64,u64)> = .None
     active: bool = false
     clean: bool = false
     spelling: bool = true
@@ -209,6 +210,12 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     needs { ui.WindowHost, ui.MacTextHost, Mac, page.Shaper, store.Disk } {
     let _ = s.poll(io, now, true)
     if p.editor.client != 0 { p.input_turn(mut s, mut o, now) }
+    if std.mem.take(mut p.editor.jump) is .Some(jump) {
+        if p.revision == jump.1 && p.editor.client != 0 && p.editor.marked.at == ui.MAC_NONE {
+            p.editor.source.folds.clear()
+            p.select(mut s,jump.0,false)
+        }
+    }
     let commands = std.mem.take(mut p.editor.commands)
     for command in commands {
         let tag = if command == EDIT && p.editor.client == 0 { o.settings.prefs.edit_mode() } else { command }

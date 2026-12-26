@@ -166,6 +166,12 @@ priv fn ask(p: Pane, jobs: std.sync.Channel<Job>) {
 
 /// Takes what a worker brings. True when there is a new document.
 pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: News) -> bool needs { ui.WindowHost, Mac, page.Shaper } {
+    if n.report is .Some(report) {
+        if o.headless || Mac.key() == p.host { p.link_results(papers,n.turn,report) }
+        else if p.picker.kind == CHECK_LINKS { p.dismiss_picker() }
+        n.close()
+        return false
+    }
     if p.editor.active && n.photo is .None { n.close(); return false }
     let recent = false
     if n.photo is .Some(x) {
@@ -430,6 +436,14 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             Mac.watch(p.id.to_i32(), p.path)
             ask(p, jobs)
         }
+        if p.picker.kind == CHECK_LINKS {
+            if p.picker.revision != p.revision || (!d.office.headless && Mac.key() != p.host) {
+                p.dismiss_picker()
+            } else if p.picker.loading && now >= p.picker.deadline {
+                p.dismiss_picker()
+                p.tell("Link check timed out.")
+            }
+        }
         if p.toast_until != 0 && now >= p.toast_until {
             p.toast_until = 0
             p.toast = ""
@@ -456,7 +470,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         }
         if busy { wait = 0 }
         let check = if p.checking || p.part { 0u64 } else { p.check_at }
-        for t in [check, p.toast_until, p.copied_until] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
+        for t in [check, p.toast_until, p.copied_until, p.picker.deadline] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
     }
     wait
 }
@@ -484,6 +498,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     out.forward = !d.panes[k].ahead.is_empty()
     if d.panes[k].ready {
         out.page = true
+        out.links = !d.panes[k].part && !d.panes[k].split.focused && !d.panes[k].damaged
         out.locked = d.panes[k].locked
         out.following = d.panes[k].following
         out.changed = d.panes[k].page.changed is .Some(_)

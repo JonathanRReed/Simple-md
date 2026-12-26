@@ -18,6 +18,7 @@ pub struct Pane {
     output_tag: i32 = 0
     split: Split = Split {}
     zen: bool = false
+    damaged: bool = false
     revision: u64 = 0
     pub id: u64
     pub sh: ui.Window

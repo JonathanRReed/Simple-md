@@ -2,6 +2,7 @@
 namespace app
 
 pub enum Job {
+    Links { pane: u64, turn: u64, folder: str, source: str }
     /// Reads a document for a window. `know` is what the file was like if it is shown already.
     Read { pane: u64, turn: u64, path: str, measures: page.Measures, know: Option<store.Identity> }
     Chart { pane: u64, path: str, theme: page.Theme }
@@ -21,6 +22,7 @@ pub linear struct News {
     pub id: store.Identity
     pub problem: Option<Trouble>
     pub photo: Option<Decoded>
+    report: Option<Report> = .None
     summary: page.Summary = page.Summary.new()
 }
 
@@ -61,6 +63,11 @@ pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { st
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed => return }
         match job {
+            .Links { pane,turn,folder,source } => {
+                let n = news(pane,turn,"")
+                n.report = .Some(check_links(source,folder))
+                tell(move n,out)
+            }
             .Read { pane, turn, path, measures, know } => read_file(pane, turn, path, measures, know, out)
             .Chart { pane, path, theme } => {
                 let n = news(pane, 0, path)

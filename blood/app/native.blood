@@ -88,5 +88,6 @@ pub extern service Mac {
 
 /// Any thread may call it: it only posts an empty event.
 pub shareable extern service Bell {
+    fn local_target(folder: [u8], path: [u8], mut out: [u8]) -> i64 = "sm_local_target"
     fn wake() = "sm_wake"
 }

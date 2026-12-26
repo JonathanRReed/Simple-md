@@ -737,3 +737,4 @@ uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap
 
 #include "review.inc"
 #include "paper.inc"
+#include "links.inc"

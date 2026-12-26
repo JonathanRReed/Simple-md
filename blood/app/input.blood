@@ -21,6 +21,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
     x.room.charts = std.mem.take(mut p.page.room.charts)
     if place is .Some(at) { x.go(paper.syntax(), paper.content(), at.0, at.1) }
     if p.outline.open { p.outline.load(paper) }
+    p.damaged = paper.content().file().damaged_at is .Some(_)
     p.revision += 1
     p.page = x
     p.summary = page.Summary.new()
@@ -512,7 +513,7 @@ fn Pane.go_to(mut p: Pane, mut o: Office, papers: Vec<Paper>, path: str, place: 
     p.goal = place
 }
 
-priv fn unescaped(s: str) -> str {
+fn unescaped(s: str) -> str {
     let d = std.bytes.of_str(s)
     let out = std.bytes.Bytes.new()
     let i: u64 = 0
@@ -637,6 +638,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             return
         }
         if d.panes[k].picker.kind != 0 { d.panes[k].dismiss_picker() }
+        if tag == CHECK_LINKS { return d.panes[k].start_links(papers,jobs) }
         if tag == SPLIT_READ { return d.split_reader(k,papers) }
         if tag == FOCUS_OTHER && d.panes[k].split.id != 0 {
             let right = !d.panes[k].split.focused

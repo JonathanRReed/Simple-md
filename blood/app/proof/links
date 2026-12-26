@@ -1,0 +1,53 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/profile" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
+mkdir "$tmp/notes"
+printf '# Alpha\n# Alpha\n' >"$tmp/notes/a b.md"
+printf '# Other' >"$tmp/other.md"
+ln -s "$tmp/other.md" "$tmp/notes/escape.md"
+mkfifo "$tmp/notes/fifo.md"
+cp spikes/page/moon.png "$tmp/notes/pic.png"
+cat >"$tmp/notes/note.md" <<'NOTE'
+# First
+[ok](#first) [missing](#none)
+[other][file] [wrong](a%20b.md#bad)
+![good](pic.png) ![bad](absent.png)
+[^ok] [^missing]
+[web](https://example.invalid/) [escape](escape.md)
+[blocked](../other.md) [blocked](fifo.md)
+[missing](missing.md)
+
+[file]: a%20b.md#alpha-1
+
+[^ok]: Exists
+NOTE
+cp "$tmp/notes/note.md" "$tmp/before"
+cat >"$tmp/steps" <<STEPS
+open $tmp/notes/note.md
+cmd P
+type Check Local Links
+choices Check Local Links
+key 13 0
+choices #none|a%20b.md#bad|absent.png|[^missing]|escape.md|../other.md|fifo.md|missing.md
+type absent
+choices absent.png
+key 13 0
+menu 51
+panel 3
+key 103 8
+commit [added](unsaved.md)
+menu 98
+type unsaved
+choices unsaved.md
+key 13 0
+stroke 7 x
+cmd s
+cmd q
+quit?
+STEPS
+perl -e 'alarm 10; exec @ARGV' "$1" --window-drive "$tmp/steps"
+sed '3s/^/x[added](unsaved.md)/' "$tmp/before" >"$tmp/expected"
+cmp "$tmp/notes/note.md" "$tmp/expected"
+echo "Local links, headings, pictures, footnotes, blocked paths, unsaved edits and line jump passed"

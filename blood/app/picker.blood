@@ -10,6 +10,9 @@ struct Choice {
 }
 
 struct Picker {
+    revision: u64 = 0
+    deadline: u64 = 0
+    incomplete: bool = false
     zoom: f32 = 1.0
     kind: i32 = 0
     loading: bool = false
@@ -74,6 +77,10 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
             continue
         }
         if (t == FOLD || t == UNFOLD) && !state.source { continue }
+        if t == CHECK_LINKS {
+            if state.links { p.items.push(Choice { title: e.label.clone(), hint: "", tag: t }) }
+            continue
+        }
         if t == SETTINGS { p.items.push(Choice { title: e.label.clone(), hint: e.hint(), tag: t }); continue }
         if state.locked && t >= EDIT { continue }
         if t == REOPEN_TAB && !state.closed { continue }
@@ -212,7 +219,19 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
     if enter && picker.selected < picker.rows.len() {
         let item: view Choice = picker.items[picker.rows[picker.selected]]
         d.panes[k].dismiss_picker()
-        if picker.kind == SORT_TABLE {
+        if picker.kind == CHECK_LINKS {
+            if picker.revision != d.panes[k].revision { return }
+            let i = paper_of(papers,d.panes[k].id) ?? { return }
+            let content = papers[i].content()
+            let at = content.line_start(content.point_at(item.at).line)
+            if d.panes[k].editor.client != 0 {
+                d.panes[k].editor.jump = .Some((at,picker.revision))
+            } else {
+                d.panes[k].glide = .None
+                d.panes[k].following = false
+                d.panes[k].page.go(papers[i].syntax(),content,d.panes[k].page.display_place(item.at),12.0)
+            }
+        } else if picker.kind == SORT_TABLE {
             d.panes[k].page.cycle(page.Column { at: item.at, index: picker.rows[picker.selected] })
             if d.panes[k].find.open && !d.panes[k].split.focused { d.panes[k].look_for() }
         } else if picker.kind == TASKS {
@@ -244,12 +263,18 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32)
     let muted = page.solid(t.muted,255)
     s.quad(plain(all,all,0x00000035,0,0.0),true)
     s.quad(plain(r,all,page.solid(t.back,255),page.solid(t.rule,255),12.0),true)
-    let label = if p.kind == PALETTE { "Command Palette" } else if p.kind == QUICK { "Open Quickly" } else if p.kind == TASKS { "Tasks" } else if p.kind == SORT_TABLE { "Sort Table by Column" } else { "Files in This Folder" }
+    let label = if p.kind == CHECK_LINKS {
+        if p.incomplete { "Local links · incomplete" } else { "Local links" }
+    } else if p.kind == PALETTE { "Command Palette" } else if p.kind == QUICK { "Open Quickly" } else if p.kind == TASKS { "Tasks" } else if p.kind == SORT_TABLE { "Sort Table by Column" } else { "Files in This Folder" }
     let q = if p.query == "" { label } else { p.query.clone() }
     let _ = s.say(q,r.x+18.0,r.y+28.0,16.0,500,if p.query == "" { muted } else { ink },r,true)
     s.quad(plain(box(r.x+1.0,r.y+43.0,r.w-2.0,1.0),r,page.solid(t.rule,255),0,0.0),true)
     let y = r.y+50.0
-    if p.rows.is_empty() { let _ = s.say(if p.loading { "Reading folder…" } else { "No matches" },r.x+18.0,y+21.0,14.0,400,muted,r,true) }
+    if p.rows.is_empty() { let _ = s.say(if p.kind == CHECK_LINKS && p.loading { "Checking local links…" }
+        else if p.loading { "Reading folder…" }
+        else if p.kind == CHECK_LINKS && p.incomplete { "Some links could not be checked" }
+        else if p.kind == CHECK_LINKS && p.items.is_empty() { "No broken local links" }
+        else { "No matches" },r.x+18.0,y+21.0,14.0,400,muted,r,true) }
     for i in p.first(r)..p.rows.len() {
         if y+32.0 > r.y+r.h { break }
         let item: view Choice = p.items[p.rows[i]]
