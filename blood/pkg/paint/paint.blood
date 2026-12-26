@@ -162,6 +162,15 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
         if fill {
             color = 0xff000000 | byte(encode(q.b)).to_u32() | (byte(encode(q.g)).to_u32()<<8) | (byte(encode(q.r)).to_u32()<<16)
         }
+        // A rounded or bordered box still has a large opaque interior.
+        // Use the same gamma table as the edge blend there.
+        let inside = q.kind==BOX && !fill && q.a==1.0
+        let inset = 1.0+q.edge+std.num.max(std.num.max(q.radius,q.tr),std.num.max(q.br,q.bl))
+        let begin = std.num.max(left,edge(q.x+inset,width))
+        let finish = std.num.min(right,edge(q.x+q.w-inset,width))
+        if inside {
+            color = 0xff000000 | blend(q.b,0,0.0,linear,gamma).to_u32() | (blend(q.g,0,0.0,linear,gamma).to_u32()<<8) | (blend(q.r,0,0.0,linear,gamma).to_u32()<<16)
+        }
         if q.kind==MASK {
             let ink = unit((q.r*0.2126+q.g*0.7152+q.b*0.0722)/q.a)
             if ink!=prev || mode!=q.polarity {
@@ -174,8 +183,17 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
             let base = (row-first)*stride
             if fill { solid(mut dst,base+left*4,base+right*4,color); continue }
             let py = row.to_f32()+0.5
-            for col in left..right {
+            let fast = inside && begin<finish && py>=q.y+q.edge+1.0 && py<=q.y+q.h-q.edge-1.0
+            let col = left
+            while col<right {
+                if fast && col==begin {
+                    solid(mut dst,base+begin*4,base+finish*4,color)
+                    col=finish
+                    continue
+                }
+                let i = base+col*4
                 let px = col.to_f32()+0.5
+                col+=1
                 let a: f32 = 1.0
                 let b = q.b
                 let g = q.g
@@ -222,7 +240,6 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
                     }
                 }
                 if a<=0.002 { continue }
-                let i = base+col*4
                 let inv = 1.0-alpha*a
                 dst[i] = blend(b*a,dst[i],inv,linear,gamma)
                 dst[i+1] = blend(g*a,dst[i+1],inv,linear,gamma)

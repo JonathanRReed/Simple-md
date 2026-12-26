@@ -73,9 +73,13 @@ static void repaint(uint8_t *dst,size_t stride,Painted *old,Painted next) {
     for (int k=0;k<d.n;k++) {
         PaintRect r=d.rect[k];
         for (int y=r.t;y<r.b;y++) memset(dst+y*stride+r.l*4,0,(r.r-r.l)*4);
-        for (unsigned i=0;i<next.count;i++) {
+    }
+    for (unsigned i=0;i<next.count;i++) {
+        PaintRect box=extent(next.items+i);
+        for (int k=0;k<d.n;k++) {
+            PaintRect r=d.rect[k];
+            if (empty_rect(intersection(box,r))) continue;
             PaintItem q=next.items[i];
-            if (empty_rect(intersection(extent(&q),r))) continue;
             q.left=MAX(q.left,r.l); q.right=MIN(q.right,r.r);
             q.top=MAX(q.top,r.t); q.bottom=MIN(q.bottom,r.b);
             if (n==cap) {

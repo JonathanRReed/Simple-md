@@ -100,18 +100,15 @@ static PaintRect shifted(const PaintItem *p,int dy) {
 static bool matches(PaintItem a,PaintItem b,int dy,PaintRect overlap) {
     if (!dy) return !memcmp(&a,&b,sizeof(a));
     if (a.kind!=b.kind || a.x!=b.x || a.w!=b.w) return false;
-    // Solid backgrounds stay the same within their common coverage.
-    if (!a.kind && !a.radius && !a.tr && !a.br && !a.bl && !a.edge &&
-        !memcmp(&a,&b,sizeof(a)) && a.top<=0 && a.y<=0 &&
-        a.bottom>=overlap.b+MAX(0,-dy) && a.y+a.h>=overlap.b+MAX(0,-dy)) return true;
-    // Only translate integral bitmap origins. Float subtraction at an edge
-    // need not round identically in the old and new coordinate systems.
-    if (a.kind!=1 || a.y+dy!=b.y || a.y!=truncf(a.y) || fabsf(a.y)>65536) return false;
-    PaintRect r=intersection(shifted(&a,dy),overlap);
-    PaintRect s=intersection(extent(&b),overlap);
-    if (memcmp(&r,&s,sizeof(r))) return false;
-    if (a.top+dy!=b.top && (a.top>a.y || b.top>b.y)) return false;
-    if (a.bottom+dy!=b.bottom && (a.bottom<a.y+a.h || b.bottom<b.y+b.h)) return false;
+    // Compare the rows that each command actually touches. A fixed background
+    // and a scrolled rectangle can both cover the entire overlap.
+    bool sharp=!a.kind && !a.radius && !a.tr && !a.br && !a.bl && !a.edge;
+    if (a.kind>1 || (!sharp && (double)a.y+dy!=(double)b.y)) return false;
+    if (a.kind==1 && (a.y!=truncf(a.y) || fabsf(a.y)>65536)) return false;
+    float pad=!a.kind && (a.radius || a.tr || a.br || a.bl) ? .5f : 0;
+    int at=ceilf(MAX(a.top,a.y-pad)-.5f)+dy,bt=ceilf(MAX(b.top,b.y-pad)-.5f);
+    int ab=ceilf(MIN(a.bottom,a.y+a.h+pad)-.5f)+dy,bb=ceilf(MIN(b.bottom,b.y+b.h+pad)-.5f);
+    if (MAX(overlap.t,at)!=MAX(overlap.t,bt) || MIN(overlap.b,ab)!=MIN(overlap.b,bb)) return false;
     a.y=b.y; a.top=b.top; a.bottom=b.bottom;
     return !memcmp(&a,&b,sizeof(a));
 }
