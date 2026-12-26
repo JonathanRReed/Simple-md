@@ -1,0 +1,50 @@
+SimpleMD Blood
+  Hide SimpleMD Blood [Cmd+h]
+  Hide Others [Cmd+Opt+h]
+  Show All
+  --- disabled
+  Quit SimpleMD Blood [Cmd+q]
+File
+  Open… [Cmd+o]
+  Open Recent
+    No Recent Files disabled
+  Save [Cmd+s]
+  Lock for Review [Cmd+l]
+Edit
+  Undo [Cmd+z]
+  Redo [Cmd+Shift+z]
+  --- disabled
+  Cut [Cmd+x]
+  Copy [Cmd+c]
+  Paste [Cmd+v]
+  Select All [Cmd+a]
+  --- disabled
+  AutoFill
+    Contact…
+    Passwords…
+    Credit Card…
+  Start Dictation…
+  Start Dictation… [d]
+  Emoji & Symbols [Cmd+ ]
+  Emoji & Symbols [Cmd+Ctrl+ ]
+  Emoji & Symbols [e]
+Format
+  Bold [Cmd+b]
+  Italic [Cmd+i]
+  Table
+    Insert Row Below
+    Delete Row
+View
+  Enter Full Screen [f]
+  Enter Full Screen [Cmd+Ctrl+f]
+  Wrap Source Lines
+Window
+  Minimize [Cmd+m]
+  Zoom
+  Close [Cmd+w]
+  Close All [Cmd+Opt+w]
+  --- disabled
+  Day two checked
+  SimpleMD Blood
+Help
+  SimpleMD Blood Help [Cmd+?]

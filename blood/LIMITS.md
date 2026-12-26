@@ -37,7 +37,7 @@ A tie at a perfect score is the end of the road for that metric. Then the effort
 
 **7. Proof instead of hope.** Every CommonMark and GitHub example. GitHub's own `cmark-gfm` as the judge in a fuzzer that compares millions of random documents. Incremental parsing must equal a full parse after every random edit. Every speed target becomes a test that fails when we get slower.
 
-**8. Text input and VoiceOver as a real Mac text view.** `ui` drops explicit replacements and cuts long input, which can lose words. Two ways: a thin bridge of our own, or a copy of `ui` in our repo with these fixes (MIT, so allowed). The copy also solves right click, redrawing while a menu is open and the number of waiting frames, but every Blood update then costs us work. Decide after the menu test, with both counted.
+**8. Text input and VoiceOver as a real Mac text view.** `ui` drops explicit replacements and cuts long input, which can lose words. Two ways: a thin bridge of our own, or a copy of `ui` in our repo with these fixes (MIT, so allowed). The copy also solves right click, redrawing while a menu is open and the number of waiting frames, but every Blood update then costs us work. Decided after the menu test: the copy. From outside it would take a second text field laid over Blood's and still not reach the draw queue; inside it is about the same number of lines, in the place where the problem is. The price is about 14,600 lines of Mac code to carry along and retest at every Blood update.
 
 **9. Better, not only faster.** Live Preview where nothing jumps when the caret enters a block. Follow a file that an agent is writing at full speed, with every change marked. Tables that stay fast with 100,000 rows. Math and every common diagram type drawn natively. The same page in Read, Live Preview, print and PDF.
 
@@ -54,8 +54,8 @@ Jonathan, 2026-12-26: "if bloods isn't good enough build a better one using bloo
 | Part | Verdict so far | Next |
 | --- | --- | --- |
 | `ui` editor | failed: 50 ms per key at 5 MB, one style per field | ours |
-| `ui` text input | failed: ignores explicit replacements, cuts long input | ours, as a bridge or inside our window layer |
-| `ui` window and drawing | good so far; right click, waiting frames and redraw during menus open | decide after the menu test |
+| `ui` text input | failed: ignores explicit replacements, cuts long input | fixed in our copy of `ui`, first of all patches |
+| `ui` window and drawing | menus and right click work through our 130-line bridge. Drawing and timers stop while a right-click menu is open | **decided 2026-12-26: our own copy of `ui`,** pinned at f3fc22cb, in `blood/pkg/ui`, every change kept as a separate small patch. The bridge stays for menus |
 | `md` | fast: 5 MB in 16.4 ms on one core, level with the best parsers' claims. No raw HTML tree, heading IDs or GitHub extras; no parsing of only the changed part | run the official CommonMark and GitHub examples, then extend it or write ours |
 | `mermaid` | 4 of the old app's 33 types | ours for the missing 29, the common ones first |
 | `math.tex` | readable, but it draws with stand-in measurements and a text font | our own drawing with the font's real glyphs and metrics |

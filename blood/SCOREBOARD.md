@@ -31,7 +31,7 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Find in 5 MB, first match shown | literal and pattern | under 1 ms and under 10 ms | not built |
 | **Light** | | | |
 | Memory, one file and ten files | macOS memory footprint, whole process tree | under 60 MB and under 100 MB | **far off:** page prototype 285 MB with 5 MB open, 251 MB with a tiny file. The 45 to 68 MB we quoted was resident memory, which leaves out graphics memory |
-| Idle processor use | 60 s, window open | 0 wake-ups we cause | not measured |
+| Idle processor use | 60 s, window open | 0 wake-ups we cause | 0.008% of one core, 26 wake-ups in 61 s with one window; about 1.1% with two (1 s sample), because Blood wakes every 16 ms (prototype) |
 | App size, installed | all files | under 30 MB | 3.4 MB page prototype, without fonts or Quick Look |
 | **Correct** | | | |
 | CommonMark spec examples | official file | all | not measured |

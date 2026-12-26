@@ -1,0 +1,23 @@
+namespace menus
+
+test "Review lock is per window, recent files and wrap are shared" {
+    let s = State {}
+    let cmds = ui.Cmds.new<Msg>()
+    let e = Event { stamp: 1, win: 2, tag: 14, x: 0.0, y: 0.0 }
+    update(mut s, .Action { e }, mut cmds)
+    assert s.locked2 && !s.locked1
+    update(mut s, .Action { e: Event { win: 1, tag: 10, ..e } }, mut cmds)
+    assert s.recent
+    update(mut s, .Action { e: Event { tag: 12, ..e } }, mut cmds)
+    assert !s.recent
+    update(mut s, .Action { e: Event { tag: 30, ..e } }, mut cmds)
+    assert s.wrap
+    update(mut s, .Action { e }, mut cmds)
+    assert !s.locked2 && !s.locked1
+}
+
+test "Only the native pipe wakes an idle menu" {
+    let sh = ui.app.Shell.new<i32, Msg>()
+    shell(State { fd: 10 }, mut sh)
+    assert sh.fd_len() == 1 && sh.wakeup() is .Idle
+}

@@ -1,0 +1,310 @@
+namespace menus
+
+@repr(C) @derive(Copy)
+priv struct Event {
+    stamp: u64
+    win: i32
+    tag: i32
+    x: f32
+    y: f32
+}
+
+priv extern service Native {
+    fn start(name: std.ffi.CStr) -> i32 = "sm_menu_start"
+    fn attach(a: u64, b: u64, testing: i32) = "sm_menu_attach"
+    fn key() -> i32 = "sm_menu_key"
+    fn take() -> Event = "sm_menu_take"
+    fn begin(parent: i32, id: i32, title: std.ffi.CStr, index: i32) = "sm_menu_begin"
+    fn item(parent: i32, tag: i32, title: std.ffi.CStr, key: std.ffi.CStr, state: i32) = "sm_menu_item"
+    fn popup(e: Event) = "sm_menu_popup"
+    fn report(e: Event, ticks: i32) = "sm_menu_report"
+    fn drive(step: i32) = "sm_menu_drive"
+    fn stop() = "sm_menu_stop"
+}
+
+priv fn bar(locked: bool, recent: bool, wrap: bool) needs { Native } {
+    Native.begin(0, 1, c"File", 1)
+    Native.item(1, 10, c"Open…", c"o", 0)
+    Native.begin(1, 2, c"Open Recent", 1)
+    if recent {
+        Native.item(2, 11, c"Field notes.md", c"", 0)
+        Native.item(2, 12, c"Clear Menu", c"", 0)
+    } else {
+        Native.item(2, 11, c"No Recent Files", c"", -1)
+    }
+    Native.item(1, 13, c"Save", c"s", if locked { -1 } else { 0 })
+    if locked { Native.item(1, 14, c"Unlock Tab", c"l", 0) }
+    else { Native.item(1, 14, c"Lock for Review", c"l", 0) }
+    Native.begin(0, 3, c"Format", 3)
+    Native.item(3, 20, c"Bold", c"b", 0)
+    Native.item(3, 21, c"Italic", c"i", 0)
+    Native.begin(3, 4, c"Table", 2)
+    Native.item(4, 22, c"Insert Row Below", c"", 0)
+    Native.item(4, 23, c"Delete Row", c"", 0)
+    Native.item(5, 30, c"Wrap Source Lines", c"", if wrap { 1 } else { 0 })
+    Native.begin(0, 6, c"Help", 6)
+    Native.item(6, 40, c"SimpleMD Blood Help", c"?", 0)
+}
+
+priv fn context(e: Event, node: i32) needs { Native } {
+    Native.begin(0, 7, c"", -1)
+    match node {
+        1 => Native.item(7, 51, c"Copy Heading Link", c"", 0)
+        2 => Native.item(7, 52, c"Copy Link", c"", 0)
+        3 => Native.item(7, 53, c"Insert Row Below", c"", 0)
+        _ => Native.item(7, 54, c"Insert Heading", c"", 0)
+    }
+    Native.popup(e)
+}
+
+priv enum Msg { Wake, Tick, Action { e: Event }, Edit { win: i32, text: str } }
+priv struct State {
+    measure: bool = false
+    fd: i32 = -1
+    ready: bool = false
+    ticks: i32 = 0
+    timing: bool = false
+    recent: bool = false
+    locked1: bool = false
+    locked2: bool = false
+    wrap: bool = false
+    one: str = "Field notes"
+    two: str = "Day two"
+    last: i32 = 0
+    count: i32 = 0
+}
+
+priv fn shell(s: State, mut sh: ui.app.Shell<i32, Msg>) {
+    sh.window(1, "SimpleMD Blood", 480.0, 340.0)
+    if !s.measure { sh.window(2, "Day two", 480.0, 340.0) }
+    if s.fd >= 0 { sh.fd(s.fd, .Wake) }
+    if s.timing { sh.every("clock", std.time.millis(20), .Tick) }
+}
+
+priv fn row(mut v: ui.View<Msg>, stop: str, distance: str, time: str) {
+    v.row(stop, ui.Box {}) { mut v =>
+        v.text_box("stop", stop, .Fill, .Hug, ui.StyleId.none())
+        v.text_box("distance", distance, .Fill, .Hug, ui.StyleId.none())
+        v.text_box("time", time, .Fill, .Hug, ui.StyleId.none())
+    }
+}
+
+priv fn draw(win: i32, s: State, mut v: ui.View<Msg>) {
+    let title = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_MEDIUM) })
+    let link = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x82caff, 1.0)), font: ui.Font.sized(16.0, ui.FACE_REGULAR) })
+    let table = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x30343a, 1.0)), radius: 6.0 })
+    v.col("root", ui.Box { h: .Fill, gap: 14.0 }.with_pad_all(22.0)) { mut v =>
+        v.field("name", "Title", if win == 1 { s.one } else { s.two }, ui.FieldSpec {}) { move text => .Edit { win, text: move text } }
+        v.scroll("page", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+            v.text_box("heading", if win == 1 { "Along the river" } else { "The north fork" }, .Fill, .Fixed(38.0), title)
+            v.text_box("link", "Trail map", .Fixed(120.0), .Fixed(24.0), link)
+            v.col("table", ui.Box { gap: 10.0, style: table }.with_pad_all(14.0)) { mut v =>
+                row(mut v, "Stop", "Distance", "Time")
+                row(mut v, "Footbridge", "2.4 mi", "9:15")
+                row(mut v, "Lookout", "3.8 mi", "10:30")
+            }
+            v.spacer("space", .Fill, .Fixed(168.0))
+            v.label("Return along the east bank.")
+        }
+        if s.timing { v.label("Tick ${s.ticks}") }
+        else if s.last != 0 { v.label("Command ${s.last}") }
+    }
+}
+
+priv fn update(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Wake => s.ready = true
+        .Tick => s.ticks += 1
+        .Edit { win, text } => if win == 1 { s.one = move text } else { s.two = move text }
+        .Action { e } => {
+            s.last = e.tag
+            s.count += 1
+            match e.tag {
+                10 => s.recent = true
+                12 => s.recent = false
+                14 => if e.win == 1 { s.locked1 = !s.locked1 } else { s.locked2 = !s.locked2 }
+                30 => s.wrap = !s.wrap
+                _ => {}
+            }
+        }
+    }
+}
+
+priv fn hit(scene: ui.Scene<Msg>, x: f32, y: f32) -> i32 {
+    let page = ui.key("root").child("page")
+    let .Some(clip) = scene.rect_of(page) else { return -1 }
+    if !clip.contains(x, y) { return -1 }
+    if scene.rect_of(page.child("heading")) is .Some(h) && h.contains(x, y) { return 1 }
+    if scene.rect_of(page.child("link")) is .Some(l) && l.contains(x, y) { return 2 }
+    if scene.rect_of(page.child("table")) is .Some(t) && t.contains(x, y) { return 3 }
+    0
+}
+
+priv fn target(mut r: ui.app.Runner<i32, Msg>, win: i32, x: f32, y: f32) -> i32 {
+    let .Some(ix) = r.find_slot(win) else { return -1 }
+    let leased = r.take_slot(ix)
+    if move leased is .Some(slot) {
+        defer r.restore_slot(ix, move slot)
+        return hit(slot.session.scene, x, y)
+    }
+    -1
+}
+
+priv fn scroll(mut sh: ui.Window) needs { ui.WindowHost } {
+    assert sh.post_event(ui.engine.EV_MOVE, 0, 800, 1920)
+    assert sh.post_event(ui.engine.EV_SCROLL, 0, 0, -800)
+}
+
+priv fn picture(scale: ui.BackingScale, factor: u32) needs { ui.WindowHost } {
+    let r = ui.app.Runner.open_headless<i32, Msg>(scale)
+    defer r.close()
+    let s = State {}
+    r.set_idle_wait_ms(0)
+    assert r.next(mut s, shell, draw, update)
+    assert r.open_count() == 2
+    for w in 1..3 {
+        let win = w.to_i32()
+        assert r.with_window(win, |mut sh| {
+            let size = sh.pixel_size()
+            dbg(size)
+            assert size.w == 480 * factor
+            if win == 1 && factor == 2 { assert sh.screenshot("pictures/window.png") }
+            if win == 2 { scroll(mut sh) }
+            else { assert sh.post_event(ui.engine.EV_MOVE, 0, 0, 0) }
+        })
+        assert target(mut r, win, 50.0, 86.0) == 1
+        assert target(mut r, win, 50.0, 130.0) == 2
+        assert target(mut r, win, 50.0, 180.0) == 3
+        assert target(mut r, win, 300.0, 130.0) == 0
+    }
+    for _i in 0..5 { assert r.next(mut s, shell, draw, update) }
+    assert target(mut r, 1, 50.0, 86.0) == 1
+    assert target(mut r, 2, 50.0, 86.0) == 2
+    assert target(mut r, 2, 50.0, 130.0) == 3
+    assert target(mut r, 2, 50.0, 48.0) == -1
+    let _ = dbg("passed geometry at ${factor}x")
+}
+
+priv fn field_draw(s: State, mut v: ui.View<Msg>) { draw(2, s, mut v) }
+
+priv fn field_update(mut s: State, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    update(mut s, move m, mut cmds)
+    cmds
+}
+
+// Route the real Edit responder events through a field without touching the Mac clipboard.
+priv fn edit_test(win: ui.Window) needs { ui.WindowHost, Native } {
+    let s = State {}
+    let scene = ui.Scene.open<Msg>(64, 480.0, 340.0)
+    defer scene.close()
+    let fake = ui.Window.headless(.Dark)
+    defer fake.close()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, field_draw)
+    scene.input_with(mut s, .Focus { id: ui.key("root").child("name") }, field_draw, field_update)
+    Native.drive(-1)
+    let buf1 = std.buf.filled<ui.engine.HostEvent>(128, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let n = {
+        let events = std.buf.slice_mut<ui.engine.HostEvent>(mut buf1, 0, 128)
+        win.poll(0, mut events)
+    }
+    let keys: i32 = 0
+    for i in 0..n {
+        let ev = buf1.get(i)
+        if ev.kind != ui.engine.EV_KEY { continue }
+        dbg(ev.a)
+        assert fake.route_event_with(ev, mut scene, mut s, field_draw, field_update)
+        keys += 1
+        if keys == 2 { assert scene.clipboard == "Day two" }
+        if keys == 3 || keys == 5 { assert s.two == "" }
+        if keys == 4 { assert s.two == "Day two" }
+    }
+    assert keys == 5
+    let _ = dbg("Edit passed")
+}
+
+priv fn sync_bar(s: State) needs { Native } {
+    bar(if Native.key() == 1 { s.locked1 } else { s.locked2 }, s.recent, s.wrap)
+}
+
+priv fn live(testing: bool, measure: bool) -> u8 needs { ui.WindowHost, Native } {
+    let s = State { measure, fd: Native.start(c"SimpleMD Blood") }
+    if s.fd < 0 { return 2 }
+    defer Native.stop()
+    let r = ui.app.Runner.open<i32, Msg>()
+    defer r.close()
+    if testing { Native.drive(-2) }
+    r.wake_now()
+    if !r.next(mut s, shell, draw, update) || r.open_count() != (if measure { 1u64 } else { 2u64 }) { return 2 }
+    Native.attach(r.window_handle(1), r.window_handle(2), if testing { 1 } else { 0 })
+    sync_bar(s)
+    if testing {
+        assert r.with_window(2, |mut sh| { edit_test(sh) })
+        Native.drive(0)
+    }
+    if measure { Native.drive(-3) }
+    let focus = Native.key()
+    let turns: i32 = 0
+    let draws: i32 = 0
+    while r.next(mut s, shell, |win, state, mut v| {
+        draws += 1
+        draw(win, state, mut v)
+    }, update) {
+        turns += 1
+        if Native.key() != focus {
+            focus = Native.key()
+            sync_bar(s)
+        }
+        if !s.ready { continue }
+        s.ready = false
+        let e = Native.take()
+        if e.win == 0 { continue }
+        if measure && e.tag == -1 { return 0 }
+        if e.tag == 0 {
+            let node = target(mut r, e.win, e.x, e.y)
+            if node >= 0 {
+                if testing { dbg("before popup ticks=${s.ticks} draws=$draws") }
+                context(e, node)
+                if testing { dbg("after popup ticks=${s.ticks} draws=$draws") }
+            }
+            continue
+        }
+        let sent = r.send(mut s, e.win, .Action { e }, |mut state, move msg, mut cmds| {
+            if testing || measure { Native.report(e, state.ticks) }
+            update(mut state, move msg, mut cmds)
+        })
+        if !sent { continue }
+        sync_bar(s)
+        if measure {
+            assert e.win == 1 && e.tag == 10
+            Native.drive(if s.count < 100 { -3 } else { -4 })
+        }
+        if testing {
+            if s.count == 1 { dbg("turns through first action=$turns") }
+            let tags: [i32; 7] = [14, 10, 30, 51, 52, 54, 53]
+            let wins: [i32; 7] = [2, 2, 2, 1, 2, 1, 2]
+            let ix = (s.count - 1).to_u64()
+            assert tags[ix] == e.tag && wins[ix] == e.win
+            if s.count == 3 { s.timing = true }
+            if s.count == 6 { assert r.with_window(2, |mut sh| { scroll(mut sh) }) }
+            if s.count == 7 {
+                assert s.ticks > 0
+                let _ = dbg("menus passed")
+                return 0
+            }
+            Native.drive(s.count)
+        }
+    }
+    if testing || measure { 3 } else { 0 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, Native } {
+        let args = std.os.args()
+        if args.len() > 0 && args[0] == "--headless-render" {
+            picture(.Scale1x, 1)
+            picture(.Retina2x, 2)
+            return 0
+        }
+        live(args.len() > 0 && args[0] == "--test", args.len() > 0 && args[0] == "--measure")
+    }
+}

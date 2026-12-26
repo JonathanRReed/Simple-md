@@ -1,0 +1,52 @@
+ok: built menus.main -> build/menus
+ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0
+ 1:07  up 2 days,  6:05, 2 users, load averages: 11.49 12.06 12.17
+Apple M4 Pro
+ProductName:		macOS
+ProductVersion:		27.4
+BuildVersion:		26D5036g
+menus.blood:169: PixelSize { w: 480, h: 340 }
+menus.blood:169: PixelSize { w: 480, h: 340 }
+menus.blood:185: passed geometry at 1x
+menus.blood:169: PixelSize { w: 960, h: 680 }
+menus.blood:169: PixelSize { w: 960, h: 680 }
+menus.blood:185: passed geometry at 2x
+willFinish delegate=UiAppDelegate openURLs=0
+menus.blood:214: 97
+menus.blood:214: 99
+menus.blood:214: 120
+menus.blood:214: 118
+menus.blood:214: 122
+menus.blood:222: Edit passed
+status=1 openURLs=0 fileTypes=1 tabAPI=1 autoTabs=0 share=1 print=1 spellLength=7 dark=NSAppearanceNameDarkAqua services=1 sparkle=0
+key=2 scale=2.0
+idle 1.009 s cpu 1.107%
+update w2 tag=14 delay=0.208 ms ticks=0
+menus.blood:282: turns through first action=76
+update w2 tag=10 delay=2.482 ms ticks=0
+update w2 tag=30 delay=1.119 ms ticks=0
+menus.blood:265: before popup ticks=0 draws=10
+tracking Copy Heading Link at w1 50.0 86.0 animation=1
+tracking timer 122.53 ms
+menus.blood:267: after popup ticks=0 draws=10
+update w1 tag=51 delay=245.777 ms ticks=1
+menus.blood:265: before popup ticks=1 draws=16
+tracking Copy Link at w2 50.0 130.0 animation=0
+tracking timer 124.83 ms
+menus.blood:267: after popup ticks=1 draws=16
+update w2 tag=52 delay=4.293 ms ticks=2
+menus.blood:265: before popup ticks=2 draws=22
+tracking Insert Heading at w1 300.0 130.0 animation=1
+tracking timer 120.81 ms
+menus.blood:267: after popup ticks=2 draws=22
+update w1 tag=54 delay=243.516 ms ticks=3
+menus.blood:265: before popup ticks=13 draws=48
+tracking Insert Row Below at w2 50.0 130.0 animation=0
+tracking timer 123.04 ms
+menus.blood:267: after popup ticks=13 draws=48
+update w2 tag=53 delay=4.667 ms ticks=14
+menus.blood:291: menus passed
+ 1:07  up 2 days,  6:05, 2 users, load averages: 10.81 11.91 12.12
+ 1:08  up 2 days,  6:07, 2 users, load averages: 12.33 11.91 12.09
+100 menu actions, nearest rank ms, p50 0.204 p95 0.534 max 9.303
+single idle 61.108 s cpu 0.0081% interrupt_wakes=26 platform_idle_wakes=0

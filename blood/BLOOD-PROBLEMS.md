@@ -34,3 +34,23 @@ These are package limits. The page spike did not find a compiler or Metal crash.
 * In the same call, `"X[^1]\n\n[^1]: a note"` leaves both markers in paragraphs. `"> [!NOTE]\n> X"` keeps the marker inside an ordinary quote. `r"$x$"` stays literal. The spike recognizes one sample form of each outside the parser. A complete reader needs extensions before inline parsing, including a definition index and delimiter handling.
 * `"<kbd>X</kbd>"` becomes escaped text with safe defaults. Passing arbitrary raw HTML through would also relax URL checks. The native app needs a sanitizer, allowed element layout and resource policy.
 * `mermaid.parse("classDiagram\nclass A")` has no class diagram implementation. Keep source visible for unsupported types. `syntax.lang_from_name("go")` chooses plain text. See the inventories in `spikes/page/RESULT.md`.
+## Desktop secondary clicks and the two-window wait
+
+Attach `v.on_input` to a label and right-click it in a standard Mac window.
+No `Down` reaches the handler. This is a documented limit. In
+`pkg/ui/mac/shell_mac.m`, the right-button branch calls `[NSApp sendEvent:e]`
+without enqueuing `EV_DOWN`. The menu spike uses an app-local event monitor
+and looks up the presented node rectangle in Blood.
+
+Declare two `sh.window` entries with no timers and one `sh.fd`. Even with
+`r.set_idle_wait_ms(60000)`, `compute_wait_ms` in `pkg/ui/app/runner.blood`
+caps the wait at `ACTIVE_WAIT_MS` (16 ms). This is deliberate. An FD wake
+avoids a menu polling timer but cannot remove the runner's own periodic wake.
+
+## macOS menu lookup
+
+After opening a standard window, `[NSApp.mainMenu itemWithTitle:@"Edit"]`
+returned nil here. The top items created by `build_native_menus` all had
+the title `NSMenuItem`. Their submenus had the intended titles. In the
+spike, copying `item.submenu.title` to each top item's `title` let the
+driver find Edit and preserved the original responder actions.
