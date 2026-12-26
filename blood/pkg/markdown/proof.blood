@@ -76,7 +76,7 @@ priv struct Seen {
 priv fn push_joined(mut tape: Vec<u32>, token: u32) {
     let kind = kind_of(token)
     // Whether a list is loose is compared apart: something in a later segment can say so.
-    if kind < NODE { write_token(mut tape, kind, bytes_of(token)) } else { tape.push(if kind == LIST { token & 0xFFFF_FFFE } else { token }) }
+    if kind < PLAIN_CELL { write_token(mut tape, kind, bytes_of(token)) } else { tape.push(if kind == LIST { token & 0xFFFF_FFFE } else { token }) }
 }
 
 priv fn see(t: Tree, source: [u8]) -> Seen {

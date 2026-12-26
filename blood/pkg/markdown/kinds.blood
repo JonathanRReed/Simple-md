@@ -88,6 +88,10 @@ pub const INFO: u32 = 59
 /// `[!NOTE]`
 pub const ALERT_MARK: u32 = 60
 
+/// A whole cell of a table body with nothing but text in it, and the `|` before it. Most cells are
+/// like this. `cell_parts` takes it apart. How it is aligned stands in the header above it.
+pub const PLAIN_CELL: u32 = 127
+
 /// Opens and closes of nodes. An end is always its start plus one.
 /// QUOTE: 0, or an alert from 1 to 5 (note, tip, important, warning, caution).
 pub const QUOTE: u32 = 128
@@ -155,7 +159,39 @@ pub fn value_of(token: u32) -> u32 { token & 0xFF_FFFF }
 
 /// How many source bytes a token covers.
 @inline(always)
-pub fn bytes_of(token: u32) -> u64 { if token >> 31 == 0 { (token & 0xFF_FFFF).to_u64() } else { 0 } }
+pub fn bytes_of(token: u32) -> u64 {
+    if token < PLAIN_CELL << 24 { (token & 0xFF_FFFF).to_u64() } else if token >> 31 == 1 { 0 } else { cell_bytes(token) }
+}
+
+/// The parts of a `PLAIN_CELL` in bytes: the `|` before it, or 0 when a row starts without one,
+/// spaces, the text, and spaces again.
+@derive(Copy)
+pub struct CellParts {
+    pub pipe: u64
+    pub lead: u64
+    pub text: u64
+    pub trail: u64
+}
+
+priv const MOST_LEAD: u64 = 15
+priv const MOST_TRAIL: u64 = 127
+priv const MOST_TEXT: u64 = 4095
+
+@inline
+pub fn cell_parts(token: u32) -> CellParts {
+    let t = token.to_u64()
+    CellParts { pipe: (t >> 23) & 1, lead: (t >> 19) & MOST_LEAD, text: t & MOST_TEXT, trail: (t >> 12) & MOST_TRAIL }
+}
+
+@inline
+priv fn cell_bytes(token: u32) -> u64 {
+    let c = cell_parts(token)
+    c.pipe + c.lead + c.text + c.trail
+}
+
+/// Only for parts that aren't larger than `MOST_LEAD` and the others.
+@inline
+priv fn plain_cell(c: CellParts) -> u32 { token_of(PLAIN_CELL, ((c.pipe << 23) | (c.lead << 19) | (c.trail << 12) | c.text).to_u32()) }
 
 @inline(always)
 priv fn token_of(kind: u32, value: u32) -> u32 { (kind << 24) | value }

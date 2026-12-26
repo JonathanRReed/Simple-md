@@ -17,9 +17,10 @@ pub fn Tree.fault(t: Tree, text: [u8]) -> Option<str> {
             let kind = kind_of(token)
             if kind < NODE {
                 let end = at + bytes_of(token)
-                if end > text.len() || end > from + s.len { fault = .Some("token $kind at $at ends at $end, after the text or segment") } else if !fits(text, at, end, kind) {
+                if end > text.len() || end > from + s.len { fault = .Some("token $kind at $at ends at $end, after the text or segment") } else if !fits(text, at, end, token) {
                     fault = .Some("token $kind doesn't fit the bytes $at to $end")
                 }
+                if kind == PLAIN_CELL && (stack.len() == 0 || stack[stack.len() - 1] != ROW) { fault = .Some("a cell at $at outside of a row") }
                 at = end
             } else if is_open(kind) {
                 if stack.len() > 0 && !may_hold(stack[stack.len() - 1], kind) { fault = .Some("node $kind inside ${stack[stack.len() - 1]} at $at") }
@@ -51,12 +52,14 @@ priv fn may_hold(outer: u32, inner: u32) -> bool {
     false
 }
 
-priv fn fits(d: [u8], from: u64, to: u64, kind: u32) -> bool {
+priv fn fits(d: [u8], from: u64, to: u64, token: u32) -> bool {
+    let kind = kind_of(token)
     if to == from { return false }
     // Never inside a character, never between CR and LF.
     if to < d.len() && (d[to] & 0xC0 == 0x80 || (d[to] == '\n' && d[to - 1] == '\r')) { return false }
     let t = d[from..to]
     let b = t[0]
+    if kind == PLAIN_CELL { return fits_cell(t, cell_parts(token)) }
     if kind == ESCAPE { return t.len() == 2 && b == '\\' }
     if kind == ENTITY { return b == '&' && t[t.len() - 1] == ';' }
     if kind == EMOJI { return b == ':' && t[t.len() - 1] == ':' }
@@ -88,4 +91,25 @@ priv fn fits(d: [u8], from: u64, to: u64, kind: u32) -> bool {
 priv fn only(t: [u8], allowed: str) -> bool {
     for b in t { if std.bytes.find_byte(allowed, 0, allowed.len(), b) == allowed.len() { return false } }
     true
+}
+
+priv fn fits_cell(t: [u8], c: CellParts) -> bool {
+    let from = c.pipe + c.lead
+    let to = from + c.text
+    if (c.pipe == 1 && t[0] != '|') || !only(t[c.pipe..from], " \t\u{B}\u{C}") || !only(t[to..t.len()], " \t\u{B}\u{C}") { return false }
+    c.text == 0 || (std.bytes.find_byte(t, from, to, '|') == to && !is_white(t[from]) && !is_white(t[to - 1]))
+}
+
+/// How many bytes the tree takes, without what the allocator adds.
+pub fn Tree.memory(t: Tree) -> u64 {
+    let sum = copy_u64(t.known).len() * 8
+    let pages: [Shared<Page>] = t.pages.view_linear()
+    for i in 0..pages.len() {
+        Shared.with(pages[i]) { p =>
+            sum += 256 + p.list.len_linear() * 8
+            let list: [Shared<Segment>] = p.list.view_linear()
+            for k in 0..list.len() { Shared.with(list[k]) { s => sum += 200 + s.tape.len() * 4 + s.start.frames.len() * 32 + (s.wanted.len() + s.defs.len() * 2) * 8 + (s.loose.len() + s.heads.len()) * 4 } }
+        }
+    }
+    sum
 }

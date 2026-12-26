@@ -68,7 +68,7 @@ priv fn write_one(mut h: Html, all: [Shared<Segment>], s: Segment, here: Here, t
     let kind = kind_of(token)
     if kind < NODE {
         let d = text[here.at..here.at + bytes_of(token)]
-        if h.plain > 0 { write_plain(mut h, kind, d) } else { write_source_token(mut h, kind, d) }
+        if kind == PLAIN_CELL { write_plain_text(mut h, d, cell_parts(token)) } else if h.plain > 0 { write_plain(mut h, kind, d) } else { write_source_token(mut h, kind, d) }
     } else if kind >= LINK { write_link_token(mut h, all, s, here, text) } else if kind == PARA || kind == PARA_END { write_paragraph_tag(mut h, all, here, kind == PARA_END) } else if kind >= TABLE && kind <= CELL_END { write_table_tag(mut h, kind, value_of(token)) } else if kind >= HEADING && kind != FOOTNOTE { write_leaf_tag(mut h, s, here, kind, value_of(token), text) } else if is_open(kind) { open_box(mut h, kind, value_of(token), text[here.at..text.len()]) } else { close_box(mut h, kind) }
 }
 
@@ -246,6 +246,13 @@ priv fn write_table_tag(mut h: Html, kind: u32, value: u32) {
         if h.head { h.aligns.push(value.to_u8()) }
         open_cell(mut h, value.to_u8())
     } else { close_cell(mut h) }
+}
+
+priv fn write_plain_text(mut h: Html, d: [u8], c: CellParts) {
+    open_cell(mut h, h.aligns[h.cell])
+    let from = c.pipe + c.lead
+    push_escaped(mut h.out, d[from..from + c.text])
+    close_cell(mut h)
 }
 
 priv fn open_cell(mut h: Html, side: u8) {

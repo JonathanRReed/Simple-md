@@ -1,0 +1,137 @@
+/// Measures the engine. Every line is p50 / p95 / max in microseconds and the number of runs.
+namespace mdbench
+
+fn micros(ns: u64) -> str {
+    let hundredths = (ns + 5) / 10
+    let rest = hundredths % 100
+    "${hundredths / 100}.${if rest < 10 { "0" } else { "" }}$rest"
+}
+
+fn say(line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$line\n") catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln(line) }
+}
+
+fn report(name: str, mut times: Vec<u64>) needs { std.sys.Stdio } {
+    times.sort()
+    let n = times.len()
+    say("$name | ${micros(times[(n + 1) / 2 - 1])} / ${micros(times[(n * 95 + 99) / 100 - 1])} / ${micros(times[n - 1])} | n=$n")
+    times.clear()
+}
+
+fn open_text(move source: Vec<u8>) -> text.Document fails { text.Refused } { text.Document.open(move source, text.Options {})? }
+
+/// One file: a whole parse, a parse by all cores, the first screen, and the size of the tree.
+fn measure_file(file: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, text.Refused } {
+    let source = std.sys.Fs.read(file)?
+    let big = source.len() > 20_000_000
+    let options = markdown.Options.github()
+    let times: Vec<u64> = []
+    let size: u64 = 0
+    for _ in 0u64..if big { 5 } else { 25 } {
+        let start = std.perf.now_ns()
+        let tree = markdown.parse(source, options)
+        times.push(std.perf.now_ns() - start)
+        size = tree.memory()
+        tree.close()
+    }
+    report("$file, one core", mut times)
+    let doc = open_text(source.clone())?
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let shot = doc.snapshot()
+    for _ in 0u64..if big { 20 } else { 100 } {
+        let start = std.perf.now_ns()
+        let tree = markdown.parse_all(shot, options, stop)
+        times.push(std.perf.now_ns() - start)
+        match move tree { .Some(t) => t.close(), .None => {} }
+    }
+    report("$file, all cores", mut times)
+    for at in [0u64, source.len() / 2] {
+        for i in 0u64..400 {
+            let start = std.perf.now_ns()
+            let g = markdown.glimpse(shot.text(), options, at + i, 8000)
+            times.push(std.perf.now_ns() - start)
+            g.close()
+        }
+        report("$file, first screen at $at", mut times)
+    }
+    say("$file, tree of $size bytes for ${source.len()}: ${size * 100 / source.len()}%")
+    shot.close()
+    doc.close()
+}
+
+/// Blood's own `md` on the same file. It only gives HTML, so this has the writing in it.
+fn measure_md(file: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let source = std.sys.Fs.read_text(file)?
+    let times: Vec<u64> = []
+    for _ in 0u64..5 {
+        let start = std.perf.now_ns()
+        let html = md.to_html_with(source, md.Options.gfm())
+        times.push(std.perf.now_ns() - start)
+        std.u64.black_box(html.len())
+    }
+    report("$file, Blood's md", mut times)
+}
+
+/// Types and deletes one character `count` times at a place. What is timed is what an editor waits
+/// for: the new tree with its report, and letting go of the old tree.
+fn type_at(name: str, move source: Vec<u8>, at: u64, letter: str, count: u64) needs { std.sys.Stdio } fails { text.Refused } {
+    let doc = open_text(move source)?
+    let first = doc.text().bytes(0, doc.text().len())
+    let tree = markdown.parse(first, markdown.Options.github())
+    let times: Vec<u64> = []
+    for i in 0..count {
+        let change = if i % 2 == 0 { text.Change { from: at, to: at, text: letter.clone() } } else { text.Change { from: at, to: at + letter.len(), text: "" } }
+        let delta = doc.edit([change], [], text.Context { kind: .Other, at_ms: 0 }) ?? { continue }
+        let start = std.perf.now_ns()
+        let (next, told) = tree.edited(doc.text(), delta)
+        std.mem.replace(mut tree, move next).close()
+        times.push(std.perf.now_ns() - start)
+        std.u64.black_box(told.parts.len())
+    }
+    tree.close()
+    doc.close()
+    report(name, mut times)
+}
+
+fn repeat(count: u64, line: |u64| -> str) -> Vec<u8> {
+    let s = ""
+    for i in 0..count { s.push(line(i)) }
+    std.bytes.of_str(s)
+}
+
+/// The place in the middle of a file: the first `what` in its second half.
+fn middle_of(source: [u8], what: u8) -> u64 { std.bytes.find_byte(source, source.len() / 2, source.len(), what) + 1 }
+
+/// One typed character in every kind of block. `folder` has the files of `judge/files.py`.
+fn measure_typing(folder: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, text.Refused } {
+    let prose = std.sys.Fs.read("$folder/prose.md")?
+    let at = middle_of(prose, ' ')
+    type_at("typing in prose, 5 MB", prose.clone(), at, "x", 2000)?
+    type_at("typing in prose, 50 MB", std.sys.Fs.read("$folder/prose50.md")?, 25_000_000, "x", 1000)?
+    type_at("typing `*` in prose, 5 MB", prose.clone(), at, "*", 1000)?
+    type_at("typing Enter in prose, 5 MB", prose.clone(), at, "\n", 1000)?
+    let table = repeat(5000) { i => if i == 0 { "| a | b | c |\n|---|---|---|\n" } else { "| cell $i | **bold** | `code` |\n" } }
+    let cell = middle_of(table, 'c')
+    type_at("typing in a table of 5,000 rows", table, cell, "x", 1000)?
+    let fence = repeat(20_000) { i => if i == 0 { "```js\n" } else { "let x$i = call($i)\n" } }
+    let inside = middle_of(fence, 'x')
+    type_at("typing in a fence of 20,000 lines", fence, inside, "x", 1000)?
+    let deep = repeat(4000) { i => "${"  ".repeat(i % 40)}- item $i with some words\n" }
+    let item = middle_of(deep, 'w')
+    type_at("typing in a list 40 deep", deep, item, "x", 1000)?
+    let flat = repeat(100_000) { i => "- item $i with some words\n" }
+    let one = middle_of(flat, 'w')
+    type_at("typing in a list of 100,000 items", flat, one, "x", 1000)?
+    let links = repeat(1001) { i => if i == 0 { "[ref]: https://example.com/a\n\n" } else { "Paragraph $i has a [link][ref] in it.\n\n" } }
+    type_at("typing in the address of a definition used 1,000 times", links.clone(), 25, "x", 1000)?
+    type_at("typing in the name of a definition used 1,000 times", links, 2, "x", 400)?
+    let line = std.sys.Fs.read("$folder/line.md")?
+    type_at("typing in one line of 5 MB", line, 2_500_000, "x", 20)?
+    let open = prose.clone()
+    type_at("opening a fence at the start of 5 MB", open, 0, "```\n", 20)?
+}
+
+fn parse_again(file: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let source = std.sys.Fs.read(file)?
+    for _ in 0u64..1000 { markdown.parse(source, markdown.Options.github()).close() }
+}

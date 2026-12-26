@@ -14,7 +14,18 @@ test "nested blocks with CRLF and lone CR" {
 }
 
 test "tables know their pipes and what is dropped" {
-    assert tokens_of("|a|b\n|-|:-:|\n|c\\|d|e|f|", Options.gfm()) == "142 144 56'|' 146 1'a' 147 56'|' 146 1'b' 147 145 10'\n' 55'|-|:-:|' 10'\n' 144 56'|' 146 1'c' 58'\\' 1'|d' 147 56'|' 146 1'e' 147 56'|' 57'f|' 145 143 "
+    assert tokens_of("|a|b\n|-|:-:|\n|c\\|d|e|f|", Options.gfm()) == "142 144 56'|' 146 1'a' 147 56'|' 146 1'b' 147 145 10'\n' 55'|-|:-:|' 10'\n' 144 56'|' 146 1'c' 58'\\' 1'|d' 147 127'|e' 56'|' 57'f|' 145 143 "
+}
+
+test "a cell with only text is one token that knows its parts" {
+    assert tokens_of("a|b|c\n-|-|-\nx y  | *z*|www|\n| |w: |", Options.gfm()).contains("144 127'x y  ' 56'|' 7' ' 146 16'*' 1'z' 17'*' 147 127'|www' 56'|' 145")
+    let c = cell_parts(plain_cell(CellParts { pipe: 1, lead: 15, text: 4095, trail: 127 }))
+    assert c.pipe == 1 && c.lead == 15 && c.text == 4095 && c.trail == 127
+    // Longer parts are written in full.
+    let wide = "a|b\n-|-\n${" ".repeat(3)}x${" ".repeat(128)}|${" ".repeat(16)}y|"
+    let t = parse(wide, Options.gfm())
+    assert t.fault(wide).is_none()
+    t.close()
 }
 
 test "definitions and footnotes" {
