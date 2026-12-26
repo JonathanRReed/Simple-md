@@ -1,0 +1,11 @@
+#!/bin/sh
+# Compile a private extension and call its provider directly. No Quick Look registration.
+set -eu
+: "${MAC_SLOT_HELD:?run in mac-slot}"
+app/build-app --unsigned
+bundle="build/SimpleMD Blood.app/Contents/PlugIns/BloodPreview.appex/Contents"
+test -x "$bundle/MacOS/BloodPreview"
+plutil -lint "$bundle/Info.plist" app/native/preview/preview.entitlements
+xcrun swiftc -target arm64-apple-macos14.0 -module-cache-path build/swift-cache -parse-as-library \
+  app/native/preview/Preview.swift app/proof/PreviewCheck.swift -o build/preview-check
+build/preview-check "$PWD/build/preview-note.md"

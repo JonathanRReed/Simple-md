@@ -6,13 +6,31 @@ root="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}"
 small="$root/cache/alone/$(printf %s "$here" | shasum | cut -c1-12)"
 app="$here/../build/SimpleMD Blood.app"
 rm -f "$small/simplemd-blood"
-"$here/alone" light build app.main --release -o simplemd-blood
+if [ -n "$MAC_SLOT_HELD" ]; then
+    "$here/alone" build app.main --release -o simplemd-blood
+else
+    "$here/alone" light build app.main --release -o simplemd-blood
+fi
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$small/simplemd-blood" "$app/Contents/MacOS/simplemd-blood"
 strip -x "$app/Contents/MacOS/simplemd-blood" 2>/dev/null
 cp "$here/Info.plist" "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
+preview="$app/Contents/PlugIns/BloodPreview.appex"
+mkdir -p "$preview/Contents/MacOS"
+cp "$here/native/preview/Info.plist" "$preview/Contents/Info.plist"
+plutil -lint -s "$preview/Contents/Info.plist"
+swift_build() {
+    if [ -n "$MAC_SLOT_HELD" ]; then xcrun swiftc "$@"
+    else "$here/../tools/light" xcrun swiftc "$@"; fi
+}
+swift_build -O -target arm64-apple-macos14.0 -module-cache-path "$here/../build/swift-cache" \
+    -parse-as-library -application-extension -module-name BloodPreview \
+    -Xlinker -e -Xlinker _NSExtensionMain "$here/native/preview/Preview.swift" \
+    -o "$preview/Contents/MacOS/BloodPreview"
+if [ "$1" = --unsigned ]; then exit 0; fi
+codesign --force --sign - --entitlements "$here/native/preview/preview.entitlements" "$preview"
 codesign --force --sign - "$app" 2>/dev/null
 codesign --verify --strict "$app"
 du -sh "$app"

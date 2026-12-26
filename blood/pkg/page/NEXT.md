@@ -139,3 +139,20 @@ The safety scripts are unchanged. The reader drive expects a different final
 anchor offset because the word count now has a separate 32-point footer.
 The app has 642 lines in native/app.m and 35 in native/picker.inc. The Mac
 shell and Metal files grew by 83 and 82 lines respectively.
+
+## Finder preview
+
+Run `app/proof/preview` from blood under mac-slot with 4 GB and 175 seconds.
+It builds the unsigned app with BloodPreview.appex and calls the provider
+in process. The 57 lines in app/native/preview/Preview.swift use Foundation
+Markdown to produce static RTF. Only text and fonts go into the result.
+The input stops at 512 KiB. No JavaScript, web view or network entitlement.
+The first test link failed because two Swift inputs had the same name
+on a case-insensitive volume. Renaming the fixture fixed it.
+
+At installation, sign the extension with its sandbox entitlements before
+signing the enclosing application. Install the complete bundle. Let macOS
+discover the embedded extension and enable the preview in System Settings
+if needed. A person should press Space on a Markdown copy and confirm which
+provider Finder used. I did not register the extension, reset Quick Look,
+sign or install the app.
