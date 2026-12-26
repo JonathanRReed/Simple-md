@@ -3557,6 +3557,27 @@ static uint32_t resolve_run_clip(
     return slot;
 }
 
+static UiPreparedFn g_prepared;
+void ui_metal_set_prepared(UiPreparedFn fn) { g_prepared = fn; }
+
+static bool emit_prepared(UiMetal *m, const TextRun *tr, const float shift_px[2], float loose, InstanceBuffer *out, uint32_t *count) {
+    const UiGlyphRun *runs = NULL;
+    uint32_t n = g_prepared ? g_prepared(tr->byte_off, tr->byte_len, &runs) : 0u;
+    float sc = m->scale;
+    float x = (tr->rect[0] + UI_PREPARED_PAD) * sc, y = (tr->rect[1] + (float)tr->size_milli / 16.0f) * sc;
+    for (uint32_t i = 0; i < n; i++) {
+        const UiGlyphRun *r = &runs[i];
+        uint32_t font_id = font_id_for_ctfont(m, r->font);
+        bool single_bin = CTFontGetSize(r->font) * sc > GLYPH_SINGLE_BIN_PX;
+        _Float16 col[4] = { (_Float16)r->ink[0], (_Float16)r->ink[1], (_Float16)r->ink[2], (_Float16)r->ink[3] };
+        for (uint32_t j = 0; j < r->count; j++) {
+            if (!emit_glyph_inst(m, r->font, font_id, single_bin, r->is_color != 0u, r->glyphs[j], x + (float)r->at[j].x * sc,
+                                 y - (float)r->at[j].y * sc, shift_px, loose, col, 0u, 1.0f / (float)ATLAS_SIZE, out, count)) return false;
+        }
+    }
+    return true;
+}
+
 static bool shape_runs_to_glyphs(
     UiMetal *m,
     const TextRun *runs, uint32_t run_count,
@@ -3585,7 +3606,8 @@ static bool shape_runs_to_glyphs(
         }
         // size_milli == 0 encodes a non-positive/NaN/Inf point size: draw zero pixels.
         if (tr->size_milli == 0u) continue;
-        if (!text_bytes || tr->byte_len == 0 || (uint64_t)tr->byte_off + (uint64_t)tr->byte_len > text_len) continue;
+        bool prepared = tr->face == UI_FACE_PREPARED;
+        if (!prepared && (!text_bytes || tr->byte_len == 0 || (uint64_t)tr->byte_off + (uint64_t)tr->byte_len > text_len)) continue;
         if (!isfinite(tr->rect[0]) || !isfinite(tr->rect[1]) || !isfinite(tr->rect[2]) || !isfinite(tr->rect[3])) continue;
         if (!(tr->rect[2] > 1.0f) || !(tr->rect[3] > 1.0f) || tr->rgba[3] == 0) continue;
 
@@ -3667,6 +3689,19 @@ static bool shape_runs_to_glyphs(
             (_Float16)(srgb_to_lin(tr->rgba[2]) * a),
             (_Float16)a,
         };
+
+        if (prepared) {
+            uint32_t start = *out_glyph_count;
+            if (!emit_prepared(m, tr, shift_px, loose, out_glyphs, out_glyph_count)) { if (cur_font) CFRelease(cur_font); return false; }
+            if (*out_glyph_count == start) continue;
+            GlyphInst *items = (GlyphInst *)out_glyphs->items;
+            ClipRect box = { .rect = { tr->rect[0] + shift_x, tr->rect[1] + shift_y, reach_w, tr->rect[3] }, .radii = { 0.0f, 0.0f, 0.0f, 0.0f } };
+            uint32_t slot = resolve_run_clip(m, items + start, *out_glyph_count - start, want_clip, &box,
+                clip_indexed && has_clip, ref_ix, &ref_clip, feather_bits, out_clips, out_clip_count);
+            if (slot == MAX_CLIPS) { *out_glyph_count = start; continue; }
+            for (uint32_t gi = start; gi < *out_glyph_count; gi++) items[gi].clip_ix = slot | feather_bits | (pol << 30);
+            continue;
+        }
 
         if (!cur_font || tr->size_milli != cur_size || tr->face != cur_face) {
             if (cur_font) CFRelease(cur_font);
