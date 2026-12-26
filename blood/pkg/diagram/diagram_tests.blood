@@ -292,3 +292,10 @@ test "diagram.choice and escaped transition" {
     assert(d.error.is_empty() && d.scene.nodes[1].shape==.Diamond)
     assert(d.scene.nodes[1].lines[0]=="check" && d.scene.edges[0].label_lines[0]=="result: yes")
 }
+
+test "diagram.git authored names and configuration prose" {
+    let d = example("---\ndescription: >-\n  showCommitLabel: false is an example only\n---\ngitGraph\ncommit\ncommit id: \"0-9e3779b\"\ncommit")
+    assert(d.error.is_empty() && d.scene.nodes.len()==3)
+    assert(d.scene.labels.len()==4 && d.scene.labels[1].text=="0-9e3779b")
+    assert(example("gitGraph\ncommit id: \"A\"\ncommit id: \"A\"").line==3)
+}

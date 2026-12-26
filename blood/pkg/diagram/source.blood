@@ -88,6 +88,7 @@ fn tokenize(src: str, mut d: Drawing) -> Source {
     let front = false
     let desc = false
     let directive = false
+    let prose = false
     let start: u64 = 0
     let line: u64 = 1
     for raw in src.split("\n") {
@@ -100,6 +101,10 @@ fn tokenize(src: str, mut d: Drawing) -> Source {
         if t.is_empty() { continue }
         if t=="---" && a.rows.is_empty() { front = !front
             continue }
+        if front {
+            if !raw.starts_with(" ") && !raw.starts_with("\t") { prose = t.starts_with("description:") }
+            if prose { continue }
+        }
         if t.starts_with("%%{") { directive = true }
         if directive || front {
             d.items.push(Item { at, role: "config", text: t.clone() })

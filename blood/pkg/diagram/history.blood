@@ -20,6 +20,14 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
         if s.contains("showBranches:false") { g.show_branches = false }
         if s.contains("showCommitLabel:false") { g.show_commits = false }
     }
+    // Generated labels must never swallow an authored commit.
+    let named: Set<str> = Set.new()
+    for r in a.rows {
+        if part(r.text)=="commit" || part(r.text)=="merge" {
+            let id = field(r.text,"id:")
+            if !id.is_empty() { let _ = named.insert(id) }
+        }
+    }
     tips.insert(current.clone(),empty)
     g.branches.push((0,0,current.clone()))
     for r in a.rows {
@@ -68,7 +76,11 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
             break }
         let raw = field(s,"id:")
         let key = if raw.is_empty() || op=="cherry-pick" { commit_id(g.nodes.len()) } else { raw.clone() }
-        if g.ids.contains(key) { continue }
+        if raw.is_empty() || op=="cherry-pick" {
+            while named.contains(key) { key.push("_") }
+        }
+        if g.ids.contains(key) { problem(mut d,r.at.line,"duplicate commit id")
+            return g }
         let tag = field(s,"tag:")
         let display = key.clone()
         if op=="merge" && raw.is_empty() { display = "" }
