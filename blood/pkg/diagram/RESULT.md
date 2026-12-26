@@ -163,3 +163,27 @@ The built probe used seed 2519, 100,000 random byte strings and 200,000 mutated 
 | nesting | 0.0382 |
 
 See [receipts](receipts.txt) for the load, tests, timings and score breakdown. [README](README.md) lists the commands and remaining implementation gaps.
+
+## Activation bars and edge routing
+
+I ran `./examples.sh` in pkg/diagram through mac-slot with 4 GB and 160 seconds.
+The original renderer failed all six examples at load 5.76, 6.08, 6.96.
+The final pass at load 6.41, 6.08, 6.71 found no faults in those six.
+The checks include unnumbered lines, self calls, nested bars, frame backgrounds,
+a short note over two actors, a return through two groups, parallel relations
+and a small bend next to an edge label. A separate test checks rank alignment.
+
+I compared the old reader on the left and the release app on the right in
+both appearances for all six files. I used spikes/page/reference.ts and
+`--headless-render` at 760 by 760 with each example in a Mermaid fence.
+See [the sequence](pictures/activation.png) and [the return](pictures/queue.png).
+The first class fix put the count closer to the other line. The next pass
+moved it to the outside of its own line. I also separated turns into the
+group margin. The old app has more room between parallel exits and less
+vertical space between messages.
+
+These are regression examples. They do not update the blind scores above.
+The probe uses fixed text metrics. The heading check assumes that unassigned
+sequence labels belong to frames. The new path check also counts more than
+12 points within half a point of another path, even at shared ends. Complex
+groups, crowded endpoints and very deep nesting can still cause collisions.
