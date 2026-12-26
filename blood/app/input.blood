@@ -346,7 +346,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
     if !p.split.routing && clicks == 2 && p.ready && !p.part && o.logs != "" && y >= p.down() {
         if p.page.edit_start(x,y - p.down()) is .Some(at) {
             p.editor.at = .Some(at)
-            let tag = if p.editor.live { LIVE } else { SOURCE }
+            let tag = o.settings.prefs.edit_mode()
             p.editor.commands.push(tag)
             return
         }
@@ -679,26 +679,30 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             }
             return
         }
+        WRAP => { d.office.settings.prefs.wrap = !d.office.settings.prefs.wrap; return }
+        LINE_NUMBERS => { d.office.settings.prefs.numbers = !d.office.settings.prefs.numbers; return }
+        SPELL => { d.office.settings.prefs.spelling = !d.office.settings.prefs.spelling; return }
         CLEAR_RECENT => {
             d.office.settings.recent.clear()
             return d.list_recent()
         }
         EDITORIAL | GITHUB | SOLARIZED | CONTRAST => {
-            d.office.settings.family = (tag - EDITORIAL).to_u32()
+            let family = (tag - EDITORIAL).to_u32()
+            if d.office.dark { d.office.settings.prefs.dark = family } else { d.office.settings.prefs.light = family }
             return d.restyle(papers)
         }
         GITHUB_STYLE => {
-            d.office.settings.github = !d.office.settings.github
+            d.office.settings.prefs.github = !d.office.settings.prefs.github
             return d.restyle(papers)
         }
         BIG_TEXT | SMALL_TEXT => {
-            if d.office.settings.github { return }
-            let size = d.office.settings.reading_size
-            d.office.settings.reading_size = std.num.clamp(if tag == BIG_TEXT { size+2 } else { size-2 },10,40)
+            if d.office.settings.prefs.github { return }
+            let size = d.office.settings.prefs.reading_size
+            d.office.settings.prefs.reading_size = std.num.clamp(if tag == BIG_TEXT { size+2 } else { size-2 },10,40)
             return d.restyle(papers)
         }
         SYSTEM | LIGHT | DARK => {
-            d.office.settings.theme = (tag - SYSTEM).to_u32()
+            d.office.settings.prefs.theme = (tag - SYSTEM).to_u32()
             return d.restyle(papers)
         }
         LARGER | SMALLER | ACTUAL => {

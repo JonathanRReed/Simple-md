@@ -1,7 +1,7 @@
 /// The editable part of the profile. The layout of a line belongs to the user.
 namespace app
 
-@derive(Copy)
+@derive(Copy, Eq)
 struct Preferences {
     theme: u32 = 0
     light: u32 = 0

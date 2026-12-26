@@ -82,8 +82,9 @@ fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
     p.page.marks.clear()
     p.page.mark_index = .None
     p.editor.active = true
-    p.editor.source.wrap = o.settings.wrap
-    p.editor.source.numbers = o.settings.numbers
+    p.editor.spelling = o.settings.prefs.spelling
+    p.editor.source.wrap = o.settings.prefs.wrap
+    p.editor.source.numbers = o.settings.prefs.numbers
     p.turn += 1
     if !p.ready {
         let i = papers.len()-1
@@ -209,7 +210,8 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     let _ = s.poll(io, now, true)
     if p.editor.client != 0 { p.input_turn(mut s, mut o, now) }
     let commands = std.mem.take(mut p.editor.commands)
-    for tag in commands {
+    for command in commands {
+        let tag = if command == EDIT && p.editor.client == 0 { o.settings.prefs.edit_mode() } else { command }
         if tag == EDIT || tag == SOURCE || tag == LIVE || tag == SIDE {
             p.editor.source.folds.clear()
             if tag != EDIT {
@@ -230,11 +232,6 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         }
         else if tag == COMPARE {
             if s.incoming is .Some(f) { Mac.compare(p.host,s.text().bytes(0,s.text().len()),f.bytes) }
-        } else if tag == SPELL {
-            p.editor.spelling = !p.editor.spelling
-            p.editor.errors.clear()
-            p.editor.spell_at = now + 1
-            p.dirty = true
         }
         else if tag == KEEP || tag == ACCEPT {
             if s.checking || p.editor.marked.at != ui.MAC_NONE { continue }

@@ -151,8 +151,6 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
                 let _ = p.planned(mut s, .Link(value), now)
             } else if value != "" { p.commit(mut s, value, .Other, now) }
         }
-        LINE_NUMBERS => { p.editor.source.numbers = !p.editor.source.numbers; o.settings.numbers = p.editor.source.numbers }
-        WRAP => { p.editor.source.wrap = !p.editor.source.wrap; o.settings.wrap = p.editor.source.wrap }
         _ => return
     }
     p.dirty = true

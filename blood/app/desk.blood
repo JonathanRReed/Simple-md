@@ -50,11 +50,11 @@ pub fn live(host: u64, ev: ui.engine.HostEvent, box_id: u64) -> u64 needs { ui.W
 }
 
 pub fn new_desk(settings: Settings, headless: bool) -> Desk needs { Mac } {
-    let dark = if settings.theme == 0 { Mac.dark() != 0 } else { settings.theme == 2 }
+    let dark = if settings.prefs.theme == 0 { Mac.dark() != 0 } else { settings.prefs.theme == 2 }
     Desk { panes: [], office: Office { settings: settings.clone(), dark, next: 1, menu: MenuState {}, asked: (0, "", "", 0.0, 0.0), headless, copied: "", quitting: false } }
 }
 
-fn Desk.theme(d: Desk) -> page.Theme needs { page.Shaper } { page.Theme.styled(d.office.dark, d.office.settings.zoom, page.Appearance { family: d.office.settings.family, github: d.office.settings.github, reading_size: d.office.settings.reading_size }) }
+fn Desk.theme(d: Desk) -> page.Theme needs { page.Shaper } { page.Theme.styled(d.office.dark, d.office.settings.zoom, page.Appearance { family: d.office.settings.prefs.family(d.office.dark), github: d.office.settings.prefs.github, reading_size: d.office.settings.prefs.reading_size }) }
 
 /// Opens a window, beside the tabs of another one if `beside` isn't 0. It gives its number.
 pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, Mac, page.Shaper } {
@@ -279,7 +279,7 @@ priv fn moved_place(old: text.Content, new: text.Content, at: u64) -> u64 {
 
 /// Another zoom or other colors for all windows.
 pub fn Desk.restyle(mut d: Desk, papers: Vec<Paper>) needs { ui.WindowHost, Mac, page.Shaper } {
-    d.office.dark = if d.office.settings.theme == 0 { Mac.dark() != 0 } else { d.office.settings.theme == 2 }
+    d.office.dark = if d.office.settings.prefs.theme == 0 { Mac.dark() != 0 } else { d.office.settings.prefs.theme == 2 }
     let theme = d.theme()
     for p in mut d.panes {
         let _ = ui.WindowHost.set_theme(p.host, if d.office.dark { 0 } else { 1 })
@@ -343,6 +343,7 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
     }
     let d = std.hot.box_take<Desk>(box_id)
     d.take_orders(mut papers, jobs)
+    d.apply_settings(papers)
     d.receive(mut papers, news)
     let editing = if d.office.logs != "" {
         d.editors(mut papers, io, jobs)
@@ -403,7 +404,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
             }
             ORDER_COLORS => d.restyle(papers)
             ORDER_REOPEN => { if d.panes.is_empty() { let _ = d.open_window(0) } }
-            ORDER_FILE => if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
+            ORDER_FILE => if o.tag == -1 { d.office.settings.reload = true } else if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
                 if d.panes[k].editor.active || d.panes[k].check_at == 0 {
                     d.panes[k].check_at = ui.WindowHost.now_ns() + 80_000_000
                 }
@@ -417,7 +418,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
 fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) -> u64 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost, store.Disk } {
     d.sweep(mut papers)
     d.sync_splits(papers)
-    let wait = IDLE
+    let wait = if d.office.settings.retry == 0 { IDLE } else { d.office.settings.retry.saturating_sub(ui.WindowHost.now_ns()/1_000_000) }
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
     let recent = d.office.settings.recent.clone()
     for p in mut d.panes {
@@ -469,13 +470,13 @@ fn Desk.update_menus(mut d: Desk) needs { Mac } {
 }
 
 fn Desk.state(d: Desk) -> MenuState needs { Mac } {
-    let out = MenuState { theme: d.office.settings.theme, family: d.office.settings.family, github: d.office.settings.github, size: d.office.settings.reading_size, closed: !d.office.closed.is_empty() }
+    let out = MenuState { theme: d.office.settings.prefs.theme, family: d.office.settings.prefs.family(d.office.dark), github: d.office.settings.prefs.github, size: d.office.settings.prefs.reading_size, closed: !d.office.closed.is_empty() }
     let k = d.pane_of(0, Mac.key()) ?? { return out }
     d.menu_for(k)
 }
 
 fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
-    let out = MenuState { theme: d.office.settings.theme, family: d.office.settings.family, github: d.office.settings.github, size: d.office.settings.reading_size, closed: !d.office.closed.is_empty() }
+    let out = MenuState { theme: d.office.settings.prefs.theme, family: d.office.settings.prefs.family(d.office.dark), github: d.office.settings.prefs.github, size: d.office.settings.prefs.reading_size, closed: !d.office.closed.is_empty() }
     out.zen = d.panes[k].zen
     out.split = d.panes[k].split.id != 0
     out.back = !d.panes[k].back.is_empty()

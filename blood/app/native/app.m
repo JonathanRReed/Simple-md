@@ -7,6 +7,7 @@
 #include <stdatomic.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <sys/stat.h>
 
 extern void blood_ui_prepare_documents(bool);
 extern void blood_ui_suspend_document(uint64_t, bool);
@@ -469,11 +470,27 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
         if (!watches) watches = [NSMutableDictionary new];
         NSString *p = text_of(path, n);
         dispatch_source_t file = source_of(p.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_ATTRIB | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME);
-        dispatch_source_t folder = source_of(p.stringByDeletingLastPathComponent.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE);
+        dispatch_source_t folder = source_of(p.stringByDeletingLastPathComponent.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME);
         NSMutableArray *sources = [NSMutableArray new];
         if (file) [sources addObject:file];
         if (folder) [sources addObject:folder];
         watches[@(id)] = sources;
+    }
+}
+
+// Watch before reading. A missing file needs only its directory.
+// Bit 0 means present. Bit 1 asks the loop to retry a failed watch.
+int32_t sm_config_watch(const uint8_t *path, size_t n) {
+    @autoreleasepool {
+        NSString *file = text_of(path,n);
+        struct stat st;
+        sm_unwatch(-1);
+        if (!file.isAbsolutePath || memchr(path,0,n)) return -1;
+        if (!lstat(file.stringByDeletingLastPathComponent.fileSystemRepresentation,&st) && !S_ISDIR(st.st_mode)) return -1;
+        int found = !lstat(file.fileSystemRepresentation,&st);
+        if (found ? (!S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_size >= 1000000) : errno != ENOENT) return -1;
+        sm_watch(-1,path,n);
+        return found | (watches[@(-1)].count == (NSUInteger)(1+found) ? 0 : 2);
     }
 }
 
