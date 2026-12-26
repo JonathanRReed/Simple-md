@@ -1,0 +1,72 @@
+namespace app
+
+fn Pane.end_search(mut p: Pane) needs { Mac } {
+    Mac.search(p.host,0)
+    p.editor.search = false
+    p.editor.matches.clear()
+    p.page.search()
+    p.page.height = p.room()
+    p.dirty = true
+}
+
+/// Text fields supply UTF-16 ranges. Only ranges that round-trip to source
+/// positions can be replaced, and the preview is recomputed before a write.
+fn Pane.find_source(mut p: Pane, mut s: session.Session, tag: i32, now: u64)
+    needs { Mac, ui.WindowHost, ui.MacTextHost, page.Shaper } {
+    if tag == 79 { p.end_search(); return }
+    if tag == FIND || tag == REPLACE {
+        Mac.search(p.host,1)
+        p.editor.search = true
+        p.page.height = p.room()
+        p.dirty = true
+        return
+    }
+    if !p.editor.search { return }
+    let previous = p.page.match_now
+    p.editor.search_rev = s.rev()
+    p.editor.matches.clear()
+    p.page.search()
+    p.dirty = true
+    let positions = Vec.filled<u64>(200_000,0)
+    let buf = positions.items.slice_mut(0,positions.len())
+    let n = Mac.matches(p.host,mut buf)
+    if n == 0 { return }
+    for i in 0..n {
+        let a = s.text().from_utf16(buf[2*i])
+        let b = s.text().from_utf16(buf[2*i+1])
+        if a >= b || s.text().utf16_at(a) != buf[2*i] || s.text().utf16_at(b) != buf[2*i+1] {
+            p.editor.matches.clear()
+            p.page.search()
+            return
+        }
+        p.editor.matches.push(text.Span { from: a, to: b })
+        p.page.matches.push(page.Match { from: p.page.display_place(a), to: p.page.display_place(b) })
+    }
+    let index = if tag == 76 { 0u64 } else if tag == 80 || tag == NEXT { (previous+1)%n }
+        else if tag == 81 || tag == PREVIOUS { (previous+n-1)%n } else { previous%n }
+    p.page.match_now = index
+    let at = p.editor.matches[index]
+    if tag == 77 || tag == 78 {
+        let bytes = Vec.filled<u8>(65536,0)
+        let out = bytes.items.slice_mut(0,bytes.len())
+        let size = Mac.replacement(p.host,mut out)
+        if size > out.len() { p.tell("Replacement is too long."); return }
+        let value = std.text.from_utf8_lossy(out[0..size])
+        let changes: Vec<text.Change> = []
+        for i in 0..n {
+            if tag == 77 && i != index { continue }
+            let r = p.editor.matches[i]
+            changes.push(text.Change { from: r.from, to: r.to, text: value.clone() })
+        }
+        let old = s.snapshot()
+        defer old.close()
+        let u = s.apply(.Edit { changes: move changes, kind: .Other, after: .None },now) catch { e => {
+            p.tell("Cannot replace this range: $e")
+            return
+        } }
+        if u is .Some(update) { p.changed(s,old.text(),update) }
+    } else {
+        p.select(mut s,at.from,false)
+        p.select(mut s,at.to,true)
+    }
+}

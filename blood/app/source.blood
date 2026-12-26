@@ -90,6 +90,7 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
     let lo = std.num.min(sel.anchor, sel.head)
     let hi = std.num.max(sel.anchor, sel.head)
     let caret = p.editor.source.row(sel.head)
+    let match_index = 0u64
     for i in 0..p.editor.source.rows.len() {
         let r = p.editor.source.rows[i]
         let y = down + r.y
@@ -99,6 +100,14 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
             let _ = p.stage.say("${r.number + 1}", 15.0, base, 12.0, 400, page.solid(p.theme.muted, 180), clip, false)
         }
         if r.id != 0 {
+            while match_index < p.editor.matches.len() && p.editor.matches[match_index].to <= r.from { match_index += 1 }
+            for j in match_index..p.editor.matches.len() {
+                let hit = p.editor.matches[j]
+                if hit.from >= r.to { break }
+                let a = r.caret(hit.from)
+                let b = r.caret(hit.to)
+                p.stage.quad(plain(box(std.num.min(a,b),y,std.f32.abs(b-a),pitch),clip,0xffba4270,0,2.0),false)
+            }
             if hi > r.from && lo < r.to {
                 let spans: Vec<f32> = []
                 page.Shaper.spans(r.id, r.line, (std.num.max(lo, r.from) - r.origin).to_u32(),

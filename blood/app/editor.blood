@@ -2,6 +2,9 @@ namespace app
 
 struct Editor {
     active: bool = false
+    search: bool = false
+    search_rev: u64 = 0
+    matches: Vec<text.Span> = []
     authorized: bool = false
     draft: str = ""
     client: u64 = 0
@@ -178,6 +181,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 if tag == SOURCE && p.editor.live { p.editor.source.top = p.page.source_of(p.page.reading().0) }
                 p.editor.live = tag == LIVE
             }
+            if p.editor.search { p.end_search() }
             p.mode(mut s, tag != EDIT || p.editor.client == 0)
             p.dirty = true
         }
@@ -231,6 +235,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         if update is .Some(u) { p.changed(s, old.text(), u) }
         if !s.checking && s.path != "" { Mac.watch(p.id.to_i32(), s.path) }
     }
+    if p.editor.search && p.editor.search_rev != s.rev() && p.editor.marked.at == ui.MAC_NONE { p.find_source(mut s,76,now) }
     let words = status(s, io, now)
     if words != p.editor.status { p.editor.status = words; p.dirty = true }
     if p.closing || p.editor.closing {

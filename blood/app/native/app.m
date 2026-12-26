@@ -428,13 +428,26 @@ void sm_test_copy(const uint8_t *s, size_t n) {
     }
 }
 
+#include "find.inc"
+
 uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *b, size_t m, float x, float y) {
     @autoreleasepool {
         NSWindow *w = window_of(host);
         if (!testBoard || NSApp.active) return 0;
         NSView *v = w.contentView.subviews.lastObject;
         NSString *step = text_of(a, n), *value = text_of(b, m);
-        if ([step isEqual:@"stroke"]) {
+        if ([step isEqual:@"pattern"]) {
+            SmSearch *bar = barFor(host);
+            if (!bar) return 0;
+            bar.query.stringValue = value;
+            bar.pattern.state = NSControlStateValueOn;
+            add(1,Preview,host,nil);
+        } else if ([step isEqual:@"matches"]) {
+            return [barFor(host).count.stringValue isEqual:value];
+        } else if ([step isEqual:@"replace-all"]) {
+            barFor(host).replacement.stringValue = value;
+            add(1,ReplaceAll,host,nil);
+        } else if ([step isEqual:@"stroke"]) {
             NSArray *parts = [value componentsSeparatedByString:@" "];
             if (parts.count != 2) return 0;
             NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
@@ -540,28 +553,19 @@ uint64_t sm_save_panel(const uint8_t *root, size_t n, uint8_t *out, size_t cap) 
 // Values return to Blood, which owns the edit and the undo step.
 uint64_t sm_edit_prompt(uint32_t kind, uint8_t *out, size_t cap) {
     @autoreleasepool {
+        if (kind != 70) return 0;
         NSString *value = nil;
         if (testBoard) { value = panelPath; panelPath = nil; }
         else {
             NSAlert *alert = [NSAlert new];
-            alert.messageText = kind == 70 ? @"Go to Line" : @"Find and Replace";
-            NSTextField *first = [[NSTextField alloc] initWithFrame:NSMakeRect(0,0,320,24)];
-            NSTextField *second = [[NSTextField alloc] initWithFrame:NSMakeRect(0,0,320,24)];
-            first.placeholderString = kind == 70 ? @"Line number" : @"Find";
-            second.placeholderString = @"Replace with";
-            NSStackView *fields = [NSStackView stackViewWithViews:kind == 70 ? @[first] : @[first,second]];
-            fields.orientation = NSUserInterfaceLayoutOrientationVertical;
-            fields.frame = NSMakeRect(0,0,320,kind == 70 ? 24 : 56);
-            alert.accessoryView = fields;
-            [alert addButtonWithTitle:kind == 70 ? @"Go" : @"Replace"];
-            if (kind != 70) [alert addButtonWithTitle:@"Replace All"];
+            alert.messageText = @"Go to Line";
+            NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0,0,320,24)];
+            field.placeholderString = @"Line number";
+            alert.accessoryView = field;
+            [alert addButtonWithTitle:@"Go"];
             [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
-            alert.window.initialFirstResponder = first;
-            NSModalResponse choice = [alert runModal];
-            if (kind == 70 && choice == NSAlertFirstButtonReturn) value = first.stringValue;
-            if (kind != 70 && choice != NSAlertThirdButtonReturn && first.stringValue.length)
-                value = [NSString stringWithFormat:@"%@\n%@\n%@",choice == NSAlertSecondButtonReturn ? @"all" : @"one",
-                    first.stringValue,second.stringValue];
+            alert.window.initialFirstResponder = field;
+            if ([alert runModal] == NSAlertFirstButtonReturn) value = field.stringValue;
         }
         NSData *data = [value dataUsingEncoding:NSUTF8StringEncoding];
         if (!data.length || data.length > cap) return 0;

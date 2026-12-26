@@ -71,3 +71,21 @@ close
 STEPS
 perl -e 'alarm 6; exec @ARGV' "$1" --window-drive "$tmp/steps"
 echo "Double click entered at the heading marker"
+printf 'a23猫7' > "$tmp/search.md"
+cat > "$tmp/steps" <<STEPS
+open $tmp/search.md
+menu 51
+menu 71
+pattern [
+matches Invalid pattern
+pattern [0-9]+
+matches 2 matches
+replace-all value
+menu 79
+editor-value avalue猫value
+cmd z
+editor-value a23猫7
+close
+STEPS
+perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps"
+echo "Regex preview, Replace All and single undo passed"

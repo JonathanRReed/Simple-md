@@ -559,7 +559,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
 }
 
 fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
-    if o.logs != "" && (tag == SOURCE || tag == EDIT || tag == LIVE || (p.editor.active && tag >= EDIT) || (p.editor.client != 0 && (tag == ALL || tag == PASTE || tag == COPY || tag == COPY_SOURCE))) {
+    if o.logs != "" && (tag == SOURCE || tag == EDIT || tag == LIVE || (p.editor.active && tag >= EDIT) || (p.editor.client != 0 && (tag == FIND || tag == NEXT || tag == PREVIOUS || tag == ALL || tag == PASTE || tag == COPY || tag == COPY_SOURCE))) {
         p.editor.commands.push(tag)
         return
     }

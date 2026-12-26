@@ -96,7 +96,7 @@ pub fn new_pane(id: u64, sh: ui.Window, w: f32, h: f32, move theme: page.Theme) 
 }
 
 /// Where the page starts below the edge of the window.
-pub fn Pane.down(p: Pane) -> f32 { p.top + if p.find.open { FIND_BAR } else { 0.0 } }
+pub fn Pane.down(p: Pane) -> f32 { p.top + if p.editor.search { 64.0 } else if p.find.open { FIND_BAR } else { 0.0 } }
 
 pub fn Pane.room(p: Pane) -> f32 { std.num.max(p.h - p.down(), 40.0) }
 
