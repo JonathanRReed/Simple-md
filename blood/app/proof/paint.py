@@ -14,6 +14,16 @@ def install(root, stage, patch):
     patch(cpu,"static bool present_page(", '#include "paint_random.inc"\nstatic bool present_page(')
     patch(cpu,"    Painted next={list,", "    paint_random();\n    Painted next={list,")
     patch(metal,"if (!elapsed) {\n                m->dropped_frames++;", 'if (!elapsed) { fprintf(stderr,"dropped\\n"); m->dropped_frames++;')
+    patch(metal,"m->device = ui_default_device();", 'fprintf(stderr,"device request\\n"); m->device = ui_default_device();')
+    patch(metal,"if (!open_ui_pipelines(m,", 'fprintf(stderr,"shader request\\n"); if (!open_ui_pipelines(m,')
+    patch(native,"#include <mach/mach.h>", '#include <mach-o/dyld.h>\n#include <mach/mach.h>')
+    patch(native,"    struct rusage usage;", r'''    if (stage==6 || stage==26) {
+        for (uint32_t i=0;i<_dyld_image_count();i++) {
+            const char *file=_dyld_get_image_name(i);
+            if (file && strstr(file,"/Metal.framework/")) fprintf(stderr,"framework %s\n",file);
+        }
+    }
+    struct rusage usage;''')
     # Force one stalled frame only in the byte-comparison pass.
     patch(cpu,"    PageBuffer *retire=NULL;", """    static unsigned debug_frame;
     bool stall=getenv("SMD_DAMAGE") && ++debug_frame==20;

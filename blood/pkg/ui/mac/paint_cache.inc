@@ -5,8 +5,11 @@ extern void sm_paint(void *,size_t,uint64_t,uint64_t,uint64_t,const PaintItem *,
     const void *,size_t,uint64_t) __attribute__((weak_import));
 
 bool ui_cpu_documents(void) {
+    if (!sm_paint) return false;
     const char *choice=getenv("SIMPLEMD_BLOOD_DRAW");
-    return sm_paint && choice && !strcmp(choice,"cpu");
+    if (choice && !strcmp(choice,"metal")) return false;
+    if (choice && !strcmp(choice,"cpu")) return true;
+    return false; // Default until the window and launch checks pass.
 }
 
 enum { SYMBOLS=ATLAS_SIZE*ATLAS_SIZE + 4*COLOR_ATLAS_SIZE*COLOR_ATLAS_SIZE,
