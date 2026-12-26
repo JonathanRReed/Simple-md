@@ -26,13 +26,6 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     st.limits.max_edges = 1500
     if d.kind=="flowchart" || d.kind=="graph" {
         let g = flow(mut d,mut a,src)
-        st.auto_turn = false
-        st.rank_spacing = std.num.max(80.0,st.rank_spacing)
-        for e in g.edges {
-            if e.label is .Some(name) && (g.dir==.Right || g.dir==.Left) {
-                st.rank_spacing = std.num.max(st.rank_spacing,m.measure_line(name,mermaid.FontSpec { size_pt:st.edge_font_pt }).w+78.0)
-            }
-        }
         graph_layout(move g,mut d,a,st,m,src)
         return d
     }
@@ -64,46 +57,18 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
         return d }
     if d.kind=="erDiagram" || d.kind=="classDiagram" || d.kind=="classDiagram-v2" {
         st.wrap_width = 3000.0
-        st.rank_spacing = if d.kind=="erDiagram" { 94.0 } else { 142.0 }
-        let g = entities(mut d,a)
-        if d.kind=="erDiagram" { size_tables(mut g,st,m) }
+        st.rank_spacing = 76.0
+        let g = entities(mut d,mut a)
         graph_layout(move g,mut d,a,st,m,src)
         decorate(mut d,st,m)
         if d.kind=="erDiagram" { columns(mut d,st,m) }
         return d
     }
-    let input = if src.contains("@{") || src.contains("*") || src.contains("`") { normalize(src) } else { src.clone() }
     if d.kind=="stateDiagram" || d.kind=="stateDiagram-v2" {
-        input = state_input(a,src)
-        st.wrap_width = 324.0
-        st.rank_spacing = 68.0
-    }
-    let parsed = mermaid.parse_with_limits(input,st.limits) catch {
-        mermaid.Error.UnsupportedDiagram { header,line,.. } => {
-            problem(mut d,line.to_u64(),"unknown diagram $header")
-            return d
-        }
-        mermaid.Error.Syntax { line,message,.. } => {
-            problem(mut d,line.to_u64(),"expected valid ${d.kind}: $message")
-            let n = line.to_u64()
-            if n<=1 { return d }
-            let cut: u64 = 0
-            for row in a.rows { if row.at.line>=n { cut = row.at.start
-                break } }
-            if cut==0 { return d }
-            mermaid.parse_with_limits(src[0..cut],st.limits) ?? { return d }
-        }
-        mermaid.Error.LimitExceeded { kind,limit,line,.. } => {
-            problem(mut d,line.to_u64(),"$kind limit $limit exceeded")
-            return d
-        }
-        mermaid.Error.Empty => { problem(mut d,1,"expected a diagram")
-            return d }
-    }
-    d.scene = mermaid.layout_with(parsed,st,m) ?? { problem(mut d,1,"expected a smaller diagram")
-        return d }
-    if parsed is .State { state_names(mut d,mut a) }
-    annotate(mut d,a,st,src)
+        let g = states(mut d,mut a)
+        graph_layout(move g,mut d,a,st,m,src)
+        d.scene.kind = .State
+    } else { problem(mut d,a.header,"unknown diagram ${d.kind}") }
     d
 }
 
@@ -128,20 +93,21 @@ fn annotate(mut d: Drawing,a: Source,st: mermaid.Style,src: str) {
     }
     let base = s.subgraphs.len()
     links(mut s,a)
-    if d.kind=="flowchart" || d.kind=="graph" { smooth(mut s,st) }
+
     for l in mut s.labels {
         let g = l.group.to_u64()
-        let at = location(a,l.text)
+        let at = a.rows[0].at
         let bg = st.surface
         if l.x+l.w>s.width { s.width = l.x+l.w+st.padding }
         if l.y+l.h>s.height { s.height = l.y+l.h+st.padding }
-        if s.title is .Some(_) && l.font.size_pt==st.title_font_pt {
+        if l.group==std.u32.MAX {
             l.group = std.u32.MAX
         } else if l.is_edge_label && g>=base+s.nodes.len() { let i = g-base-s.nodes.len()
             at = if i<a.edge_labels.len() { a.edge_labels[i] } else { edge_at(a,i) } }
         else if g>=base && g<base+s.nodes.len() && s.kind!=mermaid.DiagramKind.Sequence {
             let node = s.nodes[g-base]
             at = a.node_labels.get(node.key) ?? location(a,node.key)
+            if a.members.len()>0 { at = a.members.get("${node.key}\n${l.text}") ?? at }
             bg = node.style.fill ?? st.node_fill
         }
         if g<base { at = location(a,s.subgraphs[g].key) }

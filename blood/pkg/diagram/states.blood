@@ -1,98 +1,190 @@
 namespace diagram
 
-// Blood lowers each region into a graph with synthetic start and end nodes.
-// Keep semantic scope names independent of the order of those nodes.
-fn state_names(mut d: Drawing,mut a: Source) {
-    let scopes: Vec<str> = ["root"]
-    let regions: Vec<u64> = [0]
-    let stack: Vec<u64> = [0]
-    let dividers: u64 = 0
-    let upcoming = ""
-    let notes: Vec<Row> = []
-    let edges: Vec<Range> = []
-    for row in a.rows {
-        let t = row.text
-        if t.starts_with("state ") {
-            let decl = before(after(t," "),"{")
-            upcoming = if decl.contains(" as ") { after(decl," as ") } else { part(decl) }
-        }
-        if t.ends_with("{") {
-            scopes.push(upcoming.clone())
-            regions.push(0)
-            stack.push(scopes.len()-1)
-        } else if t=="}" && stack.len()>1 { let _ = stack.pop() ?? 0 }
-        else if t=="--" { regions[stack[stack.len()-1]]+=1 }
-        else if t.starts_with("note ") { notes.push(row.clone())
-            edges.push(row.at) }
-        else if t.contains("->") { edges.push(row.at) }
-    }
-    a.edges = move edges
-    let first: Vec<u64> = []
-    for count in regions {
-        first.push(dividers+1)
-        if count>0 { dividers+=count+1 }
-    }
-    for n in mut d.scene.nodes {
-        if n.key.starts_with("__st_note_") {
-            let num = std.num.parse_u64(after(n.key,"__st_note_")) ?? 0
-            if num>0 && num<=notes.len() { a.words.insert(n.key.clone(),notes[num-1].at) }
-        }
-        if !n.key.starts_with("__st_start_") && !n.key.starts_with("__st_end_") { continue }
-        let parts = after(n.key,"__st_").split("_")
-        if parts.len()!=3 { continue }
-        let i = std.num.parse_u64(parts[1]) ?? { continue }
-        let j = std.num.parse_u64(parts[2]) ?? { continue }
-        if i>=scopes.len() || j>regions[i] { continue }
-        let name = if regions[i]>0 { "divider-id-${first[i]+j}" } else { scopes[i].clone() }
-        n.key = "${name}_${parts[0]}"
-    }
-    let note_id: u64 = 0
-    for e in mut d.scene.edges {
-        if note_id<notes.len() && d.scene.nodes[e.to.index()].key.starts_with("__st_note_") {
-            let key = if e.from_subgraph is .Some(id) { d.scene.subgraphs[id.index()].key.clone() } else { d.scene.nodes[e.from.index()].key.clone() }
-            let id = "$key----note-${e.id.index()}"
-            d.scene.nodes[e.to.index()].key = id.clone()
-            a.words.insert(move id,notes[note_id].at)
-            if notes[note_id].text.starts_with("note left") {
-                let old = e.from
-                e.from = e.to
-                e.to = old
-                e.to_subgraph = e.from_subgraph
-                e.from_subgraph = .None
-                e.waypoints.reverse()
-            }
-            note_id+=1
-        }
-    }
-    for e in d.scene.edges {
-        let i = e.id.index()
-        if i>=a.edges.len() { continue }
-        for id in [e.from,e.to] {
-            let node = d.scene.nodes[id.index()]
-            if node.lines.is_empty() && !a.words.contains(node.key) { a.words.insert(node.key.clone(),a.edges[i]) }
-        }
-    }
+fn state_scope(f: Flow) -> Option<mermaid.SubgraphId> {
+    if f.stack.is_empty() { .None } else { .Some(f.stack[f.stack.len()-1]) }
 }
 
-fn state_input(a: Source,src: str) -> str {
-    let edited = ""
-    let cursor: u64 = 0
-    for row in a.rows {
-        if row.text.starts_with("class ") && row.text.contains(", ") {
-            edited.push(src[cursor..row.at.start])
-            edited.push(row.text.replace(", ",","))
-            cursor = row.at.end
-        } else if row.text=="{" && cursor<row.at.start {
-            edited.push(src[cursor..row.at.start].trim())
-            edited.push(" {\n")
-            cursor = row.at.end
+fn nest(mut f: Flow,key: str,title: str,dir: Option<mermaid.Dir>) {
+    let n = f.graph.groups.len()
+    let parent = state_scope(f)
+    let id = mermaid.SubgraphId.of(n)
+    f.graph.groups.push(mermaid.Subgraph { id,key:key.clone(),title:title.clone(),parent,dir })
+    f.groups.insert(key.clone(),n)
+    f.stack.push(id)
+}
+
+fn state_id(mut f: Flow,mut a: Source,raw: str,to: bool,at: Range) -> u64 {
+    let value = before(raw,":::")
+    let key = unquote(value)
+    let pseudo = key=="[*]"
+    if pseudo {
+        let owner = if state_scope(f) is .Some(id) { f.graph.groups[id.index()].key.clone() } else { "root" }
+        key = if to { "${owner}_end" } else { "${owner}_start" }
+    }
+    let exists = f.graph.ids.contains(key)
+    let i = vertex(mut f.graph,key,key)
+    if !exists {
+        f.graph.nodes[i].shape = .Rounded
+        a.sites.insert(key.clone(),at)
+        if pseudo {
+            f.graph.nodes[i].label = ""
+            f.graph.nodes[i].shape = if to { .DoubleCircle } else { .Circle }
         }
     }
-    edited.push(src[cursor..src.len()])
-    let out = ""
-    for row in edited.split("\n") {
-        if !row.trim().starts_with("click ") { out.push(row) }
-        out.push("\n")
+    if f.graph.nodes[i].subgraph is .None { f.graph.nodes[i].subgraph = state_scope(f) }
+    if raw.contains(":::") { f.assigned.insert(key.clone(),after(raw,":::")) }
+    i
+}
+
+fn state_link(mut f: Flow,mut a: Source,u: u64,v: u64,op: str,label: str,at: Range,label_at: Range) {
+    connect(mut f.graph,u,v,op,label)
+    a.edges.push(at)
+    a.edge_labels.push(label_at)
+}
+
+fn state_note(mut f: Flow,mut a: Source,name: str,body: str,left: bool,at: Range) {
+    let host = state_id(mut f,mut a,name,false,at)
+    let key = "${name}----note-${f.graph.edges.len()}"
+    let id = vertex(mut f.graph,key,clean(body.replace("<br\t/>","\n")))
+    a.sites.insert(key.clone(),at)
+    let owner = f.graph.nodes[host].subgraph
+    let attached = if owner is .Some(group) { f.graph.groups[group.index()].key.starts_with("note-group-") } else { false }
+    if !attached && !f.groups.contains(name) {
+        let group = mermaid.SubgraphId.of(f.graph.groups.len())
+        f.graph.groups.push(mermaid.Subgraph { id:group,key:"note-group-$host",title:"",dir:.Some(.Right),parent:owner })
+        f.graph.nodes[host].subgraph = .Some(group)
     }
-    out
+    f.graph.nodes[id].subgraph = f.graph.nodes[host].subgraph
+    if left { state_link(mut f,mut a,id,host,"..","",at,at) }
+    else { state_link(mut f,mut a,host,id,"..","",at,at) }
+}
+
+fn states(mut d: Drawing,mut a: Source) -> Graph {
+    let f = Flow {}
+    f.graph.state = true
+    for prop in d.items {
+        if prop.role=="config" && prop.text.starts_with("title:") { f.graph.title = .Some(unquote(after(prop.text,":"))) }
+    }
+    let rows = std.mem.take(mut a.rows)
+    let concurrent: Set<u64> = Set.new()
+    let stack: Vec<u64> = []
+    for i in 1..rows.len() {
+        let t = rows[i].text
+        if t.ends_with("{") { stack.push(i) }
+        if t=="}" { let _ = stack.pop() ?? 0 }
+        if t=="--" && !stack.is_empty() { let _ = concurrent.insert(stack[stack.len()-1]) }
+    }
+    let section_id: u64 = 0
+    let i: u64 = 1
+    while i<rows.len() {
+        let row = rows[i]
+        let at = statement_range(row)
+        let s = before(row.text,"%%")
+        let cmd = part(s)
+        let rest = after(s," ")
+        let idx = i
+        i+=1
+        if f.graph.nodes.len()>600 || f.graph.edges.len()>=1500 || f.graph.groups.len()>=196 || f.stack.len()>8 {
+            problem(mut d,at.line,"state graph or depth limit exceeded")
+            break
+        }
+        if s.is_empty() { continue }
+        if s=="}" || s=="--" {
+            let .Some(id) = state_scope(f) else { problem(mut d,at.line,"expected an open state")
+                break }
+            if f.graph.groups[id.index()].key.starts_with("divider-id-") {
+                let _ = f.stack.pop() ?? id
+            }
+            if s=="--" { section_id+=1
+                nest(mut f,"divider-id-$section_id","",.Some(.Down)) }
+            else { let _ = f.stack.pop() ?? id }
+            continue
+        }
+        if cmd=="direction" {
+            if state_scope(f) is .Some(id) { f.graph.groups[id.index()].dir = .Some(direction(rest)) }
+            else { f.graph.dir = direction(rest) }
+            continue
+        }
+        if cmd=="style" || cmd=="classDef" || cmd=="class" {
+            let spec = rest.replace(", ",",")
+            for key in part(spec).split(",") {
+                if cmd=="class" { f.assigned.insert(key.clone(),after(spec," ")) }
+                else if cmd=="style" { f.styles.insert(key.clone(),paint(after(spec," "))) }
+                else { f.classes.insert(key.clone(),paint(after(spec," "))) }
+            }
+            continue
+        }
+        if cmd=="note" {
+            let who = before(after(rest," of "),":")
+            if who.is_empty() { problem(mut d,at.line,"expected note side and state")
+                break }
+            let body = after(rest,":")
+            if !rest.contains(":") {
+                while i<rows.len() && rows[i].text!="end note" {
+                    if !body.is_empty() { body.push("\n") }
+                    body.push(rows[i].text)
+                    i+=1
+                }
+                if i>=rows.len() { problem(mut d,at.line,"expected end note")
+                    break }
+                at.end = rows[i].at.end
+                i+=1
+            }
+            state_note(mut f,mut a,who,body,rest.starts_with("left"),at)
+            continue
+        }
+        if cmd=="state" {
+            let decl = before(rest,"{")
+            let key = if decl.contains(" as ") { part(after(decl," as ")) } else { part(decl) }
+            if key.is_empty() { problem(mut d,at.line,"expected a state name")
+                break }
+            let title = if decl.contains(" as ") { unquote(before(decl," as ")) } else { key.clone() }
+            let next = i<rows.len() && rows[i].text=="{"
+            if s.ends_with("{") || next {
+                if next { i+=1 }
+                let name = if f.graph.ids.lookup(key) is .Some(j) { f.graph.nodes[j].label.clone() } else { title.clone() }
+                nest(mut f,key,name,.None)
+                a.sites.insert(key.clone(),at)
+                if concurrent.contains(if next { idx+1 } else { idx }) { section_id+=1
+                    nest(mut f,"divider-id-$section_id","",.Some(.Down)) }
+            } else {
+                let j = state_id(mut f,mut a,key,false,at)
+                f.graph.nodes[j].label = title.clone()
+                if decl.contains("<<") || decl.contains("[[") {
+                    f.graph.nodes[j].shape = if decl.contains("choice") { .Diamond } else { .Rect }
+                    f.graph.nodes[j].label = ""
+                }
+            }
+            continue
+        }
+        if s.contains("-->") {
+            let split = s.find("-->") ?? 0
+            let tail = after(s,"-->")
+            let right = if tail.contains(":::") { part(tail) } else { before(tail,":") }
+            let left = before(s,"-->")
+            if left.is_empty() || right.is_empty() { problem(mut d,at.line,"expected two transition endpoints")
+                break }
+            let u = state_id(mut f,mut a,left,false,token_range(at,0,left.len()))
+            let start = s.len()-tail.len()
+            let v = state_id(mut f,mut a,right,true,token_range(at,start,start+right.len()))
+            let label = clean(after(tail.replace(":::","@"),":"))
+            let label_start = s.find_from(":",start+right.len()) ?? s.len()
+            state_link(mut f,mut a,u,v,"-->",label,token_range(at,split,split+3),token_range(at,label_start,s.len()))
+            continue
+        }
+        let name = before(s,":")
+        if name.is_empty() || name.contains(" ") { problem(mut d,at.line,"expected a state or transition")
+            break }
+        let j = state_id(mut f,mut a,name,false,at)
+        if s.contains(":") {
+            let label = after(s,":")
+            if !a.node_labels.contains(name) { f.graph.nodes[j].label = clean(label) }
+            else { member(mut f.graph,j,label) }
+            a.node_labels.insert(name.clone(),token_range(at,s.len()-label.len(),s.len()))
+        }
+    }
+    if !f.stack.is_empty() { problem(mut d,rows[rows.len()-1].at.line,"expected }") }
+    resolve(mut f)
+    a.rows = move rows
+    move f.graph
 }

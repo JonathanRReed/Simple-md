@@ -1,0 +1,72 @@
+[mac-slot] started after 0 s
+ok listed=0 picked=29 executed=29 passed=29 failed=0 skipped=0 refused=0
+Apple M4 Pro
+ 4:49  up 2 days,  9:48, 2 users, load averages: 8.99 6.40 5.77
+ok: built probe.main -> .run/native
+.run/stress-cycle.mmd 694958 ns max 1825041 ns 15500 labels
+.run/stress-depth.mmd 185125 ns max 189667 ns 0 labels Line 4097: expected at most 4096 statements
+.run/stress-label.mmd 8709 ns max 13208 ns 0 labels Line 2: expected lines up to 16384 bytes and at most 8192 lines
+.run/stress-lines.mmd 345333 ns max 480583 ns 0 labels Line 4097: expected at most 4096 statements
+.run/stress-nesting.mmd 13584 ns max 52542 ns 248 labels Line 10: subgraph limit exceeded
+.run/bench-class.mmd 20666 ns max 96042 ns 713 labels
+.run/bench-er.mmd 20125 ns max 46250 ns 713 labels
+.run/bench-flowchart-10.mmd 15542 ns max 29875 ns 310 labels
+.run/bench-flowchart-50.mmd 64792 ns max 100416 ns 1550 labels
+.run/bench-flowchart-500.mmd 699250 ns max 885792 ns 15500 labels
+.run/bench-gantt.mmd 15458 ns max 26209 ns 589 labels
+.run/bench-git.mmd 7667 ns max 13917 ns 403 labels
+.run/bench-mindmap.mmd 8333 ns max 41125 ns 372 labels
+.run/bench-pie.mmd 9083 ns max 23458 ns 744 labels
+.run/bench-quadrant.mmd 7959 ns max 26292 ns 372 labels
+.run/bench-sequence.mmd 6833 ns max 22333 ns 496 labels
+.run/bench-state.mmd 14000 ns max 33250 ns 372 labels
+.run/bench-timeline.mmd 15000 ns max 46709 ns 744 labels
+.run/bench-xy.mmd 3375 ns max 10208 ns 403 labels
+.run/bench-class.mmd 0.13233400000000017
+.run/bench-er.mmd 0.12137500000000045
+.run/bench-flowchart-10.mmd 0.11137500000000244
+.run/bench-flowchart-50.mmd 0.3009580000000014
+.run/bench-flowchart-500.mmd 2.116749999999996
+.run/bench-gantt.mmd 0.0625
+.run/bench-git.mmd 0.05516600000001404
+.run/bench-mindmap.mmd 0.030708000000004176
+.run/bench-pie.mmd 0.04425000000000523
+.run/bench-quadrant.mmd 0.03504099999997834
+.run/bench-sequence.mmd 0.055709000000007336
+.run/bench-state.mmd 0.07424999999997794
+.run/bench-timeline.mmd 0.0801659999999913
+.run/bench-xy.mmd 0.046875
+ 4:49  up 2 days,  9:48, 2 users, load averages: 8.99 6.40 5.77
+300000 cases, 94207 accepted, 0 over 50 ms, max 1579250 ns
+ 4:49  up 2 days,  9:48, 2 users, load averages: 8.99 6.40 5.77
+work flowchart 166 / 173 {'same': 166, 'owner or text': 6, 'accept': 1}
+work sequence 66 / 68 {'same': 66, 'accept': 1, 'owner or text': 1}
+work class 64 / 67 {'same': 64, 'owner or text': 3}
+work state 50 / 51 {'same': 50, 'owner or text': 1}
+work er 50 / 53 {'same': 50, 'owner or text': 3}
+work gantt 36 / 43 {'same': 36, 'text': 5, 'accept': 1, 'unverified': 1}
+work pie 29 / 33 {'same': 29, 'values': 2, 'accept': 1, 'text': 1}
+work git 65 / 67 {'same': 65, 'owner or text': 1, 'edges': 1}
+work mindmap 42 / 45 {'same': 42, 'edges': 1, 'owner or text': 2}
+work timeline 37 / 44 {'same': 37, 'text': 6, 'values': 1}
+work quadrant 29 / 33 {'same': 29, 'values': 3, 'text': 1}
+work xy 36 / 39 {'same': 36, 'text': 3}
+work c4 0 / 1 {'accept': 1}
+work info 0 / 1 {'accept': 1}
+work invalid 1 / 1 {'same': 1}
+work journey 0 / 1 {'accept': 1}
+work {'drawings': 713, 'node overlaps': 0, 'label overlaps': 0, 'outside': 0, 'text outside node': 0, 'label on node': 0, 'Pele rectangles': 1096, 'Pele overlaps': 0, 'checked ends': 3220, 'off border': 0, 'Pele drawings checked': 330, 'Pele outside': 0}
+without line joining {'flowchart': 147, 'sequence': 56, 'class': 58, 'state': 38, 'er': 49, 'gantt': 34, 'pie': 29, 'git': 63, 'mindmap': 31, 'timeline': 30, 'quadrant': 29, 'xy': 36, 'invalid': 1}
+real flowchart 5 / 5 {'same': 5}
+real sequence 5 / 5 {'same': 5}
+real class 3 / 5 {'same': 3, 'edges': 1, 'owner or text': 1}
+real state 4 / 5 {'same': 4, 'owner or text': 1}
+real er 5 / 5 {'same': 5}
+real gantt 2 / 5 {'same': 2, 'text': 2, 'unverified': 1}
+real pie 5 / 5 {'same': 5}
+real git 5 / 5 {'same': 5}
+real mindmap 4 / 5 {'same': 4, 'owner or text': 1}
+real timeline 5 / 5 {'same': 5}
+real quadrant 5 / 5 {'same': 5}
+real xy 3 / 5 {'text': 2, 'same': 3}
+real {'drawings': 58, 'node overlaps': 0, 'label overlaps': 0, 'outside': 0, 'text outside node': 0, 'label on node': 0, 'checked ends': 580, 'off border': 0, 'Pele rectangles': 186, 'Pele overlaps': 0, 'Pele drawings checked': 25, 'Pele outside': 0}

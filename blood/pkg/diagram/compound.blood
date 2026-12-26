@@ -1,0 +1,194 @@
+namespace diagram
+
+struct Placement {
+    rects: Vec<mermaid.Rect> = []
+    parent: Vec<u64> = []
+    children: Vec<Vec<u64>> = []
+    local: Vec<Vec<Arc>> = []
+    tracks: Vec<Track> = []
+    ranks: Vec<u32> = []
+    budget: u64 = 14000
+}
+
+fn end_id(e: mermaid.FlowEdge,first: bool,n: u64) -> u64 {
+    if first {
+        if e.from_subgraph is .Some(id) { return n+id.index() }
+        return e.from.index()
+    }
+    if e.to_subgraph is .Some(id) { return n+id.index() }
+    e.to.index()
+}
+
+fn ancestry(parent: Vec<u64>,id: u64) -> Vec<u64> {
+    let chain: Vec<u64> = []
+    let i = id
+    while i<parent.len() && chain.len()<=12 { chain.push(i)
+        i = parent[i] }
+    chain.push(parent.len())
+    chain
+}
+
+fn partition(mut b: Placement,g: Graph) {
+    let n = g.nodes.len()
+    let root = n+g.groups.len()
+    b.children = Vec.filled(root+1,[])
+    b.local = Vec.filled(root+1,[])
+    b.ranks = Vec.filled(root,0u32)
+    for node in g.nodes {
+        b.parent.push(if node.subgraph is .Some(id) { n+id.index() } else { root })
+    }
+    for sub in g.groups {
+        b.parent.push(if sub.parent is .Some(id) { n+id.index() } else { root })
+    }
+    let slots: Vec<u64> = []
+    for i in 0..root {
+        let container = b.parent[i]
+        slots.push(b.children[container].len())
+        b.children[container].push(i)
+    }
+    for e in g.edges {
+        let u = end_id(e,true,n)
+        let v = end_id(e,false,n)
+        let x = ancestry(b.parent,u)
+        let y = ancestry(b.parent,v)
+        let i = x.len()-1
+        let j = y.len()-1
+        while i>1 && j>1 && x[i-1]==y[j-1] { i-=1
+            j-=1 }
+        let container = x[i]
+        b.tracks[e.id.index()].container = container
+        b.local[container].push(Arc { id:e.id.index(),from:slots[x[i-1]],to:slots[y[j-1]],length:std.num.clamp(e.minlen.to_u64(),1,8) })
+    }
+}
+
+fn at_center(r: mermaid.Rect,p: mermaid.Pt) -> mermaid.Rect {
+    mermaid.Rect.new(p.x-r.w/2.0,p.y-r.h/2.0,r.w,r.h)
+}
+
+fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool {
+    let n = g.nodes.len()
+    let root = n+g.groups.len()
+    let inner = id!=root
+    let dir = if inner { g.groups[id-n].dir ?? g.dir } else { g.dir }
+    let h = dir==.Left || dir==.Right
+    let plane = Plane { horizontal:h,flipped:dir==.Left || dir==.Up }
+    for child in b.children[id] { plane.nodes.push(vertex_size(b.rects[child],h)) }
+    plane.edges = std.mem.take(mut b.local[id])
+    if !split_edges(mut plane,b.tracks,mut b.budget) { return false }
+    let space: f32 = if g.table { 42.0 } else if g.state { 21.0 } else { 28.0 }
+    let size = arrange(mut plane,std.num.max(28.0,st.node_spacing),std.num.max(space,st.rank_spacing/2.0))
+    let anonymous = inner && (g.groups[id-n].key.starts_with("note-group-") || g.groups[id-n].key.starts_with("divider-id-"))
+    let pad: f32 = if anonymous { 3.0 } else if inner { 18.0 } else { st.padding }
+    let title = b.rects[id]
+    let dx = pad+std.num.max(0.0,(title.w-size.x)/2.0)
+    let dy = pad+title.h
+    for i in 0..b.children[id].len() {
+        let target = b.children[id][i]
+        let v = plane.nodes[i]
+        let p = point(h,v.y,v.x)
+        b.rects[target] = at_center(b.rects[target],mermaid.Pt.new(p.x+dx,p.y+dy))
+        b.ranks[target] = (v.rank/2).to_u32()
+    }
+    let bands: Vec<f32> = Vec.filled(plane.layers.len(),0.0f32)
+    for node in plane.nodes {
+        let half = std.num.max(bands[node.rank],node.along/2.0)
+        bands[node.rank] = half
+    }
+    let outer = along(size,!h)
+    let main = along(size,h)
+    let margin: f32 = 0.0
+    for e in plane.edges {
+        let t = b.tracks[e.id]
+        let text = t.label
+        let mid = if e.middle.is_empty() { 0 } else { ((e.middle.len()+1)/4)*2 }
+        let points: Vec<mermaid.Pt> = []
+        let center = mermaid.Pt {}
+        let clear: Vec<f32> = []
+        if e.reverse {
+            let a = plane.nodes[e.from]
+            let z = plane.nodes[e.to]
+            let label_cross = if h { text.h } else { text.w }
+            let label_along = if h { text.w } else { text.h }
+            let lane = outer+if g.state { 18.0+label_cross/2.0 } else { 30.0+label_cross/2.0 }
+            outer = lane+label_cross/2.0
+            let u = a.y
+            let v = z.y
+            if e.from==e.to {
+                let gap = std.num.max(24.0,label_along/2.0+12.0)
+                u-=gap
+                v+=gap
+                margin = std.num.max(margin,gap)
+            }
+            points.push(point(h,u,lane))
+            points.push(point(h,v,lane))
+            center = point(h,(u+v)/2.0,lane)
+        } else {
+            for i in 0..e.middle.len() {
+                let v = plane.nodes[e.middle[i]]
+                let p = point(h,v.y,v.x)
+                if i==mid { center = p }
+                points.push(p)
+                clear.push(bands[v.rank])
+            }
+        }
+        b.tracks[e.id].points = move points
+        b.tracks[e.id].clearance = move clear
+        b.tracks[e.id].horizontal = h
+        b.tracks[e.id].reverse = e.reverse
+        b.tracks[e.id].looped = e.from==e.to
+        b.tracks[e.id].label = at_center(text,center)
+    }
+    let shift = point(h,margin,0.0)
+    // Balance a note group on its state, so alternating left and right
+    // annotations do not push an otherwise straight transition sideways.
+    let extra: f32 = 0.0
+    if inner && g.groups[id-n].key.starts_with("note-group-") {
+        for child in b.children[id] {
+            if child>=n || g.nodes[child].key.contains("----note-") { continue }
+            let delta = size.x+2.0*dx-2.0*b.rects[child].center().x
+            extra = std.f32.abs(delta)
+            shift.x+=std.num.max(0.0,delta)
+            break
+        }
+    }
+    for child in b.children[id] {
+        b.rects[child].x+=shift.x
+        b.rects[child].y+=shift.y
+    }
+    for e in plane.edges {
+        let track = std.mem.replace(mut b.tracks[e.id],Track {})
+        for p in mut track.points { p.x+=dx+shift.x
+            p.y+=dy+shift.y }
+        track.label.x+=dx+shift.x
+        track.label.y+=dy+shift.y
+        b.tracks[e.id] = move track
+    }
+    let bounds = point(h,main+2.0*margin,outer)
+    b.rects[id] = mermaid.Rect.new(0.0,0.0,bounds.x+2.0*dx+extra,bounds.y+dy+pad)
+    true
+}
+
+fn place(mut b: Placement,g: Graph,st: mermaid.Style) -> bool {
+    partition(mut b,g)
+    let n = g.nodes.len()
+    let root = n+g.groups.len()
+    for k in 0..g.groups.len() {
+        if !container_layout(mut b,root-1-k,g,st) { return false }
+    }
+    if !container_layout(mut b,root,g,st) { return false }
+    for i in n..root {
+        let r = b.rects[i]
+        for child in b.children[i] {
+            b.rects[child].x+=r.x
+            b.rects[child].y+=r.y
+        }
+    }
+    for t in mut b.tracks {
+        let r = b.rects[t.container]
+        for p in mut t.points { p.x+=r.x
+            p.y+=r.y }
+        t.label.x+=r.x
+        t.label.y+=r.y
+    }
+    true
+}

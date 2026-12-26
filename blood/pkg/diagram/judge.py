@@ -14,17 +14,25 @@ def connections(m):
     t=m['type']
     if t=='flowchart': return [(e['start'],e['end'],norm(e.get('text'))) for e in m['edges']]
     if t=='sequence': return [(e['from'],e['to'],norm(e.get('message'))) for e in m['messages'] if e.get('from') and e.get('to') and e['type']!=2]
-    if t=='class': return [(e['id1'],e['id2'],norm(e.get('title'))) for e in m['relations']]
+    if t=='class': return [(e['id1'],e['id2'],norm(e.get('title'))) for e in m['relations']]+[(key,note['class'],'') for key,note in m['notes'].items() if note.get('class')]
     if t=='state': return [(e['start'],e['end'],norm(e.get('label'))) for e in m['graph']['edges']]
     if t=='er':
         ids={v['id']:k for k,v in m['entities'].items()}
-        return [(ids[e['entityA']],ids[e['entityB']],norm(e.get('roleA'))) for e in m['relationships']]
+        return [(ids.get(e['entityA'],e['entityA']),ids.get(e['entityB'],e['entityB']),norm(e.get('roleA'))) for e in m['relationships']]
     if t=='gitGraph': return [(parent,k,'') for k,c in m['commits'].items() for parent in c['parents']]
     if t=='mindmap': return [('n'+str(v['id']),'n'+str(c['id']),'') for v in m['nodes'] for c in v['children']]
     return []
 def day(s):
     return (datetime.date.fromisoformat(s)-datetime.date(1970,1,1)).days
 def tasks(m):
+    def timestamp(s):
+        if re.fullmatch(r'\d{1,2}:\d{2}(:\d{2})?',s):
+            parts=list(map(int,s.split(':')))+[0]
+            return (parts[0]*3600+parts[1]*60+parts[2])/86400
+        if m['dateFormat'].strip()=='YYYY':return day(s+'-01-01')
+        if m['dateFormat'].strip()=='X':return int(s)/86400
+        if m['dateFormat'].strip()=='x':return int(s)/86400000
+        return day(s)
     def excluded(day):
         date=datetime.date(1970,1,1)+datetime.timedelta(days=day)
         weekday=date.strftime('%A').lower()
@@ -42,19 +50,19 @@ def tasks(m):
         start=(raw.get('start') or '').strip()
         end=raw['end'].strip()
         if start.startswith('after '): start=max(ends[k] for k in start.split()[1:])
-        else: start=day(start) if start else prev
+        else: start=timestamp(start) if start else prev
         starts[task['id']]=start
-        if re.fullmatch(r'[0-9.]+[dhwm]',end):
-            prev=start+float(end[:-1])*dict(d=1,h=1/24,w=7,m=1/1440)[end[-1]]
-            cursor=int(start)
+        if re.fullmatch(r'[0-9.]+[dhwms]',end):
+            prev=start+float(end[:-1])*dict(d=1,h=1/24,w=7,m=1/1440,s=1/86400)[end[-1]]
+            cursor=start+1
             if m['excludes']:
-                while cursor<prev:
+                while cursor<=prev:
                     if cursor-start>50000:raise ValueError('range')
-                    if excluded(cursor):prev+=1
+                    if excluded(math.floor(cursor)):prev+=1
                     cursor+=1
         elif end.startswith('until '):prev=min(starts[key] for key in end.split()[1:])
         elif end=='0': prev=start
-        else: prev=day(end)+int(m['inclusiveEndDates'])
+        else: prev=timestamp(end)+int(m['inclusiveEndDates'])
         ends[task['id']]=prev
         yield (norm(task['task']),[start,prev])
 def values(m,items):
@@ -86,7 +94,11 @@ def compare(m,n,p,join=True):
         old=collections.Counter(norm(owners.visible(t,True)) for el in svg.iter() if 'pele-branch' in el.get('class','').split() for t in el.iter('{http://www.w3.org/2000/svg}text'))
         return 'same' if groups==old else 'branch'
     if m['type']=='gantt':
-        tasks_in_order=[norm(i['text']) for i in n['items'] if i['role']=='task']
+        tasks_in_order=[norm(i['text']) for i in n['items'] if i['role']=='task' and 'vert,' not in i['target']]
+        verts=[]
+        for entry,original in zip((i for i in n['items'] if i['role']=='task'),m['tasks']):
+            if 'vert,' in entry['target']:verts.append((entry['id'] or original['id'],norm(entry['text'])))
+        if sorted(verts)!=sorted((el.get('data-id'),norm(owners.visible(el,join))) for el in svg.iter() if el.get('class')=='pele-vert-label'):return 'marker'
         drawn=[norm(' '.join(owners.visible(t,join) for t in el.iter('{http://www.w3.org/2000/svg}text'))) for el in svg.iter() if 'pele-task' in el.get('class','').split()]
         if tasks_in_order!=drawn:return 'task'
     old={norm(owners.visible(t,join)) for t in svg.iter('{http://www.w3.org/2000/svg}text') if norm(owners.visible(t,join))}

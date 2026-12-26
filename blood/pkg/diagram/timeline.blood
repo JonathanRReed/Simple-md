@@ -42,6 +42,16 @@ fn timeline<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
     }
     if periods.is_empty() { problem(mut d,a.header,"expected a time period")
         return }
+    let k: u64 = 0
+    while k<periods.len() {
+        let section = periods[k].section
+        let begin = k
+        let available: f32 = 0.0
+        while k<periods.len() && periods[k].section==section { available+=periods[k].width
+            k+=1 }
+        let need = seq_width(sections[section],m,size)+32.0
+        if need>available { periods[begin].width+=need-available }
+    }
     let x: f32 = 14.0
     let y: f32 = if sections.len()>1 { 90.0 } else { 46.0 }
     let start = x

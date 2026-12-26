@@ -46,7 +46,8 @@ struct Row {
 
 struct Source {
     rows: Vec<Row> = []
-    words: Map<str,Range> = Map.new()
+    sites: Map<str,Range> = Map.new()
+    members: Map<str,Range> = Map.new()
     node_labels: Map<str,Range> = Map.new()
     edge_labels: Vec<Range> = []
     label_bytes: u64 = 0
@@ -74,19 +75,12 @@ fn before(s: str, sep: str) -> str {
 
 fn part(s: str) -> str { before(s.replace("\t"," "), " ") }
 
-fn index_words(mut a: Source, text: str, at: Range) {
-    let start: u64 = 0
-    for i in 0..=text.len() {
-        if i < text.len() {
-            let c = text.byte(i)
-            if c >= 128 || c == 95 || (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122) { continue }
-        }
-        if i > start {
-            let word = text[start..i].clone()
-            if !a.words.contains(word) { a.words.insert(move word,at) }
-        }
-        start = i+1
-    }
+fn statement_range(row: Row) -> Range {
+    Range { start:row.at.start+row.indent,end:row.at.start+row.indent+row.text.len(),line:row.at.line }
+}
+
+fn token_range(row: Range,start: u64,end: u64) -> Range {
+    Range { start:std.num.min(row.start+start,row.end),end:std.num.min(row.start+end,row.end),line:row.line }
 }
 
 fn tokenize(src: str, mut d: Drawing) -> Source {
@@ -135,20 +129,6 @@ fn tokenize(src: str, mut d: Drawing) -> Source {
         let row = Row { at, text: t.clone(), indent: raw.find(t) ?? 0 }
         if t.starts_with("linkStyle ") { a.styles.push(move row)
             continue }
-        if d.kind=="flowchart" || d.kind=="graph" {
-            a.rows.push(move row)
-            if a.rows.len()>4096 { problem(mut d,at.line,"statement limit exceeded")
-                break }
-            continue
-        }
-        if t.contains("--") || t.contains("->") || t.contains("==") || t.contains("-.") || t.contains("..") || t.contains("~~") || t.contains("-x") || t.contains("-)") {
-            a.edges.push(at)
-        }
-        if at.line!=a.header {
-            index_words(mut a,t,at)
-            let id = before(before(before(before(part(t),"["),"("),"{"),":")
-            if !id.is_empty() && !a.words.contains(id) { a.words.insert(id.clone(),at) }
-        }
         a.rows.push(move row)
         if a.rows.len()>4096 { problem(mut d,at.line,"expected at most 4096 statements")
             break }
@@ -158,51 +138,12 @@ fn tokenize(src: str, mut d: Drawing) -> Source {
 }
 
 fn location(a: Source, key: str) -> Range {
-    a.words.get(key) ?? (a.words.get(part(key)) ?? a.rows[0].at)
+    a.sites.get(key) ?? a.rows[0].at
 }
 
 fn edge_at(a: Source, i: u64) -> Range {
     if a.edges.is_empty() { return a.rows[0].at }
     a.edges[std.num.min(i,a.edges.len()-1)]
-}
-
-fn normalize(src: str) -> str {
-    let s = src.replace("\"`","\"").replace("`\"","\"").replace("**","")
-    if s.contains("\"*") { s = s.replace("\"*","\"").replace("*\"","\"") }
-    if !s.contains("@{") { return s }
-    let out = ""
-    for line in s.split("\n") {
-        let spec = after(line,"@{")
-        if !spec.contains("shape:") || !spec.contains("}") { out.push(line) }
-        else {
-            let prefix = before(line,"@{")
-            let props = before(spec,"}")
-            let shape = before(after(props,"shape:"),",")
-            let name = unquote(before(after(props,"label:"),","))
-            let label = if name.is_empty() { prefix.trim() } else { name.clone() }
-            let brackets = match shape {
-                "circle" | "sm-circ" | "start" => ("((","))")
-                "dbl-circ" | "stop" | "fr-circ" => ("(((",")))")
-                "diam" | "diamond" | "decision" => ("{","}")
-                "hex" | "hexagon" | "prepare" => ("{{","}}")
-                "rounded" | "event" => ("(",")")
-                "stadium" | "terminal" => ("([","])")
-                "cyl" | "cylinder" | "database" | "db" => ("[(",")]")
-                "subproc" | "subroutine" | "fr-rect" => ("[[","]]")
-                "trap-b" | "trapezoid" => ("[/","\\]")
-                "trap-t" => ("[\\","/]")
-                "lean-r" => ("[/","/]")
-                "lean-l" => ("[\\","\\]")
-                "odd" => (">","]")
-                _ => ("[","]")
-            }
-            let (left,right) = brackets
-            out.push("$prefix$left\"$label\"$right")
-            out.push(after(spec,"}"))
-        }
-        out.push("\n")
-    }
-    out
 }
 
 fn links(mut s: mermaid.Scene, a: Source) {

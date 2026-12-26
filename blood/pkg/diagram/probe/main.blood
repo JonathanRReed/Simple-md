@@ -10,6 +10,7 @@ struct Report {
     boxes: Vec<Vec<f32>> = []
     nodes: Vec<Vec<f32>> = []
     shapes: Vec<str> = []
+    clusters: Vec<str> = []
     ends: Vec<Vec<f32>> = []
     outside: u64 = 0
 }
@@ -21,6 +22,7 @@ fn outside(p: mermaid.Pt,s: mermaid.Scene) -> bool {
 fn report(d: diagram.Drawing) -> str {
     let s = d.scene
     let r = Report { kind:d.kind.clone(),error:d.error.clone(),items:d.items.clone(),size:[s.width,s.height] }
+    for group in s.subgraphs { r.clusters.push(group.key.clone()) }
     for n in s.nodes {
         r.nodes.push([n.rect.x,n.rect.y,n.rect.w,n.rect.h])
         r.shapes.push("${n.shape}")

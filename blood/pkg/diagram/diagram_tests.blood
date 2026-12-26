@@ -110,7 +110,7 @@ test "diagram.branch routing" {
     assert(curves>=4)
     for e in d.scene.edges {
         let r = e.label_rect ?? mermaid.Rect {}
-        assert(r.w>0.0 && r.right()+12.0<e.waypoints[1].x)
+        assert(r.w>0.0 && r.right()+12.0<e.waypoints[e.waypoints.len()-1].x)
     }
 }
 
@@ -143,4 +143,85 @@ test "diagram.empty pie" {
     let d = example("pie title Counts\n\"A\" : 0\n\"B\" : 0")
     assert(d.error.is_empty() && d.items.len()==2 && d.scene.tris.is_empty())
     assert(d.scene.labels.len()==3)
+}
+
+test "diagram.layered" {
+    let d = example("flowchart TD\nCustomer --> Order\nOrder --> Item\nCart --> Item\nItem -->|back| Order")
+    let s = d.scene
+    assert(d.error.is_empty())
+    assert(s.nodes[3].rank==s.nodes[1].rank && s.nodes[1].rank==1)
+    assert(s.edges[3].reversed)
+    for a in s.nodes {
+        for b in s.nodes {
+            if a.id!=b.id { assert(!a.rect.overlaps(b.rect,0.0)) }
+        }
+    }
+    let chain = example("flowchart TD\nA --> BB --> CCC --> D")
+    for n in chain.scene.nodes { assert(std.f32.abs(n.rect.center().x-chain.scene.nodes[0].rect.center().x)<0.01) }
+}
+
+test "diagram.long label rank and clusters" {
+    let d = example("graph TD\nA --> B --> C\nA -->|shortcut| C")
+    let .Some(r) = d.scene.edges[2].label_rect else { assert(false)
+        return }
+    for n in d.scene.nodes { assert(!r.overlaps(n.rect,0.0)) }
+    let sub = example("flowchart LR\nsubgraph Team\ndirection TB\nX --> Y\nend\nTeam --> Z")
+    assert(sub.scene.nodes[0].rect.y<sub.scene.nodes[1].rect.y)
+    assert(sub.scene.subgraphs[0].rect.contains_rect(sub.scene.nodes[0].rect,0.01))
+}
+
+test "diagram.own state and relation ranges" {
+    let s = "stateDiagram-v2\nstate Active {\n[*] --> On\n--\n[*] --> Busy\n}\nActive --> Done : ok\nnote left of Done : Read"
+    let d = example(s)
+    assert(d.error.is_empty() && d.scene.nodes[0].key=="divider-id-1_start")
+    assert(d.scene.nodes[3].rect.x>d.scene.nodes[1].rect.x)
+    let note = d.scene.nodes[d.scene.nodes.len()-1]
+    let host = d.scene.nodes[d.scene.nodes.len()-2]
+    assert(note.rect.right()<host.rect.x && note.rect.center().y==host.rect.center().y)
+    let diagram = example("classDiagram\nclass Foo {\n+int value\n}\nFoo --> Bar : writes")
+    assert(diagram.labels[1].line==3 && diagram.labels[diagram.labels.len()-1].line==5)
+}
+
+test "diagram.sequence number baseline and creation" {
+    let d = example("sequenceDiagram\nautonumber\nparticipant A\ncreate participant B\nA->>B: Hello")
+    let badge = d.scene.labels[1]
+    assert(badge.text=="1")
+    let y = badge.y+badge.h/2.0
+    let b = d.scene.labels[4]
+    assert(b.text=="B" && std.f32.abs(b.y+b.h/2.0-y)<0.1)
+}
+
+test "diagram.decimal ticks and calendar" {
+    let values = ticks(0.0,198.2,increment(198.2,7))
+    assert(values.len()==10 && values[9]==180.0)
+    let fraction = ticks(0.1,0.9,increment(0.8,7))
+    assert(fraction[2]==0.3)
+    let d = example("gantt\n dateFormat HH:mm\n axisFormat %H:%M\n Read :a, 12:00, 5m\n Save :vert, v, 12:02, 0")
+    assert(d.error.is_empty() && d.items.len()==2)
+}
+
+test "diagram.ordered branches and invalid Gantt fields" {
+    let h = example("gitGraph\ncommit\nbranch late order: 4\ncommit\ncheckout main\nbranch early order: 1\ncommit")
+    assert(h.error.is_empty() && h.scene.nodes[2].rect.y<h.scene.nodes[1].rect.y)
+    assert(example("gantt\nA :unknown, a, 2024-01-01, 1d").line==2)
+}
+
+test "diagram.excluded finish" {
+    let d = example("gantt\nexcludes weekends\nFriday :a, 2024-01-05, 1d\nNext :after a, 1d")
+    assert(d.error.is_empty() && d.items[1].values[0]==(date("2024-01-08") ?? 0.0))
+}
+
+test "diagram.loop and parallel" {
+    let d = example("flowchart LR\nA -->|one| B\nA -->|two| B\nB -->|again| B")
+    assert(d.error.is_empty() && d.scene.edges.len()==3)
+    let a = d.scene.edges[0].label_rect ?? mermaid.Rect {}
+    let b = d.scene.edges[1].label_rect ?? mermaid.Rect {}
+    assert(!a.overlaps(b,0.0) && d.scene.edges[2].self_loop)
+}
+
+test "diagram.gantt fit and coincident markers" {
+    let d = render("gantt\nReview :a, 2024-01-01, 44d\nChecking :b, 2024-01-01, 4d\nGate A :vert, gate1, 2024-01-05, 0d\nGate B :vert, gate2, 2024-01-05, 0d",mermaid.Style.light(),mermaid.HeadlessMeasure {})
+    assert(d.error.is_empty())
+    let n = d.scene.labels.len()
+    assert(d.scene.labels[n-2].y+d.scene.labels[n-2].h<=d.scene.labels[n-1].y)
 }

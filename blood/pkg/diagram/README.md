@@ -1,11 +1,28 @@
 # Native diagrams
 
-Follow the Mermaid grammar and drawing conventions used by Pele 1.8.0.
-See [NOTICES](NOTICES) for its MIT license. Use Blood 0.0.23 for the
-drawing commands, text measurement interface and the existing layered graph
-engine. Flowchart and sequence parsing, adjacent flowchart routes, sequence
-layout and the seven chart and tree layouts live here. The state parser and
-graph placement still depend on Blood. The port remains incomplete.
+This package parses and lays out twelve Mermaid families in Blood 0.0.23.
+It uses Pele 1.8.0 as the reference. See [NOTICES](NOTICES) for the license.
+Blood's mermaid package supplies the scene types, text measurement interface,
+palette and headless SVG exporter. No parser or layout call goes to that package.
+
+## Graph placement
+
+Flowcharts, classes, states and ER diagrams use the same graph engine.
+[Compound layout](compound.blood) assigns each edge to the smallest container
+covering its endpoints. It sizes nested containers before their parents.
+Each container respects its direction. The outer pass converts local boxes
+and paths into page coordinates.
+
+[Rank assignment](layered.blood) uses iterative depth-first cycle breaking,
+longest paths and a reverse pass that moves sources closer to their neighbors.
+Odd ranks reserve space for labels. Long routes also occupy slots through
+intermediate node ranks. Four median and adjacent-swap passes reorder the ranks.
+Six alternating passes align vertices to neighbor medians and pool overlapping
+blocks. This is a local compaction heuristic inspired by [Brandes and Köpf](https://d-nb.info/1104942232/34)
+and the [directed graph drawing paper](https://emden.github.io/_pages/Documentation/TSE93.pdf).
+It does not implement the full four-way Brandes and Köpf procedure.
+[Routing](routes.blood) draws quadratic bends between ranks, moves return
+edges to outside lanes and leaves a gap for measured edge text.
 
 ## Calling the package
 
@@ -27,16 +44,18 @@ the installed copy of Pele in a separate process.
 statements. `labels[i]` gives the source range for `scene.labels[i].text`.
 Offsets count UTF-8 bytes and exclude the end. Lines start at one. Flowchart
 tokens retain source offsets, including those for chained arrows and their
-labels. Sequences and charts keep statement ranges. Class, ER and state still
-rely in part on a word index and edge order. Those ranges can be wrong for
-repeated identifiers, groups, wrapped text and implicit or generated labels.
+labels. Sequences and charts keep statement ranges. Class, ER and state
+record declaration and relation sites during parsing. The old word index
+is gone. Some ranges still identify a whole statement. Repeated members
+with identical text can share a site, and generated runs can use the header.
 `title` and `description` carry accessibility metadata. On error, inspect
 `line` and `error`. A syntax error can leave a prefix drawing. Keep the last
 good scene in the caller if an edit leaves no usable prefix.
 
 The input cap is 262144 bytes, 8192 lines, 16384 bytes per line and 4096
-nonempty statement rows. Graphs allow 600 nodes and 1500 edges. Blood also
-bounds nested graphs, label sizes and dummy nodes. XY allows 1500 values.
+nonempty statement rows. Graphs allow 600 nodes and 1500 edges. The layout allows
+14000 intermediate slots, eight levels of authored nesting and 4096 bytes
+per node label. XY allows 1500 values.
 Quadrant charts allow 600 points and Gantt allows 600 rows. The quadrant
 placement search is quadratic within its cap. The timing tests cover chains,
 which do not establish complexity for dense or adversarial graphs.
@@ -46,9 +65,10 @@ which do not establish complexity for dense or adversarial graphs.
 The tests cover the twelve diagram families in [RESULT.md](RESULT.md).
 The package does not meet the replacement criteria. Remaining work includes
 the full set of extended shape outlines, compound styles, inline font changes,
-group and cycle routing, actor glyphs and arrow variants, nested namespaces,
-class notes and calendars beyond ISO dates. Gantt supports durations, exclusions,
-inclusions, dependency dates, milestones and day or week ticks. Its calendar
+routing across container boundaries, some arrow variants, nested namespaces
+and calendar conventions. Gantt handles ISO dates, years, clock times,
+durations, exclusions, inclusions, dependency dates, milestones and vertical
+markers. Its calendar
 loop has a 50000-day work budget. Some point and relation label searches scan
 earlier labels and have quadratic worst cases within the caps. The page adapter
 and accessibility tree are outside this package.
@@ -59,10 +79,14 @@ Run in this directory with Blood 0.0.23 and the shared old app installed.
 The two sources.py commands download the frozen upstream split from
 raw.githubusercontent.com. Run the held command only for final scoring.
 The downloaded sources, executables and temporary outputs stay in `.run`.
+Use a fresh directory for a new split. [Repository sources](repositories.tsv)
+give the group, diagram type, repository, license, pinned URL, zero-based
+fence number and SHA-256 of the extracted bytes. [The extractor](external.py)
+verifies the digest and does not execute downloaded content.
 
 ```sh
 python3 sources.py work
-python3 cases.py work
+python3 cases.py work real
 ../../bloodw check
 ../../bloodw lint
 ../../bloodw test -k 'diagram.'

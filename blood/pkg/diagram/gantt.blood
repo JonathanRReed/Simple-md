@@ -15,6 +15,7 @@ fn date(s: str) -> Option<f64> {
 
 fn finish(s: str,start: f64) -> Option<f64> {
     if date(s) is .Some(v) { return .Some(v) }
+    if s.ends_with("s") { if number(s[0..s.len()-1]) is .Some(v) { return .Some(start+v/86400.0) } }
     if s=="0" { return .Some(start) }
     if s.is_empty() || (!s.ends_with("d") && !s.ends_with("w") && !s.ends_with("h") && !s.ends_with("m")) { return .None }
     let .Some(n) = number(s[0..s.len()-1]) else { return .None }
@@ -23,14 +24,14 @@ fn finish(s: str,start: f64) -> Option<f64> {
 }
 
 fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
-    let cal = calendar(a)
+    let cal = calendar(a,d)
     let starts: Map<str,f64> = Map.new()
     let rows: u64 = 0
     for r in a.rows {
         let fields = after(r.text,":").split(",")
         if fields.len()>=3 {
             let k = fields.len()-2
-            if date(fields[k]) is .Some(v) { starts.insert(fields[k-1].trim(),v) }
+            if moment(cal,fields[k]) is .Some(v) { starts.insert(fields[k-1].trim(),v) }
         }
     }
     let ends: Map<str,f64> = Map.new()
@@ -38,17 +39,18 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
     let hi: f64 = -1e20
     let prev: f64 = 0.0
     let gutter: f32 = 64.0
+    let visible: Vec<f64> = []
     let tasks: Vec<Item> = []
     for r in a.rows {
         let t = r.text
         if t.starts_with("section ") {
             gutter = std.num.max(gutter,seq_width(after(t," "),m,st.font_pt)+34.0)
-            tasks.push(Item { role:"section",at:r.at,text:after(t," ") })
+            tasks.push(Item { role:"section",at:r.at,text:after(t," ").replace("</br>","") })
             continue }
         if !t.contains(":") || t.starts_with("title") || t.starts_with("todayMarker") || t.starts_with("axisFormat") || t.starts_with("dateFormat") { continue }
-        let fields = after(t,":").split(",").filter { f => match f.trim() { "crit" | "active" | "done" | "milestone" => false, _ => true } }
+        let fields = after(t,":").split(",").filter { f => match f.trim() { "crit" | "active" | "done" | "milestone" | "vert" => false, _ => true } }
         let n = fields.len()
-        if n==0 { problem(mut d,r.at.line,"expected a duration")
+        if n==0 || n>3 { problem(mut d,r.at.line,"expected a duration")
             break }
         let start = prev
         let id = ""
@@ -62,32 +64,45 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
                         return }
                     start = std.num.max(start,end)
                 }
-            } else if date(token) is .Some(day) { start = day }
+            } else if moment(cal,token) is .Some(day) { start = day }
             else { id = token.clone() }
             if n>=3 { id = fields[n-3].trim() }
         }
         let .Some(end) = schedule(mut cal,fields[n-1].trim(),start,starts) else { problem(mut d,r.at.line,"expected YYYY-MM-DD or duration")
             break }
-        if end<start { problem(mut d,r.at.line,"expected end after start")
+        if start< -719162.0 || end>2932896.0 || end<start { problem(mut d,r.at.line,"expected end after start")
             break }
         starts.insert(id.clone(),start)
         ends.insert(id.clone(),end)
         lo = std.num.min(lo,start)
         hi = std.num.max(hi,end)
         prev = end
-        let text = before(t,":")
-        rows+=1
+        let text = before(t,":").replace("</br>"," ")
+        if !after(t,":").contains("vert,") { rows+=1 }
+        visible.push(cal.visible_end ?? end)
         tasks.push(Item { role:"task",at:r.at,text:move text,id:move id,target:after(t,":"),values:[start,end] })
         if tasks.len()>600 { problem(mut d,r.at.line,"expected at most 600 rows")
             return }
     }
     if hi<lo { problem(mut d,a.header,"expected a task")
         return }
-    let interval: i64 = if cal.every>0 { cal.every } else if hi-lo<10.0 { 1 } else if hi-lo<22.0 { 2 } else if hi-lo<62.0 { 7 } else { ((hi-lo)/7.0).to_i64()+1 }
-    let count = ((hi-lo)/interval.to_f64()).to_u64()
-    if count>512 { problem(mut d,a.header,"calendar tick limit exceeded")
-        return }
-    let span = std.num.max(760.0,count.to_f32()*(seq_width(stamp(cal.pattern,lo.to_i64()),m,st.font_pt)+14.0))
+    let spacing = calendar_step(cal,hi-lo)
+    let ticks = ((hi-lo)/spacing).to_f32()
+    let tick_width = seq_width(display_date(cal,lo),m,st.font_pt)+10.0
+    let span = if ticks<=9.0 { std.num.max(820.0,ticks*tick_width) } else { 820.0 }
+    // A small increase in plot width can keep a short task name on its
+    // bar. Bound it so a tiny milestone cannot stretch the whole chart.
+    let limit = span*1.16
+    let pos: u64 = 0
+    for task in tasks {
+        if task.role!="task" { continue }
+        let length = visible[pos]-task.values[0]
+        pos+=1
+        if length<=0.0 || task.target.contains("milestone") || task.target.contains("vert,") { continue }
+        let width = seq_width(task.text,m,st.font_pt)+8.0
+        let needed = width.to_f64()*(hi-lo)/length
+        if needed<limit.to_f64() { span = std.num.max(span,needed.to_f32()+0.25) }
+    }
     let axis = Scale { lo,hi,origin:gutter,span }
     let bottom = 50.0+rows.to_f32()*40.0
     d.scene.width = gutter+span+80.0
@@ -100,7 +115,8 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
         if tasks[i].role!="section" { continue }
         let j = i+1
         while j<tasks.len() && tasks[j].role!="section" { j+=1 }
-        let h = (j-i-1).to_f32()*40.0
+        let h: f32 = 0.0
+        for k in i+1..j { if !tasks[k].target.contains("vert,") { h+=40.0 } }
         if h>0.0 {
             if section%2==0 { box(mut d,6.0,y,gutter+span+64.0,h,st.node_fill,0.0) }
             caption(mut d,m,tasks[i].at,tasks[i].text,gutter/2.0,y+h/2.0-st.font_pt*0.67,st.text,true)
@@ -108,36 +124,49 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
         y+=h
         section+=1
     }
-    let first = lo.to_i64()
-    if interval==7 { first+=(7-(first+719471)%7)%7 }
-    if interval==2 && cal.every==0 && first%2!=0 { first+=1 }
-    for i in 0..=count {
-        let day = first+interval*i.to_i64()
-        if day.to_f64()>hi { break }
-        let x = project(axis,day.to_f64())
-        box(mut d,x,50.0,1.0,bottom-44.0,st.surface_border,0.0)
-        caption(mut d,m,a.rows[0].at,stamp(cal.pattern,day),x,bottom+9.0,st.muted,false)
-    }
+    grid(mut d,cal,axis,bottom,a.rows[0].at,st,m)
     rule(mut d,gutter,bottom,gutter+span,bottom,st.node_border,false)
     y = 50.0
+    let task_index: u64 = 0
+    let marker_rows: Vec<f32> = []
     for task in tasks {
         if task.role=="task" {
             let x = project(axis,task.values[0])
-            let w = std.num.max(3.0,project(axis,task.values[1])-x)
+            let end = visible[task_index]
+            task_index+=1
+            if task.target.contains("vert,") {
+                rule(mut d,x,46.0,x,bottom+4.0,st.line,true)
+                let w = seq_width(task.text,m,st.font_pt)
+                let left = x-w/2.0
+                let row = for index in 0..marker_rows.len() {
+                    if left>=marker_rows[index]+8.0 { break index }
+                } else { marker_rows.len() }
+                if row==marker_rows.len() { marker_rows.push(x+w/2.0) }
+                else { marker_rows[row] = x+w/2.0 }
+                caption(mut d,m,task.at,task.text,x,bottom+36.0+row.to_f32()*(st.font_pt*1.35+6.0),st.text,false)
+                d.items.push(task.clone())
+                continue
+            }
+            let w = std.num.max(3.0,project(axis,end)-x)
             let crit = task.target.contains("crit")
             let done = task.target.contains("done")
             let active = task.target.contains("active")
             let milestone = task.target.contains("milestone")
-            let col = if done { st.node_border } else if crit { color.from_rgba_u32(0xbc494fff) } else if active { color.from_rgba_u32(0x278276ff) } else { series_color(0,dark) }
+            let border = if crit { color.from_rgba_u32(0xbb4348ff) } else if active { series_color(0,dark) } else if done { st.node_border } else { series_color(0,dark) }
+            let mix: f32 = if done { 0.16 } else if active { 0.4 } else { 0.83 }
+            let col = color.Rgba { r:st.surface.r*(1.0-mix)+border.r*mix,g:st.surface.g*(1.0-mix)+border.g*mix,b:st.surface.b*(1.0-mix)+border.b*mix,a:1.0 }
             if milestone {
                 let idx = d.scene.tris.len().to_u32()
                 for sign in [-1.0f32,1.0] {
                     d.scene.tris.push(mermaid.SceneTri { a:mermaid.Pt.new(x,y+10.0),b:mermaid.Pt.new(x+sign*10.0,y+20.0),c:mermaid.Pt.new(x,y+30.0) })
                 }
                 d.scene.fills.push(.Tris { from:idx,len:2,color:col,layer:0 })
-            } else { box(mut d,x,y+6.0,w,28.0,col,3.0) }
+            } else {
+                box(mut d,x,y+6.0,w,28.0,border,3.0)
+                box(mut d,x+1.0,y+7.0,w-2.0,26.0,col,2.0)
+            }
             let tw = seq_width(task.text,m,st.font_pt)
-            let inside = !milestone && tw+16.0<=w
+            let inside = !milestone && tw+8.0<=w
             let label = if inside { x+w/2.0 } else if x+w+tw+16.0<d.scene.width { x+w+12.0+tw/2.0 } else if x>gutter+tw+12.0 { x-tw/2.0-12.0 } else { x+w+12.0+tw/2.0 }
             caption(mut d,m,task.at,task.text,label,y+20.0-st.font_pt*0.675,if inside { ink(st.text,col) } else { st.text },false)
             y+=40.0

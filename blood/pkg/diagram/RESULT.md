@@ -1,81 +1,100 @@
 # Native diagram results
 
-Candidate `25c5596` matched Pele on 103 of 144 new held-out files and 492 of 572 working examples in the twelve requested types. Only state, pie, mind map, timeline and quadrant reached 90%. Overall agreement was 71.5%, below the 95% target.
+Candidate `daadc30fdc9c174d34ef00f2e85d1233fab50626` matched Pele on 119 of 144 held-out examples, 51 of 60 repository examples and 670 of 716 work examples. The targets were 90% for each type and 95% overall.
 
-| Type | Held out | Work | Work without joining | Blood ms | Pele ms |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| flowchart | 9/12 | 154/161 | 135/161 | 0.0601 | 0.3180 |
-| sequence | 10/12 | 56/56 | 49/56 | 0.0092 | 0.0567 |
-| class | 7/12 | 47/55 | 46/55 | 0.0197 | 0.1416 |
-| state | 11/12 | 37/39 | 31/39 | 0.0135 | 0.0776 |
-| er | 7/12 | 35/41 | 34/41 | 0.0207 | 0.1193 |
-| gantt | 3/12 | 12/31 | 12/31 | 0.0100 | 0.0677 |
-| pie | 11/12 | 18/21 | 18/21 | 0.0116 | 0.0397 |
-| git | 8/12 | 47/55 | 46/55 | 0.0103 | 0.0480 |
-| mindmap | 11/12 | 31/33 | 26/33 | 0.0103 | 0.0404 |
-| timeline | 12/12 | 25/32 | 22/32 | 0.0092 | 0.0391 |
-| quadrant | 12/12 | 17/21 | 17/21 | 0.0116 | 0.0352 |
-| xy | 2/12 | 13/27 | 13/27 | 0.0043 | 0.0509 |
+| Type | Held out | Repositories | Work | Without joining | Blood ms | Pele ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| flowchart | 8/12 | 5/5 | 166/173 | 147/173 | 0.0643 | 0.2918 |
+| sequence | 12/12 | 5/5 | 66/68 | 56/68 | 0.0072 | 0.0637 |
+| class | 11/12 | 3/5 | 64/67 | 58/67 | 0.0187 | 0.1394 |
+| state | 7/12 | 4/5 | 50/51 | 38/51 | 0.0142 | 0.0813 |
+| er | 12/12 | 5/5 | 50/53 | 49/53 | 0.0192 | 0.1197 |
+| gantt | 6/12 | 2/5 | 36/43 | 34/43 | 0.0151 | 0.0780 |
+| pie | 12/12 | 5/5 | 29/33 | 29/33 | 0.0090 | 0.0445 |
+| git | 9/12 | 5/5 | 65/67 | 63/67 | 0.0073 | 0.0510 |
+| mindmap | 9/12 | 4/5 | 42/45 | 33/45 | 0.0081 | 0.0301 |
+| timeline | 12/12 | 5/5 | 37/44 | 30/44 | 0.0065 | 0.0386 |
+| quadrant | 11/12 | 5/5 | 29/33 | 29/33 | 0.0080 | 0.0330 |
+| xy | 10/12 | 3/5 | 36/39 | 36/39 | 0.0033 | 0.0524 |
 
-## How to read the scores
+## Method
 
-The original 216 Mermaid files and all extracted local fixtures moved into the work set. The new split takes the first 12 previously unused Mermaid end-to-end fixture paths per type after sorting by SHA-256 of the path. [The manifest](sources.txt) was frozen before fetching any new file. [The fetcher](sources.py) uses raw.githubusercontent.com at Mermaid revision `ef22d26f0e006097633e95145c004f625708b6da`. The local extractor reads literal strings and fences. It cannot establish exhaustive coverage of generated test sources. Four work examples outside the twelve types are excluded from the table. See [work](work.tsv) and [held out](held.tsv) for the input paths and scoring categories. The held-out run was scored once. I did not inspect its individual misses.
+The original 360 Mermaid files and all local fixtures are work data. The local extractor reads literal strings and fences. It cannot guarantee coverage of generated test inputs. Four work examples outside the twelve types are excluded from the table.
 
-A match requires the same accept or reject decision. For accepted sources the judge compares visible text and connections, plus chart values where the model exposes them. Unverified examples count as misses. For Gantt the reference dates are calculated from Pele's parsed tasks and calendar directives. They are not measured from bar pixels.
+The held set uses 140 previously unused Mermaid fixtures, sorted by SHA-256 of the path and selected before reading. Only eight unused quadrant fixtures were available. Four additional quadrant diagrams came from the repository search. A script screened those Markdown files for diagram fences and computed hashes before assigning them by URL hash. I did not inspect those four diagrams or tune on them. The 60 separate repository examples were visible during development. They are a practical check, not a second blind test. Each type uses five different repositories with MIT or Apache-2.0 licenses according to GitHub metadata. The search excluded common demo and fixture paths. The manifest pins each file revision and records the digest of the extracted bytes.
 
-Joining text within an owner raised the working score from 449/572 to 492/572. The table gives the counts for each type with and without that rule. The following rules change how the judge reads visible labels.
+See [Mermaid sources](sources.txt), [repository sources](repositories.tsv), [work](work.tsv), [held](held.tsv) and [repository results](real.tsv). The held set was scored once. I did not inspect individual held-out failures.
 
-* Flowchart, class, state and ER compare text within each node and endpoint pair. They join native runs and SVG lines in reading order within that owner. The class and ER rule also joins adjacent cells. Each row shows the count before and after the combined rule.
-* Sequence groups the actor header and footer by actor and checks message and note labels by event. SVG spans on new baselines get a space. The same normalization applies to frame labels. The counts include both directions of the comparison.
-* Git compares commit groups and branch labels. Mind map compares text by topic and checks parent links. Each joins wrapped runs within an owner.
-* The other types use the SVG baseline rule and retain checks on the chart values. Tick and percentage differences still count as misses. No general exemption for generated labels was applied.
+## Judge
 
-The judge can miss a swap between parallel edges with the same endpoints. Composite group titles and some chart labels still use text sets. Class cardinalities rely partly on the Pele model. These checks cannot establish full ownership for every visible word.
+A match requires the same accept or reject decision. Accepted sources also need matching visible text and connections, plus chart values where applicable. Unverified examples count as misses. The work columns compare the normal judge with a run that disables line joining. Prior rules join wrapped SVG lines and native text within the owning node, edge, actor, message or topic. For class and ER, that includes cells within one owner. Chart tick differences still count.
+
+This run includes class note edges, ER cluster endpoints and groups keyed by their SVG IDs. An invisible duplicate text stroke around a flowchart group title counts only once. The Gantt judge checks vertical markers by task ID and label separately from bars. It computes dates from Pele's parsed calendar and raw tasks, including clock values, years and Unix timestamps. Exclusion counting begins on the day after the start and includes the finish. It does not infer dates from pixel positions. The judge can miss swaps between parallel edges with identical endpoints, and some chart labels still use sets.
 
 ## Picture review
 
-[The sheets](pictures) compare three work cases per type, Blood left and Pele right, in light and dark themes. [The selection](gallery.txt) uses zero-based work indices. The comparison renders static SVG with resvg and substitutes the light or dark palette for Pele's CSS variables. The page adapter still needs to apply the vertical XY title rotation. These are headless comparisons, not a native editor test.
+The sheets under [pictures](pictures) use three working examples per type, in both themes, with Blood on the left and Pele on the right. [Gallery indices](gallery.txt) identify each working example. They use fixed measurements, static SVG, resvg and resolved theme colors. The review covers those examples only. It does not establish native editor rendering.
 
-I would keep Pele as the visual reference. Flowchart branch labels and sequence frames read more clearly than in round one, but cycles and actor details still lag. Class and ER remain wide. State notes and concurrent regions need better placement. Gantt labels still need calendar and alignment work. XY and quadrant need better axis handling. Tiny pie percentages crowd together. Git bends cross labels on some merges. Mind map labels can spread too far apart. Timeline cards can make the row too wide. I cannot call any whole sheet a consistent visual win.
+### Review of the current sheets
 
+| Type | Judgment | Reason |
+| --- | --- | --- |
+| Flowchart | equal | Decision labels clear the tips, though the return lanes take extra space. |
+| Sequence | better | The numbers stay legible on activation bars and the frame starts at the participating actor. |
+| Class | equal | Cart now sits beside Order. The members have separate compartments, but relation ends still crowd together. |
+| State | equal | Notes stay on the specified side and leave the main transition straight. Concurrent regions remain wide. |
+| ER | better | The quieter types and striped rows make attributes easier to follow across the table. |
+| Gantt | equal | The four-point fit rule keeps short task names inside, but calendar labels are dense. |
+| Pie | better | Small percentages have a separate legend column, so they no longer crowd the rim. |
+| Git | equal | Horizontal text is easier to read. Parallel columns help, though long tags still cost space. |
+| Mind map | equal | Width-aware balancing keeps the deep example within Pele's width, with more height for wrapped text. |
+| Timeline | equal | Section and period colors make groups clear. Long rows still require scaling. |
+| Quadrant | equal | Horizontal axes use more side space but keep the arrows readable without turning the labels. |
+| XY | equal | The right legend and full-height axes help. Thin lines lose contrast over some bars. |
+
+### Changes after the blind run
+
+Commit `a7371e47c2b6e4551668513d04c995dab60a39a4` includes a further visual pass on Git, state, mind map and Gantt. The headless renderer now uses Inter for text with long right arrows on both sides of the sheets. The deep mind map measures 1016.8 points wide, down from 1581.6. The sheet judgments above refer to these latest files. The table at the top and the held-out geometry below refer to the earlier frozen candidate. I did not reopen the held-out data. On the follow-up the judge returned the same work and repository scores, with no measured geometry violations in those two sets. I checked both "literature review" and "chilling" against the measured bar extents. The latter measured 76.8 points inside an 84.82-point bar.
+
+[Follow-up receipts](followup.txt) cover 29 tests, the release build, benchmarks, stress cases, 300000 additional fuzz inputs and both unblinded sets. The maximum fuzz time was 1.57925 ms. The three flowchart medians were 0.0155, 0.0648 and 0.6993 ms on the same machine. This follow-up does not establish that the 45 held-out label overlaps were repaired.
 
 ## Geometry
 
-| Check | Work | Held out |
-| --- | ---: | ---: |
-| drawings | 565 | 141 |
-| node overlaps | 0 | 0 |
-| label overlaps | 1 | 1 |
-| outside | 0 | 0 |
-| text outside node | 0 | 0 |
-| label on node | 0 | 0 |
-| Pele rectangles | 865 | 231 |
-| Pele overlaps | 0 | 0 |
-| checked ends | 2459 | 709 |
-| off border | 0 | 0 |
-| Pele drawings checked | 272 | 58 |
-| Pele outside | 0 | 0 |
+| Check | Work | Held out | Repositories |
+| --- | ---: | ---: | ---: |
+| drawings | 713 | 141 | 58 |
+| node overlaps | 0 | 0 | 0 |
+| label overlaps | 0 | 45 | 0 |
+| outside | 0 | 0 | 0 |
+| text outside node | 0 | 0 | 0 |
+| label on node | 0 | 0 | 0 |
+| Pele rectangles | 1096 | 252 | 186 |
+| Pele overlaps | 0 | 0 | 0 |
+| checked ends | 3220 | 674 | 580 |
+| off border | 0 | 0 | 0 |
+| Pele drawings checked | 330 | 58 | 25 |
+| Pele outside | 0 | 0 | 0 |
 
-The program checks rectangular graph nodes, text boxes, graph endpoints within half a point of the outline, and page bounds. It skips endpoints on subgraph containers. It does not check glyph outlines, the width of a stroke, actual pixel contrast or every sequence and chart shape. The Pele subset covers translated node rectangles only.
+The checks use graph node bounds, text boxes, path endpoints within half a point of each outline and canvas bounds. They skip endpoints on containers and do not check glyph outlines, stroke thickness or every possible curve crossing. The Pele subset covers translated node rectangles only.
 
 ## Timing and robustness
 
-The queue ran on an Apple M4 Pro. Load averages at the start were 9.79 8.41 7.97. Each timing is the median of 31 warm calls in milliseconds. The main table uses a 50-node flowchart and 12 entries per other type. XY has two series of 12 points. Blood parses and lays out with fixed text metrics. The Pele render call also serializes SVG. These measurements do not include page display.
+The Mac queue ran on an Apple M4 Pro. Load averages at entry were 4.03 4.27 5.22. Each time is the median of 31 warm calls in milliseconds. The first table uses a 50-node flowchart and 12 entries per other type. XY has two series of 12 points. Blood parses and lays out with fixed text metrics. Pele also serializes SVG. Neither timing includes page display.
 
 | Flowchart nodes | Blood ms | Pele ms | Limit ms |
 | --- | ---: | ---: | ---: |
-| 10 | 0.0122 | 0.1051 | 0.1 |
-| 50 | 0.0601 | 0.3180 | 0.5 |
-| 500 | 0.6151 | 2.0419 | 5 |
+| 10 | 0.0118 | 0.1095 | 0.1 |
+| 50 | 0.0643 | 0.2918 | 0.5 |
+| 500 | 0.6726 | 2.0680 | 5 |
 
-The built probe used seed 2519, 100,000 random strings and 200,000 mutations of working examples. It accepted 86,945 of the 300,000 inputs. No run crashed or exceeded 50 ms. The longest took 0.633 ms. The stress cases ran 31 times each with a 50 ms target. The 500-node cycle rendered. The 4,096-level input hit the statement cap and the 100-level input hit the nesting cap. The parser rejected a 200,000-byte label and 100,000 lines at the input limits.
+The built probe used seed 2519, 100,000 random byte strings and 200,000 mutated work examples. It ran 300000 cases, 94207 accepted, 0 over 50 ms, max 1611458 ns. The stress cases ran 31 times each with a 50 ms target. The 500-node cycle rendered. The 4,096-level input hit the statement cap and the 100-level input hit the nesting cap. The parser rejected a 200,000-byte label and 100,000 lines at its input limits.
 
 | Stress case | Maximum ms |
 | --- | ---: |
-| cycle | 0.8281 |
-| depth | 0.2115 |
-| label | 0.0423 |
-| lines | 0.3709 |
-| nesting | 0.0287 |
+| cycle | 0.7771 |
+| depth | 0.2176 |
+| label | 0.0183 |
+| lines | 0.3661 |
+| nesting | 0.0382 |
 
-See [receipts](receipts.txt) for the load, test count, timings, error paths and comparison counts. [README](README.md) lists the queue commands and remaining implementation gaps.
+See [receipts](receipts.txt) for the load, tests, timings and score breakdown. [README](README.md) lists the commands and remaining implementation gaps.

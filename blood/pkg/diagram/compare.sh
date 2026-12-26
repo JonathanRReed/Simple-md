@@ -4,12 +4,12 @@ set -eu
 sysctl -n machdep.cpu.brand_string
 uptime
 ../../bloodw build probe.main --release -o .run/compare
-python3 cases.py work held
-files=(.run/{work,held,sheet}-*.mmd)
+python3 cases.py work held real
+files=(.run/{work,held,real,sheet}-*.mmd)
 bun oracle.mjs "${files[@]}" &
 oracle=$!
 .run/compare "${files[@]}"
 wait "$oracle"
-python3 judge.py work held
+python3 judge.py work held real
 while read -r kind a b c; do sh gallery.sh "$kind" "$a" "$b" "$c"; done < gallery.txt
 uptime

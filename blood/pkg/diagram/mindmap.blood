@@ -47,7 +47,7 @@ fn mindmap(mut d: Drawing,mut a: Source) -> Graph {
         let length: u64 = 0
         for word in display.split(" ") {
             if word.is_empty() { continue }
-            if length>0 && length+word.len()>28 { wrapped.push("\n")
+            if length>0 && length+word.len()>19 { wrapped.push("\n")
                 length = 0 }
             if length>0 { wrapped.push(" ") }
             wrapped.push(word)
@@ -55,7 +55,7 @@ fn mindmap(mut d: Drawing,mut a: Source) -> Graph {
         }
         let id = vertex(mut g,key,wrapped)
         g.nodes[id].shape = shape
-        a.words.insert(key.clone(),r.at)
+        a.sites.insert(key.clone(),r.at)
         if !parents.is_empty() {
             connect(mut g,parents[parents.len()-1],id,"--","")
             a.edges.push(r.at)
