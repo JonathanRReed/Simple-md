@@ -20,7 +20,7 @@ with (out/"starts.txt").open("w") as report:
             log = out/f"{name}-{i}.log"
             exe = out/("probe" if name in ("metal","warm","defer") else name)
             with tempfile.TemporaryDirectory(dir=out) as folder:
-                env = dict(os.environ,SIMPLEMD_BLOOD_HOME=folder,SMD_REPORT=str(log),
+                env = dict(os.environ,SIMPLEMD_BLOOD_HOME=folder,SMD_REPORT=str(log),SMD_STAGES="1",
                            SIMPLEMD_BLOOD_DRAW="metal" if name=="metal" else "cpu")
                 if name=="warm": env["SMD_PREPARE_PAGE"]="1"
                 if name=="defer": env["SMD_DEFER"]="1"
@@ -35,6 +35,10 @@ with (out/"starts.txt").open("w") as report:
             if name!="floor":
                 times=[total-marks[6]+marks[k] for k in (0,15,28,31,32,16,18,19,22)]
             row=[total]+[b-a for a,b in zip([0]+times,times+[total])]
+            if all(k in marks for k in (36,37,38,39)):
+                row.extend(marks[b]-marks[a] for a,b in zip((19,36,37,38,39),(36,37,38,39,22)))
+            if name=="metal": assert "device request" in log.read_text() and "shader request" in log.read_text()
+            else: assert "device request" not in log.read_text() and "shader request" not in log.read_text()
             rows[name].append(row)
             print(name,i,os.getloadavg()[0],*row,file=report,flush=True)
     for name,runs in rows.items():

@@ -30,9 +30,10 @@ def run():
     notes=[out/f"tab{i}.md" for i in range(10)]
     for i,note in enumerate(notes): note.write_text(f"# Trail {i}\n\n"+sample)
     (out/"steps").write_text("tabs "+"\n".join(map(str,notes)))
-    with (out/"tabs.txt").open("w") as report:
+    label="native" if os.getenv("SMD_SELECT_TAB") else "inactive"
+    with (out/f"{label}.txt").open("w") as report:
         for backend in ("cpu","metal"):
-            log=out/f"tabs-{backend}.log"
+            log=out/f"{label}-{backend}.log"
             with tempfile.TemporaryDirectory(dir=out) as folder:
                 env=dict(os.environ,SIMPLEMD_BLOOD_HOME=folder,SMD_REPORT=str(log),SIMPLEMD_BLOOD_DRAW=backend)
                 subprocess.run([root/"tools/proofs",out/"probe","paint_window.py"],env=env,check=True)
@@ -42,7 +43,9 @@ def run():
             front=[int(l.split()[2])/1e6 for l in lines if l.startswith("switch ")]
             mem=[float(l.split()[3]) for l in lines if l.startswith(("mark 26 ","mark 41 "))]
             assert len(ms)==270 and len(mem)==28
-            print(backend,os.getloadavg(),"median",statistics.median(ms),"p95",sorted(ms)[256],
+            chosen=[lines[i-1] for i,l in enumerate(lines) if l.startswith("switch ")]
+            if label=="native": assert chosen.count("selected 1")==270
+            print(backend,os.getloadavg(),"selected",chosen.count("selected 1"),"median",statistics.median(ms),"p95",sorted(ms)[256],
                   "front p95",sorted(front)[256],"rest",mem[0],"max",max(mem),file=report,flush=True)
 
 

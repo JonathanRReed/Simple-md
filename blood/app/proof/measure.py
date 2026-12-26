@@ -98,6 +98,12 @@ with candidate(mirror) as stage:
         raise SystemExit(0)
     if trial=="prepare":
         shutil.copy(exe,out/"probe")
+        if os.getenv("READER_PRINT_TRIAL"):
+            patch("app/package.blood",'"PDFKit", ',"")
+            patch("app/native/paper.inc","PDFDocument *doc = [[PDFDocument alloc]",'''NSBundle *kit=[NSBundle bundleWithPath:@"/System/Library/Frameworks/PDFKit.framework"];
+        PDFDocument *doc = [[[kit classNamed:@"PDFDocument"] alloc]''')
+            subprocess.run([root/"bloodw","build","app.main","--release","-o","lazy"],cwd=stage,check=True)
+            shutil.copy(stage/"lazy",out/"lazy")
         raise SystemExit(0)
     if trial in ("pictures","gallery"):
         paint.pictures(root,stage,exe,out)
