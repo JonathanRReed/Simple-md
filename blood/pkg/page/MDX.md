@@ -79,23 +79,117 @@ This is a lexical scanner. It recognizes quotes, comments and balanced
 expressions but does not validate JavaScript. Regular expression literals,
 complex templates, multiline expressions crossing block boundaries and
 invalid JSX can disagree with the old parser. A valid closing tag has no
-label in Read. Live reveals the source at a tag. A diagnostic can show
-the original paragraph, including its tags.
+label in Read. Live reveals the source at a tag. A diagnostic shows the failing line.
+The depth limit still uses the full source fallback.
 
-Tabs and CodeGroup use a row for explicit Tab, TabItem and TabPanel
-children. Click a label, then use Left or Right. Find opens the panel
-or disclosure containing a match. Print and export include every panel.
-An accordion needs separate opening and closing blocks. CodeGroup with
-bare fences keeps the code blocks in order. Adjacent cards can share a
-row. Cards in separate paragraphs stack, and a card with several child
-blocks has no shared border. Static Image and Frame paths use the reader's
-picture loader. The app leaves expressions as text. Long hover text can
-run past the edge of the status bar. Copy uses the full value.
+## Component layout, December 26
 
-Full component framing is deferred for live edits above 128 KiB
-until returning to Read. Source uses the incremental tape without building
-that frame list. Opening and editing under one extension is covered.
-Changing the extension with Save As during a session needs a separate test.
+The page indexes tags by source position and parent. It splits paragraphs
+at component boundaries and joins paragraphs within card groups. CodeGroup
+uses the fence title or language. Steps accepts Step children or headings.
+The layout test compares visible text, hit counts, icons and card grouping
+for 20 trees in six forms. It opens the disclosures before comparing.
+That checks structure and content. Margins, line wrapping and the extra
+list indentation can still differ.
+
+I froze [72 paths](mdx-components.tsv) at 7061fd9 before rendering.
+I took 24 per repository, sorted by SHA-256 of the path, from MDX files
+of 1,200 to 25,999 bytes. This set includes translations and partials.
+The [counter](mdx_sample_tests.blood) uses the test shaper. For each
+named tag it lays out its indexed block, even in closed panels. It checks
+the relevant title weight, card link target, small icon word, disclosure
+hit and icon, group buttons, step number, pill styling or fallback name.
+For a heading-based Steps group it checks the heading count. It does
+not compare the result with a deployed site. The parser determines which
+tags enter the count. A missed tag can escape the check.
+
+I saw five failures on the first run. Clerk uses headings under Steps.
+After adding support for those headings, all 62 pages with named tags
+passed the checks, across 614 tags. The remaining ten had no named tags.
+I inspected the first 760 by 900 points of rows 0, 1, 2, 3, 24, 35,
+38, 40, 48, 49, 50 and 51 in light and dark. The first review exposed
+lowercase kbd captions. I added them to the pill renderer. Unknown
+components such as TutorialHero and StoryEmbed keep their source captions.
+Heading expressions such as `{#overview}` stay visible.
+
+The [small example](component-cases.mdx) covers the indented tabs, accordion, two cards, Tip,
+warning and steps. The before pictures use 095f65a. The after pictures use 200508e.
+
+| Theme | Before | After |
+| --- | --- | --- |
+| Light | [Before](pictures/mdx/before-light.jpg) | [After](pictures/mdx/after-light.jpg) |
+| Dark | [Before](pictures/mdx/before-dark.jpg) | [After](pictures/mdx/after-dark.jpg) |
+
+Run these commands in mac-slot from blood. The sample script also checks
+the saved bytes after typing a closing angle bracket and after one undo.
+
+```sh
+python3 -B pkg/markdown/mdx_fetch.py components
+python3 -B pkg/page/mdx_sample.py "$bin"
+"$bin" --headless-render pkg/page/component-cases.mdx build/example.png --width 740 --height 920 --theme dark
+"$bin" --headless-render build/mdx/view-35.mdx build/35.png --width 760 --height 900 --theme light
+```
+
+At load 15.16, 11.55, 9.20, one run of
+`MDX_UNIQUE=1 pkg/markdown/mdx_compare held` matched all 277 files
+including syntax and all 2,026 ranges. One run of
+`pkg/markdown/mdx_compare typing` on 200 alternating 5 MB prose pairs
+gave p95 of 9,334 ns for MDX and 9,750 ns for Markdown. The baseline at
+load 10.26, 8.42, 6.76 gave 15,708 and 15,541 ns. Load differed.
+These runs measure replacement and parsing only. An edit to a page
+with components rebuilds its reading index. Prose alone keeps the
+incremental path.
+
+### Checks on 200508e
+
+I ran each command once in the queue. At load 8.63, 10.48, 9.02,
+`app/alone test -k page. -k markdown. -k app. --engine native --release
+--timeout 120` passed 125 tests. Check passed. Lint reported one existing
+suggestion to rename Theme.make in page. The app and Markdown had zero
+findings. I ran mdx_output.py, hostile.py, atlases.py and real.py from
+app/proof against the release executable. The four shared atlas frames
+matched fresh renders. All 120 real files passed. The sample command
+started at load 12.09, 11.16, 9.39 and confirmed 72 distinct hashes.
+The 24 session tests passed at starting load 15.16, 11.55, 9.20 with
+`pkg/session/alone test -k session. --engine native --release --timeout 120`.
+
+I rerendered the twelve pages in both themes. I also used the small
+example as a plain .md file at 740 by 920 in light mode. Its PNG matched
+the baseline byte for byte in one run per build. The baseline pictures
+started at load 8.58, 7.27, 6.23 for MDX and 10.26, 8.42, 6.76 for Markdown.
+
+At load 21.18, 13.17, 10.14, one pass of `tools/proofs "$bin"` passed
+all 26 checks. `tools/proofs "$bin" open_policy.py` also passed.
+
+I ran the unchanged editor proofs once each on the same source.
+At load 13.91, 13.94, 11.03, `python3 -B app/proof/editor_measure.py
+mixed 50000` verified all 50,000 steps on each of seeds 17, 51, 227
+and 1229. At load 16.87, 13.75, 11.65, `python3 -B app/proof/editor_measure.py
+kills 1000` verified 18,331 acknowledgements across 1,000 interruptions.
+Those proofs exercise the shared editor and journal on Markdown files.
+
+During development the compiler rejected string slicing, a borrowed
+number and a test missing a shaper. One test checked only the first
+block before layout settled. A stronger comparison caught extra breaks
+between sibling cards. I fixed those cases and repeated the suite.
+The headless driver rejected a window-only shortcut. The saved-byte
+test uses the undo menu command.
+
+### Remaining limits
+
+* Cards with several paragraphs share a grid. Fences, tables and other
+  block types keep their own renderer. Printed pages show all panels.
+  HTML uses ordinary static text, escaped tag disclosures and allowed links.
+* The active paragraph row reveals its tag pair. Other Markdown constructs
+  can take priority. Names appear in a temporary message and Tab takes
+  the first match. Matching edits cover capitalized component names.
+  Composition suppresses assistance while marked text is present.
+  The app has no Vim mode to exercise. Physical input methods and spoken
+  VoiceOver output still need a person.
+* Expression attributes stay inert, including `cols={2}`. Width decides
+  how many cards fit. Long attribute lists can exceed the message area.
+  The outline and word count include ordinary child prose and omit
+  attribute values and expressions.
 
 ## Edit cost
 

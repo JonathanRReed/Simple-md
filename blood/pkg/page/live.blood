@@ -126,6 +126,24 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
     let alone = false
     let prefix = false
     let table = false
+    // Replace only this shaped row. The index, scroll anchor and the
+    // surrounding components keep their original geometry.
+    if focus is .None && tree.options.mdx && kind==markdown.PARA && src.items.is_empty() && p.tag_pair(at) is .Some(pair) {
+        let a = std.num.clamp(src.place_of(pair.start),r.from,r.to)
+        let b0 = std.num.clamp(src.place_of(pair.body),a,r.to)
+        let end = std.num.clamp(src.place_of(pair.close),b0,r.to)
+        if at>=pair.body && at<=pair.close && b0<end {
+            let tag = Look { to:0,bits:CAPTION,ink:t.link }
+            l.hidden.push((r.text,r.line))
+            copy_shown(mut l.shown,src,r.from,a)
+            l.shown.add(c.bytes(pair.start,pair.body),pair.start,pair.body-pair.start,tag)
+            copy_shown(mut l.shown,src,b0,end)
+            l.shown.add(c.bytes(pair.close,pair.after),pair.close,pair.after-pair.close,tag)
+            copy_shown(mut l.shown,src,end,r.to)
+            shaped(mut l,t,live_style(t,0,false),p.width)
+            return l
+        }
+    }
     if focus is .None {
         if kind == markdown.HEADING {
             tree.tokens(line.from, line.to) { token => if token.kind == markdown.HEADING { level = token.value & 7 } }

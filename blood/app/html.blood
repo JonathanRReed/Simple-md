@@ -41,6 +41,7 @@ priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32) needs { Mac 
         if end <= at { end = to }
         let words = escaped(std.text.from_utf8_lossy(s.text.view_of()[at.to_u64()..end.to_u64()]))
         if look.bits & page.CAPTION != 0 { words = "<small>$words</small>" }
+        if look.bits & page.KBD != 0 { words = "<kbd>$words</kbd>" }
         if look.bits & page.CODE != 0 { words = "<code>$words</code>" }
         if look.bits & page.BOLD != 0 { words = "<strong>$words</strong>" }
         if look.bits & page.ITALIC != 0 { words = "<em>$words</em>" }
@@ -79,6 +80,7 @@ fn make_html(tree: markdown.Tree, now: text.Content, folder: str) -> Vec<u8> nee
     while p.next_block(tree,now) is .Some(l) {
         defer l.drop()
         if l.shown.cards { out.push("<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14em),1fr));gap:1em\">") }
+        if l.shown.alert>0 { out.push("<aside style=\"border-left:3px solid #986128;padding-left:1em\">") }
         for piece in l.shown.pieces {
             match piece.part {
                 .Heading { level } => {
@@ -105,6 +107,8 @@ fn make_html(tree: markdown.Tree, now: text.Content, folder: str) -> Vec<u8> nee
             if out.len() > 134217728 { return [] }
         }
         if l.shown.cards { out.push("</div>") }
+        if l.shown.alert>0 { out.push("</aside>") }
+        for tag in l.shown.tags { out.push("<details><summary>…</summary><code>${escaped(tag)}</code></details>") }
     }
     out.push("</article></body></html>")
     std.bytes.of_str(out)
