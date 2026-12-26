@@ -67,10 +67,17 @@ uint32_t sm_chart(const Ink *ops, size_t n, const uint8_t *text, size_t len, uin
             CGContextFillPath(c);
             CGPathRelease(path);
         } else if (p.kind == 1) {
-            CGContextMoveToPoint(c,p.x,p.y);
-            CGContextAddLineToPoint(c,p.w,p.h);
-            CGContextAddLineToPoint(c,p.a,p.b);
+            // Rasterize each mesh together so shared edges have no seam.
+            if (!p.count || p.count>n-i) { CGContextRelease(c); return 0; }
+            for (size_t j=0; j<p.count; j++) {
+                Ink t = ops[i+j];
+                CGContextMoveToPoint(c,t.x,t.y);
+                CGContextAddLineToPoint(c,t.w,t.h);
+                CGContextAddLineToPoint(c,t.a,t.b);
+                CGContextClosePath(c);
+            }
             CGContextFillPath(c);
+            i+=p.count-1;
         } else if (p.kind < 5) {
             CGContextSetRGBStrokeColor(c,r,g,b,a);
             CGContextSetLineWidth(c,p.line);

@@ -59,6 +59,8 @@ fn chart(path: str, t: page.Theme) -> Decoded needs { ChartInk } {
     st.node_fill = chart_color(t.code_back)
     st.node_border = chart_color(t.muted)
     st.line = chart_color(t.muted)
+    st.cluster_fill = chart_color(t.table_back)
+    st.cluster_border = chart_color(t.muted)
     st.label_bg = st.surface
     let src = path[2..path.len()].clone()
     let d = diagram.render(src, st, measure_chart(src))
@@ -94,7 +96,7 @@ priv fn paint_chart(d: diagram.Drawing, scale: f32, mut out: Decoded) -> bool ne
                 .Tris { from, len, color: col, layer: z } => if z == layer {
                     for i in from.to_u64()..(from + len).to_u64() {
                         let r = s.tris[i]
-                        ops.push(Ink { kind: 1, rgba: color.to_rgba_u32(col), x: r.a.x, y: r.a.y, w: r.b.x, h: r.b.y, a: r.c.x, b: r.c.y })
+                        ops.push(Ink { kind: 1, rgba: color.to_rgba_u32(col), x: r.a.x, y: r.a.y, w: r.b.x, h: r.b.y, a: r.c.x, b: r.c.y, count: if i==from.to_u64() { len } else { 0 } })
                     }
                 }
             }

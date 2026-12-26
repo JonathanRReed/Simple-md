@@ -314,3 +314,19 @@ test "diagram.state label uses the measured line" {
     assert(d.error.is_empty() && d.scene.labels.len()==2)
     assert(d.scene.labels[0].font.weight==400)
 }
+
+test "diagram.life lines go behind themed activation bars" {
+    let st = mermaid.Style.light()
+    let d = render("sequenceDiagram\nA->>+B: Enter\nB-->>-A: Exit",st,mermaid.HeadlessMeasure {})
+    let found = false
+    for f in d.scene.fills {
+        if f is .Rect { w,layer,color:c,.. } && w==10.0 {
+            assert(layer==1 && c==st.node_fill)
+            found = true
+        }
+    }
+    assert(found)
+    for s in d.scene.strokes {
+        if s.p0.x==s.p1.x && s.dash_period>0.0 { assert(s.layer==0) }
+    }
+}

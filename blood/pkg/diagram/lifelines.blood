@@ -90,17 +90,21 @@ fn message(mut d: Drawing,e: Event,x: f32,u: f32,y: f32,st: mermaid.Style) -> f3
     end
 }
 
+fn activation(mut d: Drawing,x: f32,y: f32,h: f32,st: mermaid.Style) {
+    d.scene.fills.push(.Rect { x,y,w:10.0,h,radius:0.0,corners:.Rounded,color:st.node_fill,layer:1 })
+    outline(mut d,x,y,10.0,h,st.node_border)
+}
+
 fn close_bar(mut d: Drawing,mut p: Actor,x: f32,y: f32,st: mermaid.Style,blocked: Vec<mermaid.Rect>) {
     let top = p.active.pop() ?? { return }
     let left = x-5.0+p.active.len().to_f32()*4.0
-    box(mut d,left,top,10.0,y-top,st.cluster_fill,0.0)
     let cursor = top
     for cut in blocked {
         if cut.bottom()<=cursor || cut.y>=y { continue }
-        if cut.y>cursor { outline(mut d,left,cursor,10.0,cut.y-cursor,st.node_border) }
+        if cut.y>cursor { activation(mut d,left,cursor,cut.y-cursor,st) }
         cursor = cut.bottom()
     }
-    if cursor<y { outline(mut d,left,cursor,10.0,y-cursor,st.node_border) }
+    if cursor<y { activation(mut d,left,cursor,y-cursor,st) }
 }
 
 fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: mermaid.Style,m: M) {
@@ -260,12 +264,14 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
         let x = xs[i]
         let start = std.num.max(top,q.actors[i].born)
         let end = if q.actors[i].died>0.0 { q.actors[i].died } else { y }
+        let first = d.scene.strokes.len()
         let cursor = start+height
         for cut in blocked[i] {
             if cut.y>cursor && cut.y<end { rule(mut d,x,cursor,x,cut.y,st.node_border,true) }
             cursor = std.num.max(cursor,cut.bottom())
         }
         if cursor<end { rule(mut d,x,cursor,x,end,st.node_border,true) }
+        for j in first..d.scene.strokes.len() { d.scene.strokes[j].layer = 0 }
         while !q.actors[i].active.is_empty() { close_bar(mut d,mut q.actors[i],x,end,st,blocked[i]) }
         person(mut d,m,st,q.actors[i],x,start,height,i.to_u32())
         if q.actors[i].died==0.0 { person(mut d,m,st,q.actors[i],x,y,height,i.to_u32()) }
