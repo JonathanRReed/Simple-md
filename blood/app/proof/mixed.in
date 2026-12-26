@@ -74,7 +74,7 @@ priv fn choose_paper(papers: Vec<Paper>, path: str) -> u64 {
 }
 
 priv fn save_model(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool, m: Model)
-    needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper, std.sys.Fs } {
+    needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper, std.sys.Fs, std.sys.Stdio } {
     let i = choose_paper(papers,m.path)
     let end = ui.WindowHost.now_ns() + 5_000_000_000
     loop {
