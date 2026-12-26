@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Build a station report.
+
+Only include online stations in the mean.
+"""
+from dataclasses import dataclass
+from statistics import mean
+
+
+@dataclass
+class Station:
+    city: str
+    celsius: int
+    online: bool
+
+    def label(self) -> str:
+        return f"{self.city}: {self.celsius}°C"
+
+
+stations = [
+    Station("Oslo", 14, True),
+    Station("Québec", -8, False),
+    Station("Kyoto", 23, True),
+    Station("Lima", 19, True),
+    Station("Dakar", 31, False),
+    Station("Berlin", 12, True),
+    Station("Perth", 28, True),
+    Station("Dublin", 7, True),
+    Station("Seoul", 15, False),
+    Station("Delhi", 32, True),
+]
+
+
+def report(items: list[Station]) -> None:
+    live = [item for item in items if item.online]
+    if not live:
+        raise ValueError("No observations")
+    average = mean(item.celsius for item in live)
+    for item in sorted(live, key=lambda s: s.city):
+        if item.celsius > average:
+            print(item.label())
+    print("Average:\t", round(average, 2))
+
+
+if __name__ == "__main__":
+    report(stations)

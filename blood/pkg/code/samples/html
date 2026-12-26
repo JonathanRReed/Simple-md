@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Weather report</title>
+  <style>
+    body { color: #223344; }
+    h2 { font-size: 1.5rem; }
+  </style>
+</head>
+<body>
+  <!-- Latest observations -->
+  <main class="report">
+    <article data-online="true">
+      <h2>Oslo</h2>
+      <p>14 °C</p>
+    </article>
+    <article data-online="false">
+      <h2>Québec</h2>
+      <p>-8 °C</p>
+    </article>
+    <article data-online="true">
+      <h2>Kyoto</h2>
+      <p>23 °C</p>
+    </article>
+    <article data-online="true">
+      <h2>Lima</h2>
+      <p>19 °C</p>
+    </article>
+    <article data-online="false">
+      <h2>Dakar</h2>
+      <p>31 °C</p>
+    </article>
+    <article data-online="true">
+      <h2>Berlin</h2>
+      <p>12 °C</p>
+    </article>
+    <article data-online="true">
+      <h2>Perth</h2>
+      <p>28 °C</p>
+    </article>
+    <article data-online="true">
+      <h2>Dublin</h2>
+      <p>7 °C</p>
+    </article>
+    <article data-online="false">
+      <h2>Seoul</h2>
+      <p>15 °C</p>
+    </article>
+    <article data-online="true">
+      <h2>Delhi</h2>
+      <p>32 °C</p>
+    </article>
+  </main>
+  <script>
+    const cards = document.querySelectorAll("article");
+    for (const card of cards) {
+      card.hidden = card.dataset.online === "false";
+    }
+  </script>
+</body>
+</html>

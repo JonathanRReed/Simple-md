@@ -1,0 +1,49 @@
+package main
+
+import "fmt"
+
+// Station is the most recent reading for a city.
+type Station struct {
+    City string
+    Celsius int
+    Online bool
+}
+
+var readings = []Station{
+    {"Oslo", 14, true},
+    {"Québec", -8, false},
+    {"Kyoto", 23, true},
+    {"Lima", 19, true},
+    {"Dakar", 31, false},
+    {"Berlin", 12, true},
+    {"Perth", 28, true},
+    {"Dublin", 7, true},
+    {"Seoul", 15, false},
+    {"Delhi", 32, true},
+}
+
+func average(items []Station) (float64, bool) {
+    sum, count := 0, 0
+    for _, item := range items {
+        if item.Online {
+            sum += item.Celsius
+            count++
+        }
+    }
+    if count == 0 {
+        return 0, false
+    }
+    return float64(sum) / float64(count), true
+}
+
+func main() {
+    mean, ok := average(readings)
+    if !ok {
+        return
+    }
+    for _, item := range readings {
+        if item.Online && float64(item.Celsius) > mean {
+            fmt.Printf("%s: %d°C\n", item.City, item.Celsius)
+        }
+    }
+}

@@ -1,0 +1,142 @@
+namespace code
+
+/// Construct once. The scanner shares these immutable tables across documents.
+pub struct Rules {
+    priv slots: Vec<Entry>
+    priv words: Vec<u8>
+}
+
+@derive(Copy)
+priv struct Entry {
+    lang: u8 = 0
+    value: u8 = 0
+    size: u8 = 0
+    at: u32 = 0
+}
+
+priv const MASK: u64 = 8191
+
+@inline(always)
+priv fn lower(b: u8) -> u8 {
+    if b >= 65 && b <= 90 { b + 32 } else { b }
+}
+
+@inline
+priv fn folded(lang: u8) -> bool {
+    lang == PLAIN || lang == SQL || lang == POWERSHELL || lang == BAT || lang == DOCKER || lang == CMAKE
+}
+
+@inline
+priv fn slot(lang: u8, word: [u8]) -> u64 {
+    let h = lang.to_u64()
+    for c in word {
+        let b = if folded(lang) { lower(c) } else { c }
+        h = h.wrapping_mul(131).wrapping_add(b.to_u64())
+    }
+    h & MASK
+}
+
+priv fn add(mut r: Rules, lang: u8, value: u8, list: str) {
+    let bytes: [u8] = list
+    let i: u64 = 0
+    while i < bytes.len() {
+        let start = i
+        while i < bytes.len() && bytes[i] != 32 { i += 1 }
+        if i > start {
+            let k = slot(lang, bytes[start..i])
+            while r.slots[k].size != 0 { k = (k + 1) & MASK }
+            r.slots[k] = Entry { lang: lang, value: value, size: (i - start).to_u8(), at: r.words.len().to_u32() }
+            for b in bytes[start..i] { r.words.push(if folded(lang) { lower(b) } else { b }) }
+        }
+        i += 1
+    }
+}
+
+@inline
+priv fn find(r: Rules, lang: u8, word: [u8]) -> u8 {
+    if word.len() > 32 { return 0 }
+    let k = slot(lang, word)
+    loop {
+        let e = r.slots[k]
+        if e.size == 0 { return 0 }
+        if e.lang == lang && e.size.to_u64() == word.len() {
+            let i: u64 = 0
+            while i < word.len() {
+                let b = if folded(lang) { lower(word[i]) } else { word[i] }
+                if r.words[e.at.to_u64() + i] != b { break }
+                i += 1
+            }
+            if i == word.len() { return e.value }
+        }
+        k = (k + 1) & MASK
+    }
+}
+
+pub fn Rules.language(r: Rules, name: [u8]) -> u8 {
+    let base: u64 = 0
+    let ext: u64 = 0
+    for i in 0u64..name.len() {
+        if name[i] == 47 || name[i] == 92 { base = i + 1
+            ext = base }
+        if name[i] == 46 { ext = i + 1 }
+    }
+    let exact = find(r, PLAIN, name[base..name.len()])
+    if exact != PLAIN || base == ext { return exact }
+    find(r, PLAIN, name[ext..name.len()])
+}
+
+priv const KEY: u8 = 1
+priv const LITERAL: u8 = 2
+priv const KIND: u8 = 3
+priv const CALL: u8 = 4
+priv const BIND: u8 = 5
+priv const DECLARE: u8 = 6
+
+pub fn rules() -> Rules {
+    let r = Rules { slots: Vec.filled(MASK + 1, Entry {}), words: [] }
+    aliases(mut r)
+    for lang in JAVASCRIPT..=TSX {
+        add(mut r, lang, BIND, "const")
+        add(mut r, lang, DECLARE, "class interface function type enum namespace")
+        add(mut r, lang, KEY, "var let break case catch continue debugger default delete do else export extends finally for if import in instanceof new return super switch this throw try typeof void while with yield as async await from of static get set implements public private protected readonly abstract declare keyof satisfies infer is")
+        add(mut r, lang, LITERAL, "true false undefined null NaN Infinity string number boolean any unknown never object bigint symbol length")
+    }
+    add(mut r, PYTHON, DECLARE, "def class")
+    add(mut r, PYTHON, KEY, "and as assert async await break continue del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case")
+    add(mut r, PYTHON, LITERAL, "True False None __name__ str int bool float bytes ValueError TypeError")
+    add(mut r, SHELLSCRIPT, DECLARE, "for")
+    add(mut r, SHELLSCRIPT, CALL, "exit")
+    add(mut r, SHELLSCRIPT, KEY, "if then else elif fi do done case esac in while until select function return break continue export local readonly declare unset")
+    add(mut r, SQL, DECLARE, "table index view")
+    add(mut r, SQL, KEY, "select all distinct where from as inner outer join left right full cross on group order by limit offset having union intersect except insert into values update set delete create drop alter online default primary foreign references unique null not and or in like exists between is asc desc begin end transaction commit rollback with recursive case when then else integer boolean varchar text char real float int date timestamp decimal bigint")
+    add(mut r, SQL, CALL, "sum count avg min max coalesce upper lower length")
+    for lang in GO..=SWIFT {
+        add(mut r, lang, LITERAL, "true false")
+    }
+    add(mut r, GO, DECLARE, "func type package")
+    add(mut r, GO, KEY, "break case chan const continue default defer else fallthrough for go goto if import interface map range return select struct switch var bool byte complex64 complex128 error float32 float64 int int8 int16 int32 int64 rune string uint uint8 uint16 uint32 uint64 uintptr")
+    add(mut r, GO, LITERAL, "nil iota")
+    add(mut r, RUST, KEY, "as async await break const continue crate dyn else enum extern fn for if impl in let loop match mod move mut pub ref return self struct super trait type unsafe use where while yield")
+    add(mut r, RUST, KIND, "static str bool char i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64")
+    for lang in JAVA..=PHP {
+        add(mut r, lang, DECLARE, "class interface record enum")
+        add(mut r, lang, KEY, "break case catch const continue default do else for goto if new return static switch throw try void while public private protected int float double char short long final abstract extends implements import package native super this throws synchronized finally byte boolean bool")
+        add(mut r, lang, LITERAL, "null NULL")
+    }
+    for lang in C..=CPP {
+        add(mut r, lang, KEY, "auto extern inline register restrict signed sizeof struct typedef union unsigned volatile size_t")
+    }
+    add(mut r, CPP, KEY, "namespace template typename using static_cast dynamic_cast operator virtual constexpr noexcept override friend delete explicit")
+    add(mut r, JAVA, KEY, "String var")
+    add(mut r, CSHARP, KEY, "namespace using internal readonly sealed override virtual async await yield foreach in var is as out ref string object get set partial")
+    add(mut r, PHP, KEY, "declare function fn foreach as use namespace array string require include global elseif")
+    add(mut r, PHP, CALL, "echo print")
+    add(mut r, RUBY, DECLARE, "def")
+    add(mut r, RUBY, KEY, "alias and begin break case class do else elsif end ensure for if in module next not or redo rescue retry return self super then undef unless until when while yield new")
+    add(mut r, RUBY, CALL, "puts print require raise attr_reader")
+    add(mut r, RUBY, LITERAL, "nil")
+    add(mut r, SWIFT, KEY, "associatedtype as break case catch class continue default defer do else enum extension fallthrough fileprivate for func guard if import in init inout internal is let mutating open private protocol public repeat return self static struct subscript switch throw throws try typealias var where while async await some")
+    add(mut r, SWIFT, LITERAL, "nil Int String Double Bool Float UInt Array Dictionary Set count isEmpty")
+    for lang in JSON..=YAML { add(mut r, lang, LITERAL, "true false null") }
+    r
+}

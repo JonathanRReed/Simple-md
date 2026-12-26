@@ -1,0 +1,45 @@
+#include <iostream>
+#include <string>
+#include <vector>
+
+struct Station {
+    std::string city;
+    int celsius;
+    bool online;
+};
+
+const std::vector<Station> readings = {
+    {"Oslo", 14, true},
+    {"Québec", -8, false},
+    {"Kyoto", 23, true},
+    {"Lima", 19, true},
+    {"Dakar", 31, false},
+    {"Berlin", 12, true},
+    {"Perth", 28, true},
+    {"Dublin", 7, true},
+    {"Seoul", 15, false},
+    {"Delhi", 32, true},
+};
+
+double average(const std::vector<Station>& items) {
+    int sum = 0;
+    int count = 0;
+    for (const auto& item : items) {
+        if (!item.online) {
+            continue;
+        }
+        sum += item.celsius;
+        ++count;
+    }
+    return count ? static_cast<double>(sum) / count : 0.0;
+}
+
+int main() {
+    const double mean = average(readings);
+    for (const auto& item : readings) {
+        if (item.online && item.celsius > mean) {
+            std::cout << item.city << ": " << item.celsius << "°C\n";
+        }
+    }
+    return 0;
+}

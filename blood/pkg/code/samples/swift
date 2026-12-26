@@ -1,0 +1,44 @@
+import Foundation
+
+struct Station {
+    let city: String
+    let celsius: Int
+    let online: Bool
+
+    var label: String {
+        return "\(city): \(celsius)°C"
+    }
+}
+
+let readings = [
+    Station(city: "Oslo", celsius: 14, online: true),
+    Station(city: "Québec", celsius: -8, online: false),
+    Station(city: "Kyoto", celsius: 23, online: true),
+    Station(city: "Lima", celsius: 19, online: true),
+    Station(city: "Dakar", celsius: 31, online: false),
+    Station(city: "Berlin", celsius: 12, online: true),
+    Station(city: "Perth", celsius: 28, online: true),
+    Station(city: "Dublin", celsius: 7, online: true),
+    Station(city: "Seoul", celsius: 15, online: false),
+    Station(city: "Delhi", celsius: 32, online: true),
+]
+
+// Print only stations warmer than the average.
+func report(_ items: [Station]) {
+    let live = items.filter { $0.online }
+    guard !live.isEmpty else {
+        print("No readings")
+        return
+    }
+
+    let total = live.reduce(0) { sum, item in
+        sum + item.celsius
+    }
+    let mean = Double(total) / Double(live.count)
+    for item in live where Double(item.celsius) > mean {
+        print(item.label)
+    }
+    print("Mean:", mean)
+}
+
+report(readings)

@@ -1,0 +1,6 @@
+Package {
+    name: "code-bench"
+    entry: "codebench.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "code", source: .Path { path: ".." } }, Dep { name: "syntax", source: .Blood }]
+}

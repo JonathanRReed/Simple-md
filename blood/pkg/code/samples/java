@@ -1,0 +1,43 @@
+import java.util.List;
+
+public class Report {
+    record Station(String city, int celsius, boolean online) {
+        String label() {
+            return city + ": " + celsius + "°C";
+        }
+    }
+
+    static final List<Station> readings = List.of(
+        new Station("Oslo", 14, true),
+        new Station("Québec", -8, false),
+        new Station("Kyoto", 23, true),
+        new Station("Lima", 19, true),
+        new Station("Dakar", 31, false),
+        new Station("Berlin", 12, true),
+        new Station("Perth", 28, true),
+        new Station("Dublin", 7, true),
+        new Station("Seoul", 15, false),
+        new Station("Delhi", 32, true)
+    );
+
+    static double average(List<Station> items) {
+        int sum = 0;
+        int count = 0;
+        for (Station item : items) {
+            if (item.online()) {
+                sum += item.celsius();
+                count++;
+            }
+        }
+        return count == 0 ? 0 : (double) sum / count;
+    }
+
+    public static void main(String[] args) {
+        double mean = average(readings);
+        for (Station item : readings) {
+            if (item.online() && item.celsius() > mean) {
+                System.out.println(item.label());
+            }
+        }
+    }
+}

@@ -1,0 +1,153 @@
+namespace code
+
+pub const PLAIN: u8 = 0
+pub const JAVASCRIPT: u8 = 1
+pub const TYPESCRIPT: u8 = 2
+pub const JSX: u8 = 3
+pub const TSX: u8 = 4
+pub const PYTHON: u8 = 5
+pub const SHELLSCRIPT: u8 = 6
+pub const JSON: u8 = 7
+pub const YAML: u8 = 8
+pub const HTML: u8 = 9
+pub const CSS: u8 = 10
+pub const SQL: u8 = 11
+pub const GO: u8 = 12
+pub const RUST: u8 = 13
+pub const JAVA: u8 = 14
+pub const C: u8 = 15
+pub const CPP: u8 = 16
+pub const CSHARP: u8 = 17
+pub const PHP: u8 = 18
+pub const RUBY: u8 = 19
+pub const SWIFT: u8 = 20
+pub const SCSS: u8 = 21
+pub const LESS: u8 = 22
+pub const JSONC: u8 = 23
+pub const JSON5: u8 = 24
+pub const XML: u8 = 25
+pub const VUE: u8 = 26
+pub const SVELTE: u8 = 27
+pub const ASTRO: u8 = 28
+pub const GRAPHQL: u8 = 29
+pub const HTTP: u8 = 30
+pub const SHELLSESSION: u8 = 31
+pub const POWERSHELL: u8 = 32
+pub const BAT: u8 = 33
+pub const FISH: u8 = 34
+pub const TOML: u8 = 35
+pub const INI: u8 = 36
+pub const DOTENV: u8 = 37
+pub const DOCKER: u8 = 38
+pub const HCL: u8 = 39
+pub const NIX: u8 = 40
+pub const NGINX: u8 = 41
+pub const CMAKE: u8 = 42
+pub const MAKE: u8 = 43
+pub const DIFF: u8 = 44
+pub const KOTLIN: u8 = 45
+pub const OBJECTIVE_C: u8 = 46
+pub const ZIG: u8 = 47
+pub const LUA: u8 = 48
+pub const ELIXIR: u8 = 49
+pub const ERLANG: u8 = 50
+pub const HASKELL: u8 = 51
+pub const OCAML: u8 = 52
+pub const SCALA: u8 = 53
+pub const CLOJURE: u8 = 54
+pub const DART: u8 = 55
+pub const R: u8 = 56
+pub const JULIA: u8 = 57
+pub const SOLIDITY: u8 = 58
+pub const ASM: u8 = 59
+pub const WASM: u8 = 60
+pub const GROOVY: u8 = 61
+pub const PERL: u8 = 62
+pub const PRISMA: u8 = 63
+pub const PROTO: u8 = 64
+pub const REGEXP: u8 = 65
+pub const CSV: u8 = 66
+pub const MARKDOWN: u8 = 67
+pub const MDX: u8 = 68
+pub const LATEX: u8 = 69
+pub const TYPST: u8 = 70
+pub const GIT_COMMIT: u8 = 71
+pub const GIT_REBASE: u8 = 72
+pub const LOG: u8 = 73
+
+
+priv fn aliases(mut r: Rules) {
+    add(mut r, PLAIN, JAVASCRIPT, "javascript js cjs mjs es6 es")
+    add(mut r, PLAIN, TYPESCRIPT, "typescript ts cts mts")
+    add(mut r, PLAIN, JSX, "jsx")
+    add(mut r, PLAIN, TSX, "tsx")
+    add(mut r, PLAIN, PYTHON, "python py py3 python3 pyw pyi")
+    add(mut r, PLAIN, SHELLSCRIPT, "shellscript sh bash zsh shell ksh bashrc zshrc")
+    add(mut r, PLAIN, JSON, "json ipynb")
+    add(mut r, PLAIN, YAML, "yaml yml")
+    add(mut r, PLAIN, HTML, "html htm")
+    add(mut r, PLAIN, CSS, "css")
+    add(mut r, PLAIN, SQL, "sql")
+    add(mut r, PLAIN, GO, "go")
+    add(mut r, PLAIN, RUST, "rust rs")
+    add(mut r, PLAIN, JAVA, "java")
+    add(mut r, PLAIN, C, "c h")
+    add(mut r, PLAIN, CPP, "cpp c++ cc cxx hpp hh hxx ino")
+    add(mut r, PLAIN, CSHARP, "csharp cs c# csx")
+    add(mut r, PLAIN, PHP, "php phtml")
+    add(mut r, PLAIN, RUBY, "ruby rb rake gemspec")
+    add(mut r, PLAIN, SWIFT, "swift swiftinterface")
+    add(mut r, PLAIN, SCSS, "scss")
+    add(mut r, PLAIN, LESS, "less")
+    add(mut r, PLAIN, JSONC, "jsonc jsonl")
+    add(mut r, PLAIN, JSON5, "json5")
+    add(mut r, PLAIN, XML, "xml svg rss xsl plist xhtml xsd")
+    add(mut r, PLAIN, VUE, "vue")
+    add(mut r, PLAIN, SVELTE, "svelte")
+    add(mut r, PLAIN, ASTRO, "astro")
+    add(mut r, PLAIN, GRAPHQL, "graphql gql")
+    add(mut r, PLAIN, HTTP, "http")
+    add(mut r, PLAIN, SHELLSESSION, "shellsession console")
+    add(mut r, PLAIN, POWERSHELL, "powershell ps ps1 pwsh psm1 psd1")
+    add(mut r, PLAIN, BAT, "bat batch cmd")
+    add(mut r, PLAIN, FISH, "fish")
+    add(mut r, PLAIN, TOML, "toml")
+    add(mut r, PLAIN, INI, "ini properties cfg conf")
+    add(mut r, PLAIN, DOTENV, "dotenv env")
+    add(mut r, PLAIN, DOCKER, "docker dockerfile containerfile")
+    add(mut r, PLAIN, HCL, "hcl tf terraform tfvars")
+    add(mut r, PLAIN, NIX, "nix")
+    add(mut r, PLAIN, NGINX, "nginx nginx.conf")
+    add(mut r, PLAIN, CMAKE, "cmake cmakelists.txt")
+    add(mut r, PLAIN, MAKE, "make makefile mk gnumakefile")
+    add(mut r, PLAIN, DIFF, "diff patch")
+    add(mut r, PLAIN, KOTLIN, "kotlin kt kts")
+    add(mut r, PLAIN, OBJECTIVE_C, "objective-c objc m mm")
+    add(mut r, PLAIN, ZIG, "zig")
+    add(mut r, PLAIN, LUA, "lua")
+    add(mut r, PLAIN, ELIXIR, "elixir ex exs")
+    add(mut r, PLAIN, ERLANG, "erlang erl hrl")
+    add(mut r, PLAIN, HASKELL, "haskell hs")
+    add(mut r, PLAIN, OCAML, "ocaml ml mli")
+    add(mut r, PLAIN, SCALA, "scala sc")
+    add(mut r, PLAIN, CLOJURE, "clojure clj cljs cljc")
+    add(mut r, PLAIN, DART, "dart")
+    add(mut r, PLAIN, R, "r rscript")
+    add(mut r, PLAIN, JULIA, "julia jl")
+    add(mut r, PLAIN, SOLIDITY, "solidity sol")
+    add(mut r, PLAIN, ASM, "asm s")
+    add(mut r, PLAIN, WASM, "wasm wat wast")
+    add(mut r, PLAIN, GROOVY, "groovy")
+    add(mut r, PLAIN, PERL, "perl pl pm")
+    add(mut r, PLAIN, PRISMA, "prisma")
+    add(mut r, PLAIN, PROTO, "proto protobuf")
+    add(mut r, PLAIN, REGEXP, "regexp regex")
+    add(mut r, PLAIN, CSV, "csv")
+    add(mut r, PLAIN, MARKDOWN, "markdown md mdown mkd")
+    add(mut r, PLAIN, MDX, "mdx")
+    add(mut r, PLAIN, LATEX, "latex tex sty")
+    add(mut r, PLAIN, TYPST, "typst typ")
+    add(mut r, PLAIN, GIT_COMMIT, "git-commit commit_editmsg")
+    add(mut r, PLAIN, GIT_REBASE, "git-rebase git-rebase-todo")
+    add(mut r, PLAIN, LOG, "log outlog")
+}

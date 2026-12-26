@@ -1,0 +1,44 @@
+#[derive(Debug)]
+struct Station {
+    city: &'static str,
+    celsius: i32,
+    online: bool,
+}
+
+impl Station {
+    fn label(&self) -> String {
+        format!("{}: {}°C", self.city, self.celsius)
+    }
+}
+
+fn main() {
+    let readings = [
+        Station { city: "Oslo", celsius: 14, online: true },
+        Station { city: "Québec", celsius: -8, online: false },
+        Station { city: "Kyoto", celsius: 23, online: true },
+        Station { city: "Lima", celsius: 19, online: true },
+        Station { city: "Dakar", celsius: 31, online: false },
+        Station { city: "Berlin", celsius: 12, online: true },
+        Station { city: "Perth", celsius: 28, online: true },
+        Station { city: "Dublin", celsius: 7, online: true },
+        Station { city: "Seoul", celsius: 15, online: false },
+        Station { city: "Delhi", celsius: 32, online: true },
+    ];
+
+    // Avoid dividing by zero when all stations are offline.
+    let live: Vec<_> = readings.iter()
+        .filter(|item| item.online)
+        .collect();
+    if live.is_empty() {
+        eprintln!("No readings");
+        return;
+    }
+
+    let total: i32 = live.iter().map(|s| s.celsius).sum();
+    let mean = total as f64 / live.len() as f64;
+    for item in live {
+        if item.celsius as f64 > mean {
+            println!("{}", item.label());
+        }
+    }
+}

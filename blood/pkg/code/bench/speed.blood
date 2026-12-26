@@ -1,0 +1,84 @@
+namespace codebench
+
+fn measure(r: code.Rules, lang: u8, name: str, src: str, data: [u8], mut out: Vec<code.Token>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let alias = if lang == code.SHELLSCRIPT { "shell" } else { name.clone() }
+    let lines = src.lines()
+    let spans: Vec<syntax.Span> = []
+    let runs: Vec<u64> = []
+    let other: Vec<u64> = []
+    let count: u64 = 0
+    for _ in 0u64..11 {
+        let t = std.perf.now_ns()
+        for _ in 0u64..200 {
+            out.clear()
+            let _ = code.scan(r,lang,data,mut out)
+            count += out.len()
+        }
+        runs.push(std.perf.now_ns()-t)
+        if syntax.lang_from_name(alias) != .Plain {
+            let begin = std.perf.now_ns()
+            for _ in 0u64..200 {
+                let lexer = syntax.start(alias)
+                for line in lines {
+                    spans.clear()
+                    syntax.lex_line(mut lexer,line,mut spans)
+                    count += spans.len()
+                }
+            }
+            other.push(std.perf.now_ns()-begin)
+        }
+    }
+    runs.sort()
+    other.sort()
+    let reference = if other.len() > 0 { other[5] } else { 0u64 }
+    let edits = latency(r,lang,lines,mut out)
+    let worst = hostile(r,lang,mut out)
+    std.sys.Stdio.write_out("$name ${data.len()} ${runs[5]} $reference $edits $worst $count\n")?
+}
+
+fn latency(r: code.Rules, lang: u8, lines: Vec<str>, mut out: Vec<code.Token>) -> u64 {
+    let states: Vec<code.State> = []
+    let state = code.start()
+    let times: Vec<u64> = []
+    for i in 0u64..5000 {
+        states.push(state)
+        out.clear()
+        code.line(r,lang,mut state,lines[i%lines.len()],0,mut out)
+    }
+    states.push(state)
+    for i in 0u64..1000 {
+        let row = 2500 + i%lines.len()
+        let line = lines[row%lines.len()]
+        let mid = line.floor_char_boundary(line.len()/2)
+        let edited = "${line[0..mid]}x${line[mid..line.len()]}"
+        state = states[row]
+        let t = std.perf.now_ns()
+        out.clear()
+        code.line(r,lang,mut state,edited,0,mut out)
+        let j = row+1
+        while j < 5000 && state != states[j] {
+            out.clear()
+            code.line(r,lang,mut state,lines[j%lines.len()],0,mut out)
+            j += 1
+        }
+        times.push(std.perf.now_ns()-t)
+    }
+    times.sort()
+    times[949]
+}
+
+fn hostile(r: code.Rules, lang: u8, mut out: Vec<code.Token>) -> u64 {
+    let worst: u64 = 0
+    out.reserve(1000000)
+    for b in [34u8, 91u8, 47u8, 96u8] {
+        let data = Vec.filled(1000000,b)
+        for size in [250000u64,500000u64,1000000u64] {
+            out.clear()
+            let t = std.perf.now_ns()
+            let _ = code.scan(r,lang,data[0..size],mut out)
+            let ns = std.perf.now_ns()-t
+            if ns > worst { worst = ns }
+        }
+    }
+    worst
+}

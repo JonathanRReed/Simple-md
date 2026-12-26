@@ -1,0 +1,27 @@
+namespace codebench
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let r = code.rules()
+        for name in args {
+            let lang = r.language(name)
+            if lang == code.PLAIN { return 2 }
+            let src = std.sys.Fs.read_text("samples/$name")?
+            let data = std.bytes.of_str(src)
+            let out: Vec<code.Token> = []
+            let _ = code.scan(r,lang,data,mut out)
+            let colors: Vec<u8> = []
+            for t in out {
+                for _ in t.start..t.end { colors.push(48 + code.palette(t.role)) }
+            }
+            std.sys.Fs.write("build/$name.ours",colors)?
+            if std.sys.Env.var("MAC_SLOT_HELD") is .Some(_) {
+                if !prove(r,lang,data) { std.sys.Stdio.eprintln("failed $name")
+                    return 1 }
+                measure(r,lang,name,src,data,mut out)?
+            }
+        }
+        0
+    }
+}

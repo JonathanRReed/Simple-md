@@ -1,0 +1,57 @@
+namespace code
+
+@derive(Copy, Eq, Show)
+pub enum Role {
+    Plain, Space, Keyword, Type, Function, StringLit, Escape, Number, Constant, Comment,
+    Property, Tag, Attribute, Operator, Punctuation, Inserted, Deleted, Heading, Link,
+    Parameter, Variable, Key, Unit, Symbol, Selector, Builtin, Value, Directive,
+}
+
+@derive(Copy)
+pub struct Theme {
+    pub foreground: u32
+    pub keyword: u32
+    pub string: u32
+    pub number: u32
+    pub comment: u32
+    pub name: u32
+    pub parameter: u32
+    pub link: u32
+}
+
+// SimpleMD Editorial. The renderer binds multiple Shiki variables to one color.
+pub fn light() -> Theme {
+    Theme { foreground: 0x1d1b18, keyword: 0x992638, string: 0x265d3b, number: 0x225a8c,
+        comment: 0x5e5a50, name: 0x66439e, parameter: 0x874717, link: 0x26557d }
+}
+
+pub fn dark() -> Theme {
+    Theme { foreground: 0xede7dc, keyword: 0xf2968b, string: 0xa9cc8e, number: 0x8ec0ea,
+        comment: 0xa8a095, name: 0xcfaef0, parameter: 0xe5be82, link: 0x82b4da }
+}
+
+pub fn palette(role: Role) -> u8 {
+    match role {
+        .Keyword | .Operator | .Deleted | .Key | .Unit | .Directive => 1,
+        .StringLit | .Escape | .Inserted | .Tag => 2,
+        .Constant | .Number | .Symbol | .Builtin | .Value => 3,
+        .Comment => 4,
+        .Function | .Type | .Attribute | .Selector => 5,
+        .Parameter | .Heading => 6,
+        .Link => 7,
+        _ => 0,
+    }
+}
+
+pub fn Theme.color(t: Theme, role: Role) -> u32 {
+    match palette(role) {
+        1 => t.keyword,
+        2 => t.string,
+        3 => t.number,
+        4 => t.comment,
+        5 => t.name,
+        6 => t.parameter,
+        7 => t.link,
+        _ => t.foreground,
+    }
+}

@@ -1,0 +1,46 @@
+// Summarize the last observation at each weather station.
+interface Station {
+  city: string;
+  celsius: number;
+  online: boolean;
+}
+
+const stations: Station[] = [
+  { city: "Oslo", celsius: 14, online: true },
+  { city: "Québec", celsius: -8, online: false },
+  { city: "Kyoto", celsius: 23, online: true },
+  { city: "Lima", celsius: 19, online: true },
+  { city: "Dakar", celsius: 31, online: false },
+  { city: "Berlin", celsius: 12, online: true },
+  { city: "Perth", celsius: 28, online: true },
+  { city: "Dublin", celsius: 7, online: true },
+  { city: "Seoul", celsius: 15, online: false },
+  { city: "Delhi", celsius: 32, online: true },
+];
+
+// Format a single reading for display.
+function label(site: Station) {
+  const unit = "°C";
+  return `${site.city}: ${site.celsius}${unit}`;
+}
+
+export function report(items: Station[]) {
+  const live = items.filter(site => site.online);
+  if (!live.length) {
+    throw new Error("No observations");
+  }
+  const total = live.reduce((sum, item) => sum + item.celsius, 0);
+  const average = total / live.length;
+  const warm = live.filter(item => item.celsius > average);
+  return {
+    average,
+    lines: warm.map(label),
+  };
+}
+
+const result = report(stations);
+
+for (const line of result.lines) {
+  console.log(line);
+}
+console.log("Average:\t", result.average);
