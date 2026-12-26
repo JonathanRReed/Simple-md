@@ -89,7 +89,7 @@ fn architecture(mut d: Drawing,mut a: Source) -> Graph {
 
 // Solve each group independently. A horizontal link advances the column
 // and aligns rows. A perpendicular pair advances both coordinates.
-fn service_axis(edges: Vec<Arc>,g: Graph,n: u64,h: bool,align: bool) -> Vec<u64> {
+priv fn service_axis(edges: Vec<Arc>,g: Graph,n: u64,h: bool,align: bool) -> Vec<u64> {
     let pos = Vec.filled(n,0u64)
     for pass in 0..n {
         let changed = false

@@ -1,0 +1,18 @@
+namespace diagram
+
+fn drawn_words(src: str,words: str) {
+    let d = example(src)
+    assert(d.error.is_empty())
+    let labels = ""
+    for l in d.scene.labels { labels.push(" ${l.text}") }
+    for word in words.split(" ") { assert(labels.contains(word)) }
+}
+
+test "diagram.outlines preserve names and descriptions" {
+    drawn_words("treeView-beta\ntitle Files\nsrc/\n  index.md\n  data/\n    cat.jpg\nREADME.md","Files src/ index.md data/ cat.jpg README.md")
+    drawn_words("ishikawa-beta\nLate trains\n  Track\n    Snow\n  Staff\n    Illness","Late trains Track Snow Staff Illness")
+    assert(example("treeView-beta\nsrc/\n  a:::tag").line==3)
+    assert(example("ishikawa\nIssue\n  Cause\n    Detail\n      More").line==5)
+    assert(example("info\nrun").line==2)
+    drawn_words("info","SimpleMD Blood")
+}
