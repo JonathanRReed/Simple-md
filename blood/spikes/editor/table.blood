@@ -1,0 +1,150 @@
+namespace typing
+
+@derive(Copy)
+struct Piece {
+    added: bool
+    offset: u64
+    size: u64
+}
+
+struct Change {
+    at: u64
+    before: str
+    after: str
+}
+
+struct Table {
+    original: str
+    added: str = ""
+    pieces: Vec<Piece> = []
+    starts: Vec<u64> = [0]
+    size: u64
+    past: Vec<Change> = []
+    future: Vec<Change> = []
+}
+
+fn Table.open(move source: str) -> Table {
+    let size = source.len()
+    let t = Table { original: move source, size }
+    t.pieces.push(Piece { added: false, offset: 0, size })
+    for i in 0..size {
+        if t.original.byte(i) == 10 { t.starts.push(i + 1) }
+    }
+    t
+}
+
+fn line_of(t: Table, at: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = t.starts.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if t.starts[mid] <= at { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+fn limit(t: Table, i: u64) -> u64 {
+    if i + 1 < t.starts.len() { t.starts[i + 1] } else { t.size }
+}
+
+fn extract(t: Table, lo: u64, hi: u64) -> str {
+    let out = ""
+    let base: u64 = 0
+    for p in t.pieces {
+        if base >= hi { break }
+        let end = base + p.size
+        if end > lo {
+            let a = p.offset + (std.num.max(base, lo) - base)
+            let b = p.offset + (std.num.min(end, hi) - base)
+            if p.added { out.push(t.added[a..b]) } else { out.push(t.original[a..b]) }
+        }
+        base = end
+    }
+    out
+}
+
+fn append_piece(mut out: Vec<Piece>, p: Piece) {
+    if p.size == 0 { return }
+    if !out.is_empty() {
+        let i = out.len() - 1
+        let prev = out[i]
+        if p.added == prev.added && prev.offset + prev.size == p.offset {
+            out[i].size += p.size
+            return
+        }
+    }
+    out.push(p)
+}
+
+fn reindex(mut t: Table, a: u64, b: u64, text: str) {
+    let first = line_of(t, a) + 1
+    let tail = line_of(t, b) + 1
+    let removed = b - a
+    if first == tail && !text.contains("\n") {
+        for i in tail..t.starts.len() {
+            t.starts[i] = t.starts[i] - removed + text.len()
+        }
+        return
+    }
+    let starts = t.starts.slice(0, first)
+    for i in 0..text.len() {
+        if text.byte(i) == 10 { starts.push(a + i + 1) }
+    }
+    for i in tail..t.starts.len() {
+        starts.push(t.starts[i] - removed + text.len())
+    }
+    t.starts = move starts
+}
+
+fn splice(mut t: Table, a: u64, b: u64, text: str) {
+    assert a <= b && b <= t.size
+    reindex(mut t, a, b, text)
+    let add = Piece { added: true, offset: t.added.len(), size: text.len() }
+    t.added.push(text)
+    let next: Vec<Piece> = []
+    let base: u64 = 0
+    let inserted = false
+    for p in t.pieces {
+        let end = base + p.size
+        if base < a {
+            append_piece(mut next, Piece { size: std.num.min(end, a) - base, ..p })
+        }
+        if !inserted && end >= a {
+            append_piece(mut next, add)
+            inserted = true
+        }
+        if end > b {
+            let start = std.num.max(base, b)
+            append_piece(mut next, Piece { offset: p.offset + (start - base), size: end - start, ..p })
+        }
+        base = end
+    }
+    if !inserted { append_piece(mut next, add) }
+    t.size = t.size - (b - a) + text.len()
+    t.pieces = move next
+}
+
+fn change(mut t: Table, a: u64, b: u64, text: str) {
+    let old = extract(t, a, b)
+    splice(mut t, a, b, text)
+    t.past.push(Change { at: a, before: move old, after: text.clone() })
+    t.future.clear()
+}
+
+fn undo(mut t: Table) -> Option<u64> {
+    if t.past.is_empty() { return .None }
+    let c = t.past.pop() catch { NotFound { .. } => return .None }
+    let at = c.at + c.before.len()
+    splice(mut t, c.at, c.at + c.after.len(), c.before)
+    t.future.push(move c)
+    .Some(at)
+}
+
+fn redo(mut t: Table) -> Option<u64> {
+    if t.future.is_empty() { return .None }
+    let c = t.future.pop() catch { NotFound { .. } => return .None }
+    let at = c.at + c.after.len()
+    splice(mut t, c.at, c.at + c.before.len(), c.after)
+    t.past.push(move c)
+    .Some(at)
+}

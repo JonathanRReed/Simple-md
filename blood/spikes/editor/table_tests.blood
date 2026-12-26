@@ -1,0 +1,48 @@
+namespace typing
+
+fn random(mut seed: u64) -> u64 {
+    seed = (seed * 48271) % 2147483647
+    seed
+}
+
+fn compare(t: Table, plain: str) {
+    assert t.size == plain.len()
+    assert extract(t, 0, t.size) == plain
+    let count: u64 = 1
+    for i in 0..plain.len() {
+        if plain.byte(i) == 10 {
+            assert t.starts[count] == i + 1
+            count += 1
+        }
+    }
+    assert t.starts.len() == count && t.starts[0] == 0
+}
+
+test "random UTF-8 splices, undo all and redo all preserve bytes and line offsets" {
+    let inserts: Vec<str> = ["", "x", "表\n語", "🦦", "\r\n", "👨‍👩‍👧‍👦", "🇯🇵", "é", "\n", "\r"]
+    for k in 1u64..9u64 {
+        let seed = k
+        let initial = "## 水辺\r\n\nA flag 🇯🇵\r\n"
+        let plain = initial.clone()
+        let t = Table.open(initial.clone())
+        for i in 0..500 {
+            let x = plain.floor_char_boundary(random(mut seed) % (plain.len() + 1))
+            let y = plain.floor_char_boundary(random(mut seed) % (plain.len() + 1))
+            let a = std.num.min(x, y)
+            let b = if i % 3 == 0 { std.num.max(x, y) } else { a }
+            let j = random(mut seed) % inserts.len()
+            let next = plain[0..a].clone()
+            next.push(inserts[j])
+            next.push(plain[b..plain.len()])
+            change(mut t, a, b, inserts[j])
+            plain = move next
+            compare(t, plain)
+        }
+        for i in 0..500 { assert undo(mut t) is .Some(_) }
+        compare(t, initial)
+        assert undo(mut t) is .None
+        for i in 0..500 { assert redo(mut t) is .Some(_) }
+        compare(t, plain)
+        assert redo(mut t) is .None
+    }
+}
