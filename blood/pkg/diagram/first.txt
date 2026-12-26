@@ -1,0 +1,60 @@
+L The client name sits inside its box and the arrow is clear.
+R The vertical path avoids the server caption.
+L Text identifies each service without empty tiles.
+R Brighter icons make the four services easier to scan.
+R The disks and gateways have distinct outlines.
+R I can identify every endpoint in the group.
+L The wider layout makes the database and queue readable.
+R Dependencies converge cleanly on the central service.
+R The gateway and storage groups stay legible.
+L The text stands out against the dark background.
+R The bank groups use the width more evenly.
+L White relationship labels are legible on the dark background.
+R There is no empty row above the method.
+R The attributes are easier to read.
+R The arrow stays whole beside slow_task.
+R The shorter box width suits these signatures.
+R The empty classes take less space.
+L The wider branches separate nearby inheritance paths.
+R The bold entity names are easier to distinguish.
+R More space separates the two exit markers.
+R The self loop is tight and its label is outside.
+L Alternating rows help me follow the attributes.
+L The longer fields stay readable at this size.
+L The curved paths give the markers more room.
+L The Start and Stop labels look clearer.
+L The outline has better contrast in the dark.
+L The padding fits the sentence more closely.
+L The return is a single vertical line.
+L Both have missing glyphs but the first label is clear here.
+R The heading renders without literal markup.
+R The commit ID reads horizontally.
+R The larger commits make the branch and merge easy to follow.
+R The dashed cherry-pick path differs from the branch history.
+R The pick has a separate tag and dashed connector.
+L Tags and commit types are distinct.
+L More space separates the commits on the longer branches.
+R The two leaves have no stray underline.
+R The silhouette distinguishes each type.
+R The long path keeps its intermediate topics boxed.
+L The wider tree keeps the Chinese labels legible.
+R The named shapes match their text.
+L Each child repeats its branch shape.
+L The property columns keep the file path together.
+L The header rule separates the name from the properties.
+L Each value starts at the same offset.
+R The field names line up in a column.
+R The Japanese text has its own value column.
+R Black lettering stays legible on the yellow card.
+L The lighter lifelines distinguish messages from actors.
+R Both lines of the note have breathing room.
+R The loop frame encloses its message neatly.
+R I can read the step labels at this scale.
+L The symbols and participant names stand out.
+R The colored lanes maintain text contrast.
+L The frame hugs the description.
+R The note needs fewer lines.
+R The white text is clearer on purple.
+L The labels have fewer raw formatting marks.
+R The two return paths leave more space between them.
+R The long outer paths are easy to follow.
