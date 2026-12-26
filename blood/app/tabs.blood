@@ -155,3 +155,51 @@ fn Desk.move_tab(mut d: Desk, k: u64, destination: u64, near: u64) needs { ui.Wi
     while i>index { d.panes.swap(i,i-1); i-=1 }
     d.panes[i].tab_changed = true
 }
+
+// The session list contains only paths the user opened. Untitled and
+// unsaved work has its own recovery journal. A list never authorizes edits.
+fn Desk.remember_tabs(mut d: Desk) needs { std.sys.Fs, Mac } {
+    if !d.office.quitting { d.office.recorded = false; return }
+    if d.office.recorded || d.office.tab_file == "" { return }
+    let state = ""
+    for current in [false,true] {
+        for group in d.panes {
+            if !group.selected || (group.host==Mac.key())!=current { continue }
+            state.push("window\n")
+            for p in d.panes {
+                if p.host!=group.host || !p.path.starts_with("/") || (!p.editor.authorized && !p.restored) ||
+                    p.path.contains("\n") || p.path.contains("\r") { continue }
+                state.push(if p.selected { "selected " } else { "tab " })
+                state.push("${p.path}\n")
+            }
+        }
+    }
+    d.office.recorded = (try std.sys.Fs.write_atomic(d.office.tab_file,state)) is .Ok(_)
+}
+
+fn Desk.restore_tabs(mut d: Desk, jobs: std.sync.Channel<Job>) needs { std.sys.Fs, ui.WindowHost, page.Shaper, Mac } {
+    let bytes = std.sys.Fs.read_regular_bounded(d.office.tab_file,1_000_000) catch { std.sys.IoError => return }
+    let state = std.text.from_utf8(bytes.view_of().to_vec()) ?? { return }
+    let host = 0u64
+    let selected = 0u64
+    for line in state.lines() {
+        if line == "window" {
+            if d.pane_of(selected,0) is .Some(k) { d.select_tab(k) }
+            host = 0
+            selected = 0
+            continue
+        }
+        let (tag,path) = cut(line,32)
+        if (tag!="tab" && tag!="selected") || !path.starts_with("/") || path.contains("\u{0}") { continue }
+        if d.office.guard!="" && Mac.allowed(d.office.guard,path)==0 { continue }
+        if d.panes.len()>=256 { break }
+        let id = d.open_window(host)
+        if id==0 { break }
+        let k = d.panes.len()-1
+        host = d.panes[k].host
+        d.panes[k].read(d.office.settings,path,jobs)
+        d.panes[k].restored = true
+        if tag=="selected" { selected = id }
+    }
+    if d.pane_of(selected,0) is .Some(k) { d.select_tab(k) }
+}

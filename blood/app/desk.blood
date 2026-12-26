@@ -21,6 +21,8 @@ pub struct Office {
     closed: Vec<str> = []
     guard: str = ""
     logs: str = ""
+    tab_file: str = ""
+    recorded: bool = false
 }
 
 priv const IDLE: u64 = 86_400_000
@@ -160,6 +162,7 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) {
     p.checking = true
     p.turn += 1
     p.pinned = settings.pins.contains(path)
+    p.restored = false
     p.tab_changed = true
     p.path = path.clone()
     p.identity = .None
@@ -382,6 +385,7 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
     }
     let d = std.hot.box_take<Desk>(box_id)
     d.take_orders(mut papers, jobs)
+    d.remember_tabs()
     d.apply_settings(papers)
     d.receive(mut papers, news)
     let editing = if d.office.logs != "" {
