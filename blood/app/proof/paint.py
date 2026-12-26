@@ -11,19 +11,10 @@ def install(root, stage, patch):
     patch("app/package.blood",'deps: [','deps: [Dep { name: "paint", source: .Path { path: "../pkg/paint" } }')
     metal = "pkg/ui/mac/metal_mac.m"
     shell = "pkg/ui/mac/shell_mac.m"
-    patch(shell,"build_native_menus(g_app_delegate, title);", 'if (!getenv("SMD_LATE_MENU")) build_native_menus(g_app_delegate, title);')
-    patch(shell,"static void ensure_app_initialized(", """void sm_late_menu(void) {
-    static bool done;
-    if (!done && getenv("SMD_LATE_MENU")) {
-        done=true;
-        build_native_menus(g_app_delegate, @"SimpleMD Blood");
-    }
-}
-static void ensure_app_initialized(""")
-    patch("app/native/app.m","void sm_menu_again(const uint8_t *title, size_t n) {",
-          "extern void sm_late_menu(void);\nvoid sm_menu_again(const uint8_t *title, size_t n) { sm_late_menu();")
-    patch("app/native/measure.inc","static uint64_t start;", "extern void sm_late_menu(void); static uint64_t start;")
-    patch("app/native/measure.inc","if (!stage) start = now;", 'if (!stage) start = now; if (stage==6) { fprintf(stderr,"readable %llu\\n",now); sm_late_menu(); }')
+    patch(shell,"if (document_mode) pending_menu_title = title;",
+          'if (document_mode && getenv("SMD_LATE_MENU")) pending_menu_title = title;')
+    patch("app/native/measure.inc","static uint64_t start;", "extern void blood_ui_document_menus(void); static uint64_t start;")
+    patch("app/native/measure.inc","if (!stage) start = now;", 'if (!stage) start = now; if (stage==6) { fprintf(stderr,"readable %llu\\n",now); blood_ui_document_menus(); }')
     shutil.copy(root/"app/native/paint.inc",stage/"pkg/ui/mac/paint.inc")
     patch(shell,"return [CAMetalLayer layer];","return getenv(\"SMD_PAINT\") ? [CALayer layer] : [CAMetalLayer layer];")
     patch(shell,"return [CAMetalLayer layer];","return getenv(\"SMD_PAINT\") ? [CALayer layer] : [CAMetalLayer layer];")

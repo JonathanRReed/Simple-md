@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 
 extern void blood_ui_prepare_documents(bool);
+extern void blood_ui_document_menus(void);
 extern void blood_ui_suspend_document(uint64_t, bool);
 extern void blood_ui_capture_document(uint64_t);
 extern void *blood_mac_nswindow(uint64_t host);
@@ -318,6 +319,7 @@ void sm_menu(const uint8_t *title, size_t n, int32_t at, uint32_t under) {
 // Goes on with a menu that is there already, like the one of windows.
 void sm_menu_again(const uint8_t *title, size_t n) {
     @autoreleasepool {
+        blood_ui_document_menus();
         NSString *t = text_of(title, n);
         for (NSMenuItem *i in NSApp.mainMenu.itemArray) if ([i.submenu.title isEqualToString:t]) menu = i.submenu;
         if (menu == NSApp.windowsMenu) {
