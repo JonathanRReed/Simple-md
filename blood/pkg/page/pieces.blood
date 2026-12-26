@@ -167,7 +167,7 @@ priv const MOST_COLUMNS: u32 = 200
 
 priv fn table_style(s: Style, t: Theme) -> Style {
     if t.github { return s }
-    Style { size: s.size * 0.9, line: s.size * 0.9 * 1.5, tabular: true, ..s }
+    Style { size: s.size * 0.9, line: s.size * 0.9 * 1.5, face: 0, tabular: true, ..s }
 }
 
 priv fn lay_table(mut out: Laid, columns: u32, cells: [Cell], first: bool, sort: bool, x: f32, y: f32, width: f32, s: Style, key: u64, room: Room, t: Theme, mut tables: Tables, mut maths: Maths) -> f32 needs { Shaper } {

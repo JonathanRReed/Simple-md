@@ -210,7 +210,7 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
 
 fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut o: Office, now: u64) -> u64
     needs { ui.WindowHost, ui.MacTextHost, Mac, page.Shaper, store.Disk } {
-    let _ = s.poll(io, now, true)
+    let _ = s.poll(io, now, o.settings.prefs.autosave)
     if p.editor.client != 0 { p.input_turn(mut s, mut o, now) }
     if std.mem.take(mut p.editor.jump) is .Some(jump) {
         if p.revision == jump.1 && p.editor.client != 0 && p.editor.marked.at == ui.MAC_NONE {
@@ -317,12 +317,36 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             p.editor.closing = false
             p.tell("Finish editing or save a copy before closing.")
             if s.failure is .Some(_) && s.saved() { let _ = s.save(io, now, "") }
-        } else if !s.ready_to_close(io, now) {
+            return 50
+        }
+        let discard: Option<u64> = .None
+        if !o.settings.prefs.autosave && !s.saved() {
+            if s.checking || s.state(now) != .Editing || io.durable() != s.rev() {
+                p.closing = false
+                p.editor.closing = true
+                return 5
+            }
+            let rev = s.rev()
+            let choice = if o.headless { 0u32 } else { Mac.close_choice(s.path) }
+            if choice == 2 { discard = .Some(rev) }
+            else {
+                p.closing = false
+                p.editor.closing = false
+                if choice == 1 && s.path != "" && p.editor.authorized && s.save(io,now,"") {
+                    p.editor.closing = true
+                    return 5
+                }
+                o.quitting = false
+                if choice == 1 { p.editor.commands.push(SAVE_AS) }
+                return 5
+            }
+        }
+        if discard is .None && !s.ready_to_close(io, now) {
             p.closing = false
             p.editor.closing = true
             return 5
         } else {
-            io.seal(s) catch { e => { p.tell(session.reason(e)); p.closing = false; o.quitting = false; return 50 } }
+            io.seal_revision(s,discard) catch { e => { p.tell(session.reason(e)); p.closing = false; o.quitting = false; return 50 } }
             if s.path != "" && s.saved() {
                 s.check_closed(io) catch { e => { p.tell(session.reason(e)); o.quitting = false } }
             }
@@ -347,6 +371,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         wait = std.num.min(wait, p.editor.blink.saturating_sub(now))
         if !o.headless { wait = std.num.min(wait,p.check_spelling(s,now)) }
     }
+    if !o.settings.prefs.autosave && s.log_error is .None { return wait }
     std.num.min(wait,s.wait_ms(now))
 }
 

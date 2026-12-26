@@ -54,7 +54,11 @@ pub fn new_desk(settings: Settings, headless: bool) -> Desk needs { Mac } {
     Desk { panes: [], office: Office { settings: settings.clone(), dark, next: 1, menu: MenuState {}, asked: (0, "", "", 0.0, 0.0), headless, copied: "", quitting: false } }
 }
 
-fn Desk.theme(d: Desk) -> page.Theme needs { page.Shaper } { page.Theme.styled(d.office.dark, d.office.settings.zoom, page.Appearance { family: d.office.settings.prefs.family(d.office.dark), github: d.office.settings.prefs.github, reading_size: d.office.settings.prefs.reading_size }) }
+fn Desk.theme(d: Desk) -> page.Theme needs { page.Shaper } {
+    let p = d.office.settings.prefs
+    p.reading(page.Theme.styled(d.office.dark,d.office.settings.zoom,page.Appearance {
+        family: p.family(d.office.dark), github: p.github, reading_size: p.reading_size }))
+}
 
 /// Opens a window, beside the tabs of another one if `beside` isn't 0. It gives its number.
 pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, Mac, page.Shaper } {
@@ -95,6 +99,10 @@ pub fn Desk.pane_of(d: Desk, id: u64, host: u64) -> Option<u64> {
 
 /// Opens a file: in the window that asked if it is empty, else as a tab beside it.
 pub fn Desk.open_file(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    d.open_in(path,host,jobs,d.office.settings.prefs.window)
+}
+
+fn Desk.open_in(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>, window: bool) needs { ui.WindowHost, Mac, page.Shaper } {
     for i in 0..d.panes.len() {
         if d.panes[i].path == path && d.panes[i].ready {
             if !d.panes[i].editor.authorized {
@@ -129,7 +137,7 @@ pub fn Desk.open_file(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<
         return
     }
     if d.panes[k].path != "" || d.panes[k].editor.active {
-        let beside = d.panes[k].host
+        let beside = if window { 0u64 } else { d.panes[k].host }
         let id = d.open_window(beside)
         k = d.pane_of(id, 0) ?? { return }
     }
@@ -498,6 +506,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     out.forward = !d.panes[k].ahead.is_empty()
     if d.panes[k].ready {
         out.page = true
+        out.folders = d.office.settings.prefs.folders && d.panes[k].editor.authorized && d.panes[k].path != ""
         out.links = !d.panes[k].part && !d.panes[k].split.focused && !d.panes[k].damaged
         out.locked = d.panes[k].locked
         out.following = d.panes[k].following

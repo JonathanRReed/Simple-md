@@ -163,8 +163,16 @@ pub fn Workers.dispatch(w: Workers, p: Pool, rev: u64) needs { store.Disk } fail
 }
 
 pub fn Workers.seal(w: Workers, s: Session) needs { store.Disk } fails { store.Problem } {
+    w.seal_revision(s,.None)?
+}
+
+pub fn Workers.seal_revision(w: Workers, s: Session, discard: Option<u64>) needs { store.Disk } fails { store.Problem } {
+    if discard is .Some(rev) {
+        if w.key() != s.doc.source() || rev != s.rev() || rev != w.durable() || s.checking || s.incoming is .Some(_) ||
+            s.log_error is .Some(_) || s.failure is .Some(_) { fail .Busy }
+    }
     let .Ok(j) = w.first.try_recv() else { fail .Busy }
-    if s.path.is_empty() && s.saved() && s.text().len() == 0 { j.retire(s.rev())? }
+    if discard is .Some(_) || (s.path.is_empty() && s.saved() && s.text().len() == 0) { j.retire(s.rev())? }
     else { j.close()? }
     w.finish()
     w.ended.store(true, .Release)

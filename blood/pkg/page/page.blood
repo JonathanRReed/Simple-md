@@ -390,7 +390,8 @@ pub fn Page.go(mut p: Page, tree: markdown.Tree, now: text.Content, place: u64, 
 /// Another width, size of text or theme, with the same line at the top.
 pub fn Page.change(mut p: Page, tree: markdown.Tree, now: text.Content, move theme: Theme, width: f32, height: f32) needs { Shaper } {
     let (place, down) = p.reading()
-    let same = theme.dark == p.theme.dark && theme.zoom == p.theme.zoom && theme.github == p.theme.github && theme.size == p.theme.size && theme.family == p.theme.family
+    let same = theme.dark == p.theme.dark && theme.zoom == p.theme.zoom && theme.github == p.theme.github && theme.size == p.theme.size &&
+        theme.line == p.theme.line && theme.reading_face == p.theme.reading_face && theme.family == p.theme.family
     let old = p.room.width
     let was = p.theme.size
     p.theme = theme

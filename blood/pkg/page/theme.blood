@@ -4,6 +4,7 @@ namespace page
 pub struct Theme {
     pub family: u32 = 0
     pub github: bool = false
+    pub reading_face: u32 = 0
     pub reading_size: u32 = 19
     pub dark: bool
     pub zoom: f32
