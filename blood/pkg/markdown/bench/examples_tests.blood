@@ -1,0 +1,20 @@
+// The official examples, read from `examples/`. Every one of them must pass.
+namespace mdbench
+
+/// How many examples of a file there are, and how many don't give the HTML they ask for.
+fn count_examples(file: str, engine: str) -> (u64, u64) needs { std.sys.Fs } {
+    let all = read_examples(std.sys.Fs.read_text("../examples/$file") ?? std.sys.Fs.read_text("examples/$file") ?? "")
+    let bad: u64 = 0
+    for e in all { if !passes(engine, e) { bad += 1 } }
+    (all.len(), bad)
+}
+
+test "examples of CommonMark 0.31.2" { provide { std.sys.Host } { assert count_examples("commonmark-0.31.2.txt", "cm") == (652, 0) } }
+
+test "examples of cmark's bug fixes" { provide { std.sys.Host } { assert count_examples("commonmark-regression.txt", "cm") == (23, 0) } }
+
+test "examples of GitHub Flavored Markdown" { provide { std.sys.Host } { assert count_examples("gfm-0.29.txt", "gfm-tags") == (672, 0) } }
+
+test "examples of cmark-gfm's extensions" { provide { std.sys.Host } { assert count_examples("gfm-extensions.txt", "gfm") == (30, 0) } }
+
+test "examples of cmark-gfm's bug fixes" { provide { std.sys.Host } { assert count_examples("gfm-regression.txt", "gfm-tags") == (26, 0) } }

@@ -1,0 +1,111 @@
+/// A document is a row of segments of a few kilobytes. A segment starts at the start of a line where
+/// no paragraph is open, and remembers which blocks are open there. So it can be parsed again alone,
+/// and when a new parse reaches the start of an old segment with the same blocks open, everything
+/// from there on is still right and is shared, not copied.
+namespace markdown
+
+/// The kinds of `Frame`.
+priv const IN_QUOTE: u8 = 1
+priv const IN_LIST: u8 = 2
+priv const IN_ITEM: u8 = 3
+priv const IN_FOOTNOTE: u8 = 4
+
+/// A block that holds other blocks and is still open.
+@derive(Copy, Eq)
+priv struct Frame {
+    kind: u8
+    /// The bullet of a list, or the `.` or `)` after its numbers.
+    mark: u8 = 0
+    /// It has a child that is closed.
+    filled: bool = false
+    /// Its last closed child ends with a blank line.
+    child_blank: bool = false
+    /// Its last closed child is a list, which keeps its own count of blank lines.
+    child_list: bool = false
+    /// Its last child is a line across the page. cmark keeps that open over blank lines, so they don't count.
+    child_rule: bool = false
+    /// For a list: its last item has a blank line after it or at its end.
+    gap: bool = false
+    /// For an item: how many columns its content is indented.
+    indent: u32 = 0
+}
+
+/// The kinds of leaf that can be open at the end of a line.
+priv const NO_LEAF: u8 = 0
+priv const IN_PARA: u8 = 1
+priv const IN_FENCE: u8 = 2
+priv const IN_HTML: u8 = 3
+priv const IN_CODE: u8 = 4
+priv const IN_TABLE: u8 = 5
+
+@derive(Copy, Eq)
+priv struct Leaf {
+    kind: u8 = NO_LEAF
+    /// The character of a fence.
+    mark: u8 = 0
+    /// The rule that opened raw HTML, or how far a fence is indented.
+    rule: u8 = 0
+    /// The line before was blank.
+    blank: bool = false
+    /// The length of a fence.
+    size: u32 = 0
+}
+
+/// Everything the parser must know at the start of a line, besides the text that follows.
+priv struct State {
+    frames: Vec<Frame>
+    leaf: Leaf
+    aligns: Vec<u8>
+    /// The open item or footnote that the blank line before belongs to, or `NONE`.
+    blank_at: u32
+}
+
+priv fn new_state() -> State { State { frames: [], leaf: Leaf {}, aligns: [], blank_at: NONE } }
+
+priv fn copy_state(s: State) -> State {
+    State { frames: copy_frames(s.frames), leaf: s.leaf, aligns: copy_u8(s.aligns), blank_at: s.blank_at }
+}
+
+priv fn copy_frames(from: [Frame]) -> Vec<Frame> {
+    let to = Vec.with_capacity<Frame>(from.len())
+    for f in from { to.push(f) }
+    to
+}
+
+priv fn copy_u8(from: [u8]) -> Vec<u8> {
+    let to = Vec.with_capacity<u8>(from.len())
+    for b in from { to.push(b) }
+    to
+}
+
+priv fn same_state(a: State, b: State) -> bool {
+    if a.leaf != b.leaf || a.blank_at != b.blank_at || a.frames.len() != b.frames.len() || a.aligns.len() != b.aligns.len() { return false }
+    for i in 0..a.frames.len() { if a.frames[i] != b.frames[i] { return false } }
+    for i in 0..a.aligns.len() { if a.aligns[i] != b.aligns[i] { return false } }
+    true
+}
+
+/// A link definition: its label and how many tokens of its segment are before it.
+@derive(Copy, Eq)
+priv struct Def {
+    key: u64
+    token: u32
+}
+
+priv struct Segment {
+    /// Bytes of source.
+    len: u64
+    tape: Vec<u32>
+    start: State
+    /// How many of the frames open at the start stay open all through it.
+    kept: u64
+    /// Which lists that are open at the start turn out loose because of what is in here.
+    loose: Vec<u32>
+    /// Labels that were looked up, sorted, each once.
+    wanted: Vec<u64>
+    defs: Vec<Def>
+    /// Tokens where headings start.
+    heads: Vec<u32>
+    /// Paragraphs, headings and other blocks without blocks in them that start here.
+    leaves: u64
+}

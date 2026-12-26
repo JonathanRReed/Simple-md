@@ -1,0 +1,225 @@
+/// One line at a time: which open blocks go on in it, and which new ones start.
+namespace markdown
+
+/// What a new block did with the line.
+priv const NOTHING: u8 = 0
+/// It holds blocks: the rest of the line can start another one.
+priv const HOLDS: u8 = 1
+/// The line is used up.
+priv const USED: u8 = 2
+/// The line is text, whatever it looks like.
+priv const PLAIN: u8 = 3
+/// The line must be read again, because a segment ends before it.
+priv const AGAIN: u8 = 4
+
+/// The innermost thing that goes on in this line, next to the kinds of `Frame`.
+priv const BOX_TOP: u8 = 0
+priv const BOX_PARA: u8 = 10
+priv const BOX_TABLE: u8 = 11
+
+/// Reads one line. False when it has to be read again as the first line of a new segment: `cut`
+/// asks for that when the line ends a paragraph.
+priv fn read_line(mut p: Parser, d: [u8], known: [u64], cut: bool) -> bool {
+    p.at = p.from
+    p.col = 0
+    p.part = false
+    p.ink = p.from
+    p.ink_col = 0
+    p.no_rule = 0
+    let level = match_frames(mut p, d)
+    let box = if level == 0 { BOX_TOP } else { p.s.frames[level - 1].kind }
+    if level == p.s.frames.len() && p.s.leaf.kind != NO_LEAF {
+        find_ink(mut p, d)
+        let kind = p.s.leaf.kind
+        if kind == IN_PARA { if !is_blank_line(p) { box = BOX_PARA } } else if kind == IN_TABLE { if is_row(p, d) { box = BOX_TABLE } } else if continue_leaf(mut p, d) { return true }
+    }
+    let lazy = p.s.leaf.kind == IN_PARA
+    let count: u64 = 0
+    let result = NOTHING
+    while true {
+        count += 1
+        find_ink(mut p, d)
+        result = if is_blank_line(p) { NOTHING } else { open_block(mut p, d, known, level, box, lazy && count == 1, count < MAX_NEW, cut) }
+        if result != HOLDS { break }
+        level = p.s.frames.len()
+        box = p.s.frames[level - 1].kind
+    }
+    if result == AGAIN { return false }
+    if result == USED {
+        p.s.blank_at = NONE
+        return true
+    }
+    let opened = count > 1 || (result == PLAIN && p.s.leaf.kind != IN_PARA)
+    if opened { level = p.s.frames.len() }
+    if is_blank_line(p) { return end_blank_line(mut p, d, known, level, opened, cut) }
+    add_text(mut p, d, known, level, box, opened)
+    true
+}
+
+/// How many frames go on in this line. Moves over their marks.
+priv fn match_frames(mut p: Parser, d: [u8]) -> u64 {
+    let level: u64 = 0
+    let quotes: u64 = 0
+    let notes: u64 = 0
+    let n = p.s.frames.len()
+    while level < n {
+        find_ink(mut p, d)
+        let f = p.s.frames[level]
+        if f.kind == IN_QUOTE {
+            if p.indent > 3 || is_blank_line(p) || d[p.ink] != '>' { return level }
+            skip_quote_mark(mut p, d)
+            quotes += 1
+        } else if f.kind == IN_FOOTNOTE {
+            if p.indent >= 4 { skip_columns(mut p, d, 4) } else if p.from == p.end { return pass_blank(p, level, quotes, NONE.to_u64()) } else { return level }
+            notes += 1
+        } else if f.kind == IN_ITEM {
+            if p.indent >= f.indent.to_u64() { skip_columns(mut p, d, f.indent.to_u64()) } else if is_blank_line(p) {
+                skip_to(mut p, d, p.ink)
+                return pass_blank(p, level, quotes, if p.from == p.end { NONE.to_u64() } else { notes })
+            } else { return level }
+        }
+        level += 1
+    }
+    level
+}
+
+/// Nothing is left of the line, so every item goes on, up to the next quote or footnote. This takes
+/// the same time however deep the lists are.
+priv fn pass_blank(p: Parser, level: u64, quotes: u64, notes: u64) -> u64 {
+    let n = p.s.frames.len()
+    let stop = n
+    if quotes < p.quotes.len() { stop = std.num.min(stop, p.quotes[quotes].to_u64()) }
+    if notes < p.notes.len() { stop = std.num.min(stop, p.notes[notes].to_u64()) }
+    if stop < n { return stop }
+    // An item that started with a blank line and is still empty ends at the second one.
+    let last = p.s.frames[n - 1]
+    if last.kind == IN_ITEM && !last.filled && p.s.leaf.kind == NO_LEAF { n - 1 } else { n }
+}
+
+@inline
+priv fn skip_quote_mark(mut p: Parser, d: [u8]) {
+    skip_columns(mut p, d, p.indent + 1)
+    if p.at < p.end && is_blank_byte(d[p.at]) { skip_columns(mut p, d, 1) }
+}
+
+/// Writes the rest of the line as `kind`, with a tab before it that is only partly used.
+priv fn write_rest(mut p: Parser, kind: u32) {
+    write_to(mut p, PREFIX, p.at)
+    if p.part && p.at < p.end {
+        p.tape.push(token_of(TAB1 + (3 - p.col % 4).to_u32(), 1))
+        p.done += 1
+    }
+    write_to(mut p, kind, p.next)
+}
+
+/// Goes on with code or raw HTML. False when it ends before this line.
+priv fn continue_leaf(mut p: Parser, d: [u8]) -> bool {
+    let leaf = p.s.leaf
+    let blank = is_blank_line(p)
+    if leaf.kind == IN_FENCE {
+        if p.indent <= 3 && !blank && d[p.ink] == leaf.mark && closes_fence(mut p, d, leaf) { return true }
+        let left = leaf.rule
+        while left > 0 && p.at < p.end && is_blank_byte(d[p.at]) {
+            skip_columns(mut p, d, 1)
+            left -= 1
+        }
+        write_rest(mut p, CODE_TEXT)
+        p.s.blank_at = NONE
+        return true
+    }
+    if leaf.kind == IN_HTML {
+        if leaf.rule >= 6 && blank { return false }
+        p.s.leaf.blank = blank
+        p.s.blank_at = NONE
+        write_html_line(mut p, d)
+        return true
+    }
+    if p.indent < 4 && !blank { return false }
+    if p.indent >= 4 { skip_columns(mut p, d, 4) } else { skip_to(mut p, d, p.ink) }
+    write_code_line(mut p, blank)
+    true
+}
+
+priv fn write_code_line(mut p: Parser, blank: bool) {
+    if !blank { p.code_tape = std.u64.MAX } else if p.code_tape == std.u64.MAX {
+        p.code_tape = p.tape.len()
+        p.code_last = p.tape[p.tape.len() - 1]
+        p.code_done = p.done
+    }
+    write_rest(mut p, CODE_TEXT)
+    p.s.leaf.blank = blank
+    p.s.blank_at = NONE
+}
+
+priv fn closes_fence(mut p: Parser, d: [u8], leaf: Leaf) -> bool {
+    let to = p.ink
+    while to < p.end && d[to] == leaf.mark { to += 1 }
+    if to - p.ink < leaf.size.to_u64() || skip_blanks(d[0..p.end], to) != p.end { return false }
+    write_to(mut p, PREFIX, p.ink)
+    write_to(mut p, MARK, to)
+    write_to(mut p, SPACE, p.end)
+    p.tape.push(token_of(CODE_END, 0))
+    write_to(mut p, LINE_END, p.next)
+    p.s.leaf = Leaf {}
+    end_child(mut p, false, false)
+    true
+}
+
+/// Writes a line of raw HTML, which may end it.
+priv fn write_html_line(mut p: Parser, d: [u8]) {
+    write_rest(mut p, RAW)
+    let leaf = p.s.leaf
+    if leaf.rule >= 6 || !ends_html(d[p.ink..p.end], leaf.rule) { return }
+    p.tape.push(token_of(HTML_END, 0))
+    p.s.leaf = Leaf {}
+    end_child(mut p, leaf.blank, false)
+}
+
+/// A blank line: it can close a paragraph and quotes, and it is what makes a list loose.
+priv fn end_blank_line(mut p: Parser, d: [u8], known: [u64], level: u64, opened: bool, cut: bool) -> bool {
+    if opened {
+        p.s.blank_at = if p.s.frames[level - 1].kind == IN_FOOTNOTE { (level - 1).to_u32() } else { NONE }
+        write_to(mut p, SPACE, p.end)
+        write_to(mut p, LINE_END, p.next)
+        return true
+    }
+    let counts = true
+    if level < p.s.frames.len() {
+        if p.s.frames[level].kind != IN_LIST { p.s.blank_at = level.to_u32() }
+    } else if p.s.leaf.kind != NO_LEAF {
+        p.s.leaf.blank = true
+        if cut && p.s.leaf.kind == IN_PARA {
+            close_leaf(mut p, d, known)
+            if !p.vanished { return false }
+        }
+    } else if level > 0 && p.s.frames[level - 1].child_rule { counts = false } else if level > 0 && p.s.frames[level - 1].filled && !p.s.frames[level - 1].child_list { p.s.frames[level - 1].child_blank = true }
+    let held = p.next - p.done
+    if p.s.leaf.kind != NO_LEAF || level < p.s.frames.len() {
+        close_leaf(mut p, d, known)
+        while p.s.frames.len() > level { close_frame(mut p) }
+        held = p.next - p.done
+    }
+    let box = if level == 0 { BOX_TOP } else { p.s.frames[level - 1].kind }
+    p.s.blank_at = if counts && (box == IN_ITEM || box == IN_FOOTNOTE) { (level - 1).to_u32() } else { NONE }
+    if level == 0 { write_to(mut p, BLANK, p.next) } else { p.held = held }
+    true
+}
+
+/// The line has text: it goes on with the paragraph or starts one.
+priv fn add_text(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, opened: bool) {
+    if !opened && p.s.leaf.kind == IN_PARA {
+        p.s.blank_at = NONE
+        if box == BOX_PARA {
+            if p.lines.is_empty() { write_to(mut p, PREFIX, p.ink) }
+            add_line(mut p, p.ink, 0)
+        } else { add_line(mut p, p.at, if p.part { (4 - p.col % 4).to_u32() } else { 0 }) }
+        return
+    }
+    if !opened { settle(mut p, d, known, if box == IN_LIST { level - 1 } else { level }) }
+    p.s.blank_at = NONE
+    write_to(mut p, PREFIX, p.ink)
+    p.s.leaf = Leaf { kind: IN_PARA }
+    p.no_table = false
+    p.joined = true
+    p.lines.push(Line { from: p.ink, to: p.next, tab: 0 })
+}

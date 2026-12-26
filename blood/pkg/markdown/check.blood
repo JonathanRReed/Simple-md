@@ -1,0 +1,91 @@
+/// Proves that a tree says the truth about its source. Tests and the fuzzer run it on every document.
+namespace markdown
+
+/// What is wrong with a tree, or nothing. Joined together the tokens must be the source, every
+/// marker must stand on the bytes it is for, and nodes must be properly inside each other.
+pub fn Tree.fault(t: Tree, text: [u8]) -> Option<str> {
+    let stack: Vec<u32> = []
+    let at: u64 = 0
+    let fault: Option<str> = .None
+    each_segment(t) { s, from =>
+        if fault.is_some() { return }
+        if from != at { fault = .Some("a segment starts at $from, not at $at") }
+        let links: Vec<u64> = []
+        for i in 0..s.tape.len() {
+            if fault.is_some() { return }
+            let token = s.tape[i]
+            let kind = kind_of(token)
+            if kind < NODE {
+                let end = at + bytes_of(token)
+                if end > text.len() || end > from + s.len { fault = .Some("token $kind at $at ends at $end, after the text or segment") } else if !fits(text, at, end, kind) {
+                    fault = .Some("token $kind doesn't fit the bytes $at to $end")
+                }
+                at = end
+            } else if is_open(kind) {
+                if stack.len() > 0 && !may_hold(stack[stack.len() - 1], kind) { fault = .Some("node $kind inside ${stack[stack.len() - 1]} at $at") }
+                stack.push(kind)
+                if kind == LINK || kind == IMAGE { links.push(i) }
+            } else {
+                let open = stack.pop() ?? 0
+                if open + 1 != kind { fault = .Some("node $open is closed by $kind at $at") }
+                if kind == LINK_END || kind == IMAGE_END {
+                    let start = links.pop() ?? 0
+                    let far = value_of(s.tape[start]).to_u64()
+                    if far != i - start && far != FAR.to_u64() { fault = .Some("a link at $at doesn't know its end") }
+                }
+            }
+        }
+        if fault.is_none() && at != from + s.len { fault = .Some("the segment at $from ends at $at") }
+    }
+    if fault.is_none() && at != text.len() { fault = .Some("the tokens end at $at of ${text.len()}") }
+    if fault.is_none() && stack.len() > 0 { fault = .Some("node ${stack[0]} stays open") }
+    fault
+}
+
+priv fn may_hold(outer: u32, inner: u32) -> bool {
+    if outer == LIST { return inner == ITEM }
+    if outer == TABLE { return inner == ROW }
+    if outer == ROW { return inner == CELL }
+    if outer == QUOTE || outer == ITEM || outer == FOOTNOTE { return inner < LINK && inner != ITEM && inner != ROW && inner != CELL && inner != FRONT }
+    if outer == PARA || outer == HEADING || outer == CELL || outer == LINK || outer == IMAGE { return inner >= LINK && !(outer == LINK && inner == LINK) }
+    false
+}
+
+priv fn fits(d: [u8], from: u64, to: u64, kind: u32) -> bool {
+    if to == from { return false }
+    // Never inside a character, never between CR and LF.
+    if to < d.len() && (d[to] & 0xC0 == 0x80 || (d[to] == '\n' && d[to - 1] == '\r')) { return false }
+    let t = d[from..to]
+    let b = t[0]
+    if kind == ESCAPE { return t.len() == 2 && b == '\\' }
+    if kind == ENTITY { return b == '&' && t[t.len() - 1] == ';' }
+    if kind == EMOJI { return b == ':' && t[t.len() - 1] == ':' }
+    if kind == SOFT_BREAK || kind == CODE_BREAK { return skip_eol(t, 0) == t.len() }
+    if kind == LINE_END { return skip_eol(t, 0) == t.len() }
+    if kind == HARD_BREAK { return skip_eol(t, if b == '\\' { 1 } else { 0 }) == t.len() }
+    if kind == SPACE || kind == CODE_PAD { return only(t, " \t\r\n\u{B}\u{C}") }
+    if kind == PREFIX { return only(t, " \t>") }
+    if kind == BLANK { return only(t, " \t>\r\n") }
+    if kind >= TAB1 && kind <= TAB3 { return t.len() == 1 && b == '\t' }
+    if kind >= EM_OPEN && kind <= STRONG_CLOSE { return t.len().to_u32() == 1 + (kind - EM_OPEN) / 2 && (only(t, "*") || only(t, "_")) }
+    if kind == STRIKE_OPEN || kind == STRIKE_CLOSE { return t.len() <= 2 && only(t, "~") }
+    if kind == ITEM_MARK { return only(t, "*") || only(t, "-") || only(t, "+") || (is_digit(b) && only(t[t.len() - 1..t.len()], ".)")) }
+    if kind == TASK_BOX { return t.len() == 3 && b == '[' && t[2] == ']' }
+    if kind == RULE { return only(t, "* \t") || only(t, "- \t") || only(t, "_ \t") }
+    if kind == UNDERLINE { return only(t, "-") || only(t, "=") }
+    if kind == TABLE_LINE { return only(t, "|:- \t\u{B}\u{C}") }
+    if kind == PIPE { return only(t, "|") && t.len() == 1 }
+    if kind == PIPE_ESCAPE { return only(t, "\\") }
+    if kind == FOOT_REF { return t.len() > 3 && b == '[' && t[t.len() - 1] == ']' }
+    if kind == FOOT_MARK { return t.len() > 4 && b == '[' && t[1] == '^' && t[t.len() - 1] == ':' }
+    if kind == ALERT_MARK { return t.len() > 4 && b == '[' && t[1] == '!' && t[t.len() - 1] == ']' }
+    if kind == MARK { return only(t, "#[](){}<>!:\"'`~$|") || only(t, "-") }
+    if kind == MATH_OPEN || kind == MATH_CLOSE || kind == MATH_BLOCK_OPEN { return only(t, "$`") }
+    if kind == TAG_OPEN { return b == '<' || from > 0 }
+    kind == TEXT || (kind >= CODE_OPEN && kind <= LABEL) || (kind >= TAG_OPEN && kind <= RAW) || kind == EXTRA || kind == INFO
+}
+
+priv fn only(t: [u8], allowed: str) -> bool {
+    for b in t { if std.bytes.find_byte(allowed, 0, allowed.len(), b) == allowed.len() { return false } }
+    true
+}

@@ -1,0 +1,259 @@
+/// The start of every kind of block, tried in cmark's order.
+namespace markdown
+
+/// Makes room for a new block at `ink`: closes what doesn't go on. False when the line must be read
+/// again after a cut. The indent of code and raw HTML isn't written yet, because it belongs to them.
+priv fn make_room(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, item: bool, cut: bool) -> bool {
+    let bare = p.indent >= 4 || d[p.ink] == '<'
+    // cmark finishes the list first, when a paragraph with only definitions still counts as a child.
+    if box == IN_LIST && !item && p.s.leaf.kind == IN_PARA && p.s.frames.len() == level + 1 && p.s.frames[level].filled && p.s.frames[level].child_blank { loosen(mut p, level - 1) }
+    if cut && p.s.leaf.kind == IN_PARA {
+        close_leaf(mut p, d, known)
+        if !p.vanished { return false }
+    }
+    settle(mut p, d, known, if box == IN_LIST && !item { level - 1 } else { level })
+    if !bare { write_to(mut p, PREFIX, p.ink) }
+    true
+}
+
+/// Tries every block that can start at `ink`. `lazy` means the line could still belong to an open
+/// paragraph, `more` that new containers are allowed.
+priv fn open_block(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, lazy: bool, more: bool, cut: bool) -> u8 {
+    let b = d[p.ink]
+    if p.indent >= 4 {
+        if lazy { return NOTHING }
+        if !make_room(mut p, d, known, level, box, false, cut) { return AGAIN }
+        return open_code(mut p, d)
+    }
+    if (is_alpha(b) || b >= 0x80) && box != BOX_TABLE { return NOTHING }
+    let deep = level >= MAX_DEPTH
+    if b == '>' && !deep {
+        if !make_room(mut p, d, known, level, box, false, cut) { return AGAIN }
+        open_frame(mut p, Frame { kind: IN_QUOTE }, token_of(QUOTE, 0))
+        skip_quote_mark(mut p, d)
+        write_to(mut p, PREFIX, p.at)
+        return HOLDS
+    }
+    if b == '#' {
+        let to = heading_mark(p, d)
+        if to > 0 {
+            if !make_room(mut p, d, known, level, box, false, cut) { return AGAIN }
+            write_heading(mut p, d, known, to)
+            return USED
+        }
+    }
+    if b == '`' || b == '~' {
+        let size = fence_size(p, d)
+        if size > 0 {
+            if !make_room(mut p, d, known, level, box, false, cut) { return AGAIN }
+            open_fence(mut p, d, size)
+            return USED
+        }
+    }
+    if b == '<' {
+        let rule = html_rule(d[p.ink..p.end], box != BOX_PARA && !(lazy && p.o.modern), p.o.modern)
+        if rule > 0 {
+            if !make_room(mut p, d, known, level, box, false, cut) { return AGAIN }
+            begin_leaf(mut p, HTML, rule.to_u32())
+            p.s.leaf = Leaf { kind: IN_HTML, rule }
+            write_html_line(mut p, d)
+            return USED
+        }
+    }
+    if box == BOX_PARA && (b == '=' || b == '-') {
+        let to = p.ink
+        while to < p.end && d[to] == b { to += 1 }
+        if skip_blanks(d[0..p.end], to) == p.end { return if make_heading(mut p, d, known, if b == '=' { 1 } else { 2 }) { USED } else { PLAIN } }
+    }
+    if (b == '*' || b == '-' || b == '_') && is_rule(mut p, d, b) {
+        if !make_room(mut p, d, known, level, box, false, cut) { return AGAIN }
+        begin_child(mut p)
+        p.leaves += 1
+        write_to(mut p, RULE, trim_end(d, p.ink, p.end))
+        write_to(mut p, SPACE, p.end)
+        write_to(mut p, LINE_END, p.next)
+        end_child(mut p, false, false)
+        let n = p.s.frames.len()
+        if n > 0 { p.s.frames[n - 1].child_rule = true }
+        return USED
+    }
+    if more && !deep {
+        if b == '[' && p.o.footnotes {
+            let to = foot_mark(d[0..p.end], p.ink)
+            if to > 0 {
+                if !make_room(mut p, d, known, level, box, false, cut) { return AGAIN }
+                p.defs.push(Def { key: note_key(d[p.ink + 1..to - 2]), token: p.tape.len().to_u32() })
+                open_frame(mut p, Frame { kind: IN_FOOTNOTE }, token_of(FOOTNOTE, 0))
+                write_to(mut p, FOOT_MARK, to)
+                skip_to(mut p, d, skip_blanks(d[0..p.end], to))
+                write_to(mut p, SPACE, p.at)
+                return HOLDS
+            }
+        }
+        let to = item_mark(p, d, box == BOX_PARA)
+        if to > 0 { return open_item(mut p, d, known, level, box, to, cut) }
+    }
+    if box == BOX_PARA { return if open_table(mut p, d, known) { USED } else { NOTHING } }
+    if box != BOX_TABLE { return NOTHING }
+    write_to(mut p, PREFIX, p.ink)
+    write_row(mut p, d, known, p.ink, p.end, false)
+    write_to(mut p, LINE_END, p.next)
+    p.s.leaf.blank = false
+    USED
+}
+
+priv fn open_code(mut p: Parser, d: [u8]) -> u8 {
+    skip_columns(mut p, d, 4)
+    begin_leaf(mut p, CODE, 0)
+    p.s.leaf = Leaf { kind: IN_CODE }
+    write_code_line(mut p, false)
+    USED
+}
+
+/// The end of `##` when a heading starts at `ink`.
+priv fn heading_mark(p: Parser, d: [u8]) -> u64 {
+    let to = p.ink
+    while to < p.end && d[to] == '#' { to += 1 }
+    if to - p.ink > 6 || (to < p.end && !is_blank_byte(d[to])) { 0 } else { to }
+}
+
+priv fn write_heading(mut p: Parser, d: [u8], known: [u64], mark: u64) {
+    begin_leaf(mut p, HEADING, (mark - p.ink).to_u32())
+    write_to(mut p, MARK, mark)
+    let from = skip_blanks(d[0..p.end], mark)
+    let to = trim_end(d, from, p.end)
+    let hashes = to
+    while hashes > from && d[hashes - 1] == '#' { hashes -= 1 }
+    let tail = to
+    if hashes < to && (hashes == from || is_blank_byte(d[hashes - 1])) { tail = trim_end(d, from, hashes) } else { hashes = to }
+    write_to(mut p, SPACE, from)
+    if tail > from {
+        let none: Vec<Skip> = []
+        read_inline(mut p.x, d[from..tail], 0, tail - from, p.o, known)
+        write_events(mut p.x, mut p.tape, none, 0, tail - from)
+        p.done = tail
+    }
+    write_to(mut p, SPACE, hashes)
+    write_to(mut p, MARK, to)
+    write_to(mut p, SPACE, p.end)
+    p.tape.push(token_of(HEADING_END, 0))
+    write_to(mut p, LINE_END, p.next)
+    end_child(mut p, false, false)
+}
+
+/// The length of a fence that opens at `ink`, or 0.
+priv fn fence_size(p: Parser, d: [u8]) -> u64 {
+    let b = d[p.ink]
+    let to = p.ink
+    while to < p.end && d[to] == b { to += 1 }
+    if to - p.ink < 3 || (b == '`' && std.bytes.find_byte(d, to, p.end, '`') < p.end) { 0 } else { to - p.ink }
+}
+
+priv fn open_fence(mut p: Parser, d: [u8], size: u64) {
+    begin_leaf(mut p, CODE, 1)
+    write_to(mut p, MARK, p.ink + size)
+    let info = skip_white(d[0..p.end], p.done)
+    write_to(mut p, SPACE, info)
+    write_to(mut p, INFO, trim_end(d, info, p.end))
+    write_to(mut p, SPACE, p.end)
+    write_to(mut p, LINE_END, p.next)
+    // cmark keeps the length in one byte, and counts a tab before the fence as one space.
+    p.s.leaf = Leaf { kind: IN_FENCE, mark: d[p.ink], rule: (p.ink - p.at).to_u8(), size: std.num.min(size, 255).to_u32() }
+}
+
+/// Three or more of the same mark with only spaces between them.
+priv fn is_rule(mut p: Parser, d: [u8], b: u8) -> bool {
+    if p.no_rule > p.ink { return false }
+    let count: u64 = 0
+    let i = p.ink
+    while i < p.end {
+        if d[i] == b { count += 1 } else if !is_blank_byte(d[i]) { break }
+        i += 1
+    }
+    if i == p.end && count >= 3 { return true }
+    p.no_rule = i
+    false
+}
+
+/// The end of `[^name]:`, or 0.
+priv fn foot_mark(d: [u8], at: u64) -> u64 {
+    if peek(d, at + 1) != '^' { return 0 }
+    let i = at + 2
+    while i < d.len() && d[i] != ']' && !is_blank_byte(d[i]) { i += 1 }
+    if i == at + 2 || peek(d, i) != ']' || peek(d, i + 1) != ':' { 0 } else { i + 2 }
+}
+
+/// The end of a bullet or number at `ink`, or 0. Inside a paragraph (`tight`) a list can only start
+/// with text after the mark and with the number 1.
+priv fn item_mark(p: Parser, d: [u8], tight: bool) -> u64 {
+    let i = p.ink
+    let b = d[i]
+    if b == '*' || b == '-' || b == '+' { i += 1 } else if is_digit(b) {
+        while i < p.end && i - p.ink < 9 && is_digit(d[i]) { i += 1 }
+        if tight && !is_one(d[p.ink..i]) { return 0 }
+        if i >= p.end || (d[i] != '.' && d[i] != ')') { return 0 }
+        i += 1
+    } else { return 0 }
+    if i < p.end && !is_white(d[i]) { return 0 }
+    if tight && skip_blanks(d[0..p.end], i) == p.end { return 0 }
+    i
+}
+
+priv fn is_one(digits: [u8]) -> bool {
+    for i in 0..digits.len() - 1 { if digits[i] != '0' { return false } }
+    digits[digits.len() - 1] == '1'
+}
+
+priv fn open_item(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, mark_end: u64, cut: bool) -> u8 {
+    let mark = d[mark_end - 1]
+    let ordered = mark == '.' || mark == ')'
+    let goes_on = box == IN_LIST && p.s.frames[level - 1].mark == mark
+    if !make_room(mut p, d, known, level, box, goes_on, cut) { return AGAIN }
+    let indent = p.indent
+    let mark_from = p.ink
+    if goes_on {
+        let n = p.s.frames.len() - 1
+        if p.s.frames[n].gap { loosen(mut p, n) }
+    } else { open_frame(mut p, Frame { kind: IN_LIST, mark }, token_of(LIST, if ordered { 2 } else { 0 })) }
+    let item = p.tape.len()
+    skip_to(mut p, d, mark_end)
+    let (at, col, part) = (p.at, p.col, p.part)
+    while p.col - col <= 5 && p.at < p.end && is_blank_byte(d[p.at]) { skip_columns(mut p, d, 1) }
+    let wide = p.col - col
+    if wide >= 5 || wide < 1 || p.at >= p.end {
+        p.at = at
+        p.col = col
+        p.part = part
+        if wide > 0 { skip_columns(mut p, d, 1) }
+        wide = 1
+    }
+    open_frame(mut p, Frame { kind: IN_ITEM, indent: (indent + mark_end - mark_from + wide).to_u32() }, token_of(ITEM, 0))
+    write_to(mut p, ITEM_MARK, mark_end)
+    write_to(mut p, SPACE, p.at)
+    if p.o.tasks && opens_task(p, d, mark_from) { return write_task(mut p, d, item) }
+    HOLDS
+}
+
+/// `[ ]` or `[x]` with a space after it. cmark-gfm only looks at an item that is the first thing in
+/// its line, and never inside a quote.
+priv fn opens_task(p: Parser, d: [u8], mark_from: u64) -> bool {
+    let i = p.at
+    if i + 3 >= p.end || d[i] != '[' || d[i + 2] != ']' || !is_cell_space(d[i + 3]) { return false }
+    if d[i + 1] != ' ' && d[i + 1] != 'x' && d[i + 1] != 'X' { return false }
+    !p.o.slips || skip_cell_space(d, p.from, mark_from) == mark_from
+}
+
+priv fn write_task(mut p: Parser, d: [u8], item: u64) -> u8 {
+    // cmark-gfm looks for the cross anywhere in the line.
+    let done = if p.o.slips { has_cross(d, p.from, p.end) } else { d[p.at + 1] != ' ' }
+    p.tape[item] = token_of(ITEM, if done { 2 } else { 1 })
+    skip_to(mut p, d, p.at + 3)
+    write_to(mut p, TASK_BOX, p.at)
+    find_ink(mut p, d)
+    PLAIN
+}
+
+priv fn has_cross(d: [u8], from: u64, to: u64) -> bool {
+    for i in from + 2..to { if d[i] == ']' && d[i - 2] == '[' && (d[i - 1] == 'x' || d[i - 1] == 'X') { return true } }
+    false
+}

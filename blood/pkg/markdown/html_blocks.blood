@@ -1,0 +1,303 @@
+namespace markdown
+
+/// What a token is written from.
+@derive(Copy)
+priv struct Here {
+    segment: u64
+    token: u64
+    at: u64
+}
+
+/// Starts a new line in the output, unless it is at one.
+priv fn new_line(mut h: Html) {
+    let n = h.out.len()
+    if n > 0 && h.out.byte(n - 1) != '\n' { h.out.push_byte('\n') }
+}
+
+/// Writes the blocks from a place on: to the end of the document, or of the footnote it is in.
+priv fn write_blocks(mut h: Html, all: [Shared<Segment>], text: [u8], from: Place) {
+    let at = from.at
+    let first = from.token
+    for i in from.segment..all.len() {
+        let ended = false
+        Shared.with(all[i]) { s =>
+            note_links(mut h, s, first, at)
+            let k = first
+            while k < s.tape.len() && !ended {
+                let token = s.tape[k]
+                let kind = kind_of(token)
+                if h.skip > 0 { skip_note(mut h, kind) } else if h.note > 0 && kind == FOOTNOTE_END && h.boxes.is_empty() { ended = true } else {
+                    write_one(mut h, all, s, Here { segment: i, token: k, at }, text)
+                }
+                at += bytes_of(token)
+                k += 1
+            }
+        }
+        if ended { return }
+        first = 0
+    }
+}
+
+/// Footnotes are written at the end of the document, not where they are.
+priv fn skip_note(mut h: Html, kind: u32) {
+    if kind == FOOTNOTE { h.skip += 1 } else if kind == FOOTNOTE_END { h.skip -= 1 } else if kind == LIST { h.lists += 1 } else if kind == HEADING { h.headings += 1 } else if kind == LINK || kind == IMAGE { h.seen += 1 }
+}
+
+/// Finds the end of every link from a token on, in one go: links in links would make a search from
+/// each of them slow.
+priv fn note_links(mut h: Html, s: Segment, first: u64, from: u64) {
+    h.ends.clear()
+    h.seen = 0
+    let open: Vec<u64> = []
+    let at = from
+    for k in first..s.tape.len() {
+        let kind = kind_of(s.tape[k])
+        if kind == LINK || kind == IMAGE {
+            open.push(h.ends.len())
+            h.ends.push(LinkEnd { token: 0, at: 0 })
+        } else if kind == LINK_END || kind == IMAGE_END {
+            h.ends[open[open.len() - 1]] = LinkEnd { token: k, at }
+            open.truncate(open.len() - 1)
+        }
+        at += bytes_of(s.tape[k])
+    }
+}
+
+priv fn write_one(mut h: Html, all: [Shared<Segment>], s: Segment, here: Here, text: [u8]) {
+    let token = s.tape[here.token]
+    let kind = kind_of(token)
+    if kind < NODE {
+        let d = text[here.at..here.at + bytes_of(token)]
+        if h.plain > 0 { write_plain(mut h, kind, d) } else { write_source_token(mut h, kind, d) }
+    } else if kind >= LINK { write_link_token(mut h, all, s, here, text) } else if kind == PARA || kind == PARA_END { write_paragraph_tag(mut h, all, here, kind == PARA_END) } else if kind >= TABLE && kind <= CELL_END { write_table_tag(mut h, kind, value_of(token)) } else if kind >= HEADING && kind != FOOTNOTE { write_leaf_tag(mut h, s, here, kind, value_of(token), text) } else if is_open(kind) { open_box(mut h, kind, value_of(token), text[here.at..text.len()]) } else { close_box(mut h, kind) }
+}
+
+/// Whether paragraphs here are written without their tag.
+priv fn is_tight(h: Html) -> bool {
+    let n = h.boxes.len()
+    n > 0 && kind_of(h.boxes[n - 1]) == ITEM && !h.loose[h.loose.len() - 1]
+}
+
+priv fn write_paragraph_tag(mut h: Html, all: [Shared<Segment>], here: Here, end: bool) {
+    if is_tight(h) { return }
+    if !end {
+        new_line(mut h)
+        h.out.push_str("<p>")
+        return
+    }
+    if h.note > 0 && h.boxes.is_empty() && ends_note(all, here) {
+        h.out.push_byte(' ')
+        write_returns(mut h)
+    }
+    h.out.push_str("</p>\n")
+}
+
+/// Whether nothing but definitions follows in the footnote.
+priv fn ends_note(all: [Shared<Segment>], here: Here) -> bool {
+    let k = here.token + 1
+    let deep: u64 = 0
+    for i in here.segment..all.len() {
+        let answer: u64 = 0
+        Shared.with(all[i]) { s =>
+            while k < s.tape.len() && answer == 0 {
+                let kind = kind_of(s.tape[k])
+                k += 1
+                if kind == FOOTNOTE || kind == DEFINITION { deep += 1 } else if deep > 0 {
+                    if kind == FOOTNOTE_END || kind == DEFINITION_END { deep -= 1 }
+                } else if kind >= NODE || kind == RULE { answer = if kind == FOOTNOTE_END { 1 } else { 2 } }
+            }
+        }
+        if answer > 0 { return answer == 1 }
+        k = 0
+    }
+    true
+}
+
+priv fn open_box(mut h: Html, kind: u32, value: u32, rest: [u8]) {
+    if kind == FOOTNOTE {
+        h.skip = 1
+        return
+    }
+    h.boxes.push(token_of(kind, value))
+    new_line(mut h)
+    if kind == ITEM { h.out.push_str(if value == 0 { "<li>" } else if value == 1 { "<li><input type=\"checkbox\" disabled=\"\" /> " } else { "<li><input type=\"checkbox\" checked=\"\" disabled=\"\" /> " }) } else if kind == LIST {
+        h.loose.push(h.facts.loose[h.lists])
+        h.lists += 1
+        write_list_tag(mut h, value & 2 == 2, rest)
+    } else if value == 0 { h.out.push_str("<blockquote>\n") } else {
+        let name = ALERT_NAMES[value - 1]
+        h.out.push_str("<div class=\"markdown-alert markdown-alert-${name.lower()}\">\n<p class=\"markdown-alert-title\">$name</p>\n")
+    }
+}
+
+priv const ALERT_NAMES: [str; 5] = ["Note", "Tip", "Important", "Warning", "Caution"]
+
+/// `rest` starts with the number of the first item.
+priv fn write_list_tag(mut h: Html, ordered: bool, rest: [u8]) {
+    if !ordered {
+        h.out.push_str("<ul>\n")
+        return
+    }
+    let number: u64 = 0
+    let i: u64 = 0
+    while i < 9 && is_digit(peek(rest, i)) {
+        number = number * 10 + (rest[i] - '0').to_u64()
+        i += 1
+    }
+    h.out.push_str(if number == 1 { "<ol>\n" } else { "<ol start=\"$number\">\n" })
+}
+
+priv fn close_box(mut h: Html, kind: u32) {
+    let last = h.boxes.len() - 1
+    let value = value_of(h.boxes[last])
+    h.boxes.truncate(last)
+    if kind == ITEM_END { h.out.push_str("</li>\n") } else if kind == LIST_END {
+        h.loose.truncate(h.loose.len() - 1)
+        h.out.push_str(if value & 2 == 2 { "</ol>\n" } else { "</ul>\n" })
+    } else {
+        new_line(mut h)
+        h.out.push_str(if value == 0 { "</blockquote>\n" } else { "</div>\n" })
+    }
+}
+
+priv fn write_leaf_tag(mut h: Html, s: Segment, here: Here, kind: u32, value: u32, text: [u8]) {
+    if kind == HEADING {
+        new_line(mut h)
+        h.spans.push(value & 7)
+        let id = if h.headings < h.facts.slugs.len() { " id=\"${h.facts.slugs[h.headings]}\"" } else { "" }
+        h.headings += 1
+        h.out.push_str("<h${value & 7}$id>")
+    } else if kind == HEADING_END { h.out.push_str("</h${h.spans.pop() ?? 1}>\n") } else if kind == CODE {
+        new_line(mut h)
+        h.code = false
+        h.out.push_str("<pre><code")
+        if value == 1 { write_language(mut h, s, here, text) }
+        h.out.push_byte('>')
+    } else if kind == CODE_END {
+        if ends_bare(s, here, text) || (h.code && !is_eol(h.out.byte(h.out.len() - 1))) { h.out.push_byte('\n') }
+        h.out.push_str("</code></pre>\n")
+    } else if kind == HTML {
+        new_line(mut h)
+        h.in_raw = true
+        h.raw.clear()
+    } else if kind == HTML_END {
+        if ends_bare(s, here, text) { h.raw.push_byte('\n') }
+        write_raw_block(mut h)
+        new_line(mut h)
+    } else if kind == FRONT { h.raw.clear() } else if kind == FRONT_END {
+        h.out.push_str("<pre><code class=\"language-yaml\">")
+        push_escaped(mut h.out, h.raw.view_of())
+        h.out.push_str("</code></pre>\n")
+    } else if kind == DEFINITION { h.plain += 1000 } else if kind == DEFINITION_END { h.plain -= 1000 }
+}
+
+/// Whether the document ends in a line that has nothing for the block but the marks of what it is in.
+/// The missing line break of such a line still counts.
+priv fn ends_bare(s: Segment, here: Here, text: [u8]) -> bool {
+    if here.at != text.len() || here.token == 0 { return false }
+    let kind = kind_of(s.tape[here.token - 1])
+    kind == PREFIX || (kind >= TAB1 && kind <= TAB3)
+}
+
+/// The first word after a fence names the language.
+priv fn write_language(mut h: Html, s: Segment, here: Here, text: [u8]) {
+    let at = here.at
+    let k = here.token + 1
+    while k < s.tape.len() && kind_of(s.tape[k]) != LINE_END && kind_of(s.tape[k]) != INFO {
+        at += bytes_of(s.tape[k])
+        k += 1
+    }
+    if k == s.tape.len() || kind_of(s.tape[k]) != INFO { return }
+    let info = std.bytes.Bytes.new()
+    push_decoded(mut info, text[at..at + bytes_of(s.tape[k])], h.o.modern)
+    let end: u64 = 0
+    while end < info.len() && !is_white(info.byte(end)) { end += 1 }
+    h.out.push_str(if h.o.modern && info.view_of().len() >= 9 && std.bytes.eq(info.view_of()[0..9], "language-") { " class=\"" } else { " class=\"language-" })
+    push_escaped(mut h.out, info.view_of()[0..end])
+    h.out.push_byte('"')
+}
+
+priv fn write_table_tag(mut h: Html, kind: u32, value: u32) {
+    if kind == TABLE {
+        new_line(mut h)
+        h.out.push_str("<table>")
+        h.aligns.clear()
+        h.body = false
+    } else if kind == TABLE_END {
+        new_line(mut h)
+        h.out.push_str(if h.body { "</tbody>\n</table>\n" } else { "</table>\n" })
+    } else if kind == ROW {
+        new_line(mut h)
+        h.head = value == 1
+        h.cell = 0
+        if h.head { h.out.push_str("<thead>\n") } else if !h.body {
+            h.out.push_str("<tbody>\n")
+            h.body = true
+        }
+        h.out.push_str("<tr>")
+    } else if kind == ROW_END {
+        while h.cell < h.aligns.len() && h.added <= MAX_ADDED_CELLS {
+            open_cell(mut h, h.aligns[h.cell])
+            close_cell(mut h)
+            h.added += 1
+        }
+        h.out.push_str(if h.head { "\n</tr>\n</thead>" } else { "\n</tr>" })
+    } else if kind == CELL {
+        if h.head { h.aligns.push(value.to_u8()) }
+        open_cell(mut h, value.to_u8())
+    } else { close_cell(mut h) }
+}
+
+priv fn open_cell(mut h: Html, side: u8) {
+    h.out.push_str(if h.head { "\n<th" } else { "\n<td" })
+    h.out.push_str(if side == 1 { " align=\"left\">" } else if side == 2 { " align=\"right\">" } else if side == 3 { " align=\"center\">" } else { ">" })
+}
+
+priv fn close_cell(mut h: Html) {
+    h.cell += 1
+    h.out.push_str(if h.head { "</th>" } else { "</td>" })
+}
+
+/// Writes the footnotes something refers to, in the order of their numbers.
+priv fn write_notes(mut h: Html, all: [Shared<Segment>], text: [u8]) {
+    let order = Vec.filled<u64>(h.facts.notes.len(), 0)
+    let count: u64 = 0
+    for i in 0..h.facts.notes.len() {
+        if h.facts.notes[i].number == 0 { continue }
+        order[h.facts.notes[i].number - 1] = i
+        count += 1
+    }
+    if count == 0 { return }
+    h.out.push_str("<section class=\"footnotes\" data-footnotes>\n<ol>\n")
+    for i in 0..count {
+        h.note = order[i] + 1
+        h.returned = false
+        h.lists = h.facts.notes[order[i]].lists
+        h.headings = h.facts.notes[order[i]].headings
+        h.out.push_str("<li id=\"fn-")
+        push_url(mut h.out, h.facts.notes[order[i]].name)
+        h.out.push_str("\">\n")
+        write_blocks(mut h, all, text, h.facts.notes[order[i]].place)
+        if !h.returned {
+            write_returns(mut h)
+            h.out.push_byte('\n')
+        }
+        h.out.push_str("</li>\n")
+    }
+    h.out.push_str("</ol>\n</section>\n")
+}
+
+/// Links from a footnote back to every place that refers to it.
+priv fn write_returns(mut h: Html) {
+    if h.returned { return }
+    h.returned = true
+    let note = h.note - 1
+    let number = h.facts.notes[note].number
+    for use in 1..=h.facts.notes[note].uses {
+        let part = if use == 1 { "" } else { "-$use" }
+        h.out.push_str(if use == 1 { "<a href=\"#fnref-" } else { " <a href=\"#fnref-" })
+        push_url(mut h.out, h.facts.notes[note].name)
+        h.out.push_str("$part\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\"$number$part\" aria-label=\"Back to reference $number$part\">↩")
+        h.out.push_str(if use == 1 { "</a>" } else { "<sup class=\"footnote-ref\">$use</sup></a>" })
+    }
+}

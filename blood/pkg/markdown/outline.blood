@@ -1,0 +1,96 @@
+/// The headings of a document with the anchors GitHub gives them.
+namespace markdown
+
+pub struct Heading {
+    pub level: u32
+    /// Its source, from the first marker to the end of the last.
+    pub from: u64
+    pub to: u64
+    /// Its text without markers, images and tags.
+    pub title: str
+    /// What stands after the `#` in a link to it.
+    pub anchor: str
+}
+
+/// Makes anchors unlike the ones before: `a`, `a-1`, `a-2`.
+priv struct Anchors {
+    seen: Map<str, u64>
+}
+
+pub fn Tree.headings_in(t: Tree, text: [u8]) -> Vec<Heading> {
+    let out: Vec<Heading> = []
+    let names = Anchors { seen: Map.new() }
+    each_segment(t) { s, from => if s.heads.len() > 0 { add_headings(mut out, mut names, s, text[from..from + s.len], from, t.options.modern) } }
+    out
+}
+
+/// `d` is the source of the segment, which starts at `base`.
+priv fn add_headings(mut out: Vec<Heading>, mut names: Anchors, s: Segment, d: [u8], base: u64, modern: bool) {
+    let next: u64 = 0
+    let at: u64 = 0
+    for i in 0..s.tape.len() {
+        if next < s.heads.len() && s.heads[next].to_u64() == i {
+            next += 1
+            out.push(heading_at(mut names, s, d, i, at, base, modern))
+        }
+        at += bytes_of(s.tape[i])
+    }
+}
+
+priv fn heading_at(mut names: Anchors, s: Segment, d: [u8], start: u64, from: u64, base: u64, modern: bool) -> Heading {
+    let title = std.bytes.Bytes.new()
+    let at = from
+    let deep: u64 = 0
+    let i = start + 1
+    while kind_of(s.tape[i]) != HEADING_END {
+        let token = s.tape[i]
+        let kind = kind_of(token)
+        let size = bytes_of(token)
+        if kind == IMAGE { deep += 1 } else if kind == IMAGE_END { deep -= 1 } else if deep == 0 { push_shown(mut title, kind, d[at..at + size], modern) }
+        at += size
+        i += 1
+    }
+    let name = std.text.from_utf8_lossy(title.view_of())
+    let anchor = unique_anchor(mut names, anchor_of(name))
+    Heading { level: value_of(s.tape[start]) & 7, from: base + from, to: base + at, title: name, anchor }
+}
+
+/// Adds what a token shows as plain text. An emoji keeps its name, as in GitHub's anchors.
+priv fn push_shown(mut out: std.bytes.Bytes, kind: u32, d: [u8], modern: bool) {
+    if kind == TEXT || kind == CODE_TEXT || kind == MATH_TEXT || kind == EMOJI || kind == MATH_OPEN || kind == MATH_CLOSE { out.push_bytes(d) } else if kind == ESCAPE { out.push_bytes(d[1..d.len()]) } else if kind == ENTITY { push_references(mut out, d, modern) } else if kind == SOFT_BREAK || kind == HARD_BREAK || kind == CODE_BREAK { out.push_byte('\n') }
+}
+
+/// Lower case, without punctuation and symbols, and with `-` for every space.
+pub fn anchor_of(title: str) -> str {
+    let out = ""
+    for c in title.lower().chars() {
+        let v = c.to_u64()
+        if v == ' ' { out.push("-") } else if if v < 0x80 { is_word(v.to_u8()) || v == '-' } else { is_word_scalar(v.to_u32()) } { out.push_char(c) }
+    }
+    out
+}
+
+priv fn is_word_scalar(c: u32) -> bool {
+    let lo: u64 = 0
+    let hi: u64 = WORDS.len() / 2
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if WORDS[mid * 2 + 1] < c { lo = mid + 1 } else { hi = mid }
+    }
+    lo < WORDS.len() / 2 && WORDS[lo * 2] <= c
+}
+
+priv fn unique_anchor(mut names: Anchors, base: str) -> str {
+    let count = names.seen.get(base) ?? {
+        names.seen.insert(base.clone(), 0)
+        return base.clone()
+    }
+    let name = base.clone()
+    while names.seen.contains(name) {
+        count += 1
+        name = "$base-$count"
+    }
+    names.seen.insert(base.clone(), count)
+    names.seen.insert(name.clone(), 0)
+    name
+}

@@ -1,0 +1,215 @@
+/// Writes a tree as HTML, in the shape cmark and cmark-gfm give it.
+namespace markdown
+
+@derive(Copy)
+pub struct HtmlOptions {
+    /// Lets raw HTML and every kind of address through. Without it raw HTML becomes a comment and
+    /// addresses like `javascript:` are dropped.
+    pub raw: bool = false
+    /// Takes the power from nine tags GitHub doesn't allow, such as `<script>` and `<iframe>`.
+    pub filter: bool = true
+    /// Gives every heading the anchor it has on GitHub.
+    pub anchors: bool = false
+}
+
+/// Empty cells the writer adds to rows that are too short, in a whole document. From cmark-gfm.
+priv const MAX_ADDED_CELLS: u64 = 0x80000
+
+/// Where a definition or footnote is.
+@derive(Copy)
+priv struct Place {
+    segment: u64
+    token: u64
+    at: u64
+}
+
+priv struct Note {
+    key: u64
+    place: Place
+    name: str
+    /// Lists and headings before it.
+    lists: u64
+    headings: u64
+    /// Its number, 0 while nothing refers to it, and how many times something does.
+    number: u64
+    uses: u64
+    /// How often it was referred to in what is written so far.
+    seen: u64
+}
+
+/// Everything that has to be known before the first byte is written.
+priv struct Facts {
+    links: Map<u64, Place>
+    slugs: Vec<str>
+    notes: Vec<Note>
+    /// Looseness of every list in order.
+    loose: Vec<bool>
+}
+
+/// Where a link ends: its last token, and the source position there.
+@derive(Copy)
+priv struct LinkEnd {
+    token: u64
+    at: u64
+}
+
+priv struct Html {
+    out: std.bytes.Bytes
+    how: HtmlOptions
+    o: Options
+    facts: Facts
+    /// The open containers: their opening tokens.
+    boxes: Vec<u32>
+    /// Looseness of the lists among them, and how many lists were seen before.
+    loose: Vec<bool>
+    lists: u64
+    headings: u64
+    /// The open emphasis and links.
+    spans: Vec<u32>
+    /// More than 0 inside an image, where only text counts.
+    plain: u64
+    /// Every link of this segment in order, and how many were seen before.
+    ends: Vec<LinkEnd>
+    seen: u64
+    /// Text for later: the lines of raw HTML, the titles of open images.
+    raw: std.bytes.Bytes
+    titles: Vec<str>
+    /// A piece of raw HTML inside text goes on after a line break.
+    in_tag: bool
+    /// Inside a block of raw HTML.
+    in_raw: bool
+    code: bool
+    aligns: Vec<u8>
+    cell: u64
+    head: bool
+    body: bool
+    added: u64
+    /// The number of the footnote that is being written, and whether its way back is written.
+    note: u64
+    returned: bool
+    /// More than 0 inside a footnote that is written later.
+    skip: u64
+}
+
+/// The whole document. `text` is what the tree was made from.
+pub fn Tree.to_html(t: Tree, text: [u8], how: HtmlOptions) -> str {
+    let facts = read_facts(t, text)
+    if how.anchors { for h in t.headings_in(text) { facts.slugs.push(h.anchor.clone()) } }
+    let h = new_html(how, t.options, move facts)
+    let list = share_segments(t)
+    let all: [Shared<Segment>] = list.view_linear()
+    write_blocks(mut h, all, text, Place { segment: 0, token: 0, at: 0 })
+    write_notes(mut h, all, text)
+    release_segments(move list)
+    std.text.from_utf8_lossy(h.out.view_of())
+}
+
+priv fn share_segments(t: Tree) -> Vec<Shared<Segment>> {
+    let out = Vec.new_linear<Shared<Segment>>()
+    let pages: [Shared<Page>] = t.pages.view_linear()
+    for i in 0..pages.len() {
+        Shared.with(pages[i]) { page =>
+            let list: [Shared<Segment>] = page.list.view_linear()
+            for k in 0..list.len() { out.push_linear(Shared.share(list[k])) }
+        }
+    }
+    out
+}
+
+priv fn new_html(how: HtmlOptions, o: Options, move facts: Facts) -> Html {
+    Html {
+        out: std.bytes.Bytes.new(), how, o, facts, boxes: [], loose: [], lists: 0, headings: 0, spans: [], plain: 0, ends: [],
+        seen: 0, raw: std.bytes.Bytes.new(), titles: [], in_tag: false, in_raw: false, code: false, aligns: [], cell: 0, head: false,
+        body: false, added: 0, note: 0, returned: false, skip: 0,
+    }
+}
+
+/// Goes over the whole document once for link targets, footnotes and loose lists.
+priv fn read_facts(t: Tree, text: [u8]) -> Facts {
+    let f = Facts { links: Map.new(), slugs: [], notes: [], loose: [] }
+    let stack: Vec<u32> = []
+    let index: u64 = 0
+    let headings: u64 = 0
+    each_segment(t) { s, from =>
+        for level in s.loose { f.loose[stack[level]] = true }
+        let at = from
+        let def: u64 = 0
+        for i in 0..s.tape.len() {
+            let token = s.tape[i]
+            let kind = kind_of(token)
+            if kind == LIST {
+                stack.push(f.loose.len().to_u32())
+                f.loose.push(value_of(token) & 1 == 1)
+            } else if kind == QUOTE || kind == ITEM || kind == FOOTNOTE { stack.push(0) } else if kind == LIST_END || kind == QUOTE_END || kind == ITEM_END || kind == FOOTNOTE_END { stack.truncate(stack.len() - 1) } else if kind == FOOT_MARK {
+                let name = text[at + 2..at + bytes_of(token) - 2]
+                let key = label_key(name)
+                def += 1
+                if note_with(f.notes, key).is_none() { f.notes.push(Note { key, place: Place { segment: index, token: i + 1, at: at + bytes_of(token) }, name: std.text.from_utf8_slice(name) ?? "", lists: f.loose.len(), headings, number: 0, uses: 0, seen: 0 }) }
+            } else if kind == HEADING { headings += 1 } else if kind == DEFINITION {
+                let key = s.defs[def].key
+                def += 1
+                if key != 0 && !f.links.contains(key) { f.links.insert(key, Place { segment: index, token: i, at }) }
+            }
+            at += bytes_of(token)
+        }
+        index += 1
+    }
+    number_notes(t, text, mut f)
+    f
+}
+
+priv fn note_with(notes: [Note], key: u64) -> Option<u64> {
+    for i in 0..notes.len() { if notes[i].key == key { return .Some(i) } }
+    .None
+}
+
+/// Footnotes are numbered in the order in which something refers to them first.
+priv fn number_notes(t: Tree, text: [u8], mut f: Facts) {
+    if f.notes.is_empty() { return }
+    let count: u64 = 0
+    each_segment(t) { s, from =>
+        let at = from
+        for token in s.tape {
+            if kind_of(token) == FOOT_REF {
+                if note_with(f.notes, foot_key(text[at..at + bytes_of(token)], t.options.modern)) is .Some(i) {
+                    if f.notes[i].number == 0 {
+                        count += 1
+                        f.notes[i].number = count
+                    }
+                    f.notes[i].uses += 1
+                }
+            }
+            at += bytes_of(token)
+        }
+    }
+}
+
+/// The text of a `[^name]` between `^` and `]`, without escapes.
+priv fn foot_name(d: [u8], modern: bool) -> std.bytes.Bytes {
+    let name = std.bytes.Bytes.new()
+    let from: u64 = if d[1] == '\\' { 3 } else { 2 }
+    push_text_decoded(mut name, d[from..d.len() - 1], modern)
+    name
+}
+
+priv fn foot_key(d: [u8], modern: bool) -> u64 { label_key(foot_name(d, modern).view_of()) }
+
+/// Adds text with its escapes and references decoded in one go.
+priv fn push_text_decoded(mut out: std.bytes.Bytes, d: [u8], modern: bool) {
+    let i: u64 = 0
+    while i < d.len() {
+        if d[i] == '\\' && i + 1 < d.len() && is_punct(d[i + 1]) {
+            out.push_byte(d[i + 1])
+            i += 2
+            continue
+        }
+        let e = if d[i] == '&' { read_entity(d, i, modern) } else { Entity {} }
+        if e.end > 0 {
+            push_entity(mut out, e)
+            i = e.end
+        } else {
+            out.push_byte(d[i])
+            i += 1
+        }
+    }
+}

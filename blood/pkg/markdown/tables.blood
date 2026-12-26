@@ -1,0 +1,166 @@
+/// Tables, by the rules of cmark-gfm's `table.c`.
+namespace markdown
+
+priv const MAX_COLUMNS: u64 = 65535
+
+@inline(always)
+priv fn is_cell_space(b: u8) -> bool { b == ' ' || b == '\t' || b == 11 || b == 12 }
+
+priv fn skip_cell_space(d: [u8], from: u64, to: u64) -> u64 {
+    let i = from
+    while i < to && is_cell_space(d[i]) { i += 1 }
+    i
+}
+
+/// The next `|` that ends a cell, or `to`. One after a backslash doesn't, whatever is before that.
+@inline
+priv fn cell_stop(d: [u8], from: u64, to: u64) -> u64 {
+    let i = from
+    while i < to && (d[i] != '|' || (i > from && d[i - 1] == '\\')) { i += 1 }
+    i
+}
+
+/// The number of cells in a line, up to one more than is allowed.
+priv fn count_cells(d: [u8], from: u64, to: u64) -> u64 {
+    let i = if peek(d[0..to], from) == '|' { skip_cell_space(d, from + 1, to) } else { from }
+    let count: u64 = 0
+    while i < to && count <= MAX_COLUMNS {
+        count += 1
+        i = cell_stop(d, i, to)
+        if i < to { i = skip_cell_space(d, i + 1, to) }
+    }
+    count
+}
+
+/// Any line is a row, except a blank one and a single `|`.
+priv fn is_row(p: Parser, d: [u8]) -> bool {
+    if is_blank_line(p) || (d[p.ink] == '|' && skip_cell_space(d, p.ink + 1, p.end) == p.end) { return false }
+    p.end - p.ink < MAX_COLUMNS || count_cells(d, p.ink, p.end) <= MAX_COLUMNS
+}
+
+/// Reads `| :-- | --: |` into 0 for no side, 1 left, 2 right, 3 center.
+priv fn read_aligns(d: [u8], from: u64, to: u64, mut out: Vec<u8>) -> bool {
+    out.clear()
+    let i = if from < to && d[from] == '|' { from + 1 } else { from }
+    loop {
+        i = skip_cell_space(d, i, to)
+        let side: u8 = 0
+        if i < to && d[i] == ':' { side = 1; i += 1 }
+        let dash = i
+        while i < to && d[i] == '-' { i += 1 }
+        if i == dash { return false }
+        if i < to && d[i] == ':' { side += 2; i += 1 }
+        out.push(side)
+        i = skip_cell_space(d, i, to)
+        if i == to { return true }
+        if d[i] != '|' { return false }
+        i += 1
+        if skip_cell_space(d, i, to) == to { return true }
+    }
+}
+
+/// Makes a table of the last line of the open paragraph when the line being read is the row of
+/// dashes that belongs to it.
+priv fn open_table(mut p: Parser, d: [u8], known: [u64]) -> bool {
+    if p.no_table || !p.o.tables { return false }
+    if !read_aligns(d, p.ink, p.end, mut p.s.aligns) {
+        p.s.aligns.clear()
+        return false
+    }
+    let count = p.lines.len()
+    let head = p.lines[count - 1]
+    let head_end = text_eol(d[0..head.to], head.from)
+    let cells = count_cells(d, head.from, head_end)
+    if cells != p.s.aligns.len() || cells > MAX_COLUMNS {
+        p.no_table = true
+        p.s.aligns.clear()
+        return false
+    }
+    if count > 1 { write_text_above(mut p, d, known, count - 1) }
+    p.lines.clear()
+    write_to(mut p, PREFIX, head.from)
+    begin_leaf(mut p, TABLE, cells.to_u32())
+    write_row(mut p, d, known, head.from, head_end, true)
+    write_to(mut p, LINE_END, head.to)
+    write_to(mut p, PREFIX, p.ink)
+    write_to(mut p, TABLE_LINE, trim_end(d, p.ink, p.end))
+    write_to(mut p, SPACE, p.end)
+    write_to(mut p, LINE_END, p.next)
+    // cmark counts the row of dashes as a blank line at the end of the table.
+    p.s.leaf = Leaf { kind: IN_TABLE, blank: true }
+    true
+}
+
+/// The lines of the paragraph above the head of a table are a paragraph of their own, in which
+/// GitHub doesn't look for definitions.
+priv fn write_text_above(mut p: Parser, d: [u8], known: [u64], count: u64) {
+    gather(mut p, d, count, true)
+    let text = std.mem.take(mut p.text)
+    let t = text.view_of()
+    let from = skip_white(t, 0)
+    let to = trim_end(t, from, t.len())
+    let eol = text_eol(t, to)
+    begin_child(mut p)
+    p.leaves += 1
+    add_bytes(mut p.x, SPACE, 0, from)
+    add_node(mut p.x, from, PARA, 0)
+    read_inline(mut p.x, t, from, to, p.o, known)
+    add_bytes(mut p.x, SPACE, to, eol)
+    add_node(mut p.x, eol, PARA_END, 0)
+    add_bytes(mut p.x, LINE_END, eol, t.len())
+    p.joined = false
+    flush_text(mut p, t.len())
+    end_child(mut p, false, false)
+    p.done = p.lines[count - 1].to
+    p.text = text
+}
+
+/// Writes a line as a row, up to its line break. Cells that are missing at the end aren't written.
+priv fn write_row(mut p: Parser, d: [u8], known: [u64], from: u64, to: u64, head: bool) {
+    p.tape.push(token_of(ROW, if head { 1 } else { 0 }))
+    let i = from
+    if i < to && d[i] == '|' {
+        write_to(mut p, PIPE, i + 1)
+        i = skip_cell_space(d, i + 1, to)
+    }
+    let columns = p.s.aligns.len()
+    let cell: u64 = 0
+    while i < to {
+        if cell == columns {
+            write_to(mut p, SPACE, i)
+            write_to(mut p, EXTRA, trim_end(d, i, to))
+            break
+        }
+        let stop = cell_stop(d, i, to)
+        let start = std.num.min(skip_white(d[0..stop], i), stop)
+        write_to(mut p, SPACE, start)
+        p.tape.push(token_of(CELL, p.s.aligns[cell].to_u32()))
+        write_cell(mut p, d, known, start, trim_end(d, start, stop))
+        p.tape.push(token_of(CELL_END, 0))
+        write_to(mut p, SPACE, stop)
+        i = stop
+        if i < to {
+            write_to(mut p, PIPE, i + 1)
+            i = skip_cell_space(d, i + 1, to)
+        }
+        cell += 1
+    }
+    write_to(mut p, SPACE, to)
+    p.tape.push(token_of(ROW_END, 0))
+}
+
+priv fn write_cell(mut p: Parser, d: [u8], known: [u64], from: u64, to: u64) {
+    if from == to { return }
+    let none: Vec<Skip> = []
+    if std.bytes.find_byte(d, from, to, '|') >= to {
+        read_inline(mut p.x, d[from..to], 0, to - from, p.o, known)
+        write_events(mut p.x, mut p.tape, none, 0, to - from)
+    } else {
+        p.text.clear()
+        p.skips.clear()
+        gather_cell(mut p, d, from, to)
+        read_inline(mut p.x, p.text.view_of(), 0, p.text.len(), p.o, known)
+        write_events(mut p.x, mut p.tape, p.skips, 0, p.text.len())
+    }
+    p.done = to
+}

@@ -1,0 +1,73 @@
+// What github.com adds to GitHub Flavored Markdown, and what frontmatter and anchors do.
+namespace markdown
+
+fn html_of(source: str) -> str {
+    let t = parse(source, Options.github())
+    assert t.fault(source).is_none()
+    let html = t.to_html(source, HtmlOptions { raw: true, anchors: true })
+    t.close()
+    html
+}
+
+/// The tokens that cover source as `kind"bytes"`, and nodes as their number.
+fn tokens_of(source: str, options: Options) -> str {
+    let t = parse(source, options)
+    assert t.fault(source).is_none()
+    let out = ""
+    each_segment(t) { s, from =>
+        let at = from
+        for token in s.tape {
+            let kind = kind_of(token)
+            let end = at + bytes_of(token)
+            if kind < NODE { out.push("$kind'${source[at..end]}' ") } else { out.push("$kind ") }
+            at = end
+        }
+    }
+    t.close()
+    out
+}
+
+test "formulas" {
+    assert html_of("a $$x_1$$ b") == "<p>a <span class=\"math\">x_1</span> b</p>\n"
+    assert html_of("a $$`x_1`$$ b") == "<p>a <span class=\"math\">x_1</span> b</p>\n"
+    assert html_of("$$$$\nx\n$$$$") == "<p><span class=\"math math-display\">\nx\n</span></p>\n"
+    assert html_of("a $$$$x$$$$ b") == "<p>a <span class=\"math\">x</span> b</p>\n"
+    assert html_of("it costs $$5 or $$6") == "<p>it costs $$5 or $$6</p>\n"
+    assert html_of("<code>$$x$$</code>") == "<p><code>$$x$$</code></p>\n"
+    assert html_of("`$$x$$` \\$$x$$") == "<p><code>$$x$$</code> $$x$$</p>\n"
+}
+
+test "emoji" {
+    assert html_of("a :rocket: :nope: 1:2:3") == "<p>a 🚀 :nope: 1:2:3</p>\n"
+    assert html_of(":+1:`:+1:`") == "<p>👍<code>:+1:</code></p>\n"
+}
+
+test "alerts" {
+    let note = "<div class=\"markdown-alert markdown-alert-note\">\n<p class=\"markdown-alert-title\">Note</p>\n"
+    assert html_of("> [!NOTE]\n> a") == "$note<p>a</p>\n</div>\n"
+    assert html_of("> [!note]  \n>\n> a") == "$note<p>a</p>\n</div>\n"
+    assert html_of("> [!NOTE] a") == "<blockquote>\n<p>[!NOTE] a</p>\n</blockquote>\n"
+    assert html_of("- > [!NOTE]\n  > a") == "<ul>\n<li>\n<blockquote>\n<p>[!NOTE]\na</p>\n</blockquote>\n</li>\n</ul>\n"
+    assert html_of("> a\n>\n> [!NOTE]\n> a") == "<blockquote>\n<p>a</p>\n<p>[!NOTE]\na</p>\n</blockquote>\n"
+}
+
+test "frontmatter" {
+    assert html_of("---\na: 1\n---\nb") == "<pre><code class=\"language-yaml\">a: 1\n</code></pre>\n<p>b</p>\n"
+    assert html_of("---\na: 1\n") == "<hr />\n<p>a: 1</p>\n"
+    assert html_of("---\n---\nb") == "<hr />\n<hr />\n<p>b</p>\n"
+    assert html_of("a\n\n---\nb: 1\n---") == "<p>a</p>\n<hr />\n<h2 id=\"b-1\">b: 1</h2>\n"
+    assert tokens_of("---\na: 1\n--- \r\nb", Options.github()) == "152 8'---' 10'\n' 46'a: 1\n' 8'---' 7' ' 153 10'\r\n' 134 1'b' 135 "
+}
+
+test "anchors as GitHub makes them" {
+    let source = "# Hello, *World*!\n## hello world\n## Hello World\n# `a_b` & c -- d\n# Ünï日本 ✨ x\n# :rocket: go\n# ![pic](x) [t](y)\na\n===\n# a-1\n# a\n"
+    let t = parse(source, Options.github())
+    let out = ""
+    for h in t.headings_in(source) { out.push("${h.level}${h.anchor}@${h.from}-${h.to} ") }
+    t.close()
+    assert out == "1hello-world@0-17 2hello-world-1@18-32 2hello-world-2@33-47 1a_b--c----d@48-64 1ünï日本--x@65-84 1rocket-go@85-98 1-t@99-117 1a@118-123 1a-1@124-129 1a-2@130-133 "
+}
+
+test "addresses GitHub links" {
+    assert html_of("<www.a.b>") == "<p>&lt;<a href=\"http://www.a.b\">www.a.b</a>&gt;</p>\n"
+}

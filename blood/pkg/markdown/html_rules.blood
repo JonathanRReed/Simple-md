@@ -1,0 +1,73 @@
+/// Where a block of raw HTML starts and ends.
+namespace markdown
+
+priv const BLOCK_TAGS: [str; 63] = [
+    "address", "article", "aside", "base", "basefont", "blockquote", "body", "caption", "center", "col", "colgroup",
+    "dd", "details", "dialog", "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "frame",
+    "frameset", "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hr", "html", "iframe", "legend", "li", "link",
+    "main", "menu", "menuitem", "nav", "noframes", "ol", "optgroup", "option", "p", "param", "section", "summary",
+    "table", "tbody", "td", "tfoot", "th", "thead", "title", "tr", "track", "ul", "search", "source",
+]
+
+/// Which rule opens raw HTML at the `<` that starts the line `d`: 1 to 7, or 0. Rule 7 can't end a
+/// paragraph, so it only counts with `any_tag`.
+priv fn html_rule(d: [u8], any_tag: bool, modern: bool) -> u8 {
+    let b = peek(d, 1)
+    if b == '?' { return 3 }
+    if b == '!' {
+        if peek(d, 2) == '-' && peek(d, 3) == '-' { return 2 }
+        if modern && is_alpha(peek(d, 2)) || is_upper(peek(d, 2)) { return 4 }
+        return if d.len() >= 9 && same_letters(d[2..9], "[CDATA[") { 5 } else { 0 }
+    }
+    let from: u64 = if b == '/' { 2 } else { 1 }
+    let to = scan_tag_name(d, from)
+    if to == 0 { return 0 }
+    let name = d[from..to]
+    let after = peek(d, to)
+    let ends = to == d.len() || is_white(after) || after == '>'
+    if ends && from == 1 && is_raw_name(name) { return 1 }
+    if (ends || (after == '/' && peek(d, to + 1) == '>')) && is_block_name(name, modern) { return 6 }
+    if !any_tag { return 0 }
+    let end = scan_tag(d, 0)
+    if end == 0 { return 0 }
+    while end < d.len() && (is_blank_byte(d[end]) || d[end] == 12) { end += 1 }
+    if end == d.len() { 7 } else { 0 }
+}
+
+priv fn is_raw_name(name: [u8]) -> bool {
+    same_letters(name, "pre") || same_letters(name, "script") || same_letters(name, "style") || same_letters(name, "textarea")
+}
+
+/// CommonMark swapped `source` for `search` after 0.29.
+priv fn is_block_name(name: [u8], modern: bool) -> bool {
+    let count: u64 = if modern { 62 } else { 61 }
+    for i in 0..count { if same_letters(name, BLOCK_TAGS[i]) { return true } }
+    !modern && same_letters(name, "source")
+}
+
+/// Whether the line `d` ends raw HTML that was opened by rule 1 to 5.
+priv fn ends_html(d: [u8], rule: u8) -> bool {
+    if rule == 2 { return holds(d, "-->") }
+    if rule == 3 { return holds(d, "?>") }
+    if rule == 4 { return holds(d, ">") }
+    if rule == 5 { return holds(d, "]]>") }
+    let i: u64 = 0
+    loop {
+        i = std.bytes.find_byte(d, i, d.len(), '<')
+        if i >= d.len() { return false }
+        let to = scan_tag_name(d, i + 2)
+        if peek(d, i + 1) == '/' && to > 0 && peek(d, to) == '>' && is_raw_name(d[i + 2..to]) { return true }
+        i += 1
+    }
+}
+
+priv fn holds(d: [u8], mark: str) -> bool {
+    let i: u64 = 0
+    while i + mark.len() <= d.len() {
+        i = std.bytes.find_byte(d, i, d.len(), mark.byte(0))
+        if i + mark.len() > d.len() { return false }
+        if std.bytes.eq(d[i..i + mark.len()], mark) { return true }
+        i += 1
+    }
+    false
+}

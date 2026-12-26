@@ -1,0 +1,67 @@
+namespace markdown
+
+/// The longest link label, in bytes.
+priv const MAX_LABEL: u64 = 1000
+
+@inline(always)
+@overflow(wrap)
+priv fn mix(h: u64, v: u64) -> u64 {
+    let x = (h ^ v) * 0x9E37_79B9_7F4A_7C15
+    x ^ (x >> 29)
+}
+
+@overflow(wrap)
+priv fn finish_hash(h: u64) -> u64 {
+    let x = (h ^ (h >> 32)) * 0xD6E8_FEB8_6659_FD93
+    x ^ (x >> 32)
+}
+
+/// Names a link label: two labels that differ only in case or in the amount of whitespace have the
+/// same number, and 0 means there is nothing in it. Labels are compared by this number alone.
+pub fn label_key(d: [u8]) -> u64 {
+    let h: u64 = 0x51_7CC1_B727_220A
+    let any = false
+    let gap = false
+    let i: u64 = 0
+    while i < d.len() {
+        let b = d[i]
+        if is_white(b) {
+            gap = any
+            i += 1
+            continue
+        }
+        if gap { h = mix(h, 32) }
+        gap = false
+        any = true
+        if b < 0x80 {
+            h = mix(h, (if b >= 'A' && b <= 'Z' { b + 32 } else { b }).to_u64())
+            i += 1
+        } else {
+            h = mix_folded(h, scalar_at(d, i))
+            i += scalar_size(b)
+        }
+    }
+    if any { std.num.max(finish_hash(h), 1) } else { 0 }
+}
+
+/// Names a footnote by its label with the `^`. It is never the key of a link label.
+@inline
+priv fn note_key(d: [u8]) -> u64 { std.num.max(label_key(d) ^ 0x5F0E_1D2C_3B4A_5968, 1) }
+
+priv fn mix_folded(h: u64, c: u32) -> u64 {
+    let lo: u64 = 0
+    let hi: u64 = EXPANSIONS.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let key = EXPANSIONS[mid].key
+        if key == c { return mix_text(h, EXPANSIONS[mid].value) }
+        if key < c { lo = mid + 1 } else { hi = mid }
+    }
+    mix(h, std.text.fold_char(std.text.Char(c)).to_u64())
+}
+
+priv fn mix_text(h: u64, s: str) -> u64 {
+    let now = h
+    for c in s.chars() { now = mix(now, c.to_u64()) }
+    now
+}
