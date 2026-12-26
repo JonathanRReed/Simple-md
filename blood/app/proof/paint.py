@@ -14,6 +14,11 @@ def install(root, stage, patch):
     patch(cpu,"static bool present_page(", '#include "paint_random.inc"\nstatic bool present_page(')
     patch(cpu,"    Painted next={list,", "    paint_random();\n    Painted next={list,")
     patch(cpu,"m->dropped_frames++;", 'fprintf(stderr,"dropped\\n"); m->dropped_frames++;')
+    # Force one stalled frame only in the byte-comparison pass.
+    patch(cpu,"    PageBuffer *retire=NULL;", """    static unsigned debug_frame;
+    bool stall=getenv("SMD_DAMAGE") && ++debug_frame==20;
+    PageBuffer *retire=NULL;""")
+    patch(cpu,"if (IOSurfaceIsInUse(b->surface))","if (stall || IOSurfaceIsInUse(b->surface))")
     patch(cpu,"    CFRelease(retire->surface);",'    fprintf(stderr,"retire busy\\n"); CFRelease(retire->surface);')
     patch(cpu,"    bool wrap=true;",'    bool wrap=!getenv("SMD_COPY");')
     patch(cpu,"    int origin=0;", '''    if (getenv("SMD_DAMAGE")) fprintf(stderr,"damage %d %zu %d\\n",d.dy,area,d.n);
@@ -196,7 +201,8 @@ def windows(root,stage,exe,out):
         for which,rows in results.items():
             log("median",name,which,[round(statistics.median(v),3) for v in zip(*rows)])
     data=launch("scroll "+str(stage/"5.md"),"debug","cpu",True)
-    log("debug frames",data.count("damage "))
+    assert data.count("retire busy")>=1
+    log("debug frames",data.count("damage "),"retired",data.count("retire busy"))
     notes=[stage/f"tab{i}.md" for i in range(10)]
     for note in notes: shutil.copy(root/"spikes/page/sample.md",note)
     for backend in ("cpu","metal"):
