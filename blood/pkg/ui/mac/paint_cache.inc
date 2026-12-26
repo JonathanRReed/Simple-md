@@ -2,7 +2,11 @@
 // thread. Other ui clients link this fallback in its place and draw with Metal.
 #include "damage.h"
 __attribute__((weak)) void sm_paint(void *rows,size_t size,uint64_t stride,uint64_t width,uint64_t y,
-    const PaintItem *items,size_t count,const void *bank,size_t len,uint64_t area) { abort(); }
+    const PaintItem *items,size_t count,const void *bank,size_t len,uint64_t area) {
+    (void)rows; (void)size; (void)stride; (void)width; (void)y;
+    (void)items; (void)count; (void)bank; (void)len; (void)area;
+    abort();
+}
 
 // The one place that decides. Metal until tabs and resizing pass with the CPU too.
 bool ui_cpu_documents(void) {
