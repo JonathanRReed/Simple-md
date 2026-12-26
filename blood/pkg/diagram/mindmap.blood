@@ -1,7 +1,11 @@
 namespace diagram
 
-fn mindmap(mut d: Drawing,mut a: Source) -> Graph {
+fn mindmap<M: mermaid.TextMeasure>(mut d: Drawing,mut a: Source,m: M,size: f32) -> Graph {
     let g = Graph { dir:.Right }
+    let markdown = true
+    for item in d.items {
+        if item.role=="config" && item.text.replace(" ","")=="markdownAlwaysOn:false" { markdown = false }
+    }
     let levels: Vec<u64> = []
     let parents: Vec<u64> = []
     let pending = ""
@@ -42,17 +46,10 @@ fn mindmap(mut d: Drawing,mut a: Source) -> Graph {
             }
         }
         let key = "n${g.nodes.len()}"
-        let display = decoded(label)
-        let wrapped = ""
-        let length: u64 = 0
-        for word in display.split(" ") {
-            if word.is_empty() { continue }
-            if length>0 && length+word.len()>19 { wrapped.push("\n")
-                length = 0 }
-            if length>0 { wrapped.push(" ") }
-            wrapped.push(word)
-            length+=word.len()+1
-        }
+        let rich = label.starts_with("\"`") && label.ends_with("`\"")
+        let display = if markdown || rich { decoded(label) } else { clean(label) }
+        let t = measure(display.replace("\\n","\n"),m,size,188.0)
+        let wrapped = std.text.join(t.lines,"\n")
         let id = vertex(mut g,key,wrapped)
         g.nodes[id].shape = shape
         a.sites.insert(key.clone(),r.at)

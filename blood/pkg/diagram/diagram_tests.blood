@@ -225,3 +225,150 @@ test "diagram.gantt fit and coincident markers" {
     let n = d.scene.labels.len()
     assert(d.scene.labels[n-2].y+d.scene.labels[n-2].h<=d.scene.labels[n-1].y)
 }
+
+test "diagram.return edge avoids the sibling on its rank" {
+    let d = example("flowchart TD\nPay --> Valid{Accepted?}\nValid -->|No| Retry[Show error message]\nRetry --> Pay\nValid -->|Yes| Confirm[Order confirmed]\nConfirm --> Done")
+    let s = d.scene
+    assert(d.error.is_empty() && s.edges[2].reversed)
+    let r = s.nodes[3].rect
+    for line in s.strokes {
+        if line.group!=7 { continue }
+        for p in [line.p0,line.p1,line.ctrl] {
+            assert(p.x<r.x || p.x>r.right() || p.y<r.y || p.y>r.bottom())
+        }
+    }
+    assert(s.edges[2].waypoints.len()>=7)
+}
+
+test "diagram.notes and transitions use separate faces" {
+    let d = example("stateDiagram-v2\nA: The state with a note\nnote right of A : First\nA --> B\nnote left of B : Second")
+    assert(d.error.is_empty() && d.scene.edges.len()==3)
+    for line in d.scene.strokes {
+        if line.group>=6 { assert(line.kind==.Line) }
+    }
+}
+
+test "diagram.reciprocal transitions keep separate tips" {
+    let d = example("stateDiagram-v2\nA --> B : set\nB --> A : reset")
+    assert(d.error.is_empty() && d.scene.edges.len()==2)
+    let a = d.scene.edges[0]
+    let b = d.scene.edges[1]
+    assert(a.waypoints[0].x+8.0<b.waypoints[b.waypoints.len()-1].x)
+    assert(a.waypoints[0].y==b.waypoints[b.waypoints.len()-1].y)
+    let left = a.label_rect ?? mermaid.Rect {}
+    let right = b.label_rect ?? mermaid.Rect {}
+    assert(left.right()<right.x && left.y==right.y)
+}
+
+test "diagram.three groups of six coincident markers" {
+    let src = "gantt\ndateFormat HH:mm\naxisFormat %H:%M\n"
+    for clock in ["17:30","17:45","17:58"] {
+        for _ in 0u64..6 { src.push("Gate :vert, g, $clock, 2m\n") }
+    }
+    let d = example(src)
+    assert(d.error.is_empty())
+    let count: u64 = 0
+    for a in d.scene.labels {
+        if a.text!="Gate" { continue }
+        count+=1
+        for b in d.scene.labels {
+            if a.key==b.key || b.text!="Gate" { continue }
+            assert(a.x+a.w<=b.x || b.x+b.w<=a.x || a.y+a.h<=b.y || b.y+b.h<=a.y)
+        }
+    }
+    assert(count==18)
+}
+
+test "diagram.forward Gantt dependencies preserve section order" {
+    let d = example("gantt\nsection One\nA :a, 2026-01-01, 1d\nB :b, after c, 1d\nsection Two\nC :c, after a, 3d")
+    assert(d.error.is_empty() && d.items[2].id=="b")
+    assert(d.items[2].values[0]==(date("2026-01-05") ?? 0.0))
+    assert(example("gantt\nA :a, after b, 1d\nB :b, after a, 3d").line>0)
+    assert(example("gantt\nA :a, 2026-02-29, 1d").line>0)
+}
+
+test "diagram.choice and escaped transition" {
+    let d = example("stateDiagram-v2\nA --> check : result#colon; yes\nstate check <<choice>>\ncheck --> B")
+    assert(d.error.is_empty() && d.scene.nodes[1].shape==.Diamond)
+    let pseudo = example("stateDiagram-v2\nstate fork <<choice>>\nfork --> B")
+    assert(pseudo.scene.nodes[0].lines.is_empty())
+    assert(d.scene.nodes[1].lines[0]=="check" && d.scene.edges[0].label_lines[0]=="result: yes")
+}
+
+test "diagram.git authored names and configuration prose" {
+    let d = example("---\ndescription: >-\n  showCommitLabel: false is an example only\n---\ngitGraph\ncommit\ncommit id: \"0-9e3779b\"\ncommit")
+    assert(d.error.is_empty() && d.scene.nodes.len()==3)
+    assert(d.scene.labels.len()==4 && d.scene.labels[1].text=="0-9e3779b")
+    assert(example("gitGraph\ncommit id: \"A\"\ncommit id: \"A\"").line==3)
+}
+
+test "diagram.mind map retains repeated topics and literal emphasis" {
+    let d = example("---\nconfig:\n  markdownAlwaysOn: false\n---\nmindmap\n Plan\n   Plan\n     Plan[Draft]\n   **Review**\n   **Review**")
+    assert(d.error.is_empty() && d.scene.nodes.len()==5)
+    assert(d.scene.nodes[3].lines[0]=="**Review**" && d.scene.nodes[4].lines[0]=="**Review**")
+    assert(d.scene.edges[1].from.index()==1)
+}
+
+test "diagram.state label uses the measured line" {
+    let st = mermaid.Style.light()
+    st.font_pt = 16.0
+    let d = render("stateDiagram-v2\nA: The state with a note\nA: second line",st,mermaid.HeadlessMeasure {})
+    assert(d.error.is_empty() && d.scene.labels.len()==2)
+    assert(d.scene.labels[0].font.weight==400)
+}
+
+test "diagram.life lines go behind themed activation bars" {
+    let st = mermaid.Style.light()
+    let d = render("sequenceDiagram\nA->>+B: Enter\nB-->>-A: Exit",st,mermaid.HeadlessMeasure {})
+    let found = false
+    for f in d.scene.fills {
+        if f is .Rect { w,layer,color:c,.. } && w==10.0 {
+            assert(layer==1 && c==st.node_fill)
+            found = true
+        }
+    }
+    assert(found)
+    for s in d.scene.strokes {
+        if s.p0.x==s.p1.x && s.dash_period>0.0 { assert(s.layer==0) }
+    }
+}
+
+test "diagram.journey scores and people" {
+    for style in [mermaid.Style.light(),mermaid.Style.dark()] {
+        let d = render("journey\ntitle Plans\nsection Home\nTea: 5: Me, Cat\nWork: 1: Me",style,mermaid.HeadlessMeasure {})
+        assert(d.error.is_empty() && d.items.len()==2)
+        assert(d.items[0].target=="Me, Cat" && d.items[1].values[0]==1.0)
+        assert(d.scene.labels.len()==d.labels.len())
+    }
+    for bad in ["journey\nTea: 6", "journey\nsection Empty", "journey\nTask: 2: A: B", "journey\nA:1\nunknown"] {
+        assert(example(bad).line>0)
+    }
+}
+
+test "diagram.block grid and fallback" {
+    for style in [mermaid.Style.light(),mermaid.Style.dark()] {
+        let d = render("block-beta\ncolumns 2\nblock:one:1\ncolumns 1\nA[\"One\"]\nB[Two]\nend\nC[Three]",style,mermaid.HeadlessMeasure {})
+        assert(d.error.is_empty() && d.scene.nodes.len()==3)
+        assert(d.items[1].target=="one" && d.items[2].target=="")
+        assert(d.scene.nodes[1].rect.y>d.scene.nodes[0].rect.y && d.scene.nodes[2].rect.x>d.scene.nodes[1].rect.x)
+    }
+    for bad in ["columns 0\nA[One]", "columns 1\nA[One]\nA --> B", "columns 1\nblock:open\ncolumns 1\nA[One]", "columns 1\nA[One]\nA[Two]"] {
+        let d = example("block-beta\n$bad")
+        assert(d.line>0 && d.scene.nodes.is_empty())
+    }
+}
+
+test "diagram.nested target enters through group padding" {
+    let d = example("flowchart TB\nOutside --> Last\nsubgraph Team\nFirst --> Last\nend")
+    assert(d.error.is_empty() && d.scene.nodes.len()==3)
+    let first = d.scene.nodes[2].rect
+    let side = false
+    for line in d.scene.strokes {
+        if line.group!=4 || line.kind!=.Line { continue }
+        if line.p0.y>first.bottom() && line.p1.y<first.y {
+            assert(line.p0.x==line.p1.x && (line.p0.x>first.right() || line.p0.x<first.x))
+            side = true
+        }
+    }
+    assert(side)
+}

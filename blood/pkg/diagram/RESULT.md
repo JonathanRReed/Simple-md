@@ -1,5 +1,70 @@
 # Native diagram results
 
+## Stroke checks on the work and repository files
+
+The new judge found the return line from "Show error message" through the box and text of "Order confirmed" in work flowchart 17. It also found two small bends. Pele had none of those faults there. At `05d8108`, flowchart 17 and states 265 and 266 all scored clean in Blood. On the 60 repository sources alone, Blood went from 45 clean to 51, against 54 for Pele.
+
+| Renderer | Drawn | Clean | Through node | Through text | Shared path | Text overlaps | Overflow | Detached head | Kink | Outside |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Blood before | 770 | 654 | 38 | 87 | 246 | 0 | 0 | 1 | 83 | 0 |
+| Blood after | 770 | 722 | 13 | 50 | 65 | 0 | 0 | 1 | 25 | 0 |
+| Pele | 773 | 703 | 3 | 43 | 64 | 8 | 1 | 34 | 6 | 0 |
+
+I ran the probe and oracle on the same 720 work and 60 repository sources, then ran `uv run --python 3.12 judge.py work real` once in the Mac queue. The baseline used the drawing code from `af2b2f7` with extra probe fields and message IDs. Load averages were 7.50, 8.78, 9.19 for rendering and 14.17, 9.44, 9.23 for scoring. Clean counts only drawings with no measured faults. The text and connection checks below are separate.
+
+The judge samples curves, checks node interiors with half a point of clearance and measures text with Helvetica at the sheet font size. It counts each pair of paths sharing more than four points, each label pair with more than one square point of overlap and each bent path with 0.4 to 8 points of sideways travel over at least 12 points. A line through a word in a box counts twice.
+
+These are estimates. The text rectangles omit glyph overhang and font substitution. A curve can leave and return to its sampled path between samples. The overlap check misses nearly coincident paths. Blood checks normal arrow tips against the expected outline. Pele checks triangular tips against nearby outlines, including life lines. Other markers, arbitrary SVG styling, stroke thickness in Pele and ungrouped decorative rules have incomplete coverage. A clean score does not guarantee a faithful diagram.
+
+## Fresh repository trial
+
+I committed [150 fences](fresh.tsv) at `d386e42` before running either renderer. Each row records the repository, GitHub license identifier, commit URL, fence index and SHA-256. The collector searched public Markdown by type and took distinct repositories and content hashes outside [the earlier list](repositories.tsv). It capped each family at 12. This sample measures variety. It cannot estimate market share.
+
+I scored `05d810882f22b55977510f8c442a2337f58dbe4c` once on the M4 Pro in the Mac queue at load averages 6.05, 6.54, 7.48. I used `python3 cases.py fresh`, then `bun oracle.mjs .run/fresh-*.mmd`, `.run/compare .run/fresh-*.mmd` and `uv run --python 3.12 judge.py fresh`. I did not inspect individual results or tune on this split. Drawn means the fixed-metric probe or Pele returned without error. The reader can still reject oversized pictures.
+
+| Type | Sources | Blood drawn | Blood clean | Pele drawn | Pele clean |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| class | 12 | 12 | 11 | 12 | 10 |
+| er | 12 | 12 | 11 | 11 | 9 |
+| flowchart | 12 | 12 | 6 | 11 | 9 |
+| gantt | 12 | 11 | 11 | 12 | 12 |
+| git | 12 | 12 | 11 | 12 | 5 |
+| journey | 12 | 10 | 10 | 11 | 11 |
+| kanban | 1 | 0 | 0 | 1 | 1 |
+| mindmap | 12 | 12 | 12 | 11 | 9 |
+| packet | 1 | 0 | 0 | 1 | 1 |
+| pie | 12 | 12 | 12 | 12 | 12 |
+| quadrant | 6 | 6 | 6 | 6 | 5 |
+| requirement | 1 | 0 | 0 | 0 | 0 |
+| sankey | 4 | 0 | 0 | 4 | 4 |
+| sequence | 12 | 12 | 11 | 12 | 10 |
+| state | 12 | 12 | 8 | 12 | 6 |
+| timeline | 5 | 5 | 5 | 5 | 5 |
+| xy | 12 | 12 | 12 | 12 | 12 |
+| total | 150 | 140 | 126 | 145 | 121 |
+
+Blood had 17 node crossings, 61 text crossings, 31 shared paths and 9 kinks. Pele had 21 text crossings, 33 shared paths, 10 kinks, 4 detached heads and 12 label overlaps. The separate comparison of acceptance, text, connections and chart data returned 122 matches. That includes joint rejections. It does not prove semantic parity.
+
+## Work examples and limits
+
+I counted 226 Mermaid fences in the 57 distinct Markdown URLs in the earlier repository manifest, once at load 4.74, 6.30, 7.91. Among the missing families I found three journeys and one block diagram. Both now support a subset. Journey draws scores 1 through 5 and lists people under each task. Block draws explicit grids and single-column stacks. Styles, links between blocks and other shapes are outside that grammar. The repository grid with styling still falls back. No block diagrams appeared in the blind split.
+
+The remaining 19 families are architecture, C4, Cynefin, event modeling, agent flow, info, Ishikawa, kanban, packet, radar, railroad, requirement, Sankey, swimlane, tree view, treemap, use case, Venn and Wardley. Some accepted diagrams in existing families still differ from Pele. In particular, Git rejects duplicate commit IDs to avoid losing commits. The Gantt comparison cannot independently check a forward dependency yet.
+
+The 45 old label pairs are consistent with three sets of six coincident vertical markers in used Gantt example 64. The earlier row placement already separated them. I added a regression for all 18 labels. The used 144 examples yielded 135 clean Blood drawings and 126 clean Pele drawings on the final run.
+
+I inspected three examples per supported family in both themes. Blood is on the left in [flowchart 17](pictures/flowchart.png), [states 265 and 266](pictures/state.png), [Git 379](pictures/git.png) and [the two new families](pictures/new.png). Pele's return paths take less space in flowchart 17. Its class multiplicities and deep mind map branches are easier to follow. Blood still shares paths in dense Git histories. Nested groups and ER and sequence text crossings need more work. The journey comparison favors direct names for identifying people, but Pele's faces make scores easier to scan.
+
+The [native reader](pictures/native.png) shows the single-fill diamond and theme-colored activation bar. The CoreGraphics adapter has 97 lines. I checked the reader's chart page and both new types in light and dark. The app proof matched 13 lines. All eight palette checks passed, with minimum tested contrast 4.511. They do not cover every custom fill or chart series. I ran `app/alone build app.main --release`, `app/proof/run`, `app/proof/compare.py` for charts and `app/proof/themes.py` on the final code at load 7.09, 6.76, 7.57.
+
+## Final checks
+
+The Mac queue ran `bloodw check`, `bloodw lint`, `bloodw test -k diagram.`, `geometry_tests.py`, `qualify.sh` and `compare.sh` on the candidate above. The last pass started at load 8.51, 6.95, 7.67. All 42 diagram tests passed, one from cache. Both Python geometry checks passed. The comparison started at 8.31, 6.93, 7.66.
+
+The median of 31 warm release calls to parse and lay out the generated flowchart chains was 0.067208 ms for 50 nodes and 0.718500 ms for 500. The 50-node maximum was 0.112208 ms. The 500-node cycle peaked at 1.103 ms. The four oversized inputs hit the stated caps. The fuzz probe ran once with seed 2519 and completed 300,000 inputs without a crash. It accepted 93,084 and peaked at 1.564 ms. This does not establish a worst-case memory bound.
+
+## Previous comparison
+
 Candidate `daadc30fdc9c174d34ef00f2e85d1233fab50626` matched Pele on 119 of 144 held-out examples, 51 of 60 repository examples and 670 of 716 work examples. The targets were 90% for each type and 95% overall.
 
 | Type | Held out | Repositories | Work | Without joining | Blood ms | Pele ms |
@@ -33,7 +98,7 @@ This run includes class note edges, ER cluster endpoints and groups keyed by the
 
 ## Picture review
 
-The sheets under [pictures](pictures) use three working examples per type, in both themes, with Blood on the left and Pele on the right. [Gallery indices](gallery.txt) identify each working example. They use fixed measurements, static SVG, resvg and resolved theme colors. The review covers those examples only. It does not establish native editor rendering.
+The previous sheets used three working examples per type in both themes, with Blood on the left and Pele on the right. [Gallery indices](gallery.txt) identify each working example. They use fixed measurements, static SVG, resvg and resolved theme colors. The review covers those examples only. It does not establish native editor rendering.
 
 ### Review of the current sheets
 
@@ -54,7 +119,7 @@ The sheets under [pictures](pictures) use three working examples per type, in bo
 
 ### Changes after the blind run
 
-Commit `a7371e47c2b6e4551668513d04c995dab60a39a4` includes a further visual pass on Git, state, mind map and Gantt. The headless renderer now uses Inter for text with long right arrows on both sides of the sheets. The deep mind map measures 1016.8 points wide, down from 1581.6. The sheet judgments above refer to these latest files. The table at the top and the held-out geometry below refer to the earlier frozen candidate. I did not reopen the held-out data. On the follow-up the judge returned the same work and repository scores, with no measured geometry violations in those two sets. I checked both "literature review" and "chilling" against the measured bar extents. The latter measured 76.8 points inside an 84.82-point bar.
+Commit `a7371e47c2b6e4551668513d04c995dab60a39a4` includes a further visual pass on Git, state, mind map and Gantt. The headless renderer now uses Inter for text with long right arrows on both sides of the sheets. The deep mind map measures 1016.8 points wide, down from 1581.6. The sheet judgments above refer to the historical files. The table at the top and the held-out geometry below refer to the earlier frozen candidate. I did not reopen the held-out data. On the follow-up the judge returned the same work and repository scores, with no measured geometry violations in those two sets. I checked both "literature review" and "chilling" against the measured bar extents. The latter measured 76.8 points inside an 84.82-point bar.
 
 [Follow-up receipts](followup.txt) cover 29 tests, the release build, benchmarks, stress cases, 300000 additional fuzz inputs and both unblinded sets. The maximum fuzz time was 1.57925 ms. The three flowchart medians were 0.0155, 0.0648 and 0.6993 ms on the same machine. This follow-up does not establish that the 45 held-out label overlaps were repaired.
 

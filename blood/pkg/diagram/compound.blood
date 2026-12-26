@@ -104,27 +104,24 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
         let points: Vec<mermaid.Pt> = []
         let center = mermaid.Pt {}
         let clear: Vec<f32> = []
-        if e.reverse {
+        if e.from==e.to {
             let a = plane.nodes[e.from]
             let z = plane.nodes[e.to]
             let label_cross = if h { text.h } else { text.w }
             let label_along = if h { text.w } else { text.h }
             let lane = outer+if g.state { 18.0+label_cross/2.0 } else { 30.0+label_cross/2.0 }
             outer = lane+label_cross/2.0
-            let u = a.y
-            let v = z.y
-            if e.from==e.to {
-                let gap = std.num.max(24.0,label_along/2.0+12.0)
-                u-=gap
-                v+=gap
-                margin = std.num.max(margin,gap)
-            }
+            let gap = std.num.max(24.0,label_along/2.0+12.0)
+            let u = a.y-gap
+            let v = z.y+gap
+            margin = std.num.max(margin,gap)
             points.push(point(h,u,lane))
             points.push(point(h,v,lane))
             center = point(h,(u+v)/2.0,lane)
         } else {
             for i in 0..e.middle.len() {
-                let v = plane.nodes[e.middle[i]]
+                let slot = if e.reverse { e.middle.len()-1-i } else { i }
+                let v = plane.nodes[e.middle[slot]]
                 let p = point(h,v.y,v.x)
                 if i==mid { center = p }
                 points.push(p)

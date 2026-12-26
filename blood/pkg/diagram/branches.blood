@@ -1,16 +1,24 @@
 namespace diagram
 
-fn branch_edge(mut d: Drawing,e: mermaid.FlowEdge,at: Range,p: mermaid.Pt,q: mermaid.Pt,c: color.Rgba,h: bool,turn: Option<f32>) {
+fn branch_edge(mut d: Drawing,e: mermaid.FlowEdge,at: Range,p: mermaid.Pt,q: mermaid.Pt,c: color.Rgba,h: bool,turn: Option<(f32,f32,f32)>) {
     let i = e.from.index()
     let j = e.to.index()
     let group = 2000+e.id.raw_u32()
     let pen = mermaid.Stroke { kind:.Line,p0:p,p1:q,color:c,width:1.5,group }
-    if turn is .Some(x) {
+    if turn is .Some((x,y,lane)) {
+        // Cross branch rows in the gaps between commit labels. The long
+        // part of a merge or fork runs clear of the branch's own history.
         let a = along(p,!h)
         let b = along(q,!h)
-        bend(mut d.scene,h,along(p,h),a,x-10.0,a,group,pen)
-        bend(mut d.scene,h,x-10.0,a,x+10.0,b,group,pen)
-        bend(mut d.scene,h,x+10.0,b,along(q,h),b,group,pen)
+        bend(mut d.scene,h,along(p,h),a,x,a,group,pen)
+        if y-x<40.0 {
+            bend(mut d.scene,h,x,a,y,b,group,pen)
+        } else {
+            bend(mut d.scene,h,x,a,x+20.0,lane,group,pen)
+            bend(mut d.scene,h,x+20.0,lane,y-20.0,lane,group,pen)
+            bend(mut d.scene,h,y-20.0,lane,y,b,group,pen)
+        }
+        bend(mut d.scene,h,y,b,along(q,h),b,group,pen)
     } else { bend(mut d.scene,h,along(p,h),along(p,!h),along(q,h),along(q,!h),group,pen) }
     d.scene.edges.push(mermaid.LayoutEdge { id:e.id,from:e.from,to:e.to,line:.Solid,head_from:.None,head_to:.None,reversed:false,self_loop:false,waypoints:[p,q] })
     d.items.push(Item { role:"edge",id:d.scene.nodes[i].key.clone(),target:d.scene.nodes[j].key.clone(),at,text:"",group })
@@ -124,7 +132,15 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         let p0 = point(h,along(p,h)+sign*7.0,along(p,!h))
         let p1 = point(h,along(q,h)-sign*7.0,along(q,!h))
         let c = series_color(track[j],dark)
-        let turn: Option<f32> = if track[i]==track[j] || !h { .None } else { .Some(q.x-widths_by_column[columns[j]]/2.0-14.0) }
+        let turn: Option<(f32,f32,f32)> = .None
+        if h && track[i]!=track[j] {
+            let x = p.x+widths_by_column[columns[i]]/2.0+4.0
+            let y = q.x-widths_by_column[columns[j]]/2.0-4.0
+            let lane = std.num.min(p.y,q.y)+38.0
+            p0 = mermaid.Pt.new(p.x+6.0,p.y+if p.y<q.y { 3.5 } else { -3.5 })
+            p1 = mermaid.Pt.new(q.x-6.0,q.y+if p.y<q.y { -3.5 } else { 3.5 })
+            turn = .Some((x,y,lane))
+        }
         branch_edge(mut d,e,edge_at(a,e.id.index()),p0,p1,c,h,turn)
     }
     let end = point(h,cursor+12.0,step*lanes.len().to_f32()+16.0)

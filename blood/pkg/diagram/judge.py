@@ -1,6 +1,11 @@
 """Compare visible text, connections and values, then inspect scene geometry."""
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["shapely>=2", "pillow", "svg.path"]
+# ///
 import owners
-import collections, datetime, html, itertools, json, math, re, sys
+import geometry
+import math, collections, datetime, html, json, re, sys
 from xml.etree import ElementTree as ET
 from cases import Path,kinds
 
@@ -68,6 +73,9 @@ def tasks(m):
 def values(m,items):
     t=m['type']
     def get(role):return [(norm(i['text']),i['values']) for i in items if i['role']==role]
+    if t=='journey':
+        return [(i['id'],i['text'],i['values'],i['target']) for i in items if i['role']=='step']==[
+            (task['section'],task['task'],[task['score']],', '.join(task['people'])) for task in m['tasks']]
     if t=='pie':return sorted(get('slice'))==sorted((norm(k),[v]) for k,v in m['sections'].items())
     if t=='xychart':return [(i['role'],i['text'],i['values']) for i in items if i['role'] in ('bar','line')]==[(s['type'],s['title'],[v[1] for v in s['data']]) for s in m['plots']]
     if t=='quadrantChart':return get('point')==[(norm(p['text']['text']),[p['x'],p['y']]) for p in m['points']]
@@ -85,6 +93,10 @@ def compare(m,n,p,join=True):
     edges=[(mapped(i['id']),mapped(i['target']),norm(i['text'])) for i in n['items'] if i['role']=='edge']
     if sorted(edges)!=sorted(connections(m)): return 'edges'
     if not values(m,n['items']):return 'values'
+    if m['type']=='journey':
+        expected={str(i) for i in range(1,6)} | set(m['sections']) | {m.get('title','')}
+        for task in m['tasks']:expected.update([task['task'],', '.join(task['people'])])
+        return 'same' if expected-{''}==set(n['labels']) else 'text'
     svg=oldsvg(p)
     if m['type'] in ('gitGraph','mindmap'):
         if not owners.branches(m,n,svg,norm,join):return 'owner or text'
@@ -104,100 +116,34 @@ def compare(m,n,p,join=True):
     old={norm(owners.visible(t,join)) for t in svg.iter('{http://www.w3.org/2000/svg}text') if norm(owners.visible(t,join))}
     if old!={norm(x) for x in n['labels'] if norm(x)}: return 'text'
     return 'same'
-def overlap(a,b):
-    return all(min(a[i]+a[i+2],b[i]+b[i+2])-max(a[i],b[i])>0.1 for i in range(2))
-def inside(a,b):
-    return all(a[i]>=b[i]-0.1 and a[i]+a[i+2]<=b[i]+b[i+2]+0.1 for i in range(2))
-def geometry(n,g):
-    nodes=n['nodes']
-    boxes=n['boxes']
-    g['drawings']+=int(bool(nodes or boxes))
-    g['node overlaps']+=sum(overlap(a,b) for a,b in itertools.combinations(nodes,2))
-    g['label overlaps']+=sum(overlap(a,b) for a,b in itertools.combinations(boxes,2))
-    g['outside']+=n['outside']+sum(not inside(b,[0,0]+n['size']) for b in nodes+boxes)
-    for b in boxes:
-        for i,r in enumerate(nodes):
-            if b[4]==i: g['text outside node']+=not inside(b,r)
-            else: g['label on node']+=overlap(r,b)
-    for x,y,i in n['ends']:
-        left,top,w,h=nodes[int(i)]
-        dx=abs(x-left-w/2)
-        dy=abs(y-top-h/2)
-        if not w*h: continue
-        shape=n['shapes'][int(i)].split('.')[-1]
-        if shape=='Diamond': dist=abs(dx*2/w+dy*2/h-1)*min(w,h)/2
-        elif shape in ('Circle','DoubleCircle'): dist=abs(math.hypot(dx,dy)-w/2)
-        elif shape in ('Rect','Subroutine'): dist=abs(max(dx-w/2,dy-h/2))
-        elif shape in ('Rounded','Stadium'):
-            radius=min(w,h)/2 if shape=='Stadium' else min(8,min(w,h)*.4)
-            u,v=dx-w/2+radius,dy-h/2+radius
-            dist=abs(math.hypot(max(0,u),max(0,v))+min(0,max(u,v))-radius)
-        elif shape=='Cylinder':
-            r=min(8,h*.2)
-            dist=abs(dx-w/2) if dy<h/2-r else abs(math.hypot(2*dx/w,(dy-h/2+r)/r)-1)*r
-        elif shape in ('Hexagon','Asymmetric','Trapezoid','TrapezoidAlt','Parallelogram','ParallelogramAlt'):
-            a,b=x-left,y-top
-            z=min(h*.25,w*.2)
-            if shape=='Hexagon': z=min(h*.28,w*.25)
-            if shape=='Asymmetric':z=min(h*.30,w*.22)
-            poly={'Hexagon':[(z,0),(w-z,0),(w,h/2),(w-z,h),(z,h),(0,h/2)],
-                  'Asymmetric':[(0,0),(w,0),(w,h),(0,h),(z,h/2)],
-                  'Trapezoid':[(z,0),(w-z,0),(w,h),(0,h)],
-                  'TrapezoidAlt':[(0,0),(w,0),(w-z,h),(z,h)],
-                  'Parallelogram':[(z,0),(w,0),(w-z,h),(0,h)],
-                  'ParallelogramAlt':[(0,0),(w-z,0),(w,h),(z,h)]}[shape]
-            dist=math.inf
-            for (sx,sy),(ex,ey) in zip(poly,poly[1:]+poly[:1]):
-                u,v=ex-sx,ey-sy
-                t=min(1,max(0,((a-sx)*u+(b-sy)*v)/(u*u+v*v)))
-                dist=min(dist,math.hypot(a-sx-t*u,b-sy-t*v))
-        else:
-            g['unsupported ends']+=1
-            continue
-        g['checked ends']+=1
-        g['off border']+=dist>0.5
-def pele_geometry(svg,g):
-    rects=[]
-    parents={child:parent for parent in svg.iter() for child in parent}
-    for el in svg.iter():
-        if 'pele-node' not in el.get('class','').split(): continue
-        rect=el.find('{*}rect')
-        m=re.fullmatch(r'translate\(([-.\d]+)[ ,]+([-.\d]+)\)',el.get('transform',''))
-        if rect is None or not m: continue
-        x,y,w,h=[float(rect.get(k,'0')) for k in ('x','y','width','height')]
-        x+=float(m[1])
-        y+=float(m[2])
-        parent=parents.get(el)
-        while parent is not None:
-            transform=parent.get('transform')
-            if transform:
-                shift=re.fullmatch(r'translate\(([-.\d]+)[ ,]+([-.\d]+)\)',transform)
-                if not shift: break
-                x+=float(shift[1])
-                y+=float(shift[2])
-            parent=parents.get(parent)
-        else: rects.append([x,y,w,h])
-    g['Pele rectangles']+=len(rects)
-    g['Pele overlaps']+=sum(overlap(a,b) for a,b in itertools.combinations(rects,2))
-    if rects:
-        g['Pele drawings checked']+=1
-        if svg.get('viewBox'):
-            bounds=list(map(float,svg.get('viewBox').split()))
-            g['Pele outside']+=sum(not inside(r,bounds) for r in rects)
 def run(split):
     cases=json.loads(Path('.run/'+split+'.json').read_text())
     result=collections.defaultdict(collections.Counter)
-    geo=collections.Counter()
+    totals=collections.defaultdict(collections.Counter)
+    faults=collections.defaultdict(collections.Counter)
+    details=[]
+    def score(p,k,name,drawing):
+        if drawing is None:return
+        totals[k][name]+=1
+        try:
+            found=drawing()
+        except (ValueError,KeyError,TypeError,ET.ParseError,IndexError,OverflowError) as err:
+            found={'unverified':1}
+            if split!='fresh':print(p,name,err)
+        faults[name].update(found)
+        totals[k][name+' clean']+=not found
+        if split!='fresh':details.append([p,k,name,found])
     before=collections.Counter()
-    with open(split+'.tsv','w') as out:
+    with open('.run/'+split+'.tsv','w') as out:
         for p,(source,j,k) in cases.items():
             n=json.loads(Path(p+'.new').read_text())
             m=json.loads(Path(p+'.old').read_text())
             kind=m.get('type',n['kind'])
             kind=k or {'graph':'flowchart','gitGraph':'git','quadrantChart':'quadrant','xychart':'xy','sequenceDiagram':'sequence','classDiagram':'class','erDiagram':'er','stateDiagram-v2':'state'}.get(kind,kind)
-            geometry(n,geo)
+            totals[kind]['cases']+=1
+            score(p,kind,'Blood',None if n['error'] else lambda:geometry.native(n))
+            score(p,kind,'Pele',None if 'error' in m else lambda:geometry.pele(oldsvg(p)))
             try:
-                if 'error' not in m: pele_geometry(oldsvg(p),geo)
                 reason=compare(m,n,p)
                 if split=='work' and compare(m,n,p,False)=='same':before[kind]+=1
             except (ValueError,KeyError,TypeError,ET.ParseError,IndexError,OverflowError): reason='unverified'
@@ -206,7 +152,10 @@ def run(split):
     for k in kinds+sorted(set(result)-set(kinds)):
         c=result[k]
         print(split,k,c['same'],'/',sum(c.values()),dict(c))
-    print(split,dict(geo))
+    for k,c in sorted(totals.items()):print(split,k,dict(c))
+    print(split,'total',dict(sum(totals.values(),collections.Counter())))
+    for name,c in faults.items():print(split,name,dict(c))
+    if details:Path('.run/'+split+'.faults').write_text(json.dumps(details,indent=1))
     if before:print("without line joining",dict(before))
 if __name__=='__main__':
     for split in sys.argv[1:]:run(split)

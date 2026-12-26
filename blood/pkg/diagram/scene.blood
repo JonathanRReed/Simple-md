@@ -135,7 +135,7 @@ fn build_scene<M: mermaid.TextMeasure>(g: Graph,mut d: Drawing,st: mermaid.Style
     let n = g.nodes.len()
     let base = g.groups.len()
     for node in g.nodes {
-        let t = measure(node.label,m,st.font_pt,if g.table { 3000.0 } else if g.state && node.label.contains("\n") { 272.0 } else { 200.0 })
+        let t = measure(node.label,m,st.font_pt,if g.table { 3000.0 } else if g.state { 300.0 } else { 200.0 })
         let r = dimensions(node,t,st)
         let er = d.kind=="erDiagram"
         if g.table || (g.state && t.lines.len()>1 && node.label.contains("\n") && !node.key.contains("----note-")) {
@@ -247,7 +247,7 @@ priv fn compartments(mut d: Drawing,t: Text,r: mermaid.Rect,st: mermaid.Style,gr
             box(mut d,r.x+1.0,top-5.0,r.w-2.0,t.pitch+10.0,c,0.0)
         }
         d.scene.labels.push(mermaid.Label { key:d.scene.labels.len(),text:t.lines[i].clone(),x:r.x+12.0,y:top,w:width,h:t.pitch,
-            font:mermaid.FontSpec { size_pt:st.font_pt,weight:if header && !t.lines[i].starts_with("«") { 600 } else { 400 } },align,color:st.text,group })
+            font:mermaid.FontSpec { size_pt:st.font_pt,weight:if header && !state && !t.lines[i].starts_with("«") { 600 } else { 400 } },align,color:st.text,group })
         top+=t.pitch+if er && i>0 { 10.0 } else { 0.0 }
     }
 }

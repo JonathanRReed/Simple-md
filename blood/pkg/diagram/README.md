@@ -1,6 +1,6 @@
 # Native diagrams
 
-This package parses and lays out twelve Mermaid families in Blood 0.0.23.
+This package parses and lays out fourteen Mermaid families in Blood 0.0.23.
 It uses Pele 1.8.0 as the reference. See [NOTICES](NOTICES) for the license.
 Blood's mermaid package supplies the scene types, text measurement interface,
 palette and headless SVG exporter. No parser or layout call goes to that package.
@@ -21,8 +21,8 @@ Six alternating passes align vertices to neighbor medians and pool overlapping
 blocks. This is a local compaction heuristic inspired by [Brandes and Köpf](https://d-nb.info/1104942232/34)
 and the [directed graph drawing paper](https://emden.github.io/_pages/Documentation/TSE93.pdf).
 It does not implement the full four-way Brandes and Köpf procedure.
-[Routing](routes.blood) draws quadratic bends between ranks, moves return
-edges to outside lanes and leaves a gap for measured edge text.
+[Routing](routes.blood) draws quadratic bends between ranks, reserves intermediate slots for return
+edges and leaves a gap for measured edge text. Self-loops use outside lanes.
 
 ## Calling the package
 
@@ -33,7 +33,7 @@ and adjust its fields before rendering. Coordinates and font sizes use points.
 
 Use `Drawing.kind` for dispatch. The shared `scene` stores flat fills, triangles,
 strokes and text runs. Its own kind field has only the four Blood variants.
-Use the drawing's kind for the other eight. The page spike shows the paint order.
+Use the drawing's kind for the other ten. The page spike shows the paint order.
 For a vertical XY title, rotate the run at `Drawing.vertical_label` by minus
 90 degrees around the center of its box. The probe does this when exporting
 SVG. The existing page spike does not handle rotation. The scene has no page
@@ -62,7 +62,7 @@ which do not establish complexity for dense or adversarial graphs.
 
 ## Coverage
 
-The tests cover the twelve diagram families in [RESULT.md](RESULT.md).
+The tests cover the fourteen diagram families in [RESULT.md](RESULT.md).
 The package does not meet the replacement criteria. Remaining work includes
 the full set of extended shape outlines, compound styles, inline font changes,
 routing across container boundaries, some arrow variants, nested namespaces
@@ -70,14 +70,18 @@ and calendar conventions. Gantt handles ISO dates, years, clock times,
 durations, exclusions, inclusions, dependency dates, milestones and vertical
 markers. Its calendar
 loop has a 50000-day work budget. Some point and relation label searches scan
-earlier labels and have quadratic worst cases within the caps. The page adapter
-and accessibility tree are outside this package.
+earlier labels and have quadratic worst cases within the caps.
+
+Journey accepts plain steps, optional people, section headings and integer
+scores from 1 to 5. Block requires an explicit column count and one square
+block per statement. A stack can contain a single column of square blocks.
+The page adapter and accessibility tree are outside this package.
 
 ## Reproducing the checks
 
 Run in this directory with Blood 0.0.23 and the shared old app installed.
 The two sources.py commands download the frozen upstream split from
-raw.githubusercontent.com. Run the held command only for final scoring.
+raw.githubusercontent.com. The original held files are now work data. The [fresh set](fresh.tsv) was scored once and is retired.
 The downloaded sources, executables and temporary outputs stay in `.run`.
 Use a fresh directory for a new split. [Repository sources](repositories.tsv)
 give the group, diagram type, repository, license, pinned URL, zero-based
@@ -94,6 +98,12 @@ python3 cases.py work real
 python3 sources.py held
 ~/.local/bin/mac-slot run --project Simple-md-Blood --gb 3 --limit 150 -- bash compare.sh
 ```
+
+The judge writes detailed work results in `.run` and compares static SVG
+against the probe's strokes with Shapely, svg.path and Pillow. Run the checks
+with `uv run --python 3.12 --with shapely --with svg.path --with pillow python geometry_tests.py`.
+The gallery writes both sizes of each sheet in `.run`. The gallery IDs above
+800 refer to generated examples in [cases.py](cases.py).
 
 The comparison uses Bun only to call installed Pele 1.8.0. The headless sheet
 builder uses resvg-py and Pillow through uv. See [results](RESULT.md).

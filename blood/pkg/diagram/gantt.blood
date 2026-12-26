@@ -8,6 +8,9 @@ fn date(s: str) -> Option<f64> {
     let m = std.num.parse_i64(parts[1]) ?? { return .None }
     let day = std.num.parse_i64(parts[2]) ?? { return .None }
     if y<1 || y>9999 || m<1 || m>12 || day<1 || day>31 { return .None }
+    let leap = y%4==0 && (y%100!=0 || y%400==0)
+    if m==2 && day>if leap { 29 } else { 28 } { return .None }
+    if day==31 && (m==4 || m==6 || m==9 || m==11) { return .None }
     if m<=2 { y-=1
         m+=12 }
     .Some((365*y+y/4-y/100+y/400+(153*(m-3)+2)/5+day-719469).to_f64())
@@ -37,7 +40,9 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
     let ends: Map<str,f64> = Map.new()
     let lo: f64 = 1e20
     let hi: f64 = -1e20
-    let prev: f64 = 0.0
+    let dependencies: Vec<Vec<str>> = []
+    let durations: Vec<str> = []
+    let indices: Vec<u64> = []
     let gutter: f32 = 64.0
     let visible: Vec<f64> = []
     let tasks: Vec<Item> = []
@@ -47,41 +52,79 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
             gutter = std.num.max(gutter,seq_width(after(t," "),m,st.font_pt)+34.0)
             tasks.push(Item { role:"section",at:r.at,text:after(t," ").replace("</br>","") })
             continue }
+        if part(t)=="includes" || part(t)=="excludes" { continue }
         if !t.contains(":") || t.starts_with("title") || t.starts_with("todayMarker") || t.starts_with("axisFormat") || t.starts_with("dateFormat") { continue }
         let fields = after(t,":").split(",").filter { f => match f.trim() { "crit" | "active" | "done" | "milestone" | "vert" => false, _ => true } }
         let n = fields.len()
         if n==0 || n>3 { problem(mut d,r.at.line,"expected a duration")
             break }
-        let start = prev
+        let start: Option<f64> = .None
+        let deps: Vec<str> = []
         let id = ""
         if n>=2 {
             let token = fields[n-2].trim()
             if token.starts_with("after ") {
-                start = -1e20
-                for name in after(token," ").split(" ") {
-                    if name.is_empty() { continue }
-                    let end = ends.get(name) ?? { problem(mut d,r.at.line,"expected an earlier task")
-                        return }
-                    start = std.num.max(start,end)
-                }
-            } else if moment(cal,token) is .Some(day) { start = day }
-            else { id = token.clone() }
-            if n>=3 { id = fields[n-3].trim() }
+                deps = after(token," ").split(" ").filter { name => !name.is_empty() }
+                if deps.is_empty() { problem(mut d,r.at.line,"expected a task id")
+                    return }
+            } else if moment(cal,token) is .Some(day) { start = .Some(day) }
+            else if n==2 && !token.contains("-") { id = token.clone() }
+            else { problem(mut d,r.at.line,"expected a start date or dependency")
+                return }
+            if n==3 { id = fields[0].trim() }
         }
-        let .Some(end) = schedule(mut cal,fields[n-1].trim(),start,starts) else { problem(mut d,r.at.line,"expected YYYY-MM-DD or duration")
-            break }
-        if start< -719162.0 || end>2932896.0 || end<start { problem(mut d,r.at.line,"expected end after start")
-            break }
-        starts.insert(id.clone(),start)
-        ends.insert(id.clone(),end)
-        lo = std.num.min(lo,start)
-        hi = std.num.max(hi,end)
-        prev = end
-        let text = before(t,":").replace("</br>"," ")
         if !after(t,":").contains("vert,") { rows+=1 }
-        visible.push(cal.visible_end ?? end)
-        tasks.push(Item { role:"task",at:r.at,text:move text,id:move id,target:after(t,":"),values:[start,end] })
+        indices.push(tasks.len())
+        dependencies.push(move deps)
+        durations.push(fields[n-1].trim())
+        visible.push(0.0)
+        let text = before(t,":").replace("</br>"," ")
+        let task = Item { role:"task",at:r.at,text:move text,id:move id,target:after(t,":") }
+        if start is .Some(day) { task.values.push(day) }
+        tasks.push(move task)
         if tasks.len()>600 { problem(mut d,r.at.line,"expected at most 600 rows")
+            return }
+    }
+    // A task can name a later declaration. Resolve only ready tasks,
+    // preserving source order for both implicit starts and the drawing.
+    let remaining = indices.len()
+    let budget: u64 = 50000
+    while remaining>0 {
+        let prior = remaining
+        for k in 0..indices.len() {
+            let i = indices[k]
+            if tasks[i].values.len()==2 { continue }
+            let line = tasks[i].at.line
+            let start: f64 = 0.0
+            if !dependencies[k].is_empty() {
+                start = -1e20
+                let ready = for name in dependencies[k] {
+                    if budget==0 { problem(mut d,line,"too many dependencies")
+                        return }
+                    budget-=1
+                    let end = ends.get(name) ?? { break false }
+                    start = std.num.max(start,end)
+                } else { true }
+                if !ready { continue }
+            } else if !tasks[i].values.is_empty() { start = tasks[i].values[0] }
+            else if k>0 {
+                let previous = indices[k-1]
+                if tasks[previous].values.len()<2 { continue }
+                start = tasks[previous].values[1]
+            }
+            let .Some(end) = schedule(mut cal,durations[k],start,starts) else { problem(mut d,line,"expected a date or duration")
+                return }
+            if start< -719162.0 || end>2932896.0 || end<start { problem(mut d,line,"expected end after start")
+                return }
+            starts.insert(tasks[i].id.clone(),start)
+            ends.insert(tasks[i].id.clone(),end)
+            lo = std.num.min(lo,start)
+            hi = std.num.max(hi,end)
+            visible[k] = cal.visible_end ?? end
+            tasks[i].values = [start,end]
+            remaining-=1
+        }
+        if remaining==prior { problem(mut d,a.header,"unknown or cyclic task dependency")
             return }
     }
     if hi<lo { problem(mut d,a.header,"expected a task")
