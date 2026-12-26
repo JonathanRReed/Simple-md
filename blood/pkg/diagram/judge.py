@@ -129,10 +129,10 @@ def run(split):
             found=drawing()
         except (ValueError,KeyError,TypeError,ET.ParseError,IndexError,OverflowError) as err:
             found={'unverified':1}
-            if split not in ('fresh','trial'):print(p,name,err)
+            if split not in ('fresh','trial','round'):print(p,name,err)
         faults[name].update(found)
         totals[k][name+' clean']+=not found
-        if split not in ('fresh','trial'):details.append([p,k,name,found])
+        if split not in ('fresh','trial','round'):details.append([p,k,name,found])
     before=collections.Counter()
     with open('.run/'+split+'.tsv','w') as out:
         for p,(source,j,k) in cases.items():
@@ -143,14 +143,14 @@ def run(split):
             totals[kind]['cases']+=1
             score(p,kind,'Blood',None if n['error'] else lambda:geometry.native(n,m))
             score(p,kind,'Pele',None if 'error' in m else lambda:geometry.pele(oldsvg(p),m))
-            if split=='trial':continue
+            if split in ('trial','round'):continue
             try:
                 reason=compare(m,n,p)
                 if split=='work' and compare(m,n,p,False)=='same':before[kind]+=1
             except (ValueError,KeyError,TypeError,ET.ParseError,IndexError,OverflowError): reason='unverified'
             result[kind][reason]+=1
             print(source,j,kind,reason,sep='\t',file=out)
-    if split!='trial':
+    if split not in ('trial','round'):
         for k in kinds+sorted(set(result)-set(kinds)):
             c=result[k]
             print(split,k,c['same'],'/',sum(c.values()),dict(c))
