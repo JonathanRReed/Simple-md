@@ -77,6 +77,11 @@ pub fn save(base: File, shot: text.Snapshot) needs { Disk } fails { Problem } {
         fail .Conflict(tmp)
     }
     Disk.publish(tmp, base.resolved, .Swap) catch {
+        // There is no safe check-then-rename for an existing document. Leave a named copy.
+        Problem.Unsupported => {
+            Disk.sync(dir) catch { _ => fail .Conflict(tmp.clone()) }
+            fail .Conflict(tmp)
+        }
         e => { Disk.remove(tmp)?; fail e }
     }
     if !matches(tmp, base.bytes, base.id.inode) {

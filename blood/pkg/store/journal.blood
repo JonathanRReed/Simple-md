@@ -121,6 +121,7 @@ pub fn Journal.compact(mut j: Journal, path: str, shot: text.Snapshot) needs { D
 
 /// Run in a worker. Closing the input drains it. Observe progress with acquire loads.
 pub fn drain(move j: Journal, input: std.sync.Channel<Record>, written: std.sync.Atomic<u64>, durable: std.sync.Atomic<u64>) needs { Disk } fails { Problem } {
+    defer std.sync.Channel.close(input)
     defer j.close()?
     loop {
         let .Ok(first) = try input.recv() else { return }

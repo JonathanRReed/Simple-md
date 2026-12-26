@@ -9,18 +9,20 @@ priv struct Medium {
     temp: Vec<u8> = []
     stable: Vec<u8> = [97]
     flushed: Vec<u8> = []
-    log: bool = false
+    racing: bool = false
+    unsupported: bool = false
     swapped: bool = false
 }
 
 priv fn tick(mut m: Medium) fails { Problem } {
     m.step += 1
+    if m.racing && m.step == 8 { m.target = [120] }
     if m.step != m.at { return }
     match m.fault {
         0 => fail .Io
         1 => fail .Full
         2 => { m.target = m.stable.clone(); m.temp = m.flushed.clone(); fail .Io }
-        3 => { m.target = [120] }
+        3 => { m.target = if m.racing { [121] } else { [120] } }
         _ => fail .Busy
     }
 }
@@ -34,7 +36,7 @@ priv layer Sim(m: Shared<std.sync.Mutex<Medium>>): Disk {
     fn track(_file: File) -> i32 { 1 }
     fn locate(_fd: i32) -> str { "/doc" }
     fn nonce() -> u64 { 10 }
-    fn secure(_dir: str) fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)?; s.log = true } }
+    fn secure(_dir: str) fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)? } }
     fn claim(_path: str) -> i32 fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)? }; 2 }
     fn create(_path: str) -> i32 fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)? }; 1 }
     fn write(_fd: i32, data: [u8]) fails { Problem } {
@@ -49,9 +51,15 @@ priv layer Sim(m: Shared<std.sync.Mutex<Medium>>): Disk {
         Shared.with_mutex(m) { mut s => tick(mut s)?; s.flushed = s.temp.clone() }
     }
     fn close(_fd: i32) fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)? } }
-    fn publish(_a: str, _b: str, _operation: Publish) fails { Problem } {
+    fn publish(_a: str, _b: str, operation: Publish) fails { Problem } {
         Shared.with_mutex(m) { mut s =>
             tick(mut s)?
+            if s.unsupported && !(operation is .Link) { fail Problem.Unsupported }
+            if !(operation is .Swap) {
+                if !s.target.is_empty() { fail Problem.Occupied }
+                s.target = s.temp.clone()
+                return
+            }
             let t = s.target.clone()
             s.target = s.temp.clone()
             s.temp = t
@@ -123,5 +131,33 @@ test "a crash, partial write, IO error or full disk at each journal operation" {
                 }
             }
         }
+    }
+}
+
+test "fallback never overwrites and a second writer during rollback keeps both foreign versions" {
+    let d = text.Document.open([98], text.Options {})?
+    defer d.close()
+    let shot = d.snapshot()
+    defer shot.close()
+    let base = simulated([97], 1)
+    for at in 9u64..14 {
+        let m = Shared.new_mutex(Medium { at, fault: 3, racing: true })
+        defer Shared.release_mutex(move m)
+        provide { Sim(m) } { assert (try save(base, shot)) is .Err(.Conflict(_)) }
+        Shared.with_mutex(m) { mut s =>
+            if s.step >= at {
+                assert s.target == [121]
+                if at <= 11 { assert s.temp == [120] }
+            }
+        }
+    }
+    let m = Shared.new_mutex(Medium { at: 0, fault: 0, unsupported: true })
+    defer Shared.release_mutex(move m)
+    provide { Sim(m) } {
+        assert (try save(base, shot)) is .Err(.Conflict(_))
+        assert (try create("/doc", shot)) is .Err(.Occupied)
+        Shared.with_mutex(m) { mut s => assert s.target == [97]; s.target.clear(); s.temp.clear() }
+        create("/doc", shot)?
+        Shared.with_mutex(m) { mut s => assert s.target == [98] }
     }
 }

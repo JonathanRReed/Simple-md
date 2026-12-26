@@ -89,3 +89,61 @@ test "the nine editable fixtures survive a line two edit, undo and redo on disk"
         }
     }
 }
+
+test "metadata fixture keeps its Finder tags and ACL through three exchanges" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-tags")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/metadata.md"
+        let original = std.sys.Fs.read_text("../../../app/test/fixtures/bytes/metadata.md")?
+        std.sys.write_text(path, original)?
+        run("chmod", ["640", path.clone()])?
+        let tag = "<?xml version=\"1.0\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><array><string>SimpleMD\n6</string></array></plist>"
+        run("xattr", ["-w", "com.simplemd.test", "preserved", path.clone()])?
+        run("xattr", ["-w", "com.apple.metadata:_kMDItemUserTags", tag, path.clone()])?
+        run("chmod", ["+a", "everyone allow read", path.clone()])?
+        run("sh", ["-ec", "xattr -lx \"$1\" > \"$2/x\"; ls -le \"$1\" | tail -n +2 > \"$2/a\"", "test", path.clone(), root.clone()])?
+        for contents in ["${original}first", "short", original] {
+            let doc = text.Document.open(std.bytes.of_str(contents), text.Options {})?
+            defer doc.close()
+            let shot = doc.snapshot()
+            defer shot.close()
+            save(open(path)?, shot)?
+            let saved = open(path)?
+            assert saved.id.mode == 416 && saved.bytes == std.bytes.of_str(contents)
+            run("sh", ["-ec", "xattr -lx \"$1\" | cmp - \"$2/x\"; ls -le \"$1\" | tail -n +2 | cmp - \"$2/a\"", "test", path.clone(), root.clone()])?
+        }
+    }
+}
+
+test "maximum component, oversized sparse file, alias retarget, deletion and permissions" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-path")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let name = ""
+        for _ in 0u64..255 { name.push("x") }
+        let doc = text.Document.open([97], text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        create("$root/$name", shot)?
+        save(open("$root/$name")?, shot)?
+        run("mkfile", ["-n", "67108865", "$root/large"])?
+        assert (try open("$root/large")) is .Err(.TooLarge)
+        run("mkdir", ["$root/a", "$root/b"])?
+        run("ln", ["-s", "$root/a", "$root/link"])?
+        create("$root/link/note", shot)?
+        let base = open("$root/link/note")?
+        Disk.remove("$root/link")?
+        run("ln", ["-s", "$root/b", "$root/link"])?
+        create("$root/link/note", shot)?
+        assert (try save(base, shot)) is .Err(.Conflict(_))
+        let now = open("$root/link/note")?
+        Disk.remove("$root/link/note")?
+        assert (try save(now, shot)) is .Err(.Missing)
+        run("chmod", ["444", "$root/a/note"])?
+        assert (try save(open("$root/a/note")?, shot)) is .Err(.ReadOnly)
+    }
+}

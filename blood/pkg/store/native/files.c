@@ -53,6 +53,13 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
     if (!S_ISREG(st.st_mode)) { close(fd); return -7; }
     *id = identity(st);
     id->writable = !(st.st_flags & (UF_IMMUTABLE|SF_IMMUTABLE)) && !access(p,W_OK);
+    char parent[PATH_MAX];
+    strcpy(parent,target);
+    char *last = strrchr(parent,'/');
+    if (last) {
+        last[last == parent] = 0;
+        if (access(parent,W_OK|X_OK)) id->writable = 0;
+    }
     return fd;
 }
 int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, size_t len) {
