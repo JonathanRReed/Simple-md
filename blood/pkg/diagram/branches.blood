@@ -115,9 +115,9 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         } else { commit_dot(mut d,xy,7.0,c) }
         if mark=="REVERSE" || mark=="pick" {
             for slope in [-4.0f32,4.0] {
-                let a = mermaid.Pt.new(xy.x-4.0,xy.y-slope)
+                let start = mermaid.Pt.new(xy.x-4.0,xy.y-slope)
                 let b = mermaid.Pt.new(xy.x+4.0,xy.y+slope)
-                d.scene.strokes.push(mermaid.Stroke { kind:.Line,p0:a,p1:b,width:2.0,layer:3,color:ink(st.text,c) })
+                d.scene.strokes.push(mermaid.Stroke { kind:.Line,p0:start,p1:b,width:2.0,layer:3,color:ink(st.text,c) })
                 if mark=="pick" { break }
             }
         } else if merged[k] {
