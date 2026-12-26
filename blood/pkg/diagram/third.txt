@@ -1,0 +1,90 @@
+R The two icons have equal weight and larger names.
+L The arrows stay on one line across the frame.
+R The service names are readable and the storage line is easy to trace.
+L The three symbols line up and the cache stands apart.
+R The Files arrow meets the card without passing through Host.
+L The service names sit inside boxes instead of under empty tiles.
+L The client reaches the server in a straight line.
+R The command names are larger without repeated icon codes.
+R The groups follow one vertical path with a short side branch.
+R Bob and Alice are peers, with a clear line between them.
+L The framework branches into three destinations without a detour.
+L The two people and two services form clear pairs.
+L Both groups use the available width.
+L The central bank and the two targets are larger.
+L I can separate the people from the systems.
+R The nested boundaries fit in rows rather than a narrow tower.
+L The bank services use more space and the arrows have distinct colors.
+R The text is larger and the central connections are shorter.
+R A single name needs no empty compartments.
+L The interfaces and methods remain legible.
+R The field names have more contrast and the methods fit neatly.
+L The arrows connect actual classes. The other side prints syntax.
+R The outer frame shows the shared namespace.
+R The larger type makes bracket pairs easier to distinguish.
+R The four relations have distinct arrowheads and the counts sit beside them.
+R The longer attributes are easier to follow on one line.
+L Shorter sibling links leave the hierarchy easier to see.
+R The entity stands apart from its enclosing domain.
+L I can follow the straight outer ownership path.
+L The alternating rows separate the attributes.
+L The three tables have clearer column alignment.
+L Fewer literal marks surround the field names. Both sides lose glyphs.
+R The bold entity titles let me follow the joins.
+L The table cells are larger and the rows are shaded.
+L The detail fields have more contrast.
+L Fewer long lines run past unrelated tables.
+R The arrow runs continuously under the label.
+R The short sentence fits on one line.
+L The wavy outline conveys paper tape.
+R The label is brighter and the silhouette is clear.
+R Each Chinese label fits with room on both sides.
+L The document has a distinct outline.
+R The four links stand apart from the final node.
+L The three exits are distinct and the labels have more contrast.
+R I can read the headings separately from the boxes despite missing glyphs.
+L The larger commits and thicker fork line are easier to see.
+R I can read each identifier horizontally.
+R The merge stands out at this scale.
+R The three branches keep their colors and have horizontal names.
+R The two forks are visibly separate.
+L The tag shape and highlighted commit are unmistakable.
+L I can follow the release names without rotating the page.
+R The custom tag sits away from the branch.
+L The hotfix and final merge both stand out.
+R The smaller circle frames the sentence closely.
+R Monday reads as a connected topic.
+R The strong curves keep the children together.
+R The colored leaves make each cluster easy to scan.
+L The model names stay on one line.
+L The labels fit without touching outlines.
+R Longer names and numbers stay together.
+R The Chinese names have clear space around them.
+R The short branch labels fit inside their outlines.
+L Italics render without raw asterisks.
+R The relation is legible beside a continuous path.
+R The dashed line is uninterrupted and its label is bright.
+L The Japanese names and relation are larger.
+R The wrapped Spanish text stays readable.
+L The Verification label and the capitalized fields are easier to scan.
+R Black text has clear contrast on both fills.
+R I can read the relation labels and track all three cards.
+R The branching structure fits with larger text.
+L The activation stands out against a solid lifeline.
+L The request and response labels have more contrast.
+R The break condition is readable inside the frame.
+L Solid lifelines are distinct from the dashed messages.
+R The decimals are legible and each arrow is clear.
+L The message names are brighter across all four columns.
+R The loop contains words instead of icon codes.
+L The service names and response labels are easier to read.
+L The wider spread keeps more requests readable.
+L The border hugs the short description.
+R The moving and crash labels are larger.
+R The rounded groups make the split clear.
+L Shading separates all three levels.
+R The header rule divides the state name from its contents.
+L The short loop leaves the caption on two lines.
+L The fulfillment group uses the height instead of shrinking every label.
+R The Chinese text fits within the state outlines.
+R The wider forks leave the edge labels legible.
