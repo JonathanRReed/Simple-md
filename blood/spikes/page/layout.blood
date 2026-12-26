@@ -21,7 +21,12 @@ fn fence(mut p: Paper, sh: ui.Window, b: Block) needs { ui.WindowHost } {
     p.fill(LEFT+1.0,p.y+1.0,COL-2.0,29.0,p.code.mix_srgb(p.fg,0.03),6.0)
     p.fill(LEFT+1.0,p.y+29.0,COL-2.0,1.0,p.code.mix_srgb(p.fg,0.1),0.0)
     p.label(LEFT+13.0,p.y+15.0,b.lang,11.0,4,p.muted,140.0,"")
-    p.label(LEFT+COL-44.0,p.y+15.0,"Copy",11.0,0,p.muted,34.0,"")
+    for j in 0..2 {
+        let x = LEFT+COL-54.0-j.to_f32()*57.0
+        p.fill(x,p.y+5.0,45.0,21.0,p.code.mix_srgb(p.fg,0.14),5.0)
+        p.fill(x+1.0,p.y+6.0,43.0,19.0,p.code.mix_srgb(p.fg,0.04),4.0)
+        p.label(x+9.0,p.y+15.5,if j==0 { "Copy" } else { "Wrap" },11.0,0,p.muted,32.0,"")
+    }
     let y = p.y+57.0
     let spans: Vec<syntax.Span> = []
     for line in lines {
@@ -55,10 +60,26 @@ fn split_cell(sh: ui.Window, cell: str, face: u8, width: f32) -> Vec<str> needs 
 }
 
 fn table(mut p: Paper, sh: ui.Window, b: Block) needs { ui.WindowHost } {
-    // This spike tests one seven-column grid at one width. Fix the tracks
-    // to the reference widths, then wrap, align and size the rows here.
-    let widths: [f32;7] = [82.0,97.0,89.0,89.0,77.0,81.0,98.0]
+    // The reader keeps sortable headers on one line. Size each column
+    // to its header or its widest unbreakable body word, whichever is wider.
+    let widths = Vec.filled<f32>(b.align.len(),24.0)
     let rows = b.text.lines()
+    for i in 0..rows.len() {
+        if i == 1 { continue }
+        let bytes = std.bytes.of_str(rows[i])
+        let cells: Vec<md.Span> = []
+        md.split_table_row(bytes.view_of(),mut cells)
+        for j in 0..std.num.min(cells.len(),b.align.len()) {
+            let cell = utf(cells[j].slice(bytes.view_of()))
+            if i==0 {
+                widths[j] = 24.0+sh.measure_text(cell,17.1,17,"")
+            } else {
+                for word in cell.replace("-","- ").split(" ") {
+                    widths[j] = std.num.max(widths[j],24.0+sh.measure_text(word,17.1,16,""))
+                }
+            }
+        }
+    }
     for i in 0..rows.len() {
         if i == 1 { continue }
         let face: u8 = if i==0 { 17 } else { 16 }
@@ -67,7 +88,7 @@ fn table(mut p: Paper, sh: ui.Window, b: Block) needs { ui.WindowHost } {
         md.split_table_row(bytes.view_of(),mut cells)
         let all: Vec<Vec<str>> = []
         let high: u64 = 1
-        for j in 0..std.num.min(7,std.num.min(cells.len(),b.align.len())) {
+        for j in 0..std.num.min(cells.len(),b.align.len()) {
             let lines = split_cell(sh,utf(cells[j].slice(bytes.view_of())),face,widths[j]-23.0)
             high = std.num.max(high,lines.len())
             all.push(move lines)
@@ -82,7 +103,7 @@ fn table(mut p: Paper, sh: ui.Window, b: Block) needs { ui.WindowHost } {
                     .Right => widths[j]-12.0-w
                     _ => 12.0
                 }
-                p.label(x+dx,y,word,17.1,face,p.fg,w,"")
+                if x+dx+w <= LEFT+COL { p.label(x+dx,y,word,17.1,face,p.fg,w,"") }
                 y += 25.65
             }
             x += widths[j]
@@ -91,7 +112,7 @@ fn table(mut p: Paper, sh: ui.Window, b: Block) needs { ui.WindowHost } {
         p.fill(LEFT,p.y,COL,1.0,if i==0 { p.muted } else { p.rule },0.0)
         p.y += 1.0
     }
-    p.y += 15.39
+    p.y += 17.1
 }
 
 fn paragraph(mut p: Paper, sh: ui.Window, b: Block, depth: u64, quoted: bool, moon: ui.ImageId, wave: ui.ImageId) needs { ui.WindowHost } {
