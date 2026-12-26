@@ -1,0 +1,68 @@
+namespace session
+
+test "confirmed replacement checks the approved bytes again and duplicate keeps its original" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-actions")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/a.md"
+        let other = "$root/b.md"
+        std.sys.write_text(path,"﻿abc\r\n")?
+        std.sys.write_text(other,"old")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let _ = s.insert("x",.Typing,1)?
+        let stale = store.open(other)?
+        std.sys.write_text(other,"concurrent")?
+        scope {
+            let worker = fork { w.save_files() }
+            defer std.tasks.Task.join_ok(move worker)
+            defer w.finish()
+            assert s.request(w,2, Request { path: "$root/c.md", action: .Duplicate })
+            assert s.receive(w,true) && s.duplicate == "$root/c.md" && !s.saved() && s.path == path
+            assert std.sys.Fs.read_text("$root/c.md")? == "﻿xabc\r\n"
+            assert s.request(w,3, Request { path: other.clone(), approved: .Some(move stale) })
+            assert s.receive(w,true) && s.failure is .Some(_) && s.path == path
+            assert std.sys.Fs.read_text(other)? == "concurrent"
+            assert s.request(w,4, Request { path: other.clone(), approved: .Some(store.open(other)?) })
+            assert s.receive(w,true) && s.saved() && s.path == other
+            assert std.sys.Fs.read_text(other)? == "﻿xabc\r\n"
+            assert std.sys.Fs.read_text(path)? == "﻿abc\r\n"
+        }
+        w.drain()?
+    }
+}
+
+test "Save As can finish before a stalled save and a late receipt never changes its baseline" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-stall")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.None,false,w)?
+        defer s.close()
+        let _ = s.insert("a",.Typing,1)?
+        assert s.save(w,2,"$root/slow")
+        let _ = s.insert("b",.Typing,3)?
+        assert s.state(1003) == .Slow
+        assert s.save(w,1004,"$root/fast")
+        let .Ok(slow) = w.jobs.try_recv() else { assert false; return }
+        let .Ok(fast) = w.jobs.try_recv() else { slow.close(); assert false; return }
+        assert w.done.send(write(move fast)) is .Ok(_)
+        assert s.receive(w,true) && s.path == "$root/fast" && s.saved()
+        assert w.done.send(write(move slow)) is .Ok(_)
+        let _ = s.insert("c",.Typing,1005)?
+        assert s.save(w,1006,"")
+        let .Ok(next) = w.jobs.try_recv() else { assert false; return }
+        assert w.done.send(write(move next)) is .Ok(_)
+        assert s.receive(w,true) && !s.saved()
+        assert s.receive(w,true) && s.saved() && s.path == "$root/fast"
+        assert std.sys.Fs.read_text("$root/slow")? == "a"
+        assert std.sys.Fs.read_text("$root/fast")? == "abc"
+        w.finish()
+        w.drain()?
+    }
+}

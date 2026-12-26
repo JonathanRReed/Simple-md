@@ -38,9 +38,9 @@ fn Pane.begin_edit(mut p: Pane, guard: str, mut papers: Vec<Paper>)
     if p.part || (!p.path.is_empty() && !p.ready) { fail .Busy }
     let base: Option<store.File> = .None
     if !p.path.is_empty() {
-        if Mac.allowed(guard, p.path) == 0 { fail .ReadOnly }
+        if !allowed(guard,p.path) { fail .ReadOnly }
         let f = store.open(p.path)?
-        if Mac.allowed(guard, f.resolved) == 0 || f.id.links != 1 { fail .ReadOnly }
+        if !allowed(guard,f.resolved) || f.id.links != 1 { fail .ReadOnly }
         if p.identity != .Some(f.id.clone()) { fail .Busy }
         base = .Some(move f)
     }
@@ -107,11 +107,11 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
     p.dirty = true
 }
 
-fn save_name(guard: str) -> str needs { Mac } {
+fn save_name(guard: str) -> (str,bool) needs { Mac } {
     let bytes = Vec.filled<u8>(4096, 0)
     let out = bytes.items.slice_mut(0, 4096)
     let n = Mac.save_panel(guard, mut out)
-    std.text.from_utf8_lossy(out[0..n])
+    (std.text.from_utf8_lossy(out[0..n%4096]), n >= 4096)
 }
 
 fn status(s: session.Session, io: session.Workers, now: u64) -> str {
@@ -124,14 +124,14 @@ fn status(s: session.Session, io: session.Workers, now: u64) -> str {
     if s.failure is .Some(e) { return session.reason(e) }
     if s.pending(io) > 0 { return "Writing recovery draft…" }
     match s.state(now) {
-        .Slow => "Still saving…"
+        .Slow => "Still saving. Use Save As to write elsewhere."
         .Saving => "Saving…"
         .Editing => "Editing"
         _ => if s.path.is_empty() { "Untitled" } else { "Saved" }
     }
 }
 
-fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool) -> u64
+fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: std.sync.Channel<Job>) -> u64
     needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper } {
     while pool.next() is .Some(r) {
         let found = for i in 0..papers.len() {
@@ -145,6 +145,7 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool) -> u64
     }
     let wait = 86_400_000u64
     let now = ui.WindowHost.now_ns() / 1_000_000
+    let copies: Vec<(u64,str)> = []
     for p in mut d.panes {
         if !p.editor.active && !p.editor.commands.is_empty() {
             p.begin_edit(d.office.guard, mut papers) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); continue } }
@@ -153,11 +154,13 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool) -> u64
         let i = paper_of(papers, p.id) ?? { continue }
         let .Ok(s) = try papers[i].writing.pop_linear() else { continue }
         wait = std.num.min(wait, p.edit_turn(mut s, papers[i].io, mut d.office, now))
+        if s.duplicate != "" { copies.push((p.host, std.mem.take(mut s.duplicate))) }
         papers[i].writing.push_linear(move s)
         if !p.closing && !papers[i].io.stopped() {
             papers[i].io.dispatch(pool, papers[i].writing[0].rev()) catch { e => { p.tell(session.reason(e)); d.office.quitting = false } }
         }
     }
+    for copy in copies { d.open_file(copy.1,copy.0,jobs) }
     wait
 }
 
@@ -186,16 +189,30 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             if u is .Some(update) { p.changed(s, old.text(), update) }
             if tag == KEEP { let _ = s.save(io, now, "") }
         }
-        else if tag == SAVE || tag == SAVE_AS {
+        else if tag == SAVE || tag == SAVE_AS || tag == DUPLICATE || tag == MOVE {
             if p.editor.marked.at != ui.MAC_NONE { p.tell("Finish composing first."); continue }
-            let path = if tag == SAVE_AS || s.path == "" {
-                if o.headless { continue }
-                let path = save_name(o.guard)
-                if path == "" { continue }
-                if Mac.allowed(o.guard, path) == 0 { p.tell("Choose a file in the editing folder."); continue }
-                path
-            } else { "" }
-            let _ = s.save(io, now, path)
+            if tag == SAVE && s.path != "" {
+                if s.incoming is .Some(_) { p.tell("Choose which version to keep in File."); continue }
+                let _ = s.save(io,now,"")
+                continue
+            }
+            if o.headless { continue }
+            let (path, existing) = save_name(o.guard)
+            if path == "" { continue }
+            if !allowed(o.guard,path) { p.tell("Choose a file in the editing folder."); continue }
+            let action: session.FileAction = if tag == DUPLICATE { .Duplicate } else if tag == MOVE && s.path != "" { .Move } else { .Save }
+            let request = session.Request { path: path.clone(), action }
+            if existing {
+                if action != .Save { p.tell("Choose a new name."); continue }
+                if path == s.path { let _ = s.save(io,now,""); continue }
+                let target = store.open(path) catch { e => { p.tell(session.reason(e)); continue } }
+                if target.id.links != 1 || !allowed(o.guard,target.resolved) || target.path != target.resolved {
+                    p.tell("Choose an unlinked file in the editing folder.")
+                    continue
+                }
+                request.approved = .Some(move target)
+            }
+            if !s.request(io,now,move request) { p.tell("Resolve the current file change first.") }
         } else if p.editor.client != 0 { p.edit_command(mut s, mut o, tag, now) }
     }
     if s.path != p.path {
@@ -271,4 +288,8 @@ fn Desk.reopen_draft(mut d: Desk) needs { store.Disk, std.sys.Fs, Mac, ui.Window
             d.panes[i].editor.commands.push(SOURCE)
         }
     }
+}
+
+priv fn allowed(guard: str, path: str) -> bool needs { Mac } {
+    Mac.allowed(guard,path) != 0 && !path.starts_with("$guard/.drafts/")
 }

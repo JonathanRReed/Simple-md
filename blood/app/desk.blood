@@ -295,7 +295,7 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
         }
     }
     let editing = if d.office.guard != "" {
-        d.editors(mut papers, io)
+        d.editors(mut papers, io, jobs)
     } else { IDLE }
     let next = std.num.min(editing, d.serve(mut papers, jobs))
     std.hot.box_put<Desk>(box_id, move d)

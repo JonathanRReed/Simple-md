@@ -4,6 +4,7 @@ namespace session
 pub enum State { Saved, Editing, Saving, Slow, Failed, Conflict }
 
 pub fn Session.state(s: Session, now: u64) -> State {
+    if s.alternate is .Some(t) { return if now.saturating_sub(t) > 1000 { .Slow } else { .Saving } }
     if s.started is .Some(t) { return if now.saturating_sub(t) > 1000 { .Slow } else { .Saving } }
     if s.incoming is .Some(_) { return .Conflict }
     if s.failure is .Some(_) { return .Failed }
@@ -14,7 +15,20 @@ pub fn Session.due(s: Session, now: u64) -> bool {
     s.state(now) == .Editing && s.base is .Some(_) && s.allowed && now.saturating_sub(s.last) >= 900
 }
 
+@derive(Copy, Eq)
+pub enum FileAction { Save, Duplicate, Move }
+
+pub struct Request {
+    pub path: str
+    pub action: FileAction = .Save
+    /// A destination approved for replacement. The store rechecks it before publication.
+    pub approved: Option<store.File> = .None
+}
+
 linear struct Write {
+    action: FileAction = .Save
+    approved: Option<store.File> = .None
+    ticket: u64 = 0
     compare: bool = false
     shot: text.Snapshot
     base: Option<store.File>
@@ -22,6 +36,8 @@ linear struct Write {
 }
 
 struct Receipt {
+    ticket: u64
+    duplicate: str
     source: u64
     state: u64
     base: Option<store.File>
@@ -34,23 +50,44 @@ fn Write.close(move job: Write) {
     shot.close()
 }
 
-/// Save As uses exclusive creation. A cancelled panel never submits a request.
-/// Move the baseline to the worker so scheduling stays independent of file size.
 pub fn Session.save(mut s: Session, w: Workers, now: u64, path: str) -> bool {
-    if w.source.load(.Acquire) != s.doc.source() { return false }
-    if s.started is .Some(_) || s.checking {
-        if !path.is_empty() || s.requests.is_empty() || !s.requests[s.requests.len()-1].is_empty() {
-            s.requests.push(path.clone())
+    s.request(w,now,Request { path: path.clone() })
+}
+
+pub fn Session.request(mut s: Session, w: Workers, now: u64, move request: Request) -> bool {
+    if w.key() != s.doc.source() { return false }
+    if request.approved is .Some(f) {
+        if f.path != request.path || f.id.links != 1 || request.action != .Save { return false }
+    }
+    let named = !request.path.is_empty()
+    if !named && request.action != .Save { return false }
+    // A stranded write keeps its own snapshot and baseline. The alternate
+    // uses a second file worker. Only success retires the original ticket.
+    let escape = named && request.action == .Save && s.alternate is .None && s.state(now) == .Slow && request.path != s.path
+    if !escape && (s.started is .Some(_) || s.alternate is .Some(_) || s.checking) {
+        if named || s.requests.is_empty() || !s.requests[s.requests.len()-1].path.is_empty() {
+            s.requests.push(move request)
         }
         return true
     }
-    if path.is_empty() && (s.incoming is .Some(_) || s.base is .None) { return false }
-    s.allowed = true
-    if path.is_empty() && s.saved() { return false }
+    if !named && (s.incoming is .Some(_) || s.base is .None) { return false }
+    if request.action == .Move {
+        if s.incoming is .Some(_) || s.base is .None { return false }
+        if !s.saved() {
+            if s.failure is .Some(_) { return false }
+            s.requests.push(move request)
+            return s.save(w,now,"")
+        }
+    }
+    if request.action != .Duplicate { s.allowed = true }
+    if !named && s.saved() { return false }
     s.doc.end_step()
-    let job = Write { shot: s.doc.snapshot(), base: std.mem.replace(mut s.base, .None), path: path.clone() }
-    if !enqueue(mut s, w, move job) { return false }
-    s.started = .Some(now)
+    let Request { path, action, approved } = move request
+    let base: Option<store.File> = if escape { .None } else { std.mem.replace(mut s.base,.None) }
+    let job = Write { shot: s.doc.snapshot(), base: move base, path, action, approved, ticket: s.ticket+1 }
+    if !enqueue(mut s,w,move job) { return false }
+    if escape { s.alternate = .Some(now) }
+    else { s.ticket += 1; s.started = .Some(now) }
     s.failure = .None
     true
 }
@@ -71,7 +108,13 @@ fn enqueue(mut s: Session, w: Workers, move job: Write) -> bool {
 
 fn publish(job: Write, mut notice: store.Notice) -> store.File needs { store.Disk } fails { store.Problem } {
     let path = job.path.clone()
-    if path.is_empty() {
+    if job.action == .Move {
+        let .Some(base) = job.base else { fail .InvalidPath }
+        return store.relocate(base,path)?
+    }
+    if job.approved is .Some(target) {
+        notice = store.save(target,job.shot)?
+    } else if path.is_empty() {
         let .Some(base) = job.base else { fail .InvalidPath }
         notice = store.save(base, job.shot)?
         path = base.path.clone()
@@ -91,14 +134,15 @@ fn publish(job: Write, mut notice: store.Notice) -> store.File needs { store.Dis
 fn write(move job: Write) -> Receipt needs { store.Disk } {
     let notice = store.Notice {}
     let result = try publish(job, mut notice)
-    let Write { shot, base, .. } = move job
+    let Write { shot, base, ticket, action, .. } = move job
     defer shot.close()
+    let duplicate = ""
     let error: Option<store.Problem> = .None
     match move result {
-        .Ok(file) => base = .Some(move file)
+        .Ok(file) => if action == .Duplicate { duplicate = file.path.clone() } else { base = .Some(move file) }
         .Err(e) => error = .Some(move e)
     }
-    Receipt { source: shot.source, state: shot.state, base: move base, notice: move notice, error: move error }
+    Receipt { ticket, duplicate, source: shot.source, state: shot.state, base: move base, notice: move notice, error: move error }
 }
 
 pub fn Workers.save_files(w: Workers) needs { store.Disk } {
@@ -120,7 +164,7 @@ pub fn Workers.finish(w: Workers) {
 
 /// Wait only when flushing for close. Typing after a request stays dirty.
 pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
-    if w.source.load(.Acquire) != s.doc.source() || s.started is .None { return false }
+    if w.key() != s.doc.source() || (s.started is .None && s.alternate is .None) { return false }
     let started = s.started ?? 0
     let r = if wait {
         w.done.recv() catch { std.sync.ChannelClosed => { s.failure = .Some(.Io); s.started = .None; return false } }
@@ -129,25 +173,33 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
         move item
     }
     if r.source != s.doc.source() { s.failure = .Some(.Sequence); return false }
-    let Receipt { state, base, notice, error, .. } = move r
+    if r.ticket < s.ticket { return true }
+    if r.ticket > s.ticket {
+        s.alternate = .None
+        if r.error is .Some(e) { s.failure = .Some(e.clone()); return true }
+        s.ticket = r.ticket
+    }
+    let Receipt { state, base, notice, error, duplicate, .. } = move r
     s.base = move base
     s.started = .None
     s.failure = move error
-    if s.failure is .None {
+    if duplicate != "" {
+        s.duplicate = duplicate
+    } else if s.failure is .None {
         s.doc.mark_saved(state)
         s.notice = move notice
         s.incoming = .None
         if s.base is .Some(f) { s.path = f.path.clone() }
     }
-    queued(mut s, w, started)
+    if s.alternate is .None { queued(mut s, w, started) }
     true
 }
 
 fn queued(mut s: Session, w: Workers, started: u64) {
     while !s.requests.is_empty() {
-        let path = s.requests[0].clone()
+        let request = std.mem.replace(mut s.requests[0],Request { path: "" })
         s.requests.drop_front(1)
-        if s.save(w, started, path) { break }
+        if s.request(w, started, move request) { break }
     }
 }
 
@@ -171,7 +223,7 @@ pub fn Session.flush(mut s: Session, w: Workers, now: u64) fails { store.Problem
     if w.source.load(.Acquire) != s.doc.source() { fail .Sequence }
     if s.checking { fail .Busy }
     let _ = s.poll(w, now, false)
-    while s.started is .Some(_) { if !s.receive(w, true) { fail .Io } }
+    while s.started is .Some(_) || s.alternate is .Some(_) { if !s.receive(w, true) { fail .Io } }
     if s.failure is .Some(e) { fail e.clone() }
     if s.log_error is .Some(e) { fail e.clone() }
     if s.incoming is .Some(f) { fail .Conflict(f.path.clone()) }
@@ -219,7 +271,7 @@ pub fn Session.wait_ms(s: Session, now: u64) -> u64 {
 
 /// Start a final eligible save without waiting for disk on the event loop.
 pub fn Session.ready_to_close(mut s: Session, w: Workers, now: u64) -> bool {
-    if s.checking || s.started is .Some(_) || s.rev() != w.durable() { return false }
+    if s.checking || s.started is .Some(_) || s.alternate is .Some(_) || s.rev() != w.durable() { return false }
     if !s.saved() && s.allowed && s.base is .Some(_) {
         let _ = s.save(w, now, "")
         return false

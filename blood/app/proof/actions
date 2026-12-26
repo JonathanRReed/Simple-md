@@ -1,0 +1,34 @@
+#!/bin/sh
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d "$here/../../build/actions.XXXXXX")
+tmp=$(cd "$tmp" && pwd -P)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_EDIT_ONLY="$tmp" SIMPLEMD_BLOOD_HOME="$tmp/home"
+printf 'note' > "$tmp/original.md"
+printf 'old' > "$tmp/target.md"
+cat > "$tmp/steps" <<STEPS
+open $tmp/original.md
+menu 51
+stroke 0 a
+panel $tmp/moved.md
+menu 75
+state
+stroke 7 x
+approved-panel $tmp/target.md
+menu 53
+state
+panel $tmp/copy.md
+menu 74
+state
+cmd q
+quit?
+STEPS
+perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps" > "$tmp/result" 2>&1 || { cat "$tmp/result"; exit 1; }
+cat "$tmp/result"
+test ! -e "$tmp/original.md"
+test "$(cat "$tmp/moved.md")" = anote
+test "$(cat "$tmp/target.md")" = axnote
+cmp "$tmp/copy.md" "$tmp/target.md"
+grep -q 'windows 2 file copy.md' "$tmp/result"
+echo "Move, approved Save As and Duplicate passed"

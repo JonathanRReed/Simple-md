@@ -33,6 +33,7 @@ static NSMenu *recent;
 static NSPasteboard *testBoard;
 static __weak NSWindow *testWindow;
 static NSString *panelPath;
+static BOOL panelApproved;
 static NSInteger popupTag;
 static void releaseBoard(void) { @autoreleasepool { [testBoard releaseGlobally]; } }
 static NSWindow *current(void) { return testBoard ? testWindow : NSApp.keyWindow; }
@@ -469,7 +470,8 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             }
         } else if ([step isEqual:@"board"]) {
             return [[testBoard stringForType:NSPasteboardTypeString] isEqual:value];
-        } else if ([step isEqual:@"panel"]) {
+        } else if ([step isEqual:@"panel"] || [step isEqual:@"approved-panel"]) {
+            panelApproved = [step isEqual:@"approved-panel"];
             panelPath = value;
         } else if ([step isEqual:@"finder"]) {
             [NSApp.delegate application:NSApp openURLs:@[[NSURL fileURLWithPath:value]]];
@@ -517,6 +519,8 @@ uint32_t sm_allowed(const uint8_t *root, size_t n, const uint8_t *path, size_t m
 uint64_t sm_save_panel(const uint8_t *root, size_t n, uint8_t *out, size_t cap) {
     @autoreleasepool {
         NSString *path = nil;
+        BOOL approved = !testBoard || panelApproved;
+        panelApproved = NO;
         if (testBoard) { path = panelPath; panelPath = nil; }
         else {
             NSSavePanel *panel = NSSavePanel.savePanel;
@@ -527,7 +531,9 @@ uint64_t sm_save_panel(const uint8_t *root, size_t n, uint8_t *out, size_t cap) 
         NSData *data = [path dataUsingEncoding:NSUTF8StringEncoding];
         if (!data.length || data.length > cap) return 0;
         memcpy(out,data.bytes,data.length);
-        return data.length;
+        // A test result must explicitly simulate accepting Replace.
+        BOOL existing = approved && [NSFileManager.defaultManager fileExistsAtPath:path];
+        return data.length + (existing ? cap : 0);
     }
 }
 

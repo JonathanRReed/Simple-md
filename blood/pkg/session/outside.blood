@@ -33,7 +33,7 @@ struct Comparison {
 
 /// The UI sends only a snapshot and ownership of the old baseline.
 pub fn Session.check_disk(mut s: Session, w: Workers) -> bool {
-    if w.source.load(.Acquire) != s.doc.source() || s.base is .None || s.checking || s.started is .Some(_) { return false }
+    if w.source.load(.Acquire) != s.doc.source() || s.base is .None || s.checking || s.started is .Some(_) || s.alternate is .Some(_) { return false }
     let job = Write { compare: true, shot: s.doc.snapshot(), base: std.mem.replace(mut s.base, .None), path: s.path.clone() }
     s.checking = enqueue(mut s, w, move job)
     s.checking
@@ -114,7 +114,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
 /// The user's choice always refers to the bytes actually offered. store.save
 /// compares that baseline again before replacing anything.
 pub fn Session.choose(mut s: Session, disk: bool, now: u64) -> Option<Update> fails { store.Problem } {
-    if s.checking || s.started is .Some(_) { fail .Busy }
+    if s.checking || s.started is .Some(_) || s.alternate is .Some(_) { fail .Busy }
     let .Some(f) = s.incoming else { fail .Sequence }
     let update: Option<Update> = .None
     if disk {
