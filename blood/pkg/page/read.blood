@@ -294,7 +294,7 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 if n>1 {
                     let at=r.out.here()
                     r.out.add(d[1..n],t.from+1,n-1,Look { to:0,bits:CAPTION | MUTED })
-                    if end==d.len()-2 && facts.components.compact { r.out.add(" unavailable",t.from+n,0,Look { to:0,bits:CAPTION | MUTED }) }
+                    if end==d.len()-2 && (facts.components.compact || facts.components.expand) { r.out.add(" unavailable",t.from+n,0,Look { to:0,bits:CAPTION | MUTED }) }
                     if n<end {
                         if facts.components.compact { r.out.details.push(Detail { at,source:std.text.from_utf8_lossy(d) }) }
                         else { r.out.tags.push(std.text.from_utf8_lossy(d)) }

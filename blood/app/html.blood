@@ -69,6 +69,21 @@ priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32) needs { Mac 
     }
 }
 
+/// The reader accepts only paths from its built-in symbol table.
+priv fn symbol_html(path: str) -> str {
+    if path=="" { return "" }
+    let d=""
+    let pen="M"
+    let i: u64=0
+    while i+1<path.len() {
+        if path.byte(i)==32 { i+=1; pen="M"; continue }
+        d.push("$pen${path.byte(i)-48} ${path.byte(i+1)-48}")
+        pen="L"
+        i+=2
+    }
+    "<svg width=\"16\" height=\"16\" viewBox=\"-1 -1 11 11\" aria-hidden=\"true\"><path d=\"$d\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\"/></svg> "
+}
+
 priv fn alignment(align: u8) -> str {
     if align==page.RIGHT { " style=\"text-align:right\"" }
     else if align==page.CENTER { " style=\"text-align:center\"" }
@@ -162,6 +177,7 @@ fn article_html(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
                         out.push("<p${alignment(piece.align)}>")
                         if mark!="" { out.push("${escaped(mark)} ") }
                     }
+                    if piece.symbol!="" { out.push(symbol_html(piece.symbol)) }
                     inline_html(mut out,l,piece.from,piece.to)
                     out.push(close)
                 }
