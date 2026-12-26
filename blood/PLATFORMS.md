@@ -28,6 +28,19 @@ Run once from blood. Load was 10.21, 8.53, 6.86 at entry and 11.19,
 ~/.local/bin/mac-slot run --project Simple-md-Blood --gb 4 --limit 260 -- tools/target-objects
 ```
 
+I repeated the object check with the instrumented app at d43163c.
+The first Linux run found no paint definitions. The native adapter
+calls the exported function, but IR emission alone did not retain it.
+I added one explicit call from main in the throwaway copy. All three
+targets then contained 14 paint definitions. The two Linux builds
+each produced 167 objects and Windows produced 164. This checks the
+CPU rasterizer too. Entry load was 12.69, 12.93, 11.29 and exit load
+was 16.87, 13.75, 11.65. Run once with the following command.
+
+```sh
+READER_PAINT=objects ~/.local/bin/mac-slot run --project Simple-md-Blood --gb 4 --limit 290 -- python3 -B app/proof/measure.py
+```
+
 The app mirror rejects 15 session test definitions when asked to check
 all of pkg. They provide store.Native in tests. The dependency grants
 FFI. Use the session mirror as documented in BLOOD-PROBLEMS.md.

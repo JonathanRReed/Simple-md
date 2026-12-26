@@ -73,6 +73,14 @@ with candidate(mirror) as stage:
     if trial:
         import paint
         paint.install(root,stage,patch)
+        if trial == "objects":
+            # IR emission cannot see calls from the native adapter. Root the
+            # callback explicitly in this copy, never in the executable.
+            patch("app/main.blood","let args = std.os.args()", """let args = std.os.args()
+        let probe = [0u8; 4]
+        paint_rows(mut probe,4,1,0,[paint.Item { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }],[])""")
+            subprocess.run([root/"tools/target-objects","--instrument"],cwd=stage,check=True)
+            raise SystemExit(0)
     exe = stage/"probe"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
     if trial == "pictures":
