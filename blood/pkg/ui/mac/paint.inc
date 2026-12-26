@@ -72,6 +72,7 @@ static bool same_frame(Painted a,Painted b) {
 }
 
 static void repaint(uint8_t *dst,size_t stride,Painted *old,Painted next,int *start) {
+    size_t size=next.h*stride;
     Damage d=changes(*old,next);
     size_t area=0;
     for (int k=0;k<d.n;k++) {
@@ -107,21 +108,33 @@ static void repaint(uint8_t *dst,size_t stride,Painted *old,Painted next,int *st
             q.top=MAX(q.top,r.t); q.bottom=MIN(q.bottom,r.b);
             if (n==cap) {
                 cap=cap ? cap*2 : 128;
-                work=realloc(work,cap*sizeof(*work));
-                if (!work) abort();
+                PaintItem *more=realloc(work,cap*sizeof(*work));
+                if (!more) {
+                    // The original list needs no scratch space for a full redraw.
+                    free(work);
+                    work=NULL;
+                    origin=0;
+                    if (start) *start=0;
+                    area=(size_t)next.w*next.h;
+                    memset(dst,0,next.h*stride);
+                    sm_paint(dst,next.h*stride,stride,next.w,0,next.items,next.count,masks,next_photo,area);
+                    goto complete;
+                }
+                work=more;
             }
             work[n++]=q;
         }
     }
-    size_t size=next.h*stride;
     if (n) {
         size_t split=next.h-origin;
         sm_paint(dst+origin*stride,split*stride,stride,next.w,0,work,n,masks,next_photo,area);
         if (origin) sm_paint(dst,origin*stride,stride,next.w,split,work,n,masks,next_photo,area);
     }
     free(work);
+complete:
     if (getenv("SMD_CHECK_PAINT")) {
         uint8_t *ref=calloc(1,size);
+        if (!ref) abort();
         sm_paint(ref,size,stride,next.w,0,next.items,next.count,masks,next_photo,area);
         for (int y=0;y<next.h;y++) if (memcmp(ref+y*stride,dst+((y+origin)%next.h)*stride,next.w*4)) {
             fprintf(stderr,"paint mismatch row %d dy %d area %zu\n",y,d.dy,area);
@@ -133,6 +146,12 @@ static void repaint(uint8_t *dst,size_t stride,Painted *old,Painted next,int *st
         free(ref);
     }
     PaintItem *saved=realloc(old->items,next.count*sizeof(*saved));
+    if (next.count && !saved) {
+        free(old->items);
+        // Keep the extent for readback. A zero generation forces a full draw.
+        *old=(Painted){.w=next.w,.h=next.h};
+        return;
+    }
     if (next.count) memcpy(saved,next.items,next.count*sizeof(*saved));
     *old=next;
     old->items=saved;
@@ -142,8 +161,9 @@ static bool present_page(bool capture,float scale) {
     Painted next={list,count,paint_generation,pw,ph};
     if (!plain || capture) {
         if (!same_frame(offscreen,next)) {
-            pixels=realloc(pixels,(size_t)pw*ph*4);
-            if (!pixels) return false;
+            uint8_t *more=realloc(pixels,(size_t)pw*ph*4);
+            if (!more) return false;
+            pixels=more;
             repaint(pixels,pw*4,&offscreen,next,NULL);
         }
         return true;
@@ -188,9 +208,12 @@ static bool present_page(bool capture,float scale) {
 
 static PaintItem *append_item(unsigned kind, blood_f32x4 box, blood_f32x4 clip, blood_f16x4 ink, float z) {
     if (count==capacity) {
-        capacity = capacity ? 2*capacity : 1024;
-        list = realloc(list,capacity*sizeof(*list));
-        if (!list) abort();
+        unsigned cap=capacity ? 2*capacity : 1024;
+        if (cap<=capacity) return NULL;
+        PaintItem *more=realloc(list,cap*sizeof(*list));
+        if (!more) return NULL;
+        capacity=cap;
+        list=more;
     }
     PaintItem *q = list+count++;
     *q = (PaintItem){.kind=kind,.x=box[0]*z,.y=box[1]*z,.w=box[2]*z,.h=box[3]*z,
@@ -200,11 +223,12 @@ static PaintItem *append_item(unsigned kind, blood_f32x4 box, blood_f32x4 clip, 
     return q;
 }
 
-static void add_letter(GlyphInst g, unsigned texture, float z, unsigned cn) {
+static bool add_letter(GlyphInst g, unsigned texture, float z, unsigned cn) {
     bool color=texture&GLYPH_COLOR_BIT;
     unsigned slot = g.clip_ix&65535;
     blood_f32x4 clip = slot<cn ? bounds[slot].rect*z : (blood_f32x4){0};
     PaintItem *q = append_item(color?2:1,(blood_f32x4){g.pos[0],g.pos[1],g.size[0],g.size[1]},clip,g.color,1);
+    if (!q) return false;
     unsigned side = color ? COLOR_ATLAS_SIZE : ATLAS_SIZE;
     q->pitch = color ? 4*side : side;
     q->offset = (color ? ATLAS_SIZE*ATLAS_SIZE : 0) + (unsigned)(g.uv_pos[1]*side)*q->pitch
@@ -219,6 +243,7 @@ static void add_letter(GlyphInst g, unsigned texture, float z, unsigned cn) {
         q->eb=q->b; q->eg=q->g; q->er=q->r;
         q->b=q->g=q->r=0;
     }
+    return true;
 }
 
 static uint64_t draw_page(UiMetal *m, bool capture, const QuadInst *quads, unsigned qn,
@@ -248,6 +273,7 @@ static uint64_t draw_page(UiMetal *m, bool capture, const QuadInst *quads, unsig
         letters.capacity=32768;
         letters.items=calloc(letters.capacity,sizeof(GlyphInst)+sizeof(uint16_t));
     }
+    if (!letters.items) return 0;
     count=0;
     unsigned used=cn;
     m->clip_dedup_gen++;
@@ -256,6 +282,7 @@ static uint64_t draw_page(UiMetal *m, bool capture, const QuadInst *quads, unsig
             QuadInst q=quads[i];
             if (!!(q.flags&4)!=over) continue;
             PaintItem *it=append_item(0,q.rect,q.clip,q.fill,z);
+            if (!it) return 0;
             it->radius=q.radii[0]*z; it->tr=q.radii[1]*z;
             it->br=q.radii[2]*z; it->bl=q.radii[3]*z;
             it->edge=q.border[0]*z;
@@ -267,6 +294,7 @@ static uint64_t draw_page(UiMetal *m, bool capture, const QuadInst *quads, unsig
             if (!!(s.meta[2]&4)!=over) continue;
             blood_f32x4 clip=s.meta[0]<cn ? bounds[s.meta[0]].rect : (blood_f32x4){0};
             PaintItem *it=append_item(3,s.ctrl,clip,s.ink,z);
+            if (!it) return 0;
             it->cx=it->w; it->cy=it->h; it->ex=s.end_w[0]*z; it->ey=s.end_w[1]*z;
             it->radius=s.end_w[2]*z;
         }
@@ -276,6 +304,7 @@ static uint64_t draw_page(UiMetal *m, bool capture, const QuadInst *quads, unsig
             typeof(photos[0]) imdata=photos[im.image-1];
             if (!imdata.w) continue;
             PaintItem *it=append_item(2,im.rect,im.clip,im.tint,z);
+            if (!it) return 0;
             it->pitch=4*imdata.w; it->offset=imdata.start;
             it->sx=imdata.w/it->w; it->sy=imdata.h/it->h;
             it->cx=imdata.w; it->cy=imdata.h;
@@ -293,7 +322,7 @@ static uint64_t draw_page(UiMetal *m, bool capture, const QuadInst *quads, unsig
         shape_icons_to_insts(m,icons,ni,text,len,over,-1,letters.items,&n,bounds,&used,cn,&side);
         for (unsigned i=0;i<n;i++) {
             GlyphInst g=((GlyphInst *)letters.items)[i];
-            add_letter(g,false,z,used);
+            if (!add_letter(g,false,z,used)) return 0;
             PaintItem *q=list+count-1;
             q->pitch=side; q->offset=SYMBOLS+(unsigned)(g.uv_pos[1]*side)*side+(unsigned)(g.uv_pos[0]*side);
             q->sx=g.uv_size[0]*side/q->w; q->sy=g.uv_size[1]*side/q->h;
@@ -303,12 +332,8 @@ static uint64_t draw_page(UiMetal *m, bool capture, const QuadInst *quads, unsig
         n=0;
         if (!shape_runs_to_glyphs(m,runs,rn,text,len,over,-1,&letters,&n,bounds,&used,cn)) return 0;
         for (unsigned i=0;i<n;i++)
-            add_letter(((GlyphInst *)letters.items)[i],glyph_textures(&letters)[i],z,used);
+            if (!add_letter(((GlyphInst *)letters.items)[i],glyph_textures(&letters)[i],z,used)) return 0;
     }
-    if (!present_page(capture,z)) {
-        m->dropped_frames++;
-        if (m->icon_ready_cb) m->icon_ready_cb(m->icon_ready_ctx);
-        return 0;
-    }
+    if (!present_page(capture,z)) return 0;
     return (now_ns(m)-start)/1000+1;
 }

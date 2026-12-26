@@ -13,7 +13,7 @@ def install(root, stage, patch):
     shutil.copy(root/"app/proof/paint_random.inc",stage/"pkg/ui/mac")
     patch(cpu,"static bool present_page(", '#include "paint_random.inc"\nstatic bool present_page(')
     patch(cpu,"    Painted next={list,", "    paint_random();\n    Painted next={list,")
-    patch(cpu,"m->dropped_frames++;", 'fprintf(stderr,"dropped\\n"); m->dropped_frames++;')
+    patch(metal,"if (!elapsed) {\n                m->dropped_frames++;", 'if (!elapsed) { fprintf(stderr,"dropped\\n"); m->dropped_frames++;')
     # Force one stalled frame only in the byte-comparison pass.
     patch(cpu,"    PageBuffer *retire=NULL;", """    static unsigned debug_frame;
     bool stall=getenv("SMD_DAMAGE") && ++debug_frame==20;

@@ -6207,8 +6207,17 @@ uint64_t ui_metal_render_frame(
     if (!m) return 0;
     if (!m->device) {
         @autoreleasepool {
-            return draw_page(m,offscreen_only,quads,quad_count,runs,run_count,text_bytes,text_len,
+            uint64_t elapsed=draw_page(m,offscreen_only,quads,quad_count,runs,run_count,text_bytes,text_len,
                 icons,icon_count,images,image_count,strokes,stroke_count,clips,clip_count);
+            if (!elapsed) {
+                m->dropped_frames++;
+                if (offscreen_only || !plain) {
+                    // Do not export another document's last successful frame.
+                    free(pixels); pixels=NULL;
+                    free(offscreen.items); offscreen=(Painted){0};
+                } else if (m->icon_ready_cb) m->icon_ready_cb(m->icon_ready_ctx);
+            }
+            return elapsed;
         }
     }
     // Without a queue and its permits every frame would wait forever for a signal nothing sends.
