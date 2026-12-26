@@ -264,3 +264,14 @@ test "MDX card icon names stay in the disclosure" {
         assert seen
     }
 }
+
+test "MDX CodeTabs use the trigger text and keep the authored order" {
+    let source="<CodeTabs><TabsList><TabsTrigger value='cli'>Command</TabsTrigger><TabsTrigger value='edit'>Manual</TabsTrigger></TabsList><TabsContent value='cli'>Install</TabsContent><TabsContent value='edit'>Edit</TabsContent></CodeTabs>"
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.rows.len()==1 && c.rows[0].panels.len()==2
+    assert c.rows[0].panels[0].label=="Command" && c.rows[0].panels[1].label=="Manual"
+}

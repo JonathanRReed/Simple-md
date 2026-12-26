@@ -67,7 +67,7 @@ priv fn local_import(mut c: Components,line: str) {
     let tail=line[i+6..line.len()].trim()
     if tail.ends_with(";") { tail=tail[0..tail.len()-1].trim() }
     let path=scalar(tail,false)
-    if !path.starts_with("./") || path.contains(":") || path.contains("/.") || path.contains("//") { return }
+    if !path.starts_with("./") || path.contains(":") || path.contains("%") || path.contains("?") || path.contains("#") || path.contains("/.") || path.contains("//") { return }
     let file=path[2..path.len()]
     let ext=file.lower()
     if ext.ends_with(".mdx") || ext.ends_with(".md") {

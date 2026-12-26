@@ -35,7 +35,7 @@ struct Caption {
 }
 
 struct Panel { at: u64, label: str }
-struct TabRow { items: Vec<str> = [], code: bool = false, panels: Vec<Panel> = [], selected: u64 = 0 }
+struct TabRow { triggers: Map<str,str> = Map.new(), items: Vec<str> = [], code: bool = false, panels: Vec<Panel> = [], selected: u64 = 0 }
 
 struct Components {
     files: Map<str,str> = Map.new()
@@ -65,7 +65,7 @@ priv fn accent(name: str) -> u32 {
         "Tip" => 2
         "Warning" => 4
         "Danger" | "Caution" => 5
-        "Tabs" | "Steps" | "CodeGroup" => 3
+        "Tabs" | "CodeTabs" | "Steps" | "CodeGroup" => 3
         _ => 0
     }
 }
@@ -218,7 +218,15 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.directives.insert(end,r.end)
         }
         let body = if directive { r.syntax[1].end } else if fence { r.start } else { markdown.tag_end(source,r.start) }
-        let silent=end<r.end && (r.name=="head" || r.name=="script" || r.name=="style")
+        let trigger=r.name=="TabsTrigger" && parent>0 && out.frames[parent-1].parent>0
+        if trigger && label.tab!="" && end>body && end-body<=128 {
+            let tabs=out.frames[out.frames[parent-1].parent-1].group
+            if tabs>0 {
+                let text=std.text.from_utf8_lossy(source[body..end]).trim()
+                if !text.contains("<") && !text.contains("{") { out.rows[tabs-1].triggers.insert(label.tab.clone(),text.clone()) }
+            }
+        }
+        let silent=end<r.end && ((r.name=="TabsList" && owner>0) || r.name=="head" || r.name=="script" || r.name=="style")
         if silent {
             out.silent.insert(r.start,true)
             out.cuts.push(r.start)
@@ -230,15 +238,19 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let fold = end<r.end && (r.name=="Accordion" || r.name=="Details" || r.name=="details" || r.name=="Expandable")
         let group: u64 = 0
         let panel: u64 = 0
-        if r.name=="Tabs" || r.name=="CodeGroup" {
+        if r.name=="Tabs" || r.name=="CodeTabs" || r.name=="CodeGroup" {
             out.rows.push(TabRow { items:std.mem.take(mut label.items),code:r.name=="CodeGroup" })
             group = out.rows.len()
-        } else if owner>0 && out.frames[parent-1].panel==0 && (fence || r.name=="Tab" || r.name=="Tabs.Tab" || r.name=="TabItem" || r.name=="TabPanel") {
+        } else if owner>0 && out.frames[parent-1].panel==0 && (fence || r.name=="Tab" || r.name=="Tabs.Tab" || r.name=="TabItem" || r.name=="TabPanel" || r.name=="TabsContent") {
             group = owner
             panel = out.rows[group-1].panels.len()+1
             if fence { label.tab = fence_title(source[r.start..r.end]) }
             if label.tab=="" && panel<=out.rows[group-1].items.len() {
                 label.tab=out.rows[group-1].items[panel-1].clone()
+            }
+            if out.rows[group-1].triggers.get_view(label.tab) is .Some(text) {
+                label.tab=text.to_owned()
+                label.title=.None
             }
             let title = if label.tab=="" { "Tab $panel" } else { label.tab.clone() }
             out.rows[group-1].panels.push(Panel { at:r.start,label:title })
@@ -396,7 +408,10 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
     if !esm || !only { return .None }
     let out = Shown.new()
     let open = facts.flipped.contains(from)
-    out.add("Imports and exports",from,0,Look { to:0,bits:MUTED })
+    if src.starts_with("export default function ") {
+        let title=if info.values.get_view("description") is .Some(value) { value.to_owned() } else { "Generated content".clone() }
+        out.add("$title  ·  Preview unavailable",from,0,Look { to:0,bits:MUTED })
+    } else { out.add("Imports and exports",from,0,Look { to:0,bits:MUTED }) }
     out.pieces.push(Piece { part:.Summary { fold:from,open },from:0,to:out.here() })
     if open {
         out.text.push_byte(10)
