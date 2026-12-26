@@ -137,6 +137,10 @@ fn build_scene<M: mermaid.TextMeasure>(g: Graph,mut d: Drawing,st: mermaid.Style
     for node in g.nodes {
         let t = measure(node.label,m,st.font_pt,if g.table { 3000.0 } else if g.state { 300.0 } else { 200.0 })
         let r = dimensions(node,t,st)
+        if g.icons.lookup(node.key) is .Some(icon) {
+            if icon=="junction" { r = mermaid.Rect.new(0.0,0.0,10.0,10.0) }
+            else { r.h+=26.0 }
+        }
         let er = d.kind=="erDiagram"
         if g.table || (g.state && t.lines.len()>1 && node.label.contains("\n") && !node.key.contains("----note-")) {
             r.h = t.h+16.0
@@ -158,7 +162,8 @@ fn build_scene<M: mermaid.TextMeasure>(g: Graph,mut d: Drawing,st: mermaid.Style
     }
     for group in g.groups {
         let t = measure(group.title,m,st.font_pt,250.0)
-        b.rects.push(mermaid.Rect.new(0.0,0.0,t.w,if t.h>0.0 { t.h+15.0 } else { 0.0 }))
+        let extra: f32 = if g.icons.contains(group.key) { 28.0 } else { 0.0 }
+        b.rects.push(mermaid.Rect.new(0.0,0.0,t.w+extra,if t.h>0.0 { t.h+15.0 } else { 0.0 }))
         titles.push(move t)
     }
     let title = measure(g.title ?? "",m,st.font_pt,500.0)
@@ -182,6 +187,14 @@ fn build_scene<M: mermaid.TextMeasure>(g: Graph,mut d: Drawing,st: mermaid.Style
         let r = b.rects[n+i]
         let t = titles[i]
         let area = mermaid.Rect.new(r.x,r.y+10.0,r.w,t.h)
+        if d.kind.starts_with("C4") || d.kind=="architecture-beta" {
+            area.x+=12.0
+            area.w = t.w
+            if g.icons.lookup(sub.key) is .Some(icon) {
+                symbol(mut d,icon,area.x+10.0,area.y+t.pitch/2.0,st.line)
+                area.x+=28.0
+            }
+        }
         d.scene.subgraphs.push(mermaid.LayoutSubgraph { id:sub.id,key:sub.key.clone(),title:sub.title.clone(),parent:sub.parent,rect:r,title_rect:area,title_lines:t.lines.clone() })
         if sub.key.starts_with("note-group-") { continue }
         if sub.key.starts_with("divider-id-") {
@@ -197,7 +210,9 @@ fn build_scene<M: mermaid.TextMeasure>(g: Graph,mut d: Drawing,st: mermaid.Style
     for i in 0..n {
         let node = g.nodes[i]
         let r = b.rects[i]
-        if g.state && node.label.is_empty() && node.shape!=.Diamond {
+        let icon = g.icons.get(node.key) ?? ""
+        if icon=="junction" { box(mut d,r.x,r.y,r.w,r.h,st.line,5.0) }
+        else if g.state && node.label.is_empty() && node.shape!=.Diamond {
             box(mut d,r.x,r.y,r.w,r.h,st.line,r.h/2.0)
             if node.shape==.DoubleCircle { ring(mut d,r.center().x,r.center().y,6.0,st.surface) }
         } else if g.state && node.key.contains("----note-") {
@@ -213,7 +228,25 @@ fn build_scene<M: mermaid.TextMeasure>(g: Graph,mut d: Drawing,st: mermaid.Style
         d.scene.nodes.push(mermaid.LayoutNode { id:node.id,key:node.key.clone(),shape:node.shape,rect:r,lines:t.lines.clone(),style:node.style.clone(),rank:b.ranks[i],order:i.to_u32() })
         if g.table || (g.state && t.lines.len()>1 && node.label.contains("\n") && !node.key.contains("----note-")) {
             compartments(mut d,t,r,st,(base+i).to_u32(),d.kind=="erDiagram",g.state)
-        } else { text_runs(mut d.scene,t,r,(base+i).to_u32(),st.font_pt,node.style.text_color ?? st.text,false) }
+        } else {
+            let body = r
+            if !icon.is_empty() && icon!="junction" {
+                let extra: f32 = if node.shape==.Cylinder { 10.0 } else { 0.0 }
+                symbol(mut d,icon,r.center().x,r.y+19.0+extra,st.line)
+                body.y+=26.0+extra
+                body.h-=26.0+extra
+            }
+            let start = d.scene.labels.len()
+            text_runs(mut d.scene,t,body,(base+i).to_u32(),st.font_pt,node.style.text_color ?? st.text,false)
+            if d.kind.starts_with("C4") {
+                for j in start..d.scene.labels.len() {
+                    if j==start+t.heading_lines {
+                        d.scene.labels[j].font.size_pt = st.font_pt*0.8
+                        d.scene.labels[j].color = st.muted
+                    }
+                }
+            }
+        }
     }
     route_graph(mut d,g,b,captions,st)
     text_runs(mut d.scene,title,mermaid.Rect.new(0.0,st.padding,page.w,title.h),std.u32.MAX,st.font_pt,st.text,false)

@@ -74,3 +74,11 @@ test "diagram.requirement forward reference and direction" {
     assert(d.scene.nodes[1].style.fill==.Some(color.from_rgba_u32(0xff0000ff)))
     assert(example(src.replace("-> b","-> missing")).line==3)
 }
+
+test "diagram.C4 preserves captions and validates layout hints" {
+    let src = "C4Context\nPerson(me, \"Reader\")\nNode(app, \"Local\") {\nSystem(app.db, \"Notes\", \"SQLite\", \"Offline\")\n}\nRel_Back(me, app.db, \"Reads\")\nUpdateLayoutConfig($$c4ShapeInRow=\"3\")"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.edges[0].head_from==.Normal)
+    assert(d.scene.subgraphs[0].title=="Local" && d.scene.nodes[1].lines[3]=="Offline")
+    assert(d.items[0].role=="config" && example(src.replace("c4ShapeInRow","unknown")).line==7)
+}

@@ -1,6 +1,8 @@
 namespace diagram
 
 struct Graph {
+    icons: Map<str,str> = Map.new()
+    ports: Vec<(str,str)> = []
     state: bool = false
     joins: Set<u64> = Set.new()
     branches: Vec<(u64,u64,str)> = []
