@@ -52,8 +52,8 @@ fn prove(r: code.Rules, lang: u8, sample: [u8]) -> bool {
         if trial % 2 == 0 {
             for _ in 0u64..size { d.push((random(mut seed) % 256).to_u8()) }
         } else {
-            let a = random(mut seed) % sample.len()
-            let b = std.num.min(a+size+48,sample.len())
+            let a = if trial % 100 == 1 { 0u64 } else { random(mut seed) % sample.len() }
+            let b = if trial % 100 == 1 { sample.len() } else { std.num.min(a+size+48,sample.len()) }
             for x in sample[a..b] { d.push(x) }
             d[random(mut seed) % d.len()] = (random(mut seed) % 256).to_u8()
         }
@@ -102,4 +102,29 @@ fn prove(r: code.Rules, lang: u8, sample: [u8]) -> bool {
         if after != state || !same(full,dirty) || !valid(edit,full) { return false }
     }
     true
+}
+
+fn contains(r: code.Rules, lang: u8, src: str, at: u64, role: code.Role) -> bool {
+    let out: Vec<code.Token> = []
+    let _ = code.scan(r,lang,src,mut out)
+    for t in out {
+        if t.start <= at && t.end > at { return t.role == role }
+    }
+    false
+}
+
+fn examples(r: code.Rules) -> bool {
+    r.language(".GiTiGnOrE") == code.INI &&
+    r.language("src/App.TsX") == code.TSX &&
+    r.language("C++") == code.CPP &&
+    r.language("not-a-language") == code.PLAIN &&
+    contains(r,code.PLAIN,"/* comment */",1,.Plain) &&
+    contains(r,code.MARKDOWN,"~~~JS\nconst x = 1\n~~~",6,.Keyword) &&
+    contains(r,code.MARKDOWN,"---\nkey: 2\n---",4,.Key) &&
+    contains(r,code.HTML,"<script>\nlet x</script>",9,.Keyword) &&
+    contains(r,code.HTML,"<style>\nh1 {}</style>",8,.Tag) &&
+    contains(r,code.RUST,"/* /* */\nx */",9,.Comment) &&
+    contains(r,code.SHELLSCRIPT,"cat <<EOF\nhello\nEOF",10,.StringLit) &&
+    contains(r,code.JAVASCRIPT,"\"a\\n\"",2,.Escape) &&
+    contains(r,code.PYTHON,"s = \"\"\"a\nb\"\"\"",9,.StringLit)
 }

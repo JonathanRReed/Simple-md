@@ -3,7 +3,10 @@ namespace codebench
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
     provide { std.sys.Host } {
         let args = std.os.args()
+        if std.mem.size_of<code.State>() > 16 { return 4 }
         let r = code.rules()
+        if !examples(r) { std.sys.Stdio.eprintln("failed examples")
+            return 5 }
         for name in args {
             let lang = r.language(name)
             if lang == code.PLAIN { return 2 }
@@ -11,6 +14,11 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
             let data = std.bytes.of_str(src)
             let out: Vec<code.Token> = []
             let _ = code.scan(r,lang,data,mut out)
+            out.clear()
+            let allocations = std.perf.heap_allocs()
+            let _ = code.scan(r,lang,data,mut out)
+            if std.perf.heap_allocs() != allocations { std.sys.Stdio.eprintln("heap allocation in $name")
+                return 3 }
             let colors: Vec<u8> = []
             for t in out {
                 for _ in t.start..t.end { colors.push(48 + code.palette(t.role)) }

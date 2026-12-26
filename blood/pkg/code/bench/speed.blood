@@ -32,7 +32,7 @@ fn measure(r: code.Rules, lang: u8, name: str, src: str, data: [u8], mut out: Ve
     other.sort()
     let reference = if other.len() > 0 { other[5] } else { 0u64 }
     let edits = latency(r,lang,lines,mut out)
-    let worst = hostile(r,lang,mut out)
+    let worst = hostile(r,lang,name,mut out)?
     std.sys.Stdio.write_out("$name ${data.len()} ${runs[5]} $reference $edits $worst $count\n")?
 }
 
@@ -67,16 +67,24 @@ fn latency(r: code.Rules, lang: u8, lines: Vec<str>, mut out: Vec<code.Token>) -
     times[949]
 }
 
-fn hostile(r: code.Rules, lang: u8, mut out: Vec<code.Token>) -> u64 {
+fn hostile(r: code.Rules, lang: u8, name: str, mut out: Vec<code.Token>) -> u64 needs { std.sys.Stdio } fails { std.sys.IoError } {
     let worst: u64 = 0
     out.reserve(1000000)
     for b in [34u8, 91u8, 47u8, 96u8] {
         let data = Vec.filled(1000000,b)
         for size in [250000u64,500000u64,1000000u64] {
-            out.clear()
-            let t = std.perf.now_ns()
-            let _ = code.scan(r,lang,data[0..size],mut out)
-            let ns = std.perf.now_ns()-t
+            let times: Vec<u64> = []
+            for _ in 0u64..3 {
+                out.clear()
+                let t = std.perf.now_ns()
+                let _ = code.scan(r,lang,data[0..size],mut out)
+                times.push(std.perf.now_ns()-t)
+            }
+            times.sort()
+            let ns = times[1]
+            if !valid(data[0..size],out) { std.sys.Stdio.eprintln("bad hostile ranges $name $b")
+                return 0 }
+            std.sys.Stdio.write_out("hostile $name $b $size $ns\n")?
             if ns > worst { worst = ns }
         }
     }

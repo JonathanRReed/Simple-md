@@ -32,7 +32,7 @@ priv fn programs(mut r: Rules) {
     add(mut r,SOLIDITY,LITERAL,"address string bool int int32 uint uint256 bytes msg")
     add(mut r,SOLIDITY,CALL,"unicode")
     add(mut r,SOLIDITY,TEXT,"solidity")
-    add(mut r,ASM,KEY,"dd db dq dw resb resq mov movzx movsx push pop add sub mul imul div idiv inc dec cmp test and or xor not lea rel ret call jmp je jne jnz jz jl jg ja jb loop syscall nop")
+    add(mut r,ASM,KEY,"dd db dq dw dword qword byte word resb resq mov movzx movsx push pop add sub mul imul div idiv inc dec cmp test and or xor not lea rel ret call jmp je jne jnz jz jl jg ja jb loop syscall nop")
     add(mut r,ASM,LITERAL,"rax rbx rcx rdx rsi rdi rbp rsp eax ebx ecx edx esi edi ebp esp ax bx cx dx al bl cl dl")
     add(mut r,WASM,KEY,"module import export memory table start type param result mut call call_indirect block loop if else end br br_if return select drop unreachable nop")
     add(mut r,WASM,KIND,"func i32 i64 f32 f64")
@@ -42,12 +42,13 @@ priv fn programs(mut r: Rules) {
     add(mut r,PERL,CALL,"print printf say push pop shift unshift split join map grep")
     add(mut r,PRISMA,DECLARE,"generator datasource model enum type")
     add(mut r,PRISMA,LITERAL,"Int String Boolean DateTime Float Decimal Json Bytes BigInt")
-    add(mut r,PROTO,KEY,"syntax package option message enum service rpc returns repeated optional required reserved oneof extensions extend import public string bytes bool map double float int32 int64 uint32 uint64 sint32 sint64 fixed32 fixed64 stream")
+    add(mut r,PROTO,BIND,"option")
+    add(mut r,PROTO,KEY,"syntax package message enum service rpc returns repeated optional required reserved oneof extensions extend import public string bytes bool map double float int32 int64 uint32 uint64 sint32 sint64 fixed32 fixed64 stream")
     add(mut r,TYPST,KEY,"set let if else for in while return show import include as context break continue")
 }
 
 priv fn program_word(lang: u8, kind: u8, prev: u8, before: u8, next: u8, upper: bool) -> Role {
-    if lang == PROTO && prev == KEY && !upper && kind == 0 && next == 61 { return .Constant }
+    if lang == PROTO && prev == BIND && !upper && kind == 0 && next == 61 { return .Constant }
     if lang == WASM {
         if before == 46 || next == 46 { return if next == 46 { .Constant } else { .Keyword } }
         if before == 36 { return .Function }
@@ -57,13 +58,13 @@ priv fn program_word(lang: u8, kind: u8, prev: u8, before: u8, next: u8, upper: 
     if lang == DART && upper { return .TypeName }
     if lang == OBJECTIVE_C && upper && next != 40 { return .Constant }
     if lang == PRISMA && before == 64 { return .Attribute }
-    if kind == KEY || kind == DECLARE { return .Keyword }
+    if kind == KEY || kind == BIND || kind == DECLARE { return .Keyword }
     if kind == LITERAL { return .Constant }
     if kind == KIND { return .Type }
     if kind == CALL || prev == DECLARE { return .Function }
     if kind == TEXT { return .StringLit }
     if lang == CLOJURE && before == 58 { return .Attribute }
-    if lang == ASM && (next == 58 || before == 46) { return .Function }
+    if lang == ASM && next == 58 { return .Function }
     if lang == ELIXIR && upper { return .Type }
     if lang == SOLIDITY && upper { return .Type }
     if lang == HASKELL && next == 58 && before == 0 { return .Function }
