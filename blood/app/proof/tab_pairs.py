@@ -30,12 +30,14 @@ def run():
     notes=[out/f"tab{i}.md" for i in range(10)]
     for i,note in enumerate(notes): note.write_text(f"# Trail {i}\n\n"+sample)
     (out/"steps").write_text("tabs "+"\n".join(map(str,notes)))
-    label="native" if os.getenv("SMD_SELECT_TAB") else "inactive"
+    label="inactive" if os.getenv("SMD_TAB_CONTROL") else "native"
     with (out/f"{label}.txt").open("w") as report:
         for backend in ("cpu","metal"):
             log=out/f"{label}-{backend}.log"
             with tempfile.TemporaryDirectory(dir=out) as folder:
                 env=dict(os.environ,SIMPLEMD_BLOOD_HOME=folder,SMD_REPORT=str(log),SIMPLEMD_BLOOD_DRAW=backend)
+                if label=="native": env["SMD_SELECT_TAB"]="1"
+                else: env.pop("SMD_SELECT_TAB",None)
                 subprocess.run([root/"tools/proofs",out/"probe","paint_window.py"],env=env,check=True)
             lines=log.read_text().splitlines()
             assert not any("dropped" in l or "command buffer failed" in l for l in lines)
