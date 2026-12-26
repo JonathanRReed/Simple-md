@@ -172,3 +172,10 @@ test "diagram.class members wrap and styles survive resolution" {
     assert(d.scene.nodes[0].style.fill is .Some(_) && d.scene.nodes[0].style.stroke is .Some(_))
     drawn_words(src,"Reader file_name destination fallback Bool")
 }
+
+test "diagram.equal pie labels do not discard values" {
+    let d = example("pie\n\"A\" : 3\n\"`A`\" : 1")
+    assert(d.error.is_empty() && d.items.len()==2)
+    assert(d.scene.labels[0].text=="75%" && d.scene.labels[2].text=="25%")
+    drawn_words("graph LR\nA[\"`This _is_ read_file`\"]","This is read_file")
+}

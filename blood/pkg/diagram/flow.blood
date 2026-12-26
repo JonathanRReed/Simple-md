@@ -56,8 +56,14 @@ fn decoded(text: str) -> str {
     let s = clean(unquote(text)).replace("**","").replace("#quot;","\"").replace("#amp;","&").replace("#colon;",":").replace("#semi;",";").replace("&quot;","\"")
     if s.starts_with("<strong>") && s.ends_with("</strong>") && s.len()>17 { s = s[8..s.len()-9].clone() }
     if s.starts_with("fa:fa-") || s.starts_with("fab:fa-") || s.starts_with("fas:fa-") { s = after(s," ") }
-    if text.contains("`") && s.starts_with("_") && s.ends_with("_") && s.len()>2 {
-        s = s[1..s.len()-1].clone()
+    if text.contains("`") && s.contains("_") {
+        let words = s.split(" ")
+        for word in mut words {
+            if word.starts_with("_") && word.ends_with("_") && word.len()>2 {
+                word = word[1..word.len()-1].clone()
+            }
+        }
+        s = std.text.join(words," ")
     }
     if s.starts_with("*") && s.ends_with("*") && s.len()>=2 { s = s[1..s.len()-1].clone() }
     if !s.contains("#") { return s }
