@@ -93,11 +93,13 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
         if !tag.is_empty() { label.push("\n$tag") }
         let id = vertex(mut g,key,label)
         a.sites.insert(key.clone(),r.at)
-        g.nodes[id].shape = .Rect
+        let mark = field(s,"type:")
+        if op=="cherry-pick" { g.marks.insert(id,"pick") }
+        else if mark=="HIGHLIGHT" || mark=="REVERSE" { g.marks.insert(id,mark) }
         if parent!=empty { connect(mut g,parent,id,"-->","")
             a.edges.push(r.at) }
         if op=="merge" || op=="cherry-pick" { let _ = g.joins.insert(g.edges.len())
-            connect(mut g,other,id,"-->","")
+            connect(mut g,other,id,if op=="cherry-pick" { "-.->" } else { "-->" },"")
             a.edges.push(r.at) }
         tips.insert(current.clone(),id)
         if id>=600 { break }

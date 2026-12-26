@@ -5,6 +5,7 @@ struct Graph {
     ports: Vec<(str,str)> = []
     flexible: bool = false
     state: bool = false
+    marks: Map<u64,str> = Map.new()
     joins: Set<u64> = Set.new()
     branches: Vec<(u64,u64,str)> = []
     show_branches: bool = true

@@ -4,15 +4,23 @@ fn branch_edge(mut d: Drawing,e: mermaid.FlowEdge,at: Range,p: mermaid.Pt,q: mer
     let i = e.from.index()
     let j = e.to.index()
     let group = 2000+e.id.raw_u32()
-    let pen = mermaid.Stroke { kind:.Line,p0:p,p1:q,color:c,width:1.5,group }
+    let pen = mermaid.Stroke { kind:.Line,p0:p,p1:q,color:c,width:1.8,group,dash_period:if e.line==.Dotted { 6.0 } else { 0.0 } }
     if turn is .Some((x,y)) {
         let a = along(p,!h)
         let b = along(q,!h)
-        bend(mut d.scene,h,along(p,h),a,x,a,group,pen)
-        bend(mut d.scene,h,x,a,y,b,group,pen)
+        if e.line==.Dotted && y-x>48.0 {
+            let lane = std.num.min(a,b)+39.0
+            bend(mut d.scene,h,along(p,h),a,x,a,group,pen)
+            bend(mut d.scene,h,x,a,x+22.0,lane,group,pen)
+            bend(mut d.scene,h,x+22.0,lane,y-22.0,lane,group,pen)
+            bend(mut d.scene,h,y-22.0,lane,y,b,group,pen)
+        } else {
+            bend(mut d.scene,h,along(p,h),a,x,a,group,pen)
+            bend(mut d.scene,h,x,a,y,b,group,pen)
+        }
         bend(mut d.scene,h,y,b,along(q,h),b,group,pen)
     } else { bend(mut d.scene,h,along(p,h),along(p,!h),along(q,h),along(q,!h),group,pen) }
-    d.scene.edges.push(mermaid.LayoutEdge { id:e.id,from:e.from,to:e.to,line:.Solid,head_from:.None,head_to:.None,reversed:false,self_loop:false,waypoints:[p,q] })
+    d.scene.edges.push(mermaid.LayoutEdge { id:e.id,from:e.from,to:e.to,line:e.line,head_from:.None,head_to:.None,reversed:false,self_loop:false,waypoints:[p,q] })
     d.items.push(Item { role:"edge",id:d.scene.nodes[i].key.clone(),target:d.scene.nodes[j].key.clone(),at,text:"",group })
 }
 
@@ -101,8 +109,18 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         let r = mermaid.Rect.new(xy.x-7.0,xy.y-7.0,14.0,14.0)
         branch_node(mut d,n,at,r,.Circle)
         let c = series_color(track[k],dark)
-        commit_dot(mut d,xy,7.0,c)
-        if merged[k] {
+        let mark = g.marks.get(k) ?? ""
+        if mark=="HIGHLIGHT" {
+            d.scene.fills.push(.Rect { x:r.x,y:r.y,w:r.w,h:r.h,color:c,radius:1.0,corners:.Rounded,layer:3 })
+        } else { commit_dot(mut d,xy,7.0,c) }
+        if mark=="REVERSE" || mark=="pick" {
+            for slope in [-4.0f32,4.0] {
+                let a = mermaid.Pt.new(xy.x-4.0,xy.y-slope)
+                let b = mermaid.Pt.new(xy.x+4.0,xy.y+slope)
+                d.scene.strokes.push(mermaid.Stroke { kind:.Line,p0:a,p1:b,width:2.0,layer:3,color:ink(st.text,c) })
+                if mark=="pick" { break }
+            }
+        } else if merged[k] {
             commit_dot(mut d,xy,5.0,st.surface)
             commit_dot(mut d,xy,2.5,c)
         }
@@ -140,7 +158,7 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         let p0 = point(h,along(p,h)+sign*7.0,along(p,!h))
         let p1 = point(h,along(q,h)-sign*7.0,along(q,!h))
         let merge = g.joins.contains(e.id.index())
-        let c = series_color(if merge { track[i] } else { track[j] },dark)
+        let c = series_color(if merge && e.line!=.Dotted { track[i] } else { track[j] },dark)
         let turn: Option<(f32,f32)> = .None
         if h && track[i]!=track[j] {
             // A fork enters the new row immediately. A merge stays on
@@ -148,7 +166,11 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
             let x = p.x+widths_by_column[columns[i]]/2.0+3.0
             let y = q.x-widths_by_column[columns[j]]/2.0-3.0
             let offset: f32 = if p.y<q.y { 3.5 } else { -3.5 }
-            if merge {
+            if e.line==.Dotted {
+                p0 = mermaid.Pt.new(p.x+6.0,p.y+offset)
+                p1 = mermaid.Pt.new(q.x-6.0,q.y-offset)
+                turn = .Some((x,y))
+            } else if merge {
                 p1 = mermaid.Pt.new(q.x-6.0,q.y-offset)
                 turn = .Some((y-22.0,y))
             } else {

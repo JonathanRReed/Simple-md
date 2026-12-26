@@ -122,3 +122,11 @@ test "diagram.pack loose nodes unless direction was specified" {
     assert(loose.error.is_empty() && loose.scene.width<=700.0 && loose.scene.nodes.len()==9)
     assert(fixed.error.is_empty() && fixed.scene.dir==.Right)
 }
+
+test "diagram.cherry picks use a separate dotted route" {
+    let d = example("gitGraph\ncommit id: \"base\"\nbranch change\ncommit id: \"fix\"\ncheckout main\ncommit\ncherry-pick id: \"fix\"")
+    assert(d.error.is_empty() && d.scene.edges[3].line==.Dotted)
+    for stroke in d.scene.strokes {
+        if stroke.group==2003 { assert(stroke.dash_period>0.0) }
+    }
+}
