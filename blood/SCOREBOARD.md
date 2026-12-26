@@ -38,14 +38,17 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | **Correct** | | | |
 | CommonMark spec examples | official file | all | **652 of 652** |
 | GitHub dialect examples and real READMEs | official file, old corpus, real files | all, or named with a reason | **672 of 672** examples; 672 real files from this Mac the same as `cmark-gfm`; 34 of 41 saved github.com pages, the other 7 for named reasons |
-| Math, diagram types, code languages | old app's list, then rivals' | at least the longest list | diagrams 14 of the old app's 33. 150 unseen examples: **126 drawn without a fault**, 140 drawn at all; old app 121 and 145 (historical judge before the activation checks). 50 nodes laid out in 0.067 ms. Code languages 73 of 73: 95.3% of characters colored right in the top 20, 89.1% in the other 53. Common math drawn |
+| Math, diagram types, code languages | old app's list, then rivals' | at least the longest list | diagrams 17 of the old app's 33. [Packet, Kanban and Sankey](pkg/diagram/RESULT.md) matched the checked data for 26 of 32 applicable examples. Earlier set follows. 150 unseen examples: **126 drawn without a fault**, 140 drawn at all; old app 121 and 145 (historical judge before the activation checks). 50 nodes laid out in 0.067 ms. Code languages 73 of 73: 95.3% of characters colored right in the top 20, 89.1% in the other 53. Common math drawn |
 | Hostile documents | fuzzing, old security cases | no crash, no script, no blocked load | 7 kinds of hostile file: no crash, no script, no request, at most 0.29 s and 70 MB. No fuzzing of the whole app yet |
 | **For everyone** | | | |
 | VoiceOver: read, move, edit, hear changes | checklist, by hand | every step | text area answers correctly in process; not heard by a person yet |
 | Everything by keyboard | walk every command | 100% | 105 menu items walked. 56 shortcuts, 39 palette matches, 3 recent paths, 7 menu only. Execution of every command by keyboard remains open. |
 | Contrast and larger text | every theme | WCAG AA in all themes | **met** in all eight: lowest 4.51 (AA asks for 4.5) |
 | **Complete** | | | |
-| Feature checks that work | `FEATURES.md` | 1,813 of 1,813 | 0 |
+| Feature checks that work | [Proof map](FEATURES.md) | 1,813 of 1,813 | 106 works, 140 partly, 1,538 missing, 29 other platform. Of the missing, 1,512 lack a mapped proof and 26 are Vim checks. Excludes 109 old internals. |
+| MDX parser | [Frozen public documents](pkg/page/MDX.md) against 0.5.0 | All ranges and syntax | First held run 280 of 288 exact with syntax. Fixture correction and repeat 281 of 288, with 2,100 of 2,106 ranges matched. All 40 development files matched. |
+| MDX editing | 200 alternating pairs on 5 MB of prose, p95 | As fast as Markdown | MDX 0.01046 ms, Markdown 0.01075 ms for text replacement and incremental parse. Full key to screen timing remains open. |
+| MDX display and safety | [Reader comparison](pkg/page/pictures/mdx/components.png), app/proof/mdx, mdx_output.py and hostile.py | Static content and editable fallback | Children, static attributes, expressions, module disclosure, diagnostics, JSX comments and deep fallback tested. No component execution observed. Interactive tabs and accordions remain open. |
 
 ## What no test here can show
 

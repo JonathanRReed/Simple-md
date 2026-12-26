@@ -32,11 +32,11 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | NAV-01 | works | controls clicks the footer icon and verifies the outline row. The window proof covers the shortcut. |
 | NAV-06 | partly | The window test filters and clicks Section 42. Enter selects the first result. Space types in the filter. |
 | NAV-19 | partly | The footer opens Tasks. The picker proof checks two task labels and selects the second by keyboard. The list follows source order, including footnotes. |
-| READ-41 | partly | The reader counts prose between frames. The page test covers links, Unicode, metadata, code and task markers. Raw HTML and MDX differ. See pictures/reader/changes-light.png. |
+| READ-41 | partly | The reader counts prose between frames. The page test covers links, Unicode, metadata, code and task markers. The prose tests also check HTML blocks, scripts and JSX children. Raw HTML over 512 KiB and incomplete JSX can differ. See pictures/reader/changes-light.png. |
 | NAV-09 | works | The drive opens second.md at its middle anchor. |
 | NAV-15 | works | The drive returns to first.md. |
 | NAV-16 | works | navigation follows a local link, goes Back and then Forward, and locates the target word again. |
-| NAV-52 | partly | Copy Section takes the section at the reading position. The page test checks CRLF and subheadings. The picker proof checks the copied text. Native clipboard failure has a separate message. No outline row action. |
+| NAV-52 | partly | Copy Section takes the section at the reading position. The page test checks CRLF and subheadings. The picker proof checks the copied text. Native clipboard failure has a separate message. outline-zen right-clicks a filtered row and verifies the child section on a private pasteboard. Real clipboard failures remain untested. |
 | TAB-48 | works | Window Cmd-T added a native tab. |
 | TAB-41 | works | zen sends Command+W through the Window menu. The active second tab closes and the first remains. The action calls performClose so pin and save checks still run. |
 | TAB-22 | works | The picker proof closes a saved file and reopens it in the session. Cmd-Shift-T uses up to 40 recent direct opens. A missing file shows the open error. |
@@ -45,12 +45,12 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | TAB-31 | partly | Cmd-Shift-P filters the menu list with shortcut hints. The picker proof runs Outline by typing otln. Native window commands and some editor availability rules remain open. |
 | OPEN-14 | works | picker checks immediate tab results and keyboard switching. nearby finds an unopened file below the current folder after typing. Git and machine scopes remain open. |
 | OPEN-01 | partly | Files in This Folder lists visible Markdown siblings on request. The picker proof checks Finder order, mixed extensions, a hidden file and a subfolder. Large folders show the first 300 or no rows beyond 20,000 entries. |
-| TAB-42 | works | zen sends Command+Shift+J, checks that the native title strip is hidden and the top inset is zero after resize, then restores both tabs. Escape also restores the strip. Hover reveal from the old app remains separate. |
-| CFG-122 | partly | The window followed both app appearance changes. System switching needs a person. |
+| TAB-42 | works | zen sends Command+Shift+J, checks that the native title strip is hidden and the top inset is zero after resize, then restores both tabs. Escape also restores the strip. outline-zen moves to the top edge and away, then checks the title strip both times. |
+| CFG-122 | partly | The window followed both app appearance changes. settings.py checks separate palettes across two editors. System switching needs a person. |
 | CFG-118 | works | typography clicks the reader toolbar, exercises 10 and 40 px, switches to fixed 16 px, restores 21 px and checks restart. |
 | CFG-16 | works | The page test checks the 16 px body, 24 px line, 980 px limit and reflow. GitHub style uses the system face. See pictures/themes for all four color pairs. |
 | READ-57 | works | The inactive window received Command+= and verified zoom 1.1 with reading size still 21 px. |
-| WATCH-01 | partly | ChangesOnDisk compares against the first version until Mark Seen. A page test covers two rewrites and reversion. Separate marks, deletion ticks and keyboard navigation use a bounded line comparison. It can group distant changes when the next 24 lines do not align or its comparison budget runs out. See pictures/review. |
+| WATCH-01 | partly | ChangesOnDisk compares against the first version until Mark Seen. A page test covers two rewrites and reversion. Separate marks, deletion ticks and keyboard navigation use a bounded line comparison. change_tests checks separate marks after 120 inserted or deleted lines. Repeated text and the comparison limit can still group distant changes. See pictures/review. |
 | WATCH-03 | works | Mark Seen clears the baseline and visible span. The writer proof checks the flag after the menu action for Cmd-Shift-M. |
 | WATCH-06 | partly | Follow Tail anchors a reader at the end after a reload. Scrolling up cancels it. The writer proof checks the final size and distance to the bottom. |
 | LOCK-01 | works | review refuses a dirty lock, saves and locks without reopening, accepts an external replacement, navigates both marks and blocks editor entry. |

@@ -217,7 +217,7 @@ done
   or another sort. Multi-block tables above 512 KiB or an estimated
   8,192 cells remain sliced. The estimate allows 33 rows per slice.
 * Open Quickly starts with tabs and recent files. Typing starts a folder
-  walk only for a directly opened document. It skips links, dot entries,
+  walk only for a directly opened document. It skips the home directory and its ancestors, the home Library, links, dot entries,
   node_modules and .app folders. It stops at depth six or 20,000 entries
   and shows up to 200 matches. No Git ignore rules or Spotlight results.
 * Native app.m has 711 lines, picker.inc has 88, and the shared Metal
