@@ -56,5 +56,5 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | LOCK-01 | partly | Lock for Review requires a saved file in Read. It blocks editor entry and accepts outside changes. Once a session has entered Edit, even a clean session must reopen to lock. |
 | OUT-11 | partly | File > Print and Cmd-P use the light PDF at full width. The proof inspects the shared pages without calling a printer. A person must try the print panel. |
 | OUT-12 | partly | The output proof exports through the palette and refuses an occupied name. read_pdf checks the link, bookmark and character bounds. paper.py compares tagged text and ordinary extraction separately. Five files differed in ordinary extraction. See pictures/print. |
-| OUT-01 | missing | No HTML export in menus. |
+| OUT-01 | works | The output proof chose HTML from the palette. html_export.py parsed the standalone light document, checked the local PNG and task states, rejected active markup and outside images, and preserved an occupied file. Formulas and diagrams use source text. |
 | QL-04 | missing | No Quick Look extension in the app build. |

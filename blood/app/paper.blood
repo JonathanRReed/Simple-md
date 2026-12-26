@@ -110,12 +110,13 @@ fn Pane.output(mut p: Pane, o: Office, paper: Paper, tag: i32) needs { Mac, page
     let path = ""
     if tag != PRINT {
         let buf = Vec.filled<u8>(4096,0)
-        let n = Mac.export_panel(o.guard,"Document.pdf",mut buf)
+        let n = Mac.export_panel(o.guard,if tag == HTML { "Document.html" } else { "Document.pdf" },mut buf)
         if n == 0 { return }
         path = std.text.from_utf8_lossy(buf.view_of()[0..n])
         if !allowed(o,path) { return p.tell("Choose a file in the editing folder.") }
     }
-    let bytes = make_pdf(paper.syntax(),paper.content(),folder_of(p.path))
+    let bytes = if tag == HTML { make_html(paper.syntax(),paper.content(),folder_of(p.path)) }
+        else { make_pdf(paper.syntax(),paper.content(),folder_of(p.path)) }
     if bytes.is_empty() { return p.tell("Could not prepare the document.") }
     if tag == PRINT {
         if Mac.print_pdf(bytes) == 0 { p.tell("Printing cancelled.") }
@@ -129,15 +130,17 @@ fn Pane.output(mut p: Pane, o: Office, paper: Paper, tag: i32) needs { Mac, page
 }
 
 /// Proof mode prints the reader's copy text for independent PDF readback.
-fn render_pdf(file: str, out: str) -> u8 needs { Mac, page.Shaper, store.Disk, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+fn render_output(file: str, out: str, html: bool) -> u8 needs { Mac, page.Shaper, store.Disk, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
     let bytes = std.sys.Fs.read(file)?
     let doc = text.Document.open(move bytes,text.Options {}) catch { _ => { std.sys.Stdio.eprintln("Could not open $file."); return 2 } }
     defer doc.close()
     let tree = markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.github())
     defer tree.close()
-    let p = page.paper(tree,doc.text(),folder_of(file),520.0,700.0)
-    std.sys.Stdio.write_out(p.plain(tree,doc.text(),0,p.index.bytes))?
-    let data = make_pdf(tree,doc.text(),folder_of(file))
+    let data = if html { make_html(tree,doc.text(),folder_of(file)) } else {
+        let p = page.paper(tree,doc.text(),folder_of(file),520.0,700.0)
+        std.sys.Stdio.write_out(p.plain(tree,doc.text(),0,p.index.bytes))?
+        make_pdf(tree,doc.text(),folder_of(file))
+    }
     if data.is_empty() { return 3 }
     store.create_bytes(out,data) catch { e => { std.sys.Stdio.eprintln(session.reason(e)); return 4 } }
     0

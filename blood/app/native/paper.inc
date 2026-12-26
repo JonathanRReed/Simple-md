@@ -235,3 +235,22 @@ uint32_t sm_print(const uint8_t *data, size_t n) {
         return [job runOperation];
     }
 }
+
+// Return only freshly rasterized pixels, never authored SVG or other markup.
+static NSData *encodedPNG;
+uint64_t sm_encode_picture(const uint8_t *path, size_t n, float w, float h) {
+    @autoreleasepool {
+        CGImageRef image = raster(path,n,w,h);
+        if (!image) return 0;
+        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
+        CGImageRelease(image);
+        NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        encodedPNG = [png base64EncodedDataWithOptions:0];
+        return encodedPNG.length;
+    }
+}
+
+void sm_png_bytes(uint8_t *out, size_t cap) {
+    if (cap == encodedPNG.length) memcpy(out,encodedPNG.bytes,cap);
+    encodedPNG = nil;
+}

@@ -41,7 +41,7 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
     for e in menu_book(editable).entries {
         let t = e.tag
         if (t == MARK_SEEN && !state.changed) || (t == PIN && !state.saved) { continue }
-        if !state.reader && (t == PRINT || t == PDF) { continue }
+        if !state.reader && (t == PRINT || t == PDF || t == HTML) { continue }
         if !state.watch && (t == FOLLOW || t == LOCK) { continue }
         if state.locked && t >= EDIT { continue }
         if t == REOPEN_TAB && !state.closed { continue }

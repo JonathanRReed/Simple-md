@@ -15,6 +15,12 @@ choices Export as PDF…
 panel $tmp/trail.pdf
 key 13 0
 state
+cmd P
+type Export as HTML
+choices Export as HTML…
+panel $tmp/trail.html
+key 13 0
+state
 approved-panel $tmp/taken.pdf
 menu 46
 state
@@ -24,6 +30,7 @@ STEPS
 perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps" >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit 1; }
 cat "$tmp/log"
 test "$(cat "$tmp/taken.pdf")" = original
+grep -q 'Notes from the west trail' "$tmp/trail.html"
 grep -q 'File already exists' "$tmp/log"
 build/read_pdf "$tmp/trail.pdf" "Notes from the west trail" >"$tmp/read"
 grep -q "We followed the old fence" "$tmp/read"

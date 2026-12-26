@@ -187,6 +187,11 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { place += em * 1.5 } else if is_alert(f) { place += em + 3.0 } else if f.kind == markdown.QUOTE { place += em + 2.0 }
         if i >= numbered && (f.kind == markdown.ITEM || f.kind == markdown.FOOTNOTE) {
             let list = if i > 0 { me.frames[i - 1] } else { f }
+            if room.printing {
+                out.list_mark = if f.kind == markdown.ITEM && f.value > 0 { if f.value == 2 { "☑ " } else { "☐ " } }
+                    else if f.kind == markdown.FOOTNOTE || list.value & 2 == 2 { "${f.number}. " }
+                    else { "• " }
+            }
             draw_marker(mut out, f, list, std.num.min(place, most_left), base, style, t)
         }
         if f.kind == markdown.FOOTNOTE && i >= kept && !continues { way_back(mut out, facts, f.number, x, width, style, t) }

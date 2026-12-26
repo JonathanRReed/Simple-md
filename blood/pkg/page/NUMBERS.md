@@ -143,4 +143,4 @@ shows the repeated table header and wrapped code. Print uses that PDF.
 The proof never opens a print dialog. A person needs to check Cmd-P,
 paper choice and physical margins. Long exports block the main thread.
 Diagrams print as source. The native code has 658 lines in app.m and
-237 in paper.inc. The PDF reader is a separate test program.
+256 in paper.inc. The PDF reader is a separate test program.

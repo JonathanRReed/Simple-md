@@ -34,9 +34,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 return result ?? 1
             }
         }
-        if first == "--headless-render" && args.len() >= 4 && args[3] == "--pdf" {
+        if first == "--headless-render" && args.len() >= 4 && (args[3] == "--pdf" || args[3] == "--html") {
             provide { Mac, store.Native, store.Mac } {
-                return render_pdf(args[1],args[2])?
+                return render_output(args[1],args[2],args[3] == "--html")?
             }
         }
         if first == "--headless-render" {

@@ -116,6 +116,7 @@ pub struct Laid {
     pub shown: Shown
     pub rows: Vec<Row>
     pub table_rows: Vec<Band> = []
+    pub list_mark: str = ""
     pub labels: Vec<Label>
     pub marks: Vec<Mark>
     pub icons: Vec<Icon>

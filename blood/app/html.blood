@@ -1,0 +1,108 @@
+/// Export only the reader's parsed text, styles and allowed links. Source
+/// tags and attributes never go into the output.
+namespace app
+
+priv fn escaped(s: str) -> str {
+    s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;")
+}
+
+priv fn image_html(l: page.Laid, at: u32, alt: str) -> str needs { Mac } {
+    let label = escaped(alt)
+    for pic in l.pics {
+        if pic.at != at { continue }
+        let n = Mac.encode_picture(pic.path,pic.w,pic.h)
+        if n == 0 { break }
+        let data = Vec.filled<u8>(n,0)
+        Mac.png_bytes(mut data)
+        return "<img alt=\"$label\" src=\"data:image/png;base64,${std.text.from_utf8_lossy(data)}\">"
+    }
+    label
+}
+
+priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32) needs { Mac } {
+    let s: view page.Shown = l.shown
+    let at = from
+    let i: u64 = 0
+    while at < to {
+        if out.len() > 134217728 { return }
+        while i < s.items.len() && s.items[i].at < at { i += 1 }
+        if i < s.items.len() && s.items[i].at == at {
+            match s.items[i].thing.clone() {
+                .Picture { alt, .. } => out.push(image_html(l,at,alt))
+                .Formula { source, .. } => out.push("<code>${escaped(source)}</code>")
+                .Check { done } => out.push(if done { "☑ " } else { "☐ " })
+            }
+            at += 3
+            continue
+        }
+        let look = s.look_at(at)
+        let end = std.num.min(to,look.to)
+        if i < s.items.len() { end = std.num.min(end,s.items[i].at) }
+        if end <= at { end = to }
+        let words = escaped(std.text.from_utf8_lossy(s.text.view_of()[at.to_u64()..end.to_u64()]))
+        if look.bits & page.CODE != 0 { words = "<code>$words</code>" }
+        if look.bits & page.BOLD != 0 { words = "<strong>$words</strong>" }
+        if look.bits & page.ITALIC != 0 { words = "<em>$words</em>" }
+        if look.bits & page.STRIKE != 0 { words = "<s>$words</s>" }
+        if look.link > 0 && look.link.to_u64() <= s.links.len() {
+            let url = s.links[look.link.to_u64()-1].url.clone()
+            if external_link(url) { words = "<a rel=\"noreferrer\" href=\"${escaped(url)}\">$words</a>" }
+        }
+        out.push(words)
+        at = end
+    }
+}
+
+priv fn table_html(mut out: str, l: page.Laid, cells: [page.Cell], columns: u32, first: bool, last: bool) needs { Mac } {
+    if columns == 0 { return }
+    if first { out.push("<table>") }
+    for i in 0..cells.len() {
+        let c = cells[i]
+        if i % columns.to_u64() == 0 { out.push("<tr>") }
+        let tag = if c.head { "th" } else { "td" }
+        out.push("<$tag>")
+        inline_html(mut out,l,c.from,c.to)
+        out.push("</$tag>")
+        if (i+1) % columns.to_u64() == 0 { out.push("</tr>") }
+    }
+    if last { out.push("</table>") }
+}
+
+fn make_html(tree: markdown.Tree, now: text.Content, folder: str) -> Vec<u8> needs { Mac, page.Shaper } {
+    let p = page.paper(tree,now,folder,735.0,900.0)
+    let title = page.Summary.new()
+    while !title.done { title.step(tree,now) }
+    let name = escaped(title.title_of(""))
+    let out = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>$name</title>"
+    out.push("<style>body{color-scheme:light;background:white;color:#242426;font:19px/1.68 Charter,Georgia,serif;max-width:58ch;margin:2em auto;padding:0 24px;overflow-wrap:anywhere}h1,h2,h3,h4,h5,h6{line-height:1.25}a{color:#315cc5}pre,code{background:#f2f2f4;font:14px/1.55 monospace}pre{padding:1em;white-space:pre-wrap}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dedee2;text-align:left;padding:.4em}th{border-color:#65656b}</style></head><body><article>")
+    while p.next_block(tree,now) is .Some(l) {
+        defer l.drop()
+        for piece in l.shown.pieces {
+            match piece.part {
+                .Heading { level } => {
+                    let anchor = escaped(markdown.anchor_of(l.shown.plain(piece.from,piece.to)))
+                    out.push("<h$level id=\"$anchor\">")
+                    inline_html(mut out,l,piece.from,piece.to)
+                    out.push("</h$level>")
+                }
+                .Code { first, last, .. } => {
+                    if first { out.push("<pre><code>") }
+                    out.push(escaped(l.shown.plain(piece.from,piece.to)))
+                    if last { out.push("</code></pre>") }
+                }
+                .Diagram { .. } => out.push("<pre>${escaped(l.shown.plain(piece.from,piece.to))}</pre>")
+                .Table { columns, cells, first, last } => table_html(mut out,l,cells,columns,first,last)
+                .Rule => out.push("<hr>")
+                _ => {
+                    out.push("<p>")
+                    if piece.from == 0 { out.push(l.list_mark) }
+                    inline_html(mut out,l,piece.from,piece.to)
+                    out.push("</p>")
+                }
+            }
+            if out.len() > 134217728 { return [] }
+        }
+    }
+    out.push("</article></body></html>")
+    std.bytes.of_str(out)
+}
