@@ -14,8 +14,8 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Bytes kept on open and save | old byte fixtures, corpus, random files | 100%, no exceptions | 120 of 120 real files through the app (CRLF, BOM, tags and rights too), 51 of 51 fixtures and corpus files |
 | Random edits, undo all, redo all | property test against a plain string | 0 differences in 10,000,000 edits | 0 in 1,116,000 (`pkg/text`) |
 | Kill during save | crash at every step of a save | old or new file, never a mix, 100% | every step on a simulated disk, plus 10,240 real kills around saves: never a mix |
-| Typing lost after a kill or power cut | kill at 10,000 random moments | nothing; at most 10 ms of typing | mixed work in three documents, 4,000 kills on four seeds: all 72,462 acknowledged states came back. Written after 0.06 ms, fully flushed after 5.1 ms (p95). A real power cut can't be tested |
-| Two writers, conflict and merge | `verify` model plus old cases | no reachable loss | in 800,000 mixed steps on sixteen seeds: no reachable loss. No `verify` model |
+| Typing lost after a kill or power cut | kill at 10,000 random moments | nothing; at most 10 ms of typing | mixed work in three documents, 5,000 kills on five seeds: all 90,677 acknowledged states came back. Written after 0.06 ms, fully flushed after 5.1 ms (p95). A real power cut can't be tested |
+| Two writers, conflict and merge | `verify` model plus old cases | no reachable loss | in 1,000,000 mixed steps on twenty seeds: no reachable loss. No `verify` model |
 | Text input: emoji, dead keys, CJK, dictation | in process, then by hand | every case exact | 200,000 random input-method steps on two seeds, 0 differences; 5 MB in one commit. In process only: a real keyboard, dictation and candidate windows still need a person |
 | **Fast** | | | |
 | Key to screen | the system's shown-at time, then a 240 fps video | median under 10 ms | 21.5 ms, the same as a bare window. Display sync off with 2 drawables reports 4 to 5 ms: **unproven until filmed** |
@@ -26,7 +26,7 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Scroll, 5 MB file, p95 frame | Read and Source | under 4 ms | Read, real window at 120 Hz: 4.7 to 6.1 ms until the GPU is done, 0 of 360 frames late. Source 1.7 ms offscreen (prototype) |
 | Markdown, full parse of 5 MB | prose, tables, READMEs; 100 runs | under 5 ms | **1.5 to 2.7 ms** on all cores, p95 at most 4.1 (`pkg/markdown`); GitHub's `cmark-gfm` 38 to 204 ms on the same files |
 | Markdown after one typed character, 5 MB | 11 kinds of place | p95 under 0.05 ms in ordinary blocks | 0.004 to 0.027 ms; 0.19 in a label used 1,000 times; **missed:** 3.8 in one 5 MB line, 7.1 when a fence opens before everything |
-| Cold start to readable text | 20 starts | under 120 ms (old gate 800) | **missed narrowly:** 127 ms (was 175); a bare window alone takes 95 |
+| Cold start to readable text | 20 starts | under 120 ms (old gate 800) | **missed narrowly:** 127 to 133 ms (was 175); a bare window alone takes 95 |
 | Warm open to readable text | 20 opens | under 16 ms (old gate 150) | **5 to 8 ms** for 5 MB and 50 MB (3 runs each) |
 | First screen of a 20 MB file | 20 opens | under 16 ms, app running (old gate 200) | **5 to 8 ms** for 50 MB |
 | Switch to an open tab, 100,000 characters | 20 switches | under 8 ms (old gate 50) | not built |
@@ -43,7 +43,7 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | **For everyone** | | | |
 | VoiceOver: read, move, edit, hear changes | checklist, by hand | every step | text area answers correctly in process; not heard by a person yet |
 | Everything by keyboard | walk every command | 100% | not built |
-| Contrast and larger text | every theme | WCAG AA in all themes | not measured |
+| Contrast and larger text | every theme | WCAG AA in all themes | **met** in all eight: lowest 4.51 (AA asks for 4.5) |
 | **Complete** | | | |
 | Feature checks that work | `FEATURES.md` | 1,813 of 1,813 | 0 |
 
