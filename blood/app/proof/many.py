@@ -27,6 +27,8 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
             steps.append("say")
             if "measure" in sys.argv:
                 steps.append("measure documents")
+    if "measure" in sys.argv:
+        steps.extend(["measure idle", "measure documents"])
     print("load",os.getloadavg(), flush=True)
     output = run(steps + ["menu 7","quit?"])
     print(output,flush=True)

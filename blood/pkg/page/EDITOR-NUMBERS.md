@@ -1,44 +1,51 @@
-# Guarded editor measurements
+# Editor measurements
 
-The final timing run used 05da307 on an Apple M4 Pro. These are headless release builds with CoreText and offscreen Metal. No result measures hardware input, the foreground compositor or display scanout.
+The final timing run used 35e8408 on an Apple M4 Pro. The tests use generated files in the project and headless release builds with CoreText and offscreen Metal. No result measures hardware input, the foreground compositor or display scanout.
 
-From `blood/`, set `TMPDIR="$PWD/build/tmp/"` after creating the directory. Run `~/.local/bin/mac-slot run --project Simple-md-Blood --gb 4 --limit 150 -- python3 app/proof/editor_measure.py`. The script instruments an isolated copy. It uses paragraphs of 998 ASCII bytes and two line breaks. Load was 5.41, 4.31, 3.69 before the 5 MB file and 5.58, 4.38, 3.72 before 50 MB.
+From `blood/`, run `mkdir -p build/tmp` and `export TMPDIR="$PWD/build/tmp/"`. Use `~/.local/bin/mac-slot run --project Simple-md-Blood --gb 5 --limit 295 -- python3 -B app/proof/editor_measure.py`. The driver builds in the same locked `build/instrument` folder on every invocation. The input repeats 998 ASCII bytes and two line breaks. Load was 3.56, 3.38, 3.43 for 5 MB and 4.09, 3.50, 3.47 for 50 MB.
 
 ## Source input
 
-Each cell gives p95 milliseconds for 100 consecutive single-letter insertions. The timer includes the Mac client's paste entry, the app round, input, Markdown, layout, frame submission and the offscreen fence. The aged cases first applied 100,000 scattered insertions through the session and page, then refreshed the client mirror once. They did not draw 100,000 frames.
+Each cell gives p95 milliseconds for 100 consecutive single-letter insertions. The timer starts before the Mac client's paste entry and ends after the offscreen fence. Work includes input, Markdown, layout and presentation, with only the explicit Metal completion wait subtracted from each individual sample. Finished includes that wait. The driver calculates the two percentiles separately. The aged cases first applied 100,000 scattered insertions to the session and page, then refreshed the client mirror once. They did not draw 100,000 frames.
 
-| File | Start | Middle | End |
-|---|---:|---:|---:|
-| 5 MB fresh | 2.611 | 2.087 | 1.478 |
-| 5 MB aged | 2.489 | 1.511 | 1.505 |
-| 50 MB fresh | 3.455 | 1.670 | 0.888 |
-| 50 MB aged | 3.750 | 2.607 | 1.522 |
+| File | Work start | Middle | End | Finished start | Middle | End |
+|---|---:|---:|---:|---:|---:|---:|
+| 5 MB fresh | 0.420 | 0.238 | 0.070 | 2.111 | 1.908 | 1.445 |
+| 5 MB aged | 0.410 | 0.341 | 0.099 | 1.172 | 1.051 | 0.542 |
+| 50 MB fresh | 0.399 | 0.250 | 0.089 | 2.098 | 1.904 | 1.488 |
+| 50 MB aged | 0.470 | 0.357 | 0.134 | 2.201 | 2.021 | 1.563 |
 
-Six of twelve cases missed 2 ms. The initial run before 7c1e0b8 and ff755b7 took 5.497 ms at the start of 50 MB and 6.392 ms in the aged middle. Its 50 MB load was 3.52, 2.99, 3.05. The Markdown lookup copied references to every segment. Source reshaped unchanged paragraphs, repopulated every accessible row and laid out hidden reader text. We removed that work and kept the UTF-16 mirror across mode switches. In the final run the mirror alone still took 0.911 ms p95 at the aged start and 0.002 ms at the end. These runs had different load and do not isolate the savings from each change.
+All 12 work cases met 2 ms. Four finished cases exceeded 2 ms. In the first profile on ff62847, inserting at the start of 50 MB cost 1.160 ms in the UTF-16 mirror, 0.516 ms in caret geometry and 2.084 ms in presentation at p95. The finished p95 was 3.861 ms. Load was 3.02, 3.12, 3.39. The mirror now keeps a gap at the insertion point. Uniform printable ASCII rows reuse the measured advance when the full line extent agrees. In the final run the same mirror and geometry measurements were 0.004 and 0.237 ms. The GPU wait alone took 1.691 ms. These are separate distributions under different loads.
 
-- Read and Source alternated 20 times per file. Switching took 1.665 ms p95 at 5 MB and 1.673 ms at 50 MB. Both met 8 ms. Live switching needs a separate measurement.
-- A single 1 MB paste into each aged file took 5.622 and 6.325 ms to the fence.
-- One literal replacement of 50,000 matches in 950,000 bytes took 42.017 ms for planning and applying the session edit. This excludes the client mirror and the frame.
-- After opening 5 MB and exercising the modes, physical footprint fell from 276.77 to 195.83 MiB across one 4.466 s idle interval. Graphics accounted for 134.55 MiB at the end. The process used 12.10 ms CPU, about 0.27% of one core. This includes the caret and event loop.
-- The separate session test compared 50 MB against an outside version ten times. The final queued test run started at load 4.23, 3.78, 3.46. Scheduling took at most 6.667 microseconds. The 1,000 insertions took 9.333 microseconds p95 before layout. Each stale result caused a worker retry.
+- Read and Source alternated 20 times per file. Switching took 1.465 ms p95 for 5 MB and 1.720 ms for 50 MB. Both met 8 ms.
+- A single 1 MB paste at the start of each aged file took 4.196 and 6.452 ms through completion.
+- One literal replacement of 50,000 matches in 950,000 bytes took 7.369 ms for planning and applying the session edit. The first profile took 43.360 ms. Dense matches now use one bounded replacement while preserving separators. This excludes the client mirror, frame and regex search.
+- With 5 MB open the process used 200.45 MiB after 4.52 seconds, then 86.16 MiB after another 6.01 seconds. Graphics accounted for 20.31 MiB at the end. CPU time rose by 11.797 ms in the first interval and 1.756 ms in the second, about 0.26% and 0.029% of one core. Blinking stops after about five seconds. This is one process sample.
+- Add `many` to the command above. One run at load 3.16, 3.30, 3.40 used 12 threads with one note and 12 with 20. The generated notes began with a single numbered line. Immediately after editing, physical footprint grew from 233.41 to 697.53 MiB. The graphics portion grew from 218.84 to 586.80 MiB. These are 20 headless window renderers. A second run after b6df28f at load 3.72, 4.20, 3.92 repeated the 12-thread measurements. After 10.17 seconds at rest, 20 windows used 499.58 MiB with 388.48 MiB in graphics and 13 process threads. The graphics cost is still high.
 
 ## Live Preview
 
-Use the timing command with `calm` after the script name. One run at load 3.44, 3.52, 3.35 used the change in d2eec04. It compared the reader's painted text baselines with Live Preview at each source stop. It excluded replaced rows, checked that other text runs remained present, and scrolled to the caret before comparing. It recorded no missing focus and no vertical movement of an unaffected baseline.
+Add `calm` to the timing command. The final run on the change in b6df28f at load 3.66, 4.33, 3.95 compared reader baselines with Live Preview at each valid source stop. It excludes replaced rows, checks that the other text runs remain present, and scrolls to the caret before comparing. It recorded no missing focus.
 
 | Proof document | Stops | Above, pt | Below, pt |
 |---|---:|---:|---:|
 | live.md | 467 | 0 | 0 |
 | first.md | 10,284 | 0 | 0 |
 | second.md | 2,007 | 0 | 0 |
+| complex.md | 628 | 0 | 0 |
 
-There were no moved lines below to list. The check does not measure movement inside a replaced row, the horizontal shift of a long target, changes to document text, or the bounds of non-text drawings.
+There were no moved lines below to list. This check does not measure movement inside a replaced row, horizontal panning through a long URL, changes while typing, or the bounds of non-text drawings.
 
-Run `python3 app/proof/live.py BINARY --reference` through mac-slot. The seven PNGs in `pictures/live/` use `--headless-render --caret BYTE`. I checked them, fixed a wrapped link collision, heading caret and duplicate list marker, then checked them again. The comparison shows the shared 0.5.0 Read renderer on the left and Blood Live Preview on the right. The old renderer has no active editor in this driver.
+Use `python3 -B app/proof/live.py BINARY --reference` through mac-slot. The PNGs in `pictures/live/` use `--headless-render --caret BYTE`. I reviewed the original seven, then the long target, nested quote, wrapped table, HTML and footnote pictures. The second pass fixed a return arrow collision and used both lines of a wrapped row. The comparison has the shared 0.5.0 Read renderer on the left and Blood Live Preview on the right. The old driver cannot display an editor caret. Use `--headless-render app/proof/live.md OUT --side --width 1160 --height 810` for the split picture.
 
-## Recovery and random checks
+## Mixed sessions and recovery
 
-- `python3 app/proof/kills.py BINARY` at 5d8e26d, load 2.43, 3.35, 3.73. Each process had a simulated full disk at a random journal append and its first retry. All 17,204 acknowledged edits came back across 1,000 kills. Only the failure injection used a simulated write. The checkpoint, saves and recovery used real files.
-- `python3 app/proof/loop_kills.py BINARY` at 2ee1d62, load 3.63, 3.37, 3.21. The headless window entered Source and typed alternating ASCII and CJK through the Mac client and the app loop. All 11,163 acknowledged edits came back across 1,000 kills. The supervisor killed after a random acknowledgement and delay. Both scripts require mac-slot. Neither proves pending edits survive or simulates power loss.
-- `python3 app/proof/editor_measure.py 50000` through mac-slot with 3 GB and 315 seconds. Seeds 17, 51, 227 and 1229 ran once each at loads of 4.52, 3.80, 3.34 and 3.19 on the one-minute measure. All 200,000 steps passed after the indentation fix in d2eec04. The test compares the text, fresh Markdown tokens, the client mirror, source row visibility and live focus. Each seed undid to empty. This instrumented build preceded the fenced code color and paste changes. The loop mixes short insertions and replacements, heading commands, history and mode changes. The separate session test compares reader rows against a fresh layout with the Even shaper. Neither run covers the complete requested mixture of saves, outside races, composition, scrolling and layout.
+Use `mixed 50000` after the measurement script. It launches four isolated processes in parallel with seeds 17, 51, 227 and 1229. Each owns three files. Each step compares the affected document with a plain model, including client text, fresh Markdown tokens, source wrap geometry, selection and caret visibility. In Live it also compares a fresh reader layout and focus. The panes switch by document ID. Native tab activation is a separate window check. Every final file must match the model byte for byte.
+
+At 35e8408 one run took 70.09 seconds excluding compilation, starting load 4.22, 3.55, 3.49. All 200,000 steps passed, including 12,462 marked commits, 324 outside updates and 168 close and reopen cycles. Each process injected full-disk errors on log writes five and six and file writes one and two. The app used real files for the other operations. The injected errors do not model an actual stalled volume. The timed run includes ordinary input, paste, heading commands, undo, redo, scrolling, mode changes and saves. Its randomized documents are deliberately short.
+
+Use `kills 1000` for the interruption run. The supervisor chooses a random acknowledgement and delay, kills the headless process and starts the same executable to recover. It checks each document against its last acknowledged state or the one later edit proposed before the kill. A closed and retired log falls back to the saved file. Counts are acknowledgements of document state, including steps without a text change. These results do not prove recovery of input still in memory or survival of a power loss.
+
+The final interruption run on 35e8408 completed all 1,000 kills in 154.85 seconds at starting load 6.07, 4.09, 3.69. It observed 18,379 acknowledged states. The combined queue job ran the mixed and kill scripts in sequence with 5 GB and a 325 second limit. Both built in the fixed folder. The earlier guard decision used the same two tests on dc313bb with 200,000 steps in 69.99 seconds and 1,000 kills in 154.91 seconds. The later run includes the new Mac mirror, search, image, side view and performance code. The random selection of operations does not exercise every menu command.
+
+The Mac input spike, `bash spikes/input/run.sh prove` under mac-slot with 3 GB, passed 100,000 UTF-16 operations, composition, accessibility queries and volume checks. A separate native buffer test compared 100,000 UTF-16 edits with NSMutableString. It includes insertions larger than the free space in the gap. The spike and the window test do not establish hardware dictation, accent popovers, a real third-party input method or spoken VoiceOver output.

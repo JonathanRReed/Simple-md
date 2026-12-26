@@ -59,13 +59,13 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 - The app registers for Markdown with rank `None`, so it never becomes the default.
 - Mac code: `app/native/app.m` 496 lines, `app/native/chart.m` 90 lines, test only `app/native/measure.inc` 20 lines, `pkg/mactext/native` 687 lines.
 
-## Guarded editor on t3/blood-the-editor
+## Editor on t3/blood-the-editor
 
-Code through 05da307. EDITOR.md covers all 42 core IDs. EDITOR-NUMBERS.md gives the exact measurement commands, timings, kill counts and limits. The app remains a reader unless the environment names a test folder. No signing or installation is needed.
+Normal launches no longer need SIMPLEMD_BLOOD_EDIT_ONLY. The app opens in Read. Open a file directly, use Cmd-E to edit, or double-click editable text. A file reached by following Markdown stays read-only until the user explicitly opens it. Partial loads, damaged UTF-8, multiple hard links and unwritable files stay read-only. An untitled or recovered draft needs its own destination. The folder limit remains available. Drives without a test folder retain reader behavior.
 
-### Try it on generated files
+### Build and try on copies
 
-From `blood/`, run these commands to make an unsigned local binary. The compiler supplies the executable's usual link signature. Keep all generated input in the project.
+Use this setup from `blood/`. The settings, copies and recovery logs stay under the project.
 
 ```sh
 mkdir -p build/tmp
@@ -74,37 +74,36 @@ app/alone light build app.main --release -o simplemd-blood
 cache="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}/cache/alone"
 binary="$cache/$(printf %s "$PWD/app" | shasum | cut -c1-12)/simplemd-blood"
 case_dir=$(mktemp -d "$PWD/build/try.XXXXXX")
-cp app/proof/live.md "$case_dir/note.md"
+cp app/proof/complex.md "$case_dir/note.md"
 SIMPLEMD_BLOOD_HOME="$case_dir/settings" SIMPLEMD_BLOOD_EDIT_ONLY="$case_dir" "$binary" "$case_dir/note.md"
 ```
 
-Cmd-E switches between reading and editing. Cmd-Option-3 selects Source. Cmd-Option-1 selects Live Preview. Cmd-S saves and Cmd-Shift-S creates a file with an unused name. The File menu offers disk and draft choices on conflict. A document must have finished loading. A window refuses a file or resolved target outside the guard and refuses hard links.
+Cmd-Option-1 selects Live Preview, Cmd-Option-2 selects Side by Side and Cmd-Option-3 selects Source. Cmd-Option-F opens the editor search bar. Compare Versions in File shows both versions of a conflict. The editor settings remember line numbers and wrapping.
 
-The latest queued run built the app and ran 24 named native tests. The reader drive matched all 13 lines. The large-file, inactive reader and editor window proofs passed. No general clipboard, permission prompts or screen capture were used. Test input included real NSEvents and direct calls to the AppKit text client for marked text. The test checked the accessible value, undo, redo, formatting, mode switches, saving, a relative PNG reference, untitled recovery and a symlink leaving the guard. The checks used these commands through the queue, with `binary` and `TMPDIR` as above.
+### Checks
+
+Use the Mac queue for the following commands. See EDITOR-NUMBERS.md for reproducing timing, 20 documents, mixed operations, kills and the caret walk. EDITOR.md accounts for all 42 Editor IDs.
 
 ```sh
-(cd pkg/session && ./alone test --engine native --release -k "page.Source" -k "page.Live" -k "session." -k "store.recovery replays" -k "store.a BOM change" -k "text.file BOM" -k "markdown.local open")
+(cd pkg/session && ./alone test --engine native --release -k "session." -k "page.Source" -k "page.Live" -k "page.double click" -k "page.after random edits" -k "store.relocation" -k "store.image import" -k "store.recovery replays" -k "store.a BOM" -k "text.file BOM" -k "markdown.local open")
 app/proof/run "$binary" "$PWD/build/tmp"
 app/proof/large "$binary"
 app/proof/window "$binary" "$PWD/build/tmp"
 app/proof/editor "$binary"
+app/proof/actions "$binary"
+python3 -B app/proof/many.py "$binary"
+python3 -B app/proof/open_policy.py
 ```
 
-The production app, text, store, Markdown, session and page passed check and lint. Use `app/alone check app` and `app/alone lint app`. Use `./alone check NAME` and `./alone lint NAME` in `pkg/session` for the others. Mac code in this pass added 111 net lines to `app/native/app.m`, now 607, and nine lines to `pkg/ui/mac/editor.inc`, now 115.
+The normal policy proof substitutes an inactive window and scripted input in an isolated build. It keeps the regular file opening and authorization checks and uses no folder override. The window proofs use a private board, supplied panel results and real NSEvents. They compare the accessible value and files. No signing, installation, screen capture, disk images or permission requests.
 
-### How the editor fits together
+The final run on b6df28f passed 38 selected tests, all three reader proofs, the editor window, actions, 20-file, open policy and caret checks. The 200,000-step and 1,000-kill reruns used 35e8408. The only later app change cleared stale messages on explicit Open. The app and the five portable packages passed check and lint. Run `app/alone check app` and `app/alone lint app`. From `pkg/session` use `./alone check NAME` and `./alone lint NAME` for text, store, markdown, page and session. The standalone C host table and Objective-C editor buffer tests also passed. The Mac additions include 124 lines in native/find.inc, 58 in native/review.inc, 58 in the UI editor buffer and four net lines in the UI client bridge. Native app.m has 607 lines. The test buffer has 28 lines and measure.inc has 29. The UI host table now grows within its 65,535 handle limit.
 
-- `Paper` owns the active session outside the Desk box. The old reader document and tree become empty when editing starts. `content()` and `syntax()` borrow the active document and tree. The Mac text mirror stays allocated but stops receiving input while reading.
-- `Session.apply` is the edit path. A worker receives the save snapshot and file baseline by move. Another worker appends journal records in order. A poisoned journal retries with a new checkpoint after 100 ms, then 200 ms and so on up to 30 seconds. A resumed draft retains its old log until the replacement checkpoint is durable.
-- `check_disk` sends the comparison to the file worker. `outside` retries a stale result. The UI only applies a current revision. The store records a BOM change as metadata in the same undo step. Older readers of the journal format cannot replay such records.
-- `Page.edited_in_source` updates the index without shaping the hidden reader. Source caches visible paragraphs and caret stops. Live Preview keeps the reader layout and reshapes the affected row or rows when the caret touches a marker. The rendered reader remains the reference for surrounding geometry.
+### Code and limits
 
-### What still blocks ordinary editing
-
-Keep SIMPLEMD_BLOOD_EDIT_ONLY. The mixed random test does not yet include input method composition, scrolling, file saves and competing writers in one run. The kill and random proofs used different instrumented revisions. Run the complete matrix against one final candidate before reconsidering the guard.
-
-1. The app creates one pair of session workers per process. A second window can read but cannot edit. Relaunch to edit another file. Startup resumes only one draft. An interruption during log replacement can leave two copies. Empty untitled logs and closing after a failed cleanup need attention.
-2. Opening an editor still rereads and checkpoints a complete file before accepting input. A slow final flush can delay closing. Recovery and save failures need more choices. A changed volume, moved file and deleted file need distinct actions. There is no Duplicate or Move command.
-3. Input needs real keyboard and VoiceOver trials. Check Japanese reconversion, accents, dictation, bidirectional selection, dragging text, visual up and down at viewport boundaries, and large marked replacements. Live Preview currently falls back to Source during composition and only publishes the active caret bounds. Source rebuilds provisional text for the whole document.
-4. Check long URLs, nested styles, HTML, formulae and drawings at narrow widths. A marker can overlap other content, and the live hit map on a second wrapped row can differ from the painted text. Diagrams and pictures need more work. The calm walk only proves unaffected text baselines in three files.
-5. Six key timing cases missed 2 ms. Profile the current paragraph, mirror and presentation separately. Replace All timing still excludes updating the Mac client and frame. See EDITOR.md for missing command cases. Spelling and side by side remain open. Folding, Vim and link checking are outside the task.
+- Each Paper owns its session, channels and journal. Two journal workers and two file workers serve all windows. Replies carry a unique document key. Only one batch at a time can hold a document's log. Failed journal writes start a fresh checkpoint after increasing delays. Close waits for the current revision. An ordinary save failure keeps that window open. Others can finish closing.
+- After a slow save, Save As can run on the other file worker. A successful alternate advances the ticket so the late original cannot replace it. The test holds a receipt, without hanging a physical volume. Two indefinitely stalled workers can still exhaust the pool and an unreturning system call can delay process shutdown.
+- Opening the editor rereads the file and makes a synchronous checkpoint. Close can reread the log and file. A crash during log replacement can leave two copies. Very large marked input still builds a provisional document. The image import uses a sibling file and can pause on slow storage.
+- A user should try long typing sessions, right-to-left selection, Japanese reconversion, dictation, accents, drag behavior, real save panels, the conflict sheet, system spelling, narrow splits and VoiceOver. Source exposes visible rows. Live Preview publishes only the active caret bounds and uses Source during composition.
+- The measured work before and during submission met the typing target after subtracting only the explicit offscreen GPU wait. Four finished frame cases still exceeded 2 ms. The 20-window graphics footprint is high. Next profile Metal target retention and glyph drawing. Replace All timing excludes the preview scan and display.
+- The reader still searches literally. Editor regex replacement is literal text, skips zero-length matches, and declines overlong searches. See EDITOR.md for the other partial cases. Folding, Vim and link checking remain outside this task.
