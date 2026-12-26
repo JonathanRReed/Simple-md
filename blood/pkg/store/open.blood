@@ -46,6 +46,7 @@ pub shareable service Disk {
     fn track(file: File) -> i32 fails { Problem }
     fn locate(fd: i32) -> str fails { Problem }
     fn secure(dir: str) fails { Problem }
+    fn verify_name(fd: i32, path: str) fails { Problem }
     fn claim(path: str) -> i32 fails { Problem }
     fn nonce() -> u64
     fn create(path: str) -> i32 fails { Problem }

@@ -3,6 +3,7 @@ namespace store
 pub shareable extern service Native {
     fn locate(fd: i32, mut target: [u8]) -> i32 = "smd_locate"
     fn secure(dir: [u8]) -> i32 = "smd_private"
+    fn verify_name(fd: i32, path: [u8]) -> i32 = "smd_verify_name"
     fn claim(path: [u8]) -> i32 = "smd_claim"
     fn nonce() -> u64 = "smd_nonce"
     fn create(path: [u8]) -> i32 = "smd_create"
@@ -48,6 +49,9 @@ pub layer Mac: Disk needs { Native } {
         std.text.from_utf8_slice(target[0..n]) catch { _ => fail .InvalidPath }
     }
     fn secure(dir: str) fails { Problem } { let _ = checked(Native.secure(std.bytes.of_str(dir)))? }
+    fn verify_name(fd: i32, path: str) fails { Problem } {
+        let _ = checked(Native.verify_name(fd, std.bytes.of_str(path)))?
+    }
     fn claim(path: str) -> i32 fails { Problem } { checked(Native.claim(std.bytes.of_str(path)))? }
     fn nonce() -> u64 { Native.nonce() }
     fn create(path: str) -> i32 fails { Problem } { checked(Native.create(std.bytes.of_str(path)))? }

@@ -167,3 +167,11 @@ int smd_locate(int fd, char *out, size_t cap) {
     if (!st.st_nlink) return -1;
     return fcntl(fd,F_GETPATH,out) ? error() : 0;
 }
+
+int smd_verify_name(int fd, const char *s, size_t n) {
+    char p[PATH_MAX];
+    struct stat held, named;
+    if (!path(p,s,n)) return -8;
+    if (fstat(fd,&held) || lstat(p,&named)) return error();
+    return held.st_nlink == 1 && held.st_dev == named.st_dev && held.st_ino == named.st_ino ? 0 : -6;
+}

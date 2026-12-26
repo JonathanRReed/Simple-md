@@ -44,6 +44,7 @@ pub fn begin(dir: str, path: str, shot: text.Snapshot) -> Journal needs { Disk }
     Disk.write(fd, header)?
     Disk.flush(fd)?
     Disk.sync(dir)?
+    Disk.verify_name(fd, log)?
     Journal { source: shot.source, path: log, fd, hash, length: header.len(), rev: shot.rev }
 }
 
@@ -91,9 +92,12 @@ pub fn Journal.append(mut j: Journal, batch: [Record]) needs { Disk } fails { Pr
     j.length += bytes.len()
 }
 
-pub fn Journal.flush(j: Journal) -> u64 needs { Disk } fails { Problem } {
+pub fn Journal.flush(mut j: Journal) -> u64 needs { Disk } fails { Problem } {
     if j.failed { fail .Sequence }
+    j.failed = true
     Disk.flush(j.fd)?
+    Disk.verify_name(j.fd, j.path)?
+    j.failed = false
     j.rev
 }
 

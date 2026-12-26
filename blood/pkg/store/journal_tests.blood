@@ -160,3 +160,31 @@ test "forged lengths, a bad splice and a symlink never replay into the document"
         if (try recover("$root/draft-link.smd")) is .Ok(d) { d.close()?; assert false }
     }
 }
+
+test "an unlinked journal cannot acknowledge a flush" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-unlink")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let d = text.Document.open([97], text.Options {})?
+        defer d.close()
+        let base = d.snapshot()
+        defer base.close()
+        let dir = "${std.r#test.TempDir.path(td)}/log"
+        let j = begin(dir, "", base)?
+        defer j.close()?
+        Disk.remove(j.path)?
+        let edit = d.replace(1, 1, "x")?
+        if (try j.append([record(d, edit)?])) is .Ok(_) {
+            assert (try j.flush()) is .Err(_)
+        }
+        let _ = d.replace(2, 2, "y")?
+        let current = d.snapshot()
+        defer current.close()
+        let next = begin(dir, "", current)?
+        let log = next.path.clone()
+        next.close()?
+        let draft = recover(log)?
+        defer draft.close()?
+        assert draft.doc.text().bytes(0, 10) == [97, 120, 121]
+    }
+}
