@@ -207,3 +207,34 @@ test "cleanup refuses a different log at the locked name" {
         assert std.sys.Fs.read_text(path)? == "new"
     }
 }
+
+test "recovery replays undo that separates a new CRLF" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-break")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        for original in ["\rx\n", "\rx", "x\n"] {
+            let doc = text.Document.open(std.bytes.of_str(original), text.Options {})?
+            defer doc.close()
+            let shot = doc.snapshot()
+            defer shot.close()
+            let log = {
+                let j = begin("$root/log", "", shot)?
+                defer j.close()?
+                let at = original.find("x")?
+                let replacement = if original.len() == 3 { "" } else if at == 0 { "\r" } else { "\n" }
+                let delta = doc.replace(at, at + 1, replacement)?
+                let first = record(doc, delta)?
+                let undo = doc.undo() ?? { assert false; return }
+                let second = record(doc, undo.delta)?
+                j.append([move first, move second])?
+                let _ = j.flush()?
+                j.path.clone()
+            }
+            let restored = recover(log)?
+            defer restored.close()?
+            assert !restored.torn && restored.rev == 2
+            assert restored.doc.text().bytes(0, 10) == std.bytes.of_str(original)
+        }
+    }
+}
