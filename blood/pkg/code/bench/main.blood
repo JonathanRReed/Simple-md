@@ -3,7 +3,7 @@ namespace codebench
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
     provide { std.sys.Host } {
         let args = std.os.args()
-        if std.mem.size_of<code.State>() > 16 { return 4 }
+        if std.mem.size_of<code.State>() > 24 { return 4 }
         let r = code.rules()
         if !examples(r) { std.sys.Stdio.eprintln("failed examples")
             return 5 }

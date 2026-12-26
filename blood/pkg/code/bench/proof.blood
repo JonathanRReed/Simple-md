@@ -118,6 +118,9 @@ fn examples(r: code.Rules) -> bool {
     r.language("src/App.TsX") == code.TSX &&
     r.language("C++") == code.CPP &&
     r.language("not-a-language") == code.PLAIN &&
+    contains(r,code.PERL,"=head1 Name\nhello\n=cut",12,.Comment) &&
+    contains(r,code.PERL,"print <<ENDTEXT\nbody\nENDTEXT",16,.StringLit) &&
+    contains(r,code.OBJECTIVE_C,"[self open];",6,.Function) &&
     contains(r,code.PLAIN,"/* comment */",1,.Plain) &&
     contains(r,code.MARKDOWN,"~~~JS\nconst x = 1\n~~~",6,.Keyword) &&
     contains(r,code.MARKDOWN,"---\nkey: 2\n---",4,.Key) &&

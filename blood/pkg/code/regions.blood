@@ -42,36 +42,55 @@ priv fn markdown(r: Rules, lang: u8, mut s: State, d: [u8], base: u64, mut out: 
         if peek(d,a) == 60 || s.elements > 0 { tokens(r,JSX,mut s,d,base,mut out)
             return }
     }
-    if peek(d,a) == 35 {
-        put(mut out,base,0,d.len(),.Heading)
+    if lang == MARKDOWN && (s.tag != 0 || s.embed != 0 || s.quote != 0 || (peek(d,a) == 60 &&
+        !has(d,a+1,"http") && !has(d,a+1,"mailto:"))) {
+        tokens(r,HTML,mut s,d,base,mut out)
         return
     }
+    let prose = if peek(d,a) == 35 { Role.Heading } else { Role.Plain }
+    let link = if lang == MARKDOWN { Role.Link } else { Role.StringLit }
     let i: u64 = 0
     let start: u64 = 0
     while i < d.len() {
         let b = d[i]
+        if b == 60 && has(d,i+1,"http") {
+            put(mut out,base,start,i,prose)
+            let j = i+1
+            while j < d.len() && d[j] != 62 { j += 1 }
+            if j < d.len() { j += 1 }
+            put(mut out,base,i,j,link)
+            i = j
+            start = j
+            continue
+        }
         if b == 96 || b == 91 || (lang == MDX && (b == 42 || b == 95)) {
-            put(mut out,base,start,i,.Plain)
+            put(mut out,base,start,i,prose)
             let j = i+1
             if b == 96 {
                 while j < d.len() && d[j] != b { j += 1 }
                 if j < d.len() { j += 1 }
             } else if b == 91 {
                 while j < d.len() && d[j] != 93 { j += 1 }
+                if peek(d,j+1) == 58 && i == a {
+                    put(mut out,base,i,j+1,.Plain)
+                    put(mut out,base,j+1,j+2,.Operator)
+                    put(mut out,base,j+2,d.len(),link)
+                    return
+                }
                 if peek(d,j+1) == 40 {
-                    put(mut out,base,i,i+1,.Link)
-                    put(mut out,base,i+1,j,.Plain)
+                    put(mut out,base,i,i+1,link)
+                    put(mut out,base,i+1,j,if lang == MARKDOWN { .Keyword } else { .Plain })
                     i = j
                     while j < d.len() && d[j] != 41 { j += 1 }
                     if j < d.len() { j += 1 }
                 } else { b = 0 }
             }
-            put(mut out,base,i,j,if b == 91 { .Link } else if b == 0 { .Plain } else { .StringLit })
+            put(mut out,base,i,j,if b == 91 { link } else if b == 0 { .Plain } else { .StringLit })
             start = j
             i = j
         } else { i += 1 }
     }
-    put(mut out,base,start,d.len(),.Plain)
+    put(mut out,base,start,d.len(),prose)
 }
 
 priv fn http_line(r: Rules, mut s: State, d: [u8], base: u64, mut out: Vec<Token>) {
@@ -94,4 +113,37 @@ priv fn http_line(r: Rules, mut s: State, d: [u8], base: u64, mut out: Vec<Token
             if has(d,0,"content-type: application/json") { s.inner = JSON }
         }
     }
+}
+
+// POD begins with a command in column zero and ends at =cut.
+priv fn pod(mut s: State, d: [u8], base: u64, mut out: Vec<Token>) -> bool {
+    let command = peek(d,0) == 61 && alpha(peek(d,1))
+    if s.quote != 0 || (!command && s.elements == 0) { return false }
+    let i: u64 = 0
+    if command {
+        s.elements = if has(d,0,"=cut") { 0u8 } else { 1u8 }
+        i = 1
+        while i < d.len() && !blank(d[i]) { i += 1 }
+        put(mut out,base,0,i,.Keyword)
+    }
+    let start = i
+    while i < d.len() {
+        if d[i] >= 65 && d[i] <= 90 && peek(d,i+1) == 60 {
+            put(mut out,base,start,i,.Comment)
+            let link = d[i] == 76
+            let j = i+2
+            while j < d.len() && d[j] != 62 { j += 1 }
+            if link {
+                put(mut out,base,i,i+2,.Function)
+                put(mut out,base,i+2,j,.Link)
+                i = j
+            }
+            if j < d.len() { j += 1 }
+            put(mut out,base,i,j,.Function)
+            i = j
+            start = i
+        } else { i += 1 }
+    }
+    put(mut out,base,start,d.len(),.Comment)
+    true
 }

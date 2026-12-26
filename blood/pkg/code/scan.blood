@@ -10,7 +10,7 @@ pub struct Token {
 /// The outer language is a document property. Only changing context lives here.
 @derive(Copy, Eq)
 pub struct State {
-    priv delimiter: u32 = 0
+    priv delimiter: u64 = 0
     priv depth: u16 = 0
     priv fence: u8 = 0
     priv width: u8 = 0
@@ -88,6 +88,9 @@ pub fn line(r: Rules, root: u8, mut s: State, data: [u8], base: u64, mut out: Ve
             let end = marker(d[skip(d[0..trim],0)..trim]) == s.delimiter
             if end { s.delimiter = 0 }
             put(mut out,base,0,n,if end { .Plain } else { .StringLit })
+        } else if lang == PERL && pod(mut s,d,base,mut out) {
+            put(mut out,base,n,data.len(),.Space)
+            return
         } else if lang == YAML { yaml_line(r,mut s,d,base,mut out) }
         else if (lang >= SHELLSESSION && lang <= DIFF) || lang >= GIT_COMMIT || lang == CSV {
             record_line(r,lang,mut s,d,base,mut out)
@@ -101,13 +104,13 @@ pub fn line(r: Rules, root: u8, mut s: State, data: [u8], base: u64, mut out: Ve
     put(mut out, base, n, data.len(), .Space)
 }
 
-// One to four ASCII bytes, stored exactly.
-priv fn marker(d: [u8]) -> u32 {
-    if d.len() > 4 { return 0 }
-    let v: u32 = 0
+// One to eight ASCII bytes, stored exactly.
+priv fn marker(d: [u8]) -> u64 {
+    if d.len() > 8 { return 0 }
+    let v: u64 = 0
     for b in d {
         if b >= 128 || (!alpha(b) && !digit(b)) { return 0 }
-        v = (v << 8) | b.to_u32()
+        v = (v << 8) | b.to_u64()
     }
     v
 }
@@ -330,6 +333,7 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
                 continue
             }
         }
+        if lang == OBJECTIVE_C && (b == 45 || b == 43) && before == 0 && peek(d,skip(d,i)) == 40 { signature = true }
         if close {
             s.embed = 0
             s.tag = 2
@@ -405,7 +409,7 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             before = b
             command = false
             continue
-        } else if (shell || lang == PHP || lang == RUBY) && b == 60 && c == 60 {
+        } else if (shell || lang == PHP || lang == RUBY || lang == PERL) && b == 60 && c == 60 {
             // A here-string has no closing line.
             if shell && peek(d,i+1) == 60 {
                 i += 2
@@ -417,7 +421,7 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             if peek(d,j) == 39 || peek(d,j) == 34 { j += 1 }
             let start = j
             while j < n && (alpha(d[j]) || digit(d[j])) { j += 1 }
-            if j > start && (lang != RUBY || !blank(peek(d,i+1))) && (lang != PHP || peek(d,i+1) == 60) {
+            if j > start && ((lang != RUBY && lang != PERL) || !blank(peek(d,i+1))) && (lang != PHP || peek(d,i+1) == 60) {
                 s.delimiter = marker(d[start..j])
                 if s.delimiter != 0 {
                     if peek(d,j) == 34 || peek(d,j) == 39 { j += 1 }
@@ -465,6 +469,22 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             } else if program {
                 prev = find(r,lang,d[a..i])
                 role = program_word(lang,prev,prior,before,next,b >= 65 && b <= 90)
+                if lang == OBJECTIVE_C {
+                    if before == 64 && (has(d,a,"implementation") || has(d,a,"interface") || has(d,a,"protocol")) { declaring = true }
+                    if before == 64 { role = .Directive }
+                    else if before == 41 && s.elements > 0 { role = .Function }
+                    else if declaring && b >= 65 && b <= 90 { role = .Type }
+                    else if signature && before == 41 { role = if next == 58 || next == 123 || next == 59 { .Function } else { .Parameter } }
+                    else if next == 58 || (s.elements > 0 && (next == 93 || before == 58 || s.elements > 1 || before == 93)) { role = .Function }
+                    else if next == 46 && !has(d,a,"self") { role = .Constant }
+                    else if role == .Variable && (has(d,a,"ns") || (i-a > 2 && d[i-2] == 95 && d[i-1] == 116)) { role = .TypeName }
+                    pending = role == .Function
+                }
+                if lang == PERL && b == 113 && (c == 119 || c == 113 || c == 120) && next == 40 {
+                    while i < n && d[i] != 41 { i += 1 }
+                    if i < n { i += 1 }
+                    role = .StringLit
+                }
                 if lang == HASKELL && next == 58 && peek(d,i) == 32 && peek(d,i+2) != 58 { role = .Plain }
                 if lang == GROOVY && before == 64 { role = .Keyword }
                 if lang == GROOVY && has(d,a,"import") { importing = true }
@@ -577,7 +597,14 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             if b == 58 && (lang == HASKELL || lang == JULIA || lang == ZIG) { role = .Operator }
             if lang == WASM && b == 36 { role = .Function }
             if lang == CLOJURE && b == 58 { role = .Attribute }
-            if lang == OBJECTIVE_C && b == 64 { role = if c == 34 { .StringLit } else { .Punctuation } }
+            if lang == OBJECTIVE_C {
+                if b == 64 { role = if c == 34 { .StringLit } else if alpha(c) { .Directive } else { .Punctuation } }
+                if b == 91 && s.elements < 255 { s.elements += 1 }
+                if b == 93 && s.elements > 0 { s.elements -= 1 }
+                if b == 60 || b == 62 { role = .Punctuation }
+                if (b == 41 || b == 40) && call > 0 { role = .Function }
+                if b == 58 && s.elements > 0 { role = .Function }
+            }
             if (lang == PRISMA || lang == ZIG) && b == 64 { role = .Attribute }
             if lang == TYPST && b == 35 { role = if has(d,i,"set") || has(d,i,"let") || has(d,i,"if") { .Keyword } else { .Function } }
             if lang == R && (b == 44 || b == 36) { role = .Operator }

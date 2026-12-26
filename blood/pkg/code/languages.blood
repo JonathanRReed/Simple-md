@@ -6,7 +6,7 @@ priv fn programs(mut r: Rules) {
     }
     add(mut r,KOTLIN,KEY,"as break class continue do else for fun if in interface is null object package return super this throw try typealias typeof val var when while import data private public internal override sealed suspend inline open abstract companion enum where by init")
     add(mut r,KOTLIN,KIND,"String Int Boolean Long Double Float Unit List Map Set Any")
-    add(mut r,OBJECTIVE_C,KEY,"interface implementation end property synthesize class protocol import include typedef struct enum int bool void char double long float static const if else for in while return break continue switch case default self super")
+    add(mut r,OBJECTIVE_C,KEY,"interface implementation end property synthesize class protocol import include typedef id BOOL NSInteger NSUInteger CGFloat instancetype nonatomic strong weak copy readonly readwrite nullable nonnull selector try catch finally throw autoreleasepool synchronized struct enum int bool void char double long float static const if else for in while return break continue switch case default")
     add(mut r,OBJECTIVE_C,LITERAL,"YES NO nil NULL")
     add(mut r,ZIG,KEY,"const var comptime pub fn struct enum union error try catch return if else while for switch defer errdefer break continue inline test usingnamespace unreachable undefined true false null u8 u16 u32 u64 usize i8 i16 i32 i64 isize f32 f64 bool void")
     add(mut r,LUA,KEY,"and break do else elseif end for function goto if in local not or repeat return then until while")
@@ -56,7 +56,7 @@ priv fn program_word(lang: u8, kind: u8, prev: u8, before: u8, next: u8, upper: 
     if lang == OCAML && (next == 61 || next == 58 || upper || before == 46) && prev != DECLARE { return .Constant }
     if lang == GROOVY && upper && prev == KEY { return .Keyword }
     if lang == DART && upper { return .TypeName }
-    if lang == OBJECTIVE_C && upper && next != 40 { return .Constant }
+
     if lang == PRISMA && before == 64 { return .Attribute }
     if kind == KEY || kind == BIND || kind == DECLARE { return .Keyword }
     if kind == LITERAL { return .Constant }
