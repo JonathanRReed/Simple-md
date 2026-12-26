@@ -27,7 +27,7 @@
 // Per-process window handle table capacity (matches pkg/ui/ui_host_table.h; handles pack
 // ((gen << 32) | (slot + 1)) for ABA safety; 0 is invalid/full).
 #ifndef UI_MAX_WINDOWS
-#define UI_MAX_WINDOWS            16u
+#define UI_MAX_WINDOWS            65535u
 #endif
 
 // Window stacking levels for blood_ui_set_window_level (pkg/ui/host_abi.blood's WindowLevel).

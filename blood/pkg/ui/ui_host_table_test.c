@@ -18,6 +18,10 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+// Force two growth boundaries without exhausting the 16-bit handle space.
+#ifndef UI_MAX_WINDOWS
+#define UI_MAX_WINDOWS 35u
+#endif
 #include "ui_host_table.h"
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L
@@ -99,7 +103,7 @@ static bool wait_until_in_flight(UiHostTable *t, uint32_t slot, uint32_t want, a
     for (uint32_t spin = 0u; ; spin++) {
         if (abort_flag && atomic_load(abort_flag) != 0) return false;
         ui_host_table_lock(t);
-        bool done = (t->in_flight[slot] == want && t->deferred[slot]);
+        bool done = (t->rows[slot].in_flight == want && t->rows[slot].deferred);
         ui_host_table_unlock(t);
         if (done) return true;
         if (now_ms() - start >= (uint64_t)WAIT_TIMEOUT_MS) return false;
@@ -196,6 +200,7 @@ static int test_basic_capacity_and_aba(void) {
         hs[i] = ui_host_table_alloc(&t, &items[i]);
         CHECK(hs[i] != 0uLL, 6);
     }
+    CHECK(t.live == UI_MAX_WINDOWS && t.capacity == UI_MAX_WINDOWS, 101);
     items[UI_MAX_WINDOWS] = (Item){ .tag = 999, .reenter_ok = true };
     CHECK(ui_host_table_alloc(&t, &items[UI_MAX_WINDOWS]) == 0uLL, 7);
 

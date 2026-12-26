@@ -132,7 +132,7 @@ pub const WINDOW_LIGHT: u64 = 16384u64
 /// moves the macOS `Window -> Close` menu item to `Close Window` (`Cmd+Shift+W`) while key.
 pub const WINDOW_TABBED: u64 = 32768u64
 /// Maximum simultaneous native windows (`UI_MAX_WINDOWS` in `ui_host_abi.h`).
-pub const MAX_WINDOWS: u64 = 16u64
+pub const MAX_WINDOWS: u64 = 65535u64
 /// Flag bit in `WindowHost.present_frame` (`UI_PRESENT_OFFSCREEN`) to render into the offscreen
 /// target without acquiring a swapchain drawable or touching the display link.
 pub const PRESENT_OFFSCREEN: u64 = 8u64

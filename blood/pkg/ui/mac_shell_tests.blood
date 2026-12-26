@@ -425,7 +425,7 @@ test "SurfaceMode.OverlayHud, PanelFocus, WindowLevel, and macOS multi-window ha
     assert ui.SurfaceMode.FloatingPanel {}.open_bits() == 1u64
     assert ui.SurfaceMode.OverlayHud {}.open_bits() == (2u64 | 512u64)
     assert ui.WINDOW_NO_KEY == 512u64 && ui.WINDOW_IGNORES_MOUSE == 1024u64 && ui.WINDOW_ACTIVATING == 2048u64
-    assert ui.MAX_WINDOWS == 16u64
+    assert ui.MAX_WINDOWS == 65535u64
 
     check_surface_mode_bits_zero_alloc()
 }
