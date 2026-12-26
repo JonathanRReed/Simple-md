@@ -1,0 +1,187 @@
+/// The editable part of the profile. The layout of a line belongs to the user.
+namespace app
+
+@derive(Copy)
+struct Preferences {
+    theme: u32 = 0
+    light: u32 = 0
+    dark: u32 = 0
+    github: bool = false
+    reading_size: u32 = 19
+    wrap: bool = true
+    numbers: bool = false
+    spelling: bool = true
+    mode: u32 = 2
+    paper: u32 = 0
+}
+
+fn Preferences.family(p: Preferences, dark: bool) -> u32 {
+    if dark { p.dark } else { p.light }
+}
+
+struct Config {
+    prefs: Preferences = Preferences {}
+    problems: u64 = 0
+    first: str = ""
+}
+
+priv const LIGHT_NAMES: [str;4] = ["editorial-light","github-light","solarized-light","contrast-light"]
+priv const DARK_NAMES: [str;4] = ["editorial-dark","github-dark","solarized-dark","contrast-dark"]
+priv const LOOKS: [str;3] = ["system","light","dark"]
+priv const MODES: [str;3] = ["live","split","source"]
+priv const PAPER_SIZES: [str;3] = ["auto","a4","letter"]
+priv const KEYS: [str;10] = ["appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size"]
+
+priv fn choice(value: str, names: [str]) -> Option<u32> {
+    for i in 0..names.len() { if names[i] == value { return .Some(i.to_u32()) } }
+    .None
+}
+
+priv fn flag(value: str) -> Option<bool> {
+    match value {
+        "true" | "yes" | "on" => .Some(true)
+        "false" | "no" | "off" => .Some(false)
+        _ => .None
+    }
+}
+
+priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
+    let value = if raw.starts_with("\"") {
+        std.json.decode_bytes<str>(std.bytes.of_str(raw)) catch { _ => return "Invalid quoted value for $key." }
+    } else { raw.clone() }
+    let v = value.lower()
+    match key {
+        "theme" | "appearance" => p.theme = choice(v,LOOKS) ?? { return "Expected system, light or dark." }
+        "theme-light" => p.light = choice(v,LIGHT_NAMES) ?? { return "Expected a light theme." }
+        "theme-dark" => p.dark = choice(v,DARK_NAMES) ?? { return "Expected a dark theme." }
+        "mode" => p.mode = choice(v,MODES) ?? { return "Expected live, split or source." }
+        "paper-size" => p.paper = choice(v,PAPER_SIZES) ?? { return "Expected auto, a4 or letter." }
+        "reading-style" => {
+            if v != "github" && v != "editorial" { return "Expected editorial or github." }
+            p.github = v == "github"
+        }
+        "reading_size" | "reading-font-size" => {
+            let n = std.num.parse_u64(raw) ?? 0
+            if n < 10 || n > 40 { return "Expected a whole number between 10 and 40." }
+            p.reading_size = n.to_u32()
+        }
+        "palette" => {
+            let n = std.num.parse_u64(raw) ?? 4
+            if n > 3 { return "Expected a palette between 0 and 3." }
+            p.dark = n.to_u32()
+            p.light = p.dark
+        }
+        "github_style" | "wrap" | "line_numbers" | "source-wrap" | "source-line-numbers" | "spellcheck" => {
+            let on = flag(v) ?? { return "Expected true or false for $key." }
+            if key == "github_style" { p.github = on }
+            else if key == "spellcheck" { p.spelling = on }
+            else if key == "source-wrap" || key == "wrap" { p.wrap = on }
+            else { p.numbers = on }
+        }
+        "zen-mode" | "zoom" => ()
+        _ => return "Unknown setting: $key."
+    }
+    ""
+}
+
+priv fn Preferences.value(p: Preferences, key: str) -> str {
+    match key {
+        "appearance" | "theme" => LOOKS[p.theme.to_u64()].clone()
+        "theme-light" => LIGHT_NAMES[p.light.to_u64()].clone()
+        "theme-dark" => DARK_NAMES[p.dark.to_u64()].clone()
+        "mode" => MODES[p.mode.to_u64()].clone()
+        "paper-size" => PAPER_SIZES[p.paper.to_u64()].clone()
+        "reading-style" => if p.github { "github" } else { "editorial" }
+        "github_style" => "${p.github}"
+        "reading-font-size" | "reading_size" => "${p.reading_size}"
+        "source-wrap" | "wrap" => "${p.wrap}"
+        "source-line-numbers" | "line_numbers" => "${p.numbers}"
+        "spellcheck" => "${p.spelling}"
+        _ => ""
+    }
+}
+
+/// Return the original byte offsets so patching leaves spacing and comments intact.
+priv fn assignment(line: str) -> (str,u64,u64) {
+    let bytes = std.bytes.of_str(line)
+    let eq = std.bytes.find_byte(bytes,0,line.len(),'=')
+    if eq == line.len() { return ("",0,0) }
+    let start = eq+1
+    while start < line.len() && (bytes[start] == ' ' || bytes[start] == 9) { start += 1 }
+    let end = start
+    let quoted = false
+    while end < line.len() {
+        let ch = bytes[end]
+        if !quoted && ch == '#' { break }
+        if ch == '"' { quoted = !quoted }
+        if quoted && ch == 92 && end+1 < line.len() { end += 1 }
+        end += 1
+    }
+    while end > start && (bytes[end-1] == ' ' || bytes[end-1] == 9 || bytes[end-1] == 13) { end -= 1 }
+    (line[0..eq].trim().clone(), start, end)
+}
+
+fn parse_config(source: str) -> Config {
+    let c = Config {}
+    let has_light = false
+    let has_dark = false
+    let number: u64 = 0
+    for line in source.lines() {
+        number += 1
+        if line.trim() == "" || line.trim().starts_with("#") { continue }
+        let (key,a,b) = assignment(line)
+        let previous = c.prefs
+        let issue = if key == "" { "Expected key = value." } else { c.prefs.assign(key,line[a..b]) }
+        if key == "palette" {
+            if has_light { c.prefs.light = previous.light }
+            if has_dark { c.prefs.dark = previous.dark }
+        }
+        if issue == "" {
+            if key == "theme-light" { has_light = true }
+            if key == "theme-dark" { has_dark = true }
+        } else {
+            c.problems += 1
+            if c.first == "" { c.first = "Line $number: $issue" }
+        }
+    }
+    c
+}
+
+fn patch_config(source: str, before: Preferences, after: Preferences, fresh: bool) -> str {
+    let eol = if source.contains("\r\n") { "\r\n" } else { "\n" }
+    let out = ""
+    let seen: Vec<str> = []
+    let legacy = false
+    let start: u64 = 0
+    while start < source.len() {
+        let end = std.bytes.find_byte(std.bytes.of_str(source),start,source.len(),10)
+        let line = source[start..end]
+        let (key,a,b) = assignment(line)
+        if key == "palette" && (before.light != after.light || before.dark != after.dark) {
+            legacy = true
+            let family = if before.light != after.light { after.light } else { after.dark }
+            out.push(line[0..a])
+            out.push("$family")
+            out.push(line[b..line.len()])
+        } else if after.value(key) != "" && after.value(key) != before.value(key) {
+            out.push(line[0..a])
+            out.push(after.value(key))
+            out.push(line[b..line.len()])
+            if !seen.contains(key) { seen.push(key) }
+        } else { out.push(line) }
+        if end < source.len() { out.push("\n") }
+        start = end+1
+    }
+    if fresh {
+        out.push("# SimpleMD Blood\n")
+        // Older Blood builds read these names. Keep their defaults before the new keys.
+        out.push("palette = ${after.light}\nline_numbers = ${after.numbers}\nreading_size = ${after.reading_size}\n")
+    }
+    for key in KEYS {
+        let value = after.value(key)
+        if seen.contains(key) || (!fresh && value == before.value(key) && !(legacy && key.starts_with("theme-"))) { continue }
+        if out != "" && !out.ends_with("\n") { out.push(eol) }
+        out.push("$key = $value$eol")
+    }
+    out
+}
