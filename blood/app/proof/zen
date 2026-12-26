@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home"
+cp app/proof/first.md app/proof/second.md "$tmp/"
+cat > "$tmp/steps" <<STEPS
+open $tmp/first.md
+open $tmp/second.md
+state
+chrome 0
+cmd J
+chrome 1
+resize {800, 640}
+chrome 1
+cmd J
+chrome 0
+cmd J
+key 27 0
+chrome 0
+cmd w
+state
+cmd q
+quit?
+STEPS
+"$1" --window-drive "$tmp/steps" >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit 1; }
+cat "$tmp/log"
+grep -q 'windows 2 file second.md' "$tmp/log"
+grep -q 'windows 1 file first.md' "$tmp/log"

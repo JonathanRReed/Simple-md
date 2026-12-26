@@ -15,6 +15,10 @@ cat > "$tmp/steps" <<STEPS
 open $right
 open $tmp/left.md
 menu 92
+at-right One
+drag-right two
+cmd c
+say
 at-right raven
 click 2
 cmd c
@@ -46,6 +50,7 @@ quit?
 STEPS
 "$1" --window-drive "$tmp/steps" >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit 1; }
 cat "$tmp/log"
+grep -Eq 'copied \[[^]]*raven[^]]*\]' "$tmp/log"
 grep -Fq 'copied [open https://example.com/]' "$tmp/log"
 grep -Fq 'Open this file directly' "$tmp/log"
 cmp "$right" "$tmp/before"

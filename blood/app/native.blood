@@ -60,6 +60,7 @@ pub extern service Mac {
     fn front(host: u64) = "sm_front"
     fn key() -> u64 = "sm_key"
     fn title(host: u64, title: [u8], path: [u8]) = "sm_title"
+    fn zen(host: u64, enabled: u32) = "sm_zen"
     fn top(host: u64) -> f32 = "sm_top"
     fn frame(host: u64, mut out: [f32]) = "sm_frame"
     fn place(host: u64, at: [f32]) = "sm_place"

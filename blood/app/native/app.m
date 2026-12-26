@@ -102,6 +102,14 @@ static NSString *text_of(const uint8_t *s, size_t n) {
 - (void)visibility:(NSNotification *)note {
     if (host_of(note.object)) sm_wake();
 }
+- (void)closeTab:(NSMenuItem *)sender {
+    [current() performClose:sender];
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action != @selector(closeTab:)) return item.enabled;
+    NSWindow *w = current();
+    return w && !w.attachedSheet && (w.styleMask & NSWindowStyleMaskClosable);
+}
 - (void)pick:(NSMenuItem *)sender {
     if (sender.representedObject) add(2, 0, host_of(current()), sender.representedObject);
     else add(1, (int32_t)sender.tag, host_of(current()), nil);
@@ -233,10 +241,27 @@ void sm_title(uint64_t host, const uint8_t *title, size_t n, const uint8_t *path
     }
 }
 
+// The reader already fills the window. Hide only the title strip that
+// contains its close button. Never detach a tab or hide the content view.
+static NSView *titleStrip(NSWindow *w) {
+    NSView *frame = w.contentView.superview;
+    NSView *strip = [w standardWindowButton:NSWindowCloseButton];
+    while (strip && strip.superview != frame) strip = strip.superview;
+    if (!frame || !strip || strip == w.contentView || strip.frame.size.height > 160) return nil;
+    return strip;
+}
+
+void sm_zen(uint64_t host, uint32_t enabled) {
+    NSWindow *w = window_of(host);
+    if (!w) return;
+    w.titleVisibility = enabled ? NSWindowTitleHidden : NSWindowTitleVisible;
+    titleStrip(w).hidden = enabled;
+}
+
 // Height of the title bar and the tabs, which the page starts below.
 float sm_top(uint64_t host) {
     NSWindow *w = window_of(host);
-    if (!w) return 0;
+    if (!w || titleStrip(w).hidden) return 0;
     CGFloat h = w.contentView.bounds.size.height - NSMaxY(w.contentLayoutRect);
     return (float)(h > 0 ? h : 0);
 }
@@ -285,6 +310,14 @@ void sm_menu_again(const uint8_t *title, size_t n) {
     @autoreleasepool {
         NSString *t = text_of(title, n);
         for (NSMenuItem *i in NSApp.mainMenu.itemArray) if ([i.submenu.title isEqualToString:t]) menu = i.submenu;
+        if (menu == NSApp.windowsMenu) {
+            for (NSMenuItem *item in menu.itemArray) {
+                if (item.action != @selector(performClose:) || ![item.keyEquivalent isEqual:@"w"]) continue;
+                item.title = @"Close Tab";
+                item.action = @selector(closeTab:);
+                item.target = target;
+            }
+        }
     }
 }
 
@@ -480,7 +513,16 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         }
         NSView *v = w.contentView.subviews.lastObject;
         NSString *step = text_of(a, n), *value = text_of(b, m);
-        if ([step isEqual:@"pattern"]) {
+        if ([step isEqual:@"chrome"]) {
+            NSView *strip = titleStrip(w);
+            BOOL hidden = value.boolValue;
+            fprintf(stderr, "chrome height %.1f top %.1f tabs %lu hidden %d\n",
+                strip.frame.size.height,sm_top(host),w.tabbedWindows.count,strip.hidden);
+            return strip && strip.hidden == hidden && w.tabbedWindows.count == 2 &&
+                !w.contentView.hidden && (sm_top(host) == 0) == hidden &&
+                (w.titleVisibility == NSWindowTitleHidden) == hidden &&
+                [w standardWindowButton:NSWindowCloseButton].hiddenOrHasHiddenAncestor == hidden;
+        } else if ([step isEqual:@"pattern"]) {
             SmSearch *bar = barFor(host);
             if (!bar) return 0;
             bar.query.stringValue = value;
