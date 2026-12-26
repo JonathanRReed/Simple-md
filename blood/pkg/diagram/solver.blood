@@ -43,8 +43,8 @@ fn middle(a: mermaid.Pt,b: mermaid.Pt) -> mermaid.Pt {
 // Every routed quadratic is monotone. Subdivision bounds the *whole*
 // stroke, including the spaces between samples on a long, shallow curve.
 fn hits(a: mermaid.Pt,b: mermaid.Pt,c: mermaid.Pt,r: mermaid.Rect,depth: u64) -> bool {
-    if std.num.max(a.x,b.x)<=r.x || std.num.min(a.x,b.x)>=r.right() ||
-       std.num.max(a.y,b.y)<=r.y || std.num.min(a.y,b.y)>=r.bottom() { return false }
+    if std.num.max(a.x,b.x)<=r.x+0.01 || std.num.min(a.x,b.x)>=r.right()-0.01 ||
+       std.num.max(a.y,b.y)<=r.y+0.01 || std.num.min(a.y,b.y)>=r.bottom()-0.01 { return false }
     if depth==0 || a.x==b.x || a.y==b.y { return true }
     let l = middle(a,c)
     let z = middle(b,c)

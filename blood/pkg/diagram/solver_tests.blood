@@ -60,3 +60,26 @@ test "diagram.document colors on eight page themes" {
         }
     }
 }
+
+test "diagram.dense arrivals and repeated loops use different ports" {
+    let d = example("flowchart TD\nA & B & C & D & E & F --> Gather[Gather inputs]")
+    assert(d.error.is_empty() && d.scene.edges.len()==6)
+    let seen: Vec<f32> = []
+    for e in d.scene.edges {
+        let x = e.waypoints[e.waypoints.len()-1].x
+        for prior in seen { assert(std.f32.abs(prior-x)>4.0) }
+        seen.push(x)
+    }
+    let loops = example("stateDiagram-v2\nIdle --> Idle : poll\nIdle --> Idle : tick")
+    assert(loops.error.is_empty() && loops.scene.edges.len()==2)
+    let a = loops.scene.edges[0].waypoints
+    let b = loops.scene.edges[1].waypoints
+    assert(a[0]!=b[0] && a[a.len()-1]!=b[b.len()-1])
+}
+
+test "diagram.refuse when separate arrow tips cannot fit" {
+    let src = "flowchart LR"
+    for _ in 0u64..24 { src.push("\nA --> B") }
+    let d = example(src)
+    assert(!d.error.is_empty() && d.scene.strokes.is_empty() && d.labels.is_empty())
+}
