@@ -42,7 +42,7 @@ def corpus(group):
             family=p.split("/")[2] if p.startswith("e2e/") else ""
             kind=dict(zip("flowchart sequence class-diagram state-diagram-v2 er-diagram gantt pie git mindmap timeline quadrant-chart xychart".split(),kinds)).get(family)
             add(p,Path(".run",str(i)).read_text(),kind or kinds[i//18])
-    if group in ("held","real"):
+    if group in ("held","real","fresh"):
         from external import fetch
         fetch(group,cases)
     paths=subprocess.check_output(['git','-C',str(root),'ls-files','app/test','app/docs','docs','*.md'],text=True).splitlines()
