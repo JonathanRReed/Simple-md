@@ -1,0 +1,38 @@
+namespace diagram
+
+fn mindmap(mut d: Drawing,mut a: Source) -> Graph {
+    let g = Graph { dir:.Right }
+    let levels: Vec<u64> = []
+    let parents: Vec<u64> = []
+    for r in a.rows {
+        if r.at.line==a.header || r.text.starts_with("::") { continue }
+        while !levels.is_empty() && levels[levels.len()-1]>=r.indent {
+            let _ = levels.pop() ?? 0
+            let _ = parents.pop() ?? 0
+        }
+        if levels.is_empty() && !g.nodes.is_empty() { problem(mut d,r.at.line,"expected one root and indented children")
+            break }
+        let label = r.text.clone()
+        let shape: mermaid.NodeShape = .Rounded
+        for (left,right) in [("((","))"),("[","]"),("(",")"),("{{","}}"),("))","(("),(")","(")] {
+            if r.text.contains(left) && r.text.ends_with(right) {
+                let inner = after(r.text,left)
+                if inner.ends_with(right) { label = inner[0..inner.len()-right.len()].trim() }
+                shape = match left { "(("=>.Circle,"["=>.Rect,"{{"=>.Hexagon,_=>.Rounded }
+                break
+            }
+        }
+        let key = "n${g.nodes.len()}"
+        let id = vertex(mut g,key,label)
+        g.nodes[id].shape = shape
+        a.words.insert(key.clone(),r.at)
+        if !parents.is_empty() {
+            connect(mut g,parents[parents.len()-1],id,"--","")
+            a.edges.push(r.at)
+        }
+        levels.push(r.indent)
+        parents.push(id)
+        if id>=600 { break }
+    }
+    g
+}
