@@ -66,6 +66,57 @@ pub fn Tree.nodes_around(t: Tree, at: u64) -> Vec<Token> {
     found
 }
 
+/// The nodes that are open right before `at`, the outermost first, without a search for where they
+/// end: `to` says nothing here. Reads only what lies before `at`, so it is quick in a long list.
+pub fn Tree.open_at(t: Tree, at: u64) -> Vec<Token> {
+    let all = share_segments(t)
+    let list: [Shared<Segment>] = all.view_linear()
+    let i: u64 = 0
+    let from: u64 = 0
+    while i + 1 < list.len() && from + segment_len(list[i]) < at {
+        from += segment_len(list[i])
+        i += 1
+    }
+    let open: Vec<Token> = []
+    if list.len() > 0 {
+        open = open_before(list, i, from)
+        let here = from
+        let depth = open.len()
+        // The levels that stay open to the end of the segment: only those can become loose later.
+        let kept = depth
+        Shared.with(list[i]) { s =>
+            for token in s.tape {
+                let kind = kind_of(token)
+                if here >= at { kept = std.num.min(kept, depth) } else { kept = depth }
+                if is_open(kind) {
+                    if here < at { open.push(Token { kind, value: value_of(token), from: here, to: OPEN_END }) }
+                    depth += 1
+                } else if is_end(kind) {
+                    if here < at { open.truncate(open.len() - 1) }
+                    depth -= 1
+                }
+                here += bytes_of(token)
+            }
+        }
+        kept = std.num.min(std.num.min(kept, depth), open.len())
+        for n in 0..open.len() {
+            if open[n].kind != LIST || open[n].value & 1 == 1 { continue }
+            // One that starts in an earlier segment can be loosened by any after that one.
+            let after = i + 1
+            if open[n].from < from {
+                let end = from
+                while end > open[n].from {
+                    after -= 1
+                    end -= segment_len(list[after - 1])
+                }
+            } else if n >= kept { continue }
+            if loose_later(list, after, n) { open[n].value |= 1 }
+        }
+    }
+    release_segments(move all)
+    open
+}
+
 /// Whether a segment after the one in which a list starts makes it loose.
 priv fn loosened_later(list: [Shared<Segment>], nodes: [Token], me: u64) -> bool {
     let level: u64 = 0
@@ -291,4 +342,18 @@ pub fn Tree.shown_text(t: Tree, text: [u8], from: u64, to: u64) -> str {
         } else if kind == CELL_END { out.push_byte('\t') } else if kind == PARA_END || kind == HEADING_END || kind == ROW_END || kind == CODE_END { out.push_byte('\n') } else { push_shown(mut out, kind, d, t.options.modern) }
     }
     std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Text of the source with its escapes and references decoded, as in a target, a title or an attribute.
+pub fn decode(d: [u8], options: Options) -> str {
+    let out = std.bytes.Bytes.new()
+    push_decoded(mut out, d, options.modern)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// What `Definition.key` is for the footnote that a `FOOT_REF` or `FOOT_MARK` with this source names.
+pub fn note_key_of(d: [u8], options: Options) -> u64 {
+    let end = d.len()
+    while end > 1 && d[end - 1] != ']' { end -= 1 }
+    if end < 2 { 0 } else { note_key(d[1..end - 1], options.modern) }
 }
