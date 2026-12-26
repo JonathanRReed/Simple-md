@@ -43,6 +43,45 @@ passed check. The app and paint passed lint and
 all three paint tests passed. Both changed Mac translation units passed
 Clang with -Wall -Wextra -Werror.
 
+### Launch stages
+
+I started the reader with spikes/page/sample.md in 20 alternating
+pairs. The last run began at load 10.70, 13.53, 14.10. The one-minute
+load ranged from 10.65 to 11.89 during launch. The parent took a
+timestamp before spawn. The reader stopped its clock at the first
+frame with words, after the GPU fence or CPU submission and transaction
+flush. Each row has its own median in milliseconds.
+
+| Stage | Metal | CPU |
+| --- | ---: | ---: |
+| Spawn to readable | 163.47 | 162.64 |
+| Spawn to run | 7.10 | 7.18 |
+| Run to AppKit | 7.36 | 8.26 |
+| NSApplication sharedApplication | 62.30 | 61.88 |
+| Policy and delegate | 0.19 | 0.19 |
+| finishLaunching | 0.90 | 0.92 |
+| Test policy and previous front app | 0.54 | 0.56 |
+| NSWindow creation | 30.25 | 39.32 |
+| Configure window and views | 1.58 | 1.19 |
+| Scale and layer setup | 0.02 | 0.01 |
+| Attach through layout start | 6.84 | 7.05 |
+| Visible layout | 4.59 | 4.52 |
+| First submission | 17.83 | 30.38 |
+| Submission return to readable | 16.53 | 0.16 |
+
+CPU used 12.10 ms for command preparation including glyph masks and
+18.05 ms for the first buffer, draw and presentation together. It
+reserves mask storage without clearing the whole bank. Metal prepares
+its device while AppKit starts. Its shorter submission leaves a longer
+wait at the fence. CPU finished first in 11 pairs, with a median paired
+saving of 1.46 ms. Both paths missed 120 ms.
+
+The first series at load 10.61 to 13.28 put CPU at 176.88 ms against
+175.25 for Metal, ahead in eight pairs. I also tried deferred NSWindow
+backing allocation on Metal in each series. It saved 1.18 ms per pair
+in the last series and cost 4.99 ms in the first. I kept the existing
+AppKit order. The result gives no reliable launch win.
+
 ### Typing
 
 I took the median of five alternating runs. Each cell gives the p95
