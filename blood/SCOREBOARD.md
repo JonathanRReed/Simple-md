@@ -14,15 +14,15 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Bytes kept on open and save | old byte fixtures, corpus, random files | 100%, no exceptions | all 15 byte fixtures (`pkg/store`); corpus and random files not run |
 | Random edits, undo all, redo all | property test against a plain string | 0 differences in 10,000,000 edits | 0 in 1,116,000 (`pkg/text`) |
 | Kill during save | crash at every step of a save | old or new file, never a mix, 100% | every step on a simulated disk, plus 10,240 real kills around saves: never a mix |
-| Typing lost after a kill or power cut | kill at 10,000 random moments | nothing; at most 10 ms of typing | 10,240 kills: every edit reported as written came back. Written after 0.06 ms, fully flushed after 5.1 ms (p95). A real power cut can't be tested |
+| Typing lost after a kill or power cut | kill at 10,000 random moments | nothing; at most 10 ms of typing | the window's own editing loop, 1,000 kills: 11,152 of 11,152 reported edits came back; 10,240 kills of the store before that. Written after 0.06 ms, fully flushed after 5.1 ms (p95). A real power cut can't be tested |
 | Two writers, conflict and merge | `verify` model plus old cases | no reachable loss | not built |
 | Text input: emoji, dead keys, CJK, dictation | in process, then by hand | every case exact | 200,000 random input-method steps on two seeds, 0 differences; 5 MB in one commit. In process only: a real keyboard, dictation and candidate windows still need a person |
 | **Fast** | | | |
 | Key to screen | the system's shown-at time, then a 240 fps video | median under 10 ms | 21.5 ms, the same as a bare window. Display sync off with 2 drawables reports 4 to 5 ms: **unproven until filmed** |
 | Document work per typed character, p95 | 50 MB file, after 100,000 scattered edits | under 0.05 ms | **0.002 ms** (`pkg/text`) |
-| Typing, 5 MB file, p95 to drawn frame | 100 keys at start, middle, end | under 2 ms | 2.0 ms offscreen (prototype) |
-| Typing, 50 MB file, p95 | same | under 2 ms | not tried |
-| Typing after 100,000 scattered edits | same | under 2 ms | not tried |
+| Typing, 5 MB file, p95 to drawn frame | 100 keys at start, middle, end | under 2 ms | Source mode: 2.61, 2.09, 1.48 ms at start, middle, end; **missed** at two of three |
+| Typing, 50 MB file, p95 | same | under 2 ms | Source mode: 3.46, 1.67, 0.89 ms; **missed** at the start |
+| Typing after 100,000 scattered edits | same | under 2 ms | 50 MB: 3.75, 2.61, 1.52 ms; **missed** at two of three |
 | Scroll, 5 MB file, p95 frame | Read and Source | under 4 ms | Read, real window at 120 Hz: 4.7 to 6.1 ms until the GPU is done, 0 of 360 frames late. Source 1.7 ms offscreen (prototype) |
 | Markdown, full parse of 5 MB | prose, tables, READMEs; 100 runs | under 5 ms | **1.5 to 2.7 ms** on all cores, p95 at most 4.1 (`pkg/markdown`); GitHub's `cmark-gfm` 38 to 204 ms on the same files |
 | Markdown after one typed character, 5 MB | 11 kinds of place | p95 under 0.05 ms in ordinary blocks | 0.004 to 0.027 ms; 0.19 in a label used 1,000 times; **missed:** 3.8 in one 5 MB line, 7.1 when a fence opens before everything |
