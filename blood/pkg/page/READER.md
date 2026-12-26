@@ -14,13 +14,13 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | GH-01 | works | Both alert pictures show five types. |
 | GH-03 | works | The lists picture and accessibility rows show checked and unchecked tasks. |
 | GH-04 | works | The details picture shows bold text inside an open disclosure and hides a closed one. |
-| MDX-01 | partly | The generated JSX case made no request. There is no separate MDX preview. |
+| MDX-01 | works | The generated JSX case made no request. The MDX reader draws static component labels and children. See app/proof/components.mdx and pictures/mdx. app/proof/mdx_output.py also checks that no script or image node is exported. |
 | READ-02 | partly | The code pictures show native highlighting. Token colors differ from Shiki. |
 | READ-102 | works | controls clicks one of two Wrap buttons, checks their opposite accessibility values and unchanged Source setting, and turns wrapping off in the palette. |
 | READ-03 | works | controls clicks Copy and compares the private clipboard including the final newline and no fences. |
 | READ-04 | works | The math picture shows inline fractions, roots and scripts. |
 | READ-05 | works | The math picture shows display integrals, cases, matrices and sums. |
-| READ-06 | partly | Two diagram kinds and a fallback in charts.md. The package supports parts of fourteen families. See pkg/diagram/RESULT.md for activation, routing and multiplicity checks. |
+| READ-06 | partly | Two diagram kinds and a fallback in charts.md. The package supports parts of seventeen families. See pkg/diagram/RESULT.md for activation, routing and multiplicity checks. |
 | READ-25 | partly | app/proof/viewer opens with Return in Read, cycles visible pictures and opens View Picture with Return in the Side by Side palette. It checks the original bytes. Split editing keeps plain Return for newlines. Individual pictures lack keyboard focus. See pictures/viewer. |
 | READ-11 | partly | Pane.wheel routes horizontal deltas to area_at and slide. No trackpad check. |
 | READ-13 | partly | long-table clicks a header and uses the keyboard picker on 150 rows. The 250-row page test checks both directions, source order, index restoration and unchanged bytes. Multi-block sorting is bounded. Unit conversion and locale sorting remain open. |
