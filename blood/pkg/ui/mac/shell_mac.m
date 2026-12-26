@@ -1360,12 +1360,16 @@ static _Thread_local int      tl_test_ime_skip_hits = 0;
 static _Thread_local bool     tl_test_ime_skip_saw_repeat = false;
 #endif
 
+typedef uint64_t (*UiEditorRequest)(uint64_t, uint64_t, uint64_t, uint64_t,
+    uint64_t, uint64_t, uint64_t, const void *, size_t, const void *, size_t, float *, size_t);
+
 @interface UiMetalView : NSView <NSTextInputClient> {
     NSTrackingArea *_trackingArea;
 }
 @property (nonatomic, assign) uint64_t shellHandle;
 - (void)editorBlur;
 @property (nonatomic) uint64_t editorBox;
+@property (nonatomic) UiEditorRequest editorRequest;
 @property (nonatomic, strong) NSMutableString *buffer;
 @end
 
@@ -3371,7 +3375,7 @@ static uint64_t blood_ui_poll_impl(
                         if (dst && !by_menu && (mods & (1u | 8u)) == 0 && dst->metal_view) {
                             pthread_mutex_lock(&dst->mu);
                             UiMetalView *client = (UiMetalView *)dst->metal_view;
-                            bool ime_on = client.editorBox ? (named == 0 || client.hasMarkedText)
+                            bool ime_on = editor_turn ? (named == 0 || client.hasMarkedText)
                                 : dst->ime_cursor.active != 0u && (named == 0 || dst->ime_preedit_len > 0u);
                             // Default to true so candidate-panel navigation keys consumed silently by
                             // the IME without calling insertText:/setMarkedText:/doCommandBySelector:

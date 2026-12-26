@@ -2,8 +2,14 @@ namespace ui
 
 /// The opt-in editor owns one main-thread client. AppKit reads an incremental
 /// UTF-16 mirror, including provisional text. Only finished edits enter the FIFO.
+@derive(Copy)
+@repr(C, nopad)
+pub struct EditorCAbi { priv tag: u8 }
+
 pub extern service MacTextHost {
-    fn attach(host: u64, box_id: u64, bytes: [u8]) -> u64 = "blood_ui_editor_attach"
+    @c_symbol("blood_ui_editor_request")
+    fn callback() -> std.ffi.CFn<ui.EditorCAbi>
+    fn attach(host: u64, box_id: u64, bytes: [u8], callback: std.ffi.CFn<ui.EditorCAbi>) -> u64 = "blood_ui_editor_attach"
     fn splice(host: u64, at: u64, count: u64, bytes: [u8]) -> u64 = "blood_ui_editor_splice"
     fn read(host: u64, at: u64, count: u64, mut out: [u8]) -> u64 = "blood_ui_editor_read"
     fn next_line(host: u64, at: u64) -> u64 = "blood_ui_editor_line"
@@ -54,7 +60,7 @@ pub struct MacClient {
 pub fn MacClient.open(host: u64, source: str) -> u64 needs { ui.MacTextHost } {
     if false { let buf = Vec.filled<f32>(4, 0.0); let out = buf.items.slice_mut(0, 4); let _ = mac_request(0, 0, 0, 0, 0, 0, 0, [], [], mut out) }
     let id = std.hot.box_new<MacClient>(MacClient { host })
-    if MacTextHost.attach(host, id, source) == 0 {
+    if MacTextHost.attach(host, id, source, MacTextHost.callback()) == 0 {
         std.hot.box_drop<MacClient>(id)
         return 0
     }
@@ -62,7 +68,7 @@ pub fn MacClient.open(host: u64, source: str) -> u64 needs { ui.MacTextHost } {
 }
 
 pub fn MacClient.close(host: u64, id: u64) needs { ui.MacTextHost } {
-    let _ = MacTextHost.attach(host, 0, "")
+    let _ = MacTextHost.attach(host, 0, "", MacTextHost.callback())
     std.hot.box_drop<MacClient>(id)
 }
 

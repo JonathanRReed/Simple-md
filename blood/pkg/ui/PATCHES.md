@@ -37,3 +37,6 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
   the stale flag before an explicit replacement.
 * spikes/input exercises the local Mac client on pkg/text. Its run.sh
   stages both packages under build so the root workspace stays unchanged.
+* Pass the editor callback when attaching the view, as poll_live does.
+  This keeps the standalone Objective-C smoke test and apps without an
+  editor linkable without a Blood editor symbol.

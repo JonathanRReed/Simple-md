@@ -1,16 +1,12 @@
-// Main-thread bridge. The box belongs to MacClient. Weak for non-editor links.
-extern uint64_t blood_ui_editor_request(uint64_t, uint64_t, uint64_t, uint64_t,
-    uint64_t, uint64_t, uint64_t, const void *, size_t, const void *, size_t,
-    float *, size_t) __attribute__((weak_import));
-
+// Main-thread bridge. The box belongs to MacClient.
 static uint64_t query(UiMetalView *v, int op, NSRange r, float *rect) {
-    return blood_ui_editor_request(v.editorBox, op, r.location, r.length, 0, 0, 0,
+    return v.editorRequest(v.editorBox, op, r.location, r.length, 0, 0, 0,
                                    NULL, 0, NULL, 0, rect, rect ? 4 : 0);
 }
 
-uint64_t blood_ui_editor_attach(uint64_t host, uint64_t box, const void *bytes, uint64_t n) {
+uint64_t blood_ui_editor_attach(uint64_t host, uint64_t box, const void *bytes, uint64_t n, UiEditorRequest callback) {
     BORROW_SHELL(s, host);
-    if (!s || !blood_ui_editor_request || !NSThread.isMainThread) return 0;
+    if (!s || !callback || !NSThread.isMainThread) return 0;
     UiMetalView *v = (UiMetalView *)s->metal_view;
     if (!v && s->headless && box) {
         v = [[UiMetalView alloc] initWithFrame:NSMakeRect(0, 0, s->w_pt, s->h_pt)];
@@ -20,6 +16,7 @@ uint64_t blood_ui_editor_attach(uint64_t host, uint64_t box, const void *bytes, 
     if (!v || (box && v.editorBox)) return 0;
     v.buffer = box ? [[NSMutableString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding] : nil;
     if (box && !v.buffer) return 0;
+    v.editorRequest = box ? callback : NULL;
     v.editorBox = box;
     if (!box && s->headless) s->metal_view = nil;
     return 1;
@@ -79,7 +76,7 @@ static void editor_send(UiMetalView *v, int op, id input, NSRange sel, NSRange r
             }];
     }
     if (sel.location == NSNotFound) sel = NSMakeRange(s.length, 0);
-    uint64_t ok = blood_ui_editor_request(v.editorBox, op, r.location, r.length, sel.location, sel.length,
+    uint64_t ok = v.editorRequest(v.editorBox, op, r.location, r.length, sel.location, sel.length,
         s.length, data.bytes, data.length, runs.bytes, runs.length / 8, NULL, 0);
     if (!ok) NSLog(@"Editor retained refused input for range %@", NSStringFromRange(r));
     BORROW_SHELL(shell, v.shellHandle);
