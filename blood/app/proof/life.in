@@ -38,12 +38,15 @@
                 assert Mac.test_step(host,"resize",size,0.0,0.0)==1
                 let resized = ui.WindowHost.now_ns()-target
                 let _ = round(id,mut papers,jobs,news,io,0)
+                let submit = ui.WindowHost.now_ns()-target
+                let token = ui.WindowHost.gpu_fence(host,0)
+                while token != 0 { token = ui.WindowHost.gpu_fence(host,token) }
                 let after = std.hot.box_take<Desk>(id)
                 assert after.panes[0].w==width.to_f32() && after.panes[0].h==height.to_f32()
                 assert !after.panes[0].stage.seen.words.is_empty() && Mac.submissions()>before
                 std.hot.box_put<Desk>(id,move after)
                 let elapsed = ui.WindowHost.now_ns()-target
-                std.sys.Stdio.eprintln("resize $elapsed $wake $resized")
+                std.sys.Stdio.eprintln("resize $elapsed $wake $resized $submit $target")
             }
             assert Mac.test_step(host,"life","resize-end",0.0,0.0)==1
             continue

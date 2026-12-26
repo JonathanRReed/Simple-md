@@ -4,6 +4,10 @@ static NSWindow *cover;
 float probeScale;
 bool denySurface;
 unsigned submissions;
+static bool sweeping;
+void sm_resize(unsigned stage) {
+    if (sweeping) fprintf(stderr,"phase %u %llu\n",stage,blood_ui_now_ns());
+}
 uint32_t sm_submissions(void) { return submissions; }
 
 static BOOL transition(NSWindow *w, NSView *v, NSString *step) {
@@ -48,8 +52,8 @@ static BOOL transition(NSWindow *w, NSView *v, NSString *step) {
         [w setFrame:frame display:YES];
         if (full) [w.delegate windowDidEnterFullScreen:[NSNotification notificationWithName:NSWindowDidEnterFullScreenNotification object:w]];
         else [w.delegate windowDidExitFullScreen:[NSNotification notificationWithName:NSWindowDidExitFullScreenNotification object:w]];
-    } else if ([step isEqual:@"resize-start"]) [v viewWillStartLiveResize];
-    else if ([step isEqual:@"resize-end"]) [v viewDidEndLiveResize];
+    } else if ([step isEqual:@"resize-start"]) { sweeping=true; [v viewWillStartLiveResize]; }
+    else if ([step isEqual:@"resize-end"]) { sweeping=false; [v viewDidEndLiveResize]; }
     else if ([step isEqual:@"deny"]) {
         denySurface=true;
         [w setContentSize:NSMakeSize(726,581)];
