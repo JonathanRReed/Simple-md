@@ -206,3 +206,13 @@ pub fn Session.poll(mut s: Session, w: Workers, now: u64, autosave: bool) -> boo
     if autosave && s.due(now) { return s.save(w, now, "") }
     changed
 }
+
+/// The host can sleep until the earlier of its cursor timer and this deadline.
+pub fn Session.wait_ms(s: Session, now: u64) -> u64 {
+    let wait = 86_400_000u64
+    if s.state(now) == .Editing && s.allowed && s.base is .Some(_) {
+        wait = (s.last + 900).saturating_sub(now)
+    }
+    if s.log_error is .Some(_) && !s.restarting { wait = std.num.min(wait,s.retry_at.saturating_sub(now)) }
+    wait
+}

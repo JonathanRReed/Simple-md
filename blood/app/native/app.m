@@ -571,3 +571,37 @@ uint64_t sm_edit_prompt(uint32_t kind, uint8_t *out, size_t cap) {
         return data.length;
     }
 }
+
+uint64_t sm_table_html(uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        NSPasteboard *board = testBoard ?: NSPasteboard.generalPasteboard;
+        NSData *data = [[board stringForType:NSPasteboardTypeHTML] dataUsingEncoding:NSUTF8StringEncoding];
+        if (!data.length || !cap) return data.length;
+        if (data.length > cap) return 0;
+        memcpy(out,data.bytes,data.length);
+        return data.length;
+    }
+}
+
+uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        NSString *path;
+        NSString *base = text_of(folder,n);
+        if (testBoard) { path = panelPath; panelPath = nil; }
+        else {
+            NSOpenPanel *panel = NSOpenPanel.openPanel;
+            panel.directoryURL = [NSURL fileURLWithPath:base isDirectory:YES];
+            if ([panel runModal] != NSModalResponseOK) return 0;
+            path = panel.URL.path;
+        }
+        if (![@[@"png",@"jpg",@"jpeg",@"gif",@"webp",@"heic",@"tiff"] containsObject:path.pathExtension.lowercaseString]) return 0;
+        NSString *prefix = [base stringByAppendingString:@"/"];
+        NSString *url = [NSURL fileURLWithPath:path].absoluteString;
+        if ([path hasPrefix:prefix]) url = [url substringFromIndex:[NSURL fileURLWithPath:prefix isDirectory:YES].absoluteString.length];
+        url = [[url stringByReplacingOccurrencesOfString:@"(" withString:@"%28"] stringByReplacingOccurrencesOfString:@")" withString:@"%29"];
+        NSData *data = [url dataUsingEncoding:NSUTF8StringEncoding];
+        if (!data.length || data.length > cap) return 0;
+        memcpy(out,data.bytes,data.length);
+        return data.length;
+    }
+}

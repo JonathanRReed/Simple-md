@@ -129,3 +129,64 @@ fn table(c: text.Content, a: u64, b: u64, line: u64, cmd: Command) -> Plan {
     }
     move plan
 }
+
+priv fn markdown_rows(rows: Vec<Vec<str>>) -> str {
+    if rows.len() < 2 || rows[0].len() < 2 { return "" }
+    let out = ""
+    for i in 0..rows.len() {
+        if rows[i].len() != rows[0].len() { return "" }
+        if i > 0 { out.push("\n") }
+        out.push("|")
+        for cell in rows[i] {
+            let data = cell.replace("\\","\\\\").replace("|","\\|").replace("\n","<br>")
+            out.push(" $data |")
+        }
+        if i == 0 { out.push("\n|${repeat(" --- |",rows[0].len())}") }
+    }
+    move out
+}
+
+/// Accept a single, rectangular HTML table. Never execute the HTML or load
+/// its assets. Decline mixed content so that the caller retains all prose.
+priv fn html_table(html: str) -> str {
+    let tree = markdown.parse(html, markdown.Options.github())
+    defer tree.close()
+    let nodes = tree.html_nodes(html)
+    let rows: Vec<Vec<str>> = []
+    let tables = 0u64
+    for node in nodes {
+        if node.kind == markdown.HTML_ELEMENT {
+            if node.name == "table" { tables += 1 }
+            else if node.name == "tr" { rows.push([]) }
+            else if node.name == "th" || node.name == "td" {
+                if rows.is_empty() || node.end.from < node.at.to { return "" }
+                for attr in node.attributes { if attr.name == "colspan" || attr.name == "rowspan" { return "" } }
+                let value = html[node.at.to..node.end.from]
+                if value.contains("<") { return "" }
+                rows[rows.len()-1].push(markdown.decode(value,markdown.Options.github()))
+            } else if node.name != "div" && node.name != "thead" && node.name != "tbody" && node.name != "html" && node.name != "body" {
+                return ""
+            }
+        } else if node.kind == markdown.HTML_TEXT && html[node.at.from..node.at.to].trim() != "" {
+            if node.parent >= nodes.len() { return "" }
+            let name = nodes[node.parent].name
+            if name != "td" && name != "th" { return "" }
+        }
+    }
+    if tables == 1 { markdown_rows(rows) } else { "" }
+}
+
+pub fn paste_table(html: str, plain: str) -> str {
+    if !html.is_empty() {
+        let table = html_table(html)
+        if !table.is_empty() { return table }
+    }
+    let data = plain.replace("\r\n","\n").replace("\r","\n")
+    let rows: Vec<Vec<str>> = []
+    let indented = true
+    for line in data.lines() {
+        if !line.starts_with("\t") { indented = false }
+        rows.push(line.split("\t"))
+    }
+    if indented { "" } else { markdown_rows(rows) }
+}

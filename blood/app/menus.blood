@@ -53,6 +53,8 @@ pub const TABLE: i32 = 68
 pub const FORMAT_TABLE: i32 = 69
 pub const GOTO: i32 = 70
 pub const REPLACE: i32 = 71
+pub const PASTE_MARKDOWN: i32 = 72
+pub const INSERT_IMAGE: i32 = 73
 
 priv const CMD: u32 = 1
 priv const SHIFT: u32 = 2
@@ -94,6 +96,8 @@ pub fn build_menus(editable: bool) needs { Mac } {
         Mac.item(CODE, "Code Block", "", 0)
         Mac.item(TASK, "Toggle Task", "l", CMD)
         Mac.item(TABLE, "Insert Table", "", 0)
+        Mac.item(INSERT_IMAGE, "Insert Image…", "", 0)
+        Mac.item(PASTE_MARKDOWN, "Paste as Markdown", "v", CMD | ALT | SHIFT)
         Mac.item(FORMAT_TABLE, "Format Table", "", 0)
         Mac.item(REPLACE, "Find and Replace…", "f", CMD | ALT)
         Mac.item(GOTO, "Go to Line…", "g", 8)

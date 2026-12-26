@@ -27,6 +27,7 @@ priv struct Paragraph {
 pub struct Source {
     pub rows: Vec<SourceRow> = []
     priv cache: Vec<Paragraph> = []
+    priv rules: Option<code.Rules> = .None
     priv generation: u64 = 0
     pub top: u64 = 0
     pub pitch: f32 = 23.0
@@ -76,17 +77,43 @@ priv fn source_color(t: Theme, kind: u32) -> u32 {
     }
 }
 
-priv fn source_runs(tree: markdown.Tree, t: Theme, span: text.Span, font: u32) -> Vec<Run> {
+priv fn source_runs(tree: markdown.Tree, c: text.Content, t: Theme, span: text.Span, font: u32, mut rules: Option<code.Rules>) -> Vec<Run> {
     let runs: Vec<Run> = []
     let end = span.from
+    let has_code = false
     tree.tokens(span.from, span.to) { token =>
         if token.to > end && token.kind < 128 {
             end = std.num.min(token.to, span.to)
+            if token.kind == markdown.CODE_TEXT { has_code = true }
             let rgba = solid(source_color(t, token.kind), 255)
             runs.push(Run { to: (end - span.from).to_u32(), font, rgba })
         }
     }
     if end < span.to { runs.push(Run { to: (span.to - span.from).to_u32(), font, rgba: solid(t.ink, 255) }) }
+    if has_code {
+        for leaf in tree.open_at(span.from+1) {
+            if leaf.kind != markdown.CODE || leaf.value == 0 { continue }
+            let opening = c.line_span(c.point_at(leaf.from).line)
+            let lang = ""
+            tree.tokens(opening.from,opening.to) { token =>
+                if token.kind == markdown.INFO { lang = std.text.from_utf8_lossy(c.bytes(token.from,token.to)).trim() }
+            }
+            if lang.is_empty() { break }
+            if rules is .None { rules = .Some(code.rules()) }
+            if rules is .Some(scanner) {
+                let data = std.bytes.Bytes.new()
+                c.read(span.from,span.to) { part => data.push_bytes(part) }
+                let colors = if t.dark { code.dark() } else { code.light() }
+                let looks = color_code(c,data,lang,leaf,span.from,scanner,colors)
+                runs.clear()
+                for look in looks {
+                    let ink = if look.ink != 0 { look.ink } else { t.ink }
+                    runs.push(Run { to: look.to, font, rgba: solid(ink,255) })
+                }
+            }
+            break
+        }
+    }
     move runs
 }
 
@@ -109,7 +136,7 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
         let span = c.line_span(line)
         let raw = c.bytes(span.from, span.to)
         let lines: Vec<Line> = []
-        let runs = source_runs(tree, t, span, font.id)
+        let runs = source_runs(tree, c, t, span, font.id, mut s.rules)
         let id = 0u32
         let generation = 0u64
         if !raw.is_empty() {

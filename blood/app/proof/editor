@@ -8,6 +8,7 @@ tmp=$(cd "$tmp" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
 export SIMPLEMD_BLOOD_HOME="$tmp/settings" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
 printf 'note' > "$tmp/one.md"
+cp "$here/../../spikes/page/moon.png" "$tmp/moon.png"
 cat > "$tmp/steps" <<STEPS
 open $tmp/one.md
 cmd e
@@ -45,6 +46,12 @@ key 63235 0
 key 63235 0
 stroke 7 x
 editor-value a日本nxote
+cmd a
+panel $tmp/moon.png
+menu 73
+editor-value ![](moon.png)
+cmd z
+editor-value a日本nxote
 panel $tmp/two.md
 menu 53
 state
@@ -74,3 +81,20 @@ perl -e 'alarm 6; exec @ARGV' "$1" --window-drive "$tmp/steps"
 test "$(cat "$tmp/new.md")" = 'ax'
 test -z "$(find "$tmp/.drafts" -name '*.smd' -print)"
 echo "Untitled recovery passed"
+mkdir -p "$tmp/allowed" "$tmp/elsewhere"
+printf 'outside' > "$tmp/elsewhere/other.md"
+ln -s "$tmp/elsewhere/other.md" "$tmp/allowed/alias.md"
+export SIMPLEMD_BLOOD_EDIT_ONLY="$tmp/allowed"
+cat > "$tmp/steps" <<STEPS
+open $tmp/allowed/alias.md
+menu 51
+stroke 0 a
+cmd s
+state
+close
+STEPS
+perl -e 'alarm 6; exec @ARGV' "$1" --window-drive "$tmp/steps" > "$tmp/refusal" 2>&1
+grep -q 'read-only' "$tmp/refusal"
+test "$(cat "$tmp/elsewhere/other.md")" = outside
+test -z "$(find "$tmp/allowed" -name '*.smd' -print)"
+echo "Guard refused an outside symlink"

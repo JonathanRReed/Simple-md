@@ -394,6 +394,7 @@ fn Pane.go_to(mut p: Pane, mut o: Office, papers: Vec<Paper>, path: str, place: 
         p.dirty = true
         return
     }
+    if p.editor.active { return }
     if p.ready {
         o.settings.left(p.path, p.page.reading())
         p.page.forget_all()
@@ -553,7 +554,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
 }
 
 fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
-    if o.guard != "" && (tag >= EDIT || (p.editor.client != 0 && (tag == ALL || tag == PASTE || tag == COPY || tag == COPY_SOURCE))) {
+    if o.guard != "" && (tag == SOURCE || tag == EDIT || tag == LIVE || (p.editor.active && tag >= EDIT) || (p.editor.client != 0 && (tag == ALL || tag == PASTE || tag == COPY || tag == COPY_SOURCE))) {
         p.editor.commands.push(tag)
         return
     }

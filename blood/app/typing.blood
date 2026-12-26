@@ -77,7 +77,17 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
             p.put_away(mut o, value)
             if tag == CUT { p.commit(mut s, "", .Other, now) }
         }
-        PASTE => {
+        INSERT_IMAGE => {
+            if o.headless { return }
+            let bytes = Vec.filled<u8>(8192, 0)
+            let out = bytes.items.slice_mut(0,bytes.len())
+            let folder = if s.path == "" { o.guard.clone() } else { folder_of(s.path) }
+            let n = Mac.image_path(folder,mut out)
+            if n != 0 {
+                let _ = p.planned(mut s,.Image(std.text.from_utf8_lossy(out[0..n])),now)
+            }
+        }
+        PASTE | PASTE_MARKDOWN => {
             let value = o.copied.clone()
             if !o.testing && !o.headless {
                 let empty: Vec<u8> = []
@@ -88,6 +98,21 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
                 let out = data.items.slice_mut(0, n)
                 if ui.WindowHost.clipboard_read(p.host, mut out) != n { return }
                 value = std.text.from_utf8_lossy(out)
+            }
+            if tag == PASTE_MARKDOWN {
+                let html = ""
+                if !o.headless {
+                    let empty: Vec<u8> = []
+                    let buf = empty.items.slice_mut(0,0)
+                    let n = Mac.table_html(mut buf)
+                    if n > 0 && n <= 8_388_608 {
+                        let bytes = Vec.filled<u8>(n,0)
+                        let out = bytes.items.slice_mut(0,n)
+                        if Mac.table_html(mut out) == n { html = std.text.from_utf8_lossy(out) }
+                    }
+                }
+                let table = session.paste_table(html,value)
+                if table != "" { p.commit(mut s,table,.Other,now); return }
             }
             if a < b && (value.starts_with("https://") || value.starts_with("http://")) && !value.contains(" ") && !value.contains("\n") {
                 let _ = p.planned(mut s, .Link(value), now)

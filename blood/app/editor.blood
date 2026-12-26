@@ -230,7 +230,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         if layout { p.prepare_source(mut s) }
         wait = std.num.min(wait, p.editor.blink.saturating_sub(now))
     }
-    wait
+    std.num.min(wait,s.wait_ms(now))
 }
 
 /// A crash between checkpoint and cleanup may leave two logs. Never discard

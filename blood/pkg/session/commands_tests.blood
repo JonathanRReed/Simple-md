@@ -52,3 +52,12 @@ test "table insertion, alignment widths, cell motion, line motion and replace al
     assert plan(d.text(),text.Selection {},.Line(3)).after == .Some(text.Selection.caret(16))
     check("a cat\r\ncat\n",0,0,.Replace { search: "cat", value: "🐈", all: true },"a 🐈\r\n🐈\n")?
 }
+
+test "table paste prefers a rectangle, preserves empty cells and escapes pipes" {
+    let html = "<div><table><tr><td>色</td><td>Size</td></tr><tr><td>x|y</td><td></td></tr></table></div>"
+    assert paste_table(html,"Other\tHeaders\n1\t2") == "| 色 | Size |\n| --- | --- |\n| x\\|y |  |"
+    let tsv = "名前\tIcon\tNotes\r\n\t🐈\ta|b\r\n"
+    assert paste_table("",tsv) == "| 名前 | Icon | Notes |\n| --- | --- | --- |\n|  | 🐈 | a\\|b |"
+    assert paste_table("","a\tb\nc\td\te") == ""
+    assert paste_table("","\tfirst()\n\tsecond()") == ""
+}
