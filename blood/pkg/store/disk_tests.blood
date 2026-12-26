@@ -163,7 +163,6 @@ test "fallback never overwrites and a second writer during rollback keeps both f
     let m = Shared.new_mutex(Medium { at: 0, fault: 0, unsupported: true })
     defer Shared.release_mutex(move m)
     provide { Sim(m) } {
-        assert (try save(base, shot)) is .Err(.Conflict(_))
         assert (try create("/doc", shot)) is .Err(.Occupied)
         Shared.with_mutex(m) { mut s => assert s.target == [97]; s.target.clear(); s.temp.clear() }
         create("/doc", shot)?

@@ -1,7 +1,7 @@
 namespace store
 
 @derive(Copy)
-pub enum Publish { Swap, Exclusive, Link }
+pub enum Publish { Swap, Exclusive, Link, Claim, Free }
 
 @derive(Eq, Show)
 pub struct Notice {
@@ -47,19 +47,69 @@ pub fn create(path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
     let data = encoded(shot)?
     let _ = stage(tmp, data, .None)?
     errdefer { let _ = try Disk.remove(tmp) }
+    arrive(tmp, path, .Claim)?
+    Disk.sync(dir)?
+}
+
+/// Moves our own staged file to a free name, in the safest way the volume knows. `last` is for volumes
+/// with nothing but plain rename: `Claim` takes the name with an empty file first, `Free` only looks.
+priv fn arrive(tmp: str, path: str, last: Publish) needs { Disk } fails { Problem } {
     Disk.publish(tmp, path, .Exclusive) catch {
         Problem.Unsupported => {
-            Disk.publish(tmp, path, .Link)?
+            Disk.publish(tmp, path, .Link) catch {
+                Problem.Unsupported => { Disk.publish(tmp, path, last)?; return }
+                _ => ?
+            }
             Disk.remove(tmp)?
         }
         _ => ?
     }
-    Disk.sync(dir)?
+}
+
+/// Moves a file that others may write to a free name. Never by link and remove: the remove could
+/// hit a newer file that took the name meanwhile.
+priv fn move_aside(path: str, free: str) needs { Disk } fails { Problem } {
+    Disk.publish(path, free, .Exclusive) catch {
+        Problem.Unsupported => Disk.publish(path, free, .Free)?
+        _ => ?
+    }
+}
+
+/// Only to a free name. If a newer version took it, the older one stays beside it.
+priv fn put_back(old: str, target: str, tmp: str) needs { Disk } fails { Problem } {
+    move_aside(old, target) catch { _ => fail .Conflict(tmp.clone()) }
+    Disk.sync(folder(target)) catch { _ => fail .Conflict(tmp.clone()) }
+    fail .Conflict(tmp.clone())
+}
+
+/// For volumes that can't swap two files, such as exFAT, FAT and HFS+. The old version steps aside
+/// under a new name, is checked, and is removed only when the new one is in place. A crash in
+/// between leaves both versions under the names of their siblings.
+priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity) needs { Disk } fails { Problem } {
+    let dir = folder(base.resolved)
+    let old = "$dir/simplemd-old-${Disk.nonce()}"
+    move_aside(base.resolved, old) catch { e => { Disk.remove(tmp)?; fail e } }
+    if !matches(old, base.bytes, base.id) { put_back(old, base.resolved, tmp)? }
+    // Fails if someone took the name or the disk is failing.
+    arrive(tmp, base.resolved, .Free) catch { _ => put_back(old, base.resolved, tmp)? }
+    if (try Disk.sync(dir)) is .Err(_) || !matches(base.resolved, data, staged) || !matches(old, base.bytes, base.id) {
+        fail .Conflict(old)
+    }
+    Disk.remove(old) catch { _ => fail .Conflict(old.clone()) }
+}
+
+/// exFAT and FAT give an empty file a new inode at will. It holds nothing to lose, so its size is enough.
+priv fn same_inode(a: Identity, b: Identity) -> bool { a.inode == b.inode || (a.size == 0 && b.size == 0) }
+
+priv fn unchanged(now: File, base: File) -> bool {
+    let id = now.id.clone()
+    if same_inode(id, base.id) { id.inode = base.id.inode }
+    now.resolved == base.resolved && id == base.id && now.bytes == base.bytes
 }
 
 priv fn matches(path: str, data: Vec<u8>, expected: Identity) -> bool needs { Disk } {
     let .Ok(now) = try Disk.read(path, false, LIMIT) else { return false }
-    now.id.links == expected.links && now.id.device == expected.device && now.id.inode == expected.inode && now.bytes == data
+    now.id.links == expected.links && now.id.device == expected.device && same_inode(now.id, expected) && now.bytes == data
 }
 
 // After the first swap no unconditional cleanup is safe. Every name may hold a foreign write.
@@ -82,17 +132,15 @@ pub fn save(base: File, shot: text.Snapshot) -> Notice needs { Disk } fails { Pr
     let tmp = "$dir/simplemd-conflict-${Disk.nonce()}"
     let data = encoded(shot)?
     let notice = stage(tmp, data, .Some(base))?
-    let staged = Disk.read(tmp, false, LIMIT)?
+    notice.other_links = base.id.links.saturating_sub(1)
+    let staged = Disk.read(tmp, false, LIMIT) catch { e => { Disk.remove(tmp)?; fail e } }
     if staged.bytes != data || staged.id.links != 1 { fail .Conflict(tmp) }
-    let current = open(base.path)?
-    if current.resolved != base.resolved || current.id != base.id || current.bytes != base.bytes {
-        fail .Conflict(tmp)
-    }
+    let current = open(base.path) catch { e => { Disk.remove(tmp)?; fail e } }
+    if !unchanged(current, base) { fail .Conflict(tmp) }
     Disk.publish(tmp, base.resolved, .Swap) catch {
-        // There is no safe check-then-rename for an existing document. Leave a named copy.
         Problem.Unsupported => {
-            Disk.sync(dir) catch { _ => fail .Conflict(tmp.clone()) }
-            fail .Conflict(tmp)
+            step_in(tmp, base, data, staged.id)?
+            return notice
         }
         e => { Disk.remove(tmp)?; fail e }
     }
@@ -103,6 +151,5 @@ pub fn save(base: File, shot: text.Snapshot) -> Notice needs { Disk } fails { Pr
         !matches(tmp, base.bytes, base.id) || (try Disk.remove(tmp)) is .Err(_) {
         rollback(tmp, base.resolved, data, staged.id)?
     }
-    notice.other_links = base.id.links.saturating_sub(1)
     notice
 }

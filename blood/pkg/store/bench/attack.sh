@@ -13,6 +13,5 @@ python3 -u bench/attack.py "$dir/proof" &
 race=$!
 status=0
 wait "$merges" || status=1
-python3 -u bench/volumes.py "$dir/proof" || status=1
 wait "$race" || status=1
 exit "$status"

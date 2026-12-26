@@ -21,7 +21,15 @@ def kills():
             kill(root,'clear',rng.random()*.0002)
             assert doc.read_bytes()==b'base'
     print('60 cycles, 240 kills')
-def race(root,rounds):
+def patient(doc):
+    # Volumes without exchange have a moment in which the name is free.
+    while True:
+        try: return doc.open('r+b',buffering=0)
+        except FileNotFoundError: pass
+def read(p):
+    try: return p.read_bytes()
+    except FileNotFoundError: return b''
+def race(root,rounds,allowed=()):
     doc=root/'doc'
     totals=collections.Counter()
     with subprocess.Popen([exe,'race',doc,str(rounds)],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as p:
@@ -36,10 +44,10 @@ def race(root,rounds):
             time.sleep(rng.uniform(0,.008))
             if kind==1:
                 (root/'tmp').write_bytes(other)
-                seen=doc.read_bytes()
+                seen=read(doc)
                 os.replace(root/'tmp',doc)
             else:
-                with doc.open('r+b',buffering=0) as f:
+                with patient(doc) as f:
                     seen=f.read()
                     if kind!=2:
                         f.seek(0)
@@ -56,12 +64,15 @@ def race(root,rounds):
             files=[x.read_bytes() for x in root.iterdir()]
             if not any(other in b for b in files) and other not in baseline:
                 totals['outside lost '+str(kind)]+=1
+                print('lost',kind,status,'baseline',baseline,'seen',seen,{x.name[:14]:x.read_bytes()[:20] for x in root.iterdir() if x.name[0]!='.'},flush=True)
             if status in [b'saved',b'conflict'] and not any(local in b for b in files) and local not in seen:
                 totals['blind external overwrite '+str(kind)]+=1
-            for x in root.iterdir():
-                if x!=doc:x.unlink()
+            for x in list(root.iterdir()):
+                if x!=doc:x.unlink(missing_ok=True)
         assert p.wait()==0
     print(rounds,dict(totals),flush=True)
+    assert not any(k.startswith('outside lost') and k not in allowed for k in totals)
+    return totals
 if __name__=='__main__':
     kills()
     with tempfile.TemporaryDirectory() as td:race(Path(td),3200)

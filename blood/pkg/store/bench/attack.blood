@@ -13,7 +13,7 @@ priv fn race(path: str, rounds: u64) needs { store.Disk, Proof, std.sys.Stdio } 
         defer shot.close()
         let seen = std.text.from_utf8_slice(base.bytes) catch { _ => fail store.Problem.Encoding }
         let result = match try store.save(base, shot) {
-            .Ok(_) => "saved"
+            .Ok(notice) => if notice == (store.Notice {}) { "saved" } else { "partly" }
             .Err(.Conflict(_)) => "conflict"
             .Err(.Full) => "full"
             .Err(.Busy) => "busy"

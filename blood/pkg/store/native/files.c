@@ -36,7 +36,8 @@ static Identity identity(struct stat s) {
         ns(s.st_ctimespec), ns(s.st_birthtimespec), s.st_mode & 07777, s.st_nlink, 0};
 }
 static int same(Identity a, Identity b) {
-    return a.device == b.device && a.inode == b.inode && a.size == b.size &&
+    // An empty file has no stable inode on exFAT and FAT.
+    return a.device == b.device && (a.inode == b.inode || !a.size) && a.size == b.size &&
         a.modified == b.modified && a.changed == b.changed && a.links == b.links && a.mode == b.mode;
 }
 int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, size_t cap) {
@@ -81,6 +82,7 @@ int smd_close(int fd) { return close(fd) ? error() : 0; }
 #include <sys/acl.h>
 #include <sys/xattr.h>
 #include <sys/attr.h>
+#include <sys/mount.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <sys/file.h>
@@ -175,10 +177,39 @@ done:
     if (close(src) && rc >= 0) return error();
     return rc;
 }
+// For volumes with nothing but plain rename: take the free name with an empty file, then replace it.
+static int claim_name(const char *from, const char *to) {
+    struct stat st;
+    int fd = open(to,O_CREAT|O_EXCL|O_WRONLY|O_CLOEXEC|O_NOFOLLOW,0600);
+    if (fd < 0) return error();
+    close(fd);
+    if (lstat(to,&st)) return error();
+    if (!S_ISREG(st.st_mode) || st.st_size) return -4;
+    if (!rename(from,to)) return 0;
+    int e = error();
+    if (!lstat(to,&st) && S_ISREG(st.st_mode) && !st.st_size) unlink(to);
+    return e;
+}
+// Ask before trying: macOS's FAT driver can hang forever in renamex_np while another program renames.
+static int renames(const char *p, uint32_t flag) {
+    struct statfs fs;
+    struct attrlist ask = {.bitmapcount=ATTR_BIT_MAP_COUNT, .volattr=ATTR_VOL_INFO|ATTR_VOL_CAPABILITIES};
+    struct { uint32_t len; vol_capabilities_attr_t caps; } __attribute__((packed,aligned(4))) out;
+    if (statfs(p,&fs) || getattrlist(fs.f_mntonname,&ask,&out,sizeof out,0)) return 1;
+    return (out.caps.valid[VOL_CAPABILITIES_INTERFACES] & out.caps.capabilities[VOL_CAPABILITIES_INTERFACES] & flag) != 0;
+}
 int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
     char x[PATH_MAX], y[PATH_MAX];
     if (!path(x,a,an) || !path(y,b,bn)) return -8;
     if (op == 2) return link(x,y) ? error() : 0;
+    if (op == 3) return claim_name(x,y);
+    if (op == 4) {
+        // Nobody can open an empty stand-in here, which another program would take for the document.
+        struct stat st;
+        if (!lstat(y,&st)) return -4;
+        return errno != ENOENT || rename(x,y) ? error() : 0;
+    }
+    if (!renames(x,op ? VOL_CAP_INT_RENAME_SWAP : VOL_CAP_INT_RENAME_EXCL)) return -5;
     if (!renamex_np(x,y,op ? RENAME_SWAP : RENAME_EXCL)) return 0;
     return errno == EINVAL ? -5 : error();
 }

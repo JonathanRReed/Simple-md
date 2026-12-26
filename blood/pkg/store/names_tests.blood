@@ -1,0 +1,139 @@
+namespace store
+
+// A volume of named files without exchange. `kinds` says what it can do: 0 only plain rename (exFAT),
+// 1 also links, 2 also exclusive rename (HFS+).
+priv struct Named { name: str, bytes: Vec<u8>, inode: u64 }
+
+priv struct Volume {
+    kinds: u64
+    at: u64 = 0
+    fault: u64 = 0
+    step: u64 = 0
+    next: u64 = 100
+    files: Vec<Named> = []
+}
+
+priv fn Volume.find(v: Volume, name: str) -> Option<u64> {
+    for i in 0..v.files.len() { if v.files[i].name == name { return .Some(i) } }
+    .None
+}
+
+priv fn Volume.put(mut v: Volume, name: str, bytes: Vec<u8>) {
+    if v.find(name) is .Some(i) { let _ = try v.files.remove(i) }
+    v.next += 1
+    v.files.push(Named { name: name.clone(), bytes: bytes.clone(), inode: v.next })
+}
+
+priv fn Volume.holds(v: Volume, bytes: [u8]) -> bool {
+    for f in v.files { if f.bytes == bytes { return true } }
+    false
+}
+
+/// Fault 0 fails the operation, 1 lets another program replace the document just before it.
+priv fn Volume.tick(mut v: Volume) fails { Problem } {
+    v.step += 1
+    if v.step != v.at { return }
+    if v.fault == 0 { fail .Io }
+    v.put("/doc", [120])
+}
+
+priv layer Names(m: Shared<std.sync.Mutex<Volume>>): Disk {
+    fn track(_file: File) -> i32 { 1 }
+    fn locate(_fd: i32) -> str { "/doc" }
+    fn nonce() -> u64 { Shared.with_mutex(m) { mut v => v.next += 1; v.next } }
+    fn secure(_dir: str) {}
+    fn verify_name(_fd: i32, _path: str) {}
+    fn claim(_path: str) -> i32 { 2 }
+    fn create(path: str) -> i32 fails { Problem } {
+        Shared.with_mutex(m) { mut v => v.tick()?; v.put(path, []) }
+        1
+    }
+    fn write(_fd: i32, data: [u8]) fails { Problem } {
+        Shared.with_mutex(m) { mut v =>
+            v.tick()?
+            for i in 0..v.files.len() {
+                if v.files[i].name != "/doc" { v.files[i].bytes.push_bytes(data) }
+            }
+        }
+    }
+    fn metadata(_fd: i32, _file: File) -> Notice { Notice {} }
+    fn flush(_fd: i32) fails { Problem } { Shared.with_mutex(m) { mut v => v.tick()? } }
+    fn close(_fd: i32) {}
+    fn publish(a: str, b: str, operation: Publish) fails { Problem } {
+        Shared.with_mutex(m) { mut v =>
+            v.tick()?
+            let able = match operation { .Swap => false, .Exclusive => v.kinds == 2, .Link => v.kinds >= 1, .Claim => true, .Free => true }
+            if !able { fail Problem.Unsupported }
+            if v.find(b) is .Some(_) { fail Problem.Occupied }
+            let .Some(i) = v.find(a) else { fail Problem.Missing }
+            if operation is .Link {
+                v.files.push(Named { name: b.clone(), bytes: v.files[i].bytes.clone(), inode: v.files[i].inode })
+            } else { v.files[i].name = b.clone() }
+        }
+    }
+    fn remove(path: str) fails { Problem } {
+        Shared.with_mutex(m) { mut v =>
+            v.tick()?
+            let .Some(i) = v.find(path) else { fail Problem.Missing }
+            let _ = try v.files.remove(i)
+        }
+    }
+    fn sync(_dir: str) fails { Problem } { Shared.with_mutex(m) { mut v => v.tick()? } }
+    fn read(path: str, _follow: bool, _limit: u64) -> File fails { Problem } {
+        Shared.with_mutex(m) { mut v =>
+            v.tick()?
+            let .Some(i) = v.find(path) else { fail Problem.Missing }
+            let bytes = v.files[i].bytes.clone()
+            File { path: path.clone(), resolved: path.clone(), bytes: bytes.clone(),
+                id: Identity { size: bytes.len(), links: 1, writable: 1, inode: v.files[i].inode } }
+        }
+    }
+}
+
+test "a volume without exchange saves, and loses nothing to a fault or a writer at any step" {
+    let d = text.Document.open([98], text.Options {})?
+    defer d.close()
+    let shot = d.snapshot()
+    defer shot.close()
+    for kinds in 0u64..3 {
+        for fault in 0u64..2 {
+            for at in 0u64..30 {
+                let m = Shared.new_mutex(Volume { kinds, fault })
+                defer Shared.release_mutex(move m)
+                provide { Names(m) } {
+                    Shared.with_mutex(m) { mut v => v.put("/doc", [97]) }
+                    let base = open("/doc")?
+                    Shared.with_mutex(m) { mut v => v.step = 0; v.at = at }
+                    let result = try save(base, shot)
+                    Shared.with_mutex(m) { mut v =>
+                        let struck = at > 0 && v.step >= at
+                        if !struck {
+                            assert result is .Ok(_)
+                            assert v.files.len() == 1 && v.files[0].name == "/doc" && v.files[0].bytes == [98]
+                        }
+                        assert v.find("/doc") is .Some(_)
+                        if struck && fault == 1 { assert v.holds([120]) }
+                        if struck && fault == 0 { assert v.holds([97]) || v.holds([98]) }
+                        if result is .Ok(_) { assert v.holds([98]) || v.holds([120]) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "new files on a volume without exchange never replace one" {
+    let d = text.Document.open([98], text.Options {})?
+    defer d.close()
+    let shot = d.snapshot()
+    defer shot.close()
+    for kinds in 0u64..3 {
+        let m = Shared.new_mutex(Volume { kinds })
+        defer Shared.release_mutex(move m)
+        provide { Names(m) } {
+            create("/doc", shot)?
+            assert (try create("/doc", shot)) is .Err(.Occupied)
+            Shared.with_mutex(m) { mut v => assert v.files.len() == 1 && v.files[0].bytes == [98] }
+        }
+    }
+}

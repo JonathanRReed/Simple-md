@@ -81,7 +81,7 @@ pub layer Mac: Disk needs { Native } {
     fn flush(fd: i32) fails { Problem } { let _ = checked(Native.flush(fd))? }
     fn close(fd: i32) fails { Problem } { let _ = checked(Native.finish(fd))? }
     fn publish(a: str, b: str, operation: Publish) fails { Problem } {
-        let op: i32 = match operation { .Swap => 1, .Exclusive => 0, .Link => 2 }
+        let op: i32 = match operation { .Swap => 1, .Exclusive => 0, .Link => 2, .Claim => 3, .Free => 4 }
         let _ = checked(Native.publish(std.bytes.of_str(a), std.bytes.of_str(b), op))?
     }
     fn remove(path: str) fails { Problem } { let _ = checked(Native.remove(std.bytes.of_str(path)))? }
