@@ -7,7 +7,7 @@ typedef struct {
 _Static_assert(sizeof(PaintItem)==124,"paint.Item");
 
 typedef struct { int l,t,r,b; } PaintRect;
-typedef struct { PaintRect rect[64]; int n,dy,w,h; } Damage;
+typedef struct { PaintRect rect[64]; int n,dy,w,h; uint64_t tiles[64]; } Damage;
 typedef struct {
     PaintItem *items;
     unsigned count;
@@ -32,32 +32,41 @@ static PaintRect extent(const PaintItem *q) {
         ceilf(MIN(q->right,r+pad)),ceilf(MIN(q->bottom,b+pad))};
 }
 
-// Keep disjoint rectangles. In particular, joining a vertical scrollbar with a
-// horizontal strip by their bounding box would repaint the whole page.
+// Mark cells, then coalesce identical spans on adjacent rows. The strip and
+// scrollbar form an L, whose bounding box alone would cover the entire page.
 static void dirty(Damage *d,PaintRect a) {
     a=intersection(a,(PaintRect){0,0,d->w,d->h});
     if (empty_rect(a)) return;
-    for (int i=0;i<d->n;i++) {
-        PaintRect b=d->rect[i];
-        if (a.l>=b.l && a.t>=b.t && a.r<=b.r && a.b<=b.b) return;
-        if (a.l>b.r || b.l>a.r || a.t>b.b || b.t>a.b) continue;
-        PaintRect both={MIN(a.l,b.l),MIN(a.t,b.t),MAX(a.r,b.r),MAX(a.b,b.b)};
-        if ((int64_t)(both.r-both.l)*(both.b-both.t) >
-            2*((int64_t)(a.r-a.l)*(a.b-a.t)+(int64_t)(b.r-b.l)*(b.b-b.t))) {
-            PaintRect c=intersection(a,b);
-            if (empty_rect(c)) continue;
-            dirty(d,(PaintRect){a.l,a.t,a.r,c.t});
-            dirty(d,(PaintRect){a.l,c.b,a.r,a.b});
-            dirty(d,(PaintRect){a.l,c.t,c.l,c.b});
-            dirty(d,(PaintRect){c.r,c.t,a.r,c.b});
-            return;
+    int x=(d->w+63)/64,y=(d->h+63)/64;
+    uint64_t mask=(UINT64_MAX<<(a.l/x)) & (UINT64_MAX>>(63-(a.r-1)/x));
+    for (int j=a.t/y;j<=(a.b-1)/y;j++) d->tiles[j]|=mask;
+}
+
+static void rectangles(Damage *d) {
+    int x=(d->w+63)/64,y=(d->h+63)/64;
+    for (int j=0;j<64;j++) {
+        uint64_t bits=d->tiles[j];
+        while (bits) {
+            int l=__builtin_ctzll(bits);
+            uint64_t rest=~bits & (UINT64_MAX<<l);
+            int r=rest ? __builtin_ctzll(rest) : 64;
+            bits=r<64 ? bits & (UINT64_MAX<<r) : 0;
+            PaintRect a={l*x,j*y,MIN(r*x,d->w),MIN((j+1)*y,d->h)};
+            int i=d->n;
+            while (i>0) {
+                PaintRect b=d->rect[i-1];
+                if (b.b==a.t && b.l==a.l && b.r==a.r) break;
+                i--;
+            }
+            if (i) d->rect[i-1].b=a.b;
+            else if (d->n<64) d->rect[d->n++]=a;
+            else {
+                d->n=1;
+                d->rect[0]=(PaintRect){0,0,d->w,d->h};
+                return;
+            }
         }
-        d->rect[i]=d->rect[--d->n];
-        a=both;
-        i=-1;
     }
-    if (d->n==64) { d->n=0; a=(PaintRect){0,0,d->w,d->h}; }
-    d->rect[d->n++]=a;
 }
 
 // Vote by glyph and column. Repeat paragraphs can give more than one answer.
@@ -110,7 +119,7 @@ static bool matches(PaintItem a,PaintItem b,int dy,PaintRect overlap) {
 static Damage changes(Painted a,Painted b) {
     Damage d={.w=b.w,.h=b.h};
     if (a.generation!=b.generation || a.w!=b.w || a.h!=b.h) {
-        dirty(&d,(PaintRect){0,0,b.w,b.h});
+        d.n=1; d.rect[0]=(PaintRect){0,0,b.w,b.h};
         return d;
     }
     int dy=d.dy=motion(a,b);
@@ -136,5 +145,6 @@ static Damage changes(Painted a,Painted b) {
         if (take_old) { dirty(&d,intersection(old,overlap)); i++; }
         if (take_new) { dirty(&d,intersection(next,overlap)); j++; }
     }
+    rectangles(&d);
     return d;
 }
