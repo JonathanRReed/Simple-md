@@ -67,6 +67,13 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
         git_layout(mut d,g,a,st,m)
         return d
     }
+    if d.kind=="treemap-beta" || d.kind=="radar-beta" {
+        if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text!=d.kind {
+            problem(mut d,a.header,"unsupported chart configuration or link")
+        } else if d.kind=="treemap-beta" { treemap(mut d,a,st,m) }
+        else { radar(mut d,a,st,m) }
+        return d
+    }
     if d.kind=="pie" { pie(mut d,a,st,m)
         return d }
     if d.kind=="block-beta" || d.kind=="block" { blocks(mut d,a,st,m)

@@ -32,3 +32,28 @@ test "diagram.architecture service ports and limits" {
     assert(example(src.replace("server","custom")).line==4)
     assert(example(src.replace("in api","in elsewhere")).line==3)
 }
+
+test "diagram.treemap proportional groups and missing leaf" {
+    let src = "treemap-beta\n  \"Library\"\n    \"Books\": 9\n    \"Music\": 5\n  \"Office\"\n    \"Files\": 6\n    \"Mail\": 4"
+    let d = example(src)
+    assert(d.error.is_empty() && d.items.len()==4 && d.scene.labels.len()==10)
+    assert(d.items[0].id=="Library" && d.items[3].values[0]==4.0)
+    let .Rect { w:left,.. } = d.scene.fills[0] else { assert(false)
+        return }
+    let .Rect { w:right,.. } = d.scene.fills[2] else { assert(false)
+        return }
+    assert(std.f32.abs((left+2.0)/(right+2.0)-1.4)<0.001)
+    assert(example("treemap-beta").line==1)
+    assert(example(src.replace(": 9",": -1")).line==3)
+    assert(example(src.replace("Files","Files\":::class")).line>0)
+}
+
+test "diagram.radar values and refusals" {
+    let src = "radar-beta\ntitle Writing tools\naxis speed[\"Speed\"], size[\"Size\"], ease[\"Ease\"], reach[\"Reach\"]\ncurve first[\"Draft\"]{4, 2, 3, 5}\ncurve last[\"Revision\"]{3, 4, 5, 2}\nmax 5"
+    let d = example(src)
+    assert(d.error.is_empty() && d.items.len()==6 && d.scene.labels.len()==7)
+    assert(d.items[5].text=="Revision" && d.items[4].values[2]==3.0)
+    assert(example(src.replace("4, 2, 3","2, 3")).line==4)
+    assert(example(src.replace("max 5","max 3")).line>0)
+    assert(example(src.replace("max 5","unknown")).line==6)
+}
