@@ -1,0 +1,116 @@
+namespace diagram
+
+// Small grammars share the graph renderer, but never pass arbitrary input
+// through the more permissive flowchart tokenizer.
+fn workflow(mut d: Drawing,mut a: Source) -> Graph {
+    let usecase = d.kind=="usecase-beta"
+    let lanes = d.kind=="swimlane-beta"
+    let dir = after(a.rows[0].text," ")
+    let dirs: Vec<str> = ["TD","TB","BT","LR","RL"]
+    let g = Graph { dir:if usecase { .Right } else { direction(dir) } }
+    if !dir.is_empty() && (usecase || !dirs.contains(dir)) {
+        problem(mut d,a.header,"unsupported diagram direction")
+        return g
+    }
+    let group: Option<mermaid.SubgraphId> = .None
+    let names: Set<str> = Set.new()
+    for i in 1..a.rows.len() {
+        let row = a.rows[i]
+        let line = row.at.line
+        let s = row.text
+        if s=="end" && group is .Some(_) {
+            group = .None
+            continue
+        }
+        if lanes && s.starts_with("subgraph ") {
+            let name = after(s," ")
+            if group is .Some(_) || !block_id(name) || !names.insert(name.clone()) || g.groups.len()>=100 {
+                problem(mut d,line,"expected a unique lane name")
+                break
+            }
+            let id = mermaid.SubgraphId.of(g.groups.len())
+            group = .Some(id)
+            a.sites.insert(name.clone(),row.at)
+            g.groups.push(mermaid.Subgraph { id,key:name.clone(),title:name.clone() })
+            continue
+        }
+        let arrow = if s.contains(" --> ") { " --> " } else if usecase && s.contains(" -- ") { " -- " } else { "" }
+        let ends: Vec<str> = if arrow.is_empty() { [s.clone()] } else { s.split(arrow) }
+        if ends.len()>2 || g.edges.len()>=1500 { problem(mut d,line,"expected a single connection")
+            break }
+        let ids: Vec<u64> = []
+        for term in ends {
+            let actor = usecase && term.starts_with("actor ")
+            let body = if actor { after(term," ") } else { term.trim() }
+            let left = if usecase { "(" } else { "[" }
+            let right = if usecase { ")" } else { "]" }
+            let key = before(body,left)
+            let label = before(after(body,left),right)
+            if !block_id(key) || names.contains(key) || (body!=key && (label.is_empty() || body!="$key$left$label$right")) ||
+                label.contains(left) || label.contains("\"") || label.contains("`") || label.contains(" --> ") {
+                problem(mut d,line,"unsupported node syntax")
+                return g
+            }
+            if g.ids.contains(key) {
+                if !label.is_empty() || actor || ends.len()==1 {
+                    problem(mut d,line,"duplicate node declaration")
+                    return g
+                }
+            } else {
+                if g.nodes.len()>=600 || (usecase && ends.len()==2) || (lanes && group is .None) {
+                    problem(mut d,line,"expected a declared endpoint")
+                    return g
+                }
+                let id = vertex(mut g,key,if label.is_empty() { key } else { label })
+                g.nodes[id].subgraph = group
+                if usecase { g.nodes[id].shape = if actor { .Rounded } else { .Stadium } }
+                if actor { g.icons.insert(key.clone(),"person") }
+                a.sites.insert(key.clone(),row.at)
+            }
+            ids.push(g.ids.get(key) ?? 0)
+        }
+        if ids.len()==2 {
+            connect(mut g,ids[0],ids[1],arrow.trim(),"")
+            a.edges.push(row.at)
+            a.edge_labels.push(row.at)
+        }
+    }
+    if group is .Some(_) { problem(mut d,a.header,"expected end of lane") }
+    g
+}
+
+// Event modeling connects each frame to the last frame in another lane.
+fn events(mut d: Drawing,mut a: Source,st: mermaid.Style) -> Graph {
+    let g = Graph { dir:.Right }
+    let last: Vec<u64> = [600,600,600]
+    let dark = luminance(st.surface)<0.3
+    for i in 1..a.rows.len() {
+        let row = a.rows[i]
+        let f = row.text.split(" ").filter { v => !v.is_empty() }
+        if i>600 || f.len()!=4 || f[0]!="tf" || f[1].len()>3 || (std.num.parse_u64(f[1]) ?? 1000)>999 || g.ids.contains(f[1]) || !block_id(f[3]) {
+            problem(mut d,row.at.line,"expected tf, a frame number, a kind and an entity")
+            break
+        }
+        let lane: u64 = match f[2] {
+            "ui" | "processor" | "pcr" => 0,
+            "cmd" | "command" | "rmo" | "readmodel" => 1,
+            "evt" | "event" => 2,
+            _ => { problem(mut d,row.at.line,"unsupported event kind")
+                break }
+        }
+        let id = vertex(mut g,f[1],"${f[3]}\n${f[2]} ${f[1]}")
+        g.nodes[id].style.stroke = .Some(series_color(lane,dark))
+        a.sites.insert(f[1].clone(),row.at)
+        let prev: u64 = 600
+        for k in 0u64..3 {
+            if k!=lane && last[k]!=600 && (prev==600 || last[k]>prev) { prev = last[k] }
+        }
+        if prev!=600 {
+            connect(mut g,prev,id,"-->","")
+            a.edges.push(row.at)
+            a.edge_labels.push(row.at)
+        }
+        last[lane] = id
+    }
+    g
+}

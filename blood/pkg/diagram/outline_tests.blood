@@ -16,3 +16,14 @@ test "diagram.outlines preserve names and descriptions" {
     assert(example("info\nrun").line==2)
     drawn_words("info","SimpleMD Blood")
 }
+
+test "diagram.workflow words and refusals" {
+    drawn_words("usecase-beta\nactor user(Reader)\nopen(Open file)\nuser -- open","Reader Open file")
+    drawn_words("swimlane-beta LR\nsubgraph Sales\nA[Quote]\nend\nsubgraph Buyer\nB[Read]\nend\nA --> B","Sales Quote Buyer Read")
+    drawn_words("agentflow-beta\nA[Question] --> B[Answer]","Question Answer")
+    drawn_words("eventmodeling\ntf 01 cmd Save\ntf 02 evt Saved","01 cmd Save 02 evt Saved")
+    assert(example("eventmodeling\ntf 1 ui Login extra").line==2)
+    assert(example("agentflow-beta\nA[Read] trailing").line==2)
+    assert(example("swimlane-beta\nsubgraph Process\nA").line>0)
+    assert(example("usecase-beta\nactor user\nuser -- missing").line==3)
+}

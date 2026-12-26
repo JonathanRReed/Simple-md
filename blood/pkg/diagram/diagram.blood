@@ -48,6 +48,16 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
         } else { outline_chart(mut d,a,st,m) }
         return d
     }
+    if d.kind=="usecase-beta" || d.kind=="swimlane-beta" || d.kind=="agentflow-beta" || d.kind=="eventmodeling" {
+        if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text.contains(";") ||
+            (d.kind=="eventmodeling" && a.rows[0].text!=d.kind) {
+            problem(mut d,a.header,"unsupported configuration or link")
+            return d
+        }
+        let g = if d.kind=="eventmodeling" { events(mut d,mut a,st) } else { workflow(mut d,mut a) }
+        if d.line==0 { graph_layout(move g,mut d,a,st,m,src) }
+        return d
+    }
     if d.kind=="flowchart" || d.kind=="graph" {
         let g = flow(mut d,mut a,src)
         graph_layout(move g,mut d,a,st,m,src)
