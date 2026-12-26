@@ -1,0 +1,32 @@
+    if mode=="tabs" {
+        for file in path.lines() {
+            let desk = std.hot.box_take<Desk>(id)
+            desk.open_file(file,Mac.key(),jobs)
+            std.hot.box_put<Desk>(id,move desk)
+            settle(id,mut papers,jobs,news,io)
+        }
+        let desk = std.hot.box_take<Desk>(id)
+        assert desk.panes.len()==path.lines().len()
+        for p in desk.panes {
+            assert p.ready && p.editor.client==0 && p.editor.paused==0
+            finished(p.host)
+        }
+        std.hot.box_put<Desk>(id,move desk)
+        for i in 0..2 {
+            let end = ui.WindowHost.now_ns()+2_200_000_000
+            let wait: u64 = 0
+            while ui.WindowHost.now_ns()<end {
+                let left = end.saturating_sub(ui.WindowHost.now_ns())/1_000_000
+                wait = round(id,mut papers,jobs,news,io,std.num.min(wait,left+1))
+            }
+            Bell.mark(if i==0 { 12 } else { 26 })
+            let d = std.hot.box_take<Desk>(id)
+            let hidden: u64 = 0
+            for p in mut d.panes {
+                if p.suspended { p.page.forget_all(); hidden+=1 }
+            }
+            assert hidden+1==d.panes.len()
+            std.hot.box_put<Desk>(id,move d)
+        }
+        return 0
+    }

@@ -52,11 +52,26 @@ with candidate(mirror) as stage:
         patch(metal,"void ui_metal_end_frame(", '#include "resources.inc"\nvoid ui_metal_end_frame(')
         patch(metal,"m->last_frame = lf;", "m->last_frame = lf; sm_resources(m,target_tex,ri);")
         patch("app/measure.blood","times.push(", "if i%20==0 { Bell.mark(40+i.to_u32()) }\n            times.push(")
+    if os.getenv("READER_PAIRED"):
+        native = stage/"app/native"
+        shutil.copy(app/"proof/tab_cost.inc",native/"tab_cost.inc")
+        patch("app/native/app.m",'#include "measure.inc"','static void tab_cost(void);\n#include "measure.inc"')
+        patch("app/native/measure.inc","    static uint64_t start;", "    if (stage==12 || stage==26) tab_cost();\n    static uint64_t start;")
+        with (native/"app.m").open("a") as file:
+            file.write('\n#include "tab_cost.inc"\n')
+        create = "win = [[NSWindow alloc] initWithContentRect:rect styleMask:mask backing:NSBackingStoreBuffered defer:NO];"
+        patch("pkg/ui/mac/shell_mac.m",create,"sm_mark(24); "+create+" sm_mark(25);")
+        patch("app/measure.blood","    if mode != \"cold\" {",(app/"proof/tabs.in").read_text()+'    if mode != "cold" {')
+        patch("app/measure.blood",'if mode != "large" {','if mode == "scroll" {')
     exe = stage/"probe"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
     for size in [5,50]:
         para = b"## A heading\n\n" + b"The cabin stood at the far side of the lake. "*10 + b"\n\n"
         (stage/f"{size}.md").write_bytes((para*(size*1000000//len(para)+1))[:size*1000000])
+    if os.getenv("READER_PAIRED"):
+        from paired import measure
+        measure(root,stage,exe,out)
+        raise SystemExit(0)
     cold_runs = int(os.environ.get("READER_STARTS", "3"))
     for mode,src in [("cold",root/"spikes/page/sample.md"),("scroll",stage/"5.md"),("large",stage/"50.md")]:
         for i in range(cold_runs if mode=="cold" else 3):
