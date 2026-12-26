@@ -1,0 +1,241 @@
+/// Tools for the Markdown engine. ENGINE is `cm`, `gfm` or `github` for ours, `md-cm` or `md-gfm`
+/// for Blood's own `md`.
+///   examples FILE ENGINE [show]       how many official examples pass
+///   compare ENGINE [SHOW]             reads documents and HTML from `judge gen` and counts differences
+///   compare ENGINE dump               writes the documents that differ as records, for `shrink.py`
+///   serve ENGINE                      answers each record from stdin with a record of HTML
+///   edits SEED COUNT                  random edits, each compared with a fresh parse
+///   pieces SEED COUNT                 documents read by all cores in small pieces, and first screens
+///   speed FILE...                     one core, all cores, first screen, size of the tree
+///   md FILE...                        Blood's own `md` on the same files
+///   again FILE                        parses a file 1,000 times, for a profiler
+///   typing FOLDER                     one typed character in every kind of block
+///   outline FILE                      the anchors of all headings, one in a line
+///   noise SEED COUNT                  random bytes
+///   hostile SIZE [NAME]               documents made to be slow, at SIZE bytes and ten times that
+///   covers FILE ENGINE                fails when the tokens don't add up to the file
+///   html FILE ENGINE                  writes a file as HTML
+namespace mdbench
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, text.Refused } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 2 { return 2 }
+        if args[0] == "examples" { return run_examples(args[1], args[2], args.len() > 3)? }
+        if args[0] == "edits" { return prove_edits(std.num.parse_u64(args[1]) ?? 0, std.num.parse_u64(args[2]) ?? 1)? }
+        if args[0] == "pieces" { provide { std.tasks.PoolTasks } { return prove_pieces(std.num.parse_u64(args[1]) ?? 0, std.num.parse_u64(args[2]) ?? 1)? } }
+        if args[0] == "speed" { provide { std.tasks.PoolTasks } { for file in args[1..args.len()] { measure_file(file)? } } }
+        if args[0] == "md" { for file in args[1..args.len()] { measure_md(file)? } }
+        if args[0] == "again" { parse_again(args[1])? }
+        if args[0] == "outline" { show_outline(args[1])? }
+        if args[0] == "hostile" { return run_traps(std.num.parse_u64(args[1]) ?? 100_000, if args.len() > 2 { args[2] } else { "" }) }
+        if args[0] == "noise" { return prove_noise(std.num.parse_u64(args[1]) ?? 0, std.num.parse_u64(args[2]) ?? 1)? }
+        if args[0] == "covers" {
+            let source = std.sys.Fs.read(args[1])?
+            let tree = markdown.parse(source, options_of(args[2]))
+            let good = tree.covers(source.len())
+            tree.close()
+            return if good { 0 } else { 1 }
+        }
+        if args[0] == "typing" { measure_typing(args[1])? }
+        if args[0] == "serve" { return serve(args[1])? }
+        if args[0] == "compare" && args.len() > 2 && args[2] == "dump" { return compare(args[1], NO_SHOW)? }
+        if args[0] == "compare" { return compare(args[1], if args.len() > 2 { std.num.parse_u64(args[2]) ?? 5 } else { 5 })? }
+        if args[0] == "html" { std.sys.Stdio.write_out(render(args[2], std.sys.Fs.read(args[1])?))? }
+        0
+    }
+}
+
+/// Small texts and texts of many segments, `count` of each. Stops at the first fault.
+fn prove_edits(seed: u64, count: u64) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let made: u64 = 0
+    for i in seed..seed + count {
+        let wrong = markdown.prove_edits(i, 60, 200, mut made)
+        if wrong == "" { wrong = markdown.prove_edits(i, 20000, 60, mut made) }
+        if wrong == "" { continue }
+        std.sys.Stdio.write_out("seed $i: $wrong\n")?
+        return 1
+    }
+    std.sys.Stdio.write_out("$made edits in ${count * 2} documents from seed $seed: always the tree of a fresh parse\n")?
+    0
+}
+
+/// Documents of a few lines and of many segments, in pieces from a few bytes to a few segments.
+fn prove_pieces(seed: u64, count: u64) -> u8 needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    for i in seed..seed + count {
+        let wrong = markdown.prove_pieces(i, 100, 1 + i % 60)
+        if wrong == "" { wrong = markdown.prove_pieces(i, 12000, 1 + i * 7 % 6000) }
+        if wrong == "" { continue }
+        std.sys.Stdio.write_out("seed $i: $wrong\n")?
+        return 1
+    }
+    std.sys.Stdio.write_out("${count * 2} documents from seed $seed: pieces and first screens agree with one pass\n")?
+    0
+}
+
+fn show_outline(file: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let source = std.sys.Fs.read(file)?
+    let tree = markdown.parse(source, markdown.Options.github())
+    let list = ""
+    for h in tree.headings_in(source) { list.push("${h.anchor}\n") }
+    tree.close()
+    std.sys.Stdio.write_out(list)?
+}
+
+fn prove_noise(seed: u64, count: u64) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for i in seed..seed + count {
+        let wrong = markdown.prove_noise(i, 1 + i % 700)
+        if wrong == "" { continue }
+        std.sys.Stdio.write_out("seed $i: $wrong\n")?
+        return 1
+    }
+    std.sys.Stdio.write_out("$count documents of random bytes from seed $seed: no fault\n")?
+    0
+}
+
+fn run_examples(file: str, engine: str, show: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let bad: u64 = 0
+    let all = read_examples(std.sys.Fs.read_text(file)?)
+    let list = ""
+    for e in all {
+        if passes(engine, e) { continue }
+        bad += 1
+        list.push(" ${e.number}")
+        if show { std.sys.Stdio.write_out("--- ${e.number} line ${e.line} ${e.kind}\n${e.source}--- want\n${e.html}--- got\n${render_example(engine, e)}")? }
+    }
+    std.sys.Stdio.write_out("$file $engine: ${all.len() - bad} of ${all.len()} pass; fail:$list\n")?
+    if bad == 0 { 0 } else { 1 }
+}
+
+fn render_example(engine: str, e: Example) -> str {
+    render_with(engine, options_for(engine, e.kind), engine != "gfm-tags" || e.kind.contains("tagfilter"), e.source)
+}
+
+/// `<IGNORE>` stands for examples that only must not crash.
+fn passes(engine: str, e: Example) -> bool {
+    let got = render_example(engine, e)
+    e.html == "<IGNORE>\n" && !got.starts_with("FAULT") || got == plain_input(e.html)
+}
+
+fn options_of(engine: str) -> markdown.Options {
+    if engine == "cm" { markdown.Options.commonmark() } else if engine == "gfm" { markdown.Options.gfm() } else { markdown.Options.github() }
+}
+
+/// `gfm-tags` turns on only the extensions an example names, as cmark-gfm's own tests do.
+fn options_for(engine: str, kind: str) -> markdown.Options {
+    if engine != "gfm-tags" { return options_of(engine) }
+    let every = markdown.Options.gfm()
+    every.tables = kind.contains("table")
+    every.strike = kind.contains("strikethrough")
+    every.autolinks = kind.contains("autolink")
+    every.tasks = kind.contains("disabled")
+    every.footnotes = kind.contains("footnotes")
+    every
+}
+
+/// The two examples of task lists have the attributes of `<input>` in the order of a browser.
+fn plain_input(html: str) -> str {
+    html.replace("<input disabled=\"\" type=\"checkbox\">", "<input type=\"checkbox\" disabled=\"\" />")
+        .replace("<input checked=\"\" disabled=\"\" type=\"checkbox\">", "<input type=\"checkbox\" checked=\"\" disabled=\"\" />")
+}
+
+fn render(engine: str, source: [u8]) -> str { render_with(engine, options_of(engine), true, source) }
+
+fn render_with(engine: str, options: markdown.Options, filter: bool, whole: [u8]) -> str {
+    // A byte order mark isn't part of the text.
+    let source = if whole.len() >= 3 && whole[0] == 0xEF && whole[1] == 0xBB && whole[2] == 0xBF { whole[3..whole.len()] } else { whole }
+    if engine.starts_with("md-") {
+        let opts = if engine == "md-gfm" { md.Options.gfm() } else { md.Options.commonmark() }
+        opts.unsafe_html = true
+        return md.to_html_with(std.text.from_utf8_slice(source) ?? "", opts)
+    }
+    let tree = markdown.parse(source, options)
+    if tree.fault(source) is .Some(fault) {
+        tree.close()
+        return "FAULT $fault\n"
+    }
+    let html = tree.to_html(source, markdown.HtmlOptions { raw: true, filter, anchors: engine == "github" })
+    tree.close()
+    html
+}
+
+/// Writes documents instead of showing them.
+const NO_SHOW: u64 = std.u64.MAX
+
+fn write_record(data: [u8]) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    for k in 0..4 { out.push_byte(((data.len() >> (k * 8)) & 255).to_u8()) }
+    out.push_bytes(data)
+    std.sys.Stdio.write_out(out.view_of())?
+}
+
+fn serve(engine: str) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let input = std.bytes.Bytes.new()
+    loop {
+        let at: u64 = 0
+        let doc = next_record(mut input, mut at)?
+        if doc.end == 0 { return 0 }
+        write_record(render(engine, input.view_of()[doc.from..doc.end]))?
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(input.view_of()[at..input.len()])
+        input = rest
+    }
+}
+
+fn compare(engine: str, show: u64) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let input = std.bytes.Bytes.new()
+    let at: u64 = 0
+    let count: u64 = 0
+    let bytes: u64 = 0
+    let bad: u64 = 0
+    loop {
+        let doc = next_record(mut input, mut at)?
+        let want = next_record(mut input, mut at)?
+        if want.end == 0 { break }
+        count += 1
+        bytes += doc.end - doc.from
+        let got = render(engine, input.view_of()[doc.from..doc.end])
+        // `github` has no judge: only its ranges are checked.
+        if engine == "github" { if !got.starts_with("FAULT") { continue } }
+        if !std.bytes.eq(got, input.view_of()[want.from..want.end]) {
+            bad += 1
+            if show == NO_SHOW { write_record(input.view_of()[doc.from..doc.end])? } else if bad <= show {
+                std.sys.Stdio.write_out("=== document $count\n")?
+                std.sys.Stdio.write_out(input.view_of()[doc.from..doc.end])?
+                std.sys.Stdio.write_out("\n--- judge\n")?
+                std.sys.Stdio.write_out(input.view_of()[want.from..want.end])?
+                std.sys.Stdio.write_out("--- ours\n$got")?
+            }
+        }
+        if at > 1 << 20 {
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(input.view_of()[at..input.len()])
+            input = rest
+            at = 0
+        }
+    }
+    let report = "$engine: $count documents, $bytes bytes, $bad differences\n"
+    if show == NO_SHOW { std.sys.Stdio.write_err_bytes(report)? } else { std.sys.Stdio.write_out(report)? }
+    if bad == 0 { 0 } else { 1 }
+}
+
+@derive(Copy)
+struct Record {
+    from: u64 = 0
+    end: u64 = 0
+}
+
+/// Reads on until a whole record (4 bytes of length, then the bytes) is in `input`. End 0 means no more.
+fn next_record(mut input: std.bytes.Bytes, mut at: u64) -> Record needs { std.sys.Stdio } fails { std.sys.IoError } {
+    loop {
+        if input.len() >= at + 4 {
+            let size = std.bytes.load_u32_le(input.view_of(), at).to_u64()
+            if input.len() >= at + 4 + size {
+                let from = at + 4
+                at = from + size
+                return Record { from, end: at }
+            }
+        }
+        if std.sys.Stdio.read_in(mut input)? == 0 { return Record {} }
+    }
+}

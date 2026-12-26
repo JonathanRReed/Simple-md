@@ -1,0 +1,165 @@
+/// Bytes and characters, and what they are to Markdown.
+namespace markdown
+
+priv const SPACES: u8 = 1
+priv const PUNCT: u8 = 2
+priv const ALPHA: u8 = 4
+priv const DIGIT: u8 = 8
+priv const NAME_MARK: u8 = 16
+priv const MAIL_MARK: u8 = 32
+priv const ENDS_ADDRESS: u8 = 64
+priv const ENDS_VALUE: u8 = 128
+
+priv const CLASS: [u8; 256] = [
+    0, 64, 64, 64, 64, 64, 64, 64, 64, 193, 193, 193, 193, 193, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    193, 34, 130, 34, 34, 34, 34, 162, 2, 2, 34, 34, 2, 50, 50, 34,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 18, 2, 194, 162, 194, 34,
+    2, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+    4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 2, 2, 2, 34, 50,
+    162, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+    4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 34, 34, 34, 34, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+
+@inline(always)
+priv fn has_class(b: u8, mask: u8) -> bool { CLASS[b] & mask != 0 }
+
+/// Space, tab, line feed, vertical tab, form feed or carriage return.
+@inline(always)
+priv fn is_white(b: u8) -> bool { b == ' ' || (b >= 9 && b <= 13) }
+
+@inline(always)
+priv fn is_blank_byte(b: u8) -> bool { b == ' ' || b == '\t' }
+
+@inline(always)
+priv fn is_eol(b: u8) -> bool { b == '\n' || b == '\r' }
+
+@inline(always)
+priv fn is_punct(b: u8) -> bool { CLASS[b] & PUNCT != 0 }
+
+@inline(always)
+priv fn is_alpha(b: u8) -> bool { CLASS[b] & ALPHA != 0 }
+
+@inline(always)
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+@inline(always)
+priv fn is_alnum(b: u8) -> bool { CLASS[b] & (ALPHA | DIGIT) != 0 }
+
+/// The byte at `i`, or 0 past the end.
+@inline(always)
+priv fn peek(d: [u8], i: u64) -> u8 { if i < d.len() { d[i] } else { 0 } }
+
+/// Skips spaces, tabs and line breaks.
+@inline
+priv fn skip_white(d: [u8], from: u64) -> u64 {
+    let i = from
+    while i < d.len() && is_white(d[i]) { i += 1 }
+    i
+}
+
+/// What cmark trims and splits at. GitHub's parser doesn't count a vertical tab and a form feed here,
+/// but its patterns for tags, tables and links do.
+@inline
+priv fn is_space(b: u8, modern: bool) -> bool { b == ' ' || b == 9 || b == 10 || b == 13 || (modern && (b == 11 || b == 12)) }
+
+@inline
+priv fn skip_space(d: [u8], from: u64, modern: bool) -> u64 {
+    let i = from
+    while i < d.len() && is_space(d[i], modern) { i += 1 }
+    i
+}
+
+@inline
+priv fn skip_blanks(d: [u8], from: u64) -> u64 {
+    let i = from
+    while i < d.len() && is_blank_byte(d[i]) { i += 1 }
+    i
+}
+
+/// Past one line break at `i`, or `i` itself.
+@inline
+priv fn skip_eol(d: [u8], i: u64) -> u64 {
+    if peek(d, i) == '\r' { if peek(d, i + 1) == '\n' { i + 2 } else { i + 1 } } else if peek(d, i) == '\n' { i + 1 } else { i }
+}
+
+/// The start of the line break at or after `from`, or `to`.
+@inline
+priv fn line_stop(d: [u8], from: u64, to: u64) -> u64 { std.num.min(std.bytes.find_byte2(d, from, to, '\n', '\r'), to) }
+
+/// Without the whitespace at the end of `d[from..to]`.
+@inline
+priv fn trim_end(d: [u8], from: u64, to: u64, modern: bool) -> u64 {
+    let end = to
+    while end > from && is_space(d[end - 1], modern) { end -= 1 }
+    end
+}
+
+/// The character that starts at `i`.
+@overflow(wrap)
+priv fn scalar_at(d: [u8], i: u64) -> u32 {
+    let b = d[i].to_u32()
+    if b < 0xE0 { return ((b & 31) << 6) | (peek(d, i + 1) & 63).to_u32() }
+    let two = ((peek(d, i + 1) & 63).to_u32() << 6) | (peek(d, i + 2) & 63).to_u32()
+    if b < 0xF0 { return ((b & 15) << 12) | two }
+    ((b & 7) << 18) | (two << 6) | (peek(d, i + 3) & 63).to_u32()
+}
+
+@inline
+priv fn scalar_size(b: u8) -> u64 { if b < 0x80 { 1 } else if b < 0xE0 { 2 } else if b < 0xF0 { 3 } else { 4 } }
+
+priv const LETTER: u8 = 0
+priv const GAP: u8 = 1
+priv const SIGN: u8 = 2
+
+priv fn in_ranges(table: [u32], c: u32) -> bool {
+    let lo: u64 = 0
+    let hi = table.len() / 2
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if c < table[mid * 2] { hi = mid } else if c > table[mid * 2 + 1] { lo = mid + 1 } else { return true }
+    }
+    false
+}
+
+priv fn side_of_scalar(c: u32, modern: bool) -> u8 {
+    if c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x202F || c == 0x205F || c == 0x3000 { return GAP }
+    if (c >= 0x3041 && c <= 0x3096) || (c >= 0x4E00 && c <= 0xA48F) || (c >= 0xAC00 && c <= 0xD7A3) { return LETTER }
+    let table: [u32] = if modern { SYMBOLS } else { MARKS }
+    if in_ranges(table, c) { SIGN } else { LETTER }
+}
+
+@inline
+priv fn side_of_byte(b: u8) -> u8 {
+    if b == 11 { LETTER } else if is_white(b) { GAP } else if is_punct(b) { SIGN } else { LETTER }
+}
+
+/// A NUL shows as U+FFFD, which is a symbol.
+/// What the character that ends before `i` is for the rules of `*` and `_`: a letter, a gap or a sign.
+@inline
+priv fn side_before(d: [u8], i: u64, modern: bool) -> u8 {
+    if i == 0 { return GAP }
+    if d[i - 1] == 0 { return if modern { SIGN } else { LETTER } }
+    if d[i - 1] < 0x80 { return side_of_byte(d[i - 1]) }
+    let at = i - 1
+    while at > 0 && d[at] & 0xC0 == 0x80 { at -= 1 }
+    side_of_scalar(scalar_at(d, at), modern)
+}
+
+@inline
+priv fn side_after(d: [u8], i: u64, modern: bool) -> u8 {
+    if i >= d.len() { return GAP }
+    if d[i] == 0 { return if modern { SIGN } else { LETTER } }
+    if d[i] < 0x80 { side_of_byte(d[i]) } else { side_of_scalar(scalar_at(d, i), modern) }
+}
+
+@inline(always)
+priv fn is_upper(b: u8) -> bool { b >= 'A' && b <= 'Z' }

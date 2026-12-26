@@ -1,0 +1,96 @@
+namespace markdown
+
+/// A decoded character reference: where it ends in the source (0 when there is none) and its text,
+/// up to 6 bytes of UTF-8 with the first byte lowest.
+@derive(Copy)
+priv struct Entity {
+    end: u64 = 0
+    bytes: u64 = 0
+    len: u64 = 0
+}
+
+/// Reads the reference whose `&` is at `at`. A number has at most 7 decimal or 6 hex digits, 8 in
+/// both forms with GitHub's parser.
+priv fn read_entity(d: [u8], at: u64, modern: bool) -> Entity {
+    if peek(d, at + 1) == '#' { return read_number(d, at, modern) }
+    let from = at + 1
+    let to = from
+    let stop = std.num.min(d.len(), from + html.MAX_ENTITY_NAME_LEN)
+    while to < stop && is_alnum(d[to]) { to += 1 }
+    if to == from || peek(d, to) != ';' { return Entity {} }
+    let room: [u8; 6] = [0; 6]
+    let len = html.named_entity_into(d[from..to], mut room)
+    if len == 0 { return Entity {} }
+    pack_entity(room, len, to + 1)
+}
+
+@overflow(wrap)
+priv fn pack_entity(room: [u8], len: u64, end: u64) -> Entity {
+    let bytes: u64 = 0
+    for i in 0..len { bytes = bytes | (room[i].to_u64() << (i * 8)) }
+    Entity { end, bytes, len }
+}
+
+priv fn read_number(d: [u8], at: u64, modern: bool) -> Entity {
+    let hex = peek(d, at + 2) == 'x' || peek(d, at + 2) == 'X'
+    let from = if hex { at + 3 } else { at + 2 }
+    let most: u64 = if !modern { 8 } else if hex { 6 } else { 7 }
+    let base: u64 = if hex { 16 } else { 10 }
+    let value: u64 = 0
+    let to = from
+    while to < d.len() && to - from <= most {
+        let digit = digit_of(d[to])
+        if digit >= base { break }
+        value = value * base + digit
+        to += 1
+    }
+    if to == from || to - from > most || peek(d, to) != ';' { return Entity {} }
+    let bad = value == 0 || value > 0x10_FFFF || (value >= 0xD800 && value <= 0xDFFF)
+    let room: [u8; 6] = [0; 6]
+    let len = std.bytes.encode_utf8_at(mut room, 0, if bad { 0xFFFD } else { value.to_u32() }) ?? 0
+    pack_entity(room, len, to + 1)
+}
+
+priv fn digit_of(b: u8) -> u64 {
+    if is_digit(b) { (b - '0').to_u64() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u64() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u64() + 10 } else { 99 }
+}
+
+@overflow(wrap)
+priv fn push_entity(mut out: std.bytes.Bytes, e: Entity) {
+    for i in 0..e.len { out.push_byte((e.bytes >> (i * 8)).to_u8()) }
+}
+
+/// Adds `d` with its character references decoded.
+priv fn push_references(mut out: std.bytes.Bytes, d: [u8], modern: bool) {
+    let done: u64 = 0
+    let i = std.bytes.find_byte(d, 0, d.len(), '&')
+    while i < d.len() {
+        let e = read_entity(d, i, modern)
+        if e.end == 0 { i += 1 } else {
+            out.push_bytes(d[done..i])
+            push_entity(mut out, e)
+            done = e.end
+            i = e.end
+        }
+        i = std.bytes.find_byte(d, i, d.len(), '&')
+    }
+    out.push_bytes(d[done..d.len()])
+}
+
+/// Adds a link target, a title or an info string as it is meant. References come first and then
+/// backslashes, also those a reference stands for, as in cmark.
+priv fn push_decoded(mut out: std.bytes.Bytes, d: [u8], modern: bool) {
+    if std.bytes.find_byte2(d, 0, d.len(), '&', '\\') >= d.len() {
+        out.push_bytes(d)
+        return
+    }
+    let plain = std.bytes.Bytes.with_capacity(d.len())
+    push_references(mut plain, d, modern)
+    let t = plain.view_of()
+    let i: u64 = 0
+    while i < t.len() {
+        if t[i] == '\\' && i + 1 < t.len() && is_punct(t[i + 1]) { i += 1 }
+        out.push_byte(t[i])
+        i += 1
+    }
+}

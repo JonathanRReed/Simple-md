@@ -1,0 +1,132 @@
+/// Documents made to be slow. Ten times the size may take about ten times as long, never more.
+namespace mdbench
+
+struct Trap {
+    name: str
+    /// What comes first, what is repeated, and what stands at the end once more for each time.
+    start: str = ""
+    again: str
+    end: str = ""
+}
+
+fn traps() -> Vec<Trap> {
+    [
+        Trap { name: "quotes in quotes", again: "> " },
+        Trap { name: "quotes in quotes, again on every line", again: "${"> ".repeat(500)}a\n" },
+        Trap { name: "lists in lists", again: "- " },
+        Trap { name: "deeper list on every line", again: "* a\n ", start: "" },
+        Trap { name: "brackets that open", again: "[" },
+        Trap { name: "brackets that open and close", again: "[", end: "]" },
+        Trap { name: "links in links", again: "[a](", end: ")" },
+        Trap { name: "images in images", again: "![a", end: "](b)" },
+        Trap { name: "open links", again: "[a](<b" },
+        Trap { name: "stars", again: "*" },
+        Trap { name: "stars that open", again: "*a " },
+        Trap { name: "stars and lines", again: "*a_ " },
+        Trap { name: "strong in strong", again: "**a ", end: " a**" },
+        Trap { name: "runs of three", again: "a***b_c~~d " },
+        Trap { name: "backticks of growing length", again: "`a``b```c````d" },
+        Trap { name: "one long run of backticks", start: "a", again: "`" },
+        Trap { name: "open comments", again: "<!-- " },
+        Trap { name: "open declarations", again: "a <!A " },
+        Trap { name: "open cdata and processing", again: "a <![CDATA[ <? " },
+        Trap { name: "open tags", again: "<a b=\"" },
+        Trap { name: "tags in tags", again: "<b>", end: "</b>" },
+        Trap { name: "tags in tags in a block", start: "<div>\n", again: "<i a=1>\n", end: "</b>\n" },
+        Trap { name: "attributes", start: "<a ", again: "b=c " },
+        Trap { name: "raw headings", again: "<h1>a</h1>\n" },
+        Trap { name: "headings with one name", again: "# a\n" },
+        Trap { name: "references without an end", again: "&#x" },
+        Trap { name: "definitions", again: "[a]: b\n" },
+        Trap { name: "labels nobody defined", start: "[a]: b\n\n", again: "[b][c] " },
+        Trap { name: "a definition used everywhere", start: "[a]: ${"b".repeat(200)}\n\n", again: "[a] " },
+        Trap { name: "one long address used everywhere", start: "[a]: ${"b".repeat(50_000)}\n\n", again: "[a] " },
+        Trap { name: "footnotes", again: "[^a] ", end: "\n\n[^a]: b [^a]\n" },
+        Trap { name: "a wide table with short rows", start: "${"|a".repeat(5000)}|\n${"|-".repeat(5000)}|\n", again: "|b|\n" },
+        Trap { name: "pipes", again: "|" },
+        Trap { name: "possible tables", again: "a|b\n-|" },
+        Trap { name: "escaped pipes", start: "|a|\n|-|\n|", again: "\\|" },
+        Trap { name: "formulas that don't end", again: "$$a $$$$b $$`c " },
+        Trap { name: "addresses", again: "http://a.b/(((" },
+        Trap { name: "mail addresses", again: "a.b-c_d@" },
+        Trap { name: "colons", again: ":a" },
+        Trap { name: "fences that open", again: "```\na\n~~~\n" },
+        Trap { name: "blank lines in a list", start: "- a\n", again: "\n" },
+        Trap { name: "blank lines in deep lists", start: "- - - - - - - - - - a\n", again: "\n                    b\n\n" },
+        Trap { name: "numbers", again: "1. a\n2) b\n" },
+        Trap { name: "underlines", again: "a\n=\n" },
+        Trap { name: "NUL and damaged characters", again: "\u{0}*" },
+        Trap { name: "lone CR", again: "a\r- b\r\r" },
+        Trap { name: "tabs", again: "\t-\t" },
+        Trap { name: "open alerts", again: "> [!NOTE]\n\n" },
+    ]
+}
+
+fn build_trap(t: Trap, size: u64) -> Vec<u8> {
+    let count = size / (t.again.len() + t.end.len())
+    std.bytes.of_str("${t.start}${t.again.repeat(count)}${t.end.repeat(count)}")
+}
+
+const WHAT: [str; 6] = ["parse", "HTML", "links", "raw HTML", "outline", "edit"]
+
+fn time_trap(t: Trap, size: u64) -> Vec<u64> {
+    let source = build_trap(t, size)
+    let options = markdown.Options.github()
+    let times: Vec<u64> = []
+    let last = std.perf.now_ns()
+    let tree = markdown.parse(source, options)
+    note_time(mut times, mut last)
+    std.u64.black_box(tree.to_html(source, markdown.HtmlOptions { raw: true, anchors: true }).len())
+    note_time(mut times, mut last)
+    std.u64.black_box(tree.links(source).len())
+    note_time(mut times, mut last)
+    std.u64.black_box(tree.html_nodes(source).len())
+    note_time(mut times, mut last)
+    std.u64.black_box(tree.headings_in(source).len())
+    note_time(mut times, mut last)
+    let doc = text.Document.open(move source, text.Options {}) ?? {
+        tree.close()
+        return times
+    }
+    let at = doc.text().len() / 2
+    match try doc.edit([text.Change { from: at, to: at, text: "x" }], [], text.Context { kind: .Other, at_ms: 0 }) {
+        .Ok(delta) => {
+            last = std.perf.now_ns()
+            let (next, told) = tree.edited(doc.text(), delta)
+            note_time(mut times, mut last)
+            std.u64.black_box(told.parts.len())
+            next.close()
+        }
+        .Err(_) => {}
+    }
+    tree.close()
+    doc.close()
+    times
+}
+
+fn note_time(mut times: Vec<u64>, mut last: u64) {
+    let now = std.perf.now_ns()
+    times.push(now - last)
+    last = now
+}
+
+/// Every trap at `size` and ten times that, in milliseconds. Says which took more than 25 times as long.
+fn run_traps(size: u64, only: str) -> u8 needs { std.sys.Stdio } {
+    let slow: u64 = 0
+    for t in traps() {
+        if !t.name.contains(only) { continue }
+        let a = time_trap(t, size)
+        let b = time_trap(t, size * 10)
+        let line = ""
+        for i in 0..std.num.min(a.len(), b.len()) {
+            line.push(" | ${WHAT[i]} ${micros(a[i] / 1000)} > ${micros(b[i] / 1000)}")
+            if b[i] > a[i] * 25 && b[i] > 20_000_000 {
+                line.push(" SLOW")
+                slow += 1
+            }
+        }
+        say("${t.name}$line")
+    }
+    say("$slow slow")
+    if slow == 0 { 0 } else { 1 }
+}

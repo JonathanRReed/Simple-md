@@ -1,0 +1,68 @@
+/// The first screen: a small part of a document, read before anything else is known about it.
+namespace markdown
+
+/// Text around one place, read by itself. It costs the same for any size of document. The blocks in
+/// `[from, sure)` are the ones the whole document has when `from` is 0, except that a link can still
+/// be missing whose label is defined further on, and a list can still turn out to be loose. With
+/// `from` above 0 the start is a guess: a line after a blank one, where most likely no block is open.
+pub linear struct Glimpse {
+    /// Its place 0 is `from` in the document.
+    pub tree: Tree
+    pub from: u64
+    pub sure: u64
+}
+
+pub fn Glimpse.close(move g: Glimpse) {
+    let Glimpse { tree, .. } = move g
+    tree.close()
+}
+
+/// How far back a line to start at is looked for.
+priv const LOOK_BACK: u64 = 4096
+
+/// Reads about `want` bytes around `at`: from a little before it to a little more than `want` after it.
+pub fn glimpse(now: text.Content, options: Options, at: u64, want: u64) -> Glimpse {
+    let from = if at <= LOOK_BACK { 0 } else { safe_line(now, at - LOOK_BACK, std.num.min(at, now.len())) }
+    // One giant line has no better place.
+    if from == 0 && at > LOOK_BACK { from = std.num.min(at, now.len()) }
+    let goal = std.num.max(at, from) - from + want
+    let w = Window { from, text: [] }
+    grow_window(mut w, now, std.num.min(from + goal + LOOK_AHEAD, now.len()))
+    let whole = from + w.text.len() == now.len()
+    if !whole { cut_character(mut w.text) }
+    let guess: Vec<u64> = []
+    guess_into(mut guess, w.text, options.modern)
+    let known = label_table(guess)
+    let p = new_parser(options, new_state(), 0)
+    let out = Vec.new_linear<Shared<Segment>>()
+    let front = NO_FRONT
+    if from == 0 && options.frontmatter && front_line(w.text, 0) > 0 {
+        front = if read_front(mut p, w.text) { HAS_FRONT } else { OPEN_FRONT }
+        if front == HAS_FRONT { out.push_linear(end_segment(mut p)) }
+    }
+    let end = run(mut p, w.text, known, whole, mut out)
+    let sure = if front == OPEN_FRONT && !whole { 0 } else if end == AT_END { from + p.from } else { from + p.segment_from }
+    if end == NEEDS_MORE {
+        // The last block is shown as far as it was read.
+        p.mark = std.u64.MAX
+        if can_cut(p) && p.from > p.segment_from {
+            out.push_linear(end_segment(mut p))
+            if sure > 0 || front != OPEN_FRONT { sure = from + p.from }
+        }
+        let _ = run(mut p, w.text, known, true, mut out)
+    }
+    if p.from > p.segment_from { out.push_linear(end_segment(mut p)) }
+    Glimpse { tree: Tree { pages: make_pages(move out), options, len: w.text.len(), known: Shared.new(known), front }, from, sure }
+}
+
+/// Drops a character at the end that isn't whole.
+priv fn cut_character(mut d: Vec<u8>) {
+    let i = d.len()
+    while i > 0 && d.len() - i < 4 {
+        i -= 1
+        if d[i] & 0xC0 == 0x80 { continue }
+        let size: u64 = if d[i] < 0xC0 { 1 } else if d[i] < 0xE0 { 2 } else if d[i] < 0xF0 { 3 } else { 4 }
+        if i + size > d.len() { d.truncate(i) }
+        return
+    }
+}

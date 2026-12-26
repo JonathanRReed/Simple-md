@@ -1,0 +1,43 @@
+/// Frontmatter: lines between two `---` at the very start of a file.
+namespace markdown
+
+/// Reads frontmatter when the text starts with it. It has at least one line and must be closed.
+priv fn read_front(mut p: Parser, d: [u8]) -> bool {
+    let first = front_line(d, 0)
+    if first == 0 { return false }
+    let close = find_front_end(d, first)
+    if close == 0 { return false }
+    let close_end = line_stop(d, close, d.len())
+    p.leaves += 1
+    p.tape.push(token_of(FRONT, 0))
+    write_front_line(mut p, d, 0, line_stop(d, 0, d.len()))
+    write_to(mut p, LINE_END, first)
+    write_to(mut p, RAW, close)
+    write_front_line(mut p, d, close, close_end)
+    p.tape.push(token_of(FRONT_END, 0))
+    p.from = skip_eol(d, close_end)
+    write_to(mut p, LINE_END, p.from)
+    true
+}
+
+priv fn write_front_line(mut p: Parser, d: [u8], from: u64, end: u64) {
+    write_to(mut p, MARK, from + 3)
+    write_to(mut p, SPACE, end)
+}
+
+/// The start of the next line when the line at `at` is `---`, or 0.
+priv fn front_line(d: [u8], at: u64) -> u64 {
+    if at + 3 > d.len() || d[at] != '-' || d[at + 1] != '-' || d[at + 2] != '-' { return 0 }
+    let end = line_stop(d, at, d.len())
+    if skip_blanks(d[0..end], at + 3) == end { std.num.max(skip_eol(d, end), 1) } else { 0 }
+}
+
+/// Where the closing line starts, or 0. The line right after the first can't be it.
+priv fn find_front_end(d: [u8], first: u64) -> u64 {
+    let at = skip_eol(d, line_stop(d, first, d.len()))
+    while at < d.len() {
+        if d[at] == '-' && front_line(d, at) > 0 { return at }
+        at = skip_eol(d, line_stop(d, at, d.len()))
+    }
+    0
+}

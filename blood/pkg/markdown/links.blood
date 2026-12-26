@@ -1,0 +1,293 @@
+/// Links, images, footnote marks, raw HTML and bare addresses inside text.
+namespace markdown
+
+priv fn open_bracket(mut x: Inline, d: [u8], i: u64, first: u64, o: Options) -> u64 {
+    let image = i > first && d[i - 1] == '!' && !is_taken(x, i - 1) && !(o.footnotes && peek(d, i + 1) == '^')
+    let at = if image { i - 1 } else { i }
+    let deep = x.brackets.len()
+    if deep > 0 { x.brackets[deep - 1].outer = true }
+    x.brackets.push(Bracket { slot: x.events.len().to_u32(), at: (i + 1).to_u32(), image, outer: false })
+    x.events.push(at << 32)
+    x.events.push(at << 32)
+    i + 1
+}
+
+/// Whether the byte at `at` belongs to the last event, as in `\![`.
+@inline
+priv fn is_taken(x: Inline, at: u64) -> bool {
+    if x.events.len() == 0 { return false }
+    let e = x.events[x.events.len() - 1]
+    place_of(e) + bytes_of(token_in(e)) > at
+}
+
+priv fn close_bracket(mut x: Inline, d: [u8], i: u64, o: Options, known: [u64]) -> u64 {
+    if x.brackets.len() == 0 { return i + 1 }
+    let b = x.brackets[x.brackets.len() - 1]
+    let spent = x.spent == x.brackets.len()
+    if spent { x.spent -= 1 }
+    if spent && !b.image {
+        x.brackets.truncate(x.brackets.len() - 1)
+        return i + 1
+    }
+    let end = read_target(mut x, d, i, o)
+    if end == 0 { end = read_label(mut x, d, i, b, o, known) }
+    if end == 0 {
+        x.brackets.truncate(x.brackets.len() - 1)
+        if o.footnotes && is_foot_ref(mut x, d, b, i, o, known) { make_foot_ref(mut x, b, i + 1) }
+        return i + 1
+    }
+    let start = place_of(x.events[b.slot])
+    x.events[b.slot] = event_of(start, if b.image { IMAGE } else { LINK }, 0)
+    x.events[b.slot + 1] = event_of(start, MARK, if b.image { 2 } else { 1 })
+    match_runs(mut x, b.at, o)
+    x.brackets.truncate(x.brackets.len() - 1)
+    if !b.image { x.spent = x.brackets.len() }
+    end
+}
+
+/// `](target "title")`. The `]` is at `i`.
+priv fn read_target(mut x: Inline, d: [u8], i: u64, o: Options) -> u64 {
+    if peek(d, i + 1) != '(' { return 0 }
+    let from = skip_white(d, i + 2)
+    let to = scan_target(d, from, false, o.modern) ?? { return 0 }
+    let title = skip_white(d, to)
+    let title_end = if title == to { 0 } else { scan_title(d, title) }
+    if title_end == 0 { title_end = title }
+    let end = skip_white(d, title_end)
+    if peek(d, end) != ')' { return 0 }
+    add_node(mut x, i, TAIL, 0)
+    add_bytes(mut x, MARK, i, i + 2)
+    add_bytes(mut x, SPACE, i + 2, from)
+    add_target(mut x, d, from, to)
+    add_bytes(mut x, SPACE, to, title)
+    add_title(mut x, title, title_end)
+    add_bytes(mut x, SPACE, title_end, end)
+    add_bytes(mut x, MARK, end, end + 1)
+    add_node(mut x, end + 1, LINK_END, BY_TARGET)
+    end + 1
+}
+
+priv fn add_target(mut x: Inline, d: [u8], from: u64, to: u64) {
+    if to > from && d[from] == '<' {
+        add_bytes(mut x, MARK, from, from + 1)
+        add_bytes(mut x, TARGET, from + 1, to - 1)
+        add_bytes(mut x, MARK, to - 1, to)
+    } else { add_bytes(mut x, TARGET, from, to) }
+}
+
+priv fn add_title(mut x: Inline, from: u64, to: u64) {
+    if to <= from { return }
+    add_bytes(mut x, MARK, from, from + 1)
+    add_bytes(mut x, TITLE, from + 1, to - 1)
+    add_bytes(mut x, MARK, to - 1, to)
+}
+
+/// `][label]`, `][]` or only `]`.
+priv fn read_label(mut x: Inline, d: [u8], i: u64, b: Bracket, o: Options, known: [u64]) -> u64 {
+    let end = if peek(d, i + 1) == '[' { scan_label(d, i + 1) } else { 0 }
+    let own = end == 0 || skip_space(d, i + 2, o.modern) + 1 >= end
+    if own && b.outer { return 0 }
+    let label = if own { d[b.at.to_u64()..i] } else { d[i + 2..end - 1] }
+    if label.len() == 0 || label.len() > MAX_LABEL { return 0 }
+    let key = label_key(label, o.modern)
+    if key == 0 { return 0 }
+    x.wanted.push(key)
+    if !is_known(known, key) { return 0 }
+    add_node(mut x, i, TAIL, 0)
+    if own {
+        let stop = if end == 0 { i + 1 } else { end }
+        if end == 0 { add_bytes(mut x, MARK, i, stop) } else {
+            add_bytes(mut x, MARK, i, i + 2)
+            add_bytes(mut x, SPACE, i + 2, end - 1)
+            add_bytes(mut x, MARK, end - 1, end)
+        }
+        add_node(mut x, stop, LINK_END, if end == 0 { BY_TEXT } else { BY_EMPTY_LABEL })
+        return stop
+    }
+    add_bytes(mut x, MARK, i, i + 2)
+    add_bytes(mut x, LABEL, i + 2, end - 1)
+    add_bytes(mut x, MARK, end - 1, end)
+    add_node(mut x, end, LINK_END, BY_LABEL)
+    end
+}
+
+/// Whether `[^...]` has only plain text in it, or raw HTML and there is a footnote with that name.
+/// GitHub's parser drops whatever else there is, which would lose words, so then this is no footnote.
+priv fn is_foot_ref(mut x: Inline, d: [u8], b: Bracket, i: u64, o: Options, known: [u64]) -> bool {
+    let at = b.at.to_u64()
+    let first = if d[at] == '\\' { at + 1 } else { at }
+    if d[first] != '^' || first + 1 >= i { return false }
+    let k = b.slot.to_u64() + 2
+    let tags = false
+    while k < x.events.len() {
+        let kind = kind_of(token_in(x.events[k]))
+        if kind >= TAG_OPEN && kind <= TAG_CDATA { tags = true } else if kind != 0 && kind != ESCAPE && kind != ENTITY { return false }
+        k += 1
+    }
+    if !tags { return true }
+    if i - at > MAX_LABEL { return false }
+    let key = note_key(d[at..i], o.modern)
+    x.wanted.push(key)
+    is_known(known, key)
+}
+
+priv fn make_foot_ref(mut x: Inline, b: Bracket, end: u64) {
+    let start = b.at.to_u64() - 1
+    x.events.truncate(b.slot.to_u64())
+    drop_runs(mut x, b.at)
+    add_bytes(mut x, FOOT_REF, start, end)
+}
+
+/// `<address>` or a piece of raw HTML.
+priv fn read_angle(mut x: Inline, d: [u8], i: u64, o: Options) -> u64 {
+    let url = scan_angle_url(d, i)
+    if url > 0 { return add_angle(mut x, d, i, url, AUTO_URL, o) }
+    let mail = scan_angle_mail(d, i)
+    if mail > 0 { return add_angle(mut x, d, i, mail, AUTO_MAIL, o) }
+    let kind = TAG_OPEN
+    let end: u64 = 0
+    let b = peek(d, i + 1)
+    if b == '!' { end = read_bang(mut x, d, i, o, mut kind) } else if b == '?' {
+        kind = TAG_PROCESS
+        if !x.no_process {
+            end = scan_process(d, i)
+            x.no_process = end == 0
+        }
+    } else {
+        if b == '/' { kind = TAG_CLOSE }
+        end = scan_tag(d, i)
+    }
+    if end == 0 { return i + 1 }
+    if o.math || o.emoji { note_raw_code(mut x, d, i, kind) }
+    add_bytes(mut x, kind, i, end)
+    end
+}
+
+priv fn read_bang(mut x: Inline, d: [u8], i: u64, o: Options, mut kind: u32) -> u64 {
+    let b = peek(d, i + 2)
+    if b == '-' && peek(d, i + 3) == '-' {
+        if x.no_comment { return 0 }
+        kind = TAG_COMMENT
+        let end = scan_comment(d, i)
+        x.no_comment = end == 0
+        return end
+    }
+    if b == '[' {
+        if x.no_cdata { return 0 }
+        kind = TAG_CDATA
+        let end = scan_cdata(d, i)
+        x.no_cdata = end == 0 && i + 9 <= d.len() && d[i + 8] == '['
+        return end
+    }
+    if x.no_declaration || !is_alpha(b) { return 0 }
+    kind = TAG_DECLARE
+    let end = scan_declaration(d, i, o.modern)
+    x.no_declaration = end == 0 && std.bytes.find_byte(d, i, d.len(), '>') >= d.len()
+    end
+}
+
+priv fn add_angle(mut x: Inline, d: [u8], i: u64, end: u64, kind: u32, o: Options) -> u64 {
+    add_node(mut x, i, AUTO, kind)
+    add_bytes(mut x, MARK, i, i + 1)
+    for at in i + 1..end - 1 {
+        if d[at] != '&' { continue }
+        let e = read_entity(d, at, o.modern)
+        if e.end > 0 { add_bytes(mut x, ENTITY, at, e.end) }
+    }
+    add_bytes(mut x, MARK, end - 1, end)
+    add_node(mut x, end, AUTO_END, 0)
+    end
+}
+
+/// A character that can be in the name of a host. The rest of a character of several bytes can't, a
+/// slip of GitHub's parser: it only looks at a name up to the first such character.
+@inline
+priv fn is_host(d: [u8], i: u64) -> bool { i < d.len() && d[i] & 0xC0 != 0x80 && side_after(d, i, false) == LETTER }
+
+/// The length of the host name that starts `d`, 0 when it isn't one. An underscore may not be in the
+/// last two parts.
+priv fn scan_host(d: [u8], short: bool) -> u64 {
+    let dots: u64 = 0
+    let last: u64 = 0
+    let now: u64 = 0
+    let i: u64 = 1
+    while i + 1 < d.len() {
+        if d[i] == '\\' && i + 2 < d.len() { i += 1 }
+        if d[i] == '_' { now += 1 } else if d[i] == '.' {
+            last = now
+            now = 0
+            dots += 1
+        } else if d[i] != '-' && !is_host(d, i) { break }
+        i += 1
+    }
+    if (last > 0 || now > 0) && dots <= 10 { return 0 }
+    if short || dots > 0 { i } else { 0 }
+}
+
+/// Leaves punctuation at the end out of an address of `size` bytes, and a `)` without its `(`.
+priv fn trim_address(d: [u8], size: u64) -> u64 {
+    let end = std.num.min(std.bytes.find_byte(d, 0, size, '<'), size)
+    let opened: u64 = 0
+    let closed: u64 = 0
+    for i in 0..end {
+        if d[i] == '(' { opened += 1 } else if d[i] == ')' { closed += 1 }
+    }
+    while end > 0 {
+        let b = d[end - 1]
+        if b == ')' {
+            if closed <= opened { return end }
+            closed -= 1
+            end -= 1
+        } else if b == ';' { end = trim_reference(d, end) } else if b == '?' || b == '!' || b == '.' || b == ',' || b == ':' || b == '*' || b == '_' || b == '~' || b == '\'' || b == '"' { end -= 1 } else { return end }
+    }
+    0
+}
+
+/// `d[end - 1]` is a `;`. Takes off a whole `&name;`.
+priv fn trim_reference(d: [u8], end: u64) -> u64 {
+    if end < 2 { return end - 1 }
+    let i = end - 2
+    while i > 0 && is_alpha(d[i]) { i -= 1 }
+    if i + 2 < end && d[i] == '&' { i } else { end - 1 }
+}
+
+priv fn read_www(mut x: Inline, d: [u8], i: u64, first: u64, o: Options) -> u64 {
+    if peek(d, i + 1) != 'w' || peek(d, i + 2) != 'w' || peek(d, i + 3) != '.' || x.brackets.len() > 0 { return i + 1 }
+    if i > first {
+        let b = d[i - 1]
+        if b != '*' && b != '_' && b != '~' && b != '(' && !is_space(b, false) && !(b == '<' && !o.slips) { return i + 1 }
+    }
+    let t = d[i..d.len()]
+    let end = finish_address(t, scan_host(t, false), o)
+    if end == 0 { return i + 1 }
+    add_node(mut x, i, AUTO, AUTO_WWW)
+    add_node(mut x, i + end, AUTO_END, 0)
+    i + end
+}
+
+/// github.com ends an address at a `>` too; cmark-gfm doesn't.
+priv fn finish_address(d: [u8], host: u64, o: Options) -> u64 {
+    if host == 0 { return 0 }
+    let end = host
+    while end < d.len() && !is_space(d[end], false) && d[end] != '<' && !(d[end] == '>' && !o.slips) { end += 1 }
+    trim_address(d, end)
+}
+
+/// `http://...` around the colon at `i`, or an emoji that starts there.
+priv fn read_colon(mut x: Inline, d: [u8], i: u64, first: u64, o: Options) -> u64 {
+    if !o.autolinks || peek(d, i + 1) != '/' || peek(d, i + 2) != '/' || x.brackets.len() > 0 {
+        return if o.emoji { read_emoji(mut x, d, i) } else { i + 1 }
+    }
+    let start = i
+    while start > first && is_alpha(d[start - 1]) { start -= 1 }
+    let scheme = d[start..i]
+    if !same_letters(scheme, "http") && !same_letters(scheme, "https") && !same_letters(scheme, "ftp") { return i + 1 }
+    if !is_host(d, i + 3) { return i + 1 }
+    let host = scan_host(d[i + 3..d.len()], true)
+    if host == 0 { return i + 1 }
+    let end = finish_address(d[i..d.len()], host + 3, o)
+    if end == 0 { return i + 1 }
+    add_node(mut x, start, AUTO, AUTO_URL)
+    add_node(mut x, i + end, AUTO_END, 0)
+    i + end
+}

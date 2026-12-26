@@ -1,0 +1,9 @@
+Package {
+    name: "markdown"
+    caps: []
+    test_caps: [.Env, .Fs, .Net, .Process, .Clock, .Random, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "text", source: .Path { path: "../text" } }
+        Dep { name: "html", source: .Blood }
+    ]
+}

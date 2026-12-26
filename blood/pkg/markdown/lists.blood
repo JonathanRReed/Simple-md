@@ -1,0 +1,177 @@
+/// Whether a list is loose. That can depend on segments far apart: a blank line between two items
+/// anywhere makes the whole list loose.
+namespace markdown
+
+/// What a row of segments says about lists that go on around it or behind it.
+priv struct Loosened {
+    /// Which of the blocks that are open at the start are lists that something in the row makes loose.
+    levels: Vec<u32>
+    /// A segment makes a list loose that starts in an earlier one of the row.
+    inner: bool
+}
+
+priv fn loosened(list: [Shared<Segment>]) -> Loosened {
+    let out = Loosened { levels: [], inner: false }
+    let open: u64 = std.u64.MAX
+    for i in 0..list.len() {
+        Shared.with(list[i]) { s =>
+            open = std.num.min(open, s.start.frames.len())
+            for level in s.loose { if level.to_u64() >= open { out.inner = true } else if !out.levels.contains(level) { out.levels.push(level) } }
+            open = std.num.min(open, s.kept)
+        }
+    }
+    out.levels.sort()
+    out
+}
+
+/// Whether two rows in the same place can make different lists loose.
+priv fn may_loosen(a: [Shared<Segment>], b: [Shared<Segment>]) -> bool {
+    let x = loosened(a)
+    let y = loosened(b)
+    if x.inner || y.inner || x.levels.len() != y.levels.len() { return true }
+    for i in 0..x.levels.len() { if x.levels[i] != y.levels[i] { return true } }
+    false
+}
+
+/// A list: where its first token is, and whether it is loose.
+@derive(Copy, Eq)
+priv struct ListAt {
+    at: u64 = std.u64.MAX
+    loose: bool = false
+}
+
+/// Notes the lists that are loose now and weren't, or the other way round. `cut` says how many
+/// tokens after the start of the region its first and its last difference are, old and new. Only a
+/// list that is open at one of those can have blocks outside of what is different.
+priv fn note_lists(mut out: Vec<u64>, old: Tree, t: Tree, r: Region, cut: Cut) {
+    let a = share_segments(old)
+    let b = share_segments(t)
+    let x = index_at(a.view_linear(), r.old_from)
+    let y = index_at(b.view_linear(), r.from)
+    note_flips(mut out, lists_open_at(a.view_linear(), x, r.old_from, cut.start), lists_open_at(b.view_linear(), y, r.from, cut.start))
+    note_flips(mut out, lists_open_at(a.view_linear(), x, r.old_from, cut.old_end), lists_open_at(b.view_linear(), y, r.from, cut.end))
+    release_segments(move a)
+    release_segments(move b)
+}
+
+priv fn note_flips(mut out: Vec<u64>, was: [ListAt], is: [ListAt]) {
+    for i in 0..std.num.min(was.len(), is.len()) { if was[i].loose != is[i].loose { out.push(is[i].at) } }
+}
+
+/// A container that is open at some token.
+@derive(Copy)
+priv struct Open {
+    list: bool
+    /// The segment it started in, or `NONE` for one from before.
+    segment: u64
+    found: ListAt
+}
+
+/// The lists that are open `count` tokens after the start of segment `i`, which is at `from`.
+priv fn lists_open_at(list: [Shared<Segment>], i: u64, from: u64, count: u64) -> Vec<ListAt> {
+    let stack: Vec<Open> = []
+    if i < list.len() {
+        Shared.with(list[i]) { s => for f in s.start.frames { stack.push(Open { list: f.kind == IN_LIST, segment: std.u64.MAX, found: ListAt {} }) } }
+    }
+    let left = count
+    let k = i
+    let at = from
+    while left > 0 && k < list.len() {
+        Shared.with(list[k]) { s =>
+            for token in s.tape {
+                if left == 0 { break }
+                left -= 1
+                let kind = kind_of(token)
+                if is_box(kind) { stack.push(Open { list: kind == LIST, segment: k, found: ListAt { at, loose: value_of(token) & 1 == 1 } }) } else if is_box_end(kind) { stack.truncate(stack.len() - 1) }
+                at += bytes_of(token)
+            }
+        }
+        k += 1
+    }
+    let out: Vec<ListAt> = []
+    for level in 0..stack.len() {
+        let o = stack[level]
+        if o.list { out.push(if o.segment == std.u64.MAX { list_around(list, i, from, level) } else { list_from(list, o.segment, level, o.found) }) }
+    }
+    out
+}
+
+@inline
+priv fn is_box(kind: u32) -> bool { kind == QUOTE || kind == LIST || kind == ITEM || kind == FOOTNOTE }
+
+@inline
+priv fn is_box_end(kind: u32) -> bool { kind == QUOTE_END || kind == LIST_END || kind == ITEM_END || kind == FOOTNOTE_END }
+
+/// A list that starts in segment `i`, with what later segments say about it.
+priv fn list_from(list: [Shared<Segment>], i: u64, level: u64, found: ListAt) -> ListAt {
+    let start: u64 = 0
+    let last = ListAt {}
+    Shared.with(list[i]) { s => last = open_at_end(s, level) }
+    for k in 0..i { Shared.with(list[k]) { s => start += s.len } }
+    ListAt { at: found.at, loose: found.loose || (last.at != std.u64.MAX && start + last.at == found.at && loose_later(list, i + 1, level)) }
+}
+
+/// Whether a segment from `i` on makes the list loose that is open at `level` where it starts.
+priv fn loose_later(list: [Shared<Segment>], i: u64, level: u64) -> bool {
+    let k = i
+    let open = true
+    let loose = false
+    while k < list.len() && open && !loose {
+        Shared.with(list[k]) { s =>
+            loose = s.loose.contains(level.to_u32())
+            open = s.kept > level
+        }
+        k += 1
+    }
+    loose
+}
+
+priv fn index_at(list: [Shared<Segment>], at: u64) -> u64 {
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < list.len() && from < at {
+        Shared.with(list[i]) { s => from += s.len }
+        i += 1
+    }
+    i
+}
+
+/// The list that is open at `level` where segment `i` starts, at `from`.
+priv fn list_around(list: [Shared<Segment>], i: u64, from: u64, level: u64) -> ListAt {
+    let found = ListAt { at: 0, loose: loose_later(list, i, level) }
+    let k = i
+    let at = from
+    let begun = false
+    while k > 0 && !begun {
+        k -= 1
+        Shared.with(list[k]) { s =>
+            at -= s.len
+            if s.kept > level { if s.loose.contains(level.to_u32()) { found.loose = true } } else {
+                begun = true
+                let start = open_at_end(s, level)
+                found.at = at + start.at
+                if start.loose { found.loose = true }
+            }
+        }
+    }
+    found
+}
+
+/// The block that starts in a segment at `level` and is open at its end.
+priv fn open_at_end(s: Segment, level: u64) -> ListAt {
+    let found = ListAt {}
+    let depth = s.start.frames.len()
+    let at: u64 = 0
+    for token in s.tape {
+        let kind = kind_of(token)
+        if is_box(kind) {
+            if depth == level { found = ListAt { at, loose: value_of(token) & 1 == 1 } }
+            depth += 1
+        } else if is_box_end(kind) {
+            depth -= 1
+            if depth == level { found = ListAt {} }
+        }
+        at += bytes_of(token)
+    }
+    found
+}

@@ -1,0 +1,42 @@
+// Exact places of every marker, also after tabs, in nested blocks and with every kind of line break.
+namespace markdown
+
+test "emphasis and links know their markers" {
+    assert tokens_of("**a** _b_ [c](d \"e\")", Options.gfm()) == "134 18'**' 1'a' 19'**' 1' ' 16'_' 1'b' 17'_' 1' ' 160 8'[' 1'c' 8'](' 32'd' 7' ' 8'\"' 33'e' 8'\"' 8')' 161 135 "
+}
+
+test "a tab that only partly belongs to a marker" {
+    assert tokens_of("-\t\ta\n>\t\tb", Options.gfm()) == "130 132 50'-' 138 9'\t' 13'\t' 24'a\n' 139 133 131 128 9'>' 138 9'\t' 13'\t' 24'b' 139 129 "
+}
+
+test "nested blocks with CRLF and lone CR" {
+    assert tokens_of("> - a\r\n>   b\r> - [x] c", Options.github()) == "128 9'> ' 130 132 50'-' 7' ' 134 1'a' 5'\r\n' 9'>   ' 1'b' 135 10'\r' 133 9'> ' 132 50'-' 7' ' 51'[x]' 9' ' 134 1'c' 135 133 131 129 "
+}
+
+test "tables know their pipes and what is dropped" {
+    assert tokens_of("|a|b\n|-|:-:|\n|c\\|d|e|f|", Options.gfm()) == "142 144 56'|' 146 1'a' 147 56'|' 146 1'b' 147 145 10'\n' 55'|-|:-:|' 10'\n' 144 56'|' 146 1'c' 58'\\' 1'|d' 147 127'|e' 56'|' 57'f|' 145 143 "
+}
+
+test "a cell with only text is one token that knows its parts" {
+    assert tokens_of("a|b|c\n-|-|-\nx y  | *z*|www|\n| |w: |", Options.gfm()).contains("144 127'x y  ' 56'|' 7' ' 146 16'*' 1'z' 17'*' 147 127'|www' 56'|' 145")
+    let c = cell_parts(plain_cell(CellParts { pipe: 1, lead: 15, text: 4095, trail: 127 }))
+    assert c.pipe == 1 && c.lead == 15 && c.text == 4095 && c.trail == 127
+    // Longer parts are written in full.
+    let wide = "a|b\n-|-\n${" ".repeat(3)}x${" ".repeat(128)}|${" ".repeat(16)}y|"
+    let t = parse(wide, Options.gfm())
+    assert t.fault(wide).is_none()
+    t.close()
+}
+
+test "definitions and footnotes" {
+    assert tokens_of("[a]: <b> 'c'\n[^d]: e", Options.gfm()) == "148 8'[' 34'a' 8']:' 7' ' 8'<' 32'b' 8'>' 7' ' 8''' 33'c' 8''' 149 10'\n' 150 52'[^d]:' 7' ' 134 1'e' 135 151 "
+}
+
+test "documents without text" {
+    for source in ["", "\n", " ", "\r\n\r", "\t\n"] {
+        let t = parse(source, Options.github())
+        assert t.fault(source).is_none()
+        assert t.to_html(source, HtmlOptions {}) == ""
+        t.close()
+    }
+}

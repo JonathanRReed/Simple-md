@@ -1,0 +1,220 @@
+namespace markdown
+
+/// Adds the line being read to the paragraph, from `from` on.
+priv fn add_line(mut p: Parser, from: u64, tab: u32) {
+    let n = p.lines.len()
+    if n > 0 && (tab > 0 || p.lines[n - 1].to != from) { p.joined = false }
+    p.lines.push(Line { from, to: p.next, tab })
+}
+
+/// Makes the text of a paragraph: its lines without what the containers take from them. `pipes`
+/// drops the backslash of every `\|`, as GitHub does with text above a table.
+priv fn gather(mut p: Parser, d: [u8], count: u64, pipes: bool) {
+    p.text.clear()
+    p.skips.clear()
+    for i in 0..count {
+        let line = p.lines[i]
+        let from = line.from
+        let gap = if i == 0 { 0 } else { from - p.lines[i - 1].to }
+        if gap > 0 || line.tab > 0 {
+            p.skips.push(Skip { at: p.text.len().to_u32(), size: gap.to_u32(), kind: PREFIX, tab: line.tab })
+            for _ in 0..line.tab { p.text.push_byte(' ') }
+            if line.tab > 0 { from += 1 }
+        }
+        if pipes { gather_cell(mut p, d, from, line.to) } else { p.text.push_bytes(d[from..line.to]) }
+    }
+}
+
+/// Adds `d[from..to]` without the backslash of every `\|`.
+priv fn gather_cell(mut p: Parser, d: [u8], from: u64, to: u64) {
+    let at = from
+    let i = from
+    while i + 1 < to {
+        if d[i] == '\\' && d[i + 1] == '|' {
+            p.text.push_bytes(d[at..i])
+            p.skips.push(Skip { at: p.text.len().to_u32(), size: 1, kind: PIPE_ESCAPE, tab: 0 })
+            at = i + 1
+            i += 1
+        }
+        i += 1
+    }
+    p.text.push_bytes(d[at..to])
+}
+
+/// Closes the open paragraph: definitions at its start, then its text.
+priv fn finish_paragraph(mut p: Parser, d: [u8], known: [u64]) {
+    if !p.joined { gather(mut p, d, p.lines.len(), false) }
+    let blank = p.s.leaf.blank
+    p.s.leaf = Leaf {}
+    if p.joined {
+        let from = p.lines[0].from
+        let to = p.lines[p.lines.len() - 1].to
+        write_paragraph(mut p, d[from..to], known, blank)
+    } else {
+        let text = std.mem.take(mut p.text)
+        write_paragraph(mut p, text.view_of(), known, blank)
+        p.text = text
+    }
+    p.done = p.lines[p.lines.len() - 1].to
+    p.lines.clear()
+}
+
+/// `t` is the text of the paragraph and `p.skips` what is missing in it, when it isn't joined.
+priv fn write_paragraph(mut p: Parser, t: [u8], known: [u64], blank: bool) {
+    let from = if t[0] == '[' { read_definitions(mut p, t) } else { 0 }
+    p.vanished = from == t.len() || is_empty_text(t, from)
+    if p.vanished {
+        flush_text(mut p, t.len())
+        return
+    }
+    begin_child(mut p)
+    if p.o.alerts { from = read_alert(mut p, t, from) }
+    let to = trim_end(t, from, t.len(), p.o.modern)
+    let eol = text_eol(t, to)
+    if from == t.len() {
+        flush_text(mut p, t.len())
+        end_child(mut p, blank, false)
+        return
+    }
+    p.leaves += 1
+    add_node(mut p.x, from, PARA, 0)
+    if p.o.math && is_math_block(t[from..to]) {
+        add_bytes(mut p.x, MATH_BLOCK_OPEN, from, from + 2)
+        add_bytes(mut p.x, MATH_TEXT, from + 2, to - 2)
+        add_bytes(mut p.x, MATH_CLOSE, to - 2, to)
+    } else { read_inline(mut p.x, t, from, std.num.max(to, from), p.o, known) }
+    add_bytes(mut p.x, SPACE, to, eol)
+    add_node(mut p.x, eol, PARA_END, 0)
+    add_bytes(mut p.x, LINE_END, eol, t.len())
+    flush_text(mut p, t.len())
+    end_child(mut p, blank, false)
+}
+
+/// The last line break of the text, or its end.
+priv fn text_eol(t: [u8], from: u64) -> u64 {
+    let end = t.len()
+    if end > from && t[end - 1] == '\n' { end -= 1 }
+    if end > from && t[end - 1] == '\r' { end -= 1 }
+    end
+}
+
+/// cmark looks at the first line only.
+priv fn is_empty_text(t: [u8], from: u64) -> bool {
+    let i = skip_blanks(t, from)
+    i == t.len() || is_eol(t[i])
+}
+
+priv fn flush_text(mut p: Parser, to: u64) {
+    let none: Vec<Skip> = []
+    write_events(mut p.x, mut p.tape, if p.joined { none.view_of() } else { p.skips.view_of() }, 0, to)
+    let n = p.x.defs.len()
+    for i in 0..n { p.defs[p.defs.len() - n + i].token = p.x.defs[i] }
+    p.x.defs.clear()
+}
+
+/// Reads the link definitions at the start of a paragraph. Gives the start of what follows them.
+priv fn read_definitions(mut p: Parser, t: [u8]) -> u64 {
+    let from: u64 = 0
+    while from < t.len() && t[from] == '[' {
+        let next = read_definition(mut p, t, from)
+        if next == 0 { break }
+        from = next
+    }
+    from
+}
+
+/// `[label]: target "title"`, or 0.
+priv fn read_definition(mut p: Parser, t: [u8], at: u64) -> u64 {
+    let label = scan_label(t, at)
+    if label == 0 || peek(t, label) != ':' || skip_space(t, at + 1, p.o.modern) + 1 == label { return 0 }
+    let from = skip_line_gap(t, label + 1)
+    let to = scan_target(t, from, true, p.o.modern) ?? { return 0 }
+    if to == from { return 0 }
+    let title = skip_line_gap(t, to)
+    let title_end = if title == to { 0 } else { scan_title(t, title) }
+    let last = if title_end > 0 { skip_blanks(t, title_end) } else { 0 }
+    if title_end == 0 || !(last == t.len() || is_eol(t[last])) {
+        title = to
+        title_end = to
+        last = skip_blanks(t, to)
+        if !(last == t.len() || is_eol(t[last])) { return 0 }
+    }
+    let key = label_key(t[at + 1..label - 1], p.o.modern)
+    p.defs.push(Def { key, token: 0 })
+    p.leaves += 1
+    add_node(mut p.x, at, DEFINITION, 0)
+    add_bytes(mut p.x, MARK, at, at + 1)
+    add_bytes(mut p.x, LABEL, at + 1, label - 1)
+    add_bytes(mut p.x, MARK, label - 1, label + 1)
+    add_bytes(mut p.x, SPACE, label + 1, from)
+    add_target(mut p.x, t, from, to)
+    add_bytes(mut p.x, SPACE, to, title)
+    add_title(mut p.x, title, title_end)
+    add_bytes(mut p.x, SPACE, title_end, last)
+    add_node(mut p.x, last, DEFINITION_END, 0)
+    let next = skip_eol(t, last)
+    add_bytes(mut p.x, LINE_END, last, next)
+    next
+}
+
+/// Spaces and tabs with at most one line break among them.
+priv fn skip_line_gap(t: [u8], from: u64) -> u64 { skip_blanks(t, skip_eol(t, skip_blanks(t, from))) }
+
+/// Takes the line `[!NOTE]` off the first paragraph of an outermost quote.
+priv fn read_alert(mut p: Parser, t: [u8], from: u64) -> u64 {
+    if p.s.frames.len() != 1 || p.s.frames[0].kind != IN_QUOTE || p.s.frames[0].filled || p.opened[0] == NONE || t[from] != '[' { return from }
+    let end = line_stop(t, from, t.len())
+    let kind = alert_kind(t[from..end])
+    if kind == 0 { return from }
+    p.tape[p.opened[0]] = token_of(QUOTE, kind)
+    let mark = trim_end(t, from, end, true)
+    add_bytes(mut p.x, ALERT_MARK, from, mark)
+    add_bytes(mut p.x, SPACE, mark, end)
+    let next = skip_eol(t, end)
+    add_bytes(mut p.x, LINE_END, end, next)
+    next
+}
+
+/// Makes a heading of the paragraph, now that the line below it turns out to be `---` or `===`.
+/// False when the paragraph was only definitions: then that line is text.
+priv fn make_heading(mut p: Parser, d: [u8], known: [u64], level: u32) -> bool {
+    let count = p.lines.len()
+    gather(mut p, d, count, false)
+    let text = std.mem.take(mut p.text)
+    let t = text.view_of()
+    p.joined = false
+    let from = if t[0] == '[' { read_definitions(mut p, t) } else { 0 }
+    let empty = from == t.len() || is_empty_text(t, from)
+    if !empty {
+        let to = trim_end(t, from, t.len(), p.o.modern)
+        let eol = text_eol(t, to)
+        begin_child(mut p)
+        p.leaves += 1
+        add_node(mut p.x, from, HEADING, level | 8)
+        read_inline(mut p.x, t, from, to, p.o, known)
+        add_bytes(mut p.x, SPACE, to, eol)
+        add_bytes(mut p.x, LINE_END, eol, t.len())
+    }
+    flush_text(mut p, t.len())
+    p.done = p.lines[count - 1].to
+    p.lines.clear()
+    p.joined = true
+    if !empty { note_last_heading(mut p) }
+    p.text = text
+    if empty { return false }
+    p.s.leaf = Leaf {}
+    write_to(mut p, PREFIX, p.ink)
+    write_to(mut p, UNDERLINE, trim_end(d, p.ink, p.end, true))
+    write_to(mut p, SPACE, p.end)
+    p.tape.push(token_of(HEADING_END, 0))
+    end_child(mut p, false, false)
+    write_to(mut p, LINE_END, p.next)
+    true
+}
+
+/// The heading that was written last. Definitions can be in front of it.
+priv fn note_last_heading(mut p: Parser) {
+    let i = p.tape.len() - 1
+    while kind_of(p.tape[i]) != HEADING { i -= 1 }
+    p.heads.push(i.to_u32())
+}

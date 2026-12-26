@@ -1,0 +1,10 @@
+Package {
+    name: "markdown-bench"
+    entry: "mdbench.main"
+    caps: [.Env, .Fs, .Stdio, .Scheduler]
+    deps: [
+        Dep { name: "markdown", source: .Path { path: ".." } }
+        Dep { name: "text", source: .Path { path: "../../text" } }
+        Dep { name: "md", source: .Blood }
+    ]
+}

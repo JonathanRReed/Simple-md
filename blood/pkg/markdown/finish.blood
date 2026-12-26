@@ -1,0 +1,271 @@
+/// Turns the events of a text into tokens, and finds mail addresses, which GitHub looks for last.
+namespace markdown
+
+/// Writes the source of `from..to` of the text as tokens of one kind, with what was left out of the
+/// text in between. `skip` counts the skips that are written.
+@inline
+priv fn write_span(mut tape: Vec<u32>, skips: [Skip], mut skip: u64, kind: u32, from: u64, to: u64) {
+    if skips.len() == 0 { write_token(mut tape, kind, to - from) } else {
+        write_broken(mut tape, skips, mut skip, kind, from, to)
+    }
+}
+
+/// Neighbors of the same kind become one token where that says the same.
+@inline
+priv fn write_token(mut tape: Vec<u32>, kind: u32, size: u64) {
+    if size == 0 { return }
+    let n = tape.len()
+    if n > 0 && joins(kind) && kind_of(tape[n - 1]) == kind && value_of(tape[n - 1]).to_u64() + size <= 0xFF_FFFF {
+        tape[n - 1] = tape[n - 1] + size.to_u32()
+    } else { push_bytes_of(mut tape, kind, size) }
+}
+
+@inline(never)
+priv fn write_broken(mut tape: Vec<u32>, skips: [Skip], mut skip: u64, kind: u32, from: u64, to: u64) {
+    let at = from
+    // The rest of a tab that the token before this one began with.
+    if skip > 0 { at = std.num.max(at, std.num.min(skips[skip - 1].at.to_u64() + skips[skip - 1].tab.to_u64(), to)) }
+    while skip < skips.len() && skips[skip].at.to_u64() == at && at < to && skips[skip].tab == 0 {
+        write_skip(mut tape, skips[skip], 0)
+        skip += 1
+    }
+    if skip >= skips.len() || skips[skip].at.to_u64() >= to {
+        write_token(mut tape, kind, to - at)
+        return
+    }
+    if kind == ESCAPE && skips[skip].kind == PIPE_ESCAPE && skips[skip].at.to_u64() == at + 1 {
+        // `\\|` in a table: both backslashes only hide the pipe.
+        write_token(mut tape, PIPE_ESCAPE, 1 + skips[skip].size.to_u64())
+        skip += 1
+        write_token(mut tape, TEXT, 1)
+        return
+    }
+    // The name of a footnote must be in one piece.
+    let shown = if kind == FOOT_REF && skips[skip].at.to_u64() > at { TEXT } else { kind }
+    while skip < skips.len() && skips[skip].at.to_u64() < to {
+        let s = skips[skip]
+        write_token(mut tape, shown, s.at.to_u64() - at)
+        at = std.num.min(s.at.to_u64() + s.tab.to_u64(), to)
+        write_skip(mut tape, s, if shown == SPACE { 0 } else { (at - s.at.to_u64()).to_u32() })
+        skip += 1
+    }
+    write_token(mut tape, shown, to - at)
+}
+
+/// `shown` is how many spaces its tab shows as here.
+priv fn write_skip(mut tape: Vec<u32>, s: Skip, shown: u32) {
+    write_token(mut tape, s.kind, s.size.to_u64())
+    if s.tab == 0 { return }
+    if shown == 0 { write_token(mut tape, PREFIX, 1) } else { tape.push(token_of(TAB1 + shown - 1, 1)) }
+}
+
+/// Writes all events and the text between them, up to `to`.
+priv fn write_events(mut x: Inline, mut tape: Vec<u32>, skips: [Skip], from: u64, to: u64) {
+    let done = from
+    let skip: u64 = 0
+    let tail: u64 = 0
+    for i in 0..x.events.len() {
+        let e = x.events[i]
+        let token = token_in(e)
+        if token == 0 { continue }
+        let at = place_of(e)
+        if at > done {
+            write_span(mut tape, skips, mut skip, TEXT, done, at)
+            done = at
+        }
+        let kind = kind_of(token)
+        if kind < NODE {
+            done = at + bytes_of(token)
+            write_span(mut tape, skips, mut skip, kind, at, done)
+            continue
+        }
+        while skip < skips.len() && skips[skip].at.to_u64() <= at {
+            if skips[skip].tab > 0 { break }
+            write_skip(mut tape, skips[skip], 0)
+            skip += 1
+        }
+        if kind == TAIL { tail = tape.len() } else if kind == LINK || kind == IMAGE {
+            x.links.push(tape.len().to_u32())
+            tape.push(token)
+        } else if kind == LINK_END { close_link(mut x, mut tape, tail, value_of(token)) } else {
+            if kind == DEFINITION { x.defs.push(tape.len().to_u32()) }
+            tape.push(token)
+        }
+    }
+    if to > done { write_span(mut tape, skips, mut skip, TEXT, done, to) }
+    x.events.clear()
+    x.links.clear()
+}
+
+/// Fills in how far a link reaches, and writes its end.
+priv fn close_link(mut x: Inline, mut tape: Vec<u32>, tail: u64, form: u32) {
+    let last = x.links.len() - 1
+    let start = x.links[last]
+    x.links.truncate(last)
+    let here = tape.len()
+    let far = std.num.min(here - start.to_u64(), FAR.to_u64()).to_u32()
+    let kind = kind_of(tape[start])
+    tape[start] = token_of(kind, far)
+    let size = std.num.min(here - tail, (FAR >> 2).to_u64()).to_u32()
+    tape.push(token_of(kind + 1, (size << 2) | form))
+}
+
+/// Finds the mail addresses in the plain text of the events from `first` on, outside of links.
+priv fn find_mail(mut x: Inline, d: [u8], first: u64, from: u64, to: u64, o: Options) {
+    x.spare.clear()
+    let deep: u64 = 0
+    let start = from
+    let i = first
+    let group = first
+    while i <= x.events.len() {
+        let end = i == x.events.len()
+        let token: u32 = if end { 1 } else { token_in(x.events[i]) }
+        let kind = kind_of(token)
+        if !end && (token == 0 || kind == ESCAPE || kind == ENTITY) {
+            i += 1
+            continue
+        }
+        let at = if end { to } else { place_of(x.events[i]) }
+        if deep == 0 && at > start { add_mail(mut x, d, group, i, start, at, o) } else { copy_events(mut x, group, i) }
+        if end { break }
+        x.spare.push(x.events[i])
+        if kind == LINK || kind == AUTO || kind == IMAGE { deep += 1 } else if kind == LINK_END || kind == AUTO_END { deep -= 1 }
+        start = at + bytes_of(token)
+        i += 1
+        group = i
+    }
+    x.events.truncate(first)
+    for e in x.spare { x.events.push(e) }
+}
+
+priv fn copy_events(mut x: Inline, from: u64, to: u64) {
+    for k in from..to { x.spare.push(x.events[k]) }
+}
+
+/// Copies the events `group..i`, with the ends of the addresses in `d[from..to]` put in between.
+priv fn add_mail(mut x: Inline, d: [u8], group: u64, i: u64, from: u64, to: u64, o: Options) {
+    let plain = true
+    for k in group..i { if token_in(x.events[k]) != 0 { plain = false } }
+    x.places.clear()
+    if !plain { decode_text(mut x, d, group, i, from, to, o) }
+    let next = group
+    let start: u64 = 0
+    loop {
+        let found = if plain { next_mail(d[from..to], start) } else { next_mail(x.text.view_of(), start) }
+        if found.end == 0 { break }
+        start = found.end
+        let a = if plain { from + found.from } else { x.places[found.from].to_u64() }
+        let b = if plain { from + found.end } else { x.places[found.end].to_u64() }
+        while next < i && place_of(x.events[next]) < a {
+            x.spare.push(x.events[next])
+            next += 1
+        }
+        x.spare.push(event_of(a, AUTO, if found.whole { AUTO_URL } else { AUTO_MAIL }))
+        while next < i && place_of(x.events[next]) < b {
+            x.spare.push(x.events[next])
+            next += 1
+        }
+        x.spare.push(event_of(b, AUTO_END, 0))
+    }
+    copy_events(mut x, next, i)
+}
+
+/// Fills `x.text` with the text without escapes and references, and `x.places` with where each byte
+/// of it comes from.
+priv fn decode_text(mut x: Inline, d: [u8], group: u64, i: u64, from: u64, to: u64, o: Options) {
+    x.text.clear()
+    let at = from
+    for k in group..=i {
+        let stop = if k == i { to } else { place_of(x.events[k]) }
+        while at < stop { keep_byte(mut x, d[at], at); at += 1 }
+        if k == i { break }
+        let kind = kind_of(token_in(x.events[k]))
+        if kind == ESCAPE { keep_byte(mut x, d[at + 1], at) } else if kind == ENTITY {
+            let e = read_entity(d, at, o.modern)
+            for n in 0..e.len { keep_byte(mut x, entity_byte(e, n), at) }
+        }
+        at += bytes_of(token_in(x.events[k]))
+    }
+    x.places.push(to.to_u32())
+}
+
+@inline
+priv fn keep_byte(mut x: Inline, b: u8, at: u64) {
+    x.text.push_byte(b)
+    x.places.push(at.to_u32())
+}
+
+@overflow(wrap)
+priv fn entity_byte(e: Entity, n: u64) -> u8 { (e.bytes >> (n * 8)).to_u8() }
+
+@derive(Copy)
+priv struct Mail {
+    from: u64 = 0
+    /// 0 when there is none.
+    end: u64 = 0
+    /// It starts with `mailto:` or `xmpp:`.
+    whole: bool = false
+}
+
+/// The first mail address in `d` that starts at `from` or later.
+priv fn next_mail(d: [u8], from: u64) -> Mail {
+    let floor = from
+    let at = std.bytes.find_byte(d, from, d.len(), '@')
+    // As in cmark-gfm, what was seen before another `@` in the same word still counts.
+    let seen = Mail {}
+    let dots: u64 = 0
+    while at < d.len() {
+        let m = mail_start(d, floor, at, seen)
+        if m.from == at {
+            floor = at + 1
+            at = std.bytes.find_byte(d, floor, d.len(), '@')
+            seen = Mail {}
+            dots = 0
+            continue
+        }
+        let i = at + 1
+        while i < d.len() {
+            let b = d[i]
+            if b == '.' && i + 1 < d.len() && is_alnum(d[i + 1]) { dots += 1 } else if !(is_alnum(b) || b == '-' || b == '_' || (b == '/' && m.end == 1)) { break }
+            i += 1
+        }
+        if peek(d, i) == '@' && i < d.len() {
+            floor = at + 1
+            at = i
+            seen = m
+            continue
+        }
+        if i > at + 1 && dots > 0 && (is_alpha(d[i - 1]) || d[i - 1] == '.') {
+            let size = trim_address(d[at..d.len()], i - at)
+            if size > 0 { return Mail { from: m.from, end: at + size, whole: m.whole } }
+            i = at + 1
+        }
+        floor = i
+        at = std.bytes.find_byte(d, floor, d.len(), '@')
+        seen = Mail {}
+        dots = 0
+    }
+    Mail {}
+}
+
+/// Where the address with its `@` at `at` starts, at `floor` or later. `end` is 1 for `xmpp:`.
+priv fn mail_start(d: [u8], floor: u64, at: u64, seen: Mail) -> Mail {
+    let m = Mail { from: at, end: seen.end, whole: seen.whole }
+    while m.from > floor {
+        let b = d[m.from - 1]
+        if b == ':' {
+            if has_scheme(d, floor, m.from, "mailto:") { m.whole = true } else if has_scheme(d, floor, m.from, "xmpp:") {
+                m.whole = true
+                m.end = 1
+            } else { break }
+        } else if !is_alnum(b) && b != '.' && b != '+' && b != '-' && b != '_' { break }
+        m.from -= 1
+    }
+    m
+}
+
+priv fn has_scheme(d: [u8], floor: u64, end: u64, scheme: str) -> bool {
+    if end - floor < scheme.len() { return false }
+    let from = end - scheme.len()
+    std.bytes.eq(d[from..end], scheme) && (from == floor || !is_alnum(d[from - 1]))
+}

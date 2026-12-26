@@ -1,0 +1,38 @@
+/// A Markdown parser for an editor: every byte of the source is in the result, a change parses
+/// only what it touches, and nothing in a document is ever run or fetched.
+namespace markdown
+
+/// What counts as Markdown. `github()` is what github.com shows, `gfm()` is exactly the published
+/// GitHub parser (cmark-gfm), `commonmark()` is CommonMark 0.31.2.
+@derive(Copy, Eq)
+pub struct Options {
+    pub tables: bool = false
+    pub strike: bool = false
+    /// Bare `www.`, `http://`, `https://`, `ftp://` and mail addresses.
+    pub autolinks: bool = false
+    pub tasks: bool = false
+    pub footnotes: bool = false
+    /// `$x$`, `$$x$$` and the code form of `$`.
+    pub math: bool = false
+    /// `:smile:`
+    pub emoji: bool = false
+    /// Quotes that start with `[!NOTE]` and its four siblings.
+    pub alerts: bool = false
+    /// A block between two `---` lines at the very start.
+    pub frontmatter: bool = false
+    /// The rules CommonMark changed after 0.29, which GitHub doesn't have: symbols next to
+    /// emphasis, `<search>`, lower case `<!doctype`, code spans with more than 80 backticks.
+    pub modern: bool = false
+    /// Copies slips of cmark-gfm that github.com doesn't show, to compare with it.
+    pub slips: bool = false
+}
+
+pub fn Options.commonmark() -> Options { Options { modern: true } }
+
+pub fn Options.gfm() -> Options {
+    Options { tables: true, strike: true, autolinks: true, tasks: true, footnotes: true, slips: true }
+}
+
+pub fn Options.github() -> Options {
+    Options { math: true, emoji: true, alerts: true, frontmatter: true, slips: false, ..Options.gfm() }
+}

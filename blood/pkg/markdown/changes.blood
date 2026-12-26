@@ -1,0 +1,237 @@
+/// What an edit did to the blocks of a document.
+namespace markdown
+
+/// Bytes `[from, to)` of a text.
+@derive(Copy, Eq)
+pub struct Span {
+    pub from: u64 = 0
+    pub to: u64 = 0
+}
+
+/// A stretch of the old text and its blocks that another one stands for now. The blocks are the
+/// ones without blocks in them, counted from the start of the document. A part can start or end inside
+/// a long table or code block, which then is among its blocks: twice, when two parts are in it.
+@derive(Copy, Eq)
+pub struct Part {
+    pub old: Span
+    pub now: Span
+    pub old_block: u64
+    pub old_blocks: u64
+    pub block: u64
+    pub blocks: u64
+}
+
+/// Everything outside of the parts is as before: the blocks before the first part stayed where they
+/// were, the others only moved.
+pub struct Changes {
+    /// In order, without overlap.
+    pub parts: Vec<Part>
+    /// Lists that turned loose or tight and go on outside of the parts. Each is the place in the new
+    /// text where the list starts.
+    pub lists: Vec<u64>
+    /// Labels of links and footnotes whose definition appeared, went away or changed. The links that
+    /// were or are no links now are in the parts; ones that only lead somewhere else aren't.
+    pub labels: Vec<u64>
+}
+
+/// All tokens of some segments, with where definitions are.
+priv struct Flat {
+    tape: Vec<u32>
+    defs: Vec<Def>
+}
+
+priv fn flatten(list: [Shared<Segment>]) -> Flat {
+    let f = Flat { tape: [], defs: [] }
+    for i in 0..list.len() { Shared.with(list[i]) { s => add_flat(mut f, s) } }
+    f
+}
+
+priv fn add_flat(mut f: Flat, s: Segment) {
+    let base = f.tape.len().to_u32()
+    for d in s.defs { f.defs.push(Def { key: d.key, token: d.token + base }) }
+    for token in s.tape { f.tape.push(token) }
+}
+
+/// Nodes that hold no blocks, besides `RULE`, which is a token.
+@inline
+priv fn is_leaf(kind: u32) -> bool {
+    kind == PARA || kind == HEADING || kind == CODE || kind == HTML || kind == TABLE || kind == DEFINITION || kind == FRONT
+}
+
+/// How much two rows of tokens have in common at one end: tokens, bytes and blocks.
+@derive(Copy)
+priv struct Common {
+    tokens: u64 = 0
+    bytes: u64 = 0
+    leaves: u64 = 0
+}
+
+/// The common start, up to `most` bytes, that ends between two blocks.
+/// `open` is the block that is open where both start.
+priv fn common_start(a: [u32], b: [u32], most: u64, open: u32) -> Common {
+    let n = std.num.min(a.len(), b.len())
+    let now = Common {}
+    let best = Common {}
+    let inside: u32 = if open > 0 { open + 1 } else { 0 }
+    while now.tokens < n && a[now.tokens] == b[now.tokens] {
+        let kind = kind_of(a[now.tokens])
+        now.bytes += bytes_of(a[now.tokens])
+        if now.bytes > most { break }
+        now.tokens += 1
+        if inside == 0 && is_leaf(kind) { inside = kind + 1; now.leaves += 1 } else if inside == kind { inside = 0 } else if inside == 0 && kind == RULE { now.leaves += 1 }
+        if inside == 0 { best = now }
+    }
+    best
+}
+
+/// The same for the end of both. The first `start` tokens are taken, and `open` is the block that is
+/// open where both end.
+priv fn common_end(a: [u32], b: [u32], start: u64, most: u64, open: u32) -> Common {
+    let n = std.num.min(a.len(), b.len()) - start
+    let now = Common {}
+    let best = Common {}
+    let inside = open
+    while now.tokens < n && a[a.len() - 1 - now.tokens] == b[b.len() - 1 - now.tokens] {
+        let token = a[a.len() - 1 - now.tokens]
+        let kind = kind_of(token)
+        now.bytes += bytes_of(token)
+        if now.bytes > most { break }
+        now.tokens += 1
+        if inside == 0 && kind >= NODE && is_leaf(kind - 1) { inside = kind - 1 } else if inside == kind { inside = 0; now.leaves += 1 } else if inside == 0 && kind == RULE { now.leaves += 1 }
+        if inside == 0 { best = now }
+    }
+    best
+}
+
+priv fn count_leaves(tape: [u32]) -> u64 {
+    let n: u64 = 0
+    for token in tape { if is_leaf(kind_of(token)) || kind_of(token) == RULE { n += 1 } }
+    n
+}
+
+/// The block that is open at the end of some tokens, when `open` is at their start, or 0.
+priv fn open_after(tape: [u32], open: u32) -> u32 {
+    let now = open
+    for token in tape {
+        let kind = kind_of(token)
+        if is_leaf(kind) { now = kind } else if kind == now + 1 { now = 0 }
+    }
+    now
+}
+
+/// The node of the block that is open in a state, or 0.
+priv fn open_block_of(s: State) -> u32 {
+    if s.leaf.kind == IN_FENCE || s.leaf.kind == IN_CODE { CODE } else if s.leaf.kind == IN_HTML { HTML } else if s.leaf.kind == IN_TABLE { TABLE } else { 0 }
+}
+
+/// Where the difference of two rows of tokens starts, the same in both, and where it ends in each.
+@derive(Copy)
+priv struct Cut {
+    start: u64 = 0
+    old_end: u64 = 0
+    end: u64 = 0
+    /// A list starts or ends in between.
+    lists: bool = false
+}
+
+/// Compares what stood in a region with what stands there now. `before` and `after` are how many
+/// bytes at its start and end the edit left alone.
+priv fn compare(mut out: Changes, a: Flat, b: Flat, r: Part, before: u64, after: u64, open: u32) -> Cut {
+    let start = common_start(a.tape, b.tape, before, open)
+    let end = common_end(a.tape, b.tape, start.tokens, after, open_after(a.tape, open))
+    // The block that started before both and isn't over.
+    let cut: u64 = if open > 0 && start.tokens == 0 { 1 } else { 0 }
+    note_labels(mut out.labels, a, start.tokens, a.tape.len() - end.tokens)
+    note_labels(mut out.labels, b, start.tokens, b.tape.len() - end.tokens)
+    if start.tokens + end.tokens == a.tape.len() && a.tape.len() == b.tape.len() && r.old.to - r.old.from == start.bytes + end.bytes { return Cut {} }
+    let part = Part {
+        old: Span { from: r.old.from + start.bytes, to: r.old.to - end.bytes }, now: Span { from: r.now.from + start.bytes, to: r.now.to - end.bytes },
+        old_block: r.old_block + start.leaves - cut, old_blocks: count_leaves(a.tape) - start.leaves - end.leaves + cut,
+        block: r.block + start.leaves - cut, blocks: count_leaves(b.tape) - start.leaves - end.leaves + cut,
+    }
+    out.parts.push(part)
+    let found = Cut { start: start.tokens, old_end: a.tape.len() - end.tokens, end: b.tape.len() - end.tokens }
+    found.lists = has_list(a.tape[found.start..found.old_end]) || has_list(b.tape[found.start..found.end])
+    found
+}
+
+priv fn has_list(tape: [u32]) -> bool {
+    for token in tape { if kind_of(token) == LIST || kind_of(token) == LIST_END { return true } }
+    false
+}
+
+/// The name of a footnote is in the token after the one that starts it.
+priv fn note_labels(mut out: Vec<u64>, f: Flat, from: u64, to: u64) {
+    for d in f.defs { if d.token.to_u64() + 1 >= from && d.token.to_u64() < to { out.push(d.key) } }
+}
+
+/// Compares every region and every segment with other links, in the order of the text.
+priv fn tell_changes(old: Tree, t: Tree, regions: [Region], relinked: [Relinked]) -> Changes {
+    let out = Changes { parts: [], lists: [], labels: [] }
+    let k: u64 = 0
+    // What the regions so far added to positions and to the number of blocks.
+    let shift: u64 = 0
+    let more: u64 = 0
+    for i in 0..regions.len() {
+        while k < relinked.len() && relinked[k].at < regions[i].from {
+            tell_relinked(mut out, relinked[k], shift, more)
+            k += 1
+        }
+        let first = k
+        while k < relinked.len() && relinked[k].at < regions[i].to { k += 1 }
+        let (gone, made) = tell_region(mut out, old, t, regions[i], relinked[first..k])
+        shift = less(regions[i].to, regions[i].old_to)
+        more = less(regions[i].leaves + made, regions[i].old_leaves + gone)
+    }
+    while k < relinked.len() {
+        tell_relinked(mut out, relinked[k], shift, more)
+        k += 1
+    }
+    out.labels.sort()
+    out.labels = unique(out.labels)
+    out.lists.sort()
+    out.lists = unique(out.lists)
+    out
+}
+
+@overflow(wrap)
+priv fn less(a: u64, b: u64) -> u64 { a - b }
+
+priv fn tell_relinked(mut out: Changes, r: Relinked, shift: u64, more: u64) {
+    let a = Flat { tape: [], defs: [] }
+    let b = Flat { tape: [], defs: [] }
+    let len: u64 = 0
+    let open: u32 = 0
+    Shared.with(r.old) { s =>
+        add_flat(mut a, s)
+        len = s.len
+        open = open_block_of(s.start)
+    }
+    Shared.with(r.now) { s => add_flat(mut b, s) }
+    let from = less(r.at, shift)
+    let part = Part { old: Span { from, to: from + len }, now: Span { from: r.at, to: r.at + len }, old_block: less(r.leaves, more), old_blocks: 0, block: r.leaves, blocks: 0 }
+    let _ = compare(mut out, a, b, part, len, len, open)
+}
+
+/// Gives the number of blocks the region had and has.
+priv fn tell_region(mut out: Changes, old: Tree, t: Tree, r: Region, relinked: [Relinked]) -> (u64, u64) {
+    let a = flatten(r.gone.view_linear())
+    let b = Flat { tape: [], defs: [] }
+    let made: [Shared<Segment>] = r.made.view_linear()
+    let at = r.from
+    let k: u64 = 0
+    for i in 0..made.len() {
+        let len: u64 = 0
+        Shared.with(made[i]) { s => len = s.len }
+        if k < relinked.len() && relinked[k].at == at {
+            Shared.with(relinked[k].now) { s => add_flat(mut b, s) }
+            k += 1
+        } else { Shared.with(made[i]) { s => add_flat(mut b, s) } }
+        at += len
+    }
+    let part = Part { old: Span { from: r.old_from, to: r.old_to }, now: Span { from: r.from, to: r.to }, old_block: r.old_leaves, old_blocks: 0, block: r.leaves, blocks: 0 }
+    let after = r.old_to - std.num.min(r.edit_to, r.old_to)
+    let cut = compare(mut out, a, b, part, std.num.max(r.edit_from, r.old_from) - r.old_from, after, r.open)
+    if cut.lists || may_loosen(r.gone.view_linear(), made) { note_lists(mut out.lists, old, t, r, cut) }
+    (count_leaves(a.tape), count_leaves(b.tape))
+}

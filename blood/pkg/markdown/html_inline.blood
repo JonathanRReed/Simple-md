@@ -1,0 +1,281 @@
+namespace markdown
+
+/// Text for HTML: `& < > "` become references, a NUL becomes U+FFFD and every line break `\n`.
+priv fn push_escaped(mut out: std.bytes.Bytes, d: [u8]) {
+    let done: u64 = 0
+    for i in 0..d.len() {
+        let b = d[i]
+        if b > '>' || (b != '&' && b != '<' && b != '>' && b != '"' && b != 0 && b != '\r') { continue }
+        out.push_bytes(d[done..i])
+        out.push_str(if b == '&' { "&amp;" } else if b == '<' { "&lt;" } else if b == '>' { "&gt;" } else if b == '"' { "&quot;" } else if b == 0 { "\u{FFFD}" } else if peek(d, i + 1) == '\n' { "" } else { "\n" })
+        done = i + 1
+    }
+    out.push_bytes(d[done..d.len()])
+}
+
+/// Raw source, with U+FFFD for a NUL and `\n` for every line break.
+priv fn push_source(mut out: std.bytes.Bytes, d: [u8]) {
+    let done: u64 = 0
+    loop {
+        let i = std.bytes.find_byte2(d, done, d.len(), 0, '\r')
+        if i >= d.len() { break }
+        out.push_bytes(d[done..i])
+        if d[i] == 0 { out.push_str("\u{FFFD}") } else if peek(d, i + 1) != '\n' { out.push_byte('\n') }
+        done = i + 1
+    }
+    out.push_bytes(d[done..d.len()])
+}
+
+/// An address for an attribute. Bytes that can't be in one become `%XX`.
+priv fn push_url(mut out: std.bytes.Bytes, d: [u8]) {
+    for b in d {
+        if is_alnum(b) || std.bytes.find_byte("!#$%()*+,-./:;=?@_~", 0, 19, b) < 19 { out.push_byte(b) } else if b == '&' { out.push_str("&amp;") } else if b == '\'' { out.push_str("&#x27;") } else if b == 0 { out.push_str("%EF%BF%BD") } else {
+            out.push_byte('%')
+            out.push_byte("0123456789ABCDEF".byte((b >> 4).to_u64()))
+            out.push_byte("0123456789ABCDEF".byte((b & 15).to_u64()))
+        }
+    }
+}
+
+/// Text inside an image becomes its description.
+priv fn write_plain(mut h: Html, kind: u32, d: [u8]) {
+    if h.plain >= 1000 { return }
+    if kind == TEXT || kind == CODE_TEXT || kind == MATH_TEXT || (kind >= TAG_OPEN && kind <= TAG_CDATA) { push_escaped(mut h.out, d) } else if kind == SOFT_BREAK || kind == HARD_BREAK || kind == CODE_BREAK { h.out.push_byte(' ') } else if kind == ESCAPE || kind == ENTITY || kind == EMOJI { write_source_token(mut h, kind, d) } else if kind == FOOT_REF && note_with(h.facts.notes, foot_key(d, h.o.modern)).is_none() { write_unknown_note(mut h, d) }
+}
+
+/// Writes a token that covers source. Marks and spaces that don't show give nothing.
+priv fn write_source_token(mut h: Html, kind: u32, d: [u8]) {
+    if kind == TEXT { push_escaped(mut h.out, d) } else if kind == CODE_TEXT {
+        push_escaped(mut h.out, d)
+        h.code = true
+    } else if kind == SOFT_BREAK { h.out.push_byte('\n') } else if kind == HARD_BREAK { h.out.push_str("<br />\n") } else if kind == ESCAPE { push_escaped(mut h.out, d[1..2]) } else if kind == ENTITY {
+        let plain = std.bytes.Bytes.new()
+        push_references(mut plain, d, h.o.modern)
+        push_escaped(mut h.out, plain)
+    } else if kind == EMOJI { h.out.push_str(emoji_named(d[1..d.len() - 1]) ?? "") } else if kind >= EM_OPEN && kind <= STRIKE_CLOSE { write_emphasis(mut h, kind) } else if kind == CODE_OPEN { h.out.push_str("<code>") } else if kind == CODE_CLOSE { h.out.push_str("</code>") } else if kind == CODE_BREAK { h.out.push_byte(' ') } else if kind >= TAB1 && kind <= TAB3 { write_tab(mut h, (kind - TAB1 + 1).to_u64()) } else if kind >= TAG_OPEN && kind <= TAG_CDATA { write_tag(mut h, d) } else if kind == RAW { push_source(mut h.raw, d) } else if kind == RULE {
+        new_line(mut h)
+        h.out.push_str("<hr />\n")
+    } else if kind == MATH_OPEN { h.out.push_str("<span class=\"math\">") } else if kind == MATH_BLOCK_OPEN { h.out.push_str("<span class=\"math math-display\">") } else if kind == MATH_TEXT { push_escaped(mut h.out, d) } else if kind == MATH_CLOSE { h.out.push_str("</span>") } else if kind == FOOT_REF { write_foot_ref(mut h, d) }
+}
+
+/// A tab of which a marker took a part: the rest is spaces, in the code or raw HTML that is open.
+priv fn write_tab(mut h: Html, size: u64) {
+    for _ in 0..size { if h.in_raw { h.raw.push_byte(' ') } else { h.out.push_byte(' ') } }
+}
+
+priv fn write_emphasis(mut h: Html, kind: u32) {
+    let open = kind & 1 == 0
+    if !open { let _ = h.spans.pop() ?? 0 }
+    // cmark-gfm writes no second tag for strong right inside strong.
+    let again = !h.o.modern && h.spans.len() > 0 && h.spans[h.spans.len() - 1] == STRONG_OPEN
+    if kind == EM_OPEN { h.out.push_str("<em>") } else if kind == EM_CLOSE { h.out.push_str("</em>") } else if kind == STRONG_OPEN { if !again { h.out.push_str("<strong>") } } else if kind == STRONG_CLOSE { if !again { h.out.push_str("</strong>") } } else if kind == STRIKE_OPEN { h.out.push_str("<del>") } else { h.out.push_str("</del>") }
+    if open { h.spans.push(kind) }
+}
+
+/// Raw HTML inside text. A tag that is split over lines comes in pieces.
+priv fn write_tag(mut h: Html, d: [u8]) {
+    let first = !h.in_tag
+    h.in_tag = is_eol(d[d.len() - 1])
+    if !h.how.raw {
+        if first { h.out.push_str("<!-- raw HTML omitted -->") }
+        return
+    }
+    if first && h.how.filter && !h.o.modern && is_filtered(d) {
+        h.out.push_str("&lt;")
+        push_source(mut h.out, d[1..d.len()])
+    } else { push_source(mut h.out, d) }
+}
+
+priv fn write_raw_block(mut h: Html) {
+    h.in_raw = false
+    if !h.how.raw {
+        h.out.push_str("<!-- raw HTML omitted -->")
+        return
+    }
+    let raw = std.mem.take(mut h.raw)
+    let d = raw.view_of()
+    let done: u64 = 0
+    let i: u64 = 0
+    while h.how.filter && !h.o.modern && i < d.len() {
+        i = std.bytes.find_byte(d, i, d.len(), '<')
+        if i < d.len() && is_filtered(d[i..d.len()]) {
+            h.out.push_bytes(d[done..i])
+            h.out.push_str("&lt;")
+            done = i + 1
+        }
+        i += 1
+    }
+    h.out.push_bytes(d[done..d.len()])
+    raw.clear()
+    h.raw = raw
+}
+
+/// The tags GitHub's `tagfilter` makes harmless.
+priv fn is_filtered(d: [u8]) -> bool {
+    let from: u64 = if peek(d, 1) == '/' { 2 } else { 1 }
+    let to = scan_tag_name(d, from)
+    if to == 0 { return false }
+    let after = peek(d, to)
+    if to < d.len() && !(is_space(after, false) || after == '>' || (after == '/' && peek(d, to + 1) == '>')) { return false }
+    for name in ["title", "textarea", "style", "xmp", "iframe", "noembed", "noframes", "script", "plaintext"] { if same_letters(d[from..to], name) { return true } }
+    false
+}
+
+/// Addresses that run something, or read a file.
+priv fn is_dangerous(d: [u8]) -> bool {
+    for scheme in ["javascript:", "vbscript:", "file:"] { if starts_with(d, scheme) { return true } }
+    if !starts_with(d, "data:") { return false }
+    for kind in ["data:image/png", "data:image/gif", "data:image/jpeg", "data:image/webp"] { if starts_with(d, kind) { return false } }
+    true
+}
+
+priv fn starts_with(d: [u8], start: [u8]) -> bool { d.len() >= start.len() && same_letters(d[0..start.len()], start) }
+
+priv fn write_url(mut h: Html, url: [u8]) { if h.how.raw || !is_dangerous(url) { push_url(mut h.out, url) } }
+
+priv fn write_link_token(mut h: Html, all: [Shared<Segment>], s: Segment, here: Here, text: [u8]) {
+    let token = s.tape[here.token]
+    let kind = kind_of(token)
+    if kind == LINK || kind == IMAGE {
+        let end = h.ends[h.seen]
+        h.seen += 1
+        if h.plain > 0 {
+            if kind == IMAGE { h.plain += 1 }
+            return
+        }
+        let (url, title) = link_parts(mut h, all, s, end, here, text)
+        h.spans.push(kind)
+        h.out.push_str(if kind == LINK { "<a href=\"" } else { "<img src=\"" })
+        write_url(mut h, url)
+        if kind == IMAGE {
+            h.out.push_str("\" alt=\"")
+            h.plain = 1
+            h.titles.push(title.to_str() ?? "")
+        } else {
+            write_title(mut h, title)
+            h.out.push_str("\">")
+        }
+        return
+    }
+    if kind == IMAGE_END { h.plain -= 1 }
+    if h.plain > 0 { return }
+    if kind == AUTO { write_auto(mut h, s, here, value_of(token), text) } else {
+        if kind != AUTO_END { let _ = h.spans.pop() ?? 0 }
+        if kind == IMAGE_END {
+            let title = h.titles.pop() ?? ""
+            write_title(mut h, title)
+            h.out.push_str("\" />")
+        } else { h.out.push_str("</a>") }
+    }
+}
+
+priv fn write_title(mut h: Html, title: [u8]) {
+    if title.len() == 0 { return }
+    h.out.push_str("\" title=\"")
+    push_escaped(mut h.out, title)
+}
+
+priv fn write_auto(mut h: Html, s: Segment, here: Here, form: u32, text: [u8]) {
+    let url = auto_url(s, here, form, text, h.o.modern)
+    h.out.push_str("<a href=\"")
+    write_url(mut h, url)
+    h.out.push_str("\">")
+}
+
+/// The address of a bare or `<...>` link is its text.
+priv fn auto_url(s: Segment, here: Here, form: u32, text: [u8], modern: bool) -> std.bytes.Bytes {
+    let url = std.bytes.Bytes.new()
+    if form == AUTO_WWW { url.push_str("http://") } else if form == AUTO_MAIL { url.push_str("mailto:") }
+    let at = here.at
+    let k = here.token + 1
+    while kind_of(s.tape[k]) != AUTO_END {
+        let kind = kind_of(s.tape[k])
+        let d = text[at..at + bytes_of(s.tape[k])]
+        if kind == TEXT { url.push_bytes(d) } else if kind == ESCAPE || kind == ENTITY { push_text_decoded(mut url, d, modern) }
+        at += d.len()
+        k += 1
+    }
+    url
+}
+
+/// The target and title of a link: from its own tail, or from the definition of its label.
+priv fn link_parts(mut h: Html, all: [Shared<Segment>], s: Segment, end: LinkEnd, here: Here, text: [u8]) -> (std.bytes.Bytes, std.bytes.Bytes) {
+    let value = value_of(s.tape[end.token])
+    let k = end.token - (value >> 2).to_u64()
+    let at = end.at
+    for i in k..end.token { at -= bytes_of(s.tape[i]) }
+    let form = value & 3
+    if form == BY_TARGET { return read_parts(s, k, at, end.token, text, h.o) }
+    // A label that is split over lines is read without what the containers took.
+    let label = std.bytes.Bytes.new()
+    if form == BY_LABEL { push_kind(mut label, s, k, end.token, at, LABEL, text) } else {
+        let first = here.token + 1
+        push_all(mut label, s, first + 1, k, here.at + bytes_of(s.tape[first]), text)
+    }
+    let place = h.facts.links.get(label_key(label, h.o.modern)) ?? { return (std.bytes.Bytes.new(), std.bytes.Bytes.new()) }
+    let parts = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    Shared.with(all[place.segment]) { from =>
+        let last = place.token
+        if h.left == 0 { return }
+        while kind_of(from.tape[last]) != DEFINITION_END { last += 1 }
+        parts = read_parts(from, place.token, place.at, last, text, h.o)
+        h.left = h.left.saturating_sub(parts.0.len() + parts.1.len())
+    }
+    parts
+}
+
+priv fn read_parts(s: Segment, first: u64, at: u64, last: u64, text: [u8], o: Options) -> (std.bytes.Bytes, std.bytes.Bytes) {
+    let raw = std.bytes.Bytes.new()
+    push_kind(mut raw, s, first, last, at, TARGET, text)
+    let url = std.bytes.Bytes.new()
+    let from = skip_space(raw, 0, o.modern)
+    push_decoded(mut url, raw.view_of()[from..trim_end(raw, from, raw.len(), o.modern)], o.modern)
+    raw.clear()
+    push_kind(mut raw, s, first, last, at, TITLE, text)
+    let title = std.bytes.Bytes.new()
+    push_decoded(mut title, raw, o.modern)
+    (url, title)
+}
+
+/// Adds the source of all tokens of one kind among `first..last`.
+priv fn push_kind(mut out: std.bytes.Bytes, s: Segment, first: u64, last: u64, from: u64, kind: u32, text: [u8]) {
+    let at = from
+    for k in first..last {
+        let size = bytes_of(s.tape[k])
+        if kind_of(s.tape[k]) == kind { out.push_bytes(text[at..at + size]) }
+        at += size
+    }
+}
+
+/// Adds the source of all tokens among `first..last` without what isn't part of the text.
+priv fn push_all(mut out: std.bytes.Bytes, s: Segment, first: u64, last: u64, from: u64, text: [u8]) {
+    let at = from
+    for k in first..last {
+        let size = bytes_of(s.tape[k])
+        let kind = kind_of(s.tape[k])
+        if kind != PREFIX && kind != PIPE_ESCAPE { out.push_bytes(text[at..at + size]) }
+        at += size
+    }
+}
+
+priv fn write_foot_ref(mut h: Html, d: [u8]) {
+    let i = note_with(h.facts.notes, foot_key(d, h.o.modern)) ?? {
+        write_unknown_note(mut h, d)
+        return
+    }
+    h.facts.notes[i].seen += 1
+    let seen = h.facts.notes[i].seen
+    h.out.push_str("<sup class=\"footnote-ref\"><a href=\"#fn-")
+    push_url(mut h.out, h.facts.notes[i].name)
+    h.out.push_str("\" id=\"fnref-")
+    push_url(mut h.out, h.facts.notes[i].name)
+    h.out.push_str(if seen > 1 { "-$seen" } else { "" })
+    h.out.push_str("\" data-footnote-ref>${h.facts.notes[i].number}</a></sup>")
+}
+
+/// A mark without its footnote is text.
+priv fn write_unknown_note(mut h: Html, d: [u8]) {
+    h.out.push_str("[^")
+    push_escaped(mut h.out, foot_name(d, h.o.modern))
+    h.out.push_byte(']')
+}

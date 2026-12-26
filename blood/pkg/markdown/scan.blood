@@ -1,0 +1,195 @@
+/// Finds the end of raw HTML, addresses, link targets and titles. Every function takes a position
+/// and gives one past the end of what starts there, or 0 when it doesn't start there. They follow
+/// the patterns in cmark's `scanners.re`, slips included, because GitHub runs those.
+namespace markdown
+
+/// An opening or closing tag. `at` is the `<`.
+priv fn scan_tag(d: [u8], at: u64) -> u64 {
+    if peek(d, at + 1) == '/' {
+        let end = scan_tag_name(d, at + 2)
+        if end == 0 { return 0 }
+        let i = skip_white(d, end)
+        return if peek(d, i) == '>' { i + 1 } else { 0 }
+    }
+    let i = scan_tag_name(d, at + 1)
+    if i == 0 { return 0 }
+    loop {
+        let next = skip_white(d, i)
+        let b = peek(d, next)
+        if b == '>' { return next + 1 }
+        if b == '/' { return if peek(d, next + 1) == '>' { next + 2 } else { 0 } }
+        if next == i { return 0 }
+        i = scan_attribute(d, next)
+        if i == 0 { return 0 }
+    }
+}
+
+priv fn scan_tag_name(d: [u8], at: u64) -> u64 {
+    if !is_alpha(peek(d, at)) { return 0 }
+    let i = at + 1
+    while i < d.len() && (is_alnum(d[i]) || d[i] == '-') { i += 1 }
+    i
+}
+
+/// A name and its value, if it has one.
+priv fn scan_attribute(d: [u8], at: u64) -> u64 {
+    let first = peek(d, at)
+    if !is_alpha(first) && first != '_' && first != ':' { return 0 }
+    let i = at + 1
+    while i < d.len() && has_class(d[i], ALPHA | DIGIT | NAME_MARK) { i += 1 }
+    let mark = skip_white(d, i)
+    if peek(d, mark) != '=' { return i }
+    scan_value(d, skip_white(d, mark + 1))
+}
+
+priv fn scan_value(d: [u8], at: u64) -> u64 {
+    let q = peek(d, at)
+    if q == '"' || q == '\'' {
+        let end = std.bytes.find_byte(d, at + 1, d.len(), q)
+        return if end < d.len() { end + 1 } else { 0 }
+    }
+    let i = at
+    while i < d.len() && !has_class(d[i], ENDS_VALUE) { i += 1 }
+    if i > at { i } else { 0 }
+}
+
+/// `at` is the `<` of `<!--`.
+priv fn scan_comment(d: [u8], at: u64) -> u64 {
+    if peek(d, at + 4) == '>' { return at + 5 }
+    if peek(d, at + 4) == '-' && peek(d, at + 5) == '>' { return at + 6 }
+    let i = at + 4
+    loop {
+        i = std.bytes.find_byte(d, i, d.len(), '-')
+        if i + 2 >= d.len() { return 0 }
+        if d[i + 1] != '-' { i += 2 } else if d[i + 2] == '>' { return i + 3 } else { i += 3 }
+    }
+}
+
+/// `at` is the `<` of `<?`.
+priv fn scan_process(d: [u8], at: u64) -> u64 {
+    let i = at + 2
+    loop {
+        i = std.bytes.find_byte(d, i, d.len(), '?')
+        if i + 1 >= d.len() { return 0 }
+        if d[i + 1] == '>' { return i + 2 }
+        i += 2
+    }
+}
+
+/// `at` is the `<` of `<![CDATA[`.
+priv fn scan_cdata(d: [u8], at: u64) -> u64 {
+    if at + 9 > d.len() || !same_letters(d[at + 3..at + 9], "CDATA[") { return 0 }
+    let i = at + 9
+    loop {
+        i = std.bytes.find_byte(d, i, d.len(), ']')
+        if i + 2 >= d.len() { return 0 }
+        if d[i + 1] != ']' { i += 2 } else if d[i + 2] == '>' { return i + 3 } else { i += 3 }
+    }
+}
+
+/// `at` is the `<` of `<!doctype`. Only the modern rules allow nothing after the name.
+priv fn scan_declaration(d: [u8], at: u64, modern: bool) -> u64 {
+    let i = at + 2
+    while if modern { is_alpha(peek(d, i)) } else { is_upper(peek(d, i)) } { i += 1 }
+    if i == at + 2 { return 0 }
+    if !modern && !is_white(peek(d, i)) { return 0 }
+    let end = std.bytes.find_byte(d, i, d.len(), '>')
+    if end < d.len() { end + 1 } else { 0 }
+}
+
+/// Equal without looking at the case of ASCII letters.
+priv fn same_letters(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] && std.text.ascii_lower(a[i]) != std.text.ascii_lower(b[i]) { return false } }
+    true
+}
+
+/// `<scheme:...>`. `at` is the `<`.
+priv fn scan_angle_url(d: [u8], at: u64) -> u64 {
+    if !is_alpha(peek(d, at + 1)) { return 0 }
+    let i = at + 2
+    while i < d.len() && i - at <= 33 && (is_alnum(d[i]) || d[i] == '+' || d[i] == '.' || d[i] == '-') { i += 1 }
+    if i < at + 3 || i > at + 33 || peek(d, i) != ':' { return 0 }
+    i += 1
+    while i < d.len() && !has_class(d[i], ENDS_ADDRESS) { i += 1 }
+    if peek(d, i) == '>' { i + 1 } else { 0 }
+}
+
+/// `<name@host>`. `at` is the `<`.
+priv fn scan_angle_mail(d: [u8], at: u64) -> u64 {
+    let i = at + 1
+    while i < d.len() && has_class(d[i], ALPHA | DIGIT | MAIL_MARK) { i += 1 }
+    if i == at + 1 || peek(d, i) != '@' { return 0 }
+    loop {
+        let from = i + 1
+        i = from
+        while i < d.len() && (is_alnum(d[i]) || d[i] == '-') { i += 1 }
+        if i == from || i - from > 63 || d[from] == '-' || d[i - 1] == '-' { return 0 }
+        if peek(d, i) == '>' { return i + 1 }
+        if peek(d, i) != '.' { return 0 }
+    }
+}
+
+/// A quoted title. `at` is its first quote. A closing quote after a backslash only counts when no
+/// better one follows, whatever is before that backslash.
+priv fn scan_title(d: [u8], at: u64) -> u64 {
+    let open = peek(d, at)
+    let close: u8 = if open == '"' || open == '\'' { open } else if open == '(' { ')' } else { return 0 }
+    let best: u64 = 0
+    let i = at + 1
+    loop {
+        i = std.bytes.find_byte2(d, i, d.len(), close, open)
+        if i >= d.len() { return best }
+        let escaped = i > at + 1 && d[i - 1] == '\\'
+        if !escaped { return if d[i] == close { i + 1 } else { best } }
+        if d[i] == close { best = i + 1 }
+        i += 1
+    }
+}
+
+/// The target of a link, with or without `<` and `>`. `None` when there is none. It may be empty.
+/// Something must follow it, unless `last`. Only the modern rules mind a `(` without its `)`.
+priv fn scan_target(d: [u8], at: u64, last: bool, modern: bool) -> Option<u64> {
+    if peek(d, at) == '<' {
+        let i = at + 1
+        while i < d.len() {
+            let b = d[i]
+            if b == '>' { return if last || i + 1 < d.len() { .Some(i + 1) } else { .None } }
+            if b == '\n' || b == '\r' || b == '<' { return .None }
+            i += if b == '\\' { 2 } else { 1 }
+        }
+        return .None
+    }
+    let deep: u64 = 0
+    let i = at
+    while i < d.len() {
+        let b = d[i]
+        if b == '\\' && i + 1 < d.len() && is_punct(d[i + 1]) { i += 2; continue }
+        if b == '(' {
+            deep += 1
+            if deep > 32 { return .None }
+        } else if b == ')' {
+            if deep == 0 { break }
+            deep -= 1
+        } else if is_space(b, modern) {
+            if i == at { return .None }
+            break
+        }
+        i += 1
+    }
+    if modern && deep > 0 { return .None }
+    if i >= d.len() && (!last || i == at || i > d.len()) { .None } else { .Some(i) }
+}
+
+/// A link label: `at` is its `[`. Another `[` inside makes it none.
+priv fn scan_label(d: [u8], at: u64) -> u64 {
+    let i = at + 1
+    while i < d.len() {
+        let b = d[i]
+        if b == ']' { return if i - at - 1 > MAX_LABEL { 0 } else { i + 1 } }
+        if b == '[' { return 0 }
+        i += if b == '\\' && is_punct(peek(d, i + 1)) { 2 } else { 1 }
+        if i - at - 1 > MAX_LABEL { return 0 }
+    }
+    0
+}

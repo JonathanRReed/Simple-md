@@ -1,0 +1,294 @@
+/// How views read a tree: tokens of a stretch, the nodes around a place, links and shown text.
+namespace markdown
+
+/// A token with its place in the document. Nodes take no bytes.
+@derive(Copy, Eq)
+pub struct Token {
+    pub kind: u32
+    pub value: u32
+    pub from: u64
+    pub to: u64
+}
+
+/// The parts of a `PLAIN_CELL`.
+pub fn Token.cell(t: Token) -> CellParts { cell_parts(token_of(PLAIN_CELL, t.value)) }
+
+/// Lends every token that has a byte in `[from, to)`, and the starts and ends of nodes from `from`
+/// to `to`. Use `Tree.nodes_around` for the nodes that are open at `from`.
+pub fn Tree.tokens(t: Tree, from: u64, to: u64, visit: |Token| -> ()) {
+    each_segment_in(t, from, to) { s, start =>
+        let at = start
+        for token in s.tape {
+            let end = at + bytes_of(token)
+            if at > to { return }
+            if if end > at { end > from && at < to } else { at >= from } { visit(Token { kind: kind_of(token), value: value_of(token), from: at, to: end }) }
+            at = end
+        }
+    }
+}
+
+/// Lends the segments that touch `[from, to]`, without a look at the others.
+priv fn each_segment_in(t: Tree, from: u64, to: u64, f: |Segment, u64| -> ()) {
+    let at: u64 = 0
+    let pages: [Shared<Page>] = t.pages.view_linear()
+    for i in 0..pages.len() {
+        if at > to { return }
+        Shared.with(pages[i]) { page =>
+            if at + page.len < from { at += page.len } else {
+                let list: [Shared<Segment>] = page.list.view_linear()
+                for k in 0..list.len() {
+                    Shared.with(list[k]) { s =>
+                        if at + s.len >= from && at <= to { f(s, at) }
+                        at += s.len
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The nodes that `at` touches, the outermost first: every one with `from <= at <= to`. That is what
+/// an editor needs to show the marks around the cursor. For a LIST bit 0 of `value` is final here.
+pub fn Tree.nodes_around(t: Tree, at: u64) -> Vec<Token> {
+    let all = share_segments(t)
+    let list: [Shared<Segment>] = all.view_linear()
+    let i: u64 = 0
+    let from: u64 = 0
+    // The segment that ends at the place counts too: something can end there.
+    while i + 1 < list.len() && from + segment_len(list[i]) < at {
+        from += segment_len(list[i])
+        i += 1
+    }
+    let found: Vec<Token> = []
+    if list.len() > 0 { found = around_in(list, i, from, at) }
+    for n in 0..found.len() { if found[n].kind == LIST && loosened_later(list, found, n) { found[n].value |= 1 } }
+    release_segments(move all)
+    found
+}
+
+/// Whether a segment after the one in which a list starts makes it loose.
+priv fn loosened_later(list: [Shared<Segment>], nodes: [Token], me: u64) -> bool {
+    let level: u64 = 0
+    for i in 0..me { if is_box(nodes[i].kind) && nodes[i].to >= nodes[me].to && nodes[i].from <= nodes[me].from && nodes[i].to > nodes[me].from { level += 1 } }
+    let i: u64 = 0
+    let end = segment_len(list[0])
+    while end <= nodes[me].from {
+        i += 1
+        end += segment_len(list[i])
+    }
+    nodes[me].to > end && loose_later(list, i + 1, level)
+}
+
+priv fn segment_len(s: Shared<Segment>) -> u64 {
+    let len: u64 = 0
+    Shared.with(s) { one => len = one.len }
+    len
+}
+
+/// Marks a node whose end isn't found yet.
+priv const OPEN_END: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+priv fn around_in(list: [Shared<Segment>], first: u64, first_from: u64, place: u64) -> Vec<Token> {
+    let nodes = open_before(list, first, first_from)
+    let open: Vec<u64> = []
+    for i in 0..nodes.len() { open.push(i) }
+    let at = first_from
+    let k = first
+    // On through the document until every node that touches the place has its end.
+    while k < list.len() && (at <= place || !open.is_empty()) {
+        Shared.with(list[k]) { s =>
+            if at > place && s.kept >= open.len() && s.leaves > 0 { at += s.len } else {
+                for token in s.tape {
+                    let kind = kind_of(token)
+                    if is_open(kind) {
+                        if at <= place { nodes.push(Token { kind, value: value_of(token), from: at, to: OPEN_END }) }
+                        open.push(if at <= place { nodes.len() - 1 } else { OPEN_END })
+                    } else if is_end(kind) {
+                        let me = open.pop() ?? OPEN_END
+                        if me != OPEN_END { nodes[me].to = at }
+                    }
+                    at += bytes_of(token)
+                }
+            }
+        }
+        // Nodes behind the place that are still open are of no interest.
+        if at > place && all_later(open) { open.clear() }
+        k += 1
+    }
+    let out: Vec<Token> = []
+    for n in nodes { if n.to >= place { out.push(n) } }
+    out
+}
+
+priv fn all_later(open: [u64]) -> bool {
+    for i in open { if i != OPEN_END { return false } }
+    true
+}
+
+/// The containers and the block that are open where segment `i` starts, with their starts.
+priv fn open_before(list: [Shared<Segment>], i: u64, from: u64) -> Vec<Token> {
+    let out: Vec<Token> = []
+    let depth: u64 = 0
+    let leaf: u32 = 0
+    Shared.with(list[i]) { s =>
+        depth = s.start.frames.len()
+        leaf = open_block_of(s.start)
+    }
+    let want = depth + if leaf > 0 { 1u64 } else { 0u64 }
+    for _ in 0..want { out.push(Token { kind: 0, value: 0, from: 0, to: OPEN_END }) }
+    // Backwards: each segment tells the starts of the levels it opened and left open.
+    let missing = want
+    let k = i
+    let at = from
+    while k > 0 && missing > 0 {
+        k -= 1
+        Shared.with(list[k]) { s =>
+            at -= s.len
+            let kept = if leaf > 0 && missing == want && s.leaves == 0 && open_block_of(s.start) == leaf { want } else { s.kept }
+            if kept < missing { missing = take_opened(mut out, s, at, missing, kept) }
+        }
+    }
+    out
+}
+
+/// Fills in the nodes of levels `kept..missing` that open in a segment and stay open at its end.
+priv fn take_opened(mut out: Vec<Token>, s: Segment, from: u64, missing: u64, kept: u64) -> u64 {
+    let stack: Vec<Token> = []
+    let base = s.start.frames.len()
+    if open_block_of(s.start) > 0 { base += 1 }
+    for _ in 0..base { stack.push(Token { kind: 0, value: 0, from: 0, to: 0 }) }
+    let at = from
+    for token in s.tape {
+        let kind = kind_of(token)
+        if is_open(kind) { stack.push(Token { kind, value: value_of(token), from: at, to: OPEN_END }) } else if is_end(kind) { stack.truncate(stack.len() - 1) }
+        at += bytes_of(token)
+    }
+    let left = kept
+    for level in kept..std.num.min(missing, stack.len()) { if stack[level].kind != 0 { out[level] = stack[level] } else { left = level + 1 } }
+    left
+}
+
+/// A link, an image or an address.
+pub struct Link {
+    pub image: bool
+    /// A bare or `<...>` address.
+    pub auto: bool
+    pub at: Span
+    /// Decoded, but not made safe: ask `is_safe_address` before opening it.
+    pub url: str
+    pub title: str
+}
+
+/// Every link and image of a document with where it leads. Links in raw HTML are in `html_nodes`.
+pub fn Tree.links(t: Tree, text: [u8]) -> Vec<Link> {
+    let out: Vec<Link> = []
+    let h = new_html(HtmlOptions {}, t.options, read_facts(t, text), text.len())
+    let list = share_segments(t)
+    let all: [Shared<Segment>] = list.view_linear()
+    let from: u64 = 0
+    for i in 0..all.len() {
+        Shared.with(all[i]) { s =>
+            note_links(mut h, s, 0, from)
+            add_links(mut out, mut h, all, s, i, from, text)
+            from += s.len
+        }
+    }
+    release_segments(move list)
+    out
+}
+
+priv fn add_links(mut out: Vec<Link>, mut h: Html, all: [Shared<Segment>], s: Segment, segment: u64, from: u64, text: [u8]) {
+    let at = from
+    let seen: u64 = 0
+    for k in 0..s.tape.len() {
+        let kind = kind_of(s.tape[k])
+        let here = Here { segment, token: k, at }
+        if kind == LINK || kind == IMAGE {
+            let end = h.ends[seen]
+            let (url, title) = link_parts(mut h, all, s, end, here, text)
+            out.push(Link { image: kind == IMAGE, auto: false, at: Span { from: at, to: end.at }, url: std.text.from_utf8_lossy(url.view_of()), title: std.text.from_utf8_lossy(title.view_of()) })
+            seen += 1
+        } else if kind == AUTO {
+            let end = at
+            let i = k + 1
+            while kind_of(s.tape[i]) != AUTO_END {
+                end += bytes_of(s.tape[i])
+                i += 1
+            }
+            out.push(Link { image: false, auto: true, at: Span { from: at, to: end }, url: std.text.from_utf8_lossy(auto_url(s, here, value_of(s.tape[k]), text, h.o.modern).view_of()), title: "" })
+        }
+        at += bytes_of(s.tape[k])
+    }
+}
+
+/// Whether opening an address runs nothing: not `javascript:` and the like. Which other addresses
+/// may be opened or fetched is for the reader to decide.
+pub fn is_safe_address(url: str) -> bool { !is_dangerous(url) }
+
+/// A link definition or a footnote.
+pub struct Definition {
+    /// What `label_key` gives for its label. `Changes.labels` has the same numbers.
+    pub key: u64
+    pub note: bool
+    /// The definition, or the `[^name]:` of a footnote.
+    pub at: Span
+    /// Empty for a footnote.
+    pub url: str
+    pub title: str
+    /// Whether an earlier one has the same label. Then nothing leads here.
+    pub unused: bool
+}
+
+pub fn Tree.definitions(t: Tree, text: [u8]) -> Vec<Definition> {
+    let out: Vec<Definition> = []
+    let seen: Map<u64, bool> = Map.new()
+    each_segment(t) { s, from => if s.defs.len() > 0 { add_definitions(mut out, mut seen, s, from, text, t.options) } }
+    out
+}
+
+priv fn add_definitions(mut out: Vec<Definition>, mut seen: Map<u64, bool>, s: Segment, from: u64, text: [u8], o: Options) {
+    let at = from
+    let next: u64 = 0
+    for k in 0..s.tape.len() {
+        let kind = kind_of(s.tape[k])
+        if kind == DEFINITION || kind == FOOT_MARK {
+            let key = s.defs[next].key
+            next += 1
+            let last = k
+            let end = at + bytes_of(s.tape[k])
+            let d = Definition { key, note: kind == FOOT_MARK, at: Span { from: at, to: end }, url: "", title: "", unused: seen.contains(key) }
+            if kind == DEFINITION {
+                while kind_of(s.tape[last]) != DEFINITION_END {
+                    last += 1
+                    end += bytes_of(s.tape[last])
+                }
+                let (url, title) = read_parts(s, k, at, last, text, o)
+                d.at.to = end
+                d.url = std.text.from_utf8_lossy(url.view_of())
+                d.title = std.text.from_utf8_lossy(title.view_of())
+            }
+            seen.insert(key, true)
+            out.push(d)
+        }
+        at += bytes_of(s.tape[k])
+    }
+}
+
+/// The text of a stretch as a reader sees it, without markers, raw HTML and descriptions of images,
+/// with `\n` between blocks and `\t` between cells. For counting words, searching and copying.
+pub fn Tree.shown_text(t: Tree, text: [u8], from: u64, to: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let deep: u64 = 0
+    t.tokens(from, to) { token =>
+        let kind = token.kind
+        // A token of plain text can be cut; others are shown whole.
+        let whole = kind != TEXT && kind != CODE_TEXT && kind != MATH_TEXT
+        let d = if whole { text[token.from..token.to] } else { text[std.num.max(token.from, from)..std.num.min(token.to, to)] }
+        if kind == IMAGE || kind == DEFINITION { deep += 1 } else if kind == IMAGE_END || kind == DEFINITION_END { deep = deep.saturating_sub(1) } else if deep > 0 {} else if kind == EMOJI { out.push_str(emoji_named(d[1..d.len() - 1]) ?? "") } else if kind == PLAIN_CELL {
+            let c = token.cell()
+            out.push_bytes(d[c.pipe + c.lead..c.pipe + c.lead + c.text])
+            out.push_byte('\t')
+        } else if kind == CELL_END { out.push_byte('\t') } else if kind == PARA_END || kind == HEADING_END || kind == ROW_END || kind == CODE_END { out.push_byte('\n') } else { push_shown(mut out, kind, d, t.options.modern) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}

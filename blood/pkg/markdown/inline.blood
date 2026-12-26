@@ -1,0 +1,461 @@
+/// Everything inside a paragraph, a heading or a table cell.
+///
+/// The parser runs once over the text and leaves a list of events in order of place: a source
+/// token at a position, or the start or end of a node. What no event covers is plain text. A run of
+/// `*` gets one empty event for each character and a `[` gets two, which are filled in when their
+/// partner turns up. This is cmark's algorithm, with arrays for its linked nodes.
+namespace markdown
+
+priv const NONE: u32 = 0xFFFF_FFFF
+
+/// Source between two parts of the text that isn't text itself: what the containers take from the
+/// start of a line, or the backslash of `\|` in a table. `at` is a place in the text.
+@derive(Copy)
+priv struct Skip {
+    at: u32
+    size: u32
+    kind: u32
+    /// The next byte is a tab that shows as this many spaces.
+    tab: u32
+}
+
+/// A run of `*`, `_` or `~` that could still open or close something.
+@derive(Copy)
+priv struct Run {
+    prev: u32
+    next: u32
+    /// The event of its first character.
+    slot: u32
+    /// Characters used at its left side, and characters left.
+    used: u32
+    left: u32
+    /// Its length at first.
+    size: u32
+    /// The place after it.
+    at: u32
+    mark: u8
+    open: bool
+    close: bool
+}
+
+@derive(Copy)
+priv struct Bracket {
+    slot: u32
+    /// The place after it.
+    at: u32
+    image: bool
+    /// Another bracket opened inside it.
+    outer: bool
+}
+
+priv struct Inline {
+    /// Place in the high half, token in the low half. Token 0 is nothing.
+    events: Vec<u64>
+    spare: Vec<u64>
+    runs: Vec<Run>
+    last_run: u32
+    brackets: Vec<Bracket>
+    /// How many open brackets have a link inside them. They can't become a link, only an image.
+    spent: u64
+    /// For each length of a run of backticks, where the last one is.
+    ticks: Vec<u32>
+    ticks_known: bool
+    no_comment: bool
+    no_process: bool
+    no_declaration: bool
+    no_cdata: bool
+    /// There may be a mail address.
+    mail: bool
+    raw_code: u64
+    /// Up to here there is no formula with backticks.
+    no_math: u64
+    /// The start of the current line.
+    line: u64
+    /// Labels that were looked up, found or not.
+    wanted: Vec<u64>
+    links: Vec<u32>
+    /// Tokens where definitions start.
+    defs: Vec<u32>
+    text: std.bytes.Bytes
+    places: Vec<u32>
+}
+
+priv fn new_inline() -> Inline {
+    Inline {
+        events: [], spare: [], runs: [], last_run: NONE, brackets: [], spent: 0, ticks: [], ticks_known: false,
+        no_comment: false, no_process: false, no_declaration: false, no_cdata: false, mail: false, raw_code: 0, no_math: 0, line: 0,
+        wanted: [], links: [], defs: [], text: std.bytes.Bytes.new(), places: [],
+    }
+}
+
+@inline(always)
+priv fn event_of(at: u64, kind: u32, value: u32) -> u64 { (at << 32) | token_of(kind, value).to_u64() }
+
+@inline(always)
+priv fn place_of(event: u64) -> u64 { event >> 32 }
+
+@inline(always)
+priv fn token_in(event: u64) -> u32 { (event & 0xFFFF_FFFF).to_u32() }
+
+@inline
+priv fn add_node(mut x: Inline, at: u64, kind: u32, value: u32) { x.events.push(event_of(at, kind, value)) }
+
+/// Adds the source `from..to` as one kind of token.
+@inline
+priv fn add_bytes(mut x: Inline, kind: u32, from: u64, to: u64) {
+    let at = from
+    while to - at > 0xFF_FFFF {
+        x.events.push(event_of(at, kind, 0xFF_FFFF))
+        at += 0xFF_FFFF
+    }
+    if to > at { x.events.push(event_of(at, kind, (to - at).to_u32())) }
+}
+
+/// Whether a label is defined. `known` is a hash table with a size that is a power of two, with 0
+/// for an empty place.
+@overflow(wrap)
+priv fn is_known(known: [u64], key: u64) -> bool {
+    if known.len() == 0 { return false }
+    let mask = known.len() - 1
+    let i = key & mask
+    while known[i] != 0 {
+        if known[i] == key { return true }
+        i = (i + 1) & mask
+    }
+    false
+}
+
+/// Bytes that can start something: `\n \r $ & * : < @ [ \ ] _ ` ~`, and `w` for `www.`.
+priv const STOPS: [u8; 256] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0,
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1,
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+
+/// The same bytes for 16 at a time. Every row of 16 characters has a bit: a byte is one of them when
+/// the entry for its low half and the one for its high half have a bit in common. `w` has bit 7.
+priv const LOW_HALF: [u8; 16] = [0x18, 0, 0, 0, 2, 0, 2, 0x80, 0, 0, 7, 0x20, 0x24, 0x21, 0x40, 0x20]
+priv const HIGH_HALF: [u8; 16] = [1, 0, 2, 4, 8, 0x20, 0x10, 0xC0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+/// The same with `|`.
+priv const LOW_HALF_CELL: [u8; 16] = [0x18, 0, 0, 0, 2, 0, 2, 0x80, 0, 0, 7, 0x20, 0x64, 0x21, 0x40, 0x20]
+
+/// The first place from `from` on where something may start, or `to`.
+@inline
+priv fn next_stop(t: [u8], from: u64, to: u64) -> u64 { find_stop(t, from, to, LOW_HALF, '*') }
+
+/// The same for a cell, where a `|` counts too.
+@inline
+priv fn next_stop_or_pipe(t: [u8], from: u64, to: u64) -> u64 { find_stop(t, from, to, LOW_HALF_CELL, '|') }
+
+/// `also` is what `low_half` has besides `STOPS`.
+@inline(always)
+priv fn find_stop(t: [u8], from: u64, to: u64, low_half: [u8; 16], also: u8) -> u64 {
+    let i = from
+    while i + 17 <= t.len() && i < to {
+        let hit = stops_at(t, i, low_half)
+        if hit != 0 { return std.num.min(i + hit.trailing_zeros().to_u64(), to) }
+        i += 16
+    }
+    while i < to && STOPS[t[i]] == 0 && t[i] != also { i += 1 }
+    std.num.min(i, to)
+}
+
+/// A bit for every one of the 16 bytes from `i` on that is in the table. A `w` counts only before
+/// another one, so 17 bytes must be there.
+@inline(always)
+priv fn stops_at(t: [u8], i: u64, low_half: [u8; 16]) -> u32 {
+    let v = std.simd.u8x16.load(t, i)
+    let low = std.simd.u8x16.swizzle(std.simd.u8x16.from_array(low_half), v & std.simd.u8x16.splat(15))
+    let row = low & std.simd.u8x16.swizzle(std.simd.u8x16.from_array(HIGH_HALF), v >> std.simd.u8x16.splat(4))
+    let other = (row & std.simd.u8x16.splat(0x7F)) != std.simd.u8x16.splat(0)
+    let double = (v == std.simd.u8x16.splat('w')) & (std.simd.u8x16.load(t, i + 1) == std.simd.u8x16.splat('w'))
+    (other | double).bitmask()
+}
+
+/// Reads `t[from..to]` and leaves the events in `x.events`, after those that are there.
+priv fn read_inline(mut x: Inline, t: [u8], from: u64, to: u64, o: Options, known: [u64]) {
+    let first = x.events.len()
+    x.spent = 0
+    x.ticks_known = false
+    x.no_comment = false
+    x.no_process = false
+    x.no_declaration = false
+    x.no_cdata = false
+    x.mail = false
+    x.raw_code = 0
+    x.no_math = 0
+    x.line = from
+    let d = t[0..to]
+    let i = next_stop(t, from, to)
+    while i < to {
+        let b = d[i]
+        i = if b == '\n' || b == '\r' { read_break(mut x, d, i, o) }
+            else if b == '*' || b == '_' { read_run(mut x, d, i, o) }
+            else if b == '`' { read_code(mut x, d, i, o) }
+            else if b == '[' { open_bracket(mut x, d, i, from, o) }
+            else if b == ']' { close_bracket(mut x, d, i, o, known) }
+            else if b == '\\' { read_escape(mut x, d, i) }
+            else if b == '&' { read_reference(mut x, d, i, o) }
+            else if b == '<' { read_angle(mut x, d, i, o) }
+            else if b == '~' { if o.strike { read_strike(mut x, d, i, o) } else { i + 1 } }
+            else if b == '@' { x.mail = true; i + 1 }
+            else if b == 'w' { if o.autolinks { read_www(mut x, d, i, from, o) } else { i + 1 } }
+            else if b == ':' { read_colon(mut x, d, i, from, o) }
+            else { if o.math { read_math(mut x, d, i, from) } else { i + 1 } }
+        i = next_stop(t, i, to)
+    }
+    match_runs(mut x, 0, o)
+    x.runs.clear()
+    x.last_run = NONE
+    x.brackets.clear()
+    if x.mail && o.autolinks { find_mail(mut x, d, first, from, to, o) }
+}
+
+priv fn read_break(mut x: Inline, d: [u8], i: u64, o: Options) -> u64 {
+    let text_end = trim_end(d, x.line, i, o.modern)
+    add_bytes(mut x, SPACE, text_end, i)
+    let hard = i >= x.line + 2 && d[i - 1] == ' ' && d[i - 2] == ' '
+    let next = skip_eol(d, i)
+    add_bytes(mut x, if hard { HARD_BREAK } else { SOFT_BREAK }, i, next)
+    let content = skip_blanks(d, next)
+    add_bytes(mut x, SPACE, next, content)
+    // A line can go on with whitespace that isn't blank, such as a vertical tab.
+    x.line = content
+    content
+}
+
+priv fn read_escape(mut x: Inline, d: [u8], i: u64) -> u64 {
+    let b = peek(d, i + 1)
+    if is_punct(b) {
+        add_bytes(mut x, ESCAPE, i, i + 2)
+        if b == '@' { x.mail = true }
+        return i + 2
+    }
+    if !is_eol(b) { return i + 1 }
+    let next = skip_eol(d, i + 1)
+    add_bytes(mut x, HARD_BREAK, i, next)
+    x.line = next
+    next
+}
+
+priv fn read_reference(mut x: Inline, d: [u8], i: u64, o: Options) -> u64 {
+    let e = read_entity(d, i, o.modern)
+    if e.end == 0 { return i + 1 }
+    add_bytes(mut x, ENTITY, i, e.end)
+    if e.len == 1 && e.bytes == 64 { x.mail = true }
+    e.end
+}
+
+/// Where a run of `size` backticks starts that closes the one before `from`, or none.
+priv fn find_ticks(mut x: Inline, d: [u8], from: u64, size: u64, most: u64) -> Option<u64> {
+    if size > most { return .None }
+    if x.ticks_known && x.ticks[size].to_u64() < from + 1 { return .None }
+    let i = from
+    loop {
+        let start = std.bytes.find_byte(d, i, d.len(), '`')
+        if start >= d.len() { break }
+        i = start
+        while i < d.len() && d[i] == '`' { i += 1 }
+        if i - start == size { return .Some(start) }
+    }
+    if !x.ticks_known { note_ticks(mut x, d, from, most) }
+    .None
+}
+
+/// Remembers where the last run of each length is, so that no search for a missing one is done twice.
+@cold
+priv fn note_ticks(mut x: Inline, d: [u8], from: u64, most: u64) {
+    x.ticks.clear()
+    for _ in 0..=most { x.ticks.push(0) }
+    x.ticks_known = true
+    let i = from
+    loop {
+        let start = std.bytes.find_byte(d, i, d.len(), '`')
+        if start >= d.len() { return }
+        i = start
+        while i < d.len() && d[i] == '`' { i += 1 }
+        if i - start <= most { x.ticks[i - start] = (start + 1).to_u32() }
+    }
+}
+
+priv fn read_code(mut x: Inline, d: [u8], i: u64, o: Options) -> u64 {
+    let from = i
+    while from < d.len() && d[from] == '`' { from += 1 }
+    let to = find_ticks(mut x, d, from, from - i, if o.modern { 1000 } else { 80 }) ?? { return from }
+    add_bytes(mut x, CODE_OPEN, i, from)
+    let text = from
+    let text_end = to
+    if is_padded(d, from, to) {
+        text = if d[from] == ' ' { from + 1 } else { skip_eol(d, from) }
+        text_end = if d[to - 1] == '\n' && to - text >= 2 && d[to - 2] == '\r' { to - 2 } else { to - 1 }
+        add_bytes(mut x, CODE_PAD, from, text)
+    }
+    let at = text
+    while at < text_end {
+        let stop = line_stop(d, at, text_end)
+        add_bytes(mut x, CODE_TEXT, at, stop)
+        at = if stop < text_end { skip_eol(d, stop) } else { stop }
+        add_bytes(mut x, CODE_BREAK, stop, at)
+        if at > stop { x.line = at }
+    }
+    add_bytes(mut x, CODE_PAD, text_end, to)
+    add_bytes(mut x, CODE_CLOSE, to, to + (from - i))
+    to + (from - i)
+}
+
+/// Whether a code span starts and ends with a space or line break and has more in it than spaces.
+priv fn is_padded(d: [u8], from: u64, to: u64) -> bool {
+    let first = d[from]
+    let last = d[to - 1]
+    if !(first == ' ' || is_eol(first)) || !(last == ' ' || is_eol(last)) { return false }
+    let one = to - from == 1 || (to - from == 2 && first == '\r' && last == '\n')
+    if one { return false }
+    for i in from..to { if d[i] != ' ' && !is_eol(d[i]) { return true } }
+    false
+}
+
+priv fn read_run(mut x: Inline, d: [u8], i: u64, o: Options) -> u64 {
+    let mark = d[i]
+    let end = i + 1
+    while end < d.len() && d[end] == mark { end += 1 }
+    let left = i
+    let right = end
+    if o.strike {
+        while left > 0 && d[left - 1] == '~' { left -= 1 }
+        while right < d.len() && d[right] == '~' { right += 1 }
+    }
+    let before = side_before(d, left, o.modern)
+    let after = side_after(d, right, o.modern)
+    let opens = after != GAP && (after != SIGN || before != LETTER)
+    let closes = before != GAP && (before != SIGN || after != LETTER)
+    if mark == '*' { add_run(mut x, i, end, mark, opens, closes) } else {
+        add_run(mut x, i, end, mark, opens && (!closes || before == SIGN), closes && (!opens || after == SIGN))
+    }
+    end
+}
+
+priv fn read_strike(mut x: Inline, d: [u8], i: u64, o: Options) -> u64 {
+    let end = i + 1
+    while end < d.len() && d[end] == '~' && end - i < 100 { end += 1 }
+    if end - i > 2 { return end }
+    let before = side_before(d, i, o.modern)
+    let after = side_after(d, end, o.modern)
+    let opens = after != GAP && (after != SIGN || before != LETTER)
+    let closes = before != GAP && (before != SIGN || after != LETTER)
+    add_run(mut x, i, end, '~', opens, closes)
+    end
+}
+
+priv fn add_run(mut x: Inline, from: u64, to: u64, mark: u8, open: bool, close: bool) {
+    if !open && !close { return }
+    let size = (to - from).to_u32()
+    let me = x.runs.len().to_u32()
+    x.runs.push(Run { prev: x.last_run, next: NONE, slot: x.events.len().to_u32(), used: 0, left: size, size, at: to.to_u32(), mark, open, close })
+    if x.last_run != NONE { x.runs[x.last_run].next = me }
+    x.last_run = me
+    for at in from..to { x.events.push(at << 32) }
+}
+
+priv fn drop_run(mut x: Inline, i: u32) {
+    let r = x.runs[i]
+    if r.next == NONE { x.last_run = r.prev } else { x.runs[r.next].prev = r.prev }
+    if r.prev != NONE { x.runs[r.prev].next = r.next }
+}
+
+/// Forgets every run from place `bottom` on.
+priv fn drop_runs(mut x: Inline, bottom: u32) {
+    while x.last_run != NONE && x.runs[x.last_run].at >= bottom { x.last_run = x.runs[x.last_run].prev }
+    if x.last_run != NONE { x.runs[x.last_run].next = NONE }
+    x.runs.truncate(if x.last_run == NONE { 0 } else { x.last_run.to_u64() + 1 })
+}
+
+/// Which bound of `match_runs` goes with a closing run.
+@inline
+priv fn bound_of(r: Run, modern: bool) -> u64 {
+    let mark: u64 = if r.mark == '*' { 0 } else if r.mark == '_' { 1 } else { 2 }
+    let part: u64 = if modern && r.open { 9 } else { 0 }
+    part + mark * 3 + (r.size % 3).to_u64()
+}
+
+/// Pairs the runs from place `bottom` on: cmark's `process_emphasis`.
+priv fn match_runs(mut x: Inline, bottom: u32, o: Options) {
+    if x.last_run == NONE || x.runs[x.last_run].at < bottom { return }
+    let bounds: [u32; 18] = [bottom; 18]
+    let closer = x.last_run
+    while x.runs[closer].prev != NONE && x.runs[x.runs[closer].prev].at >= bottom { closer = x.runs[closer].prev }
+    while closer != NONE {
+        let c = x.runs[closer]
+        if !c.close {
+            closer = c.next
+            continue
+        }
+        let bound = bound_of(c, o.modern)
+        let opener = find_opener(x, c, bounds[bound])
+        if opener != NONE {
+            closer = if c.mark == '~' { pair_strike(mut x, opener, closer) } else { pair_runs(mut x, opener, closer) }
+            continue
+        }
+        bounds[bound] = c.at
+        if !c.open { drop_run(mut x, closer) }
+        closer = c.next
+    }
+    drop_runs(mut x, bottom)
+}
+
+@inline
+priv fn find_opener(x: Inline, c: Run, bound: u32) -> u32 {
+    let i = c.prev
+    while i != NONE {
+        let r = x.runs[i]
+        if r.at < bound { return NONE }
+        if r.open && r.mark == c.mark {
+            if !(c.open || r.close) || c.size % 3 == 0 || (r.size + c.size) % 3 != 0 { return i }
+        }
+        i = r.prev
+    }
+    NONE
+}
+
+@inline
+priv fn fill(mut x: Inline, slot: u32, kind: u32, size: u32) {
+    x.events[slot] = (x.events[slot] & 0xFFFF_FFFF_0000_0000) | token_of(kind, size).to_u64()
+}
+
+/// Makes emphasis of the inner end of `opener` and the inner end of `closer`. Gives the next closer.
+priv fn pair_runs(mut x: Inline, opener: u32, closer: u32) -> u32 {
+    let a = x.runs[opener]
+    let b = x.runs[closer]
+    let size: u32 = if a.left >= 2 && b.left >= 2 { 2 } else { 1 }
+    fill(mut x, a.slot + a.used + a.left - size, if size == 2 { STRONG_OPEN } else { EM_OPEN }, size)
+    fill(mut x, b.slot + b.used, if size == 2 { STRONG_CLOSE } else { EM_CLOSE }, size)
+    x.runs[opener].left = a.left - size
+    x.runs[closer].left = b.left - size
+    x.runs[closer].used = b.used + size
+    x.runs[opener].next = closer
+    x.runs[closer].prev = opener
+    if a.left == size { drop_run(mut x, opener) }
+    if b.left > size { return closer }
+    drop_run(mut x, closer)
+    b.next
+}
+
+/// Both must have the same length, and otherwise neither is used again.
+priv fn pair_strike(mut x: Inline, opener: u32, closer: u32) -> u32 {
+    let a = x.runs[opener]
+    let b = x.runs[closer]
+    if a.size == b.size {
+        fill(mut x, a.slot, STRIKE_OPEN, a.size)
+        fill(mut x, b.slot, STRIKE_CLOSE, b.size)
+    }
+    x.runs[opener].next = closer
+    x.runs[closer].prev = opener
+    drop_run(mut x, closer)
+    drop_run(mut x, opener)
+    b.next
+}

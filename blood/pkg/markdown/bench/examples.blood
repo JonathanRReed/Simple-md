@@ -1,0 +1,48 @@
+/// The official example files: a line of 32 backticks and " example", the Markdown, a line with
+/// one dot, the HTML, and 32 backticks. An arrow stands for a tab.
+namespace mdbench
+
+pub struct Example {
+    number: u64
+    line: u64
+    kind: str
+    source: str
+    html: str
+}
+
+const FENCE: str = "````````````````````````````````"
+
+pub fn read_examples(file: str) -> Vec<Example> {
+    let all: Vec<Example> = []
+    let part: u64 = 0
+    let kind = ""
+    let source = ""
+    let html = ""
+    let start: u64 = 0
+    let number: u64 = 0
+    let line_number: u64 = 0
+    for line in file.split("\n") {
+        line_number += 1
+        if part == 0 {
+            if line.starts_with(FENCE) && line.contains(" example") {
+                let from = line.find(" example") ?? 0
+                kind = line[from + 8..line.len()].trim()
+                part = 1
+                start = line_number
+                source = ""
+                html = ""
+            }
+        } else if line.starts_with(FENCE) {
+            number += 1
+            all.push(Example { number, line: start, kind: kind.clone(), source: source.replace("→", "\t"), html: html.replace("→", "\t") })
+            part = 0
+        } else if part == 1 && line == "." { part = 2 } else if part == 1 {
+            source.push(line)
+            source.push("\n")
+        } else {
+            html.push(line)
+            html.push("\n")
+        }
+    }
+    all
+}

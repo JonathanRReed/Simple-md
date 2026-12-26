@@ -1,0 +1,90 @@
+/// Runs the parser over a stretch of text and cuts what it finds into segments.
+namespace markdown
+
+/// Why `run` stopped.
+priv const AT_END: u8 = 0
+/// It needs the text after `d` to go on.
+priv const NEEDS_MORE: u8 = 1
+/// A segment can end at `mark`. The caller ends it.
+priv const AT_MARK: u8 = 2
+/// No segment could end at `mark`, and it is behind now.
+priv const PAST_MARK: u8 = 3
+
+/// Reads lines until `d` ends, or until a segment can end at `p.mark`. `last` means the document ends
+/// with `d`, and then the last segment is left for the caller; otherwise the last line is only read when the text goes on after it.
+priv fn run(mut p: Parser, d: [u8], known: [u64], last: bool, mut out: Vec<Shared<Segment>>) -> u8 {
+    loop {
+        if p.from >= d.len() {
+            if !last { return NEEDS_MORE }
+            close_all(mut p, d, known)
+            return AT_END
+        }
+        if p.from > p.mark { return PAST_MARK }
+        p.end = line_stop(d, p.from, d.len())
+        p.next = skip_eol(d, p.end)
+        if !last && p.next == d.len() { return NEEDS_MORE }
+        let marked = p.from == p.mark
+        let due = p.from > p.segment_from && (marked || (!p.whole && is_full(p)))
+        if due && can_cut(p) {
+            if marked { return AT_MARK }
+            out.push_linear(end_segment(mut p))
+            due = false
+        }
+        if read_line(mut p, d, known, due) { p.from = p.next }
+    }
+}
+
+/// Segments grow with the depth of the blocks around them, so that noting those stays cheap.
+@inline
+priv fn segment_size(p: Parser) -> u64 { std.num.max(SEGMENT_BYTES, p.s.frames.len() * 64) }
+
+/// Whether the segment is long enough. A cut right before `mark` would leave a tiny segment, and with
+/// every edit another one.
+@inline
+priv fn is_full(p: Parser) -> bool {
+    let size = segment_size(p)
+    let has = p.from - p.segment_from
+    has >= size && (p.mark == std.u64.MAX || p.mark - p.from >= size / 2 || has >= size * 2)
+}
+
+priv fn can_cut(p: Parser) -> bool {
+    if p.s.leaf.kind == IN_PARA || p.held > 0 || p.code_tape != std.u64.MAX { return false }
+    // Its first paragraph decides whether a quote is an alert.
+    !(p.o.alerts && p.s.frames.len() == 1 && p.s.frames[0].kind == IN_QUOTE && !p.s.frames[0].filled)
+}
+
+/// Ends the segment before the line at `from`.
+priv fn end_segment(mut p: Parser) -> Shared<Segment> {
+    let start = std.mem.replace(mut p.start, copy_state(p.s))
+    p.x.wanted.sort()
+    let done = Shared.new(Segment {
+        len: p.from - p.segment_from, tape: copy_u32(p.tape), start, kept: p.kept, loose: std.mem.take(mut p.loose),
+        wanted: unique(p.x.wanted), defs: std.mem.take(mut p.defs), heads: std.mem.take(mut p.heads), leaves: p.leaves,
+    })
+    p.segment_from = p.from
+    p.tape.clear()
+    p.x.wanted.clear()
+    p.leaves = 0
+    p.kept = p.s.frames.len()
+    for token in mut p.opened { token = NONE }
+    done
+}
+
+priv fn copy_u32(from: [u32]) -> Vec<u32> {
+    let to = Vec.with_capacity<u32>(from.len())
+    for v in from { to.push(v) }
+    to
+}
+
+priv fn unique(sorted: [u64]) -> Vec<u64> {
+    let to: Vec<u64> = []
+    for v in sorted { if to.is_empty() || to[to.len() - 1] != v { to.push(v) } }
+    to
+}
+
+/// The document ends here.
+priv fn close_all(mut p: Parser, d: [u8], known: [u64]) {
+    close_leaf(mut p, d, known)
+    while p.s.frames.len() > 0 { close_frame(mut p) }
+    write_held(mut p)
+}

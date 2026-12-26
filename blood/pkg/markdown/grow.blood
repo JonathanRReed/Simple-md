@@ -1,0 +1,165 @@
+/// Building the list of pages of a new tree out of an old one.
+namespace markdown
+
+/// Takes whole pages and single segments in order.
+priv struct Grow {
+    pages: Vec<Shared<Page>>
+    /// Segments that aren't in a page yet.
+    loose: Vec<Shared<Segment>>
+    len: u64
+    leaves: u64
+}
+
+priv fn new_grow() -> Grow {
+    Grow { pages: Vec.new_linear<Shared<Page>>(), loose: Vec.new_linear<Shared<Segment>>(), len: 0, leaves: 0 }
+}
+
+priv fn put_segment(mut g: Grow, move s: Shared<Segment>) {
+    Shared.with(s) { one =>
+        g.len += one.len
+        g.leaves += one.leaves
+    }
+    g.loose.push_linear(move s)
+}
+
+/// Shares a page of the old tree, or its segments when there are only a few in front of it.
+priv fn put_page(mut g: Grow, page: Shared<Page>) {
+    let few = g.loose.len_linear() > 0 && g.loose.len_linear() < PAGE_SEGMENTS / 4
+    if few {
+        Shared.with(page) { p =>
+            let list: [Shared<Segment>] = p.list.view_linear()
+            for i in 0..list.len() { put_segment(mut g, Shared.share(list[i])) }
+        }
+        return
+    }
+    flush(mut g)
+    Shared.with(page) { p =>
+        g.len += p.len
+        g.leaves += p.leaves
+    }
+    g.pages.push_linear(Shared.share(page))
+}
+
+/// Puts the loose segments into pages of about the same size.
+priv fn flush(mut g: Grow) {
+    let count = g.loose.len_linear()
+    if count == 0 { return }
+    let size = count / ((count + PAGE_SEGMENTS - 1) / PAGE_SEGMENTS) + 1
+    let list = std.mem.replace(mut g.loose, Vec.new_linear<Shared<Segment>>())
+    let page = Vec.new_linear<Shared<Segment>>()
+    Vec.drain_with(move list) { move s =>
+        page.push_linear(move s)
+        if page.len_linear() == size { g.pages.push_linear(make_page(std.mem.replace(mut page, Vec.new_linear<Shared<Segment>>()))) }
+    }
+    if page.len_linear() > 0 { g.pages.push_linear(make_page(move page)) } else { release_segments(move page) }
+}
+
+/// Walks through the segments of an old tree. Pages that nobody looks into are never opened.
+priv struct Cursor {
+    /// Segments of opened pages, and which one is next.
+    list: Vec<Shared<Segment>>
+    i: u64
+    /// Where that one starts in the old text, and how many blocks are before it.
+    at: u64
+    leaves: u64
+    /// The next page that isn't opened.
+    page: u64
+}
+
+priv fn new_cursor() -> Cursor { Cursor { list: Vec.new_linear<Shared<Segment>>(), i: 0, at: 0, leaves: 0, page: 0 } }
+
+/// Opens pages until segment `i + ahead` is in the list. False when the old tree has none.
+priv fn reach(mut c: Cursor, pages: [Shared<Page>], ahead: u64) -> bool {
+    while c.i + ahead >= c.list.len_linear() {
+        if c.page >= pages.len() { return false }
+        Shared.with(pages[c.page]) { p =>
+            let list: [Shared<Segment>] = p.list.view_linear()
+            for i in 0..list.len() { c.list.push_linear(Shared.share(list[i])) }
+        }
+        c.page += 1
+    }
+    true
+}
+
+/// Moves over segment `i`, which `reach` made sure of.
+priv fn step(mut c: Cursor) {
+    let len: u64 = 0
+    let leaves: u64 = 0
+    let list: [Shared<Segment>] = c.list.view_linear()
+    Shared.with(list[c.i]) { s =>
+        len = s.len
+        leaves = s.leaves
+    }
+    c.at += len
+    c.leaves += leaves
+    c.i += 1
+}
+
+priv fn next_len(c: Cursor) -> u64 {
+    let len: u64 = 0
+    let list: [Shared<Segment>] = c.list.view_linear()
+    Shared.with(list[c.i]) { s => len = s.len }
+    len
+}
+
+priv fn share_next(c: Cursor) -> Shared<Segment> {
+    let list: [Shared<Segment>] = c.list.view_linear()
+    Shared.share(list[c.i])
+}
+
+/// Puts everything in front of the segment that holds `at` into the new tree, as it is, and stands
+/// on the segment before that one when there is one: whether that must be read again too depends on
+/// the text.
+priv fn copy_until(mut c: Cursor, pages: [Shared<Page>], mut g: Grow, at: u64) -> bool {
+    let last = false
+    loop {
+        // Whole pages, as long as the one after them doesn't start with the place.
+        while c.i == c.list.len_linear() && c.page + 1 < pages.len() {
+            let len: u64 = 0
+            let leaves: u64 = 0
+            Shared.with(pages[c.page]) { p =>
+                len = p.len
+                leaves = p.leaves
+            }
+            if c.at + len + first_len(pages[c.page + 1]) >= at { break }
+            put_page(mut g, pages[c.page])
+            c.at += len
+            c.leaves += leaves
+            c.page += 1
+        }
+        if !reach(mut c, pages, 0) { return last }
+        // The place is in this segment, or in the next one.
+        let len = next_len(c)
+        if at < c.at + len { return true }
+        if !reach(mut c, pages, 1) { return true }
+        let list: [Shared<Segment>] = c.list.view_linear()
+        let after: u64 = 0
+        Shared.with(list[c.i + 1]) { s => after = s.len }
+        if at < c.at + len + after || (at == c.at + len + after && c.page == pages.len() && c.i + 2 == list.len()) { return true }
+        put_segment(mut g, share_next(c))
+        step(mut c)
+    }
+    last
+}
+
+priv fn first_len(page: Shared<Page>) -> u64 {
+    let len: u64 = 0
+    Shared.with(page) { p =>
+        let list: [Shared<Segment>] = p.list.view_linear()
+        if list.len() > 0 { Shared.with(list[0]) { s => len = s.len } }
+    }
+    len
+}
+
+/// Puts the rest of the old tree into the new one.
+priv fn copy_rest(mut c: Cursor, pages: [Shared<Page>], mut g: Grow) {
+    while c.i < c.list.len_linear() {
+        put_segment(mut g, share_next(c))
+        step(mut c)
+    }
+    while c.page < pages.len() {
+        put_page(mut g, pages[c.page])
+        c.page += 1
+    }
+    flush(mut g)
+}

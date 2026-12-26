@@ -1,0 +1,220 @@
+/// The tape. A parsed document is a row of 4-byte tokens: 8 bits of kind, 24 bits of value.
+///
+/// Below 128 a token stands for source bytes and its value is how many. These tokens lie end to
+/// end and cover the whole source, so the start of a token is the sum of the ones before it, and
+/// every marker has an exact range. A longer stretch is several tokens of the same kind.
+/// From 128 on a token opens or closes a node, takes no source, and its value says more about it.
+namespace markdown
+
+/// Plain text, shown as it is.
+pub const TEXT: u32 = 1
+/// A backslash and the character it protects.
+pub const ESCAPE: u32 = 2
+/// `&amp;` and the like. `decode_entity` gives its text.
+pub const ENTITY: u32 = 3
+/// `:smile:`. `emoji_text` gives the character.
+pub const EMOJI: u32 = 4
+/// The line break inside a paragraph, and one that breaks the line on the page too: that one has the
+/// `\` before it in it, but two spaces before it are a `SPACE`.
+pub const SOFT_BREAK: u32 = 5
+pub const HARD_BREAK: u32 = 6
+/// Whitespace that isn't shown: at the end of a line, around parts of a link, after a marker.
+pub const SPACE: u32 = 7
+/// Punctuation that makes structure: `#`, `[`, `](`, `)`, fences, quotes around a title.
+pub const MARK: u32 = 8
+/// What the open containers take from the start of a later line: `>`, spaces and tabs.
+pub const PREFIX: u32 = 9
+/// The line break after a block, and whole lines without content (with their `>`).
+pub const LINE_END: u32 = 10
+pub const BLANK: u32 = 11
+/// A tab that stands for 1, 2 or 3 spaces, because a marker took the rest of it.
+pub const TAB1: u32 = 12
+pub const TAB2: u32 = 13
+pub const TAB3: u32 = 14
+
+pub const EM_OPEN: u32 = 16
+pub const EM_CLOSE: u32 = 17
+pub const STRONG_OPEN: u32 = 18
+pub const STRONG_CLOSE: u32 = 19
+pub const STRIKE_OPEN: u32 = 20
+pub const STRIKE_CLOSE: u32 = 21
+pub const CODE_OPEN: u32 = 22
+pub const CODE_CLOSE: u32 = 23
+/// Text in a code span or a code block.
+pub const CODE_TEXT: u32 = 24
+/// The one space (or line break) that is dropped at each end of a code span.
+pub const CODE_PAD: u32 = 25
+/// A line break in a code span, shown as a space.
+pub const CODE_BREAK: u32 = 26
+pub const MATH_OPEN: u32 = 27
+pub const MATH_CLOSE: u32 = 28
+pub const MATH_TEXT: u32 = 29
+/// `$$` around a whole paragraph.
+pub const MATH_BLOCK_OPEN: u32 = 30
+/// `[^name]`, whether or not that footnote exists.
+pub const FOOT_REF: u32 = 31
+
+/// Parts of links and definitions.
+pub const TARGET: u32 = 32
+pub const TITLE: u32 = 33
+pub const LABEL: u32 = 34
+
+/// Raw HTML inside text, by what it is.
+pub const TAG_OPEN: u32 = 40
+pub const TAG_CLOSE: u32 = 41
+pub const TAG_COMMENT: u32 = 42
+pub const TAG_PROCESS: u32 = 43
+pub const TAG_DECLARE: u32 = 44
+pub const TAG_CDATA: u32 = 45
+/// The lines of an HTML block or of frontmatter.
+pub const RAW: u32 = 46
+
+pub const ITEM_MARK: u32 = 50
+/// `[ ]` or `[x]`
+pub const TASK_BOX: u32 = 51
+/// `[^name]:`
+pub const FOOT_MARK: u32 = 52
+pub const RULE: u32 = 53
+/// The `---` or `===` below a heading, and the `|---|` line of a table.
+pub const UNDERLINE: u32 = 54
+pub const TABLE_LINE: u32 = 55
+pub const PIPE: u32 = 56
+/// Cells beyond the last column. GitHub drops them; an editor must show them.
+pub const EXTRA: u32 = 57
+/// The backslash of `\|` in a table.
+pub const PIPE_ESCAPE: u32 = 58
+/// The info string after a fence.
+pub const INFO: u32 = 59
+/// `[!NOTE]`
+pub const ALERT_MARK: u32 = 60
+
+/// A whole cell of a table body with nothing but text in it, and the `|` before it. Most cells are
+/// like this. `cell_parts` takes it apart. How it is aligned stands in the header above it.
+pub const PLAIN_CELL: u32 = 127
+
+/// Opens and closes of nodes. An end is always its start plus one.
+/// QUOTE: 0, or an alert from 1 to 5 (note, tip, important, warning, caution).
+pub const QUOTE: u32 = 128
+pub const QUOTE_END: u32 = 129
+/// LIST: bit 0 loose, bit 1 ordered. Ask `Tree` for the looseness of a list that goes on in a later segment.
+pub const LIST: u32 = 130
+pub const LIST_END: u32 = 131
+/// ITEM: 0, 1 for an open task, 2 for a done one.
+pub const ITEM: u32 = 132
+pub const ITEM_END: u32 = 133
+pub const PARA: u32 = 134
+pub const PARA_END: u32 = 135
+/// HEADING: the level, plus 8 when it is made by an underline.
+pub const HEADING: u32 = 136
+pub const HEADING_END: u32 = 137
+/// CODE: 0 indented, 1 fenced.
+pub const CODE: u32 = 138
+pub const CODE_END: u32 = 139
+/// HTML: which of the seven start rules of CommonMark opened it.
+pub const HTML: u32 = 140
+pub const HTML_END: u32 = 141
+/// TABLE: the number of columns. ROW: 1 for the header. CELL: 0, 1 left, 2 right, 3 center.
+pub const TABLE: u32 = 142
+pub const TABLE_END: u32 = 143
+pub const ROW: u32 = 144
+pub const ROW_END: u32 = 145
+pub const CELL: u32 = 146
+pub const CELL_END: u32 = 147
+pub const DEFINITION: u32 = 148
+pub const DEFINITION_END: u32 = 149
+pub const FOOTNOTE: u32 = 150
+pub const FOOTNOTE_END: u32 = 151
+pub const FRONT: u32 = 152
+pub const FRONT_END: u32 = 153
+/// LINK and IMAGE: how many tokens further their end is (`FAR` when it doesn't fit).
+/// Their end: bits 0 and 1 say how the target is given, the rest how many tokens before it hold it.
+pub const LINK: u32 = 160
+pub const LINK_END: u32 = 161
+pub const IMAGE: u32 = 162
+pub const IMAGE_END: u32 = 163
+/// AUTO: a bare or `<...>` address, see `AUTO_URL` and the ones after it.
+pub const AUTO: u32 = 164
+pub const AUTO_END: u32 = 165
+
+pub const AUTO_URL: u32 = 0
+pub const AUTO_WWW: u32 = 1
+pub const AUTO_MAIL: u32 = 2
+
+pub const BY_TARGET: u32 = 0
+pub const BY_LABEL: u32 = 1
+pub const BY_EMPTY_LABEL: u32 = 2
+pub const BY_TEXT: u32 = 3
+
+pub const FAR: u32 = 0xFF_FFFF
+/// Only while a paragraph is being parsed: where the target of a link starts.
+priv const TAIL: u32 = 191
+
+priv const NODE: u32 = 128
+
+@inline(always)
+pub fn kind_of(token: u32) -> u32 { token >> 24 }
+
+@inline(always)
+pub fn value_of(token: u32) -> u32 { token & 0xFF_FFFF }
+
+/// How many source bytes a token covers.
+@inline(always)
+pub fn bytes_of(token: u32) -> u64 {
+    if token < PLAIN_CELL << 24 { (token & 0xFF_FFFF).to_u64() } else if token >> 31 == 1 { 0 } else { cell_bytes(token) }
+}
+
+/// The parts of a `PLAIN_CELL` in bytes: the `|` before it, or 0 when a row starts without one,
+/// spaces, the text, and spaces again.
+@derive(Copy)
+pub struct CellParts {
+    pub pipe: u64
+    pub lead: u64
+    pub text: u64
+    pub trail: u64
+}
+
+priv const MOST_LEAD: u64 = 15
+priv const MOST_TRAIL: u64 = 127
+priv const MOST_TEXT: u64 = 4095
+
+@inline
+pub fn cell_parts(token: u32) -> CellParts {
+    let t = token.to_u64()
+    CellParts { pipe: (t >> 23) & 1, lead: (t >> 19) & MOST_LEAD, text: t & MOST_TEXT, trail: (t >> 12) & MOST_TRAIL }
+}
+
+@inline
+priv fn cell_bytes(token: u32) -> u64 {
+    let c = cell_parts(token)
+    c.pipe + c.lead + c.text + c.trail
+}
+
+/// Only for parts that aren't larger than `MOST_LEAD` and the others.
+@inline
+priv fn plain_cell(c: CellParts) -> u32 { token_of(PLAIN_CELL, ((c.pipe << 23) | (c.lead << 19) | (c.trail << 12) | c.text).to_u32()) }
+
+@inline(always)
+priv fn token_of(kind: u32, value: u32) -> u32 { (kind << 24) | value }
+
+@inline(always)
+priv fn is_open(kind: u32) -> bool { kind >= NODE && kind & 1 == 0 }
+
+@inline(always)
+priv fn is_end(kind: u32) -> bool { kind >= NODE && kind & 1 == 1 }
+
+/// Kinds of which two neighbors mean the same as one longer token.
+@inline
+priv fn joins(kind: u32) -> bool {
+    kind == TEXT || kind == CODE_TEXT || kind == RAW || kind == BLANK || kind == MATH_TEXT || kind == PREFIX
+}
+
+/// Adds `size` source bytes of one kind.
+@inline
+priv fn push_bytes_of(mut tape: Vec<u32>, kind: u32, size: u64) {
+    let left = size
+    while left > 0xFF_FFFF {
+        tape.push(token_of(kind, 0xFF_FFFF))
+        left -= 0xFF_FFFF
+    }
+    if left > 0 { tape.push(token_of(kind, left.to_u32())) }
+}
