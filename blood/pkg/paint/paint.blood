@@ -99,6 +99,33 @@ priv fn blend(v: f32, old: u8, inv: f32, linear: [f32], gamma: [u8]) -> u8 {
     gamma[(unit(v+linear[old.to_u64()]*inv)*4096.0+0.5).to_u64()]
 }
 
+/// Symbols store one byte of coverage. Photos store straight sRGB and
+/// alpha. Metal decodes their color channels before linear interpolation.
+priv fn sample(q: Item, px: f32, py: f32, bank: [u8], linear: [f32]) -> [f32; 4] {
+    let color = [0.0f32; 4]
+    let x = std.num.clamp((px-q.x)*q.sx-0.5,0.0,q.cx-1.0)
+    let y = std.num.clamp((py-q.y)*q.sy-0.5,0.0,q.cy-1.0)
+    let ix = x.to_u64()
+    let iy = y.to_u64()
+    let dx = x-ix.to_f32()
+    let dy = y-iy.to_f32()
+    let bytes = if q.kind==MASK { 1u64 } else { 4u64 }
+    for j in 0u64..2 {
+        let row = std.num.min(iy+j,q.cy.to_u64()-1)
+        for i in 0u64..2 {
+            let col = std.num.min(ix+i,q.cx.to_u64()-1)
+            let at = q.offset.to_u64()+row*q.pitch.to_u64()+col*bytes
+            if at+bytes>bank.len() { continue }
+            let mix = (if i==0 { 1.0-dx } else { dx })*(if j==0 { 1.0-dy } else { dy })
+            color[3]+=mix*bank[at+bytes-1].to_f32()/255.0
+            if bytes==4 {
+                for k in 0u64..3 { color[k]+=mix*linear[bank[at+k].to_u64()] }
+            }
+        }
+    }
+    color
+}
+
 priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], bank: [u8], linear: [f32], gamma: [u8]) {
     let last = first+dst.len()/stride
     let weights = [0.0f32; 256]
@@ -117,6 +144,12 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
             end = std.num.max(q.x,std.num.max(q.cx,q.ex))+pad
             bottom = std.num.max(q.y,std.num.max(q.cy,q.ey))+pad
         }
+        if q.kind==BOX && (q.radius>0.0 || q.tr>0.0 || q.br>0.0 || q.bl>0.0) {
+            x-=0.5
+            y-=0.5
+            end+=0.5
+            bottom+=0.5
+        }
         if bottom<=first.to_f32() || y>=last.to_f32() { continue }
         let top = std.num.max(first,edge(std.num.max(q.top,y),last))
         let stop = edge(std.num.min(q.bottom,bottom),last)
@@ -128,6 +161,15 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
         let color = 0u32
         if fill {
             color = 0xff000000 | byte(encode(q.b)).to_u32() | (byte(encode(q.g)).to_u32()<<8) | (byte(encode(q.r)).to_u32()<<16)
+        }
+        // A rounded or bordered box still has a large opaque interior.
+        // Use the same gamma table as the edge blend there.
+        let inside = q.kind==BOX && !fill && q.a==1.0
+        let inset = 1.0+q.edge+std.num.max(std.num.max(q.radius,q.tr),std.num.max(q.br,q.bl))
+        let begin = std.num.max(left,edge(q.x+inset,width))
+        let finish = std.num.min(right,edge(q.x+q.w-inset,width))
+        if inside {
+            color = 0xff000000 | blend(q.b,0,0.0,linear,gamma).to_u32() | (blend(q.g,0,0.0,linear,gamma).to_u32()<<8) | (blend(q.r,0,0.0,linear,gamma).to_u32()<<16)
         }
         if q.kind==MASK {
             let ink = unit((q.r*0.2126+q.g*0.7152+q.b*0.0722)/q.a)
@@ -141,14 +183,32 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
             let base = (row-first)*stride
             if fill { solid(mut dst,base+left*4,base+right*4,color); continue }
             let py = row.to_f32()+0.5
-            for col in left..right {
+            let fast = inside && begin<finish && py>=q.y+q.edge+1.0 && py<=q.y+q.h-q.edge-1.0
+            let col = left
+            while col<right {
+                if fast && col==begin {
+                    solid(mut dst,base+begin*4,base+finish*4,color)
+                    col=finish
+                    continue
+                }
+                let i = base+col*4
                 let px = col.to_f32()+0.5
+                col+=1
                 let a: f32 = 1.0
                 let b = q.b
                 let g = q.g
                 let r = q.r
                 let alpha = q.a
-                if q.kind==MASK || q.kind==PICTURE {
+                if (q.kind==MASK || q.kind==PICTURE) && q.cx>=1.0 && q.cy>=1.0 {
+                    let tex = sample(q,px,py,bank,linear)
+                    a = tex[3]
+                    if q.kind==PICTURE {
+                        if q.radius>0.0 { a*=unit(rounded(q,px,py)) }
+                        b*=tex[0]
+                        g*=tex[1]
+                        r*=tex[2]
+                    }
+                } else if q.kind==MASK || q.kind==PICTURE {
                     let size = if q.kind==MASK { 1u64 } else { 4u64 }
                     let ix = ((px-q.x)*q.sx).to_u64()*size
                     let iy = ((py-q.y)*q.sy).to_u64()
@@ -165,7 +225,7 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
                         r = decode(bank[at+2].to_f32()/(255.0*alpha))*alpha
                     }
                 } else if q.kind==CURVE {
-                    a = unit(0.5+(q.radius-distance(q,px,py))/1.5)
+                    a = unit(0.5+(q.radius-distance(q,px,py))/0.75)
                 } else if round || q.edge>0.0 {
                     let d = rounded(q,px,py)
                     if round { a = unit(d) }
@@ -180,7 +240,6 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
                     }
                 }
                 if a<=0.002 { continue }
-                let i = base+col*4
                 let inv = 1.0-alpha*a
                 dst[i] = blend(b*a,dst[i],inv,linear,gamma)
                 dst[i+1] = blend(g*a,dst[i+1],inv,linear,gamma)
@@ -193,11 +252,20 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
 
 /// Repaint a contiguous range of rows. Each worker owns whole rows.
 pub fn draw(mut dst: [u8], stride: u64, width: u64, first: u64, items: [Item], bank: [u8]) needs { std.tasks.Tasks } {
+    draw_area(mut dst,stride,width,first,items,bank,dst.len()/4)
+}
+
+/// The caller clips commands to disjoint rectangles before submitting them.
+pub fn draw_area(mut dst: [u8], stride: u64, width: u64, first: u64, items: [Item], bank: [u8], area: u64) needs { std.tasks.Tasks } {
     if stride==0 || width>stride/4 || dst.len()%stride!=0 { return }
     let linear = [0.0f32; 256]
     let gamma = [0u8; 4097]
     for i in 0..256 { linear[i] = decode(i.to_f32()/255.0) }
     for i in 0..4097 { gamma[i] = byte(encode(i.to_f32()/4096.0)) }
+    if area<1_500_000 {
+        band(mut dst,stride,first,width,items,bank,linear,gamma)
+        return
+    }
     let rows = std.num.max(64u64,(dst.len()/stride+7)/8)
     std.tasks.par_for_chunks_mut(mut dst,rows*stride) { n, mut chunk =>
         band(mut chunk,stride,first+n*rows,width,items,bank,linear,gamma)

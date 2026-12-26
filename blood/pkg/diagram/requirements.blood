@@ -1,0 +1,166 @@
+namespace diagram
+
+// Keep the property names as well as their values. In particular a link
+// is just text. This grammar has no URL handler or executable directives.
+fn required_field(key: str,value: str,element: bool) -> bool {
+    if value.is_empty() || value.contains("\"") || value.contains("{") || value.contains("}") { return false }
+    if element { return key=="type" || key=="docref" }
+    if key=="risk" { let valid: Vec<str> = ["low","medium","high"]
+        return valid.contains(value.lower()) }
+    if key=="verifymethod" { let valid: Vec<str> = ["analysis","inspection","test","demonstration"]
+        return valid.contains(value.lower()) }
+    key=="id" || key=="text"
+}
+
+fn requirements(mut d: Drawing,mut a: Source) -> Graph {
+    let g = Graph {}
+    let pending: Vec<Row> = []
+    let f = Flow {}
+    let current = ""
+    let element = false
+    let fields: Set<str> = Set.new()
+    let types: Vec<str> = ["requirement","functionalrequirement","interfacerequirement","performancerequirement","physicalrequirement","designconstraint","element"]
+    let relations: Vec<str> = ["contains","copies","derives","satisfies","verifies","refines","traces"]
+    for r in a.rows {
+        let s = r.text
+        let line = r.at.line
+        if line==a.header && s=="requirementDiagram" { continue }
+        if !current.is_empty() {
+            if s=="}" { current = ""
+                fields = Set.new()
+                continue }
+            let key = before(s,":").lower()
+            let raw = after(s,":")
+            let value = unquote(raw)
+            if !fields.insert(key.clone()) || !required_field(key,value,element) || value.len()>1024 {
+                problem(mut d,line,"expected a unique requirement property")
+                break
+            }
+            let id = g.nodes.len()-1
+            g.nodes[id].label.push("\n${before(s,":")}: ${clean(value)}")
+            d.items.push(Item { role:"property",at:r.at,id:current.clone(),target:move key,text:move value })
+            continue
+        }
+        if s.ends_with("{") {
+            let kind = part(s)
+            let body = after(s[0..s.len()-1].trim()," ")
+            let name = unquote(before(body,":::"))
+            if body.contains(":::") {
+                let style = after(body,":::")
+                if !block_id(style) { problem(mut d,line,"expected a style name")
+                    break }
+                f.assigned.insert(name.clone(),style)
+            }
+            let typ = kind.lower()
+            if !types.contains(typ) || name.is_empty() || name.contains("{") || name.contains("\"") || g.ids.contains(name) || g.nodes.len()>=600 {
+                problem(mut d,line,"expected a unique requirement or element")
+                break
+            }
+            element = typ=="element"
+            current = name.clone()
+            let _ = vertex(mut g,name,"«$kind»\n$name")
+            a.sites.insert(name.clone(),r.at)
+            continue
+        }
+        if s.starts_with("direction ") {
+            let dir = after(s," ")
+            let dirs: Vec<str> = ["LR","RL","TB","TD","BT"]
+            if !dirs.contains(dir) { problem(mut d,line,"expected a direction")
+                break }
+            g.dir = direction(dir)
+        } else if s.starts_with("classDef ") || s.starts_with("class ") || s.starts_with("style ") {
+            let rest = after(s," ")
+            let name = if rest.starts_with("\"") { before(after(rest,"\""),"\"") } else { part(rest) }
+            let body = if rest.starts_with("\"") { after(after(rest,"\""),"\"") } else { after(rest," ") }
+            if name.is_empty() || body.is_empty() { problem(mut d,line,"expected a style")
+                break }
+            for id in name.split(",") {
+                if part(s)=="class" { f.assigned.insert(id.clone(),body.clone()) }
+                else if part(s)=="style" { f.styles.insert(id.clone(),paint(body)) }
+                else { f.classes.insert(id.clone(),paint(body)) }
+            }
+        } else { pending.push(r.clone()) }
+    }
+    for r in pending {
+        let line = r.at.line
+        let s = r.text
+        let forward = s.contains("->")
+        let from = unquote(if forward { before(s," -") } else { after(s," - ") })
+        let to = unquote(if forward { after(s,"->") } else { before(s,"<-") })
+        let rel = if forward { before(after(s," -"),"->") } else { before(after(s,"<-")," - ") }
+        if !relations.contains(rel.lower()) || !g.ids.contains(from) || !g.ids.contains(to) || g.edges.len()>=1500 {
+            problem(mut d,line,"expected a relationship between declared requirements")
+            break
+        }
+        let u = g.ids.get(from) ?? 0
+        let v = g.ids.get(to) ?? 0
+        connect(mut g,u,v,"-.->",rel)
+        a.edges.push(r.at)
+        a.edge_labels.push(r.at)
+    }
+    if !current.is_empty() { problem(mut d,a.header,"expected closing brace") }
+    f.graph = move g
+    resolve(mut f)
+    move f.graph
+}
+
+// Keep the field and its value separate even when the value wraps.
+fn property_text<M: mermaid.TextMeasure>(label: str,m: M,pt: f32) -> Text {
+    let rows = label.split("\n")
+    let t = measure("${rows[0]}\n${rows[1]}",m,pt,240.0)
+    t.heading_lines = t.lines.len()
+    let values: f32 = 0.0
+    for i in 2..rows.len() {
+        let key = before(rows[i],":")
+        let body = if rows[i].contains(":") { after(rows[i],":") } else { rows[i].clone() }
+        if !rows[i].contains(":") { key = "" }
+        let value = measure(body,m,pt,222.0)
+        values = std.num.max(values,value.w)
+        // The fixed probe measures every character as Latin. Reserve
+        // a full em for wide fallback glyphs in mixed-script values.
+        for line in value.lines {
+            let em: f32 = 0.0
+            for j in 0..line.len() {
+                let b = line.byte(j)
+                if b>=224 { em+=1.0 }
+                else if b<128 || b>=192 { em+=0.6 }
+            }
+            values = std.num.max(values,em*pt)
+        }
+        t.column = std.num.max(t.column,seq_width(key,m,pt*0.86)+16.0)
+        t.fields.push(key.clone())
+        if value.lines.is_empty() { t.lines.push("") }
+        for k in 0..value.lines.len() {
+            if k>0 { t.fields.push("") }
+            t.lines.push(value.lines[k].clone())
+        }
+    }
+    t.w = std.num.max(t.w,t.column+values)
+    t.h = t.pitch*t.lines.len().to_f32()+12.0
+    t
+}
+
+fn properties(mut d: Drawing,t: Text,r: mermaid.Rect,st: mermaid.Style,group: u32) {
+    let y = r.y+10.0
+    for i in 0..t.lines.len() {
+        if i==t.heading_lines {
+            rule(mut d,r.x,y+6.0,r.right(),y+6.0,st.node_border,false)
+            y+=12.0
+        }
+        let header = i<t.heading_lines
+        if !header {
+            let key = t.fields[i-t.heading_lines]
+            if !key.is_empty() {
+                d.scene.labels.push(mermaid.Label { key:d.scene.labels.len(),text:key.clone(),x:r.x+14.0,y,w:t.column-6.0,h:t.pitch,
+                    font:mermaid.FontSpec { size_pt:st.font_pt*0.86 },align:.Left,color:st.muted,group })
+            }
+        }
+        let inset = if header { 0.0 } else { t.column }
+        if !t.lines[i].is_empty() {
+            d.scene.labels.push(mermaid.Label { key:d.scene.labels.len(),text:t.lines[i].clone(),x:r.x+14.0+inset,y,w:r.w-28.0-inset,h:t.pitch,
+                font:mermaid.FontSpec { size_pt:if i==0 { st.font_pt*0.8 } else { st.font_pt },weight:if header && i>0 { 600 } else { 400 } },
+                align:if header { .Center } else { .Left },color:if i==0 { st.muted } else { st.text },group })
+        }
+        y+=t.pitch
+    }
+}

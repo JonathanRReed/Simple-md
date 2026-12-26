@@ -1,7 +1,12 @@
 namespace diagram
 
 struct Graph {
+    icons: Map<str,str> = Map.new()
+    ports: Vec<(str,str)> = []
+    flexible: bool = false
     state: bool = false
+    marks: Map<u64,str> = Map.new()
+    joins: Set<u64> = Set.new()
     branches: Vec<(u64,u64,str)> = []
     show_branches: bool = true
     show_commits: bool = true
@@ -38,11 +43,21 @@ fn graph_layout<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,a: Source,s
         return }
     if g.nodes.len()>600 || g.edges.len()>1500 { problem(mut d,a.header,"expected at most 600 nodes and 1500 edges")
         return }
-    for node in g.nodes {
+    for node in mut g.nodes {
+        // The chart is opaque on the page. Resolve document transparency
+        // once, before choosing text ink and painting any outlines.
+        if node.style.fill is .Some(fill) && fill.a<1.0 {
+            node.style.fill = .Some(over_page(fill,if node.subgraph is .Some(_) { st.cluster_fill } else { st.surface }))
+        }
         if node.label.len()>4096 || node.label.split("\n").len()>64 { problem(mut d,a.header,"expected a shorter label")
             return }
     }
-    if !build_scene(g,mut d,st,m) { problem(mut d,a.header,"graph exceeds routing or canvas limit")
+    g.flexible = d.kind.starts_with("C4") || d.kind=="requirementDiagram" || d.kind=="classDiagram" || d.kind=="erDiagram" ||
+        ((d.kind=="graph" || d.kind=="flowchart") && before(a.rows[0].text,";")==d.kind)
+    if g.flexible {
+        for row in a.rows { if part(row.text)=="direction" { g.flexible = false } }
+    }
+    if !build_scene(move g,mut d,st,m) { problem(mut d,a.header,"graph exceeds routing or canvas limit")
         return }
     annotate(mut d,a,st,src)
 }
@@ -50,7 +65,7 @@ fn graph_layout<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,a: Source,s
 fn entity(mut g: Graph,s: str) -> u64 {
     let name = before(before(before(s,"["),"{"),":::")
     let key = unquote(before(name,"~"))
-    let alias = before(after(s,"["),"]")
+    let alias = before(after(before(s,"{"),"["),"]")
     let text = if alias.is_empty() { if name.contains("~") { "$key<${before(after(name,"~"),"~")}>" } else { name.clone() } } else { alias.clone() }
     let i = vertex(mut g,key,text)
     if !alias.is_empty() { g.nodes[i].label = clean(alias) }

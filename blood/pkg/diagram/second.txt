@@ -1,0 +1,30 @@
+L The labels sit next to their icons inside each box.
+R The symbols have more contrast.
+R The data layer has two columns and shorter connectors.
+R The AWS connections and names are easier to trace.
+L The bank groups occupy more of the frame.
+L Several columns keep group members large enough to identify.
+L The counts sit closer to the correct arrows.
+L The white name has much better contrast.
+R The longer signatures fit on legible lines.
+R Row shading helps distinguish the two names.
+L The writes label sits beside a continuous line.
+L The larger tables and rows are easier to read.
+R The sentence fits one line.
+R The storage shape is recognizable.
+R The middle caption fits its box.
+R The diagram includes the Release flow title.
+R The dashed route and horizontal labels work together.
+L The wider curves separate the two forks.
+R Larger text keeps the leaves legible.
+L The shared junctions make each branch easy to follow.
+R The cloud and burst have distinct silhouettes.
+R The properties and arrow label have better contrast.
+L The relationship label is clear of the line.
+R The CJK value stays inside its card.
+R The dashed lifelines leave room around the note.
+R Compact headings leave room for both messages.
+L Wider actor spacing keeps the labels readable.
+R The split curves are symmetric and the tests are clear.
+L The shading distinguishes nested groups.
+L The state boxes remain visible at this scale.

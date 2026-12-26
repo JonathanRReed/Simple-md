@@ -1,13 +1,14 @@
 # Native diagrams
 
-This package parses and lays out seventeen Mermaid families in Blood 0.0.23.
+This package parses and lays out subsets of 33 Mermaid families in Blood 0.0.23.
 It uses Pele 1.8.0 as the reference. See [NOTICES](NOTICES) for the license.
 Blood's mermaid package supplies the scene types, text measurement interface,
 palette and headless SVG exporter. No parser or layout call goes to that package.
 
 ## Graph placement
 
-Flowcharts, classes, states and ER diagrams use the same graph engine.
+Flowcharts, classes, states, ER, C4, requirements and architecture diagrams
+use the same graph engine.
 [Compound layout](compound.blood) assigns each edge to the smallest container
 covering its endpoints. It sizes nested containers before their parents.
 Each container respects its direction. The outer pass converts local boxes
@@ -22,7 +23,33 @@ blocks. This is a local compaction heuristic inspired by [Brandes and Köpf](htt
 and the [directed graph drawing paper](https://emden.github.io/_pages/Documentation/TSE93.pdf).
 It does not implement the full four-way Brandes and Köpf procedure.
 [Routing](routes.blood) draws quadratic bends between ranks, reserves intermediate slots for return
-edges and leaves a gap for measured edge text. Self-loops use outside lanes.
+edges and leaves a gap for measured edge text when a label cannot sit beside a
+single straight connection. Self-loops reserve space on the far side of
+the node. The rank alignment still uses the center of the box.
+The renderer can try both directions for graphs without a specified
+direction and keep the alternate if it fits within 700 points. It also
+packs loose boxes into rows.
+
+[The route solver](solver.blood) indexes the occupied rectangles and strokes
+in strips 96 points wide. It tests both halves of a proposed bend before
+accepting it. When a box blocks the path, it tries straight runs with two
+turns on either axis. A failed search returns a line number and an error.
+The reader then shows the source. The search has a budget of 400,000 strip
+entries and comparisons. The input and intermediate layout caps still apply.
+These bounds do not constitute a wall clock deadline.
+
+Git places commits in time order on branch rows. Mind maps balance
+subtrees on both sides of the root. Block grids preserve authored cells.
+The rank passes can reorder siblings, which would violate time and grid
+order. A single rank direction also loses the two sides of the mind map.
+These three layouts still use the same collision solver. Architecture
+uses the graph engine's group partition and a grid inside each group.
+The grid solves the horizontal and vertical port constraints separately.
+It can drop row or column alignment when the constraints conflict.
+Sequences keep their own layout and use its collision checks on message
+strokes and labels. The independent Python checker reads the resulting
+geometry and Pele SVG. It also checks normal arrow positions and flowchart
+group membership against Pele's parsed declarations when available.
 
 ## Calling the package
 
@@ -33,7 +60,7 @@ and adjust its fields before rendering. Coordinates and font sizes use points.
 
 Use `Drawing.kind` for dispatch. The shared `scene` stores flat fills, triangles,
 strokes and text runs. Its own kind field has only the four Blood variants.
-Use the drawing's kind for the other thirteen. The page spike shows the paint order.
+Use the drawing's kind for the other families. The page spike shows the paint order.
 For a vertical XY title, rotate the run at `Drawing.vertical_label` by minus
 90 degrees around the center of its box. The probe does this when exporting
 SVG. The existing page spike does not handle rotation. The scene has no page
@@ -49,8 +76,8 @@ record declaration and relation sites during parsing. The old word index
 is gone. Some ranges still identify a whole statement. Repeated members
 with identical text can share a site, and generated runs can use the header.
 `title` and `description` carry accessibility metadata. On error, inspect
-`line` and `error`. A syntax error can leave a prefix drawing. Keep the last
-good scene in the caller if an edit leaves no usable prefix.
+`line` and `error`. A syntax error can leave a prefix drawing. Show the source and error
+instead of rendering that prefix.
 
 The input cap is 262144 bytes, 8192 lines, 16384 bytes per line and 4096
 nonempty statement rows. Graphs allow 600 nodes and 1500 edges. The layout allows
@@ -62,7 +89,7 @@ which do not establish complexity for dense or adversarial graphs.
 
 ## Coverage
 
-The tests cover the seventeen diagram families in [RESULT.md](RESULT.md).
+The tests cover the diagram families in [RESULT.md](RESULT.md).
 The package does not meet the replacement criteria. Remaining work includes
 the full set of extended shape outlines, compound styles, inline font changes,
 routing across container boundaries, some arrow variants, nested namespaces
@@ -75,6 +102,36 @@ earlier labels and have quadratic worst cases within the caps.
 Journey accepts plain steps, optional people, section headings and integer
 scores from 1 to 5. Block requires an explicit column count and one square
 block per statement. A stack can contain a single column of square blocks.
+C4 accepts context, container and component headers, named boundaries,
+Node, dotted aliases, Rel, Rel_Back and BiRel. It records recognized
+style and layout hints as metadata. The reader controls color and spacing.
+Architecture supports junctions, mixed axes and local symbols. An external
+icon name appears as text. The renderer never loads an icon pack.
+Requirements support forward references, directions, class styles and
+properties. Radar accepts three to eight axes, up to four curves in axis
+order and a positive maximum. Treemap accepts quoted positive leaves
+with at most one level of named groups.
+
+### Additional syntax
+
+The [tests](outline_tests.blood) give small inputs and check labels and
+refusals. These are narrow subsets. Unsupported statements should show
+the source. A family count alone says little about document coverage.
+
+| Header | Accepted input |
+| --- | --- |
+| treeView-beta | Indented file and directory names with an optional title |
+| ishikawa, ishikawa-beta | An effect, causes and one level of details |
+| info | The header alone identifies the local renderer |
+| usecase-beta | Actors, named use cases and plain associations |
+| agentflow-beta | Simple named steps with square labels and directed links |
+| swimlane-beta | Named subgraphs and plain steps with directed links |
+| eventmodeling | Numbered tf frames with a kind and an entity |
+| venn-beta | Two equal sets with quoted text and an optional intersection |
+| cynefin-beta | Named domains and quoted items |
+| wardley-beta | Anchors, components with coordinates and dependencies |
+| railroad-ebnf-beta | Named sequences of literals and references |
+
 The page adapter and accessibility tree are outside this package.
 
 ## Reproducing the checks
@@ -107,3 +164,24 @@ The gallery writes both sizes of each sheet in `.run`. The gallery IDs above
 
 The comparison uses Bun only to call installed Pele 1.8.0. The headless sheet
 builder uses resvg-py and Pillow through uv. See [results](RESULT.md).
+
+
+Run the comparison commands below inside the Mac queue after building the
+release probe. The public trial guard refuses a second run in the same
+directory. Keep the anonymous sheets and their key separate until you
+have written the choices. The second batch excludes the first batch's
+paths. The two batches use development drawings, separate from the
+[public trial](round.tsv).
+
+```sh
+bash trial.sh .run/native round
+uv run --python "$HOME/.local/bin/python3.12" beauty.py round
+python3 -B edits.py .run/native
+python3 -B words.py work real trial round
+uv run --python "$HOME/.local/bin/python3.12" blind.py first .run/native
+```
+
+The anonymous sheet command needs probe and oracle results for work, real
+and trial in the same directory. Run it with `second` for the next batch.
+The committed choices refer to the original keys. A new shuffle needs a
+new set of choices.

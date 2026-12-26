@@ -7,6 +7,18 @@ pub fn draw(bytes: [u8], style: mermaid.Style) -> Drawing {
 }
 
 pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> Drawing {
+    let d = layout(src,style,m)
+    if d.error.is_empty() && (!d.scene.nodes.is_empty() || !d.scene.subgraphs.is_empty() || d.kind=="sequenceDiagram") {
+        let branch = d.kind=="mindmap" || d.kind.starts_with("gitGraph")
+        if !solve(mut d,branch) {
+            d.labels.clear()
+            problem(mut d,1,"cannot separate diagram lines and labels")
+        }
+    }
+    d
+}
+
+fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing {
     let d = Drawing {}
     if src.len()>262144 { problem(mut d,1,"expected at most 262144 bytes")
         return d }
@@ -24,9 +36,45 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     configure(mut st,d)
     st.limits.max_nodes = 600
     st.limits.max_edges = 1500
+    let regions_chart = d.kind=="wardley-beta" || d.kind=="railroad-ebnf-beta" || d.kind=="venn-beta" || d.kind=="cynefin-beta"
+    if regions_chart || d.kind=="treeView-beta" || d.kind=="ishikawa" || d.kind=="ishikawa-beta" || d.kind=="info" {
+        if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text!=d.kind {
+            problem(mut d,a.header,"unsupported configuration or link")
+        } else if d.kind=="wardley-beta" { wardley(mut d,a,st,m) }
+        else if d.kind=="railroad-ebnf-beta" { railroad(mut d,a,st,m) }
+        else if regions_chart { regions(mut d,a,st,m) }
+        else if d.kind=="info" {
+            if a.rows.len()>1 { problem(mut d,a.rows[1].at.line,"expected info alone") }
+            else {
+                let _ = multiline(mut d,m,a.rows[0].at,"SimpleMD Blood",98.0,12.0,st.text,st.font_pt,0)
+                d.scene.height = st.font_pt*1.5+24.0
+            }
+        } else { outline_chart(mut d,a,st,m) }
+        return d
+    }
+    if d.kind=="usecase-beta" || d.kind=="swimlane-beta" || d.kind=="agentflow-beta" || d.kind=="eventmodeling" {
+        if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text.contains(";") ||
+            (d.kind=="eventmodeling" && a.rows[0].text!=d.kind) {
+            problem(mut d,a.header,"unsupported configuration or link")
+            return d
+        }
+        let g = if d.kind=="eventmodeling" { events(mut d,mut a,st) } else { workflow(mut d,mut a) }
+        if d.line==0 { graph_layout(move g,mut d,a,st,m,src) }
+        return d
+    }
     if d.kind=="flowchart" || d.kind=="graph" {
         let g = flow(mut d,mut a,src)
         graph_layout(move g,mut d,a,st,m,src)
+        return d
+    }
+    let context = d.kind=="C4Context" || d.kind=="C4Container" || d.kind=="C4Component"
+    if context || d.kind=="requirementDiagram" || d.kind=="architecture-beta" {
+        if !d.items.is_empty() || !a.styles.is_empty() {
+            problem(mut d,a.header,"unsupported diagram configuration or link")
+            return d
+        }
+        let g = if context { c4(mut d,mut a) } else if d.kind=="architecture-beta" { architecture(mut d,mut a) } else { requirements(mut d,mut a) }
+        if d.line==0 { graph_layout(move g,mut d,a,st,m,src) }
         return d
     }
     if d.kind=="sequenceDiagram" {
@@ -43,6 +91,13 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
         a.edges.clear()
         let g = history(mut d,mut a)
         git_layout(mut d,g,a,st,m)
+        return d
+    }
+    if d.kind=="treemap-beta" || d.kind=="radar-beta" {
+        if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text!=d.kind {
+            problem(mut d,a.header,"unsupported chart configuration or link")
+        } else if d.kind=="treemap-beta" { treemap(mut d,a,st,m) }
+        else { radar(mut d,a,st,m) }
         return d
     }
     if d.kind=="pie" { pie(mut d,a,st,m)
@@ -84,10 +139,16 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
 
 fn luminance(c: color.Rgba) -> f32 { c.r*0.2126+c.g*0.7152+c.b*0.0722 }
 
+fn over_page(c: color.Rgba,bg: color.Rgba) -> color.Rgba {
+    let a = c.a
+    color.Rgba { r:c.r*a+bg.r*(1.0-a),g:c.g*a+bg.g*(1.0-a),b:c.b*a+bg.b*(1.0-a),a:1.0 }
+}
+
 fn ink(fg: color.Rgba, bg: color.Rgba) -> color.Rgba {
-    let f = luminance(fg)+0.05
+    let opaque = if fg.a<1.0 { over_page(fg,bg) } else { fg }
+    let f = luminance(opaque)+0.05
     let b = luminance(bg)+0.05
-    if f>=4.5*b || b>=4.5*f { return fg }
+    if f>=4.5*b || b>=4.5*f { return opaque }
     if b>0.229 { color.from_rgba_u32(0x000000ff) } else { color.from_rgba_u32(0xffffffff) }
 }
 
@@ -120,9 +181,10 @@ fn annotate(mut d: Drawing,a: Source,st: mermaid.Style,src: str) {
             if a.members.len()>0 { at = a.members.get("${node.key}\n${l.text}") ?? at }
             bg = node.style.fill ?? st.node_fill
         }
-        if g<base { at = location(a,s.subgraphs[g].key) }
+        if g<base { at = location(a,s.subgraphs[g].key)
+            bg = st.cluster_fill }
         if s.kind!=mermaid.DiagramKind.Pie || !l.text.ends_with("%") { l.color = ink(l.color,bg) }
-        if !l.text.is_empty() && src[at.start..at.end].contains("**${l.text}**") { l.font.weight = 700 }
+        if !l.text.is_empty() && (src[at.start..at.end].contains("**${l.text}**") || src[at.start..at.end].contains("<strong>${l.text}</strong>")) { l.font.weight = 700 }
         if !l.text.is_empty() && src[at.start..at.end].contains("\"*${l.text}*") && l.font.weight!=700 { l.font.italic = true }
         d.labels.push(at)
     }

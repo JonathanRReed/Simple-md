@@ -3,7 +3,7 @@ import hashlib,json,re,subprocess
 from pathlib import Path
 
 def fetch(split,cases):
-    for row in Path('fresh.tsv' if split=='fresh' else 'repositories.tsv').read_text().splitlines():
+    for row in Path(split+'.tsv' if split in ('fresh','trial','round') else 'repositories.tsv').read_text().splitlines():
         group,kind,repo,license,url,index,digest=row.split('\t')
         if group!=split:continue
         path=f'.run/{split}-{len(cases)}.mmd'

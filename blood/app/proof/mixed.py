@@ -30,5 +30,7 @@ def run(seed):
 
 print("load",os.getloadavg(),flush=True)
 with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-    list(pool.map(run,[17,51,227,1229]))
+    seeds = [int(x) for x in sys.argv[3:]] or [17,51,227,1229]
+    print("seeds", seeds, flush=True)
+    list(pool.map(run,seeds))
 print("elapsed", time.monotonic()-start)

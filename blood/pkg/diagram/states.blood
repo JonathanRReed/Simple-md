@@ -185,7 +185,40 @@ fn states(mut d: Drawing,mut a: Source) -> Graph {
         }
     }
     if !f.stack.is_empty() { problem(mut d,rows[rows.len()-1].at.line,"expected }") }
+    let rich = for prop in d.items {
+        if prop.role=="config" && prop.text.replace(" ","")=="markdownAlwaysOn:true" { break true }
+    } else { false }
+    if rich {
+        for node in mut f.graph.nodes {
+            let text = state_text(node.label)
+            node.label = move text
+        }
+        for edge in mut f.graph.edges {
+            if edge.label is .Some(v) { edge.label = .Some(state_text(v)) }
+        }
+    }
     resolve(mut f)
     a.rows = move rows
     move f.graph
+}
+
+// Keep literal content inside code spans. Only matched emphasis markers
+// outside a span can disappear.
+priv fn state_text(s: str) -> str {
+    let chunks = s.split("`")
+    let out = ""
+    for i in 0..chunks.len() {
+        if i>0 { out.push("`") }
+        let part = chunks[i].clone()
+        if i%2==0 {
+            for marker in ["**","__","*"] {
+                let words = part.split(marker)
+                if words.len()==3 && !words[1].is_empty() && !words[1].starts_with(" ") && !words[1].ends_with(" ") {
+                    part = std.text.join(words,"")
+                }
+            }
+        }
+        out.push(part)
+    }
+    out
 }

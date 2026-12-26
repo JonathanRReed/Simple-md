@@ -3,6 +3,7 @@ Package {
     entry: "app.main"
     caps: [.Env, .Fs, .Clock, .Stdio, .Process, .Scheduler]
     deps: [
+        Dep { name: "paint", source: .Path { path: "../pkg/paint" } }
         Dep { name: "diagram", source: .Path { path: "../pkg/diagram" } }
         Dep { name: "mermaid", source: .Blood }
         Dep { name: "color", source: .Blood }

@@ -49,6 +49,9 @@ class Picture:
         self.nodes = {}
         self.labels = []
         self.frames = {}
+        self.groups = {}
+        self.names = {}
+        self.tips = []
         self.edges = defaultdict(list)
         self.faults = Counter()
 
@@ -65,18 +68,61 @@ class Picture:
         else:
             parts.append(points)
 
+    def membership(self, model):
+        # Use the independent parser's declarations, never layout ranks or ports.
+        if model.get('type') != 'flowchart':
+            return
+        members = {g['id']:set(g['nodes']) for g in model['subgraphs']}
+        titles = {g['id']:g.get('title','') for g in model['subgraphs']}
+        for key,children in members.items():
+            frame = self.groups.get(key)
+            if frame is None:
+                frame = next((r for name,r in self.groups.items() if name.strip('`')==titles[key]),None)
+            if frame is None:
+                self.faults['missing frame'] += 1
+                continue
+            expected = children.copy()
+            pending = list(children)
+            while pending:
+                more = members.get(pending.pop(),set()) - expected
+                expected.update(more)
+                pending.extend(more)
+            actual = {self.names[i] for i,node in self.nodes.items()
+                      if i in self.names and frame.buffer(.5).covers(node)}
+            if actual != expected.intersection(model['nodes'].keys() - members.keys()):
+                self.faults['wrong members'] += 1
+
     def inspect(self):
         nodes = list(self.nodes.values())
+        for frame in self.groups.values():
+            self.check_bounds(frame)
+            for node in nodes:
+                if frame.intersects(node) and not frame.buffer(.5).covers(node):
+                    self.faults['split member'] += 1
+        for a,b in pairs(list(self.groups.values())):
+            if a.overlaps(b) and a.intersection(b).area > .5:
+                self.faults['crossed frames'] += 1
         for shape in nodes:
             self.check_bounds(shape)
         for a,b in pairs(nodes):
             if a.intersection(b).area > .5:
                 self.faults['node overlap'] += 1
         labels = [shape for shape,owner in self.labels]
+        for tip in self.tips:
+            self.check_bounds(tip)
+            if any(label.contains(tip) for label in labels):
+                self.faults['covered tip'] += 1
+        for a,b in pairs([tip.buffer(1) for tip in self.tips]):
+            if a.intersection(b).area > .01:
+                self.faults['stacked tips'] += 1
         for a,b in pairs(labels):
             if a.intersection(b).area > 1:
                 self.faults['label overlap'] += 1
+        node_tree = STRtree(nodes)
         for shape,owner in self.labels:
+            for j in node_tree.query(shape, predicate='intersects'):
+                if self.nodes.get(owner) is not nodes[j] and shape.intersection(nodes[j]).area > 1:
+                    self.faults['foreign label'] += 1
             self.check_bounds(shape)
             frame = self.frames.get(owner,self.nodes.get(owner))
             if frame is not None and not frame.buffer(.5).covers(shape):
@@ -98,7 +144,20 @@ class Picture:
                 elif key != self.labels[j-len(nodes)][1]:
                     self.faults['edge through text'] += 1
         for a,b in pairs(lines):
-            if a.intersection(b).length > 4 or a.intersection(b.buffer(.5)).length > 12:
+            shared = a.intersection(b).length
+            if shared <= 4 and a.intersection(b.buffer(.5)).length <= 12:
+                continue
+            # A common trunk is allowed only at a shared start or end,
+            # with the two strokes travelling in the same direction.
+            trunk = 0
+            for i in (0,-1):
+                u,v = a.geoms[i].coords,b.geoms[i].coords
+                if u[i] != v[i]:
+                    continue
+                j = 1 if i==0 else -2
+                if sum((u[j][k]-u[i][k])*(v[j][k]-v[i][k]) for k in (0,1))>0:
+                    trunk += LineString([u[i],u[j]]).intersection(LineString([v[i],v[j]])).length
+            if trunk==0 or shared>trunk+.5:
                 self.faults['shared path'] += 1
         return self.faults
 
@@ -145,7 +204,7 @@ def sequence(pic, n):
     # A frame heading has no message or note. Check its actual backing and
     # vertical rules, which are absent from the edge groups.
     for x,y,w,h,g in n['boxes']:
-        if 1000<=g<3000 and g not in events:
+        if 1000<=g<3000 and g not in events and y>10:
             label = rect(x+1,y+1,max(0,w-2),h-2)
             if any(label.intersects(line) for line in rules) or not any(
                     r.covers(label) for r in pic.nodes.values()):
@@ -177,11 +236,15 @@ def sequence(pic, n):
                 pic.faults['activation endpoint'] += 1
 
 
-def native(n):
+def native_picture(n, model=None):
     pic = Picture(rect(0,0,*n['size']))
     for i,(r,shape) in enumerate(zip(n['nodes'],n['shapes'])):
         pic.nodes[i] = outline(r,shape.split('.')[-1])
     targets = list(pic.nodes.values()) + [rect(*r) for r in n['groups']]
+    pic.groups = dict(zip(n['clusters'], (rect(*r) for r in n['groups'])))
+    pic.names = dict(enumerate(i['id'] for i in n['items'] if i['role']=='node'))
+    pic.membership(model or {})
+    pic.tips = [Point(x,y) for x,y,i in n['heads']]
     for x,y,i in n['heads']:
         if [x,y] not in n['tips'] or targets[int(i)].boundary.distance(Point(x,y)) > .5:
             pic.faults['detached head'] += 1
@@ -194,6 +257,8 @@ def native(n):
         actors = [x+w/2 for x,y,w,h,key in n['boxes'] if key < 1000]
         for x,y in n['tips']:
             if not any(abs(x-a)<.5 for a in actors) and not any(
+                    not g and not k and y==t==v and x in (l,u) and abs(u-l)==22
+                    for g,k,l,t,_,_,u,v,_ in n['strokes']) and not any(
                     w==10 and y>=t-.5 and y<=t+h+.5 and min(abs(x-l),abs(x-l-w))<.5
                     for l,t,w,h in n['rects']) and not any(
                     r.boundary.distance(Point(x,y))<=.5 for r in pic.nodes.values()):
@@ -242,9 +307,14 @@ def native(n):
     for group in small:
         if not any(kink(part) for part in pic.edges[group]):
             pic.faults['kink'] += 1
-    return pic.inspect()
+    return pic
+
+def native(n, model=None):
+    return native_picture(n, model).inspect()
 
 
-def pele(svg):
+def pele(svg, model=None):
     from svg_geometry import read
-    return read(svg).inspect()
+    pic = read(svg)
+    pic.membership(model or {})
+    return pic.inspect()

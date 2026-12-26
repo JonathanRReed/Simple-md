@@ -1,0 +1,132 @@
+namespace diagram
+
+test "diagram.route reserves foreign boxes and separates coincident lines" {
+    let p = Paper { width:180.0,height:90.0,horizontal:true,strips:Vec.filled(3,[]),paths:Vec.filled(3,[]) }
+    let r = mermaid.Rect.new(40.0,24.0,50.0,32.0)
+    assert(reserve(mut p,r))
+    let line = mermaid.Stroke { p0:mermaid.Pt.new(10.0,40.0),p1:mermaid.Pt.new(140.0,40.0),kind:.Line,group:1,color:mermaid.Style.light().line }
+    assert(!lane_free(mut p,line,1,2))
+    assert(detour(mut p,line))
+    assert(p.lines.len()==3)
+    for s in p.lines { assert(!hits(s.p0,s.p1,middle(s.p0,s.p1),r,10)) }
+    let second = p.lines[1]
+    second.group = 2
+    assert(!lane_free(mut p,second,1,2))
+    assert(!reserve(mut p,mermaid.Rect.new(38.0,22.0,30.0,19.0)))
+}
+
+test "diagram.same size edit leaves ranks and routes alone" {
+    for dir in ["LR","RL","TB","BT"] {
+        let prefix = "flowchart $dir\nA --> B --> C\nB --> D\nX --> Y\nD"
+        let a = example("${prefix}[Send]")
+        let b = example("${prefix}[Read]")
+        let c = example("${prefix}[Send]")
+        assert(a.error.is_empty() && b.error.is_empty() && c.error.is_empty())
+        for i in 0..a.scene.nodes.len() {
+            assert(a.scene.nodes[i].rect==b.scene.nodes[i].rect)
+        }
+        for i in 0..a.scene.edges.len() {
+            assert(a.scene.edges[i].waypoints==b.scene.edges[i].waypoints)
+            assert(a.scene.edges[i].waypoints==c.scene.edges[i].waypoints)
+        }
+    }
+}
+
+// Page background, ink and node fill in palettes.blood order.
+test "diagram.document colors on eight page themes" {
+    let palettes: Vec<(u32,u32,u32)> = [
+        (0xf9f6f0ff,0x1d1b18ff,0xf2ede4ff),
+        (0x181614ff,0xede7dcff,0x201d1aff),
+        (0xffffffff,0x1f2328ff,0xf6f8faff),
+        (0x0d1117ff,0xf0f6fcff,0x151b23ff),
+        (0xfdf6e3ff,0x3f535bff,0xeee8d5ff),
+        (0x002b36ff,0xb6c5c5ff,0x073642ff),
+        (0xffffffff,0x000000ff,0xf2f2f2ff),
+        (0x000000ff,0xffffffff,0x101010ff),
+    ]
+    for (back,text,fill) in palettes {
+        let st = mermaid.Style.light()
+        st.surface = color.from_rgba_u32(back)
+        st.text = color.from_rgba_u32(text)
+        st.node_fill = color.from_rgba_u32(fill)
+        let src = "graph TD\nA --> B --> C --> D\nstyle B fill:#777,color:#777\nstyle C fill:#fff,color:#fff\nstyle D fill:#0002,color:#fff1"
+        let d = render(src,st,mermaid.HeadlessMeasure {})
+        assert(d.error.is_empty() && d.scene.labels.len()==4)
+        for l in d.scene.labels {
+            let bg = d.scene.nodes[l.group.to_u64()].style.fill ?? st.node_fill
+            let f = luminance(l.color)+0.05
+            let b = luminance(bg)+0.05
+            assert(l.color.a==1.0 && bg.a==1.0 && (f>=4.5*b || b>=4.5*f))
+        }
+    }
+}
+
+test "diagram.dense arrivals and repeated loops use different ports" {
+    let d = example("flowchart TD\nA & B & C & D & E & F --> Gather[Gather inputs]")
+    assert(d.error.is_empty() && d.scene.edges.len()==6)
+    let seen: Vec<f32> = []
+    for e in d.scene.edges {
+        let x = e.waypoints[e.waypoints.len()-1].x
+        for prior in seen { assert(std.f32.abs(prior-x)>4.0) }
+        seen.push(x)
+    }
+    let loops = example("stateDiagram-v2\nIdle --> Idle : poll\nIdle --> Idle : tick")
+    assert(loops.error.is_empty() && loops.scene.edges.len()==2)
+    let a = loops.scene.edges[0].waypoints
+    let b = loops.scene.edges[1].waypoints
+    assert(a[0]!=b[0] && a[a.len()-1]!=b[b.len()-1])
+}
+
+test "diagram.refuse when separate arrow tips cannot fit" {
+    let src = "flowchart LR"
+    for _ in 0u64..24 { src.push("\nA --> B") }
+    let d = example(src)
+    assert(!d.error.is_empty() && d.scene.strokes.is_empty() && d.labels.is_empty())
+}
+
+test "diagram.loops leave the main line straight and captions outside the return" {
+    let d = example("stateDiagram-v2\n[*] --> Idle\nIdle --> Idle: poll\nIdle --> Idle: tick\nIdle --> Busy\nBusy --> [*]")
+    assert(d.error.is_empty())
+    let idle = d.scene.nodes[1].rect
+    for node in d.scene.nodes { assert(std.f32.abs(node.rect.center().x-idle.center().x)<0.01) }
+    let inner = d.scene.edges[1]
+    let outer = d.scene.edges[2]
+    let a = inner.label_rect ?? mermaid.Rect {}
+    let b = outer.label_rect ?? mermaid.Rect {}
+    assert(a.x==b.x && a.bottom()<=b.y+0.01)
+    assert(inner.waypoints[2].x<outer.waypoints[2].x && outer.waypoints[2].x<a.x)
+}
+
+test "diagram.git keeps color through merge and marks the destination" {
+    let d = example("gitGraph\ncommit id: \"root\"\nbranch fix\ncommit\ncheckout main\nbranch docs\ncommit\ncheckout main\nmerge fix\nmerge docs")
+    assert(d.error.is_empty() && d.scene.edges.len()==6)
+    let colors: Vec<color.Rgba> = []
+    for s in d.scene.strokes { if s.group>=2000 { colors.push(s.color) } }
+    assert(colors[0]==colors[9] && colors[0]!=colors[4])
+    assert(d.scene.fills.len()==12)
+}
+
+test "diagram.single caption can sit above a continuous horizontal line" {
+    let d = example("graph LR\nA -->|read| B")
+    let r = d.scene.edges[0].label_rect ?? mermaid.Rect {}
+    assert(d.error.is_empty() && r.bottom()<d.scene.nodes[0].rect.center().y)
+    let lines: u64 = 0
+    for stroke in d.scene.strokes { if stroke.group==2 { lines+=1 } }
+    assert(lines==1)
+}
+
+test "diagram.pack loose nodes unless direction was specified" {
+    let src = "flowchart\nA[January]\nB[February]\nC[March]\nD[April]\nE[May]\nF[June]\nG[July]\nH[August]\nI[September]"
+    let loose = example(src)
+    let fixed = example(src.replace("flowchart","flowchart LR"))
+    assert(loose.error.is_empty() && loose.scene.width<=700.0 && loose.scene.nodes.len()==9)
+    assert(fixed.error.is_empty() && fixed.scene.dir==.Right)
+}
+
+test "diagram.cherry picks use a separate dotted route" {
+    let d = example("gitGraph\ncommit id: \"base\"\nbranch change\ncommit id: \"fix\"\ncheckout main\ncommit\ncherry-pick id: \"fix\"")
+    assert(d.error.is_empty() && d.scene.edges[3].line==.Dotted)
+    for stroke in d.scene.strokes {
+        if stroke.group==2003 { assert(stroke.dash_period>0.0) }
+    }
+}

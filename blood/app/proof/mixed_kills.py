@@ -13,6 +13,8 @@ import time
 assert os.environ.get("MAC_SLOT_HELD")
 exe = Path(sys.argv[1])
 count = int(sys.argv[2])
+offset = int(sys.argv[3]) if len(sys.argv)>3 else 0
+print("seed offset", offset, flush=True)
 start = time.monotonic()
 
 
@@ -71,7 +73,7 @@ def attempt(i):
 print("load",os.getloadavg(),flush=True)
 total = 0
 with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-    for n,acks in enumerate(pool.map(attempt,range(count)),1):
+    for n,acks in enumerate(pool.map(attempt,range(offset,offset+count)),1):
         total += acks
         if n%100 == 0:
             print(n,total,flush=True)
