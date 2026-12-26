@@ -1,6 +1,40 @@
 # Drawing the page on the processor
 
-Metal remains the default. Only the instrumented app has the switch.
+Metal is the default. Set `SIMPLEMD_BLOOD_DRAW=cpu` before starting the
+ordinary app to try the CPU path. The switch applies to all its windows.
+Both paths use the same document commands and CoreText glyphs.
+
+## Incremental drawing
+
+The renderer keeps the commands that produced each buffer. It estimates
+vertical movement by matching glyphs in the same column, then checks the
+commands in order. It marks cells in a 64 by 64 grid for unmatched old
+and new ink. The same comparison covers the exposed strip, fixed bars,
+scrollbar, selection, caret and sticky headings. It combines adjacent
+cells into disjoint rectangles. Above half the page it draws everything.
+A matching frame needs no new buffer, draw or presentation.
+
+Each window layer owns up to three IOSurfaces. A buffer can wrap at
+any row. Two layers display the parts of the same buffer above and below
+that row. The alternate measurement moves rows in memory. Offscreen
+exports always keep the rows contiguous. A hidden tab gives up its
+buffers when the shell retires the layer. A new scale or a reused
+atlas invalidates the old commands. Releasing an image frees its slot
+and compacts the image bytes. The glyph shelves, overflow area and symbol
+cache have fixed limits. Blood paints fewer than 1.5 million changed
+pixels on one thread. Larger jobs split the rows between workers.
+
+The Mac adapter has 299 lines in pkg/ui/mac/paint.inc, 64 in
+paint_cache.inc and 147 in damage.h. The test parent alone links
+IOReport. Its GPU Energy channel counts the whole Mac. The parent
+also samples WindowServer CPU time with ps because proc_pid_rusage on
+WindowServer returned EPERM. Neither reading identifies this app's share.
+The process energy counter and Metal command buffer times stay separate.
+
+## First experiment at ebeb245
+
+The following measurements describe the earlier disposable build.
+
 The shared part is paint.draw. It accepts a list in device pixels, a
 read-only bank of masks and pictures, and rows of BGRA memory. It splits
 the rows among Blood tasks. Opaque spans use eight-lane SIMD stores.
@@ -8,11 +42,10 @@ For text it blends in linear light with the same polarity adjustment
 as the shader. A straight stroke uses the midpoint as its control point.
 
 The experiment reuses the Mac shaper and rasterizes glyphs and symbols
-once per cache entry. app/native/paint.inc has 239 lines, including
+once per cache entry. The former app/native/paint.inc had 239 lines, including
 the frame timer and comparison code. app/proof/paint.py patches only
 the disposable measurement copy. Its adapter handles one document
-window at one scale for a short run. The ordinary app has no dependency
-on paint. Keep the code for headless tests. Do not enable it for editing.
+window at one scale for a short run. The ordinary app at that revision had no dependency on paint.
 
 ## Without a window
 
