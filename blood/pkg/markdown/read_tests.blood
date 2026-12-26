@@ -64,3 +64,36 @@ test "nodes around a place, and what a reader sees" {
     assert t.shown_text(source, 0, source.len()) == "a\nb c\nx\ty\t\n1\t2\t\n& 🚀 z\n"
     t.close()
 }
+
+test "the example of the README" {
+    let doc = text.Document.open(std.bytes.of_str("# Hi\n\nSome *words*.\n"), text.Options {})?
+    let options = Options.github()
+    // The first screen, at once.
+    let first = glimpse(doc.text(), options, 0, 8000)
+    assert first.sure == doc.text().len()
+    first.close()
+    // The whole document on all cores, from a snapshot.
+    let shot = doc.snapshot()
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let source = doc.text().bytes(0, doc.text().len())
+    let tree = parse(source, options)
+    provide { std.tasks.PoolTasks } {
+        match parse_all(shot, options, stop) {
+            .Some(all) => std.mem.replace(mut tree, move all).close(),
+            .None => {}
+        }
+    }
+    shot.close()
+    // Somebody types.
+    let typed = text.Change { from: 6, to: 6, text: "x" }
+    match try doc.edit([typed], [], text.Context { kind: .Typing, at_ms: 0 }) {
+        .Ok(delta) => {
+            let (next, changes) = tree.edited(doc.text(), delta)
+            std.mem.replace(mut tree, move next).close()
+            assert changes.parts.len() == 1 && changes.parts[0].block == 1 && changes.parts[0].blocks == 1
+        }
+        .Err(_) => {}
+    }
+    tree.close()
+    doc.close()
+}

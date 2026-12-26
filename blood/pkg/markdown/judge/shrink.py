@@ -45,6 +45,7 @@ KNOWN = {
     "the title is empty": rb"""(""|''|\(\))""",
     "title without the end of its line": rb"\]: *\S+ *\n *[\"'(]",
     "vertical tab or form feed before [x]": rb"[\x0b\x0c] ?\[[ xX]\]",
+    "vertical tab or form feed before - [x]": rb"[\x0b\x0c](?:[-+*]|\d+[.)]) ?\[[ xX]\]",
     "vertical tab or form feed beside :-": rb"[\x0b\x0c]:-|-:[\x0b\x0c]",
     "U+FFFE and U+FFFF": rb"&#(?i:xfff[ef]|6553[45]);",
     "declaration after an open comment": rb"<!--(?s:.*)<![A-Za-z\[]",

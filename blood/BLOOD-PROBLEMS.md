@@ -81,3 +81,42 @@ on 16 lanes stay function calls that pass vectors through memory. Counting line
 breaks and characters in 5 MB took 1.4 ms with them and 0.24 ms without. Use
 `std.simd.u8x16.select`, `splat` and the operators, which are intrinsics.
 `pkg/text/scan.blood` does that.
+
+## A linear value can't be borrowed into a `fork`
+
+```blood
+linear struct Snapshot { rev: u64 }
+
+fn both(s: Snapshot) needs { std.tasks.Tasks } {
+    scope { let a = fork { s.rev }; let _ = std.tasks.Task.join_ok(move a) }
+}
+```
+
+`check` refuses this with `worker_violation`, although the scope ends before
+`s` does, and moving a `share()` of it in is refused too. The way through is a
+`std.sync.Channel`, which may be borrowed: put one share per job in, close it
+and let every worker take jobs out until it is empty.
+`pkg/markdown/parallel.blood` does that, and gets work stealing with it.
+
+## A small workspace beside a large one
+
+`blood test` loads the whole workspace even to run one test. A smaller
+`workspace.blood` in a package folder doesn't help when the package has a
+`.Path` dependency beside it: a member must be inside the folder of the
+workspace, and a symbolic link to it is refused ("a package path is a real
+directory inside the checkout"). `pkg/markdown/alone` mirrors the two packages
+into a folder of their own with `rsync` and runs the compiler there.
+
+## Seeded tests don't show what was compared
+
+In `test "x" (seed: u64) { assert f(seed) == "" }` a failure under `--release
+--engine native` names the seed and the line, not the two sides, when one of
+them is a call. Return a text that says what is wrong and print it with
+`std.sys.Stdio.eprintln` before the `assert`.
+
+## Private associated functions in other files of a package
+
+Files of one package share their `priv` functions, except for
+`priv fn Type.name(...)`: `x.name()` from another file gives `dot_call: no method`,
+and `Type.name(x)` gives `trait_impl`.
+Write `priv fn name(t: Type, ...)` instead.
