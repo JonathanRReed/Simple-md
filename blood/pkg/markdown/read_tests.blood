@@ -97,3 +97,19 @@ test "the example of the README" {
     tree.close()
     doc.close()
 }
+
+test "local open nodes match the complete segment walk across page and container boundaries" {
+    let raw = ""
+    for i in 0u64..1600 {
+        raw.push("## Title $i\n\nAn [address](a) and **bold** in a sentence.\n\n")
+        if i % 35 == 0 { raw.push("> - a\n> - b\n>\n>   end\n\n```\ncode\n```\n\n") }
+    }
+    let t = parse(raw, Options.github())
+    defer t.close()
+    let at = 0u64
+    while at <= raw.len() {
+        assert t.open_at(at) == open_across_segments(t, at)
+        at += 13
+    }
+    assert t.open_at(raw.len()+1) == open_across_segments(t,raw.len()+1)
+}

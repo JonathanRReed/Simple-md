@@ -69,6 +69,32 @@ pub fn Tree.nodes_around(t: Tree, at: u64) -> Vec<Token> {
 /// The nodes that are open right before `at`, the outermost first, without a search for where they
 /// end: `to` says nothing here. Reads only what lies before `at`, so it is quick in a long list.
 pub fn Tree.open_at(t: Tree, at: u64) -> Vec<Token> {
+    // The common case starts with no inherited containers. Borrow just the
+    // segment containing the point. Lists may need later looseness evidence.
+    let local = false
+    let seen = false
+    let stack: Vec<Token> = []
+    each_segment_in(t, at, at) { s, start =>
+        if seen { return }
+        seen = true
+        if !s.start.frames.is_empty() || open_block_of(s.start) != 0 { return }
+        let here = start
+        for tok in s.tape {
+            if here >= at { break }
+            let kind = kind_of(tok)
+            if kind == LIST { return }
+            if is_open(kind) {
+                stack.push(Token { kind, value: value_of(tok), from: here, to: OPEN_END })
+            } else if is_end(kind) { stack.truncate(stack.len() - 1) }
+            here += bytes_of(tok)
+        }
+        local = true
+    }
+    if local { return stack }
+    open_across_segments(t, at)
+}
+
+priv fn open_across_segments(t: Tree, at: u64) -> Vec<Token> {
     let all = share_segments(t)
     let list: [Shared<Segment>] = all.view_linear()
     let i: u64 = 0
