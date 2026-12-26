@@ -115,14 +115,16 @@ fn clear_of_edges(s: mermaid.Scene,r: mermaid.Rect) -> bool {
         let b = line.p1
         if std.num.max(a.x,b.x)<r.x-3.0 || std.num.min(a.x,b.x)>r.right()+3.0 { continue }
         if std.num.max(a.y,b.y)<r.y-3.0 || std.num.min(a.y,b.y)>r.bottom()+3.0 { continue }
-        return false
+        let ctrl = if line.kind==.Line { middle(a,b) } else { line.ctrl }
+        if hits(a,b,ctrl,mermaid.Rect.new(r.x-3.0,r.y-3.0,r.w+6.0,r.h+6.0),10) { return false }
     }
     true
 }
 
 fn free_label(d: Drawing,x: f32,y: f32,w: f32,h: f32) -> mermaid.Pt {
     for (dx,dy) in [(0.0f32,0.0f32),(0.0,-1.0),(0.0,1.0),(1.0,0.0),(-1.0,0.0),(0.0,-2.0),(0.0,2.0),
-                    (-2.0,0.0),(2.0,0.0),(-3.0,0.0),(3.0,0.0),(-4.0,0.0),(4.0,0.0)] {
+                    (-2.0,0.0),(2.0,0.0),(-3.0,0.0),(3.0,0.0),(-4.0,0.0),(4.0,0.0),
+                    (-1.0,1.0),(1.0,1.0),(-1.0,-1.0),(1.0,-1.0),(-2.0,1.0),(2.0,1.0),(-2.0,-1.0),(2.0,-1.0)] {
         if std.f32.abs(dx)>1.0 && d.kind!="classDiagram" { break }
         let cx = std.num.max(w/2.0+6.0,x+dx*(w+4.0))
         let top = std.num.max(2.0,y+dy*(h+2.0))
@@ -133,7 +135,7 @@ fn free_label(d: Drawing,x: f32,y: f32,w: f32,h: f32) -> mermaid.Pt {
         let ok = for l in d.scene.labels {
             if mermaid.Rect.new(l.x,l.y,l.w,l.h).overlaps(r,0.0) { break false }
         } else { true }
-        if ok && (d.kind!="classDiagram" || clear_of_edges(d.scene,r)) { return mermaid.Pt.new(cx,top) }
+        if ok && (d.kind!="classDiagram" || clear_of_edges(d.scene,mermaid.Rect.new(cx-w/2.0,top,w,h))) { return mermaid.Pt.new(cx,top) }
     }
     mermaid.Pt.new(x,y)
 }

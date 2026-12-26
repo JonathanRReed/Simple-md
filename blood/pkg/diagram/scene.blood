@@ -123,7 +123,10 @@ fn draw_shape(mut d: Drawing,n: mermaid.FlowNode,r: mermaid.Rect,st: mermaid.Sty
                 for x in [r.x+8.0,r.right()-8.0] { rule(mut d,x,r.y,x,r.bottom(),border,false) }
             }
             if n.shape==.Cylinder {
-                d.scene.strokes.push(mermaid.Stroke { kind:.QuadBezier,p0:mermaid.Pt.new(r.x,r.y+8.0),ctrl:mermaid.Pt.new(r.center().x,r.y+20.0),p1:mermaid.Pt.new(r.right(),r.y+8.0),color:border })
+                let y = r.y+8.0
+                for dy in [-14.0f32,14.0] {
+                    d.scene.strokes.push(mermaid.Stroke { kind:.QuadBezier,p0:mermaid.Pt.new(r.x,y),ctrl:mermaid.Pt.new(r.center().x,y+dy),p1:mermaid.Pt.new(r.right(),y),color:border })
+                }
             }
         }
         _ => polygon(mut d,r,n.shape,c,border)
@@ -143,6 +146,8 @@ fn build_scene<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,st: mermaid.
         let t = measure(node.label,m,st.font_pt,if er { 3000.0 } else if g.table || g.state { 320.0 } else if g.icons.is_empty() { 232.0 } else { 176.0 })
         if d.kind=="requirementDiagram" && node.label.contains("\n") { t = property_text(node.label,m,st.font_pt) }
         let r = dimensions(node,t,st)
+        if d.kind=="requirementDiagram" { r.w = std.num.max(r.w,t.w+28.0)
+            r.h = std.num.max(r.h,t.h+20.0) }
         if g.icons.lookup(node.key) is .Some(icon) {
             if icon=="junction" { r = mermaid.Rect.new(0.0,0.0,10.0,10.0) }
             else { r.h+=26.0 }
@@ -207,7 +212,7 @@ fn build_scene<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,st: mermaid.
             area.x+=12.0
             area.w = t.w
             if g.icons.lookup(sub.key) is .Some(icon) {
-                symbol(mut d,icon,area.x+10.0,area.y+t.pitch/2.0,st.line)
+                symbol(mut d,icon,area.x+10.0,area.y+t.pitch/2.0,st.text)
                 area.x+=28.0
             }
         }
@@ -250,7 +255,7 @@ fn build_scene<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,st: mermaid.
             let body = r
             if !icon.is_empty() && icon!="junction" {
                 let extra: f32 = if node.shape==.Cylinder { 10.0 } else { 0.0 }
-                symbol(mut d,icon,r.center().x,r.y+19.0+extra,st.line)
+                symbol(mut d,icon,r.center().x,r.y+19.0+extra,st.text)
                 body.y+=26.0+extra
                 body.h-=26.0+extra
             }

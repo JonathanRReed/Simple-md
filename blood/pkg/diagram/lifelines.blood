@@ -137,7 +137,8 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
         if e.kind=="create" { next_created = .Some(e.src) }
         let reserve = if e.kind=="message" && next_created is .Some(id) && id==e.dst { widths[id]/2.0 } else { 0.0 }
         if e.kind=="message" { next_created = .None }
-        let w = seq_width(e.text,m,size)+30.0+reserve
+        let inset = if e.number.is_empty() { 30.0 } else { std.num.max(40.0,seq_width(e.number,m,size)+12.0) }
+        let w = seq_width(e.text,m,size)+inset+reserve
         if e.kind=="box" { band = 38.0 }
         else if e.kind=="note" || e.kind=="message" {
             if e.src==e.dst {
