@@ -460,3 +460,110 @@ only the seeds in disposable copies of the two proof drivers.
 
 One run of `tools/proofs "$bin" start` passed at load 8.74, 11.86,
 15.86 after 1,600 seconds in the queue.
+
+## Static imports and copy
+
+The previous round missed 33 first screens. The Nextra and Ionic
+misses were generated examples, demos and API panels. Starlight lost
+one icon and a live preview. Fumadocs lost generated categories and
+setup examples, a screenshot and type information. Two LangSmith
+pages needed imports and two needed pictures. Static files can supply
+some of that material. A build step, server response or running demo
+remains unavailable.
+
+The worker sends the page before it reads local Markdown imports. It
+uses the same directory walk as the link checker. It accepts relative
+default imports below the document's directory, up to four levels and
+24 read attempts. The limit is 128 KiB per file and 512 KiB for input
+and expanded text together. A preview maps to the host tag. Relative
+links in a child, project aliases, parent paths, computed values and
+live refresh of an imported file remain open. The reader never writes
+an imported document. [Local proof](local_imports.py) checks HTML,
+PDF text, original bytes, images, recursion, size and path boundaries.
+
+The [manifest](mdx-static.tsv) at 4dc5aa4 pins eight files per repository
+across ten new documentation projects. I ordered candidates of 450 to
+5,000 bytes by the SHA-256 of the path, kept one version per path and
+used three development files per project. The 80 file hashes differed.
+Several projects use the same site framework. I did not establish
+eight distinct underlying frameworks.
+
+I reviewed the first 760 by 1,120 points in both themes for rows 0 to 7,
+8 to 10, 16 to 24, 25 to 32, 33, 34, 40 to 42, 48 to 56, 57, 58, 64 to
+66 and 72 to 74. I compared the source with HTML across the full files.
+[The checker](proof/static.py) flags missing words in order, missing
+code, pictures, expressions and custom components. I inspected flags
+for comments, numbered lists, directives and supported tags. I counted
+a file only if I could account for the author's content. I excluded
+missing fence filenames even when all code was present. I did not count
+unresolved imports, remote pictures or live demos as successes.
+
+At 7eba25c, one pass at starting load 10.84, 16.01, 19.58 counted
+6 of 30 development and 15 of 50 held pages. The 21 counted rows were
+0, 1, 3, 4, 6, 7, 14, 18, 19, 22, 28, 39, 41, 46, 49, 51, 52, 53,
+54, 56 and 63. This is a conservative content review. The earlier
+47 of 80 used different files and a first-screen rule. The held files
+ran once. The filename repair at e00369d came afterward.
+
+Run these in mac-slot from blood with a fresh build/corpus directory.
+
+```sh
+python3 -B pkg/page/proof/static.py dev --fetch --render "$bin"
+python3 -B pkg/page/proof/static.py held --fetch --render "$bin"
+python3 -B pkg/page/local_imports.py "$bin"
+```
+
+### README comparison
+
+I compared the article markup returned by GitHub's README API with
+the exported articles for [60 Markdown blobs](readmes.tsv). The source
+and reference were collected together. The [comparison](proof/readmes.py)
+needs gh, Python and lxml. It skips a changed blob. I did one pass on
+8ddc068 at load 12.78, 15.81, 14.69 and one on 7eba25c at load 10.84,
+16.01, 19.58. These are counts of files with different tag counts,
+not visual scores. GitHub adds heading links and rewrites image URLs.
+
+| Element | Before | After |
+| --- | ---: | ---: |
+| Links | 60 | 60 |
+| Images | 57 | 57 |
+| List containers | 53 | 22 |
+| Alignment | 23 | 11 |
+| Explicit breaks | 14 | 14 |
+| Strong emphasis | 14 | 18 |
+| Quotes | 11 | 7 |
+| Tables | 1 | 0 |
+
+The exporter preserves links around offline badges, gives missing
+pictures a labelled fallback, groups adjacent bullet items, carries
+alignment into headings and cells, and keeps line breaks. Missing images
+still use text. Raw counts for links, images and breaks did not improve.
+Quote and callout markup retains more labels. Expanded details put
+more emphasis and tables into the exported article. I did not compare
+browser screenshots or verify each external destination.
+
+### Clipboard
+
+Normal reader Copy includes Markdown, HTML and RTF. A word selected
+within a styled run keeps its literal text. Ordinary Copy of raw HTML
+uses reader text to exclude hidden source. Copy as Markdown includes
+the source. Copy as HTML writes the article as text. The old app has
+separate source and formatted commands in renderer/pane.ts. Its
+formatted command uses visible text for the plain flavor.
+
+The native converter in app/native/rich.inc has 103 lines. It accepts
+the app's escaped article and disables external entities. The
+[private pasteboard proof](proof/rich.m) checks all three flavors,
+reads RTF with NSAttributedString and draws to a bitmap. I compared
+that picture with one from textutil's HTML conversion. RTF kept the
+colored code, bullets, link and callout. The HTML conversion lost the
+bullet marks. RTF uses tab stops for table cells. Formulas use their
+source. Partial Markdown selections can lose surrounding references.
+I did not open Mail, Pages, Notes, Word or Google Docs, or listen to
+VoiceOver.
+
+| Example | Light | Dark |
+| --- | --- | --- |
+| Heading values | [Light](examples/static-a-light.jpg) | [Dark](examples/static-a-dark.jpg) |
+| Code and fields | [Light](examples/static-d-light.jpg) | [Dark](examples/static-d-dark.jpg) |
+| Nested controls | [Light](examples/static-nested-light.jpg) | [Dark](examples/static-nested-dark.jpg) |
