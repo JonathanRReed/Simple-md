@@ -161,6 +161,13 @@ started at load 8.58, 7.27, 6.23 for MDX and 10.26, 8.42, 6.76 for Markdown.
 At load 21.18, 13.17, 10.14, one pass of `tools/proofs "$bin"` passed
 all 26 checks. `tools/proofs "$bin" open_policy.py` also passed.
 
+I ran the unchanged editor proofs once each on the same source.
+At load 13.91, 13.94, 11.03, `python3 -B app/proof/editor_measure.py
+mixed 50000` verified all 50,000 steps on each of seeds 17, 51, 227
+and 1229. At load 16.87, 13.75, 11.65, `python3 -B app/proof/editor_measure.py
+kills 1000` verified 18,331 acknowledgements across 1,000 interruptions.
+Those proofs exercise the shared editor and journal on Markdown files.
+
 During development the compiler rejected string slicing, a borrowed
 number and a test missing a shaper. One test checked only the first
 block before layout settled. A stronger comparison caught extra breaks
