@@ -1,0 +1,212 @@
+/// The page with a shaper whose letters are all alike: scrolling, edits, and that nothing is left behind.
+namespace page
+
+@derive(Copy)
+struct Dice { x: u64 }
+
+fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+    d.x = (d.x.wrapping_mul(6364136223846793005)).wrapping_add(1442695040888963407)
+    (d.x >> 33) % n
+}
+
+priv const BLOCKS: [str; 26] = [
+    "A plain paragraph with a few words in it, long enough that it takes more than one line on the page.\n\n"
+    "# A heading\n\n", "### Smaller *one*\n\n", "Short.\n\n", "- one\n- two\n  - deeper\n  - `code`\n- three\n\n"
+    "1. first\n2. second\n\n   more of it\n3. third\n\n", "> A quote\n> that goes on\n>\n> - with a list\n\n"
+    "> [!NOTE]\n> Mind the *gap*.\n\n", "```rust\nfn main() {\n    let x = 1;\n}\n```\n\n", "| a | b |\n|---|:-:|\n| 1 | two words |\n| `x` | **y** |\n\n"
+    "---\n\n", "- [ ] open\n- [x] done\n\n", "<details>\n<summary>More</summary>\n\nHidden words.\n\n</details>\n\n"
+    "Text with a note[^a] and [a link](http://x.org) and <kbd>Cmd</kbd>.\n\n", "[^a]: The note itself.\n\n    With two blocks.\n\n"
+    "$$\nx^2 + y^2\n$$\n\n", "![words](40x30.png) beside ![](http://x.org/a.png)\n\n", "<!-- nothing -->\n\n", "-\n- \n- x\n\n"
+    "[ref]: http://x.org \"title\"\n\n", "A [ref] and [another][ref].\n\n", "<div align=\"center\">\n\nIn the middle\n\n</div>\n\n"
+    "漢字かな交じり文は、語の間に空白がない。長い行も正しく折り返す。\n\n", "Title\n=====\n\n", "    indented\n    code\n\n", "* * *\nend\n\n"
+]
+
+priv fn some_text(mut d: Dice, blocks: u64) -> str {
+    let out = ""
+    for _ in 0..blocks { out.push(BLOCKS[d.roll(BLOCKS.len())]) }
+    out
+}
+
+priv struct Book { doc: text.Document, tree: markdown.Tree }
+
+/// Everything about a laid out block that can be seen, but for the numbers of its texts.
+priv fn portrait(b: Block) -> str {
+    let l: view Laid = b.laid
+    let out = "h${l.height} t${l.top} "
+    for r in l.rows { out.push("r${r.line},${r.x},${r.base},${r.top},${r.height},${r.width},${r.from},${r.to},${r.area} ") }
+    for r in l.labels { out.push("l${r.x},${r.base},${r.width} ") }
+    for m in l.marks { out.push("m${m.x},${m.y},${m.w},${m.h},${m.fill},${m.edge},${m.cut} ") }
+    for p in l.pics { out.push("p${p.path},${p.x},${p.y},${p.w},${p.h} ") }
+    for h in l.hits { out.push("k${h.x},${h.y},${h.w} ") }
+    for a in l.areas { out.push("a${a.key},${a.inner} ") }
+    for m in l.shown.map { out.push("${m.at}:${m.from}+${m.len} ") }
+    out
+}
+
+priv fn new_page(tree: markdown.Tree, now: text.Content) -> Page needs { Shaper } {
+    let theme = Theme.make(false, 1.0)
+    let read = read_document(tree, now, theme.measures(500.0))
+    Page.open(move read, move theme, "/x", 560.0, 700.0, 2.0)
+}
+
+test "scrolling down shows every block once and in order, and seen lines keep their distance" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let d = Dice { x: 5 }
+        for round in 0..12u64 {
+            let source = some_text(mut d, 40 + d.roll(300))
+            let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+            defer doc.close()
+            let tree = markdown.parse(source, markdown.Options.github())
+            defer tree.close()
+            let p = new_page(tree, doc.text())
+            let seen: Vec<u64> = []
+            let picture = Picture.new()
+            let step: f32 = 0.0
+            let mark: Option<(u64, u32, f32)> = .None
+            loop {
+                while !p.settle(tree, doc.text()) {}
+                p.paint(mut picture)
+                // The line that was marked moved by just the step.
+                let y = -p.into
+                let last_top = y
+                for k in p.slot(p.first)..p.blocks.len() {
+                    let b: view Block = p.blocks[k]
+                    if y >= p.height { break }
+                    if mark is .Some(m) { if m.0 == b.i { for r in b.laid.rows { if r.from == m.1 { assert std.f32.abs(y + r.top - (m.2 - step)) < 0.51 } } } }
+                    if seen.is_empty() || b.i > seen[seen.len() - 1] { seen.push(b.i) }
+                    last_top = y
+                    y += b.laid.height
+                }
+                let _ = last_top
+                let end = p.offset() >= p.most() - 0.6
+                if end { break }
+                mark = .None
+                let z = -p.into
+                for k in p.slot(p.first)..p.blocks.len() {
+                    let b: view Block = p.blocks[k]
+                    for r in b.laid.rows { if z + r.top > p.height * 0.7 && z + r.top < p.height { mark = .Some((b.i, r.from, z + r.top)) } }
+                    z += b.laid.height
+                }
+                let before = p.offset()
+                p.scroll_by(1.0 + d.roll(400).to_f32())
+                step = (p.offset() - before).to_f32()
+                while !p.settle(tree, doc.text()) {}
+                // At the end the page stops short of the step.
+                if p.offset() >= p.most() - 0.6 { mark = .None }
+            }
+            // Every entry that is shown was seen, in order.
+            let want: Vec<u64> = []
+            let _ = p.index.seek(0, false) { f =>
+                if !p.gone(f) { want.push(f.i) }
+                false
+            }
+            assert seen == want
+            p.forget_all()
+            let _ = round
+        }
+        std.sync.Shared.with_mutex(state) { mut s => assert s.live == 0 }
+    }
+}
+
+/// `count` random edits with nothing left behind at the end.
+fn edits_and_nothing_left(seed: u64, count: u64) needs { std.sys.Stdio } fails { text.Refused } {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } { edits(seed, count)? }
+    std.sync.Shared.with_mutex(state) { mut s => assert s.live == 0 }
+}
+
+test "after random edits the page is the one a fresh layout gives, one" { provide { std.sys.Host } { edits_and_nothing_left(2024, 5500)? } }
+
+test "after random edits the page is the one a fresh layout gives, two" { provide { std.sys.Host } { edits_and_nothing_left(2025, 5500)? } }
+
+test "after random edits the page is the one a fresh layout gives, three" { provide { std.sys.Host } { edits_and_nothing_left(2026, 5500)? } }
+
+test "after random edits the page is the one a fresh layout gives, four" { provide { std.sys.Host } { edits_and_nothing_left(2027, 5500)? } }
+
+/// The entries without their heights.
+priv fn entries(x: Index) -> str {
+    let out = ""
+    let _ = x.seek(0, false) { f =>
+        out.push("${f.entry.kind}:${f.entry.len}:${f.entry.flags & (COUNTS | NOTED | GONE)} ")
+        false
+    }
+    out
+}
+
+/// Edits a document at random and compares the laid out page with a new one after each.
+fn edits(seed: u64, count: u64) needs { Shaper, std.sys.Stdio } fails { text.Refused } {
+    let d = Dice { x: seed }
+    let source = some_text(mut d, 30)
+    let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+    defer doc.close()
+    let tree = markdown.parse(source, markdown.Options.github())
+    defer tree.close()
+    let p = new_page(tree, doc.text())
+    while !p.settle(tree, doc.text()) {}
+    for round in 0..count {
+        let len = doc.text().len()
+        let at = d.roll(len + 1)
+        while at > 0 && at < len && doc.text().bytes(at, at + 1)[0] & 0xC0 == 0x80 { at -= 1 }
+        let to = at
+        if len > 4000 || d.roll(3) == 0 {
+            to = std.num.min(at + d.roll(if len > 4000 { 600 } else { 30 }), len)
+            while to < len && doc.text().bytes(to, to + 1)[0] & 0xC0 == 0x80 { to += 1 }
+        }
+        let bits: [str; 14] = ["x", " ", "\n", "\n\n", "*", "`", "- ", "> ", "#", "|", "[^a]", "</details>", "```\n", "1. "]
+        let add: str = if d.roll(4) == 0 { BLOCKS[d.roll(BLOCKS.len())] } else { bits[d.roll(bits.len())] }
+        let delta = doc.replace(at, to, add)?
+        let (next, changes) = tree.edited(doc.text(), delta)
+        std.mem.replace(mut tree, next).close()
+        p.edited(tree, doc.text(), delta, changes)
+        if d.roll(6) == 0 { p.scroll_to(d.roll(3000).to_f64()) }
+        while !p.settle(tree, doc.text()) {}
+        let q = new_page(tree, doc.text())
+        let (one, two) = (entries(p.index), entries(q.index))
+        if one != two { std.sys.Stdio.eprintln("seed $seed round $round at $at to $to add '$add' changes ${changes.parts.len()}\n$one\n$two\n${std.text.from_utf8_lossy(doc.text().bytes(0, doc.text().len()))}") }
+        assert one == two && q.len == p.len
+        for b in p.blocks {
+            let f = q.index.at(b.i)
+            assert f.from == b.place
+            let fresh = q.lay(tree, doc.text(), f)
+            let (one, two) = (portrait(b), portrait(fresh))
+            if one != two { std.sys.Stdio.eprintln("seed $seed round $round block ${b.i}\n$one\n$two") }
+            assert one == two
+            fresh.laid.drop()
+        }
+        q.forget_all()
+    }
+    p.forget_all()
+}
+
+test "a dragged edge gives the layout that a new page has" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let d = Dice { x: 9 }
+        let source = some_text(mut d, 200)
+        let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        for k in 0..60u64 {
+            p.scroll_to(d.roll(6000).to_f64())
+            while !p.settle(tree, doc.text()) {}
+            let (place, down) = p.reading()
+            p.stretch(300.0 + d.roll(400).to_f32(), 700.0)
+            let (now_place, now_down) = p.reading()
+            assert now_place <= place && now_down <= down + 0.51
+            for b in p.blocks {
+                let fresh = p.lay(tree, doc.text(), p.index.at(b.i))
+                assert portrait(b) == portrait(fresh)
+                fresh.laid.drop()
+            }
+            let _ = k
+        }
+        p.forget_all()
+    }
+    std.sync.Shared.with_mutex(state) { mut s => assert s.live == 0 }
+}

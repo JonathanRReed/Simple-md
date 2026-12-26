@@ -1,0 +1,272 @@
+/// The room between blocks, and what lists and quotes draw beside them. A block's height has the room
+/// above it and what its containers add when they end with it, so heights can simply be added up.
+namespace page
+
+/// A block with what stands around it.
+pub struct Side {
+    /// Its node: kind, value and start. `EMPTY` for a container without content.
+    pub leaf: markdown.Token
+    pub frames: Vec<Frame>
+}
+
+/// What a block needs to know about its neighbors: how many frames it shares with them.
+pub struct Around {
+    pub before: Option<Side>
+    pub me: Side
+    pub after: Option<Side>
+    /// It is the first of the footnotes at the end.
+    pub notes_start: bool
+}
+
+/// Where a frame is drawn in a block.
+@derive(Copy)
+priv struct Reach { from: f32, to: f32, x: f32, w: f32, cut: u8 }
+
+priv fn is_alert(f: Frame) -> bool { f.kind == markdown.QUOTE && f.value > 0 }
+
+/// The size of the text in some frames, for a text size of 1.
+priv fn size_in(frames: [Frame]) -> f32 {
+    for f in frames { if f.kind == markdown.FOOTNOTE { return 0.9 } }
+    1.0
+}
+
+fn in_tight_item(s: Side) -> bool {
+    let n = s.frames.len()
+    n >= 2 && s.frames[n - 1].kind == markdown.ITEM && s.frames[n - 2].kind == markdown.LIST && s.frames[n - 2].value & 1 == 0
+}
+
+priv fn margin_below(s: Side, em: f32) -> f32 {
+    match s.leaf.kind {
+        markdown.PARA => if in_tight_item(s) { 0.0 } else { em * 0.9 }
+        markdown.HEADING => em * heading_size(s.leaf.value & 7).size * 0.55
+        markdown.RULE => em * 2.5
+        markdown.FRONT => em * 0.935
+        2 => 0.0
+        _ => em * 0.9
+    }
+}
+
+priv fn margin_above(s: Side, em: f32) -> f32 {
+    if s.leaf.kind == markdown.HEADING { em * heading_size(s.leaf.value & 7).size * 1.8 } else if s.leaf.kind == markdown.RULE { em * 2.5 } else { 0.0 }
+}
+
+/// The margin that is left below a block when all but `shared` of its frames end.
+priv fn margin_after(s: Side, shared: u64, size: f32) -> f32 {
+    let em = size * size_in(s.frames)
+    let m = margin_below(s, em)
+    let i = s.frames.len()
+    while i > shared {
+        i -= 1
+        let f = s.frames[i]
+        if is_alert(f) { m = em * 1.1 } else if f.kind == markdown.LIST || f.kind == markdown.QUOTE { m = std.num.max(m, em * 0.9) }
+    }
+    m
+}
+
+/// How far a block's content is from the edges of the column.
+priv fn inset(frames: [Frame], size: f32) -> (f32, f32) {
+    let em = size * size_in(frames)
+    let left: f32 = 0.0
+    let right: f32 = 0.0
+    for f in frames {
+        if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { left += em * 1.5 } else if is_alert(f) {
+            left += em + 3.0
+            right += em
+        } else if f.kind == markdown.QUOTE { left += em + 2.0 }
+    }
+    // Deep nesting leaves the text some room.
+    (left, right)
+}
+
+priv fn alert_name(value: u32) -> str {
+    match value {
+        1 => "Note"
+        2 => "Tip"
+        3 => "Important"
+        4 => "Warning"
+        _ => "Caution"
+    }
+}
+
+priv fn alert_color(value: u32, t: Theme) -> u32 {
+    match value {
+        1 => t.number
+        2 => t.string_ink
+        3 => t.name
+        4 => t.type_ink
+        _ => t.keyword
+    }
+}
+
+/// Lays out one block with its surroundings.
+pub fn lay_block(move shown: Shown, around: Around, room: Room, t: Theme, mut tables: Tables, mut maths: Maths) -> Laid needs { Shaper } {
+    let me: view Side = around.me
+    let out = Laid.new(move shown)
+    if out.shown.pieces.is_empty() && me.leaf.kind != 2 { return out }
+    let em = t.size * size_in(me.frames)
+    let same = if around.before is .Some(b) { b.leaf.from == me.leaf.from && b.leaf.kind == me.leaf.kind } else { false }
+    let shared = if around.before is .Some(b) { shared_frames(b.frames, me.frames) } else { 0 }
+    let y: f32 = 0.0
+    let waiting: f32 = 0.0
+    let adds = shared == 0
+    if around.before is .Some(b) { if !same { waiting = margin_after(b, shared, t.size) } }
+    if around.notes_start {
+        y = t.size * 2.0
+        let rule = plain_mark(0.0, y, room.width, 1.0, solid(t.rule, OPAQUE))
+        out.marks.push(rule)
+        y += t.size * 1.2
+        waiting = 0.0
+        adds = false
+    }
+    let (left, right) = inset(me.frames, t.size)
+    let most_left = std.num.max(room.width - right - em * 6.0, 0.0)
+    let x = std.num.min(left, most_left)
+    let width = std.num.max(room.width - x - right, em * 2.0)
+
+    // From the outside in: what starts here.
+    let reaches: Vec<Reach> = []
+    let edge: f32 = 0.0
+    let far: f32 = 0.0
+    for i in 0..me.frames.len() {
+        let f = me.frames[i]
+        let at = std.num.min(edge, most_left)
+        let r = Reach { from: 0.0, to: 0.0, x: at, w: room.width - at - far, cut: if i < shared { 1 } else { 0 } }
+        if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { edge += em * 1.5 } else if is_alert(f) {
+            edge += em + 3.0
+            far += em
+        } else if f.kind == markdown.QUOTE { edge += em + 2.0 }
+        if i >= shared {
+            if f.kind == markdown.ITEM && i > 0 && i - 1 < shared && !same { waiting = std.num.max(waiting, em * 0.25) }
+            if is_alert(f) {
+                y += waiting
+                waiting = 0.0
+                adds = false
+                r.from = y
+                y += em * 0.6
+                y = alert_title(mut out, f.value, std.num.min(edge, most_left), y, em, t)
+            }
+        }
+        reaches.push(r)
+    }
+    let above = if around.before is .None { 0.0 } else if same { 0.0 } else { margin_above(me, em) }
+    if adds && me.leaf.kind == markdown.HEADING && me.frames.is_empty() { above = std.num.max(above - t.size * 0.9, 0.0) }
+    y += if adds { waiting + above } else { std.num.max(waiting, above) }
+    for i in 0..reaches.len() { if i >= shared && !is_alert(me.frames[i]) { reaches[i].from = y } }
+
+    out.top = y
+    let style = text_style(t, em, me)
+    let bottom = lay_pieces(mut out, x, y, width, style, me, room, t, mut tables, mut maths)
+    if bottom == y && me.leaf.kind != 2 && me.leaf.kind != markdown.RULE {
+        // Nothing to see, like a comment: it takes no room.
+        let gone = move out
+        gone.drop()
+        return Laid.new(Shown.new())
+    }
+    if me.leaf.kind == 2 { bottom = y + style.line }
+    y = bottom
+
+    let kept = if around.after is .Some(a) { shared_frames(me.frames, a.frames) } else { 0 }
+    let continues = if around.after is .Some(a) { a.leaf.from == me.leaf.from && a.leaf.kind == me.leaf.kind } else { false }
+    for i in 0..me.frames.len() {
+        let k = me.frames.len() - 1 - i
+        if k >= kept {
+            if is_alert(me.frames[k]) { y += em * 0.6 }
+            reaches[k].to = y
+        } else { reaches[k].cut |= 2 }
+    }
+    out.height = if continues { y } else { std.f32.ceil(y) }
+    for i in 0..reaches.len() {
+        if reaches[i].cut & 2 != 0 { reaches[i].to = out.height }
+        draw_frame(mut out, me.frames[i], reaches[i], t)
+    }
+    let numbered = if same { me.frames.len() } else { shared }
+    let base = first_base(out, style)
+    let place: f32 = 0.0
+    for i in 0..me.frames.len() {
+        let f = me.frames[i]
+        if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { place += em * 1.5 } else if is_alert(f) { place += em + 3.0 } else if f.kind == markdown.QUOTE { place += em + 2.0 }
+        if i >= numbered && (f.kind == markdown.ITEM || f.kind == markdown.FOOTNOTE) {
+            let list = if i > 0 { me.frames[i - 1] } else { f }
+            draw_marker(mut out, f, list, std.num.min(place, most_left), base, style, t)
+        }
+        if f.kind == markdown.FOOTNOTE && i >= kept && !continues { way_back(mut out, f.number, x, width, style, t) }
+    }
+    out
+}
+
+/// The baseline that a bullet stands on.
+priv fn first_base(out: Laid, style: Style) -> f32 needs { Shaper } {
+    let y = out.top
+    for r in out.rows { return r.base }
+    let (up, _) = strut(style, Shaper.font(READING, style.size, 400, 0))
+    y + up
+}
+
+priv fn alert_title(mut out: Laid, value: u32, x: f32, y: f32, em: f32, t: Theme) -> f32 needs { Shaper } {
+    let color = solid(mix(t.ink, alert_color(value, t), 35), OPAQUE)
+    let style = Style { size: em, line: em * 1.68, weight: 600, ink: color, bits: 0, tabular: false, track: 0.0, face: 0 }
+    let (up, _) = strut(style, face_of(style, 0))
+    out.icons.push(Icon { name: value, x, y: y + (style.line - 16.0) / 2.0, size: 16.0, rgba: color })
+    let _ = put_label(mut out, alert_name(value), style, x + 22.0, y + up, 0, false)
+    y + style.line + em * 0.25
+}
+
+priv fn draw_frame(mut out: Laid, f: Frame, r: Reach, t: Theme) {
+    if f.kind != markdown.QUOTE { return }
+    if f.value == 0 {
+        out.marks.push(plain_mark(r.x, r.from, 2.0, r.to - r.from, solid(mix(t.ink, t.back, 35), OPAQUE)))
+        return
+    }
+    let color = alert_color(f.value, t)
+    out.marks.push(plain_mark(r.x, r.from, 3.0, r.to - r.from, solid(color, OPAQUE)))
+    let back = plain_mark(r.x + 3.0, r.from, r.w - 3.0, r.to - r.from, solid(mix(color, t.back, 8), OPAQUE))
+    back.radii = [0.0, 8.0, 8.0, 0.0]
+    back.cut = r.cut
+    out.marks.push(back)
+}
+
+priv fn draw_marker(mut out: Laid, f: Frame, list: Frame, x: f32, base: f32, style: Style, t: Theme) needs { Shaper } {
+    let em = style.size
+    let ink = solid(t.ink, OPAQUE)
+    if f.kind == markdown.ITEM && f.value > 0 {
+        let size = std.f32.round(em * 0.68)
+        let box = plain_mark(x - em * 1.4, std.f32.round(base - em * 0.33 - size / 2.0), size, size, if f.value == 2 { solid(t.link, OPAQUE) } else { solid(t.back, OPAQUE) })
+        box.radii = [3.0, 3.0, 3.0, 3.0]
+        box.edge = if f.value == 2 { solid(t.link, OPAQUE) } else { solid(t.muted, OPAQUE) }
+        box.line = 1.0
+        if f.value == 2 { out.icons.push(Icon { name: ICON_CHECK, x: box.x, y: box.y, size, rgba: solid(t.back, OPAQUE) }) }
+        out.marks.push(box)
+        return
+    }
+    if f.kind == markdown.FOOTNOTE || list.value & 2 == 2 {
+        let plain = Style { bits: 0, weight: 400, ..style }
+        let w = put_label(mut out, "${f.number}.", plain, 0.0, base, 0, false)
+        let n = out.labels.len()
+        if n > 0 { out.labels[n - 1].x = x - w - em * 0.28 }
+        return
+    }
+    let d = std.f32.round(em * 0.31)
+    let dot = plain_mark(std.f32.round(x - em), std.f32.round(base - em * 0.27 - d / 2.0), d, d, ink)
+    if list.number < 2 { dot.radii = [d / 2.0, d / 2.0, d / 2.0, d / 2.0] }
+    if list.number == 1 {
+        dot.x -= 0.5
+        dot.w += 1.0
+        dot.y -= 0.5
+        dot.h += 1.0
+        dot.edge = ink
+        dot.line = 1.0
+        dot.fill = 0
+    }
+    out.marks.push(dot)
+}
+
+/// The arrow behind a footnote that leads to where it was mentioned.
+priv fn way_back(mut out: Laid, number: u64, x: f32, width: f32, style: Style, t: Theme) needs { Shaper } {
+    if out.rows.is_empty() || number == 0 { return }
+    let r = out.rows[out.rows.len() - 1]
+    if r.area != 0 { return }
+    let at = std.num.min(r.x + r.width + style.size * 0.35, x + width - style.size)
+    let link = Style { ink: solid(t.link, OPAQUE), bits: 0, face: 1, weight: 400, ..style }
+    let w = put_label(mut out, "↩\u{FE0E}", link, at, r.base, 0, false)
+    out.hits.push(Hit { x: at - 3.0, y: r.top, w: w + 6.0, h: r.height, what: .Back { number }, area: 0 })
+}

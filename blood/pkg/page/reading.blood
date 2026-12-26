@@ -1,0 +1,95 @@
+/// What a page has to know about a whole document before it shows anything: where the blocks are, the
+/// footnotes, the definitions. No fonts and no window, so another thread can do it. A tree of only the
+/// first screens (`markdown.glimpse`) gives a page that ends where it does.
+namespace page
+
+/// A footnote's entry at the end of the page stands for source that is elsewhere.
+@derive(Copy)
+pub struct Moved { pub place: u64, pub from: u64 }
+
+pub struct Reading {
+    pub facts: Facts
+    pub index: Index
+    pub moved: Vec<Moved>
+    pub len: u64
+}
+
+pub fn read_document(tree: markdown.Tree, now: text.Content, m: Measures) -> Reading {
+    let len = std.num.min(now.len(), tree.len)
+    let s = survey(tree, now, 0, len, m)
+    let index = Index.of(entries_of(s.starts, 0, len))
+    let facts = Facts.new()
+    let Survey { refs, notes, marks, .. } = s
+    facts.refs = refs
+    facts.notes = notes
+    facts.marks = marks
+    facts.regions = regions_of(facts.marks, len, [])
+    read_links(mut facts, tree, now)
+    order_notes(mut facts)
+    let out = Reading { facts, index, moved: [], len }
+    add_notes(mut out.index, mut out.moved, out.facts, len, tree, now, m)
+    out
+}
+
+/// Definitions by the key of their label. The first one counts.
+priv fn read_links(mut f: Facts, tree: markdown.Tree, now: text.Content) {
+    f.links.clear()
+    let source = now.bytes(0, std.num.min(now.len(), tree.len))
+    for d in tree.definitions(source) { if f.links.get_view(d.key) is .None { f.links.insert(d.key, (d.url.clone(), d.title.clone())) } }
+}
+
+/// Numbers footnotes by their first mention.
+priv fn order_notes(mut f: Facts) {
+    f.order.clear()
+    if f.refs.is_empty() || f.notes.is_empty() { return }
+    let known: Map<u64, bool> = Map.new()
+    for n in f.notes { known.insert(n.key, false) }
+    for r in f.refs {
+        if known.get_view(r.key) is .Some(seen) {
+            if !seen {
+                known.insert(r.key, true)
+                f.order.push(r.key)
+            }
+        }
+    }
+}
+
+/// Puts the entries of mentioned footnotes behind those of the body.
+priv fn add_notes(mut index: Index, mut moved: Vec<Moved>, facts: Facts, len: u64, tree: markdown.Tree, now: text.Content, m: Measures) {
+    moved.clear()
+    if facts.order.is_empty() { return }
+    let at: Map<u64, u64> = Map.new()
+    for i in 0..facts.notes.len() { if at.get_view(facts.notes[i].key) is .None { at.insert(facts.notes[i].key, i) } }
+    let place = len
+    let list: Vec<Entry> = []
+    for key in facts.order {
+        let i = at.get(key) catch { NotFound => continue }
+        let n = facts.notes[i]
+        let s = survey(tree, now, n.from, n.to, m)
+        let from = n.from
+        for e in entries_of(s.starts, n.from, n.to) {
+            moved.push(Moved { place, from })
+            // What stands before the first block of a note isn't shown.
+            let guess = if e.kind == START || e.flags & GONE != 0 { 0.0 } else { std.num.max(e.height, m.line) }
+            list.push(Entry { flags: e.flags & (COUNTS | GONE), height: guess, ..e })
+            place += e.len
+            from += e.len
+        }
+    }
+    let end = index.count
+    index.replace(end, end, list)
+}
+
+/// Where the footnote with a number stands at the end of the page.
+pub fn Page.note_at(p: Page, number: u64) -> Option<u64> {
+    if number == 0 || number > p.facts.order.len() { return .None }
+    for n in p.facts.notes { if n.key == p.facts.order[number - 1] { for m in p.moved { if m.from == n.from { return .Some(m.place) } } } }
+    .None
+}
+
+/// Where a footnote is mentioned first.
+pub fn Page.mention_of(p: Page, number: u64) -> Option<u64> {
+    if number == 0 || number > p.facts.order.len() { return .None }
+    for r in p.facts.refs { if r.key == p.facts.order[number - 1] { return .Some(r.at) } }
+    .None
+}

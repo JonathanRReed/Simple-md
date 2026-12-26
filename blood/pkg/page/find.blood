@@ -1,0 +1,107 @@
+/// Finding: a query against the text as it is shown, so marks in the source don't get in the way.
+/// Long documents are searched in steps, between two frames.
+namespace page
+
+pub struct Search {
+    pub query: str
+    pub exact: bool
+    priv folded: Vec<u8>
+    priv next: u64
+    pub done: bool
+}
+
+pub fn Search.new(query: str, exact: bool) -> Search {
+    Search { query: query.clone(), exact, folded: if exact { std.bytes.of_str(query) } else { folded(std.bytes.of_str(query)) }, next: 0, done: query.len() == 0 }
+}
+
+/// Small letters, where a small letter takes as many bytes as the large one: places stay right.
+priv fn folded(d: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(d.len())
+    let i: u64 = 0
+    while i < d.len() {
+        let b = d[i]
+        if b < 0x80 {
+            out.push(if b >= 'A' && b <= 'Z' { b + 32 } else { b })
+            i += 1
+            continue
+        }
+        let size: u64 = if b >= 0xF0 { 4 } else if b >= 0xE0 { 3 } else { 2 }
+        let end = std.num.min(i + size, d.len())
+        let small = std.text.from_utf8_lossy(d[i..end]).lower()
+        if small.len() == end - i { for x in std.bytes.of_str(small) { out.push(x) } } else { for x in d[i..end] { out.push(x) } }
+        i = end
+    }
+    out
+}
+
+/// Starts a new search. What was found before is gone.
+pub fn Page.search(mut p: Page) {
+    p.matches.clear()
+    p.match_now = 0
+}
+
+/// Searches on for about `bytes` of source.
+pub fn Page.search_on(mut p: Page, tree: markdown.Tree, now: text.Content, mut s: Search, bytes: u64) {
+    let read: u64 = 0
+    while !s.done && read < bytes {
+        let .Some(f) = p.shown_from(s.next, false) else {
+            s.done = true
+            return
+        }
+        s.next = f.i + 1
+        read += f.entry.len + 64
+        let side = p.side(tree, now, f)
+        let shown = p.read(tree, now, f, side.leaf)
+        let here = if s.exact { std.bytes.of_str("") } else { folded(shown.text.view_of()) }
+        let d: [u8] = if s.exact { shown.text.view_of() } else { here }
+        let start = p.source_of(f.from)
+        let at: u64 = 0
+        loop {
+            let a = std.bytes.find(d, at, d.len(), s.folded)
+            if a >= d.len() { break }
+            at = a + s.folded.len()
+            let from = f.from + shown.source_of(a.to_u32(), false).saturating_sub(start)
+            let to = f.from + shown.source_of(at.to_u32(), true).saturating_sub(start)
+            if to > from { p.matches.push(Match { from, to }) }
+        }
+    }
+}
+
+/// Goes to a match and shows it in the upper part of the view, unless it is seen already.
+pub fn Page.show_match(mut p: Page, tree: markdown.Tree, now: text.Content, k: u64) needs { Shaper } {
+    if k >= p.matches.len() { return }
+    p.match_now = k
+    p.reveal(tree, now, p.matches[k].from)
+}
+
+/// Brings a place into view if it isn't in it, with some room around it.
+pub fn Page.reveal(mut p: Page, tree: markdown.Tree, now: text.Content, place: u64) needs { Shaper } {
+    let y = -p.into
+    for k in p.slot(p.first)..p.blocks.len() {
+        let b: view Block = p.blocks[k]
+        if y > p.height { break }
+        if place >= b.place && place < b.place + p.block_len(b) {
+            let at = b.laid.shown.place_of(b.from + (place - b.place))
+            for r in b.laid.rows {
+                if at < r.from || at > r.to { continue }
+                if r.area > 0 { p.uncover(b.laid.areas[r.area.to_u64() - 1], r.x + Shaper.caret(r.text, r.line, std.num.min(at, r.to) - r.origin)) }
+                if y + r.top > 40.0 && y + r.top + r.height < p.height - 40.0 { return }
+                break
+            }
+        }
+        y += b.laid.height
+    }
+    p.go(tree, now, place, p.height * 0.3)
+}
+
+/// The first match at or behind the top of the view.
+pub fn Page.match_near(p: Page) -> u64 {
+    let (at, _) = p.reading()
+    let lo: u64 = 0
+    let hi = p.matches.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if p.matches[mid].from < at { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < p.matches.len() { lo } else { 0 }
+}

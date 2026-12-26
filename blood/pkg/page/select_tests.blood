@@ -1,0 +1,124 @@
+/// What is selected, copied and found, on a page whose letters are all alike.
+namespace page
+
+/// Words with a single space between them, as blocks are put apart in different ways.
+priv fn words_of(s: str) -> str {
+    let out = ""
+    for w in s.split_whitespace() {
+        if out.len() > 0 { out.push(" ") }
+        out.push(w)
+    }
+    out
+}
+
+/// Blocks whose text stands where its source does.
+priv fn plain_text(mut d: Dice, count: u64) -> str {
+    let out = ""
+    for _ in 0..count {
+        let b: str = BLOCKS[d.roll(BLOCKS.len())]
+        if b.contains("[^a]") || b.contains("<details>") || b.contains("<div") { continue }
+        out.push(b)
+    }
+    out
+}
+
+test "what is copied is what the tree says is shown, for random ranges" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let d = Dice { x: 11 }
+        for _ in 0..40u64 {
+            let source = plain_text(mut d, 40)
+            let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+            defer doc.close()
+            let tree = markdown.parse(source, markdown.Options.github())
+            defer tree.close()
+            let p = new_page(tree, doc.text())
+            // `shown_text` shows only plain text in parts, so the ranges start and end in it or at a token.
+            let cuts: Vec<u64> = [source.len()]
+            tree.tokens(0, source.len()) { t =>
+                cuts.push(t.from)
+                if t.kind == markdown.TEXT { for i in t.from..t.to { if source.is_char_boundary(i) { cuts.push(i) } } }
+            }
+            for _ in 0..50u64 {
+                let (a, b) = (cuts[d.roll(cuts.len())], cuts[d.roll(cuts.len())])
+                let (from, to) = if a < b { (a, b) } else { (b, a) }
+                let got = words_of(p.plain(tree, doc.text(), from, to))
+                let want = words_of(tree.shown_text(source, from, to))
+                if got != want { std.sys.Stdio.eprintln("$from to $to of\n${source[from..to]}\ngot $got\nwant $want") }
+                assert got == want
+            }
+        }
+    }
+}
+
+test "all of a document copied as Markdown is its source" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source = "# One *two*\n\nA **bold** word and `code`.\n\n- item\n- other **thing** here\n\n> quote\n"
+        let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        assert p.source(tree, doc.text(), 0, source.len()) == source.trim_end()
+        // `bold` alone comes with its marks, a part of it without.
+        assert p.source(tree, doc.text(), 17, 21) == "**bold**"
+        assert p.source(tree, doc.text(), 17, 19) == "bo"
+        assert p.plain(tree, doc.text(), 17, 21) == "bold"
+    }
+}
+
+/// How many matches a query has.
+priv fn count_of(mut p: Page, tree: markdown.Tree, now: text.Content, query: str, exact: bool) -> u64 {
+    let s = Search.new(query, exact)
+    p.search()
+    while !s.done { p.search_on(tree, now, mut s, 10) }
+    p.matches.len()
+}
+
+test "finding sees what is shown and ignores case unless told" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source = "Some **bo**ld words.\n\nBOLD &amp; more ÄRGER\n\n```\nbold\n```\n\n[ref]: http://bold.org\n"
+        let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        assert count_of(mut p, tree, doc.text(), "bold", false) == 3
+        assert count_of(mut p, tree, doc.text(), "bold", true) == 2
+        assert count_of(mut p, tree, doc.text(), "bold & m", false) == 1
+        assert count_of(mut p, tree, doc.text(), "ärger", false) == 1
+        assert count_of(mut p, tree, doc.text(), "nothing", false) == 0
+        assert p.matches.is_empty()
+    }
+}
+
+test "a point finds its letter, word and link" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source = "one two [link](http://x.org) end\n"
+        let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        defer p.forget_all()
+        while !p.settle(tree, doc.text()) {}
+        let r = p.blocks[0].laid.rows[0]
+        let y = -p.into + r.top + 4.0
+        let wide = r.width / 16.0
+        assert p.place_at(p.left + r.x + wide * 4.1, y) == .Some(4)
+        assert p.piece_at(p.left + r.x + wide * 5.5, y, .Word) == .Some((4, 7))
+        assert p.piece_at(p.left + r.x + wide * 5.5, y, .Block) == .Some((0, 32))
+        assert p.under(p.left + r.x + wide * 5.5, y) is .Text
+        if p.under(p.left + r.x + wide * 9.5, y) is .Link { url, .. } { assert url == "http://x.org" } else { assert false }
+        assert p.under(p.left + r.x + wide * 30.0, y) is .Nothing
+        p.pick_to((0, 3), p.left + r.x + wide * 5.5, y, .Word)
+        assert p.chosen() == .Some((0, 7))
+    }
+}

@@ -1,0 +1,151 @@
+/// Formulas, set by Blood's `math.tex` with the glyphs of the system's math font. The package reads the
+/// font's measures from its file, the boxes of the glyphs come from the system, as the font keeps them
+/// in a form the package doesn't read.
+namespace page
+
+pub struct Maths {
+    /// It was looked for. Without a font formulas show their source.
+    priv asked: bool
+    priv font: Option<Tight>
+}
+
+/// A math font with exact boxes.
+priv struct Tight { font: math.tex.MathFont, boxes: Vec<f32> }
+
+pub fn Maths.new() -> Maths { Maths { asked: false, font: .None } }
+
+impl math.tex.MathMetrics for Tight {
+    fn constants(m: Tight) -> math.tex.MathConstants { m.font.constants() }
+    fn glyph_metrics(m: Tight, codepoint: u32) -> math.tex.GlyphMetrics {
+        let slanted = slant(codepoint)
+        m.glyph_metrics_by_id(m.font.lookup_glyph(slanted), slanted)
+    }
+    fn glyph_metrics_by_id(m: Tight, glyph_id: u16, fallback_cp: u32) -> math.tex.GlyphMetrics {
+        let g = m.font.glyph_metrics_by_id(glyph_id, fallback_cp)
+        let i = glyph_id.to_u64() * 4
+        if glyph_id == 0 || i + 3 >= m.boxes.len() { return g }
+        math.tex.GlyphMetrics { ascent: std.num.max(m.boxes[i + 3], 0.0), descent: std.num.max(-m.boxes[i + 1], 0.0), has_exact_extents: true, ..g }
+    }
+    fn text_metrics(m: Tight, text: str) -> math.tex.TextMetrics { m.font.text_metrics(text) }
+    fn min_connector_overlap(m: Tight) -> f32 { m.font.min_connector_overlap() }
+    fn variant_count(m: Tight, axis: math.tex.MathMetrics.Axis, glyph_id: u16) -> u64 { m.font.variant_count(axis, glyph_id) }
+    fn variant(m: Tight, axis: math.tex.MathMetrics.Axis, glyph_id: u16, index: u64) -> Option<math.tex.GlyphVariantRecord> { m.font.variant(axis, glyph_id, index) }
+    fn assembly_info(m: Tight, axis: math.tex.MathMetrics.Axis, glyph_id: u16) -> Option<math.tex.AssemblyInfo> { m.font.assembly_info(axis, glyph_id) }
+    fn assembly_part(m: Tight, axis: math.tex.MathMetrics.Axis, glyph_id: u16, index: u64) -> Option<math.tex.GlyphPartRecord> { m.font.assembly_part(axis, glyph_id, index) }
+}
+
+/// Small Greek letters and the sign of the partial derivative lean in formulas, as TeX has it.
+priv fn slant(c: u32) -> u32 {
+    match c {
+        0x3F5 => 0x1D716
+        0x3D1 => 0x1D717
+        0x3D5 => 0x1D719
+        0x3F1 => 0x1D71A
+        0x3D6 => 0x1D71B
+        0x2202 => 0x1D715
+        _ => if c >= 0x3B1 && c <= 0x3C9 { c - 0x3B1 + 0x1D6FC } else { c }
+    }
+}
+
+priv fn load_font() -> Option<Tight> needs { Shaper } {
+    let id = Shaper.math(16.0)
+    if id == 0 { return .None }
+    let file = Shaper.font_file(id)
+    if file.is_empty() { return .None }
+    let font = math.tex.parse_font(file) catch { math.tex.FontError => return .None }
+    let boxes = Shaper.glyph_boxes(id, 0, font.num_glyphs.to_u32())
+    .Some(Tight { font, boxes })
+}
+
+/// Sets a formula. One that can't be read shows its source.
+pub fn Maths.typeset(mut m: Maths, source: str, display: bool, size: f32, ink: u32) -> Typeset needs { Shaper } {
+    if !m.asked {
+        m.asked = true
+        m.font = load_font()
+    }
+    if m.font is .Some(font) {
+        let options = if display { math.tex.LayoutOptions.display(size) } else { math.tex.LayoutOptions.inline(size) }
+        if (try math.tex.typeset_with(source, options, font)) is .Ok(box) {
+            let out = place_items(box, font, size, ink)
+            if out.w > 0.0 { return out }
+            for id in out.texts { Shaper.drop(id) }
+        }
+    }
+    let font = Shaper.font("mono", size * 0.7, 400, CODE_FONT)
+    let lines: Vec<Line> = []
+    let words: str = source.trim()
+    let one = words.replace("\n", " ")
+    let id = Shaper.shape(one, [Run { to: one.len().to_u32(), font: font.id, rgba: ink }], 100_000.0, 0.0, KEEP_LINES, mut lines)
+    Typeset { texts: if id == 0 { [] } else { [id] }, places: if id == 0 { [] } else { [(0.0, 0.0)] }, w: if lines.is_empty() { 0.0 } else { lines[0].width }, up: font.up, down: font.down, rules: [] }
+}
+
+priv fn place_items(box: math.tex.MathBox, font: Tight, size: f32, ink: u32) -> Typeset needs { Shaper } {
+    let out = Typeset { texts: [], places: [], w: box.width, up: box.height, down: box.depth, rules: [] }
+    let glyphs: Vec<Glyph> = []
+    for i in 0..box.items.len() {
+        let color = ink
+        if box.item_colors.len() == box.items.len() { if box.item_colors[i] is .Some(c) { color = (c.r.to_u32() << 24) | (c.g.to_u32() << 16) | (c.b.to_u32() << 8) | c.a.to_u32() } }
+        match box.items[i] {
+            .Glyph { x, y, size: s, codepoint, glyph_id } => {
+                if glyph_id != 0 { glyphs.push(Glyph { font: Shaper.math(s), glyph: glyph_id.to_u32(), rgba: color, x, y }) } else {
+                    let one = ""
+                    one.push_char(std.text.Char(codepoint))
+                    words_at(mut out, one, x, y, s, color)
+                }
+            }
+            .Text { x, y, size: s, byte_off, byte_len } => {
+                let said: str = box.text[byte_off.to_u64()..(byte_off + byte_len).to_u64()]
+                spell(mut out, mut glyphs, said, font, x, y, s, color)
+            }
+            .Rule { x, y, width, height } => {
+                let h = std.num.max(height, 0.9)
+                out.rules.push(plain_mark(x, -(y + h), width, h, color))
+            }
+            .Line { x0, y0, x1, y1, thickness } => {
+                let steps = std.num.clamp(std.f32.abs(x1 - x0) + std.f32.abs(y1 - y0), 1.0, 200.0).to_u64()
+                for k in 0..steps {
+                    let t = k.to_f32() / steps.to_f32()
+                    out.rules.push(plain_mark(x0 + (x1 - x0) * t, -(y0 + (y1 - y0) * t) - thickness / 2.0, std.num.max(thickness, 1.0), std.num.max(thickness, 1.0), color))
+                }
+            }
+        }
+    }
+    if box.tag is .Some(tag) {
+        let name: str = box.text[tag.span.start.to_u64()..(tag.span.start + tag.span.len).to_u64()]
+        let said = if tag.style is .Bare { name.clone() } else { "($name)" }
+        spell(mut out, mut glyphs, said, font, box.width + size * 2.0, 0.0, size, ink)
+        out.w += size * 2.0 + font.text_metrics(said).width * size
+    }
+    let id = Shaper.glyphs(glyphs)
+    if id != 0 {
+        out.texts.push(id)
+        out.places.push((0.0, 0.0))
+    }
+    out
+}
+
+/// Words in a formula: letters of the math font, or of the reading face when it has no such letter.
+priv fn spell(mut out: Typeset, mut glyphs: Vec<Glyph>, said: str, font: Tight, x: f32, y: f32, size: f32, color: u32) needs { Shaper } {
+    let all = true
+    for c in said.chars() { if c.to_u64() != 32 && font.font.lookup_glyph(c.to_u64().to_u32()) == 0 { all = false } }
+    if !all {
+        words_at(mut out, said, x, y, size, color)
+        return
+    }
+    let id = Shaper.math(size)
+    let at = x
+    for c in said.chars() {
+        let g = font.font.lookup_glyph(c.to_u64().to_u32())
+        if c.to_u64() != 32 { glyphs.push(Glyph { font: id, glyph: g.to_u32(), rgba: color, x: at, y }) }
+        at += font.font.advance_width(g) * size
+    }
+}
+
+priv fn words_at(mut out: Typeset, said: str, x: f32, y: f32, size: f32, color: u32) needs { Shaper } {
+    let font = Shaper.font(READING, size, 400, 0)
+    let lines: Vec<Line> = []
+    let id = Shaper.shape(said, [Run { to: said.len().to_u32(), font: font.id, rgba: color }], 100_000.0, 0.0, KEEP_LINES, mut lines)
+    if id == 0 { return }
+    out.texts.push(id)
+    out.places.push((x, y))
+}

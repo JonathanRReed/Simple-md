@@ -1,0 +1,14 @@
+Package {
+    name: "mactext"
+    caps: []
+    test_caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "page", source: .Path { path: "../page" } }]
+    ffi: Ffi {
+        symbols: ["smt_*"]
+        macos: Link {
+            c_sources: ["native/shape.m", "native/picture.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
+            frameworks: ["AppKit", "CoreText", "CoreGraphics", "ImageIO", "Foundation"]
+        }
+    }
+}

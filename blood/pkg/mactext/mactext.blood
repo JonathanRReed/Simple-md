@@ -1,0 +1,87 @@
+/// The page's `Shaper` with CoreText. All calls belong to the main thread.
+namespace mactext
+
+pub extern service Native {
+    fn font(name: [u8], size: f32, weight: u32, flags: u32, mut out: page.Font) -> u32 = "smt_font"
+    fn shape(text: [u8], runs: [page.Run], width: f32, tab: f32, how: u32, mut out: [page.Line]) -> u64 = "smt_shape"
+    fn lines(id: u32, mut out: [page.Line]) -> u64 = "smt_lines"
+    fn drop(id: u32) = "smt_drop"
+    fn live() -> u64 = "smt_live"
+    fn caret(id: u32, line: u32, at: u32) -> f32 = "smt_caret"
+    fn at(id: u32, line: u32, x: f32) -> u32 = "smt_at"
+    fn spans(id: u32, line: u32, from: u32, to: u32, mut out: [f32]) -> u64 = "smt_spans"
+    fn crossings(id: u32, line: u32, from: u32, to: u32, top: f32, bottom: f32, mut out: [f32]) -> u64 = "smt_crossings"
+    fn glyphs(list: [page.Glyph]) -> u32 = "smt_glyphs"
+    fn math(size: f32) -> u32 = "smt_math"
+    fn font_file(font: u32, mut out: [u8]) -> u64 = "smt_font_file"
+    fn glyph_boxes(font: u32, from: u32, count: u32, mut out: [f32]) -> u64 = "smt_glyph_boxes"
+    fn word(text: [u8], at: u32) -> u64 = "smt_word"
+    fn picture_size(path: [u8], mut out: page.Size) -> u32 = "smt_picture_size"
+    /// Any thread may call it. Fills in pixels of a size: RGBA, premultiplied.
+    fn picture_pixels(path: [u8], w: u32, h: u32, mut out: [u8]) -> u32 = "smt_picture_pixels"
+    /// Lets the Metal renderer ask for lines.
+    fn connect() = "smt_connect"
+}
+
+priv const NO_LINE: page.Line = page.Line {}
+
+pub layer CoreText: page.Shaper needs { Native } {
+    fn font(family: str, size: f32, weight: u32, flags: u32) -> page.Font {
+        let out = page.Font {}
+        let _ = Native.font(family, size, weight, flags, mut out)
+        out
+    }
+    fn shape(text: [u8], runs: [page.Run], width: f32, tab: f32, how: u32, mut lines: Vec<page.Line>) -> u32 {
+        let some: [page.Line; 24] = [NO_LINE; 24]
+        let said = Native.shape(text, runs, width, tab, how, mut some)
+        let id = (said >> 32).to_u32()
+        let n = said & 0xFFFFFFFF
+        if n <= 24 { for i in 0..n { lines.push(some[i]) } } else {
+            let start = lines.len()
+            for _ in 0..n { lines.push(NO_LINE) }
+            if start == 0 { let _ = Native.lines(id, mut lines) } else {
+                let all: Vec<page.Line> = []
+                for _ in 0..n { all.push(NO_LINE) }
+                let _ = Native.lines(id, mut all)
+                for i in 0..n { lines[start + i] = all[i] }
+            }
+        }
+        id
+    }
+    fn drop(id: u32) { Native.drop(id) }
+    fn caret(id: u32, line: u32, at: u32) -> f32 { Native.caret(id, line, at) }
+    fn at(id: u32, line: u32, x: f32) -> u32 { Native.at(id, line, x) }
+    fn spans(id: u32, line: u32, from: u32, to: u32, mut out: Vec<f32>) {
+        let some: [f32; 64] = [0.0; 64]
+        let n = Native.spans(id, line, from, to, mut some)
+        for i in 0..n { out.push(some[i]) }
+    }
+    fn crossings(id: u32, line: u32, from: u32, to: u32, top: f32, bottom: f32, mut out: Vec<f32>) {
+        let some: [f32; 256] = [0.0; 256]
+        let n = Native.crossings(id, line, from, to, top, bottom, mut some)
+        for i in 0..n { out.push(some[i]) }
+    }
+    fn glyphs(list: [page.Glyph]) -> u32 { Native.glyphs(list) }
+    fn math(size: f32) -> u32 { Native.math(size) }
+    fn font_file(font: u32) -> Vec<u8> {
+        let none: [u8; 1] = [0]
+        let n = Native.font_file(font, mut none)
+        let out: Vec<u8> = Vec.filled(n, 0)
+        let _ = Native.font_file(font, mut out)
+        out
+    }
+    fn glyph_boxes(font: u32, from: u32, count: u32) -> Vec<f32> {
+        let out: Vec<f32> = Vec.filled(count.to_u64() * 4, 0.0)
+        let _ = Native.glyph_boxes(font, from, count, mut out)
+        out
+    }
+    fn word(text: [u8], at: u32) -> (u32, u32) {
+        let said = Native.word(text, at)
+        ((said >> 32).to_u32(), (said & 0xFFFFFFFF).to_u32())
+    }
+    fn picture(path: str) -> page.Size {
+        let out = page.Size {}
+        let _ = Native.picture_size(path, mut out)
+        out
+    }
+}

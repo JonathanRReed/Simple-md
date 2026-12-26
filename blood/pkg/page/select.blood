@@ -1,0 +1,253 @@
+/// Selecting: which text is under the mouse, what a word and a block are, and what is copied.
+namespace page
+
+/// How much a drag takes at once.
+@derive(Copy, Eq)
+pub enum Grain { Letter, Word, Block }
+
+/// What the mouse is over.
+pub enum Under {
+    Nothing
+    Text
+    Link { url: str, title: str, note: u64 }
+    Press { what: Deed }
+    Picture { path: str }
+}
+
+/// A row of a laid out block that is seen, with where it is in the view.
+@derive(Copy)
+priv struct Spot { block: u64, row: u64, x: f32, y: f32 }
+
+/// The row nearest to a point of the view. Rows beside each other are the cells of a table.
+fn Page.spot(p: Page, x: f32, y: f32) -> Option<Spot> {
+    let best: Option<Spot> = .None
+    let far: f32 = 1.0e9
+    let top = -p.into
+    for k in p.slot(p.first)..p.blocks.len() {
+        let b: view Block = p.blocks[k]
+        if top > p.height { break }
+        for i in 0..b.laid.rows.len() {
+            let r = b.laid.rows[i]
+            let left = p.left + r.x - p.shift_of(b, r.area)
+            let up = gap(y, top + r.top, r.height)
+            let aside = gap(x, left, std.num.max(r.width, 1.0))
+            let d = up * 1000.0 + aside
+            if d < far {
+                far = d
+                best = .Some(Spot { block: k, row: i, x: x - left, y: up })
+            }
+        }
+        top += b.laid.height
+    }
+    best
+}
+
+priv fn gap(at: f32, from: f32, size: f32) -> f32 { if at < from { from - at } else if at > from + size { at - from - size } else { 0.0 } }
+
+fn Page.shift_of(p: Page, b: Block, area: u32) -> f32 { if area == 0 { 0.0 } else { p.aside(b.laid.areas[area.to_u64() - 1]) } }
+
+/// The place of a shown byte of a block.
+fn Block.place_at(b: Block, at: u32, end: bool) -> u64 {
+    if b.laid.shown.map.is_empty() { return b.place }
+    b.place + b.laid.shown.source_of(at, end).saturating_sub(b.from)
+}
+
+/// The place in the text nearest to a point of the view.
+pub fn Page.place_at(p: Page, x: f32, y: f32) -> Option<u64> needs { Shaper } {
+    let .Some(s) = p.spot(x, y) else { return .None }
+    let b: view Block = p.blocks[s.block]
+    .Some(b.place_at(byte_in(b, s), false))
+}
+
+priv fn byte_in(b: Block, s: Spot) -> u32 needs { Shaper } {
+    let r = b.laid.rows[s.row]
+    std.num.clamp(r.origin + Shaper.at(r.text, r.line, s.x), r.from, r.to)
+}
+
+/// The word or block around a point, as two places.
+pub fn Page.piece_at(p: Page, x: f32, y: f32, grain: Grain) -> Option<(u64, u64)> needs { Shaper } {
+    let .Some(s) = p.spot(x, y) else { return .None }
+    let b: view Block = p.blocks[s.block]
+    let at = byte_in(b, s)
+    let shown: view Shown = b.laid.shown
+    let (from, to) = match grain {
+        .Letter => (at, at)
+        .Word => word_under(shown, b.laid.rows[s.row], at)
+        .Block => part_under(shown, at)
+    }
+    .Some((b.place_at(from, false), b.place_at(to, from < to)))
+}
+
+/// The word that a click between two letters means: the one after it, or before it at the end of a row.
+priv fn word_under(shown: Shown, r: Row, at: u32) -> (u32, u32) needs { Shaper } {
+    let (a, z) = Shaper.word(shown.text.view_of()[r.from.to_u64()..r.to.to_u64()], std.num.min(at, r.to.saturating_sub(1)) - r.from)
+    (r.from + a, r.from + z)
+}
+
+/// The cell or paragraph around a byte, and in code the line.
+priv fn part_under(shown: Shown, at: u32) -> (u32, u32) {
+    let d = shown.text.view_of()
+    for x in shown.pieces {
+        if at < x.from || at > x.to { continue }
+        match x.part {
+            .Table { cells, .. } => { for c in cells { if at >= c.from && at <= c.to { return (c.from, c.to) } } }
+            .Front { cells, .. } => { for c in cells { if at >= c.from && at <= c.to { return (c.from, c.to) } } }
+            .Code { .. } => {
+                let a = at.to_u64()
+                let z = at.to_u64()
+                while a > x.from.to_u64() && d[a - 1] != '\n' { a -= 1 }
+                while z < x.to.to_u64() && d[z] != '\n' { z += 1 }
+                return (a.to_u32(), z.to_u32())
+            }
+            _ => return (x.from, x.to)
+        }
+    }
+    (at, at)
+}
+
+/// Selects from what was taken first to what is under the point.
+pub fn Page.pick_to(mut p: Page, first: (u64, u64), x: f32, y: f32, grain: Grain) needs { Shaper } {
+    if p.piece_at(x, y, grain) is .Some(now) {
+        p.picked = if now.0 < first.0 { .Some((first.1, now.0)) } else { .Some((first.0, std.num.max(now.1, first.1))) }
+    }
+}
+
+pub fn Page.pick_all(mut p: Page) { p.picked = .Some((0, p.index.bytes)) }
+
+/// The selection from its start to its end, or none when it is empty.
+pub fn Page.chosen(p: Page) -> Option<(u64, u64)> {
+    let .Some(r) = p.picked else { return .None }
+    if r.0 == r.1 { .None } else if r.0 < r.1 { .Some(r) } else { .Some((r.1, r.0)) }
+}
+
+/// What is under a point: a button, a link, a picture or text.
+pub fn Page.under(p: Page, x: f32, y: f32) -> Under needs { Shaper } {
+    let top = -p.into
+    for k in p.slot(p.first)..p.blocks.len() {
+        let b: view Block = p.blocks[k]
+        if top > y { break }
+        if y < top + b.laid.height {
+            for h in b.laid.hits {
+                let left = p.left + h.x - p.shift_of(b, h.area)
+                if x >= left && x < left + h.w && y >= top + h.y && y < top + h.y + h.h { return .Press { what: h.what } }
+            }
+            for q in b.laid.pics {
+                let left = p.left + q.x - p.shift_of(b, q.area)
+                if x < left || x >= left + q.w || y < top + q.y || y >= top + q.y + q.h { continue }
+                if link_at(b, q.at) is .Some(l) { return .Link { url: l.url.clone(), title: l.title.clone(), note: l.note } }
+                return .Picture { path: q.path.clone() }
+            }
+        }
+        top += b.laid.height
+    }
+    let .Some(s) = p.spot(x, y) else { return .Nothing }
+    let b: view Block = p.blocks[s.block]
+    let r = b.laid.rows[s.row]
+    if s.y > 0.0 || s.x < 0.0 || s.x > r.width { return .Nothing }
+    // `at` gives the nearest gap between letters; the letter itself can be the one before it.
+    let at = byte_in(b, s)
+    if at > r.from && Shaper.caret(r.text, r.line, at - r.origin) > s.x { at -= 1 }
+    if at >= r.to && at > r.from { at = r.to - 1 }
+    if link_at(b, at) is .Some(l) { return .Link { url: l.url.clone(), title: l.title.clone(), note: l.note } }
+    .Text
+}
+
+priv fn link_at(b: Block, at: u32) -> Option<Link> {
+    let n = b.laid.shown.look_at(at).link
+    if n == 0 || n.to_u64() > b.laid.shown.links.len() { .None } else {
+        let l: view Link = b.laid.shown.links[n.to_u64() - 1]
+        .Some(Link { url: l.url.clone(), title: l.title.clone(), at: l.at, to: l.to, note: l.note })
+    }
+}
+
+/// A shown block of a selection.
+priv struct Taken {
+    entry: Entry
+    side: Side
+    shown: Shown
+    /// The shown bytes that are meant.
+    a: u32
+    z: u32
+    /// Where the entry starts in the source, and whether it isn't one of the footnotes at the end.
+    start: u64
+    body: bool
+}
+
+/// The text between two places as it is read: no marks, a tab between cells, a line between blocks.
+pub fn Page.plain(mut p: Page, tree: markdown.Tree, now: text.Content, from: u64, to: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    p.each_shown(tree, now, from, to) { t =>
+        if t.a < t.z {
+            if !out.is_empty() && t.entry.flags & COUNTS != 0 { out.push_str(if in_tight_item(t.side) { "\n" } else { "\n\n" }) }
+            out.push_str(t.shown.plain(t.a, t.z))
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// The source between two places. Marks around what is taken as a whole come with it.
+pub fn Page.source(mut p: Page, tree: markdown.Tree, now: text.Content, from: u64, to: u64) -> str {
+    let first: Option<u64> = .None
+    let last: u64 = 0
+    let out = std.bytes.Bytes.new()
+    // Footnotes stand elsewhere in the source, so each stretch is copied by itself.
+    p.each_shown(tree, now, from, to) { t =>
+        let (a, z, start) = (t.a, t.z, t.start)
+        let shown: view Shown = t.shown
+        let side: view Side = t.side
+        if a >= z && shown.here() > 0 { return }
+        let s0 = if a == 0 { start } else { shown.source_of(a, false) }
+        let s1 = if z >= shown.here() { start + t.entry.len } else { shown.source_of(z, true) }
+        if a > 0 || z < shown.here() {
+            for n in tree.nodes_around(s0) { if a > 0 && n.kind >= 128 && n.from >= start && n.from < s0 && shown.place_of(n.from) >= a && shown.place_of(n.to) <= z { s0 = std.num.min(s0, n.from) } }
+            for n in tree.nodes_around(s1) { if z < shown.here() && n.kind >= 128 && n.to > s1 && n.to <= start + t.entry.len && shown.place_of(n.to) <= z && shown.place_of(n.from) >= a { s1 = std.num.max(s1, n.to) } }
+        }
+        if side.leaf.kind != markdown.FRONT && a == 0 && !side.frames.is_empty() && first is .None {
+            // The mark of the item that the selection starts in.
+            let i = side.frames[side.frames.len() - 1]
+            if i.kind == markdown.ITEM && breaks_in(now, i.from, s0) == 0 { s0 = i.from }
+        }
+        if first is .Some(x) {
+            if s0 == last { last = s1 } else {
+                now.read(x, last) { d => out.push_bytes(d) }
+                if s0 > last && t.body { now.read(last, s0) { d => out.push_bytes(d) } } else { out.push_str("\n") }
+                first = .Some(s0)
+                last = s1
+            }
+        } else {
+            first = .Some(s0)
+            last = s1
+        }
+    }
+    if first is .Some(x) { now.read(x, last) { d => out.push_bytes(d) } }
+    let d = out.view_of()
+    let end = d.len()
+    while end > 0 && (d[end - 1] == '\n' || d[end - 1] == '\r') { end -= 1 }
+    std.text.from_utf8_lossy(d[0..end])
+}
+
+/// Reads the shown blocks between two places in order, with the shown bytes of each that are meant.
+fn Page.each_shown(mut p: Page, tree: markdown.Tree, now: text.Content, from: u64, to: u64, f: |Taken| -> ()) {
+    if p.index.count == 0 || from >= to { return }
+    let i = p.index.holding(from).i
+    loop {
+        let .Some(e) = p.shown_from(i, false) else { return }
+        if e.from >= to { return }
+        let side = p.side(tree, now, e)
+        let shown = p.read(tree, now, e, side.leaf)
+        let start = p.source_of(e.from)
+        let a = if from <= e.from { 0 } else { shown.place_of(start + (from - e.from)) }
+        let z = if to >= e.from + e.entry.len { shown.here() } else { shown.place_of(start + (to - e.from)) }
+        f(Taken { entry: e.entry, side, shown, a, z, start, body: e.from < p.len })
+        i = e.i + 1
+    }
+}
+
+/// The code of the block that starts at a source byte, without its fences.
+pub fn Page.code_at(p: Page, tree: markdown.Tree, now: text.Content, at: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let to = at
+    for n in tree.nodes_around(at) { if n.kind == markdown.CODE && n.from == at { to = n.to } }
+    tree.tokens(at, to) { t => if t.kind == markdown.CODE_TEXT || t.kind == markdown.CODE_BREAK { now.read(t.from, t.to) { d => out.push_bytes(d) } } }
+    std.text.from_utf8_lossy(out.view_of())
+}

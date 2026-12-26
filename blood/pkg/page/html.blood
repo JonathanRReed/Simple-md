@@ -1,0 +1,242 @@
+/// Raw HTML by GitHub's allow list. Nothing here is run or fetched: tags give a look, a break, a
+/// picture or a place, and every other tag is dropped while the text in it stays.
+namespace page
+
+/// A tag with its attributes. `name` is in lower case.
+pub struct Tag {
+    pub name: str
+    pub close: bool
+    pub attributes: Vec<(str, str)>
+}
+
+priv fn is_name_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == ':'
+}
+
+priv fn is_gap(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' || b == '\r' || b == 12 }
+
+/// Reads the tag that `d` starts with. An end of 0 says there is none.
+pub fn read_tag(d: [u8]) -> (Tag, u64) {
+    let none = Tag { name: "", close: false, attributes: [] }
+    if d.len() < 3 || d[0] != '<' { return (none, 0) }
+    let i: u64 = 1
+    let close = d[1] == '/'
+    if close { i = 2 }
+    let from = i
+    while i < d.len() && is_name_byte(d[i]) { i += 1 }
+    if i == from || d[from] < 'A' { return (none, 0) }
+    let tag = Tag { name: std.text.from_utf8_lossy(d[from..i]).lower(), close, attributes: [] }
+    loop {
+        while i < d.len() && (is_gap(d[i]) || d[i] == '/') { i += 1 }
+        if i >= d.len() { return (none, 0) }
+        if d[i] == '>' { return (tag, i + 1) }
+        if d[i] == '<' { return (none, 0) }
+        let at = i
+        while i < d.len() && !is_gap(d[i]) && d[i] != '=' && d[i] != '>' && d[i] != '/' { i += 1 }
+        if i == at { i += 1 }
+        let name = std.text.from_utf8_lossy(d[at..i]).lower()
+        while i < d.len() && is_gap(d[i]) { i += 1 }
+        let value = ""
+        if i < d.len() && d[i] == '=' {
+            i += 1
+            while i < d.len() && is_gap(d[i]) { i += 1 }
+            if i < d.len() && (d[i] == '"' || d[i] == '\'') {
+                let end = std.bytes.find_byte(d, i + 1, d.len(), d[i])
+                if end >= d.len() { return (none, 0) }
+                value = references(d[i + 1..end])
+                i = end + 1
+            } else {
+                let start = i
+                while i < d.len() && !is_gap(d[i]) && d[i] != '>' { i += 1 }
+                value = references(d[start..i])
+            }
+        }
+        if tag.attributes.len() < 64 { tag.attributes.push((name, value)) }
+    }
+}
+
+/// Attributes know `&amp;` and its like, but no backslashes.
+priv fn references(d: [u8]) -> str {
+    if std.bytes.find_byte(d, 0, d.len(), '\\') < d.len() { return std.text.from_utf8_lossy(d) }
+    markdown.decode(d, markdown.Options.github())
+}
+
+pub fn Tag.get(t: Tag, name: str) -> str {
+    for (key, value) in t.attributes { if key == name { return value.clone() } }
+    ""
+}
+
+pub fn Tag.has(t: Tag, name: str) -> bool {
+    for (key, _) in t.attributes { if key == name { return true } }
+    false
+}
+
+/// Where the piece of raw HTML ends that starts with the `<` at `at`: a tag, a comment or a
+/// declaration, or `at` when the `<` is only text.
+priv fn html_piece_end(d: [u8], at: u64) -> u64 {
+    if d[at..d.len()].starts_with("<!--") { return after(d, at + 4, "-->") }
+    if d[at..d.len()].starts_with("<![CDATA[") { return after(d, at + 9, "]]>") }
+    if d[at..d.len()].starts_with("<!") || d[at..d.len()].starts_with("<?") { return after(d, at + 2, ">") }
+    let (_, len) = read_tag(d[at..d.len()])
+    at + len
+}
+
+priv fn after(d: [u8], from: u64, mark: str) -> u64 {
+    let i = from
+    let first = mark.byte(0)
+    loop {
+        i = std.bytes.find_byte(d, i, d.len(), first)
+        if i >= d.len() { return d.len() }
+        if d[i..d.len()].starts_with(mark) { return i + mark.len() }
+        i += 1
+    }
+}
+
+/// Elements whose text is never shown: code, styles and what only programs read.
+priv fn is_silent(name: str) -> bool {
+    name == "script" || name == "style" || name == "title" || name == "template" || name == "noscript" || name == "iframe" || name == "object" || name == "textarea" || name == "select" || name == "svg" || name == "math"
+}
+
+/// Tags that GitHub shows as text instead of using them.
+priv fn is_text_tag(name: str) -> bool { name == "xmp" || name == "plaintext" || name == "noembed" || name == "noframes" }
+
+/// The look that a tag gives to the text in it.
+priv fn look_of(name: str) -> u32 {
+    if name == "b" || name == "strong" || name == "th" { BOLD } else if name == "i" || name == "em" || name == "var" || name == "cite" || name == "dfn" { ITALIC } else if name == "code" || name == "tt" || name == "samp" { CODE } else if name == "kbd" { KBD } else if name == "s" || name == "strike" || name == "del" { STRIKE } else if name == "sup" { SUP } else if name == "sub" { SUB } else if name == "mark" { MARKED } else if name == "ins" || name == "u" { UNDER } else { 0 }
+}
+
+/// A tag that reaches over blocks: `<details>`, and what aligns the blocks in it.
+@derive(Copy, Eq)
+pub struct HtmlMark {
+    pub at: u64
+    pub to: u64
+    pub kind: u8
+    pub value: u8
+}
+
+pub const FOLD: u8 = 1
+pub const FOLD_END: u8 = 2
+/// The `</summary>` of a `<details>`, or its end when it has none.
+pub const FOLD_BODY: u8 = 3
+pub const ALIGNED: u8 = 4
+pub const ALIGNED_END: u8 = 5
+
+pub const LEFT: u8 = 1
+pub const RIGHT: u8 = 2
+pub const CENTER: u8 = 3
+
+priv fn align_of(t: Tag) -> u8 {
+    if t.name == "center" { return CENTER }
+    let a = t.get("align").lower()
+    if a == "center" || a == "middle" { CENTER } else if a == "right" { RIGHT } else if a == "left" { LEFT } else { 0 }
+}
+
+/// Collects the marks of one block of raw HTML. `base` is where it starts.
+priv fn read_marks(mut out: Vec<HtmlMark>, d: [u8], base: u64) {
+    let i: u64 = 0
+    loop {
+        i = std.bytes.find_byte(d, i, d.len(), '<')
+        if i >= d.len() { return }
+        let (t, len) = read_tag(d[i..d.len()])
+        if len == 0 {
+            i = std.num.max(html_piece_end(d, i), i + 1)
+            continue
+        }
+        let kind: u8 = if t.name == "details" { if t.close { FOLD_END } else { FOLD } } else if t.name == "summary" && t.close { FOLD_BODY } else if t.name == "div" || t.name == "center" { if t.close { ALIGNED_END } else { ALIGNED } } else { 0 }
+        if kind != 0 { out.push(HtmlMark { at: base + i, to: base + i + len, kind, value: if kind == FOLD { if t.has("open") { 1u8 } else { 0u8 } } else if kind == ALIGNED { align_of(t) } else { 0u8 } }) }
+        if is_silent(t.name) && !t.close { i = after(d, i + len, "</${t.name}") } else { i += len }
+    }
+}
+
+/// A `<details>` with where its content is.
+@derive(Copy)
+pub struct Fold {
+    /// Its start tag.
+    pub from: u64
+    /// Behind its summary.
+    pub body: u64
+    /// Its end tag, or the end of the document.
+    pub to: u64
+    pub open: bool
+}
+
+@derive(Copy)
+pub struct Aligned { pub from: u64, pub to: u64, pub align: u8 }
+
+pub struct Regions {
+    pub folds: Vec<Fold>
+    pub aligned: Vec<Aligned>
+    /// What closed folds hide, in order and without overlap.
+    priv shut: Vec<(u64, u64)>
+}
+
+pub fn Regions.none() -> Regions { Regions { folds: [], aligned: [], shut: [] } }
+
+/// Matches the marks of a document. `flipped` names the folds that the reader opened or closed.
+pub fn regions_of(marks: [HtmlMark], len: u64, flipped: [u64]) -> Regions {
+    let out = Regions.none()
+    let folds: Vec<u64> = []
+    let rows: Vec<u64> = []
+    for m in marks {
+        if m.kind == FOLD {
+            folds.push(out.folds.len())
+            out.folds.push(Fold { from: m.at, body: m.to, to: len, open: (m.value == 1) != has(flipped, m.at) })
+        } else if m.kind == FOLD_BODY { if folds.len() > 0 { out.folds[folds[folds.len() - 1]].body = m.to } } else if m.kind == FOLD_END { if (try folds.pop()) is .Ok(i) { out.folds[i].to = m.at } } else if m.kind == ALIGNED {
+            rows.push(out.aligned.len())
+            out.aligned.push(Aligned { from: m.at, to: len, align: m.value })
+        } else if (try rows.pop()) is .Ok(i) { out.aligned[i].to = m.at }
+    }
+    let done: u64 = 0
+    for f in out.folds {
+        if f.open || f.to <= done || f.to <= f.body { continue }
+        out.shut.push((f.body, f.to))
+        done = f.to
+    }
+    out
+}
+
+/// Whether a place is in a closed `<details>`, behind its summary.
+pub fn Regions.hides(r: Regions, at: u64) -> bool {
+    let lo: u64 = 0
+    let hi = r.shut.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if r.shut[mid].1 <= at { lo = mid + 1 } else { hi = mid }
+    }
+    lo < r.shut.len() && at >= r.shut[lo].0
+}
+
+pub fn Regions.align_at(r: Regions, at: u64) -> u8 {
+    let out: u8 = 0
+    for a in r.aligned {
+        if a.from >= at { break }
+        if at < a.to && a.align != 0 { out = a.align }
+    }
+    out
+}
+
+priv fn has(list: [u64], x: u64) -> bool {
+    for y in list { if y == x { return true } }
+    false
+}
+
+/// Whether raw HTML has anything to see.
+priv fn html_shows(d: [u8]) -> bool {
+    let i: u64 = 0
+    while i < d.len() {
+        if d[i] != '<' {
+            if !is_gap(d[i]) { return true }
+            i += 1
+            continue
+        }
+        let end = html_piece_end(d, i)
+        if end <= i { return true }
+        let (t, len) = read_tag(d[i..d.len()])
+        if len > 0 && !t.close {
+            if t.name == "img" || t.name == "hr" || t.name == "details" || is_text_tag(t.name) { return true }
+            if is_silent(t.name) { end = after(d, end, "</${t.name}") }
+        }
+        i = end
+    }
+    false
+}

@@ -1,0 +1,91 @@
+// Pictures from files: how large they are, and their pixels in the size that is needed. ImageIO reads
+// PNG, JPEG, GIF, WebP, HEIC and TIFF, AppKit reads SVG. Neither runs scripts or fetches anything.
+// `smt_picture_pixels` may be called on any thread.
+#import <AppKit/AppKit.h>
+#import <ImageIO/ImageIO.h>
+#include <stdint.h>
+
+// More pixels than this are not decoded: a small file can claim billions.
+#define MOST_PIXELS 150e6
+#define MOST_SVG_BYTES (8u << 20)
+
+static NSURL *url_of(const uint8_t *path, uint64_t len) {
+    NSString *s = [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding];
+    NSURL *url = s.length ? [NSURL fileURLWithPath:s isDirectory:NO] : nil;
+    // Only real files: a pipe or a device would never end.
+    NSDictionary *d = [url resourceValuesForKeys:@[NSURLIsRegularFileKey] error:nil] ?: @{};
+    return [d[NSURLIsRegularFileKey] boolValue] ? url : nil;
+}
+
+static NSImage *svg_of(NSURL *url) {
+    NSData *d = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil];
+    return d.length && d.length < MOST_SVG_BYTES ? [[NSImage alloc] initWithData:d] : nil;
+}
+
+static bool is_svg(NSURL *url) { return [url.pathExtension.lowercaseString isEqualToString:@"svg"]; }
+
+uint32_t smt_picture_size(const uint8_t *path, uint64_t len, float *out) {
+    @autoreleasepool {
+        out[0] = out[1] = 0;
+        NSURL *url = url_of(path, len);
+        if (!url) return 0;
+        float w = 0, h = 0;
+        if (is_svg(url)) {
+            NSSize s = svg_of(url).size;
+            w = (float)s.width;
+            h = (float)s.height;
+        } else {
+            CGImageSourceRef s = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+            if (!s) return 0;
+            NSDictionary *d = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(s, 0, NULL));
+            CFRelease(s);
+            w = [d[(id)kCGImagePropertyPixelWidth] floatValue];
+            h = [d[(id)kCGImagePropertyPixelHeight] floatValue];
+            if ([d[(id)kCGImagePropertyOrientation] intValue] >= 5) { float t = w; w = h; h = t; }
+        }
+        if (!(w > 0) || !(h > 0) || (double)w * h > MOST_PIXELS) return 0;
+        out[0] = w;
+        out[1] = h;
+        return 1;
+    }
+}
+
+// Fills `out` with w x h pixels, RGBA, not premultiplied when `straight` is set.
+uint32_t smt_picture_pixels(const uint8_t *path, uint64_t len, uint32_t w, uint32_t h, uint8_t *out, uint64_t cap) {
+    if (!w || !h || (uint64_t)w * h * 4 > cap) return 0;
+    float size[2];
+    if (!smt_picture_size(path, len, size)) return 0;
+    @autoreleasepool {
+        NSURL *url = url_of(path, len);
+        memset(out, 0, (size_t)w * h * 4);
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef c = CGBitmapContextCreate(out, w, h, 8, (size_t)w * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(space);
+        if (!c) return 0;
+        CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
+        bool done = false;
+        if (is_svg(url)) {
+            NSImage *image = svg_of(url);
+            if (image) {
+                [NSGraphicsContext saveGraphicsState];
+                NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:NO];
+                [image drawInRect:NSMakeRect(0, 0, w, h)];
+                [NSGraphicsContext restoreGraphicsState];
+                done = true;
+            }
+        } else {
+            CGImageSourceRef s = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+            NSDictionary *how = @{(id)kCGImageSourceCreateThumbnailFromImageAlways: @YES, (id)kCGImageSourceCreateThumbnailWithTransform: @YES,
+                                  (id)kCGImageSourceThumbnailMaxPixelSize: @(MAX(w, h)), (id)kCGImageSourceShouldCache: @NO};
+            CGImageRef image = s ? CGImageSourceCreateThumbnailAtIndex(s, 0, (__bridge CFDictionaryRef)how) : NULL;
+            if (image) {
+                CGContextDrawImage(c, CGRectMake(0, 0, w, h), image);
+                CGImageRelease(image);
+                done = true;
+            }
+            if (s) CFRelease(s);
+        }
+        CGContextRelease(c);
+        return done;
+    }
+}

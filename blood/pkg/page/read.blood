@@ -1,0 +1,702 @@
+/// Reads one block from the tree into what is shown. No sizes and no fonts here: the same text serves
+/// layout, copying, finding and VoiceOver.
+namespace page
+
+/// What a block needs to know about the rest of the document.
+pub struct Facts {
+    /// Target and title by the key of the label.
+    pub links: Map<u64, (str, str)>
+    pub notes: Vec<NoteBody>
+    pub refs: Vec<NoteRef>
+    /// The keys of footnotes in the order of their first mention.
+    pub order: Vec<u64>
+    pub marks: Vec<HtmlMark>
+    pub regions: Regions
+    /// What the reader opened or closed, by where it starts.
+    pub flipped: Vec<u64>
+}
+
+pub fn Facts.new() -> Facts { Facts { links: Map.new(), notes: [], refs: [], order: [], marks: [], regions: Regions.none(), flipped: [] } }
+
+/// An open link or picture. `raw` is its source without what containers took, for a label in it.
+priv struct Open {
+    picture: bool
+    from: u64
+    link: u32
+    raw: std.bytes.Bytes
+    before: Vec<u32>
+    target: std.bytes.Bytes
+    title: std.bytes.Bytes
+    label: std.bytes.Bytes
+    alt: std.bytes.Bytes
+}
+
+priv struct Worn { name: str, bits: u32, link: u32 }
+
+priv struct Reader {
+    out: Shown
+    o: markdown.Options
+    em: u32
+    strong: u32
+    strike: u32
+    code: bool
+    worn: Vec<Worn>
+    link: u32
+    open: Vec<Open>
+    math: std.bytes.Bytes
+    math_from: u64
+    math_block: bool
+    /// A line break that becomes a space when text follows. 0 is none.
+    gap_from: u64
+    gap_len: u64
+    keep: bool
+    day: str
+    night: str
+}
+
+priv fn new_reader(o: markdown.Options) -> Reader {
+    Reader { out: Shown.new(), o, em: 0, strong: 0, strike: 0, code: false, worn: [], link: 0, open: [], math: std.bytes.Bytes.new(), math_from: 0, math_block: false, gap_from: 0, gap_len: 0, keep: false, day: "", night: "" }
+}
+
+priv fn look_now(r: Reader) -> Look {
+    let bits: u32 = 0
+    if r.em > 0 { bits |= ITALIC }
+    if r.strong > 0 { bits |= BOLD }
+    if r.strike > 0 { bits |= STRIKE }
+    if r.code { bits |= CODE }
+    let link = r.link
+    for w in r.worn {
+        bits |= w.bits
+        if w.link > 0 { link = w.link }
+    }
+    Look { to: 0, bits, link }
+}
+
+priv fn alt_open(r: Reader) -> bool { r.open.len() > 0 && r.open[r.open.len() - 1].picture }
+
+priv fn ends_open(r: Reader) -> bool {
+    let n = r.out.text.len()
+    n == 0 || r.out.text.view_of()[n - 1] == ' ' || r.out.text.view_of()[n - 1] == '\n' || r.out.text.view_of()[n - 1] == '\t'
+}
+
+/// Whether a character belongs to a script that is written without spaces.
+pub fn is_wide(c: u32) -> bool {
+    (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFFEF) || (c >= 0x20000 && c <= 0x3FFFF)
+}
+
+priv fn first_scalar(d: [u8]) -> u32 {
+    if d.len() >= 3 && d[0] >= 0xE0 && d[0] < 0xF0 { return ((d[0].to_u32() & 15) << 12) | ((d[1].to_u32() & 63) << 6) | (d[2].to_u32() & 63) }
+    if d.len() >= 4 && d[0] >= 0xF0 { return ((d[0].to_u32() & 7) << 18) | ((d[1].to_u32() & 63) << 12) | ((d[2].to_u32() & 63) << 6) | (d[3].to_u32() & 63) }
+    if d.is_empty() { 0 } else { d[0].to_u32() }
+}
+
+priv fn last_scalar(d: [u8]) -> u32 {
+    let i = d.len()
+    while i > 0 && d.len() - i < 4 {
+        i -= 1
+        if d[i] & 0xC0 != 0x80 { return first_scalar(d[i..d.len()]) }
+    }
+    0
+}
+
+/// Adds shown text that stands for `len` source bytes at `from`.
+priv fn show(mut r: Reader, d: [u8], from: u64, len: u64) {
+    if d.is_empty() { return }
+    if alt_open(r) {
+        let n = r.open.len() - 1
+        r.open[n].alt.push_bytes(d)
+        return
+    }
+    fill_gap(mut r, d)
+    let look = look_now(r)
+    if r.keep || r.code {
+        r.out.add(d, from, len, look)
+        return
+    }
+    // Spaces in a row are one, and none at the start of a line. Only plain source has them.
+    let same = d.len() == len
+    let i: u64 = 0
+    let start: u64 = 0
+    while i < d.len() {
+        if !is_gap(d[i]) {
+            i += 1
+            continue
+        }
+        let end = i
+        while end < d.len() && is_gap(d[end]) { end += 1 }
+        let first = if i > start { false } else { ends_open(r) }
+        if d[i] == ' ' && end == i + 1 && !first {
+            i = end
+            continue
+        }
+        if i > start { r.out.add(d[start..i], if same { from + start } else { from }, if same { i - start } else { len }, look) }
+        if !first { r.out.add(" ", if same { from + i } else { from }, if same { end - i } else { len }, look) }
+        i = end
+        start = end
+    }
+    if start < d.len() { r.out.add(d[start..d.len()], if same { from + start } else { from }, if same { d.len() - start } else { len }, look) }
+}
+
+priv fn fill_gap(mut r: Reader, next: [u8]) {
+    if r.gap_len == 0 { return }
+    let len = r.gap_len
+    r.gap_len = 0
+    if ends_open(r) { return }
+    if is_wide(last_scalar(r.out.text.view_of())) && is_wide(first_scalar(next)) { return }
+    let look = look_now(r)
+    r.out.add(" ", r.gap_from, len, look)
+}
+
+priv fn break_line(mut r: Reader, from: u64, len: u64) {
+    if alt_open(r) { return }
+    r.gap_len = 0
+    let look = look_now(r)
+    r.out.add("\n", from, len, look)
+}
+
+priv fn put_item(mut r: Reader, move thing: Thing, from: u64, len: u64) {
+    fill_gap(mut r, "x")
+    let look = look_now(r)
+    r.out.items.push(Item { at: r.out.here(), thing })
+    r.out.add(OBJECT, from, len, look)
+}
+
+priv fn begin_link(mut r: Reader) -> u32 {
+    let at = r.out.here()
+    r.out.links.push(Link { url: "", title: "", at, to: at })
+    r.out.links.len().to_u32()
+}
+
+priv fn end_link(mut r: Reader, link: u32, move url: str, move title: str) {
+    if link == 0 { return }
+    let i = link.to_u64() - 1
+    r.out.links[i].to = r.out.here()
+    r.out.links[i].url = url
+    r.out.links[i].title = title
+}
+
+priv fn trimmed(d: [u8]) -> [u8] {
+    let a: u64 = 0
+    let b = d.len()
+    while a < b && is_gap(d[a]) { a += 1 }
+    while b > a && is_gap(d[b - 1]) { b -= 1 }
+    d[a..b]
+}
+
+/// Closes a link or picture and finds its target.
+priv fn close_open(mut r: Reader, value: u32, to: u64, facts: Facts) {
+    let o = r.open.pop() catch { NotFound => return }
+    let url = ""
+    let title = ""
+    let form = value & 3
+    if form == markdown.BY_TARGET {
+        url = markdown.decode(trimmed(o.target), r.o)
+        title = markdown.decode(o.title, r.o)
+    } else {
+        let key: u64 = 0
+        if form == markdown.BY_LABEL { key = markdown.label_key(o.label, r.o.modern) } else {
+            let back = (value >> 2).to_u64()
+            let cut = if back <= o.before.len() { o.before[o.before.len() - back].to_u64() } else { o.raw.len() }
+            let skip: u64 = if o.picture { 2 } else { 1 }
+            if cut > skip { key = markdown.label_key(o.raw.view_of()[skip..cut], r.o.modern) }
+        }
+        if facts.links.get_view(key) is .Some(found) {
+            url = found.0.clone()
+            title = found.1.clone()
+        }
+    }
+    if o.picture {
+        let alt = std.text.from_utf8_lossy(o.alt.view_of())
+        if alt_open(r) {
+            show(mut r, alt, o.from, to - o.from)
+            return
+        }
+        put_item(mut r, Thing.Picture { address: url, night: "", alt, width: 0.0, height: 0.0, part: 0.0 }, o.from, to - o.from)
+    } else {
+        end_link(mut r, o.link, url, title)
+        r.link = 0
+    }
+}
+
+priv fn note_raw(mut r: Reader, kind: u32, d: [u8]) {
+    for o in mut r.open {
+        o.before.push(o.raw.len().to_u32())
+        if kind != markdown.PREFIX && kind != markdown.PIPE_ESCAPE { o.raw.push_bytes(d) }
+    }
+    if r.open.is_empty() { return }
+    let n = r.open.len() - 1
+    if kind == markdown.TARGET { r.open[n].target.push_bytes(d) } else if kind == markdown.TITLE { r.open[n].title.push_bytes(d) } else if kind == markdown.LABEL { r.open[n].label.push_bytes(d) }
+}
+
+/// One token of running text. `d` is its source.
+priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
+    let kind = t.kind
+    if kind != markdown.LINK_END && kind != markdown.IMAGE_END && kind != markdown.LINK && kind != markdown.IMAGE { note_raw(mut r, kind, d) }
+    match kind {
+        markdown.TEXT => show(mut r, d, t.from, d.len())
+        markdown.CODE_TEXT => show(mut r, d, t.from, d.len())
+        markdown.ESCAPE => if d.len() > 1 { show(mut r, d[1..d.len()], t.from + 1, d.len() - 1) }
+        markdown.ENTITY => {
+            let s = markdown.decode(d, r.o)
+            let kept = r.keep
+            r.keep = true
+            show(mut r, s, t.from, d.len())
+            r.keep = kept
+        }
+        markdown.EMOJI => {
+            let s = markdown.emoji_named(d[1..d.len() - 1]) ?? std.text.from_utf8_lossy(d)
+            show(mut r, s, t.from, d.len())
+        }
+        markdown.SOFT_BREAK => if alt_open(r) { show(mut r, " ", t.from, d.len()) } else if r.gap_len == 0 {
+            r.gap_from = t.from
+            r.gap_len = std.num.max(d.len(), 1)
+        }
+        markdown.HARD_BREAK => break_line(mut r, t.from, d.len())
+        markdown.CODE_BREAK => show(mut r, " ", t.from, d.len())
+        markdown.EM_OPEN => r.em += 1
+        markdown.EM_CLOSE => r.em = r.em.saturating_sub(1)
+        markdown.STRONG_OPEN => r.strong += 1
+        markdown.STRONG_CLOSE => r.strong = r.strong.saturating_sub(1)
+        markdown.STRIKE_OPEN => r.strike += 1
+        markdown.STRIKE_CLOSE => r.strike = r.strike.saturating_sub(1)
+        markdown.CODE_OPEN => {
+            fill_gap(mut r, "x")
+            r.code = true
+        }
+        markdown.CODE_CLOSE => r.code = false
+        markdown.MATH_OPEN | markdown.MATH_BLOCK_OPEN => {
+            r.math.clear()
+            r.math_from = t.from
+            r.math_block = kind == markdown.MATH_BLOCK_OPEN || (d.len() >= 2 && d[0] == '$' && d[1] == '$')
+        }
+        markdown.MATH_TEXT => r.math.push_bytes(d)
+        markdown.MATH_CLOSE => {
+            let source = std.text.from_utf8_lossy(r.math.view_of())
+            if alt_open(r) { show(mut r, source, r.math_from, t.to - r.math_from) } else {
+                let from = r.math_from
+                let display = r.math_block
+                put_item(mut r, Thing.Formula { source, display }, from, t.to - from)
+            }
+        }
+        markdown.FOOT_REF => foot_ref(mut r, t, d, facts)
+        markdown.LINK | markdown.IMAGE => {
+            let picture = kind == markdown.IMAGE
+            let link: u32 = 0
+            fill_gap(mut r, "x")
+            if !picture {
+                link = begin_link(mut r)
+                r.link = link
+            }
+            r.open.push(Open { picture, from: t.from, link, raw: std.bytes.Bytes.new(), before: [], target: std.bytes.Bytes.new(), title: std.bytes.Bytes.new(), label: std.bytes.Bytes.new(), alt: std.bytes.Bytes.new() })
+        }
+        markdown.LINK_END | markdown.IMAGE_END => close_open(mut r, t.value, t.to, facts)
+        markdown.AUTO => if !alt_open(r) {
+            fill_gap(mut r, "x")
+            r.link = begin_link(mut r)
+            r.math_from = t.value.to_u64()
+        }
+        markdown.AUTO_END => if r.link > 0 && !alt_open(r) {
+            let at = r.out.links[r.link.to_u64() - 1].at.to_u64()
+            let said = std.text.from_utf8_lossy(r.out.text.view_of()[at..r.out.text.len()])
+            let link = r.link
+            end_link(mut r, link, if r.math_from == 1 { "http://$said" } else if r.math_from == 2 { "mailto:$said" } else { said }, "")
+            r.link = 0
+        }
+        markdown.TAG_OPEN | markdown.TAG_CLOSE => {
+            let (tag, len) = read_tag(d)
+            if len > 0 { let _ = inline_tag(mut r, tag, t.from, d.len()) }
+        }
+        _ => ()
+    }
+}
+
+priv fn foot_ref(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
+    let key = markdown.note_key_of(d, r.o)
+    let known = false
+    for n in facts.notes { if n.key == key { known = true } }
+    let number: u64 = 0
+    if known { for i in 0..facts.order.len() { if facts.order[i] == key { number = i + 1 } } }
+    if number == 0 || alt_open(r) {
+        show(mut r, d, t.from, d.len())
+        return
+    }
+    let link = begin_link(mut r)
+    let kept = r.link
+    r.link = link
+    r.worn.push(Worn { name: "", bits: SUP, link: 0 })
+    show(mut r, "$number", t.from, d.len())
+    r.worn.truncate(r.worn.len() - 1)
+    r.link = kept
+    end_link(mut r, link, "", "")
+    r.out.links[link.to_u64() - 1].note = number
+}
+
+priv fn number_in(s: str) -> f32 {
+    let n: u64 = 0
+    let any = false
+    for b in std.bytes.of_str(s.trim()) {
+        if b < '0' || b > '9' { break }
+        any = true
+        n = std.num.min(n * 10 + (b - '0').to_u64(), 100_000)
+    }
+    if any { n.to_f32() } else { 0.0 }
+}
+
+/// A picture as raw HTML gives it: `width` and `height` in points, `part` of the column for `50%`.
+priv fn picture_of(t: Tag, day: str, night: str) -> Thing {
+    let width = t.get("width")
+    let part = if width.trim().ends_with("%") { number_in(width) / 100.0 } else { 0.0 }
+    let address = if day.len() > 0 { day.clone() } else { t.get("src") }
+    Thing.Picture { address, night: night.clone(), alt: t.get("alt"), width: if part > 0.0 { 0.0 } else { number_in(width) }, height: number_in(t.get("height")), part }
+}
+
+priv fn first_source(set: str) -> str {
+    let s: str = set.trim()
+    let to: u64 = 0
+    while to < s.len() && !is_gap(s.byte(to)) && s.byte(to) != ',' { to += 1 }
+    s[0..to].clone()
+}
+
+/// Tags that are allowed inside text. Says whether it was one of them.
+priv fn inline_tag(mut r: Reader, t: Tag, from: u64, len: u64) -> bool {
+    if t.name == "br" {
+        break_line(mut r, from, len)
+        return true
+    }
+    if t.name == "img" {
+        if alt_open(r) { return true }
+        let thing = picture_of(t, r.day, r.night)
+        put_item(mut r, thing, from, len)
+        return true
+    }
+    if t.name == "picture" {
+        r.day = ""
+        r.night = ""
+        return true
+    }
+    if t.name == "source" {
+        let media = t.get("media").lower()
+        let address = first_source(t.get("srcset"))
+        if media.contains("dark") { r.night = address } else if media.contains("light") { r.day = address }
+        return true
+    }
+    if t.name == "q" {
+        show(mut r, if t.close { "”" } else { "“" }, from, len)
+        return true
+    }
+    let bits = look_of(t.name)
+    if bits == 0 && t.name != "a" && t.name != "span" { return false }
+    if t.close {
+        let i = r.worn.len()
+        while i > 0 {
+            i -= 1
+            if r.worn[i].name == t.name {
+                let link = r.worn[i].link
+                if link > 0 { r.out.links[link.to_u64() - 1].to = r.out.here() }
+                r.worn.remove(i) catch { NotFound => assert false }
+                break
+            }
+        }
+        return true
+    }
+    let link: u32 = 0
+    let url = t.get("href")
+    if t.name == "a" && url.len() > 0 {
+        fill_gap(mut r, "x")
+        link = begin_link(mut r)
+        r.out.links[link.to_u64() - 1].url = url
+        r.out.links[link.to_u64() - 1].title = t.get("title")
+    }
+    if r.worn.len() < 256 { r.worn.push(Worn { name: t.name.clone(), bits, link }) }
+    true
+}
+
+/// Closes what a block left open.
+priv fn finish(mut r: Reader) {
+    for w in r.worn { if w.link > 0 { r.out.links[w.link.to_u64() - 1].to = r.out.here() } }
+    r.worn.clear()
+}
+
+/// The parts of the entry `from..to`. `leaf` is the block it is a slice of, with its kind, value and start.
+pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: markdown.Token, from: u64, to: u64, last: bool, rules: code.Rules, colors: code.Theme) -> Shown {
+    let src = now.bytes(from, to)
+    let first = leaf.from == from
+    match leaf.kind {
+        markdown.PARA | markdown.HEADING => read_text(tree, src, facts, leaf, from, to, first)
+        markdown.CODE => read_code(tree, now, src, leaf, from, to, last, rules, colors)
+        markdown.TABLE => read_table(tree, src, facts, leaf, from, to, last)
+        markdown.HTML => read_html(tree, src, facts, from, to)
+        markdown.FRONT => read_front(tree, src, facts, leaf, from, to, last)
+        markdown.RULE => {
+            let out = Shown.new()
+            out.pieces.push(Piece { part: .Rule, from: 0, to: 0 })
+            out
+        }
+        _ => Shown.new()
+    }
+}
+
+priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, first: bool) -> Shown {
+    let r = new_reader(tree.options)
+    // A later slice goes on with what is open where it starts.
+    if !first {
+        for t in tree.open_at(from) { if t.kind == markdown.LINK || t.kind == markdown.AUTO { inline_token(mut r, t, "", facts) } }
+        tree.tokens(leaf.from, from) { t =>
+            if t.from >= from { return }
+            match t.kind {
+                markdown.EM_OPEN => r.em += 1
+                markdown.EM_CLOSE => r.em = r.em.saturating_sub(1)
+                markdown.STRONG_OPEN => r.strong += 1
+                markdown.STRONG_CLOSE => r.strong = r.strong.saturating_sub(1)
+                markdown.STRIKE_OPEN => r.strike += 1
+                markdown.STRIKE_CLOSE => r.strike = r.strike.saturating_sub(1)
+                _ => ()
+            }
+        }
+    }
+    let done = false
+    tree.tokens(from, to) { t =>
+        if done || t.from >= to && t.kind < 128 { return }
+        if t.kind == markdown.PARA_END || t.kind == markdown.HEADING_END {
+            if t.from > from { done = true }
+            return
+        }
+        if t.kind == markdown.PARA || t.kind == markdown.HEADING { return }
+        let a = std.num.max(t.from, from)
+        let b = std.num.min(t.to, to)
+        inline_token(mut r, markdown.Token { from: a, to: b, ..t }, src[a - from..b - from], facts)
+    }
+    finish(mut r)
+    let level = leaf.value & 7
+    let to_here = r.out.here()
+    let formula = is_formula(r.out, 0, to_here)
+    r.out.pieces.push(Piece { part: if leaf.kind == markdown.HEADING { Part.Heading { level } } else { Part.Text }, from: 0, to: to_here, align: if formula { CENTER } else { facts.regions.align_at(from) } })
+    let Reader { out, .. } = r
+    out
+}
+
+/// Whether a piece is nothing but one formula that stands alone.
+priv fn is_formula(s: Shown, from: u32, to: u32) -> bool {
+    if to - from != 3 { return false }
+    for i in s.items { if i.at == from { if i.thing is .Formula { source: _, display } { return display } } }
+    false
+}
+
+priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markdown.Token, from: u64, to: u64, last: bool, rules: code.Rules, colors: code.Theme) -> Shown {
+    let out = Shown.new()
+    let info = ""
+    // The name of the language stands in the first line, also for a later slice.
+    if leaf.value == 1 {
+        let first_line = false
+        tree.tokens(leaf.from, std.num.min(leaf.from + 2000, now.len())) { t =>
+            if first_line { return }
+            if t.kind == markdown.INFO { info.push(std.text.from_utf8_lossy(now.bytes(t.from, t.to))) }
+            if t.kind == markdown.LINE_END || t.kind == markdown.CODE_TEXT || t.kind == markdown.CODE_END && t.from > leaf.from { first_line = true }
+        }
+    }
+    let language = markdown.decode(first_word(info), tree.options)
+    let done = false
+    tree.tokens(from, to) { t =>
+        if done { return }
+        if t.kind == markdown.CODE_END && t.from > from { done = true }
+        if t.kind == markdown.CODE_TEXT {
+            let a = std.num.max(t.from, from)
+            let b = std.num.min(t.to, to)
+            add_code(mut out, src[a - from..b - from], a)
+        } else if t.kind >= markdown.TAB1 && t.kind <= markdown.TAB3 { out.add("   "[0..(t.kind - markdown.TAB1 + 1).to_u64()], t.from, t.to - t.from, Look { to: 0, bits: 0 }) }
+    }
+    if last && out.text.len() > 0 && out.text.view_of()[out.text.len() - 1] == '\n' { out.text.truncate(out.text.len() - 1) }
+    out.looks = color_code(now, out.text, language, leaf, from, rules, colors)
+    let here = out.here()
+    let diagram = language.lower() == "mermaid"
+    if diagram && leaf.from == from && last { out.pieces.push(Piece { part: .Diagram { language: language.clone() }, from: 0, to: here }) } else if language.lower() == "math" && leaf.from == from && last {
+        let source = std.text.from_utf8_lossy(out.text.view_of())
+        let map = Shown.new()
+        map.items.push(Item { at: 0, thing: .Formula { source, display: true } })
+        map.add(OBJECT, from, to - from, Look { to: 0, bits: 0 })
+        map.pieces.push(Piece { part: .Text, from: 0, to: 3, align: CENTER })
+        return map
+    } else { out.pieces.push(Piece { part: .Code { language: language.clone(), first: leaf.from == from, last }, from: 0, to: here }) }
+    out
+}
+
+priv fn first_word(s: str) -> str {
+    let t: str = s.trim()
+    let to: u64 = 0
+    while to < t.len() && !is_gap(t.byte(to)) && t.byte(to) != ',' && t.byte(to) != '{' { to += 1 }
+    t[0..to].clone()
+}
+
+/// Code without the CR of its line ends.
+priv fn add_code(mut out: Shown, d: [u8], from: u64) {
+    let i: u64 = 0
+    while i < d.len() {
+        let end = std.bytes.find_byte(d, i, d.len(), '\r')
+        out.add(d[i..end], from + i, end - i, Look { to: 0, bits: 0 })
+        if end < d.len() && (end + 1 >= d.len() || d[end + 1] != '\n') { out.add("\n", from + end, 1, Look { to: 0, bits: 0 }) }
+        i = end + 1
+    }
+}
+
+/// Colors come from a scan of the lines. A later slice starts somewhat before itself, so that strings
+/// and comments that began above it are known.
+priv fn color_code(now: text.Content, d: std.bytes.Bytes, language: str, leaf: markdown.Token, from: u64, rules: code.Rules, colors: code.Theme) -> Vec<Look> {
+    let size = d.len().to_u32()
+    let all: Vec<Look> = []
+    let lang = rules.language(language)
+    if size > 0 && lang != code.PLAIN {
+        let state = code.start()
+        let tokens: Vec<code.Token> = []
+        if from > leaf.from {
+            let before = now.bytes(std.num.max(leaf.from, from.saturating_sub(SLICE * 2)), from)
+            each_line(before) { line, base => code.line(rules, lang, mut state, line, base, mut tokens) }
+            tokens.clear()
+        }
+        each_line(d.view_of()) { line, base => code.line(rules, lang, mut state, line, base, mut tokens) }
+        let at: u32 = 0
+        for t in tokens {
+            let a = std.num.max(t.start.to_u32(), at)
+            let b = std.num.min(t.end.to_u32(), size)
+            if b <= a { continue }
+            if a > at { push_look(mut all, a, 0) }
+            push_look(mut all, b, colors.color(t.role))
+            at = b
+        }
+    }
+    push_look(mut all, size, 0)
+    all
+}
+
+priv fn push_look(mut all: Vec<Look>, to: u32, ink: u32) {
+    let n = all.len()
+    if n > 0 && (all[n - 1].ink == ink || all[n - 1].to >= to) { all[n - 1].to = std.num.max(all[n - 1].to, to) } else { all.push(Look { to, bits: CODE, ink }) }
+}
+
+priv fn each_line(d: [u8], f: |[u8], u64| -> ()) {
+    let i: u64 = 0
+    while i < d.len() {
+        let end = std.num.min(std.bytes.find_byte(d, i, d.len(), '\n') + 1, d.len())
+        f(d[i..end], i)
+        i = end
+    }
+}
+
+priv fn read_table(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, last: bool) -> Shown {
+    let r = new_reader(tree.options)
+    let cells: Vec<Cell> = []
+    let columns = leaf.value
+    let head = false
+    let row_start: u64 = 0
+    let cell_from: u32 = 0
+    let in_cell = false
+    let align: u8 = 0
+    let done = false
+    let any_row = false
+    tree.tokens(from, to) { t =>
+        if done { return }
+        if t.kind == markdown.TABLE_END && t.from > from { done = true }
+        if t.kind == markdown.ROW {
+            if t.from >= to { return }
+            any_row = true
+            head = t.value == 1
+            row_start = cells.len()
+        } else if !any_row {} else if t.kind == markdown.CELL {
+            in_cell = true
+            align = t.value.to_u8()
+            cell_from = r.out.here()
+        } else if t.kind == markdown.CELL_END {
+            finish(mut r)
+            r.gap_len = 0
+            cells.push(Cell { from: cell_from, to: r.out.here(), align, head })
+            in_cell = false
+            r.out.text.push_byte('\t')
+        } else if t.kind == markdown.PLAIN_CELL {
+            let c = t.cell()
+            let a = r.out.here()
+            let at = t.from + c.pipe + c.lead
+            show(mut r, src[at - from..at - from + c.text], at, c.text)
+            cells.push(Cell { from: a, to: r.out.here(), align: 0, head })
+            r.out.text.push_byte('\t')
+        } else if t.kind == markdown.ROW_END {
+            while (cells.len() - row_start).to_u32() < columns { cells.push(Cell { from: r.out.here(), to: r.out.here(), align: 0, head }) }
+            r.out.text.push_byte('\n')
+        } else if in_cell { inline_token(mut r, t, src[t.from - from..t.to - from], facts) }
+    }
+    let here = r.out.here()
+    r.out.dress(Look { to: 0, bits: 0 })
+    let Reader { out, .. } = r
+    out.pieces.push(Piece { part: .Table { columns, cells, first: leaf.from == from, last }, from: 0, to: here })
+    out
+}
+
+/// Frontmatter as names and values. Anything deeper stays as it is written.
+priv fn read_front(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, last: bool) -> Shown {
+    let out = Shown.new()
+    let cells: Vec<Cell> = []
+    let first = leaf.from == from
+    let open = facts.flipped.contains(leaf.from)
+    if !open {
+        if first {
+            let said = front_summary(src)
+            out.add(said, from, 0, Look { to: 0, bits: 0 })
+            let here = out.here()
+            out.pieces.push(Piece { part: .Front { cells: [], open: false, first, last }, from: 0, to: here })
+        }
+        return out
+    }
+    out.add("Metadata", from, 0, Look { to: 0, bits: 0 })
+    let head = out.here()
+    out.text.push_byte('\n')
+    tree.tokens(from, to) { t =>
+        if t.kind == markdown.RAW {
+            let a = std.num.max(t.from, from)
+            let b = std.num.min(t.to, to)
+            each_line(src[a - from..b - from]) { line, base =>
+                let end = line.len()
+                while end > 0 && is_gap(line[end - 1]) { end -= 1 }
+                let colon = std.bytes.find_byte(line, 0, end, ':')
+                if end > 0 && line[0] > ' ' && line[0] != '-' && line[0] != '#' && colon < end {
+                    let name_from = out.here()
+                    out.add(line[0..colon], a + base, colon, Look { to: 0, bits: MUTED })
+                    cells.push(Cell { from: name_from, to: out.here(), align: 0, head: true })
+                    out.text.push_byte('\t')
+                    let v = colon + 1
+                    while v < end && is_gap(line[v]) { v += 1 }
+                    let value_from = out.here()
+                    out.add(line[v..end], a + base + v, end - v, Look { to: 0, bits: 0 })
+                    cells.push(Cell { from: value_from, to: out.here(), align: 0, head: false })
+                    out.text.push_byte('\n')
+                } else if end > 0 {
+                    if cells.is_empty() {
+                        cells.push(Cell { from: out.here(), to: out.here(), align: 0, head: true })
+                        cells.push(Cell { from: out.here(), to: out.here(), align: 0, head: false })
+                    }
+                    let n = cells.len() - 1
+                    out.add(line[0..end], a + base, end, Look { to: 0, bits: 0 })
+                    cells[n].to = out.here()
+                    out.text.push_byte('\n')
+                }
+            }
+        }
+    }
+    out.dress(Look { to: 0, bits: 0 })
+    out.pieces.push(Piece { part: .Front { cells, open: true, first, last }, from: 0, to: head })
+    out
+}
+
+/// What the closed frontmatter shows: its title, date and tags.
+priv fn front_summary(src: [u8]) -> str {
+    let out = ""
+    for want in ["title:", "date:", "tags:"] {
+        each_line(src) { line, _ =>
+            if line.starts_with(want) {
+                let v = std.text.from_utf8_lossy(trimmed(line[want.len()..line.len()])).replace("\"", "").replace("[", "").replace("]", "")
+                if v.len() > 0 {
+                    if out.len() > 0 { out.push(" · ") }
+                    out.push(v)
+                }
+            }
+        }
+    }
+    if out.is_empty() { "Metadata" } else { out }
+}

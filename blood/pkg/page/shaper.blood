@@ -1,0 +1,101 @@
+/// What the page asks of the system: fonts, lines of text and the size of pictures. `pkg/mactext`
+/// answers with CoreText, `Even` in tests with letters that are all alike.
+namespace page
+
+/// A stretch of text in one look. `to` is where it ends, in bytes; it starts where the one before ends.
+@repr(C) @derive(Copy, Eq)
+pub struct Run {
+    pub to: u32
+    pub font: u32
+    /// 0xRRGGBBAA in sRGB.
+    pub rgba: u32
+    /// Points above the line, for a raised or lowered number.
+    pub shift: f32 = 0.0
+    pub track: f32 = 0.0
+    /// Room before and after, for the box around code.
+    pub lead: f32 = 0.0
+    pub trail: f32 = 0.0
+    /// Above 0 the run is one U+FFFC that stands for a box of this size: a picture or a formula.
+    pub box_w: f32 = 0.0
+    pub box_up: f32 = 0.0
+    pub box_down: f32 = 0.0
+}
+
+@repr(C) @derive(Copy, Eq)
+pub struct Line {
+    pub from: u32 = 0
+    pub to: u32 = 0
+    /// Bit 0: runs from right to left.
+    pub flags: u32 = 0
+    /// Where the text starts, and where it ends without the spaces after it.
+    pub x: f32 = 0.0
+    pub width: f32 = 0.0
+    /// The tallest box in it.
+    pub up: f32 = 0.0
+    pub down: f32 = 0.0
+}
+
+@repr(C) @derive(Copy, Eq)
+pub struct Font {
+    pub id: u32 = 0
+    pub up: f32 = 0.0
+    pub down: f32 = 0.0
+    /// How wide a zero is: `ch` in CSS.
+    pub zero: f32 = 0.0
+    pub x_height: f32 = 0.0
+}
+
+@repr(C) @derive(Copy, Eq)
+pub struct Glyph {
+    pub font: u32
+    pub glyph: u32
+    pub rgba: u32
+    /// From the start of the baseline, `y` upwards.
+    pub x: f32
+    pub y: f32
+}
+
+/// `Shaper.font`'s flags.
+pub const ITALIC_FONT: u32 = 1
+pub const TABULAR_FONT: u32 = 2
+pub const CODE_FONT: u32 = 4
+
+/// `Shaper.shape`'s ways: lines of like length, and no breaks except at `\n`.
+pub const BALANCE: u32 = 1
+pub const KEEP_LINES: u32 = 2
+
+pub const RIGHT_TO_LEFT: u32 = 1
+
+@repr(C) @derive(Copy, Eq)
+pub struct Size {
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+}
+
+pub service Shaper {
+    /// `family` is a family's name, `mono` or `sans`.
+    fn font(family: str, size: f32, weight: u32, flags: u32) -> Font
+    /// Breaks text into lines of `width` and keeps it under the number it gives. 0 for no text.
+    fn shape(text: [u8], runs: [Run], width: f32, tab: f32, how: u32, mut lines: Vec<Line>) -> u32
+    fn drop(id: u32)
+    /// Where a byte of a line is.
+    fn caret(id: u32, line: u32, at: u32) -> f32
+    /// The byte nearest to a place in a line.
+    fn at(id: u32, line: u32, x: f32) -> u32
+    /// Pairs of left and right, from left to right as written.
+    fn spans(id: u32, line: u32, from: u32, to: u32, mut out: Vec<f32>)
+    /// Pairs of left and right where letters reach into a band below the line.
+    fn crossings(id: u32, line: u32, from: u32, to: u32, top: f32, bottom: f32, mut out: Vec<f32>)
+    /// Keeps glyphs with their places as one line. 0 for none.
+    fn glyphs(list: [Glyph]) -> u32
+    /// The font for formulas in a size, or 0.
+    fn math(size: f32) -> u32
+    /// The file of a font, for its MATH table. Empty when it can't be read.
+    fn font_file(font: u32) -> Vec<u8>
+    /// Left, bottom, right and top of glyphs, for text of size 1.
+    fn glyph_boxes(font: u32, from: u32, count: u32) -> Vec<f32>
+    /// The word around a byte.
+    fn word(text: [u8], at: u32) -> (u32, u32)
+    /// How large a local picture is, from its first bytes. Zero when it can't be shown.
+    fn picture(path: str) -> Size
+}
