@@ -45,7 +45,7 @@ uint64_t blood_ui_editor_park(uint64_t host) {
     @autoreleasepool {
         UiMetalView *v = (UiMetalView *)blood_ui_editor_view(host);
         if (v.editorBox && v.hasMarkedText) {
-            [v unmarkText];
+            [v editorBlur];
             [v.inputContext discardMarkedText];
         }
         if (!parked) parked = [NSMutableDictionary new];

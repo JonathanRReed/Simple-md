@@ -127,6 +127,15 @@ fn mixed(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std
         let d = std.hot.box_take<Desk>(id)
         let k = d.pane_of(papers[i].id,0) ?? { assert false; 0 }
         d.select_tab(k)
+        if (kill && tick==6) || (!kill && tick%1709==3) {
+            let doc = d.panes[k].id
+            let host = d.panes[k].host
+            d.move_tab(k,0,0)
+            let moved = d.pane_of(doc,0) ?? { assert false; 0 }
+            assert d.panes[moved].host != host
+            d.move_tab(moved,host,0)
+            k = d.pane_of(doc,0) ?? { assert false; 0 }
+        }
         assert d.panes[k].selected
         let client = d.panes[k].editor.client
         let before = models[j].steps[models[j].index].clone()

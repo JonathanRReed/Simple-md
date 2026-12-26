@@ -230,3 +230,23 @@ void sm_tab(uint64_t host, uint64_t number, const uint8_t *path, size_t n, uint3
     }
 }
 @end
+
+void sm_select_tab(uint64_t host, uint64_t number) {
+    @autoreleasepool {
+        NSWindow *w = window_of(host);
+        SmTabs *bar = tabsFor(w);
+        for (SmTab *tab in bar.tabs) {
+            if (tab.number!=number) continue;
+            SmTab *old = bar.accessibilityValue;
+            old.accessibilitySelected = NO;
+            old.accessibilityValue = @NO;
+            bar.selected = [bar.tabs indexOfObjectIdenticalTo:tab];
+            tab.accessibilitySelected = YES;
+            tab.accessibilityValue = @YES;
+            if (w.documentEdited!=tab.edited) w.documentEdited = tab.edited;
+            [bar reveal];
+            NSAccessibilityPostNotification(bar,NSAccessibilityValueChangedNotification);
+            return;
+        }
+    }
+}

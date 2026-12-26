@@ -2,7 +2,7 @@ namespace app
 
 // Only the selected pane polls the window and owns its frame and AX tree.
 // Leave pending edits on the old document, including the end of composition.
-fn Pane.park(mut p: Pane) needs { Mac, ui.WindowHost, page.Shaper } {
+fn Pane.park(mut p: Pane) needs { Mac, ui.WindowHost } {
     if p.editor.search { p.end_search() }
     if p.picker.kind != 0 { p.dismiss_picker() }
     let box = p.editor.client | p.editor.paused
@@ -17,9 +17,8 @@ fn Pane.park(mut p: Pane) needs { Mac, ui.WindowHost, page.Shaper } {
     p.drag = .Nothing
     p.editor.drag = false
     p.glide = .None
-    p.stage.tidy()
-    p.stage.tidy()
-    p.stage = Stage.new()
+    p.stage.clear()
+    p.stage.seen.clear()
     p.photos.close(p.host)
 }
 
@@ -34,9 +33,7 @@ fn Pane.resume(mut p: Pane) needs { Mac } {
     }
     p.selected = true
     p.dirty = true
-    p.tab_changed = true
-    p.needs_fit = true
-    Mac.zen(p.host,if p.zen && !p.revealed { 1 } else { 0 })
+    if !p.tab_changed { Mac.select_tab(p.host,p.id) }
     let title = if p.path != "" { p.summary.title_of(name_of(p.path)) } else { "Untitled" }
     Mac.title(p.host,title,p.path)
 }
@@ -45,7 +42,17 @@ fn Desk.select_tab(mut d: Desk, k: u64) needs { Mac, ui.WindowHost, page.Shaper 
     let host = d.panes[k].host
     if !d.panes[k].selected {
         if d.pane_of(0,host) is .Some(i) {
+            if d.panes[i].zen || d.panes[k].zen {
+                Mac.zen(host,if d.panes[k].zen && !d.panes[k].revealed { 1 } else { 0 })
+            }
+            let top = Mac.top(host)
+            if d.panes[k].w!=d.panes[i].w || d.panes[k].h!=d.panes[i].h || d.panes[k].top!=top {
+                d.panes[k].needs_fit = true
+                d.panes[k].tab_changed = true
+            }
             d.panes[i].park()
+            let stage = std.mem.replace(mut d.panes[i].stage,Stage.new())
+            d.panes[k].stage = move stage
             let voices = std.mem.take(mut d.panes[i].voices)
             d.panes[k].voices = voices
             d.panes[k].w = d.panes[i].w
@@ -53,6 +60,17 @@ fn Desk.select_tab(mut d: Desk, k: u64) needs { Mac, ui.WindowHost, page.Shaper 
             d.panes[k].scale = d.panes[i].scale
         }
         d.panes[k].resume()
+        // Keep recently used layouts warm. A long row of tabs should
+        // not retain every CoreText line or the prefetch below each page.
+        d.office.switches += 1
+        d.panes[k].used = d.office.switches
+        if d.panes.len()>10 {
+            for p in mut d.panes {
+                if !p.selected && p.used+10<=d.office.switches && !p.page.blocks.is_empty() && !p.editor.active {
+                    p.page.forget_all()
+                }
+            }
+        }
     }
     if !d.office.headless && Mac.key() != host { Mac.front(host) }
 }
@@ -141,9 +159,14 @@ fn Desk.move_tab(mut d: Desk, k: u64, destination: u64, near: u64) needs { ui.Wi
         } else { d.pane_of(0,destination) ?? { return } }
         if d.panes[k].selected {
             if peer is .Some(i) { d.select_tab(i) }
-            else { d.panes[k].park() }
+            else {
+                d.panes[k].park()
+                d.panes[k].stage.tidy()
+                d.panes[k].stage.tidy()
+            }
         }
         if peer is .None { d.panes[k].sh.close() }
+        d.panes[k].tab_changed = true
         d.panes[k].sh = d.panes[j].sh.clone()
         d.panes[k].host = d.panes[j].host
         d.select_tab(k)

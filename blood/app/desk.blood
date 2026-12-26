@@ -23,6 +23,7 @@ pub struct Office {
     logs: str = ""
     tab_file: str = ""
     recorded: bool = false
+    switches: u64 = 0
 }
 
 priv const IDLE: u64 = 86_400_000
@@ -388,6 +389,7 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
     d.remember_tabs()
     d.apply_settings(papers)
     d.receive(mut papers, news)
+    d.update_tabs(papers)
     let editing = if d.office.logs != "" {
         d.editors(mut papers, io, jobs)
     } else { IDLE }
