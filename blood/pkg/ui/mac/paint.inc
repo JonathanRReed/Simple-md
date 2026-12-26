@@ -35,7 +35,14 @@ static void close_paint(void) {
     plain=nil;
 }
 
+static IOSurfaceRef new_surface(size_t stride) {
+    return IOSurfaceCreate((__bridge CFDictionaryRef)@{
+        (id)kIOSurfaceWidth:@(pw),(id)kIOSurfaceHeight:@(ph),(id)kIOSurfaceBytesPerRow:@(stride),
+        (id)kIOSurfaceBytesPerElement:@4,(id)kIOSurfacePixelFormat:@((uint32_t)'BGRA')});
+}
+
 static PageBuffer *acquire_buffer(UiPageBuffers *pool,size_t stride) {
+    PageBuffer *retire=NULL;
     for (int i=0;i<3;i++) {
         PageBuffer *b=pool->slots+i;
         if (b==pool->shown) continue;
@@ -43,12 +50,20 @@ static PageBuffer *acquire_buffer(UiPageBuffers *pool,size_t stride) {
             CFRelease(b->surface); b->surface=NULL;
             b->frame.w=0;
         }
-        if (!b->surface) b->surface=IOSurfaceCreate((__bridge CFDictionaryRef)@{
-            (id)kIOSurfaceWidth:@(pw),(id)kIOSurfaceHeight:@(ph),(id)kIOSurfaceBytesPerRow:@(stride),
-            (id)kIOSurfaceBytesPerElement:@4,(id)kIOSurfacePixelFormat:@((uint32_t)'BGRA')});
-        if (b->surface && !IOSurfaceIsInUse(b->surface) && !IOSurfaceLock(b->surface,0,NULL)) return b;
+        if (!b->surface) b->surface=new_surface(stride);
+        if (!b->surface) continue;
+        if (IOSurfaceIsInUse(b->surface)) { retire=b; continue; }
+        if (!IOSurfaceLock(b->surface,0,NULL)) return b;
     }
-    return NULL;
+    // Core Animation can retain several frames across a display stall.
+    // Give up our reference, never write through the compositor's reference.
+    // A fresh surface has no history, so it gets a full frame.
+    if (!retire) return NULL;
+    CFRelease(retire->surface);
+    retire->surface=new_surface(stride);
+    retire->frame.w=0;
+    if (!retire->surface || IOSurfaceLock(retire->surface,0,NULL)) return NULL;
+    return retire;
 }
 
 static bool same_frame(Painted a,Painted b) {

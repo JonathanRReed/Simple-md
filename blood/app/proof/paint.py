@@ -14,6 +14,7 @@ def install(root, stage, patch):
     patch(cpu,"static bool present_page(", '#include "paint_random.inc"\nstatic bool present_page(')
     patch(cpu,"    Painted next={list,", "    paint_random();\n    Painted next={list,")
     patch(cpu,"m->dropped_frames++;", 'fprintf(stderr,"dropped\\n"); m->dropped_frames++;')
+    patch(cpu,"    CFRelease(retire->surface);",'    fprintf(stderr,"retire busy\\n"); CFRelease(retire->surface);')
     patch(cpu,"    bool wrap=true;",'    bool wrap=!getenv("SMD_COPY");')
     patch(cpu,"    int origin=0;", '''    if (getenv("SMD_DAMAGE")) fprintf(stderr,"damage %d %zu %d\\n",d.dy,area,d.n);
     int origin=0;''')
@@ -189,7 +190,7 @@ def windows(root,stage,exe,out):
                     assert len(frames)==120
                     row=[max(marks[k][1] for k in [8,40,60,80,100,120,140]),marks[12][1],sorted(frames)[113],
                          sum(t>1000/120 for t in frames),marks[8][3]-marks[27][3],marks[12][3]-marks[11][3],
-                         (energy[8]-energy[27])/1e6,(energy[12]-energy[11])/1e6,ws[8]-ws[27],(gpu[8]-gpu[27])/1e6,chip[8],chip[12]/1.1,(ws[12]-ws[11])/1.1]
+                         (energy[8]-energy[27])/1e6,(energy[12]-energy[11])/1e6,ws[8]-ws[27],(gpu[8]-gpu[27])/1e6,chip[8],chip[12]/1.1,(ws[12]-ws[11])/1.1,data.count("retire busy")]
                 log(label,round(os.getloadavg()[0],2),*[round(x,3) for x in row])
                 results[which].append(row)
         for which,rows in results.items():
