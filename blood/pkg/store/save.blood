@@ -42,9 +42,12 @@ priv fn stage(tmp: str, data: [u8], base: Option<view File>) -> Notice needs { D
 
 /// New documents and conflict copies share the same exclusive publication path.
 pub fn create(path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
+    create_bytes(path,encoded(shot)?)?
+}
+
+priv fn create_bytes(path: str, data: [u8]) needs { Disk } fails { Problem } {
     let dir = folder(path)
     let tmp = "$dir/.simplemd-${Disk.nonce()}"
-    let data = encoded(shot)?
     let _ = stage(tmp, data, .None)?
     errdefer { let _ = try Disk.remove(tmp) }
     arrive(tmp, path, .Claim)?
@@ -170,4 +173,24 @@ pub fn relocate(base: File, target: str) -> File needs { Disk } fails { Problem 
         fail .Conflict(target.clone())
     }
     move moved
+}
+
+/// Reuse a sibling image. For a selected image elsewhere, publish a copy
+/// under an unused name using the same exclusive creation as Save As.
+pub fn import_image(document: str, path: str) -> str needs { Disk } fails { Problem } {
+    if document.is_empty() || !path.starts_with("/") { fail .InvalidPath }
+    let src = open(path)?
+    let dir = folder(document)
+    let base = folder(src.resolved)
+    let start = if base == "/" { 1u64 } else { base.len()+1 }
+    let name = src.resolved[start..src.resolved.len()].clone()
+    let parts = name.split(".")
+    if parts.len() < 2 { fail .InvalidPath }
+    let ext = parts[parts.len()-1].lower()
+    if ext != "png" && ext != "jpg" && ext != "jpeg" && ext != "gif" && ext != "webp" && ext != "heic" && ext != "tiff" { fail .Unsupported }
+    if base != dir {
+        name = "image-${Disk.nonce()}.$ext"
+        create_bytes("$dir/$name",src.bytes)?
+    }
+    name.replace("%","%25").replace(" ","%20").replace("#","%23").replace("?","%3F").replace("(","%28").replace(")","%29").replace("\n","%0A").replace("\r","%0D")
 }

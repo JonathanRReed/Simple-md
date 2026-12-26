@@ -597,11 +597,7 @@ uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap
             path = panel.URL.path;
         }
         if (![@[@"png",@"jpg",@"jpeg",@"gif",@"webp",@"heic",@"tiff"] containsObject:path.pathExtension.lowercaseString]) return 0;
-        NSString *prefix = [base stringByAppendingString:@"/"];
-        NSString *url = [NSURL fileURLWithPath:path].absoluteString;
-        if ([path hasPrefix:prefix]) url = [url substringFromIndex:[NSURL fileURLWithPath:prefix isDirectory:YES].absoluteString.length];
-        url = [[url stringByReplacingOccurrencesOfString:@"(" withString:@"%28"] stringByReplacingOccurrencesOfString:@")" withString:@"%29"];
-        NSData *data = [url dataUsingEncoding:NSUTF8StringEncoding];
+        NSData *data = [path dataUsingEncoding:NSUTF8StringEncoding];
         if (!data.length || data.length > cap) return 0;
         memcpy(out,data.bytes,data.length);
         return data.length;

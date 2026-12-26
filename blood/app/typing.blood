@@ -59,7 +59,7 @@ fn Pane.select(mut p: Pane, mut s: session.Session, at: u64, extend: bool) needs
 }
 
 fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i32, now: u64)
-    needs { ui.WindowHost, ui.MacTextHost, Mac, page.Shaper } {
+    needs { ui.WindowHost, ui.MacTextHost, Mac, page.Shaper, store.Disk } {
     if p.editor.marked.at != ui.MAC_NONE { return }
     let sel = s.place.selection
     let a = std.num.min(sel.anchor, sel.head)
@@ -91,12 +91,20 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         }
         INSERT_IMAGE => {
             if o.headless { return }
+            if s.path == "" || !p.editor.authorized || !allowed(o,s.path) {
+                p.tell("Save the document before inserting an image.")
+                return
+            }
             let bytes = Vec.filled<u8>(8192, 0)
             let out = bytes.items.slice_mut(0,bytes.len())
             let folder = if s.path == "" { o.guard.clone() } else { folder_of(s.path) }
             let n = Mac.image_path(folder,mut out)
             if n != 0 {
-                let _ = p.planned(mut s,.Image(std.text.from_utf8_lossy(out[0..n])),now)
+                let name = store.import_image(s.path,std.text.from_utf8_lossy(out[0..n])) catch { e => {
+                    p.tell("Could not import image: $e")
+                    return
+                } }
+                let _ = p.planned(mut s,.Image(name),now)
             }
         }
         PASTE | PASTE_MARKDOWN => {
@@ -130,8 +138,8 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
                 let _ = p.planned(mut s, .Link(value), now)
             } else if value != "" { p.commit(mut s, value, .Other, now) }
         }
-        LINE_NUMBERS => p.editor.source.numbers = !p.editor.source.numbers
-        WRAP => p.editor.source.wrap = !p.editor.source.wrap
+        LINE_NUMBERS => { p.editor.source.numbers = !p.editor.source.numbers; o.settings.numbers = p.editor.source.numbers }
+        WRAP => { p.editor.source.wrap = !p.editor.source.wrap; o.settings.wrap = p.editor.source.wrap }
         _ => return
     }
     p.dirty = true

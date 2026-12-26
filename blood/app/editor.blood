@@ -66,6 +66,8 @@ fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
     paper.writing.push_linear(move s)
     papers.push_linear(move paper)
     p.editor.active = true
+    p.editor.source.wrap = o.settings.wrap
+    p.editor.source.numbers = o.settings.numbers
     p.turn += 1
     if !p.ready {
         let i = papers.len()-1

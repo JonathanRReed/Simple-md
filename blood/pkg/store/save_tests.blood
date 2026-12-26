@@ -188,3 +188,23 @@ test "relocation refuses an occupied name and a changed source" {
         assert (try open(old)) is .Err(.Missing)
     }
 }
+
+test "image import preserves nontext bytes and reuses sibling images" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-image")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let src = "$root/camera.png"
+        let bytes: Vec<u8> = [0,255,10,13,4]
+        std.sys.Fs.write(src,bytes)?
+        let folder = "${folder(open(src)?.resolved)}/notes"
+        std.sys.Fs.make_dir_all(folder)?
+        let doc = "$folder/doc.md"
+        std.sys.write_text(doc,"note")?
+        let name = import_image(doc,src)?
+        assert std.sys.Fs.read("$folder/$name")? == bytes && std.sys.Fs.read(src)? == bytes
+        std.sys.Fs.write("$folder/a (b).png",bytes)?
+        assert import_image(doc,"$folder/a (b).png")? == "a%20%28b%29.png"
+        assert std.sys.Fs.read_text(doc)? == "note"
+    }
+}
