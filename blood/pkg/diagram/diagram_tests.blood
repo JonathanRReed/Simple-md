@@ -239,3 +239,23 @@ test "diagram.return edge avoids the sibling on its rank" {
     }
     assert(s.edges[2].waypoints.len()>=7)
 }
+
+test "diagram.notes and transitions use separate faces" {
+    let d = example("stateDiagram-v2\nA: The state with a note\nnote right of A : First\nA --> B\nnote left of B : Second")
+    assert(d.error.is_empty() && d.scene.edges.len()==3)
+    for line in d.scene.strokes {
+        if line.group>=6 { assert(line.kind==.Line) }
+    }
+}
+
+test "diagram.reciprocal transitions keep separate tips" {
+    let d = example("stateDiagram-v2\nA --> B : set\nB --> A : reset")
+    assert(d.error.is_empty() && d.scene.edges.len()==2)
+    let a = d.scene.edges[0]
+    let b = d.scene.edges[1]
+    assert(a.waypoints[0].x+8.0<b.waypoints[b.waypoints.len()-1].x)
+    assert(a.waypoints[0].y==b.waypoints[b.waypoints.len()-1].y)
+    let left = a.label_rect ?? mermaid.Rect {}
+    let right = b.label_rect ?? mermaid.Rect {}
+    assert(left.right()<right.x && left.y==right.y)
+}

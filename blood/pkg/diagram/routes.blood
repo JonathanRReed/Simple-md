@@ -83,25 +83,54 @@ fn relation_space(s: str,er: bool) -> f32 {
     0.0
 }
 
-fn fan(mut counts: Vec<u64>,total: Vec<u64>,id: u64) -> f32 {
-    let i = counts[id]
-    counts[id]+=1
-    (i.to_f32()-(total[id].to_f32()-1.0)*0.5)*12.0
+// Endpoints on different faces do not compete for space. Within one
+// face, follow the order of the adjacent slots, even for return edges.
+fn ports(g: Graph,b: Placement) -> Vec<f32> {
+    let n = g.nodes.len()
+    let offsets = Vec.filled<f32>(2*g.edges.len(),0.0)
+    let faces: Vec<Vec<(u64,u64)>> = Vec.filled(4*(n+g.groups.len()),[])
+    for i in 0..g.edges.len() {
+        let t = b.tracks[i]
+        if t.looped || t.points.is_empty() { continue }
+        let h = t.horizontal
+        let u = end_id(g.edges[i],true,n)
+        let v = end_id(g.edges[i],false,n)
+        let forward = along(b.rects[u].center(),h)<along(b.rects[v].center(),h)
+        for j in 0u64..2 {
+            let id = if j==0 { u } else { v }
+            let p = t.points[if j==0 { 0 } else { t.points.len()-1 }]
+            let face = 4*id+(if h { 2 } else { 0 })+if forward==(j==0) { 1 } else { 0 }
+            let x = along(p,!h)
+            let delta = x-along(b.rects[id].center(),!h)
+            let radius = (if h { b.rects[id].h } else { b.rects[id].w })*0.22
+            offsets[i*2+j] = if std.f32.abs(delta)<=radius { delta } else { 1e9 }
+            faces[face].push(((std.num.max(0.0,x)*100.0).to_u64(),i*2+j))
+        }
+    }
+    for face in mut faces {
+        if face.is_empty() { continue }
+        if face.len()>1 { face.sort() }
+        let fits = true
+        let prev: f32 = -1e9
+        for (_,idx) in face {
+            if offsets[idx]==1e9 || offsets[idx]-prev<10.0 { fits = false }
+            prev = offsets[idx]
+        }
+        if fits { continue }
+        for k in 0..face.len() {
+            let (_,idx) = face[k]
+            offsets[idx] = (k.to_f32()-(face.len()-1).to_f32()/2.0)*16.0
+        }
+    }
+    offsets
 }
 
 fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.Style) {
     let n = g.nodes.len()
     let base = g.groups.len()+n
-    let out: Vec<u64> = Vec.filled(base,0u64)
-    let inc: Vec<u64> = Vec.filled(base,0u64)
-    let src: Vec<u64> = Vec.filled(base,0u64)
-    let dst: Vec<u64> = Vec.filled(base,0u64)
+    let offsets = ports(g,b)
     let rels: Vec<str> = []
     for it in d.items { if it.role=="relation" { rels.push(it.text.replace(".","-")) } }
-    for e in g.edges {
-        out[end_id(e,true,n)]+=1
-        inc[end_id(e,false,n)]+=1
-    }
     for i in 0..g.edges.len() {
         let e = g.edges[i]
         let t = b.tracks[i]
@@ -111,8 +140,8 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
         let side = if t.looped { !h } else { h }
         let sign: f32 = if t.looped || along(b.rects[u].center(),h)<=along(b.rects[v].center(),h) { 1.0 } else { -1.0 }
         let back = if t.looped { sign } else { -sign }
-        let a = if t.looped { -10.0 } else { fan(mut src,out,u) }
-        let z = if t.looped { 10.0 } else { fan(mut dst,inc,v) }
+        let a = if t.looped { -10.0 } else { offsets[2*i] }
+        let z = if t.looped { 10.0 } else { offsets[2*i+1] }
         let start = anchor(b.rects[u],if u<n { g.nodes[u].shape } else { .Rect },side,sign,a)
         let end = anchor(b.rects[v],if v<n { g.nodes[v].shape } else { .Rect },side,back,z)
         let path: Vec<mermaid.Pt> = [start]
