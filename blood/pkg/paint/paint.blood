@@ -15,6 +15,8 @@ pub struct Item {
     b: f32 = 0.0, g: f32 = 0.0, r: f32 = 0.0, a: f32 = 1.0
     radius: f32 = 0.0, cx: f32 = 0.0, cy: f32 = 0.0, ex: f32 = 0.0, ey: f32 = 0.0
     sx: f32 = 1.0, sy: f32 = 1.0
+    tr: f32 = -1.0, br: f32 = -1.0, bl: f32 = -1.0, edge: f32 = 0.0
+    eb: f32 = 0.0, eg: f32 = 0.0, er: f32 = 0.0, ea: f32 = 0.0
 }
 
 priv fn unit(v: f32) -> f32 { std.num.clamp(v,0.0,1.0) }
@@ -37,6 +39,7 @@ priv fn weight(a: f32, ink: f32, paper: f32) -> f32 {
 }
 
 priv fn coverage(a: f32, ink: f32, mode: u32) -> f32 {
+    if mode==4 { return a }
     if mode==1 { return weight(a,ink,0.94) }
     if mode==2 { return weight(a,ink,0.06) }
     let t = unit((encode(ink)-0.35)/0.3)
@@ -61,11 +64,18 @@ priv fn distance(q: Item, x: f32, y: f32) -> f32 {
 }
 
 priv fn rounded(q: Item, x: f32, y: f32) -> f32 {
-    let dx = std.f32.abs(x-q.x-q.w*0.5)-q.w*0.5+q.radius
-    let dy = std.f32.abs(y-q.y-q.h*0.5)-q.h*0.5+q.radius
+    let right = x>q.x+q.w*0.5
+    let bottom = y>q.y+q.h*0.5
+    let radius = q.radius
+    if q.tr>=0.0 {
+        if right { radius = if bottom { q.br } else { q.tr } }
+        else if bottom { radius = q.bl }
+    }
+    let dx = std.f32.abs(x-q.x-q.w*0.5)-q.w*0.5+radius
+    let dy = std.f32.abs(y-q.y-q.h*0.5)-q.h*0.5+radius
     let a = std.num.max(dx,0.0)
     let b = std.num.max(dy,0.0)
-    unit(0.5+q.radius-std.f32.sqrt(a*a+b*b)-std.num.min(0.0,std.num.max(dx,dy)))
+    0.5+radius-std.f32.sqrt(a*a+b*b)-std.num.min(0.0,std.num.max(dx,dy))
 }
 
 priv fn solid(mut dst: [u8], start: u64, end: u64, color: u32) {
@@ -95,7 +105,7 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
     let prev: f32 = -1.0
     let mode = 0u32
     for q in items {
-        if q.a<=0.0 { continue }
+        if q.a<=0.0 && q.ea<=0.0 { continue }
         let x = q.x
         let y = q.y
         let end = x+q.w
@@ -113,7 +123,8 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
         let left = edge(std.num.max(q.left,x),width)
         let right = edge(std.num.min(q.right,end),width)
         if top>=stop || left>=right { continue }
-        let fill = q.kind==BOX && q.radius==0.0 && q.a==1.0
+        let round = q.radius>0.0 || q.tr>0.0 || q.br>0.0 || q.bl>0.0
+        let fill = q.kind==BOX && !round && q.edge==0.0 && q.a==1.0
         let color = 0u32
         if fill {
             color = 0xff000000 | byte(encode(q.b)).to_u32() | (byte(encode(q.g)).to_u32()<<8) | (byte(encode(q.r)).to_u32()<<16)
@@ -146,6 +157,7 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
                     if q.kind==MASK {
                         a = weights[bank[at].to_u64()]
                     } else {
+                        if q.radius>0.0 { a = unit(rounded(q,px,py)) }
                         alpha = bank[at+3].to_f32()/255.0
                         if alpha==0.0 { continue }
                         b = decode(bank[at].to_f32()/(255.0*alpha))*alpha
@@ -154,7 +166,19 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
                     }
                 } else if q.kind==CURVE {
                     a = unit(0.5+(q.radius-distance(q,px,py))/1.5)
-                } else if q.radius>0.0 { a = rounded(q,px,py) }
+                } else if round || q.edge>0.0 {
+                    let d = rounded(q,px,py)
+                    if round { a = unit(d) }
+                    if q.edge>0.0 {
+                        let ring = unit(a-unit(d-q.edge))
+                        let inside = a-ring*q.ea
+                        b = q.eb*ring+b*inside
+                        g = q.eg*ring+g*inside
+                        r = q.er*ring+r*inside
+                        alpha = q.ea*ring+alpha*inside
+                        a = 1.0
+                    }
+                }
                 if a<=0.002 { continue }
                 let i = base+col*4
                 let inv = 1.0-alpha*a
