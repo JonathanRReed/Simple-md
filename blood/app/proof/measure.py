@@ -84,7 +84,7 @@ with candidate(mirror) as stage:
             raise SystemExit(0)
     exe = stage/"probe"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
-    if trial == "pictures":
+    if trial in ("pictures","gallery"):
         paint.pictures(root,stage,exe,out)
         raise SystemExit(0)
     for size in [5,50]:

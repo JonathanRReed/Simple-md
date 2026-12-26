@@ -68,6 +68,20 @@ func next(_ i: Int) -> Int { i + 1 } // marker
     return code,prose
 
 
+def variants(root,bodies):
+    notes=[(root/"app/proof"/(n+".md")).read_text() for n in ("first","live","second")]
+    leads=notes+[
+        "> A quote with **emphasis**.\n>\n> - [x] Walk\n> - [ ] Run",
+        "~~~python\ndef total(values):\n    return sum(values)  # miles\n~~~",
+        "~~Cancelled~~ • 東京 • café • 👩🏽‍💻 • العربية • Ελληνικά",
+        "### Derivation\n\n$$\n\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}\n$$",
+        "| Section | Rate |\n| :--- | ---: |\n| East | 22% |\n| West | 18% |",
+    ]
+    for k,body in enumerate(bodies):
+        for theme,lead in enumerate(leads):
+            yield k,theme,lead+"\n\n"+body
+
+
 def pictures(root,stage,exe,out):
     import numpy as np
     from PIL import Image
@@ -86,34 +100,39 @@ def pictures(root,stage,exe,out):
         (root/"app/proof/complex.md").read_text()+"\n\n"+prose+"\n\n猫 🍊\n",
     ]
     failures=0
-    for k,body in enumerate(bodies):
+    extra=os.environ["READER_PAINT"]=="gallery"
+    cases=variants(root,bodies) if extra else ((k,t,body) for k,body in enumerate(bodies) for t in range(8))
+    tested=set()
+    for k,theme,body in cases:
+        tested.add(body)
         note=stage/("page.mdx" if k==2 else "page.md")
         note.write_text(body)
-        for theme in range(8):
-            for scale in [1,2]:
-                label=f"page-{k}-{theme}-{scale}"
-                images=[]
-                for backend in ["metal","cpu"]:
-                    dest=out/f"{label}-{backend}.png"
-                    env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(stage/"private"),SIMPLEMD_BLOOD_DRAW=backend)
-                    if scale==1: env["SMD_1X"]="1"
-                    if backend=="cpu":
-                        env["SMD_CHECK_PAINT"]="1"
-                        if k==theme==0 and scale==1: env["SMD_RANDOM_PAINT"]="1"
-                    result=subprocess.run([exe,"--headless-render",note,dest,"--width","901","--height","820",
-                        "--theme","dark" if theme%2 else "light","--colors",str(theme//2),"--scroll","0.5"],
-                        env=env,capture_output=True,text=True,check=False)
-                    if result.returncode: raise RuntimeError((label,backend,result.stderr[-1500:]))
-                    if env.get("SMD_RANDOM_PAINT"):
-                        assert "checked 20000" in result.stderr
-                        print(result.stderr,flush=True)
-                    with Image.open(dest) as im:
-                        assert im.size==(901*scale,820*scale),im.size
-                        images.append(np.array(im.convert("RGBA"),dtype=np.int16))
-                diff=np.abs(images[0]-images[1]).max(2)
-                y,x=np.unravel_index(diff.argmax(),diff.shape)
-                print(label,np.count_nonzero(diff>2),int(diff.max()),x,y,flush=True)
-                failures+=int(diff.max()>2)
+        width=641+theme*40 if extra else 901
+        for scale in [1,2]:
+            label=("extra" if extra else "page")+f"-{k}-{theme}-{scale}"
+            images=[]
+            for backend in ["metal","cpu"]:
+                dest=out/f"{label}-{backend}.png"
+                env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(stage/"private"),SIMPLEMD_BLOOD_DRAW=backend)
+                if scale==1: env["SMD_1X"]="1"
+                if backend=="cpu":
+                    env["SMD_CHECK_PAINT"]="1"
+                    if not extra and k==theme==0 and scale==1: env["SMD_RANDOM_PAINT"]="1"
+                result=subprocess.run([exe,"--headless-render",note,dest,"--width",str(width),"--height","820",
+                    "--theme","dark" if theme%2 else "light","--colors",str(theme//2),"--scroll","0.5"],
+                    env=env,capture_output=True,text=True,check=False)
+                if result.returncode: raise RuntimeError((label,backend,result.stderr[-1500:]))
+                if env.get("SMD_RANDOM_PAINT"):
+                    assert "checked 20000" in result.stderr
+                    print(result.stderr,flush=True)
+                with Image.open(dest) as im:
+                    assert im.size==(width*scale,820*scale),im.size
+                    images.append(np.array(im.convert("RGBA"),dtype=np.int16))
+            diff=np.abs(images[0]-images[1]).max(2)
+            y,x=np.unravel_index(diff.argmax(),diff.shape)
+            print(label,np.count_nonzero(diff>2),int(diff.max()),x,y,flush=True)
+            failures+=int(diff.max()>2)
+    if extra: assert len(tested)==40
     print("pages above two",failures,"of 80",os.getloadavg(),flush=True)
 
 
