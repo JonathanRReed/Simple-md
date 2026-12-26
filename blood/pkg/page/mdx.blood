@@ -318,3 +318,34 @@ priv fn fence_title(d: [u8]) -> str {
     }
     if title=="" || title.starts_with("{") { language } else { title }
 }
+
+@derive(Copy)
+pub struct TagPair { pub start: u64, pub body: u64, pub close: u64, pub after: u64 }
+
+/// Exclude self-closing tags, fences and unmatched tags from paired edits.
+pub fn Page.tag_pair(p: Page,at: u64) -> Option<TagPair> {
+    let c: view Components = p.facts.components
+    let i = c.last_start(at)
+    while i>0 {
+        let f = c.frames[i-1]
+        if f.start<at && f.body>f.start && f.end<f.after && at<f.after {
+            return .Some(TagPair { start:f.start,body:f.body,close:f.end,after:f.after })
+        }
+        i = f.parent
+    }
+    .None
+}
+
+pub fn Page.tag_names(p: Page,now: text.Content) -> Vec<str> {
+    let names: Vec<str> = []
+    for f in p.facts.components.frames {
+        if f.body<=f.start || f.body>now.len() { continue }
+        let d = now.bytes(f.start,f.body)
+        let i: u64 = 1
+        while i<d.len() && d[i]>32 && d[i]!='>' && d[i]!='/' { i+=1 }
+        let name = std.text.from_utf8_lossy(d[1..i])
+        if !names.contains(name) { names.push(move name) }
+        if names.len()>=128 { break }
+    }
+    names
+}
