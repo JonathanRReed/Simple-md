@@ -236,7 +236,7 @@ def sequence(pic, n):
                 pic.faults['activation endpoint'] += 1
 
 
-def native(n, model=None):
+def native_picture(n, model=None):
     pic = Picture(rect(0,0,*n['size']))
     for i,(r,shape) in enumerate(zip(n['nodes'],n['shapes'])):
         pic.nodes[i] = outline(r,shape.split('.')[-1])
@@ -307,7 +307,10 @@ def native(n, model=None):
     for group in small:
         if not any(kink(part) for part in pic.edges[group]):
             pic.faults['kink'] += 1
-    return pic.inspect()
+    return pic
+
+def native(n, model=None):
+    return native_picture(n, model).inspect()
 
 
 def pele(svg, model=None):

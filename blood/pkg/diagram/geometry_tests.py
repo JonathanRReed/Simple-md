@@ -38,7 +38,17 @@ def test_frames_and_tips():
     assert p.inspect() == {'wrong members':1,'split member':1,'crossed frames':1,'covered tip':2,'stacked tips':1}
 
 
+def test_metrics():
+    from beauty import metrics, turns
+    assert turns([(0,0),(1,0),(1,2),(2,2)]) == (2,180)
+    p = Picture(rect(0,0,100,100))
+    p.edge(1,[(0,0),(100,100)])
+    p.edge(2,[(100,0),(0,100)])
+    assert metrics(p)[:8] == (0,0,1,1,1,10,1,1)
+
+
 if __name__ == '__main__':
+    test_metrics()
     test_frames_and_tips()
     test_crossings()
     test_svg()
