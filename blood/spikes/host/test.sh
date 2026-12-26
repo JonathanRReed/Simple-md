@@ -12,9 +12,10 @@ uptime
 ./bloodw build menus.main --dev -o "$d/build/menus" &
 pid=$!
 status=0
-./bloodw test pkg/ui/ "$d/menus/menus_tests.blood" > "$d/build/tests.log" 2>&1 || status=$?
+BLOOD_JOBS=1 BLOOD_TEST_COHORT=1 ./bloodw test pkg/ui/ "$d/menus/menus_tests.blood" > "$d/build/tests.log" 2>&1 || status=$?
 wait "$pid" || status=$?
 tail -12 "$d/build/tests.log"
-"$d/build/menus" --headless-render "$d/build/offscreen.png"
+(cd "$d/build" && mkdir -p pictures build && ./menus --headless-render build/offscreen.png)
+cmp "$d/build/pictures/window.png" spikes/menus/pictures/window.png
 uptime
 exit "$status"
