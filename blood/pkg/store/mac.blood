@@ -101,3 +101,17 @@ pub layer Mac: Disk needs { Native } {
         File { path: path.clone(), resolved, id, bytes: move data }
     }
 }
+
+/// A checked prefix for a reader waiting for open(). Never a File that could be saved.
+/// The same descriptor and path checks apply to this read as to the complete one.
+pub fn preview(path: str, threshold: u64, count: u64) -> Option<(Identity, Vec<u8>)> needs { Native } {
+    let id = Identity {}
+    let target = Vec.filled<u8>(1024, 0)
+    let fd = Native.reader(path, 1, mut id, mut target)
+    if fd < 0 { return .None }
+    defer { let _ = Native.finish(fd) }
+    if id.size <= threshold || id.size > LIMIT || count >= id.size { return .None }
+    let bytes = Vec.filled<u8>(count, 0)
+    if Native.load(fd, path, id, mut bytes) < 0 { return .None }
+    .Some((id, move bytes))
+}

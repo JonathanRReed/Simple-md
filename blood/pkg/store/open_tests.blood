@@ -29,3 +29,20 @@ test "encoded fixtures cannot be overwritten" {
         }
     }
 }
+
+test "preview returns only the requested prefix and leaves the whole file intact" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-preview")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path = "${std.r#test.TempDir.path(td)}/note.md"
+        std.sys.Fs.write(path, std.bytes.of_str("123456789"))?
+        assert preview(path, 9, 2) is .None
+        assert preview(path, 1, 10) is .None
+        let got = preview(path, 8, 3)
+        assert got is .Some(_)
+        if got is .Some(p) {
+            assert p.0.size == 9 && p.1 == std.bytes.of_str("123")
+            assert open(path)?.bytes == std.bytes.of_str("123456789")
+        }
+    }
+}
