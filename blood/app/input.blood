@@ -567,6 +567,8 @@ fn Pane.ask_menu(mut p: Pane, mut o: Office, x: f32, y: f32) needs { ui.WindowHo
     Mac.popup()
     Mac.item(COPY, "Copy", "", 0)
     Mac.item(COPY_SOURCE, "Copy as Markdown", "", 0)
+    Mac.item(COPY_RICH,"Copy as rich text","",0)
+    Mac.item(COPY_HTML,"Copy as HTML","",0)
     if link != "" { Mac.item(COPY_LINK, "Copy Link", "", 0) }
     o.asked = (p.id, link, "", x, y)
     Mac.popup_show(p.host, if p.split.routing { x+p.column() } else { x }, y)
@@ -863,7 +865,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
     p.dirty = true
     let copy = ""
     match tag {
-        COPY | COPY_SOURCE => { if p.find.focus { copy = p.find.query.clone() } else if p.page.chosen() is .Some(r) { copy = if tag == COPY && !papers[i].syntax().options.mdx { p.page.plain(papers[i].syntax(), now, r.0, r.1) } else { p.page.source(papers[i].syntax(), now, r.0, r.1) } } }
+        COPY | COPY_SOURCE | COPY_HTML | COPY_RICH => return p.copy_reader(mut o,papers[i].syntax(),now,tag)
         COPY_LINK => copy = o.asked.1.clone()
         ALL => { if !p.part { p.page.pick_all() } }
         PASTE => {

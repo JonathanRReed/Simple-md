@@ -109,6 +109,11 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
             }
         }
         ALL => { s.place.selection.anchor = 0; p.select(mut s, s.text().len(), true) }
+        COPY_RICH | COPY_HTML => {
+            let source=if a==b { source_string(s.text(),0,s.text().len()) } else { source_string(s.text(),a,b) }
+            let article=fragment(source,s.tree().options,folder_of(s.path))
+            p.publish_copy(mut o,tag,source,article)
+        }
         CUT | COPY | COPY_SOURCE => {
             if a == b && tag != COPY_SOURCE { return }
             let value = if a == b { source_string(s.text(), 0, s.text().len()) } else { source_string(s.text(), a, b) }

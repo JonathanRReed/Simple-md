@@ -546,6 +546,7 @@ void sm_test_copy(const uint8_t *s, size_t n) {
     }
 }
 
+#include "rich.inc"
 #include "find.inc"
 #include "picker.inc"
 #include "settings.inc"

@@ -178,6 +178,8 @@ fn menu_book(editable: bool) -> MenuBook {
     }
     book.item(COPY, "Copy", "c", CMD)
     book.item(COPY_SOURCE, "Copy as Markdown", "c", CMD | ALT)
+    book.item(COPY_RICH,"Copy as rich text","",0)
+    book.item(COPY_HTML,"Copy as HTML","",0)
     book.item(PASTE, "Paste", "v", CMD)
     book.item(ALL, "Select All", "a", CMD)
     book.item(0, "", "", 0)
@@ -287,7 +289,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if was == now { return }
     let first = was.theme == 9
     if first || was.page != now.page { for t in [RELOAD, REVEAL, ALL, FIND, OUTLINE, TOP, BOTTOM, SIBLINGS] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
-    if first || was.picked != now.picked { for t in [COPY, COPY_SOURCE, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
+    if first || was.picked != now.picked { for t in [COPY, COPY_SOURCE, COPY_RICH, COPY_HTML, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
     Mac.state(COMMENT,if now.editing { 1 } else { 0 },0)
     Mac.state(CHECK_LINKS,if now.links { 1 } else { 0 },0)

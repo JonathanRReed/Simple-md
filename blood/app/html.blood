@@ -14,7 +14,7 @@ priv fn image_html(l: page.Laid, at: u32, alt: str) -> str needs { Mac } {
         if n == 0 { break }
         let data = Vec.filled<u8>(n,0)
         Mac.png_bytes(mut data)
-        return "<img alt=\"$label\" src=\"data:image/png;base64,${std.text.from_utf8_lossy(data)}\">"
+        return "<img alt=\"$label\" src=\"data:image/png;base64,${std.text.from_utf8_lossy(data)}\"/>"
     }
     label
 }
@@ -40,6 +40,11 @@ priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32) needs { Mac 
         if i < s.items.len() { end = std.num.min(end,s.items[i].at) }
         if end <= at { end = to }
         let words = escaped(std.text.from_utf8_lossy(s.text.view_of()[at.to_u64()..end.to_u64()]))
+        if look.ink!=0 {
+            let c=look.ink
+            words="<span style=\"color:rgb(${c>>16},${(c>>8)&255},${c&255})\">$words</span>"
+        }
+        if look.bits & page.MUTED!=0 { words="<span style=\"color:rgb(94,99,110)\">$words</span>" }
         if look.bits & page.CAPTION != 0 { words = "<small>$words</small>" }
         if look.bits & page.KBD != 0 { words = "<kbd>$words</kbd>" }
         if look.bits & page.CODE != 0 { words = "<code>$words</code>" }
@@ -55,6 +60,12 @@ priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32) needs { Mac 
     }
 }
 
+priv fn alignment(align: u8) -> str {
+    if align==page.RIGHT { " style=\"text-align:right\"" }
+    else if align==page.CENTER { " style=\"text-align:center\"" }
+    else { "" }
+}
+
 priv fn table_html(mut out: str, l: page.Laid, cells: [page.Cell], columns: u32, first: bool, last: bool) needs { Mac } {
     if columns == 0 { return }
     if first { out.push("<table>") }
@@ -62,7 +73,9 @@ priv fn table_html(mut out: str, l: page.Laid, cells: [page.Cell], columns: u32,
         let c = cells[i]
         if i % columns.to_u64() == 0 { out.push("<tr>") }
         let tag = if c.head { "th" } else { "td" }
-        out.push("<$tag>")
+        if c.span==0 { if (i+1)%columns.to_u64()==0 { out.push("</tr>") }; continue }
+        let span=if c.span>1 { " colspan=\"${c.span}\"" } else { "" }
+        out.push("<$tag$span${alignment(c.align)}>")
         inline_html(mut out,l,c.from,c.to)
         out.push("</$tag>")
         if (i+1) % columns.to_u64() == 0 { out.push("</tr>") }
@@ -71,13 +84,22 @@ priv fn table_html(mut out: str, l: page.Laid, cells: [page.Cell], columns: u32,
 }
 
 fn make_html(tree: markdown.Tree, now: text.Content, folder: str,imports: Vec<page.Include>) -> Vec<u8> needs { Mac, page.Shaper } {
-    let p = page.paper(tree,now,folder,735.0,900.0)
-    p.facts.fill(imports)
     let title = page.Summary.new()
     while !title.done { title.step(tree,now) }
     let name = escaped(title.title_of(""))
     let out = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>$name</title>"
-    out.push("<style>body{color-scheme:light;background:white;color:#242426;font:19px/1.68 Charter,Georgia,serif;max-width:58ch;margin:2em auto;padding:0 24px;overflow-wrap:anywhere}h1,h2,h3,h4,h5,h6{line-height:1.25}a{color:#315cc5}pre,code{background:#f2f2f4;font:14px/1.55 monospace}pre{padding:1em;white-space:pre-wrap}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dedee2;text-align:left;padding:.4em}th{border-color:#65656b}</style></head><body><article>")
+    out.push("<style>body{color-scheme:light;background:white;color:#242426;font:19px/1.68 Charter,Georgia,serif;max-width:58ch;margin:2em auto;padding:0 24px;overflow-wrap:anywhere}h1,h2,h3,h4,h5,h6{line-height:1.25}a{color:#315cc5}pre,code{background:#f2f2f4;font:14px/1.55 monospace}pre{padding:1em;white-space:pre-wrap}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dedee2;text-align:left;padding:.4em}th{border-color:#65656b}</style></head><body>")
+    let article=article_html(tree,now,folder,imports,false)
+    if article=="" { return [] }
+    out.push(article)
+    out.push("</body></html>")
+    std.bytes.of_str(out)
+}
+
+fn article_html(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<page.Include>,copy: bool) -> str needs { Mac,page.Shaper } {
+    let out="<article>"
+    let p = page.paper(tree,now,folder,735.0,900.0)
+    p.facts.fill(imports)
     while p.next_block(tree,now) is .Some(l) {
         defer l.drop()
         for _ in 0..l.open_frames { out.push("<aside style=\"border-left:3px solid #986128;padding-left:1em\">") }
@@ -89,6 +111,7 @@ fn make_html(tree: markdown.Tree, now: text.Content, folder: str,imports: Vec<pa
                 out.push("<div style=\"border:1px solid #dedee2;border-radius:8px;padding:1em;min-width:0;overflow:auto\">")
                 card=piece.card
             }
+            if copy && piece.part is .Summary { .. } { continue }
             match piece.part {
                 .Heading { level } => {
                     let anchor = escaped(markdown.anchor_of(l.shown.plain(piece.from,piece.to)))
@@ -98,27 +121,36 @@ fn make_html(tree: markdown.Tree, now: text.Content, folder: str,imports: Vec<pa
                 }
                 .Code { first, last, .. } => {
                     if first { out.push("<pre><code>") }
-                    out.push(escaped(l.shown.plain(piece.from,piece.to)))
+                    if copy { inline_html(mut out,l,piece.from,piece.to) }
+                    else { out.push(escaped(l.shown.plain(piece.from,piece.to))) }
                     if last { out.push("</code></pre>") }
                 }
                 .Diagram { .. } => out.push("<pre>${escaped(l.shown.plain(piece.from,piece.to))}</pre>")
                 .Table { columns, cells, first, last } => table_html(mut out,l,cells,columns,first,last)
-                .Rule => out.push("<hr>")
+                .Rule => out.push("<hr/>")
                 _ => {
-                    out.push("<p>")
-                    if piece.mark!="" { out.push("${escaped(piece.mark)} ") }
-                    if piece.from == 0 { out.push(l.list_mark) }
+                    let mark=if piece.from==0 && l.list_mark!="" { l.list_mark.trim().clone() } else { piece.mark.clone() }
+                    let close="</p>"
+                    if mark=="•" { out.push("<ul><li>"); close="</li></ul>" }
+                    else if mark.ends_with(".") {
+                        out.push("<ol start=\"${escaped(mark.replace(".",""))}\"><li>")
+                        close="</li></ol>"
+                    } else {
+                        out.push("<p${alignment(piece.align)}>")
+                        if mark!="" { out.push("${escaped(mark)} ") }
+                    }
                     inline_html(mut out,l,piece.from,piece.to)
-                    out.push("</p>")
+                    out.push(close)
                 }
             }
-            if out.len() > 134217728 { return [] }
+            if out.len() > 134217728 { return "" }
         }
         if card>0 { out.push("</div>") }
         if l.shown.cards { out.push("</div>") }
         for _ in 0..l.close_frames { out.push("</aside>") }
+        if copy { continue }
         for tag in l.shown.tags { out.push("<details><summary>…</summary><code>${escaped(tag)}</code></details>") }
     }
-    out.push("</article></body></html>")
-    std.bytes.of_str(out)
+    out.push("</article>")
+    out
 }

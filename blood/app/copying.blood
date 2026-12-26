@@ -1,0 +1,45 @@
+namespace app
+
+const COPY_RICH: i32 = 121
+const COPY_HTML: i32 = 122
+
+fn Pane.copy_reader(mut p: Pane,mut o: Office,tree: markdown.Tree,now: text.Content,tag: i32) needs { Mac,ui.WindowHost,page.Shaper } {
+    if p.find.focus { p.put_away(mut o,p.find.query); return }
+    let range=p.page.chosen() ?? { return }
+    let source=p.page.source(tree,now,range.0,range.1)
+    if tag==COPY_SOURCE { p.put_away(mut o,source); return }
+    let plain=source.clone()
+    // A word picked inside a styled run copies the word itself. The explicit
+    // Markdown command also includes any surrounding matched delimiters.
+    if tag==COPY && !tree.options.mdx && range.1<=now.len() && range.1-range.0<1024 {
+        let literal=source_string(now,range.0,range.1)
+        if !literal.contains("\n") && p.page.plain(tree,now,range.0,range.1)==literal { plain=literal }
+    }
+    let article=if range.0==0 && range.1>=tree.len {
+        article_html(tree,now,p.page.room.folder,p.page.facts.includes(),true)
+    } else { fragment(source,tree.options,p.page.room.folder) }
+    p.publish_copy(mut o,tag,plain,article)
+}
+
+fn fragment(source: str,options: markdown.Options,folder: str) -> str needs { Mac,page.Shaper } {
+    if source.len()>8388608 { return "" }
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {}) catch { _ => return "" }
+    defer doc.close()
+    let tree=markdown.parse(source,options)
+    defer tree.close()
+    article_html(tree,doc.text(),folder,[],true)
+}
+
+fn Pane.publish_copy(mut p: Pane,mut o: Office,tag: i32,plain: str,article: str) needs { Mac,ui.WindowHost } {
+    if article=="" || article.len()>33554432 {
+        if tag==COPY { p.put_away(mut o,plain) }
+        p.tell("Selection too large for formatted copy.")
+        return
+    }
+    if tag==COPY_HTML { p.put_away(mut o,article); return }
+    if !o.headless && Mac.rich(plain,article,if o.testing { 1 } else { 0 })==0 {
+        p.tell("Could not write to the clipboard.")
+        return
+    }
+    o.copied=plain.clone()
+}
