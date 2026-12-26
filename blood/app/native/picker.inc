@@ -33,3 +33,56 @@ void sm_siblings(uint64_t host, int32_t turn, const uint8_t *path, size_t n) {
         });
     }
 }
+
+// A bounded fallback for folders without an index. Read directory entries
+// only. Never follow a link or enter a package, hidden folder or dependency.
+static void collectNotes(int fd, NSString *folder, unsigned depth, unsigned *left,
+                         NSMutableArray<NSString *> *paths) {
+    if (fd < 0) return;
+    DIR *dir = fdopendir(fd);
+    if (!dir) { close(fd); return; }
+    struct dirent *entry;
+    while (*left && (entry = readdir(dir))) {
+        --*left;
+        if (entry->d_name[0] == '.') continue;
+        NSString *name = [NSString stringWithUTF8String:entry->d_name];
+        if (!name || [name containsString:@"\n"] || [name containsString:@"\r"]) continue;
+        NSString *ext = name.pathExtension.lowercaseString;
+        NSString *path = [folder stringByAppendingPathComponent:name];
+        if (entry->d_type == DT_REG && [@[@"md",@"mdx",@"markdown",@"mdown",@"mkd"] containsObject:ext]) {
+            [paths addObject:path];
+        } else if (entry->d_type == DT_DIR && depth < 6 && ![name isEqual:@"node_modules"] && ![ext isEqual:@"app"]) {
+            int child = openat(fd,entry->d_name,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            collectNotes(child,path,depth+1,left,paths);
+        }
+    }
+    closedir(dir);
+}
+
+void sm_nearby(uint64_t host, int32_t turn, const uint8_t *path, size_t n) {
+    @autoreleasepool {
+        NSString *folder = text_of(path,n);
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
+            @autoreleasepool {
+                unsigned left = 20000;
+                NSMutableArray *paths = [NSMutableArray array];
+                if (folder.length > 1 && ![folder isEqual:NSHomeDirectory()]) {
+                    int fd = open(folder.fileSystemRepresentation,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+                    collectNotes(fd,folder,0,&left,paths);
+                }
+                [paths sortUsingSelector:@selector(localizedStandardCompare:)];
+                NSMutableString *batch = [NSMutableString string];
+                for (NSString *name in paths) {
+                    if (batch.length && [batch lengthOfBytesUsingEncoding:NSUTF8StringEncoding]+
+                        [name lengthOfBytesUsingEncoding:NSUTF8StringEncoding]+1 > 8192) {
+                        add(7,turn,host,[batch copy]);
+                        [batch setString:@""];
+                    }
+                    [batch appendFormat:@"%@\n",name];
+                }
+                if (batch.length) add(7,turn,host,[batch copy]);
+                add(7,turn,host,nil);
+            }
+        });
+    }
+}

@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home"
+mkdir -p "$tmp/repo/notes/a/b/c/d/e/f" "$tmp/repo/.hidden" "$tmp/repo/node_modules" "$tmp/repo/Test.app"
+echo start >"$tmp/repo/start.md"
+echo moon >"$tmp/repo/notes/Moonrise.MDX"
+touch "$tmp/repo/notes/not-a-moon.txt"
+touch "$tmp/repo/.hidden/moon.md" "$tmp/repo/node_modules/moon.md" "$tmp/repo/Test.app/moon.md"
+touch "$tmp/moon.md" "$tmp/repo/notes/a/b/c/d/e/moonlight.markdown" "$tmp/repo/notes/a/b/c/d/e/f/moonset.md"
+ln -s "$tmp" "$tmp/repo/escape"
+cat >"$tmp/steps" <<STEPS
+open $tmp/repo/start.md
+menu 35
+choices start.md
+type moon
+choices moonlight.markdown|Moonrise.MDX
+key 63233 0
+key 13 0
+front-file Moonrise.MDX
+cmd q
+quit?
+STEPS
+"$1" --window-drive "$tmp/steps"

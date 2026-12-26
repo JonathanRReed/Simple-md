@@ -379,6 +379,17 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                     else { d.panes[k].picker.loading = false; d.panes[k].picker.filter(); d.panes[k].dirty = true }
                 }
             }
+            7 => if d.pane_of(0,o.host) is .Some(k) {
+                if d.panes[k].picker.kind==QUICK && d.panes[k].choice==o.tag {
+                    if path!="" {
+                        for file in path.lines() { d.panes[k].picker.file(file,0) }
+                    } else {
+                        d.panes[k].picker.loading = false
+                        d.panes[k].picker.filter()
+                        d.panes[k].dirty = true
+                    }
+                }
+            }
             ORDER_COLORS => d.restyle(papers)
             ORDER_REOPEN => { if d.panes.is_empty() { let _ = d.open_window(0) } }
             ORDER_FILE => if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {

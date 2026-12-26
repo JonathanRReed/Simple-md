@@ -13,6 +13,9 @@ struct Picker {
     zoom: f32 = 1.0
     kind: i32 = 0
     loading: bool = false
+    scanned: bool = false
+    known: Map<str,bool> = Map.new()
+    initial: u64 = 0
     items: Vec<Choice> = []
     rows: Vec<u64> = []
     query: str = ""
@@ -21,7 +24,8 @@ struct Picker {
 
 fn Picker.file(mut p: Picker, path: str, host: u64) {
     if path == "" { return }
-    for item in p.items { if item.path == path { return } }
+    if p.known.contains(path) { return }
+    p.known.insert(path.clone(),true)
     p.items.push(Choice { title: name_of(path), hint: name_of(folder_of(path)), host, path: path.clone() })
 }
 
@@ -106,13 +110,17 @@ fn Picker.filter(mut p: Picker) {
     let q = p.query.trim().lower()
     let scores: Vec<u64> = []
     for x in p.items {
+        if p.kind==QUICK && q=="" && p.scanned && scores.len()>=p.initial { break }
         let score = rank(x.title, q)
         // Loose letters would match almost any long folder path.
         if score == 9 && x.path.lower().contains(q) { score = 4 }
         scores.push(score)
     }
     for score in 0..5u64 {
-        for i in 0..scores.len() { if scores[i] == score { p.rows.push(i) } }
+        for i in 0..scores.len() {
+            if scores[i] == score { p.rows.push(i) }
+            if p.kind==QUICK && p.rows.len()>=200 { return }
+        }
     }
 }
 
@@ -215,6 +223,14 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             if d.pane_of(0, item.host) is .Some(_) { Mac.front(item.host) }
         } else { d.open_file(item.path, host, jobs) }
         return
+    }
+    if picker.kind==QUICK && !picker.scanned && !picker.query.trim().is_empty() &&
+        d.panes[k].path!="" && d.panes[k].editor.authorized {
+        picker.initial = picker.items.len()
+        picker.scanned = true
+        picker.loading = true
+        d.panes[k].choice+=1
+        Mac.nearby(host,d.panes[k].choice,folder_of(d.panes[k].path))
     }
     d.panes[k].picker = picker
     if ev.kind == 7 || ev.kind == 8 { d.panes[k].dirty = true }
