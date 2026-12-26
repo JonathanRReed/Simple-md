@@ -17,7 +17,7 @@ def tile(path,bg,colors):
     data=resvg_py.svg_to_bytes(svg_string=svg,background=bg,zoom=zoom)
     return Image.open(io.BytesIO(data)).convert('RGB')
 def sheet(kind,cases):
-    image=Image.new('RGB',(1760,6*600),'white')
+    image=Image.new('RGB',(1760,len(cases)*1200),'white')
     draw=ImageDraw.Draw(image)
     for i,case in enumerate(cases):
         base='.run/sheet-'+case+'.mmd.'
@@ -34,5 +34,5 @@ def sheet(kind,cases):
                 title=('Blood' if col==0 else 'Pele')+'   /   '+kind+'   /   '+theme+'   /   '+case
                 draw.text((880*col+24,top+16),title,font=ImageFont.truetype('/System/Library/Fonts/Helvetica.ttc',19),fill=fg)
     image.save('.run/full-'+kind+'.png')
-    image.resize((740,1514),Image.Resampling.LANCZOS).save('.run/'+kind+'.png')
+    image.resize((740,round(image.height*740/image.width)),Image.Resampling.LANCZOS).save('.run/'+kind+'.png')
 sheet(sys.argv[1],sys.argv[2:])

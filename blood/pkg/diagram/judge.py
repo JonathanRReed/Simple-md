@@ -143,15 +143,17 @@ def run(split):
             totals[kind]['cases']+=1
             score(p,kind,'Blood',None if n['error'] else lambda:geometry.native(n,m))
             score(p,kind,'Pele',None if 'error' in m else lambda:geometry.pele(oldsvg(p),m))
+            if split=='trial':continue
             try:
                 reason=compare(m,n,p)
                 if split=='work' and compare(m,n,p,False)=='same':before[kind]+=1
             except (ValueError,KeyError,TypeError,ET.ParseError,IndexError,OverflowError): reason='unverified'
             result[kind][reason]+=1
             print(source,j,kind,reason,sep='\t',file=out)
-    for k in kinds+sorted(set(result)-set(kinds)):
-        c=result[k]
-        print(split,k,c['same'],'/',sum(c.values()),dict(c))
+    if split!='trial':
+        for k in kinds+sorted(set(result)-set(kinds)):
+            c=result[k]
+            print(split,k,c['same'],'/',sum(c.values()),dict(c))
     for k,c in sorted(totals.items()):print(split,k,dict(c))
     print(split,'total',dict(sum(totals.values(),collections.Counter())))
     for name,c in faults.items():print(split,name,dict(c))
