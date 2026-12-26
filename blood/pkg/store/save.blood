@@ -3,6 +3,11 @@ namespace store
 @derive(Copy)
 pub enum Publish { Swap, Exclusive, Link }
 
+@derive(Copy, Eq, Show)
+pub struct Notice {
+    pub other_links: u64 = 0
+}
+
 priv fn folder(path: str) -> str {
     let i = path.len()
     while i > 0 && path.byte(i - 1) != '/' { i -= 1 }
@@ -44,16 +49,16 @@ pub fn create(path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
     Disk.sync(dir)?
 }
 
-priv fn matches(path: str, data: Vec<u8>, inode: u64) -> bool needs { Disk } {
+priv fn matches(path: str, data: Vec<u8>, expected: Identity) -> bool needs { Disk } {
     let .Ok(now) = try Disk.read(path, false, LIMIT) else { return false }
-    now.id.links == 1 && now.id.inode == inode && now.bytes == data
+    now.id.links == expected.links && now.id.device == expected.device && now.id.inode == expected.inode && now.bytes == data
 }
 
 // After the first swap no unconditional cleanup is safe. Every name may hold a foreign write.
-priv fn rollback(tmp: str, target: str, data: Vec<u8>, inode: u64) needs { Disk } fails { Problem } {
-    if matches(target, data, inode) {
+priv fn rollback(tmp: str, target: str, data: Vec<u8>, staged: Identity) needs { Disk } fails { Problem } {
+    if matches(target, data, staged) {
         Disk.publish(tmp, target, .Swap) catch { _ => fail .Conflict(tmp.clone()) }
-        if !matches(tmp, data, inode) {
+        if !matches(tmp, data, staged) {
             Disk.publish(tmp, target, .Swap) catch { _ => fail .Conflict(tmp.clone()) }
         }
     }
@@ -62,8 +67,7 @@ priv fn rollback(tmp: str, target: str, data: Vec<u8>, inode: u64) needs { Disk 
 }
 
 /// Call on a worker with a snapshot and the exact version previously opened.
-pub fn save(base: File, shot: text.Snapshot) needs { Disk } fails { Problem } {
-    if base.id.links != 1 { fail .HardLinks }
+pub fn save(base: File, shot: text.Snapshot) -> Notice needs { Disk } fails { Problem } {
     if base.id.writable == 0 { fail .ReadOnly }
     if !std.bytes.is_valid_utf8(base.bytes) || base.bytes.contains(0) { fail .Encoding }
     let dir = folder(base.resolved)
@@ -84,11 +88,12 @@ pub fn save(base: File, shot: text.Snapshot) needs { Disk } fails { Problem } {
         }
         e => { Disk.remove(tmp)?; fail e }
     }
-    if !matches(tmp, base.bytes, base.id.inode) {
-        rollback(tmp, base.resolved, data, staged.id.inode)?
+    if !matches(tmp, base.bytes, base.id) {
+        rollback(tmp, base.resolved, data, staged.id)?
     }
-    if (try Disk.sync(dir)) is .Err(_) || !matches(base.resolved, data, staged.id.inode) ||
-        !matches(tmp, base.bytes, base.id.inode) || (try Disk.remove(tmp)) is .Err(_) {
-        rollback(tmp, base.resolved, data, staged.id.inode)?
+    if (try Disk.sync(dir)) is .Err(_) || !matches(base.resolved, data, staged.id) ||
+        !matches(tmp, base.bytes, base.id) || (try Disk.remove(tmp)) is .Err(_) {
+        rollback(tmp, base.resolved, data, staged.id)?
     }
+    Notice { other_links: base.id.links.saturating_sub(1) }
 }

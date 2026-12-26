@@ -25,7 +25,7 @@ priv fn measure() needs { Proof, store.Disk, std.tasks.Tasks, std.sys.Stdio, std
             if Proof.plain(std.bytes.of_str("$root/tmp"), std.bytes.of_str("$root/plain"), base.bytes) != 0 { fail store.Problem.Io }
             plain.push(std.perf.now_ns() - a)
             let b = std.perf.now_ns()
-            store.save(base, shot)?
+            let _ = store.save(base, shot)?
             save.push(std.perf.now_ns() - b)
         }
         report("plain $size", mut plain)?

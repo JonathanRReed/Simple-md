@@ -84,7 +84,7 @@ test "refuse skipped revisions and corrupt tails, clear only a saved draft" {
         assert partial.torn && partial.doc.text().bytes(0, 10) == [97, 98]
         let done = doc.snapshot()
         defer done.close()
-        save(open(path)?, done)?
+        let _ = save(open(path)?, done)?
         let saved = recover(log)?
         saved.clear_saved()?
         assert drafts(dir)?.len() == 1

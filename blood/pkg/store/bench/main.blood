@@ -23,7 +23,7 @@ priv fn child(root: str) needs { store.Disk, Proof } fails { store.Problem, text
             let _ = j.flush()?
             let shot = doc.snapshot()
             defer shot.close()
-            if i == 15 { store.create(path, shot)? } else { store.save(store.open(path)?, shot)? }
+            if i == 15 { store.create(path, shot)? } else { let _ = store.save(store.open(path)?, shot)? }
         }
     }
     Proof.done()
