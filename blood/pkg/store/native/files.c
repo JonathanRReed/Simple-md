@@ -153,3 +153,10 @@ int smd_claim(const char *s, size_t n) {
         st.st_nlink != 1 || (st.st_mode & 077)) { close(fd); return -2; }
     return fd;
 }
+
+int smd_locate(int fd, char *out, size_t cap) {
+    struct stat st;
+    if (cap < PATH_MAX || fstat(fd,&st)) return -9;
+    if (!st.st_nlink) return -1;
+    return fcntl(fd,F_GETPATH,out) ? error() : 0;
+}

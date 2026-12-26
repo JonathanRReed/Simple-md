@@ -31,6 +31,8 @@ priv fn simulated(bytes: Vec<u8>, ino: u64) -> File {
 }
 
 priv layer Sim(m: Shared<std.sync.Mutex<Medium>>): Disk {
+    fn track(_file: File) -> i32 { 1 }
+    fn locate(_fd: i32) -> str { "/doc" }
     fn nonce() -> u64 { 10 }
     fn secure(_dir: str) fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)?; s.log = true } }
     fn claim(_path: str) -> i32 fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)? }; 2 }

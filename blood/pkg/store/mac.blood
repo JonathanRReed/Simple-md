@@ -1,6 +1,7 @@
 namespace store
 
 pub shareable extern service Native {
+    fn locate(fd: i32, mut target: [u8]) -> i32 = "smd_locate"
     fn secure(dir: [u8]) -> i32 = "smd_private"
     fn claim(path: [u8]) -> i32 = "smd_claim"
     fn nonce() -> u64 = "smd_nonce"
@@ -32,6 +33,20 @@ priv fn checked(n: i32) -> i32 fails { Problem } {
 }
 
 pub layer Mac: Disk needs { Native } {
+    fn track(file: File) -> i32 fails { Problem } {
+        let id = Identity {}
+        let target = Vec.filled<u8>(1024, 0)
+        let fd = checked(Native.reader(std.bytes.of_str(file.path), 1, mut id, mut target))?
+        if id != file.id { let _ = Native.finish(fd); fail .Busy }
+        fd
+    }
+    fn locate(fd: i32) -> str fails { Problem } {
+        let target = Vec.filled<u8>(1024, 0)
+        let _ = checked(Native.locate(fd, mut target))?
+        let n: u64 = 0
+        while n < target.len() && target[n] != 0 { n += 1 }
+        std.text.from_utf8_slice(target[0..n]) catch { _ => fail .InvalidPath }
+    }
     fn secure(dir: str) fails { Problem } { let _ = checked(Native.secure(std.bytes.of_str(dir)))? }
     fn claim(path: str) -> i32 fails { Problem } { checked(Native.claim(std.bytes.of_str(path)))? }
     fn nonce() -> u64 { Native.nonce() }
