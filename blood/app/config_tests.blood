@@ -8,7 +8,7 @@ test "config keeps invalid lines, quoted hashes, both line endings and duplicate
     let next = c.prefs
     next.theme = 0
     next.numbers = true
-    assert patch_config(source,c.prefs,next,false) == "# read\r\nunknown = \"#\"\r\nappearance=system # first\n  appearance = system\r\nappearance = system\nwrong\nsource-wrap = No\r\nsource-line-numbers = true\r\n"
+    assert patch_config(source,c.prefs,next,false) == "# read\r\nunknown = \"#\"\r\nappearance=system # first\n  appearance = system\r\nappearance = bad\nwrong\nsource-wrap = No\r\nsource-line-numbers = true\r\n"
 }
 
 test "config accepts separate palettes and ignores bad settings" {
@@ -36,4 +36,15 @@ test "config ignores malformed values without resetting good ones" {
     assert c.problems == 7
     assert c.prefs.height == 250 && c.prefs.width == 58 && c.prefs.face == 0
     assert !c.prefs.autosave && c.prefs.folders && !c.prefs.window && !c.prefs.everywhere
+}
+
+test "config keeps unknown future values and a leading byte order mark" {
+    let source = "\u{feff}reading-font-size=\"21\"\nreading-font-family=FutureFont\n"
+    let original = parse_config(source)
+    assert original.prefs.reading_size == 21 && original.problems == 1
+    let new = original.prefs
+    new.face = 1
+    let patched = patch_config(source,original.prefs,new,false)
+    assert patched == "${source}reading-font-family = system-ui\n"
+    assert parse_config(patched).prefs == new
 }
