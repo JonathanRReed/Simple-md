@@ -54,3 +54,8 @@ test "diagram.mindmap" {
     assert(d.error.is_empty() && d.scene.edges.len()==3)
     assert(d.scene.edges[2].from.index()==0)
 }
+
+test "diagram.timeline" {
+    let d = example("timeline\n2021 : One : Two\n : Three")
+    assert(d.error.is_empty() && d.items.len()==4)
+}

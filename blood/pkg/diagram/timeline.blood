@@ -1,0 +1,43 @@
+namespace diagram
+
+fn timeline<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    d.scene.width = 520.0
+    heading(mut d,a,st,m)
+    let y: f32 = 46.0
+    let x: f32 = 110.0
+    for r in a.rows {
+        if r.text.contains(":") {
+            x = std.num.max(x,m.measure_line(before(r.text,":"),mermaid.FontSpec { weight:700 }).w+24.0)
+        }
+    }
+    let last: f32 = 0.0
+    for r in a.rows {
+        let t = r.text
+        if r.at.line==a.header || t.starts_with("title ") { continue }
+        if t.starts_with("section ") {
+            caption(mut d,m,r.at,after(t," "),x+120.0,y,st.text,true)
+            y+=32.0
+            continue
+        }
+        let period = before(t,":")
+        if !period.is_empty() {
+            if last>0.0 { segment(mut d,x,last,x,y+8.0,st.node_border) }
+            last = y+8.0
+            box(mut d,x-5.0,y+3.0,10.0,10.0,st.node_border,5.0)
+            caption(mut d,m,r.at,period,x/2.0,y,st.text,true)
+            d.items.push(Item { at:r.at,role:"period",text:period.clone() })
+        }
+        for event in after(t,":").split(":") {
+            if event.trim().is_empty() { continue }
+            let label = clean(event).replace("\n"," ")
+            let w = m.measure_line(label,mermaid.FontSpec {}).w
+            caption(mut d,m,r.at,label,x+20.0+w/2.0,y,st.text,false)
+            d.items.push(Item { at:r.at,role:"event",text:move label })
+            y+=23.0
+        }
+        y+=18.0
+        if d.items.len()>1500 { problem(mut d,r.at.line,"expected at most 1500 events")
+            return }
+    }
+    if last==0.0 { problem(mut d,a.header,"expected a time period") }
+}

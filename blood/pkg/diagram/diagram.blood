@@ -26,6 +26,8 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
         graph_layout(move g,mut d,a,st,m,src)
         return d
     }
+    if d.kind=="timeline" { timeline(mut d,a,st,m)
+        return d }
     if d.kind=="gantt" { gantt(mut d,a,st,m)
         return d }
     if d.kind=="erDiagram" || d.kind=="classDiagram" || d.kind=="classDiagram-v2" {
