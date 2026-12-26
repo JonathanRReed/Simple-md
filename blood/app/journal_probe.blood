@@ -1,0 +1,42 @@
+namespace app
+
+/// No window or user settings. The supervisor owns this private directory.
+/// Each dot acknowledges one completed journal write, before the flush.
+fn journal_probe(dir: str, read: bool) -> u8
+    needs { store.Disk, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+    fails { store.Problem, text.Refused, std.sys.IoError } {
+    store.Disk.secure(dir)?
+    let logs = store.drafts("$dir/log")?
+    if read {
+        if logs.len() != 1 { return 3 }
+        let draft = store.recover(logs[0])?
+        defer draft.close()?
+        let bytes = draft.doc.text().bytes(0, draft.doc.text().len())
+        std.sys.Stdio.write_out(std.text.from_utf8_lossy(bytes))?
+        return 0
+    }
+    if !logs.is_empty() { return 4 }
+    let w = session.Workers.new()
+    defer w.close()?
+    let s = session.open("$dir/log", .None, false, w)?
+    defer s.close()
+    scope {
+        let log = fork { w.drain()? }
+        let save = fork { w.save_files() }
+        defer { assert std.tasks.Task.join(move log) is .Ok(_) }
+        defer std.tasks.Task.join_ok(move save)
+        defer w.finish()
+        for i in 0u64..32 {
+            let _ = s.insert(if i % 2 == 0 { "a" } else { "猫" }, .Typing, i)?
+            if i == 5 { assert s.save(w, i, "$dir/test.md") }
+            if i == 14 {
+                assert s.receive(w, true) && s.failure is .None
+                assert s.save(w, i, "")
+            }
+            let start = std.perf.now_ns()
+            while w.written() < s.rev() { if std.perf.now_ns() - start > 2_000_000_000 { return 5 } }
+            std.sys.Stdio.write_out(".")?
+        }
+    }
+    0
+}
