@@ -121,7 +121,7 @@ pub fn Page.match_near(p: Page) -> u64 {
 pub struct SearchBlock { pub shown: Shown, place: u64, source: u64 }
 
 pub fn Page.next_search(mut p: Page, tree: markdown.Tree, now: text.Content, mut s: Search) -> Option<SearchBlock> {
-    let f = p.shown_from(s.next,false) ?? { s.done = true; return .None }
+    let f = p.index.seek(s.next,false) { item => !p.omitted(item) } ?? { s.done = true; return .None }
     s.next = f.i+1
     let side = p.side(tree,now,f)
     .Some(SearchBlock { shown: p.read(tree,now,f,side.leaf), place: f.from, source: p.source_of(f.from) })
