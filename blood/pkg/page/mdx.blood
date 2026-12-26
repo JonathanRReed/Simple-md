@@ -1,7 +1,7 @@
 namespace page
 
 @derive(Copy)
-struct Component { start: u64, end: u64, parent: u64, accent: u32 }
+struct Component { start: u64, end: u64, parent: u64, accent: u32, fold: bool }
 
 struct Components {
     frames: Vec<Component> = []
@@ -16,7 +16,8 @@ priv fn accent(name: str) -> u32 {
         "Callout" | "Info" | "Note" => 1
         "Tip" => 2
         "Warning" => 4
-        "Tabs" | "Tab" | "Steps" | "Step" | "CodeGroup" => 3
+        "Danger" | "Caution" => 5
+        "Tabs" | "Steps" | "CodeGroup" => 3
         _ => 0
     }
 }
@@ -26,7 +27,8 @@ priv fn accent(name: str) -> u32 {
 fn components(tree: markdown.Tree,now: text.Content) -> Components {
     let out = Components {}
     if !tree.options.mdx { return out }
-    let spans = tree.mdx_ranges(now.bytes(0,tree.len))
+    let source = now.bytes(0,tree.len)
+    let spans = tree.mdx_ranges(source)
     if spans.problem!="" {
         out.at = spans.offset
         out.nested = spans.problem=="Nested MDX shown as source"
@@ -34,27 +36,65 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
     }
     let parent: u64 = 0
     for r in spans.ranges {
-        if r.kind!="jsx-flow" { continue }
+        if r.kind!="jsx-flow" || r.name=="" || r.name=="Tab" || r.name=="TabItem" { continue }
         while parent>0 && out.frames[parent-1].end<=r.start { parent = out.frames[parent-1].parent }
-        out.frames.push(Component { start:r.start,end:r.end,parent,accent:accent(r.name) })
+        // Stop before the closing marker. A paragraph can start with
+        // that marker and continue with the next sibling.
+        let end = r.end
+        for mark in r.syntax {
+            if mark.kind=="tag-name" && mark.start>r.start+1 { end = mark.start-2 }
+        }
+        let fold = false
+        if spans.problem=="" && end<r.end && (r.name=="Accordion" || r.name=="Details" || r.name=="Expandable") {
+            // Only hide whole blocks with a reachable disclosure.
+            let separate = false
+            for node in tree.open_at(end+1) {
+                if node.kind==markdown.PARA && node.from==end { separate = true }
+            }
+            for node in tree.open_at(r.start+1) {
+                if node.kind==markdown.PARA && node.from==r.start { fold = separate }
+            }
+        }
+        out.frames.push(Component { start:r.start,end,parent,accent:accent(r.name),fold })
         parent = out.frames.len()
     }
     out
 }
 
-fn Components.enclosing(c: Components,at: u64) -> Vec<Frame> {
-    let out: Vec<Frame> = []
+fn Components.last_start(c: Components,at: u64) -> u64 {
     let lo: u64 = 0
     let hi = c.frames.len()
     while lo<hi {
         let mid = (lo+hi)/2
         if c.frames[mid].start<=at { lo = mid+1 } else { hi = mid }
     }
+    lo
+}
+
+fn Components.summary(c: Components,at: u64) -> bool {
+    if c.expand { return false }
+    let i = c.last_start(at)
+    i>0 && c.frames[i-1].start==at && c.frames[i-1].fold
+}
+
+fn Components.hidden_by(c: Components,at: u64,flipped: Vec<u64>) -> Option<u64> {
+    if c.expand { return .None }
+    let i = c.last_start(at)
+    while i>0 {
+        let f = c.frames[i-1]
+        if f.fold && at>f.start && at<f.end && !flipped.contains(f.start) { return .Some(f.start) }
+        i = f.parent
+    }
+    .None
+}
+
+fn Components.enclosing(c: Components,at: u64) -> Vec<Frame> {
+    let out: Vec<Frame> = []
+    let lo = c.last_start(at)
     while lo>0 {
         let f = c.frames[lo-1]
         if f.end>at {
             out.push(Frame { kind:markdown.MDX_TAG,from:f.start,value:f.accent })
-            if out.len()>=6 { break }
         }
         lo = f.parent
     }
@@ -101,5 +141,10 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
 pub fn Page.restore_components(mut p: Page,tree: markdown.Tree,now: text.Content) needs { Shaper } {
     if !tree.options.mdx { return }
     p.facts.components = components(tree,now)
+    p.forget_all()
+}
+
+pub fn Page.expand_components(mut p: Page) needs { Shaper } {
+    p.facts.components.expand = true
     p.forget_all()
 }

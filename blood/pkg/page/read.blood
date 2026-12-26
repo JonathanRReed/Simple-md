@@ -493,6 +493,9 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
     let to_here = r.out.here()
     let formula = is_formula(r.out, 0, to_here)
     r.out.pieces.push(Piece { part: if leaf.kind == markdown.HEADING { Part.Heading { level } } else { Part.Text }, from: 0, to: to_here, align: if formula { CENTER } else { facts.regions.align_at(from) } })
+    if tree.options.mdx && facts.components.summary(from) {
+        r.out.pieces[0].part = .Summary { fold:from,open:facts.flipped.contains(from) }
+    }
     let Reader { out, .. } = r
     out
 }

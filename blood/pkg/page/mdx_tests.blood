@@ -32,3 +32,46 @@ test "MDX hides closing tags and fragments and keeps source positions" {
     assert s.source_of(15,false)==29
     assert s.look_at(4).bits==(CAPTION | MUTED)
 }
+
+test "MDX Find reveals nested disclosures and print includes closed text" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source = "<Details>\n\n<Accordion title='More'>\n\nHidden words\n\n</Accordion>\n\n</Details>\n\nAfter"
+        let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source,markdown.Options.for_path("book.mdx"))
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        let f = p.index.holding(38)
+        assert p.gone(f)
+        p.facts.components.expand = true
+        assert !p.gone(f)
+        p.facts.components.expand = false
+        let search = Search.new("Hidden",true)
+        p.search()
+        p.search_on(tree,doc.text(),mut search,1024)
+        assert p.matches.len()==1
+        p.show_match(tree,doc.text(),0)
+        assert !p.gone(f) && p.facts.flipped.len()==2
+        p.forget_all()
+    }
+}
+
+test "MDX ten nested frames end before the sibling after a fence" {
+    let source = ""
+    for _ in 0..10 { source.push("<Note>\n\n") }
+    source.push("- one\n\n```\n</Note>\n```\n\n")
+    let close = source.len()
+    for _ in 0..10 { source.push("</Note>\n") }
+    source.push("<Tabs>\n<Tab>\n\ntext\n\n</Tab>\n<Tab>\n\nmore\n\n</Tab>\n</Tabs>")
+    let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree = markdown.parse(source,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let c = components(tree,doc.text())
+    assert c.problem==""
+    assert c.enclosing(80).len()==10
+    assert c.enclosing(close).len()==9
+    assert c.enclosing(source.len()-20).len()==1
+}
