@@ -24,12 +24,65 @@ and compacts the image bytes. The glyph shelves, overflow area and symbol
 cache have fixed limits. Blood paints fewer than 1.5 million changed
 pixels on one thread. Larger jobs split the rows between workers.
 
-The Mac adapter has 299 lines in pkg/ui/mac/paint.inc, 64 in
+The Mac adapter has 314 lines in pkg/ui/mac/paint.inc, 64 in
 paint_cache.inc and 147 in damage.h. The test parent alone links
 IOReport. Its GPU Energy channel counts the whole Mac. The parent
 also samples WindowServer CPU time with ps because proc_pid_rusage on
 WindowServer returned EPERM. Neither reading identifies this app's share.
 The process energy counter and Metal command buffer times stay separate.
+
+## Second round checks
+
+I used the M4 Pro and a release build. On the 900 by 820 point window
+the CPU renderer uses device pixels at 2x. The executable grew by
+34,464 bytes, from 3,933,579 at ebeb245 to 3,968,043 at a3af8fd.
+The app, ui and paint passed check. The app and paint passed lint and
+all three paint tests passed. Both changed Mac translation units passed
+Clang with -Wall -Wextra -Werror.
+
+### Typing
+
+I took the median of five alternating runs. Each cell gives the p95
+in milliseconds for 100 insertions at the start, middle and end of
+a disposable file, in that order. The headless editor sent each change
+through the text client and awaited a finished offscreen frame. Machine
+load ranged from 16.00 to 18.64. This excludes the physical display.
+
+| File | Metal | CPU |
+| --- | ---: | ---: |
+| Prose | 6.991 / 5.994 / 6.126 | 0.909 / 0.391 / 0.135 |
+| Code and tables | 4.917 / 5.942 / 5.780 | 0.210 / 0.303 / 0.142 |
+| 5 MB | 5.835 / 6.154 / 6.430 | 0.289 / 0.547 / 0.180 |
+
+### Pixels and recovery
+
+At load 12.76, 13.74, 15.13 the debug run compared 20,000 generated
+frames with full CPU draws. It used seed 795261 and three independently
+aged buffers, two wrapped and one contiguous. Changes included glyph
+insertions and deletions, selections, scrolling, fixed controls, colors,
+dimensions and scale. All visible BGRA bytes matched. An early version
+recursively split overlapping rectangles until it exhausted the stack.
+The grid removed that recursion. An earlier size query returned zero
+before the first buffer existed. That produced an empty page and a NaN
+scrollbar origin. The query now uses the window's pixel dimensions.
+
+The first picture set combined five fixtures with four palettes in
+light and dark mode, at 1x and 2x. All 80 decoded RGBA pairs differed by
+at most one level per channel. I used a 901 point width and a half-point
+scroll request. The fixtures cover prose, checkboxes, code, tables, a
+strike, formulas, MDX, a generated image and a diagram with a dashed
+edge. The fixes included the half-pixel halo of rounded rectangles,
+all four image corners, and filtering of scaled symbols and pictures.
+The result covers headless output. It cannot establish compositor
+placement or display color management.
+
+On the CPU path at load 15.85, 12.78, 15.42, seeds 7021, 7643, 8891
+and 9901 each completed 50,000 mixed operations. The run included
+marked text, reloads, reopens and saves. At load 18.08, 13.84, 15.55
+the kill test used offset 7271 and checked all three documents after
+each of 1,000 interruptions. It recorded 18,873 acknowledgements.
+Every recovered version was allowed. These were process kills.
+The later busy-buffer change applies only to window presentation.
 
 ## First experiment at ebeb245
 
