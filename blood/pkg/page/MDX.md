@@ -168,3 +168,29 @@ titles in one export per format at load 6.39, 6.77, 7.29. Neither
 contained closing labels for the tabs, callout, accordion or steps.
 The active panel still repeats its label below the tab row. Tailwind
 examples inside expressions stay visible as code.
+
+## Final checks on d656c5a
+
+I ran each check once on this revision in mac-slot. The app, Markdown
+and page tests passed 117 cases with `app/alone test -k page. -k markdown.
+-k app. --engine native --release --timeout 120`. Check passed. Page
+lint still advises renaming the existing Theme.make. Markdown and app
+lint reported zero findings. The same job ran mdx_output.py, hostile.py,
+atlases.py and real.py at starting load 5.49, 6.74, 7.44. All four atlas
+comparisons matched and all 120 real files passed. The session package
+passed 24 tests with `pkg/session/alone test -k session. --engine native
+--release --timeout 120`.
+
+* At load 6.14, 6.59, 7.31, `tools/proofs "$bin"` passed all 26 checks
+  and `tools/proofs "$bin" open_policy.py` passed.
+* At load 7.33, 6.82, 7.38, `python3 -B app/proof/editor_measure.py mixed
+  50000` verified 50,000 steps on each seed, 17, 51, 227 and 1229.
+* At load 6.10, 6.68, 7.25, `python3 -B app/proof/editor_measure.py kills
+  1000` recovered all 18,333 acknowledgements across 1,000 interruptions.
+
+Earlier runs exposed a caption allocated for a short expression and a
+second frame after adjacent closing tags. Both regression tests passed
+after the fixes. The app test workspace refused 15 session tests at the
+native service boundary. The session runner passed them. I built the
+missing read_pdf helper for the output proof and used a fresh destination
+after the exporter refused to overwrite an earlier HTML file.
