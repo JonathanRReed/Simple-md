@@ -1,0 +1,46 @@
+Add regional weather station profiles
+
+Read one file for each station. Keep calibration history separate
+so that an offline station can still show its last known correction.
+
+The import command reports missing readings at the end of each run.
+
+# Please enter the commit message for your changes. Lines starting
+# with '#' will be ignored, and an empty message aborts the commit.
+#
+# On branch stations
+# Changes to be committed:
+#
+#	new file:   data/site-0/profile.json
+#	new file:   data/site-0/calibration.csv
+#	new file:   data/site-0/observations.csv
+#	new file:   data/site-1/profile.json
+#	new file:   data/site-1/calibration.csv
+#	new file:   data/site-1/observations.csv
+#	new file:   data/site-2/profile.json
+#	new file:   data/site-2/calibration.csv
+#	new file:   data/site-2/observations.csv
+#	new file:   data/site-3/profile.json
+#	new file:   data/site-3/calibration.csv
+#	new file:   data/site-3/observations.csv
+#	new file:   data/site-4/profile.json
+#	new file:   data/site-4/calibration.csv
+#	new file:   data/site-4/observations.csv
+#	new file:   data/site-5/profile.json
+#	new file:   data/site-5/calibration.csv
+#	new file:   data/site-5/observations.csv
+#	new file:   data/site-6/profile.json
+#	new file:   data/site-6/calibration.csv
+#	new file:   data/site-6/observations.csv
+#	new file:   data/site-7/profile.json
+#	new file:   data/site-7/calibration.csv
+#	new file:   data/site-7/observations.csv
+#	new file:   data/site-8/profile.json
+#	new file:   data/site-8/calibration.csv
+#	new file:   data/site-8/observations.csv
+#	new file:   data/site-9/profile.json
+#	new file:   data/site-9/calibration.csv
+#	new file:   data/site-9/observations.csv
+#
+# Untracked files:
+#	build/

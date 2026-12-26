@@ -1,0 +1,65 @@
+# Configure the observation importer.
+version = 1
+units = "°C"
+interval = 30.5
+regions = ["north", "south"]
+
+[[station]]
+city = "Oslo"
+celsius = 14
+online = true
+key = "site-0"
+
+[[station]]
+city = "Québec"
+celsius = -8
+online = false
+key = "site-1"
+
+[[station]]
+city = "Kyoto"
+celsius = 23
+online = true
+key = "site-2"
+
+[[station]]
+city = "Lima"
+celsius = 19
+online = true
+key = "site-3"
+
+[[station]]
+city = "Dakar"
+celsius = 31
+online = false
+key = "site-4"
+
+[[station]]
+city = "Berlin"
+celsius = 12
+online = true
+key = "site-5"
+
+[[station]]
+city = "Perth"
+celsius = 28
+online = true
+key = "site-6"
+
+[[station]]
+city = "Dublin"
+celsius = 7
+online = true
+key = "site-7"
+
+[[station]]
+city = "Seoul"
+celsius = 15
+online = false
+key = "site-8"
+
+[[station]]
+city = "Delhi"
+celsius = 32
+online = true
+key = "site-9"

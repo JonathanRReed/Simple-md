@@ -1,0 +1,154 @@
+namespace code
+
+// Check the outer delimiter even when the inner scanner is in a multiline literal.
+priv fn boundary(r: Rules, root: u8, mut s: State, d: [u8], base: u64, mut out: Vec<Token>) -> bool {
+    let first = s.started == 0
+    s.started = 1
+    let a = skip(d,0)
+    let b = peek(d,a)
+    if (b == 45 || b == 43) && (first || b == s.fence) && d.len() == a+3 && d[a+1] == b && d[a+2] == b {
+        if first {
+            s.inner = if root == ASTRO { TYPESCRIPT } else if b == 43 { TOML } else { YAML }
+            s.fence = b
+        } else { s = State { started: 1 } }
+        put(mut out,base,0,d.len(),if root == ASTRO { .Comment } else if root == MDX { .StringLit } else { .Punctuation })
+        return true
+    }
+    if root == ASTRO || a > 3 || (b != 96 && b != 126) || (s.fence != 0 && b != s.fence) { return false }
+    let j = a
+    while j < d.len() && d[j] == b { j += 1 }
+    if j-a < 3 { return false }
+    let k = skip(d,j)
+    if s.fence != 0 {
+        if j-a < s.width.to_u64() || k != d.len() { return false }
+        s = State { started: 1 }
+    } else {
+        let end = k
+        while end < d.len() && !blank(d[end]) { end += 1 }
+        s.fence = b
+        s.width = std.num.min(j-a,255u64).to_u8()
+        s.inner = r.language(d[k..end])
+    }
+    put(mut out,base,0,j,.StringLit)
+    put(mut out,base,j,d.len(),if root == MDX { .Type } else { .StringLit })
+    true
+}
+
+priv fn markdown(r: Rules, lang: u8, mut s: State, d: [u8], base: u64, mut out: Vec<Token>) {
+    let a = skip(d,0)
+    if lang == MDX {
+        if has(d,a,"import ") || has(d,a,"export ") { tokens(r,JSX,mut s,d,base,mut out)
+            return }
+        if peek(d,a) == 60 || s.elements > 0 { tokens(r,JSX,mut s,d,base,mut out)
+            return }
+    }
+    if lang == MARKDOWN && (s.tag != 0 || s.embed != 0 || s.quote != 0 || (peek(d,a) == 60 &&
+        !has(d,a+1,"http") && !has(d,a+1,"mailto:"))) {
+        tokens(r,HTML,mut s,d,base,mut out)
+        return
+    }
+    let prose = if peek(d,a) == 35 { Role.Heading } else { Role.Plain }
+    let link = if lang == MARKDOWN { Role.Link } else { Role.StringLit }
+    let i: u64 = 0
+    let start: u64 = 0
+    while i < d.len() {
+        let b = d[i]
+        if b == 60 && has(d,i+1,"http") {
+            put(mut out,base,start,i,prose)
+            let j = i+1
+            while j < d.len() && d[j] != 62 { j += 1 }
+            if j < d.len() { j += 1 }
+            put(mut out,base,i,j,link)
+            i = j
+            start = j
+            continue
+        }
+        if b == 96 || b == 91 || (lang == MDX && (b == 42 || b == 95)) {
+            put(mut out,base,start,i,prose)
+            let j = i+1
+            if b == 96 {
+                while j < d.len() && d[j] != b { j += 1 }
+                if j < d.len() { j += 1 }
+            } else if b == 91 {
+                while j < d.len() && d[j] != 93 { j += 1 }
+                if peek(d,j+1) == 58 && i == a {
+                    put(mut out,base,i,j+1,.Plain)
+                    put(mut out,base,j+1,j+2,.Operator)
+                    put(mut out,base,j+2,d.len(),link)
+                    return
+                }
+                if peek(d,j+1) == 40 {
+                    put(mut out,base,i,i+1,link)
+                    put(mut out,base,i+1,j,if lang == MARKDOWN { .Keyword } else { .Plain })
+                    i = j
+                    while j < d.len() && d[j] != 41 { j += 1 }
+                    if j < d.len() { j += 1 }
+                } else { b = 0 }
+            }
+            put(mut out,base,i,j,if b == 91 { link } else if b == 0 { .Plain } else { .StringLit })
+            start = j
+            i = j
+        } else { i += 1 }
+    }
+    put(mut out,base,start,d.len(),prose)
+}
+
+priv fn http_line(r: Rules, mut s: State, d: [u8], base: u64, mut out: Vec<Token>) {
+    if peek(d,0) == 35 || has(d,0,"//") {
+        put(mut out,base,0,d.len(),.Comment)
+        s = State {}
+        return
+    }
+    if d.len() == 0 { s.started = 1
+        return }
+    if has(d,0,"http/") || has(d,0,"get ") || has(d,0,"post ") || has(d,0,"put ") || has(d,0,"delete ") || has(d,0,"patch ") {
+        s = State {}
+        tokens(r,HTTP,mut s,d,base,mut out)
+    } else if s.started != 0 {
+        if s.inner == 0 && (d[0] == 123 || d[0] == 91) { s.inner = JSON }
+        if s.inner == JSON { tokens(r,JSON,mut s,d,base,mut out) }
+        else { put(mut out,base,0,d.len(),.Plain) }
+    } else {
+        let i: u64 = 0
+        while i < d.len() && d[i] != 58 { i += 1 }
+        put(mut out,base,0,i,.StringLit)
+        if i < d.len() {
+            put(mut out,base,i,i+1,.Operator)
+            put(mut out,base,i+1,d.len(),.StringLit)
+            if has(d,0,"content-type: application/json") { s.inner = JSON }
+        }
+    }
+}
+
+// POD begins with a command in column zero and ends at =cut.
+priv fn pod(mut s: State, d: [u8], base: u64, mut out: Vec<Token>) -> bool {
+    let command = peek(d,0) == 61 && alpha(peek(d,1))
+    if s.quote != 0 || (!command && s.elements == 0) { return false }
+    let i: u64 = 0
+    if command {
+        s.elements = if has(d,0,"=cut") { 0u8 } else { 1u8 }
+        i = 1
+        while i < d.len() && !blank(d[i]) { i += 1 }
+        put(mut out,base,0,i,.Keyword)
+    }
+    let start = i
+    while i < d.len() {
+        if d[i] >= 65 && d[i] <= 90 && peek(d,i+1) == 60 {
+            put(mut out,base,start,i,.Comment)
+            let link = d[i] == 76
+            let j = i+2
+            while j < d.len() && d[j] != 62 { j += 1 }
+            if link {
+                put(mut out,base,i,i+2,.Function)
+                put(mut out,base,i+2,j,.Link)
+                i = j
+            }
+            if j < d.len() { j += 1 }
+            put(mut out,base,i,j,.Function)
+            i = j
+            start = i
+        } else { i += 1 }
+    }
+    put(mut out,base,start,d.len(),.Comment)
+    true
+}

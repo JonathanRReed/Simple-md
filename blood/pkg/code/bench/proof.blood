@@ -1,0 +1,141 @@
+namespace codebench
+
+fn random(mut seed: u64) -> u64 {
+    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    seed ^ (seed >> 32)
+}
+
+@derive(Copy)
+struct Checkpoint {
+    end: u64
+    count: u64
+    state: code.State
+}
+
+fn valid(d: [u8], out: Vec<code.Token>) -> bool {
+    let at: u64 = 0
+    for t in out {
+        if t.start != at || t.end <= at || t.end > d.len() { return false }
+        at = t.end
+        if at < d.len() && (d[at] & 192) == 128 {
+            let i = at
+            while i > 0 && at-i < 3 && (d[i] & 192) == 128 { i -= 1 }
+            let size: u64 = if d[i] >= 240 { 4 } else if d[i] >= 224 { 3 } else { 2 }
+            if i+size > at && i+size <= d.len() && d[i] >= 194 && (try std.bytes.validate_utf8(d[i..i+size])) is .Ok(_) { return false }
+        }
+    }
+    at == d.len()
+}
+
+fn same(a: Vec<code.Token>, b: Vec<code.Token>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0u64..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+fn prove(r: code.Rules, lang: u8, sample: [u8]) -> bool {
+    let seed = 731u64 + lang.to_u64()
+    let d: Vec<u8> = []
+    let edit: Vec<u8> = []
+    let full: Vec<code.Token> = []
+    let old: Vec<code.Token> = []
+    let dirty: Vec<code.Token> = []
+    let lines: Vec<Checkpoint> = []
+    for trial in 0u64..13700 {
+        d.clear()
+        edit.clear()
+        full.clear()
+        old.clear()
+        dirty.clear()
+        lines.clear()
+        let size = random(mut seed) % 257
+        if trial % 2 == 0 {
+            for _ in 0u64..size { d.push((random(mut seed) % 256).to_u8()) }
+        } else {
+            let a = if trial % 100 == 1 { 0u64 } else { random(mut seed) % sample.len() }
+            let b = if trial % 100 == 1 { sample.len() } else { std.num.min(a+size+48,sample.len()) }
+            for x in sample[a..b] { d.push(x) }
+            d[random(mut seed) % d.len()] = (random(mut seed) % 256).to_u8()
+        }
+        let end = code.scan(r,lang,d,mut full)
+        if !valid(d,full) { return false }
+        let pos = random(mut seed) % (d.len()+1)
+        let cut = std.num.min(pos + random(mut seed)%5,d.len())
+        for b in d[0..pos] { edit.push(b) }
+        let add = random(mut seed)%6
+        for _ in 0u64..add { edit.push((random(mut seed)%256).to_u8()) }
+        for b in d[cut..d.len()] { edit.push(b) }
+        let i: u64 = 0
+        let state = code.start()
+        let start = Checkpoint { end: 0, count: 0, state: state }
+        while i < d.len() {
+            let j = code.line_end(d,i)
+            code.line(r,lang,mut state,d[i..j],i,mut old)
+            let checkpoint = Checkpoint { end: j, count: old.len(), state: state }
+            lines.push(checkpoint)
+            if j < pos { start = checkpoint }
+            i = j
+        }
+        if !same(full,old) || state != end { return false }
+        for k in 0u64..start.count { dirty.push(old[k]) }
+        i = start.end
+        state = start.state
+        let row: u64 = 0
+        while i < edit.len() {
+            let j = code.line_end(edit,i)
+            code.line(r,lang,mut state,edit[i..j],i,mut dirty)
+            i = j
+            if i < pos+add { continue }
+            let aligned = i - (pos+add) + cut
+            while row < lines.len() && lines[row].end < aligned { row += 1 }
+            if row < lines.len() && lines[row].end == aligned && lines[row].state == state {
+                for k in lines[row].count..old.len() {
+                    let t = old[k]
+                    dirty.push(code.Token { start: t.start-aligned+i, end: t.end-aligned+i, role: t.role })
+                }
+                state = end
+                break
+            }
+        }
+        full.clear()
+        let after = code.scan(r,lang,edit,mut full)
+        if after != state || !same(full,dirty) || !valid(edit,full) { return false }
+    }
+    true
+}
+
+fn contains(r: code.Rules, lang: u8, src: str, at: u64, role: code.Role) -> bool {
+    let out: Vec<code.Token> = []
+    let _ = code.scan(r,lang,src,mut out)
+    for t in out {
+        if t.start <= at && t.end > at { return t.role == role }
+    }
+    false
+}
+
+fn examples(r: code.Rules) -> bool {
+    r.language(".GiTiGnOrE") == code.INI &&
+    r.language("src/App.TsX") == code.TSX &&
+    r.language("C++") == code.CPP &&
+    r.language("not-a-language") == code.PLAIN &&
+    contains(r,code.MARKDOWN,"~~~perl\nmy x = 1;\n~~~",8,.Keyword) &&
+    contains(r,code.MARKDOWN,"# [A](b)",6,.Link) &&
+    contains(r,code.YAML,"key: |\n  a: b",10,.StringLit) &&
+    contains(r,code.TSX,"type T<X> = X\n// x",14,.Comment) &&
+    contains(r,code.CSHARP,"/// <summary>Text</summary>",5,.Tag) &&
+    contains(r,code.JAVASCRIPT,"const r = /x+/;",11,.StringLit) &&
+    contains(r,code.POWERSHELL,"<# begin\nmore #>",9,.Comment) &&
+    contains(r,code.OCAML,"let x = {|some\ntext|}",15,.StringLit) &&
+    contains(r,code.PERL,"=head1 Name\nhello\n=cut",12,.Comment) &&
+    contains(r,code.PERL,"print <<ENDTEXT\nbody\nENDTEXT",16,.StringLit) &&
+    contains(r,code.OBJECTIVE_C,"[self open];",6,.Function) &&
+    contains(r,code.PLAIN,"/* comment */",1,.Plain) &&
+    contains(r,code.MARKDOWN,"~~~JS\nconst x = 1\n~~~",6,.Keyword) &&
+    contains(r,code.MARKDOWN,"---\nkey: 2\n---",4,.Key) &&
+    contains(r,code.HTML,"<script>\nlet x</script>",9,.Keyword) &&
+    contains(r,code.HTML,"<style>\nh1 {}</style>",8,.Tag) &&
+    contains(r,code.RUST,"/* /* */\nx */",9,.Comment) &&
+    contains(r,code.SHELLSCRIPT,"cat <<EOF\nhello\nEOF",10,.StringLit) &&
+    contains(r,code.JAVASCRIPT,"\"a\\n\"",2,.Escape) &&
+    contains(r,code.PYTHON,"s = \"\"\"a\nb\"\"\"",9,.StringLit)
+}

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Station catalogue -->
+<weather version="1" xmlns="urn:example:observations">
+  <station id="site-0" online="true">
+    <city>Oslo</city>
+    <temperature units="°C">14</temperature>
+  </station>
+  <station id="site-1" online="false">
+    <city>Québec</city>
+    <temperature units="°C">-8</temperature>
+  </station>
+  <station id="site-2" online="true">
+    <city>Kyoto</city>
+    <temperature units="°C">23</temperature>
+  </station>
+  <station id="site-3" online="true">
+    <city>Lima</city>
+    <temperature units="°C">19</temperature>
+  </station>
+  <station id="site-4" online="false">
+    <city>Dakar</city>
+    <temperature units="°C">31</temperature>
+  </station>
+  <station id="site-5" online="true">
+    <city>Berlin</city>
+    <temperature units="°C">12</temperature>
+  </station>
+  <station id="site-6" online="true">
+    <city>Perth</city>
+    <temperature units="°C">28</temperature>
+  </station>
+  <station id="site-7" online="true">
+    <city>Dublin</city>
+    <temperature units="°C">7</temperature>
+  </station>
+  <station id="site-8" online="false">
+    <city>Seoul</city>
+    <temperature units="°C">15</temperature>
+  </station>
+  <station id="site-9" online="true">
+    <city>Delhi</city>
+    <temperature units="°C">32</temperature>
+  </station>
+  <notes><![CDATA[Display only if temperature > average.]]></notes>
+</weather>

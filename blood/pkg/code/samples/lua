@@ -1,0 +1,64 @@
+-- Store the readings in input order.
+local stations = {
+    {
+        city = "Oslo",
+        celsius = 14,
+        online = true
+    },
+    {
+        city = "Québec",
+        celsius = -8,
+        online = false
+    },
+    {
+        city = "Kyoto",
+        celsius = 23,
+        online = true
+    },
+    {
+        city = "Lima",
+        celsius = 19,
+        online = true
+    },
+    {
+        city = "Dakar",
+        celsius = 31,
+        online = false
+    },
+    {
+        city = "Berlin",
+        celsius = 12,
+        online = true
+    },
+    {
+        city = "Perth",
+        celsius = 28,
+        online = true
+    },
+    {
+        city = "Dublin",
+        celsius = 7,
+        online = true
+    },
+    {
+        city = "Seoul",
+        celsius = 15,
+        online = false
+    },
+    {
+        city = "Delhi",
+        celsius = 32,
+        online = true
+    },
+}
+
+local total, count = 0, 0
+for _, site in ipairs(stations) do
+    if site.online then
+        total = total + site.celsius
+        count = count + 1
+    end
+end
+if count > 0 then
+    print(string.format("Mean: %.1f", total / count))
+end

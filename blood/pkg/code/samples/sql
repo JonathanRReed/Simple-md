@@ -1,0 +1,44 @@
+-- Keep one observation per station for the current report.
+BEGIN TRANSACTION;
+CREATE TABLE station (
+  id INTEGER PRIMARY KEY,
+  city VARCHAR(64) NOT NULL,
+  celsius INTEGER,
+  online BOOLEAN DEFAULT TRUE
+);
+
+INSERT INTO station (id, city, celsius, online) VALUES
+  (0, 'Oslo', 14, TRUE),
+  (1, 'Québec', -8, FALSE),
+  (2, 'Kyoto', 23, TRUE),
+  (3, 'Lima', 19, TRUE),
+  (4, 'Dakar', 31, FALSE),
+  (5, 'Berlin', 12, TRUE),
+  (6, 'Perth', 28, TRUE),
+  (7, 'Dublin', 7, TRUE),
+  (8, 'Seoul', 15, FALSE),
+  (9, 'Delhi', 32, TRUE);
+
+CREATE INDEX by_city ON station (city);
+
+UPDATE station
+SET online = FALSE
+WHERE celsius IS NULL;
+
+WITH live AS (
+  SELECT city, celsius
+  FROM station
+  WHERE online = TRUE
+)
+SELECT city, celsius,
+  CASE
+    WHEN celsius > 25 THEN 'warm'
+    WHEN celsius < 5 THEN 'cold'
+    ELSE 'mild'
+  END AS climate
+FROM live
+WHERE celsius > (SELECT AVG(celsius) FROM live)
+ORDER BY celsius DESC, city ASC
+LIMIT 10;
+
+COMMIT;

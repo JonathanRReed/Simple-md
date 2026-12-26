@@ -1,0 +1,46 @@
+2025-08-01T12:00:00Z INFO weather[101]: starting
+2025-08-01T12:00:01Z DEBUG config=/etc/weather/config.toml
+2025-08-01T12:00:02Z INFO connections=4
+2025-08-01T12:00:10Z INFO site-0 connecting to Oslo
+2025-08-01T12:00:11Z DEBUG GET /api/0 HTTP/1.1
+2025-08-01T12:00:12Z INFO site-0 online=true value=14
+2025-08-01T12:00:13Z DEBUG elapsed=41ms
+2025-08-01T12:01:10Z INFO site-1 connecting to Québec
+2025-08-01T12:01:11Z DEBUG GET /api/1 HTTP/1.1
+2025-08-01T12:01:12Z INFO site-1 online=false value=-8
+2025-08-01T12:01:13Z DEBUG elapsed=41ms
+2025-08-01T12:02:10Z INFO site-2 connecting to Kyoto
+2025-08-01T12:02:11Z DEBUG GET /api/2 HTTP/1.1
+2025-08-01T12:02:12Z INFO site-2 online=true value=23
+2025-08-01T12:02:13Z DEBUG elapsed=41ms
+2025-08-01T12:03:10Z INFO site-3 connecting to Lima
+2025-08-01T12:03:11Z DEBUG GET /api/3 HTTP/1.1
+2025-08-01T12:03:12Z INFO site-3 online=true value=19
+2025-08-01T12:03:13Z DEBUG elapsed=41ms
+2025-08-01T12:04:10Z INFO site-4 connecting to Dakar
+2025-08-01T12:04:11Z DEBUG GET /api/4 HTTP/1.1
+2025-08-01T12:04:12Z INFO site-4 online=false value=31
+2025-08-01T12:04:13Z DEBUG elapsed=41ms
+2025-08-01T12:05:10Z INFO site-5 connecting to Berlin
+2025-08-01T12:05:11Z DEBUG GET /api/5 HTTP/1.1
+2025-08-01T12:05:12Z INFO site-5 online=true value=12
+2025-08-01T12:05:13Z DEBUG elapsed=41ms
+2025-08-01T12:06:10Z INFO site-6 connecting to Perth
+2025-08-01T12:06:11Z DEBUG GET /api/6 HTTP/1.1
+2025-08-01T12:06:12Z INFO site-6 online=true value=28
+2025-08-01T12:06:13Z DEBUG elapsed=41ms
+2025-08-01T12:07:10Z INFO site-7 connecting to Dublin
+2025-08-01T12:07:11Z DEBUG GET /api/7 HTTP/1.1
+2025-08-01T12:07:12Z INFO site-7 online=true value=7
+2025-08-01T12:07:13Z DEBUG elapsed=41ms
+2025-08-01T12:08:10Z INFO site-8 connecting to Seoul
+2025-08-01T12:08:11Z DEBUG GET /api/8 HTTP/1.1
+2025-08-01T12:08:12Z INFO site-8 online=false value=15
+2025-08-01T12:08:13Z DEBUG elapsed=41ms
+2025-08-01T12:09:10Z INFO site-9 connecting to Delhi
+2025-08-01T12:09:11Z DEBUG GET /api/9 HTTP/1.1
+2025-08-01T12:09:12Z INFO site-9 online=true value=32
+2025-08-01T12:09:13Z DEBUG elapsed=41ms
+2025-08-01T12:10:00Z WARN some readings are missing
+2025-08-01T12:10:01Z ERROR upload failed: connection reset
+2025-08-01T12:10:02Z INFO retry in 60s

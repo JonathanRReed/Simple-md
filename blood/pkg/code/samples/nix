@@ -1,0 +1,60 @@
+# Keep just the names of responding stations.
+{ lib, ... }:
+let
+  stations = [
+    {
+      name = "Oslo";
+      value = 14;
+      active = true;
+    }
+    {
+      name = "Québec";
+      value = -8;
+      active = false;
+    }
+    {
+      name = "Kyoto";
+      value = 23;
+      active = true;
+    }
+    {
+      name = "Lima";
+      value = 19;
+      active = true;
+    }
+    {
+      name = "Dakar";
+      value = 31;
+      active = false;
+    }
+    {
+      name = "Berlin";
+      value = 12;
+      active = true;
+    }
+    {
+      name = "Perth";
+      value = 28;
+      active = true;
+    }
+    {
+      name = "Dublin";
+      value = 7;
+      active = true;
+    }
+    {
+      name = "Seoul";
+      value = 15;
+      active = false;
+    }
+    {
+      name = "Delhi";
+      value = 32;
+      active = true;
+    }
+  ];
+  live = builtins.filter (s: s.active) stations;
+in {
+  names = map (s: s.name) live;
+  count = builtins.length live;
+}

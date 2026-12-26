@@ -1,0 +1,44 @@
+using System;
+using System.Linq;
+
+record Station(string City, int Celsius, bool Online)
+{
+    public string Label => $"{City}: {Celsius}°C";
+}
+
+class Report
+{
+    static readonly Station[] Readings = {
+        new Station("Oslo", 14, true),
+        new Station("Québec", -8, false),
+        new Station("Kyoto", 23, true),
+        new Station("Lima", 19, true),
+        new Station("Dakar", 31, false),
+        new Station("Berlin", 12, true),
+        new Station("Perth", 28, true),
+        new Station("Dublin", 7, true),
+        new Station("Seoul", 15, false),
+        new Station("Delhi", 32, true),
+    };
+
+    static void Main()
+    {
+        // Ignore missing stations.
+        var live = Readings.Where(item => item.Online).ToArray();
+        if (live.Length == 0)
+        {
+            Console.WriteLine("No readings");
+            return;
+        }
+
+        double mean = live.Average(item => item.Celsius);
+        foreach (var item in live)
+        {
+            if (item.Celsius > mean)
+            {
+                Console.WriteLine(item.Label);
+            }
+        }
+        Console.WriteLine($"Mean: {mean:F2}");
+    }
+}

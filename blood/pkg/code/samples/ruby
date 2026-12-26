@@ -1,0 +1,44 @@
+# frozen_string_literal: true
+
+Station = Struct.new(:city, :celsius, :online) do
+  def label
+    "#{city}: #{celsius}°C"
+  end
+end
+
+readings = [
+  Station.new("Oslo", 14, true),
+  Station.new("Québec", -8, false),
+  Station.new("Kyoto", 23, true),
+  Station.new("Lima", 19, true),
+  Station.new("Dakar", 31, false),
+  Station.new("Berlin", 12, true),
+  Station.new("Perth", 28, true),
+  Station.new("Dublin", 7, true),
+  Station.new("Seoul", 15, false),
+  Station.new("Delhi", 32, true),
+]
+
+class Report
+  def initialize(items)
+    @live = items.select(&:online)
+  end
+
+  def mean
+    return nil if @live.empty?
+
+    @live.sum(&:celsius).fdiv(@live.length)
+  end
+
+  def print_warm
+    limit = mean
+    return unless limit
+
+    @live.each do |item|
+      puts item.label if item.celsius > limit
+    end
+    puts "Mean: #{limit}"
+  end
+end
+
+Report.new(readings).print_warm

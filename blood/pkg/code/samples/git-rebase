@@ -1,0 +1,46 @@
+pick 0c76c68f Import observations for Oslo
+fixup ebc15ec7 Correct units for Oslo
+squash 83be1f76 Add calibration for Oslo
+reword cec10434 Document the source for Oslo
+pick 2bd43221 Import observations for Québec
+fixup 7e66db14 Correct units for Québec
+squash f508d950 Add calibration for Québec
+reword b4ef07e8 Document the source for Québec
+pick 3628de8c Import observations for Kyoto
+fixup a8267cf6 Correct units for Kyoto
+squash 0f40ed31 Add calibration for Kyoto
+reword 05d1fa06 Document the source for Kyoto
+pick a53d349e Import observations for Lima
+fixup 2eacd612 Correct units for Lima
+squash 1e38276e Add calibration for Lima
+reword 1345fd67 Document the source for Lima
+pick e12490fc Import observations for Dakar
+fixup dbab0209 Correct units for Dakar
+squash 74458874 Add calibration for Dakar
+reword 085d26ae Document the source for Dakar
+pick 92df2f6a Import observations for Berlin
+fixup f417d55f Correct units for Berlin
+squash 886944ee Add calibration for Berlin
+reword cfc69220 Document the source for Berlin
+pick b84123c9 Import observations for Perth
+fixup dff0a8f8 Correct units for Perth
+squash 54bb3c1e Add calibration for Perth
+reword 47a61c1d Document the source for Perth
+pick c75d4a32 Import observations for Dublin
+fixup 3282dadc Correct units for Dublin
+squash d3242609 Add calibration for Dublin
+reword 5cdac5f1 Document the source for Dublin
+pick 3aabf3d5 Import observations for Seoul
+fixup fd7025e5 Correct units for Seoul
+squash 26bb3277 Add calibration for Seoul
+reword fdf8e957 Document the source for Seoul
+pick a0e3fd50 Import observations for Delhi
+fixup 77b1c04f Correct units for Delhi
+squash e32b9e00 Add calibration for Delhi
+reword 97ac7d17 Document the source for Delhi
+# Rebase 540d63a..17a201b onto 540d63a
+#
+# Commands:
+# p, pick <commit> = use commit
+# r, reword <commit> = use commit, but edit the commit message
+# s, squash <commit> = use commit, but meld into previous commit

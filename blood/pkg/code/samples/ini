@@ -1,0 +1,54 @@
+; Service defaults
+[weather]
+refresh = 15
+units = "°C"
+
+[site-0]
+name = Oslo
+reading = 14
+enabled = true
+
+[site-1]
+name = Québec
+reading = -8
+enabled = false
+
+[site-2]
+name = Kyoto
+reading = 23
+enabled = true
+
+[site-3]
+name = Lima
+reading = 19
+enabled = true
+
+[site-4]
+name = Dakar
+reading = 31
+enabled = false
+
+[site-5]
+name = Berlin
+reading = 12
+enabled = true
+
+[site-6]
+name = Perth
+reading = 28
+enabled = true
+
+[site-7]
+name = Dublin
+reading = 7
+enabled = true
+
+[site-8]
+name = Seoul
+reading = 15
+enabled = false
+
+[site-9]
+name = Delhi
+reading = 32
+enabled = true

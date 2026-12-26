@@ -1,0 +1,47 @@
+#include <stdio.h>
+#include <stdbool.h>
+
+typedef struct {
+    const char *city;
+    int celsius;
+    bool online;
+} Station;
+
+static const Station readings[] = {
+    {"Oslo", 14, true},
+    {"Québec", -8, false},
+    {"Kyoto", 23, true},
+    {"Lima", 19, true},
+    {"Dakar", 31, false},
+    {"Berlin", 12, true},
+    {"Perth", 28, true},
+    {"Dublin", 7, true},
+    {"Seoul", 15, false},
+    {"Delhi", 32, true},
+};
+
+static double average(const Station *items, size_t size)
+{
+    int sum = 0;
+    size_t count = 0;
+    for (size_t i = 0; i < size; ++i) {
+        if (items[i].online) {
+            sum += items[i].celsius;
+            ++count;
+        }
+    }
+    return count ? (double)sum / count : 0.0;
+}
+
+int main(void)
+{
+    const size_t n = sizeof(readings) / sizeof(Station);
+    const double mean = average(readings, n);
+    for (size_t i = 0; i < n; ++i) {
+        const Station *s = &readings[i];
+        if (s->online && s->celsius > mean) {
+            printf("%s: %d°C\n", s->city, s->celsius);
+        }
+    }
+    return 0;
+}

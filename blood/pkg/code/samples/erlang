@@ -1,0 +1,63 @@
+-module(weather).
+-export([report/0]).
+
+readings() ->
+    [
+        #{
+            city => <<"Oslo"/utf8>>,
+            celsius => 14,
+            online => true
+        },
+        #{
+            city => <<"Québec"/utf8>>,
+            celsius => -8,
+            online => false
+        },
+        #{
+            city => <<"Kyoto"/utf8>>,
+            celsius => 23,
+            online => true
+        },
+        #{
+            city => <<"Lima"/utf8>>,
+            celsius => 19,
+            online => true
+        },
+        #{
+            city => <<"Dakar"/utf8>>,
+            celsius => 31,
+            online => false
+        },
+        #{
+            city => <<"Berlin"/utf8>>,
+            celsius => 12,
+            online => true
+        },
+        #{
+            city => <<"Perth"/utf8>>,
+            celsius => 28,
+            online => true
+        },
+        #{
+            city => <<"Dublin"/utf8>>,
+            celsius => 7,
+            online => true
+        },
+        #{
+            city => <<"Seoul"/utf8>>,
+            celsius => 15,
+            online => false
+        },
+        #{
+            city => <<"Delhi"/utf8>>,
+            celsius => 32,
+            online => true
+        }
+    ].
+
+report() ->
+    Live = [T || #{online := true, celsius := T} <- readings()],
+    case Live of
+        [] -> none;
+        _ -> lists:sum(Live) / length(Live)
+    end.

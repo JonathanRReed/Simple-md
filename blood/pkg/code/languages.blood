@@ -1,0 +1,74 @@
+namespace code
+
+priv fn programs(mut r: Rules) {
+    for lang in [KOTLIN,OBJECTIVE_C,LUA,ELIXIR,ERLANG,SCALA,CLOJURE,DART,JULIA,SOLIDITY,GROOVY,PRISMA,PROTO,TYPST] {
+        add(mut r,lang,LITERAL,"true false")
+    }
+    add(mut r,KOTLIN,KEY,"as break class continue do else for fun if in interface is null object package return super this throw try typealias typeof val var when while import data private public internal override sealed suspend inline open abstract companion enum where by init")
+    add(mut r,KOTLIN,KIND,"String Int Boolean Long Double Float Unit List Map Set Any")
+    add(mut r,OBJECTIVE_C,KEY,"interface implementation end property synthesize class protocol import include typedef id BOOL NSInteger NSUInteger CGFloat instancetype nonatomic strong weak copy readonly readwrite nullable nonnull selector try catch finally throw autoreleasepool synchronized struct enum int bool void char double long float static const if else for in while return break continue switch case default")
+    add(mut r,OBJECTIVE_C,LITERAL,"YES NO nil NULL")
+    add(mut r,ZIG,KEY,"const var comptime pub fn struct enum union error try catch return if else while for switch defer errdefer break continue inline test usingnamespace unreachable undefined true false null u8 u16 u32 u64 usize i8 i16 i32 i64 isize f32 f64 bool void")
+    add(mut r,LUA,KEY,"and break do else elseif end for function goto if in local not or repeat return then until while")
+    add(mut r,LUA,LITERAL,"nil")
+    add(mut r,ELIXIR,DECLARE,"def defp defmacro defmodule defprotocol")
+    add(mut r,ELIXIR,KEY,"do else end fn for if unless with case when cond in and or not use require alias import quote receive try rescue after catch")
+    add(mut r,ELIXIR,LITERAL,"nil")
+    add(mut r,ERLANG,KEY,"module export import record define include utf8 after begin case try cond catch andalso orelse end fun if let of receive when div rem not and or xor")
+    add(mut r,HASKELL,KEY,"module where import qualified hiding as case of if then else do data type newtype class instance deriving let in infix infixl infixr default foreign String Int Double Bool IO")
+    add(mut r,OCAML,DECLARE,"let type module class val")
+    add(mut r,OCAML,KEY,"rec and fun function in open match with if then else begin end struct sig mutable exception try raise for do done while to of object method private inherit include")
+    add(mut r,OCAML,KIND,"true false")
+    add(mut r,SCALA,KEY,"abstract case catch class def do else extends final finally for if implicit import lazy match new null object override package private protected return sealed super this throw trait try type val var while with yield given then enum extension export end using opaque inline transparent derives")
+    add(mut r,CLOJURE,KEY,"ns def defn defmacro fn let if do when loop recur for doseq cond case require import try catch throw filter reduce map println")
+    add(mut r,CLOJURE,LITERAL,"nil")
+    add(mut r,DART,KEY,"abstract as async await break case catch class const continue default do else enum extends factory final finally for if implements import in interface is late library mixin new on override return static super switch this throw try var void while yield")
+    add(mut r,DART,LITERAL,"int num double bool dynamic null")
+    add(mut r,R,KEY,"if else repeat while function for in next break return")
+    add(mut r,R,LITERAL,"TRUE FALSE NA NULL NaN Inf")
+    add(mut r,JULIA,KEY,"abstract type mutable struct begin break catch const continue do else elseif end export finally for function global if import in let local macro module quote return try using where while")
+    add(mut r,JULIA,LITERAL,"Int String Bool Float64 nothing missing")
+    add(mut r,SOLIDITY,KEY,"pragma contract library interface struct enum mapping event modifier public private internal external view pure payable returns return require if else for while function constructor memory storage calldata emit revert import is")
+    add(mut r,SOLIDITY,LITERAL,"address string bool int int32 uint uint256 bytes msg")
+    add(mut r,SOLIDITY,CALL,"unicode")
+    add(mut r,SOLIDITY,TEXT,"solidity")
+    add(mut r,ASM,KEY,"dd db dq dw dword qword byte word resb resq mov movzx movsx push pop add sub mul imul div idiv inc dec cmp test and or xor not lea rel ret call jmp je jne jnz jz jl jg ja jb loop syscall nop")
+    add(mut r,ASM,LITERAL,"rax rbx rcx rdx rsi rdi rbp rsp eax ebx ecx edx esi edi ebp esp ax bx cx dx al bl cl dl")
+    add(mut r,WASM,KEY,"module import export memory table start type param result mut call call_indirect block loop if else end br br_if return select drop unreachable nop")
+    add(mut r,WASM,KIND,"func i32 i64 f32 f64")
+    add(mut r,GROOVY,KEY,"String int boolean long void double def class interface extends implements new abstract public private protected void static final import package if else switch case while for in return try catch throw trait as assert")
+    add(mut r,GROOVY,CALL,"println print")
+    add(mut r,PERL,KEY,"use no package my our local sub if elsif else unless while until for foreach next last redo return given when require die warn undef defined")
+    add(mut r,PERL,CALL,"print printf say push pop shift unshift split join map grep")
+    add(mut r,PRISMA,DECLARE,"generator datasource model enum type")
+    add(mut r,PRISMA,LITERAL,"Int String Boolean DateTime Float Decimal Json Bytes BigInt")
+    add(mut r,PROTO,BIND,"option")
+    add(mut r,PROTO,KEY,"syntax package message enum service rpc returns repeated optional required reserved oneof extensions extend import public string bytes bool map double float int32 int64 uint32 uint64 sint32 sint64 fixed32 fixed64 stream")
+    add(mut r,TYPST,KEY,"set let if else for in while return show import include as context break continue")
+}
+
+priv fn program_word(lang: u8, kind: u8, prev: u8, before: u8, next: u8, upper: bool) -> Role {
+    if lang == PROTO && prev == BIND && !upper && kind == 0 && next == 61 { return .Constant }
+    if lang == WASM {
+        if before == 46 || next == 46 { return if next == 46 { .Constant } else { .Keyword } }
+        if before == 36 { return .Function }
+    }
+    if lang == OCAML && (next == 61 || next == 58 || upper || before == 46) && prev != DECLARE { return .Constant }
+    if lang == GROOVY && upper && prev == KEY { return .Keyword }
+    if lang == DART && upper { return .TypeName }
+
+    if lang == PRISMA && before == 64 { return .Attribute }
+    if kind == KEY || kind == BIND || kind == DECLARE { return .Keyword }
+    if kind == LITERAL { return .Constant }
+    if kind == KIND { return .Type }
+    if kind == CALL || prev == DECLARE { return .Function }
+    if kind == TEXT { return .StringLit }
+    if lang == CLOJURE && before == 58 { return .Attribute }
+    if lang == ASM && next == 58 { return .Function }
+    if lang == ELIXIR && upper { return .Type }
+    if lang == SOLIDITY && upper { return .Type }
+    if lang == HASKELL && next == 58 && before == 0 { return .Function }
+    if lang == SCALA || lang == HASKELL || lang == CLOJURE || lang == OCAML || lang == PERL || lang == GROOVY { return .Plain }
+    if next == 40 { return .Function }
+    .Variable
+}

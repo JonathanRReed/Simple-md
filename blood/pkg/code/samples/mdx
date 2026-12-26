@@ -1,0 +1,53 @@
+---
+title: Weather report
+version: 1
+online: true
+---
+
+# Station report
+
+import Chart from "./Chart"
+
+<Chart units="°C" limit={10} />
+
+Readings in **degrees Celsius**. A missing reading is _not_ zero.
+
+- Use the latest reading for each station.
+- Skip offline stations.
+- Compute the mean with `average`.
+
+## Observations
+
+| Station | Celsius | Online |
+| --- | ---: | --- |
+| Oslo | 14 | True |
+| Québec | -8 | False |
+| Kyoto | 23 | True |
+| Lima | 19 | True |
+| Dakar | 31 | False |
+| Berlin | 12 | True |
+| Perth | 28 | True |
+| Dublin | 7 | True |
+| Seoul | 15 | False |
+| Delhi | 32 | True |
+
+> All readings use the same unit.
+
+## Import
+
+```js
+const live = stations.filter(s => s.online);
+const label = `There are ${live.length}
+online stations`;
+console.log(label);
+```
+
+~~~python
+def average(items):
+    values = [item.celsius for item in items if item.online]
+    return sum(values) / len(values) if values else None
+~~~
+
+## Export
+
+See the [format guide](https://example.org/weather).

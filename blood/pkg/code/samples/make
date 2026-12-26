@@ -1,0 +1,68 @@
+# Build the station reports independently.
+SHELL := /bin/sh
+OUT ?= build
+FORMAT = json
+SITES := $(wildcard data/*.csv)
+REPORTS := $(patsubst data/%.csv,$(OUT)/%.json,$(SITES))
+
+.PHONY: all clean
+all: $(REPORTS)
+
+$(OUT):
+	mkdir -p $@
+
+$(OUT)/%.json: data/%.csv | $(OUT)
+	./report --format $(FORMAT) $< > $@
+
+clean:
+	rm -f $(REPORTS)
+
+# Oslo
+.PHONY: site-0
+site-0: $(OUT)/site-0.json
+	@cat $<
+
+# Québec
+.PHONY: site-1
+site-1: $(OUT)/site-1.json
+	@cat $<
+
+# Kyoto
+.PHONY: site-2
+site-2: $(OUT)/site-2.json
+	@cat $<
+
+# Lima
+.PHONY: site-3
+site-3: $(OUT)/site-3.json
+	@cat $<
+
+# Dakar
+.PHONY: site-4
+site-4: $(OUT)/site-4.json
+	@cat $<
+
+# Berlin
+.PHONY: site-5
+site-5: $(OUT)/site-5.json
+	@cat $<
+
+# Perth
+.PHONY: site-6
+site-6: $(OUT)/site-6.json
+	@cat $<
+
+# Dublin
+.PHONY: site-7
+site-7: $(OUT)/site-7.json
+	@cat $<
+
+# Seoul
+.PHONY: site-8
+site-8: $(OUT)/site-8.json
+	@cat $<
+
+# Delhi
+.PHONY: site-9
+site-9: $(OUT)/site-9.json
+	@cat $<

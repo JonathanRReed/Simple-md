@@ -1,0 +1,70 @@
+<script setup lang="ts">
+// Summarize the last observation at each weather station.
+interface Station {
+  city: string;
+  celsius: number;
+  online: boolean;
+}
+
+const stations: Station[] = [
+  { city: "Oslo", celsius: 14, online: true },
+  { city: "Québec", celsius: -8, online: false },
+  { city: "Kyoto", celsius: 23, online: true },
+  { city: "Lima", celsius: 19, online: true },
+  { city: "Dakar", celsius: 31, online: false },
+  { city: "Berlin", celsius: 12, online: true },
+  { city: "Perth", celsius: 28, online: true },
+  { city: "Dublin", celsius: 7, online: true },
+  { city: "Seoul", celsius: 15, online: false },
+  { city: "Delhi", celsius: 32, online: true },
+];
+
+const live = stations.filter(s => s.online);
+</script>
+<template>
+<section class="report">
+  <!-- Skip offline weather stations -->
+  <h2>Current observations</h2>
+  <ul>
+    <li v-for="s in live" :key="s.city">
+      {{ s.city }}: {{ s.celsius }} °C
+    </li>
+  </ul>
+</section>
+</template>
+<style>
+/* Weather dashboard */
+:root {
+  --ink: #172230;
+  --paper: #fdfdf9;
+}
+
+body {
+  color: var(--ink);
+  background: var(--paper);
+  font-family: "New York", serif;
+  margin: 0 auto;
+  max-width: 64rem;
+}
+
+.report {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  padding: 1.5rem;
+}
+
+.report article {
+  border: 1px solid #aaa;
+  border-radius: 6px;
+}
+
+h2, p {
+  margin: 0.5em;
+}
+
+[data-online="false"] {
+  opacity: 0.6;
+}
+
+</style>

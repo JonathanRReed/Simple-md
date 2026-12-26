@@ -1,0 +1,42 @@
+# syntax=docker/dockerfile:1
+FROM golang:1.23 AS builder
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+ARG VERSION=dev
+ENV CGO_ENABLED=0
+RUN go test ./... && \
+    go build -trimpath -ldflags "-X main.version=$VERSION" \
+      -o /out/weather ./cmd/weather
+
+FROM alpine:3.20 AS data
+WORKDIR /data
+COPY stations/ ./
+RUN find . -name '*.tmp' -delete
+RUN chmod -R a+rX /data
+
+FROM alpine:3.20
+LABEL org.opencontainers.image.title="Weather"
+LABEL org.opencontainers.image.description="Station report server"
+RUN addgroup -S weather && \
+    adduser -S weather -G weather
+WORKDIR /srv
+COPY --from=builder /out/weather /usr/bin/weather
+COPY --from=data /data /srv/data
+COPY templates /srv/templates
+ENV WEATHER_PORT=8080 \
+    WEATHER_HOST=0.0.0.0 \
+    DATA_DIR=/srv/data
+VOLUME ["/srv/cache"]
+USER weather
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=3s \
+    CMD wget -q -O - http://localhost:8080/health || exit 1
+
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/bin/weather"]
+CMD ["serve", "--format", "json"]
+
+# The same image can print one report at a time.
+# docker run --rm weather report --city Lima

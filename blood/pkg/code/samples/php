@@ -1,0 +1,44 @@
+<?php
+declare(strict_types=1);
+
+final class Station
+{
+    public function __construct(
+        public string $city,
+        public int $celsius,
+        public bool $online
+    ) {}
+}
+
+$readings = [
+    new Station("Oslo", 14, true),
+    new Station("Québec", -8, false),
+    new Station("Kyoto", 23, true),
+    new Station("Lima", 19, true),
+    new Station("Dakar", 31, false),
+    new Station("Berlin", 12, true),
+    new Station("Perth", 28, true),
+    new Station("Dublin", 7, true),
+    new Station("Seoul", 15, false),
+    new Station("Delhi", 32, true),
+];
+
+function report(array $items): void
+{
+    $live = array_filter($items, fn($s) => $s->online);
+    if (!$live) {
+        echo "No readings\n";
+        return;
+    }
+
+    $total = array_sum(array_column($live, 'celsius'));
+    $mean = $total / count($live);
+    foreach ($live as $item) {
+        if ($item->celsius > $mean) {
+            printf("%s: %d°C\n", $item->city, $item->celsius);
+        }
+    }
+    echo "Mean: $mean\n";
+}
+
+report($readings);

@@ -1,0 +1,66 @@
+@echo off
+setlocal EnableDelayedExpansion
+set "output=report.txt"
+if exist "%output%" del "%output%"
+set /a total=0
+set /a count=0
+
+rem Oslo
+set "city=Oslo"
+set "temp=14"
+if "true"=="true" call :record
+
+rem Québec
+set "city=Québec"
+set "temp=-8"
+if "false"=="true" call :record
+
+rem Kyoto
+set "city=Kyoto"
+set "temp=23"
+if "true"=="true" call :record
+
+rem Lima
+set "city=Lima"
+set "temp=19"
+if "true"=="true" call :record
+
+rem Dakar
+set "city=Dakar"
+set "temp=31"
+if "false"=="true" call :record
+
+rem Berlin
+set "city=Berlin"
+set "temp=12"
+if "true"=="true" call :record
+
+rem Perth
+set "city=Perth"
+set "temp=28"
+if "true"=="true" call :record
+
+rem Dublin
+set "city=Dublin"
+set "temp=7"
+if "true"=="true" call :record
+
+rem Seoul
+set "city=Seoul"
+set "temp=15"
+if "false"=="true" call :record
+
+rem Delhi
+set "city=Delhi"
+set "temp=32"
+if "true"=="true" call :record
+
+if %count% GTR 0 set /a mean=total/count
+echo Mean: %mean%
+exit /b 0
+
+:record
+set /a count+=1
+set /a total+=temp
+echo %city%: %temp%>>"%output%"
+exit /b 0

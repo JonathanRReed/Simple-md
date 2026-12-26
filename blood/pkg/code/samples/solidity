@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+contract Weather {
+    struct Station {
+        string city;
+        int32 celsius;
+        bool online;
+    }
+
+    mapping(uint256 => Station) public stations;
+    address public owner;
+
+    constructor() {
+        owner = msg.sender;
+        stations[0] = Station(
+            unicode"Oslo", 14, true
+        );
+        stations[1] = Station(
+            unicode"Québec", -8, false
+        );
+        stations[2] = Station(
+            unicode"Kyoto", 23, true
+        );
+        stations[3] = Station(
+            unicode"Lima", 19, true
+        );
+        stations[4] = Station(
+            unicode"Dakar", 31, false
+        );
+        stations[5] = Station(
+            unicode"Berlin", 12, true
+        );
+        stations[6] = Station(
+            unicode"Perth", 28, true
+        );
+        stations[7] = Station(
+            unicode"Dublin", 7, true
+        );
+        stations[8] = Station(
+            unicode"Seoul", 15, false
+        );
+        stations[9] = Station(
+            unicode"Delhi", 32, true
+        );
+    }
+
+    function record(uint256 id, int32 value) external {
+        require(msg.sender == owner, "owner only");
+        require(id < 10, "unknown station");
+        stations[id].celsius = value;
+        stations[id].online = true;
+    }
+}

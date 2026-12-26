@@ -1,0 +1,43 @@
+/* Weather dashboard */
+:root {
+  --ink: #172230;
+  --paper: #fdfdf9;
+}
+
+body {
+  color: var(--ink);
+  background: var(--paper);
+  font-family: "New York", serif;
+  margin: 0 auto;
+  max-width: 64rem;
+}
+
+.report {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  padding: 1.5rem;
+}
+
+.report article {
+  border: 1px solid #aaa;
+  border-radius: 6px;
+}
+
+h2, p {
+  margin: 0.5em;
+}
+
+[data-online="false"] {
+  opacity: 0.6;
+}
+
+@media (min-width: 800px) {
+  .report {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+a:hover {
+  text-decoration: underline;
+}

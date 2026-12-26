@@ -1,0 +1,61 @@
+(module
+  ;; Compute the sum of the online readings.
+  (func $live (param $value i32) (param $online i32) (result i32)
+    local.get $value
+    i32.const 0
+    local.get $online
+    select)
+  (func (export "total") (result i32)
+    i32.const 0
+    ;; Oslo
+    i32.const 14
+    i32.const 1
+    call $live
+    i32.add
+    ;; Québec
+    i32.const -8
+    i32.const 0
+    call $live
+    i32.add
+    ;; Kyoto
+    i32.const 23
+    i32.const 1
+    call $live
+    i32.add
+    ;; Lima
+    i32.const 19
+    i32.const 1
+    call $live
+    i32.add
+    ;; Dakar
+    i32.const 31
+    i32.const 0
+    call $live
+    i32.add
+    ;; Berlin
+    i32.const 12
+    i32.const 1
+    call $live
+    i32.add
+    ;; Perth
+    i32.const 28
+    i32.const 1
+    call $live
+    i32.add
+    ;; Dublin
+    i32.const 7
+    i32.const 1
+    call $live
+    i32.add
+    ;; Seoul
+    i32.const 15
+    i32.const 0
+    call $live
+    i32.add
+    ;; Delhi
+    i32.const 32
+    i32.const 1
+    call $live
+    i32.add
+  )
+)

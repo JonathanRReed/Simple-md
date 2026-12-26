@@ -1,0 +1,60 @@
+module Main where
+
+data Station = Station
+  { city :: String
+  , celsius :: Int
+  , online :: Bool
+  }
+
+readings :: [Station]
+readings =
+  [
+    Station
+      "Oslo"
+      14
+      True,
+    Station
+      "Québec"
+      (-8)
+      False,
+    Station
+      "Kyoto"
+      23
+      True,
+    Station
+      "Lima"
+      19
+      True,
+    Station
+      "Dakar"
+      31
+      False,
+    Station
+      "Berlin"
+      12
+      True,
+    Station
+      "Perth"
+      28
+      True,
+    Station
+      "Dublin"
+      7
+      True,
+    Station
+      "Seoul"
+      15
+      False,
+    Station
+      "Delhi"
+      32
+      True
+  ]
+
+main :: IO ()
+main = do
+  let live = filter online readings
+      total = sum (map celsius live)
+  if null live
+    then putStrLn "No readings"
+    else print (fromIntegral total / fromIntegral (length live) :: Double)

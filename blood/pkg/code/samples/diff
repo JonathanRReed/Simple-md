@@ -1,0 +1,55 @@
+diff --git a/stations.ini b/stations.ini
+index a96c712..bce03fb 100644
+--- a/stations.ini
++++ b/stations.ini
+@@ -1,30 +1,30 @@
+ [site-0]
+-city=unknown
+-temp=0
++city=Oslo
++temp=14
+ [site-1]
+-city=unknown
+-temp=0
++city=Québec
++temp=-8
+ [site-2]
+-city=unknown
+-temp=0
++city=Kyoto
++temp=23
+ [site-3]
+-city=unknown
+-temp=0
++city=Lima
++temp=19
+ [site-4]
+-city=unknown
+-temp=0
++city=Dakar
++temp=31
+ [site-5]
+-city=unknown
+-temp=0
++city=Berlin
++temp=12
+ [site-6]
+-city=unknown
+-temp=0
++city=Perth
++temp=28
+ [site-7]
+-city=unknown
+-temp=0
++city=Dublin
++temp=7
+ [site-8]
+-city=unknown
+-temp=0
++city=Seoul
++temp=15
+ [site-9]
+-city=unknown
+-temp=0
++city=Delhi
++temp=32

@@ -1,0 +1,45 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Keep the raw observations for one year.
+model Station {
+  id       Int       @id @default(autoincrement())
+  city     String
+  code     String    @unique
+  online   Boolean   @default(true)
+  readings Reading[]
+  region   Region    @relation(fields: [regionId], references: [id])
+  regionId Int
+
+  @@index([city])
+}
+
+model Reading {
+  id        Int      @id @default(autoincrement())
+  station   Station  @relation(fields: [stationId], references: [id])
+  stationId Int
+  timestamp DateTime @default(now())
+  celsius   Float
+  status    Status   @default(VALID)
+  note      String?
+
+  @@unique([stationId, timestamp])
+}
+
+model Region {
+  id       Int       @id
+  name     String    @unique
+  stations Station[]
+}
+
+enum Status {
+  VALID
+  MISSING
+  OUTLIER
+}

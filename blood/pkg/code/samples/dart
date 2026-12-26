@@ -1,0 +1,50 @@
+class Station {
+  final String city;
+  final int celsius;
+  final bool online;
+  const Station(this.city, this.celsius, this.online);
+}
+
+void main() {
+  const readings = [
+    Station(
+      "Oslo", 14, true,
+    ),
+    Station(
+      "Québec", -8, false,
+    ),
+    Station(
+      "Kyoto", 23, true,
+    ),
+    Station(
+      "Lima", 19, true,
+    ),
+    Station(
+      "Dakar", 31, false,
+    ),
+    Station(
+      "Berlin", 12, true,
+    ),
+    Station(
+      "Perth", 28, true,
+    ),
+    Station(
+      "Dublin", 7, true,
+    ),
+    Station(
+      "Seoul", 15, false,
+    ),
+    Station(
+      "Delhi", 32, true,
+    ),
+  ];
+  final live = readings.where((s) => s.online);
+  if (live.isEmpty) return;
+  final sum = live.fold<int>(0, (n, s) => n + s.celsius);
+  final mean = sum / live.length;
+  for (final s in live) {
+    if (s.celsius > mean) {
+      print('${s.city}: ${s.celsius}°C');
+    }
+  }
+}

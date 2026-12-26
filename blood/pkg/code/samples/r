@@ -1,0 +1,60 @@
+# Assemble a data frame for plotting.
+readings <- rbind(
+  data.frame(
+    city = "Oslo",
+    celsius = 14,
+    online = TRUE
+  ),
+  data.frame(
+    city = "Québec",
+    celsius = -8,
+    online = FALSE
+  ),
+  data.frame(
+    city = "Kyoto",
+    celsius = 23,
+    online = TRUE
+  ),
+  data.frame(
+    city = "Lima",
+    celsius = 19,
+    online = TRUE
+  ),
+  data.frame(
+    city = "Dakar",
+    celsius = 31,
+    online = FALSE
+  ),
+  data.frame(
+    city = "Berlin",
+    celsius = 12,
+    online = TRUE
+  ),
+  data.frame(
+    city = "Perth",
+    celsius = 28,
+    online = TRUE
+  ),
+  data.frame(
+    city = "Dublin",
+    celsius = 7,
+    online = TRUE
+  ),
+  data.frame(
+    city = "Seoul",
+    celsius = 15,
+    online = FALSE
+  ),
+  data.frame(
+    city = "Delhi",
+    celsius = 32,
+    online = TRUE
+  )
+)
+
+live <- subset(readings, online)
+if (nrow(live) > 0) {
+  average <- mean(live$celsius)
+  print(live[live$celsius > average, ])
+  barplot(live$celsius, names.arg = live$city)
+}

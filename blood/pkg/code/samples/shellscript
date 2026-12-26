@@ -1,0 +1,42 @@
+#!/bin/bash
+# Collect temperature readings and publish a report atomically.
+set -eu
+root="${1:-.}"
+output="$root/report.txt"
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+
+if [ ! -d "$root" ]; then
+  echo "Missing input directory" >&2
+  exit 2
+fi
+
+write_header() {
+  cat <<END
+Temperature report
+Units: degrees Celsius
+END
+}
+
+write_header > "$tmp"
+count=0
+sum=0
+for path in "$root"/*.txt; do
+  [ -f "$path" ] || continue
+  if [ "$path" = "$output" ]; then
+    continue
+  fi
+  while read -r city temp; do
+    case "$temp" in
+      ''|*[!0-9]*) continue ;;
+    esac
+    printf '%s: %d\n' "$city" "$temp" >> "$tmp"
+    count=$((count + 1))
+    sum=$((sum + temp))
+  done < "$path"
+done
+
+if [ "$count" -gt 0 ]; then
+  echo "Mean: $((sum / count))" >> "$tmp"
+fi
+mv "$tmp" "$output"
