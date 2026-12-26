@@ -84,7 +84,10 @@ priv fn mdx_start(d: [u8],i: u64) -> bool {
     is_alpha(b) || b=='/' || b=='>' || b=='!' || b=='_'
 }
 
+/// The ordinary SIMD stop table with bit 6 set for the low half of '{'.
+priv const LOW_HALF_MDX: [u8; 16] = [0x18, 0, 0, 0, 2, 0, 2, 0x80, 0, 0, 7, 0x60, 0x24, 0x21, 0x40, 0x20]
+
+@inline
 priv fn mdx_stop(d: [u8],from: u64,to: u64) -> u64 {
-    let at = next_stop(d,from,to)
-    std.bytes.find_byte(d,from,at,'{')
+    find_stop(d,from,to,LOW_HALF_MDX,'{')
 }

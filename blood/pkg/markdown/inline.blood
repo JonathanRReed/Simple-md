@@ -196,7 +196,7 @@ priv fn read_inline(mut x: Inline, t: [u8], from: u64, to: u64, o: Options, know
     let flow = false
     while i < to {
         if o.mdx {
-            if mdx_start(d,i) && (d[i]=='<' || d[i]=='{' || i==x.line) {
+            if (d[i]=='<' || d[i]=='{' || i==x.line) && mdx_start(d,i) {
                 let (kind,end) = mdx_token(d,i)
                 let last = end
                 if end==0 {
