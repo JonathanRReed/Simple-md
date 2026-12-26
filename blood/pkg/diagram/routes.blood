@@ -117,6 +117,20 @@ fn ports(g: Graph,b: Placement) -> Vec<f32> {
             prev = offsets[idx]
         }
         if fits { continue }
+        // Keep one aligned port if the second connection can use the
+        // remaining space on that face.
+        if face.len()==2 {
+            let (_,lo) = face[0]
+            let (_,hi) = face[1]
+            if offsets[lo]!=1e9 && offsets[hi]==1e9 && offsets[lo]<=0.0 {
+                offsets[hi] = 12.0
+                continue
+            }
+            if offsets[hi]!=1e9 && offsets[lo]==1e9 && offsets[hi]>=0.0 {
+                offsets[lo] = -12.0
+                continue
+            }
+        }
         for k in 0..face.len() {
             let (_,idx) = face[k]
             offsets[idx] = (k.to_f32()-(face.len()-1).to_f32()/2.0)*16.0
@@ -150,6 +164,26 @@ fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mer
     point(h,boundary,lane)
 }
 
+// Adjacent slots have at least 18 points between them. Move each by at
+// most eight, so even two routes moving toward each other stay separate.
+fn align_track(mut t: Track,first: mermaid.Pt,last: mermaid.Pt) {
+    let h = t.horizontal
+    let a = along(first,!h)
+    let b = along(last,!h)
+    let target = a
+    let middle = ((t.points.len()+1)/4)*2
+    for j in 0..t.points.len() {
+        let p = t.points[j]
+        let v = along(p,!h)
+        if std.f32.abs(v-target)>8.0 { target = v }
+        if j+1==t.points.len() && std.f32.abs(v-b)<=8.0 && std.f32.abs(target-b)>8.0 { target = b }
+        t.points[j] = point(h,along(p,h),target)
+        if j==middle {
+            if h { t.label.y+=target-v } else { t.label.x+=target-v }
+        }
+    }
+}
+
 fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.Style) {
     let n = g.nodes.len()
     let base = g.groups.len()+n
@@ -159,7 +193,7 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
     for it in d.items { if it.role=="relation" { rels.push(it.text.replace(".","-")) } }
     for i in 0..g.edges.len() {
         let e = g.edges[i]
-        let t = b.tracks[i]
+        let t = b.tracks[i].clone()
         let u = end_id(e,true,n)
         let v = end_id(e,false,n)
         let h = t.horizontal
@@ -173,6 +207,7 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
         let path: Vec<mermaid.Pt> = [start]
         let group = (base+i).to_u32()
         let stroke = mermaid.Stroke { p0:start,p1:end,group,kind:.Line,color:st.line,width:if e.line==.Thick { 2.5 } else { st.stroke_width },dash_period:if e.line==.Dotted { 5.0 } else { 0.0 } }
+        if !t.looped && t.points.len()>1 { align_track(mut t,start,end) }
         let r = t.label
         let has = r.h>0.0 && e.line!=.Invisible
         if e.line!=.Invisible {
@@ -218,6 +253,11 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
                 }
                 // Two facing group exits already have a clear corridor.
                 // Returning to the dummy rank would double back across it.
+                // A shallow change beside a single label needs one straight
+                // line, interrupted at the label, not a bend on each side.
+                let delta = along(last,!h)-along(current,!h)
+                let run = along(last,h)-along(current,h)
+                let shallow = t.points.len()==1 && std.f32.abs(delta)<=8.0 && std.f32.abs(run)>12.0 && std.f32.abs(along(t.points[0],!h)-along(current,!h))<=8.0 && std.f32.abs(along(t.points[0],!h)-along(last,!h))<=8.0
                 let bridge = !has && t.points.len()==1 && along(current,h)!=along(first,h) && along(last,h)!=along(entry,h)
                 let steps = if bridge { 0 } else { t.points.len() }
                 for j in 0..steps {
@@ -227,6 +267,17 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
                     let y = along(p,!h)
                     // Stay in this edge's own slot for the full depth of each
                     // rank. Bend only in the clear corridor between ranks.
+                    if shallow {
+                        if gap!=0.0 {
+                            let line = stroke
+                            line.p0 = current
+                            line.p1 = point(h,x-gap,along(current,!h)+delta*(x-gap-along(current,h))/run)
+                            d.scene.strokes.push(line)
+                            current = point(h,x+gap,along(current,!h)+delta*(x+gap-along(current,h))/run)
+                        }
+                        path.push(p)
+                        continue
+                    }
                     let reach = sign*std.num.max(t.clearance[j],std.f32.abs(gap))
                     bend(mut d.scene,h,along(current,h),along(current,!h),x-reach,y,group,stroke)
                     if reach!=gap {
@@ -239,7 +290,11 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
                     current = point(h,x+reach,y)
                     path.push(p)
                 }
-                bend(mut d.scene,h,along(current,h),along(current,!h),along(last,h),along(last,!h),group,stroke)
+                if shallow {
+                    stroke.p0 = current
+                    stroke.p1 = last
+                    d.scene.strokes.push(stroke)
+                } else { bend(mut d.scene,h,along(current,h),along(current,!h),along(last,h),along(last,!h),group,stroke) }
             }
             path.push(point(side,along(end,side)+back*20.0,along(end,!side)))
         }
