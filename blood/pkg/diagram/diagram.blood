@@ -48,6 +48,11 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     }
     d.scene = mermaid.layout_with(parsed,st,m) ?? { problem(mut d,1,"expected a smaller diagram")
         return d }
+    if parsed is .Pie(pie) {
+        for slice in pie.slices {
+            d.items.push(Item { role:"slice",at:location(a,slice.label),text:slice.label.clone(),values:[slice.value] })
+        }
+    }
     if parsed is .Sequence(seq) {
         for p in seq.participants {
             d.items.push(Item { role:"node", at:location(a,p.key), id:p.key.clone(), text:p.label.clone() })

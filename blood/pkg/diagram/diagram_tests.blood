@@ -38,3 +38,8 @@ test "diagram.gantt" {
     assert(d.error.is_empty() && d.items.len()==2)
     assert(d.items[1].values[0]==(date("2024-03-01") ?? 0.0))
 }
+
+test "diagram.pie" {
+    let d = example("pie showData\n\"A\" : 2.5\n\"B\" : 1")
+    assert(d.error.is_empty() && d.items[0].values[0]==2.5)
+}
