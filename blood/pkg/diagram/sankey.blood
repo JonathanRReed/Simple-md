@@ -97,7 +97,8 @@ fn sankey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
         rows[k]+=1
         max_sum = std.num.max(max_sum,sums[k])
         height = std.num.max(height,rows[k].to_f32()*space)
-        gap = std.num.max(gap,seq_width(node.name,m,st.font_pt)+30.0)
+        let label = "${node.name}  ${decimal(std.num.max(node.incoming,node.outgoing))}"
+        gap = std.num.max(gap,seq_width(label,m,st.font_pt)+30.0)
     }
     let scale = 280.0/max_sum
     let top = Vec.filled<f32>(ranks,0.0)
@@ -128,6 +129,7 @@ fn sankey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
         let h = (std.num.max(node.incoming,node.outgoing)*scale).to_f32()
         let y = std.num.max(node.left,node.right)-h
         box(mut d,node.x-6.0,y,12.0,h,series_color(i,dark),1.0)
-        let _ = multiline(mut d,m,node.at,node.name,node.x,y-st.font_pt*1.9,st.text,st.font_pt,0)
+        let label = "${node.name}  ${decimal(std.num.max(node.incoming,node.outgoing))}"
+        let _ = multiline(mut d,m,node.at,label,node.x,y-st.font_pt*1.9,st.text,st.font_pt,0)
     }
 }

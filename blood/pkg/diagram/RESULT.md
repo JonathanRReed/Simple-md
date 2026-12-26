@@ -187,3 +187,38 @@ The probe uses fixed text metrics. The heading check assumes that unassigned
 sequence labels belong to frames. The new path check also counts more than
 12 points within half a point of another path, even at shared ends. Complex
 groups, crowded endpoints and very deep nesting can still cause collisions.
+
+## Packet, Kanban and Sankey
+
+The [manifest](new.tsv) at 2fbb06d pins 33 public Markdown fences by
+revision, fence number and SHA-256. The search selected one fence per
+repository and excluded earlier repository samples. The first scoring
+script stopped when Pele identified a mind map containing the word
+Sankey. The [corrected script](score_new.py) counts that separately.
+
+| Family | Cases | Pele accepted | Blood drew | Data matched |
+|---|---:|---:|---:|---:|
+| Packet | 25 | 22 | 21 | 21 |
+| Kanban | 4 | 4 | 2 | 2 |
+| Sankey | 3 | 3 | 3 | 3 |
+
+Run `python3 -B pkg/diagram/score_new.py PROBE` from blood with the release
+diagram probe under mac-slot. One pass at load 6.86, 8.83, 9.60 gave these
+counts. The judge compares field labels and bit ranges, column and card
+order and IDs, and flow endpoints and weights. It does not check pixel
+geometry. I added the missing card counts and node totals after viewing
+[the board](pictures/board.png) and [the flows](pictures/flows.png).
+The repeat on the same data at load 9.93, 9.21, 9.67 gave the same counts.
+
+The old reader is on the left. I checked both themes at 760 by 760 with
+the old reference driver and the release app's headless renderer.
+[Packet](pictures/fields.png) puts the title above the fields in Blood.
+Pele uses less space and aligns terminal Sankey nodes on the right.
+Blood requires contiguous fields in 32-bit rows, two levels of plain
+cards and positive flows between adjacent stages. Other syntax can fall
+back to source. Sixteen of the original 33 families remain unsupported.
+
+The [ownership](pictures/ownership.png) and [nested loop](pictures/nested.png)
+examples each failed a new test before f50043d. Both passed after it.
+The second count clears its curve and both sides of the loop are inset.
+Pele still keeps the count nearer the endpoint.

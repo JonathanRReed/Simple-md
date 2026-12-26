@@ -23,8 +23,8 @@ fn kanban<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
         }
         let id = before(t,"[")
         let label = t.clone()
-        if t.contains("[") && t.ends_with("]") { label = t[id.len()+1..t.len()-1].trim() }
-        if id.is_empty() || label.is_empty() || id.contains("]") || label.contains("[") || label.contains("]") ||
+        if t.contains("[") && t.ends_with("]") { label = after(before(t,"]"),"[") }
+        if id.is_empty() || label.is_empty() || (t.contains("[") && (!t.ends_with("]") || t.split("]").len()!=2)) || id.contains("]") || label.contains("[") || label.contains("]") ||
            t.contains("{") || t.contains("}") || t.contains("<") || t.contains("::") || t.contains("(") ||
            t.contains("\"") || t.contains("`") || t.contains("\\") || t.contains("%%") {
             problem(mut d,row.at.line,"expected a plain card or id[label]")
@@ -40,6 +40,12 @@ fn kanban<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
         }
         widths[column] = std.num.max(widths[column],seq_width(label,m,size)+40.0)
         d.items.push(Item { role:if header { "column" } else { "card" },id,text:move label,group:column.to_u32(),at:row.at })
+    }
+    for item in d.items {
+        if item.role=="column" {
+            let k = item.group.to_u64()
+            widths[k] = std.num.max(widths[k],seq_width("${item.text}  ${count[k]}",m,size)+40.0)
+        }
     }
     let step = size*2.1+12.0
     let x: f32 = 10.0
@@ -58,7 +64,8 @@ fn kanban<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
         } else {
             box(mut d,x+8.0,y,w-16.0,step-8.0,st.surface,5.0)
         }
-        let _ = multiline(mut d,m,item.at,item.text,x+w/2.0,y+(step-size*1.35)/2.0-3.0,st.text,size,0)
+        let text = if item.role=="column" { "${item.text}  ${count[k]}" } else { item.text.clone() }
+        let _ = multiline(mut d,m,item.at,text,x+w/2.0,y+(step-size*1.35)/2.0-3.0,st.text,size,0)
         y+=step
     }
 }
