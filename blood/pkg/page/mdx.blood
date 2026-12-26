@@ -436,7 +436,9 @@ pub fn Page.next_panel(mut p: Page,right: bool) -> bool needs { Shaper } {
     let i = focus-1
     let n = p.facts.components.rows[i].panels.len()
     let at = p.facts.components.rows[i].selected
-    p.facts.components.rows[i].selected = (at+if right { 1 } else { n-1 })%n
+    let selected=(at+if right { 1 } else { n-1 })%n
+    p.facts.components.rows[i].selected=selected
+    if p.control_at is .Some(_) { p.control_at=.Some(p.facts.components.rows[i].panels[selected].at) }
     p.forget_all()
     true
 }
@@ -487,4 +489,52 @@ pub fn Page.tag_names(p: Page,now: text.Content) -> Vec<str> {
         if names.len()>=128 { break }
     }
     names
+}
+
+/// Use the displayed controls in their reading order. A hidden panel never
+/// receives Return, even if it was focused before the last tab switch.
+pub fn Page.control(mut p: Page,tree: markdown.Tree,now: text.Content,key: i32,back: bool) -> bool needs { Shaper } {
+    if key!=9 && key!=25 && key!=13 && key!=32 && key!=27 { return false }
+    if key==27 {
+        if p.control_at is .None { return false }
+        p.control_at=.None
+        p.facts.components.focus=0
+        return true
+    }
+    let tab=key==9 || key==25
+    if !tab && p.control_at is .None { return false }
+    let controls: Vec<u64>=[]
+    let current=std.u64.MAX
+    let y= -p.into
+    for i in p.slot(p.first)..p.blocks.len() {
+        let l: view Laid=p.blocks[i].laid
+        if y>=p.height { break }
+        for hit in l.hits {
+            if y+hit.y>=p.height || y+hit.y+hit.h<=0.0 { continue }
+            if hit.what is .Fold { at } {
+                if p.control_at==.Some(at) { current=controls.len() }
+                controls.push(at)
+            }
+        }
+        y+=l.height
+    }
+    let n=controls.len()
+    if n==0 { return false }
+    if !tab {
+        if current>=n { return false }
+        p.fold(tree,now,controls[current])
+        return true
+    }
+    let reverse=back || key==25
+    let next=if current>=n { if reverse { n-1 } else { 0u64 } }
+        else { (current+if reverse { n-1 } else { 1 })%n }
+    let at=controls[next]
+    p.control_at=.Some(at)
+    p.facts.components.focus=0
+    let i=p.facts.components.last_start(at)
+    if i>0 {
+        let f=p.facts.components.frames[i-1]
+        if f.start==at && f.panel>0 { p.facts.components.focus=f.group }
+    }
+    true
 }

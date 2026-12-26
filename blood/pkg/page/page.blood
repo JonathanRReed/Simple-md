@@ -55,6 +55,7 @@ pub struct Page {
     pub matches: Vec<Match>
     pub match_now: u64
     pub held_knob: Option<Rect> = .None
+    control_at: Option<u64> = .None
     pub mouse: Option<(f32, f32)>
 }
 
@@ -449,6 +450,8 @@ fn Page.again(mut p: Page, tree: markdown.Tree, now: text.Content, place: u64, d
 
 /// Opens or closes a `<details>` or the frontmatter.
 pub fn Page.fold(mut p: Page, tree: markdown.Tree, now: text.Content, at: u64) needs { Shaper } {
+    if p.control_at!=.Some(at) { p.control_at=.None }
+    p.facts.components.focus=0
     if p.facts.components.choose(at) { p.forget_all(); return }
     let k = p.facts.flipped.len()
     for i in 0..p.facts.flipped.len() { if p.facts.flipped[i] == at { k = i } }

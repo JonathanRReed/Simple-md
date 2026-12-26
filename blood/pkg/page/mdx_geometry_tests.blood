@@ -227,7 +227,9 @@ test "MDX nested controls follow source order inside a card" {
         let buttons=""
         for voice in p.voices() { if voice.role==Role.Button { buttons.push(voice.label.trim()) } }
         assert buttons=="MacLinuxMore"
-        p.fold(tree,doc.text(),controls[2])
+        assert p.control(tree,doc.text(),9,false) && p.control_at==.Some(controls[0])
+        assert p.control(tree,doc.text(),9,true) && p.control_at==.Some(controls[2])
+        assert p.control(tree,doc.text(),13,false)
         assert p.plain(tree,doc.text(),0,tree.len).contains("Extra")
         p.fold(tree,doc.text(),controls[1])
         let second=p.plain(tree,doc.text(),0,tree.len)

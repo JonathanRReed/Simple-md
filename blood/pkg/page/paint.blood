@@ -113,6 +113,14 @@ fn Page.paint_block(p: Page, b: Block, y: f32, view_: Rect, mut out: Picture) ne
         }
         out.quads.push(Quad { at: r, clip, fill: m.fill, edge: m.edge, line: m.line, radii: m.radii })
     }
+    if p.control_at is .Some(focused) {
+        for hit in l.hits {
+            if hit.what is .Fold { at } && at==focused {
+                let rect=Rect { x:x+hit.x,y:y+hit.y,w:hit.w,h:hit.h }
+                out.quads.push(Quad { at:rect,clip:view_,fill:0,edge:solid(p.theme.link,OPAQUE),line:1.5,radii:[4.0,4.0,4.0,4.0] })
+            }
+        }
+    }
     p.paint_picked(b, y, clips, shifts, mut out)
     for q in l.pics {
         let i = q.area.to_u64()
