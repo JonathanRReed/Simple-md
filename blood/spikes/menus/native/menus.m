@@ -50,6 +50,7 @@ void sm_menu_attach(uint64_t a, uint64_t b, int32_t test) {
         windows[2] = (__bridge NSWindow *)blood_mac_nswindow(b);
         target = [MenuTarget new];
         menus[0] = NSApp.mainMenu;
+        for (NSMenuItem *i in menus[0].itemArray) if (i.submenu) i.title = i.submenu.title;
         menus[5] = [menus[0] itemWithTitle:@"View"].submenu;
         monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskRightMouseDown | NSEventMaskLeftMouseDown
             handler:^NSEvent *(NSEvent *e) {
@@ -118,10 +119,12 @@ void sm_menu_stop(void) {
 // In-process driver only. AppKit enters a nested event-tracking loop here.
 - (void)menuWillOpen:(NSMenu *)m {
     uint64_t start = clock_gettime_nsec_np(CLOCK_MONOTONIC);
-    fprintf(stderr, "tracking %s at w%d %.1f %.1f\n", [m itemAtIndex:0].title.UTF8String, popup.win, popup.x, popup.y);
+    fprintf(stderr, "tracking %s at w%d %.1f %.1f animation=%d\n",
+        [m itemAtIndex:0].title.UTF8String, popup.win, popup.x, popup.y, popup.win == 1);
     NSTimer *timer = [NSTimer timerWithTimeInterval:0.12 repeats:NO block:^(NSTimer *unused) {
         (void)unused;
-        [m cancelTracking];
+        if (popup.win == 1) [m cancelTracking];
+        else [m cancelTrackingWithoutAnimation];
         [m performActionForItemAtIndex:0];
         fprintf(stderr, "tracking timer %.2f ms\n", (clock_gettime_nsec_np(CLOCK_MONOTONIC)-start)/1e6);
     }];
@@ -178,6 +181,9 @@ void sm_menu_report(const MenuEvent *e, int32_t ticks) {
 static void snapshot(const char *name) {
     FILE *out = fopen(name, "w");
     if (!out) exit(4);
+    NSArray *tops = [NSApp.mainMenu.itemArray valueForKey:@"title"];
+    if (![tops isEqual:@[@"SimpleMD Blood", @"File", @"Edit", @"Format", @"View", @"Window", @"Help"]] ||
+        ![[NSApp.mainMenu itemWithTitle:@"Format"].submenu itemWithTitle:@"Table"].submenu) exit(9);
     dump(out, NSApp.mainMenu, 0);
     fclose(out);
 }

@@ -80,6 +80,14 @@ priv fn shell(s: State, mut sh: ui.app.Shell<i32, Msg>) {
     if s.timing { sh.every("clock", std.time.millis(20), .Tick) }
 }
 
+priv fn row(mut v: ui.View<Msg>, stop: str, distance: str, time: str) {
+    v.row(stop, ui.Box {}) { mut v =>
+        v.text_box("stop", stop, .Fill, .Hug, ui.StyleId.none())
+        v.text_box("distance", distance, .Fill, .Hug, ui.StyleId.none())
+        v.text_box("time", time, .Fill, .Hug, ui.StyleId.none())
+    }
+}
+
 priv fn draw(win: i32, s: State, mut v: ui.View<Msg>) {
     let title = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_MEDIUM) })
     let link = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x82caff, 1.0)), font: ui.Font.sized(16.0, ui.FACE_REGULAR) })
@@ -90,9 +98,9 @@ priv fn draw(win: i32, s: State, mut v: ui.View<Msg>) {
             v.text_box("heading", if win == 1 { "Along the river" } else { "The north fork" }, .Fill, .Fixed(38.0), title)
             v.text_box("link", "Trail map", .Fixed(120.0), .Fixed(24.0), link)
             v.col("table", ui.Box { gap: 10.0, style: table }.with_pad_all(14.0)) { mut v =>
-                v.label("Stop                         Distance                  Time")
-                v.label("Footbridge               2.4 mi                       9:15")
-                v.label("Lookout                    3.8 mi                     10:30")
+                row(mut v, "Stop", "Distance", "Time")
+                row(mut v, "Footbridge", "2.4 mi", "9:15")
+                row(mut v, "Lookout", "3.8 mi", "10:30")
             }
             v.spacer("space", .Fill, .Fixed(168.0))
             v.label("Return along the east bank.")

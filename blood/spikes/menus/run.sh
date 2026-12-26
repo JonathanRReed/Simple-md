@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 mkdir -p build pictures
 ../../bloodw test menus_tests.blood &
 tests=$!
-../../bloodw build menus.main -o build/menus
+../../bloodw build menus.main --dev -o build/menus
 status=0
 wait "$tests" || status=$?
 uptime
