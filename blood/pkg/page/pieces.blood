@@ -69,7 +69,10 @@ priv fn lay_range(mut out: Laid,mut pieces: [Piece],x: f32,y: f32,width: f32,sty
                 out.hits.push(Hit { x: left, y: at, w: room_here, h: bottom - at, what: .Fold { at: fold }, area: 0 })
                 if i + 1 == pieces.len() && !open { waiting = em * 0.9 }
             }
-            .Code { language, first, last } => bottom = lay_code(mut out, p, language, first, last, left, at, room_here, key, room, t, mut maths)
+            .Code { language, first, last, filename } => {
+                let label=if filename!="" { filename.clone() } else { language.clone() }
+                bottom=lay_code(mut out,p,label,first,last,left,at,room_here,key,room,t,mut maths)
+            }
             .Diagram { .. } => bottom = lay_chart(mut out, p, left, at, room_here, key, room, t, mut maths)
             .Table { columns, cells, first, last } => {
                 let sort = first && (last || out.shown.join_table) && !room.printing && me.leaf.kind == markdown.TABLE && cells.len() >= 3*columns.to_u64() && columns <= MOST_COLUMNS

@@ -68,7 +68,7 @@ pub struct Cell {
 pub enum Part {
     Text
     Heading { level: u32 }
-    Code { language: str, first: bool, last: bool }
+    Code { language: str, first: bool, last: bool, filename: str }
     Table { columns: u32, cells: Vec<Cell>, first: bool, last: bool }
     Rule
     /// The `<summary>` of a `<details>`.

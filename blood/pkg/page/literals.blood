@@ -148,3 +148,31 @@ fn included(facts: Facts,at: u64) -> Option<Shown> {
     out.map.push(Stretch { at:0,from:at,len:(frame.after-at).to_u32(),same:false })
     .Some(move out)
 }
+
+/// Site generators put the filename in a fence's info string.
+fn fence_filename(info: str) -> str {
+    let d=std.bytes.of_str(info)
+    let i: u64=0
+    while i<d.len() && d[i]>32 { i+=1 }
+    while i<d.len() {
+        while i<d.len() && d[i]<=32 { i+=1 }
+        if i>=d.len() { break }
+        if d[i..d.len()].starts_with("title=") { i+=6 }
+        else if d[i..d.len()].starts_with("file=") { i+=5 }
+        else if d[i]!='[' {
+            while i<d.len() && d[i]>32 { i+=1 }
+            continue
+        }
+        if i>=d.len() { return "" }
+        let b=d[i]
+        if b=='[' || b==34 || b==39 {
+            let end=std.bytes.find_byte(d,i+1,d.len(),if b=='[' { 93u8 } else { b })
+            if end==d.len() { return "" }
+            return std.text.from_utf8_lossy(d[i+1..end])
+        }
+        let a=i
+        while i<d.len() && d[i]>32 { i+=1 }
+        if b!='{' { return std.text.from_utf8_lossy(d[a..i]) }
+    }
+    ""
+}

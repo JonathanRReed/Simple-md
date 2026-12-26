@@ -290,3 +290,11 @@ test "MDX CodeTabs use the trigger text and keep the authored order" {
     assert c.rows.len()==1 && c.rows[0].panels.len()==2
     assert c.rows[0].panels[0].label=="Command" && c.rows[0].panels[1].label=="Manual"
 }
+
+test "MDX fence filenames do not change the code or its language" {
+    assert fence_filename("ts title=\"client setup.ts\"")=="client setup.ts"
+    assert fence_filename("json showLineNumbers {1-3} title='app.json'")=="app.json"
+    assert fence_filename("tsx [app/page.tsx]")=="app/page.tsx"
+    assert fence_filename("ts file=server.ts")=="server.ts"
+    assert fence_filename("ts title={moduleName}")==""
+}
