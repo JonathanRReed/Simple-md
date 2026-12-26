@@ -342,3 +342,16 @@ test "diagram.journey scores and people" {
         assert(example(bad).line>0)
     }
 }
+
+test "diagram.block grid and fallback" {
+    for style in [mermaid.Style.light(),mermaid.Style.dark()] {
+        let d = render("block-beta\ncolumns 2\nblock:one:1\ncolumns 1\nA[\"One\"]\nB[Two]\nend\nC[Three]",style,mermaid.HeadlessMeasure {})
+        assert(d.error.is_empty() && d.scene.nodes.len()==3)
+        assert(d.items[1].target=="one" && d.items[2].target=="")
+        assert(d.scene.nodes[1].rect.y>d.scene.nodes[0].rect.y && d.scene.nodes[2].rect.x>d.scene.nodes[1].rect.x)
+    }
+    for bad in ["columns 0\nA[One]", "columns 1\nA[One]\nA --> B", "columns 1\nblock:open\ncolumns 1\nA[One]", "columns 1\nA[One]\nA[Two]"] {
+        let d = example("block-beta\n$bad")
+        assert(d.line>0 && d.scene.nodes.is_empty())
+    }
+}

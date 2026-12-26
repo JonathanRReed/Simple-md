@@ -1,7 +1,7 @@
 """Work and held are split by file. Do not execute code embedded in documents."""
 from sources import Path,order,root,subprocess,sys
 import re,json
-kinds='flowchart sequence class state er gantt pie git mindmap timeline quadrant xy journey'.split()
+kinds='flowchart sequence class state er gantt pie git mindmap timeline quadrant xy journey block'.split()
 def bench(k,n=12):
     lines={
     'flowchart':['flowchart TD']+[f'N{i} --> N{i+1}' for i in range(n-1)],
@@ -11,6 +11,7 @@ def bench(k,n=12):
     'state':['stateDiagram-v2']+[f'S{i} --> S{i+1}' for i in range(n-1)],
     'git':['gitGraph']+[f'commit id: "v{i}"' for i in range(n)],
     'timeline':['timeline']+[f'{2000+i} : Release {i}' for i in range(n)],
+    'block':['block-beta','columns 3']+[f'C{i}["Cell {i}"]' for i in range(n)],
     'journey':['journey','section Home']+[f'Task {i}: {i%5+1}: Me' for i in range(n)],
     'pie':['pie']+[f'"Group {i}" : {i+1}' for i in range(n)],
     'gantt':['gantt','First :id, 2025-01-01, 2d']+[f'Task {i} : 2d' for i in range(n-1)],
@@ -52,6 +53,9 @@ def corpus(group):
         if group=='work': add(p,(root/p).read_text(errors='replace'))
     if group=="work":
         samples = {
+            '811': 'block-beta\ncolumns 2\nblock:inputs:1\n  columns 1\n  A["User"]\n  B["Editor"]\nend\nblock:outputs:1\n  columns 1\n  C["Draft"]\n  D["Review"]\n  E["Publish"]\nend\n',
+            '812': 'block-beta\ncolumns 2\nA["Home"]\nB["Notes"]\nC["Work"]\nD["Plans"]\n',
+            '813': 'block-beta\ncolumns 3\nA["First"]\nB["A long label"]\nC["Last"]\n',
             '801': 'journey\nsection Start\nOpen: 3: Sam\nEdit: 5: Sam, Lin\nsection Finish\nSend: 4: Lin\n',
             '802': 'journey\ntitle Getting there\nWalk: 3\nWait: 1\nRide: 5\n',
         }
