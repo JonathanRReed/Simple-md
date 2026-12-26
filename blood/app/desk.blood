@@ -129,6 +129,7 @@ priv fn ask(p: Pane, jobs: std.sync.Channel<Job>) {
 pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: News) -> bool needs { ui.WindowHost, Mac, page.Shaper } {
     let recent = false
     if n.photo is .Some(x) {
+        if x.chart is .Some(c) { p.page.received(x.path, c) }
         p.photos.put(p.host, x.path, x.w, x.h, x.pixels)
         p.dirty = true
     } else if n.turn == p.turn {
@@ -325,7 +326,11 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             let moving = p.glide is .Some(_) || p.pulls()
             p.draw(recent, if moving { 7 } else { 6 } | off)
             let wanted = std.mem.take(mut p.photos.wanted)
-            for w in wanted { let _ = jobs.send(.Decode { pane: p.id, path: w.path.clone(), w: w.w, h: w.h }) }
+            for w in wanted {
+                if page.is_chart(w.path) {
+                    let _ = jobs.send(.Chart { pane: p.id, path: w.path.clone(), theme: p.theme.clone() })
+                } else { let _ = jobs.send(.Decode { pane: p.id, path: w.path.clone(), w: w.w, h: w.h }) }
+            }
             if !moving { busy = true }
         }
         if busy { wait = 0 }

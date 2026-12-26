@@ -128,7 +128,13 @@ priv fn add_leaf(mut out: Survey, now: text.Content, kind: u32, value: u32, from
         }
     }
     let by_line = kind == markdown.CODE || kind == markdown.TABLE || kind == markdown.FRONT
-    if to - from <= SLICE / 8 {
+    // Keep a diagram in one piece within the renderer's input bound.
+    let diagram = false
+    if kind == markdown.CODE && value == 1 && to - from <= 262_144 {
+        let line = std.text.from_utf8_lossy(now.bytes(from, std.num.min(to, from + 120)))
+        diagram = line.lower().contains("mermaid")
+    }
+    if diagram || to - from <= SLICE / 8 {
         let lines = if by_line { breaks_in(now, from, to) + 1 } else { 1 }
         out.starts.push(Start { at: from, kind: k, flags, guess: if shown { guess_height(kind, value, to - from, lines, m, true) } else { 0.0 } })
         return

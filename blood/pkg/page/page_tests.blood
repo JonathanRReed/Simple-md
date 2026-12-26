@@ -210,3 +210,32 @@ test "a dragged edge gives the layout that a new page has" {
     }
     std.sync.Shared.with_mutex(state) { mut s => assert s.live == 0 }
 }
+
+test "a chart arriving twice keeps the reading position and wide labels can scroll" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source = "# Start\n\n```mermaid\nflowchart LR\nA --> B\n```\n\nEnd\n"
+        let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        defer p.forget_all()
+        let seen = Picture.new()
+        assert p.settle(tree, doc.text())
+        p.paint(mut seen)
+        assert seen.shots.len() == 1
+        let path = seen.shots[0].path.clone()
+        let first = p.reading()
+        for _ in 0..2 {
+            p.received(path, Chart { w: 1600.0, h: 200.0, error: "" })
+            assert p.settle(tree, doc.text())
+            p.paint(mut seen)
+            assert p.reading() == first
+            assert seen.shots[0].at.w == 1100.0
+            let area = p.area_at(p.left + 1.0, seen.shots[0].at.y + 5.0)
+            assert area is .Some(_)
+        }
+    }
+}

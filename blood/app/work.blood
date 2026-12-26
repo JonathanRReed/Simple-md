@@ -4,6 +4,7 @@ namespace app
 pub enum Job {
     /// Reads a document for a window. `know` is what the file was like if it is shown already.
     Read { pane: u64, turn: u64, path: str, measures: page.Measures, know: Option<store.Identity> }
+    Chart { pane: u64, path: str, theme: page.Theme }
     Decode { pane: u64, path: str, w: u32, h: u32 }
 }
 
@@ -22,7 +23,7 @@ pub linear struct News {
     pub photo: Option<Decoded>
 }
 
-pub struct Decoded { pub path: str, pub w: u32, pub h: u32, pub pixels: Vec<u8> }
+pub struct Decoded { pub chart: Option<page.Chart> = .None, pub path: str, pub w: u32, pub h: u32, pub pixels: Vec<u8> }
 
 /// Why a file can't be shown.
 @derive(Copy, Eq)
@@ -55,11 +56,16 @@ priv fn trouble_of(p: store.Problem) -> Trouble {
 }
 
 /// Does jobs until there are no more.
-pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { store.Disk, mactext.Pixels, Bell, std.tasks.Tasks } {
+pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { store.Disk, ChartInk, mactext.Pixels, Bell, std.tasks.Tasks } {
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed => return }
         match job {
             .Read { pane, turn, path, measures, know } => read_file(pane, turn, path, measures, know, out)
+            .Chart { pane, path, theme } => {
+                let n = news(pane, 0, path)
+                n.photo = .Some(chart(path, theme))
+                tell(move n, out)
+            }
             .Decode { pane, path, w, h } => {
                 let n = news(pane, 0, path)
                 n.photo = .Some(Decoded { path: path.clone(), w, h, pixels: pixels_of(path, w, h) })

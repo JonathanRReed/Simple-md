@@ -1,0 +1,45 @@
+namespace page
+
+pub struct Chart {
+    pub w: f32
+    pub h: f32
+    pub smallest: f32 = 16.0
+    pub error: str
+}
+
+/// Local pictures have absolute paths. Charts use their appearance and full source as a key.
+pub fn is_chart(path: str) -> bool { path.starts_with("D:") || path.starts_with("L:") }
+
+pub fn Page.received(mut p: Page, key: str, chart: Chart) needs { Shaper } {
+    p.room.charts.insert(key.clone(), chart.clone())
+    // Only invalidate copies of this chart. Keep the entry and offset at the top.
+    let i = p.blocks.len()
+    while i > 0 {
+        i -= 1
+        let drop = false
+        for pic in p.blocks[i].laid.pics { if pic.path == key { drop = true } }
+        if drop { if (try p.blocks.remove(i)) is .Ok(b) { b.laid.drop() } }
+    }
+}
+
+priv fn lay_chart(mut out: Laid, p: Piece, x: f32, y: f32, width: f32, key: u64, room: Room, t: Theme, mut maths: Maths) -> f32 needs { Shaper } {
+    let src = std.text.from_utf8_lossy(out.shown.text.view_of())
+    let path = if t.dark { "D:$src" } else { "L:$src" }
+    let w = width
+    let h: f32 = 180.0
+    if room.charts.get_view(path) is .Some(c) {
+        if c.error != "" {
+            return lay_code(mut out, p, c.error, true, true, x, y, width, key, room, t, mut maths)
+        }
+        let scale = std.num.max(11.0 / c.smallest, std.num.min(t.zoom, width / c.w))
+        w = c.w * scale
+        h = c.h * scale
+    }
+    let area: u32 = 0
+    if w > width {
+        out.areas.push(Area { x, y, w: width, h, inner: w, key })
+        area = out.areas.len().to_u32()
+    }
+    out.pics.push(Pic { path, alt: src, x: x + std.num.max(0.0, (width - w) / 2.0), y, w, h, area, at: p.from })
+    y + h
+}

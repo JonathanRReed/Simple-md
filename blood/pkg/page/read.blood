@@ -516,7 +516,7 @@ priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markd
         map.add(OBJECT, from, to - from, Look { to: 0, bits: 0 })
         map.pieces.push(Piece { part: .Text, from: 0, to: 3, align: CENTER })
         return map
-    } else { out.pieces.push(Piece { part: .Code { language: language.clone(), first: leaf.from == from, last }, from: 0, to: here }) }
+    } else { out.pieces.push(Piece { part: .Code { language: if diagram { "Diagram exceeds the size limit" } else { language.clone() }, first: leaf.from == from, last }, from: 0, to: here }) }
     out
 }
 

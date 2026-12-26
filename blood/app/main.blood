@@ -19,7 +19,7 @@ priv fn render_job(args: [str]) -> Option<RenderJob> {
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host, ui.WindowHost, mactext.Native, mactext.Pixels, mactext.CoreText } {
+    provide { std.sys.Host, ui.WindowHost, mactext.Native, ChartInk, mactext.Pixels, mactext.CoreText } {
         let args = std.os.args()
         let first = if args.len() > 0 { args[0].clone() } else { "" }
         if first == "--headless-render" {
@@ -49,7 +49,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
 }
 
 /// The app from its first window to its last.
-fn run(files: [str], steps: Option<str>, window: bool) -> u8 needs { ui.WindowHost, Mac, Bell, mactext.Native, mactext.Pixels, page.Shaper, store.Disk, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+fn run(files: [str], steps: Option<str>, window: bool) -> u8 needs { ui.WindowHost, Mac, Bell, mactext.Native, ChartInk, mactext.Pixels, page.Shaper, store.Disk, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     mactext.Native.connect()
     Mac.start(if window { 1 } else { 0 })
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)

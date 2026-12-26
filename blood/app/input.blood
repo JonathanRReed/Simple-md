@@ -18,6 +18,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
     }
     let x = page.Page.open(move read, p.theme.clone(), folder_of(p.path), p.w, p.room(), p.scale)
     x.picked = picked
+    x.room.charts = std.mem.take(mut p.page.room.charts)
     if place is .Some(at) { x.go(paper.tree, paper.doc.text(), at.0, at.1) }
     p.page = x
     p.ready = true

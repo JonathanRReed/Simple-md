@@ -36,7 +36,6 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 4. Hostile documents: deep nesting, huge tables, giant lines, broken pictures, picture bombs, `javascript:` links, scripts in HTML and SVG. The limits are written (`native/picture.m`, `raw.blood`, `Pane.follow`), the proof is not.
 5. Proof pictures: 12 pages, light and dark, the old app on the left (`spikes/page/reference.ts`), and 6 kept in `pkg/page/pictures`. So far only a few single pages were looked at.
 6. The table of all core Reader IDs in `FEATURES.md`: works, partly, missing.
-8. Diagrams: merge the local branch `blood`, then `diagram.render(source, style, measure)`; `spikes/page/figures.blood` paints one. Use the page's font and colors. On an error or an unknown type show the source and one line that says why. Today the source shows with a label.
 9. Outline from the headings.
 10. Smaller: Look Up (`Mac.look_up` exists, no menu item), finding by pattern, sorting tables and copying them as TSV, an app icon, READMEs for `page`, `mactext` and `app`.
 
@@ -56,4 +55,4 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 - Nothing is fetched. Only `http`, `https` and `mailto` go to the browser, after a click.
 - Files are watched by system events and read with `store.open`, not `store.watch`, which would keep a second copy.
 - The app registers for Markdown with rank `None`, so it never becomes the default.
-- Mac code: `app/native/app.m` 473 lines, `pkg/mactext/native` 687 lines.
+- Mac code: `app/native/app.m` 473 lines, `app/native/chart.m` 90 lines, `pkg/mactext/native` 687 lines.

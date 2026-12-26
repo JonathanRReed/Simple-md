@@ -44,7 +44,7 @@ priv fn lay_pieces(mut out: Laid, x: f32, y: f32, width: f32, style: Style, me: 
                 if i + 1 == pieces.len() && !open { waiting = em * 0.9 }
             }
             .Code { language, first, last } => bottom = lay_code(mut out, p, language, first, last, left, at, room_here, me.leaf.from, room, t, mut maths)
-            .Diagram { language } => bottom = lay_code(mut out, p, language, true, true, left, at, room_here, me.leaf.from, room, t, mut maths)
+            .Diagram { .. } => bottom = lay_chart(mut out, p, left, at, room_here, me.leaf.from, room, t, mut maths)
             .Table { columns, cells, first, last: _ } => bottom = lay_table(mut out, columns, cells, first, left, at, room_here, style, me.leaf.from, room, t, mut tables, mut maths)
             .Front { cells, open, first, last } => bottom = lay_front(mut out, p, cells, open, first, last, left, at, room_here, me.leaf.from, room, t, mut maths)
         }

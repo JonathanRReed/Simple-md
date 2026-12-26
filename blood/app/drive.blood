@@ -48,7 +48,7 @@ fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: st
 }
 
 fn Desk.waits(d: Desk) -> bool {
-    for p in d.panes { if p.check_at != 0 || p.part || (p.path != "" && !p.ready && p.words.0 == "") { return true } }
+    for p in d.panes { if !p.photos.pending.is_empty() || p.check_at != 0 || p.part || (p.path != "" && !p.ready && p.words.0 == "") { return true } }
     false
 }
 

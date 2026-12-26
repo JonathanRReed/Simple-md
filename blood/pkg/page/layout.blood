@@ -133,6 +133,7 @@ pub struct Room {
     pub folder: str
     /// Blocks of code whose long lines are broken.
     pub wrapped: Vec<u64>
+    pub charts: Map<str, Chart> = Map.new()
     pub copied: u64
 }
 

@@ -1,0 +1,115 @@
+/// Draw a diagram on the same workers as local pictures. The scene never leaves the worker.
+namespace app
+
+@repr(C) @derive(Copy)
+priv struct Ink {
+    kind: u32
+    rgba: u32
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+    a: f32 = 0.0
+    b: f32 = 0.0
+    line: f32 = 0.0
+    dash: f32 = 0.0
+    start: u32 = 0
+    count: u32 = 0
+}
+
+priv shareable extern service ChartInk {
+    fn advances(source: [u8], mut widths: [f32]) = "sm_advances"
+    fn paint(ops: [Ink], labels: [u8], w: u32, h: u32, scale: f32, mut pixels: [u8]) -> u32 = "sm_chart"
+}
+
+/// TextMeasure is pure, so get the Charter advances before layout.
+priv struct Charter { widths: Map<u64, f32> }
+
+impl mermaid.TextMeasure for Charter {
+    fn measure_line(m: Charter, text: str, font: mermaid.FontSpec) -> mermaid.TextBox {
+        let w: f32 = 0.0
+        for c in text.chars() { w += m.widths.get(c.to_u64()) catch { NotFound => 0.6 } }
+        mermaid.TextBox { w: w * font.size_pt, h: font.size_pt * 1.25 }
+    }
+    fn measure_wrap(m: Charter, text: str, font: mermaid.FontSpec, max_w: f32) -> mermaid.TextBox {
+        m.measure_line(text, font)
+    }
+}
+
+priv fn measure_chart(src: str) -> Charter needs { ChartInk } {
+    let widths = Vec.filled<f32>(src.len(), 0.0)
+    ChartInk.advances(src, mut widths)
+    let m = Charter { widths: Map.new() }
+    let i: u64 = 0
+    for c in src.chars() {
+        m.widths.insert(c.to_u64(), widths[i])
+        i += 1
+    }
+    m
+}
+
+priv fn chart_color(rgb: u32) -> color.Rgba { color.from_rgba_u32(page.solid(rgb, 255)) }
+
+fn chart(path: str, t: page.Theme) -> Decoded needs { ChartInk } {
+    let st = if t.dark { mermaid.Style.dark() } else { mermaid.Style.light() }
+    st.font_pt = 16.0
+    st.text = chart_color(t.ink)
+    st.muted = chart_color(t.muted)
+    st.surface = chart_color(t.back)
+    st.node_fill = chart_color(t.code_back)
+    st.node_border = chart_color(t.muted)
+    st.line = chart_color(t.muted)
+    st.label_bg = st.surface
+    let src = path[2..path.len()].clone()
+    let d = diagram.render(src, st, measure_chart(src))
+    let s: view mermaid.Scene = d.scene
+    let out = Decoded { path: path.clone(), w: 0, h: 0, pixels: [] }
+    let size = page.Chart { w: s.width, h: s.height, error: d.error.clone() }
+    for l in s.labels { size.smallest = std.num.min(size.smallest, l.font.size_pt) }
+    if size.error == "" {
+        let scale = std.num.min(2.0, 4096.0 / std.num.max(s.width, s.height))
+        if s.width <= 0.0 || s.height <= 0.0 || scale < 0.5 || s.width * s.height * scale * scale > 8_000_000.0 {
+            size.error = "Diagram exceeds the drawing limit"
+        } else {
+            out.w = std.f32.ceil(s.width * scale).to_u32()
+            out.h = std.f32.ceil(s.height * scale).to_u32()
+            out.pixels = Vec.filled<u8>(out.w.to_u64() * out.h.to_u64() * 4, 0)
+            if !paint_chart(d, scale, mut out) { size.error = "Could not draw the diagram" }
+        }
+    }
+    out.chart = .Some(size)
+    out
+}
+
+priv fn paint_chart(d: diagram.Drawing, scale: f32, mut out: Decoded) -> bool needs { ChartInk } {
+    let s: view mermaid.Scene = d.scene
+    let ops: Vec<Ink> = []
+    let names = std.bytes.Bytes.new()
+    for layer in 0..4u8 {
+        for f in s.fills {
+            match f {
+                .Rect { x, y, w, h, radius, color: col, layer: z, .. } => if z == layer {
+                    ops.push(Ink { kind: 0, rgba: color.to_rgba_u32(col), x, y, w, h, a: radius })
+                }
+                .Tris { from, len, color: col, layer: z } => if z == layer {
+                    for i in from.to_u64()..(from + len).to_u64() {
+                        let r = s.tris[i]
+                        ops.push(Ink { kind: 1, rgba: color.to_rgba_u32(col), x: r.a.x, y: r.a.y, w: r.b.x, h: r.b.y, a: r.c.x, b: r.c.y })
+                    }
+                }
+            }
+        }
+        for e in s.strokes {
+            if e.layer != layer { continue }
+            let kind: u32 = match e.kind { .Line => 2, .QuadBezier => 3, .Arc => 4 }
+            ops.push(Ink { kind, rgba: color.to_rgba_u32(e.color), x: e.p0.x, y: e.p0.y, w: e.p1.x, h: e.p1.y, a: e.ctrl.x, b: e.ctrl.y, line: e.width, dash: e.dash_period })
+        }
+    }
+    for i in 0..s.labels.len() {
+        let l: view mermaid.Label = s.labels[i]
+        let align: f32 = match l.align { .Center => 0.5, .Left => 0.0, .Right => 1.0 }
+        ops.push(Ink { kind: if d.vertical_label == .Some(i) { 6 } else { 5 }, rgba: color.to_rgba_u32(l.color), x: l.x, y: l.y, w: l.w, h: l.h, a: l.font.size_pt, b: align, start: names.len().to_u32(), count: l.text.len().to_u32() })
+        names.push_str(l.text)
+    }
+    ChartInk.paint(ops, names.view_of(), out.w, out.h, scale, mut out.pixels) != 0
+}

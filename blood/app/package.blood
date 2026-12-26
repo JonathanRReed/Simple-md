@@ -3,6 +3,9 @@ Package {
     entry: "app.main"
     caps: [.Env, .Fs, .Clock, .Stdio, .Process, .Scheduler]
     deps: [
+        Dep { name: "diagram", source: .Path { path: "../pkg/diagram" } }
+        Dep { name: "mermaid", source: .Blood }
+        Dep { name: "color", source: .Blood }
         Dep { name: "ui", source: .Path { path: "../pkg/ui" }, allow_ffi: true }
         Dep { name: "text", source: .Path { path: "../pkg/text" } }
         Dep { name: "markdown", source: .Path { path: "../pkg/markdown" } }
@@ -13,7 +16,7 @@ Package {
     ffi: Ffi {
         symbols: ["sm_*"]
         macos: Link {
-            c_sources: ["native/app.m"]
+            c_sources: ["native/app.m", "native/chart.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
             frameworks: ["AppKit"]
         }
