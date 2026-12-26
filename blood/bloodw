@@ -9,5 +9,10 @@ if [ "$1" = test ]; then
   for a in "$@"; do case "$a" in -k|*.blood|*/*|--list|--last|--failed|-h|--help) named=1;; esac; done
   [ -n "$named" ] || { echo "bloodw: name what to test, for example: bloodw test -k 'store.'" >&2; exit 64; }
   set -- test "$@"
+  # Even listing tests can take many GB. So every test run waits for the Mac's queue, one at a time over all checkouts.
+  if [ -z "$MAC_SLOT_HELD" ]; then
+    exec "$HOME/.local/bin/mac-slot" run --project Simple-md-Blood --gb 4 --limit 600 -- "$0" "$@"
+  fi
+  exec /usr/bin/lockf -k "$root/cache/test.lock" "$root/toolchain/blood-0.0.23-f3fc22cb0/bin/blood" "$@"
 fi
 exec "$root/toolchain/blood-0.0.23-f3fc22cb0/bin/blood" "$@"

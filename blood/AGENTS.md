@@ -11,8 +11,8 @@ A second SimpleMD, written in Blood, native, for macOS on Apple Silicon first. T
 
 ## Tools
 - Compiler: `blood/bloodw`, never a bare `blood`. It pins 0.0.23 and keeps caches in the project folder. Blood's source: `~/.t3/projects/simple-md-blood/blood-src` (read `skills/blood`, `docs/guide`, `pkg/NAME/README.md`). Don't edit it.
-- Always name the tests to run: `bloodw test -k 'store.'`. Without a name the whole workspace compiles, 1,547 tests and 14 GB; `bloodw` refuses that. Tests and benchmarks of `pkg/store` always go through the queue with `--gb 4 --limit 600`.
-- `check` runs directly. A small build or test (1-2 processes, under 2 GB, about a minute) runs with `blood/tools/light CMD`: low priority, one at a time for the whole project, stopped above 2.5 GB or 150 s. Use it to get a program working before it goes to the queue.
+- `bloodw test` needs a name (`bloodw test -k 'store.'`) and puts itself in the Mac's queue with 4 GB and 600 s, one test run at a time over all helpers. The compiler loads the whole workspace even to list tests: 1,547 tests took 14 GB. Never call the compiler's `test` directly or through `light`.
+- `check` runs directly. A small build or program (1-2 processes, under 2 GB, about a minute) runs with `blood/tools/light CMD`: low priority, one at a time for the whole project, stopped above 2.5 GB or 150 s. Use it to get a program working before it goes to the queue.
 - Everything bigger, and every measurement you will quote, goes through the Mac's queue: `~/.local/bin/mac-slot run --project Simple-md-Blood --gb N --limit SECONDS -- CMD`, with limits close to what it really needs. We get one place at a time, so aim for one job under 5 minutes. Never go around the queue or change its order.
 - The queue can take many minutes, so submit it as a background job, go on with other work, and put everything you need into one script per turn. Inside it, run independent parts at the same time, at most two compilers at once.
 - A script that measures something should finish in about a minute unless a longer run is needed for a reliable number. Never skip a check to save time.
