@@ -3,4 +3,11 @@
 root="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}"
 export BLOOD_PKG_CACHE="$root/cache/pkgs" BLOOD_CACHE_DIR="$root/cache/blood" BLOOD_CACHE_MAX_GB=3
 export BLOOD_TOOLCHAIN=local BLOOD_COLOR=never BLOOD_JOBS="${BLOOD_JOBS:-4}"
+# `test` without a name runs all 1,500 tests of the workspace and takes 14 GB.
+if [ "$1" = test ]; then
+  shift; named=
+  for a in "$@"; do case "$a" in -k|*.blood|*/*|--list|--last|--failed|-h|--help) named=1;; esac; done
+  [ -n "$named" ] || { echo "bloodw: name what to test, for example: bloodw test -k 'store.'" >&2; exit 64; }
+  set -- test "$@"
+fi
 exec "$root/toolchain/blood-0.0.23-f3fc22cb0/bin/blood" "$@"

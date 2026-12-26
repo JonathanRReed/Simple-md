@@ -1,9 +1,19 @@
 #!/bin/sh
-# Runs one SMALL job outside the Mac's queue: low priority, one at a time for the whole project, stopped after 150 s.
-# For small builds and tests only (1-2 processes, under 2 GB, about a minute). Never for numbers you will quote.
+# Runs one SMALL job outside the Mac's queue: low priority, one at a time for the whole project.
+# It is stopped after 150 s or above 2.5 GB, all its processes together. Never for numbers you will quote.
 root="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}"
 export BLOOD_JOBS="${BLOOD_JOBS:-2}"
 exec /usr/bin/lockf -k "$root/cache/light.lock" /usr/bin/nice -n 15 /usr/bin/perl -e '
+  use POSIX ":sys_wait_h"; use Time::HiRes "sleep";
+  my ($limit, $mb) = ($ENV{LIGHT_LIMIT} // 150, $ENV{LIGHT_MB} // 2500);
   my $pid = fork() // die "fork: $!"; if (!$pid) { setpgrp(0, 0); exec @ARGV or die "exec: $!" }
-  $SIG{ALRM} = $SIG{INT} = $SIG{TERM} = sub { kill "TERM", -$pid; sleep 2; kill "KILL", -$pid; print STDERR "light: stopped; use the queue\n"; exit 97 };
-  alarm($ENV{LIGHT_LIMIT} // 150); waitpid($pid, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
+  my $stop = sub { kill "TERM", -$pid; sleep 1; kill "KILL", -$pid; print STDERR "light: stopped, $_[0]. Use the queue.\n"; exit 97 };
+  $SIG{INT} = $SIG{TERM} = sub { $stop->("asked to") };
+  my $start = time;
+  while (waitpid($pid, WNOHANG) == 0) {
+    my $kb = 0; for (`/bin/ps -Ao pgid=,rss=`) { my ($g, $r) = split; $kb += $r if $g == $pid }
+    $stop->(int($kb / 1024) . " MB is over $mb MB") if $kb > $mb * 1024;
+    $stop->("over $limit s") if time - $start > $limit;
+    sleep 0.3;
+  }
+  exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
