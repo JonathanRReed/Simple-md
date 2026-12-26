@@ -31,3 +31,32 @@ test "diagram.same size edit leaves ranks and routes alone" {
         }
     }
 }
+
+// Page background, ink and node fill in palettes.blood order.
+test "diagram.document colors on eight page themes" {
+    let palettes: Vec<(u32,u32,u32)> = [
+        (0xf9f6f0ff,0x1d1b18ff,0xf2ede4ff),
+        (0x181614ff,0xede7dcff,0x201d1aff),
+        (0xffffffff,0x1f2328ff,0xf6f8faff),
+        (0x0d1117ff,0xf0f6fcff,0x151b23ff),
+        (0xfdf6e3ff,0x3f535bff,0xeee8d5ff),
+        (0x002b36ff,0xb6c5c5ff,0x073642ff),
+        (0xffffffff,0x000000ff,0xf2f2f2ff),
+        (0x000000ff,0xffffffff,0x101010ff),
+    ]
+    for (back,text,fill) in palettes {
+        let st = mermaid.Style.light()
+        st.surface = color.from_rgba_u32(back)
+        st.text = color.from_rgba_u32(text)
+        st.node_fill = color.from_rgba_u32(fill)
+        let src = "graph TD\nA --> B --> C --> D\nstyle B fill:#777,color:#777\nstyle C fill:#fff,color:#fff\nstyle D fill:#0002,color:#fff1"
+        let d = render(src,st,mermaid.HeadlessMeasure {})
+        assert(d.error.is_empty() && d.scene.labels.len()==4)
+        for l in d.scene.labels {
+            let bg = d.scene.nodes[l.group.to_u64()].style.fill ?? st.node_fill
+            let f = luminance(l.color)+0.05
+            let b = luminance(bg)+0.05
+            assert(l.color.a==1.0 && bg.a==1.0 && (f>=4.5*b || b>=4.5*f))
+        }
+    }
+}

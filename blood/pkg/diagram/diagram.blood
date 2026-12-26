@@ -106,10 +106,16 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
 
 fn luminance(c: color.Rgba) -> f32 { c.r*0.2126+c.g*0.7152+c.b*0.0722 }
 
+fn over_page(c: color.Rgba,bg: color.Rgba) -> color.Rgba {
+    let a = c.a
+    color.Rgba { r:c.r*a+bg.r*(1.0-a),g:c.g*a+bg.g*(1.0-a),b:c.b*a+bg.b*(1.0-a),a:1.0 }
+}
+
 fn ink(fg: color.Rgba, bg: color.Rgba) -> color.Rgba {
-    let f = luminance(fg)+0.05
+    let opaque = if fg.a<1.0 { over_page(fg,bg) } else { fg }
+    let f = luminance(opaque)+0.05
     let b = luminance(bg)+0.05
-    if f>=4.5*b || b>=4.5*f { return fg }
+    if f>=4.5*b || b>=4.5*f { return opaque }
     if b>0.229 { color.from_rgba_u32(0x000000ff) } else { color.from_rgba_u32(0xffffffff) }
 }
 
@@ -142,7 +148,8 @@ fn annotate(mut d: Drawing,a: Source,st: mermaid.Style,src: str) {
             if a.members.len()>0 { at = a.members.get("${node.key}\n${l.text}") ?? at }
             bg = node.style.fill ?? st.node_fill
         }
-        if g<base { at = location(a,s.subgraphs[g].key) }
+        if g<base { at = location(a,s.subgraphs[g].key)
+            bg = st.cluster_fill }
         if s.kind!=mermaid.DiagramKind.Pie || !l.text.ends_with("%") { l.color = ink(l.color,bg) }
         if !l.text.is_empty() && src[at.start..at.end].contains("**${l.text}**") { l.font.weight = 700 }
         if !l.text.is_empty() && src[at.start..at.end].contains("\"*${l.text}*") && l.font.weight!=700 { l.font.italic = true }
