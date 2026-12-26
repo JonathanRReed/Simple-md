@@ -14,6 +14,7 @@ priv fn inside_break(c: text.Content, at: u64) -> bool {
 
 priv fn replay(mut doc: text.Document, body: [u8]) fails { Problem } {
     let changes: Vec<text.Change> = []
+    let context = text.Context {}
     let i: u64 = 0
     while i < body.len() {
         if body.len() - i < 24 { fail .Corrupt }
@@ -21,12 +22,16 @@ priv fn replay(mut doc: text.Document, body: [u8]) fails { Problem } {
         let gone = number(body, i + 8)
         let n = number(body, i + 16)
         i += 24
+        if from == std.u64.MAX && i == 24 && gone <= 1 && n == 0 {
+            context.bom = .Some(gone == 1)
+            continue
+        }
         if n > body.len() - i || from > doc.text().len() || gone > doc.text().len() - from { fail .Corrupt }
         let value = std.text.from_utf8_slice(body[i..i + n]) catch { _ => fail .Corrupt }
         changes.push(text.Change { from, to: from + gone, text: value })
         i += n
     }
-    let delta = doc.edit(changes, [], text.Context {}) catch {
+    let delta = doc.edit(changes, [], context) catch {
         text.Refused.SplitsLineBreak { .. } => {
             for c in mut changes {
                 if inside_break(doc.text(), c.from) {
@@ -38,7 +43,7 @@ priv fn replay(mut doc: text.Document, body: [u8]) fails { Problem } {
                     c.text.push("\n")
                 }
             }
-            doc.edit(changes, [], text.Context {}) catch { _ => fail .Corrupt }
+            doc.edit(changes, [], context) catch { _ => fail .Corrupt }
         }
         _ => fail .Corrupt
     }
@@ -124,4 +129,23 @@ pub fn Draft.take_document(move d: Draft) -> text.Document needs { Disk } fails 
     errdefer doc.close()
     Disk.close(lock)?
     move doc
+}
+
+/// Keep the old lock until the successor's header and directory are durable.
+pub fn Draft.restart(move d: Draft, dir: str) -> (text.Document, Journal) needs { Disk } fails { Problem } {
+    let Draft { doc, path, lock, log, .. } = move d
+    errdefer doc.close()
+    let shot = doc.snapshot()
+    defer shot.close()
+    let j = begin(dir, path, shot) catch { e => { Disk.close(lock)?; fail e } }
+    errdefer { let _ = try j.close() }
+    remove_old(lock, log)?
+    (move doc, move j)
+}
+
+priv fn remove_old(lock: i32, log: str) needs { Disk } fails { Problem } {
+    defer Disk.close(lock)?
+    Disk.verify_name(lock, log)?
+    Disk.remove(log)?
+    Disk.sync(folder(log))?
 }

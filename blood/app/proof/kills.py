@@ -11,14 +11,18 @@ import time
 
 
 def attempt(binary, rng):
-    with tempfile.TemporaryDirectory() as tmp:
+    folder = Path(__file__).resolve().parents[2] / "build"
+    folder.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
         root = Path(tmp).resolve() / "session-proof"
         root.mkdir(mode=0o700)
         env = dict(os.environ, SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_HOME=tmp)
+        failure = rng.randrange(1, 15)
+        env["SIMPLEMD_BLOOD_FAIL_WRITE"] = str(failure)
         with subprocess.Popen([binary, "--journal-probe"], env=env, stdout=subprocess.PIPE,
                               bufsize=0) as child:
             ack = b""
-            target = rng.randrange(1, 27)
+            target = rng.randrange(failure + 1, 27)
             try:
                 while len(ack) < target:
                     if not select.select([child.stdout], [], [], 5)[0]:

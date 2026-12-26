@@ -41,6 +41,9 @@ pub fn begin(dir: str, path: str, shot: text.Snapshot) -> Journal needs { Disk }
     header.push_u64_le(hash)
     let fd = Disk.create(log)?
     errdefer { let _ = try Disk.close(fd) }
+    errdefer {
+        if (try Disk.verify_name(fd, log)) is .Ok(_) { let _ = try Disk.remove(log) }
+    }
     Disk.write(fd, header)?
     Disk.flush(fd)?
     Disk.sync(dir)?
@@ -58,6 +61,12 @@ pub struct Record {
 pub fn record(doc: text.Document, delta: text.Delta) -> Record fails { Problem } {
     if doc.source() != delta.source || doc.rev() != delta.rev || delta.is_empty() { fail .Sequence }
     let body = std.bytes.Bytes.new()
+    // No valid source offset can have this value.
+    if delta.bom is .Some(bom) {
+        body.push_u64_le(std.u64.MAX)
+        body.push_u64_le(if bom { 1 } else { 0 })
+        body.push_u64_le(0)
+    }
     for i in 0..delta.len() {
         let s = delta.splice(i)
         body.push_u64_le(s.at)
@@ -117,12 +126,20 @@ pub fn Journal.retire(move j: Journal, saved_rev: u64) needs { Disk } fails { Pr
 
 pub fn Journal.compact(mut j: Journal, path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
     if shot.source != j.source || shot.rev != j.rev || j.failed { fail .Sequence }
+    j.restart(path, shot)?
+}
+
+/// After a failed append the only safe continuation is a new, fully
+/// flushed checkpoint. A failed cleanup may leave a second complete log.
+pub fn Journal.restart(mut j: Journal, path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
+    if shot.source != j.source || shot.rev < j.rev { fail .Sequence }
     let next = begin(folder(j.path), path, shot)?
     let Journal { fd, path: log, hash, rev, length, .. } = move next
     let old = j.fd
     let prior = j.path.clone()
     j.path = log
     j.fd = fd
+    j.failed = false
     j.hash = hash
     j.rev = rev
     j.length = length
@@ -148,3 +165,5 @@ pub fn drain(move j: Journal, input: std.sync.Channel<Record>, written: std.sync
         durable.store(j.flush()?, .Release)
     }
 }
+
+pub fn Journal.revision(j: Journal) -> u64 { j.rev }

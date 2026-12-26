@@ -1,0 +1,269 @@
+namespace page
+
+/// The reader keeps the break points and the block heights. Only the row
+/// containing the caret gets a different shaped line.
+pub struct Live {
+    pub id: u32 = 0
+    pub extra: Vec<Words> = []
+    pub prefix: bool = false
+    pub hidden: Vec<(u32, u32)> = []
+    pub shown: Shown = Shown.new()
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub base: f32 = 0.0
+    pub height: f32 = 0.0
+    pub caret: f32 = 0.0
+    pub width: f32 = 0.0
+    pub at: u64 = 0
+    pub found: bool = false
+}
+
+pub fn Live.close(l: Live) needs { Shaper } { if l.id != 0 { Shaper.drop(l.id) }; for word in l.extra { Shaper.drop(word.text) } }
+
+pub fn Live.hit(l: Live, x: f32, y: f32) -> Option<u64> needs { Shaper } {
+    if l.id == 0 || y < l.y || y >= l.y + l.height || x < l.x || x > l.x + l.width { return .None }
+    .Some(l.shown.source_of(Shaper.at(l.id, 0, x - l.x), false))
+}
+
+@derive(Copy)
+priv struct Reveal { from: u64, to: u64, kind: u32, end: u32 = 0 }
+
+priv fn construct(tree: markdown.Tree, line: text.Span, at: u64) -> Option<Reveal> {
+    let open: Vec<Reveal> = []
+    let picked: Option<Reveal> = .None
+    tree.tokens(line.from, line.to) { t =>
+        let end = match t.kind {
+            markdown.EM_OPEN | markdown.STRONG_OPEN | markdown.STRIKE_OPEN | markdown.CODE_OPEN |
+            markdown.LINK | markdown.IMAGE | markdown.AUTO => t.kind + 1
+            markdown.MATH_OPEN | markdown.MATH_BLOCK_OPEN => markdown.MATH_CLOSE
+            _ => 0u32
+        }
+        if end > 0 { open.push(Reveal { from: t.from, to: t.to, kind: t.kind, end }); return }
+        if !open.is_empty() && open[open.len()-1].end == t.kind {
+            let r = open.pop() ?? { return }
+            if r.from <= at && at <= t.to && picked is .None {
+                picked = .Some(Reveal { to: t.to, ..r })
+            }
+        }
+        if t.from <= at && at <= t.to && (t.kind == markdown.TAG_OPEN || t.kind == markdown.TAG_CLOSE ||
+            t.kind == markdown.ENTITY || t.kind == markdown.ESCAPE || t.kind == markdown.EMOJI) {
+            picked = .Some(Reveal { from: t.from, to: t.to, kind: t.kind })
+        }
+    }
+    picked
+}
+
+priv fn copy_shown(mut out: Shown, src: Shown, start: u32, end: u32, b: Block) {
+    let i = start
+    while i < end {
+        let look = src.look_at(i)
+        let next = std.num.min(end, look.to)
+        if next <= i { break }
+        let a = b.place_at(i, false)
+        let z = b.place_at(next, true)
+        out.add(src.text.view_of()[i.to_u64()..next.to_u64()], a, z.saturating_sub(a), look)
+        i = next
+    }
+}
+
+priv fn live_style(t: Theme, level: u32, mono: bool) -> Style {
+    let heading = level != 0
+    let size = if mono { t.code_size } else if heading { t.size * heading_size(level).size } else { t.size }
+    Style { size, line: t.line, weight: if heading { 600 } else { 400 }, ink: solid(t.ink, 255), bits: 0,
+        face: if mono { 2 } else { 0 }, tabular: false, track: if heading && level <= 4 { -0.015 * size } else { 0.0 } }
+}
+
+priv fn shaped(mut l: Live, t: Theme, style: Style, width: f32) needs { Shaper } {
+    let lines: Vec<Line> = []
+    let runs = runs_of(l.shown, 0, l.shown.here(), style, t, [])
+    if runs.is_empty() { return }
+    l.id = Shaper.shape(l.shown.text.view_of(), runs, width, 0.0, KEEP_LINES, mut lines)
+    if l.id == 0 || lines.is_empty() { return }
+    l.width = lines[0].width
+    l.x = std.num.max(8.0, std.num.min(l.x, width - 12.0 - l.width))
+    let offset = Shaper.caret(l.id, 0, l.shown.place_of(l.at))
+    if offset + l.x > width - 12.0 { l.x = width - 12.0 - offset }
+    l.caret = l.x + offset
+}
+
+fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text.Content, at: u64) -> Live needs { Shaper } {
+    let src: view Shown = b.laid.shown
+    let x = p.left + r.x - p.shift_of(b, r.area)
+    let pos = src.place_of(b.from + at.saturating_sub(b.place))
+    let l = Live { x, y: y + r.top, base: p.snap(y + r.base), height: r.height, at, found: true,
+        caret: x + Shaper.caret(r.text, r.line, std.num.clamp(pos, r.from, r.to) - r.origin) }
+    let line = c.line_span(c.point_at(at).line)
+    let kind = p.index.at(b.i).entry.kind.to_u32()
+    let t: view Theme = p.theme
+    let focus = construct(tree, line, at)
+    let level = 0u32
+    let mono = false
+    let alone = false
+    let prefix = false
+    let table = false
+    if focus is .None {
+        if kind == markdown.HEADING {
+            tree.tokens(line.from, line.to) { token => if token.kind == markdown.HEADING { level = token.value & 7 } }
+            prefix = true
+        } else if kind == markdown.TABLE || kind == markdown.HTML {
+            table = true
+            mono = true
+        } else if kind == markdown.CODE {
+            let mark = false
+            tree.tokens(line.from, line.to) { token => if token.kind == markdown.MARK { mark = true } }
+            if !mark { return l }
+            alone = true
+            mono = true
+            l.x = p.left + r.x + r.width + 16.0
+            if line.from <= b.place_at(r.from, false) && !b.laid.labels.is_empty() {
+                let title = b.laid.labels[0]
+                if title.x < 60.0 {
+                    l.x = p.left + title.x
+                    l.base = p.snap(y + title.base)
+                    l.y = l.base - t.code_size
+                    l.hidden.push((title.text, 0))
+                }
+            }
+        } else {
+            let first = b.place_at(r.from, false)
+            if line.from >= first || first > line.to { return l }
+            let list = false
+            tree.tokens(line.from, first) { token => if token.kind == markdown.ITEM_MARK || token.kind == markdown.TASK_BOX { list = true } }
+            if !list { return l }
+            prefix = true
+        }
+    }
+    if table {
+        l.x = p.left + 8.0
+        for row in b.laid.rows { if std.f32.abs(row.top - r.top) < 1.0 { l.hidden.push((row.text, row.line)) } }
+        l.shown.add(c.bytes(line.from, line.to), line.from, line.to - line.from, Look { to: 0, bits: 0 })
+    } else if alone {
+        l.shown.add(c.bytes(line.from, line.to), line.from, line.to - line.from, Look { to: 0, bits: MUTED })
+    } else if prefix {
+        if r.from != 0 { return l }
+        let first = std.num.clamp(b.place_at(r.from, false), line.from, line.to)
+        if first == line.from { return l }
+        l.shown.add(c.bytes(line.from, first), line.from, first - line.from, Look { to: 0, bits: MUTED })
+        let original = l.caret
+        l.prefix = true
+        shaped(mut l, t, live_style(t, 0, true), p.width)
+        l.caret = original
+        l.x = std.num.max(2.0, x - l.width - 3.0)
+        if at < first && l.id != 0 { l.caret = l.x + Shaper.caret(l.id, 0, l.shown.place_of(at)) }
+        for label in b.laid.labels { if std.f32.abs(label.base - r.base) < 2.0 { l.hidden.push((label.text, 0)) } }
+        return l
+    } else if focus is .Some(f) {
+        let a = src.place_of(b.from + f.from.saturating_sub(b.place))
+        let z = src.end_of(b.from + f.to.saturating_sub(b.place))
+        let start = std.num.clamp(a, r.from, r.to)
+        let end = std.num.clamp(z, start, r.to)
+        let left = if a < r.from { b.place_at(r.from, false) } else { f.from }
+        let right = if z > r.to { b.place_at(r.to, true) } else { f.to }
+        let accessory = f.kind == markdown.IMAGE || f.kind == markdown.MATH_OPEN || f.kind == markdown.MATH_BLOCK_OPEN ||
+            !src.items.is_empty() || right < left || z < a
+        if accessory {
+            mono = true
+            l.x = x + r.width + 12.0
+        } else {
+            l.hidden.push((r.text, r.line))
+            copy_shown(mut l.shown, src, r.from, start, b)
+        }
+        let raw = if accessory { c.bytes(f.from, f.to) } else { c.bytes(left, right) }
+        let look = src.look_at(a)
+        l.shown.add(raw, if accessory { f.from } else { left }, raw.len(), Look { to: 0, bits: if accessory { MUTED } else { look.bits }, ink: t.link })
+        if !accessory { copy_shown(mut l.shown, src, end, r.to, b) }
+    }
+    shaped(mut l, t, live_style(t, level, mono), p.width)
+    l
+}
+
+pub fn Page.focus(p: Page, tree: markdown.Tree, c: text.Content, at: u64) -> Live needs { Shaper } {
+    if p.index.count == 0 { return Live { at, found: true, x: p.left, caret: p.left, y: p.theme.top, height: p.theme.line } }
+    let entry = p.index.holding(at)
+    // Indentation and blank lines can precede the first visible leaf.
+    if p.gone(entry) {
+        entry = p.shown_from(entry.i,false) ?? {
+            return Live { at, found: true, x: p.left, caret: p.left, y: p.theme.top, height: p.theme.line }
+        }
+    }
+    let y = -p.into
+    for k in p.slot(p.first)..p.blocks.len() {
+        let b: view Block = p.blocks[k]
+        if b.i == entry.i {
+            let pos = b.laid.shown.place_of(b.from + at.saturating_sub(b.place))
+            let candidate = 0u64
+            for i in 0..b.laid.rows.len() { if b.laid.rows[i].from <= pos { candidate = i } }
+            if !b.laid.rows.is_empty() {
+                let result = p.live_row(b, b.laid.rows[candidate], y, tree, c, at)
+                if result.id != 0 && !result.prefix && b.laid.shown.items.is_empty() && b.laid.rows.len() > 1 {
+                    if construct(tree, c.line_span(c.point_at(at).line), at) is .Some(f) {
+                        let a = b.laid.shown.place_of(b.from + f.from.saturating_sub(b.place))
+                        let z = b.laid.shown.end_of(b.from + f.to.saturating_sub(b.place))
+                        for i in 0..b.laid.rows.len() {
+                            let r = b.laid.rows[i]
+                            if i == candidate || r.to <= a || r.from >= z { continue }
+                            let other = p.live_row(b, r, y, tree, c, at)
+                            if other.id == 0 { continue }
+                            result.hidden.append_copy(other.hidden)
+                            result.extra.push(Words { text: other.id, x: other.x, base: other.base, line: 0,
+                                clip: Rect { x: 0.0, y: 0.0, w: p.width, h: p.height } })
+                        }
+                    }
+                }
+                return result
+            }
+            return Live { at, found: true, x: p.left, caret: p.left, y: y + b.laid.top, height: p.theme.line }
+        }
+        y += b.laid.height
+    }
+    Live { at }
+}
+
+pub fn Page.paint_live(p: Page, l: Live, blink: bool, mut out: Picture) needs { Shaper } {
+    p.paint(mut out)
+    if !l.found { return }
+    let clip = Rect { x: 0.0, y: 0.0, w: p.width, h: p.height }
+    if l.id != 0 {
+        let marks = std.mem.take(mut out.quads)
+        for m in marks {
+            let r = m.at
+            if l.prefix && r.y >= l.y && r.y < l.y + l.height && r.x >= l.x - 16.0 && r.x < l.x + l.width && r.w < 18.0 { continue }
+            if !l.hidden.is_empty() && r.h <= 2.0 && m.fill == solid(p.theme.link, 255) {
+                let active = std.f32.abs(r.y - l.base) < 7.0
+                for other in l.extra { if std.f32.abs(r.y - other.base) < 7.0 { active = true } }
+                if active { continue }
+            }
+            out.quads.push(m)
+        }
+        let before = std.mem.take(mut out.words)
+        for word in before {
+            if !l.hidden.contains((word.text,word.line)) { out.words.push(word) }
+        }
+        out.words.append_copy(l.extra)
+        out.words.push(Words { text: l.id, line: 0, x: l.x, base: l.base, clip })
+    }
+    if blink {
+        let at = Rect { x: p.snap(l.caret), y: p.snap(l.y), w: 2.0 / p.scale, h: l.height }
+        out.over.push(Quad { at, clip, fill: solid(p.theme.link, 255), edge: 0, line: 0.0, radii: [0.0,0.0,0.0,0.0] })
+    }
+}
+
+/// Only a click in the actual checkbox can change the task.
+pub fn Page.task_at(p: Page, tree: markdown.Tree, c: text.Content, x: f32, y: f32) -> Option<u64> {
+    let top = -p.into
+    for k in p.slot(p.first)..p.blocks.len() {
+        let b: view Block = p.blocks[k]
+        if y >= top && y < top + b.laid.height {
+            for m in b.laid.marks {
+                if m.w != m.h || m.line != 1.0 || m.radii[0] != 3.0 { continue }
+                if x < p.left + m.x || x > p.left + m.x + m.w || y < top + m.y || y > top + m.y + m.h { continue }
+                let line = c.line_span(c.point_at(b.place).line)
+                let at: Option<u64> = .None
+                tree.tokens(line.from, line.to) { token => if token.kind == markdown.TASK_BOX { at = .Some(token.from + 1) } }
+                return at
+            }
+        }
+        top += b.laid.height
+    }
+    .None
+}

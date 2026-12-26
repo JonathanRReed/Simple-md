@@ -35,6 +35,8 @@ pub struct Options {
 /// How an edit came about, which decides whether it continues the last undo step.
 @derive(Copy)
 pub struct Context {
+    /// Only file reload and journal replay can change the leading byte order mark.
+    pub bom: Option<bool> = .None
     pub kind: Kind = .Other
     /// Any clock that doesn't run backwards.
     pub at_ms: u64 = 0
@@ -193,6 +195,17 @@ pub fn Document.edit(mut d: Document, changes: [Change], selections: [Selection]
     plan(mut d, changes)?
     let delta = delta_of(d.rev, changes)
     delta.source = d.source
+    if context.bom is .Some(bom) {
+        if bom != d.now.file.bom {
+            delta.bom = .Some(bom)
+            d.now.file.bom = bom
+            // A metadata-only step still needs a history turn.
+            if d.drafts.is_empty() {
+                d.drafts.push(Draft { from: 0, to: 0, text_from: 0, text_to: 0, left: 0, right: 0 })
+                if delta.len() == 0 { push_splice(mut delta, Splice {}) }
+            }
+        }
+    }
     if d.drafts.is_empty() { return Delta { rev: d.rev } }
     place_texts(mut d)
     d.gone.clear()
@@ -203,7 +216,8 @@ pub fn Document.edit(mut d: Document, changes: [Change], selections: [Selection]
     d.state = d.next_state
     d.next_state += 1
     d.rev += 1
-    if joins(d, selections, context) { join_step(mut d, context) } else { add_step(mut d, selections, context, old) }
+    let step = if delta.bom is .Some(_) { Context { bom: delta.bom } } else { Context { bom: .None, ..context } }
+    if joins(d, selections, step) { join_step(mut d, step) } else { add_step(mut d, selections, step, old) }
     trim_history(mut d)
     delta
 }

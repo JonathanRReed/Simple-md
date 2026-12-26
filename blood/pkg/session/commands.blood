@@ -1,0 +1,271 @@
+namespace session
+
+pub enum Command {
+    Bold
+    Italic
+    Link(str)
+    Image(str)
+    Wrap(str)
+    Heading(u64)
+    Code
+    Task
+    Continue
+    Indent
+    Outdent
+    Table
+    NextCell
+    PreviousCell
+    FormatTable
+    Line(u64)
+    Replace { search: str, value: str, all: bool }
+}
+
+pub struct Plan {
+    pub changes: Vec<text.Change> = []
+    pub after: Option<text.Selection> = .None
+}
+
+fn raw(c: text.Content, a: u64, b: u64) -> str { std.text.from_utf8_lossy(c.bytes(a, b)) }
+
+fn replace(a: u64, b: u64, move value: str, start: u64, end: u64) -> Plan {
+    Plan { changes: [text.Change { from: a, to: b, text: move value }], after: .Some(text.Selection { anchor: start, head: end }) }
+}
+
+fn repeat(value: str, count: u64) -> str {
+    let out = ""
+    for _ in 0..count { out.push(value) }
+    out
+}
+
+priv fn clean_end(s: str) -> u64 {
+    let n = s.len()
+    if n > 0 && s.byte(n-1) == 10 { n -= 1 }
+    if n > 0 && s.byte(n-1) == 13 { n -= 1 }
+    n
+}
+
+priv fn label(s: str) -> str {
+    let open: Vec<u64> = []
+    let escape: Vec<u64> = []
+    let code = false
+    let i = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 92 {
+            i += 1
+            if i == s.len() { escape.push(i-1) }
+        } else if b == 96 { code = !code }
+        else if !code && b == 91 { open.push(i) }
+        else if !code && b == 93 && (try open.pop()) is .Err(_) { escape.push(i) }
+        i += 1
+    }
+    escape.append_copy(open)
+    escape.sort()
+    let out = ""
+    let start = 0u64
+    for at in escape { out.push(s[start..at]); out.push("\\"); start = at }
+    out.push(s[start..s.len()])
+    out
+}
+
+priv fn inline(c: text.Content, a: u64, end: u64, cmd: Command) -> Plan {
+    let chosen = raw(c, a, end)
+    let n = clean_end(chosen)
+    if a != end && n == 0 { return Plan {} }
+    let b = a + n
+    let body = chosen[0..n]
+    let extra = if a == end && a == c.len() && a > 0 && c.line_start(c.line_count()-1) == a {
+        c.file().ending().text()
+    } else { "" }
+    if cmd is .Link(target) {
+        let address = if target == "" { "url" } else { target.clone() }
+        let left = "[${label(body)}]("
+        let pos = a + left.len()
+        return replace(a, b, "$left$address)$extra", pos, pos + address.len())
+    }
+    if cmd is .Image(path) { return replace(a, b, "![]($path)$extra", a+2, a+2) }
+    if cmd is .Wrap(mark) {
+        if a == b { return Plan {} }
+        let right = if mark == "[" { "]" } else if mark == "(" { ")" } else { mark.clone() }
+        return replace(a, b, "$mark$body$right", a + mark.len(), b + mark.len())
+    }
+    let width: u64 = if cmd is .Bold { 2 } else { 1 }
+    let count = 0u64
+    let d = c.bytes(a.saturating_sub(3), a)
+    let e = c.bytes(b, b+3)
+    while count < d.len() && count < e.len() && d[d.len()-count-1] == 42 && e[count] == 42 { count += 1 }
+    if count >= width && (width == 2 || count % 2 == 1) {
+        return replace(a-width, b+width, body.clone(), a-width, b-width)
+    }
+    count = 0
+    while count < n/2 && body.byte(count) == 42 && body.byte(n-count-1) == 42 { count += 1 }
+    if count >= width && (width == 2 || count % 2 == 1) {
+        return replace(a, b, body[width..n-width].clone(), a, b-width*2)
+    }
+    let mark = repeat("*", width)
+    replace(a, b, "$mark$body$mark$extra", a+width, b+width)
+}
+
+priv fn block_code(c: text.Content, start: u64, last: u64) -> Plan {
+    let a = c.line_start(start)
+    let b = c.line_span(last).to
+    let body = raw(c,a,b)
+    let first = raw(c, a, c.line_span(start).to)
+    let ending = c.file().ending().text()
+    if first.starts_with("```") && last > start {
+        let tail = raw(c, c.line_start(last), b)
+        if tail.starts_with("```") && tail.trim().replace("`","") == "" && first.starts_with(tail) {
+            let x = c.line_start(start+1)
+            let y = std.num.max(x,c.line_span(last-1).to)
+            return replace(a,b,raw(c,x,y),a,a+y-x)
+        }
+    }
+    let run = 0u64
+    let n = 3u64
+    for ch in body.chars() {
+        run = if ch == 96 { run+1 } else { 0 }
+        n = std.num.max(n,run+1)
+    }
+    let fence = repeat("`",n)
+    replace(a,b,"$fence$ending$body$ending$fence",a+n,a+n)
+}
+
+@derive(Copy)
+struct Marker {
+    quote: u64 = 0
+    start: u64 = 0
+    end: u64 = 0
+    task: bool = false
+    number: Option<u64> = .None
+}
+
+fn marker(line: str) -> Marker {
+    let i = 0u64
+    let m = Marker {}
+    while i < line.len() {
+        if line.byte(i) == 32 { i += 1 }
+        else if line.byte(i) == 62 {
+            i += 1
+            if i < line.len() && line.byte(i) == 32 { i += 1 }
+            m.quote = i
+        } else { break }
+    }
+    m.start = i
+    if i == line.len() { return m }
+    while i < line.len() && line.byte(i) >= 48 && line.byte(i) <= 57 { i += 1 }
+    if i >= line.len() { return m }
+    let ch = line.byte(i)
+    if i > m.start && i-m.start <= 9 && (ch == 46 || ch == 41) {
+        m.number = .Some(std.num.parse_u64(line[m.start..i]) ?? 0)
+    } else if i != m.start || (ch != 45 && ch != 43 && ch != 42) { return m }
+    i += 1
+    if i == line.len() || line.byte(i) != 32 { return m }
+    while i < line.len() && line.byte(i) == 32 { i += 1 }
+    m.end = i
+    if i+3 <= line.len() && line.byte(i) == 91 && line.byte(i+2) == 93 {
+        let check = line.byte(i+1)
+        m.task = (check == 32 || check == 120 || check == 88) && (i+3 == line.len() || line.byte(i+3) == 32)
+    }
+    m
+}
+
+fn line_text(c: text.Content, n: u64) -> str {
+    let span = c.line_span(n)
+    raw(c, span.from, span.to)
+}
+
+priv fn continued(c: text.Content, a: u64, b: u64, line: u64) -> Plan {
+    let row = line_text(c,line)
+    let m = marker(row)
+    let start = c.line_start(line)
+    if (m.end == 0 && m.quote == 0) || a < start + m.end { return Plan {} }
+    let content = if m.task { m.end + 3 } else if m.end != 0 { m.end } else { m.quote }
+    if row[content..row.len()].trim() == "" {
+        let x = start + if m.end > 0 { m.quote } else { 0 }
+        return replace(x, start + row.len(), "", x, x)
+    }
+    let prefix = if m.number is .Some(num) {
+        let i = m.start
+        while i < m.end && row.byte(i) >= 48 && row.byte(i) <= 57 { i += 1 }
+        "${row[0..m.start]}${num+1}${row[i..m.end]}"
+    } else { row[0..if m.end > 0 { m.end } else { m.quote }].clone() }
+    if m.task { prefix.push("[ ] ") }
+    let value = c.file().ending().text()
+    value.push(prefix)
+    let pos = a + value.len()
+    replace(a,b,move value,pos,pos)
+}
+
+priv fn lines(c: text.Content, first: u64, last: u64, cmd: Command) -> Plan {
+    let plan = Plan {}
+    let parent = marker(line_text(c, first))
+    let nesting = cmd is .Indent || cmd is .Outdent
+    let finish = last
+    let width = 2u64
+    if nesting {
+        if parent.end == 0 { return plan }
+        width = parent.end-parent.start
+        if first > 0 {
+            let prev = marker(line_text(c, first-1))
+            if prev.end > 0 { width = prev.end-prev.start }
+        }
+        while finish + 1 < c.line_count() {
+            let row = line_text(c, finish+1)
+            if row.trim() == "" || marker(row).start <= parent.start { break }
+            finish += 1
+        }
+    }
+    for i in first..=finish {
+        let row = line_text(c,i)
+        let m = marker(row)
+        let base = c.line_start(i)
+        if cmd is .Task && m.task {
+            let at = base + m.end + 1
+            plan.changes.push(text.Change { from: at, to: at+1, text: if row.byte(m.end+1) == 32 { "x" } else { " " } })
+        } else if cmd is .Heading(level) {
+            let end = m.start
+            while end < row.len() && row.byte(end) == 35 { end += 1 }
+            if end < row.len() && row.byte(end) != 32 { end = m.start }
+            let same = end-m.start == level
+            if end > m.start && end < row.len() { end += 1 }
+            let prefix = if same { "" } else { "${repeat("#", std.num.clamp(level,1,6))} " }
+            plan.changes.push(text.Change { from: base+m.start, to: base+end, text: prefix })
+        } else if nesting && row.trim() != "" {
+            let at = base+m.quote
+            let n = if cmd is .Outdent { std.num.min(width,m.start-m.quote) } else { 0u64 }
+            let value = if cmd is .Indent { repeat(" ",width) } else { "" }
+            plan.changes.push(text.Change { from: at, to: at+n, text: value })
+        }
+    }
+    plan
+}
+
+pub fn plan(c: text.Content, sel: text.Selection, cmd: Command) -> Plan {
+    let a = std.num.min(sel.anchor,sel.head)
+    let b = std.num.max(sel.anchor,sel.head)
+    if b > c.len() { return Plan {} }
+    let first = c.point_at(a).line
+    let p = c.point_at(b)
+    let last = if p.column == 0 && p.line > first { p.line-1 } else { p.line }
+    match cmd {
+        .Bold | .Italic | .Link(_) | .Image(_) | .Wrap(_) => inline(c,a,b,cmd)
+        .Continue => continued(c,a,b,first)
+        .Heading(_) | .Task | .Indent | .Outdent => lines(c,first,last,cmd)
+        .Code => block_code(c,first,last)
+        .Table | .NextCell | .PreviousCell | .FormatTable => table(c,a,b,first,cmd)
+        .Line(n) => Plan { after: .Some(text.Selection.caret(c.line_start(n.saturating_sub(1)))) }
+        .Replace { search, value, all } => {
+            let out = Plan {}
+            if search.is_empty() { return out }
+            let data = raw(c,0,c.len())
+            let start = if all { 0u64 } else { a }
+            while start < data.len() {
+                let i = data.find_from(search,start) ?? { break }
+                start = i + search.len()
+                out.changes.push(text.Change { from: i, to: start, text: value.clone() })
+                if !all { break }
+            }
+            out
+        }
+    }
+}

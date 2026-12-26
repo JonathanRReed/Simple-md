@@ -17,43 +17,117 @@ fn difference(old: str, next: str) -> text.Change {
     text.Change { from, to: a, text: next[from..b].clone() }
 }
 
-/// Feed stable watcher samples here. On Busy, read again after the save completes.
-pub fn Session.outside(mut s: Session, move file: store.File, now: u64) -> Option<Update> fails { store.Problem } {
-    if s.started is .Some(_) { fail .Busy }
-    let .Some(base) = s.base else { fail .InvalidPath }
-    if file.path != base.path { fail .InvalidPath }
+struct Sample {
+    rev: u64
+    base: Option<store.File>
+    result: Result<Comparison, store.Problem>
+}
+
+struct Comparison {
+    file: store.File
+    conflict: bool = false
+    saved: bool = false
+    change: Option<text.Change> = .None
+    bom: Option<bool> = .None
+}
+
+/// The UI sends only a snapshot and ownership of the old baseline.
+pub fn Session.check_disk(mut s: Session, w: Workers) -> bool {
+    if w.source.load(.Acquire) != s.doc.source() || s.base is .None || s.checking || s.started is .Some(_) { return false }
+    let job = Write { compare: true, shot: s.doc.snapshot(), base: std.mem.replace(mut s.base, .None), path: s.path.clone() }
+    s.checking = enqueue(mut s, w, move job)
+    s.checking
+}
+
+fn inspect(move job: Write) -> Sample needs { store.Disk } {
+    let Write { shot, base, .. } = move job
+    defer shot.close()
+    let result: Result<Comparison, store.Problem> = if base is .Some(f) { try compare_disk(shot, f) } else { .Err(.InvalidPath) }
+    Sample { rev: shot.rev, base: move base, result: move result }
+}
+
+fn compare_disk(shot: text.Snapshot, base: store.File) -> Comparison needs { store.Disk } fails { store.Problem } {
+    let file = store.open(base.path)?
+    if file.resolved != base.resolved || file.id.links != base.id.links { fail .ReadOnly }
+    if file.bytes == base.bytes { return Comparison { file: move file } }
     if file.bytes.contains(0) { fail .Encoding }
-    if file.bytes == base.bytes {
-        s.base = .Some(move file)
-        s.incoming = .None
-        return .None
-    }
     let disk = std.text.from_utf8(file.bytes) catch { _ => fail .Encoding }
     let before = std.text.from_utf8(base.bytes) catch { _ => fail .Encoding }
-    let current = std.bytes.Bytes.new()
-    s.text().read_file() { part => current.push_bytes(part) }
-    let local = current.to_str() catch { _ => fail .Encoding }
-    let merged = store.merge(before, local, disk)
-    // The document stores BOM outside the editable range. Never strip a changed BOM.
-    if merged is .Conflict { .. } || disk.starts_with("﻿") != s.text().file().bom {
-        s.incoming = .Some(move file)
+    let bytes = std.bytes.Bytes.with_capacity(shot.text().len() + 3)
+    shot.text().read_file() { part => bytes.push_bytes(part) }
+    let local = bytes.to_str() catch { _ => fail .Encoding }
+    let .Clean(next) = store.merge(before, local, disk) else { return Comparison { file: move file, conflict: true } }
+    let saved = next == disk
+    if next == local { return Comparison { file: move file, saved } }
+    let old: u64 = if shot.text().file().bom { 3 } else { 0 }
+    let bom = next.starts_with("﻿")
+    let start: u64 = if bom { 3 } else { 0 }
+    let c = difference(local[old..local.len()], next[start..next.len()])
+    Comparison { file: move file, saved, change: .Some(move c), bom: .Some(bom) }
+}
+
+/// A keystroke during the comparison invalidates the whole result. Retry on
+/// a fresh snapshot before accepting any queued saves.
+pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Option<Update> fails { store.Problem } {
+    if !s.checking || w.source.load(.Acquire) != s.doc.source() { return .None }
+    let sample = if wait {
+        w.samples.recv() catch { _ => fail .Io }
+    } else {
+        let .Ok(found) = w.samples.try_recv() else { return .None }
+        move found
+    }
+    let Sample { rev, base, result } = move sample
+    s.checking = false
+    s.base = move base
+    if rev != s.rev() {
+        if !s.check_disk(w) { fail .Io }
         return .None
     }
-    let .Clean(next) = move merged else { fail .Sequence }
-    let was_allowed = s.allowed
-    let changed = s.changed
-    let update: Option<Update> = .None
-    if next != local {
-        let skip: u64 = if s.text().file().bom { 3 } else { 0 }
-        let c = difference(local[skip..local.len()], next[skip..next.len()])
-        update = s.apply(.Edit { changes: [move c], kind: .Other, after: .None }, now) catch { _ => fail .Encoding }
+    let comparison = match move result {
+        .Ok(c) => move c
+        .Err(e) => { s.failure = .Some(e.clone()); queued(mut s, w, now); fail e }
     }
-    // After a merge the old saved state is no longer on disk, even if undo reaches it.
-    s.doc.mark_saved(if next == disk { s.doc.state() } else { std.u64.MAX })
-    s.allowed = was_allowed
-    s.changed = if s.saved() { 0 } else { changed }
+    let Comparison { file, saved, change, conflict, bom } = move comparison
+    if conflict {
+        s.incoming = .Some(move file)
+        queued(mut s, w, now)
+        return .None
+    }
+    let update: Option<Update> = .None
+    if move change is .Some(c) {
+        let was_allowed = s.allowed
+        let changed = s.changed
+        let action = Action.Edit { changes: [move c], kind: .Other, after: .None }
+        update = apply_file(mut s, move action, now, bom) catch { _ => fail .Encoding }
+        s.allowed = was_allowed
+        s.changed = if saved { 0 } else { changed }
+        if !saved { s.doc.mark_saved(std.u64.MAX) }
+    }
+    if saved { s.doc.mark_saved(s.doc.state()) }
     s.base = .Some(move file)
     s.incoming = .None
     s.failure = .None
+    queued(mut s, w, now)
+    move update
+}
+
+/// The user's choice always refers to the bytes actually offered. store.save
+/// compares that baseline again before replacing anything.
+pub fn Session.choose(mut s: Session, disk: bool, now: u64) -> Option<Update> fails { store.Problem } {
+    if s.checking || s.started is .Some(_) { fail .Busy }
+    let .Some(f) = s.incoming else { fail .Sequence }
+    let update: Option<Update> = .None
+    if disk {
+        if f.bytes.contains(0) { fail .Encoding }
+        let raw = std.text.from_utf8(f.bytes) catch { _ => fail .Encoding }
+        let bom = raw.starts_with("﻿")
+        let offset: u64 = if bom { 3 } else { 0 }
+        let change = text.Change { from: 0, to: s.text().len(), text: raw[offset..raw.len()].clone() }
+        let action = Action.Edit { changes: [move change], kind: .Other, after: .Some(text.Selection {}) }
+        update = apply_file(mut s, move action, now, .Some(bom)) catch { _ => fail .Encoding }
+        s.doc.mark_saved(s.doc.state())
+    } else { s.doc.mark_saved(std.u64.MAX) }
+    s.failure = .None
+    s.base = std.mem.replace(mut s.incoming, .None)
     move update
 }

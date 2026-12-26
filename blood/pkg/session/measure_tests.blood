@@ -1,0 +1,49 @@
+namespace session
+
+test "typing while a worker compares 50 MB" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-large")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        let bytes = Vec.filled<u8>(50_000_000, 'a')
+        for i in 1u64..=50_000 {
+            bytes[i*1000-2] = 10
+            bytes[i*1000-1] = 10
+        }
+        std.sys.Fs.write(path, bytes)?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log", .Some(store.open(path)?), false, w)?
+        defer s.close()
+        bytes[49_999_997] = 'z'
+        std.sys.Fs.write(path, bytes)?
+        let times: Vec<u64> = []
+        let starts: Vec<u64> = []
+        scope {
+            let worker = fork { w.save_files() }
+            defer std.tasks.Task.join_ok(move worker)
+            defer w.finish()
+            for pass in 0u64..10 {
+                s.place.selection = text.Selection.caret(25_000_000 + 100 * pass)
+                let before = std.perf.now_ns()
+                assert s.check_disk(w)
+                starts.push(std.perf.now_ns() - before)
+                for i in 0u64..100 {
+                    let t = std.perf.now_ns()
+                    let _ = s.insert("x", .Typing, pass * 100 + i)?
+                    times.push(std.perf.now_ns() - t)
+                }
+                assert s.outside(w, 0, true)? is .None && s.checking
+                let _ = s.outside(w, 0, true)?
+                assert !s.checking && s.incoming is .Some(_)
+            }
+        }
+        w.drain()?
+        assert s.text().len() == 50_001_000 && w.durable() == 1000
+        times.sort()
+        starts.sort()
+        let result = "50 MB, 10 starts max ${starts[9]} ns, 1000 insertions p95 ${times[949]} ns, max ${times[999]} ns\n"
+        if std.sys.Env.var_non_empty("SESSION_MEASURE") is .Some(out) { std.sys.write_text(out, result)? }
+    }
+}

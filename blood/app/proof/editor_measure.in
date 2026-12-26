@@ -1,0 +1,264 @@
+namespace app
+
+priv fn done_frame(host: u64) needs { ui.WindowHost } {
+    let token = ui.WindowHost.gpu_fence(host, 0)
+    while token != 0 { token = ui.WindowHost.gpu_fence(host, token) }
+}
+
+priv fn samples(label: str, mut list: Vec<u64>) needs { std.sys.Stdio } {
+    list.sort()
+    std.sys.Stdio.eprintln("$label n ${list.len()} p95 ${list[(list.len()*95+99)/100-1]} ns")
+}
+
+fn measure_editor(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Workers, mode: str)
+    needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper, std.sys.Fs, std.sys.Stdio } {
+    let d = std.hot.box_take<Desk>(id)
+    let host = d.panes[0].host
+    assert d.office.headless && d.panes[0].editor.client != 0 && papers[0].writing.len() == 1
+    std.hot.box_put<Desk>(id, move d)
+    if mode == "calm" {
+        let desk = std.hot.box_take<Desk>(id)
+        calm(mut desk.panes[0].page, papers[0].syntax(), papers[0].content())
+        std.hot.box_put<Desk>(id, move desk)
+        return
+    }
+    let length = papers[0].content().len()
+    if mode.starts_with("random ") {
+        let (_,args) = cut(mode,32)
+        let (seed,count) = cut(args,32)
+        random_loop(id,mut papers,jobs,news,io,std.num.parse_u64(seed) ?? 0,std.num.parse_u64(count) ?? 0)
+        return
+    }
+    if mode == "idle" {
+        Mac.mark(1)
+        let end = ui.WindowHost.now_ns() + 4_000_000_000
+        let wait = 0u64
+        while ui.WindowHost.now_ns() < end {
+            wait = round(id,mut papers,jobs,news,io, std.num.min(wait, 530))
+        }
+        Mac.mark(2)
+        return
+    }
+    if mode == "age" {
+        let desk = std.hot.box_take<Desk>(id)
+        let seed = 1u64
+        for i in 0u64..100_000 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            let a = (seed >> 32) % length
+            let s = text.Selection.caret(a)
+            papers[0].writing[0].place.selection = s
+            let u = papers[0].writing[0].insert("x", .Other, ui.WindowHost.now_ns()/1_000_000) ?? { assert false; continue }
+            if u is .Some(update) { desk.panes[0].updated(papers[0].writing[0],update) }
+            let _ = i
+        }
+        let text = papers[0].content()
+        assert text.len() == length + 100_000
+        assert ui.MacTextHost.splice(host,0,length,source_string(text,0,text.len())) == 1
+        std.hot.box_put<Desk>(id, move desk)
+        return
+    }
+    if mode == "switch" {
+        let times: Vec<u64> = []
+        for _ in 0u64..20 {
+            let desk = std.hot.box_take<Desk>(id)
+            desk.panes[0].editor.commands.push(EDIT)
+            std.hot.box_put<Desk>(id, move desk)
+            let start = ui.WindowHost.now_ns()
+            let _ = round(id,mut papers,jobs,news,io,0)
+            done_frame(host)
+            times.push(ui.WindowHost.now_ns()-start)
+        }
+        samples(mode,mut times)
+        return
+    }
+    if mode == "replace" {
+        let desk = std.hot.box_take<Desk>(id)
+        let start = ui.WindowHost.now_ns()
+        let cmd = session.Command.Replace { search: "needle", value: "new", all: true }
+        let plan = session.plan(papers[0].content(), text.Selection {}, cmd)
+        assert plan.changes.len() == 50_000
+        let update = papers[0].writing[0].apply(.Edit { changes: plan.changes, after: .None, kind: .Other }, 0) ?? { assert false; .None }
+        assert update is .Some(_)
+        std.sys.Stdio.eprintln("replace 50000 plan + session ${ui.WindowHost.now_ns()-start} ns")
+        std.hot.box_put<Desk>(id, move desk)
+        return
+    }
+    let value = if mode == "paste" {
+        let data = Vec.filled<u8>(1_000_000,97)
+        for i in 1u64..=1000 { data[i*1000-2] = 10; data[i*1000-1] = 10 }
+        std.text.from_utf8_lossy(data)
+    } else { "x" }
+    let positions = if mode == "paste" { 1u64 } else { 3u64 }
+    for k in 0..positions {
+        let desk = std.hot.box_take<Desk>(id)
+        let at = papers[0].content().len()*k/2
+        desk.panes[0].select(mut papers[0].writing[0],at,false)
+        let client = desk.panes[0].editor.client
+        std.hot.box_put<Desk>(id, move desk)
+        let _ = round(id,mut papers,jobs,news,io,0)
+        done_frame(host)
+        let times: Vec<u64> = []
+        let own: Vec<u64> = []
+        let mirror: Vec<u64> = []
+        let n = if mode == "paste" { 1u64 } else { 100u64 }
+        let before = papers[0].content().len()
+        for _ in 0..n {
+            let start = ui.WindowHost.now_ns()
+            let c = ui.MacClient.take(client)
+            assert c.paste(value)
+            ui.MacClient.put(client, move c)
+            mirror.push(ui.WindowHost.now_ns()-start)
+            let _ = round(id,mut papers,jobs,news,io,0)
+            own.push(ui.WindowHost.now_ns()-start)
+            done_frame(host)
+            times.push(ui.WindowHost.now_ns()-start)
+        }
+        assert papers[0].content().len() == before + n*value.len()
+        samples("$mode $k mirror",mut mirror)
+        samples("$mode $k submit",mut own)
+        samples("$mode $k finished",mut times)
+    }
+}
+
+priv fn dice(mut state: u64, n: u64) -> u64 {
+    state = state.wrapping_mul(6364136223846793005).wrapping_add(1)
+    (state >> 32) % n
+}
+
+priv fn tape(t: markdown.Tree) -> Vec<markdown.Token> {
+    let tokens: Vec<markdown.Token> = []
+    t.tokens(0,t.len) { item => tokens.push(item) }
+    tokens
+}
+
+priv fn random_loop(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Workers, seed: u64, count: u64)
+    needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper, std.sys.Fs, std.sys.Stdio } {
+    let state = seed
+    let hist: Vec<str> = [""]
+    let step = 0u64
+    let values: [str; 10] = ["a", "猫", "🐈", "é", " one ", "two", " red", " and ", "  ", "hello"]
+    let title = "loop $seed"
+    for i in 0..count {
+        let d = std.hot.box_take<Desk>(id)
+        let client = d.panes[0].editor.client
+        let op = dice(mut state,12)
+        let n = hist[step].len()
+        if op == 0 && step > 0 {
+            step -= 1
+            d.panes[0].editor.commands.push(UNDO)
+        } else if op == 1 && step + 1 < hist.len() {
+            step += 1
+            d.panes[0].editor.commands.push(REDO)
+        } else if op == 2 && n > 0 {
+            let tag = if d.panes[0].editor.live { SOURCE } else { LIVE }
+            d.panes[0].editor.commands.push(tag)
+        } else if op == 3 && n > 0 && n < 80 {
+            papers[0].writing[0].place.selection = text.Selection { anchor: 0, head: n }
+            let c = ui.MacClient.take(client)
+            c.selection = client_range(papers[0].content(),papers[0].writing[0].place.selection)
+            ui.MacClient.put(client, move c)
+            d.panes[0].editor.commands.push(HEADING)
+            let old: view str = hist[step]
+            let spaces = 0u64
+            while spaces < n && old.byte(spaces) == 32 { spaces += 1 }
+            let end = spaces
+            while end < n && old.byte(end) == 35 { end += 1 }
+            if end < n && old.byte(end) != 32 { end = spaces }
+            let prefix = if end == spaces + 1 { "" } else { "# " }
+            if end > spaces && end < n { end += 1 }
+            let result = "${old[0..spaces]}$prefix${old[end..n]}"
+            step += 1
+            hist.truncate(step)
+            hist.push(move result)
+        } else {
+            let old: view str = hist[step]
+            let a = old.floor_char_boundary(dice(mut state,n+1))
+            let b = if n > 110 { n } else { a }
+            let value = values[dice(mut state, values.len())]
+            let next = "${old[0..a]}$value${old[b..n]}"
+            d.panes[0].select(mut papers[0].writing[0],a,false)
+            if b != a { d.panes[0].select(mut papers[0].writing[0],b,true) }
+            let c = ui.MacClient.take(client)
+            assert c.paste(value)
+            ui.MacClient.put(client, move c)
+            if next != hist[step] {
+                step += 1
+                hist.truncate(step)
+                hist.push(move next)
+            }
+        }
+        std.hot.box_put<Desk>(id, move d)
+        let _ = round(id,mut papers,jobs,news,io,0)
+        let actual = source_string(papers[0].content(),0,papers[0].content().len())
+        if actual != hist[step] { std.sys.Stdio.eprintln("$title $i op $op: expected [${hist[step]}] got [$actual]") }
+        assert actual == hist[step]
+        let fresh = markdown.parse(actual,markdown.Options.github())
+        defer fresh.close()
+        assert tape(fresh) == tape(papers[0].syntax())
+        let desk = std.hot.box_take<Desk>(id)
+        let head = papers[0].writing[0].place.selection.head
+        assert actual.is_char_boundary(head)
+        let source: view page.Source = desk.panes[0].editor.source
+        let slot = source.row(head) ?? { assert false; 0 }
+        assert source.rows[slot].y >= 0.0 && source.rows[slot].y < source.height
+        if desk.panes[0].editor.live && !desk.panes[0].editor.preview.found {
+            std.sys.Stdio.eprintln("$title $i op $op: caret $head blocks ${desk.panes[0].page.blocks.len()} index ${desk.panes[0].page.index.count} text [$actual]")
+            assert false
+        }
+        let c = ui.MacClient.take(client)
+        assert ui.mac_slice(c.host,ui.MacRange { at: 0, len: papers[0].content().sum().utf16() }) == actual
+        ui.MacClient.put(client, move c)
+        std.hot.box_put<Desk>(id, move desk)
+        if (i+1)%10000 == 0 { std.sys.Stdio.eprintln("$title ${i+1} passed") }
+    }
+    while step > 0 {
+        let update = papers[0].writing[0].apply(.Undo, count) ?? { assert false; .None }
+        assert update is .Some(_)
+        step -= 1
+    }
+    assert papers[0].content().len() == 0
+    std.sys.Stdio.eprintln("$title $count restored")
+}
+
+priv fn calm(mut p: page.Page, tree: markdown.Tree, content: text.Content) needs { page.Shaper, std.sys.Stdio } {
+    let raw = source_string(content,0,content.len())
+    let count = 0u64
+    let missing = 0u64
+    let most: f32 = 0.0
+    let after: f32 = 0.0
+    let base = page.Picture.new()
+    let shown = page.Picture.new()
+    while !p.settle(tree,content) {}
+    for at in 0..=raw.len() {
+        if !raw.is_char_boundary(at) || (at > 0 && at < raw.len() && raw.byte(at-1) == 13 && raw.byte(at) == 10) { continue }
+        let l = p.focus(tree,content,at)
+        if !l.found || l.y < 0.0 || l.y >= p.height {
+            l.close()
+            p.go(tree,content,at,100.0)
+            while !p.settle(tree,content) {}
+            l = p.focus(tree,content,at)
+        }
+        defer l.close()
+        if !l.found { missing += 1 }
+        p.paint(mut base)
+        p.paint_live(l,true,mut shown)
+        for a in base.words {
+            if l.hidden.contains((a.text,a.line)) { continue }
+            let found = false
+            for b in shown.words {
+                if a.text != b.text || a.line != b.line { continue }
+                found = true
+                let diff = std.f32.abs(a.base-b.base)
+                if a.base < l.base { most = std.num.max(diff,most) }
+                else {
+                    after = std.num.max(diff,after)
+                    if diff > 0.0 { std.sys.Stdio.eprintln("moved below $at: $diff") }
+                }
+                break
+            }
+            assert found
+        }
+        count += 1
+    }
+    std.sys.Stdio.eprintln("positions $count missing $missing above $most below $after")
+}

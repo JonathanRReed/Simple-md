@@ -9,6 +9,7 @@ pub struct RenderJob {
     pub scroll: f64 = 0.0
     pub zoom: f32 = 1.0
     pub dark: bool = false
+    pub caret: Option<u64> = .None
     pub open: bool = false
 }
 
@@ -50,12 +51,18 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
     }
     while !p.settle(tree, doc.text()) {}
     let t3 = std.sys.Clock.now()
+    let live = page.Live {}
+    defer live.close()
     let photos = Photos.new()
     let s = Stage.new()
     for _ in 0..16 {
         while !p.settle(tree, doc.text()) {}
         s.clear()
-        p.paint(mut s.seen)
+        if job.caret is .Some(at) {
+            live.close()
+            live = p.focus(tree, doc.text(), std.num.min(at, doc.text().len()))
+            p.paint_live(live, true, mut s.seen)
+        } else { p.paint(mut s.seen) }
         let back = page.Quad { at: page.Rect { x: 0.0, y: 0.0, w: job.width, h: job.height }, clip: page.Rect { x: 0.0, y: 0.0, w: job.width, h: job.height }, fill: page.solid(p.theme.back, 255), edge: 0, line: 0.0, radii: [0.0, 0.0, 0.0, 0.0] }
         s.quad(back, false)
         s.page(mut photos, scale, 0.0)

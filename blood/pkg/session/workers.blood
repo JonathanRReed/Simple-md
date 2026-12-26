@@ -4,36 +4,116 @@ namespace session
 pub struct Workers {
     jobs: std.sync.Channel<Write>
     done: std.sync.Channel<Receipt>
+    samples: std.sync.Channel<Sample>
     first: std.sync.Channel<store.Journal>
-    records: std.sync.Channel<store.Record>
+    records: std.sync.Channel<Entry>
+    ended: std.sync.Atomic<bool>
     source: std.sync.Atomic<u64>
-    errors: std.sync.Channel<store.Problem>
+    errors: std.sync.Channel<Result<str, store.Problem>>
     written: std.sync.Atomic<u64>
     durable: std.sync.Atomic<u64>
 }
 
 pub fn Workers.new() -> Workers {
-    Workers { jobs: std.sync.Channel.new(1), done: std.sync.Channel.new(1), first: std.sync.Channel.new(1), records: std.sync.Channel.new(0),
-        source: std.sync.Atomic.new(0), errors: std.sync.Channel.new(1),
+    Workers { samples: std.sync.Channel.new(1), jobs: std.sync.Channel.new(1), done: std.sync.Channel.new(1), first: std.sync.Channel.new(1), records: std.sync.Channel.new(0),
+        ended: std.sync.Atomic.new(false), source: std.sync.Atomic.new(0), errors: std.sync.Channel.new(0),
         written: std.sync.Atomic.new(0), durable: std.sync.Atomic.new(0) }
 }
 
 pub fn Workers.close(move w: Workers) needs { store.Disk } fails { store.Problem } {
-    let Workers { first, records, jobs, done, errors, .. } = move w
+    let Workers { first, records, jobs, done, samples, errors, .. } = move w
     std.sync.Channel.close_drain(move jobs) { move item => item.close() }
     std.sync.Channel.release(move done)
+    std.sync.Channel.release(move samples)
     std.sync.Channel.release(move errors)
     let failed: Option<store.Problem> = .None
     std.sync.Channel.close_drain(move first) { move item => item.close() catch { e => failed = .Some(e) } }
-    std.sync.Channel.release(move records)
+    std.sync.Channel.close_drain(move records) { move item => discard(move item) }
     if failed is .Some(e) { fail e }
 }
 
+linear enum Entry { Edit(store.Record), Checkpoint { shot: text.Snapshot, path: str } }
+
+fn discard(move item: Entry) {
+    match move item { .Checkpoint { shot, .. } => shot.close(), .Edit(_) => {} }
+}
+
+fn reject(move back: std.sync.SendError<Entry>) {
+    match move back { .Full { item } => discard(move item), .Closed { item } => discard(move item) }
+}
+
+fn append(mut j: store.Journal, batch: [store.Record], w: Workers) needs { store.Disk } fails { store.Problem } {
+    j.append(batch)?
+    w.written.store(j.revision(), .Release)
+    w.durable.store(j.flush()?, .Release)
+}
+
 pub fn Workers.drain(w: Workers) needs { store.Disk } fails { store.Problem } {
-    let j = w.first.recv() catch { _ => fail .Sequence }
-    store.drain(move j, w.records, w.written, w.durable) catch {
-        e => { let _ = w.errors.try_send(e.clone()); fail e }
+    defer w.ended.store(true, .Release)
+    let j = w.first.recv() catch { std.sync.ChannelClosed => return }
+    defer j.close()?
+    let broken = false
+    loop {
+        let .Ok(first) = try w.records.recv() else { break }
+        match move first {
+            .Edit(r) => {
+                if broken { continue }
+                let batch: Vec<store.Record> = [move r]
+                while batch.len() < 256 {
+                    let .Ok(item) = w.records.try_recv() else { break }
+                    match move item {
+                        .Edit(more) => batch.push(move more)
+                        .Checkpoint { shot, .. } => { shot.close(); fail .Sequence }
+                    }
+                }
+                append(mut j, batch, w) catch { e => {
+                    broken = true
+                    let _ = w.errors.try_send(.Err(e))
+                } }
+            }
+            .Checkpoint { shot, path } => {
+                defer shot.close()
+                j.restart(path, shot) catch { e => {
+                    let _ = w.errors.try_send(.Err(e))
+                    continue
+                } }
+                w.written.store(shot.rev, .Release)
+                w.durable.store(shot.rev, .Release)
+                let _ = w.errors.try_send(.Ok(j.path.clone()))
+                broken = false
+            }
+        }
     }
+    if broken { fail .Io }
+}
+
+fn Session.journal(mut s: Session, w: Workers, now: u64) -> bool {
+    let changed = false
+    while w.errors.try_recv() is .Ok(msg) {
+        changed = true
+        s.restarting = false
+        match msg {
+            .Err(e) => {
+                s.log_error = .Some(e)
+                s.retry_at = now + s.delay
+                s.delay = std.num.min(30_000, s.delay * 2)
+            }
+            .Ok(path) => {
+                s.log = path
+                s.log_error = .None
+                s.retry_at = 0
+                s.delay = 100
+            }
+        }
+    }
+    if s.log_error is .Some(_) && !s.restarting && now >= s.retry_at {
+        match s.records.try_send(.Checkpoint { shot: s.doc.snapshot(), path: s.path.clone() }) {
+            .Ok(_) => s.restarting = true
+            .Err(back) => { reject(move back); s.retry_at = now + s.delay }
+        }
+        changed = true
+    }
+    changed
 }
 
 pub fn Workers.written(w: Workers) -> u64 { w.written.load(.Acquire) }
@@ -41,3 +121,7 @@ pub fn Workers.durable(w: Workers) -> u64 { w.durable.load(.Acquire) }
 
 /// Read the counters on the UI thread. A queued record alone has no crash guarantee.
 pub fn Session.pending(s: Session, w: Workers) -> u64 { s.rev().saturating_sub(w.written()) }
+
+pub fn Workers.available(w: Workers) -> bool { w.source.load(.Acquire) == 0 }
+
+pub fn Workers.stopped(w: Workers) -> bool { w.ended.load(.Acquire) }

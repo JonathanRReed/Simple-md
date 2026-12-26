@@ -9,6 +9,7 @@ pub struct EditorCAbi { priv tag: u8 }
 pub extern service MacTextHost {
     @c_symbol("blood_ui_editor_request")
     fn callback() -> std.ffi.CFn<ui.EditorCAbi>
+    fn activate(host: u64, box_id: u64) -> u64 = "blood_ui_editor_activate"
     fn attach(host: u64, box_id: u64, bytes: [u8], callback: std.ffi.CFn<ui.EditorCAbi>) -> u64 = "blood_ui_editor_attach"
     fn splice(host: u64, at: u64, count: u64, bytes: [u8]) -> u64 = "blood_ui_editor_splice"
     fn read(host: u64, at: u64, count: u64, mut out: [u8]) -> u64 = "blood_ui_editor_read"

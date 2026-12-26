@@ -358,3 +358,22 @@ test "the example in the README" {
     shot.close()
     d.close()
 }
+
+test "file BOM is an undoable edit even on empty text" {
+    for value in ["", "note"] {
+        let d = open_text(value)?
+        defer d.close()
+        let original = d.snapshot()
+        defer original.close()
+        let delta = d.edit([], [], Context { bom: .Some(true) })?
+        assert delta.bom == .Some(true) && !original.text().file().bom
+        assert d.text().file().bom && says(d, value)
+        assert some(d.undo()).delta.bom == .Some(false) && !d.text().file().bom
+        assert some(d.redo()).delta.bom == .Some(true) && d.text().file().bom
+        let change = Change { from: 0, to: 0, text: "x" }
+        let _ = d.edit([change], [], Context { bom: .Some(false) })?
+        assert !d.text().file().bom
+        let _ = d.undo()
+        assert d.text().file().bom && says(d, value)
+    }
+}

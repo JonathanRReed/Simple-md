@@ -104,3 +104,12 @@ uint64_t blood_ui_editor_line(uint64_t host, uint64_t at) {
     [s getLineStart:NULL end:&end contentsEnd:&contents forRange:NSMakeRange(at, 0)];
     return end > contents ? end : NSNotFound;
 }
+
+// Preserve the UTF-16 mirror across a Read interval. The main thread owns
+// both the callback box and the corresponding buffer until detach.
+uint64_t blood_ui_editor_activate(uint64_t host, uint64_t box) {
+    UiMetalView *v = (UiMetalView *)blood_ui_editor_view(host);
+    if (!NSThread.isMainThread || !v.buffer || !v.editorRequest || (box && v.editorBox)) return 0;
+    v.editorBox = box;
+    return 1;
+}

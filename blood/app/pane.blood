@@ -2,7 +2,17 @@
 /// are kept apart (`Paper`), because this part has to be at hand while AppKit drags the window's edge.
 namespace app
 
-pub linear struct Paper { pub id: u64, pub doc: text.Document, pub tree: markdown.Tree }
+pub linear struct Paper { pub id: u64, pub doc: text.Document, pub tree: markdown.Tree, writing: Vec<session.Session> = Vec.new_linear<session.Session>() }
+
+fn Paper.content(p: Paper) -> view text.Content from { p } {
+    if p.writing.len() > 0 { return p.writing[0].text() }
+    p.doc.text()
+}
+
+fn Paper.syntax(p: Paper) -> view markdown.Tree from { p } {
+    if p.writing.len() > 0 { return p.writing[0].tree() }
+    p.tree
+}
 
 pub struct Pane {
     pub id: u64
@@ -47,6 +57,7 @@ pub struct Pane {
     pub dirty: bool
     voices: Vec<u64> = []
     pub closing: bool
+    editor: Editor = Editor {}
 }
 
 pub struct Finder {
@@ -104,7 +115,10 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     p.buttons.clear()
     p.stage.clear()
     p.stage.quad(plain(all, all, page.solid(p.theme.back, 255), 0, 0.0), false)
-    if p.ready {
+    if p.editor.client != 0 && p.editor.live && p.editor.marked.at == ui.MAC_NONE {
+        p.page.paint_live(p.editor.preview, p.editor.visible && p.editor.last.head == p.editor.last.anchor, mut p.stage.seen)
+        p.stage.page(mut p.photos, p.scale, down)
+    } else if p.editor.client != 0 { p.draw_source(all) } else if p.ready {
         p.page.paint(mut p.stage.seen)
         p.stage.page(mut p.photos, p.scale, down)
         p.stage.quad(plain(box(0.0, 0.0, p.w, down), all, page.solid(p.theme.back, 255), 0, 0.0), true)
@@ -120,6 +134,11 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         let w = p.stage.say(chip, 21.0, y + 16.0, 12.0, 400, muted, box(0.0, 0.0, p.w - 24.0, p.h), true)
         p.stage.quads.truncate(base)
         p.stage.quad(plain(box(12.0, y, std.num.min(w + 18.0, p.w - 24.0), 24.0), all, page.solid(p.theme.code_back, 255), page.solid(p.theme.rule, 255), 6.0), true)
+    }
+    if p.editor.status != "" {
+        let bar = box(0.0, p.h - 24.0, p.w, 24.0)
+        p.stage.quad(plain(bar, all, page.solid(p.theme.back, 255), 0, 0.0), true)
+        let _ = p.stage.say(p.editor.status, 16.0, p.h - 8.0, 12.0, 400, muted, bar, true)
     }
     let _ = p.stage.show(p.host, flags)
     p.stage.tidy()

@@ -160,6 +160,7 @@ priv fn add_step(mut d: Document, before: [Selection], context: Context, old_sta
     let selections = d.history.selections.end
     for s in before { push_item(mut d.history.selections, s) }
     let step = Step {
+        toggles_bom: context.bom is .Some(_)
         turns
         turn_count: d.cuts.len().to_u32()
         selections
@@ -253,6 +254,10 @@ priv fn replay(mut d: Document, step: Step, forward: bool) -> Delta {
     d.history.open = false
     d.rev += 1
     let delta = Delta { source: d.source, rev: d.rev }
+    if step.toggles_bom {
+        d.now.file.bom = !d.now.file.bom
+        delta.bom = .Some(d.now.file.bom)
+    }
     d.cuts.clear()
     d.fresh.clear()
     d.gone.clear()

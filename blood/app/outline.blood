@@ -16,7 +16,7 @@ fn Pane.column(p: Pane) -> f32 {
 }
 
 fn Outline.load(mut o: Outline, paper: Paper) {
-    o.headings = paper.tree.headings_in(paper.doc.text().bytes(0, paper.tree.len))
+    o.headings = paper.syntax().headings_in(paper.content().bytes(0, paper.syntax().len))
     o.filter()
 }
 
@@ -53,7 +53,7 @@ fn Pane.outline_click(mut p: Pane, papers: Vec<Paper>, y: f32) needs { page.Shap
     let i = paper_of(papers, p.id) ?? { return }
     let at = p.outline.headings[p.outline.rows[row]].from
     p.glide = .None
-    p.page.go(papers[i].tree, papers[i].doc.text(), at, 8.0)
+    p.page.go(papers[i].syntax(), papers[i].content(), at, 8.0)
 }
 
 fn Outline.follow(mut o: Outline, at: u64, count: u64) {

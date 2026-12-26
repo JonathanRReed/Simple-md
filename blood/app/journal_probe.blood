@@ -3,10 +3,11 @@ namespace app
 /// No window or user settings. The supervisor owns this private directory.
 /// Each dot acknowledges one completed journal write, before the flush.
 fn journal_probe(dir: str, read: bool) -> u8
-    needs { store.Disk, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+    needs { store.Disk, store.Native, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
     fails { store.Problem, text.Refused, std.sys.IoError } {
     store.Disk.secure(dir)?
     let logs = store.drafts("$dir/log")?
+    if read && logs.is_empty() { logs = store.drafts("$dir/.drafts")? }
     if read {
         if logs.len() != 1 { return 3 }
         let draft = store.recover(logs[0])?
@@ -20,8 +21,11 @@ fn journal_probe(dir: str, read: bool) -> u8
     defer w.close()?
     let s = session.open("$dir/log", .None, false, w)?
     defer s.close()
+    let fail_at = std.num.parse_u64(std.sys.Env.var("SIMPLEMD_BLOOD_FAIL_WRITE") ?? "0") ?? 0
+    let calls = std.sync.Shared.new_mutex(0u64)
+    defer std.sync.Shared.release_mutex(move calls)
     scope {
-        let log = fork { w.drain()? }
+        let log = fork { provide { Interrupted(calls, fail_at) } { w.drain()? } }
         let save = fork { w.save_files() }
         defer { assert std.tasks.Task.join(move log) is .Ok(_) }
         defer std.tasks.Task.join_ok(move save)
@@ -30,13 +34,75 @@ fn journal_probe(dir: str, read: bool) -> u8
             let _ = s.insert(if i % 2 == 0 { "a" } else { "猫" }, .Typing, i)?
             if i == 5 { assert s.save(w, i, "$dir/test.md") }
             if i == 14 {
-                assert s.receive(w, true) && s.failure is .None
+                let _ = s.receive(w, true)
+                assert s.failure is .None
                 assert s.save(w, i, "")
             }
             let start = std.perf.now_ns()
-            while w.written() < s.rev() { if std.perf.now_ns() - start > 2_000_000_000 { return 5 } }
+            let clock = 0u64
+            while w.written() < s.rev() {
+                let _ = s.poll(w, clock, false)
+                if s.log_error is .Some(_) && s.retry_at > clock {
+                    if s.retry_at - clock != (if clock == 0 { 100 } else { 200 }) { return 6 }
+                    clock = s.retry_at
+                }
+                if std.perf.now_ns() - start > 2_000_000_000 { return 5 }
+            }
+            if fail_at == i + 1 && clock != 300 { return 7 }
             std.sys.Stdio.write_out(".")?
         }
     }
     0
+}
+
+/// Only the proof journal uses this disk. Fail an append and the first
+/// checkpoint write. Both saves and every successful write use the real disk.
+priv layer Interrupted(calls: std.sync.Shared<std.sync.Mutex<u64>>, at: u64): store.Disk needs { store.Native } {
+    fn track(file: store.File) -> i32 fails { store.Problem } {
+        provide { store.Mac } { store.Disk.track(file)? }
+    }
+    fn locate(fd: i32) -> str fails { store.Problem } {
+        provide { store.Mac } { store.Disk.locate(fd)? }
+    }
+    fn secure(dir: str) fails { store.Problem } {
+        provide { store.Mac } { store.Disk.secure(dir)? }
+    }
+    fn verify_name(fd: i32, path: str) fails { store.Problem } {
+        provide { store.Mac } { store.Disk.verify_name(fd, path)? }
+    }
+    fn claim(path: str) -> i32 fails { store.Problem } {
+        provide { store.Mac } { store.Disk.claim(path)? }
+    }
+    fn nonce() -> u64 {
+        provide { store.Mac } { store.Disk.nonce() }
+    }
+    fn create(path: str) -> i32 fails { store.Problem } {
+        provide { store.Mac } { store.Disk.create(path)? }
+    }
+    fn write(fd: i32, data: [u8]) fails { store.Problem } {
+        let n = std.sync.Shared.with_mutex(calls) { mut count => count += 1; count }
+        if at != 0 && (n == at || n == at + 1) { fail store.Problem.Full }
+        provide { store.Mac } { store.Disk.write(fd, data)? }
+    }
+    fn metadata(fd: i32, file: store.File) -> store.Notice fails { store.Problem } {
+        provide { store.Mac } { store.Disk.metadata(fd, file)? }
+    }
+    fn flush(fd: i32) fails { store.Problem } {
+        provide { store.Mac } { store.Disk.flush(fd)? }
+    }
+    fn close(fd: i32) fails { store.Problem } {
+        provide { store.Mac } { store.Disk.close(fd)? }
+    }
+    fn publish(a: str, b: str, operation: store.Publish) fails { store.Problem } {
+        provide { store.Mac } { store.Disk.publish(a, b, operation)? }
+    }
+    fn remove(path: str) fails { store.Problem } {
+        provide { store.Mac } { store.Disk.remove(path)? }
+    }
+    fn sync(dir: str) fails { store.Problem } {
+        provide { store.Mac } { store.Disk.sync(dir)? }
+    }
+    fn read(path: str, follow: bool, limit: u64) -> store.File fails { store.Problem } {
+        provide { store.Mac } { store.Disk.read(path, follow, limit)? }
+    }
 }

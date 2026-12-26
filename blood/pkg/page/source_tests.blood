@@ -1,0 +1,106 @@
+namespace page
+
+test "Source wraps, hits every visible ASCII stop and reveals a distant caret" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "# First\r\n\r\nThis is a long wrapped paragraph that goes behind the edge of the view.\nLast\n"
+        let doc = text.Document.open(std.bytes.of_str(raw), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw, markdown.Options.github())
+        defer tree.close()
+        let s = Source.new()
+        defer s.clear()
+        let theme = Theme.make(false, 1.0)
+        for i in 0..=raw.len() {
+            if i > 0 && i < raw.len() && raw.byte(i-1) == 13 && raw.byte(i) == 10 { continue }
+            s.layout(tree, doc.text(), theme, 190.0, 110.0, i, true)
+            let row = s.row(i) ?? { assert false; return }
+            let r = s.rows[row]
+            assert r.y >= 0.0 && r.y + s.pitch <= 110.0
+            assert r.hit(r.caret(i)) == i
+        }
+    }
+}
+
+test "Live Preview keeps all other painted lines fixed at each caret stop" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "# Notes\n\nSome **bold** and [the link](https://example.com).\n\n- One\n- [x] Two\n\n|a|b|\n|-|-|\n|1|2|\n\n```swift\nlet a = 2\n```\n\nInline $$x^2$$ plus `code`.\n"
+        let doc = text.Document.open(std.bytes.of_str(raw), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        defer p.forget_all()
+        while !p.settle(tree, doc.text()) {}
+        let old = Picture.new()
+        let now = Picture.new()
+        p.paint(mut old)
+        for at in 0..=raw.len() {
+            let live = p.focus(tree, doc.text(), at)
+            defer live.close()
+            p.paint_live(live, true, mut now)
+            for a in old.words {
+                if live.hidden.contains((a.text, a.line)) { continue }
+                let found = false
+                for b in now.words {
+                    if a.text == b.text && a.line == b.line && a.x == b.x && a.base == b.base { found = true; break }
+                }
+                assert found
+            }
+        }
+        for pair in [("bold", "**bold**"), ("the link", "[the link](https://example.com)"), ("x^2", "$$x^2$$")] {
+            let live = p.focus(tree, doc.text(), raw.find(pair.0)? + 1)
+            defer live.close()
+            assert live.id != 0 && std.text.from_utf8_lossy(live.shown.text.view_of()).contains(pair.1)
+        }
+    }
+}
+
+test "Source edits update the reader index without shaping a hidden reader" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "First\n\nLast"
+        let d = text.Document.open(std.bytes.of_str(raw), text.Options {})?
+        defer d.close()
+        let t = markdown.parse(raw,markdown.Options.github())
+        defer t.close()
+        let p = new_page(t,d.text())
+        defer p.forget_all()
+        while !p.settle(t,d.text()) {}
+        let made = p.made
+        let delta = d.replace(0,0,"# Title\n\n")?
+        let (next,changes) = t.edited(d.text(),delta)
+        defer next.close()
+        p.edited_in_source(next,d.text(),delta,changes)
+        assert p.made == made && p.blocks.is_empty()
+        p.go(next,d.text(),0,8.0)
+        while !p.settle(next,d.text()) {}
+        let fresh = new_page(next,d.text())
+        defer fresh.forget_all()
+        while !fresh.settle(next,d.text()) {}
+        assert p.blocks.len() == fresh.blocks.len()
+        for i in 0..p.blocks.len() { assert portrait(p.blocks[i]) == portrait(fresh.blocks[i]) }
+    }
+}
+
+test "Live Preview keeps a caret in indentation before a heading" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "  # Title"
+        let doc = text.Document.open(std.bytes.of_str(raw), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let live = p.focus(tree,doc.text(),1)
+        defer live.close()
+        assert live.found && live.caret > 0.0
+    }
+}

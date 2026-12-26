@@ -19,7 +19,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
     let x = page.Page.open(move read, p.theme.clone(), folder_of(p.path), p.column(), p.room(), p.scale)
     x.picked = picked
     x.room.charts = std.mem.take(mut p.page.room.charts)
-    if place is .Some(at) { x.go(paper.tree, paper.doc.text(), at.0, at.1) }
+    if place is .Some(at) { x.go(paper.syntax(), paper.content(), at.0, at.1) }
     if p.outline.open { p.outline.load(paper) }
     p.page = x
     p.ready = true
@@ -30,7 +30,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
 /// Another size or theme of the window.
 pub fn Pane.fit(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
     let (w, h, theme) = (p.column(), p.room(), p.theme.clone())
-    if paper_of(papers, p.id) is .Some(i) { if p.ready { p.page.change(papers[i].tree, papers[i].doc.text(), move theme, w, h) } }
+    if paper_of(papers, p.id) is .Some(i) { if p.ready { p.page.change(papers[i].syntax(), papers[i].content(), move theme, w, h) } }
     p.dirty = true
 }
 
@@ -45,20 +45,20 @@ pub fn Pane.work(mut p: Pane, paper: Paper, now: u64) -> bool needs { page.Shape
     let down = p.mouse.1
     if p.ready {
         if p.find.open && !p.find.search.done && !p.part {
-            p.page.search_on(paper.tree, paper.doc.text(), mut p.find.search, 200_000)
+            p.page.search_on(paper.syntax(), paper.content(), mut p.find.search, 200_000)
             if p.find.fresh && !p.page.matches.is_empty() && (p.find.search.done || p.page.matches[p.page.matches.len() - 1].from >= p.page.reading().0) {
                 p.find.fresh = false
-                p.page.show_match(paper.tree, paper.doc.text(), p.page.match_near())
+                p.page.show_match(paper.syntax(), paper.content(), p.page.match_near())
             }
             p.dirty = true
             more = true
         }
         if p.anchor != "" && !p.part {
             let name = std.mem.take(mut p.anchor)
-            if anchor_in(paper, name) is .Some(at) { p.page.go(paper.tree, paper.doc.text(), at, 12.0) }
+            if anchor_in(paper, name) is .Some(at) { p.page.go(paper.syntax(), paper.content(), at, 12.0) }
             p.dirty = true
         }
-        if !p.dirty && p.glide is .None && p.page.prepare(paper.tree, paper.doc.text(), true) { more = true }
+        if !p.dirty && p.glide is .None && p.page.prepare(paper.syntax(), paper.content(), true) { more = true }
     }
     let _ = down
     more
@@ -66,9 +66,9 @@ pub fn Pane.work(mut p: Pane, paper: Paper, now: u64) -> bool needs { page.Shape
 
 /// Where the text under a `#name` starts.
 priv fn anchor_in(paper: Paper, name: str) -> Option<u64> {
-    let source = paper.doc.text().bytes(0, paper.doc.text().len())
+    let source = paper.content().bytes(0, paper.content().len())
     let want = name.lower()
-    for h in paper.tree.headings_in(source) { if h.anchor == want { return .Some(h.from) } }
+    for h in paper.syntax().headings_in(source) { if h.anchor == want { return .Some(h.from) } }
     for form in ["id=\"$name\"", "name=\"$name\""] {
         let i = std.bytes.find(source, 0, source.len(), std.bytes.of_str(form))
         if i < source.len() { return .Some(i) }
@@ -79,7 +79,8 @@ priv fn anchor_in(paper: Paper, name: str) -> Option<u64> {
 /// Moves what moves by itself and makes the page complete for drawing.
 pub fn Pane.frame(mut p: Pane, papers: Vec<Paper>, at: Option<u64>, now: u64) -> bool needs { page.Shaper } {
     let i = at ?? { return false }
-    let text = papers[i].doc.text()
+    if p.editor.client != 0 { return true }
+    let text = papers[i].content()
     let down = p.down()
     let pulls = p.pulls()
     if p.ready {
@@ -93,7 +94,7 @@ pub fn Pane.frame(mut p: Pane, papers: Vec<Paper>, at: Option<u64>, now: u64) ->
             let y = p.mouse.1 - down
             p.page.scroll_by(if y < 0.0 { y * 0.25 } else { (y - p.page.height) * 0.25 })
         }
-        while !p.page.settle(papers[i].tree, text) {}
+        while !p.page.settle(papers[i].syntax(), text) {}
         if pulls { if p.drag is .Text { first, grain, .. } { p.page.pick_to(first, p.mouse.0, std.num.clamp(p.mouse.1 - down, 1.0, p.page.height - 1.0), grain) } }
     }
     true
@@ -112,6 +113,10 @@ fn Pane.glide_by(mut p: Pane, by: f32) needs { ui.WindowHost } {
 
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
+    if d.panes[k].editor.client != 0 && ev.kind >= 3 && ev.kind <= 8 {
+        d.panes[k].editor.input.push(ev)
+        return
+    }
     let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
     match ev.kind {
         2 => {
@@ -243,6 +248,13 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
 }
 
 fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, shift: bool, clicks: u32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    if clicks == 2 && p.ready && !p.part && o.guard != "" && y >= p.down() {
+        if p.page.piece_at(x, y - p.down(), .Block) is .Some(r) {
+            p.editor.at = .Some(r.0)
+            p.editor.commands.push(SOURCE)
+            return
+        }
+    }
     p.outline.focus = false
     if p.outline.open && x >= p.column() && y >= p.down() { return p.outline_click(papers, y - p.down()) }
     let act: Option<Act> = .None
@@ -299,18 +311,18 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
 
 fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed) needs { Mac, ui.WindowHost, page.Shaper } {
     let i = paper_of(papers, p.id) ?? { return }
-    let now = papers[i].doc.text()
+    let now = papers[i].content()
     let copy = ""
     if p.ready {
         match what {
             .Copy { at } => {
-                copy = p.page.code_at(papers[i].tree, now, at)
+                copy = p.page.code_at(papers[i].syntax(), now, at)
                 p.page.copied(.Some(at))
                 p.copied_until = ui.WindowHost.now_ns() + SECOND * 3 / 2
             }
             .Wrap { at } => p.page.wrap(at)
-            .Fold { at } => p.page.fold(papers[i].tree, now, at)
-            .Back { at } => p.page.go(papers[i].tree, now, at, 60.0)
+            .Fold { at } => p.page.fold(papers[i].syntax(), now, at)
+            .Back { at } => p.page.go(papers[i].syntax(), now, at, 60.0)
         }
     }
     if copy != "" { p.put_away(mut o, copy) }
@@ -355,7 +367,7 @@ fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u
         let at = place ?? { return p.tell("There is no $url in this document") }
         if here is .Some(s) { p.back.push(s) }
         p.ahead.clear()
-        if p.ready { p.page.go(papers[i].tree, papers[i].doc.text(), at, 12.0) }
+        if p.ready { p.page.go(papers[i].syntax(), papers[i].content(), at, 12.0) }
         p.dirty = true
         return
     }
@@ -378,10 +390,11 @@ fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u
 /// Another file in the same window.
 fn Pane.go_to(mut p: Pane, mut o: Office, papers: Vec<Paper>, path: str, place: Option<(u64, f32)>, jobs: std.sync.Channel<Job>) needs { Mac, page.Shaper } {
     if p.path == path {
-        if place is .Some(at) { if paper_of(papers, p.id) is .Some(i) { if p.ready { p.page.go(papers[i].tree, papers[i].doc.text(), at.0, at.1) } } }
+        if place is .Some(at) { if paper_of(papers, p.id) is .Some(i) { if p.ready { p.page.go(papers[i].syntax(), papers[i].content(), at.0, at.1) } } }
         p.dirty = true
         return
     }
+    if p.editor.active { return }
     if p.ready {
         o.settings.left(p.path, p.page.reading())
         p.page.forget_all()
@@ -498,7 +511,7 @@ fn Pane.step(mut p: Pane, papers: Vec<Paper>, next: bool) needs { page.Shaper } 
     if p.ready {
         let n = p.page.matches.len()
         if n == 0 { return }
-        p.page.show_match(papers[i].tree, papers[i].doc.text(), if next { (p.page.match_now + 1) % n } else { (p.page.match_now + n - 1) % n })
+        p.page.show_match(papers[i].syntax(), papers[i].content(), if next { (p.page.match_now + 1) % n } else { (p.page.match_now + n - 1) % n })
     }
     p.dirty = true
 }
@@ -513,7 +526,10 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         }
         OPEN => return Mac.open_panel()
         NEW_WINDOW => {
-            let _ = d.open_window(0)
+            let id = d.open_window(0)
+            if d.office.guard != "" {
+                if d.pane_of(id, 0) is .Some(i) { d.panes[i].editor.commands.push(SOURCE) }
+            }
             return
         }
         NEW_TAB => {
@@ -538,15 +554,20 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
 }
 
 fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    if o.guard != "" && (tag == SOURCE || tag == EDIT || tag == LIVE || (p.editor.active && tag >= EDIT) || (p.editor.client != 0 && (tag == ALL || tag == PASTE || tag == COPY || tag == COPY_SOURCE))) {
+        p.editor.commands.push(tag)
+        return
+    }
+    if p.editor.active && (tag == BACK || tag == FORWARD) { return }
     if tag == BACK || tag == FORWARD { return p.travel(mut o, papers, tag == BACK, jobs) }
     if tag == NEXT || tag == PREVIOUS { return p.step(papers, tag == NEXT) }
     let i = paper_of(papers, p.id) ?? { return }
-    let now = papers[i].doc.text()
+    let now = papers[i].content()
     if !p.ready { return }
     p.dirty = true
     let copy = ""
     match tag {
-        COPY | COPY_SOURCE => { if p.find.focus { copy = p.find.query.clone() } else if p.page.chosen() is .Some(r) { copy = if tag == COPY { p.page.plain(papers[i].tree, now, r.0, r.1) } else { p.page.source(papers[i].tree, now, r.0, r.1) } } }
+        COPY | COPY_SOURCE => { if p.find.focus { copy = p.find.query.clone() } else if p.page.chosen() is .Some(r) { copy = if tag == COPY { p.page.plain(papers[i].syntax(), now, r.0, r.1) } else { p.page.source(papers[i].syntax(), now, r.0, r.1) } } }
         COPY_LINK => copy = o.asked.1.clone()
         ALL => { if !p.part { p.page.pick_all() } }
         PASTE => {
@@ -560,7 +581,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         OUTLINE => p.toggle_outline(papers)
         FIND | FIND_SELECTED => {
             p.outline.focus = false
-            if p.page.chosen() is .Some(r) { if r.1 - r.0 < 200 && (tag == FIND_SELECTED || p.find.query == "") { p.find.query = first_line(p.page.plain(papers[i].tree, now, r.0, r.1)) } }
+            if p.page.chosen() is .Some(r) { if r.1 - r.0 < 200 && (tag == FIND_SELECTED || p.find.query == "") { p.find.query = first_line(p.page.plain(papers[i].syntax(), now, r.0, r.1)) } }
             if !p.find.open {
                 // The text stays where it is; the bar comes over it.
                 p.page.height -= FIND_BAR

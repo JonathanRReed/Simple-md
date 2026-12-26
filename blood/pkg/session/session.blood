@@ -15,7 +15,13 @@ pub struct Update {
 pub linear struct Session {
     priv doc: text.Document
     priv tree: markdown.Tree
-    priv records: std.sync.Sink<store.Record>
+    priv records: std.sync.Sink<Entry>
+    pub path: str
+    pub retry_at: u64 = 0
+    priv delay: u64 = 100
+    priv restarting: bool = false
+    priv requests: Vec<str> = []
+    pub checking: bool = false
     pub log: str
     pub place: Place = Place {}
     pub log_error: Option<store.Problem> = .None
@@ -60,18 +66,27 @@ pub fn open(dir: str, move base: Option<store.File>, reading: bool, io: Workers)
 /// copy. A new exclusive save cannot overwrite an intervening disk version.
 pub fn resume(dir: str, move draft: store.Draft, io: Workers) -> Session
     needs { store.Disk } fails { store.Problem } {
-    let doc = draft.take_document()?
+    let path = draft.path.clone()
+    let incoming: Option<store.File> = if draft.disk is .Ok(file) { .Some(file.clone()) } else { .None }
+    let (doc, j) = draft.restart(dir)?
     doc.mark_saved(std.u64.MAX)
-    start(dir, move doc, .None, false, io)?
+    let s = connect(move doc, .None, false, io, move j, path)?
+    s.incoming = move incoming
+    move s
 }
 
 priv fn start(dir: str, move doc: text.Document, move base: Option<store.File>, reading: bool, io: Workers) -> Session
     needs { store.Disk } fails { store.Problem } {
-    errdefer doc.close()
     let path = if base is .Some(f) { f.path.clone() } else { "" }
     let shot = doc.snapshot()
     defer shot.close()
-    let j = store.begin(dir, path, shot)?
+    let j = store.begin(dir, path, shot) catch { e => { doc.close(); fail e } }
+    connect(move doc, move base, reading, io, move j, path)?
+}
+
+priv fn connect(move doc: text.Document, move base: Option<store.File>, reading: bool, io: Workers,
+    move j: store.Journal, path: str) -> Session needs { store.Disk } fails { store.Problem } {
+    errdefer doc.close()
     let log = j.path.clone()
     match io.first.try_send(move j) {
         .Ok(_) => {}
@@ -88,7 +103,7 @@ priv fn start(dir: str, move doc: text.Document, move base: Option<store.File>, 
         let skip: u64 = if doc.text().file().bom { 3 } else { 0 }
         markdown.parse(f.bytes.view_of()[skip..f.bytes.len()], markdown.Options.github())
     } else { markdown.parse(doc.text().bytes(0, doc.text().len()), markdown.Options.github()) }
-    Session { doc: move doc, tree: move tree, base: move base, log, records: io.records.sink(), allowed: !reading }
+    Session { doc: move doc, tree: move tree, base: move base, log, path: path.clone(), records: io.records.sink(), allowed: !reading }
 }
 
 pub enum Action {
@@ -103,9 +118,12 @@ priv fn marks(p: Place) -> Vec<text.Selection> {
 }
 
 priv fn record(mut s: Session, delta: text.Delta) {
-    if s.log_error is .Some(_) { return }
+    if s.log_error is .Some(_) && !s.restarting { return }
     let item = store.record(s.doc, delta) catch { e => { s.log_error = .Some(e); return } }
-    if s.records.try_send(move item) is .Err(_) { s.log_error = .Some(.Io) }
+    match s.records.try_send(.Edit(move item)) {
+        .Ok(_) => {}
+        .Err(back) => { reject(move back); s.log_error = .Some(.Io) }
+    }
 }
 
 priv fn units(value: str) -> u64 {
@@ -129,10 +147,14 @@ priv fn stop(c: text.Content, at: u64) -> u64 {
 
 /// All commands, input, incoming edits and history pass here before the page sees the new tree.
 pub fn Session.apply(mut s: Session, move action: Action, now: u64) -> Option<Update> fails { text.Refused } {
+    apply_file(mut s, move action, now, .None)?
+}
+
+fn apply_file(mut s: Session, move action: Action, now: u64, bom: Option<bool>) -> Option<Update> fails { text.Refused } {
     let cost = 0u64
     let delta = match move action {
         .Edit { changes, kind, after } => {
-            if changes.len() == 1 {
+            if bom is .None && changes.len() == 1 {
                 let c: view text.Change = changes[0]
                 if c.to <= s.text().len() && c.from < c.to && c.to - c.from == c.text.len() &&
                     std.bytes.eq(s.text().bytes(c.from, c.to), c.text) { return .None }
@@ -144,7 +166,7 @@ pub fn Session.apply(mut s: Session, move action: Action, now: u64) -> Option<Up
                 }
             }
             let before = marks(s.place)
-            let d = s.doc.edit(changes, before, text.Context { kind, at_ms: now })?
+            let d = s.doc.edit(changes, before, text.Context { kind, at_ms: now, bom })?
             if d.is_empty() { return .None }
             s.place.top = d.map(s.place.top, .Before)
             let next = after ?? s.place.selection.map(d, .After)
@@ -189,3 +211,5 @@ pub fn Session.insert(mut s: Session, value: str, kind: text.Kind, now: u64) -> 
     let after = text.Selection.caret(from + data.len())
     s.apply(.Edit { changes: [text.Change { from, to, text: move data }], kind, after: .Some(after) }, now)?
 }
+
+pub fn Session.snapshot(mut s: Session) -> text.Snapshot { s.doc.snapshot() }
