@@ -12,9 +12,28 @@ uptime
 ./bloodw build menus.main --dev -o "$d/build/menus" &
 pid=$!
 status=0
-BLOOD_JOBS=1 BLOOD_TEST_COHORT=1 ./bloodw test pkg/ui/ "$d/menus/menus_tests.blood" > "$d/build/tests.log" 2>&1 || status=$?
+# Compile the affected and native tests first. Split the rest by file
+# to avoid building a single native executable for the entire toolkit.
+export BLOOD_JOBS=2 BLOOD_TEST_VM=1
+log="$d/build/tests.log"
+: > "$log"
+tests() {
+    uptime >> "$log"
+    ./bloodw test "$@" >> "$log" 2>&1 || status=$?
+}
+tests pkg/ui/app/runner_internal_tests.blood pkg/ui/mac_smoke_tests.blood \
+    pkg/ui/{authority,doc,handoff,render_plan,tokens} "$d/menus/menus_tests.blood"
 wait "$pid" || status=$?
-tail -12 "$d/build/tests.log"
+files=()
+while read -r file; do
+    files+=("$file")
+    if (( ${#files[@]} == 24 )); then
+        tests "${files[@]}"
+        files=()
+    fi
+done < <(find pkg/ui -name '*_tests.blood' | grep -Ev '/(authority|doc|handoff|render_plan|tokens)/|/(runner_internal|mac_smoke)_tests.blood$' | sort)
+if (( ${#files[@]} )); then tests "${files[@]}"; fi
+tail -12 "$log"
 (cd "$d/build" && mkdir -p pictures build && ./menus --headless-render build/offscreen.png)
 cmp "$d/build/pictures/window.png" spikes/menus/pictures/window.png
 uptime
