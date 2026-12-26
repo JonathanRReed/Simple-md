@@ -24,6 +24,6 @@ A second SimpleMD, written in Blood, native, for macOS on Apple Silicon first. T
 - Plain names, short functions, tests beside the code as `NAME_tests.blood`.
 - Report numbers with the command, file, machine load and number of runs. Say plainly what failed or was not tried.
 - Disk is tight. `bloodw` drops old build stores before every command. In scripts build in ONE fixed folder, not a new temporary one each time: each costs 156 MB. Never `blood cache prune`: it also deletes packages in use (`bloodw pkg fetch` brings them back).
-- Run every proof that opens a window (`window`, `editor`, `actions`, `picker`, `writer.py`, `open_policy.py`, `start`) through `tools/when-idle CMD`. macOS can bring the test window to the front and take the keyboard from someone working. `Drive stopped: active 1` means exactly that, not a fault in the app.
+- Run every proof that opens a window (`window`, `editor`, `actions`, `picker`, `writer.py`, `open_policy.py`, `start`) through `tools/when-free CMD`, one proof per call. Started while T3 Code is in front, the test app comes forward and takes the keyboard. `Drive stopped: active 1` means exactly that, not a fault in the app.
 - No disk images, no `hdiutil` or `diskutil`, no forced eject. On 2026-12-26 a FAT image hung macOS's disk service until a restart. Ask the lead first.
 - A Blood bug or gap goes in `BLOOD-PROBLEMS.md` with the smallest example.

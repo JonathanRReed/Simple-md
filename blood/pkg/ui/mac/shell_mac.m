@@ -226,8 +226,8 @@ static dispatch_group_t preparing;
 static unsigned document_count;
 static uint64_t capture_host;
 
-// A quiet app has no Dock icon and rarely becomes active on its own. A
-// prohibited one never does, but macOS does not show its windows either.
+// A quiet app has no Dock icon. AppKit can still bring it forward at launch,
+// see tools/when-free. A prohibited one stays back, but shows no windows.
 static bool quiet_app;
 
 void blood_ui_prepare_documents(bool quiet) {
