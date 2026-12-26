@@ -4,6 +4,7 @@ priv extern service Proof {
     fn run() -> i32 = "proof_run"
     fn ack() = "proof_ack"
     fn done() = "proof_done"
+    fn plain(a: [u8], b: [u8], bytes: [u8]) -> i32 = "proof_plain"
 }
 
 priv fn child(root: str) needs { store.Disk, Proof } fails { store.Problem, text.Refused } {
@@ -51,9 +52,10 @@ priv fn kill_one() needs { store.Disk, Proof, std.sys.Fs, std.sys.Env } fails { 
 }
 
 pub fn main() fails { store.Problem, text.Refused, std.sys.IoError } {
-    provide { std.sys.Host, store.Native, store.Mac, Proof } {
+    provide { std.sys.Host, store.Native, store.Mac, Proof, std.tasks.PoolTasks } {
         let args = std.os.args()
         let count = std.num.parse_u64(args[0]) ?? 0
+        if count == 0 { measure()?; return }
         for i in 0..count {
             kill_one()?
             if (i + 1) % 500 == 0 { std.sys.Stdio.write_out("verified ${i + 1}\n")? }

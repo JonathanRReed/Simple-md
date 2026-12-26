@@ -23,3 +23,69 @@ test "save keeps mixed endings, BOM, birth time and mode and never replaces on c
         assert open(path)?.bytes == saved.bytes
     }
 }
+
+priv fn run(program: str, args: [str]) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command(program)
+    for arg in args { std.sys.arg(mut cmd, arg.clone()) }
+    let _ = std.sys.Process.run(cmd)?
+}
+
+test "symlinks, hard links, xattrs, ACLs, FIFO and an exclusive conflict copy" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-links")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        let alias = "$root/alias.md"
+        let copy = "$root/note copy.md"
+        std.sys.write_text(path, "Incoming\r\n")?
+        run("ln", ["-s", path.clone(), alias.clone()])?
+        run("mkfifo", ["$root/pipe"])?
+        assert (try open("$root/pipe")) is .Err(.NotRegular)
+        run("xattr", ["-w", "com.simplemd.test", "hello", path.clone()])?
+        run("chmod", ["+a", "everyone allow read", path.clone()])?
+        let doc = text.Document.open(std.bytes.of_str("﻿My edits\r\nUntouched\rTail\n"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        create(copy, shot)?
+        assert open(path)?.bytes == std.bytes.of_str("Incoming\r\n")
+        assert (try create(alias, shot)) is .Err(.Occupied)
+        assert (try create(path, shot)) is .Err(.Occupied)
+        save(open(alias)?, shot)?
+        run("test", ["-L", alias.clone()])?
+        run("sh", ["-ec", "test \"$(xattr -p com.simplemd.test \"$1\")\" = hello && ls -le \"$1\" | grep -q 'everyone allow read'", "test", path.clone()])?
+        assert open(path)?.bytes == open(copy)?.bytes
+        run("ln", [path, "$root/link"])?
+        assert (try save(open(alias)?, shot)) is .Err(.HardLinks)
+    }
+}
+
+test "the nine editable fixtures survive a line two edit, undo and redo on disk" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-fixtures")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        for name in ["lf", "crlf", "cr", "mixed", "bom-crlf", "no-final-newline", "astral", "binary-looking", "irregular-table"] {
+            let original = std.sys.Fs.read("../../../app/test/fixtures/bytes/$name.md")?
+            let path = "${std.r#test.TempDir.path(td)}/$name.md"
+            std.sys.Fs.write(path, original)?
+            let doc = text.Document.open(original.clone(), text.Options {})?
+            defer doc.close()
+            let from = doc.text().line_start(1)
+            let at = from + if doc.text().file().bom { 3 } else { 0 }
+            let expected = original.slice(0, at)
+            expected.push_bytes(b"edited ")
+            expected.push_bytes(original[at..original.len()])
+            let _ = doc.replace(from, from, "edited ")?
+            for step in 0u64..3 {
+                if step == 1 { let _ = doc.undo() }
+                if step == 2 { let _ = doc.redo() }
+                let shot = doc.snapshot()
+                defer shot.close()
+                save(open(path)?, shot)?
+                if step == 1 { assert open(path)?.bytes == original }
+                else { assert open(path)?.bytes == expected }
+            }
+        }
+    }
+}

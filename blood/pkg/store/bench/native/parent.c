@@ -35,3 +35,17 @@ int proof_run(void) {
 }
 void proof_ack(void) { if (write(ack,".",1)!=1) _exit(42); }
 void proof_done(void) { pause(); _exit(43); }
+
+#include <fcntl.h>
+#include <string.h>
+#include <limits.h>
+int proof_plain(const char *a,size_t n,const char *b,size_t m,const char *data,size_t len) {
+    char x[PATH_MAX], y[PATH_MAX];
+    if (n>=PATH_MAX || m>=PATH_MAX) abort();
+    memcpy(x,a,n); x[n]=0;
+    memcpy(y,b,m); y[m]=0;
+    int fd=open(x,O_WRONLY|O_CREAT|O_EXCL,0600);
+    if (fd<0 || write(fd,data,len)!=(ssize_t)len || fcntl(fd,F_FULLFSYNC) ||
+        close(fd) || rename(x,y)) return -1;
+    return 0;
+}
