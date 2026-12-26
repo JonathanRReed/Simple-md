@@ -35,4 +35,4 @@ def sheet(kind,cases):
                 draw.text((880*col+24,top+16),title,font=ImageFont.truetype('/System/Library/Fonts/Helvetica.ttc',19),fill=fg)
     image.save('.run/full-'+kind+'.png')
     image.resize((740,round(image.height*740/image.width)),Image.Resampling.LANCZOS).save('.run/'+kind+'.png')
-sheet(sys.argv[1],sys.argv[2:])
+if __name__=="__main__": sheet(sys.argv[1],sys.argv[2:])
