@@ -16,8 +16,8 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Bytes kept on open and save | old byte fixtures, corpus, random files | 100%, no exceptions | 120 of 120 real files through the app (CRLF, BOM, tags and rights too), 51 of 51 fixtures and corpus files |
 | Random edits, undo all, redo all | property test against a plain string | 0 differences in 10,000,000 edits | 0 in 1,116,000 (`pkg/text`) |
 | Kill during save | crash at every step of a save | old or new file, never a mix, 100% | every step on a simulated disk, plus 10,240 real kills around saves: never a mix |
-| Typing lost after a kill or power cut | kill at 10,000 random moments | nothing; at most 10 ms of typing | mixed work in three documents, 11,000 kills on eleven seeds: all 199,448 acknowledged states came back. Written after 0.06 ms, fully flushed after 5.1 ms (p95). A real power cut can't be tested |
-| Two writers, conflict and merge | `verify` model plus old cases | no reachable loss | in 2,200,000 mixed steps on 44 seeds: no reachable loss. No `verify` model |
+| Typing lost after a kill or power cut | kill at 10,000 random moments | nothing; at most 10 ms of typing | mixed work in three documents, 12,000 kills on twelve seeds: all 217,005 acknowledged states came back. Written after 0.06 ms, fully flushed after 5.1 ms (p95). A real power cut can't be tested |
+| Two writers, conflict and merge | `verify` model plus old cases | no reachable loss | in 2,400,000 mixed steps on 48 seeds: no reachable loss. No `verify` model |
 | Text input: emoji, dead keys, CJK, dictation | in process, then by hand | every case exact | 200,000 random input-method steps on two seeds, 0 differences; 5 MB in one commit. In process only: a real keyboard, dictation and candidate windows still need a person |
 | **Fast** | | | |
 | Key to screen | the system's shown-at time, then a 240 fps video | median under 10 ms | 21.5 ms, the same as a bare window. Display sync off with 2 drawables reports 4 to 5 ms: **unproven until filmed** |
