@@ -18,3 +18,17 @@ test "MDX module disclosure keeps the complete source and broken tags show a dia
     f.components = components(tree,doc.text())
     assert f.components.problem.starts_with("Line 3")
 }
+
+test "MDX hides closing tags and fragments and keeps source positions" {
+    let body = "See <><Badge>safe</Badge></> here."
+    let doc = text.Document.open(std.bytes.of_str(body),text.Options {})?
+    defer doc.close()
+    let tree = markdown.parse(body,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let leaf = markdown.Token { kind:markdown.PARA,from:0,to:tree.len,value:0 }
+    let s = read_block(tree,doc.text(),Facts.new(),leaf,0,tree.len,true,code.rules(),code.light())
+    assert s.plain(0,s.here())=="See Badge safe here."
+    assert s.source_of(10,false)==13
+    assert s.source_of(15,false)==29
+    assert s.look_at(4).bits==(CAPTION | MUTED)
+}

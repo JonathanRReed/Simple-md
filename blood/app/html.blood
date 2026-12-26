@@ -40,6 +40,7 @@ priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32) needs { Mac 
         if i < s.items.len() { end = std.num.min(end,s.items[i].at) }
         if end <= at { end = to }
         let words = escaped(std.text.from_utf8_lossy(s.text.view_of()[at.to_u64()..end.to_u64()]))
+        if look.bits & page.CAPTION != 0 { words = "<small>$words</small>" }
         if look.bits & page.CODE != 0 { words = "<code>$words</code>" }
         if look.bits & page.BOLD != 0 { words = "<strong>$words</strong>" }
         if look.bits & page.ITALIC != 0 { words = "<em>$words</em>" }

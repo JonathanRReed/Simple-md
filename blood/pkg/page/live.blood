@@ -55,7 +55,7 @@ priv fn construct(tree: markdown.Tree, line: text.Span, at: u64) -> Option<Revea
                 picked = .Some(Reveal { to: t.to, ..r })
             }
         }
-        if t.from <= at && at <= t.to && (t.kind == markdown.TAG_OPEN || t.kind == markdown.TAG_CLOSE ||
+        if t.from <= at && at <= t.to && (t.kind == markdown.MDX_TAG || t.kind == markdown.TAG_OPEN || t.kind == markdown.TAG_CLOSE ||
             t.kind == markdown.ENTITY || t.kind == markdown.ESCAPE || t.kind == markdown.EMOJI) {
             picked = .Some(Reveal { from: t.from, to: t.to, kind: t.kind })
         }
