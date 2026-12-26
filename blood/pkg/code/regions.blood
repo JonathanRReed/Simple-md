@@ -94,6 +94,11 @@ priv fn markdown(r: Rules, lang: u8, mut s: State, d: [u8], base: u64, mut out: 
 }
 
 priv fn http_line(r: Rules, mut s: State, d: [u8], base: u64, mut out: Vec<Token>) {
+    if peek(d,0) == 35 || has(d,0,"//") {
+        put(mut out,base,0,d.len(),.Comment)
+        s = State {}
+        return
+    }
     if d.len() == 0 { s.started = 1
         return }
     if has(d,0,"http/") || has(d,0,"get ") || has(d,0,"post ") || has(d,0,"put ") || has(d,0,"delete ") || has(d,0,"patch ") {

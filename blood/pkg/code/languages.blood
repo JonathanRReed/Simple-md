@@ -19,7 +19,7 @@ priv fn programs(mut r: Rules) {
     add(mut r,OCAML,DECLARE,"let type module class val")
     add(mut r,OCAML,KEY,"rec and fun function in open match with if then else begin end struct sig mutable exception try raise for do done while to of object method private inherit include")
     add(mut r,OCAML,KIND,"true false")
-    add(mut r,SCALA,KEY,"abstract case catch class def do else extends final finally for if implicit import lazy match new null object override package private protected return sealed super this throw trait try type val var while with yield given then enum")
+    add(mut r,SCALA,KEY,"abstract case catch class def do else extends final finally for if implicit import lazy match new null object override package private protected return sealed super this throw trait try type val var while with yield given then enum extension export end using opaque inline transparent derives")
     add(mut r,CLOJURE,KEY,"ns def defn defmacro fn let if do when loop recur for doseq cond case require import try catch throw filter reduce map println")
     add(mut r,CLOJURE,LITERAL,"nil")
     add(mut r,DART,KEY,"abstract as async await break case catch class const continue default do else enum extends factory final finally for if implements import in interface is late library mixin new on override return static super switch this throw try var void while yield")

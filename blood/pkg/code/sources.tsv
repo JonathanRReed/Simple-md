@@ -174,7 +174,6 @@ held	03.docker	docker	laravel/framework	cd6ce3295d1a0eb92eedbd4dbf593b4b06bd78a0
 work	00.docker	docker	tensorflow/tensorflow	4996bead181ab2722b4bd72862662cff063987156f38151c808cdde9f5fa2077	https://raw.githubusercontent.com/tensorflow/tensorflow/5c9813c3e6c49b5db02e4f5f38bdef3a7921ede0/tensorflow/tools/ci_build/Dockerfile.gpu.ppc64le
 work	01.docker	docker	typst/typst	a9c6d1210ea572f99154057775cbae8bf6abcbf1baa150d9702fe1331131712f	https://raw.githubusercontent.com/typst/typst/main/Dockerfile
 work	02.docker	docker	ocaml/dune	23fc366da4e517e1d1c4b01dd8ef1cfeeea1fccc052d2eac7f3f8d7e3d9ec8b4	https://raw.githubusercontent.com/ocaml/dune/main/docker/dev.Dockerfile
-work	03.docker	docker	elastic/logstash	69683ff09772c03aea01ab3d1546eb2cba6f8610fa211b497f13055cec9c5955	https://raw.githubusercontent.com/elastic/logstash/main/docker/templates/Dockerfile.erb
 work	04.docker	docker	erlang/rebar3	cfef12a15b96b68b8727643c4e3a92b73486810a0be035034f763152d6452400	https://raw.githubusercontent.com/erlang/rebar3/main/Dockerfile
 work	05.docker	docker	bytecodealliance/wasmtime	1f754339ef3afdc850393c989627fdf6c3d87126a77b2f26917fa3bb0933c6d0	https://raw.githubusercontent.com/bytecodealliance/wasmtime/2984ebe33cde25d67ea118063785fd101690c13b/ci/docker/s390x-linux/Dockerfile
 work	06.docker	docker	symfony/symfony	5d382437670c16f9a7c5e41fa356a2db2f22394db02e435d74f1ccd0fee61cfb	https://raw.githubusercontent.com/symfony/symfony/8acd3be956c0a662446e0813f3f7080db20b173e/.oss-scanner/Dockerfile

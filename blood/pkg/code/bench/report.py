@@ -33,6 +33,19 @@ if '--debug' in sys.argv:
         print(k, round(rate,2),' '.join(f'{w}:{p}x{n}' for (w,p),n in counts.most_common(9)))
     exit()
 
+def read_split(name):
+    data = json.loads(Path(f'build/{name}.json').read_text())
+    assert data.keys() == scores.keys()
+    return data
+
+work, held = read_split('work'), read_split('held')
+
+def percent(data, keys):
+    return 100 * sum(data[k]['same'] for k in keys) / sum(data[k]['total'] for k in keys)
+
+def cell(data, keys):
+    return f"{percent(data,keys):.2f}% ({sum(data[k]['files'] for k in keys)})"
+
 host = Path('build/host').read_text().splitlines()
 shiki = json.loads(Path('build/shiki.json').read_text())
 times = {}
@@ -72,33 +85,41 @@ latencies = [v[3] for v in times.values()]
 rows = [
     '# Code color measurements',
     '',
-    f'{host[0]}. Load averages before the build, after Shiki and after Blood were ' + ', '.join(host[1:]) + '.',
+    f"The held-out projects scored {percent(held,top):.2f}% on the priority twenty, "
+    f"{percent(held,set(times)-set(top)):.2f}% on the other 53 and {percent(held,times):.2f}% overall. "
+    f"The median language scored {med(percent(held,[k]) for k in times):.2f}%.",
+    '',
+    f"{sum(percent(held,[k]) >= 97 for k in top)} of 20 priority languages reached 97%. "
+    f"{sum(percent(held,[k]) >= 90 for k in set(times)-set(top))} of the other 53 reached 90%. "
+    "The percentages count nonwhite Unicode characters. Parentheses give file counts.",
+    '',
+    f"The working projects scored {percent(work,times):.2f}% overall. "
+    f"The original samples scored {agreement(times):.2f}%. "
+    "Each aggregate weights files by the number of characters compared.",
+    '',
+    f'{host[0]}. Load averages before the build, after Shiki and after Blood were {", ".join(host[1:])}.',
     '',
     'All 1,000,100 inputs passed the range, line and edit checks. The program also checked '
-    'the 16-byte state limit and zero allocations on a warmed scan of each sample. '
+    'the 24-byte state limit and zero allocations on a warmed scan of each sample. '
     'See [the reproduction instructions](README.md#reproduce) for the command and run counts.',
-    '',
-    f'The priority twenty agreed on {agreement(top):.2f}% of nonwhite characters. '
-    f'The lowest of those twenty was {min(scores[k][0] for k in top):.2f}%. '
-    f'The median across all 73 was {med(v[0] for v in scores.values()):.2f}%.',
     '',
     f'Median throughput was {med(rates):.1f} MB/s. The median edit p95 was {med(latencies)/1000:.3f} µs '
     f'and the largest p95 was {max(latencies)/1000:.3f} µs. The targets were 150 MB/s and 20 µs.',
     '',
-    'Each aggregate divides total bytes by the sum of the per-file median times. '
+    'Throughput and latency use the original samples. Each speed aggregate divides total bytes by the sum of the per-file median times. '
     'The shared set contains the 20 languages with a specialized Blood syntax lexer. '
     'The first 20 individual rows are the priority set.',
     '',
-    '| Sample | Match | Different / counted | Code MB/s | syntax MB/s | Shiki MB/s | Edit p95 µs |',
-    '|:--|--:|--:|--:|--:|--:|--:|',
+    '| Language | Held out | Working | Original | Code MB/s | syntax MB/s | Shiki MB/s | Edit p95 µs |',
+    '|:--|--:|--:|--:|--:|--:|--:|--:|',
 ]
-for name, keys in [('All', list(times)), ('Shared', shared)]:
+for name, keys in [('All', list(times)), ('Shared', shared), ('Priority', top)]:
     other = fmt(speed(keys,2)) if name == 'Shared' else ''
-    rows.append(f'| {name} | {agreement(keys):.2f}% | {sum(scores[k][2] for k in keys)} / {sum(scores[k][1] for k in keys)} | {speed(keys,1):.2f} | {other} | {speed(keys,3):.2f} | |')
+    rows.append(f'| {name} | {cell(held,keys)} | {cell(work,keys)} | {agreement(keys):.2f}% | {speed(keys,1):.2f} | {other} | {speed(keys,3):.2f} | |')
 for k in top + sorted(set(times)-set(top)):
     rate, total, diff, _ = scores[k]
     other = fmt(speed([k],2)) if k in shared else ''
-    rows.append(f'| {k} | {rate:.2f}% | {diff} / {total} | {speed([k],1):.2f} | {other} | {shiki[k]:.2f} | {times[k][3]/1000:.3f} |')
+    rows.append(f'| {k} | {cell(held,[k])} | {cell(work,[k])} | {rate:.2f}% | {speed([k],1):.2f} | {other} | {shiki[k]:.2f} | {times[k][3]/1000:.3f} |')
 
 rows += [
     '', '## Repeated opening characters', '',

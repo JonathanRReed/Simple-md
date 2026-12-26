@@ -13,4 +13,6 @@ names=(samples/*)
 sysctl -n vm.loadavg >> build/host
 cat build/host
 grep -v "^hostile " build/times
+node bench/corpus.mjs work
+node bench/corpus.mjs held
 python3 bench/report.py

@@ -118,6 +118,14 @@ fn examples(r: code.Rules) -> bool {
     r.language("src/App.TsX") == code.TSX &&
     r.language("C++") == code.CPP &&
     r.language("not-a-language") == code.PLAIN &&
+    contains(r,code.MARKDOWN,"~~~perl\nmy x = 1;\n~~~",8,.Keyword) &&
+    contains(r,code.MARKDOWN,"# [A](b)",6,.Link) &&
+    contains(r,code.YAML,"key: |\n  a: b",10,.StringLit) &&
+    contains(r,code.TSX,"type T<X> = X\n// x",14,.Comment) &&
+    contains(r,code.CSHARP,"/// <summary>Text</summary>",5,.Tag) &&
+    contains(r,code.JAVASCRIPT,"const r = /x+/;",11,.StringLit) &&
+    contains(r,code.POWERSHELL,"<# begin\nmore #>",9,.Comment) &&
+    contains(r,code.OCAML,"let x = {|some\ntext|}",15,.StringLit) &&
     contains(r,code.PERL,"=head1 Name\nhello\n=cut",12,.Comment) &&
     contains(r,code.PERL,"print <<ENDTEXT\nbody\nENDTEXT",16,.StringLit) &&
     contains(r,code.OBJECTIVE_C,"[self open];",6,.Function) &&

@@ -40,6 +40,10 @@ priv fn record_line(r: Rules, lang: u8, mut s: State, d: [u8], base: u64, mut ou
         } else { put(mut out,base,0,n,.Plain) }
     } else if lang == SHELLSESSION && b != 36 && b != 35 { put(mut out,base,0,n,.Plain) }
     else if lang == INI && b == 91 { put(mut out,base,0,n,.Heading) }
+    else if lang == BAT && has(d,a,"@rem") {
+        put(mut out,base,0,a+4,.Keyword)
+        put(mut out,base,a+4,n,.Comment)
+    } else if lang == BAT && has(d,a,"::") { put(mut out,base,0,n,.Comment) }
     else if lang == BAT && has(d,a,"rem ") {
         put(mut out,base,0,a+3,.Keyword)
         put(mut out,base,a+3,n,.Comment)
@@ -48,7 +52,10 @@ priv fn record_line(r: Rules, lang: u8, mut s: State, d: [u8], base: u64, mut ou
         while i < n && !blank(d[i]) { i += 1 }
         put(mut out,base,0,i,.Comment)
         tokens(r,lang,mut s,d[i..n],base+i,mut out)
-    } else { tokens(r,lang,mut s,d,base,mut out) }
+    } else {
+        tokens(r,lang,mut s,d,base,mut out)
+        if lang == BAT { s.quote = 0 }
+    }
 }
 
 priv fn config_role(lang: u8, kind: u8, before: u8, next: u8, first: bool) -> Role {
@@ -65,7 +72,6 @@ priv fn config_role(lang: u8, kind: u8, before: u8, next: u8, first: bool) -> Ro
     if lang == MAKE && next == 58 { return .Function }
     if lang == MAKE && before == 40 { return .StringLit }
     if lang == BAT && before == 58 { return .Keyword }
-    if lang == POWERSHELL && next == 45 { return .Function }
     .Plain
 }
 

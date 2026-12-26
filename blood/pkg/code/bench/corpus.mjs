@@ -7,8 +7,18 @@ import { homedir } from "node:os";
 const root = homedir() + "/.t3/projects/simple-md-blood/oracle/code";
 const split = process.argv[2];
 if (!["work","held"].includes(split)) throw Error("choose work or held");
-const rows = readFileSync("sources.tsv","utf8").trim().split("\n").slice(1)
-  .map(line => line.split("\t")).filter(row => row[0] === split);
+const manifest = readFileSync("sources.tsv","utf8").trim().split("\n").slice(1)
+  .map(line => line.split("\t"));
+const projects = new Map();
+const hashes = new Set();
+for (const [part,id,lang,project,digest] of manifest) {
+  if (projects.has(project) && projects.get(project)!==part) throw Error("project overlap");
+  if (hashes.has(digest)) throw Error("duplicate source");
+  if (id.includes("/") || !id.endsWith("."+lang)) throw Error("invalid file ID");
+  projects.set(project,part);
+  hashes.add(digest);
+}
+const rows = manifest.filter(row => row[0] === split);
 const stats = {};
 for(let i=0;i<rows.length;i+=50) {
   const group = rows.slice(i,i+50);

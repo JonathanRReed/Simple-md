@@ -36,6 +36,7 @@ priv fn alpha(b: u8) -> bool { (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || 
 @inline(always)
 priv fn blank(b: u8) -> bool { b == 32 || b == 9 }
 
+@inline(always)
 priv fn skip(d: [u8], from: u64) -> u64 {
     let i = from
     while i < d.len() && blank(d[i]) { i += 1 }
@@ -142,13 +143,18 @@ priv fn number_end(d: [u8], a: u64) -> u64 {
 
 priv const BLOCK: u8 = 1
 priv const HTML_COMMENT: u8 = 2
+priv const PS_COMMENT: u8 = 7
+priv const NIX_STRING: u8 = 8
+priv const HASKELL_COMMENT: u8 = 9
+priv const LUA_COMMENT: u8 = 10
+priv const OCAML_RAW: u8 = 11
 priv const TRIPLE: u8 = 128
 
 priv fn quoted(lang: u8, mut s: State, d: [u8], a: u64, from: u64, base: u64, mut out: Vec<Token>) -> u64 {
     let q = s.quote
     let stop = if q == 3 || q == 5 { 34u8 } else if q == 4 || q == 6 { 39u8 } else { q & 127 }
     let wide = q >= TRIPLE || q == 5 || q == 6
-    let comment = q == BLOCK || q == HTML_COMMENT || q == 5 || q == 6
+    let comment = q == PS_COMMENT || q == HASKELL_COMMENT || q == LUA_COMMENT || q == BLOCK || q == HTML_COMMENT || q == 5 || q == 6
     let role = if comment { Role.Comment } else { Role.StringLit }
     let i = from
     let start = a
@@ -161,7 +167,16 @@ priv fn quoted(lang: u8, mut s: State, d: [u8], a: u64, from: u64, base: u64, mu
             s.depth = 0
             break
         }
-        if q == BLOCK {
+        if q == OCAML_RAW || q == PS_COMMENT || q == NIX_STRING || q == HASKELL_COMMENT || q == LUA_COMMENT {
+            if (q == OCAML_RAW && b == 124 && peek(d,i) == 125) || (q == PS_COMMENT && b == 35 && peek(d,i) == 62) ||
+               (q == NIX_STRING && b == 39 && peek(d,i) == 39) ||
+               (q == LUA_COMMENT && b == 93 && peek(d,i) == 93) ||
+               (q == HASKELL_COMMENT && b == 45 && peek(d,i) == 125) {
+                i += 1
+                s.quote = 0
+                break
+            }
+        } else if q == BLOCK {
             if b == 42 && peek(d,i) == (if lang == OCAML { 41u8 } else { 47u8 }) {
                 i += 1
                 if s.depth == 0 { s.quote = 0
@@ -195,7 +210,7 @@ priv fn quoted(lang: u8, mut s: State, d: [u8], a: u64, from: u64, base: u64, mu
             put(mut out,base,i-1,i+1,.Constant)
             i += 1
             start = i
-        } else if b == 92 && i < d.len() && !(lang == GO && q == 96) && !(lang == SHELLSCRIPT && q == 39) {
+        } else if b == 92 && i < d.len() && lang != BAT && lang != POWERSHELL && !(lang == GO && q == 96) && !(lang == SHELLSCRIPT && q == 39) {
             let escape = i - 1
             put(mut out,base,start,i-1,role)
             i += 1
@@ -282,6 +297,11 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
     while i < n {
         let a = i
         let b = d[i]
+        if blank(b) && s.quote == 0 {
+            i = skip(d,i+1)
+            put(mut out,base,a,i,.Space)
+            continue
+        }
         let c = peek(d,i+1)
         let lang = if s.embed != 0 { s.embed } else if s.braces > 0 && markup(outer) { TYPESCRIPT } else { outer }
         let jsx = lang == JSX || lang == TSX
@@ -291,10 +311,6 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
         let shell = lang == SHELLSCRIPT
         let config = (lang >= SHELLSESSION && lang <= MAKE) || lang == LOG
         let program = lang >= KOTLIN && lang <= PROTO || lang == TYPST
-        let hash = lang == ELIXIR || lang == R || lang == JULIA || lang == PERL || (config && lang != BAT && lang != LOG && lang != SHELLSESSION) || shell || lang == PYTHON || lang == YAML || lang == GRAPHQL || lang == RUBY || lang == PHP
-        let line_comment = (b == 59 && (lang == ASM || lang == CLOJURE || (lang == WASM && c == 59))) ||
-            (b == 37 && lang == ERLANG) || (b == 45 && c == 45 && (lang == LUA || lang == HASKELL))
-        let slash = !hash && lang != SQL && !markup_mode
         let close = b == 60 && s.embed != 0 && closing(lang,d,i+1)
         if close {
             s.quote = 0
@@ -308,17 +324,216 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             prev = 0
             continue
         }
-        if blank(b) {
-            i = skip(d,i+1)
-            put(mut out,base,a,i,.Space)
-            continue
-        }
         let prior = prev
         let follows_call = pending
         pending = false
         prev = 0
         i += 1
         let role = Role.Punctuation
+        // These separators cannot change the lexical context in the common
+        // case. Calls, markup and paired delimiters use the full path below.
+        if !markup_mode && ((b == 44 && lang != OCAML && lang != SWIFT && lang != R && lang != ERLANG && lang != NIX) ||
+            (b == 59 && lang != ASM && lang != CLOJURE && lang != WASM && lang != INI && lang != OCAML && !shell) ||
+            ((b == 91 || b == 93) && lang != OBJECTIVE_C && lang != PRISMA && lang != OCAML) ||
+            ((b == 123 || b == 125) && s.braces == 0 && lang != OCAML && lang != HASKELL)) {
+            put(mut out,base,a,i,.Punctuation)
+            before = b
+            continue
+        }
+        if !markup_mode && (digit(b) || ((lang == YAML || lang == JSON || lang == JSONC || lang == JSON5) && b == 45 && digit(c))) {
+            i = number_end(d,if b == 45 { i } else { a })
+            role = if lang == PERL { .Plain } else if config && (lang == INI || lang == FISH || lang == CMAKE || lang == DOCKER || lang == MAKE || lang == SHELLSESSION || (lang == LOG && alpha(peek(d,i)))) { .Plain } else { .Number }
+            before = 48
+            put(mut out,base,a,i,role)
+            continue
+        }
+        if (!markup_mode || s.tag != 0) && (alpha(b) || (lang == MAKE && b == 46) || (css && (b == 45 || b == 46 || b == 64)) || (shell && b == 45 && alpha(c))) {
+            let hyphen = lang == NIX || lang == CLOJURE || lang == MAKE || lang == POWERSHELL || lang == INI || css || s.tag != 0 || lang == YAML
+            while i < n && (alpha(d[i]) || digit(d[i]) || (hyphen && d[i] == 45) || (lang == R && d[i] == 46) || (lang == XML && d[i] == 58)) { i += 1 }
+            let next = peek(d,skip(d,i))
+            if s.tag != 0 {
+                if s.tag == 1 || s.tag == 2 {
+                    role = if jsx && b >= 65 && b <= 90 { .TypeName } else { .Tag }
+                    if s.tag == 1 {
+                        s.tag = 3
+                        if !jsx && i-a == 6 && has(d,a,"script") { s.tag = 4 }
+                        if !jsx && i-a == 5 && has(d,a,"style") { s.tag = 5 }
+                    }
+                } else { role = .Attribute }
+            } else if css {
+                if lang == SCSS && b == 45 && c == 45 && next == 58 {
+                    while i < n && d[i] != 59 && d[i] != 125 && d[i] != 34 && d[i] != 39 { i += 1 }
+                    put(mut out,base,a,i,.Property)
+                    before = b
+                    continue
+                }
+                role = if lang == LESS && b == 64 && !has(d,a,"@media") { .Value } else if b == 64 { .Directive } else if lang != LESS && b == 45 && c == 45 && next == 58 { .Property }
+                    else if next == 40 && has(d,a,"light-dark(") { .Value }
+                    else if b == 46 || next == 40 || before == 91 { .Selector }
+                    else if a > 0 && digit(d[a-1]) { .Unit }
+                    else if next == 91 || next == 123 || next == 44 || (next == 58 && alpha(peek(d,i+1))) { .Tag } else { .Value }
+            } else if program {
+                prev = find(r,lang,d[a..i])
+                role = program_word(lang,prev,prior,before,next,b >= 65 && b <= 90)
+                if lang == ASM {
+                    if role == .Function { role = .Plain }
+                    if before == 0 && next != 58 && ((b >= 65 && b <= 90 && i-a <= 5) || (b == 118 && i-a < 14)) { role = .Keyword }
+                    if i-a >= 2 && (has(d,a,"xmm") || has(d,a,"ymm") || has(d,a,"zmm") || lower(b) == 114 && digit(c)) { role = .Constant }
+                }
+                if lang == HASKELL {
+                    if has(d,a,"import") || has(d,a,"module") { importing = true }
+                    if b >= 65 && b <= 90 { role = if importing { .Plain } else { .Keyword } }
+                    if before == 44 && !importing { role = .Function }
+                }
+                if lang == OCAML {
+                    if prev == 0 && b >= 65 && b <= 90 && next != 46 { role = .Type }
+                    if prev == DECLARE && !has(d,a,"type") && !has(d,a,"let") { role = .Constant }
+                    if before == 39 || prev == KEY && has(d,a,"include") { role = .Keyword }
+                }
+                if lang == JULIA && b >= 65 && b <= 90 && next != 40 { role = .TypeName }
+                if lang == KOTLIN && b >= 65 && b <= 90 { role = .Type }
+                if lang == CLOJURE && prev == 0 && before == 40 { role = .Keyword }
+                if lang == ERLANG {
+                    if next == 58 || next == 47 || before == 58 || call > 0 && prev == 0 { role = .Function }
+                    pending = role == .Function
+                }
+                if lang == OBJECTIVE_C {
+                    if before == 64 && (has(d,a,"implementation") || has(d,a,"interface") || has(d,a,"protocol")) { declaring = true }
+                    if before == 64 { role = .Directive }
+                    else if before == 41 && s.elements > 0 { role = .Function }
+                    else if declaring && b >= 65 && b <= 90 { role = .Type }
+                    else if signature && before == 41 { role = if next == 58 || next == 123 || next == 59 { .Function } else { .Parameter } }
+                    else if next == 58 || (s.elements > 0 && (next == 93 || before == 58 || s.elements > 1 || before == 93)) { role = .Function }
+                    else if next == 46 && !has(d,a,"self") { role = .Constant }
+                    else if role == .Variable && ((b == 78 && c == 83) || (i-a > 2 && d[i-2] == 95 && d[i-1] == 116)) { role = .TypeName }
+                    pending = role == .Function
+                }
+                if lang == PERL && b == 113 && (c == 119 || c == 113 || c == 120) && next == 40 {
+                    while i < n && d[i] != 41 { i += 1 }
+                    if i < n { i += 1 }
+                    role = .StringLit
+                }
+                if lang == HASKELL && next == 58 && peek(d,i) == 32 && peek(d,i+2) != 58 { role = .Plain }
+                if lang == GROOVY && before == 64 { role = .Keyword }
+                if lang == GROOVY && has(d,a,"import") { importing = true }
+                if lang == GROOVY && importing { role = .Keyword }
+                if lang == KOTLIN && next == 123 && before == 46 { role = .Function }
+            } else if config {
+                role = config_role(lang,find(r,lang,d[a..i]),before,next,before == 0)
+                if lang == POWERSHELL {
+                    if before == 45 { role = .Keyword }
+                    else if before != 36 {
+                        for x in d[a..i] { if x == 45 { role = .Function
+                            break } }
+                    }
+                }
+                if lang == HCL && (next == 40 || before == 46) { role = .Function }
+                if lang == NIX && next == 44 { role = .Parameter }
+            } else {
+                prev = find(r,lang,d[a..i])
+                role = word_role(lang,prev,prior,before,next,b >= 65 && b <= 90,command)
+                if lang <= TSX {
+                    if prev == KEY && has(d,a,"import") { importing = true }
+                    if importing && prev == 0 { role = .Plain }
+                    else if b >= 65 && b <= 90 && upper_name(d[a..i]) { role = .Constant }
+                    if before == 46 && next == 40 { role = .Function }
+                    if before == 46 && next != 40 && prev == KEY { role = .Property }
+                }
+                if lang == PYTHON && next == 40 && i-a >= 5 && has(d,i-5,"error") { role = .Constant }
+                if lang == SWIFT {
+                    if prev == KEY && (has(d,a,"func") || has(d,a,"init")) { signature = true }
+                    if prev == KEY && (has(d,a,"case") || has(d,a,"import") || has(d,a,"extension") || has(d,a,"class") || has(d,a,"struct") || has(d,a,"protocol") || has(d,a,"enum")) {
+                        declaring = !has(d,a,"case")
+                        condition = !declaring
+                    }
+                    if next == 123 && before != 46 && role == .Function { role = .Plain }
+                    if call > 0 && role != .Constant && role != .Keyword && (next == 58 || (!signature && next != 46)) { role = .Function }
+                    if before == 46 && next == 123 { role = .Function }
+                    if condition && prev == 0 { role = if next == 58 { .Parameter } else { .Plain } }
+                    if before == 64 { role = .Keyword }
+                    if b >= 65 && b <= 90 && prev == 0 && signature { role = .Plain }
+                    if declaring && b >= 65 && b <= 90 { role = .Type }
+                }
+                if lang == RUST && b >= 65 && b <= 90 && (upper_name(d[a..i]) || (before == 40 && next == 58)) { role = .Plain }
+                if lang == GO {
+                    if next == 46 {
+                        let j = i+1
+                        while j < n && (alpha(d[j]) || digit(d[j])) { j += 1 }
+                        go_type = peek(d,i+1) >= 65 && peek(d,i+1) <= 90 && (peek(d,j) == 123 ||
+                            (peek(d,j) != 40 && (before == 42 || before == 93 || (a > 0 && blank(d[a-1]) && alpha(before)))))
+                        if go_type { role = .Type }
+                    } else if (before == 46 && go_type) || (prev == 0 && (before == 42 || (next == 123 && b >= 65 && b <= 90) || before == 93) && next != 40) { role = .Type }
+                }
+                if lang == C || lang == CPP {
+                    if i-a > 2 && d[i-2] == 95 && d[i-1] == 116 {
+                        role = if has(d,a,"uint") || has(d,a,"int") || prev == KEY { .Keyword } else { .TypeName }
+                    }
+                    if before == 35 && prev == 0 { role = .Function }
+                    if condition && prev == 0 { role = .Function }
+                    if next == 46 || (next == 45 && peek(d,i+1) == 62) { role = .Constant }
+                    if lang == C && call > 0 && !signature && role == .Variable && before != 40 { role = .Function }
+                    if next == 40 && prior == KEY && role == .Function { signature = true }
+                }
+                if lang == SWIFT && next == 58 && (before == 0 || before == 44) { role = .Function }
+                if lang == JAVA && before == 64 { role = .Keyword }
+                if lang == JAVA && b >= 65 && b <= 90 && upper_name(d[a..i]) && before != 46 { role = .Keyword }
+                if lang == CSHARP && before == 35 { role = .Directive }
+                if lang == PHP && before == 36 && i-a == 4 && has(d,a,"this") { role = .Constant }
+                if lang == PHP && (prior == DECLARE || (before == 62 && next == 40)) { role = .Function }
+                if lang == PHP && b == 95 && c == 95 && next != 40 { role = .Constant }
+                if lang == RUBY {
+                    if prev == KEY && (has(d,a,"class") || has(d,a,"module")) { declaring = true }
+                    if before == 46 && prev != KEY { role = .Function }
+                    if declaring && b >= 65 && b <= 90 { role = .Type }
+                }
+                if lang == CPP && next == 60 && call > 0 && before == 58 { role = .Type }
+                if lang == GRAPHQL && b >= 65 && b <= 90 && next != 123 && before != 58 && before != 91 && prior == 0 { role = .Plain }
+                if lang == GRAPHQL && next == 40 && prior != DECLARE { role = .Plain }
+                if lang == GRAPHQL && before == 64 { role = .Function }
+                if lang == GRAPHQL && prev == KEY && before == 58 { role = .Plain }
+                if lang == GO && b >= 65 && b <= 90 && (before == 93 || before == 42) { role = .Type }
+                if lang == CPP && before == 58 && a >= 2 && d[a-1] == 58 && d[a-2] == 58 && next != 60 && next != 59 && next != 40 { role = .Type }
+                if lang == CPP && before == 60 && call == 0 && next == 62 && prev == 0 { role = .Plain }
+                if lang == CPP && next == 58 && before == 38 { role = .Constant }
+                if lang == CSHARP && !importing && role == .Type && (next == 61 || next == 44 || next == 41) { role = .Property }
+                if lang == C && next == 45 && peek(d,i+1) == 62 { role = .Constant }
+                if lang == C && call > 0 && before == 62 { role = .Function }
+                if lang == PYTHON && before == 40 && has(d,a,"self") { role = .Parameter }
+                if lang == PYTHON && (c == 34 || c == 39) && lower(b) == 102 { role = .Keyword }
+                if lang == PYTHON && before == 64 { role = .Function }
+                if lang == PYTHON && before == 40 && next == 58 { role = .Parameter }
+                if shell && b == 45 && (command || before == 33 || before == 34) { role = .Operator }
+                if shell && (before == 60 || prior == DECLARE) { role = .Variable }
+
+                if lang == PHP && before == 63 { role = .Plain }
+                if (lang == JAVA && (has(d,a,"import") || has(d,a,"package"))) || (lang == CSHARP && (has(d,a,"using") || has(d,a,"namespace"))) { importing = true }
+                if importing && (lang == JAVA || lang == CSHARP) && role != .Keyword { role = if lang == JAVA { .Keyword } else { .Type } }
+                pending = role == .Function || (lang == SWIFT && role == .Constant)
+                command = prev == KEY
+            }
+            before = b
+            put(mut out,base,a,i,role)
+            continue
+        }
+        let hash = lang == ELIXIR || lang == R || lang == JULIA || lang == PERL || (config && lang != BAT && lang != LOG && lang != SHELLSESSION) || shell || lang == PYTHON || lang == YAML || lang == GRAPHQL || lang == RUBY || lang == PHP
+        let line_comment = (b == 59 && (lang == ASM || lang == CLOJURE || (lang == WASM && c == 59))) ||
+            (b == 37 && lang == ERLANG) || (b == 45 && c == 45 && (lang == LUA || lang == HASKELL))
+        let slash = lang != ASM && lang != HTTP && !hash && lang != SQL && !markup_mode
+        if (lang == R && b == 35 && c == 39) || (lang == LUA && b == 45 && has(d,a,"---")) {
+            documentation(lang,d[a..n],base+a,mut out)
+            return
+        }
+        if lang == OCAML && b == 123 && c == 124 {
+            s.quote = OCAML_RAW
+            i = quoted(lang,mut s,d,a,i+1,base,mut out)
+            continue
+        }
+        if (lang == POWERSHELL && b == 60 && c == 35) || (lang == NIX && b == 39 && c == 39) ||
+            (lang == HASKELL && b == 123 && c == 45 && peek(d,i+1) != 35) || (lang == LUA && b == 45 && has(d,a,"--[[")) {
+            s.quote = if lang == POWERSHELL { PS_COMMENT } else if lang == NIX { NIX_STRING } else if lang == LUA { LUA_COMMENT } else { HASKELL_COMMENT }
+            i = quoted(lang,mut s,d,a,if lang == LUA { a+4 } else { a+2 },base,mut out)
+            continue
+        }
         if (lang == CSHARP || lang == SOLIDITY) && b == 47 && has(d,a,"///") {
             documentation(lang,d[a..n],base+a,mut out)
             return
@@ -384,6 +599,8 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             s.quote = BLOCK
             i = quoted(lang,mut s,d,a,i+1,base,mut out)
             continue
+        } else if b == 39 && (lang == OCAML || lang == HASKELL || lang == CLOJURE || lang == SCALA || lang == JULIA || lang == BAT || lang == ASM || lang == LUA && before == 45) && peek(d,i+1) != 39 {
+            role = .Punctuation
         } else if lang == RUST && b == 39 && alpha(c) && peek(d,i+1) != 39 {
             role = .Punctuation
         } else if lang == SQL && prior == DECLARE && b == 34 {
@@ -398,6 +615,10 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
         } else if b == 34 || b == 39 || (b == 96 && (lang <= TSX || lang == GO || shell || lang == SQL)) {
             if s.tag == 4 && has(d,i,"ts") && peek(d,i+2) == b { s.tag = 6 }
             s.quote = b
+            if (lang == ELIXIR || lang == GRAPHQL) && b == 34 && c == 34 && peek(d,i+1) == 34 {
+                s.quote = 5
+                i += 2
+            }
             if lang == PYTHON && before == 102 { s.quote = if b == 34 { 3 } else { 4 } }
             if (lang == PYTHON || lang == SWIFT || lang == JAVA || lang == KOTLIN || lang == SCALA || lang == JULIA || lang == GROOVY || lang == DART) && c == b && peek(d,i+1) == b {
                 s.quote = if lang == PYTHON && before == 0 { if b == 34 { 5u8 } else { 6u8 } } else { b + TRIPLE }
@@ -405,7 +626,8 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             }
             let first = out.len()
             i = quoted(lang,mut s,d,a,i,base,mut out)
-            if shell && command && before == 0 && b == 34 && out.len() == first+1 { out[first].role = .Function }
+            if lang == HCL && before != 61 && before != 91 && before != 44 && out.len() == first+1 { out[first].role = .Plain }
+            if shell && command && before == 0 && b == 34 && a == 0 && peek(d,i-1) == 34 && out.len() == first+1 { out[first].role = .Function }
             before = b
             command = false
             continue
@@ -444,134 +666,6 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
         } else if css && b == 35 {
             while i < n && (digit(d[i]) || alpha(d[i]) || d[i] == 45) { i += 1 }
             role = if before == 58 || before == 40 || before == 44 || before == 61 || before == 48 { .Number } else { .Selector }
-        } else if digit(b) || ((lang == YAML || lang == JSON) && b == 45 && digit(c)) {
-            i = number_end(d,if b == 45 { i } else { a })
-            role = if lang == PERL { .Plain } else if config && (lang == INI || lang == FISH || lang == CMAKE || lang == DOCKER || lang == MAKE || lang == SHELLSESSION || (lang == LOG && alpha(peek(d,i)))) { .Plain } else { .Number }
-        } else if alpha(b) || (lang == MAKE && b == 46) || (css && (b == 45 || b == 46 || b == 64)) || (shell && b == 45 && alpha(c)) {
-            let hyphen = lang == MAKE || lang == POWERSHELL || lang == INI || css || s.tag != 0 || lang == YAML
-            while i < n && (alpha(d[i]) || digit(d[i]) || (hyphen && d[i] == 45) || (lang == R && d[i] == 46)) { i += 1 }
-            let next = peek(d,skip(d,i))
-            if s.tag != 0 {
-                if s.tag == 1 || s.tag == 2 {
-                    role = if jsx && b >= 65 && b <= 90 { .TypeName } else { .Tag }
-                    if s.tag == 1 {
-                        s.tag = 3
-                        if !jsx && i-a == 6 && has(d,a,"script") { s.tag = 4 }
-                        if !jsx && i-a == 5 && has(d,a,"style") { s.tag = 5 }
-                    }
-                } else { role = .Attribute }
-            } else if css {
-                role = if lang == LESS && b == 64 && !has(d,a,"@media") { .Value } else if b == 64 { .Directive } else if lang != LESS && b == 45 && c == 45 && next == 58 { .Property }
-                    else if next == 40 && has(d,a,"light-dark(") { .Value }
-                    else if b == 46 || next == 40 || before == 91 { .Selector }
-                    else if a > 0 && digit(d[a-1]) { .Unit }
-                    else if next == 91 || next == 123 || next == 44 || (next == 58 && alpha(peek(d,i+1))) { .Tag } else { .Value }
-            } else if program {
-                prev = find(r,lang,d[a..i])
-                role = program_word(lang,prev,prior,before,next,b >= 65 && b <= 90)
-                if lang == OBJECTIVE_C {
-                    if before == 64 && (has(d,a,"implementation") || has(d,a,"interface") || has(d,a,"protocol")) { declaring = true }
-                    if before == 64 { role = .Directive }
-                    else if before == 41 && s.elements > 0 { role = .Function }
-                    else if declaring && b >= 65 && b <= 90 { role = .Type }
-                    else if signature && before == 41 { role = if next == 58 || next == 123 || next == 59 { .Function } else { .Parameter } }
-                    else if next == 58 || (s.elements > 0 && (next == 93 || before == 58 || s.elements > 1 || before == 93)) { role = .Function }
-                    else if next == 46 && !has(d,a,"self") { role = .Constant }
-                    else if role == .Variable && (has(d,a,"ns") || (i-a > 2 && d[i-2] == 95 && d[i-1] == 116)) { role = .TypeName }
-                    pending = role == .Function
-                }
-                if lang == PERL && b == 113 && (c == 119 || c == 113 || c == 120) && next == 40 {
-                    while i < n && d[i] != 41 { i += 1 }
-                    if i < n { i += 1 }
-                    role = .StringLit
-                }
-                if lang == HASKELL && next == 58 && peek(d,i) == 32 && peek(d,i+2) != 58 { role = .Plain }
-                if lang == GROOVY && before == 64 { role = .Keyword }
-                if lang == GROOVY && has(d,a,"import") { importing = true }
-                if lang == GROOVY && importing { role = .Keyword }
-                if lang == KOTLIN && next == 123 && before == 46 { role = .Function }
-            } else if config {
-                role = config_role(lang,find(r,lang,d[a..i]),before,next,before == 0)
-            } else {
-                prev = find(r,lang,d[a..i])
-                role = word_role(lang,prev,prior,before,next,b >= 65 && b <= 90,command)
-                if lang <= TSX {
-                    if prev == KEY && has(d,a,"import") { importing = true }
-                    if importing && prev == 0 { role = .Plain }
-                    else if b >= 65 && b <= 90 && upper_name(d[a..i]) { role = .Constant }
-                    if before == 46 && next == 40 { role = .Function }
-                    if before == 46 && next != 40 && prev == KEY { role = .Property }
-                }
-                if lang == PYTHON && next == 40 && i-a >= 5 && has(d,i-5,"error") { role = .Constant }
-                if lang == SWIFT {
-                    if prev == KEY && (has(d,a,"func") || has(d,a,"init")) { signature = true }
-                    if prev == KEY && (has(d,a,"case") || has(d,a,"import") || has(d,a,"extension") || has(d,a,"class") || has(d,a,"struct") || has(d,a,"protocol") || has(d,a,"enum")) {
-                        declaring = !has(d,a,"case")
-                        condition = !declaring
-                    }
-                    if next == 123 && before != 46 && role == .Function { role = .Plain }
-                    if call > 0 && role != .Constant && role != .Keyword && (next == 58 || (!signature && next != 46)) { role = .Function }
-                    if before == 46 && next == 123 { role = .Function }
-                    if condition && prev == 0 { role = if next == 58 { .Parameter } else { .Plain } }
-                    if before == 64 { role = .Keyword }
-                    if b >= 65 && b <= 90 && prev == 0 && signature { role = .Plain }
-                    if declaring && b >= 65 && b <= 90 { role = .Type }
-                }
-                if lang == RUST && b >= 65 && b <= 90 && (upper_name(d[a..i]) || (before == 40 && next == 58)) { role = .Plain }
-                if lang == GO {
-                    if next == 46 {
-                        let j = i+1
-                        while j < n && (alpha(d[j]) || digit(d[j])) { j += 1 }
-                        go_type = peek(d,i+1) >= 65 && peek(d,i+1) <= 90 && (peek(d,j) == 123 ||
-                            (peek(d,j) != 40 && (before == 42 || before == 93 || (a > 0 && blank(d[a-1]) && alpha(before)))))
-                        if go_type { role = .Type }
-                    } else if (before == 46 && go_type) || (prev == 0 && (before == 42 || (next == 123 && b >= 65 && b <= 90) || before == 93) && next != 40) { role = .Type }
-                }
-                if lang == C || lang == CPP {
-                    if i-a > 2 && d[i-2] == 95 && d[i-1] == 116 {
-                        role = if has(d,a,"uint") || has(d,a,"int") || prev == KEY { .Keyword } else { .TypeName }
-                    }
-                    if before == 35 && prev == 0 { role = .Function }
-                    if condition && prev == 0 { role = .Function }
-                    if next == 46 || (next == 45 && peek(d,i+1) == 62) { role = .Constant }
-                    if lang == C && call > 0 && !signature && role == .Variable { role = .Function }
-                    if next == 40 && prior == KEY && role == .Function { signature = true }
-                }
-                if lang == SWIFT && next == 58 && before == 0 { role = .Function }
-                if lang == JAVA && before == 64 { role = .Keyword }
-                if lang == JAVA && b >= 65 && b <= 90 && upper_name(d[a..i]) && before != 46 { role = .Keyword }
-                if lang == CSHARP && before == 35 { role = .Directive }
-                if lang == PHP && before == 36 && i-a == 4 && has(d,a,"this") { role = .Constant }
-                if lang == PHP && (prior == DECLARE || (before == 62 && next == 40)) { role = .Function }
-                if lang == PHP && b == 95 && c == 95 && next != 40 { role = .Constant }
-                if lang == RUBY {
-                    if prev == KEY && (has(d,a,"class") || has(d,a,"module")) { declaring = true }
-                    if before == 46 && prev != KEY { role = .Function }
-                    if declaring && b >= 65 && b <= 90 { role = .Type }
-                }
-                if lang == CPP && next == 60 && call > 0 && before == 58 { role = .Type }
-                if lang == GRAPHQL && b >= 65 && b <= 90 && next != 123 && before != 58 && before != 91 && prior == 0 { role = .Plain }
-                if lang == GRAPHQL && next == 40 && prior != DECLARE { role = .Plain }
-                if lang == GO && b >= 65 && b <= 90 && (before == 93 || before == 42) { role = .Type }
-                if lang == CPP && before == 58 && a >= 2 && d[a-1] == 58 && d[a-2] == 58 && next != 60 && next != 59 && next != 40 { role = .Type }
-                if lang == CPP && before == 60 && call == 0 && next == 62 && prev == 0 { role = .Plain }
-                if lang == CPP && next == 58 && before == 38 { role = .Constant }
-                if lang == CSHARP && !importing && role == .Type && (next == 61 || next == 44 || next == 41) { role = .Property }
-                if lang == C && next == 45 && peek(d,i+1) == 62 { role = .Constant }
-                if lang == C && call > 0 && before == 62 { role = .Function }
-                if lang == PYTHON && before == 40 && has(d,a,"self") { role = .Parameter }
-                if lang == PYTHON && (c == 34 || c == 39) && lower(b) == 102 { role = .Keyword }
-                if lang == PYTHON && before == 64 { role = .Function }
-                if lang == PYTHON && before == 40 && next == 58 { role = .Parameter }
-                if shell && b == 45 && (command || before == 33 || before == 34) { role = .Operator }
-                if shell && (before == 60 || prior == DECLARE) { role = .Variable }
-
-                if lang == PHP && before == 63 { role = .Plain }
-                if (lang == JAVA && (has(d,a,"import") || has(d,a,"package"))) || (lang == CSHARP && (has(d,a,"using") || has(d,a,"namespace"))) { importing = true }
-                if importing && (lang == JAVA || lang == CSHARP) && role != .Keyword { role = if lang == JAVA { .Keyword } else { .Type } }
-                pending = role == .Function || (lang == SWIFT && role == .Constant)
-                command = prev == KEY
-            }
         } else if b == 46 {
             if lang == RUST { role = .Operator }
             if lang <= TSX && member_call(d,i) { role = .Function }
@@ -585,14 +679,16 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
         } else if b == 61 || b == 33 || b == 43 || b == 45 || b == 42 || b == 47 || b == 60 || b == 62 || b == 38 || b == 124 || b == 37 || b == 94 || b == 63 || b == 126 {
             if lang != YAML && (s.tag == 0 || b == 61) { role = .Operator }
         }
-        if shell && (b == 45 || b == 47 || b == 46) && !command { role = .StringLit }
+        if shell && (b == 45 || b == 47 || b == 46) && !command && role != .Operator { role = .StringLit }
         if lang == SWIFT && (b == 64 || (b == 46 && call > 0 && !signature)) { role = if b == 64 { .Operator } else { .Function } }
         if lang == RUST && b == 33 && (c == 40 || c == 91 || c == 123) { role = .Function }
         if (lang == RUST || lang == JAVA || lang == CPP || lang == TYPESCRIPT || lang == TSX) && (b == 60 || b == 62) && a > 0 && !blank(d[a-1]) && c != 61 && c != b && before != 61 && before != 45 { role = .Punctuation }
         if lang == C && call > 0 && !signature && (b == 40 || b == 41 || b == 44) { role = .Function }
         if program {
+            if lang == ERLANG && call > 0 && (b == 40 || b == 41 || b == 44) { role = .Function }
+            if lang == SCALA && b == 58 { role = .Operator }
             if lang == PRISMA && ((b == 91 && c == 93) || (b == 93 && before == 91)) { role = .Operator }
-            if lang == ASM && (b == 43 || b == 45) { role = .Punctuation }
+            if lang == ASM && role == .Operator { role = .Punctuation }
             if b == 46 && (lang == WASM || lang == JULIA || lang == GROOVY || lang == OCAML || lang == ASM) { role = .Operator }
             if b == 58 && (lang == HASKELL || lang == JULIA || lang == ZIG) { role = .Operator }
             if lang == WASM && b == 36 { role = .Function }
@@ -611,15 +707,19 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             if lang == ELIXIR && b == 37 { role = .Punctuation }
             if lang == ERLANG && (b == 60 || (b == 62 && before != 61 && before != 45) || b == 47) { role = .Punctuation }
             if lang == OCAML {
+                if b == 44 { role = .StringLit }
+                if b == 39 { role = .StringLit }
                 if b == 61 || b == 124 || b == 62 { role = .Constant }
                 if b == 123 || b == 125 || b == 91 || b == 93 { role = .Type }
                 if b == 59 || b == 58 || b == 45 || b == 43 { role = .StringLit }
             }
         }
+        if lang == NIX && (b == 46 || b == 44) { role = .Operator }
+        if lang == HTTP && (b == 47 || b == 45 || b == 61 || b == 63 || b == 38) { role = .Punctuation }
         if config && role == .Operator && (lang == LOG || lang == NGINX || lang == FISH || lang == DOCKER || lang == CMAKE || lang == MAKE || lang == SHELLSESSION || lang == BAT) {
             if b != 61 && b != 62 && b != 60 || lang == LOG || lang == DOCKER { role = .Punctuation }
         }
-        if lang == POWERSHELL && (b == 64 || b == 36) { role = if b == 36 && (has(d,i,"true") || has(d,i,"false")) { .Constant } else { .Operator } }
+        if lang == POWERSHELL && (b == 64 || b == 36 && (has(d,i,"true") || has(d,i,"false"))) { role = if b == 36 && (has(d,i,"true") || has(d,i,"false")) { .Constant } else { .Operator } }
         if lang == MAKE && before == 36 && (b == 60 || b == 64) { role = .Variable }
         if lang == MAKE && before != 36 && (b == 58 || b == 64 || b == 63) { role = .Operator }
         if lang == MAKE && b == 36 && c == 40 {
@@ -642,6 +742,7 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
         if shell && b == 40 && c == 40 { command = true }
         if shell && b == 43 && before != 36 { role = .StringLit }
         if shell && digit(b) && before == 61 { role = .StringLit }
+        if css && b == 36 { role = .Symbol }
         if css && (b == 40 || b == 41) { role = if lang == LESS { .Function } else { .Value } }
         if shell && (b == 40 || b == 59 || b == 124) { command = true }
         before = if role == .Number { 48 } else { b }
