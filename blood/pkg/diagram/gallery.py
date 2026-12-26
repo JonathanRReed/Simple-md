@@ -11,6 +11,9 @@ def tile(path,bg,colors):
     if re.search(r'<(?:image|script|foreignObject)\b',svg):raise ValueError(path)
     w,h=map(float,re.search('viewBox="0 0 ([.0-9]+) ([.0-9]+)"',svg).groups())
     zoom=min(2,3400/max(w,h))
+    # Isolate symbols so resvg can choose a fallback without replacing the entire run.
+    svg=re.sub(r'<text([^>]*)>([^<>]*⟶[^<>]*)</text>',
+               lambda m:'<text'+re.sub(r' font-family="[^"]*"','',m[1])+' font-family="Inter">'+m[2]+'</text>',svg)
     data=resvg_py.svg_to_bytes(svg_string=svg,background=bg,zoom=zoom)
     return Image.open(io.BytesIO(data)).convert('RGB')
 def sheet(kind,cases):

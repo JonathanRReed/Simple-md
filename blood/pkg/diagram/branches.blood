@@ -155,19 +155,33 @@ fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermai
         parent[j] = i
         level[j] = level[i]+1
     }
+    let reach: Vec<f32> = []
+    for r in sizes { reach.push(r.w) }
     for k in 0..n {
         let i = n-1-k
         span[i] = std.num.max(span[i],sizes[i].h+16.0)
-        if i>0 { span[parent[i]]+=span[i] }
+        if i>0 {
+            span[parent[i]]+=span[i]
+            let path = sizes[parent[i]].w+32.0+reach[i]
+            let width = std.num.max(reach[parent[i]],path)
+            reach[parent[i]] = width
+        }
     }
     let total = [0.0f32,0.0]
+    let extent = [0.0f32,0.0]
     let color_index: u64 = 0
     let minx: f32 = 0.0
     let maxx = sizes[0].w
     for i in 1..n {
         let p = parent[i]
         if p==0 {
-            let k: u64 = if total[0]<=total[1] { 0 } else { 1 }
+            // Stack long branches on the same side if that saves width
+            // without making the tree disproportionately tall.
+            let right_cost = std.num.max(0.0,reach[i]-extent[0])+1.5*std.num.max(total[0]+span[i],total[1])
+            let left_cost = std.num.max(0.0,reach[i]-extent[1])+1.5*std.num.max(total[1]+span[i],total[0])
+            let overloaded = total[0]+span[i]>span[0]*0.65 && total[0]>total[1]
+            let k: u64 = if total[0]==0.0 || (!overloaded && right_cost<=left_cost) { 0 } else { 1 }
+            extent[k] = std.num.max(extent[k],reach[i])
             side[i] = if k==0 { 1.0 } else { -1.0 }
             total[k]+=span[i]
             group[i] = color_index
