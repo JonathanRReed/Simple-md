@@ -1,0 +1,12 @@
+flowchart LR
+subgraph Client
+    UI --> API
+end
+subgraph Server
+    API --> Auth
+    API --> Orders
+    Orders --> DB
+    Auth --> DB
+    Orders -.events.-> Queue
+end
+Queue --> Mail --> UI

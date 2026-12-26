@@ -157,5 +157,26 @@ def run(split):
     for name,c in faults.items():print(split,name,dict(c))
     if details:Path('.run/'+split+'.faults').write_text(json.dumps(details,indent=1))
     if before:print("without line joining",dict(before))
+def examples():
+    failed = False
+    for source in sorted(Path('examples').glob('*.mmd')):
+        p = '.run/sheet-'+source.name
+        assert Path(p).read_bytes()==source.read_bytes()
+        n = json.loads(Path(p+'.new').read_text())
+        assert not n['error'], n['error']
+        faults = geometry.native(n)
+        if source.stem=='queue':
+            nodes = dict(zip((i['id'] for i in n['items'] if i['role']=='node'),n['nodes']))
+            if nodes['Mail'][0] < nodes['Queue'][0]+nodes['Queue'][2]:
+                faults['backwards exit'] += 1
+        print(source.name,dict(faults))
+        failed |= bool(faults)
+    if failed:
+        raise SystemExit(1)
+
+
 if __name__=='__main__':
+    if sys.argv[1:]==['examples']:
+        examples()
+        raise SystemExit
     for split in sys.argv[1:]:run(split)

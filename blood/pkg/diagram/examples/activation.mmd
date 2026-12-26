@@ -1,0 +1,14 @@
+sequenceDiagram
+autonumber
+A->>+B: Request
+B->>+B: Check
+alt valid
+    B->>C: Send
+else try again
+    loop retries
+        C-->>B: Retry
+    end
+end
+Note over A,B: Done
+B-->>-A: Result
+B-->>-A: End

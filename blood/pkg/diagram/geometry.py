@@ -98,7 +98,7 @@ class Picture:
                 elif key != self.labels[j-len(nodes)][1]:
                     self.faults['edge through text'] += 1
         for a,b in pairs(lines):
-            if a.intersection(b).length > 4:
+            if a.intersection(b).length > 4 or a.intersection(b.buffer(.5)).length > 12:
                 self.faults['shared path'] += 1
         return self.faults
 
@@ -125,6 +125,58 @@ def outline(r, shape):
     return rect(*r)
 
 
+def sequence(pic, n):
+    ids = [i['id'] for i in n['items'] if i['role']=='node']
+    actors = {ids[int(g)]: x+w/2 for x,y,w,h,g in n['boxes'] if 0<=g<len(ids)}
+    bars = defaultdict(list)
+    for x,y,w,h in n['rects']:
+        if w==10 and actors:
+            actor = min(actors.values(), key=lambda a:abs(x+5-a))
+            bars[actor].append((x,y,x+w,y+h))
+    badges = {g-2000:(x+w/2,y+h/2) for x,y,w,h,g in n['boxes'] if g>=3000}
+    messages = defaultdict(list)
+    rules = []
+    for g,k,x,y,c,d,u,v,w in n['strokes']:
+        if g and not k and y==v:
+            messages[g].append((x,y,u))
+        if not g and not k and x==u:
+            rules.append(LineString([(x,y),(u,v)]))
+    events = {i['group']:i for i in n['items'] if i['role'] in ('edge','note')}
+    # A frame heading has no message or note. Check its actual backing and
+    # vertical rules, which are absent from the edge groups.
+    for x,y,w,h,g in n['boxes']:
+        if 1000<=g<3000 and g not in events:
+            label = rect(x+1,y+1,max(0,w-2),h-2)
+            if any(label.intersects(line) for line in rules) or not any(
+                    r.covers(label) for r in pic.nodes.values()):
+                pic.faults['unprotected heading'] += 1
+    for g,event in events.items():
+        a,b = actors.get(event['id']),actors.get(event['target'])
+        if a is None or b is None:
+            continue
+        if event['role']=='note':
+            if a!=b and not any(x<min(a,b) and x+w>max(a,b) and y<cy<y+h
+                    for _,top,_,height,key in n['boxes'] if key==g
+                    for cy in [top+height/2] for x,y,w,h in n['rects'] if y!=4):
+                pic.faults['short note'] += 1
+            continue
+        if not messages[g]:
+            continue
+        start,y,_ = messages[g][0]
+        _,v,end = messages[g][-1]
+        right = a<=b
+        for is_start,actor,at,pos,positive in [(True,a,y,start,right),(False,b,v,end,a>=b)]:
+            # Nested bars offset to the right. Include the opening and closing row.
+            active = [(l,r) for l,t,r,bottom in bars[actor] if t-.1<=at<=bottom+.1]
+            if not active:
+                continue
+            expected = max(r for l,r in active) if positive else min(l for l,r in active)
+            if is_start and g in badges:
+                pos = badges[g][0]
+            if abs(pos-expected)>.5:
+                pic.faults['activation endpoint'] += 1
+
+
 def native(n):
     pic = Picture(rect(0,0,*n['size']))
     for i,(r,shape) in enumerate(zip(n['nodes'],n['shapes'])):
@@ -138,9 +190,12 @@ def native(n):
             if r[2]>10 and r[3]>12 and not (r[1]==4 and n['kind']=='sequenceDiagram'):
                 pic.nodes[('box',i)] = rect(*r)
     if n['kind']=='sequenceDiagram':
+        sequence(pic,n)
         actors = [x+w/2 for x,y,w,h,key in n['boxes'] if key < 1000]
         for x,y in n['tips']:
             if not any(abs(x-a)<.5 for a in actors) and not any(
+                    w==10 and y>=t-.5 and y<=t+h+.5 and min(abs(x-l),abs(x-l-w))<.5
+                    for l,t,w,h in n['rects']) and not any(
                     r.boundary.distance(Point(x,y))<=.5 for r in pic.nodes.values()):
                 pic.faults['detached head'] += 1
     for text,(x,y,w,h,key),(size,weight,align,turn) in zip(n['labels'],n['boxes'],n['fonts']):
@@ -149,7 +204,7 @@ def native(n):
             label = rotate(label,-90)
         owner = int(key)
         if 10000<=key<11500:
-            owner = len(n['nodes'])+int(key)-10000
+            owner = ('multiplicity',int(key))
         if n['kind']=='gantt':
             for r in n['rects']:
                 if r[3]==28 and rect(*r).contains(label.centroid) and not rect(*r).buffer(.5).covers(label):
@@ -157,9 +212,14 @@ def native(n):
                     break
         if n['kind'] in ('sequenceDiagram','timeline'):
             owner = next((i for i,node in pic.nodes.items() if node.contains(label.centroid)),owner)
+        if n['kind']=='classDiagram' and key>=10000:
+            label = label.union(rect(x,y,w,h)).buffer(1.5)
         pic.labels.append((label,owner))
     for r in n['rects']:
         pic.check_bounds(rect(*r))
+    # A small S bend can be one part of a much longer route.
+    small = set()
+    previous = None
     for group,kind,x,y,c,d,u,v,width in n['strokes']:
         if kind == 2:
             points = [(x+u*math.cos(t),y+u*math.sin(t)) for t in (c+(d-c)*i/64 for i in range(65))]
@@ -168,11 +228,20 @@ def native(n):
                       for t in (i/16 for i in range(17))]
         else:
             points = [(x,y),(u,v)]
+        if kind==1 and group and previous and previous[0]==group and previous[1][-1]==points[0]:
+            if kink(previous[1]+points[1:]):
+                small.add(int(group)-len(n['clusters']))
+            previous = None
+        else:
+            previous = (group,points) if kind==1 else None
         pic.check_bounds(LineString(points).buffer(width/2))
         if group:
             pic.edge(int(group)-len(n['clusters']),points)
     if n['outside'] and not pic.faults['outside']:
         pic.faults['outside'] += n['outside']
+    for group in small:
+        if not any(kink(part) for part in pic.edges[group]):
+            pic.faults['kink'] += 1
     return pic.inspect()
 
 
