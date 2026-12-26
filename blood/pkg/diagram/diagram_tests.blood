@@ -181,3 +181,12 @@ test "diagram.own state and relation ranges" {
     let diagram = example("classDiagram\nclass Foo {\n+int value\n}\nFoo --> Bar : writes")
     assert(diagram.labels[1].line==3 && diagram.labels[diagram.labels.len()-1].line==5)
 }
+
+test "diagram.sequence number baseline and creation" {
+    let d = example("sequenceDiagram\nautonumber\nparticipant A\ncreate participant B\nA->>B: Hello")
+    let badge = d.scene.labels[1]
+    assert(badge.text=="1")
+    let y = badge.y+badge.h/2.0
+    let b = d.scene.labels[4]
+    assert(b.text=="B" && std.f32.abs(b.y+b.h/2.0-y)<0.1)
+}
