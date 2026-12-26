@@ -1,0 +1,9 @@
+#!/bin/sh
+# Runs one SMALL job outside the Mac's queue: low priority, one at a time for the whole project, stopped after 150 s.
+# For small builds and tests only (1-2 processes, under 2 GB, about a minute). Never for numbers you will quote.
+root="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}"
+export BLOOD_JOBS="${BLOOD_JOBS:-2}"
+exec /usr/bin/lockf -k "$root/cache/light.lock" /usr/bin/nice -n 15 /usr/bin/perl -e '
+  my $pid = fork() // die "fork: $!"; if (!$pid) { setpgrp(0, 0); exec @ARGV or die "exec: $!" }
+  $SIG{ALRM} = $SIG{INT} = $SIG{TERM} = sub { kill "TERM", -$pid; sleep 2; kill "KILL", -$pid; print STDERR "light: stopped; use the queue\n"; exit 97 };
+  alarm($ENV{LIGHT_LIMIT} // 150); waitpid($pid, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"

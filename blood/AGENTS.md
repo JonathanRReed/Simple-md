@@ -11,7 +11,8 @@ A second SimpleMD, written in Blood, native, for macOS on Apple Silicon first. T
 
 ## Tools
 - Compiler: `blood/bloodw`, never a bare `blood`. It pins 0.0.23 and keeps caches in the project folder. Blood's source: `~/.t3/projects/simple-md-blood/blood-src` (read `skills/blood`, `docs/guide`, `pkg/NAME/README.md`). Don't edit it.
-- `check` runs directly. Every `build`, full test run, benchmark and stress test goes through the Mac's queue: `~/.local/bin/mac-slot run --project Simple-md-Blood -- CMD`. Stress tests add `--gb 2 --limit SECONDS`. Never go around the queue or change its order.
+- `check` runs directly. A small build or test (1-2 processes, under 2 GB, about a minute) runs with `blood/tools/light CMD`: low priority, one at a time for the whole project. Use it to get a program working before it goes to the queue.
+- Everything bigger, and every measurement you will quote, goes through the Mac's queue: `~/.local/bin/mac-slot run --project Simple-md-Blood --gb N --limit SECONDS -- CMD`, with limits close to what it really needs. We get one place at a time, so aim for one job under 5 minutes. Never go around the queue or change its order.
 - The queue can take many minutes, so submit it as a background job, go on with other work, and put everything you need into one script per turn. Inside it, run independent parts at the same time, at most two compilers at once.
 - A script that measures something should finish in about a minute unless a longer run is needed for a reliable number. Never skip a check to save time.
 - Disk is tight. Delete your own build output when done. No second toolchain and no Electron download. If you need the old app's renderer, there is one shared copy: `~/.t3/projects/simple-md-blood/old-app` (made from `app/`, installed with `bun install --frozen-lockfile --ignore-scripts`). Never install into `app/`.
