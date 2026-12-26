@@ -10,7 +10,8 @@ static BOOL tabStep(NSWindow *w, NSString *value) {
     }
     if ([op isEqual:@"windows"]) {
         NSUInteger count = 0;
-        for (NSWindow *other in NSApp.windows) if (host_of(other) && other.windowNumber>0) count++;
+        for (NSWindow *other in NSApp.windows) if (window_of(host_of(other))==other) count++;
+        fprintf(stderr,"windows %lu expected %lu, %lu tabs on %s\n",count,i,bar.count,w.title.UTF8String);
         return count==i;
     }
     if ([op isEqual:@"count"]) return bar.count==i && bar.hidden==(i<2);

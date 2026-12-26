@@ -221,6 +221,7 @@ void sm_tab(uint64_t host, uint64_t number, const uint8_t *path, size_t n, uint3
 - (void)menuNeedsUpdate:(NSMenu *)list {
     for (NSMenuItem *i in list.itemArray) if (i.action==@selector(choose:)) [list removeItem:i];
     for (NSWindow *w in NSApp.windows) {
+        if (!host_of(w)) continue;
         for (SmTab *tab in tabsFor(w).tabs) {
             NSMenuItem *i = [list addItemWithTitle:tab.accessibilityLabel action:@selector(choose:) keyEquivalent:@""];
             i.target = tab;

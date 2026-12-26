@@ -96,7 +96,9 @@ uint32_t sm_take(SmOrder *out, uint8_t *text, size_t cap) {
 static NSWindow *window_of(uint64_t host) { return host ? (__bridge NSWindow *)blood_mac_nswindow(host) : nil; }
 
 static uint64_t host_of(NSWindow *w) {
-    return [objc_getAssociatedObject(w, &HostKey) unsignedLongLongValue];
+    // A closed window can remain in NSApp.windows until its autorelease
+    // pool drains. The shell clears its delegate before closing it.
+    return w.delegate ? [objc_getAssociatedObject(w, &HostKey) unsignedLongLongValue] : 0;
 }
 
 static NSString *text_of(const uint8_t *s, size_t n) {
