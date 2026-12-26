@@ -2,6 +2,9 @@ namespace diagram
 
 struct Graph {
     state: bool = false
+    branches: Vec<(u64,u64,str)> = []
+    show_branches: bool = true
+    show_commits: bool = true
     table: bool = false
     nodes: Vec<mermaid.FlowNode> = []
     edges: Vec<mermaid.FlowEdge> = []
@@ -67,6 +70,10 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
     for item in d.items {
         if item.role=="config" && item.text.starts_with("title:") { g.title = .Some(unquote(after(item.text,":"))) }
     }
+    let interfaces: u64 = 0
+    let notes: u64 = 0
+    let pending = ""
+    let start_note = Range {}
     let ns: Vec<mermaid.SubgraphId> = []
     let block: Option<u64> = .None
     let rows = std.mem.take(mut a.rows)
@@ -74,6 +81,30 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
         if row.at.line==a.header { continue }
         let at = statement_range(row)
         let s = row.text.replace("\t"," ")
+        if s.starts_with("note ") || !pending.is_empty() {
+            if pending.is_empty() { start_note = at }
+            else { pending.push("\n") }
+            pending.push(s)
+            if !s.ends_with("\"") { continue }
+            let body = after(pending,"\"")
+            if body.is_empty() { problem(mut d,at.line,"expected note text")
+                break }
+            let key = "note$notes"
+            notes+=1
+            let note = vertex(mut g,key,unquote(after(pending,if pending.starts_with("note for ") { part(after(pending,"note for ")) } else { "note" })).replace("\\n","\n"))
+            a.sites.insert(key.clone(),Range { start:start_note.start,end:at.end,line:start_note.line })
+            if pending.starts_with("note for ") {
+                let host = part(after(pending,"note for "))
+                let target = entity(mut g,host)
+                a.sites.insert(host.clone(),at)
+                connect(mut g,note,target,"..","")
+                a.edges.push(at)
+                a.edge_labels.push(at)
+                d.items.push(Item { role:"relation",text:"..",at })
+            }
+            pending = ""
+            continue
+        }
         if block is .Some(i) {
             let entry = if er { before(s,"}") } else { signature(before(s,"}")) }
             member(mut g,i,entry)
@@ -82,7 +113,9 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
             continue
         }
         if s.starts_with("direction ") {
-            g.dir = match after(s," ") { "LR"=>.Right,"RL"=>.Left,"BT"=>.Up,_=>.Down }
+            let dir = direction(after(s," "))
+            if ns.is_empty() { g.dir = dir }
+            else { g.groups[ns[ns.len()-1].index()].dir = .Some(dir) }
             continue
         }
         if s.starts_with("namespace ") || s.starts_with("subgraph ") {
@@ -100,6 +133,7 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
         }
         if s=="}" || s=="end" { let _ = ns.pop() ?? mermaid.SubgraphId.of(0)
             continue }
+        if er && s.starts_with("class ") { continue }
         if s.starts_with("callback ") || s.starts_with("classDef ") || s.starts_with("cssClass ") || s.starts_with("style ") || s.starts_with("note ") { continue }
         if s.starts_with("`") && s.contains("` --> `") {
             let src = entity(mut g,before(s," --> "))
@@ -111,8 +145,10 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
             connect(mut g,src,dst,"-->","")
             continue
         }
-        let words = s.split(" ").filter { v => !v.is_empty() }
-        if er && s.contains(" to ") && s.contains(":") {
+        let words = s.replace("..>","..> ").split(" ").filter { v => !v.is_empty() }
+        if er && s.contains("||--o{") && !s.contains(" ||--o{") {
+            words = [before(s,"||--o{"),"||--o{",before(after(s,"||--o{"),":")]
+        } else if er && s.contains(" to ") && s.contains(":") {
             let lhs = before(s,":").split(" ")
             if lhs.len()>2 { words = [lhs[0].clone(),"||--o{",lhs[lhs.len()-1].clone()] }
         } else if er && words.len()>0 && words[0].contains("||--||") {
@@ -125,8 +161,11 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
             if k+1>=words.len() { problem(mut d,row.at.line,"expected a relationship target")
                 break }
             let j = if words[k+1].starts_with("\"") && k+2<words.len() { k+2 } else { k+1 }
-            let from = entity(mut g,words[0])
-            let to = entity(mut g,if words[j].contains("::") { words[j].clone() } else { before(words[j],":") })
+            let from = if words[k].starts_with("()") { vertex(mut g,"interface$interfaces",words[0]) } else { entity(mut g,words[0]) }
+            if words[k].starts_with("()") { interfaces+=1 }
+            let right = if words[j].contains("::") { words[j].clone() } else { before(words[j],":") }
+            let to = if words[k].ends_with("()") { vertex(mut g,"interface$interfaces",right) } else { entity(mut g,right) }
+            if words[k].ends_with("()") { interfaces+=1 }
             let label = if er { after(s.replace(":::","@"),":") } else if words[j].contains("::") { after(after(s,words[j]),":") } else { after(after(s,words[k]),":") }
             let split = s.find(words[k]) ?? 0
             let end = std.num.min(s.len(),split+words[k].len())
@@ -170,7 +209,15 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
         if g.nodes.len()>600 || g.edges.len()>1500 { break }
     }
     a.rows = move rows
-    if !er { for node in mut g.nodes { node.label = class_order(node.label) } }
+    if er && !g.groups.is_empty() {
+        let f = Flow { graph:move g }
+        for sub in f.graph.groups { f.groups.insert(sub.key.clone(),sub.id.index()) }
+        resolve(mut f)
+        g = move f.graph
+    }
+    if !er { for node in mut g.nodes {
+        if !node.key.starts_with("note") { node.label = class_order(node.label) }
+    } }
     if block is .Some(_) { problem(mut d,a.rows[a.rows.len()-1].at.line,"expected }") }
     g
 }

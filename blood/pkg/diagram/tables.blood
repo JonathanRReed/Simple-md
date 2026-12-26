@@ -21,7 +21,7 @@ fn fields(text: str) -> Vec<str> {
     let before_comment = before(text,"\"")
     let name = part(after(before_comment," "))
     let flags = after(after(before_comment," ")," ").replace(", ",",").replace(",",", ")
-    [part(before_comment),name,flags,before(after(text,"\""),"\"")]
+    [type_args(part(before_comment)),name,flags,before(after(text,"\""),"\"")]
 }
 
 fn widths<M: mermaid.TextMeasure>(lines: Vec<str>,m: M,font: mermaid.FontSpec) -> Vec<f32> {

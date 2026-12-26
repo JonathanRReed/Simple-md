@@ -39,17 +39,18 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
     let hi: f64 = -1e20
     let prev: f64 = 0.0
     let gutter: f32 = 64.0
+    let visible: Vec<f64> = []
     let tasks: Vec<Item> = []
     for r in a.rows {
         let t = r.text
         if t.starts_with("section ") {
             gutter = std.num.max(gutter,seq_width(after(t," "),m,st.font_pt)+34.0)
-            tasks.push(Item { role:"section",at:r.at,text:after(t," ") })
+            tasks.push(Item { role:"section",at:r.at,text:after(t," ").replace("</br>","") })
             continue }
         if !t.contains(":") || t.starts_with("title") || t.starts_with("todayMarker") || t.starts_with("axisFormat") || t.starts_with("dateFormat") { continue }
-        let fields = after(t,":").split(",").filter { f => match f.trim() { "crit" | "active" | "done" | "milestone" => false, _ => true } }
+        let fields = after(t,":").split(",").filter { f => match f.trim() { "crit" | "active" | "done" | "milestone" | "vert" => false, _ => true } }
         let n = fields.len()
-        if n==0 { problem(mut d,r.at.line,"expected a duration")
+        if n==0 || n>3 { problem(mut d,r.at.line,"expected a duration")
             break }
         let start = prev
         let id = ""
@@ -78,6 +79,7 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
         prev = end
         let text = before(t,":").replace("</br>"," ")
         if !after(t,":").contains("vert,") { rows+=1 }
+        visible.push(cal.visible_end ?? end)
         tasks.push(Item { role:"task",at:r.at,text:move text,id:move id,target:after(t,":"),values:[start,end] })
         if tasks.len()>600 { problem(mut d,r.at.line,"expected at most 600 rows")
             return }
@@ -85,7 +87,9 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
     if hi<lo { problem(mut d,a.header,"expected a task")
         return }
     let spacing = calendar_step(cal,hi-lo)
-    let span = std.num.max(820.0,std.num.min(10.0,((hi-lo)/spacing).to_f32())*(seq_width(display_date(cal,lo),m,st.font_pt)+10.0))
+    let ticks = ((hi-lo)/spacing).to_f32()
+    let tick_width = seq_width(display_date(cal,lo),m,st.font_pt)+10.0
+    let span = if ticks<=9.0 { std.num.max(820.0,ticks*tick_width) } else { 820.0 }
     let axis = Scale { lo,hi,origin:gutter,span }
     let bottom = 50.0+rows.to_f32()*40.0
     d.scene.width = gutter+span+80.0
@@ -110,16 +114,19 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
     grid(mut d,cal,axis,bottom,a.rows[0].at,st,m)
     rule(mut d,gutter,bottom,gutter+span,bottom,st.node_border,false)
     y = 50.0
+    let task_index: u64 = 0
     for task in tasks {
         if task.role=="task" {
             let x = project(axis,task.values[0])
+            let end = visible[task_index]
+            task_index+=1
             if task.target.contains("vert,") {
                 rule(mut d,x,46.0,x,bottom+4.0,st.line,true)
                 caption(mut d,m,task.at,task.text,x,bottom+36.0,st.text,false)
                 d.items.push(task.clone())
                 continue
             }
-            let w = std.num.max(3.0,project(axis,task.values[1])-x)
+            let w = std.num.max(3.0,project(axis,end)-x)
             let crit = task.target.contains("crit")
             let done = task.target.contains("done")
             let active = task.target.contains("active")

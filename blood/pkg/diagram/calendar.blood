@@ -11,6 +11,7 @@ struct Calendar {
     weekday: i64 = 0
     format: str = ""
     budget: u64 = 50000
+    visible_end: Option<f64> = .None
 }
 
 fn calendar(a: Source,d: Drawing) -> Calendar {
@@ -60,6 +61,7 @@ fn excluded(c: Calendar,day: i64) -> bool {
 }
 
 fn schedule(mut c: Calendar,s: str,start: f64,starts: Map<str,f64>) -> Option<f64> {
+    c.visible_end = .None
     if s.starts_with("until ") {
         let end: f64 = 1e20
         for key in after(s," ").split(" ") {
@@ -73,12 +75,15 @@ fn schedule(mut c: Calendar,s: str,start: f64,starts: Map<str,f64>) -> Option<f6
     if end-start>100000.0 || start< -719162.0 || end>2932896.0 { return .None }
     let limit = end
     if c.skip.len()>0 {
-        let i = start.to_i64()
-        while i.to_f64()<limit {
+        let i = start+1.0
+        let skipping = false
+        while i<=limit {
+            if !skipping { c.visible_end = .Some(limit) }
             if c.budget==0 { return .None }
             c.budget-=1
-            if excluded(c,i) { limit+=1.0 }
-            i+=1
+            skipping = excluded(c,std.f64.floor(i).to_i64())
+            if skipping { limit+=1.0 }
+            i+=1.0
         }
     }
     .Some(limit)
@@ -123,6 +128,7 @@ fn calendar_step(c: Calendar,span: f64) -> f64 {
     if c.every>0 { return c.every.to_f64() }
     if c.minutes>0 { return c.minutes.to_f64()/1440.0 }
     let target = span/7.0
+    if (c.format=="X" || c.format=="x") && span>=10.0/86400.0 { return increment(span*86400.0,10)/86400.0 }
     if span>=1.0 && span<=10.5 { return 1.0 }
     let prev: f64 = 1.0/86400.0
     for s in [5u64,15,30,60,300,900,1800,3600,10800,21600,43200,86400,172800,604800,2592000,7776000,31536000] {
@@ -148,14 +154,29 @@ fn grid<M: mermaid.TextMeasure>(mut d: Drawing,c: Calendar,axis: Scale,bottom: f
         }
     }
     let v = std.f64.ceil(axis.lo/step-1e-8)*step
+    if step>=365.0 {
+        let year = std.num.parse_i64(before(iso(start),"-")) ?? 1970
+        let by = std.num.max(1i64,std.f64.round(step/365.0).to_i64())
+        let first = year+(by-year%by)%by
+        for i in 0u64..100 {
+            let tick = first+i.to_i64()*by
+            let day = date("${tick}-01-01") ?? { break }
+            if day>axis.hi { break }
+            if day<axis.lo { continue }
+            let x = project(axis,day)
+            box(mut d,x,50.0,0.8,bottom-44.0,st.surface_border,0.0)
+            caption(mut d,m,at,display_date(c,day),x,bottom+9.0,st.muted,false)
+        }
+        return
+    }
     if step==7.0 { v = (start+(7+c.weekday-(start+719471)%7)%7).to_f64() }
-    if step==2.0 || step==30.0 || step==90.0 || step>=365.0 { v = start.to_f64() }
+    if step==2.0 || step==30.0 || step==90.0 { v = start.to_f64() }
     let last: f32 = -1000.0
     let previous = ""
     for _ in 0u64..4096 {
         if v>axis.hi+1e-8 { break }
         let current = v
-        if step==2.0 || step==30.0 || step==90.0 || step>=365.0 {
+        if step==2.0 || step==30.0 || step==90.0 {
             let parts = iso(v.to_i64()).split("-")
             if parts.len()!=3 { break }
             let month = std.num.parse_i64(parts[1]) ?? 1

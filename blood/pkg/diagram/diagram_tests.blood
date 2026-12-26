@@ -199,3 +199,22 @@ test "diagram.decimal ticks and calendar" {
     let d = example("gantt\n dateFormat HH:mm\n axisFormat %H:%M\n Read :a, 12:00, 5m\n Save :vert, v, 12:02, 0")
     assert(d.error.is_empty() && d.items.len()==2)
 }
+
+test "diagram.ordered branches and invalid Gantt fields" {
+    let h = example("gitGraph\ncommit\nbranch late order: 4\ncommit\ncheckout main\nbranch early order: 1\ncommit")
+    assert(h.error.is_empty() && h.scene.nodes[2].rect.y<h.scene.nodes[1].rect.y)
+    assert(example("gantt\nA :unknown, a, 2024-01-01, 1d").line==2)
+}
+
+test "diagram.excluded finish" {
+    let d = example("gantt\nexcludes weekends\nFriday :a, 2024-01-05, 1d\nNext :after a, 1d")
+    assert(d.error.is_empty() && d.items[1].values[0]==(date("2024-01-08") ?? 0.0))
+}
+
+test "diagram.loop and parallel" {
+    let d = example("flowchart LR\nA -->|one| B\nA -->|two| B\nB -->|again| B")
+    assert(d.error.is_empty() && d.scene.edges.len()==3)
+    let a = d.scene.edges[0].label_rect ?? mermaid.Rect {}
+    let b = d.scene.edges[1].label_rect ?? mermaid.Rect {}
+    assert(!a.overlaps(b,0.0) && d.scene.edges[2].self_loop)
+}

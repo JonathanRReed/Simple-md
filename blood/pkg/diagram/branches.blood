@@ -17,7 +17,7 @@ fn branch_node(mut d: Drawing,n: mermaid.FlowNode,at: Range,r: mermaid.Rect,shap
 
 fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermaid.Style,m: M) {
     let count = g.nodes.len()
-    if count==0 || count>600 { problem(mut d,a.header,"expected 1 to 600 commits")
+    if count>600 { problem(mut d,a.header,"expected 1 to 600 commits")
         return }
     let lanes: Map<str,u64> = Map.new()
     let track: Vec<u64> = []
@@ -25,7 +25,13 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
     let h = g.dir==.Right
     let left: f32 = 0.0
     let widths: Vec<f32> = []
-    let step: f32 = 100.0
+    let step: f32 = 106.0
+    for (_,_,key) in g.branches {
+        let id = lanes.len()
+        lanes.insert(key.clone(),id)
+        left = std.num.max(left,seq_width(key,m,size)+46.0)
+        if !h { step = std.num.max(step,seq_width(key,m,size)+54.0) }
+    }
     let dark = luminance(st.surface)<0.3
     for n in g.nodes {
         let name = before(n.label,"\n")
@@ -39,13 +45,14 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         widths.push(w)
         if !h { step = std.num.max(step,w*2.0) }
     }
-    let origin = if h { left } else { 64.0 }
+    let origin = if !g.show_branches { 16.0 } else if h { left } else { 64.0 }
     let cursor = origin
+    if count==0 { cursor+=78.0 }
     let lane = step/2.0
     for k in 0..count {
         let n = g.nodes[k]
         let at = location(a,n.key)
-        let stride = if h { widths[k] } else { 70.0 }
+        let stride = if h { widths[k]+24.0 } else { 86.0 }
         let col = lane+track[k].to_f32()*step
         let u = cursor+stride/2.0
         let xy = point(h,u,col)
@@ -64,6 +71,7 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         let col = lane+i.to_f32()*step
         let c = series_color(i,dark)
         let center = point(h,origin/2.0,col)
+        if !g.show_branches { continue }
         let w = seq_width(key,m,size)+22.0
         box(mut d,center.x-w/2.0,center.y-17.0,w,34.0,c,5.0)
         let _ = multiline(mut d,m,location(a,key),key,center.x,center.y-size*0.675,ink(st.text,c),size,1800+i.to_u32())
@@ -79,7 +87,18 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         let p0 = point(h,along(p,h)+7.0,along(p,!h))
         let p1 = point(h,along(q,h)-7.0,along(q,!h))
         let c = series_color(track[j],dark)
+        let prev = d.scene.strokes.len()
         branch_edge(mut d,e,edge_at(a,e.id.index()),p0,p1,c,h)
+        if track[i]!=track[j] {
+            while d.scene.strokes.len()>prev { let _ = d.scene.strokes.pop() ?? { break } }
+            let u = along(p0,h)
+            let v = along(p1,h)
+            let turn = if h { v-widths[j]/2.0-4.0 } else { v-34.0 }
+            let pen = mermaid.Stroke { kind:.Line,p0,p1,color:c,width:1.5 }
+            bend(mut d.scene,h,u,along(p0,!h),turn-10.0,along(p0,!h),0,pen)
+            bend(mut d.scene,h,turn-10.0,along(p0,!h),turn+10.0,along(p1,!h),0,pen)
+            bend(mut d.scene,h,turn+10.0,along(p1,!h),v,along(p1,!h),0,pen)
+        }
     }
     let end = point(h,cursor+12.0,step*lanes.len().to_f32()+16.0)
     d.scene.width = std.num.max(d.scene.width,end.x)

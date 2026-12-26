@@ -10,20 +10,40 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
     let tips: Map<str,u64> = Map.new()
     let current = "main"
     let empty: u64 = 1000
-    tips.insert("main",empty)
+    for prop in d.items {
+        if prop.role!="config" { continue }
+        let s = prop.text.replace(" ","").replace("'","").replace("\"","")
+        if s.contains("mainBranchName:") {
+            let name = before(before(after(s,"mainBranchName:"),","),"}")
+            if !name.is_empty() { current = name.clone() }
+        }
+        if s.contains("showBranches:false") { g.show_branches = false }
+        if s.contains("showCommitLabel:false") { g.show_commits = false }
+    }
+    tips.insert(current.clone(),empty)
+    g.branches.push((0,0,current.clone()))
     for r in a.rows {
         let s = if r.at.line==a.header { after(r.text,":") } else { r.text.clone() }
         if r.at.line==a.header {
             if r.text.contains(" BT") { g.dir = .Up }
             if r.text.contains(" TB") { g.dir = .Down }
         }
-        if s.is_empty() { continue }
+        if s.is_empty() || (r.at.line==a.header && r.text.contains("accTitle")) { continue }
+        if s.starts_with("title ") { g.title = .Some(after(s," "))
+            continue }
         let op = part(s)
-        let arg = unquote(part(after(s," ")))
+        let arg = field(s," ")
+        if arg.is_empty() && (op=="branch" || op=="checkout" || op=="merge") { problem(mut d,r.at.line,"expected a branch name")
+            break }
         let parent = tips.get(current) ?? empty
         if op=="branch" {
             if arg.is_empty() || tips.contains(arg) { problem(mut d,r.at.line,"expected a new branch")
                 break }
+            if tips.len()>=600 { problem(mut d,r.at.line,"branch limit exceeded")
+                break }
+            let order = if s.contains("order:") { std.num.parse_u64(field(s,"order:")) ?? std.u64.MAX } else { g.branches.len() }
+            g.branches.push((order,g.branches.len(),arg.clone()))
+            a.sites.insert(arg.clone(),statement_range(r))
             tips.insert(arg.clone(),parent)
             current = move arg
             continue
@@ -48,8 +68,7 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
             break }
         let raw = field(s,"id:")
         let key = if raw.is_empty() || op=="cherry-pick" { commit_id(g.nodes.len()) } else { raw.clone() }
-        if g.ids.contains(key) { problem(mut d,r.at.line,"expected a unique commit id")
-            break }
+        if g.ids.contains(key) { continue }
         let tag = field(s,"tag:")
         let display = key.clone()
         if op=="merge" && raw.is_empty() { display = "" }
@@ -58,7 +77,7 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
             display = if branch.is_empty() { "cherry-pick:$raw" } else { "cherry-pick:$raw|parent:$branch" }
         }
         let label = if display.is_empty() { current.clone() } else { "$current\n$display" }
-        if op=="cherry-pick" && !tag.is_empty() { label = current.clone() }
+        if (op=="cherry-pick" && s.contains("tag:")) || !g.show_commits { label = current.clone() }
         if !tag.is_empty() { label.push("\n$tag") }
         let id = vertex(mut g,key,label)
         a.sites.insert(key.clone(),r.at)
@@ -70,6 +89,7 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
         tips.insert(current.clone(),id)
         if id>=600 { break }
     }
+    g.branches.sort()
     g
 }
 
