@@ -72,7 +72,7 @@ priv fn inset(frames: [Frame], size: f32) -> (f32, f32) {
         if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { left += em * 1.5 } else if is_alert(f) {
             left += em + 3.0
             right += em
-        } else if f.kind == markdown.QUOTE { left += em + 2.0 }
+        } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG { left += em + 2.0 }
     }
     // Deep nesting leaves the text some room.
     (left, right)
@@ -134,7 +134,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { edge += em * 1.5 } else if is_alert(f) {
             edge += em + 3.0
             far += em
-        } else if f.kind == markdown.QUOTE { edge += em + 2.0 }
+        } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG { edge += em + 2.0 }
         if i >= shared {
             if f.kind == markdown.ITEM && i > 0 && i - 1 < shared && !same { waiting = std.num.max(waiting, em * 0.25) }
             if is_alert(f) {
@@ -186,7 +186,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     let place: f32 = 0.0
     for i in 0..me.frames.len() {
         let f = me.frames[i]
-        if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { place += em * 1.5 } else if is_alert(f) { place += em + 3.0 } else if f.kind == markdown.QUOTE { place += em + 2.0 }
+        if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { place += em * 1.5 } else if is_alert(f) { place += em + 3.0 } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG { place += em + 2.0 }
         if i >= numbered && (f.kind == markdown.ITEM || f.kind == markdown.FOOTNOTE) {
             let list = if i > 0 { me.frames[i - 1] } else { f }
             if room.printing {
@@ -219,6 +219,11 @@ priv fn alert_title(mut out: Laid, value: u32, x: f32, y: f32, em: f32, t: Theme
 }
 
 priv fn draw_frame(mut out: Laid, f: Frame, r: Reach, t: Theme) {
+    if f.kind == markdown.MDX_TAG {
+        let color = if f.value==0 { t.muted } else { alert_color(f.value,t) }
+        out.marks.push(plain_mark(r.x,r.from,3.0,r.to-r.from,solid(color,OPAQUE)))
+        return
+    }
     if f.kind != markdown.QUOTE { return }
     if f.value == 0 {
         out.marks.push(plain_mark(r.x, r.from, 2.0, r.to - r.from, solid(mix(t.ink, t.back, 35), OPAQUE)))

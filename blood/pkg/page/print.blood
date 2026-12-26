@@ -11,6 +11,7 @@ pub fn paper(tree: markdown.Tree, now: text.Content, folder: str, width: f32, he
     let read = read_document(tree, now, theme.measures(width))
     let p = Page.open(move read, move theme, folder, width, height, 1.0)
     p.room.printing = true
+    p.facts.components.expand = true
     p.room.width = width
     p
 }

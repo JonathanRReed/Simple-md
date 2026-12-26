@@ -129,6 +129,7 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         if ui.MacTextHost.activate(p.host, 0) == 0 { return }
         p.editor.paused = p.editor.client
         p.editor.client = 0
+        p.page.restore_components(s.tree(),s.text())
         p.page.height = p.room()
         p.editor.preview.close()
         p.editor.preview = page.Live {}
