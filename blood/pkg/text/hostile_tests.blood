@@ -1,0 +1,63 @@
+namespace text
+
+fn refused(mut d: Document, from: u64, to: u64, s: str) -> bool {
+    let r = try d.edit([Change { from, to, text: s.clone() }], [], Context {})
+    r.is_err()
+}
+
+test "text removed between CR and LF joins them, and undo parts them again" {
+    let d = open_text("a\rxyz\nb")?
+    assert d.text().line_count() == 3
+    let _ = put(mut d, 2, 5, "")
+    assert says(d, "a\r\nb")
+    assert d.text().line_count() == 2
+    assert refused(mut d, 2, 2, "q")
+    let _ = d.undo()
+    assert says(d, "a\rxyz\nb")
+    assert d.text().line_count() == 3
+    let _ = d.redo()
+    assert d.text().line_count() == 2
+    d.close()
+}
+
+test "CR typed before LF and LF typed after CR count once" {
+    let d = open_text("a\nb\rc")?
+    let _ = put(mut d, 1, 1, "\r")
+    assert d.text().line_count() == 3
+    let _ = put(mut d, 5, 5, "\n")
+    assert says(d, "a\r\nb\r\nc")
+    assert d.text().line_count() == 3
+    d.close()
+}
+
+test "refusals leave everything alone" {
+    let d = open_text("é👨‍👩‍👧‍👦\r\nx")?
+    let n = d.text().len()
+    assert refused(mut d, 1, 1, "a")
+    assert refused(mut d, 0, 4, "")
+    assert refused(mut d, n + 1, n + 1, "a")
+    assert refused(mut d, 5, 2, "a")
+    let two = [Change { from: 0, to: 2, text: "A" }, Change { from: 1, to: 2, text: "B" }]
+    assert (try d.edit(two, [], Context {})).is_err()
+    let back = [Change { from: n, to: n, text: "Z" }, Change { from: 0, to: 0, text: "Y" }]
+    let _ = try d.edit(back, [], Context {})
+    let half = [Change { from: 0, to: 0, text: "ok" }, Change { from: 1, to: 1, text: "no" }]
+    let before = d.text().len()
+    assert (try d.edit(half, [], Context {})).is_err()
+    assert d.text().len() == before
+    d.close()
+}
+
+test "saved mark comes back after undo and is lost after a new branch" {
+    let d = open_text("one")?
+    d.mark_saved(d.state())
+    let _ = put(mut d, 3, 3, " two")
+    assert !d.is_saved()
+    let _ = d.undo()
+    assert d.is_saved()
+    let _ = put(mut d, 0, 0, "x")
+    assert !d.is_saved()
+    let _ = d.undo()
+    assert d.is_saved()
+    d.close()
+}
