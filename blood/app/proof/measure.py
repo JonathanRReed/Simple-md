@@ -69,11 +69,21 @@ with candidate(mirror) as stage:
         tabs = tabs.replace("LAYER_TRIAL","true" if os.getenv("READER_LAYER_TRIAL") else "false")
         patch("app/measure.blood",'    if mode != "cold" {',tabs+'    if mode != "cold" {')
         patch("app/measure.blood",'if mode != "large" {','if mode == "scroll" {')
+    trial = os.getenv("READER_PAINT")
+    if trial:
+        import paint
+        paint.install(root,stage,patch)
     exe = stage/"probe"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
+    if trial == "pictures":
+        paint.pictures(root,stage,exe,out)
+        raise SystemExit(0)
     for size in [5,50]:
         para = b"## A heading\n\n" + b"The cabin stood at the far side of the lake. "*10 + b"\n\n"
         (stage/f"{size}.md").write_bytes((para*(size*1000000//len(para)+1))[:size*1000000])
+    if trial=="windows":
+        paint.windows(root,stage,exe,out)
+        raise SystemExit(0)
     if os.getenv("READER_PAIRED"):
         from paired import measure
         measure(root,stage,exe,out)
