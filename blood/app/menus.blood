@@ -1,6 +1,7 @@
 /// The menu bar and its commands. AppKit handles the keys and calls back with a number.
 namespace app
 
+pub const COMMENT: i32 = 99
 pub const SETTINGS: i32 = 97
 pub const QUIT: i32 = 7
 pub const OPEN: i32 = 1
@@ -160,6 +161,7 @@ fn menu_book(editable: bool) -> MenuBook {
         book.item(REDO, "Redo", "Z", CMD | SHIFT)
         book.item(0, "", "", 0)
         book.item(CUT, "Cut", "x", CMD)
+        book.item(COMMENT, "Toggle Comment", "/", CMD)
         book.item(BOLD, "Bold", "b", CMD)
         book.item(ITALIC, "Italic", "i", CMD)
         book.item(LINK, "Link", "k", CMD)
@@ -287,6 +289,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if first || was.page != now.page { for t in [RELOAD, REVEAL, ALL, FIND, OUTLINE, TOP, BOTTOM, SIBLINGS] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
     if first || was.picked != now.picked { for t in [COPY, COPY_SOURCE, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
+    Mac.state(COMMENT,if now.editing { 1 } else { 0 },0)
     Mac.state(CHECK_LINKS,if now.links { 1 } else { 0 },0)
     Mac.state(WRAP_CODE,if now.fence { 1 } else { 0 },if now.wrapped { 1 } else { 0 })
     Mac.state(COPY_CODE,if now.fence { 1 } else { 0 },0)

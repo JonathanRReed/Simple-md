@@ -1,0 +1,23 @@
+namespace app
+
+/// A second invocation removes exactly the delimiters we inserted.
+fn comment_edit(c: text.Content, sel: text.Selection, mdx: bool) -> session.Plan {
+    let a = std.num.min(sel.anchor,sel.head)
+    let b = std.num.max(sel.anchor,sel.head)
+    if a==b {
+        let line = c.line_span(c.point_at(a).line)
+        a = line.from
+        b = line.to
+    }
+    let start = if mdx { "{/* " } else { "<!-- " }
+    let end = if mdx { " */}" } else { " -->" }
+    let value = source_string(c,a,b)
+    if value.starts_with(start) && value.ends_with(end) && value.len()>=start.len()+end.len() {
+        value = value[start.len()..value.len()-end.len()].clone()
+    } else {
+        if value.contains(if mdx { "*/" } else { "--" }) { return session.Plan {} }
+        value = "$start$value$end"
+    }
+    let after = text.Selection { anchor:a,head:a+value.len() }
+    session.Plan { changes:[text.Change { from:a,to:b,text:move value }],after:.Some(after) }
+}

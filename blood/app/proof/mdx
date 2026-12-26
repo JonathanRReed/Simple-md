@@ -1,0 +1,37 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
+printf '**notes**' >"$tmp/note.MDX"
+cp "$tmp/note.MDX" "$tmp/plain.md"
+cat >"$tmp/steps" <<STEPS
+open $tmp/note.MDX
+menu 51
+cmd /
+editor-value {/* **notes** */}
+cmd /
+editor-value **notes**
+menu 59
+cmd a
+cmd /
+editor-value {/* **notes** */}
+cmd z
+menu 84
+editor-value **notes**
+cmd s
+cmd e
+state
+open $tmp/plain.md
+menu 51
+cmd /
+editor-value <!-- **notes** -->
+cmd z
+cmd s
+cmd q
+quit?
+STEPS
+perl -e 'alarm 10; exec @ARGV' "$1" --window-drive "$tmp/steps"
+test "$(cat "$tmp/note.MDX")" = '**notes**'
+cmp "$tmp/plain.md" "$tmp/note.MDX"
+echo "MDX comment, undo, Source, Live, Side by Side, Read and plain Markdown passed"

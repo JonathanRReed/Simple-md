@@ -100,23 +100,23 @@ pub fn Tree.mdx_ranges(tree: Tree,d: [u8]) -> MdxRanges {
         if end<=a { out.error(a,"Incomplete MDX"); return }
         until = end
         let flow = own_line(d,a,end)
-        if k==MDX_TAG {
-            // Consecutive tags can share one flow line.
+        if k==MDX_TAG || k==MDX_EXPRESSION {
+            // A flow line can consist entirely of JSX tags and expressions.
             if a>=flow_end && !flow {
                 let first = a
                 while first>0 && is_blank_byte(d[first-1]) { first-=1 }
                 if first==0 || d[first-1]==10 || d[first-1]==13 {
                     let next = skip_blanks(d,end)
-                    while next<d.len() && d[next]=='<' {
-                        let last = tag_end(d,next)
+                    while next<d.len() && (d[next]=='<' || d[next]=='{') {
+                        let (_,last) = mdx_token(d,next)
                         if last==0 { break }
                         next = skip_blanks(d,last)
                     }
                     if next==d.len() || d[next]==10 || d[next]==13 { flow_end = next }
                 }
             }
-            out.tag(mut stack,d,a,end,flow || a<flow_end)
-            return
+            flow = flow || a<flow_end
+            if k==MDX_TAG { out.tag(mut stack,d,a,end,flow); return }
         }
         let kind = if k==MDX_ESM { "esm" } else if k==MDX_COMMENT { "mdx-comment" } else if flow { "expression-flow" } else { "expression-text" }
         let syntax = if k==MDX_ESM { "esm" } else if k==MDX_COMMENT { "comment" } else { "expression" }
