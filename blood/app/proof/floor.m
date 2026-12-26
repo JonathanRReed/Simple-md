@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #include <mach/mach_time.h>
+#include <mach-o/dyld.h>
 
 static uint64_t now(void) {
     mach_timebase_info_data_t tb;
@@ -41,6 +42,10 @@ int main(void) {
         [text display];
         [CATransaction flush];
         fprintf(stderr,"floor %llu %llu %llu %llu\nreadable %llu\n",entry,app,ready,window,now());
+        for (uint32_t i=0;i<_dyld_image_count();i++) {
+            const char *file=_dyld_get_image_name(i);
+            if (file && strstr(file,"/Metal.framework/")) fprintf(stderr,"framework %s\n",file);
+        }
         return NSApp.active;
     }
 }

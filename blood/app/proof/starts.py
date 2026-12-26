@@ -18,10 +18,12 @@ with (out/"starts.txt").open("w") as report:
     for i in range(40):
         for name in (order if i%2==0 else reversed(order)):
             log = out/f"{name}-{i}.log"
-            exe = out/("probe" if name=="metal" else name)
+            exe = out/("probe" if name in ("metal","warm","defer") else name)
             with tempfile.TemporaryDirectory(dir=out) as folder:
                 env = dict(os.environ,SIMPLEMD_BLOOD_HOME=folder,SMD_REPORT=str(log),
                            SIMPLEMD_BLOOD_DRAW="metal" if name=="metal" else "cpu")
+                if name=="warm": env["SMD_PREPARE_PAGE"]="1"
+                if name=="defer": env["SMD_DEFER"]="1"
                 subprocess.run([root/"tools/proofs",exe,"paint_window.py"],env=env,check=True)
             marks = {}
             for line in log.read_text().splitlines():
@@ -37,6 +39,6 @@ with (out/"starts.txt").open("w") as report:
             print(name,i,os.getloadavg()[0],*row,file=report,flush=True)
     for name,runs in rows.items():
         print(name,"median",*[round(statistics.median(v),3) for v in zip(*runs)],file=report)
-        if "base" in rows:
-            diff=[a[0]-b[0] for a,b in zip(rows["base"],runs)]
+        if "probe" in rows:
+            diff=[a[0]-b[0] for a,b in zip(rows["probe"],runs)]
             print(name,"paired saving",statistics.median(diff),"wins",sum(x>0 for x in diff),file=report)

@@ -62,6 +62,10 @@ def install(root, stage, patch):
     patch("app/measure.blood",'if mode != "large" {','if mode == "scroll" {')
     tabs=(root/"app/proof/tabs.in").read_text().replace("LAYER_TRIAL","true")
     if os.getenv("READER_PAINT")=="prepare":
+        shutil.copy(root/"app/proof/start_trial.inc",stage/"pkg/ui/mac")
+        patch(metal,"UiMetal *ui_metal_prepare_text(void) {","static void try_first_page(UiMetal *);\nUiMetal *ui_metal_prepare_text(void) {")
+        patch(metal,"if (!m->device) return m;","if (!m->device) { try_first_page(m); return m; }")
+        patch(metal,'#include "paint.inc"', '#include "paint.inc"\n#include "start_trial.inc"')
         import tab_pairs
         tabs=tab_pairs.install(tabs).replace("2_200_000_000","1_100_000_000")
     tabs=tabs.replace("0..20u64","0..200u64").replace("0.02)","0.003)").replace("2_200_000_000","300_000_000")
