@@ -23,6 +23,8 @@ pub struct Drawing {
     pub title: str = ""
     pub description: str = ""
     pub scene: mermaid.Scene = mermaid.Scene {}
+    pub font_pt: f32 = 12.0
+    pub vertical_label: Option<u64> = .None
     pub items: Vec<Item> = []
     pub labels: Vec<Range> = []
     pub error: str = ""

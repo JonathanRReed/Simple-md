@@ -20,6 +20,7 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     }
     st.font_pt = std.num.max(11.0,st.font_pt)
     st.edge_font_pt = st.font_pt
+    d.font_pt = st.font_pt
     configure(mut st,d)
     st.limits.max_nodes = 600
     st.limits.max_edges = 1500

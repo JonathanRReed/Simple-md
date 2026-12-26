@@ -57,8 +57,15 @@ fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
             let x = project(xs,vs[0])
             let y = project(ys,vs[1])
             let name = unquote(before(t,":"))
-            box(mut d,x-4.0,y-4.0,8.0,8.0,st.node_border,4.0)
-            let size = m.measure_line(name,mermaid.FontSpec {})
+            let radius = std.num.clamp(number(part(after(t,"radius:"))) ?? 4.0,2.0,22.0).to_f32()
+            let code = before(after(t,"color:"),",")
+            let col = if color.parse_hex(code) is .Some(bits) { color.from_rgba_u32(bits) } else { series_color(0,luminance(st.surface)<0.3) }
+            box(mut d,x-radius,y-radius,2.0*radius,2.0*radius,col,radius)
+            occupied.push(mermaid.Rect.new(x-radius,y-radius,2.0*radius,2.0*radius))
+            let size = m.measure_line(name,mermaid.FontSpec { size_pt:st.font_pt })
+            if points==0 {
+                for l in d.scene.labels { occupied.push(mermaid.Rect.new(l.x,l.y,l.w,l.h)) }
+            }
             let pos = available(occupied,x,y,size)
             if pos.y>450.0 { segment(mut d,x,y,pos.x+pos.w/2.0,pos.y,st.muted) }
             caption(mut d,m,row.at,name,pos.x+pos.w/2.0,pos.y,st.text,false)

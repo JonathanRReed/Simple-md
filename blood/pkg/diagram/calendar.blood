@@ -1,0 +1,76 @@
+namespace diagram
+
+struct Calendar {
+    skip: Set<str> = Set.new()
+    include: Set<str> = Set.new()
+    friday: bool = false
+    inclusive: bool = false
+    pattern: str = "%Y-%m-%d"
+    every: i64 = 0
+    budget: u64 = 50000
+}
+
+fn calendar(a: Source) -> Calendar {
+    let c = Calendar {}
+    for r in a.rows {
+        let arg = after(r.text," ")
+        let k = part(r.text)
+        if k=="excludes" || k=="includes" {
+            for token in arg.replace(","," ").split(" ") {
+                if token.is_empty() { continue }
+                if k=="includes" { let _ = c.include.insert(token.clone()) }
+                else { let _ = c.skip.insert(token.clone()) }
+            }
+        }
+        if k=="weekend" { c.friday = arg=="friday" }
+        if k=="inclusiveEndDates" { c.inclusive = true }
+        if k=="axisFormat" { c.pattern = arg.clone() }
+        if k=="tickInterval" {
+            let unit: i64 = if arg.contains("week") { 7 } else { 1 }
+            let n = std.num.parse_i64(before(before(arg,"week"),"day")) ?? 0
+            if n>0 && n<366 { c.every = n*unit }
+        }
+    }
+    c
+}
+
+fn excluded(c: Calendar,day: i64) -> bool {
+    let names = ["sunday","monday","tuesday","wednesday","thursday","friday","saturday"]
+    let index = ((day%7+11)%7).to_u64()
+    let name = names[index]
+    let stamp = iso(day)
+    if c.include.contains(stamp) || c.include.contains(name) { return false }
+    let weekend = index==6 || (if c.friday { index==5 } else { index==0 })
+    (weekend && c.skip.contains("weekends")) || c.skip.contains(name) || c.skip.contains(stamp)
+}
+
+fn schedule(mut c: Calendar,s: str,start: f64,starts: Map<str,f64>) -> Option<f64> {
+    if s.starts_with("until ") {
+        let end: f64 = 1e20
+        for key in after(s," ").split(" ") {
+            if key.is_empty() { continue }
+            end = std.num.min(end,starts.get(key) ?? { return .None })
+        }
+        return if end<1e20 { .Some(end) } else { .None }
+    }
+    if date(s) is .Some(t) { return .Some(if c.inclusive { t+1.0 } else { t }) }
+    let .Some(end) = finish(s,start) else { return .None }
+    if end-start>100000.0 || start< -719162.0 || end>2932896.0 { return .None }
+    let limit = end
+    if c.skip.len()>0 {
+        let i = start.to_i64()
+        while i.to_f64()<limit {
+            if c.budget==0 { return .None }
+            c.budget-=1
+            if excluded(c,i) { limit+=1.0 }
+            i+=1
+        }
+    }
+    .Some(limit)
+}
+
+fn stamp(pattern: str,day: i64) -> str {
+    let parts = iso(day).split("-")
+    if parts.len()!=3 { return iso(day) }
+    pattern.replace("%Y",parts[0]).replace("%m",parts[1]).replace("%d",parts[2])
+}

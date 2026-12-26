@@ -1,6 +1,7 @@
 namespace diagram
 
 fn xy<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    let tags: Vec<Vec<str>> = []
     let series: Vec<Item> = []
     let cats: Vec<str> = []
     let n: u64 = 0
@@ -33,7 +34,16 @@ fn xy<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
                 yname = unquote(before(body,left))
             }
         } else if key=="bar" || key=="line" {
-            let vs = values(t)
+            let vs: Vec<f64> = []
+            let names: Vec<str> = []
+            for point in before(after(t,"["),"]").split(",") {
+                let value = part(point.trim())
+                let .Some(num) = number(value) else { problem(mut d,row.at.line,"expected a number")
+                    return }
+                names.push(unquote(after(point.trim()," ")))
+                vs.push(num)
+            }
+            tags.push(move names)
             count+=vs.len()
             if vs.is_empty() || count>1500 { problem(mut d,row.at.line,"expected up to 1500 numeric values in brackets")
                 return }
@@ -47,26 +57,38 @@ fn xy<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     if n==0 { problem(mut d,a.header,"expected bar or line data")
         return }
     if hi<=lo { hi = lo+1.0 }
-    let step: f32 = std.num.max(42.0,480.0/n.to_f32())
-    for cat in cats { step = std.num.max(step,m.measure_line(cat,mermaid.FontSpec {}).w+8.0) }
+    let step: f32 = std.num.max(55.0,586.0/n.to_f32())
+    for cat in cats { step = std.num.max(step,m.measure_line(cat,mermaid.FontSpec { size_pt:st.font_pt }).w+8.0) }
     let w = step*n.to_f32()
-    let axis = Scale { lo,hi,origin:335.0,span: -240.0 }
-    d.scene.width = w+110.0
-    d.scene.height = 410.0
+    let axis = Scale { lo,hi,origin:428.0,span: -320.0 }
+    d.scene.width = w+148.0
+    d.scene.height = 514.0
     heading(mut d,a,st,m)
-    caption(mut d,m,xat,xname,80.0+w/2.0,374.0,st.text,true)
-    caption(mut d,m,yat,yname,74.0,62.0,st.text,true)
+    caption(mut d,m,xat,xname,114.0+w/2.0,480.0,st.text,true)
+    if !yname.is_empty() {
+        let i = d.labels.len()
+        caption(mut d,m,yat,yname,240.0,240.0,st.text,true)
+        if d.labels.len()>i {
+            d.vertical_label = .Some(i)
+            let width = d.scene.labels[i].w
+            let height = d.scene.labels[i].h
+            d.scene.labels[i].x = 8.0
+            d.scene.labels[i].y = 268.0-width/2.0
+            d.scene.labels[i].w = height
+            d.scene.labels[i].h = width
+        }
+    }
     let tick = tick_size(hi-lo)
     for i in 0u64..11 {
         let v = lo+tick*i.to_f64()
         if v>hi { break }
         let y = project(axis,v)
-        segment(mut d,80.0,y,80.0+w,y,st.surface_border)
-        caption(mut d,m,yat,decimal(v),38.0,y-8.0,st.muted,false)
+        box(mut d,114.0,y,w,0.8,st.surface_border,0.0)
+        caption(mut d,m,yat,decimal(v),75.0,y-10.0,st.muted,false)
     }
     for i in 0..n {
         let name = if i<cats.len() { unquote(cats[i]) } else { "${i+1}" }
-        caption(mut d,m,xat,name,80.0+step*(i.to_f32()+0.5),344.0,st.text,false)
+        caption(mut d,m,xat,name,114.0+step*(i.to_f32()+0.5),441.0,st.text,false)
     }
     let data = false
     for prop in d.items {
@@ -74,26 +96,28 @@ fn xy<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     }
     let bar: f32 = 0.0
     let legend: f32 = 85.0
-    for item in series {
-        let col = if item.role=="line" { st.text } else if bar==0.0 { st.node_border } else { st.muted }
+    for k in 0..series.len() {
+        let item = series[k]
+        let col = series_color(k,luminance(st.surface)<0.3)
         let width = step*0.68/std.num.max(1u64,bars).to_f32()
         let zero = project(axis,0.0)
         for i in 0..item.values.len() {
-            let x = 80.0+step*(i.to_f32()+0.5)
+            let x = 114.0+step*(i.to_f32()+0.5)
             let y = project(axis,item.values[i])
             if item.role=="bar" {
                 if data && width>=18.0 {
-                    caption(mut d,m,item.at,decimal(item.values[i]),x-step*0.34+bar*width+width/2.0,std.num.max(62.0,y-20.0),st.text,false)
+                    caption(mut d,m,item.at,decimal(item.values[i]),x-step*0.34+bar*width+width/2.0,std.num.max(62.0,y-24.0),st.text,false)
                 }
                 box(mut d,x-step*0.34+bar*width,std.num.min(y,zero),width,std.num.max(y,zero)-std.num.min(y,zero),col,2.0)
             } else {
+                if !tags[k][i].is_empty() { caption(mut d,m,item.at,tags[k][i],x,y-30.0,st.text,false) }
                 if i>0 { segment(mut d,x-step,project(axis,item.values[i-1]),x,y,col) }
                 box(mut d,x-3.0,y-3.0,6.0,6.0,col,3.0)
             }
         }
         if item.role=="bar" { bar+=1.0 }
         if !item.text.is_empty() {
-            let size = m.measure_line(item.text,mermaid.FontSpec {})
+            let size = m.measure_line(item.text,mermaid.FontSpec { size_pt:st.font_pt })
             box(mut d,legend,40.0,10.0,10.0,col,2.0)
             caption(mut d,m,item.at,item.text,legend+16.0+size.w/2.0,36.0,st.text,false)
             legend+=size.w+36.0
