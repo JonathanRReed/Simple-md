@@ -77,7 +77,7 @@ fn measure(name: str, move file: str) needs { std.sys.Stdio } fails { text.Refus
         }
     }
     report("$name load", mut times)
-    measure_worst(name, bytes)?
+    let again = bytes.clone()
     let copied = std.perf.rss_bytes() ?? 0
     let before = std.perf.heap_bytes()
     let d = text.Document.open(move bytes, text.Options {})?
@@ -91,6 +91,8 @@ fn measure(name: str, move file: str) needs { std.sys.Stdio } fails { text.Refus
     measure_document("$name edited", mut d)
     measure_replace_all("$name", mut d)
     d.close()
+    // Last, because it leaves the process with warm memory.
+    measure_worst(name, again)?
 }
 
 /// The same edits three times over, keeping the best time of each. What is still slow then is slow
