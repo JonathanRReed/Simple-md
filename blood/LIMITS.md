@@ -41,6 +41,25 @@ A tie at a perfect score is the end of the road for that metric. Then the effort
 
 **9. Better, not only faster.** Live Preview where nothing jumps when the caret enters a block. Follow a file that an agent is writing at full speed, with every change marked. Tables that stay fast with 100,000 rows. Math and every common diagram type drawn natively. The same page in Read, Live Preview, print and PDF.
 
+## When Blood's own part isn't good enough
+
+Jonathan, 2026-12-26: "if bloods isn't good enough build a better one using blood". So this is decided and needs no new question:
+
+- **Not good enough** means it was measured and misses a target on the scoreboard, gets a result wrong, or can lose text. Not that we would have written it differently.
+- **Then we write our own, in Blood,** in `blood/pkg/NAME`, with its own tests and the same test run on Blood's version beside it. Ours replaces theirs only when it wins that test and loses none.
+- **Objective-C or Swift** only where macOS offers no other door: text input, menus, VoiceOver, Quick Look. Thin, and counted.
+- **The compiler stays as it is,** pinned. We work around its bugs and list them in `BLOOD-PROBLEMS.md`.
+- What we copy from Blood's packages keeps its MIT notice.
+
+| Part | Verdict so far | Next |
+| --- | --- | --- |
+| `ui` editor | failed: 50 ms per key at 5 MB, one style per field | ours |
+| `ui` text input | failed: ignores explicit replacements, cuts long input | ours, as a bridge or inside our window layer |
+| `ui` window and drawing | good so far; right click, waiting frames and redraw during menus open | decide after the menu test |
+| `md` | being measured | ours if it is slow or not exact |
+| `mermaid` | fewer diagram types than the old app | extend it or write ours, after the page test |
+| `math.tex`, `syntax` | close to the old app in the pictures | measure coverage, then decide per gap |
+
 ## Experiments, in order, each small and with a number that can fail
 
 1. Time to the glass: draw at once, two or three waiting frames, 120 Hz kept or not. Fails if more than 1 in 100 keys misses the first possible refresh.
