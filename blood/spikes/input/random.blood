@@ -1,0 +1,105 @@
+namespace typing
+
+// A flat array of UTF-16 code units. No document offsets or client helpers.
+fn plain(value: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    let i = 0u64
+    while i < value.len() {
+        let (cp, n) = ui.utf8_scalar(value, i, value.len())
+        if cp < 65536 { out.push(cp.to_u16()) }
+        else {
+            out.push((0xd800u32 + ((cp-65536) >> 10)).to_u16())
+            out.push((0xdc00u32 + ((cp-65536) & 1023)).to_u16())
+        }
+        i += n
+    }
+    out
+}
+
+fn replace_plain(old: Vec<u16>, a: u64, b: u64, value: Vec<u16>) -> Vec<u16> {
+    let next: Vec<u16> = []
+    for i in 0..a { next.push(old[i]) }
+    for ch in value { next.push(ch) }
+    for i in b..old.len() { next.push(old[i]) }
+    next
+}
+
+fn pick(mut seed: u64, n: u64) -> u64 {
+    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    (seed >> 16) % n
+}
+
+fn place(mut seed: u64, v: Vec<u16>) -> u64 {
+    let p = pick(mut seed, v.len()+1)
+    if p < v.len() && v[p] >= 0xdc00 && v[p] <= 0xdfff { p-1 } else { p }
+}
+
+fn random_input(host: u64, steps: u64) needs { ui.MacTextHost, Probe, std.sys.Stdio } fails { text.Refused } {
+    let seed = 748129u64
+    let choices: Vec<str> = ["z", "🦦", "日", "京都", "é", "a\nb", "👨‍👩‍👧‍👦", "🇯🇵", "e\u{301}"]
+    let id = ui.MacClient.open(host, "")
+    defer ui.MacClient.close(host, id)
+    let d = text.Document.open([], text.Options {})?
+    defer d.close()
+    let base: Vec<u16> = []
+    let shown: Vec<u16> = []
+    let caret = 0u64
+    let saved = 0u64
+    let left = 0u64
+    let right = 0u64
+    let marked = false
+    let recovery: Vec<ui.MacChange> = []
+    for i in 0..steps {
+        let op = pick(mut seed, 10)
+        let word = choices[pick(mut seed, choices.len())]
+        let value = plain(word)
+        if op == 0 {
+            let _ = Probe.send(host, 3, ui.MAC_NONE, 0, "")
+            if marked { shown = base.clone(); caret = saved; marked = false }
+        } else if op == 1 {
+            let c = ui.MacClient.take(id)
+            assert external(mut d, mut c, ui.MacRange { at: 0 }, word)
+            ui.MacClient.put(id, move c)
+            base = replace_plain(base, 0, 0, value)
+            shown = replace_plain(shown, 0, 0, value)
+            caret += value.len()
+            if marked { saved += value.len(); left += value.len(); right += value.len() }
+            assert Probe.send(host, 7, 0, value.len(), word) == 1
+        } else {
+            let mark = op <= 4
+            let a = if marked { left } else { caret }
+            let b = if marked { right } else { caret }
+            let explicit = op == 4 || op >= 7
+            if explicit {
+                let x = place(mut seed, shown)
+                let y = place(mut seed, shown)
+                a = std.num.min(x,y)
+                b = std.num.max(x,y)
+            }
+            let _ = Probe.send(host, if mark { 2 } else { 1 }, if explicit { a } else { ui.MAC_NONE }, b-a, word)
+            if mark {
+                if marked && a >= left && b <= right {
+                    right = right - (b-a) + value.len()
+                } else {
+                    base = shown.clone()
+                    saved = caret
+                    left = a
+                    right = a + value.len()
+                }
+            }
+            shown = replace_plain(shown, a, b, value)
+            caret = a + value.len()
+            marked = mark
+            if !mark { base = shown.clone() }
+        }
+        let c = ui.MacClient.take(id)
+        drain(mut d, mut c, mut recovery)
+        let ok = recovery.is_empty() && c.selection.at == caret && c.selection.len == 0 &&
+            (c.mark.at != ui.MAC_NONE) == marked && (!marked || (c.mark.at == left && c.mark.len == right-left))
+        let actual = plain(extract(d, 0, d.text().len()))
+        let display = plain(ui.mac_slice(host, ui.MacRange { at: 0, len: shown.len() }))
+        if !ok || actual != base || display != shown { std.sys.Stdio.eprintln("mismatch at $i op $op caret $caret actual ${c.selection.at} doc ${actual == base} shown ${display == shown}"); assert false }
+        ui.MacClient.put(id, move c)
+    }
+    std.sys.Stdio.eprintln("$steps UTF-16 steps passed")
+}

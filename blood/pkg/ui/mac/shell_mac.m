@@ -133,6 +133,8 @@ typedef struct MacShell {
     bool               pointer_on_sibling;
     // Left-button drag owner latched at LeftMouseDown (main thread only): 0 none, 1 Blood, 2 hosted sibling.
     uint8_t            left_drag_owner;
+    bool               control_click;
+    bool               secondary_drag[3];
     NSView            *left_drag_sibling;
     // Native glass and frost behind the whole window, made the first time blood_ui_set_glass asks
     // for them; glass_native says glass_view is an NSGlassEffectView rather than its fallback.
@@ -1358,16 +1360,28 @@ static _Thread_local int      tl_test_ime_skip_hits = 0;
 static _Thread_local bool     tl_test_ime_skip_saw_repeat = false;
 #endif
 
+typedef uint64_t (*UiEditorRequest)(uint64_t, uint64_t, uint64_t, uint64_t,
+    uint64_t, uint64_t, uint64_t, const void *, size_t, const void *, size_t, float *, size_t);
+
 @interface UiMetalView : NSView <NSTextInputClient> {
     NSTrackingArea *_trackingArea;
 }
 @property (nonatomic, assign) uint64_t shellHandle;
+- (void)editorBlur;
+@property (nonatomic) uint64_t editorBox;
+@property (nonatomic) UiEditorRequest editorRequest;
+@property (nonatomic, strong) NSMutableString *buffer;
 @end
 
 @interface UiMetalView () <NSUserInterfaceValidations>
 @end
 
 static uint32_t translate_mods(NSEventModifierFlags flags);
+
+static uint32_t pointer_mods(NSEvent *e, uint32_t button) {
+    return translate_mods(e.modifierFlags) | (button << 16) |
+        ((uint32_t)MIN(16383, MAX(0, e.clickCount)) << 18);
+}
 
 // Maps standard Edit menu responder actions to the EV_KEY chords Blood handles for keyboard
 // shortcuts (shared by action dispatch and NSUserInterfaceValidations).
@@ -1419,7 +1433,18 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
     if (wake) post_wakeup_event();
 }
 
+#include "editor.inc"
+
 @implementation UiMetalView
+#include "editor_ax.inc"
+- (void)editorBlur {
+    if (self.editorBox && self.hasMarkedText) editor_send(self, 4, @"", (NSRange){0}, (NSRange){0});
+}
+- (BOOL)resignFirstResponder {
+    if (![super resignFirstResponder]) return NO;
+    [self editorBlur];
+    return YES;
+}
 - (CALayer *)makeBackingLayer { return [CAMetalLayer layer]; }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)wantsUpdateLayer { return YES; }
@@ -1452,7 +1477,7 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
             NSPoint pt = [self convertPoint:e.locationInWindow fromView:nil];
             inbox_push(s, (HostEvent){
                 .kind = 4u,
-                .mods = translate_mods(e.modifierFlags),
+                .mods = pointer_mods(e, 0),
                 .a = (int32_t)lround(pt.x * inv_ui * 16.0),
                 .b = (int32_t)lround(pt.y * inv_ui * 16.0),
                 .t_ns = shell_now_ns(s),
@@ -1596,7 +1621,7 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
 }
 
 // --- Accessibility container forwarding (reads cached UiMacA11y, never touches mut App) ---
-- (BOOL)isAccessibilityElement { return NO; }
+- (BOOL)isAccessibilityElement { return self.editorBox != 0; }
 
 - (void)resetCursorRects {
     [super resetCursorRects];
@@ -1609,6 +1634,7 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
 }
 
 - (NSArray *)accessibilityChildren {
+    if (self.editorBox) { return @[]; }
     BORROW_SHELL(s, self.shellHandle);
     if (!s || !s->a11y) return @[];
     NSArray *kids = (__bridge NSArray *)ui_mac_a11y_root_children(s->a11y);
@@ -1616,6 +1642,7 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
 }
 
 - (id)accessibilityFocusedUIElement {
+    if (self.editorBox) { return self; }
     {
         BORROW_SHELL(s, self.shellHandle);
         if (s && s->a11y) {
@@ -1627,6 +1654,7 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
 }
 
 - (id)accessibilityHitTest:(NSPoint)point {
+    if (self.editorBox) { return self; }
     {
         BORROW_SHELL(s, self.shellHandle);
         if (s && s->a11y) {
@@ -1639,6 +1667,7 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
 
 // --- NSTextInputClient (CJK / dead-key IME; queries read committed s->ime_cursor snapshot) ---
 - (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
+    if (self.editorBox) { editor_send(self, 1, string, NSMakeRange(0, 0), replacementRange); return; }
     (void)replacementRange;
     BORROW_SHELL(s, self.shellHandle);
     if (!s) return;
@@ -1706,7 +1735,23 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
 }
 
 - (void)doCommandBySelector:(SEL)selector {
-    (void)selector;
+    if (self.editorBox) {
+        if (selector == @selector(cancelOperation:)) { [self unmarkText]; return; }
+        if (selector == @selector(insertNewline:) || selector == @selector(insertTab:)) {
+            [self insertText:selector == @selector(insertTab:) ? @"\t" : @"\n" replacementRange:NSMakeRange(NSNotFound, 0)];
+            return;
+        }
+        BORROW_SHELL(shell, self.shellHandle);
+        if (!shell) return;
+        int32_t key = selector == @selector(moveLeft:) ? NSLeftArrowFunctionKey :
+            selector == @selector(moveRight:) ? NSRightArrowFunctionKey :
+            selector == @selector(deleteBackward:) ? 127 : selector == @selector(deleteForward:) ? NSDeleteFunctionKey : 0;
+        if (key) {
+            inbox_push(shell, (HostEvent){.kind=7, .a=key, .t_ns=shell_now_ns(shell)});
+            return;
+        }
+        if (!shell->ime_in_key) { [super doCommandBySelector:selector]; return; }
+    }
     BORROW_SHELL(s, self.shellHandle);
     if (!s) return;
     pthread_mutex_lock(&s->mu);
@@ -1716,6 +1761,7 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
 }
 
 - (void)setMarkedText:(id)string selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange {
+    if (self.editorBox) { editor_send(self, 2, string, selectedRange, replacementRange); return; }
     (void)replacementRange;
     BORROW_SHELL(s, self.shellHandle);
     if (!s) return;
@@ -1759,6 +1805,7 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
 }
 
 - (void)unmarkText {
+    if (self.editorBox) { editor_send(self, 3, @"", NSMakeRange(0, 0), NSMakeRange(NSNotFound, 0)); return; }
     BORROW_SHELL(s, self.shellHandle);
     if (!s) return;
     uint64_t ts = shell_now_ns(s);
@@ -1783,6 +1830,7 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
 // Anchors both markedRange and selectedRange at cursor.sel_start and converts UTF-8 byte offsets
 // inside ime_preedit to UTF-16 code units (UiImeCursor carries no surrounding document bytes).
 - (NSRange)selectedRange {
+    if (self.editorBox) { return NSMakeRange(query(self, 6, (NSRange){0}, NULL), query(self, 7, (NSRange){0}, NULL)); }
     BORROW_SHELL(s, self.shellHandle);
     if (!s) return NSMakeRange(NSNotFound, 0);
     ImePreeditSnap snap;
@@ -1799,6 +1847,7 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
 }
 
 - (NSRange)markedRange {
+    if (self.editorBox) { return NSMakeRange(query(self, 8, (NSRange){0}, NULL), query(self, 14, (NSRange){0}, NULL)); }
     BORROW_SHELL(s, self.shellHandle);
     if (!s) return NSMakeRange(NSNotFound, 0);
     ImePreeditSnap snap;
@@ -1809,6 +1858,7 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
 }
 
 - (BOOL)hasMarkedText {
+    if (self.editorBox) { return self.markedRange.location != NSNotFound; }
     BORROW_SHELL(s, self.shellHandle);
     if (!s) return NO;
     pthread_mutex_lock(&s->mu);
@@ -1818,6 +1868,14 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
 }
 
 - (nullable NSAttributedString *)attributedSubstringForProposedRange:(NSRange)range actualRange:(nullable NSRangePointer)actualRange {
+    if (self.editorBox) {
+        if (actualRange) *actualRange = NSMakeRange(NSNotFound, 0);
+        if (range.location > self.buffer.length) return nil;
+        range.length = MIN(range.length, self.buffer.length - range.location);
+        query(self, 15, range, NULL);
+        if (actualRange) *actualRange = range;
+        return [[NSAttributedString alloc] initWithString:[self.buffer substringWithRange:range]];
+     }
     if (actualRange) *actualRange = NSMakeRange(NSNotFound, 0);
     BORROW_SHELL(s, self.shellHandle);
     if (!s || range.location == NSNotFound) return nil;
@@ -1841,10 +1899,12 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
 }
 
 - (NSArray<NSAttributedStringKey> *)validAttributesForMarkedText {
+    if (self.editorBox) { return @[NSUnderlineStyleAttributeName, NSMarkedClauseSegmentAttributeName]; }
     return @[];
 }
 
 - (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(nullable NSRangePointer)actualRange {
+    if (self.editorBox) { return editor_rect(self, range, actualRange, 12); }
     if (actualRange) *actualRange = range;
     BORROW_SHELL(s, self.shellHandle);
     if (!s) return NSZeroRect;
@@ -1863,6 +1923,13 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
 }
 
 - (NSUInteger)characterIndexForPoint:(NSPoint)point {
+    if (self.editorBox) {
+        if (self.window) point = [self convertPoint:[self.window convertPointFromScreen:point] fromView:nil];
+        BORROW_SHELL(shell, self.shellHandle);
+        CGFloat k = shell && shell->ui_scale > 0 ? shell->ui_scale : 1;
+        float rect[4] = {point.x/k, point.y/k};
+        return query(self, 11, (NSRange){0}, rect);
+     }
     (void)point;
     return NSNotFound;
 }
@@ -2120,6 +2187,8 @@ static void notify_fullscreen_transition_failed(uint64_t handle, NSWindow *windo
             s->left_drag_owner = 0u;
             s->left_drag_sibling = nil;
             s->pointer_on_sibling = false;
+            UiMetalView *view = (UiMetalView *)s->metal_view;
+            if ([view isKindOfClass:UiMetalView.class]) [view editorBlur];
             win = s->window;
             resync = s->tabbed || g_close_menu_tabbed || g_close_menu_desired;
             inbox_push(s, (HostEvent){ .kind = UI_EV_BLUR, .t_ns = shell_now_ns(s) });
@@ -3087,6 +3156,7 @@ static uint64_t blood_ui_poll_impl(
                     tl_live_poll.in_appkit_send = false;
                 } else {
                     uint64_t ts = shell_now_ns(dst);
+                    bool editor_turn = [dst->metal_view isKindOfClass:UiMetalView.class] && [(UiMetalView *)dst->metal_view editorBox] != 0;
                     double inv_ui = (dst->ui_scale > 0.0f) ? (1.0 / (double)dst->ui_scale) : 1.0;
                     bool has_sibling = shell_has_sibling_above_metal(dst);
                     bool overlay_active = dst->overlay_metal_view && !dst->overlay_metal_view.isHidden;
@@ -3128,7 +3198,7 @@ static uint64_t blood_ui_poll_impl(
                             if (dst->metal_view && !sibling_drag) {
                                 dst->pointer_on_sibling = false;
                                 NSPoint pt = [dst->metal_view convertPoint:e.locationInWindow fromView:nil];
-                                inbox_push(dst, (HostEvent){ .kind = 3u, .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
+                                inbox_push(dst, (HostEvent){ .kind = 3u, .mods = translate_mods(e.modifierFlags), .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
                             }
                             // Forward standard-window motion to AppKit (matching LeftMouseDown/Up and
                             // RightMouse*) so native resize-edge tracking, titlebar hover, and cursor
@@ -3142,9 +3212,10 @@ static uint64_t blood_ui_poll_impl(
                             }
                         }
                     } else if (t == NSEventTypeLeftMouseDown) {
+                        dst->control_click = (e.modifierFlags & NSEventModifierFlagControl) != 0;
                         NSView *hit_v = (overlay_active || has_sibling) ? shell_hit_view(dst, e.locationInWindow) : nil;
                         bool over_overlay = overlay_active && hit_v == dst->overlay_metal_view;
-                        if (over_overlay) {
+                        if (over_overlay || (dst->control_click && shell_hit_view(dst, e.locationInWindow) == dst->metal_view)) {
                             dst->left_drag_owner = 1u;
                             dst->left_drag_sibling = nil;
                             dst->pointer_on_sibling = false;
@@ -3152,7 +3223,7 @@ static uint64_t blood_ui_poll_impl(
                             // forwarding to AppKit so they never leak through to occluded sibling NSViews.
                             if (dst->metal_view) {
                                 NSPoint pt = [dst->metal_view convertPoint:e.locationInWindow fromView:nil];
-                                inbox_push(dst, (HostEvent){ .kind = 4u, .mods = translate_mods(e.modifierFlags), .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
+                                inbox_push(dst, (HostEvent){ .kind = 4u, .mods = pointer_mods(e, dst->control_click ? 1 : 0), .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
                             }
                             NSWindow *win = dst->window;
                             NSView *mv = dst->metal_view;
@@ -3179,7 +3250,7 @@ static uint64_t blood_ui_poll_impl(
                             if (dst->is_panel && !hit_sibling && dst->metal_view) {
                                 dst->pointer_on_sibling = false;
                                 NSPoint pt = [dst->metal_view convertPoint:e.locationInWindow fromView:nil];
-                                inbox_push(dst, (HostEvent){ .kind = 4u, .mods = translate_mods(e.modifierFlags), .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
+                                inbox_push(dst, (HostEvent){ .kind = 4u, .mods = pointer_mods(e, dst->control_click ? 1 : 0), .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
                             }
                             end_shell_borrow(dst);
                             dst = NULL;
@@ -3204,7 +3275,7 @@ static uint64_t blood_ui_poll_impl(
                             // drag that ended somewhere else.
                             if (dst->metal_view) {
                                 NSPoint pt = [dst->metal_view convertPoint:e.locationInWindow fromView:nil];
-                                inbox_push(dst, (HostEvent){ .kind = 5u, .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
+                                inbox_push(dst, (HostEvent){ .kind = 5u, .mods = pointer_mods(e, dst->control_click ? 1 : 0), .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
                                 if (!NSPointInRect(pt, dst->metal_view.bounds)) {
                                     inbox_push(dst, (HostEvent){ .kind = 3u, .a = -16, .b = -16, .t_ns = ts });
                                 } else {
@@ -3232,7 +3303,7 @@ static uint64_t blood_ui_poll_impl(
                             if (dst->metal_view) {
                                 dst->pointer_on_sibling = false;
                                 NSPoint pt = [dst->metal_view convertPoint:e.locationInWindow fromView:nil];
-                                inbox_push(dst, (HostEvent){ .kind = 3u, .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
+                                inbox_push(dst, (HostEvent){ .kind = 3u, .mods = translate_mods(e.modifierFlags), .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
                             }
                             bool precise = e.hasPreciseScrollingDeltas;
                             // 640.0 (40 pt * 16) for discrete wheel steps (40 pt per notch at 1/16 pt fixed-point).
@@ -3245,9 +3316,22 @@ static uint64_t blood_ui_poll_impl(
                                 .t_ns = ts,
                             });
                         }
-                    } else if (t == NSEventTypeRightMouseDown || t == NSEventTypeRightMouseUp || t == NSEventTypeRightMouseDragged) {
-                        bool over_overlay = overlay_active && shell_hit_view(dst, e.locationInWindow) == dst->overlay_metal_view;
-                        if (!over_overlay) {
+                    } else if (t == NSEventTypeRightMouseDown || t == NSEventTypeRightMouseUp || t == NSEventTypeRightMouseDragged ||
+                               t == NSEventTypeOtherMouseDown || t == NSEventTypeOtherMouseUp || t == NSEventTypeOtherMouseDragged) {
+                        NSUInteger b = e.buttonNumber;
+                        bool down = t == NSEventTypeRightMouseDown || t == NSEventTypeOtherMouseDown;
+                        bool up = t == NSEventTypeRightMouseUp || t == NSEventTypeOtherMouseUp;
+                        if (down && b <= 2) {
+                            NSView *hit = shell_hit_view(dst, e.locationInWindow);
+                            dst->secondary_drag[b] = hit == dst->metal_view || (overlay_active && hit == dst->overlay_metal_view);
+                        }
+                        if (b <= 2 && dst->secondary_drag[b]) {
+                            NSPoint pt = [dst->metal_view convertPoint:e.locationInWindow fromView:nil];
+                            uint32_t mods = down || up ? pointer_mods(e, (uint32_t)b) : translate_mods(e.modifierFlags);
+                            inbox_push(dst, (HostEvent){ .kind = down ? 4u : up ? 5u : 3u, .mods = mods,
+                                .a = (int32_t)lround(pt.x * inv_ui * 16), .b = (int32_t)lround(pt.y * inv_ui * 16), .t_ns = ts });
+                            if (up) dst->secondary_drag[b] = false;
+                        } else {
                             end_shell_borrow(dst);
                             dst = NULL;
                             tl_live_poll.in_appkit_send = true;
@@ -3290,7 +3374,9 @@ static uint64_t blood_ui_poll_impl(
                         bool by_ime = false;
                         if (dst && !by_menu && (mods & (1u | 8u)) == 0 && dst->metal_view) {
                             pthread_mutex_lock(&dst->mu);
-                            bool ime_on = dst->ime_cursor.active != 0u && (named == 0 || dst->ime_preedit_len > 0u);
+                            UiMetalView *client = (UiMetalView *)dst->metal_view;
+                            bool ime_on = editor_turn ? (named == 0 || client.hasMarkedText)
+                                : dst->ime_cursor.active != 0u && (named == 0 || dst->ime_preedit_len > 0u);
                             // Default to true so candidate-panel navigation keys consumed silently by
                             // the IME without calling insertText:/setMarkedText:/doCommandBySelector:
                             // never leak through to the app; doCommandBySelector: clears it to false.
@@ -3368,6 +3454,9 @@ static uint64_t blood_ui_poll_impl(
                         [NSApp sendEvent:e];
                         tl_live_poll.in_appkit_send = false;
                     }
+                    // Let Blood apply key and pointer changes before interpreting
+                    // another text request against the selection.
+                    if (editor_turn) break;
                 }
             }
             e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast] inMode:NSDefaultRunLoopMode dequeue:YES];

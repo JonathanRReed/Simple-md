@@ -1,0 +1,14 @@
+Package {
+    name: "typing"
+    entry: "typing.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "text" }]
+    ffi: Ffi {
+        symbols: ["typing_*"]
+        macos: Link {
+            c_sources: ["native/input.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["AppKit"]
+        }
+    }
+}

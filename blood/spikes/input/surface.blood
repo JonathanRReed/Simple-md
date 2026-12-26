@@ -1,0 +1,243 @@
+namespace typing
+
+const PITCH: f32 = 25.0
+const LEFT: f32 = 36.0
+const TOP: f32 = 24.0
+const WIDTH: f32 = 808.0
+const ROWS: u64 = 22
+
+struct Editor {
+    top: u64 = 0
+    skip: u64 = 0
+    anchor: u64 = 0
+    caret: u64 = 0
+    mark: ui.MacRange = ui.MacRange {}
+    clauses: Vec<ui.MacClause> = []
+    event: Option<ui.InputEvent> = .None
+    rows: Vec<Row> = []
+    cursor: ui.Rect = ui.Rect.zero()
+    dragging: bool = false
+    drag_anchor: u64 = 0
+}
+
+struct Row {
+    line: u64
+    wrap: u64
+    text: str
+    offsets: Vec<u64>
+    xs: Vec<f32>
+    bold_a: u64
+    bold_b: u64
+}
+
+fn content_end(text: str) -> u64 {
+    if text.ends_with("\r\n") { text.len() - 2 }
+    else if text.ends_with("\n") || text.ends_with("\r") { text.len() - 1 }
+    else { text.len() }
+}
+
+fn emphasis(text: str) -> (u64, u64) {
+    if text.starts_with("#") { return (0, text.len()) }
+    let a = text.find("**") ?? text.len()
+    if a == text.len() { return (0, 0) }
+    let b = text.find_from("**", a + 2) ?? text.len()
+    if b == text.len() { (0, 0) } else { (a, b + 2) }
+}
+
+fn measure(sh: ui.Window, text: str, start: u64, face: u64, mut bytes: Vec<u64>, mut widths: Vec<f32>)
+    needs { ui.WindowHost } {
+    if text.is_empty() { return }
+    let stops: Vec<u64> = []
+    let i: u64 = 0
+    while i < text.len() {
+        i = std.text.next_grapheme(text, i)
+        stops.push(i)
+    }
+    let n = stops.len()
+    let xs = Vec.filled<f32>(n, 0.0)
+    let dst = xs.items.slice_mut(0, n)
+    assert ui.WindowHost.field_offsets(sh.host_handle(), text, 16.0, face, stops.view_of(), mut dst) == n
+    let base = widths[widths.len() - 1]
+    for j in 0..n {
+        bytes.push(start + stops[j])
+        widths.push(base + xs[j])
+    }
+}
+
+fn wrap_line(mut s: Editor, sh: ui.Window, line: u64, skip: u64, base: u64, text: str, first_wrap: u64) -> u64 needs { ui.WindowHost } {
+    let (a, b) = emphasis(text)
+    let offsets: Vec<u64> = [0]
+    let xs: Vec<f32> = [0.0]
+    measure(sh, text[0..a].clone(), 0, 4, mut offsets, mut xs)
+    measure(sh, text[a..b].clone(), a, 3, mut offsets, mut xs)
+    measure(sh, text[b..text.len()].clone(), b, 4, mut offsets, mut xs)
+    let first: u64 = 0
+    let utf16: Vec<u64> = [base]
+    for i in 1..offsets.len() {
+        utf16.push(utf16[i-1] + ui.edit_utf16(text, offsets[i-1], offsets[i]-offsets[i-1], offsets[i]-offsets[i-1]).to_u64())
+    }
+    let wrap = first_wrap
+    loop {
+        let last = first
+        let space = first
+        while last + 1 < xs.len() {
+            if last > first && xs[last + 1] - xs[first] > WIDTH {
+                if space > first { last = space }
+                break
+            }
+            last += 1
+            if text.byte(offsets[last] - 1) == 32 { space = last }
+        }
+        if wrap >= skip {
+            let lo = offsets[first]
+            let hi = offsets[last]
+            let row = Row {
+                line, wrap, text: text[lo..hi].clone()
+                offsets: [], xs: []
+                bold_a: std.num.clamp(a, lo, hi) - lo
+                bold_b: std.num.clamp(b, lo, hi) - lo
+            }
+            for i in first..=last {
+                row.offsets.push(utf16[i])
+                row.xs.push(xs[i] - xs[first])
+            }
+            s.rows.push(move row)
+        }
+        if last + 1 == xs.len() || s.rows.len() >= ROWS { break }
+        first = last
+        wrap += 1
+    }
+    wrap + 1
+}
+
+fn x_at(r: Row, at: u64) -> f32 {
+    for i in 0..r.offsets.len() {
+        if at <= r.offsets[i] { return r.xs[i] }
+    }
+    r.xs[r.xs.len() - 1]
+}
+
+fn layout(mut s: Editor, sh: ui.Window, d: text.Document, mut c: ui.MacClient)
+    needs { ui.WindowHost, ui.MacTextHost } {
+    s.rows.clear()
+    c.rows.clear()
+    s.cursor = ui.Rect.zero()
+    s.mark = c.mark
+    s.clauses = c.clauses.clone()
+    s.anchor = c.selection.at
+    s.caret = c.selection.at + c.selection.len
+    let start = std.num.min(s.top, d.text().line_count() - 1)
+    if s.mark.at != ui.MAC_NONE {
+        start = std.num.min(start, d.text().point_at(d.text().from_utf16(c.original.at)).line)
+    }
+    let base = d.text().utf16_at(d.text().line_start(start))
+    for line in start..(start + ROWS) {
+        let skip = if line == start { s.skip } else { 0u64 }
+        let provisional = s.mark.at != ui.MAC_NONE
+        let next = if provisional { ui.MacTextHost.next_line(c.host, base) } else { 0u64 }
+        let end = 0u64
+        if !provisional {
+            if line >= d.text().line_count() { break }
+            let r = d.text().line_span(line)
+            base = d.text().utf16_at(r.from)
+            end = d.text().utf16_at(r.to)
+        } else {
+            end = if next == ui.MAC_NONE { d.text().sum().utf16() - c.original.len + c.mark.len } else { next }
+        }
+        // Shape a page at a time, well below field_offsets' byte limit.
+        // The following page starts a new visual row of the same logical line.
+        let wrap = 0u64
+        loop {
+            let stop = std.num.min(end, base + 4096)
+            while stop < end && ui.MacTextHost.boundary(c.host, stop) == 0 { stop += 1 }
+            let raw = if provisional { ui.mac_slice(c.host, ui.MacRange { at: base, len: stop-base }) }
+                else { extract(d, d.text().from_utf16(base), d.text().from_utf16(stop)) }
+            let n = if provisional && stop == end { content_end(raw) } else { raw.len() }
+            wrap = wrap_line(mut s, sh, line, skip, base, raw[0..n], wrap)
+            if stop == end || s.rows.len() >= ROWS { break }
+            base = stop
+        }
+        if provisional && next == ui.MAC_NONE { break }
+        base = next
+        if s.rows.len() >= ROWS { break }
+    }
+    for i in 0..s.rows.len() {
+        let r = s.rows[i]
+        let y = TOP + i.to_f32() * PITCH + 2.0
+        let xs: Vec<f32> = []
+        for x in r.xs { xs.push(LEFT + x) }
+        c.rows.push(ui.MacRow { stops: r.offsets.clone(), xs: move xs, y, h: 21.0 })
+        if s.caret >= r.offsets[0] && s.caret <= r.offsets[r.offsets.len()-1] {
+            s.cursor = ui.Rect.new(LEFT + x_at(r, s.caret), y, 1.5, 21.0)
+        }
+    }
+}
+
+fn paint(mut v: ui.View<ui.InputEvent>, rect: ui.Rect, rgb: u32) {
+    let _ = v.paint_rect(ui.PaintRect { at: rect, fill: ui.Color.from_rgb(rgb, 1.0) })
+}
+
+fn draw(s: Editor, mut v: ui.View<ui.InputEvent>) {
+    let body = v.style(ui.Style { font: ui.Font { face: 4, explicit_face: true, size_pt: 16.0 }, color: .Some(ui.Color.from_rgb(0x253349, 1.0)) })
+    let strong = v.style(ui.Style { font: ui.Font { face: 3, explicit_face: true, size_pt: 16.0 }, color: .Some(ui.Color.from_rgb(0x00665d, 1.0)) })
+    let paper = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xfafaf7, 1.0)) })
+    v.col("page", ui.Box { h: .Fill, style: paper, pad: ui.Insets.xy(LEFT, TOP) }) { mut v =>
+        if s.cursor.h > 0.0 { paint(mut v, s.cursor, 0x155ce0) }
+        for i in 0..s.rows.len() {
+            let r = s.rows[i]
+            let y = TOP + i.to_f32() * PITCH
+            let a = x_at(r, std.num.min(s.anchor, s.caret))
+            let b = x_at(r, std.num.max(s.anchor, s.caret))
+            if b > a { paint(mut v, ui.Rect.new(LEFT + a, y, b - a, PITCH), 0xc5e0fc) }
+            if s.mark.at != ui.MAC_NONE {
+                let l = x_at(r, s.mark.at)
+                let h = x_at(r, s.mark.at + s.mark.len)
+                if h > l { paint(mut v, ui.Rect.new(LEFT + l, y + 22.0, h - l, 1.0), 0x00665d) }
+                for clause in s.clauses {
+                    let at = s.mark.at + clause.range.at
+                    let left = x_at(r, at)
+                    let right = x_at(r, at + clause.range.len)
+                    if right > left {
+                        let weight: f32 = if clause.style == 2 { 3.0 } else { 1.0 }
+                        paint(mut v, ui.Rect.new(LEFT + left, y + 23.0 - weight, right - left, weight), 0x155ce0)
+                    }
+                }
+            }
+        }
+        for i in 0..s.rows.len() {
+            let r = s.rows[i]
+            v.row_ix(i, ui.Box { h: .Fixed(PITCH), align: .Center }) { mut v =>
+                if r.bold_a > 0 { v.label_styled(r.text[0..r.bold_a], body) }
+                if r.bold_b > r.bold_a { v.label_styled(r.text[r.bold_a..r.bold_b], strong) }
+                if r.bold_b < r.text.len() { v.label_styled(r.text[r.bold_b..r.text.len()], body) }
+            }
+        }
+    }
+    v.on_input { move e => .Send(move e) }
+}
+
+fn on(mut s: Editor, move e: ui.InputEvent, move cmds: ui.Cmds<ui.InputEvent>) -> ui.Cmds<ui.InputEvent> {
+    s.event = .Some(move e)
+    cmds
+}
+fn hit(s: Editor, x: f32, y: f32) -> u64 {
+    let i = std.num.min(s.rows.len() - 1, (std.num.max<f32>(0.0, y - TOP) / PITCH).to_u64())
+    let row = s.rows[i]
+    for j in 1..row.xs.len() {
+        if x - LEFT < (row.xs[j - 1] + row.xs[j]) * 0.5 { return row.offsets[j - 1] }
+    }
+    row.offsets[row.offsets.len() - 1]
+}
+
+fn wheel(mut s: Editor, dy: f32) {
+    if dy > 0.0 && s.rows.len() > 1 {
+        let i = std.num.clamp((dy / PITCH).to_u64(), 1, s.rows.len() - 1)
+        s.top = s.rows[i].line
+        s.skip = s.rows[i].wrap
+    } else if dy < 0.0 {
+        let count = std.num.max<u64>(1, (-dy / PITCH).to_u64())
+        let consumed = std.num.min(count, s.skip)
+        s.skip -= consumed
+        s.top -= std.num.min(s.top, count - consumed)
+    }
+}

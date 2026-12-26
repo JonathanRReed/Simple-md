@@ -22,3 +22,30 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
   a temporary copy for tests that compare backends. Batch 0 builds menus
   against local dependencies and compares its image at 2x. The other
   batches split native compiler work to limit memory.
+* Mac pointer events. Route right, Control-left and middle presses over
+  Metal to the existing button decoder. Carry AppKit click counts in
+  bits 18 to 31 and keep the scene tracker for hosts that send zero.
+* MacClient in mac/client.blood, shell_mac.m and editor*.inc. A full-view
+  editor can opt into a Blood-owned queue and publish measured rows for
+  NSTextInputClient and AXTextArea. AppKit holds a UTF-16 mirror. Blood
+  splices changed ranges, handles composition and retains rejected requests.
+  Take and return the box on the main thread, outside AppKit calls. Drain
+  before external edits. Stock fields keep their existing event ABI.
+* Preserve the original selection separately from the marked replacement
+  when an external Delta moves both. Keep unaffected clause runs on partial
+  updates and refuse split selections. Only a fresh substring read clears
+  the stale flag before an explicit replacement.
+* spikes/input exercises the local Mac client on pkg/text. Its run.sh
+  stages both packages under build so the root workspace stays unchanged.
+* Pass the editor callback when attaching the view, as poll_live does.
+  This keeps the standalone Objective-C smoke test and apps without an
+  editor linkable without a Blood editor symbol.
+* The input spike shapes large lines in pages, tests scrolling into a
+  5 MB line and keeps a drag anchor. Command-Shift-V inserts the next
+  refused input at the chosen point without replacing existing text.
+* MacClient.paste sends the complete clipboard value through the same
+  queue as insertText. The spike injects 5 MB after clipboard decoding
+  and checks the bytes without reading the user's pasteboard. Refresh
+  candidate coordinates after publishing the new layout.
+* spikes/input/RESULT.md records the queued runs, host diff counts,
+  reproduction commands and checks that need a person.

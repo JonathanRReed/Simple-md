@@ -1712,6 +1712,7 @@ enum EditDraft<Msg> {
 /// Side-channel host metadata for `View.on_input` without altering `pub enum ui.Input`.
 @derive(Copy, Eq)
 pub struct InputMeta {
+    clicks: u32 = 0
     button: ui.Button = ui.Button.Left
     mods: ui.Mods = ui.Mods {}
     time_ns: u64 = 0u64
@@ -2551,7 +2552,7 @@ fn route_input_after_prefix<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<
                 let picked = w.pick(.Control, x, y)
                 if picked is .Some(p) && is_member_input_handler(w.members, p.target.owner)
                     && w.input_rect_for(p.target.owner.key) is .Some(rect) {
-                    let clicks = w.eph.input_clicks.record(p.target.owner, p.target.epoch, .Left, x, y, meta.time_ns)
+                    let clicks = if meta.clicks != 0 { meta.clicks } else { w.eph.input_clicks.record(p.target.owner, p.target.epoch, .Left, x, y, meta.time_ns) }
                     let grip = InputGrip { owner: p.target.owner, window: p.target.window, epoch: p.target.epoch, button: .Left, started_on_top: true, serial: d.input_serial, rect }
                     w.input_stashed = .Some(clone_input(ev))
                     return start_probe(mut d, mut w, p.target.owner.key, .DownLeft { grip, x, y }, make_pos_ev(.Down { button: .Left, clicks }, x, y, rect, meta.mods, meta.time_ns))
@@ -2564,7 +2565,7 @@ fn route_input_after_prefix<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<
                 return apply_input_plan(mut d, mut w, move plan)
             }
             if w.pick_input_below(x, y, w.pointer_routes_len()) is .Some((p, rect, _)) {
-                let clicks = w.eph.input_clicks.record(p.target.owner, p.target.epoch, meta.button, x, y, meta.time_ns)
+                let clicks = if meta.clicks != 0 { meta.clicks } else { w.eph.input_clicks.record(p.target.owner, p.target.epoch, meta.button, x, y, meta.time_ns) }
                 let p_tgt = InputTarget { owner: p.target.owner, window: p.target.window, epoch: p.target.epoch }
                 let started_on_top = (w.pick(.Control, x, y) is .Some(tp) && tp.target == p.target) || w.eph.input_hover == .Some(p_tgt)
                 let grip = InputGrip { owner: p.target.owner, window: p.target.window, epoch: p.target.epoch, button: meta.button, started_on_top, serial: d.input_serial, rect }
