@@ -1,4 +1,4 @@
-namespace probe
+namespace hostprobe
 
 priv extern service Native {
     fn mode() -> i32 = "probe_mode"

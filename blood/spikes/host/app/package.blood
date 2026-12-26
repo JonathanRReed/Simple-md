@@ -1,6 +1,6 @@
 Package {
-    name: "probe"
-    entry: "probe.main"
+    name: "hostprobe"
+    entry: "hostprobe.main"
     deps: [
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.app", allow_ffi: true }
