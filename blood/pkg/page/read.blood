@@ -538,6 +538,11 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
     if tree.options.mdx && to_here==0 && r.out.group==0 && r.out.details.is_empty() { return Shown.new() }
     let formula = is_formula(r.out, 0, to_here)
     r.out.pieces.push(Piece { part: if leaf.kind == markdown.HEADING { Part.Heading { level } } else { Part.Text }, from: 0, to: to_here, align: if formula { CENTER } else { facts.regions.align_at(from) } })
+    if tree.options.mdx && facts.components.captions.get_view(from) is .Some(label) {
+        if label.icon is .Some(icon) && icon.from>=from && icon.to<=to {
+            r.out.pieces[0].symbol=symbol(std.text.from_utf8_lossy(src[icon.from-from..icon.to-from]))
+        }
+    }
     if tree.options.mdx && facts.components.summary(from) {
         r.out.pieces[0].part = .Summary { fold:from,open:facts.flipped.contains(from) }
     }
@@ -815,7 +820,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     }
     let spans: Vec<text.Span> = []
     if label.title is .Some(title) && (f.panel==0 || c.expand || !c.compact) { spans.push(title) }
-    if label.icon is .Some(icon) { spans.push(icon) }
+
     if label.description is .Some(value) { spans.push(value) }
     let order: Vec<u64> = []
     for span in spans { order.push(span.from) }
@@ -824,7 +829,6 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
         let bits = CODE
         let stop = start
         if label.title is .Some(title) && title.from==start { bits = if pill { KBD } else { BOLD }; stop = title.to }
-        else if label.icon is .Some(icon) && icon.from==start { bits = CAPTION | MUTED; stop = icon.to }
         else if label.description is .Some(value) { bits=0; stop=value.to }
         if start>=stop || stop>t.to { continue }
         if r.out.here()>at && !ends_open(r) {

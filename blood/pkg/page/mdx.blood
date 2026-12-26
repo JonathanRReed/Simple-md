@@ -108,7 +108,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
         if key=="cols" { c.columns=column_count(value) }
         if key=="description" { c.description=.Some(span) }
         if key=="name" && (r.name=="File" || r.name=="Folder" || r.name=="FileTree.Folder" || r.name=="FileTree.File") { c.title=.Some(span) }
-        if key=="icon" { c.icon = .Some(span) }
+        if key=="icon" { c.icon = .Some(span); c.extra=true }
         else if key=="href" && (r.name=="Card" || r.name=="LinkCard") { c.href = std.text.from_utf8_lossy(d[span.from..span.to]) }
         else if key=="title" || key=="label" || key=="caption" || (key=="value" && c.tab=="") { c.title = .Some(span) }
         else { c.extra = true }

@@ -237,3 +237,28 @@ test "MDX nested controls follow source order inside a card" {
         assert p.source(tree,doc.text(),0,tree.len)==source
     }
 }
+
+test "MDX card icon names stay in the disclosure" {
+    let source="<Cards><Card title='Run' icon='rocket'>Go</Card><Card title='Unknown' icon='not-an-icon'>Text</Card></Cards>"
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let seen=false
+        for block in p.blocks {
+            let s: view Shown=block.laid.shown
+            if !s.cards { continue }
+            assert s.pieces[0].symbol!="" && s.pieces[1].symbol==""
+            assert !s.plain(0,s.here()).contains("rocket")
+            assert s.details[0].source.contains("rocket")
+            seen=true
+        }
+        assert seen
+    }
+}
