@@ -151,7 +151,7 @@ fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now:
     if key == 13 && !shift && p.planned(mut s, .Continue, now) { return }
     if key == 9 {
         if p.planned(mut s, if shift { .PreviousCell } else { .NextCell }, now) { return }
-        if p.planned(mut s, if shift { .Outdent } else { .Indent }, now) { return }
+        if p.planned(mut s, if shift { .Outdent } else { .Indent }, now) || shift { return }
     }
     if key == 13 || key == 9 || key == 32 {
         p.commit(mut s, if key == 13 { "\n" } else if key == 9 { "\t" } else { " " }, .Typing, now)
@@ -310,10 +310,10 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
 priv fn Pane.planned(mut p: Pane, mut s: session.Session, command: session.Command, now: u64) -> bool
     needs { ui.MacTextHost, ui.WindowHost, page.Shaper } {
     let plan = session.plan(s.text(), s.place.selection, command)
-    let session.Plan { changes, after } = move plan
+    let session.Plan { changes, after, consumed } = move plan
     if changes.is_empty() {
         if after is .Some(sel) { p.select(mut s, sel.head, false); return true }
-        return false
+        return consumed
     }
     let old = s.snapshot()
     defer old.close()

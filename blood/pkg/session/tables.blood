@@ -77,7 +77,7 @@ fn table(c: text.Content, a: u64, b: u64, line: u64, cmd: Command) -> Plan {
             let r = parts[j]
             if i != first+1 {
                 stops.push(text.Span { from: base+r.from, to: base+r.to })
-                widths[j] = std.num.max(widths[j], r.to-r.from)
+                widths[j] = std.num.max(widths[j], columns(row[r.from..r.to]))
             } else {
                 let item = row[r.from..r.to]
                 let n: u64 = if item.starts_with(":") { 4 } else { 3 }
@@ -118,7 +118,7 @@ fn table(c: text.Content, a: u64, b: u64, line: u64, cmd: Command) -> Plan {
                 new.push("$left${repeat("-",widths[j]-left.len()-right.len())}$right")
             } else {
                 new.push(item)
-                new.push(repeat(" ",widths[j]-item.len()))
+                new.push(repeat(" ",widths[j]-columns(item)))
             }
             new.push(" |")
         }
@@ -189,4 +189,23 @@ pub fn paste_table(html: str, plain: str) -> str {
         rows.push(line.split("\t"))
     }
     if indented { "" } else { markdown_rows(rows) }
+}
+
+/// Width in monospaced columns. Combining marks stay with their base.
+priv fn columns(s: str) -> u64 {
+    let n = 0u64
+    let joined = false
+    for cp in s.chars() {
+        if cp == 0x200D { joined = true; continue }
+        if (cp >= 0x300 && cp <= 0x36F) || (cp >= 0xFE00 && cp <= 0xFE0F) ||
+            (cp >= 0x1F3FB && cp <= 0x1F3FF) { continue }
+        if joined { joined = false; continue }
+        if cp == 9 { n += 4 - n%4; continue }
+        let wide = (cp >= 0x1100 && cp <= 0x115F) || (cp >= 0x2E80 && cp <= 0xA4CF) ||
+            (cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0xF900 && cp <= 0xFAFF) ||
+            (cp >= 0xFF01 && cp <= 0xFF60) || (cp >= 0x1F300 && cp <= 0x1FAFF) ||
+            (cp >= 0x20000 && cp <= 0x3FFFD)
+        n += if wide { 2 } else { 1 }
+    }
+    n
 }

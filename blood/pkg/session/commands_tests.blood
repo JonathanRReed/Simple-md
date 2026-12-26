@@ -61,3 +61,35 @@ test "table paste prefers a rectangle, preserves empty cells and escapes pipes" 
     assert paste_table("","a\tb\nc\td\te") == ""
     assert paste_table("","\tfirst()\n\tsecond()") == ""
 }
+
+test "list subtrees, leading columns and the first sibling keep their structure" {
+    let source = "0. zero\r\n1. one\r\n2. two\n   more\r\n   - child\r3. three\n\nAfter\r\n"
+    let expected = "0. zero\r\n1. one\r\n   2. two\n      more\r\n      - child\r3. three\n\nAfter\r\n"
+    let a = source.find("two") ?? 0
+    check(source,a,a,.Indent,expected)?
+    check(expected,a+3,a+3,.Outdent,source)?
+    check("10. a\n11. b",11,11,.Indent,"10. a\n    11. b")?
+    check("1.  a\n2.  b",9,9,.Indent,"1.  a\n    2.  b")?
+    check("1. a\n2. b\n3. c\n4. d",8,15,.Indent,"1. a\n   2. b\n   3. c\n4. d")?
+    let d = text.Document.open(std.bytes.of_str("1. a\n   2. b"),text.Options {})?
+    defer d.close()
+    for at in [2u64,9] {
+        let p = plan(d.text(),text.Selection.caret(at),.Indent)
+        assert p.changes.is_empty() && p.consumed
+    }
+}
+
+test "remove links and enclosing fences without touching unrelated bytes" {
+    check("a [the **word**](a(b)) here",6,6,.Link(""),"a the **word** here")?
+    check("[label](url)",8,11,.Link(""),"label")?
+    check("```swift\r\nlet a = 3\nnext\r\n```\n",13,13,.Code,"let a = 3\nnext\n")?
+    check("~~~txt\nword\n~~~",9,9,.Code,"word")?
+    check("```\n```",0,7,.Code,"")?
+}
+
+test "table alignment measures characters and navigation preserves bytes" {
+    let row = "> | A | B |\r\n> |---|:---:|\r\n> | 猫 | é |\r\n"
+    check(row,4,4,.FormatTable,"> | A   | B     |\r\n> | --- | :---: |\r\n> | 猫  | é     |\r\n")?
+    check("| Name | AlignL | AlignC | AlignR |\n|---|:---|:---:|---:|\n| a\\|b | `x|y` | ``m|`n`` | 12 |\n| longer | short | ok | 99999 |",2,2,.FormatTable,
+        "| Name   | AlignL | AlignC   | AlignR |\n| ------ | :----- | :------: | -----: |\n| a\\|b   | `x|y`  | ``m|`n`` | 12     |\n| longer | short  | ok       | 99999  |")?
+}

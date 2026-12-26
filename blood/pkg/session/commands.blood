@@ -21,6 +21,7 @@ pub enum Command {
 }
 
 pub struct Plan {
+    pub consumed: bool = false
     pub changes: Vec<text.Change> = []
     pub after: Option<text.Selection> = .None
 }
@@ -78,8 +79,12 @@ priv fn inline(c: text.Content, a: u64, end: u64, cmd: Command) -> Plan {
         c.file().ending().text()
     } else { "" }
     if cmd is .Link(target) {
+        if target == "" {
+            if unlink(c,a,b) is .Some(remove) { return remove }
+        }
         let address = if target == "" { "url" } else { target.clone() }
         let left = "[${label(body)}]("
+        if a == b { return replace(a,b,"$left$address)$extra",a+1,a+1) }
         let pos = a + left.len()
         return replace(a, b, "$left$address)$extra", pos, pos + address.len())
     }
@@ -204,11 +209,26 @@ priv fn lines(c: text.Content, first: u64, last: u64, cmd: Command) -> Plan {
     let width = 2u64
     if nesting {
         if parent.end == 0 { return plan }
-        width = parent.end-parent.start
-        if first > 0 {
-            let prev = marker(line_text(c, first-1))
-            if prev.end > 0 { width = prev.end-prev.start }
+        let indent = parent.start - parent.quote
+        if cmd is .Outdent && indent == 0 { return plan }
+        let found = false
+        let prev = first
+        while prev > 0 {
+            prev -= 1
+            let earlier = line_text(c,prev)
+            let m = marker(earlier)
+            if earlier.trim() == "" { continue }
+            if m.quote != parent.quote { break }
+            let level = m.start-m.quote
+            if level > indent || (cmd is .Outdent && level == indent) { continue }
+            if m.end == 0 { break }
+            if cmd is .Indent && level != indent { break }
+            width = if cmd is .Outdent { indent-level } else { m.end-m.start }
+            found = true
+            break
         }
+        if !found && cmd is .Indent { return Plan { consumed: true } }
+        if !found { width = std.num.min(indent, parent.end-parent.start) }
         while finish + 1 < c.line_count() {
             let row = line_text(c, finish+1)
             if row.trim() == "" || marker(row).start <= parent.start { break }
@@ -251,7 +271,7 @@ pub fn plan(c: text.Content, sel: text.Selection, cmd: Command) -> Plan {
         .Bold | .Italic | .Link(_) | .Image(_) | .Wrap(_) => inline(c,a,b,cmd)
         .Continue => continued(c,a,b,first)
         .Heading(_) | .Task | .Indent | .Outdent => lines(c,first,last,cmd)
-        .Code => block_code(c,first,last)
+        .Code => unfence(c,a,b) ?? block_code(c,first,last)
         .Table | .NextCell | .PreviousCell | .FormatTable => table(c,a,b,first,cmd)
         .Line(n) => Plan { after: .Some(text.Selection.caret(c.line_start(n.saturating_sub(1)))) }
         .Replace { search, value, all } => {
@@ -268,4 +288,54 @@ pub fn plan(c: text.Content, sel: text.Selection, cmd: Command) -> Plan {
             out
         }
     }
+}
+
+/// Use the parser to distinguish links from image labels and prose brackets.
+priv fn unlink(c: text.Content, a: u64, b: u64) -> Option<Plan> {
+    let from = c.line_span(c.point_at(a).line).from
+    let to = c.line_span(c.point_at(b).line).to
+    let source = raw(c,from,to)
+    if !source.contains("](") { return .None }
+    let tree = markdown.parse(source,markdown.Options.github())
+    defer tree.close()
+    for link in tree.links(source) {
+        let x = link.at.from
+        let y = link.at.to
+        if link.image || link.auto || from+x > a || from+y < b || y <= x+2 || source.byte(x) != 91 { continue }
+        let end = 0u64
+        tree.tokens(x,y) { t =>
+            if t.kind == markdown.MARK && t.from > x && t.from < y && source.byte(t.from) == 93 && end == 0 { end = t.from }
+        }
+        if end == 0 { continue }
+        let body = source[x+1..end].clone()
+        return .Some(replace(from+x,from+y,body,from+x,from+end-1))
+    }
+    .None
+}
+
+priv fn unfence(c: text.Content, a: u64, b: u64) -> Option<Plan> {
+    let tree = markdown.parse(c.bytes(0,c.len()),markdown.Options.github())
+    defer tree.close()
+    for node in tree.nodes_around(a) {
+        if node.kind != markdown.CODE || node.value == 0 || node.to < b { continue }
+        let start = c.point_at(node.from).line
+        let end = c.point_at(node.to.saturating_sub(1)).line
+        if end <= start { continue }
+        let first = line_text(c,start)
+        let tail = line_text(c,end)
+        if !(first.starts_with("```") || first.starts_with("~~~")) { continue }
+        let mark = first.byte(0)
+        let n = 0u64
+        while n < first.len() && first.byte(n) == mark { n += 1 }
+        let closing = tail.trim()
+        if closing.len() < n { continue }
+        for ch in closing.chars() { if ch != mark.to_u32() { return .None } }
+        let x = c.line_start(start)
+        let left = c.line_start(start+1)
+        let right = std.num.max(left,c.line_span(end-1).to)
+        let pos = x + std.num.clamp(a,left,right) - left
+        let stop = x + std.num.clamp(b,left,right) - left
+        return .Some(replace(x,c.line_span(end).to,raw(c,left,right),pos,stop))
+    }
+    .None
 }
