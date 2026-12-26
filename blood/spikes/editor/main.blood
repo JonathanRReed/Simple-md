@@ -9,6 +9,7 @@ extern service Probe {
 struct Stock {
     book: ui.SharedDocument
     pane: ui.authority.Owner
+    submit: bool
 }
 
 fn draw_stock(s: Stock, mut v: ui.View<u64>) {
@@ -49,10 +50,9 @@ fn stock_frame(mut w: ui.Scene<u64>, mut sh: ui.Window, s: Stock, label: str, be
     let kind = w.step_host_with(s, mut sh, draw_stock)
     let encoded = now()
     assert !(kind is .Idle)
-    let token = ui.WindowHost.gpu_fence(sh.host_handle(), 0)
-    let _ = sh.present_offscreen(mut w, kind, false)
-    if token == ui.WindowHost.gpu_fence(sh.host_handle(), 0) { std.sys.Stdio.eprintln("no new fence") }
-    sample(label, begin, encoded, now())
+    // Full 5 MB Metal submission exceeded the job's memory budget.
+    if s.submit { let _ = sh.present_offscreen(mut w, kind, false) }
+    sample(label, begin, encoded, if s.submit { now() } else { begin })
 }
 
 fn stock(move source: str, middle: u64, mut sh: ui.Window, begin: u64)
@@ -61,7 +61,7 @@ fn stock(move source: str, middle: u64, mut sh: ui.Window, begin: u64)
     let w = ui.Scene.open_in<u64>(1, 64, 880.0, 600.0)
     let .Some(book) = ui.SharedDocument.new(ui.key("md"), move source, ui.doc.HistoryLimit {}, 1) else { assert false; return }
     let .Some(pane) = book.mount(ui.key("pane"), 1) else { assert false; return }
-    let s = Stock { book: move book, pane }
+    let s = Stock { book: move book, pane, submit: n < 5000000 }
     let scroll = ui.key("scroll")
     let id = scroll.child("source")
     stock_frame(mut w, mut sh, s, "first", begin)
@@ -97,7 +97,7 @@ fn stock(move source: str, middle: u64, mut sh: ui.Window, begin: u64)
             assert d is .Some(_)
             rev += 1
             stock_frame(mut w, mut sh, s, "$pos", t)
-            if i >= 4 && now() - start > 1800000000 {
+            if n > 10000 && i >= 4 && now() - start > 1800000000 {
                 std.sys.Stdio.eprintln("stop after 1.8s at position $pos")
                 return
             }

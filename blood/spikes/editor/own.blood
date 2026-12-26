@@ -8,9 +8,7 @@ fn frame(mut w: ui.Scene<ui.InputEvent>, mut sh: ui.Window, mut s: Editor, label
     let kind = w.step_host_with(s, mut sh, draw)
     assert !(kind is .Idle)
     let encoded = now()
-    let token = ui.WindowHost.gpu_fence(sh.host_handle(), 0)
     let _ = sh.present_offscreen(mut w, kind, false)
-    if token == ui.WindowHost.gpu_fence(sh.host_handle(), 0) { std.sys.Stdio.eprintln("no new fence") }
     let cursor = if s.cursor.h > 0.0 { ui.ImeCursor.at(s.cursor, s.units, s.units) } else { ui.ImeCursor.inactive() }
     assert sh.set_ime_cursor(cursor)
     sample(label, begin, encoded, now())

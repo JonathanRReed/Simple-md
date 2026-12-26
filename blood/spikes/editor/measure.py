@@ -63,7 +63,7 @@ def run(mode, size, nl, extra=()):
         else:
             print(line)
     for label, (ready, submit) in groups.items():
-        print(label, len(ready), summary(ready), summary(submit))
+        print(label, len(ready), summary(ready), summary(submit) if max(submit) else "skipped")
     print("exit", p.returncode, flush=True)
     if mode == "own":
         assert_counts = {"0": 100, "1": 100, "2": 100, "scroll": 20, "first": 1}
@@ -76,11 +76,11 @@ def run(mode, size, nl, extra=()):
 
 if __name__ == "__main__":
     ok = True
-    for mode in ("stock", "own"):
-        for n in (10000, 250000, 1000000, 5000000):
-            subprocess.run(["uptime"])
-            ok &= run(mode, n, "\r\n" if n == 5000000 else "\n")
     ok &= run("picture", 5000000, "\r\n", ["--headless-render", "pictures/middle.png"])
     for n, nl in ((10000, "\n"), (10002, "\r\n")):
         ok &= run("ime", n, nl)
+    for mode in ("own", "stock"):
+        for n in (10000, 250000, 1000000, 5000000):
+            subprocess.run(["uptime"])
+            ok &= run(mode, n, "\r\n" if n == 5000000 else "\n")
     raise SystemExit(0 if ok else 1)

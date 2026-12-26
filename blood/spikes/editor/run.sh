@@ -7,7 +7,7 @@ mkdir -p build pictures
 sysctl -n machdep.cpu.brand_string hw.memsize hw.logicalcpu
 sw_vers
 uptime
-BLOOD_NO_VERDICT_CACHE=1 ../../bloodw test --engine vm --timeout 45 >build/tests.log 2>&1 &
+BLOOD_NO_VERDICT_CACHE=1 ../../bloodw test --engine native --timeout 45 >build/tests.log 2>&1 &
 tests=$!
 rc=0
 rm -f build/typing
