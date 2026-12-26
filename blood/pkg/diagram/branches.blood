@@ -180,6 +180,12 @@ fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermai
     for node in g.nodes {
         let w = seq_width(node.label,m,size)+20.0
         let h = node.label.split("\n").len().to_f32()*size*1.35+16.0
+        let form = g.icons.get(node.key) ?? ""
+        if form=="((" { w = std.f32.hypot(w,h)
+            h = w }
+        if form=="{{" { w+=28.0 }
+        if form==")" || form=="))" { w+=32.0
+            h+=20.0 }
         sizes.push(mermaid.Rect.new(0.0,0.0,w,h))
     }
     for e in g.edges {
@@ -248,13 +254,19 @@ fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermai
         let r = sizes[i]
         let c = series_color(group[i],dark)
         let fill = if i==0 { st.node_fill } else { color.Rgba { r:(c.r+st.surface.r*5.0)/6.0,g:(c.g+st.surface.g*5.0)/6.0,b:(c.b+st.surface.b*5.0)/6.0,a:1.0 } }
-        if level[i]<=1 {
-            let radius = if i==0 { r.h/2.0 } else { 8.0 }
-            box(mut d,r.x,r.y,r.w,r.h,if i==0 { st.node_border } else { c },radius)
-            box(mut d,r.x+1.0,r.y+1.0,r.w-2.0,r.h-2.0,fill,radius-1.0)
-        } else { rule(mut d,r.x,r.bottom(),r.right(),r.bottom(),c,false) }
-        branch_node(mut d,n0,at,r,.Rect)
-        let _ = multiline(mut d,m,at,n0.label,r.center().x,r.y+8.0,ink(st.text,fill),size,i.to_u32())
+        let form = g.icons.get(n0.key) ?? ""
+        if form==")" || form=="))" {
+            topic_outline(mut d,r,form==")",fill,c)
+        } else if !form.is_empty() || i==0 || level[i]==1 {
+            let n = n0.clone()
+            if form.is_empty() { n.shape = if i==0 { .Stadium } else { .Rounded } }
+            n.style.fill = .Some(fill)
+            n.style.stroke = .Some(if i==0 { st.node_border } else { c })
+            draw_shape(mut d,n,r,st)
+        }
+        branch_node(mut d,n0,at,r,n0.shape)
+        let y = r.center().y-n0.label.split("\n").len().to_f32()*size*0.675
+        let _ = multiline(mut d,m,at,n0.label,r.center().x,y,ink(st.text,fill),size,i.to_u32())
     }
     let counts = Vec.filled(2*n,0u64)
     let used = Vec.filled(2*n,0u64)

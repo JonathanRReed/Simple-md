@@ -108,3 +108,9 @@ test "diagram.requirement fields share a value column" {
     assert(d.scene.labels[3].text=="R1" && d.scene.labels[5].text=="Keep the file")
     assert(d.scene.labels[3].x==d.scene.labels[5].x)
 }
+
+test "diagram.mind map uses authored silhouettes" {
+    let d = example("mindmap\nroot((Cell))\n  a[Box]\n  b{{Hex}}\n  c)Cloud(\n  d))Bang((")
+    assert(d.error.is_empty() && d.scene.nodes[0].shape==.Circle)
+    assert(d.scene.nodes[2].shape==.Hexagon && d.scene.tris.len()>=40)
+}
