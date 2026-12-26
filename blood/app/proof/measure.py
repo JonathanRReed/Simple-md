@@ -46,6 +46,12 @@ with candidate(mirror) as stage:
     patch("pkg/ui/mac/shell_mac.m","    if (document_mode) ui_metal_end_frame", "    if (first) { sm_mark(22); first = false; }\n    if (document_mode) ui_metal_end_frame")
     patch("app/desk.blood","    let theme = d.theme()", "    let theme = d.theme()\n    Mac.stamp(23)")
     patch("app/desk.blood","            let _ = p.frame", "            if d.office.menu.theme == 9 { Mac.stamp(18) }\n            let _ = p.frame")
+    if os.getenv("READER_RESOURCES"):
+        metal = "pkg/ui/mac/metal_mac.m"
+        shutil.copy(app/"native/resources.inc",stage/"pkg/ui/mac/resources.inc")
+        patch(metal,"void ui_metal_end_frame(", '#include "resources.inc"\nvoid ui_metal_end_frame(')
+        patch(metal,"m->last_frame = lf;", "m->last_frame = lf; sm_resources(m,target_tex,ri);")
+        patch("app/measure.blood","times.push(", "if i%20==0 { Bell.mark(40+i.to_u32()) }\n            times.push(")
     exe = stage/"probe"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
     for size in [5,50]:
