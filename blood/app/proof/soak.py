@@ -13,6 +13,14 @@ def install(app,stage,patch):
     paint = stage/"pkg/ui/mac/paint.inc"
     text = paint.read_text()
     assert 'if (getenv("SMD_CHECK_PAINT"))' in text
+    # Keep the comparison buffer for the whole run. A freed 11.3 MiB
+    # reference sometimes stays charged to the task until memory pressure.
+    text = text.replace("uint8_t *ref=calloc(1,size);", """
+        static uint8_t *ref;
+        static size_t room;
+        if (!ref) { ref=malloc(size); room=size; }
+        if (!ref || size!=room) abort();
+        memset(ref,0,size);""").replace("        free(ref);","")
     paint.write_text(text.replace('if (getenv("SMD_CHECK_PAINT"))', '''static unsigned frames;
     if (++frames%100==0) {
         fprintf(stderr,"checked %u\\n",frames);
