@@ -35,6 +35,29 @@ This run includes class note edges, ER cluster endpoints and groups keyed by the
 
 The sheets under [pictures](pictures) use three working examples per type, in both themes, with Blood on the left and Pele on the right. [Gallery indices](gallery.txt) identify each working example. They use fixed measurements, static SVG, resvg and resolved theme colors. The review covers those examples only. It does not establish native editor rendering.
 
+### Review of the current sheets
+
+| Type | Judgment | Reason |
+| --- | --- | --- |
+| Flowchart | equal | Decision labels clear the tips, though the return lanes take extra space. |
+| Sequence | better | The numbers stay legible on activation bars and the frame starts at the participating actor. |
+| Class | equal | Cart now sits beside Order. The members have separate compartments, but relation ends still crowd together. |
+| State | equal | Notes stay on the specified side and leave the main transition straight. Concurrent regions remain wide. |
+| ER | better | The quieter types and striped rows make attributes easier to follow across the table. |
+| Gantt | equal | The four-point fit rule keeps short task names inside, but calendar labels are dense. |
+| Pie | better | Small percentages have a separate legend column, so they no longer crowd the rim. |
+| Git | equal | Horizontal text is easier to read. Parallel columns help, though long tags still cost space. |
+| Mind map | worse | Shorter branches help, but the deep example still spreads wider than Pele. |
+| Timeline | equal | Section and period colors make groups clear. Long rows still require scaling. |
+| Quadrant | worse | Long axis labels use more space, and the headless font misses an arrow glyph. |
+| XY | equal | The right legend and full-height axes help. Thin lines lose contrast over some bars. |
+
+### Changes after the blind run
+
+Commit `f0ae209354f65d9fc466a8ff9f4eb2db54615d60` includes a further visual pass on Git, state, mind map and Gantt. The sheet judgments above refer to these latest files. The table at the top and the held-out geometry below refer to the earlier frozen candidate. I did not reopen the held-out data. On the follow-up the judge returned the same work and repository scores, with no measured geometry violations in those two sets. I checked both "literature review" and "chilling" against the measured bar extents. The latter measured 76.8 points inside an 84.82-point bar.
+
+[Follow-up receipts](followup.txt) cover 29 tests, the release build, benchmarks, stress cases, 300000 additional fuzz inputs and both unblinded sets. The maximum fuzz time was 2.792208 ms. The three flowchart medians were 0.0120, 0.0648 and 0.7159 ms on the same machine. This follow-up does not establish that the 45 held-out label overlaps were repaired.
+
 ## Geometry
 
 | Check | Work | Held out | Repositories |
