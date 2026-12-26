@@ -1,0 +1,226 @@
+/// What is seen of a page, as flat lists in the coordinates of the view. From back to front: boxes,
+/// pictures, icons, text.
+namespace page
+
+@derive(Copy)
+pub struct Rect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+@derive(Copy)
+pub struct Quad {
+    pub at: Rect
+    pub clip: Rect
+    pub fill: u32
+    pub edge: u32
+    pub line: f32
+    pub radii: [f32; 4]
+}
+
+/// A line that `Shaper` keeps.
+@derive(Copy)
+pub struct Words {
+    pub text: u32
+    pub line: u32
+    pub x: f32
+    pub base: f32
+    pub clip: Rect
+}
+
+@derive(Copy)
+pub struct Drawn { pub icon: Icon, pub clip: Rect }
+
+pub struct Shot {
+    pub path: str
+    pub at: Rect
+    pub clip: Rect
+}
+
+pub struct Picture {
+    pub quads: Vec<Quad>
+    pub shots: Vec<Shot>
+    pub icons: Vec<Drawn>
+    pub words: Vec<Words>
+    /// Above everything: the scroll bar.
+    pub over: Vec<Quad>
+}
+
+pub fn Picture.new() -> Picture { Picture { quads: [], shots: [], icons: [], words: [], over: [] } }
+
+pub fn Picture.clear(mut p: Picture) {
+    p.quads.clear()
+    p.shots.clear()
+    p.icons.clear()
+    p.words.clear()
+    p.over.clear()
+}
+
+pub fn Rect.holds(r: Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+priv fn meet(a: Rect, b: Rect) -> Rect {
+    let x = std.num.max(a.x, b.x)
+    let y = std.num.max(a.y, b.y)
+    Rect { x, y, w: std.num.max(std.num.min(a.x + a.w, b.x + b.w) - x, 0.0), h: std.num.max(std.num.min(a.y + a.h, b.y + b.h) - y, 0.0) }
+}
+
+/// How far a part is scrolled sideways.
+fn Page.aside(p: Page, a: Area) -> f32 {
+    for s in p.sideways { if s.key == a.key { return std.num.clamp(s.x, 0.0, std.num.max(a.inner, s.inner) - a.w) } }
+    0.0
+}
+
+/// Fills `out` with what is in the view. `settle` comes before it.
+pub fn Page.paint(p: Page, mut out: Picture) needs { Shaper } {
+    out.clear()
+    let view_ = Rect { x: 0.0, y: 0.0, w: p.width, h: p.height }
+    let y = -p.into
+    let k = p.slot(p.first)
+    while k < p.blocks.len() && y < p.height {
+        let b: view Block = p.blocks[k]
+        if y + b.laid.height > 0.0 { p.paint_block(b, p.snap(y), view_, mut out) }
+        y += b.laid.height
+        k += 1
+    }
+    p.paint_bar(mut out)
+}
+
+fn Page.paint_block(p: Page, b: Block, y: f32, view_: Rect, mut out: Picture) needs { Shaper } {
+    let x = p.left
+    let l: view Laid = b.laid
+    let hovered = if p.mouse is .Some(m) { m.1 >= y + l.top && m.1 < y + l.height && m.0 >= x && m.0 < x + p.room.width } else { false }
+    let whole = Rect { x: 0.0, y: std.num.max(y, 0.0), w: p.width, h: std.num.min(y + l.height, p.height) - std.num.max(y, 0.0) }
+    let clips: Vec<Rect> = [view_]
+    let shifts: Vec<f32> = [x]
+    for a in l.areas {
+        clips.push(meet(Rect { x: x + a.x, y: y + a.y, w: a.w, h: a.h }, view_))
+        shifts.push(x - p.aside(a))
+    }
+    for m in l.marks {
+        if m.quiet && !hovered { continue }
+        let i = m.area.to_u64()
+        let r = Rect { x: shifts[i] + m.x, y: y + m.y, w: m.w, h: m.h }
+        if r.y + r.h < 0.0 || r.y > p.height { continue }
+        let clip = clips[i]
+        if m.cut != 0 {
+            // It goes on in the next slice: draw it longer and cut it at the edge.
+            if m.cut & 1 != 0 {
+                r.y -= 20.0
+                r.h += 20.0
+            }
+            if m.cut & 2 != 0 { r.h += 20.0 }
+            clip = whole
+        }
+        out.quads.push(Quad { at: r, clip, fill: m.fill, edge: m.edge, line: m.line, radii: m.radii })
+    }
+    p.paint_picked(b, y, clips, shifts, mut out)
+    for q in l.pics {
+        let i = q.area.to_u64()
+        let r = Rect { x: p.snap(shifts[i] + q.x), y: p.snap(y + q.y), w: q.w, h: q.h }
+        if r.y + r.h >= 0.0 && r.y <= p.height { out.shots.push(Shot { path: q.path.clone(), at: r, clip: clips[i] }) }
+    }
+    for i in l.icons { out.icons.push(Drawn { icon: Icon { x: x + i.x, y: p.snap(y + i.y), ..i }, clip: view_ }) }
+    for r in l.rows {
+        if y + r.top + r.height < -4.0 || y + r.top > p.height + 4.0 { continue }
+        let i = r.area.to_u64()
+        out.words.push(Words { text: r.text, line: r.line, x: shifts[i] + r.x, base: p.snap(y + r.base), clip: clips[i] })
+    }
+    for w in l.labels {
+        if w.quiet && !hovered { continue }
+        if y + w.base < -40.0 || y + w.base > p.height + 40.0 { continue }
+        let i = w.area.to_u64()
+        out.words.push(Words { text: w.text, line: 0, x: shifts[i] + w.x, base: p.snap(y + w.base), clip: clips[i] })
+    }
+    if hovered {
+        for a in l.areas {
+            let inner = a.inner
+            for s in p.sideways { if s.key == a.key { inner = std.num.max(inner, s.inner) } }
+            if inner <= a.w + 1.0 { continue }
+            let w = std.num.max(a.w * a.w / inner, 30.0)
+            let at = (a.w - w - 6.0) * p.aside(a) / (inner - a.w)
+            out.over.push(Quad { at: Rect { x: x + a.x + 3.0 + at, y: y + a.y + a.h - 7.0, w, h: 5.0 }, clip: view_, fill: solid(p.theme.ink, 70), edge: 0, line: 0.0, radii: [2.5, 2.5, 2.5, 2.5] })
+        }
+    }
+}
+
+/// The scroll bar's knob: as long as the part that is seen, but never too small to catch.
+pub fn Page.knob(p: Page) -> Option<Rect> {
+    let most = p.most()
+    if most < 1.0 { return .None }
+    let whole = most + p.height.to_f64()
+    let h = std.num.max(p.height * (p.height.to_f64() / whole).to_f32(), 32.0)
+    let part = std.num.clamp(p.offset() / most, 0.0, 1.0).to_f32()
+    .Some(Rect { x: p.width - 11.0, y: 2.0 + (p.height - h - 4.0) * part, w: 8.0, h })
+}
+
+fn Page.paint_bar(p: Page, mut out: Picture) {
+    if p.knob() is .Some(r) {
+        let over = if p.mouse is .Some(m) { m.0 > p.width - 16.0 } else { false }
+        out.over.push(Quad { at: r, clip: Rect { x: 0.0, y: 0.0, w: p.width, h: p.height }, fill: solid(p.theme.ink, if over { 100 } else { 56 }), edge: 0, line: 0.0, radii: [4.0, 4.0, 4.0, 4.0] })
+    }
+}
+
+/// Selected text and found places, below the letters.
+fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mut out: Picture) needs { Shaper } {
+    let size = p.block_len(b)
+    for k in p.matches_in(b.place, b.place + size) {
+        let m = p.matches[k]
+        let now = k == p.match_now
+        p.paint_range(b, y, clips, shifts, m.from, m.to, if now { 0xff960073 } else { 0xffd5004d }, false, mut out)
+    }
+    if p.picked is .Some(range) {
+        let (from, to) = if range.0 < range.1 { range } else { (range.1, range.0) }
+        if to > b.place && from < b.place + size { p.paint_range(b, y, clips, shifts, from, to, solid(p.theme.select, OPAQUE), true, mut out) }
+    }
+}
+
+fn Page.block_len(p: Page, b: Block) -> u64 { p.index.at(b.i).entry.len }
+
+/// Colors the part of a block between two places. With `through` the room at the end of a line that
+/// goes on in the selection is colored too.
+fn Page.paint_range(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], from: u64, to: u64, color: u32, through: bool, mut out: Picture) needs { Shaper } {
+    let (a, z) = p.shown_range(b, from, to)
+    if a >= z { return }
+    for r in b.laid.rows {
+        if r.to <= a || r.from >= z || y + r.top + r.height < 0.0 || y + r.top > p.height { continue }
+        let i = r.area.to_u64()
+        let spans: Vec<f32> = []
+        Shaper.spans(r.text, r.line, std.num.max(a, r.from) - r.origin, std.num.min(z, r.to) - r.origin, mut spans)
+        let k: u64 = 0
+        while k + 1 < spans.len() {
+            let x0 = shifts[i] + r.x + spans[k]
+            let x1 = shifts[i] + r.x + spans[k + 1]
+            k += 2
+            if through && z > r.to && k >= spans.len() && x1 - x0 < 1.0 { x1 = x0 + 5.0 }
+            let at = Rect { x: x0, y: p.snap(y + r.top), w: x1 - x0, h: p.snap(y + r.top + r.height) - p.snap(y + r.top) }
+            let radius: f32 = if through { 0.0 } else { 2.0 }
+            if !through {
+                at.y += r.height * 0.1
+                at.h -= r.height * 0.2
+            }
+            out.quads.push(Quad { at, clip: clips[i], fill: color, edge: 0, line: 0.0, radii: [radius, radius, radius, radius] })
+        }
+    }
+}
+
+/// Shown bytes of a block between two places.
+fn Page.shown_range(p: Page, b: Block, from: u64, to: u64) -> (u32, u32) {
+    let end = b.place + p.block_len(b)
+    let s: view Shown = b.laid.shown
+    let a = if from <= b.place { 0 } else { s.place_of(b.from + (from - b.place)) }
+    let z = if to >= end { s.here() } else if to <= b.place { 0 } else { s.end_of(b.from + (to - b.place)) }
+    (a, z)
+}
+
+/// The numbers of the matches that begin in a stretch.
+fn Page.matches_in(p: Page, from: u64, to: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let lo: u64 = 0
+    let hi = p.matches.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if p.matches[mid].to <= from { lo = mid + 1 } else { hi = mid }
+    }
+    while lo < p.matches.len() && p.matches[lo].from < to {
+        out.push(lo)
+        lo += 1
+    }
+    out
+}

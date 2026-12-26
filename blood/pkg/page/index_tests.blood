@@ -1,0 +1,47 @@
+namespace page
+
+priv fn plain_entry(n: u64) -> Entry { Entry { len: n % 40, height: (n % 7).to_f32() * 3.0, kind: 134, flags: if n % 5 == 0 { 0u8 } else { COUNTS } } }
+
+test "an index with many edits equals one made at once" {
+    let list: Vec<Entry> = []
+    for i in 0..3000u64 { list.push(plain_entry(i * 31)) }
+    let x = Index.of(list)
+    let seed: u64 = 7
+    for round in 0..400u64 {
+        seed = (seed * 1103515245 + 1442695) % 4294967296
+        let from = seed % (list.len() + 1)
+        let to = std.num.min(from + (seed >> 9) % 9 * ((seed >> 20) % 90), list.len())
+        let new: Vec<Entry> = []
+        for k in 0..(seed >> 5) % 12 * ((seed >> 13) % 60) { new.push(plain_entry(k + round)) }
+        x.replace(from, to, new)
+        let next: Vec<Entry> = list.view_of()[0..from].to_vec()
+        for e in new { next.push(e) }
+        for e in list.view_of()[to..list.len()] { next.push(e) }
+        list = next
+        if list.len() > 5 {
+            x.measured(3, 50.0)
+            list[3].height = 50.0
+            list[3].flags |= MEASURED
+        }
+    }
+    assert x.count == list.len() && list.len() > 10
+    let at: u64 = 0
+    let top: f64 = 0.0
+    let counted: u64 = 0
+    for i in 0..list.len() {
+        let f = x.at(i)
+        assert f.entry == list[i] && f.from == at && f.i == i
+        assert f.top - top < 0.01 && top - f.top < 0.01
+        if list[i].len > 0 {
+            assert x.holding(at).i == i && x.holding(at + list[i].len - 1).i == i
+        }
+        if list[i].height > 1.0 { assert x.under(top + 0.5).i == i }
+        if list[i].flags & COUNTS != 0 {
+            assert x.counted(counted) == i
+            counted += 1
+        }
+        at += list[i].len
+        top += list[i].height.to_f64()
+    }
+    assert x.counted(counted) == list.len() && x.bytes == at
+}

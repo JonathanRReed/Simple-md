@@ -1,0 +1,21 @@
+Package {
+    name: "app"
+    entry: "app.main"
+    caps: [.Env, .Fs, .Clock, .Stdio, .Process, .Scheduler]
+    deps: [
+        Dep { name: "ui", source: .Path { path: "../pkg/ui" }, allow_ffi: true }
+        Dep { name: "text", source: .Path { path: "../pkg/text" } }
+        Dep { name: "markdown", source: .Path { path: "../pkg/markdown" } }
+        Dep { name: "store", source: .Path { path: "../pkg/store" }, allow_ffi: true }
+        Dep { name: "page", source: .Path { path: "../pkg/page" } }
+        Dep { name: "mactext", source: .Path { path: "../pkg/mactext" }, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["sm_*"]
+        macos: Link {
+            c_sources: ["native/app.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
+            frameworks: ["AppKit"]
+        }
+    }
+}

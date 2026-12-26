@@ -1,0 +1,370 @@
+// What the app asks of AppKit besides a window: menus, files that the system opens, drops, panels,
+// tabs, light and dark, and changes of files. Everything the user does arrives as an order in one list,
+// which the main loop empties. No document is read here.
+#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+#include <fcntl.h>
+#include <pthread.h>
+
+extern void *blood_mac_nswindow(uint64_t host);
+
+typedef struct {
+    uint32_t kind; // 1 menu, 2 open a path, 3 light or dark, 4 the Dock icon, 5 a file changed
+    int32_t tag;
+    uint64_t host;
+    uint64_t len; // Of the text that comes with it.
+} SmOrder;
+
+@interface SmItem : NSObject { @public SmOrder order; NSString *text; }
+@end
+@implementation SmItem
+@end
+
+@interface SmTarget : NSObject
+@end
+
+enum { MOST = 16 };
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static NSMutableArray<SmItem *> *orders;
+static SmTarget *target;
+static NSMenu *menu; // The one that items are added to.
+static NSMenu *recent;
+static struct { uint64_t host; __weak NSWindow *window; } windows[MOST];
+static struct { int32_t id; dispatch_source_t file, folder; } watches[MOST];
+
+void sm_wake(void) {
+    @autoreleasepool {
+        NSEvent *e = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0
+            timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
+        [NSApp postEvent:e atStart:NO];
+    }
+}
+
+static void add(uint32_t kind, int32_t tag, uint64_t host, NSString *text) {
+    SmItem *i = [SmItem new];
+    i->order = (SmOrder){ .kind = kind, .tag = tag, .host = host };
+    i->text = text;
+    pthread_mutex_lock(&lock);
+    if (!orders) orders = [NSMutableArray new];
+    [orders addObject:i];
+    pthread_mutex_unlock(&lock);
+    sm_wake();
+}
+
+uint32_t sm_take(SmOrder *out, uint8_t *text, size_t cap) {
+    @autoreleasepool {
+        pthread_mutex_lock(&lock);
+        SmItem *i = orders.firstObject;
+        if (i) [orders removeObjectAtIndex:0];
+        pthread_mutex_unlock(&lock);
+        if (!i) return 0;
+        *out = i->order;
+        const char *s = i->text.UTF8String;
+        size_t n = s ? strlen(s) : 0;
+        if (n <= cap) { if (n) memcpy(text, s, n); out->len = n; }
+        return 1;
+    }
+}
+
+static NSWindow *window_of(uint64_t host) { return host ? (__bridge NSWindow *)blood_mac_nswindow(host) : nil; }
+
+static uint64_t host_of(NSWindow *w) {
+    if (w) for (int i = 0; i < MOST; i++) if (windows[i].window == w) return windows[i].host;
+    return 0;
+}
+
+static NSString *text_of(const uint8_t *s, size_t n) {
+    return [[NSString alloc] initWithBytes:s ?: (const uint8_t *)"" length:n encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+@implementation SmTarget
+- (void)pick:(NSMenuItem *)sender {
+    if (sender.representedObject) add(2, 0, host_of(NSApp.keyWindow), sender.representedObject);
+    else add(1, (int32_t)sender.tag, host_of(NSApp.keyWindow), nil);
+}
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)o change:(NSDictionary *)c context:(void *)x {
+    (void)path; (void)o; (void)c; (void)x;
+    add(3, 0, 0, nil);
+}
+@end
+
+static void open_urls(id me, SEL what, NSApplication *app, NSArray<NSURL *> *urls) {
+    (void)me; (void)what; (void)app;
+    for (NSURL *u in urls) if (u.isFileURL) add(2, 0, 0, u.path);
+}
+
+static BOOL reopen(id me, SEL what, NSApplication *app, BOOL seen) {
+    (void)me; (void)what; (void)app;
+    if (!seen) add(4, 0, 0, nil);
+    return YES;
+}
+
+static NSArray<NSURL *> *dropped(id<NSDraggingInfo> info) {
+    return [info.draggingPasteboard readObjectsForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+}
+
+static NSDragOperation drag_in(id me, SEL what, id<NSDraggingInfo> info) {
+    (void)me; (void)what;
+    return dropped(info).count ? NSDragOperationCopy : NSDragOperationNone;
+}
+
+static BOOL drop(NSView *me, SEL what, id<NSDraggingInfo> info) {
+    (void)what;
+    NSArray<NSURL *> *urls = dropped(info);
+    for (NSURL *u in urls) add(2, 0, host_of(me.window), u.path);
+    return urls.count > 0;
+}
+
+// Before the first window: files that Finder opens arrive while the app starts.
+void sm_start(void) {
+    @autoreleasepool {
+        target = [SmTarget new];
+        Class c = objc_getClass("UiAppDelegate");
+        class_addMethod(c, @selector(application:openURLs:), (IMP)open_urls, "v@:@@");
+        class_replaceMethod(c, @selector(applicationShouldHandleReopen:hasVisibleWindows:), (IMP)reopen, "c@:@c");
+    }
+}
+
+uint32_t sm_dark(void) {
+    @autoreleasepool {
+        if (!NSApp) return [[NSUserDefaults.standardUserDefaults stringForKey:@"AppleInterfaceStyle"] isEqualToString:@"Dark"];
+        NSString *n = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+        return [n isEqualToString:NSAppearanceNameDarkAqua];
+    }
+}
+
+// A window that the shell opened: it takes drops, shows its title, and can become a tab of another.
+void sm_attach(uint64_t host, uint64_t beside) {
+    @autoreleasepool {
+        NSWindow *w = window_of(host);
+        if (!w) return;
+        for (int i = 0; i < MOST; i++) if (!windows[i].window) { windows[i].window = w; windows[i].host = host; break; }
+        static BOOL once;
+        NSView *v = w.contentView.subviews.lastObject;
+        if (!once) {
+            once = YES;
+            class_addMethod(v.class, @selector(draggingEntered:), (IMP)drag_in, "Q@:@");
+            class_addMethod(v.class, @selector(performDragOperation:), (IMP)drop, "c@:@");
+            [NSApp addObserver:target forKeyPath:@"effectiveAppearance" options:0 context:NULL];
+        }
+        [v registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+        w.titleVisibility = NSWindowTitleVisible;
+        w.tabbingMode = NSWindowTabbingModePreferred;
+        w.tabbingIdentifier = @"page";
+        NSWindow *b = window_of(beside);
+        if (b) [b addTabbedWindow:w ordered:NSWindowAbove];
+    }
+}
+
+void sm_front(uint64_t host) { @autoreleasepool { [window_of(host) makeKeyAndOrderFront:nil]; } }
+
+// The window that has the keyboard, or 0.
+uint64_t sm_key(void) { return host_of(NSApp.keyWindow); }
+
+void sm_title(uint64_t host, const uint8_t *title, size_t n, const uint8_t *path, size_t m) {
+    @autoreleasepool {
+        NSWindow *w = window_of(host);
+        w.title = text_of(title, n);
+        w.representedURL = m ? [NSURL fileURLWithPath:text_of(path, m)] : nil;
+    }
+}
+
+// Height of the title bar and the tabs, which the page starts below.
+float sm_top(uint64_t host) {
+    NSWindow *w = window_of(host);
+    if (!w) return 0;
+    CGFloat h = w.contentView.bounds.size.height - NSMaxY(w.contentLayoutRect);
+    return (float)(h > 0 ? h : 0);
+}
+
+void sm_frame(uint64_t host, float *f, size_t n) {
+    NSWindow *w = window_of(host);
+    if (!w || n < 4) return;
+    NSRect r = w.frame;
+    f[0] = (float)r.origin.x; f[1] = (float)r.origin.y; f[2] = (float)r.size.width; f[3] = (float)r.size.height;
+}
+
+// Puts a window where one was, if that is still on a screen.
+void sm_place(uint64_t host, const float *f, size_t n) {
+    @autoreleasepool {
+        NSWindow *w = window_of(host);
+        if (!w || n < 4) return;
+        NSRect r = NSMakeRect(f[0], f[1], f[2], f[3]);
+        for (NSScreen *s in NSScreen.screens) {
+            NSRect in = NSIntersectionRect(s.visibleFrame, r);
+            if (in.size.width > 120 && in.size.height > 80) { [w setFrame:r display:NO]; return; }
+        }
+    }
+}
+
+// A menu in the bar, made or emptied, to add items to. With `under` it is a submenu of the last one.
+void sm_menu(const uint8_t *title, size_t n, int32_t at, uint32_t under) {
+    @autoreleasepool {
+        NSString *t = text_of(title, n);
+        NSMenu *bar = under ? menu : NSApp.mainMenu;
+        NSMenu *m = [[NSMenu alloc] initWithTitle:t];
+        m.autoenablesItems = NO;
+        NSMenuItem *old = nil;
+        for (NSMenuItem *i in bar.itemArray) if ([i.submenu.title isEqualToString:t]) old = i;
+        if (!old) {
+            old = [[NSMenuItem alloc] initWithTitle:t action:NULL keyEquivalent:@""];
+            [bar insertItem:old atIndex:at < 0 || at > bar.numberOfItems ? bar.numberOfItems : at];
+        }
+        old.submenu = m;
+        menu = m;
+        if (under == 2) recent = m;
+    }
+}
+
+// Goes on with a menu that is there already, like the one of windows.
+void sm_menu_again(const uint8_t *title, size_t n) {
+    @autoreleasepool {
+        NSString *t = text_of(title, n);
+        for (NSMenuItem *i in NSApp.mainMenu.itemArray) if ([i.submenu.title isEqualToString:t]) menu = i.submenu;
+    }
+}
+
+// Bits of `keys`: 1 Command, 2 Shift, 4 Option, 8 Control. No title is a line. A tag below 0 is an
+// action of AppKit's own.
+void sm_item(int32_t tag, const uint8_t *title, size_t n, const uint8_t *key, size_t m, uint32_t keys) {
+    @autoreleasepool {
+        if (!n) { [menu addItem:NSMenuItem.separatorItem]; return; }
+        SEL own = tag == -1 ? @selector(orderFrontStandardAboutPanel:) : tag == -2 ? @selector(selectNextTab:) :
+            tag == -3 ? @selector(selectPreviousTab:) : tag == -4 ? @selector(toggleFullScreen:) : @selector(pick:);
+        NSMenuItem *i = [[NSMenuItem alloc] initWithTitle:text_of(title, n) action:own keyEquivalent:text_of(key, m)];
+        i.keyEquivalentModifierMask = (keys & 1 ? NSEventModifierFlagCommand : 0) | (keys & 2 ? NSEventModifierFlagShift : 0) |
+            (keys & 4 ? NSEventModifierFlagOption : 0) | (keys & 8 ? NSEventModifierFlagControl : 0);
+        if (keys & 16) { i.hidden = YES; i.allowsKeyEquivalentWhenHidden = YES; }
+        i.tag = tag;
+        i.target = tag >= 0 ? target : nil;
+        if (tag == -1) [menu insertItem:i atIndex:0]; else [menu addItem:i];
+    }
+}
+
+static NSMenuItem *find_item(NSMenu *m, int32_t tag) {
+    for (NSMenuItem *i in m.itemArray) {
+        if (i.tag == tag && !i.submenu && !i.separatorItem) return i;
+        NSMenuItem *in = i.submenu ? find_item(i.submenu, tag) : nil;
+        if (in) return in;
+    }
+    return nil;
+}
+
+void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
+    @autoreleasepool {
+        NSMenuItem *i = find_item(NSApp.mainMenu, tag);
+        i.enabled = enabled != 0;
+        i.state = on ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+}
+
+// The recent files, one path in a line.
+void sm_recent(const uint8_t *paths, size_t n, int32_t clear) {
+    @autoreleasepool {
+        [recent removeAllItems];
+        for (NSString *p in [text_of(paths, n) componentsSeparatedByString:@"\n"]) {
+            if (!p.length) continue;
+            NSMenuItem *i = [recent addItemWithTitle:p.lastPathComponent action:@selector(pick:) keyEquivalent:@""];
+            i.target = target;
+            i.representedObject = p;
+            i.toolTip = p.stringByAbbreviatingWithTildeInPath;
+        }
+        BOOL some = recent.numberOfItems > 0;
+        if (some) [recent addItem:NSMenuItem.separatorItem];
+        NSMenuItem *c = [recent addItemWithTitle:@"Clear Menu" action:@selector(pick:) keyEquivalent:@""];
+        c.target = target;
+        c.tag = clear;
+        c.enabled = some;
+    }
+}
+
+// A menu at a point of a window, filled with `sm_item`.
+void sm_popup(void) {
+    @autoreleasepool {
+        menu = [[NSMenu alloc] initWithTitle:@""];
+        menu.autoenablesItems = NO;
+    }
+}
+
+void sm_popup_show(uint64_t host, float x, float y) {
+    @autoreleasepool {
+        NSView *v = window_of(host).contentView.subviews.lastObject;
+        if (v) [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(x, v.flipped ? y : v.bounds.size.height - y) inView:v];
+    }
+}
+
+void sm_open_panel(void) {
+    @autoreleasepool {
+        NSOpenPanel *p = NSOpenPanel.openPanel;
+        p.allowsMultipleSelection = YES;
+        [p beginWithCompletionHandler:^(NSModalResponse r) {
+            if (r == NSModalResponseOK) for (NSURL *u in p.URLs) if (u.isFileURL) add(2, 0, 0, u.path);
+        }];
+    }
+}
+
+// The browser or the mail program. Nothing else is ever opened.
+uint32_t sm_open_link(const uint8_t *url, size_t n) {
+    @autoreleasepool {
+        NSURL *u = [NSURL URLWithString:text_of(url, n)];
+        NSString *s = u.scheme.lowercaseString;
+        if (!([s isEqualToString:@"https"] || [s isEqualToString:@"http"] || [s isEqualToString:@"mailto"])) return 0;
+        return [NSWorkspace.sharedWorkspace openURL:u];
+    }
+}
+
+void sm_reveal(const uint8_t *path, size_t n) {
+    @autoreleasepool { [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:text_of(path, n)]]]; }
+}
+
+void sm_look_up(uint64_t host, const uint8_t *word, size_t n, float x, float y) {
+    @autoreleasepool {
+        NSView *v = window_of(host).contentView.subviews.lastObject;
+        NSAttributedString *s = [[NSAttributedString alloc] initWithString:text_of(word, n) attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:17]}];
+        [v showDefinitionForAttributedString:s atPoint:NSMakePoint(x, v.flipped ? y : v.bounds.size.height - y)];
+    }
+}
+
+static dispatch_source_t source_of(const char *path, int32_t id, unsigned long what) {
+    int fd = open(path, O_EVTONLY | O_CLOEXEC);
+    if (fd < 0) return nil;
+    dispatch_source_t s = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)fd, what, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+    dispatch_source_set_event_handler(s, ^{ @autoreleasepool { add(5, id, 0, nil); } });
+    dispatch_source_set_cancel_handler(s, ^{ close(fd); });
+    dispatch_resume(s);
+    return s;
+}
+
+void sm_unwatch(int32_t id) {
+    for (int i = 0; i < MOST; i++) {
+        if (watches[i].id != id) continue;
+        if (watches[i].file) dispatch_source_cancel(watches[i].file);
+        if (watches[i].folder) dispatch_source_cancel(watches[i].folder);
+        watches[i].file = watches[i].folder = nil;
+        watches[i].id = 0;
+    }
+}
+
+// Tells when a file is written, or replaced or removed, which changes its folder.
+void sm_watch(int32_t id, const uint8_t *path, size_t n) {
+    @autoreleasepool {
+        sm_unwatch(id);
+        NSString *p = text_of(path, n);
+        for (int i = 0; i < MOST; i++) {
+            if (watches[i].id) continue;
+            watches[i].id = id;
+            watches[i].file = source_of(p.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_ATTRIB | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME);
+            watches[i].folder = source_of(p.stringByDeletingLastPathComponent.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE);
+            return;
+        }
+    }
+}
+
+// Waits for something to happen while no window is open.
+void sm_pump(double seconds) {
+    @autoreleasepool {
+        NSDate *until = seconds > 0 ? [NSDate dateWithTimeIntervalSinceNow:seconds] : NSDate.distantPast;
+        for (NSEvent *e; (e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES]); until = NSDate.distantPast)
+            [NSApp sendEvent:e];
+    }
+}

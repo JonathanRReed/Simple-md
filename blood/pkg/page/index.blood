@@ -1,0 +1,321 @@
+/// Where every block of the document is and how high: one small entry for each, in chunks that know
+/// their sums. An entry reaches from the start of its block to the start of the next one, so what
+/// lies between two blocks belongs to the first. Finding a place and changing a height cost the size
+/// of one chunk, however long the document is.
+namespace page
+
+@derive(Copy, Eq)
+pub struct Entry {
+    /// Source bytes to the start of the next entry.
+    pub len: u64
+    /// Points, with the room above the block. Guessed until it was laid out.
+    pub height: f32
+    /// The kind of node, or one of the kinds below.
+    pub kind: u8
+    /// `COUNTS`, `MEASURED`.
+    pub flags: u8 = 0
+}
+
+/// It is a block that `markdown.Changes` counts. Later slices of a long one and empty items aren't.
+pub const COUNTS: u8 = 1
+pub const MEASURED: u8 = 2
+
+/// Kinds of entries that aren't nodes: what stands before the first block, and an item, a quote or a
+/// footnote without content.
+pub const START: u8 = 1
+pub const EMPTY: u8 = 2
+
+priv const CHUNK: u64 = 256
+
+priv struct Chunk {
+    list: Vec<Entry>
+    bytes: u64
+    height: f64
+    counted: u64
+}
+
+pub struct Index {
+    priv chunks: Vec<Chunk>
+    pub count: u64
+    pub bytes: u64
+    pub height: f64
+}
+
+/// An entry with its place.
+@derive(Copy)
+pub struct Found {
+    /// Its number.
+    pub i: u64
+    pub from: u64
+    pub top: f64
+    pub entry: Entry
+}
+
+priv fn sum_up(mut c: Chunk) {
+    c.bytes = 0
+    c.height = 0.0
+    c.counted = 0
+    for e in c.list {
+        c.bytes += e.len
+        c.height += e.height.to_f64()
+        if e.flags & COUNTS != 0 { c.counted += 1 }
+    }
+}
+
+pub fn Index.of(entries: [Entry]) -> Index {
+    let out = Index { chunks: [], count: 0, bytes: 0, height: 0.0 }
+    let i: u64 = 0
+    while i < entries.len() {
+        let end = std.num.min(i + CHUNK / 2, entries.len())
+        let c = Chunk { list: entries[i..end].to_vec(), bytes: 0, height: 0.0, counted: 0 }
+        sum_up(mut c)
+        out.chunks.push(c)
+        i = end
+    }
+    total(mut out)
+    out
+}
+
+priv fn total(mut x: Index) {
+    x.count = 0
+    x.bytes = 0
+    x.height = 0.0
+    for c in x.chunks {
+        x.count += c.list.len()
+        x.bytes += c.bytes
+        x.height += c.height
+    }
+}
+
+/// Entry `i`. There has to be one.
+pub fn Index.at(x: Index, i: u64) -> Found {
+    let n: u64 = 0
+    let from: u64 = 0
+    let top: f64 = 0.0
+    for c in x.chunks {
+        if i < n + c.list.len() { return within(c, i - n, n, from, top) }
+        n += c.list.len()
+        from += c.bytes
+        top += c.height
+    }
+    assert false
+    Found { i: 0, from: 0, top: 0.0, entry: Entry { len: 0, height: 0.0, kind: 0 } }
+}
+
+priv fn within(c: Chunk, k: u64, n: u64, from: u64, top: f64) -> Found {
+    let f = from
+    let t = top
+    for j in 0..k {
+        f += c.list[j].len
+        t += c.list[j].height.to_f64()
+    }
+    Found { i: n + k, from: f, top: t, entry: c.list[k] }
+}
+
+/// The entry that holds byte `at`. The end of the document belongs to the last one.
+pub fn Index.holding(x: Index, at: u64) -> Found {
+    let n: u64 = 0
+    let from: u64 = 0
+    let top: f64 = 0.0
+    for i in 0..x.chunks.len() {
+        let c: view Chunk = x.chunks[i]
+        if at < from + c.bytes || i + 1 == x.chunks.len() {
+            let k: u64 = 0
+            let f = from
+            while k + 1 < c.list.len() && f + c.list[k].len <= at {
+                f += c.list[k].len
+                k += 1
+            }
+            return within(c, k, n, from, top)
+        }
+        n += c.list.len()
+        from += c.bytes
+        top += c.height
+    }
+    x.at(0)
+}
+
+/// The entry at height `y`.
+pub fn Index.under(x: Index, y: f64) -> Found {
+    let n: u64 = 0
+    let from: u64 = 0
+    let top: f64 = 0.0
+    for i in 0..x.chunks.len() {
+        let c: view Chunk = x.chunks[i]
+        if y < top + c.height || i + 1 == x.chunks.len() {
+            let k: u64 = 0
+            let t = top
+            while k + 1 < c.list.len() && t + c.list[k].height.to_f64() <= y {
+                t += c.list[k].height.to_f64()
+                k += 1
+            }
+            return within(c, k, n, from, top)
+        }
+        n += c.list.len()
+        from += c.bytes
+        top += c.height
+    }
+    x.at(0)
+}
+
+/// The number of the entry that is block `block` as `markdown.Changes` counts, or the count of entries.
+pub fn Index.counted(x: Index, block: u64) -> u64 {
+    let n: u64 = 0
+    let seen: u64 = 0
+    for c in x.chunks {
+        if block < seen + c.counted {
+            for j in 0..c.list.len() {
+                if c.list[j].flags & COUNTS != 0 {
+                    if seen == block { return n + j }
+                    seen += 1
+                }
+            }
+        }
+        seen += c.counted
+        n += c.list.len()
+    }
+    n
+}
+
+/// Gives an entry its real height.
+pub fn Index.measured(mut x: Index, i: u64, height: f32) {
+    let n: u64 = 0
+    for c in mut x.chunks {
+        if i < n + c.list.len() {
+            let k = i - n
+            let change = height.to_f64() - c.list[k].height.to_f64()
+            c.list[k].height = height
+            c.list[k].flags |= MEASURED
+            c.height += change
+            x.height += change
+            return
+        }
+        n += c.list.len()
+    }
+}
+
+/// Puts `new` in the place of entries `from..to`.
+pub fn Index.replace(mut x: Index, from: u64, to: u64, new: [Entry]) {
+    let n: u64 = 0
+    let left = to - from
+    let i: u64 = 0
+    let placed = new.is_empty()
+    while i < x.chunks.len() && (left > 0 || !placed) {
+        let size = x.chunks[i].list.len()
+        // At the border between two chunks new entries go to the first one.
+        if from <= n + size && (left > 0 || !placed) {
+            let k = if from > n { from - n } else { 0 }
+            let gone = std.num.min(left, size - k)
+            let list: Vec<Entry> = x.chunks[i].list.view_of()[0..k].to_vec()
+            if !placed {
+                for e in new { list.push(e) }
+                placed = true
+            }
+            for e in x.chunks[i].list.view_of()[k + gone..size] { list.push(e) }
+            left -= gone
+            n += size
+            x.chunks[i].list = list
+            sum_up(mut x.chunks[i])
+        } else { n += size }
+        i += 1
+    }
+    if !placed {
+        let c = Chunk { list: new.to_vec(), bytes: 0, height: 0.0, counted: 0 }
+        sum_up(mut c)
+        x.chunks.push(c)
+    }
+    even_out(mut x)
+    total(mut x)
+}
+
+/// Splits chunks that grew too large and drops empty ones.
+priv fn even_out(mut x: Index) {
+    let fine = true
+    for c in x.chunks { if c.list.is_empty() || c.list.len() > CHUNK * 2 { fine = false } }
+    if fine { return }
+    let old = std.mem.take(mut x.chunks)
+    for c in move old {
+        if c.list.is_empty() { continue }
+        if c.list.len() <= CHUNK * 2 { x.chunks.push(c) } else {
+            let i: u64 = 0
+            while i < c.list.len() {
+                let end = std.num.min(i + CHUNK, c.list.len())
+                let part = Chunk { list: c.list.view_of()[i..end].to_vec(), bytes: 0, height: 0.0, counted: 0 }
+                sum_up(mut part)
+                x.chunks.push(part)
+                i = end
+            }
+        }
+    }
+}
+
+/// Changes how long an entry is.
+pub fn Index.resize(mut x: Index, i: u64, len: u64) {
+    let n: u64 = 0
+    for c in mut x.chunks {
+        if i < n + c.list.len() {
+            let old = c.list[i - n].len
+            c.list[i - n].len = len
+            c.bytes = c.bytes - old + len
+            x.bytes = x.bytes - old + len
+            return
+        }
+        n += c.list.len()
+    }
+}
+
+/// Forgets which heights are real, after the width or the size of the text changed: they stay as guesses,
+/// scaled by `by`.
+pub fn Index.guess_again(mut x: Index, by: f32) {
+    for c in mut x.chunks {
+        for e in mut c.list {
+            e.height *= by
+            e.flags &= MEASURED ^ 255
+        }
+        sum_up(mut c)
+    }
+    total(mut x)
+}
+
+/// Visits entries from `i` on, or backwards from the one before it, until `f` says that one is it.
+pub fn Index.seek(x: Index, i: u64, back: bool, f: |Found| -> bool) -> Option<Found> {
+    if x.count == 0 || (back && i == 0) || (!back && i >= x.count) { return .None }
+    let start = x.at(if back { i - 1 } else { i })
+    let n = start.i
+    let from = start.from
+    let top = start.top
+    // The chunk that holds it.
+    let c: u64 = 0
+    let base: u64 = 0
+    while c < x.chunks.len() && n >= base + x.chunks[c].list.len() {
+        base += x.chunks[c].list.len()
+        c += 1
+    }
+    let k = n - base
+    loop {
+        let e = x.chunks[c].list[k]
+        let found = Found { i: n, from, top, entry: e }
+        if f(found) { return .Some(found) }
+        if back {
+            if n == 0 { return .None }
+            while k == 0 {
+                c -= 1
+                k = x.chunks[c].list.len()
+            }
+            k -= 1
+            n -= 1
+            from -= x.chunks[c].list[k].len
+            top -= x.chunks[c].list[k].height.to_f64()
+        } else {
+            from += e.len
+            top += e.height.to_f64()
+            n += 1
+            k += 1
+            while c < x.chunks.len() && k >= x.chunks[c].list.len() {
+                c += 1
+                k = 0
+            }
+            if c >= x.chunks.len() { return .None }
+        }
+    }
+}

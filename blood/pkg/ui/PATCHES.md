@@ -49,3 +49,8 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
   candidate coordinates after publishing the new layout.
 * spikes/input/RESULT.md records the queued runs, host diff counts,
   reproduction commands and checks that need a person.
+* Prepared text (mac/ui_abi.h, metal_mac.m). An app that shapes whole
+  paragraphs itself can draw them: a TextRun with face 255 names a text and
+  a line of it, and the function set with ui_metal_set_prepared hands over
+  the fonts, glyphs and places. They use the same atlas, clips and order as
+  all other text. pkg/mactext is the only user.

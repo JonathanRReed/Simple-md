@@ -1,0 +1,387 @@
+/// A laid out block: lines of text, boxes, pictures, and what a click does.
+namespace page
+
+/// One line of text. `text` and `line` name it to the renderer and to `Shaper`.
+@derive(Copy)
+pub struct Row {
+    pub text: u32
+    pub line: u32
+    pub x: f32
+    pub base: f32
+    pub top: f32
+    pub height: f32
+    /// Where its text ends, from `x`.
+    pub width: f32
+    /// The shown bytes in it, and the one that the shaped text starts with.
+    pub from: u32
+    pub to: u32
+    pub origin: u32
+    /// The part that scrolls sideways, plus one.
+    pub area: u32
+}
+
+/// Small text that isn't in the document: numbers, names of languages, buttons.
+@derive(Copy)
+pub struct Label {
+    pub text: u32
+    pub x: f32
+    pub base: f32
+    pub width: f32
+    pub size: f32
+    pub area: u32
+    /// Only seen with the mouse over the block.
+    pub quiet: bool
+}
+
+@derive(Copy)
+pub struct Mark {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    /// 0xRRGGBBAA, as `edge`, the color of a border that is `line` wide.
+    pub fill: u32
+    pub edge: u32
+    pub line: f32
+    /// From the top left, clockwise.
+    pub radii: [f32; 4]
+    pub area: u32
+    /// Bit 0: it goes on above the block, bit 1: below. There it has no corners.
+    pub cut: u8
+    pub quiet: bool
+}
+
+@derive(Copy)
+pub struct Icon {
+    /// An alert from 1 to 5, or one of the names below.
+    pub name: u32
+    pub x: f32
+    pub y: f32
+    pub size: f32
+    pub rgba: u32
+}
+
+pub const ICON_CHECK: u32 = 6
+pub const ICON_OPEN: u32 = 7
+pub const ICON_CLOSED: u32 = 8
+pub const ICON_PICTURE: u32 = 9
+
+pub struct Pic {
+    /// The path of the file.
+    pub path: str
+    pub alt: str
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub area: u32
+    pub at: u32
+}
+
+/// A part that is wider than its place and scrolls sideways.
+@derive(Copy)
+pub struct Area {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    /// How wide its content is.
+    pub inner: f32
+    /// Slices of one block scroll together.
+    pub key: u64
+}
+
+@derive(Copy)
+pub enum Deed {
+    Copy { at: u64 }
+    Wrap { at: u64 }
+    Fold { at: u64 }
+    Back { number: u64 }
+}
+
+@derive(Copy)
+pub struct Hit {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub what: Deed
+    pub area: u32
+}
+
+pub struct Laid {
+    pub height: f32
+    /// Where the block itself starts, below the room above it.
+    pub top: f32
+    pub shown: Shown
+    pub rows: Vec<Row>
+    pub labels: Vec<Label>
+    pub marks: Vec<Mark>
+    pub icons: Vec<Icon>
+    pub pics: Vec<Pic>
+    pub areas: Vec<Area>
+    pub hits: Vec<Hit>
+    /// What `Shaper` keeps for it.
+    pub texts: Vec<u32>
+}
+
+/// What a layout depends on besides the document and the theme.
+pub struct Room {
+    /// The column of text.
+    pub width: f32
+    /// Where relative addresses of pictures start.
+    pub folder: str
+    /// Blocks of code whose long lines are broken.
+    pub wrapped: Vec<u64>
+    pub copied: u64
+}
+
+@derive(Copy, Eq)
+pub struct Style {
+    pub size: f32
+    pub line: f32
+    pub weight: u32
+    pub ink: u32
+    pub bits: u32
+    /// 0 the reading face, 1 the system's, 2 the one of code.
+    pub face: u32
+    pub tabular: bool
+    pub track: f32
+}
+
+pub fn Laid.new(move shown: Shown) -> Laid {
+    Laid { height: 0.0, top: 0.0, shown, rows: [], labels: [], marks: [], icons: [], pics: [], areas: [], hits: [], texts: [] }
+}
+
+/// Gives back what `Shaper` keeps.
+pub fn Laid.drop(l: Laid) needs { Shaper } { for id in l.texts { Shaper.drop(id) } }
+
+/// The document before it grew or shrank by some bytes.
+pub fn Laid.moved(mut l: Laid, by: |u64| -> u64) {
+    for m in mut l.shown.map { m.from = by(m.from) }
+    for a in mut l.areas { a.key = by(a.key) }
+    for h in mut l.hits {
+        let what: Deed = match h.what {
+            .Copy { at } => .Copy { at: by(at) }
+            .Wrap { at } => .Wrap { at: by(at) }
+            .Fold { at } => .Fold { at: by(at) }
+            .Back { number } => .Back { number }
+        }
+        h.what = what
+    }
+}
+
+pub fn plain_mark(x: f32, y: f32, w: f32, h: f32, fill: u32) -> Mark {
+    Mark { x, y, w, h, fill, edge: 0, line: 0.0, radii: [0.0, 0.0, 0.0, 0.0], area: 0, cut: 0, quiet: false }
+}
+
+priv fn text_style(t: Theme, em: f32, me: Side) -> Style {
+    let bits: u32 = 0
+    for f in me.frames { if f.kind == markdown.QUOTE && f.value == 0 { bits |= ITALIC } }
+    let noted = em < t.size
+    Style { size: em, line: em * 1.68, weight: 400, ink: solid(if noted { t.muted } else { t.ink }, OPAQUE), bits, face: 0, tabular: false, track: 0.0 }
+}
+
+priv fn face_of(s: Style, bits: u32) -> Font needs { Shaper } {
+    let all = bits | s.bits
+    let weight = if all & BOLD != 0 { 700 } else { s.weight }
+    let flags = (if all & ITALIC != 0 { ITALIC_FONT } else { 0 }) | (if s.tabular { TABULAR_FONT } else { 0 })
+    if s.face == 2 { return Shaper.font("mono", s.size, weight, flags | CODE_FONT) }
+    Shaper.font(if s.face == 1 { "sans" } else { READING }, s.size, weight, flags)
+}
+
+/// How far a line of plain text reaches above and below its baseline.
+priv fn strut(s: Style, f: Font) -> (f32, f32) {
+    let up = std.f32.round(f.up)
+    let down = std.f32.round(f.down)
+    let half = (s.line - up - down) / 2.0
+    (up + half, down + half)
+}
+
+/// The size of code in text of a size: smaller, as a monospaced face looks larger.
+priv fn code_size_in(s: Style, t: Theme) -> f32 {
+    if s.size > t.size * 1.05 { s.size * 0.8 } else { t.code_size }
+}
+
+/// Puts a word that isn't in the document at a place, and says how wide it is.
+priv fn put_label(mut out: Laid, text: str, s: Style, x: f32, base: f32, area: u32, quiet: bool) -> f32 needs { Shaper } {
+    let font = face_of(s, 0)
+    let lines: Vec<Line> = []
+    let runs: [Run; 1] = [Run { to: text.len().to_u32(), font: font.id, rgba: s.ink, track: s.track }]
+    let id = Shaper.shape(text, runs, 100_000.0, 0.0, KEEP_LINES, mut lines)
+    if id == 0 || lines.is_empty() { return 0.0 }
+    out.texts.push(id)
+    out.labels.push(Label { text: id, x, base, width: lines[0].width, size: s.size, area, quiet })
+    lines[0].width
+}
+
+/// Something in a line that isn't text, with its size.
+priv struct Boxed {
+    at: u32
+    w: f32
+    up: f32
+    down: f32
+    pic: Option<Pic>
+    /// A chip for a picture that isn't shown: its words as a label.
+    chip: u32
+    chip_w: f32
+    formula: Option<Typeset>
+}
+
+/// The runs of `from..to`, with the boxes in it. `boxes` are in order.
+priv fn runs_of(shown: Shown, from: u32, to: u32, s: Style, t: Theme, boxes: [Boxed]) -> Vec<Run> needs { Shaper } {
+    let runs: Vec<Run> = []
+    let code = code_size_in(s, t)
+    let at = from
+    let i: u64 = 0
+    while i < shown.looks.len() && shown.looks[i].to <= from { i += 1 }
+    let b: u64 = 0
+    while at < to {
+        let look = if i < shown.looks.len() { shown.looks[i] } else { Look { to, bits: 0 } }
+        let end = std.num.min(look.to, to)
+        while b < boxes.len() && boxes[b].at < at { b += 1 }
+        let ink = if look.link > 0 { solid(t.link, OPAQUE) } else if look.ink != 0 { solid(look.ink, OPAQUE) } else if look.bits & MUTED != 0 { solid(t.muted, OPAQUE) } else { s.ink }
+        if b < boxes.len() && boxes[b].at < end {
+            if boxes[b].at > at { end = boxes[b].at } else {
+                let x: view Boxed = boxes[b]
+                runs.push(Run { to: at + 3 - from, font: face_of(s, 0).id, rgba: ink, box_w: std.num.max(x.w, 0.01), box_up: x.up, box_down: x.down })
+                at += 3
+                b += 1
+                if at >= look.to { i += 1 }
+                continue
+            }
+        }
+        let run = Run { to: end - from, font: 0, rgba: ink, track: s.track }
+        if look.bits & (CODE | KBD) != 0 && s.face != 2 {
+            let small = look.bits & KBD != 0
+            let size = if small { code * 6.0 / 7.0 } else { code }
+            let edge = if small { 7.0 } else { size * 0.4 + 1.0 }
+            run.font = face_of(Style { size, face: 2, weight: if s.weight > 500 { 600 } else { 400 }, bits: s.bits & BOLD, ..s }, look.bits & (BOLD | ITALIC)).id
+            run.track = 0.0
+            // A stretch of code can have several looks: only its ends have room.
+            let begins = at == from || i == 0 || at > shown.looks[i - 1].to || shown.looks[i - 1].bits & (CODE | KBD) == 0
+            let ends = end == to || i + 1 >= shown.looks.len() || end < look.to || shown.looks[i + 1].bits & (CODE | KBD) == 0
+            if begins { run.lead = edge }
+            if ends { run.trail = edge }
+        } else if look.bits & (SUP | SUB) != 0 {
+            run.font = face_of(Style { size: s.size * 0.75, ..s }, look.bits).id
+            run.shift = if look.bits & SUP != 0 { s.size * 0.36 } else { s.size * -0.18 }
+        } else { run.font = face_of(s, look.bits).id }
+        runs.push(run)
+        at = end
+        if at >= look.to { i += 1 }
+    }
+    runs
+}
+
+/// Lays out `from..to` as lines in `width` and says where they end.
+priv fn lay_text(mut out: Laid, from: u32, to: u32, x: f32, y: f32, width: f32, s: Style, align: u8, area: u32, how: u32, room: Room, t: Theme, mut maths: Maths) -> f32 needs { Shaper } {
+    if from >= to { return y }
+    let boxes = boxes_in(mut out, from, to, width, s, room, t, mut maths)
+    let runs = runs_of(out.shown, from, to, s, t, boxes)
+    let lines: Vec<Line> = []
+    let tab = if s.face == 2 { face_of(s, 0).zero * 4.0 } else { 0.0 }
+    let id = Shaper.shape(out.shown.text.view_of()[from.to_u64()..to.to_u64()], runs, width, tab, how, mut lines)
+    if id == 0 { return y }
+    out.texts.push(id)
+    let (up, down) = strut(s, face_of(s, 0))
+    let at = y
+    let b: u64 = 0
+    let to_right = align == 0 && s.face != 2 && lines[0].flags & RIGHT_TO_LEFT != 0
+    for i in 0..lines.len() {
+        let l = lines[i]
+        let above = std.num.max(up, l.up)
+        let below = std.num.max(down, l.down)
+        let spare = width - l.width
+        let left = if align == CENTER { std.num.max(spare / 2.0, 0.0) } else if align == RIGHT || to_right { std.num.max(spare, 0.0) } else { 0.0 }
+        let row = Row { text: id, line: i.to_u32(), x: x + left, base: at + above, top: at, height: above + below, width: l.width, from: from + l.from, to: from + l.to, origin: from, area }
+        while b < boxes.len() && boxes[b].at < row.to {
+            put_box(mut out, mut boxes[b], row, t)
+            b += 1
+        }
+        dress_row(mut out, row, s, t)
+        out.rows.push(row)
+        at += above + below
+    }
+    at
+}
+
+/// Boxes around code, lines below links and through text.
+priv fn dress_row(mut out: Laid, r: Row, s: Style, t: Theme) needs { Shaper } {
+    let looks: [Look] = out.shown.looks
+    let i: u64 = 0
+    let hi = looks.len()
+    while i < hi {
+        let mid = (i + hi) / 2
+        if looks[mid].to <= r.from { i = mid + 1 } else { hi = mid }
+    }
+    let at = r.from
+    while i < looks.len() && at < r.to {
+        let look = looks[i]
+        let bits = look.bits
+        let end = look.to
+        i += 1
+        let boxed = bits & (CODE | KBD) != 0 && s.face != 2
+        // One box and one line for neighbors that differ in nothing but color.
+        while i < looks.len() && end < r.to && looks[i].link == look.link && (looks[i].bits ^ bits) & (CODE | KBD | MARKED | STRIKE | UNDER) == 0 && (boxed || look.link > 0 || bits & (MARKED | STRIKE | UNDER) != 0) {
+            end = looks[i].to
+            i += 1
+        }
+        let from = at
+        end = std.num.min(end, r.to)
+        at = end
+        if !boxed && look.link == 0 && bits & (MARKED | STRIKE | UNDER) == 0 { continue }
+        let spans: Vec<f32> = []
+        Shaper.spans(r.text, r.line, from - r.origin, end - r.origin, mut spans)
+        let k: u64 = 0
+        while k + 1 < spans.len() {
+            let a = r.x + spans[k]
+            let b = r.x + spans[k + 1]
+            k += 2
+            if bits & MARKED != 0 { out.marks.push(area_mark(plain_mark(a - 1.0, r.base - s.size * 0.92, b - a + 2.0, s.size * 1.22, 0xffd50060), r.area)) }
+            if boxed {
+                let small = bits & KBD != 0
+                let size = code_size_in(s, t) * if small { 6.0 / 7.0 } else { 1.0 }
+                let edge = if small { 7.0 } else { size * 0.4 + 1.0 }
+                let pad = if small { 3.0 } else { size * 0.15 + 1.0 }
+                // The room after the last letter is part of its width, the room before the first isn't.
+                let box = plain_mark(a - edge, r.base - size * 0.965 - pad, b - a + edge, size * 1.21 + pad * 2.0, solid(t.code_back, OPAQUE))
+                box.edge = solid(mix(t.ink, t.back, if small { 12 } else { 10 }), OPAQUE)
+                box.line = 1.0
+                box.radii = [5.0, 5.0, 5.0, 5.0]
+                out.marks.push(area_mark(box, r.area))
+            }
+            let ink = if look.link > 0 { solid(t.link, OPAQUE) } else { s.ink }
+            if bits & STRIKE != 0 { out.marks.push(area_mark(plain_mark(a, r.base - s.size * 0.27, b - a, std.num.max(s.size * 0.06, 1.0), ink), r.area)) }
+            if (look.link > 0 && bits & SUP == 0 || bits & UNDER != 0) && !only_box(out.shown, from, end) { underline(mut out, r, from, end, a, b, s, ink) }
+        }
+    }
+}
+
+priv fn only_box(shown: Shown, from: u32, to: u32) -> bool {
+    if to - from != 3 { return false }
+    for i in shown.items { if i.at == from { return true } }
+    false
+}
+
+priv fn area_mark(m: Mark, area: u32) -> Mark { Mark { area, ..m } }
+
+/// A line below the text that leaves letters like g their room.
+priv fn underline(mut out: Laid, r: Row, from: u32, to: u32, a: f32, b: f32, s: Style, ink: u32) needs { Shaper } {
+    let thick = std.num.max(s.size / 19.0, 1.0)
+    let top = s.size * 0.14
+    let cross: Vec<f32> = []
+    Shaper.crossings(r.text, r.line, from - r.origin, to - r.origin, top - 0.5, top + thick + 0.5, mut cross)
+    let x = a
+    let k: u64 = 0
+    let y = r.base + top
+    while k + 1 < cross.len() {
+        let c0 = r.x + cross[k] - thick
+        let c1 = r.x + cross[k + 1] + thick
+        k += 2
+        if c1 <= x || c0 >= b { continue }
+        if c0 - x > 1.0 { out.marks.push(area_mark(plain_mark(x, y, c0 - x, thick, ink), r.area)) }
+        x = std.num.max(x, c1)
+    }
+    if b - x > 0.5 { out.marks.push(area_mark(plain_mark(x, y, b - x, thick, ink), r.area)) }
+}

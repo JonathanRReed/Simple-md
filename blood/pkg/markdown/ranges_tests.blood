@@ -40,3 +40,22 @@ test "documents without text" {
         t.close()
     }
 }
+
+test "the nodes open before a place are those around it, also in long documents" {
+    let source = "> - a\n>   - b\n>\n>     c *d* e\n>\n> 3. x\n>\n>    y\n\n- one\n- two\n".repeat(600)
+    let t = parse(source, Options.github())
+    let at: u64 = 0
+    let seen: u64 = 0
+    while at < source.len() {
+        let want: Vec<Token> = []
+        for n in t.nodes_around(at) { if n.from < at { want.push(n) } }
+        let got = t.open_at(at)
+        // `nodes_around` also names what ends exactly here, and `open_at` does until that end is read.
+        assert got.len() == want.len()
+        for i in 0..got.len() { assert got[i].kind == want[i].kind && got[i].value == want[i].value && got[i].from == want[i].from }
+        at += 37
+        seen += got.len()
+    }
+    assert seen > 0
+    t.close()
+}

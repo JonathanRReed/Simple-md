@@ -1,0 +1,11 @@
+Package {
+    name: "page"
+    caps: []
+    test_caps: [.Env, .Fs, .Net, .Process, .Clock, .Random, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "text", source: .Path { path: "../text" } }
+        Dep { name: "markdown", source: .Path { path: "../markdown" } }
+        Dep { name: "code", source: .Path { path: "../code" } }
+        Dep { name: "math.tex", source: .Blood }
+    ]
+}

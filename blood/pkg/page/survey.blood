@@ -1,0 +1,247 @@
+/// One walk over the tokens of a stretch: where each block starts, how high it may be, and the few
+/// things that reach further than their block: footnotes and tags like `<details>`.
+namespace page
+
+/// The start of an entry of the index.
+@derive(Copy)
+priv struct Start {
+    at: u64
+    kind: u8
+    flags: u8
+    guess: f32
+}
+
+/// A `[^name]` in the text.
+@derive(Copy)
+pub struct NoteRef { pub at: u64, pub key: u64 }
+
+/// A footnote with everything in it.
+@derive(Copy)
+pub struct NoteBody { pub from: u64, pub to: u64, pub key: u64 }
+
+pub struct Survey {
+    priv starts: Vec<Start>
+    pub refs: Vec<NoteRef>
+    pub notes: Vec<NoteBody>
+    pub marks: Vec<HtmlMark>
+}
+
+/// It is part of a footnote: hidden where it stands and shown at the end.
+pub const NOTED: u8 = 4
+/// Raw HTML without anything to see: comments, or a tag that only opens or closes something.
+pub const GONE: u8 = 8
+
+/// Longer blocks are cut into slices of about this many bytes, code and tables by lines.
+priv const SLICE: u64 = 16_384
+priv const CODE_LINES: u64 = 64
+priv const TABLE_LINES: u64 = 32
+
+/// What guesses of heights need.
+@derive(Copy)
+pub struct Measures {
+    pub size: f32
+    pub line: f32
+    pub code_line: f32
+    pub width: f32
+}
+
+pub fn Theme.measures(t: Theme, width: f32) -> Measures {
+    Measures { size: t.size, line: t.line, code_line: t.code_line, width: std.num.min(width, t.measure) }
+}
+
+@derive(Copy)
+priv struct Box { from: u64, filled: bool }
+
+pub fn survey(tree: markdown.Tree, now: text.Content, from: u64, to: u64, m: Measures) -> Survey {
+    let out = Survey { starts: [], refs: [], notes: [], marks: [] }
+    let boxes: Vec<Box> = []
+    // The end of a block that ends right at `from` isn't one of ours.
+    let leaf: Option<u64> = .None
+    let value: u32 = 0
+    let noted: u64 = 0
+    // What is open already: its first block came before, or is the first one here.
+    if from > 0 {
+        for t in tree.open_at(from + 1) {
+            if t.from >= from || !is_container(t.kind) { continue }
+            boxes.push(Box { from: t.from, filled: true })
+            if t.kind == markdown.FOOTNOTE { noted += 1 }
+        }
+    }
+    tree.tokens(from, to) { t =>
+        let kind = t.kind
+        if kind < 128 {
+            if kind == markdown.FOOT_REF { out.refs.push(NoteRef { at: t.from, key: markdown.note_key_of(now.bytes(t.from, t.to), tree.options) }) } else if kind == markdown.FOOT_MARK && !out.notes.is_empty() {
+                out.notes[out.notes.len() - 1].key = markdown.note_key_of(now.bytes(t.from, t.to), tree.options)
+            } else if kind == markdown.RULE {
+                for b in mut boxes { b.filled = true }
+                add_leaf(mut out, now, kind, 0, t.from, t.to, m, if noted > 0 { NOTED } else { 0 })
+            }
+            return
+        }
+        if is_leaf(kind) {
+            leaf = .Some(t.from)
+            value = t.value
+            for b in mut boxes { b.filled = true }
+        } else if kind & 1 == 1 && is_leaf(kind - 1) {
+            if leaf is .Some(at) { add_leaf(mut out, now, kind - 1, value, at, t.from, m, if noted > 0 { NOTED } else { 0 }) }
+            leaf = .None
+        } else if is_container(kind) {
+            boxes.push(Box { from: t.from, filled: false })
+            if kind == markdown.FOOTNOTE {
+                noted += 1
+                out.notes.push(NoteBody { from: t.from, to: t.from, key: 0 })
+            }
+        } else if kind & 1 == 1 && is_container(kind - 1) && !boxes.is_empty() {
+            let b = boxes.len() - 1
+            if !boxes[b].filled {
+                out.starts.push(Start { at: boxes[b].from, kind: EMPTY, flags: if noted > 0 { NOTED } else { 0 }, guess: if noted > 0 { 0.0 } else { m.line } })
+                for x in mut boxes { x.filled = true }
+            }
+            boxes.truncate(b)
+            if kind == markdown.FOOTNOTE_END {
+                noted = noted.saturating_sub(1)
+                if !out.notes.is_empty() { out.notes[out.notes.len() - 1].to = t.from }
+            }
+        }
+    }
+    out
+}
+
+priv fn is_leaf(kind: u32) -> bool {
+    kind == markdown.PARA || kind == markdown.HEADING || kind == markdown.CODE || kind == markdown.HTML || kind == markdown.TABLE || kind == markdown.DEFINITION || kind == markdown.FRONT
+}
+
+priv fn is_container(kind: u32) -> bool {
+    kind == markdown.QUOTE || kind == markdown.LIST || kind == markdown.ITEM || kind == markdown.FOOTNOTE
+}
+
+priv fn add_leaf(mut out: Survey, now: text.Content, kind: u32, value: u32, from: u64, to: u64, m: Measures, noted: u8) {
+    let flags = COUNTS | noted
+    let k = kind.to_u8()
+    let shown = noted == 0 && kind != markdown.DEFINITION
+    if kind == markdown.HTML {
+        let d = now.bytes(from, to)
+        read_marks(mut out.marks, d, from)
+        if !html_shows(d) {
+            out.starts.push(Start { at: from, kind: k, flags: flags | GONE, guess: 0.0 })
+            return
+        }
+    }
+    let by_line = kind == markdown.CODE || kind == markdown.TABLE || kind == markdown.FRONT
+    if to - from <= SLICE / 8 {
+        let lines = if by_line { breaks_in(now, from, to) + 1 } else { 1 }
+        out.starts.push(Start { at: from, kind: k, flags, guess: if shown { guess_height(kind, value, to - from, lines, m, true) } else { 0.0 } })
+        return
+    }
+    let most = if kind == markdown.TABLE { TABLE_LINES } else { CODE_LINES }
+    let at = from
+    while at < to {
+        let end = if by_line { after_lines(now, at, to, most) } else { soft_cut(now, at, to) }
+        // A line of a table is a row: it is never cut.
+        if kind == markdown.TABLE && end < to { end = next_line(now, end, to) }
+        // Raw HTML is read as a whole.
+        if kind == markdown.HTML { end = to }
+        let lines = if by_line { breaks_in(now, at, end) } else { 1 }
+        out.starts.push(Start { at, kind: k, flags: if at == from { flags } else { noted }, guess: if shown { guess_height(kind, value, end - at, lines, m, at == from) } else { 0.0 } })
+        at = end
+    }
+}
+
+fn breaks_in(now: text.Content, from: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    now.read(from, to) { d =>
+        let i: u64 = 0
+        loop {
+            i = std.bytes.find_byte(d, i, d.len(), '\n')
+            if i >= d.len() { break }
+            n += 1
+            i += 1
+        }
+    }
+    n
+}
+
+/// The start of the line `most` lines on, or `to`. A very long line is cut inside.
+priv fn after_lines(now: text.Content, at: u64, to: u64, most: u64) -> u64 {
+    let d = now.bytes(at, std.num.min(to, at + SLICE))
+    let i: u64 = 0
+    let last: u64 = 0
+    let n: u64 = 0
+    while n < most {
+        i = std.bytes.find_byte(d, i, d.len(), '\n')
+        if i >= d.len() { break }
+        i += 1
+        n += 1
+        last = i
+    }
+    if n < most && at + d.len() >= to { return to }
+    if last > 0 { return at + last }
+    at + char_start(d, d.len())
+}
+
+priv fn next_line(now: text.Content, at: u64, to: u64) -> u64 {
+    if at > 0 && now.bytes(at - 1, at)[0] == '\n' { return at }
+    let from = at
+    while from < to {
+        let d = now.bytes(from, std.num.min(to, from + SLICE))
+        let i = std.bytes.find_byte(d, 0, d.len(), '\n')
+        if i < d.len() { return from + i + 1 }
+        from += d.len()
+    }
+    to
+}
+
+/// Cuts running text at a line break or a space.
+priv fn soft_cut(now: text.Content, at: u64, to: u64) -> u64 {
+    if to - at <= SLICE + SLICE / 8 { return to }
+    let d = now.bytes(at, at + SLICE)
+    let wants: [u8; 2] = ['\n', ' ']
+    for want in wants {
+        let i = d.len()
+        while i > SLICE * 3 / 4 {
+            if d[i - 1] == want { return at + i }
+            i -= 1
+        }
+    }
+    at + char_start(d, d.len())
+}
+
+/// The largest place up to `at` where a character starts. `d` can be damaged.
+priv fn char_start(d: [u8], at: u64) -> u64 {
+    if at == 0 { return 0 }
+    let i = at - 1
+    while i > 0 && at - i < 4 && d[i] & 0xC0 == 0x80 { i -= 1 }
+    let need: u64 = if d[i] >= 0xF0 { 4 } else if d[i] >= 0xE0 { 3 } else if d[i] >= 0xC0 { 2 } else { 1 }
+    if i + need <= at || i == 0 { at } else { i }
+}
+
+priv fn guess_height(kind: u32, value: u32, bytes: u64, lines: u64, m: Measures, first: bool) -> f32 {
+    let gap = m.size * 0.9
+    let n = lines.to_f32()
+    if kind == markdown.CODE { return n * m.code_line + gap + if first { 62.0 } else { 0.0 } }
+    if kind == markdown.TABLE { return n * (m.size * 1.35 + 17.0) + if first { gap } else { 0.0 } }
+    if kind == markdown.RULE { return m.size * 5.0 }
+    if kind == markdown.FRONT { return if first { 60.0 } else { 0.0 } }
+    let per = std.num.max(m.width / (m.size * 0.455), 1.0)
+    let rows = std.f32.ceil(bytes.to_f32() / per)
+    if kind == markdown.HEADING {
+        let s = heading_size(value & 7)
+        return std.f32.ceil(rows * s.size) * m.size * s.size * s.line + m.size * s.size * 2.35
+    }
+    if kind == markdown.HTML { return std.num.max(rows * 0.4, 1.0) * m.line }
+    rows * m.line + gap
+}
+
+/// Entries of the stretch `from..to` that has these starts, and what comes before the first one.
+priv fn entries_of(starts: [Start], from: u64, to: u64) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    if starts.is_empty() || starts[0].at > from {
+        let end = if starts.is_empty() { to } else { starts[0].at }
+        out.push(Entry { len: end - from, height: 0.0, kind: START })
+    }
+    for i in 0..starts.len() {
+        let end = if i + 1 < starts.len() { starts[i + 1].at } else { to }
+        out.push(Entry { len: end - starts[i].at, height: starts[i].guess, kind: starts[i].kind, flags: starts[i].flags })
+    }
+    out
+}

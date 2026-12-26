@@ -1,0 +1,163 @@
+/// What stands in a line without being text: pictures, their placeholders, and formulas.
+namespace page
+
+/// A formula with its glyphs and lines, from the start of its baseline.
+pub struct Typeset {
+    /// Lines that `Shaper` keeps, and where each starts, `y` upwards.
+    pub texts: Vec<u32>
+    pub places: Vec<(f32, f32)>
+    pub w: f32
+    pub up: f32
+    pub down: f32
+    pub rules: Vec<Mark>
+}
+
+/// Whether an address leads to the network or to anything but a file.
+pub fn is_far(address: str) -> bool {
+    if address.starts_with("//") { return true }
+    for i in 0..address.len() {
+        let b = address.byte(i)
+        if b == ':' { return i > 1 }
+        if b == '/' || b == '?' || b == '#' || b == '.' { return false }
+    }
+    false
+}
+
+/// The file that a relative address means, without `?` and `#` and with `%20` and the like read.
+pub fn path_of(folder: str, address: str) -> str {
+    let end: u64 = 0
+    while end < address.len() && address.byte(end) != '?' && address.byte(end) != '#' { end += 1 }
+    let out = std.bytes.Bytes.new()
+    if end > 0 && address.byte(0) != '/' {
+        out.push_str(folder)
+        out.push_byte('/')
+    }
+    let i: u64 = 0
+    while i < end {
+        let b = address.byte(i)
+        if b == '%' && i + 2 < end + 0 && hex(address.byte(i + 1)) < 16 && hex(address.byte(i + 2)) < 16 {
+            out.push_byte((hex(address.byte(i + 1)) * 16 + hex(address.byte(i + 2))).to_u8())
+            i += 3
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    tidy(std.text.from_utf8_lossy(out.view_of()))
+}
+
+priv fn hex(b: u8) -> u32 {
+    if b >= '0' && b <= '9' { (b - '0').to_u32() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10 } else { 16 }
+}
+
+/// A path without `.` and `..`.
+priv fn tidy(path: str) -> str {
+    let parts: Vec<str> = []
+    for p in path.split("/") {
+        if p == "" || p == "." { continue }
+        if p == ".." { parts.truncate(parts.len().saturating_sub(1)) } else { parts.push(p.clone()) }
+    }
+    let out = ""
+    for p in parts {
+        out.push("/")
+        out.push(p)
+    }
+    if out.len() == 0 { "/" } else { out }
+}
+
+/// The boxes of the items in `from..to`, with their sizes.
+priv fn boxes_in(mut out: Laid, from: u32, to: u32, width: f32, s: Style, room: Room, t: Theme, mut maths: Maths) -> Vec<Boxed> needs { Shaper } {
+    let boxes: Vec<Boxed> = []
+    let items = std.mem.take(mut out.shown.items)
+    for i in items {
+        if i.at < from || i.at >= to { continue }
+        match i.thing {
+            .Picture { address, night, alt, width: own_w, height: own_h, part } => {
+                let alone = to - from == 3
+                boxes.push(picture_box(mut out, i.at, if t.dark && night.len() > 0 { night } else { address }, alt, own_w, own_h, part, width, alone, s, room, t))
+            }
+            .Formula { source, display } => {
+                let size = s.size * if display { 1.15 } else { 1.06 }
+                let f = maths.typeset(source, display, size, s.ink)
+                for id in f.texts { out.texts.push(id) }
+                boxes.push(Boxed { at: i.at, w: f.w, up: f.up + if display { 4.0 } else { 0.0 }, down: f.down + if display { 4.0 } else { 0.0 }, pic: .None, chip: 0, chip_w: 0.0, formula: .Some(f) })
+            }
+            .Check { done: _ } => ()
+        }
+    }
+    out.shown.items = items
+    boxes
+}
+
+priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, own_h: f32, part: f32, width: f32, alone: bool, s: Style, room: Room, t: Theme) -> Boxed needs { Shaper } {
+    let z = t.zoom
+    if !is_far(address) && address.len() > 0 {
+        let path = path_of(room.folder, address)
+        let size = Shaper.picture(path)
+        if size.w > 0.0 && size.h > 0.0 {
+            let w = if part > 0.0 { width * part } else if own_w > 0.0 { own_w * z } else if own_h > 0.0 { own_h * z * size.w / size.h } else { size.w * z }
+            let h = if own_h > 0.0 && own_w > 0.0 { own_h * z } else { w * size.h / size.w }
+            if w > width {
+                h = h * width / w
+                w = width
+            }
+            // A picture that is all height would make the page endless.
+            let most: f32 = 12_000.0
+            if h > most {
+                w = w * most / h
+                h = most
+            }
+            return Boxed { at, w: std.num.max(w, 1.0), up: std.num.max(h, 1.0), down: 0.0, pic: .Some(Pic { path, alt: alt.clone(), x: 0.0, y: 0.0, w, h, area: 0, at }), chip: 0, chip_w: 0.0, formula: .None }
+        }
+    }
+    // A quiet chip with the words that stand for the picture, or where it is.
+    let small = Style { size: 12.0 * z, line: 16.0 * z, weight: 400, ink: solid(t.muted, OPAQUE), bits: 0, face: 1, tabular: false, track: 0.0 }
+    let said = alt.trim()
+    let words = if said.len() == 0 { short(address, 64) } else if alone && address.len() > 0 { "${short(said, 60)}  ·  ${short(address, 60)}" } else { short(said, 48) }
+    let before = out.labels.len()
+    let w = put_label(mut out, words, small, 0.0, 0.0, 0, false)
+    let chip: u32 = if out.labels.len() > before { before.to_u32() + 1 } else { 0 }
+    let whole = std.num.min(w + 32.0 * z, width)
+    Boxed { at, w: whole, up: 17.0 * z, down: 7.0 * z, pic: .None, chip, chip_w: w, formula: .None }
+}
+
+/// The start of a text, cut between characters.
+priv fn short(s: str, most: u64) -> str {
+    if s.len() <= most { return s.clone() }
+    let d = std.bytes.of_str(s)
+    let to = most
+    while to > 0 && d[to] & 0xC0 == 0x80 { to -= 1 }
+    "${s[0..to]}…"
+}
+
+/// Puts a box where its line has it.
+priv fn put_box(mut out: Laid, mut b: Boxed, r: Row, t: Theme) needs { Shaper } {
+    let x = r.x + Shaper.caret(r.text, r.line, b.at - r.origin)
+    let z = t.zoom
+    if b.chip > 0 {
+        let i = b.chip.to_u64() - 1
+        let y = r.base - b.up
+        let box = plain_mark(x, y, b.w, b.up + b.down, solid(mix(t.ink, t.back, 4), OPAQUE))
+        box.edge = solid(mix(t.ink, t.back, 14), OPAQUE)
+        box.line = 1.0
+        box.radii = [5.0, 5.0, 5.0, 5.0]
+        out.marks.push(area_mark(box, r.area))
+        out.icons.push(Icon { name: ICON_PICTURE, x: x + 7.0 * z, y: y + 6.0 * z, size: 12.0 * z, rgba: solid(t.muted, OPAQUE) })
+        out.labels[i].x = x + 24.0 * z
+        out.labels[i].base = r.base
+        out.labels[i].area = r.area
+        out.labels[i].width = std.num.min(b.chip_w, b.w - 30.0 * z)
+        return
+    }
+    if std.mem.take(mut b.pic) is .Some(p) {
+        p.x = x
+        p.y = r.base - p.h
+        p.area = r.area
+        out.pics.push(p)
+        return
+    }
+    if std.mem.take(mut b.formula) is .Some(f) {
+        for i in 0..f.texts.len() { out.labels.push(Label { text: f.texts[i], x: x + f.places[i].0, base: r.base - f.places[i].1, width: f.w, size: f.up, area: r.area, quiet: false }) }
+        for m in f.rules { out.marks.push(Mark { x: m.x + x, y: m.y + r.base, area: r.area, ..m }) }
+    }
+}

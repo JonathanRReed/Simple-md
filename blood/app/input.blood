@@ -1,0 +1,544 @@
+/// What keys, the mouse and commands do to a window.
+namespace app
+
+priv const SECOND: u64 = 1_000_000_000
+
+pub fn Pane.tell(mut p: Pane, words: str) needs { ui.WindowHost } {
+    p.toast = words.clone()
+    p.toast_until = ui.WindowHost.now_ns() + SECOND * 5 / 2
+    p.dirty = true
+}
+
+/// Shows a document that came from a worker. `same` says that the text was there already.
+pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Option<(u64, f32)>, same: bool) needs { page.Shaper } {
+    let picked: Option<(u64, u64)> = .None
+    if p.ready {
+        if same { picked = p.page.picked }
+        p.page.forget_all()
+    }
+    let x = page.Page.open(move read, p.theme.clone(), folder_of(p.path), p.w, p.room(), p.scale)
+    x.picked = picked
+    if place is .Some(at) { x.go(paper.tree, paper.doc.text(), at.0, at.1) }
+    p.page = x
+    p.ready = true
+    p.find.search = page.Search.new(p.find.query, p.find.search.exact)
+    p.dirty = true
+}
+
+/// Another size or theme of the window.
+pub fn Pane.fit(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
+    let (w, h, theme) = (p.w, p.room(), p.theme.clone())
+    if paper_of(papers, p.id) is .Some(i) { if p.ready { p.page.change(papers[i].tree, papers[i].doc.text(), move theme, w, h) } }
+    p.dirty = true
+}
+
+/// Things to do between two frames. True while there is more.
+pub fn Pane.work(mut p: Pane, paper: Paper, now: u64) -> bool needs { page.Shaper } {
+    let more = false
+    if p.copied_until != 0 && now >= p.copied_until {
+        p.copied_until = 0
+        if p.ready { p.page.copied(.None) }
+        p.dirty = true
+    }
+    let down = p.mouse.1
+    if p.ready {
+        if p.find.open && !p.find.search.done && !p.part {
+            p.page.search_on(paper.tree, paper.doc.text(), mut p.find.search, 200_000)
+            if p.find.fresh && !p.page.matches.is_empty() && (p.find.search.done || p.page.matches[p.page.matches.len() - 1].from >= p.page.reading().0) {
+                p.find.fresh = false
+                p.page.show_match(paper.tree, paper.doc.text(), p.page.match_near())
+            }
+            p.dirty = true
+            more = true
+        }
+        if p.anchor != "" && !p.part {
+            let name = std.mem.take(mut p.anchor)
+            if anchor_in(paper, name) is .Some(at) { p.page.go(paper.tree, paper.doc.text(), at, 12.0) }
+            p.dirty = true
+        }
+        if !p.dirty && p.glide is .None && p.page.prepare(paper.tree, paper.doc.text(), true) { more = true }
+    }
+    let _ = down
+    more
+}
+
+/// Where the text under a `#name` starts.
+priv fn anchor_in(paper: Paper, name: str) -> Option<u64> {
+    let source = paper.doc.text().bytes(0, paper.doc.text().len())
+    let want = name.lower()
+    for h in paper.tree.headings_in(source) { if h.anchor == want { return .Some(h.from) } }
+    for form in ["id=\"$name\"", "name=\"$name\""] {
+        let i = std.bytes.find(source, 0, source.len(), std.bytes.of_str(form))
+        if i < source.len() { return .Some(i) }
+    }
+    .None
+}
+
+/// Moves what moves by itself and makes the page complete for drawing.
+pub fn Pane.frame(mut p: Pane, papers: Vec<Paper>, at: Option<u64>, now: u64) -> bool needs { page.Shaper } {
+    let i = at ?? { return false }
+    let text = papers[i].doc.text()
+    let down = p.down()
+    let pulls = p.pulls()
+    if p.ready {
+        if p.glide is .Some(g) {
+            let t = std.num.clamp(now.saturating_sub(g.from).to_f32() / 180_000_000.0, 0.0, 1.0)
+            let want = g.whole * (1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t))
+            p.page.scroll_by(want - g.done)
+            p.glide = if t >= 1.0 { .None } else { .Some(Glide { done: want, ..g }) }
+        }
+        if pulls {
+            let y = p.mouse.1 - down
+            p.page.scroll_by(if y < 0.0 { y * 0.25 } else { (y - p.page.height) * 0.25 })
+        }
+        while !p.page.settle(papers[i].tree, text) {}
+        if pulls { if p.drag is .Text { first, grain, .. } { p.page.pick_to(first, p.mouse.0, std.num.clamp(p.mouse.1 - down, 1.0, p.page.height - 1.0), grain) } }
+    }
+    true
+}
+
+/// The mouse is held beyond the edge while it selects.
+pub fn Pane.pulls(p: Pane) -> bool {
+    if p.drag is .Text { moved, .. } { moved && (p.mouse.1 < p.down() || p.mouse.1 > p.h) } else { false }
+}
+
+fn Pane.glide_by(mut p: Pane, by: f32) needs { ui.WindowHost } {
+    let rest: f32 = if p.glide is .Some(g) { g.whole - g.done } else { 0.0 }
+    p.glide = .Some(Glide { from: ui.WindowHost.now_ns(), whole: rest + by, done: 0.0 })
+    p.dirty = true
+}
+
+pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    let k = d.pane_of(0, host) ?? { return }
+    let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+    match ev.kind {
+        2 => {
+            d.panes[k].w = x
+            d.panes[k].h = y
+            d.panes[k].top = Mac.top(host)
+            d.panes[k].fit(papers)
+        }
+        3 => d.panes[k].moved(x, y)
+        4 => {
+            let button = (ev.mods >> 16) & 3
+            d.panes[k].moved(x, y)
+            if button == 1 || ev.mods & 8 != 0 { d.panes[k].ask_menu(mut d.office, x, y) } else if button == 0 { d.panes[k].pressed(mut d.office, papers, x, y, ev.mods & 2 != 0, std.num.max(ev.mods >> 18, 1), jobs) }
+        }
+        5 => if (ev.mods >> 16) & 3 == 0 { d.panes[k].released(mut d.office, papers, x, y, jobs) }
+        6 => d.panes[k].wheel(x, y)
+        7 => d.panes[k].key(papers, ev.a, ev.mods)
+        8 => if ev.mods & 1 == 0 && ev.b >= 32 && ev.b != 127 && !(ev.b >= 0xF700 && ev.b < 0xF800) { d.panes[k].typed(ev.b.to_u32()) }
+        10 => {
+            if ev.mods & 1 != 0 {
+                d.office.quitting = true
+                for p in mut d.panes { p.closing = true }
+            } else { d.panes[k].closing = true }
+        }
+        12 | 13 => {
+            d.panes[k].top = Mac.top(host)
+            d.panes[k].fit(papers)
+        }
+        _ => ()
+    }
+}
+
+fn Pane.wheel(mut p: Pane, x: f32, y: f32) {
+    p.glide = .None
+    // What was under the mouse has moved away.
+    p.hover = ""
+    if !p.ready { return }
+    if std.f32.abs(x) > std.f32.abs(y) { if p.page.area_at(p.mouse.0, p.mouse.1 - p.down()) is .Some(a) { let _ = p.page.slide(a, -x) } } else { p.page.scroll_by(-y) }
+    p.dirty = true
+}
+
+fn Pane.typed(mut p: Pane, c: u32) {
+    if !p.find.focus { return }
+    p.find.query.push_char(std.text.Char(c))
+    p.look_for()
+}
+
+/// Starts the search again for a query that changed.
+pub fn Pane.look_for(mut p: Pane) {
+    p.find.search = page.Search.new(p.find.query, p.find.search.exact)
+    p.find.fresh = true
+    if p.ready { p.page.search() }
+    p.dirty = true
+}
+
+fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } {
+    p.mouse = (x, y)
+    let down = p.down()
+    let shape: u32 = 0
+    let hover = ""
+    let over: u64 = 0
+    if p.ready {
+        match p.drag {
+            .Text { first, grain, .. } => {
+                p.drag = .Text { first, grain, moved: true }
+                if y >= down && y <= p.h { p.page.pick_to(first, x, y - down, grain) }
+                p.dirty = true
+                return
+            }
+            .Knob { at } => {
+                if p.page.knob() is .Some(r) { p.page.scroll_to(((y - down - at - 2.0) / std.num.max(p.page.height - r.h - 4.0, 1.0)).to_f64() * p.page.most()) }
+                p.dirty = true
+                return
+            }
+            .Nothing => ()
+        }
+        p.page.mouse = if y >= down { .Some((x, y - down)) } else { .None }
+        if y >= down {
+            if x > p.w - 16.0 { over = 1 } else {
+                over = 2 + (p.page.first + 1) * 4
+                match p.page.under(x, y - down) {
+                    .Link { url, note, .. } => {
+                        shape = 1
+                        if note == 0 { hover = url.clone() }
+                    }
+                    .Press { .. } => shape = 1
+                    .Text => shape = 2
+                    _ => ()
+                }
+                let top = -p.page.into
+                for b in p.page.blocks { if b.i >= p.page.first && top <= y - down {
+                    over = 2 + b.i * 4
+                    top += b.laid.height
+                } }
+            }
+        }
+    }
+    for i in 0..p.buttons.len() {
+        if p.buttons[i].at.holds(x, y) {
+            shape = 1
+            over = 1_000_000_000_000 + i
+        }
+    }
+    let _ = ui.WindowHost.set_cursor(p.host, shape)
+    if over != p.over || hover != p.hover { p.dirty = true }
+    p.over = over
+    p.hover = hover
+}
+
+fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, shift: bool, clicks: u32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    let act: Option<Act> = .None
+    for b in p.buttons { if b.at.holds(x, y) { act = .Some(b.act.clone()) } }
+    if act is .Some(a) {
+        match a {
+            .Open { path } => p.read(o.settings, path, jobs)
+            .Panel => Mac.open_panel()
+            .Next => p.step(papers, true)
+            .Previous => p.step(papers, false)
+            .Close => p.close_find()
+            .Exact => {
+                p.find.search.exact = !p.find.search.exact
+                p.look_for()
+            }
+        }
+        return
+    }
+    let down = p.down()
+    p.glide = .None
+    p.dirty = true
+    if y < down {
+        p.find.focus = p.find.open && y > p.top
+        return
+    }
+    p.find.focus = false
+    if !p.ready { return }
+    let at = y - down
+    if x > p.w - 16.0 {
+        if p.page.knob() is .Some(r) { p.drag = .Knob { at: if at >= r.y && at < r.y + r.h { at - r.y } else { r.h / 2.0 } } }
+        return
+    }
+    if p.page.under(x, at) is .Press { what } {
+        p.do_deed(mut o, papers, what)
+        return
+    }
+    let grain: page.Grain = if clicks == 2 { .Word } else if clicks >= 3 { .Block } else { .Letter }
+    if shift {
+        // From where the selection began to here.
+        let first = if p.page.picked is .Some(r) { r.0 } else { p.page.reading().0 }
+        p.page.pick_to((first, first), x, at, .Letter)
+        p.drag = .Text { first: (first, first), grain: .Letter, moved: false }
+        return
+    }
+    if p.page.piece_at(x, at, grain) is .Some(piece) {
+        p.page.picked = .Some(piece)
+        p.drag = .Text { first: piece, grain, moved: false }
+    }
+}
+
+fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed) needs { ui.WindowHost, page.Shaper } {
+    let i = paper_of(papers, p.id) ?? { return }
+    let now = papers[i].doc.text()
+    let copy = ""
+    if p.ready {
+        match what {
+            .Copy { at } => {
+                copy = p.page.code_at(papers[i].tree, now, at)
+                p.page.copied(.Some(at))
+                p.copied_until = ui.WindowHost.now_ns() + SECOND * 3 / 2
+            }
+            .Wrap { at } => p.page.wrap(at)
+            .Fold { at } => p.page.fold(papers[i].tree, now, at)
+            .Back { number } => { if p.page.mention_of(number) is .Some(at) { p.page.go(papers[i].tree, now, at, 60.0) } }
+        }
+    }
+    if copy != "" { p.put_away(mut o, copy) }
+}
+
+fn Pane.put_away(p: Pane, mut o: Office, s: str) needs { ui.WindowHost } {
+    if s == "" { return }
+    let _ = ui.WindowHost.clipboard_write(p.host, std.bytes.of_str(s))
+    o.copied = s.clone()
+}
+
+fn Pane.released(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    let was = p.drag
+    p.drag = .Nothing
+    p.dirty = true
+    let click = if was is .Text { first, grain, .. } { grain == .Letter && first.0 == first.1 } else { false }
+    if !p.ready { return }
+    if !click || p.page.chosen() is .Some(_) { return }
+    if p.page.under(x, y - p.top - if p.find.open { FIND_BAR } else { 0.0 }) is .Link { url, note, .. } { p.follow(mut o, papers, url, note, jobs) }
+}
+
+/// A place in a document to come back to.
+fn Pane.stop(p: Pane) -> Option<Stop> {
+    if !p.ready { return .None }
+    let (place, down) = p.page.reading()
+    .Some(Stop { path: p.path.clone(), place, down })
+}
+
+fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    let low = url.lower()
+    if note == 0 && (low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:")) {
+        o.copied = "open $url"
+        if !o.headless { let _ = Mac.open_link(url) }
+        return
+    }
+    let i = paper_of(papers, p.id) ?? { return }
+    let here = p.stop()
+    let place: Option<u64> = .None
+    if note > 0 { if p.ready { place = p.page.note_at(note) } } else if url.starts_with("#") { place = anchor_in(papers[i], unescaped(url[1..url.len()].clone())) }
+    if note > 0 || url.starts_with("#") {
+        let at = place ?? { return p.tell("There is no $url in this document") }
+        if here is .Some(s) { p.back.push(s) }
+        p.ahead.clear()
+        if p.ready { p.page.go(papers[i].tree, papers[i].doc.text(), at, 12.0) }
+        p.dirty = true
+        return
+    }
+    // Any other scheme is never opened: `javascript:`, `file:` and the like.
+    let d_ = std.bytes.of_str(url)
+    let colon = std.bytes.find_byte(d_, 0, d_.len(), ':')
+    let slash = std.bytes.find_byte(d_, 0, d_.len(), '/')
+    if colon < d_.len() && colon < slash { return p.tell("This kind of link isn't opened: $url") }
+    let hash = std.bytes.find_byte(d_, 0, d_.len(), '#')
+    let file = unescaped(url[0..hash].clone())
+    let path = joined(folder_of(p.path), file)
+    let ends = file.lower()
+    if !(ends.ends_with(".md") || ends.ends_with(".markdown") || ends.ends_with(".mdown") || ends.ends_with(".mdx") || ends.ends_with(".txt")) { return p.tell("Only Markdown files open here: $file") }
+    if here is .Some(s) { p.back.push(s) }
+    p.ahead.clear()
+    p.go_to(mut o, papers, path, .None, jobs)
+    if hash + 1 < url.len() { p.anchor = unescaped(url[hash + 1..url.len()].clone()) }
+}
+
+/// Another file in the same window.
+fn Pane.go_to(mut p: Pane, mut o: Office, papers: Vec<Paper>, path: str, place: Option<(u64, f32)>, jobs: std.sync.Channel<Job>) needs { Mac, page.Shaper } {
+    if p.path == path {
+        if place is .Some(at) { if paper_of(papers, p.id) is .Some(i) { if p.ready { p.page.go(papers[i].tree, papers[i].doc.text(), at.0, at.1) } } }
+        p.dirty = true
+        return
+    }
+    if p.ready {
+        o.settings.left(p.path, p.page.reading())
+        p.page.forget_all()
+    }
+    p.ready = false
+    p.read(o.settings, path, jobs)
+    p.goal = place
+}
+
+priv fn unescaped(s: str) -> str {
+    let d = std.bytes.of_str(s)
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < d.len() {
+        if d[i] == '%' && i + 2 < d.len() + 0 && digit(d[i + 1]) < 16 && digit(d[i + 2]) < 16 {
+            out.push_byte((digit(d[i + 1]) * 16 + digit(d[i + 2])).to_u8())
+            i += 3
+        } else {
+            out.push_byte(d[i])
+            i += 1
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn digit(b: u8) -> u32 { if b >= '0' && b <= '9' { (b - '0').to_u32() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10 } else { 99 } }
+
+/// A relative path from a folder, without `.` and `..` in it.
+pub fn joined(folder: str, path: str) -> str {
+    let parts: Vec<str> = []
+    let all = if path.starts_with("/") { path.clone() } else { "$folder/$path" }
+    for x in all.split("/") { if x == ".." { parts.truncate(parts.len().saturating_sub(1)) } else if x != "" && x != "." { parts.push(x.clone()) } }
+    let out = ""
+    for x in parts { out.push("/${x}") }
+    if out == "" { "/" } else { out }
+}
+
+fn Pane.ask_menu(mut p: Pane, mut o: Office, x: f32, y: f32) needs { ui.WindowHost, Mac, page.Shaper } {
+    let down = p.down()
+    if !p.ready { return }
+    let link = if p.page.under(x, y - down) is .Link { url, .. } { url.clone() } else { "" }
+    Mac.popup()
+    Mac.item(COPY, "Copy", "", 0)
+    Mac.item(COPY_SOURCE, "Copy as Markdown", "", 0)
+    if link != "" { Mac.item(COPY_LINK, "Copy Link", "", 0) }
+    o.asked = (p.id, link, "", x, y)
+    Mac.popup_show(p.host, x, y)
+}
+
+fn Pane.close_find(mut p: Pane) {
+    if !p.find.open { return }
+    p.find.open = false
+    p.find.focus = false
+    if p.ready {
+        p.page.search()
+        p.page.height += FIND_BAR
+        p.page.scroll_by(-FIND_BAR)
+    }
+    p.dirty = true
+}
+
+fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.WindowHost, Mac, page.Shaper } {
+    if mods & 1 != 0 { return }
+    if key == 27 { return p.close_find() }
+    if p.find.focus {
+        if key == 13 { return p.step(papers, mods & 2 == 0) }
+        if key == 127 {
+            let q = p.find.query.clone()
+            let at = q.len()
+            if at > 0 {
+                at -= 1
+                while at > 0 && !q.is_char_boundary(at) { at -= 1 }
+                p.find.query = q[0..at].clone()
+                p.look_for()
+            }
+        }
+        return
+    }
+    let screen = p.room() - 48.0
+    match key {
+        32 => p.glide_by(if mods & 2 != 0 { -screen } else { screen })
+        0xF72C => p.glide_by(-screen)
+        0xF72D => p.glide_by(screen)
+        0xF700 => p.glide_by(-60.0)
+        0xF701 => p.glide_by(60.0)
+        0xF729 => p.jump(false)
+        0xF72B => p.jump(true)
+        _ => ()
+    }
+}
+
+fn Pane.jump(mut p: Pane, end: bool) {
+    p.glide = .None
+    if p.ready { p.page.scroll_to(if end { p.page.most() } else { 0.0 }) }
+    p.dirty = true
+}
+
+/// To the next or the previous match.
+fn Pane.step(mut p: Pane, papers: Vec<Paper>, next: bool) needs { page.Shaper } {
+    let i = paper_of(papers, p.id) ?? { return }
+    if p.ready {
+        let n = p.page.matches.len()
+        if n == 0 { return }
+        p.page.show_match(papers[i].tree, papers[i].doc.text(), if next { (p.page.match_now + 1) % n } else { (p.page.match_now + n - 1) % n })
+    }
+    p.dirty = true
+}
+
+/// A command of a menu, for the window `host`.
+pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    match tag {
+        OPEN => return Mac.open_panel()
+        NEW_WINDOW => {
+            let _ = d.open_window(0)
+            return
+        }
+        NEW_TAB => {
+            let _ = d.open_window(host)
+            return
+        }
+        CLEAR_RECENT => {
+            d.office.settings.recent.clear()
+            return d.list_recent()
+        }
+        SYSTEM | LIGHT | DARK => {
+            d.office.settings.theme = (tag - SYSTEM).to_u32()
+            return d.restyle(papers)
+        }
+        LARGER | SMALLER | ACTUAL => {
+            d.office.settings.zoom = if tag == ACTUAL { 1.0 } else { page.zoom_step(d.office.settings.zoom, tag == LARGER) }
+            return d.restyle(papers)
+        }
+        _ => ()
+    }
+    if d.pane_of(0, host) is .Some(k) { d.panes[k].command(mut d.office, papers, tag, jobs) }
+}
+
+fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    if tag == BACK || tag == FORWARD { return p.travel(mut o, papers, tag == BACK, jobs) }
+    if tag == NEXT || tag == PREVIOUS { return p.step(papers, tag == NEXT) }
+    let i = paper_of(papers, p.id) ?? { return }
+    let now = papers[i].doc.text()
+    if !p.ready { return }
+    p.dirty = true
+    let copy = ""
+    match tag {
+        COPY | COPY_SOURCE => { if p.find.focus { copy = p.find.query.clone() } else if p.page.chosen() is .Some(r) { copy = if tag == COPY { p.page.plain(papers[i].tree, now, r.0, r.1) } else { p.page.source(papers[i].tree, now, r.0, r.1) } } }
+        COPY_LINK => copy = o.asked.1.clone()
+        ALL => p.page.pick_all()
+        PASTE => {
+            if p.find.focus {
+                let buf = Vec.filled<u8>(2048, 0)
+                let n = ui.WindowHost.clipboard_read(p.host, mut buf)
+                p.find.query.push(first_line(std.text.from_utf8_lossy(buf.view_of()[0..std.num.min(n, 2048)])))
+                p.look_for()
+            }
+        }
+        FIND | FIND_SELECTED => {
+            if p.page.chosen() is .Some(r) { if r.1 - r.0 < 200 && (tag == FIND_SELECTED || p.find.query == "") { p.find.query = first_line(p.page.plain(papers[i].tree, now, r.0, r.1)) } }
+            if !p.find.open {
+                // The text stays where it is; the bar comes over it.
+                p.page.height -= FIND_BAR
+                p.page.scroll_by(FIND_BAR)
+            }
+            p.find.open = true
+            p.find.focus = tag == FIND
+            p.look_for()
+        }
+        TOP => p.jump(false)
+        BOTTOM => p.jump(true)
+        RELOAD => p.check_at = 1
+        REVEAL => { if !o.headless { Mac.reveal(p.path) } }
+        _ => ()
+    }
+    if copy != "" { p.put_away(mut o, copy) }
+}
+
+priv fn first_line(s: str) -> str {
+    for l in s.lines() { return l.clone() }
+    ""
+}
+
+fn Pane.travel(mut p: Pane, mut o: Office, papers: Vec<Paper>, back: bool, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    let here = p.stop()
+    let to: Option<Stop> = .None
+    if back { if (try p.back.pop()) is .Ok(s) { to = .Some(s) } } else { if (try p.ahead.pop()) is .Ok(s) { to = .Some(s) } }
+    let s = to ?? { return }
+    if here is .Some(h) { if back { p.ahead.push(h) } else { p.back.push(h) } }
+    p.go_to(mut o, papers, s.path, .Some((s.place, s.down)), jobs)
+}

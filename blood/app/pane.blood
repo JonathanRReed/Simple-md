@@ -1,0 +1,193 @@
+/// One window: a document or a few words, the search, and how they are drawn. The text and its tree
+/// are kept apart (`Paper`), because this part has to be at hand while AppKit drags the window's edge.
+namespace app
+
+pub linear struct Paper { pub id: u64, pub doc: text.Document, pub tree: markdown.Tree }
+
+pub struct Pane {
+    pub id: u64
+    pub sh: ui.Window
+    pub host: u64
+    pub w: f32
+    pub h: f32
+    pub scale: f32
+    /// Height of the title bar and of the search below it.
+    pub top: f32
+    pub theme: page.Theme
+    /// The page, once there is a document: `ready`.
+    pub page: page.Page
+    pub ready: bool
+    pub path: str
+    pub turn: u64
+    pub identity: Option<store.Identity>
+    /// Only the first screens are there.
+    pub part: bool
+    /// Where to go when the document is there, from the last time.
+    pub goal: Option<(u64, f32)>
+    pub anchor: str
+    /// Words instead of a page: a title and a line.
+    pub words: (str, str)
+    pub stage: Stage
+    pub photos: Photos
+    pub find: Finder
+    pub drag: Drag
+    pub glide: Option<Glide>
+    pub mouse: (f32, f32)
+    pub over: u64
+    pub hover: str
+    pub toast: str
+    pub toast_until: u64
+    pub copied_until: u64
+    /// When to look at the file again, 0 for never.
+    pub check_at: u64
+    pub buttons: Vec<Press>
+    pub back: Vec<Stop>
+    pub ahead: Vec<Stop>
+    pub dirty: bool
+    pub closing: bool
+}
+
+pub struct Finder {
+    pub open: bool
+    pub focus: bool
+    pub query: str
+    pub search: page.Search
+    /// It goes to the nearest match when there is one.
+    pub fresh: bool
+}
+
+pub struct Stop { pub path: str, pub place: u64, pub down: f32 }
+
+@derive(Copy)
+pub enum Drag { Nothing, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
+
+/// A scroll by a key, which takes a moment.
+@derive(Copy)
+pub struct Glide { pub from: u64, pub whole: f32, pub done: f32 }
+
+pub enum Act { Open { path: str }, Panel, Next, Previous, Close, Exact }
+
+pub struct Press { pub at: page.Rect, pub act: Act }
+
+pub const FIND_BAR: f32 = 40.0
+
+pub fn new_pane(id: u64, sh: ui.Window, w: f32, h: f32, move theme: page.Theme) -> Pane {
+    let blank = page.Page.open(page.Reading.none(), theme.clone(), ".", w, h, 2.0)
+    Pane {
+        id, host: sh.host_handle(), sh: sh.clone(), w, h, scale: 2.0, top: 0.0, theme, page: blank, ready: false, path: "", turn: 0, identity: .None, part: false, goal: .None, anchor: "", words: ("", "")
+        stage: Stage.new(), photos: Photos.new()
+        find: Finder { open: false, focus: false, query: "", search: page.Search.new("", false), fresh: false }
+        drag: .Nothing, glide: .None, mouse: (-1.0, -1.0), over: 0, hover: "", toast: "", toast_until: 0, copied_until: 0, check_at: 0
+        buttons: [], back: [], ahead: [], dirty: true, closing: false
+    }
+}
+
+/// Where the page starts below the edge of the window.
+pub fn Pane.down(p: Pane) -> f32 { p.top + if p.find.open { FIND_BAR } else { 0.0 } }
+
+pub fn Pane.room(p: Pane) -> f32 { std.num.max(p.h - p.down(), 40.0) }
+
+priv fn box(x: f32, y: f32, w: f32, h: f32) -> page.Rect { page.Rect { x, y, w, h } }
+
+priv fn plain(at: page.Rect, clip: page.Rect, fill: u32, edge: u32, r: f32) -> page.Quad {
+    page.Quad { at, clip, fill, edge, line: if edge == 0 { 0.0 } else { 1.0 }, radii: [r, r, r, r] }
+}
+
+/// Draws the window. The page was settled before. `flags` are those of `present_frame`.
+pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHost, page.Shaper } {
+    let all = box(0.0, 0.0, p.w, p.h)
+    let ink = page.solid(p.theme.ink, 255)
+    let muted = page.solid(p.theme.muted, 255)
+    let down = p.down()
+    p.buttons.clear()
+    p.stage.clear()
+    p.stage.quad(plain(all, all, page.solid(p.theme.back, 255), 0, 0.0), false)
+    if p.ready {
+        p.page.paint(mut p.stage.seen)
+        p.stage.page(mut p.photos, p.scale, down)
+        p.stage.quad(plain(box(0.0, 0.0, p.w, down), all, page.solid(p.theme.back, 255), 0, 0.0), true)
+        if p.page.offset() > 8.0 { p.stage.quad(plain(box(0.0, down - 0.5, p.w, 0.5), all, page.solid(p.theme.rule, 255), 0, 0.0), true) }
+    } else { p.draw_words(recent, all) }
+    if p.find.open { p.draw_find(all, ink, muted) }
+    let chip = if p.toast != "" { p.toast.clone() } else { p.hover.clone() }
+    if chip != "" {
+        let y = p.h - 34.0
+        let base = p.stage.quads.len()
+        p.stage.quad(plain(box(12.0, y, 10.0, 24.0), all, page.solid(p.theme.code_back, 255), page.solid(p.theme.rule, 255), 6.0), true)
+        let w = p.stage.say(chip, 21.0, y + 16.0, 12.0, 400, muted, box(0.0, 0.0, p.w - 24.0, p.h), true)
+        p.stage.quads.truncate(base)
+        p.stage.quad(plain(box(12.0, y, std.num.min(w + 18.0, p.w - 24.0), 24.0), all, page.solid(p.theme.code_back, 255), page.solid(p.theme.rule, 255), 6.0), true)
+    }
+    let _ = p.stage.show(p.host, flags)
+    p.stage.tidy()
+    p.dirty = false
+}
+
+fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.Shaper } {
+    if p.words.0 == "" { return }
+    let x = std.f32.floor(std.num.max((p.w - 420.0) / 2.0, 24.0))
+    let y = std.f32.floor(std.num.max(p.h * 0.28, p.top + 40.0))
+    let title = p.words.0.clone()
+    let line = p.words.1.clone()
+    let _ = p.stage.say(title, x, y, 24.0, 600, page.solid(p.theme.ink, 255), all, false)
+    let _ = p.stage.say(line, x, y + 28.0, 14.0, 400, page.solid(p.theme.muted, 255), all, false)
+    let w = p.stage.say("Open a file…", x, y + 62.0, 14.0, 500, page.solid(p.theme.link, 255), all, false)
+    p.buttons.push(Press { at: box(x - 6.0, y + 44.0, w + 12.0, 28.0), act: .Panel })
+    let at = y + 108.0
+    if recent.is_empty() { return }
+    let _ = p.stage.say("Recent", x, at, 12.0, 600, page.solid(p.theme.muted, 255), all, false)
+    at += 28.0
+    for r in recent {
+        if at > p.h - 20.0 || p.buttons.len() > 8 { break }
+        let row = box(x - 8.0, at - 18.0, 436.0, 26.0)
+        if row.holds(p.mouse.0, p.mouse.1) { p.stage.quad(plain(row, all, page.solid(p.theme.code_back, 255), 0, 6.0), false) }
+        let n = p.stage.say(name_of(r.path), x, at, 14.0, 400, page.solid(p.theme.ink, 255), box(0.0, 0.0, x + 420.0, p.h), false)
+        let _ = p.stage.say(folder_of(r.path), x + n + 10.0, at, 12.0, 400, page.solid(p.theme.muted, 255), box(0.0, 0.0, x + 420.0, p.h), false)
+        p.buttons.push(Press { at: row, act: .Open { path: r.path.clone() } })
+        at += 28.0
+    }
+}
+
+fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { page.Shaper } {
+    let y = p.top + 5.0
+    let w = std.num.min(p.w - 230.0, 420.0)
+    let field = box(16.0, y, w, 28.0)
+    p.stage.quad(plain(field, all, page.solid(p.theme.code_back, 255), page.solid(if p.find.focus { p.theme.link } else { p.theme.rule }, 255), 6.0), true)
+    let query = p.find.query.clone()
+    let inner = box(24.0, y, w - 16.0, 28.0)
+    let n = if query == "" {
+        let _ = p.stage.say("Find", 26.0, y + 19.0, 13.0, 400, page.solid(p.theme.muted, 170), inner, true)
+        0.0
+    } else { p.stage.say(query, 26.0, y + 19.0, 13.0, 400, ink, inner, true) }
+    if p.find.focus { p.stage.quad(plain(box(26.0 + std.num.min(n, w - 22.0), y + 6.0, 1.5, 16.0), all, page.solid(p.theme.link, 255), 0, 0.0), true) }
+    let count = if p.ready { if query == "" { "" } else if p.page.matches.is_empty() { if p.find.search.done { "No matches" } else { "…" } } else { "${p.page.match_now + 1} of ${p.page.matches.len()}${if p.find.search.done { "" } else { "+" }}" } } else { "" }
+    let _ = p.stage.say(count, 16.0 + w + 12.0, y + 19.0, 12.0, 400, muted, all, true)
+    let x = p.w - 116.0
+    let acts: [(str, Act); 4] = [("textformat", .Exact), ("chevron.up", .Previous), ("chevron.down", .Next), ("xmark", .Close)]
+    for a in acts {
+        let on = a.1 is .Exact && p.find.search.exact
+        p.stage.symbol(a.0, x + 6.0, y + 8.0, 12.0, if on { page.solid(p.theme.link, 255) } else { muted }, all, 5, true)
+        p.buttons.push(Press { at: box(x, y + 2.0, 24.0, 24.0), act: a.1.clone() })
+        x += 26.0
+    }
+}
+
+pub fn name_of(path: str) -> str {
+    let dir = folder_of(path)
+    if dir == "." { return path.clone() }
+    path[if dir == "/" { 1 } else { dir.len() + 1 }..path.len()].clone()
+}
+
+/// The words for a file that can't be shown.
+pub fn words_for(t: Trouble, path: str) -> (str, str) {
+    let name = name_of(path)
+    match t {
+        .Missing => ("$name isn't there", "It was moved, renamed or deleted.")
+        .Forbidden => ("$name can't be read", "You don't have permission to read this file.")
+        .Folder => ("$name isn't a file", "Open a Markdown file inside of it.")
+        .Binary => ("$name isn't text", "It holds data that no reader can show as words.")
+        .Huge => ("$name is too large", "SimpleMD Blood reads files up to 64 MB.")
+        .Busy => ("$name is being written", "Try again in a moment.")
+        _ => ("$name can't be opened", "The system reported an error while reading it.")
+    }
+}

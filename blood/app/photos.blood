@@ -1,0 +1,69 @@
+/// Decoded pictures on the graphics card, by file and size.
+namespace app
+
+priv struct Photo { path: str, w: u32, h: u32, id: u32, used: u64 }
+
+pub struct Photos {
+    priv list: Vec<Photo>
+    /// Wanted and not there yet.
+    pub wanted: Vec<Wanted>
+    priv turn: u64
+}
+
+pub struct Wanted { pub path: str, pub w: u32, pub h: u32 }
+
+pub fn Photos.new() -> Photos { Photos { list: [], wanted: [], turn: 0 } }
+
+/// The picture in a size, or none until it was decoded. An older size serves in the meantime.
+pub fn Photos.find(mut p: Photos, path: str, w: f32, h: f32) -> Option<u32> {
+    let pw = std.num.clamp(std.f32.round(w), 1.0, 4096.0).to_u32()
+    let ph = std.num.clamp(std.f32.round(h), 1.0, 4096.0).to_u32()
+    p.turn += 1
+    let best: Option<u32> = .None
+    for x in mut p.list {
+        if x.path != path { continue }
+        x.used = p.turn
+        best = .Some(x.id)
+        if x.w == pw && x.h == ph { return if x.id == 0 { .None } else { best } }
+    }
+    let known = false
+    for x in p.wanted { if x.path == path && x.w == pw && x.h == ph { known = true } }
+    if !known { p.wanted.push(Wanted { path: path.clone(), w: pw, h: ph }) }
+    if best is .Some(id) { if id != 0 { return best } }
+    .None
+}
+
+/// Takes the pixels of a wanted picture. Without any it is remembered as broken.
+pub fn Photos.put(mut p: Photos, host: u64, path: str, w: u32, h: u32, pixels: [u8]) needs { ui.WindowHost } {
+    let id = if pixels.is_empty() { 0 } else { ui.WindowHost.image(host, 0, pixels, w.to_u64(), h.to_u64()).to_u32() }
+    let k = p.list.len()
+    for i in 0..p.list.len() { if p.list[i].path == path { k = i } }
+    let new = Photo { path: path.clone(), w, h, id, used: p.turn }
+    if k < p.list.len() {
+        if p.list[k].id != 0 { let _ = ui.WindowHost.release_image(host, p.list[k].id.to_u64()) }
+        p.list[k] = new
+    } else { p.list.push(new) }
+    // About 100 megabytes at most, and always what was seen last.
+    let size: u64 = 0
+    for x in p.list { if x.id != 0 { size += x.w.to_u64() * x.h.to_u64() * 4 } }
+    while size > 100_000_000 && p.list.len() > 1 {
+        let old: u64 = 0
+        for i in 0..p.list.len() { if p.list[i].used < p.list[old].used { old = i } }
+        if p.list[old].path == path { break }
+        size -= std.num.min(p.list[old].w.to_u64() * p.list[old].h.to_u64() * 4, size)
+        if p.list[old].id != 0 { let _ = ui.WindowHost.release_image(host, p.list[old].id.to_u64()) }
+        if (try p.list.remove(old)) is .Err(_) { assert false }
+    }
+}
+
+pub fn Photos.close(mut p: Photos, host: u64) needs { ui.WindowHost } {
+    for x in p.list { if x.id != 0 { let _ = ui.WindowHost.release_image(host, x.id.to_u64()) } }
+    p.list.clear()
+}
+
+/// Decodes a picture. Any thread can do it.
+pub fn pixels_of(path: str, w: u32, h: u32) -> Vec<u8> needs { mactext.Pixels } {
+    let out: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
+    if mactext.Pixels.picture_pixels(path, w, h, mut out) == 0 { out.clear() }
+    out
+}

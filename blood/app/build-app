@@ -1,0 +1,18 @@
+#!/bin/sh
+# Builds "blood/build/SimpleMD Blood.app", signed ad hoc and not installed: ./build-app
+set -e
+here="$(cd "$(dirname "$0")" && pwd)"
+root="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}"
+small="$root/cache/alone/$(printf %s "$here" | shasum | cut -c1-12)"
+app="$here/../build/SimpleMD Blood.app"
+rm -f "$small/simplemd-blood"
+"$here/alone" light build app.main --release -o simplemd-blood
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$small/simplemd-blood" "$app/Contents/MacOS/simplemd-blood"
+strip -x "$app/Contents/MacOS/simplemd-blood" 2>/dev/null
+cp "$here/Info.plist" "$app/Contents/Info.plist"
+plutil -lint -s "$app/Contents/Info.plist"
+codesign --force --sign - "$app" 2>/dev/null
+codesign --verify --strict "$app"
+du -sh "$app"

@@ -1,0 +1,117 @@
+/// What other threads do: reading files and pictures. The main thread sends jobs and gets news.
+namespace app
+
+pub enum Job {
+    /// Reads a document for a window. `know` is what the file was like if it is shown already.
+    Read { pane: u64, turn: u64, path: str, measures: page.Measures, know: Option<store.Identity> }
+    Decode { pane: u64, path: str, w: u32, h: u32 }
+}
+
+/// A document, or a part of one, as it comes from a worker.
+pub linear struct News {
+    pub pane: u64
+    pub turn: u64
+    pub path: str
+    pub doc: Option<text.Document>
+    pub tree: Option<markdown.Tree>
+    pub read: Option<page.Reading>
+    /// It is only the first screens; the rest follows.
+    pub part: bool
+    pub id: store.Identity
+    pub problem: Option<Trouble>
+    pub photo: Option<Decoded>
+}
+
+pub struct Decoded { pub path: str, pub w: u32, pub h: u32, pub pixels: Vec<u8> }
+
+/// Why a file can't be shown.
+@derive(Copy, Eq)
+pub enum Trouble { Missing, Forbidden, Folder, Binary, Huge, Busy, Same, Broken }
+
+/// Longer documents show their first screens before the rest is read.
+priv const LONG: u64 = 400_000
+priv const FIRST: u64 = 24_000
+
+priv fn news(pane: u64, turn: u64, path: str) -> News {
+    News { pane, turn, path: path.clone(), doc: .None, tree: .None, read: .None, part: false, id: store.Identity {}, problem: .None, photo: .None }
+}
+
+pub fn News.close(move n: News) {
+    let News { doc, tree, .. } = move n
+    if move doc is .Some(d) { d.close() }
+    if move tree is .Some(t) { t.close() }
+}
+
+priv fn trouble_of(p: store.Problem) -> Trouble {
+    match p {
+        .Missing => .Missing
+        .ReadOnly => .Forbidden
+        .NotRegular => .Folder
+        .TooLarge => .Huge
+        .Busy => .Busy
+        .Encoding => .Binary
+        _ => .Broken
+    }
+}
+
+/// Does jobs until there are no more.
+pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { store.Disk, mactext.Pixels, Bell, std.tasks.Tasks } {
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => return }
+        match job {
+            .Read { pane, turn, path, measures, know } => read_file(pane, turn, path, measures, know, out)
+            .Decode { pane, path, w, h } => {
+                let n = news(pane, 0, path)
+                n.photo = .Some(Decoded { path: path.clone(), w, h, pixels: pixels_of(path, w, h) })
+                tell(move n, out)
+            }
+        }
+    }
+}
+
+priv fn tell(move n: News, out: std.sync.Channel<News>) needs { Bell } {
+    match out.try_send(move n) {
+        .Ok(_) => Bell.wake()
+        .Err(back) => match move back { .Full { item } => item.close(), .Closed { item } => item.close() }
+    }
+}
+
+priv fn failed(pane: u64, turn: u64, path: str, why: Trouble, out: std.sync.Channel<News>) needs { Bell } {
+    let n = news(pane, turn, path)
+    n.problem = .Some(why)
+    tell(move n, out)
+}
+
+priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know: Option<store.Identity>, out: std.sync.Channel<News>) needs { store.Disk, Bell, std.tasks.Tasks } {
+    let file = match try store.open(path) {
+        .Ok(f) => f
+        .Err(e) => return failed(pane, turn, path, trouble_of(e), out)
+    }
+    let store.File { id, bytes, .. } = file
+    if know is .Some(k) { if k == id { return failed(pane, turn, path, .Same, out) } }
+    let doc = match try text.Document.open(move bytes, text.Options {}) {
+        .Ok(d) => move d
+        .Err(_) => return failed(pane, turn, path, .Huge, out)
+    }
+    let facts = doc.text().file()
+    // A stray damaged byte is shown as such. A zero byte says that this is no text at all.
+    if facts.nul_at is .Some(_) {
+        doc.close()
+        return failed(pane, turn, path, .Binary, out)
+    }
+    let options = markdown.Options.github()
+    let shot = doc.snapshot()
+    defer shot.close()
+    let whole = Option<text.Document>.Some(move doc)
+    if shot.text().len() > LONG && know is .None {
+        let tree = markdown.glimpse(shot.text(), options, 0, FIRST).into_tree()
+        let read = page.read_document(tree, shot.text(), measures)
+        tell(News { pane, turn, path: path.clone(), doc: move whole, tree: .Some(move tree), read: .Some(read), part: true, id: id.clone(), problem: .None, photo: .None }, out)
+        whole = .None
+    }
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let tree = markdown.parse_all(shot, options, stop)
+    let read: Option<page.Reading> = .None
+    if tree is .Some(t) { read = .Some(page.read_document(t, shot.text(), measures)) }
+    tell(News { pane, turn, path: path.clone(), doc: move whole, tree: move tree, read, part: false, id, problem: .None, photo: .None }, out)
+}

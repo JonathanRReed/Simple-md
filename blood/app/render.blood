@@ -1,0 +1,73 @@
+/// `--headless-render IN OUT`: a page as a PNG, without a window.
+namespace app
+
+pub struct RenderJob {
+    pub file: str
+    pub out: str
+    pub width: f32 = 900.0
+    pub height: f32 = 1200.0
+    pub scroll: f64 = 0.0
+    pub zoom: f32 = 1.0
+    pub dark: bool = false
+    pub open: bool = false
+}
+
+pub fn folder_of(path: str) -> str {
+    let d = std.bytes.of_str(path)
+    let i = d.len()
+    while i > 0 && d[i - 1] != '/' { i -= 1 }
+    if i == 0 { "." } else if i == 1 { "/" } else { path[0..i - 1].clone() }
+}
+
+pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, mactext.Pixels, page.Shaper, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(job.file)?
+    let sh = ui.Window.open(job.width, job.height, "SimpleMD Blood", if job.dark { .Dark } else { .Light }, .Headless {})
+    defer sh.close()
+    if !sh.is_open() { return 2 }
+    mactext.Native.connect()
+    let host = sh.host_handle()
+    let px = sh.pixel_size()
+    let scale = px.w.to_f32() / job.width
+    let t0 = std.sys.Clock.now()
+    let doc = text.Document.open(move bytes, text.Options {}) catch {
+        _ => {
+            std.sys.Stdio.eprintln("${job.file} is too large to open.")
+            return 3
+        }
+    }
+    defer doc.close()
+    let tree = markdown.parse(doc.text().bytes(0, doc.text().len()), markdown.Options.github())
+    defer tree.close()
+    let t1 = std.sys.Clock.now()
+    let theme = page.Theme.make(job.dark, job.zoom)
+    let read = page.read_document(tree, doc.text(), theme.measures(job.width - theme.side * 2.0))
+    let t2 = std.sys.Clock.now()
+    let p = page.Page.open(move read, move theme, folder_of(job.file), job.width, job.height, scale)
+    defer p.forget_all()
+    if job.scroll > 0.0 {
+        let _ = p.settle(tree, doc.text())
+        p.scroll_to(job.scroll)
+    }
+    while !p.settle(tree, doc.text()) {}
+    let t3 = std.sys.Clock.now()
+    let photos = Photos.new()
+    let s = Stage.new()
+    for _ in 0..2 {
+        s.clear()
+        p.paint(mut s.seen)
+        let back = page.Quad { at: page.Rect { x: 0.0, y: 0.0, w: job.width, h: job.height }, clip: page.Rect { x: 0.0, y: 0.0, w: job.width, h: job.height }, fill: page.solid(p.theme.back, 255), edge: 0, line: 0.0, radii: [0.0, 0.0, 0.0, 0.0] }
+        s.quad(back, false)
+        s.page(mut photos, scale, 0.0)
+        let wanted = std.mem.take(mut photos.wanted)
+        for w in wanted {
+            let d = pixels_of(w.path, w.w, w.h)
+            photos.put(host, w.path, w.w, w.h, d)
+        }
+    }
+    let _ = s.show(host, ui.PRESENT_OFFSCREEN | 6)
+    let t4 = std.sys.Clock.now()
+    photos.close(host)
+    let ok = sh.screenshot(job.out)
+    std.sys.Stdio.eprintln("parse ${(t1 - t0) / 1000} survey ${(t2 - t1) / 1000} layout ${(t3 - t2) / 1000} draw ${(t4 - t3) / 1000} us, blocks ${p.made} of ${p.index.count}, height ${p.index.height}, texts ${mactext.Native.live()}")
+    if ok { 0 } else { 6 }
+}

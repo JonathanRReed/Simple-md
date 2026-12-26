@@ -1,0 +1,473 @@
+/// A page: a document as it is read. It keeps where each block is and how high, lays out the ones that
+/// are seen, and knows the place of the reader as a block and a distance in it. So a height that turns
+/// out different elsewhere never moves the text under the eyes.
+///
+/// The text and its tree stay with the caller, who passes them to every call.
+namespace page
+
+/// A laid out entry.
+pub struct Block {
+    pub i: u64
+    /// Where the entry starts, as a place on the page and in the source.
+    pub place: u64
+    pub from: u64
+    pub laid: Laid
+    /// What its layout took from its neighbors, and a number for it.
+    priv around: Around
+    priv knows: u64
+}
+
+@derive(Copy)
+priv struct Sideways { key: u64, x: f32, inner: f32 }
+
+/// Places are byte offsets of the source, and behind its end the footnotes follow in the order of
+/// their numbers. They are what selections, matches and the place of the reader are kept in.
+pub struct Page {
+    pub theme: Theme
+    pub room: Room
+    /// The size of the view, how far the column is from its left side, and pixels in a point.
+    pub width: f32
+    pub height: f32
+    pub left: f32
+    pub scale: f32
+    pub facts: Facts
+    pub index: Index
+    /// The length of the source.
+    pub len: u64
+    pub moved: Vec<Moved>
+    pub blocks: Vec<Block>
+    /// The entry at the top of the view and how far its top is above it.
+    pub first: u64
+    pub into: f32
+    priv sideways: Vec<Sideways>
+    priv tables: Tables
+    priv maths: Maths
+    priv numbers: Numbers
+    priv rules: code.Rules
+    priv colors: code.Theme
+    /// Blocks laid out so far, for tests and measurements.
+    pub made: u64
+    pub picked: Option<(u64, u64)>
+    pub matches: Vec<Match>
+    pub match_now: u64
+    pub mouse: Option<(f32, f32)>
+}
+
+/// A found place.
+@derive(Copy, Eq)
+pub struct Match { pub from: u64, pub to: u64 }
+
+priv const BEYOND: u64 = 24
+
+/// The page of a document that was read. `width` and `height` are those of the view.
+pub fn Page.open(move read: Reading, move theme: Theme, folder: str, width: f32, height: f32, scale: f32) -> Page {
+    let Reading { facts, index, moved, len } = read
+    let p = Page {
+        theme, room: Room { width: 0.0, folder: folder.clone(), wrapped: [], copied: 0 }
+        width, height, left: 0.0, scale
+        facts, index, len, moved, blocks: [], first: 0, into: 0.0
+        sideways: [], tables: Tables.new(), maths: Maths.new(), numbers: Numbers.new()
+        rules: code.rules(), colors: code.light(), made: 0, picked: .None, matches: [], match_now: 0, mouse: .None
+    }
+    p.fit()
+    p.colors = if p.theme.dark { code.dark() } else { code.light() }
+    p.into = -p.theme.top
+    p
+}
+
+fn Page.fit(mut p: Page) {
+    let most = std.num.max(p.width - p.theme.side * 2.0, 80.0)
+    p.room.width = std.f32.floor(std.num.min(most, p.theme.measure))
+    p.left = std.f32.floor((p.width - p.room.width) / 2.0)
+}
+
+/// The source of a place on the page.
+pub fn Page.source_of(p: Page, place: u64) -> u64 {
+    if place < p.len || p.moved.is_empty() { return std.num.min(place, p.len) }
+    let lo: u64 = 0
+    let hi = p.moved.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if p.moved[mid].place <= place { lo = mid } else { hi = mid }
+    }
+    p.moved[lo].from + (place - p.moved[lo].place)
+}
+
+/// Whether an entry is never shown where it stands.
+fn Page.gone(p: Page, f: Found) -> bool {
+    f.entry.kind == START || f.entry.kind.to_u32() == markdown.DEFINITION || f.entry.flags & (NOTED | GONE) != 0 || (f.entry.kind.to_u32() != markdown.HTML && !p.facts.regions.shut.is_empty() && p.facts.regions.hides(p.source_of(f.from)))
+}
+
+/// The next entry that is shown, from `i` on or before it.
+fn Page.shown_from(p: Page, i: u64, back: bool) -> Option<Found> {
+    p.index.seek(i, back) { f => !p.gone(f) }
+}
+
+/// What stands around an entry.
+fn Page.side(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Side {
+    let from = p.source_of(f.from)
+    let nodes = tree.open_at(from + 1)
+    let kind = f.entry.kind.to_u32()
+    let leaf = markdown.Token { kind, value: 0, from, to: from }
+    if kind != 2 && kind != markdown.RULE { for n in nodes { if n.kind == kind { leaf = n } } }
+    Side { leaf, frames: frames_of(nodes, tree, now, p.facts.notes, p.facts.order, mut p.numbers) }
+}
+
+fn Page.around(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Around {
+    let before: Option<Side> = .None
+    let after: Option<Side> = .None
+    let notes_start = false
+    if p.shown_from(f.i, true) is .Some(b) {
+        before = .Some(p.side(tree, now, b))
+        notes_start = f.from >= p.len && b.from < p.len && !p.moved.is_empty()
+    }
+    if p.shown_from(f.i + 1, false) is .Some(a) { if !(f.from < p.len && a.from >= p.len) { after = .Some(p.side(tree, now, a)) } }
+    Around { before, me: p.side(tree, now, f), after, notes_start }
+}
+
+/// A number that differs when a layout would, as far as neighbors matter.
+priv fn signature(a: Around) -> u64 {
+    let h: u64 = 7
+    let add: Vec<u64> = [a.me.leaf.kind.to_u64(), a.me.leaf.value.to_u64(), if a.notes_start { 1 } else { 0 }]
+    for f in a.me.frames {
+        add.push(f.kind.to_u64())
+        add.push(f.value.to_u64())
+        add.push(f.number)
+    }
+    if a.before is .Some(b) { sign(mut add, b, a.me) } else { add.push(3) }
+    if a.after is .Some(b) { sign(mut add, b, a.me) } else { add.push(3) }
+    for x in add { h = (h ^ x).wrapping_mul(0x100000001b3) }
+    h
+}
+
+priv fn sign(mut add: Vec<u64>, s: Side, me: Side) {
+    add.push(s.leaf.kind.to_u64() * 256 + s.leaf.value.to_u64())
+    add.push(if s.leaf.from == me.leaf.from { 1 } else { 0 })
+    add.push(shared_frames(s.frames, me.frames))
+    for f in s.frames { add.push(f.kind.to_u64() * 8 + f.value.to_u64()) }
+}
+
+/// What an entry shows, without a layout.
+fn Page.read(p: Page, tree: markdown.Tree, now: text.Content, f: Found, leaf: markdown.Token) -> Shown {
+    let from = p.source_of(f.from)
+    let last = if p.index.count > f.i + 1 {
+        let n = p.index.at(f.i + 1)
+        n.entry.flags & COUNTS != 0 || n.entry.kind != f.entry.kind || p.source_of(n.from) != from + f.entry.len || n.from == p.len
+    } else { true }
+    read_block(tree, now, p.facts, leaf, from, from + f.entry.len, last, p.rules, p.colors)
+}
+
+/// Lays out an entry.
+fn Page.lay(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Block needs { Shaper } {
+    let a = p.around(tree, now, f)
+    let from = p.source_of(f.from)
+    let shown = p.read(tree, now, f, a.me.leaf)
+    let knows = signature(a)
+    p.made += 1
+    let laid = lay_block(shown, a, p.room, p.theme, mut p.tables, mut p.maths)
+    Block { i: f.i, place: f.from, from, laid, around: a, knows }
+}
+
+/// Where the block of an entry is among the laid out ones, or where it would be.
+fn Page.slot(p: Page, i: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = p.blocks.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if p.blocks[mid].i < i { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// Lays out an entry if it isn't, and says how high it is.
+fn Page.ensure(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> f32 needs { Shaper } {
+    let k = p.slot(f.i)
+    if k < p.blocks.len() && p.blocks[k].i == f.i { return p.blocks[k].laid.height }
+    let b = p.lay(tree, now, f)
+    let h = b.laid.height
+    p.blocks.insert(k, b) catch { NotFound => assert false }
+    p.index.measured(f.i, h)
+    h
+}
+
+/// Makes the view complete: everything in it is laid out, and nothing lies beyond the ends. Says false
+/// when there was too much to do for one frame and it should be called again.
+pub fn Page.settle(mut p: Page, tree: markdown.Tree, now: text.Content) -> bool needs { Shaper } {
+    let from = p.made
+    if p.shown_from(0, false) is .None { return true }
+    // The entry at the top.
+    let f = if p.shown_from(p.first, false) is .Some(x) { x } else { p.shown_from(p.index.count, true) ?? p.index.at(0) }
+    if f.i != p.first {
+        p.first = f.i
+        p.into = 0.0
+    }
+    loop {
+        let h = p.ensure(tree, now, f)
+        if p.into >= h && p.shown_from(f.i + 1, false) is .Some(n) {
+            p.into -= h
+            f = n
+        } else if p.into < 0.0 && p.shown_from(f.i, true) is .Some(b) {
+            f = b
+            p.into += p.ensure(tree, now, f)
+        } else { break }
+        if p.made - from > 600 { break }
+    }
+    p.first = f.i
+    // Down to the end of the view.
+    let y = p.ensure(tree, now, f) - p.into
+    let g = f
+    let ended = false
+    while y < p.height && !ended {
+        if p.shown_from(g.i + 1, false) is .Some(n) {
+            g = n
+            y += p.ensure(tree, now, g)
+        } else { ended = true }
+        if p.made - from > 1200 { break }
+    }
+    if !ended && y < p.height + p.theme.bottom && p.shown_from(g.i + 1, false) is .None { ended = true }
+    if ended && y + p.theme.bottom < p.height {
+        // Too far down: the end stays at the bottom of the view.
+        p.into -= p.height - y - p.theme.bottom
+        while p.into < 0.0 {
+            if p.shown_from(f.i, true) is .Some(b) {
+                f = b
+                p.into += p.ensure(tree, now, f)
+            } else { break }
+            if p.made - from > 1800 { break }
+        }
+        p.first = f.i
+    }
+    if p.into < 0.0 && p.shown_from(f.i, true) is .None { p.into = std.num.max(p.into, -p.theme.top) }
+    p.into = p.snap(p.into)
+    p.forget_far(g.i)
+    p.made - from <= 600
+}
+
+fn Page.snap(p: Page, x: f32) -> f32 { std.f32.round(x * p.scale) / p.scale }
+
+/// Keeps the blocks near the view.
+fn Page.forget_far(mut p: Page, last: u64) needs { Shaper } {
+    if p.blocks.len() < BEYOND * 3 { return }
+    let a = p.slot(p.first).saturating_sub(BEYOND)
+    let b = std.num.min(p.slot(last) + BEYOND + 1, p.blocks.len())
+    if a == 0 && b == p.blocks.len() { return }
+    let old = std.mem.take(mut p.blocks)
+    let k: u64 = 0
+    for x in move old {
+        if k >= a && k < b { p.blocks.push(x) } else { x.laid.drop() }
+        k += 1
+    }
+}
+
+pub fn Page.forget_all(mut p: Page) needs { Shaper } {
+    for b in p.blocks { b.laid.drop() }
+    p.blocks.clear()
+}
+
+/// Lays out one more block below or above the view, for the next frames. False when there is none to do.
+pub fn Page.prepare(mut p: Page, tree: markdown.Tree, now: text.Content, down: bool) -> bool needs { Shaper } {
+    if p.blocks.is_empty() { return false }
+    let at = p.slot(p.first)
+    let far: f32 = 0.0
+    let i = p.first
+    if down {
+        for k in at..p.blocks.len() {
+            far += p.blocks[k].laid.height
+            i = p.blocks[k].i
+        }
+        if far > p.height * 2.5 || p.blocks.len() - at > BEYOND * 2 { return false }
+        if p.shown_from(i + 1, false) is .Some(n) {
+            let _ = p.ensure(tree, now, n)
+            return true
+        }
+        return false
+    }
+    if at >= BEYOND - 4 { return false }
+    for k in 0..at { far += p.blocks[k].laid.height }
+    if far > p.height { return false }
+    if p.shown_from(p.blocks[0].i, true) is .Some(n) {
+        let _ = p.ensure(tree, now, n)
+        return true
+    }
+    false
+}
+
+/// Moves the view. Further than a few screens it jumps by what the heights are thought to be.
+pub fn Page.scroll_by(mut p: Page, by: f32) {
+    if std.f32.abs(by) > p.height * 4.0 {
+        p.scroll_to(p.offset() + by.to_f64())
+        return
+    }
+    p.into = p.snap(p.into + by)
+}
+
+/// How far the view is from the top, and the most it can be. Both are guesses in what was never seen.
+pub fn Page.offset(p: Page) -> f64 {
+    if p.index.count == 0 { return 0.0 }
+    p.index.at(p.first).top + p.into.to_f64() + p.theme.top.to_f64()
+}
+
+pub fn Page.most(p: Page) -> f64 { std.num.max(p.index.height + (p.theme.top + p.theme.bottom - p.height).to_f64(), 0.0) }
+
+pub fn Page.scroll_to(mut p: Page, y: f64) {
+    if p.index.count == 0 { return }
+    let top = std.num.clamp(y, 0.0, p.most()) - p.theme.top.to_f64()
+    let f = p.index.under(std.num.max(top, 0.0))
+    p.first = f.i
+    p.into = p.snap((top - f.top).to_f32())
+}
+
+/// The reader's place: a byte of the page and how far its line is below the top of the view.
+pub fn Page.reading(p: Page) -> (u64, f32) {
+    let k = p.slot(p.first)
+    let y = -p.into
+    while k < p.blocks.len() {
+        let b: view Block = p.blocks[k]
+        for r in b.laid.rows { if y + r.top + r.height > 0.0 { return (b.place + (b.laid.shown.source_of(r.from, false).saturating_sub(b.from)), y + r.top) } }
+        y += b.laid.height
+        k += 1
+    }
+    if p.index.count == 0 { (0, 0.0) } else { (p.index.at(p.first).from, -p.into) }
+}
+
+/// Puts the line of a place `down` below the top of the view.
+pub fn Page.go(mut p: Page, tree: markdown.Tree, now: text.Content, place: u64, down: f32) needs { Shaper } {
+    if p.index.count == 0 { return }
+    let f = p.index.holding(place)
+    if p.gone(f) { f = p.shown_from(f.i, false) ?? { return } }
+    let _ = p.ensure(tree, now, f)
+    let b: view Block = p.blocks[p.slot(f.i)]
+    p.first = f.i
+    p.into = b.top_of(place) - down
+}
+
+/// Another width, size of text or theme, with the same line at the top.
+pub fn Page.change(mut p: Page, tree: markdown.Tree, now: text.Content, move theme: Theme, width: f32, height: f32) needs { Shaper } {
+    let (place, down) = p.reading()
+    let same = theme.dark == p.theme.dark && theme.zoom == p.theme.zoom
+    let old = p.room.width
+    let was = p.theme.size
+    p.theme = theme
+    p.width = width
+    p.height = height
+    p.fit()
+    if same && p.room.width == old { return }
+    p.colors = if p.theme.dark { code.dark() } else { code.light() }
+    let by = p.theme.size / was
+    p.index.guess_again(by * by * old / p.room.width)
+    p.again(tree, now, place, down)
+}
+
+/// Another size of the view while its edge is dragged. It lays out again what is there from what it
+/// knows, without the document, so AppKit's own loop can ask for it. `settle` completes it later.
+pub fn Page.stretch(mut p: Page, width: f32, height: f32) needs { Shaper } {
+    let (place, down) = p.reading()
+    let old = p.room.width
+    p.width = width
+    p.height = height
+    p.fit()
+    if p.room.width == old || p.blocks.is_empty() { return }
+    p.index.guess_again(old / p.room.width)
+    p.tables.forget()
+    let blocks = std.mem.take(mut p.blocks)
+    for b in move blocks {
+        b.laid.drop()
+        let Block { i, place: at, from, laid, around, knows } = b
+        let Laid { shown, .. } = laid
+        let new = lay_block(shown, around, p.room, p.theme, mut p.tables, mut p.maths)
+        p.index.measured(i, new.height)
+        p.blocks.push(Block { i, place: at, from, laid: new, around, knows })
+    }
+    for b in p.blocks {
+        if place < b.place || place >= b.place + p.block_len(b) { continue }
+        p.first = b.i
+        p.into = b.top_of(place) - down
+    }
+}
+
+/// Where the line of a place is in a block.
+fn Block.top_of(b: Block, place: u64) -> f32 {
+    let at = b.laid.shown.place_of(b.from + place.saturating_sub(b.place))
+    let y = b.laid.top
+    for r in b.laid.rows { if r.from <= at { y = r.top } }
+    y
+}
+
+/// Lays everything out again around a place.
+fn Page.again(mut p: Page, tree: markdown.Tree, now: text.Content, place: u64, down: f32) needs { Shaper } {
+    p.forget_all()
+    p.tables.forget()
+    p.sideways.clear()
+    p.go(tree, now, place, down)
+}
+
+/// Opens or closes a `<details>` or the frontmatter.
+pub fn Page.fold(mut p: Page, tree: markdown.Tree, now: text.Content, at: u64) needs { Shaper } {
+    let k = p.facts.flipped.len()
+    for i in 0..p.facts.flipped.len() { if p.facts.flipped[i] == at { k = i } }
+    if k < p.facts.flipped.len() { p.facts.flipped = without(p.facts.flipped, k) } else { p.facts.flipped.push(at) }
+    p.facts.regions = regions_of(p.facts.marks, p.len, p.facts.flipped)
+    p.rest_again()
+}
+
+/// Lays out what is seen again, without moving the entry at the top.
+fn Page.rest_again(mut p: Page) needs { Shaper } { p.forget_all() }
+
+pub fn Page.wrap(mut p: Page, at: u64) needs { Shaper } {
+    let k = p.room.wrapped.len()
+    for i in 0..p.room.wrapped.len() { if p.room.wrapped[i] == at { k = i } }
+    if k < p.room.wrapped.len() { p.room.wrapped = without(p.room.wrapped, k) } else { p.room.wrapped.push(at) }
+    p.rest_again()
+}
+
+priv fn without(list: [u64], k: u64) -> Vec<u64> {
+    let out = list[0..k].to_vec()
+    for x in list[k + 1..list.len()] { out.push(x) }
+    out
+}
+
+/// The part that scrolls sideways under a point, if its content is wider than it.
+pub fn Page.area_at(p: Page, x: f32, y: f32) -> Option<Area> {
+    let top = -p.into
+    for k in p.slot(p.first)..p.blocks.len() {
+        let b: view Block = p.blocks[k]
+        if top > y { break }
+        for a in b.laid.areas { if y >= top + a.y && y < top + a.y + a.h && x >= p.left + a.x && x < p.left + a.x + a.w && a.inner > a.w + 1.0 { return .Some(a) } }
+        top += b.laid.height
+    }
+    .None
+}
+
+/// Scrolls a part sideways. Says whether it moved.
+pub fn Page.slide(mut p: Page, a: Area, by: f32) -> bool {
+    let was = p.aside(a)
+    let x = std.num.clamp(was + by, 0.0, std.num.max(a.inner - a.w, 0.0))
+    let known = false
+    for s in mut p.sideways {
+        if s.key == a.key {
+            s.x = x
+            s.inner = std.num.max(s.inner, a.inner)
+            known = true
+        }
+    }
+    if !known { p.sideways.push(Sideways { key: a.key, x, inner: a.inner }) }
+    std.f32.abs(x - was) > 0.01
+}
+
+/// Scrolls a part so far that `x` in it is seen.
+fn Page.uncover(mut p: Page, a: Area, x: f32) {
+    let at = x - a.x - p.aside(a)
+    if at < 8.0 || at > a.w - 40.0 { let _ = p.slide(a, at - a.w * 0.3) }
+}
+
+/// Shows "Copied" at the block of code that starts at a source byte, or nowhere.
+pub fn Page.copied(mut p: Page, at: Option<u64>) needs { Shaper } {
+    let was = p.room.copied
+    p.room.copied = if at is .Some(x) { x + 1 } else { 0 }
+    let old = std.mem.take(mut p.blocks)
+    for b in move old {
+        let mine = false
+        for h in b.laid.hits { if h.what is .Copy { at: x } { if x + 1 == was || x + 1 == p.room.copied { mine = true } } }
+        if mine { b.laid.drop() } else { p.blocks.push(b) }
+    }
+}

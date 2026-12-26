@@ -1,0 +1,111 @@
+/// The page for a screen reader: what is seen as a tree of headings, text, links, lists, tables, code
+/// and pictures with their descriptions.
+namespace page
+
+@derive(Copy, Eq)
+pub enum Role { Group, Heading, Text, Link, List, Item, Table, Cell, Picture, Code, Button }
+
+pub struct Voice {
+    /// Stays the same while the block is where it is in the source.
+    pub id: u64
+    /// Its parent's id, or 0.
+    pub parent: u64
+    pub role: Role
+    pub at: Rect
+    pub label: str
+    /// 1 to 6 for headings.
+    pub level: u32
+}
+
+priv struct Teller { out: Vec<Voice>, list: u64, list_of: u64 }
+
+/// What is in the view, in reading order.
+pub fn Page.voices(p: Page) -> Vec<Voice> needs { Shaper } {
+    let t = Teller { out: [], list: 0, list_of: std.u64.MAX }
+    let y = -p.into
+    for k in p.slot(p.first)..p.blocks.len() {
+        let b: view Block = p.blocks[k]
+        if y > p.height { break }
+        if y + b.laid.height > 0.0 { p.tell(b, y, mut t) }
+        y += b.laid.height
+    }
+    t.out
+}
+
+fn Page.tell(p: Page, b: Block, y: f32, mut t: Teller) needs { Shaper } {
+    let whole = Rect { x: p.left, y: y + b.laid.top, w: p.room.width, h: b.laid.height - b.laid.top }
+    // Blocks of the same outermost list share one node.
+    let me: view Side = b.around.me
+    let list: Option<Frame> = .None
+    let item: Option<Frame> = .None
+    for f in me.frames {
+        if f.kind == markdown.LIST && list is .None { list = .Some(f) }
+        if f.kind == markdown.ITEM { item = .Some(f) }
+    }
+    let parent: u64 = 0
+    if list is .Some(f) {
+        if t.list_of != f.from {
+            t.list_of = f.from
+            t.list = name_of(f.from, 250)
+            t.out.push(Voice { id: t.list, parent: 0, role: .List, at: whole, label: "list", level: 0 })
+        } else {
+            for v in mut t.out { if v.id == t.list { v.at.h = whole.y + whole.h - v.at.y } }
+        }
+        parent = t.list
+    } else { t.list_of = std.u64.MAX }
+    let shown: view Shown = b.laid.shown
+    let n: u64 = 0
+    for x in shown.pieces {
+        let at = p.box_of(b, y, x.from, x.to) ?? { continue }
+        let id = name_of(b.place, n)
+        n += 1
+        match x.part {
+            .Heading { level } => t.out.push(Voice { id, parent, role: .Heading, at, label: shown.plain(x.from, x.to), level })
+            .Table { cells, .. } => {
+                t.out.push(Voice { id, parent, role: .Table, at, label: "table", level: 0 })
+                for c in cells {
+                    if n >= 240 { break }
+                    if p.box_of(b, y, c.from, c.to) is .Some(r) { t.out.push(Voice { id: name_of(b.place, n), parent: id, role: .Cell, at: r, label: shown.plain(c.from, c.to), level: 0 }) }
+                    n += 1
+                }
+            }
+            .Code { language, .. } => t.out.push(Voice { id, parent, role: .Code, at, label: if language == "" { shown.plain(x.from, x.to) } else { "$language code: ${shown.plain(x.from, x.to)}" }, level: 0 })
+            _ => {
+                let mark = if item is .Some(f) { if f.value == 2 { "done: " } else if f.value == 1 { "to do: " } else if f.number > 0 { "${f.number}. " } else { "" } } else { "" }
+                t.out.push(Voice { id, parent, role: if item is .Some(_) { .Item } else { .Text }, at, label: "$mark${shown.plain(x.from, x.to)}", level: 0 })
+            }
+        }
+    }
+    let i: u64 = 0
+    for l in shown.links {
+        if i >= 64 { break }
+        if p.box_of(b, y, l.at, l.to) is .Some(at) { t.out.push(Voice { id: name_of(b.place, 256 + i), parent: 0, role: .Link, at, label: shown.plain(l.at, l.to), level: 0 }) }
+        i += 1
+    }
+    for q in b.laid.pics {
+        t.out.push(Voice { id: name_of(b.place, 320 + i), parent: 0, role: .Picture, at: Rect { x: p.left + q.x, y: y + q.y, w: q.w, h: q.h }, label: if q.alt == "" { "picture" } else { q.alt.clone() }, level: 0 })
+        i += 1
+    }
+}
+
+priv fn name_of(place: u64, n: u64) -> u64 { (place + 1) * 1024 + n }
+
+/// The box around some shown bytes of a block, or none when they aren't seen.
+fn Page.box_of(p: Page, b: Block, y: f32, from: u32, to: u32) -> Option<Rect> needs { Shaper } {
+    let out: Option<Rect> = .None
+    for r in b.laid.rows {
+        if r.to <= from || r.from >= to { continue }
+        let left = p.left + r.x - p.shift_of(b, r.area)
+        let a = if from > r.from { Shaper.caret(r.text, r.line, from - r.origin) } else { 0.0 }
+        let z = if to < r.to { Shaper.caret(r.text, r.line, to - r.origin) } else { r.width }
+        let now = Rect { x: left + std.num.min(a, z), y: y + r.top, w: std.f32.abs(z - a), h: r.height }
+        out = .Some(if out is .Some(was) { join(was, now) } else { now })
+    }
+    out
+}
+
+priv fn join(a: Rect, b: Rect) -> Rect {
+    let x = std.num.min(a.x, b.x)
+    let y = std.num.min(a.y, b.y)
+    Rect { x, y, w: std.num.max(a.x + a.w, b.x + b.w) - x, h: std.num.max(a.y + a.h, b.y + b.h) - y }
+}

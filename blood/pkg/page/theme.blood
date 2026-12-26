@@ -1,0 +1,109 @@
+/// Sizes, distances and colors: the old app's Editorial Light and Dark. The numbers are those of its
+/// style.css, where `em` is the size of the text around.
+namespace page
+
+pub struct Theme {
+    pub dark: bool
+    pub zoom: f32
+    /// 0xRRGGBB.
+    pub back: u32
+    pub ink: u32
+    pub muted: u32
+    pub link: u32
+    pub rule: u32
+    pub code_back: u32
+    pub table_back: u32
+    pub select: u32
+    pub keyword: u32
+    pub string_ink: u32
+    pub number: u32
+    pub comment: u32
+    pub name: u32
+    pub type_ink: u32
+    /// Text size and line height of the running text.
+    pub size: f32
+    pub line: f32
+    pub code_size: f32
+    pub code_line: f32
+    /// Width of the text column, and the most a block of code takes.
+    pub measure: f32
+    pub code_measure: f32
+    /// Room above the first block, below the last and beside the column.
+    pub top: f32
+    pub bottom: f32
+    pub side: f32
+}
+
+pub const READING: str = "Charter"
+pub const MATH_FACE: str = "STIX Two Math"
+
+/// One step of zoom, and its limits.
+pub fn zoom_step(zoom: f32, up: bool) -> f32 {
+    let steps: [f32; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
+    if up {
+        for s in steps { if s > zoom + 0.01 { return s } }
+        return 3.0
+    }
+    for i in 0..steps.len() { if steps[12 - i] < zoom - 0.01 { return steps[12 - i] } }
+    0.5
+}
+
+pub fn Theme.make(dark: bool, zoom: f32) -> Theme needs { Shaper } {
+    let size: f32 = 19.0 * zoom
+    let code_size: f32 = 14.0 * zoom
+    let colors = if dark { editorial_dark() } else { editorial_light() }
+    let zero = Shaper.font(READING, size, 400, 0).zero
+    let code_zero = Shaper.font("mono", code_size, 400, CODE_FONT).zero
+    Theme {
+        dark, zoom
+        size, line: size * 1.68
+        code_size, code_line: code_size * 1.55
+        measure: zero * 58.0
+        code_measure: code_zero * 100.0
+        top: 16.0, bottom: 96.0, side: 24.0
+        ..colors
+    }
+}
+
+priv fn plain_theme() -> Theme {
+    Theme { dark: false, zoom: 1.0, back: 0, ink: 0, muted: 0, link: 0, rule: 0, code_back: 0, table_back: 0, select: 0, keyword: 0, string_ink: 0, number: 0, comment: 0, name: 0, type_ink: 0, size: 19.0, line: 32.0, code_size: 14.0, code_line: 21.7, measure: 600.0, code_measure: 800.0, top: 16.0, bottom: 96.0, side: 24.0 }
+}
+
+priv fn editorial_light() -> Theme {
+    Theme { back: 0xf9f6f0, ink: 0x1d1b18, muted: 0x57524a, link: 0x26557d, rule: 0xd8d0c3, code_back: 0xf2ede4, table_back: 0xebe5da, select: 0xc9d9ec, keyword: 0x992638, string_ink: 0x265d3b, number: 0x225a8c, comment: 0x5e5a50, name: 0x66439e, type_ink: 0x874717, ..plain_theme() }
+}
+
+priv fn editorial_dark() -> Theme {
+    Theme { back: 0x181614, ink: 0xede7dc, muted: 0xb5ac9c, link: 0x82b4da, rule: 0x4a443c, code_back: 0x201d1a, table_back: 0x272420, select: 0x33465a, keyword: 0xf2968b, string_ink: 0xa9cc8e, number: 0x8ec0ea, comment: 0xa8a095, name: 0xcfaef0, type_ink: 0xe5be82, ..plain_theme() }
+}
+
+/// `part` of 100 of color `a` in color `b`: `color-mix(in srgb, a part%, b)`.
+pub fn mix(a: u32, b: u32, part: u32) -> u32 {
+    let out: u32 = 0
+    for shift in [16u32, 8u32, 0u32] {
+        let x = (a >> shift) & 255
+        let y = (b >> shift) & 255
+        out |= ((x * part + y * (100 - part) + 50) / 100) << shift
+    }
+    out
+}
+
+/// A color with an opacity of 0 to 255, as runs and marks take it.
+pub fn solid(rgb: u32, alpha: u32) -> u32 { (rgb << 8) | alpha }
+
+pub const OPAQUE: u32 = 255
+
+/// A heading's size and line height, both as factors.
+@derive(Copy)
+pub struct HeadingSize { pub size: f32, pub line: f32 }
+
+pub fn heading_size(level: u32) -> HeadingSize {
+    match level {
+        1 => HeadingSize { size: 2.05, line: 1.15 }
+        2 => HeadingSize { size: 1.55, line: 1.22 }
+        3 => HeadingSize { size: 1.25, line: 1.3 }
+        4 => HeadingSize { size: 1.08, line: 1.4 }
+        5 => HeadingSize { size: 0.83, line: 1.68 }
+        _ => HeadingSize { size: 0.67, line: 1.68 }
+    }
+}

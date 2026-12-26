@@ -1,0 +1,128 @@
+/// `--headless-drive FILE`: plays steps on the real app without a window on the screen, one per line:
+/// `open PATH`, `size W H`, `scroll DY`, `at WORD` (the mouse goes to a word), `to X Y`, `click [N]`,
+/// `shift-click`, `drag WORD`, `key CODE MODS`, `type TEXT`, `menu TAG`, `shot PNG`, `say`.
+namespace app
+
+@derive(Copy)
+struct Driver { x: f32 = 0.0, y: f32 = 0.0 }
+
+fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>) -> u8 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, std.sys.Stdio } {
+    let at = Driver {}
+    settle(id, mut papers, jobs, news)
+    for line in steps.lines() {
+        if line.trim() == "" { continue }
+        let (what, rest) = cut(line.trim(), ' ')
+        let d = std.hot.box_take<Desk>(id)
+        let ok = d.play(mut at, mut papers, what, rest, jobs)
+        std.hot.box_put<Desk>(id, move d)
+        if !ok {
+            std.sys.Stdio.eprintln("FAILED ${line}")
+            return 1
+        }
+        settle(id, mut papers, jobs, news)
+        if what == "say" {
+            let d = std.hot.box_take<Desk>(id)
+            d.say_state(papers)
+            std.hot.box_put<Desk>(id, move d)
+        }
+    }
+    0
+}
+
+/// Rounds until nothing has come for a while and no document is awaited, for 5 seconds at most.
+fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>) needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs } {
+    let quiet: u64 = 0
+    let end = ui.WindowHost.now_ns() + 5_000_000_000
+    while quiet < 12 && ui.WindowHost.now_ns() < end {
+        let wait = round(id, mut papers, jobs, news, 0)
+        Mac.pump(0.01)
+        let d = std.hot.box_take<Desk>(id)
+        let waits = d.waits()
+        std.hot.box_put<Desk>(id, move d)
+        quiet = if wait < 20 || waits { 0 } else { quiet + 1 }
+    }
+}
+
+fn Desk.waits(d: Desk) -> bool {
+    for p in d.panes { if p.part || (p.path != "" && !p.ready && p.words.0 == "") { return true } }
+    false
+}
+
+fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, rest: str, jobs: std.sync.Channel<Job>) -> bool needs { ui.WindowHost, Mac, page.Shaper } {
+    if d.panes.is_empty() { return false }
+    let k = d.panes.len() - 1
+    let host = d.panes[k].host
+    let (a, b) = cut(rest, ' ')
+    let (n, m) = (std.num.parse_f64(a) ?? 0.0, std.num.parse_f64(b) ?? 0.0)
+    match what {
+        "open" => d.open_file(joined("/", rest), host, jobs)
+        "size" => d.event(mut papers, host, event(2, 0, n.to_f32(), m.to_f32()), jobs)
+        "scroll" => d.event(mut papers, host, event(6, 0, 0.0, n.to_f32()), jobs)
+        "to" => {
+            at.x = n.to_f32()
+            at.y = m.to_f32()
+            d.event(mut papers, host, event(3, 0, at.x, at.y), jobs)
+        }
+        "at" | "drag" => {
+            let to = d.panes[k].place_of(papers, rest) ?? { return false }
+            if what == "drag" { d.event(mut papers, host, event(4, 1 << 18, at.x, at.y), jobs) }
+            at.x = to.0
+            at.y = to.1
+            d.event(mut papers, host, event(3, 0, at.x, at.y), jobs)
+            if what == "drag" { d.event(mut papers, host, event(5, 0, at.x, at.y), jobs) }
+        }
+        "click" | "shift-click" => {
+            let times = std.num.max(n.to_u32(), 1)
+            let keys: u32 = if what == "click" { 0 } else { 2 }
+            for i in 1..times + 1 {
+                d.event(mut papers, host, event(4, keys | (i << 18), at.x, at.y), jobs)
+                d.event(mut papers, host, event(5, keys, at.x, at.y), jobs)
+            }
+        }
+        "key" => {
+            let e = event(7, m.to_u32(), 0.0, 0.0)
+            e.a = n.to_i32()
+            d.event(mut papers, host, e, jobs)
+        }
+        "type" => {
+            for c in std.bytes.of_str(rest) {
+                let e = event(8, 0, 0.0, 0.0)
+                e.b = c.to_i32()
+                d.event(mut papers, host, e, jobs)
+            }
+        }
+        "menu" => d.command(papers, n.to_i32(), host, jobs)
+        "shot" => return d.panes[k].sh.screenshot(rest)
+        "say" => ()
+        _ => return false
+    }
+    true
+}
+
+fn event(kind: u32, mods: u32, x: f32, y: f32) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, mods, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 0 }
+}
+
+/// Where a word stands on the screen, by asking the page like the mouse does.
+fn Pane.place_of(mut p: Pane, papers: Vec<Paper>, word: str) -> Option<(f32, f32)> needs { page.Shaper } {
+    let i = paper_of(papers, p.id) ?? { return .None }
+    let now = papers[i].doc.text()
+    let y: f32 = 3.0
+    while y < p.room() {
+        let x: f32 = p.theme.side
+        while x < p.w {
+            let there = !(p.page.under(x, y) is .Nothing)
+            if there && p.page.piece_at(x, y, .Word) is .Some(r) { if p.page.plain(papers[i].tree, now, r.0, r.1) == word { return .Some((x + 8.0, y + 4.0 + p.down())) } }
+            x += 4.0
+        }
+        y += 4.0
+    }
+    .None
+}
+
+fn Desk.say_state(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Stdio } {
+    let k = d.panes.len() - 1
+    let chosen = ""
+    if d.panes[k].ready { if d.panes[k].page.chosen() is .Some(r) { if paper_of(papers, d.panes[k].id) is .Some(i) { chosen = d.panes[k].page.plain(papers[i].tree, papers[i].doc.text(), r.0, r.1) } } }
+    std.sys.Stdio.eprintln("windows ${d.panes.len()} file ${name_of(d.panes[k].path)} ready ${d.panes[k].ready} offset ${d.panes[k].page.offset()} chosen [${chosen}] copied [${d.office.copied}] hover [${d.panes[k].hover}] find [${d.panes[k].find.query}] matches ${d.panes[k].page.matches.len()} toast [${d.panes[k].toast}]")
+}

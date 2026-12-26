@@ -1,0 +1,141 @@
+/// Turns the flat lists of a page into what the Metal renderer takes, and hands it over.
+namespace app
+
+/// The lists of one frame. They are kept and filled again.
+pub struct Stage {
+    quads: Vec<ui.engine.QuadInst>
+    icons: Vec<ui.engine.IconRun>
+    runs: Vec<ui.engine.TextRun>
+    images: Vec<ui.engine.ImageInst>
+    clips: Vec<ui.engine.ClipRect>
+    strokes: Vec<ui.engine.StrokeInst>
+    names: std.bytes.Bytes
+    seen: page.Picture
+    /// Words of the window itself, kept as long as they are used.
+    said: Vec<Said>
+}
+
+priv struct Said { text: str, size: f32, weight: u32, rgba: u32, id: u32, width: f32, used: bool }
+
+pub fn Stage.new() -> Stage { Stage { quads: [], icons: [], runs: [], images: [], clips: [], strokes: [], names: std.bytes.Bytes.new(), seen: page.Picture.new(), said: [] } }
+
+pub fn Stage.clear(mut s: Stage) {
+    s.quads.clear()
+    s.icons.clear()
+    s.runs.clear()
+    s.images.clear()
+    s.clips.clear()
+    s.strokes.clear()
+    s.names.clear()
+}
+
+priv fn rect(r: page.Rect) -> ui.Rect { ui.Rect.new(r.x, r.y, r.w, r.h) }
+
+pub fn color(rgba: u32) -> ui.Color { ui.Color.from_rgb(rgba >> 8, (rgba & 255).to_f32() / 255.0) }
+
+pub fn Stage.quad(mut s: Stage, q: page.Quad, over: bool) {
+    if q.at.w <= 0.0 || q.at.h <= 0.0 || q.clip.w <= 0.0 || q.clip.h <= 0.0 { return }
+    let flags = if over { ui.engine.QUAD_OVERLAY } else { 0u32 }
+    s.quads.push(ui.engine.quad(rect(q.at), rect(q.clip), ui.engine.QUAD_RECT, flags, 0.0, q.line, color(q.fill), color(q.edge), 0.0, 0.0, 0.0, 1.0).with_radii(q.radii[0], q.radii[1], q.radii[2], q.radii[3]))
+}
+
+/// A line that `mactext` keeps, with its baseline at `base`.
+pub fn Stage.words(mut s: Stage, w: page.Words, over: bool) {
+    // The renderer clips at the box of the run, which has to hold every letter that sticks out.
+    let up: f32 = 200.0
+    let box = ui.Rect.new(w.x - 16.0, w.base - up, 100_000.0, up + 200.0)
+    s.runs.push(ui.engine.text_run(box, rect(w.clip), w.text, w.line, up, 255, if over { 128 } else { 0 }, 0, 0, 0, 255))
+}
+
+/// An SF Symbol.
+pub fn Stage.symbol(mut s: Stage, name: str, x: f32, y: f32, size: f32, rgba: u32, clip: page.Rect, weight: u8, over: bool) {
+    let off = s.names.len().to_u32()
+    s.names.push_str(name)
+    s.icons.push(ui.engine.icon_symbol(ui.Rect.new(x, y, size, size), rect(clip), off, name.len().to_u32(), size, weight, over, (rgba >> 24).to_u8(), ((rgba >> 16) & 255).to_u8(), ((rgba >> 8) & 255).to_u8(), (rgba & 255).to_u8()))
+}
+
+priv fn symbol_of(name: u32) -> str {
+    match name {
+        1 => "info.circle"
+        2 => "lightbulb"
+        3 => "exclamationmark.bubble"
+        4 => "exclamationmark.triangle"
+        5 => "exclamationmark.octagon"
+        page.ICON_CHECK => "checkmark"
+        page.ICON_OPEN => "arrowtriangle.down.fill"
+        page.ICON_CLOSED => "arrowtriangle.right.fill"
+        _ => "photo"
+    }
+}
+
+/// Adds what a page painted into `seen`, `down` points further down.
+pub fn Stage.page(mut s: Stage, mut photos: Photos, z: f32, down: f32) {
+    let seen = std.mem.replace(mut s.seen, page.Picture.new())
+    if down > 0.0 {
+        for q in mut seen.quads {
+            q.at.y += down
+            q.clip.y += down
+        }
+        for q in mut seen.over {
+            q.at.y += down
+            q.clip.y += down
+        }
+        for q in mut seen.shots {
+            q.at.y += down
+            q.clip.y += down
+        }
+        for q in mut seen.icons {
+            q.icon.y += down
+            q.clip.y += down
+        }
+        for q in mut seen.words {
+            q.base += down
+            q.clip.y += down
+        }
+    }
+    for q in seen.quads { s.quad(q, false) }
+    for q in seen.shots {
+        if photos.find(q.path, q.at.w * z, q.at.h * z) is .Some(id) {
+            let clip = s.clips.len().to_u32()
+            if clip < 200 {
+                s.clips.push(ui.engine.clip_rect_rounded(rect(q.at), 5.0, 5.0, 5.0, 5.0))
+                s.images.push(ui.engine.image_inst(rect(q.at), rect(q.clip), ui.ImageId { raw: id }, 0, 1.0).with_clip_ix(clip))
+            } else { s.images.push(ui.engine.image_inst(rect(q.at), rect(q.clip), ui.ImageId { raw: id }, 0, 1.0)) }
+        }
+    }
+    for i in seen.icons { s.symbol(symbol_of(i.icon.name), i.icon.x, i.icon.y, i.icon.size, i.icon.rgba, i.clip, if i.icon.name == page.ICON_CHECK { 7 } else { 4 }, false) }
+    for w in seen.words { s.words(w, false) }
+    for q in seen.over { s.quad(q, true) }
+    s.seen = seen
+}
+
+pub fn Stage.show(s: Stage, host: u64, flags: u64) -> u64 needs { ui.WindowHost } {
+    ui.WindowHost.present_frame(host, s.quads, [], s.icons, s.runs, s.names, s.strokes, s.images, s.clips, flags, 0)
+}
+
+/// Small text of the window. It returns how wide it is.
+pub fn Stage.say(mut s: Stage, text: str, x: f32, base: f32, size: f32, weight: u32, rgba: u32, clip: page.Rect, over: bool) -> f32 needs { page.Shaper } {
+    if text.len() == 0 { return 0.0 }
+    let k = s.said.len()
+    for i in 0..s.said.len() { if s.said[i].text == text && s.said[i].size == size && s.said[i].weight == weight && s.said[i].rgba == rgba { k = i } }
+    if k == s.said.len() {
+        let font = page.Shaper.font("sans", size, weight, 0)
+        let lines: Vec<page.Line> = []
+        let id = page.Shaper.shape(std.bytes.of_str(text), [page.Run { to: text.len().to_u32(), font: font.id, rgba }], 100_000.0, 0.0, page.KEEP_LINES, mut lines)
+        s.said.push(Said { text: text.clone(), size, weight, rgba, id, width: if lines.is_empty() { 0.0 } else { lines[0].width }, used: true })
+    }
+    s.said[k].used = true
+    s.words(page.Words { text: s.said[k].id, line: 0, x, base, clip }, over)
+    s.said[k].width
+}
+
+/// Gives back words that weren't used since the last call.
+pub fn Stage.tidy(mut s: Stage) needs { page.Shaper } {
+    let old = std.mem.take(mut s.said)
+    for w in move old {
+        if w.used {
+            w.used = false
+            s.said.push(w)
+        } else { page.Shaper.drop(w.id) }
+    }
+}

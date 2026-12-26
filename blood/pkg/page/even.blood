@@ -1,0 +1,147 @@
+/// A `Shaper` for tests without a window: every letter is half as wide as the text is high, and lines
+/// break at spaces.
+namespace page
+
+priv struct EvenLine { from: u32, to: u32, starts: Vec<u32>, xs: Vec<f32> }
+
+pub struct EvenState {
+    priv sizes: Vec<f32>
+    priv texts: Vec<Vec<EvenLine>>
+    /// Texts that were not dropped yet.
+    pub live: u64
+}
+
+pub fn EvenState.new() -> EvenState { EvenState { sizes: [], texts: [[]], live: 0 } }
+
+pub layer Even(state: std.sync.Shared<std.sync.Mutex<EvenState>>): Shaper {
+    fn font(_family: str, size: f32, _weight: u32, _flags: u32) -> Font {
+        let id = std.sync.Shared.with_mutex(state) { mut s =>
+            let i: u64 = 0
+            while i < s.sizes.len() && s.sizes[i] != size { i += 1 }
+            if i == s.sizes.len() { s.sizes.push(size) }
+            i.to_u32() + 1
+        }
+        Font { id, up: size * 0.8, down: size * 0.2, zero: size * 0.5, x_height: size * 0.4 }
+    }
+    fn shape(text: [u8], runs: [Run], width: f32, _tab: f32, how: u32, mut lines: Vec<Line>) -> u32 {
+        if text.is_empty() || runs.is_empty() { return 0 }
+        std.sync.Shared.with_mutex(state) { mut s =>
+            let kept = even_lines(text, runs, s.sizes, width, how & KEEP_LINES != 0, mut lines)
+            s.texts.push(kept)
+            s.live += 1
+            s.texts.len().to_u32() - 1
+        }
+    }
+    fn drop(id: u32) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            assert !s.texts[id.to_u64()].is_empty()
+            s.texts[id.to_u64()].clear()
+            s.live -= 1
+        }
+    }
+    fn caret(id: u32, line: u32, at: u32) -> f32 {
+        std.sync.Shared.with_mutex(state) { mut s => even_x(s.texts[id.to_u64()][line.to_u64()], at) }
+    }
+    fn at(id: u32, line: u32, x: f32) -> u32 {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            let l: view EvenLine = s.texts[id.to_u64()][line.to_u64()]
+            let out = l.to
+            for i in 0..l.starts.len() {
+                let end = if i + 1 < l.xs.len() { l.xs[i + 1] } else { l.xs[i] }
+                if x < (l.xs[i] + end) / 2.0 {
+                    out = l.starts[i]
+                    break
+                }
+            }
+            out
+        }
+    }
+    fn spans(id: u32, line: u32, from: u32, to: u32, mut out: Vec<f32>) {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            out.push(even_x(s.texts[id.to_u64()][line.to_u64()], from))
+            out.push(even_x(s.texts[id.to_u64()][line.to_u64()], to))
+        }
+    }
+    fn crossings(_id: u32, _line: u32, _from: u32, _to: u32, _top: f32, _bottom: f32, mut _out: Vec<f32>) {}
+    fn glyphs(list: [Glyph]) -> u32 {
+        if list.is_empty() { return 0 }
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.texts.push([EvenLine { from: 0, to: 0, starts: [], xs: [0.0] }])
+            s.live += 1
+            s.texts.len().to_u32() - 1
+        }
+    }
+    fn math(_size: f32) -> u32 { 0 }
+    fn font_file(_font: u32) -> Vec<u8> { [] }
+    fn glyph_boxes(_font: u32, _from: u32, _count: u32) -> Vec<f32> { [] }
+    fn word(text: [u8], at: u32) -> (u32, u32) {
+        let a = at.to_u64()
+        let b = a
+        while a > 0 && !is_gap(text[a - 1]) { a -= 1 }
+        while b < text.len() && !is_gap(text[b]) { b += 1 }
+        (a.to_u32(), b.to_u32())
+    }
+    /// `40x30.png` is a picture of that size, everything else isn't one.
+    fn picture(path: str) -> Size {
+        let name = path.split("/")
+        let last: str = name[name.len() - 1]
+        let w = number_in(last)
+        let x = std.bytes.find_byte(last, 0, last.len(), 'x')
+        if w == 0.0 || x >= last.len() { return Size {} }
+        Size { w, h: number_in(last[x + 1..last.len()]) }
+    }
+}
+
+priv fn even_x(l: EvenLine, at: u32) -> f32 {
+    for i in 0..l.starts.len() { if l.starts[i] >= at { return l.xs[i] } }
+    l.xs[l.xs.len() - 1]
+}
+
+priv fn even_lines(text: [u8], runs: [Run], sizes: [f32], width: f32, keep: bool, mut lines: Vec<Line>) -> Vec<EvenLine> {
+    let out: Vec<EvenLine> = []
+    let from: u64 = 0
+    while from < text.len() {
+        let l = EvenLine { from: from.to_u32(), to: 0, starts: [], xs: [] }
+        let up: f32 = 0.0
+        let down: f32 = 0.0
+        let x: f32 = 0.0
+        let ink: f32 = 0.0
+        let i = from
+        let gap: u64 = 0
+        let r: u64 = 0
+        loop {
+            if i >= text.len() { break }
+            while runs[r].to.to_u64() <= i { r += 1 }
+            let run = runs[r]
+            if run.box_w > 0.0 {
+                up = std.num.max(up, run.box_up)
+                down = std.num.max(down, run.box_down)
+            }
+            let w = if run.box_w > 0.0 { run.box_w } else if text[i] == '\n' { 0.0 } else { sizes[run.font.to_u64() - 1] * 0.5 }
+            if !keep && text[i] != ' ' && text[i] != '\n' && x + w > width && i > from {
+                if gap > from {
+                    while l.starts.len() > 0 && l.starts[l.starts.len() - 1].to_u64() >= gap {
+                        l.starts.truncate(l.starts.len().saturating_sub(1))
+                        x = l.xs.pop() catch { NotFound => 0.0 }
+                    }
+                    i = gap
+                }
+                break
+            }
+            l.starts.push(i.to_u32())
+            l.xs.push(x)
+            x += w
+            let b = text[i]
+            i += 1
+            while i < text.len() && text[i] & 0xC0 == 0x80 { i += 1 }
+            if b == ' ' { gap = i } else if b != '\n' { ink = x }
+            if b == '\n' { break }
+        }
+        l.xs.push(x)
+        l.to = i.to_u32()
+        lines.push(Line { from: l.from, to: l.to, width: std.num.min(ink, x), up, down })
+        out.push(l)
+        from = i
+    }
+    out
+}

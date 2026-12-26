@@ -2,6 +2,9 @@
 // MacUnsafeHost native texture binding, optional Metal post-pass hook, a11y_mac.m, and metal_mac.m.
 #pragma once
 #include "../ui_host_abi.h"
+#ifdef __OBJC__
+#import <CoreText/CoreText.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -102,6 +105,22 @@ uint64_t ui_metal_render_frame(
     const ImageInst *images, uint32_t image_count, const ClipRect *clips, uint32_t clip_count,
     float sidebar_w_pt, uint32_t flags
 );
+// Text that the app shaped itself. A TextRun with face UI_FACE_PREPARED names it with byte_off and
+// byte_len (a number and a line of it). Its origin is UI_PREPARED_PAD right of rect[0], its baseline
+// size_milli / 16 below rect[1], and rect clips it. The runs stay valid until the frame is built.
+#define UI_FACE_PREPARED 255u
+#define UI_PREPARED_PAD  16.0f
+#ifdef __OBJC__
+typedef struct UiGlyphRun {
+    CTFontRef font;
+    const CGGlyph *glyphs;
+    const CGPoint *at;
+    uint32_t count, is_color;
+    float ink[4]; // linear, premultiplied
+} UiGlyphRun;
+typedef uint32_t (*UiPreparedFn)(uint32_t text, uint32_t line, const UiGlyphRun **out);
+void     ui_metal_set_prepared(UiPreparedFn fn);
+#endif
 bool     ui_metal_register_face(UiMetal *m, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight);
 bool     ui_metal_set_face_features(UiMetal *m, uint32_t face, const uint8_t *spec, uint64_t spec_len);
 uint64_t ui_metal_field_offsets(UiMetal *m, const uint8_t *text, uint64_t len, float size, uint64_t face, const uint64_t *bytes, uint64_t count, float *out, uint64_t cap);

@@ -1,0 +1,52 @@
+/// What `native/app.m` does with AppKit.
+namespace app
+
+/// Something the user or the system wants: see `SmOrder` in `app.m`.
+@repr(C) @derive(Copy)
+pub struct Order {
+    pub kind: u32 = 0
+    pub tag: i32 = 0
+    pub host: u64 = 0
+    pub len: u64 = 0
+}
+
+pub const ORDER_MENU: u32 = 1
+pub const ORDER_OPEN: u32 = 2
+pub const ORDER_COLORS: u32 = 3
+pub const ORDER_REOPEN: u32 = 4
+pub const ORDER_FILE: u32 = 5
+
+pub extern service Mac {
+    fn start() = "sm_start"
+    fn take(mut out: Order, mut text: [u8]) -> u32 = "sm_take"
+    fn dark() -> u32 = "sm_dark"
+    fn attach(host: u64, beside: u64) = "sm_attach"
+    fn front(host: u64) = "sm_front"
+    fn key() -> u64 = "sm_key"
+    fn title(host: u64, title: [u8], path: [u8]) = "sm_title"
+    fn top(host: u64) -> f32 = "sm_top"
+    fn frame(host: u64, mut out: [f32]) = "sm_frame"
+    fn place(host: u64, at: [f32]) = "sm_place"
+    fn menu(title: [u8], at: i32, under: u32) = "sm_menu"
+    fn menu_again(title: [u8]) = "sm_menu_again"
+    fn item(tag: i32, title: [u8], key: [u8], keys: u32) = "sm_item"
+    fn state(tag: i32, enabled: u32, on: u32) = "sm_state"
+    fn recent(paths: [u8], clear: i32) = "sm_recent"
+    fn popup() = "sm_popup"
+    fn popup_show(host: u64, x: f32, y: f32) = "sm_popup_show"
+    fn open_panel() = "sm_open_panel"
+    fn open_link(url: [u8]) -> u32 = "sm_open_link"
+    fn reveal(path: [u8]) = "sm_reveal"
+    fn look_up(host: u64, word: [u8], x: f32, y: f32) = "sm_look_up"
+    fn watch(id: i32, path: [u8]) = "sm_watch"
+    fn unwatch(id: i32) = "sm_unwatch"
+    /// `live` in `desk.blood`, for the host to call.
+    @c_symbol("sm_live")
+    fn live() -> std.ffi.CFn<ui.LiveEventCAbi>
+    fn pump(seconds: f64) = "sm_pump"
+}
+
+/// Any thread may call it: it only posts an empty event.
+pub shareable extern service Bell {
+    fn wake() = "sm_wake"
+}

@@ -1,0 +1,91 @@
+/// What an edit does to a page: the stretch around it is read again, everything else only moves.
+namespace page
+
+/// Takes over a new text and its tree. Blocks that didn't change keep their layout, and the line at
+/// the top of the view stays where it is.
+///
+/// Definitions and what footnotes and tags like `<details>` reach are read again as a whole, but only in
+/// documents that have them and, for definitions, only when one changed.
+pub fn Page.edited(mut p: Page, tree: markdown.Tree, now: text.Content, delta: text.Delta, changes: markdown.Changes) needs { Shaper } {
+    let (place, down) = p.reading()
+    let noted = place >= p.len && !p.moved.is_empty()
+    let body = p.index.count - p.moved.len()
+    let had = has_far(p.facts)
+    if !p.moved.is_empty() {
+        p.index.replace(body, p.index.count, [])
+        p.moved.clear()
+        while p.blocks.len() > 0 && p.blocks[p.blocks.len() - 1].i >= body { if (try p.blocks.pop()) is .Ok(b) { b.laid.drop() } }
+    }
+    let m = p.theme.measures(p.room.width)
+    let far = had
+    for part in changes.parts { far = p.replace_part(tree, now, part, m) || far }
+    p.len = now.len()
+    for a in mut p.sideways { a.key = delta.map(a.key, .After) }
+    for x in mut p.room.wrapped { x = delta.map(x, .After) }
+    for x in mut p.facts.flipped { x = delta.map(x, .After) }
+    p.tables.forget()
+    p.numbers = Numbers.new()
+    let all = far
+    if !changes.labels.is_empty() {
+        read_links(mut p.facts, tree, now)
+        all = true
+    }
+    if far {
+        // Rare in what people write, and still quick: one walk over the tree.
+        let s = survey(tree, now, 0, p.len, m)
+        let Survey { refs, notes, marks, .. } = s
+        p.facts.refs = refs
+        p.facts.notes = notes
+        p.facts.marks = marks
+        p.facts.regions = regions_of(p.facts.marks, p.len, p.facts.flipped)
+        order_notes(mut p.facts)
+        add_notes(mut p.index, mut p.moved, p.facts, p.len, tree, now, m)
+    }
+    if all { p.forget_all() } else { p.check_neighbors(tree, now) }
+    if p.index.count == 0 { return }
+    p.go(tree, now, if noted { p.len } else { delta.map(place, .After) }, down)
+}
+
+priv fn has_far(f: Facts) -> bool { !f.refs.is_empty() || !f.notes.is_empty() || !f.marks.is_empty() }
+
+/// Reads the blocks of one changed part again. Says whether it has something that reaches far.
+fn Page.replace_part(mut p: Page, tree: markdown.Tree, now: text.Content, part: markdown.Part, m: Measures) -> bool needs { Shaper } {
+    // One block more on each side, as empty containers between blocks aren't counted.
+    let a = if part.block == 0 { 0 } else { p.index.counted(part.block - 1) }
+    let b = std.num.min(p.index.counted(part.block + part.old_blocks + 1), p.index.count)
+    if part.block + part.old_blocks == 0 && b < p.index.count && p.index.count > 0 { b = std.num.min(p.index.counted(1), p.index.count) }
+    let from = if a < p.index.count { p.index.at(a).from } else { p.index.bytes }
+    let end = if b < p.index.count { p.index.at(b).from } else { p.index.bytes }
+    let old = part.old.to - part.old.from
+    let new = part.now.to - part.now.from
+    let to = end + new - old
+    let s = survey(tree, now, from, to, m)
+    let list = entries_of(s.starts, from, to)
+    let count = list.len()
+    p.index.replace(a, b, list)
+    // Laid out blocks in the stretch are gone, those behind it only move.
+    let kept: Vec<Block> = []
+    let blocks = std.mem.take(mut p.blocks)
+    for x in move blocks {
+        if x.i < a { kept.push(x) } else if x.i >= b {
+            let at = x.from + new - old
+            x.laid.moved(|q: u64| if q >= end { q + new - old } else { q })
+            x.i = x.i + count - (b - a)
+            x.from = at
+            x.place = x.place + new - old
+            kept.push(x)
+        } else { x.laid.drop() }
+    }
+    p.blocks = kept
+    p.first = if p.first < a { p.first } else if p.first >= b { p.first + count - (b - a) } else { a }
+    !s.refs.is_empty() || !s.notes.is_empty() || !s.marks.is_empty()
+}
+
+/// Drops the blocks whose neighbors are others now, or that got another number.
+fn Page.check_neighbors(mut p: Page, tree: markdown.Tree, now: text.Content) needs { Shaper } {
+    let old = std.mem.take(mut p.blocks)
+    for b in move old {
+        let same = b.i < p.index.count && signature(p.around(tree, now, p.index.at(b.i))) == b.knows
+        if same { p.blocks.push(b) } else { b.laid.drop() }
+    }
+}

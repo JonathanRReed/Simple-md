@@ -1,0 +1,191 @@
+/// Text as it is shown, with its looks, its links, what isn't text in it, and the way back to the source.
+namespace page
+
+pub const BOLD: u32 = 1
+pub const ITALIC: u32 = 2
+pub const CODE: u32 = 4
+pub const STRIKE: u32 = 8
+pub const SUP: u32 = 16
+pub const SUB: u32 = 32
+pub const KBD: u32 = 64
+pub const MARKED: u32 = 128
+pub const UNDER: u32 = 256
+pub const MUTED: u32 = 512
+
+/// The shown bytes up to `to` look alike.
+@derive(Copy, Eq)
+pub struct Look {
+    pub to: u32
+    pub bits: u32
+    /// 0xRRGGBB, or 0 for the color of the text.
+    pub ink: u32 = 0
+    /// Which link, plus one.
+    pub link: u32 = 0
+}
+
+/// Shown bytes from `at` on come from `len` source bytes at `from`.
+@derive(Copy, Eq)
+pub struct Stretch {
+    pub at: u32
+    pub from: u64
+    pub len: u32
+    /// Byte for byte. Otherwise the stretch belongs together: an entity, or a formula.
+    pub same: bool
+}
+
+pub struct Link {
+    pub url: str
+    pub title: str
+    pub at: u32
+    pub to: u32
+    /// The footnote it leads to, or 0.
+    pub note: u64 = 0
+}
+
+pub enum Thing {
+    Picture { address: str, night: str, alt: str, width: f32, height: f32, part: f32 }
+    Formula { source: str, display: bool }
+    Check { done: bool }
+}
+
+/// Something in a line that isn't text. In the text a U+FFFC stands for it.
+pub struct Item {
+    pub at: u32
+    pub thing: Thing
+}
+
+/// A cell of a table, or a part of the text.
+@derive(Copy, Eq)
+pub struct Cell {
+    pub from: u32
+    pub to: u32
+    pub align: u8
+    pub head: bool
+    pub span: u32 = 1
+}
+
+pub enum Part {
+    Text
+    Heading { level: u32 }
+    Code { language: str, first: bool, last: bool }
+    Table { columns: u32, cells: Vec<Cell>, first: bool, last: bool }
+    Rule
+    /// The `<summary>` of a `<details>`.
+    Summary { fold: u64, open: bool }
+    /// Frontmatter: a name and its value in turn.
+    Front { cells: Vec<Cell>, open: bool, first: bool, last: bool }
+    /// A block that brings its own drawing. Until then its source is shown.
+    Diagram { language: str }
+}
+
+/// A stretch of the text that is laid out in one way.
+pub struct Piece {
+    pub part: Part
+    pub from: u32
+    pub to: u32
+    pub align: u8 = 0
+    /// Levels of lists and quotes in raw HTML around it.
+    pub indent: u32 = 0
+    pub mark: str = ""
+}
+
+pub struct Shown {
+    pub text: std.bytes.Bytes
+    pub looks: Vec<Look>
+    pub map: Vec<Stretch>
+    pub links: Vec<Link>
+    pub items: Vec<Item>
+    pub pieces: Vec<Piece>
+}
+
+pub const OBJECT: str = "\u{FFFC}"
+
+pub fn Shown.new() -> Shown { Shown { text: std.bytes.Bytes.new(), looks: [], map: [], links: [], items: [], pieces: [] } }
+
+pub fn Shown.here(s: Shown) -> u32 { s.text.len().to_u32() }
+
+/// Adds text with its look. `len` is how many source bytes at `from` it stands for.
+pub fn Shown.add(mut s: Shown, d: [u8], from: u64, len: u64, look: Look) {
+    if d.is_empty() { return }
+    let at = s.here()
+    let same = len == d.len()
+    let n = s.map.len()
+    if !(n > 0 && same && s.map[n - 1].same && s.map[n - 1].from + s.map[n - 1].len.to_u64() == from && s.map[n - 1].at + s.map[n - 1].len == at) { s.map.push(Stretch { at, from, len: len.to_u32(), same }) } else { s.map[n - 1].len += len.to_u32() }
+    s.text.push_bytes(d)
+    s.dress(look)
+}
+
+/// Gives what was added last its look.
+pub fn Shown.dress(mut s: Shown, look: Look) {
+    let to = s.here()
+    let n = s.looks.len()
+    if n > 0 && s.looks[n - 1].bits == look.bits && s.looks[n - 1].ink == look.ink && s.looks[n - 1].link == look.link { s.looks[n - 1].to = to } else { s.looks.push(Look { to, ..look }) }
+}
+
+/// The source of a shown byte. With `end` it is the end of what is before the place.
+pub fn Shown.source_of(s: Shown, at: u32, end: bool) -> u64 {
+    if s.map.is_empty() { return 0 }
+    let lo: u64 = 0
+    let hi = s.map.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if s.map[mid].at < at || (!end && s.map[mid].at == at) { lo = mid } else { hi = mid }
+    }
+    let m = s.map[lo]
+    let size = if lo + 1 < s.map.len() { s.map[lo + 1].at } else { s.here() } - m.at
+    let k = at.saturating_sub(m.at)
+    if m.same { m.from + std.num.min(k, m.len).to_u64() } else if k == 0 || (k < size && !end) { m.from } else { m.from + m.len.to_u64() }
+}
+
+/// The shown place of a source byte: the first one that isn't before it.
+pub fn Shown.place_of(s: Shown, source: u64) -> u32 {
+    let best = s.here()
+    for i in 0..s.map.len() {
+        let m = s.map[i]
+        let size = if i + 1 < s.map.len() { s.map[i + 1].at } else { s.here() } - m.at
+        if source < m.from { if m.at < best { best = m.at } } else if source < m.from + m.len.to_u64() { return if m.same { m.at + (source - m.from).to_u32() } else if source == m.from { m.at } else { m.at + size } }
+    }
+    best
+}
+
+/// Where a selection that ends at a source byte ends: before the space that only stands between cells.
+pub fn Shown.end_of(s: Shown, source: u64) -> u32 {
+    let at = s.place_of(source)
+    let i = s.map.len()
+    while i > 0 && s.map[i - 1].at >= at { i -= 1 }
+    if i == 0 { return at }
+    let m = s.map[i - 1]
+    if m.same { return std.num.min(at, m.at + m.len) }
+    let d = s.text.view_of()
+    while at > m.at + 1 && d[at.to_u64() - 1] == '\t' { at -= 1 }
+    at
+}
+
+/// The look at a shown byte.
+pub fn Shown.look_at(s: Shown, at: u32) -> Look {
+    let lo: u64 = 0
+    let hi = s.looks.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if s.looks[mid].to <= at { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < s.looks.len() { s.looks[lo] } else { Look { to: s.here(), bits: 0 } }
+}
+
+/// Shown text as plain text: a formula as its source, a picture as nothing.
+pub fn Shown.plain(s: Shown, from: u32, to: u32) -> str {
+    let out = std.bytes.Bytes.new()
+    let at = from
+    for i in s.items {
+        if i.at < from || i.at >= to { continue }
+        out.push_bytes(s.text.view_of()[at.to_u64()..i.at.to_u64()])
+        if i.thing is .Formula { source, display } {
+            out.push_str(if display { "$$" } else { "$" })
+            out.push_str(source)
+            out.push_str(if display { "$$" } else { "$" })
+        }
+        at = i.at + 3
+    }
+    if at < to { out.push_bytes(s.text.view_of()[at.to_u64()..to.to_u64()]) }
+    std.text.from_utf8_lossy(out.view_of())
+}
