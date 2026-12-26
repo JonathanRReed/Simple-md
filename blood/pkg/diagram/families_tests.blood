@@ -114,3 +114,11 @@ test "diagram.mind map uses authored silhouettes" {
     assert(d.error.is_empty() && d.scene.nodes[0].shape==.Circle)
     assert(d.scene.nodes[2].shape==.Hexagon && d.scene.tris.len()>=40)
 }
+
+test "diagram.emphasis leaves code literal" {
+    let d = example("---\nconfig:\n  markdownAlwaysOn: true\n---\nstateDiagram-v2\nA : **Open** and `x_1`\nA --> B : *close*")
+    assert(d.error.is_empty() && d.scene.nodes[0].lines[0]=="Open and `x_1`")
+    assert(d.scene.edges[0].label_lines[0]=="close")
+    let flow = example("graph TD\nA[\"<strong>Read</strong>\"] --> B")
+    assert(flow.scene.labels[0].text=="Read" && flow.scene.labels[0].font.weight==700)
+}
