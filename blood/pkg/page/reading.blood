@@ -17,9 +17,10 @@ pub struct Reading {
 pub fn read_document(tree: markdown.Tree, now: text.Content, m: Measures) -> Reading {
     let len = std.num.min(now.len(), tree.len)
     let s = survey(tree, now, 0, len, m)
-    let index = Index.of(entries_of(s.starts, 0, len))
     let facts = Facts.new()
     if tree.options.mdx { facts.components = components(tree,now) }
+    s.divide(facts.components,len)
+    let index = Index.of(entries_of(s.starts, 0, len))
     let Survey { refs, notes, marks, .. } = s
     facts.refs = refs
     facts.notes = notes

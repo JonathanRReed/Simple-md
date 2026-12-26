@@ -18,12 +18,22 @@ pub fn Page.edited_in_source(mut p: Page, tree: markdown.Tree, now: text.Content
 }
 
 priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta: text.Delta, changes: markdown.Changes, visible: bool) needs { Shaper } {
-    if tree.options.mdx {
-        p.facts.components = if visible && tree.len<=131072 { components(tree,now) } else { Components {} }
-        p.facts.components.expand = true
-    }
     let (place, down) = if visible { p.reading() } else { (0u64, 0.0f32) }
     if p.room.order is .Some(_) { p.restore_table(); p.room.order = .None; p.forget_all() }
+    // A closing tag can change the grouping of earlier paragraphs.
+    if tree.options.mdx {
+        let reading = read_document(tree,now,p.theme.measures(p.room.width))
+        p.forget_all()
+        p.index = reading.index
+        p.facts = reading.facts
+        p.moved = reading.moved
+        p.len = now.len()
+        p.facts.components.expand = true
+        p.tables.forget()
+        p.numbers = Numbers.new()
+        if visible && p.index.count>0 { p.go(tree,now,delta.map(place,.After),down) }
+        return
+    }
     let noted = place >= p.len && !p.moved.is_empty()
     let body = p.index.count - p.moved.len()
     let had = has_far(p.facts)

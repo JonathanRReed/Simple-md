@@ -171,3 +171,44 @@ test "MDX adjacent cards share wide rows and wrap on narrow pages" {
         }
     }
 }
+
+test "MDX twenty component trees in six source forms keep panel, disclosure and frame structure" {
+    for kind in ["Tip","Warning","Accordion","Details","Callout"] {
+        for child in ["Tabs","CodeGroup","Steps","CardGroup"] {
+            let item = if child=="Steps" { "Step" } else if child=="CardGroup" { "Card" } else { "Tab" }
+            for gap in ["","\n  ","\n\n","\n\t","\r\n  ","\n    "] {
+                let prefix = if gap=="\n    " { "- " } else { "" }
+                let source = "$prefix<$kind title='More'>$gap<$child>$gap<$item title='One'>A</$item>$gap<$item title='Two'>B</$item>$gap</$child>$gap</$kind>"
+                let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+                defer doc.close()
+                let tree = markdown.parse(source,markdown.Options.for_path("a.mdx"))
+                defer tree.close()
+                let read = read_document(tree,doc.text(),Measures { size:18.0,line:30.0,code_line:24.0,width:700.0 })
+                let c: view Components = read.facts.components
+                assert c.problem=="" && c.frames.len()==4
+                assert c.frames[2].parent==2 && c.frames[3].parent==2
+                assert c.frames[0].fold==(kind=="Accordion" || kind=="Details")
+                assert c.frames[0].framed
+                if item=="Tab" {
+                    assert c.rows[0].panels.len()==2 && c.rows[0].panels[1].label=="Two"
+                    assert read.index.holding(c.frames[3].start).from==c.frames[3].start
+                }
+                if item=="Card" {
+                    assert read.index.holding(c.frames[2].start).from==read.index.holding(c.frames[3].start).from
+                }
+            }
+        }
+    }
+}
+
+test "MDX bare fences form panels by filename or language" {
+    let source = "<CodeGroup>\n```js [main.js]\nfirst\n```\n```swift\nsecond\n```\n</CodeGroup>"
+    let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree = markdown.parse(source,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let c = components(tree,doc.text())
+    assert c.rows.len()==1 && c.rows[0].panels.len()==2
+    assert c.rows[0].panels[0].label=="main.js" && c.rows[0].panels[1].label=="swift"
+    assert c.hidden_by(c.rows[0].panels[1].at,[]) is .Some(_)
+}
