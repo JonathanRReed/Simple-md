@@ -230,7 +230,7 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
         let side = if t.looped { !h } else { h }
         let sign: f32 = if t.looped || along(b.rects[u].center(),h)<=along(b.rects[v].center(),h) { 1.0 } else { -1.0 }
         let back = if t.looped { sign } else { -sign }
-        let port = 6.0+8.0*loops[u].to_f32()
+        let port = if t.compact { 5.0+6.0*loops[u].to_f32() } else { 6.0+8.0*loops[u].to_f32() }
         if t.looped { loops[u]+=1 }
         let a = if t.looped { -port } else { offsets[2*i] }
         let z = if t.looped { port } else { offsets[2*i+1] }
@@ -249,7 +249,25 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
             let last = cap(mut d,e.head_to,end,side,back,st.line,relation_space(after(op,"--"),er))
             path.push(point(side,along(start,side)+sign*20.0,along(start,!side)))
             let current = first
-            if t.looped && t.points.len()>=2 {
+            if t.compact {
+                let p = t.points[0]
+                let q = t.points[1]
+                let radius = (q.y-p.y)/2.0
+                let curve = stroke
+                curve.kind = .QuadBezier
+                curve.p0 = mermaid.Pt.new(p.x-radius,p.y)
+                bend(mut d.scene,true,first.x,first.y,curve.p0.x,p.y,group,stroke)
+                curve.ctrl = p
+                curve.p1 = middle(p,q)
+                d.scene.strokes.push(curve)
+                curve.p0 = curve.p1
+                curve.ctrl = q
+                curve.p1 = mermaid.Pt.new(q.x-radius,q.y)
+                d.scene.strokes.push(curve)
+                bend(mut d.scene,true,curve.p1.x,q.y,last.x,last.y,group,stroke)
+                path.push(p)
+                path.push(q)
+            } else if t.looped && t.points.len()>=2 {
                 let p = t.points[0]
                 let q = t.points[1]
                 let from = along(p,h)

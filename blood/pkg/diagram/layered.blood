@@ -4,6 +4,7 @@ namespace diagram
 // of travel. Real vertices occupy even ranks. Odd ranks reserve edge text.
 struct Vertex {
     across: f32
+    apron: f32 = 0.0
     along: f32
     rank: u64 = 0
     x: f32 = 0.0
@@ -28,6 +29,7 @@ struct Track {
     horizontal: bool = false
     reverse: bool = false
     looped: bool = false
+    compact: bool = false
     container: u64 = 0
 }
 
@@ -214,7 +216,7 @@ fn compact(mut nodes: Vec<Vertex>,layer: Vec<u64>,down: bool,gap: f32) {
         let w = nodes[id].across
         if i>0 {
             let prev = nodes[layer[i-1]].across
-            x+=(w+prev)/2.0+if w==0.0 || prev==0.0 { 18.0 } else { gap }
+            x+=nodes[layer[i-1]].apron+(w+prev)/2.0+if w==0.0 || prev==0.0 { 18.0 } else { gap }
         }
         offsets.push(x)
         let weight: f32 = if nodes[id].up.len()==1 && nodes[id].down.len()==1 { 4.0 } else { 1.0 }
@@ -257,7 +259,7 @@ fn arrange(mut p: Plane,gap: f32,rank_gap: f32) -> mermaid.Pt {
         let size: f32 = 0.0
         let width: f32 = 0.0
         for i in layer {
-            width+=p.nodes[i].across+gap
+            width+=p.nodes[i].across+p.nodes[i].apron+gap
             size = std.num.max(size,p.nodes[i].along)
         }
         let cursor = (gap-width)/2.0
@@ -265,7 +267,7 @@ fn arrange(mut p: Plane,gap: f32,rank_gap: f32) -> mermaid.Pt {
             let w = p.nodes[i].across
             p.nodes[i].x = cursor+w/2.0
             p.nodes[i].y = along_size+size/2.0
-            cursor+=w+gap
+            cursor+=w+p.nodes[i].apron+gap
         }
         along_size+=size+rank_gap
     }
@@ -292,7 +294,7 @@ fn arrange(mut p: Plane,gap: f32,rank_gap: f32) -> mermaid.Pt {
     for v in p.nodes { left = std.num.min(left,v.x-v.across/2.0) }
     for v in mut p.nodes {
         v.x-=left
-        across = std.num.max(across,v.x+v.across/2.0)
+        across = std.num.max(across,v.x+v.across/2.0+v.apron)
         if p.flipped { v.y = along_size-v.y }
     }
     point(p.horizontal,along_size,across)

@@ -83,3 +83,16 @@ test "diagram.refuse when separate arrow tips cannot fit" {
     let d = example(src)
     assert(!d.error.is_empty() && d.scene.strokes.is_empty() && d.labels.is_empty())
 }
+
+test "diagram.loops leave the main line straight and captions outside the return" {
+    let d = example("stateDiagram-v2\n[*] --> Idle\nIdle --> Idle: poll\nIdle --> Idle: tick\nIdle --> Busy\nBusy --> [*]")
+    assert(d.error.is_empty())
+    let idle = d.scene.nodes[1].rect
+    for node in d.scene.nodes { assert(std.f32.abs(node.rect.center().x-idle.center().x)<0.01) }
+    let inner = d.scene.edges[1]
+    let outer = d.scene.edges[2]
+    let a = inner.label_rect ?? mermaid.Rect {}
+    let b = outer.label_rect ?? mermaid.Rect {}
+    assert(a.x==b.x && a.bottom()<=b.y+0.01)
+    assert(inner.waypoints[2].x<outer.waypoints[2].x && outer.waypoints[2].x<a.x)
+}
