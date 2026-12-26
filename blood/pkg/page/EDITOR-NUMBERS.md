@@ -88,3 +88,38 @@ I found that an earlier watcher change suppressed editor file notifications.
 I restored the editor's notification timing and kept the reader's throttle
 separate. I did not establish the cause of that timeout. Two full interruption
 runs then passed. No test deadline or recovery assertion changed.
+
+## Reader commands and Source folding
+
+I ran the unchanged safety proofs on b3626be on the M4 Pro. The first
+mac-slot job used 4 GB and 280 seconds, starting at load 6.14, 6.20,
+6.71. The window, editor, actions, picker, writer and open policy proofs
+each ran once through tools/when-free. The writer made 4,906 changes
+in its burst at load 6.57, 6.28, 6.74. The reader showed the last 2,508
+bytes at the bottom. The real file proof passed all 120 copies with no
+extra files. It checked bytes, permissions and tags.
+
+The second job used 5 GB and 375 seconds. Each test ran once in order.
+The mixed run started at load 7.68, 6.61, 6.83 and took 101.05 seconds.
+Seeds 17, 51, 227 and 1229 each verified 50,000 operations. The kill
+proof started at load 9.09, 7.48, 7.14 and passed 1,000 interruptions
+with 18,349 acknowledgements in 173.31 seconds. No safety proof failed
+or timed out in this worktree. These tests use disposable files.
+
+```sh
+for proof in window editor actions picker
+do
+  tools/when-free "app/proof/$proof" "$bin" "$PWD/build/$proof" || exit 1
+done
+tools/when-free python3 -B app/proof/writer.py "$bin"
+tools/when-free python3 -B app/proof/open_policy.py
+python3 -B app/proof/real.py "$bin" "$project"
+python3 -B app/proof/editor_measure.py mixed 50000
+python3 -B app/proof/editor_measure.py kills 1000
+```
+
+The new controls proof initially looked for a checkbox label in a dump
+that prints the numeric value first. It now checks both numeric states
+and the page's pressed state. The unchecked and checked buttons appeared
+together. The separate navigation proof used a supplied result for the
+line prompt and a private pasteboard.

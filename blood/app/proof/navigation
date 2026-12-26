@@ -1,0 +1,36 @@
+#!/bin/sh
+# Reader history and the editor's private Markdown clipboard.
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
+cp app/proof/first.md app/proof/second.md "$tmp"
+printf '# Header\n\n**third**' >"$tmp/source.md"
+cat >"$tmp/steps" <<STEPS
+open $tmp/first.md
+at filelink
+click
+at middleword
+menu 30
+at filelink
+menu 31
+at middleword
+open $tmp/source.md
+menu 51
+menu 11
+table-board # Header;;**third**
+panel 3
+key 103 8
+stroke 7 x
+cmd a
+menu 11
+table-board # Header;;x**third**
+cmd z
+cmd s
+cmd q
+quit?
+STEPS
+perl -e 'alarm 10; exec @ARGV' "$1" --window-drive "$tmp/steps"
+printf '# Header\n\n**third**' >"$tmp/expected"
+cmp "$tmp/source.md" "$tmp/expected"
+echo "Back, Forward, Control-G and private Copy as Markdown passed"

@@ -27,7 +27,7 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | READ-22 | partly | Copy Table as TSV uses the first visible Markdown table. tables checks the private board after sorting. A page test checks 250 rows across slices. No raw HTML table action. |
 | FIND-01 | works | The drive finds 59 matches for needle. |
 | FIND-02 | works | The case test in select_tests and the Exact button in Pane.pressed cover both modes. |
-| FIND-03 | works | patterns toggles regular expressions through the palette, tests Unicode offsets and rejects an invalid pattern. The reader searches shown text one block at a time, skips empty matches and limits long searches. |
+| FIND-03 | works | patterns toggles regular expressions through the palette, tests a query after Unicode text and rejects an invalid pattern. The reader searches shown text one block at a time, skips empty matches and limits long searches. |
 | FIND-10 | works | patterns closes Find, sends Command+G and checks the next result, then repeats backward. |
 | NAV-01 | works | controls clicks the footer icon and verifies the outline row. The window proof covers the shortcut. |
 | NAV-06 | partly | The window test filters and clicks Section 42. Enter selects the first result. Space types in the filter. |
@@ -35,7 +35,7 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | READ-41 | partly | The reader counts prose between frames. The page test covers links, Unicode, metadata, code and task markers. Raw HTML and MDX differ. See pictures/reader/changes-light.png. |
 | NAV-09 | works | The drive opens second.md at its middle anchor. |
 | NAV-15 | works | The drive returns to first.md. |
-| NAV-16 | partly | Pane.travel handles Forward. The drive only tested Back. |
+| NAV-16 | works | navigation follows a local link, goes Back and then Forward, and locates the target word again. |
 | NAV-52 | partly | Copy Section takes the section at the reading position. The page test checks CRLF and subheadings. The picker proof checks the copied text. Native clipboard failure has a separate message. No outline row action. |
 | TAB-48 | works | Window Cmd-T added a native tab. |
 | TAB-41 | partly | Window performClose worked. The shell owns Cmd-W. |

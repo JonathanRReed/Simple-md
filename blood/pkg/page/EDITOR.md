@@ -11,7 +11,7 @@ Normal launches open documents in Read. Users can edit files they opened directl
 | READ-61 | works | The window entered Side by Side through menu 84, edited and undid. The render shows Source left and Read right. |
 | READ-62 | works | The window entered Source, typed, checked accessible text and saved. |
 | SIDE-01 | works | The window scrolled Source and compared the top block in both panes. |
-| SRC-08 | partly | A session test checks line three. The Control-G prompt still needs a keyboard trial. |
+| SRC-08 | works | navigation sends Control-G with a supplied line number, types on line three and checks the resulting Markdown. The actual prompt needs a person. |
 | SRC-09 | works | Source folds the heading at the caret through its children. The page test checks setext, CRLF, a peer and revealing a hidden caret. fold uses the palette, unfolds, edits, undoes and compares saved bytes. Editing clears folds. |
 | SRC-24 | works | The page followed a wrapped caret. The window test changed both settings and checked the config file. |
 | SRC-04 | works | Session tests cover continuing and ending numbered lists, tasks and quotes, including CRLF. |
@@ -30,7 +30,7 @@ Normal launches open documents in Read. Users can edit files they opened directl
 | CLIP-01 | partly | The session checks link bytes. Native paste routes a plain web address over a selection. No general clipboard test. |
 | CLIP-03 | partly | A rectangular HTML table wins over TSV. Empty cells and pipes survived. Mixed content needs work. |
 | CLIP-15 | works | A supplied panel result imported an outside PNG beside the note. Its bytes matched. The next key went inside the description. |
-| CLIP-23 | partly | The reader drive copied markers. The editor has a whole document fallback. No editor clipboard comparison yet. |
+| CLIP-23 | works | navigation checks the private clipboard for Copy as Markdown with an empty selection and again after Select All. The reader drive checks a partial selection. |
 | FIND-15 | works | The window opened the native editor bar, rejected an invalid pattern and previewed two matches. |
 | FIND-17 | works | Replaced two regex matches around a CJK character and undid them together. A separate test checks dense replacements and mixed endings. |
 | SPELL-01 | partly | Source asks NSSpellChecker about visible prose. The exclusion test covers code, URLs and tags. Live underlines and dictionary checks remain open. |

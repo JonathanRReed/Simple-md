@@ -157,3 +157,45 @@ search fills. It checks control ink at 3 to 1. It excludes decorative
 rules, OS controls, diagrams, user pictures and composited screen pixels.
 The old reader appears on the left of each pair. I checked both appearances
 and added GitHub heading rules, table borders and alternating row fills.
+
+## Reader with exports and split panes
+
+I ran the release measurement on the M4 Pro after 287c83e, before Source
+folding. The command was
+`~/.local/bin/mac-slot run --project Simple-md-Blood --gb 4 --limit 285 -- tools/when-free app/proof/start`.
+Load started at 7.14, 6.76, 7.13. Each column is a new process. As above,
+the sample is spikes/page/sample.md. The 5 MB generated file repeats
+headings and paragraphs. These are inactive window GPU fence times.
+
+| Measurement | 1 | 2 | 3 |
+|---|---:|---:|---:|
+| First readable sample frame, ms | 343.87 | 125.04 | 133.26 |
+| 5 MB at rest, MiB | 68.74 | 69.20 | 68.52 |
+| 5 MB scrolling, MiB | 266.99 | 267.45 | 266.75 |
+| Graphics while scrolling, MiB | 203.89 | 203.89 | 203.89 |
+| Scroll p95, ms | 7.59 | 4.78 | 4.61 |
+| Late out of 120 requests | 0 | 0 | 0 |
+
+The median missed 120 ms, 60 MiB at rest and 120 MiB scrolling.
+AppKit and window setup alone took about 251 ms of the slowest start.
+No foreground presentation timestamps were available.
+
+I tried two temporary changes in the isolated build from app/proof/measure.py
+under tools/when-free with 4 GB and 195 seconds in mac-slot. Each ran three
+times on the same files. With four Metal command buffers at load 5.96,
+6.68, 7.04 the graphics reading stayed at 203.89 MiB. Keeping small
+instance buffers and skipping unchanged layer sizes at load 5.84, 6.58,
+6.99 raised it to 204.23 MiB. The Metal device reported 27,967,488 live
+allocation bytes every 25 frames of the first scroll. This does not explain
+all the memory charged to graphics. Neither experiment changed the app.
+
+## Final PDF readback
+
+I repeated the two paper.py commands above at b3626be in one mac-slot
+job with 4 GB and 265 seconds. The 5 MB export took 3.65 seconds at
+load 7.16, 8.09, 7.53. Peak child RSS was 83,214,336 bytes. The output
+was 16,430,412 bytes. The large file passed text readback. The corpus
+pass at load 8.10, 8.27, 7.60 passed all 120 tagged text and bounds
+checks. Ordinary extraction again matched 115. The same five differences
+listed above failed the final assertion. I saw no PDF object warnings on
+this run.

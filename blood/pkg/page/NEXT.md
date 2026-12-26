@@ -20,14 +20,14 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 - Checked by `proof/run`: open, resize, scroll by wheel, double click, drag, Copy, Copy as Markdown, hover address, a web link (recorded, not opened), an `#anchor`, a relative file with an anchor, Back, find with count and next.
 - Checked by the page tests: layout after random edits equals a fresh one, copied text for random ranges, copy as Markdown, finding, places under a point.
 - The queue ran 22,000 edits in four seeds and random scrolling. After adding chart and footnote checks, 15 passed, including one cached result.
-- `tools/light app/proof/window BINARY FOLDER` opens inactive windows behind other windows. It checks Cmd-O with a supplied result, Open Recent, the drop handler with a private pasteboard, the Finder delegate, Cmd-N and Cmd-T, right-click Copy and Copy Link, Cmd-C, Cmd-F, Quit with and without windows, the empty view and four file errors. It changes the app appearance and frame, compares the frame across runs and replaces a file above the reading place. The PNGs come from the window's Metal renderer.
+- `tools/light tools/when-free app/proof/window BINARY FOLDER` opens inactive windows behind other windows. It checks Cmd-O with a supplied result, Open Recent, the drop handler with a private pasteboard, the Finder delegate, Cmd-N and Cmd-T, right-click Copy and Copy Link, Cmd-C, Cmd-F, Quit with and without windows, the empty view and four file errors. It changes the app appearance and frame, compares the frame across runs and replaces a file above the reading place. The PNGs come from the window's Metal renderer.
 - `tools/light app/proof/large BINARY` verifies that the full file replaces a preview, restores a saved position and rejects a later zero byte.
 - Check by hand on copies. Press Cmd-O and pick two files. Both should open in tabs.
 - Use Finder's Open With and drag another file over the page. Each should open once.
 - Right-click a link in a background window. Its menu should offer Copy Link for that window.
 - Drag a window edge and move between tabs. The text should reflow under the title bar without flashing.
 - Switch macOS appearance with Match System selected. Every window should follow.
-- Core Reader coverage is in READER.md. All 54 IDs match FEATURES.md in order. There are 12 working, 18 partial and 24 missing.
+- Core Reader coverage is in READER.md. The table tracks all 54 IDs in FEATURES.md.
 - Run `~/.local/bin/mac-slot run --project Simple-md-Blood --gb 3 --limit 200 -- python3 app/proof/compare.py BINARY`. I reviewed 12 pairs in both themes. Six examples in pictures have the old app left and Blood right. I added space around display math and return links to repeated footnotes, then checked both again. The old app still aligns equation numbers better and gives syntax tokens more distinct colors.
 - Run the same queue command with `app/proof/hostile.py`. At load 3.76, 2.80, 3.17 each generated file ran once. The seven processes took 0.13 to 0.29 seconds each, peak RSS 69,681,152 bytes. No process crashed and the loopback listener received no connection. HTML copy excluded script text and the javascript link reported rejection. This tests these inputs, not every execution or network path.
 
@@ -36,7 +36,7 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 1. Do the five manual checks above.
 2. See NUMBERS.md for the queue runs. Cold start, large document memory and literal zero idle CPU remain open. Check foreground presentation on a separate test machine.
 3. Try VoiceOver speech by hand. The process reads its own AppKit tree in `app/proof/window`, including levels, links, list rows, cells and image alt text.
-4. Smaller items include Look Up (`Mac.look_up` exists, no menu item), finding by pattern, sorting tables and copying them as TSV, an app icon, READMEs for `page`, `mactext` and `app`.
+4. Smaller items include Look Up (`Mac.look_up` exists, no menu item), sorting tables that span layout blocks, an app icon, READMEs for `page`, `mactext` and `app`.
 
 ## Known faults
 
@@ -88,11 +88,11 @@ Use the Mac queue for the following commands. See EDITOR-NUMBERS.md for reproduc
 (cd pkg/session && ./alone test --engine native --release -k "session." -k "page.Source" -k "page.Live" -k "page.double click" -k "page.after random edits" -k "store.relocation" -k "store.image import" -k "store.recovery replays" -k "store.a BOM" -k "text.file BOM" -k "markdown.local open")
 app/proof/run "$binary" "$PWD/build/tmp"
 app/proof/large "$binary"
-app/proof/window "$binary" "$PWD/build/tmp"
-app/proof/editor "$binary"
-app/proof/actions "$binary"
+tools/when-free app/proof/window "$binary" "$PWD/build/tmp"
+tools/when-free app/proof/editor "$binary"
+tools/when-free app/proof/actions "$binary"
 python3 -B app/proof/many.py "$binary"
-python3 -B app/proof/open_policy.py
+tools/when-free python3 -B app/proof/open_policy.py
 ```
 
 The normal policy proof substitutes an inactive window and scripted input in an isolated build. It keeps the regular file opening and authorization checks and uses no folder override. The window proofs use a private board, supplied panel results and real NSEvents. They compare the accessible value and files. No signing, installation, screen capture, disk images or permission requests.
@@ -106,7 +106,7 @@ The final run on b6df28f passed 38 selected tests, all three reader proofs, the 
 - Opening the editor rereads the file and makes a synchronous checkpoint. Close can reread the log and file. A crash during log replacement can leave two copies. Very large marked input still builds a provisional document. The image import uses a sibling file and can pause on slow storage.
 - A user should try long typing sessions, right-to-left selection, Japanese reconversion, dictation, accents, drag behavior, real save panels, the conflict sheet, system spelling, narrow splits and VoiceOver. Source exposes visible rows. Live Preview publishes only the active caret bounds and uses Source during composition.
 - The measured work before and during submission met the typing target after subtracting only the explicit offscreen GPU wait. Four finished frame cases still exceeded 2 ms. The 20-window graphics footprint is high. Next profile Metal target retention and glyph drawing. Replace All timing excludes the preview scan and display.
-- The reader still searches literally. Editor regex replacement is literal text, skips zero-length matches, and declines overlong searches. See EDITOR.md for the other partial cases. Folding, Vim and link checking remain outside this task.
+- Reader patterns operate within one displayed block. Editor regex replacement uses literal text, skips zero-length matches and declines overlong searches. Source supports folding one heading at a time. See EDITOR.md for partial cases.
 
 ## Shared renderer and reader commands
 
@@ -125,8 +125,7 @@ from the interruption tests.
   Try the same in a file with setext headings and line endings from Windows.
 * Open a saved file in Read and choose Lock for Review. Follow Tail should
   stay at the end during outside appends. Try scrolling away and Cmd-Shift-M.
-  Check an atomic replacement and a deletion. The highlight covers the span
-  between the first and last changed lines.
+  Check an atomic replacement and a deletion. Use Cmd-Option-Down and Cmd-Option-Up to visit changes. A short red line marks a deletion.
 * Cover a window, edit its file in another app, then uncover it. Repeat with
   an image and a second display at a different scale. The inactive window
   proof treats only its selected window as visible. It cannot detect a flash
@@ -137,8 +136,9 @@ from the interruption tests.
 
 The safety scripts are unchanged. The reader drive expects a different final
 anchor offset because the word count now has a separate 32-point footer.
-The app has 642 lines in native/app.m and 35 in native/picker.inc. The Mac
-shell and Metal files grew by 83 and 82 lines respectively.
+The app has 658 lines in native/app.m, 35 in native/picker.inc, 161 in
+native/find.inc and 256 in native/paper.inc. This branch added one net
+line to the Mac shell and left the Metal renderer unchanged.
 
 ## Finder preview
 
@@ -147,8 +147,7 @@ It builds the unsigned app with BloodPreview.appex and calls the provider
 in process. The 57 lines in app/native/preview/Preview.swift use Foundation
 Markdown to produce static RTF. Only text and fonts go into the result.
 The input stops at 512 KiB. No JavaScript, web view or network entitlement.
-The first test link failed because two Swift inputs had the same name
-on a case-insensitive volume. Renaming the fixture fixed it.
+The first test link failed when two Swift filenames differed only in case. Renaming the fixture fixed it.
 
 At installation, sign the extension with its sandbox entitlements before
 signing the enclosing application. Install the complete bundle. Let macOS
@@ -156,3 +155,36 @@ discover the embedded extension and enable the preview in System Settings
 if needed. A person should press Space on a Markdown copy and confirm which
 provider Finder used. I did not register the extension, reset Quick Look,
 sign or install the app.
+
+## Reader and editor checks added on December 26
+
+Use the release binary, private TMPDIR and mac-slot from the editor setup.
+Set `project="$HOME/.t3/projects/simple-md-blood"` and `bin="$binary"`.
+See NUMBERS.md for the PDF reader build and theme comparisons.
+Run each window proof through its own call to tools/when-free. The app
+uses prohibited policy through finishLaunching and accessory policy before
+window creation. A notification stops even a brief activation. Keep the
+launcher guard. These runs did not test a launch with T3 Code in front.
+
+```sh
+for proof in output typography viewer tables patterns controls review split fold navigation
+do
+  tools/when-free "app/proof/$proof" "$bin" || exit 1
+done
+python3 -B app/proof/html_export.py "$bin"
+```
+
+* The File menu exports to a new name only. Print uses the same pages.
+  Try a real save panel, Cmd-P and a PDF reader that supports tagged text.
+* The View menu chooses colors independently of light or dark appearance
+  and GitHub typography. The footer has Outline and reading size controls.
+* Open two files. Command and backslash show the previous tab on the right.
+  Command, Option and Right moves keyboard scrolling between the panes.
+  Check resize and links by hand. The right pane scrolls independently.
+  Editing and Outline return to one pane. Cmd-Shift-J hides the footer.
+* In Read, Return opens a loaded picture. Use the arrow keys and Escape.
+  In Side by Side, choose View Picture through the command palette.
+  Headless rendering accepts `--beside PATH`, `--viewer`, `--colors 0`
+  through `--colors 3`, `--reading-size N` and `--github-style`.
+* In Source, choose Fold or Unfold with the caret in a heading section.
+  A selection or edit expands folds. Try composition and VoiceOver by hand.
