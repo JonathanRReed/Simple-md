@@ -90,6 +90,19 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
     let ticks = ((hi-lo)/spacing).to_f32()
     let tick_width = seq_width(display_date(cal,lo),m,st.font_pt)+10.0
     let span = if ticks<=9.0 { std.num.max(820.0,ticks*tick_width) } else { 820.0 }
+    // A small increase in plot width can keep a short task name on its
+    // bar. Bound it so a tiny milestone cannot stretch the whole chart.
+    let limit = span*1.16
+    let pos: u64 = 0
+    for task in tasks {
+        if task.role!="task" { continue }
+        let length = visible[pos]-task.values[0]
+        pos+=1
+        if length<=0.0 || task.target.contains("milestone") || task.target.contains("vert,") { continue }
+        let width = seq_width(task.text,m,st.font_pt)+8.0
+        let needed = width.to_f64()*(hi-lo)/length
+        if needed<limit.to_f64() { span = std.num.max(span,needed.to_f32()+0.25) }
+    }
     let axis = Scale { lo,hi,origin:gutter,span }
     let bottom = 50.0+rows.to_f32()*40.0
     d.scene.width = gutter+span+80.0
@@ -115,6 +128,7 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
     rule(mut d,gutter,bottom,gutter+span,bottom,st.node_border,false)
     y = 50.0
     let task_index: u64 = 0
+    let marker_rows: Vec<f32> = []
     for task in tasks {
         if task.role=="task" {
             let x = project(axis,task.values[0])
@@ -122,7 +136,14 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
             task_index+=1
             if task.target.contains("vert,") {
                 rule(mut d,x,46.0,x,bottom+4.0,st.line,true)
-                caption(mut d,m,task.at,task.text,x,bottom+36.0,st.text,false)
+                let w = seq_width(task.text,m,st.font_pt)
+                let left = x-w/2.0
+                let row = for index in 0..marker_rows.len() {
+                    if left>=marker_rows[index]+8.0 { break index }
+                } else { marker_rows.len() }
+                if row==marker_rows.len() { marker_rows.push(x+w/2.0) }
+                else { marker_rows[row] = x+w/2.0 }
+                caption(mut d,m,task.at,task.text,x,bottom+36.0+row.to_f32()*(st.font_pt*1.35+6.0),st.text,false)
                 d.items.push(task.clone())
                 continue
             }

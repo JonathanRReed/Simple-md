@@ -218,3 +218,10 @@ test "diagram.loop and parallel" {
     let b = d.scene.edges[1].label_rect ?? mermaid.Rect {}
     assert(!a.overlaps(b,0.0) && d.scene.edges[2].self_loop)
 }
+
+test "diagram.gantt fit and coincident markers" {
+    let d = render("gantt\nReview :a, 2024-01-01, 44d\nChecking :b, 2024-01-01, 4d\nGate A :vert, gate1, 2024-01-05, 0d\nGate B :vert, gate2, 2024-01-05, 0d",mermaid.Style.light(),mermaid.HeadlessMeasure {})
+    assert(d.error.is_empty())
+    let n = d.scene.labels.len()
+    assert(d.scene.labels[n-2].y+d.scene.labels[n-2].h<=d.scene.labels[n-1].y)
+}
