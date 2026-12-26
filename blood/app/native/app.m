@@ -524,7 +524,7 @@ uint64_t sm_save_panel(const uint8_t *root, size_t n, uint8_t *out, size_t cap) 
         if (testBoard) { path = panelPath; panelPath = nil; }
         else {
             NSSavePanel *panel = NSSavePanel.savePanel;
-            panel.directoryURL = [NSURL fileURLWithPath:text_of(root,n) isDirectory:YES];
+            if (n) panel.directoryURL = [NSURL fileURLWithPath:text_of(root,n) isDirectory:YES];
             panel.nameFieldStringValue = @"Untitled.md";
             if ([panel runModal] == NSModalResponseOK) path = panel.URL.path;
         }
@@ -588,7 +588,7 @@ uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap
         if (testBoard) { path = panelPath; panelPath = nil; }
         else {
             NSOpenPanel *panel = NSOpenPanel.openPanel;
-            panel.directoryURL = [NSURL fileURLWithPath:base isDirectory:YES];
+            if (n) panel.directoryURL = [NSURL fileURLWithPath:base isDirectory:YES];
             if ([panel runModal] != NSModalResponseOK) return 0;
             path = panel.URL.path;
         }

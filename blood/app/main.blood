@@ -75,9 +75,16 @@ fn run(files: [str], steps: Option<str>, window: bool) -> u8 needs { ui.WindowHo
         let settings = read_settings()
         let d = new_desk(settings, !window && steps is .Some(_))
         d.office.testing = window
-        if guard.starts_with("/") && guard != "/" { d.office.guard = guard }
+        // Drives only edit disposable inputs. A normal launch authorizes
+        // documents opened by the user and explicit panel destinations.
+        if guard.starts_with("/") && guard != "/" {
+            d.office.guard = guard.clone()
+            d.office.logs = "$guard/.drafts"
+        } else if steps is .None && guard == "" {
+            d.office.logs = d.office.settings.journal_dir()
+        }
         for f in files { d.open_file(f, 0, jobs) }
-        if d.office.guard != "" { d.reopen_draft() }
+        if d.office.logs != "" { d.reopen_draft() }
         if d.panes.is_empty() { let _ = d.open_window(0) }
         let papers = Vec.new_linear<Paper>()
         let id = std.hot.box_new<Desk>(move d)

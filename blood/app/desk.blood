@@ -19,6 +19,7 @@ pub struct Office {
     pub copied: str
     pub quitting: bool
     guard: str = ""
+    logs: str = ""
 }
 
 priv const IDLE: u64 = 86_400_000
@@ -65,7 +66,7 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
     let p = new_pane(id, sh, w, h, d.theme())
     if !p.sh.is_open() { return 0 }
     let first = d.panes.is_empty() && d.office.menu.theme == 9 && !d.office.headless
-    if first { build_menus(d.office.guard != "") }
+    if first { build_menus(d.office.logs != "") }
     Mac.attach(p.host, beside)
     if known && beside == 0 && !d.office.headless {
         // The next window doesn't hide the one before.
@@ -96,6 +97,7 @@ pub fn Desk.pane_of(d: Desk, id: u64, host: u64) -> Option<u64> {
 pub fn Desk.open_file(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     for i in 0..d.panes.len() {
         if d.panes[i].path == path && d.panes[i].ready {
+            d.panes[i].editor.authorized = true
             Mac.front(d.panes[i].host)
             return
         }
@@ -106,6 +108,7 @@ pub fn Desk.open_file(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<
         let id = d.open_window(beside)
         k = d.pane_of(id, 0) ?? { return }
     }
+    d.panes[k].editor.authorized = true
     d.panes[k].read(d.office.settings, path, jobs)
 }
 
@@ -170,6 +173,13 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 if paper_of(papers, p.id) is .Some(i) {
                     p.show(papers[i], move r, kept, same)
                     p.part = part
+                    if o.logs != "" {
+                        p.editor.status = if part { "Read only while loading" }
+                            else if papers[i].content().file().damaged_at is .Some(_) { "Read only. This file is not UTF-8." }
+                            else if id.writable == 0 || id.links != 1 { "Read only. Check write access and links." }
+                            else if !p.editor.authorized { "Read only. Use Open to edit this file." }
+                            else { "" }
+                    }
                     p.identity = .Some(id)
                     if !part { p.goal = .None }
                     recent = !part
@@ -294,7 +304,7 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
             .Err(_) => break
         }
     }
-    let editing = if d.office.guard != "" {
+    let editing = if d.office.logs != "" {
         d.editors(mut papers, io, jobs)
     } else { IDLE }
     let next = std.num.min(editing, d.serve(mut papers, jobs))

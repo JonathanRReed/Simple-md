@@ -2,6 +2,7 @@ namespace app
 
 struct Editor {
     active: bool = false
+    authorized: bool = false
     draft: str = ""
     client: u64 = 0
     paused: u64 = 0
@@ -33,14 +34,15 @@ fn client_range(c: text.Content, sel: text.Selection) -> ui.MacRange {
     ui.MacRange { at: start, len: c.utf16_at(std.num.max(sel.anchor, sel.head)) - start }
 }
 
-fn Pane.begin_edit(mut p: Pane, guard: str, mut papers: Vec<Paper>)
+fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
     needs { ui.WindowHost, Mac, store.Disk, page.Shaper } fails { store.Problem } {
-    if p.part || (!p.path.is_empty() && !p.ready) { fail .Busy }
+    if p.part || (!p.path.is_empty() && !p.ready) { p.tell("Read only while loading."); p.editor.commands.clear(); return }
+    if p.path != "" && !p.editor.authorized { p.tell("Open this file directly to edit it."); p.editor.commands.clear(); return }
     let base: Option<store.File> = .None
     if !p.path.is_empty() {
-        if !allowed(guard,p.path) { fail .ReadOnly }
+        if !allowed(o,p.path) { fail .ReadOnly }
         let f = store.open(p.path)?
-        if !allowed(guard,f.resolved) || f.id.links != 1 { fail .ReadOnly }
+        if !allowed(o,f.resolved) || f.id.links != 1 { fail .ReadOnly }
         if p.identity != .Some(f.id.clone()) { fail .Busy }
         base = .Some(move f)
     }
@@ -48,8 +50,8 @@ fn Pane.begin_edit(mut p: Pane, guard: str, mut papers: Vec<Paper>)
     errdefer { let _ = try io.close() }
     let s = if p.editor.draft != "" {
         let draft = store.recover(p.editor.draft)?
-        session.resume("$guard/.drafts", move draft, io)?
-    } else { session.open("$guard/.drafts", move base, p.path != "", io)? }
+        session.resume(o.logs, move draft, io)?
+    } else { session.open(o.logs, move base, p.path != "", io)? }
     let old = paper_of(papers, p.id)
     if old is .Some(i) {
         papers.swap(i, papers.len()-1)
@@ -148,7 +150,7 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
     let copies: Vec<(u64,str)> = []
     for p in mut d.panes {
         if !p.editor.active && !p.editor.commands.is_empty() {
-            p.begin_edit(d.office.guard, mut papers) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); continue } }
+            p.begin_edit(d.office, mut papers) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); continue } }
         }
         if !p.editor.active { continue }
         let i = paper_of(papers, p.id) ?? { continue }
@@ -182,7 +184,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         else if tag == KEEP || tag == ACCEPT {
             if s.checking || p.editor.marked.at != ui.MAC_NONE { continue }
             let .Some(f) = s.incoming else { continue }
-            if Mac.allowed(o.guard, f.path) == 0 || Mac.allowed(o.guard, f.resolved) == 0 || f.id.links != 1 { p.tell("Use Save As inside the editing folder."); continue }
+            if !p.editor.authorized || !allowed(o,f.path) || !allowed(o,f.resolved) || f.id.links != 1 { p.tell("Use Save As to choose a destination."); continue }
             let old = s.snapshot()
             defer old.close()
             let u = s.choose(tag == ACCEPT, now) catch { e => { p.tell(session.reason(e)); continue } }
@@ -191,7 +193,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         }
         else if tag == SAVE || tag == SAVE_AS || tag == DUPLICATE || tag == MOVE {
             if p.editor.marked.at != ui.MAC_NONE { p.tell("Finish composing first."); continue }
-            if tag == SAVE && s.path != "" {
+            if tag == SAVE && s.path != "" && p.editor.authorized {
                 if s.incoming is .Some(_) { p.tell("Choose which version to keep in File."); continue }
                 let _ = s.save(io,now,"")
                 continue
@@ -199,14 +201,14 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             if o.headless { continue }
             let (path, existing) = save_name(o.guard)
             if path == "" { continue }
-            if !allowed(o.guard,path) { p.tell("Choose a file in the editing folder."); continue }
+            if !allowed(o,path) { p.tell("Choose a file in the editing folder."); continue }
             let action: session.FileAction = if tag == DUPLICATE { .Duplicate } else if tag == MOVE && s.path != "" { .Move } else { .Save }
             let request = session.Request { path: path.clone(), action }
             if existing {
                 if action != .Save { p.tell("Choose a new name."); continue }
-                if path == s.path { let _ = s.save(io,now,""); continue }
+                if path == s.path && p.editor.authorized { let _ = s.save(io,now,""); continue }
                 let target = store.open(path) catch { e => { p.tell(session.reason(e)); continue } }
-                if target.id.links != 1 || !allowed(o.guard,target.resolved) || target.path != target.resolved {
+                if target.id.links != 1 || !allowed(o,target.resolved) || target.path != target.resolved {
                     p.tell("Choose an unlinked file in the editing folder.")
                     continue
                 }
@@ -215,6 +217,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             if !s.request(io,now,move request) { p.tell("Resolve the current file change first.") }
         } else if p.editor.client != 0 { p.edit_command(mut s, mut o, tag, now) }
     }
+    if s.saved() && s.path != "" { p.editor.authorized = true }
     if s.path != p.path {
         p.path = s.path.clone()
         Mac.title(p.host, name_of(p.path), p.path)
@@ -266,7 +269,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
 /// A crash between checkpoint and cleanup may leave two logs. Never discard
 /// one on the strength of a path alone.
 fn Desk.reopen_draft(mut d: Desk) needs { store.Disk, std.sys.Fs, Mac, ui.WindowHost, page.Shaper } {
-    let dir = "${d.office.guard}/.drafts"
+    let dir = d.office.logs.clone()
     let logs: Option<Vec<str>> = try store.drafts(dir)
     let .Some(paths) = logs else { return }
     for path in paths {
@@ -290,6 +293,8 @@ fn Desk.reopen_draft(mut d: Desk) needs { store.Disk, std.sys.Fs, Mac, ui.Window
     }
 }
 
-priv fn allowed(guard: str, path: str) -> bool needs { Mac } {
-    Mac.allowed(guard,path) != 0 && !path.starts_with("$guard/.drafts/")
+priv fn allowed(o: Office, path: str) -> bool needs { Mac } {
+    if !path.starts_with("/") || path.starts_with("${o.logs}/") { return false }
+    if o.guard == "" { return o.logs != "" && !o.headless && !o.testing }
+    Mac.allowed(o.guard,path) != 0
 }

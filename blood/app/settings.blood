@@ -113,3 +113,9 @@ pub fn Settings.place_in(s: Settings, path: str) -> Option<(u64, f32)> {
     for r in s.recent { if r.path == path { return .Some((r.place, r.down)) } }
     .None
 }
+
+fn Settings.journal_dir(s: Settings) -> str needs { std.sys.Fs } {
+    if !s.dir.starts_with("/") { return "" }
+    std.sys.Fs.make_dir_all(s.dir) catch { std.sys.IoError => return "" }
+    "${s.dir}/drafts"
+}
