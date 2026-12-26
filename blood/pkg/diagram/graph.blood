@@ -32,6 +32,10 @@ fn graph_layout<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,a: Source,s
         return }
     if g.nodes.len()>600 || g.edges.len()>1500 { problem(mut d,a.header,"expected at most 600 nodes and 1500 edges")
         return }
+    for node in g.nodes {
+        if node.label.len()>4096 || node.label.split("\n").len()>64 { problem(mut d,a.header,"expected a shorter label")
+            return }
+    }
     let graph = mermaid.Flowchart {
         dir:g.dir,title:move g.title,nodes:std.arena.Arena.from_vec(move g.nodes),
         edges:std.arena.Arena.from_vec(move g.edges),subgraphs:std.arena.Arena.from_vec([]),classes:std.arena.Arena.from_vec([])
@@ -45,7 +49,7 @@ fn entity(mut g: Graph,s: str) -> u64 {
     let name = before(before(s,"["),"{")
     let key = unquote(before(name,"~"))
     let alias = before(after(s,"["),"]")
-    let text = if alias.is_empty() { name.replace("~","") } else { alias.clone() }
+    let text = if alias.is_empty() { if name.contains("~") { "$key<${before(after(name,"~"),"~")}>" } else { name.clone() } } else { alias.clone() }
     let i = vertex(mut g,key,text)
     if !alias.is_empty() { g.nodes[i].label = clean(alias) }
     i
@@ -54,7 +58,7 @@ fn entity(mut g: Graph,s: str) -> u64 {
 fn member(mut g: Graph,i: u64,text: str) {
     if !text.is_empty() {
         g.nodes[i].label.push("\n")
-        g.nodes[i].label.push(clean(text))
+        g.nodes[i].label.push(clean(text).replace("<<","«").replace(">>","»"))
     }
 }
 
@@ -75,13 +79,16 @@ fn entities(mut d: Drawing,a: Source) -> Graph {
         }
         if s=="}" || s.starts_with("namespace ") || s.starts_with("classDef ") || s.starts_with("style ") || s.starts_with("note ") { continue }
         let words = s.split(" ").filter { v => !v.is_empty() }
+        if words.is_empty() { continue }
         let rel = words.len()>=3 && (words[1].contains("-") || words[1].contains("..") || (words.len()>=4 && words[1].starts_with("\"")))
         if rel {
             let k: u64 = if words[1].starts_with("\"") { 2 } else { 1 }
+            if k+1>=words.len() { problem(mut d,row.at.line,"expected a relationship target")
+                break }
             let j = if words[k+1].starts_with("\"") && k+2<words.len() { k+2 } else { k+1 }
             let from = entity(mut g,words[0])
             let to = entity(mut g,if words[j].contains("::") { words[j].clone() } else { before(words[j],":") })
-            let label = after(after(s,words[k]),":")
+            let label = if words[j].contains("::") { after(after(s,words[j]),":") } else { after(after(s,words[k]),":") }
             connect(mut g,from,to,words[k],label)
             d.items.push(Item { at:row.at,role:"relation",text:words[k].clone(),id:if k==2 { unquote(words[1]) } else { "" },target:if j>k+1 { unquote(words[k+1]) } else { "" } })
         } else if s.starts_with("<<") && words.len()>1 {
@@ -102,4 +109,57 @@ fn entities(mut d: Drawing,a: Source) -> Graph {
     }
     if block is .Some(_) { problem(mut d,a.rows[a.rows.len()-1].at.line,"expected }") }
     g
+}
+
+fn marker(mut d: Drawing,p: mermaid.Pt,q: mermaid.Pt,token: str,c: color.Rgba) {
+    let len = std.f32.sqrt((q.x-p.x)*(q.x-p.x)+(q.y-p.y)*(q.y-p.y))
+    if len<1.0 { return }
+    let u = (q.x-p.x)/len
+    let v = (q.y-p.y)/len
+    let many = token.contains("{") || token.contains("}")
+    let x = p.x+u*8.0
+    let y = p.y+v*8.0
+    if many {
+        segment(mut d,x,y,p.x+v*5.0,p.y-u*5.0,c)
+        segment(mut d,x,y,p.x-v*5.0,p.y+u*5.0,c)
+    } else {
+        segment(mut d,p.x+u*4.0+v*5.0,p.y+v*4.0-u*5.0,p.x+u*4.0-v*5.0,p.y+v*4.0+u*5.0,c)
+    }
+    if token.contains("o") {
+        box(mut d,x+u*3.0-3.0,y+v*3.0-3.0,6.0,6.0,c,3.0)
+    } else {
+        segment(mut d,x+u*3.0+v*5.0,y+v*3.0-u*5.0,x+u*3.0-v*5.0,y+v*3.0+u*5.0,c)
+    }
+}
+
+fn decorate(mut d: Drawing,st: mermaid.Style) {
+    let groups: Set<u32> = Set.new()
+    let rules: Vec<mermaid.Rect> = []
+    for label in mut d.scene.labels {
+        if label.is_edge_label { continue }
+        if groups.insert(label.group) {
+            label.font.weight = 700
+            let i = label.group.to_u64()
+            if i<d.scene.nodes.len() && d.scene.nodes[i].lines.len()>1 {
+                let r = d.scene.nodes[i].rect
+                rules.push(mermaid.Rect.new(r.x,label.y+label.h,r.w,0.0))
+            }
+        }
+    }
+    for r in rules { segment(mut d,r.x,r.y,r.x+r.w,r.y,st.surface_border) }
+    if d.kind!="erDiagram" { return }
+    let rels: Vec<str> = []
+    for e in d.items { if e.role=="relation" { rels.push(e.text.clone()) } }
+    for i in 0..std.num.min(rels.len(),d.scene.edges.len()) {
+        let path = d.scene.edges[i].waypoints
+        let n = path.len()
+        if n<2 { continue }
+        let a = path[0]
+        let b = path[1]
+        let c = path[n-1]
+        let e = path[n-2]
+        let op = rels[i].replace(".","-")
+        marker(mut d,a,b,before(op,"--"),st.line)
+        marker(mut d,c,e,after(op,"--"),st.line)
+    }
 }

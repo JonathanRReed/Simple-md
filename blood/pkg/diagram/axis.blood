@@ -1,5 +1,6 @@
 namespace diagram
 
+@derive(Copy)
 struct Scale {
     lo: f64
     hi: f64
@@ -46,4 +47,16 @@ fn heading<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
             break
         }
     }
+}
+
+fn tick_size(span: f64) -> f64 {
+    let unit: f64 = 1.0
+    while span/unit>10.0 { unit*=10.0 }
+    while span/unit<1.0 && unit>0.000000001 { unit/=10.0 }
+    if span/unit<=2.0 { unit*0.2 } else if span/unit<=4.0 { unit*0.5 } else { unit }
+}
+
+fn decimal(v: f64) -> str {
+    if v>= -1e13 && v<=1e13 && v.to_i64().to_f64()==v { return "${v.to_i64()}" }
+    "$v"
 }

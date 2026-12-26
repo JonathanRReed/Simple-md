@@ -14,6 +14,7 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     if a.rows.is_empty() { problem(mut d,1,"expected a diagram header") }
     if d.line>0 { return d }
     let st = style.clone()
+    configure(mut st,d)
     st.limits.max_nodes = 600
     st.limits.max_edges = 1500
     if d.kind=="mindmap" {
@@ -37,9 +38,10 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     if d.kind=="erDiagram" || d.kind=="classDiagram" || d.kind=="classDiagram-v2" {
         let g = entities(mut d,a)
         graph_layout(move g,mut d,a,st,m,src)
+        decorate(mut d,st)
         return d
     }
-    let input = normalize(src)
+    let input = if src.contains("@{") || src.contains("*") || src.contains("`") { normalize(src) } else { src.clone() }
     let parsed = mermaid.parse_with_limits(input,st.limits) catch {
         mermaid.Error.UnsupportedDiagram { header,line,.. } => {
             problem(mut d,line.to_u64(),"unknown diagram $header")
@@ -108,15 +110,19 @@ fn annotate(mut d: Drawing,a: Source,st: mermaid.Style,src: str) {
         let g = l.group.to_u64()
         let at = location(a,l.text)
         let bg = st.surface
-        if l.is_edge_label && g>=base+s.nodes.len() { at = edge_at(a,g-base-s.nodes.len()) }
+        if l.x+l.w>s.width { s.width = l.x+l.w+st.padding }
+        if l.y+l.h>s.height { s.height = l.y+l.h+st.padding }
+        if s.title is .Some(_) && l.font.size_pt==st.title_font_pt {
+            l.group = std.u32.MAX
+        } else if l.is_edge_label && g>=base+s.nodes.len() { at = edge_at(a,g-base-s.nodes.len()) }
         else if g>=base && g<base+s.nodes.len() && s.kind!=mermaid.DiagramKind.Sequence {
             let node = s.nodes[g-base]
             at = location(a,node.key)
             bg = node.style.fill ?? st.node_fill
         }
-        l.color = ink(l.color,bg)
-        if src[at.start..at.end].contains("**") { l.font.weight = 700 }
-        if src[at.start..at.end].contains("\"*") && l.font.weight!=700 { l.font.italic = true }
+        if s.kind!=mermaid.DiagramKind.Pie || !l.text.ends_with("%") { l.color = ink(l.color,bg) }
+        if !l.text.is_empty() && src[at.start..at.end].contains("**${l.text}**") { l.font.weight = 700 }
+        if !l.text.is_empty() && src[at.start..at.end].contains("\"*${l.text}*") && l.font.weight!=700 { l.font.italic = true }
         d.labels.push(at)
     }
     d.scene = move s

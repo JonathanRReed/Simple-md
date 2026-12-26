@@ -1,11 +1,121 @@
 namespace probe
+
+@derive(std.Json)
+struct Report {
+    kind: str
+    error: str
+    items: Vec<diagram.Item>
+    size: Vec<f32>
+    labels: Vec<str> = []
+    boxes: Vec<Vec<f32>> = []
+    nodes: Vec<Vec<f32>> = []
+    shapes: Vec<str> = []
+    ends: Vec<Vec<f32>> = []
+    outside: u64 = 0
+}
+
+fn outside(p: mermaid.Pt,s: mermaid.Scene) -> bool {
+    p.x< -0.1 || p.x>s.width+0.1 || p.y< -0.1 || p.y>s.height+0.1
+}
+
+fn report(d: diagram.Drawing) -> str {
+    let s = d.scene
+    let r = Report { kind:d.kind.clone(),error:d.error.clone(),items:d.items.clone(),size:[s.width,s.height] }
+    for n in s.nodes {
+        r.nodes.push([n.rect.x,n.rect.y,n.rect.w,n.rect.h])
+        r.shapes.push("${n.shape}")
+    }
+    for l in s.labels {
+        r.labels.push(l.text.clone())
+        r.boxes.push([l.x,l.y,l.w,l.h,l.group.to_f32()-s.subgraphs.len().to_f32()])
+    }
+    for e in s.edges {
+        if e.waypoints.len()>=2 {
+            let a = e.waypoints[0]
+            let b = e.waypoints[e.waypoints.len()-1]
+            if e.from_subgraph is .None { r.ends.push([a.x,a.y,e.from.index().to_f32()]) }
+            if e.to_subgraph is .None { r.ends.push([b.x,b.y,e.to.index().to_f32()]) }
+        }
+    }
+    for p in s.strokes {
+        if outside(p.p0,s) || (p.kind!=.Arc && outside(p.p1,s)) { r.outside+=1 }
+    }
+    for t in s.tris { if outside(t.a,s) || outside(t.b,s) || outside(t.c,s) { r.outside+=1 } }
+    for f in s.fills {
+        if f is .Rect { x,y,w,h,.. } {
+            if outside(mermaid.Pt.new(x,y),s) || outside(mermaid.Pt.new(x+w,y+h),s) { r.outside+=1 }
+        }
+    }
+    std.json.encode(r)
+}
+
+fn next(mut seed: u64,n: u64) -> u64 {
+    seed = (seed*48271)%2147483647
+    seed%n
+}
+
+fn fuzz(seeds: Vec<str>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let seed: u64 = 2519
+    let alphabet = " []{}():;\n\r\t@+0123#%-_>*|/Aabz=\""
+    let worst: u64 = 0
+    let slow: u64 = 0
+    let success: u64 = 0
+    let style = mermaid.Style.dark()
+    for i in 0u64..300000 {
+        let buf: Vec<u8> = []
+        if i%3!=0 { buf = std.bytes.of_str(seeds[next(mut seed,seeds.len())]) }
+        let n = if buf.is_empty() { 1+next(mut seed,200) } else { 1+next(mut seed,6) }
+        for _ in 0..n {
+            let b = alphabet.byte(next(mut seed,alphabet.len()))
+            if i%3==0 || buf.is_empty() { buf.push(b) }
+            else {
+                let k = next(mut seed,buf.len())
+                if i%11==0 { buf[k] = next(mut seed,256).to_u8() }
+                else { buf[k] = b }
+            }
+        }
+        let start = std.perf.now_ns()
+        let d = diagram.draw(buf,style)
+        let time = std.perf.now_ns()-start
+        if d.error.is_empty() { success+=1 }
+        if time>50000000 { slow+=1 }
+        worst = std.num.max(time,worst)
+    }
+    std.sys.Stdio.write_out("300000 cases, $success accepted, $slow over 50 ms, max $worst ns\n")?
+}
+
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
     provide { std.sys.Host } {
-        for path in std.os.args() {
+        let args = std.os.args()
+        let seeds: Vec<str> = []
+        let st = mermaid.Style.light()
+        for path in args {
+            if path=="--fuzz" { continue }
             let src = std.sys.Fs.read_text(path)?
-            let d = diagram.render(src,mermaid.Style.light(),mermaid.HeadlessMeasure {})
-            std.sys.Stdio.write_out("${d.kind} ${d.error} ${d.scene.labels.len()}\n")?
+            if args[0]=="--fuzz" { seeds.push(move src)
+                continue }
+            let d = diagram.render(src,st,mermaid.HeadlessMeasure {})
+            std.sys.write_text("$path.new",report(d))?
+            if path.contains("sheet-") {
+                std.sys.write_text("$path.light.svg",mermaid.to_svg(d.scene,st))?
+                let dark = mermaid.Style.dark()
+                let other = diagram.render(src,dark,mermaid.HeadlessMeasure {})
+                std.sys.write_text("$path.dark.svg",mermaid.to_svg(other.scene,dark))?
+            }
+            if path.contains("bench-") && std.sys.Env.var("MAC_SLOT_HELD") is .Some(_) {
+                let times: Vec<u64> = []
+                let count: u64 = 0
+                for _ in 0u64..31 {
+                    let begin = std.perf.now_ns()
+                    let out = diagram.render(src,st,mermaid.HeadlessMeasure {})
+                    times.push(std.perf.now_ns()-begin)
+                    count+=out.scene.labels.len()
+                }
+                times.sort()
+                std.sys.Stdio.write_out("$path ${times[15]} ns $count labels ${d.error}\n")?
+            }
         }
+        if !seeds.is_empty() && std.sys.Env.var("MAC_SLOT_HELD") is .Some(_) { fuzz(seeds)? }
         0
     }
 }

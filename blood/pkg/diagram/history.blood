@@ -39,24 +39,49 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
             break
         }
         let other = tips.get(arg) ?? empty
+        if op=="cherry-pick" {
+            other = g.ids.get(field(s,"id:")) ?? empty
+            if other==empty { problem(mut d,r.at.line,"expected a known commit")
+                break }
+        }
         if op=="merge" && (other==empty || arg==current) { problem(mut d,r.at.line,"expected another branch with commits")
             break }
         let raw = field(s,"id:")
-        let key = if raw.is_empty() || op=="cherry-pick" { "c${g.nodes.len()}" } else { raw.clone() }
+        let key = if raw.is_empty() || op=="cherry-pick" { commit_id(g.nodes.len()) } else { raw.clone() }
         if g.ids.contains(key) { problem(mut d,r.at.line,"expected a unique commit id")
             break }
         let tag = field(s,"tag:")
-        let label = "$current\n$key"
+        let display = key.clone()
+        if op=="merge" && raw.is_empty() { display = "" }
+        if op=="cherry-pick" {
+            let branch = field(s,"parent:")
+            display = if branch.is_empty() { "cherry-pick:$raw" } else { "cherry-pick:$raw|parent:$branch" }
+        }
+        let label = if display.is_empty() { current.clone() } else { "$current\n$display" }
         if !tag.is_empty() { label.push("\n$tag") }
         let id = vertex(mut g,key,label)
         a.words.insert(key.clone(),r.at)
-        g.nodes[id].shape = .Rounded
+        g.nodes[id].shape = .Rect
         if parent!=empty { connect(mut g,parent,id,"-->","")
             a.edges.push(r.at) }
-        if op=="merge" { connect(mut g,other,id,"-->","")
+        if op=="merge" || op=="cherry-pick" { connect(mut g,other,id,"-->","")
             a.edges.push(r.at) }
         tips.insert(current.clone(),id)
         if id>=600 { break }
     }
     g
+}
+
+// Match Pele's seven-digit synthetic commit ids so labels survive migration.
+fn commit_id(n: u64) -> str {
+    let digits = "0123456789abcdef"
+    let bits = ((n+1)*2654435761)%4294967296
+    let out = "$n-"
+    let div: u64 = 268435456
+    for _ in 0u64..7 {
+        let i = (bits/div)%16
+        out.push(digits[i..i+1])
+        div/=16
+    }
+    out
 }

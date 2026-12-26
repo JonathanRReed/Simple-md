@@ -70,3 +70,24 @@ test "diagram.xy" {
     let d = example("xychart-beta\nx-axis [A,B]\nbar [-1, 0]\nline [1, 2]")
     assert(d.error.is_empty() && d.items.len()==2 && d.items[0].values[0]== -1.0)
 }
+
+test "diagram.limits" {
+    let s = "graph LR\n"
+    for i in 0u64..601 { s.push("A$i\n") }
+    assert(example(s).error.contains("limit"))
+    let d = example("graph LR\nA --> B\nX[")
+    assert(d.line==3 && d.scene.nodes.len()==2)
+}
+
+test "diagram.stability" {
+    let st = mermaid.Style.dark()
+    let src = "%%{init: {nodeSpacing: 38}}%%\nflowchart LR\nA@{shape: circle, label: \"Hi\"} --> B\nlinkStyle 0 stroke:#ff0000"
+    let a = render(src,st,mermaid.HeadlessMeasure {})
+    let b = render(src,st,mermaid.HeadlessMeasure {})
+    assert(a.error.is_empty() && a.scene.nodes[0].shape==.Circle)
+    assert(mermaid.to_svg(a.scene,st)==mermaid.to_svg(b.scene,st))
+}
+
+test "diagram.truncated relation" {
+    assert(example("classDiagram\nA \"-- B").line==2)
+}

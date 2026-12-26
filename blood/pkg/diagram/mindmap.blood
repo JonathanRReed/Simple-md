@@ -13,12 +13,12 @@ fn mindmap(mut d: Drawing,mut a: Source) -> Graph {
         if levels.is_empty() && !g.nodes.is_empty() { problem(mut d,r.at.line,"expected one root and indented children")
             break }
         let label = r.text.clone()
-        let shape: mermaid.NodeShape = .Rounded
+        let shape: mermaid.NodeShape = .Rect
         for (left,right) in [("((","))"),("[","]"),("(",")"),("{{","}}"),("))","(("),(")","(")] {
             if r.text.contains(left) && r.text.ends_with(right) {
                 let inner = after(r.text,left)
                 if inner.ends_with(right) { label = inner[0..inner.len()-right.len()].trim() }
-                shape = match left { "(("=>.Circle,"["=>.Rect,"{{"=>.Hexagon,_=>.Rounded }
+                shape = match left { "(("=>.Circle,"["=>.Rect,"{{"=>.Hexagon,"("=>.Rounded,_=>.Rect }
                 break
             }
         }
