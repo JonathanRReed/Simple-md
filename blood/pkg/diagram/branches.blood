@@ -239,10 +239,20 @@ fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermai
         branch_node(mut d,n0,at,r,.Rect)
         let _ = multiline(mut d,m,at,n0.label,r.center().x,r.y+8.0,ink(st.text,fill),size,i.to_u32())
     }
+    let counts = Vec.filled(2*n,0u64)
+    let used = Vec.filled(2*n,0u64)
+    for e in g.edges {
+        let slot = e.from.index()*2+if side[e.to.index()]>0.0 { 1 } else { 0 }
+        counts[slot]+=1
+    }
     for e in g.edges {
         let i = e.from.index()
         let j = e.to.index()
         let p = sizes[i].center()
+        let slot = i*2+if side[j]>0.0 { 1 } else { 0 }
+        let step = std.num.min(12.0,sizes[i].h*0.7/counts[slot].to_f32())
+        p.y+=(used[slot].to_f32()-(counts[slot]-1).to_f32()/2.0)*step
+        used[slot]+=1
         let q = sizes[j].center()
         let from = mermaid.Pt.new(p.x+side[j]*sizes[i].w/2.0,p.y)
         let to = mermaid.Pt.new(q.x-side[j]*sizes[j].w/2.0,q.y)

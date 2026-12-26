@@ -22,16 +22,16 @@ fn bend(mut s: mermaid.Scene,h: bool,u: f32,v: f32,x: f32,y: f32,group: u32,pen:
     p.group = group
     p.p0 = point(h,u,v)
     p.p1 = point(h,x,y)
-    if std.f32.abs(v-y)<0.01 { p.kind = .Line
+    if std.f32.abs(v-y)<0.01 || (std.f32.abs(v-y)<=8.0 && std.f32.abs(u-x)>12.0) { p.kind = .Line
         s.strokes.push(p)
         return }
     let mid = (u+x)/2.0
     p.kind = .QuadBezier
-    p.ctrl = point(h,mid,v)
+    p.ctrl = point(h,(mid+u)/2.0,v)
     p.p1 = point(h,mid,(v+y)/2.0)
     s.strokes.push(p)
     p.p0 = p.p1
-    p.ctrl = point(h,mid,y)
+    p.ctrl = point(h,(mid+x)/2.0,y)
     p.p1 = point(h,x,y)
     s.strokes.push(p)
 }
@@ -107,7 +107,8 @@ fn ports(g: Graph,b: Placement) -> Vec<f32> {
             faces[face].push(((std.num.max(0.0,x)*100.0).to_u64(),i*2+j))
         }
     }
-    for face in mut faces {
+    for index in 0..faces.len() {
+        let face = std.mem.take(mut faces[index])
         if face.is_empty() { continue }
         if face.len()>1 { face.sort() }
         let fits = true
@@ -131,9 +132,12 @@ fn ports(g: Graph,b: Placement) -> Vec<f32> {
                 continue
             }
         }
+        let r = b.rects[index/4]
+        let across = if index%4>=2 { r.h } else { r.w }
+        let step = std.num.min(16.0,0.45*across/std.num.max(1.0,(face.len()-1).to_f32()))
         for k in 0..face.len() {
             let (_,idx) = face[k]
-            offsets[idx] = (k.to_f32()-(face.len()-1).to_f32()/2.0)*16.0
+            offsets[idx] = (k.to_f32()-(face.len()-1).to_f32()/2.0)*step
         }
     }
     offsets
@@ -152,7 +156,14 @@ fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mer
     let u = along(p,h)
     let v = along(p,!h)
     let boundary = if h { if sign>0.0 { r.right() } else { r.x } } else if sign>0.0 { r.bottom() } else { r.y }
-    if (boundary-u)*sign<group_padding(b,parent)+6.0 { return p }
+    let node = b.rects[id]
+    let face = if h { if sign>0.0 { node.right() } else { node.x } } else if sign>0.0 { node.bottom() } else { node.y }
+    if (boundary-face)*sign<group_padding(b,parent)+6.0 { return p }
+    // Leave the bounding rectangle before turning past a sloping face.
+    if (face-u)*sign>0.1 {
+        bend(mut s,h,u,v,face,v,stroke.group,stroke)
+        u = face
+    }
     let left = !h && v<r.center().x
     let slot = 3*(parent-g.nodes.len())+if h { 0 } else if left { 1 } else { 2 }
     let inset = 7.0+lanes[slot].to_f32()*7.0
@@ -189,6 +200,7 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
     let n = g.nodes.len()
     let base = g.groups.len()+n
     let offsets = ports(g,b)
+    let loops = Vec.filled(base,0u64)
     let lanes = Vec.filled(g.groups.len()*3,0u64)
     let rels: Vec<str> = []
     for it in d.items { if it.role=="relation" { rels.push(it.text.replace(".","-")) } }
@@ -201,8 +213,10 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
         let side = if t.looped { !h } else { h }
         let sign: f32 = if t.looped || along(b.rects[u].center(),h)<=along(b.rects[v].center(),h) { 1.0 } else { -1.0 }
         let back = if t.looped { sign } else { -sign }
-        let a = if t.looped { -10.0 } else { offsets[2*i] }
-        let z = if t.looped { 10.0 } else { offsets[2*i+1] }
+        let port = 6.0+8.0*loops[u].to_f32()
+        if t.looped { loops[u]+=1 }
+        let a = if t.looped { -port } else { offsets[2*i] }
+        let z = if t.looped { port } else { offsets[2*i+1] }
         let start = anchor(b.rects[u],if u<n { g.nodes[u].shape } else { .Rect },side,sign,a)
         let end = anchor(b.rects[v],if v<n { g.nodes[v].shape } else { .Rect },side,back,z)
         let path: Vec<mermaid.Pt> = [start]

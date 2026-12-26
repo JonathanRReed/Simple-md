@@ -10,6 +10,7 @@ struct Paper {
     occupied: Vec<mermaid.Rect> = []
     lines: Vec<mermaid.Stroke> = []
     paths: Vec<Vec<u64>>
+    ports: Vec<(mermaid.Pt,mermaid.Pt)> = []
     remaining: u64 = 400000
 }
 
@@ -51,8 +52,17 @@ fn hits(a: mermaid.Pt,b: mermaid.Pt,c: mermaid.Pt,r: mermaid.Rect,depth: u64) ->
     hits(a,q,l,r,depth-1) || hits(q,b,z,r,depth-1)
 }
 
-fn coincident(a: mermaid.Stroke,b: mermaid.Stroke) -> bool {
+fn coincident(p: Paper,a: mermaid.Stroke,b: mermaid.Stroke) -> bool {
     if a.group==b.group { return false }
+    // Forks can share their first segment and joins their last. Reversing
+    // the direction is different, even when both ends coincide.
+    if !p.ports.is_empty() {
+        let (start,end) = p.ports[a.group.to_u64()-2000]
+        let (other,last) = p.ports[b.group.to_u64()-2000]
+        let shared = (a.p0==start && b.p0==start && start==other) || (a.p1==end && b.p1==end && end==last)
+        let dot = (a.p1.x-a.p0.x)*(b.p1.x-b.p0.x)+(a.p1.y-a.p0.y)*(b.p1.y-b.p0.y)
+        if shared && dot>0.0 { return false }
+    }
     if a.kind!=.Line || b.kind!=.Line {
         return a.kind==b.kind && a.ctrl==b.ctrl && ((a.p0==b.p0 && a.p1==b.p1) || (a.p0==b.p1 && a.p1==b.p0))
     }
@@ -85,7 +95,7 @@ fn lane_free(mut p: Paper,s: mermaid.Stroke,from: u64,to: u64) -> bool {
             if i==from || i==to { continue }
             if hits(s.p0,s.p1,c,p.occupied[i],10) { return false }
         }
-        for i in p.paths[k] { if coincident(s,p.lines[i]) { return false } }
+        for i in p.paths[k] { if coincident(p,s,p.lines[i]) { return false } }
     }
     true
 }
@@ -144,6 +154,9 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
         if !reserve(mut p,mermaid.Rect.new(l.x,l.y,l.w,l.h)) { return false }
     }
     let offset = if branch { 2000 } else { base+n }
+    if branch {
+        for e in s.edges { p.ports.push((e.waypoints[0],e.waypoints[e.waypoints.len()-1])) }
+    }
     for stroke in s.strokes {
         let id = stroke.group.to_u64()
         if id==0 || id<offset || id-offset>=s.edges.len() { p.lines.push(stroke)

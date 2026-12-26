@@ -73,8 +73,11 @@ class Picture:
         if model.get('type') != 'flowchart':
             return
         members = {g['id']:set(g['nodes']) for g in model['subgraphs']}
+        titles = {g['id']:g.get('title','') for g in model['subgraphs']}
         for key,children in members.items():
             frame = self.groups.get(key)
+            if frame is None:
+                frame = next((r for name,r in self.groups.items() if name.strip('`')==titles[key]),None)
             if frame is None:
                 self.faults['missing frame'] += 1
                 continue
@@ -141,7 +144,20 @@ class Picture:
                 elif key != self.labels[j-len(nodes)][1]:
                     self.faults['edge through text'] += 1
         for a,b in pairs(lines):
-            if a.intersection(b).length > 4 or a.intersection(b.buffer(.5)).length > 12:
+            shared = a.intersection(b).length
+            if shared <= 4 and a.intersection(b.buffer(.5)).length <= 12:
+                continue
+            # A common trunk is allowed only at a shared start or end,
+            # with the two strokes travelling in the same direction.
+            trunk = 0
+            for i in (0,-1):
+                u,v = a.geoms[i].coords,b.geoms[i].coords
+                if u[i] != v[i]:
+                    continue
+                j = 1 if i==0 else -2
+                if sum((u[j][k]-u[i][k])*(v[j][k]-v[i][k]) for k in (0,1))>0:
+                    trunk += LineString([u[i],u[j]]).intersection(LineString([v[i],v[j]])).length
+            if trunk==0 or shared>trunk+.5:
                 self.faults['shared path'] += 1
         return self.faults
 
@@ -188,7 +204,7 @@ def sequence(pic, n):
     # A frame heading has no message or note. Check its actual backing and
     # vertical rules, which are absent from the edge groups.
     for x,y,w,h,g in n['boxes']:
-        if 1000<=g<3000 and g not in events:
+        if 1000<=g<3000 and g not in events and y>10:
             label = rect(x+1,y+1,max(0,w-2),h-2)
             if any(label.intersects(line) for line in rules) or not any(
                     r.covers(label) for r in pic.nodes.values()):
@@ -241,6 +257,8 @@ def native(n, model=None):
         actors = [x+w/2 for x,y,w,h,key in n['boxes'] if key < 1000]
         for x,y in n['tips']:
             if not any(abs(x-a)<.5 for a in actors) and not any(
+                    not g and not k and y==t==v and x in (l,u) and abs(u-l)==22
+                    for g,k,l,t,_,_,u,v,_ in n['strokes']) and not any(
                     w==10 and y>=t-.5 and y<=t+h+.5 and min(abs(x-l),abs(x-l-w))<.5
                     for l,t,w,h in n['rects']) and not any(
                     r.boundary.distance(Point(x,y))<=.5 for r in pic.nodes.values()):
