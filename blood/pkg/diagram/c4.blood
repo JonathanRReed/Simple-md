@@ -60,7 +60,18 @@ fn c4(mut d: Drawing,mut a: Source) -> Graph {
     let keys: Set<str> = Set.new()
     let types: Vec<str> = ["Person","System","SystemDb","SystemQueue","Container","ContainerDb","ContainerQueue","Component","ComponentDb","ComponentQueue"]
     let frames: Vec<str> = ["Node","Boundary","Enterprise_Boundary","System_Boundary","Container_Boundary"]
-    for r in a.rows {
+    // Collect definitions before relationships so a referenced service
+    // can be declared later, keeping source order within each pass.
+    let rows: Vec<u64> = []
+    let later: Vec<u64> = []
+    for i in 0..a.rows.len() {
+        let op = before(a.rows[i].text,"(")
+        if op.starts_with("Rel") || op=="BiRel" || op.starts_with("Update") { later.push(i) }
+        else { rows.push(i) }
+    }
+    for i in later { rows.push(i) }
+    for index in rows {
+        let r = a.rows[index]
         let s = r.text
         let line = r.at.line
         if line==a.header && s==d.kind { continue }
@@ -88,12 +99,13 @@ fn c4(mut d: Drawing,mut a: Source) -> Graph {
             continue
         }
         let fields = arguments(body)
-        if fields.len()<2 || fields[1].is_empty() || !alias_id(fields[0]) {
+        if fields.len()<2 || (!frame && fields[1].is_empty()) || !alias_id(fields[0]) {
             problem(mut d,line,"expected a C4 alias and label")
             break
         }
         let key = fields[0]
-        if op=="Rel" || op=="BiRel" || op=="Rel_Back" {
+        let directed = op=="Rel_U" || op=="Rel_D" || op=="Rel_L" || op=="Rel_R"
+        if op=="Rel" || op=="BiRel" || op=="Rel_Back" || directed {
             if fields.len()<3 || fields.len()>4 || !g.ids.contains(key) || !g.ids.contains(fields[1]) || g.edges.len()>=1500 {
                 problem(mut d,line,"expected two declared C4 endpoints and a label")
                 break
@@ -102,14 +114,14 @@ fn c4(mut d: Drawing,mut a: Source) -> Graph {
             if fields.len()==4 && !fields[3].is_empty() { label.push("\n[${fields[3]}]") }
             let u = g.ids.get(key) ?? 0
             let v = g.ids.get(fields[1]) ?? 0
-            connect(mut g,u,v,if op=="Rel" { "-->" } else if op=="Rel_Back" { "<--" } else { "<-->" },label)
+            connect(mut g,u,v,if directed || op=="Rel" { "-->" } else if op=="Rel_Back" { "<--" } else { "<-->" },label)
             a.edges.push(r.at)
             a.edge_labels.push(r.at)
             continue
         }
         let kind = if op.ends_with("_Ext") { op[0..op.len()-4].clone() } else { op.clone() }
         let max_fields: u64 = if frame || kind=="Person" { 3 } else { 4 }
-        if !keys.insert(key.clone()) || fields.len()>max_fields || (!frame && !types.contains(kind)) {
+        if !keys.insert(if frame { "frame:$key" } else { key.clone() }) || fields.len()>max_fields || (!frame && !types.contains(kind)) {
             problem(mut d,line,"unsupported or duplicate C4 declaration")
             break
         }
@@ -119,12 +131,13 @@ fn c4(mut d: Drawing,mut a: Source) -> Graph {
         for i in 2..fields.len() {
             if !fields[i].is_empty() { text.push("\n${fields[i]}") }
         }
-        a.sites.insert(key.clone(),r.at)
+        let name = if frame { "frame:$key" } else { key.clone() }
+        a.sites.insert(name.clone(),r.at)
         if frame {
             if stack.len()>=8 || g.groups.len()>=200 { problem(mut d,line,"boundary limit exceeded")
                 break }
             let id = mermaid.SubgraphId.of(g.groups.len())
-            g.groups.push(mermaid.Subgraph { id,key:key.clone(),title:clean(text),parent:owner })
+            g.groups.push(mermaid.Subgraph { id,key:name,title:clean(text),parent:owner })
             stack.push(id)
         } else {
             if g.nodes.len()>=600 { problem(mut d,line,"node limit exceeded")

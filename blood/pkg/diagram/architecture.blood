@@ -8,7 +8,7 @@ fn architecture(mut d: Drawing,mut a: Source) -> Graph {
     let groups: Map<str,u64> = Map.new()
     let icons: Vec<str> = ["cloud","database","disk","internet","server"]
     for r in a.rows {
-        let s = r.text
+        let s = if r.text.contains(" --") || r.text.contains("<--") { before(r.text," %%") } else { r.text.clone() }
         let line = r.at.line
         if line==a.header && s=="architecture-beta" { continue }
         let role = part(s)
