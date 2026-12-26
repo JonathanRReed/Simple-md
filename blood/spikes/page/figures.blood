@@ -8,6 +8,11 @@ fn edges(mut c: ui.canvas.Ctx, a: Chart, y: f32) {
     for s in a.scene.strokes {
         let pen = ui.canvas.StrokeStyle { width: s.width, ink: rgba(s.color),
             dash_period: s.dash_period, dash_duty: s.dash_duty, caps: if s.dash_period>0.0 { ui.CAP_DASH } else { ui.CAP_ROUND } }
+        if a.scene.kind is .Sequence && s.p0.x==s.p1.x && s.dash_period>0.0 {
+            pen.dash_period = 0.0
+            pen.caps = 0
+            pen.ink = pen.ink.with_alpha(0.32)
+        }
         let from = pt(s.p0,a.x,y)
         let to = pt(s.p1,a.x,y)
         match s.kind {
@@ -34,7 +39,12 @@ fn diagram(mut p: Paper, sh: ui.Window, text: str) needs { ui.WindowHost } {
     st.node_fill = rgb(p.bg.mix_srgb(p.fg,0.05))
     st.node_border = rgb(p.bg.mix_srgb(p.fg,0.18))
     st.line = rgb(p.bg.mix_srgb(p.fg,0.55))
-    st.font_pt = 14.0
+    st.font_pt = 16.0
+    st.edge_font_pt = 14.0
+    st.padding = 9.0
+    st.stroke_width = 1.0
+    st.min_node_h = if text.starts_with("sequence") { 44.0 } else { 48.0 }
+    st.rank_spacing = 48.0
     st.max_width = COL
     let scene = mermaid.layout(d,st) ?? { return }
     let ox = (WIDTH-scene.width)/2.0
@@ -49,7 +59,7 @@ fn diagram(mut p: Paper, sh: ui.Window, text: str) needs { ui.WindowHost } {
         let w = sh.measure_text(l.text,size,0,"")
         p.label(ox+l.x+(l.w-w)/2.0,oy+l.y+l.h/2.0,l.text,size,0,rgba(l.color),w,"")
     }
-    p.y += scene.height+20.9
+    p.y += scene.height+28.9
     p.charts.push(Chart { x: ox, y: oy, scene: move scene })
 }
 
@@ -57,7 +67,7 @@ fn equation(mut p: Paper, src: str, x: f32, baseline: f32, display: bool) -> f32
     let opts = if display { math.tex.LayoutOptions.display(23.0) } else { math.tex.LayoutOptions.inline(23.0) }
     let box = math.tex.typeset(src,opts) ?? { return 0.0 }
     let ox = if display { (WIDTH-box.width)/2.0 } else { x }
-    let oy = if display { p.y+box.height } else { baseline }
+    let oy = if display { p.y+box.height-3.0 } else { baseline }
     for it in box.items {
         match it {
             .Glyph { x: gx,y,size,codepoint,.. } => {
@@ -79,6 +89,6 @@ fn equation(mut p: Paper, src: str, x: f32, baseline: f32, display: bool) -> f32
             }
         }
     }
-    if display { p.y += box.height+box.depth+19.0 }
+    if display { p.y += box.height+box.depth+14.0 }
     box.width
 }

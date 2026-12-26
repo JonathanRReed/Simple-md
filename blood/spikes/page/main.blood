@@ -4,7 +4,7 @@ priv fn render(path: str, out: str, dark: bool, bench: bool) -> u8
     needs { ui.WindowHost, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed } {
     let src = std.sys.Fs.read_text(path)?
-    let height: f32 = if bench { 1000.0 } else { 2400.0 }
+    let height: f32 = if bench && out!="full" { 1000.0 } else { 2400.0 }
     let sh = ui.Window.open(WIDTH,height,"SimpleMD Blood",if dark { .Dark } else { .Light },.Headless {})
     defer sh.close()
     if !sh.is_open() { return 2 }
@@ -30,11 +30,16 @@ priv fn render(path: str, out: str, dark: bool, bench: bool) -> u8
     frame(mut sh,mut scene,p)
     let d = std.sys.Clock.now()
     let px = sh.pixel_size()
-    std.sys.Stdio.write_out("file=$path bytes=${src.len()} events=${doc.events} tokens=${doc.tokens} marks=${p.marks.len()} charts=${p.charts.len()} height=${p.y} pixels=${px.w}x${px.h} fonts=$normal/$bold/$italic/$math_face parse_ns=${b-a} layout_ns=${c-b} draw_ns=${d-c}\n")?
+    let links: u64 = 0
+    for mark in p.marks {
+        if mark.url.starts_with("https://") && mark.rect.w>0.0 && mark.rect.h>0.0 { links += 1 }
+    }
+    std.sys.Stdio.write_out("file=$path link_boxes=$links bytes=${src.len()} events=${doc.events} tokens=${doc.tokens} marks=${p.marks.len()} charts=${p.charts.len()} height=${p.y} pixels=${px.w}x${px.h} fonts=$normal/$bold/$italic/$math_face parse_ns=${b-a} layout_ns=${c-b} draw_ns=${d-c}\n")?
     if !bench {
         if !sh.screenshot(out) { return 6 }
         return 0
     }
+    if out=="full" { return 0 }
     // Reuse a pre-laid strip. The viewport moves through 192 points.
     let strip = paper(dark,height+200.0)
     layout(mut strip,sh,doc,moon,wave)
@@ -59,6 +64,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
             std.sys.Stdio.write_out(md.to_html_with(src,md.Options.gfm()))?
             return 0
         }
+        if args.len()==1 && args[0]=="full" { return render("sample.md","full",false,true)? }
         if args.len()==2 && args[0]=="bench" { return render(args[1],"",false,true)? }
         if args.len()!=3 || args[0]!="--headless-render" { return 1 }
         render("sample.md",args[1],args[2]=="dark",false)?

@@ -68,7 +68,10 @@ fn draw(p: Paper, mut v: ui.View<str>) {
             let pad = ui.Insets { top: std.num.max(0.0,y), left: r.x }
             v.col_ix(i, ui.Box { pad }) { mut v =>
                 if !m.image.is_none() {
-                    v.image("image", ui.Size { w: r.w, h: r.h },m.image)
+                    let style = v.style(ui.Style { radius: 5.0, clip_children: true })
+                    v.col("clip",ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style }) { mut v =>
+                        v.image("image", ui.Size { w: r.w, h: r.h },m.image)
+                    }
                 } else if m.size > 0.0 {
                     let font = ui.Font { size_pt: m.size, face: m.face, explicit_face: true }
                     let style = v.style(ui.Style { font, color: .Some(m.color) })

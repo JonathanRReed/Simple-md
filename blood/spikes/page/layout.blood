@@ -126,8 +126,8 @@ fn paragraph(mut p: Paper, sh: ui.Window, b: Block, depth: u64, quoted: bool, mo
         let c = token(p.dark,.Number,p.fg)
         p.fill(LEFT,p.y,COL,108.0,p.bg.mix_srgb(c,0.08),7.0)
         p.fill(LEFT,p.y,3.0,108.0,c,0.0)
-        p.label(LEFT+22.0,p.y+27.4,"ⓘ  Note",19.0,17,c.mix_srgb(p.fg,0.35),100.0,"")
-        p.label(LEFT+22.0,p.y+64.1,b.text[8..b.text.len()].trim(),19.0,16,p.fg,COL-44.0,"")
+        p.label(LEFT+22.0,p.y+26.4,"Note",19.0,17,c.mix_srgb(p.fg,0.35),100.0,"")
+        p.label(LEFT+22.0,p.y+63.1,b.text[8..b.text.len()].trim(),19.0,16,p.fg,COL-44.0,"")
         p.y += 128.9
         return
     }
@@ -141,6 +141,7 @@ fn paragraph(mut p: Paper, sh: ui.Window, b: Block, depth: u64, quoted: bool, mo
             let x = LEFT+before+advance
             p.label(x,p.y+18.0,parts[2],19.0,16,p.fg,after,"")
             p.label(x+after,p.y+10.0,"1",14.0,16,p.link,12.0,"#fn-1")
+            p.fill(x+after,p.y+17.0,8.0,1.0,p.link,0.0)
             p.y += 53.1
             return
         }
@@ -163,7 +164,11 @@ fn paragraph(mut p: Paper, sh: ui.Window, b: Block, depth: u64, quoted: bool, mo
         let link = !a.link.is_empty()
         let words = a.text.split(" ")
         for i in 0..words.len() {
-            if i>0 && x>start { x += sh.measure_text(" ",size,face,"") }
+            if i>0 && x>start {
+                let gap = sh.measure_text(" ",size,face,"")
+                if link { p.fill(x,p.y+25.0,gap,1.0,p.link,0.0) }
+                x += gap
+            }
             let s = words[i]
             if s.is_empty() { continue }
             if s.starts_with("$$") && s.ends_with("$$") && s.len()>2 {
@@ -173,9 +178,12 @@ fn paragraph(mut p: Paper, sh: ui.Window, b: Block, depth: u64, quoted: bool, mo
             let w = sh.measure_text(s,size,face,"")
             let pad: f32 = if code { 6.6 } else { 0.0 }
             if x+w+pad*2.0 > LEFT+COL { x = start; p.y += LINE }
-            if code { p.fill(x,p.y+5.0,w+2.0*pad,22.0,p.code,4.0) }
+            if code {
+                p.fill(x,p.y+5.0,w+2.0*pad,22.0,p.bg.mix_srgb(p.fg,0.11),5.0)
+                p.fill(x+1.0,p.y+6.0,w+2.0*pad-2.0,20.0,p.code,4.0)
+            }
             let c = if link { p.link } else { p.fg }
-            p.label(x+pad,p.y+16.0,s,size,face,c,w,a.link)
+            p.label(x+pad,p.y+15.0,s,size,face,c,w,a.link)
             if a.strike || link {
                 p.fill(x,p.y+if link { 25.0 } else { 17.0 },w,1.0,c,0.0)
             }
@@ -210,9 +218,13 @@ fn layout(mut p: Paper, sh: ui.Window, doc: Document, moon: ui.ImageId, wave: ui
                         .Ordered(n) => "$n."
                         .Bullet => if depth==1 { "•" } else { "◦" }
                     }
-                    p.label(x-18.0,p.y+16.0,bullet,19.0,16,p.fg,18.0,"")
+                    p.label(x-22.0,p.y+15.0,bullet,19.0,16,p.fg,18.0,"")
                 } else {
-                    p.label(x-23.0,p.y+16.0,if task is .Checked { "☑" } else { "☐" },16.0,0,p.link,19.0,"")
+                    let gray = ink(p.dark,0xcecece,0x696969)
+                    p.fill(x-22.5,p.y+8.0,13.0,13.0,gray,2.0)
+                    if task is .Checked {
+                        p.label(x-21.5,p.y+14.0,"✓",12.0,0,p.bg,12.0,"")
+                    } else { p.fill(x-21.5,p.y+9.0,11.0,11.0,p.bg,1.0) }
                 }
             }
             .EndList { count,.. } => { depth -= count; p.y += 17.1 }
@@ -225,7 +237,11 @@ fn layout(mut p: Paper, sh: ui.Window, doc: Document, moon: ui.ImageId, wave: ui
         }
     }
     if !doc.note.is_empty() {
-        p.label(LEFT+6.0,p.y+14.0,"1.   ${doc.note}  ↩",17.1,16,p.muted,COL-12.0,"")
+        p.label(LEFT+7.0,p.y+14.0,"1.",17.1,16,p.muted,18.0,"")
+        let end = LEFT+26.0+sh.measure_text(doc.note,17.1,16,"")+7.0
+        p.label(LEFT+26.0,p.y+14.0,doc.note,17.1,16,p.muted,COL-48.0,"")
+        p.label(end,p.y+14.0,"↩",17.1,16,p.link,18.0,"#fnref-1")
+        p.fill(end,p.y+23.0,16.0,1.0,p.link,0.0)
         p.y += 44.0
     }
 }

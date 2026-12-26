@@ -17,6 +17,7 @@ for theme in light dark; do
 done
 for n in 1 2 3 4 5; do
     uptime
+    /usr/bin/time -l .work/page full 2>&1 | grep -E 'file=|maximum resident|peak memory'
     for file in sample.md .work/1MB.md .work/5MB.md; do
         /usr/bin/time -l .work/page bench "$file" 2>&1 | grep -E 'file=|scroll_ns|maximum resident|peak memory'
     done
