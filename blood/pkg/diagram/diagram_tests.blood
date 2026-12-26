@@ -190,3 +190,12 @@ test "diagram.sequence number baseline and creation" {
     let b = d.scene.labels[4]
     assert(b.text=="B" && std.f32.abs(b.y+b.h/2.0-y)<0.1)
 }
+
+test "diagram.decimal ticks and calendar" {
+    let values = ticks(0.0,198.2,increment(198.2,7))
+    assert(values.len()==10 && values[9]==180.0)
+    let fraction = ticks(0.1,0.9,increment(0.8,7))
+    assert(fraction[2]==0.3)
+    let d = example("gantt\n dateFormat HH:mm\n axisFormat %H:%M\n Read :a, 12:00, 5m\n Save :vert, v, 12:02, 0")
+    assert(d.error.is_empty() && d.items.len()==2)
+}

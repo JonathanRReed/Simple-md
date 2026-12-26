@@ -50,6 +50,11 @@ fn pie<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) 
     d.scene.kind = .Pie
     let center = mermaid.Pt.new(198.0,height/2.0+70.0)
     let _ = multiline(mut d,m,title_at,clean(title),265.0,10.0,st.text,size,2000)
+    let legend_width: f32 = 0.0
+    for entry in slices {
+        let name = if show { "${entry.text} [${decimal(entry.values[0])}]" } else { entry.text.clone() }
+        legend_width = std.num.max(legend_width,seq_width(name,m,size))
+    }
     let y = center.y-line*slices.len().to_f32()/2.0
     let angle: f64 = 0.0
     let colors = [0x4c78a8ffu32,0xe68a32ff,0x49955dff,0xd75056ff,0x7d6badff,0x48a5a6ff,0xb9855aff,0xb94f89ff,0x9b9d48ff,0x759ec7ff,0x98656cff,0x7a8792ff]
@@ -71,14 +76,17 @@ fn pie<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) 
             }
             d.scene.fills.push(.Tris { from:first,len:count.to_u32(),color:c,layer:2 })
             let percent = std.f64.round(fraction*100.0).to_u64()
-            let outside = fraction<0.048
-            let pos = radial(center,if outside { 170.0 } else { 98.0 },angle+sweep/2.0)
-            let text = "$percent%"
-            let b = if outside { free_label(d,pos.x,pos.y-size*0.67,seq_width(text,m,size),size*1.35) } else { mermaid.Pt.new(pos.x,pos.y-size*0.67) }
-            let _ = multiline(mut d,m,slice.at,text,b.x,b.y,if outside { st.text } else { ink(st.text,c) },size,i.to_u32())
+            if fraction>=0.05 {
+                let pos = radial(center,98.0,angle+sweep/2.0)
+                let _ = multiline(mut d,m,slice.at,"$percent%",pos.x,pos.y-size*0.67,ink(st.text,c),size,i.to_u32())
+            }
             angle+=sweep
         }
         let legend = if show { "${slice.text} [${decimal(value)}]" } else { slice.text.clone() }
+        if fraction>0.0 && fraction<0.05 {
+            let percent = "${std.f64.round(fraction*100.0).to_u64()}%"
+            let _ = multiline(mut d,m,slice.at,percent,456.0+legend_width,y,st.muted,size,i.to_u32())
+        }
         box(mut d,394.0,y+4.0,13.0,13.0,c,2.0)
         let bottom = multiline(mut d,m,slice.at,legend,420.0+seq_width(legend,m,size)/2.0,y,st.text,size,1000+i.to_u32())
         y = bottom+9.0

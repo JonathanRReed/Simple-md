@@ -11,6 +11,20 @@ fn xy<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let hi: f64 = 0.0
     let fixed = false
     let hidden = false
+    let horizontal = a.rows[0].text.contains("horizontal")
+    let xlo: f64 = 1.0
+    let xhi: f64 = 0.0
+    let data = false
+    let hide_titles = false
+    let wide = false
+    for prop in d.items {
+        if prop.role!="config" { continue }
+        let s = prop.text.replace(" ","").replace("\"","")
+        if s.contains("chartOrientation:horizontal") { horizontal = true }
+        if s.contains("showTitle:false") { hide_titles = true }
+        if s.contains("width:") && (number(after(s,"width:")) ?? 0.0)>1200.0 { wide = true }
+        if s.contains("showDataLabel:true") { data = true }
+    }
     for prop in d.items { if prop.role=="config" && prop.text.contains("showLabel: false") { hidden = true } }
     let xname = ""
     let yname = ""
@@ -24,6 +38,13 @@ fn xy<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
             xat = row.at
             xname = before(body,"[")
             if body.contains("[") { cats = before(after(body,"["),"]").split(",") }
+            else if body.contains("-->") {
+                let words = before(body,"-->").split(" ")
+                let left = words[words.len()-1]
+                xlo = number(left) ?? 1.0
+                xhi = number(after(body,"-->")) ?? 0.0
+                xname = unquote(before(body,left))
+            }
         } else if key=="y-axis" {
             yat = row.at
             yname = unquote(before(body,"-->"))
@@ -50,6 +71,8 @@ fn xy<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
             if vs.is_empty() || count>1500 { problem(mut d,row.at.line,"expected up to 1500 numeric values in brackets")
                 return }
             n = std.num.max(n,vs.len())
+            if !fixed && series.is_empty() { lo = vs[0]
+                hi = vs[0] }
             if !fixed { for v in vs { lo = std.num.min(lo,v)
                 hi = std.num.max(hi,v) } }
             if key=="bar" { bars+=1 }
@@ -58,78 +81,143 @@ fn xy<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     }
     if n==0 { problem(mut d,a.header,"expected bar or line data")
         return }
-    if hi<=lo { hi = lo+1.0 }
-    let step: f32 = std.num.max(55.0,586.0/n.to_f32())
-    for cat in cats { step = std.num.max(step,m.measure_line(cat,mermaid.FontSpec { size_pt:st.font_pt }).w+8.0) }
-    let w = step*n.to_f32()
-    let axis = Scale { lo,hi,origin:428.0,span: -320.0 }
-    d.scene.width = w+148.0
-    d.scene.height = 514.0
+    if hide_titles { xname = ""
+        yname = "" }
+    if !fixed && bars>0 { lo = std.num.min(0.0,lo)
+        hi = std.num.max(0.0,hi) }
+    if hi<=lo {
+        let delta = std.f64.abs(lo)*0.5
+        lo-=delta
+        hi+=if delta>0.0 { delta } else { 1.0 }
+    }
+    let size = st.font_pt
+    let has_title = a.rows.filter { r => r.text.starts_with("title ") }.len()>0
+    let top: f32 = if has_title { 58.0 } else { 30.0 }
+    let bottom: f32 = if xname.is_empty() && !horizontal { 454.0 } else { 430.0 }
+    let height = bottom-top
+    let desired = if horizontal { 6u64 } else { (height/56.0).to_u64() }
+    let inc = increment(hi-lo,desired)
+    if !fixed {
+        lo = tick_value(std.f64.floor(tick_index(lo,inc)+1e-9),inc)
+        hi = tick_value(std.f64.ceil(tick_index(hi,inc)-1e-9),inc)
+    }
+    let left: f32 = 110.0
+    let step = if horizontal { height/n.to_f32() } else { std.num.max(42.0,560.0/n.to_f32()) }
+    if data && !horizontal {
+        for item in series {
+            if item.role=="bar" { for v in item.values {
+                step = std.num.max(step,(seq_width(decimal(v),m,size)+4.0)*bars.to_f32()/0.68)
+            } }
+        }
+    }
+    let label_width: f32 = 0.0
+    for cat in cats { label_width = std.num.max(label_width,seq_width(unquote(cat),m,size)) }
+    if horizontal { left = std.num.max(left,label_width+52.0) }
+    if !horizontal { step = std.num.max(step,std.num.min(label_width+10.0,142.0)) }
+    let w = if horizontal { 550.0 } else { step*n.to_f32() }
+    let right = left+w
+    let axis = Scale { lo,hi,origin:if horizontal { left } else { bottom },span:if horizontal { w } else { -height } }
+    d.scene.width = right+30.0
+    d.scene.height = 502.0
     heading(mut d,a,st,m)
-    caption(mut d,m,xat,xname,114.0+w/2.0,480.0,st.text,true)
-    if !yname.is_empty() {
+    let xt = if horizontal { yname.clone() } else { xname.clone() }
+    let yt = if horizontal { xname.clone() } else { yname.clone() }
+    caption(mut d,m,if horizontal { yat } else { xat },xt,left+w/2.0,468.0,st.text,true)
+    if !yt.is_empty() {
         let i = d.labels.len()
-        caption(mut d,m,yat,yname,240.0,240.0,st.text,true)
+        caption(mut d,m,if horizontal { xat } else { yat },yt,240.0,240.0,st.text,true)
         if d.labels.len()>i {
             d.vertical_label = .Some(i)
             let width = d.scene.labels[i].w
-            let height = d.scene.labels[i].h
+            let h = d.scene.labels[i].h
             d.scene.labels[i].x = 8.0
-            d.scene.labels[i].y = 268.0-width/2.0
-            d.scene.labels[i].w = height
+            d.scene.labels[i].y = std.num.max(4.0,(bottom+top-width)/2.0)
+            d.scene.labels[i].w = h
             d.scene.labels[i].h = width
+            d.scene.height = std.num.max(d.scene.height,d.scene.labels[i].y+width+4.0)
         }
     }
-    let tick = tick_size(hi-lo)
-    for i in 0u64..11 {
-        let v = lo+tick*i.to_f64()
-        if v>hi { break }
-        let y = project(axis,v)
-        box(mut d,114.0,y,w,0.8,st.surface_border,0.0)
+    for v in ticks(lo,hi,inc) {
+        let p = project(axis,v)
+        if horizontal { box(mut d,p,top,0.8,height,st.surface_border,0.0) }
+        else { box(mut d,left,p,w,0.8,st.surface_border,0.0) }
         if !hidden {
-            caption(mut d,m,yat,decimal(v),75.0,y-10.0,st.muted,false)
-            d.scene.labels[d.labels.len()-1].group = 8000
+            let label = decimal(v)
+            let x = if horizontal { p } else { left-10.0-seq_width(label,m,size)/2.0 }
+            caption(mut d,m,yat,label,x,if horizontal { bottom+6.0 } else { p-size*0.67 },st.muted,false)
         }
     }
-    for i in 0..n {
-        if hidden { continue }
-        let name = if i<cats.len() { unquote(cats[i]) } else { "${i+1}" }
-        caption(mut d,m,xat,name,114.0+step*(i.to_f32()+0.5),441.0,st.text,false)
-    }
-    let data = false
-    for prop in d.items {
-        if prop.role=="config" && prop.text.replace(" ","").replace("\"","").contains("showDataLabel:true") { data = true }
+    rule(mut d,left,top,left,bottom,st.node_border,false)
+    rule(mut d,left,bottom,right,bottom,st.node_border,false)
+    let first = if horizontal { top } else { left }
+    let offset = if cats.is_empty() && bars==0 && n>1 { 0.0 } else { step/2.0 }
+    let spacing = if offset==0.0 { step*n.to_f32()/(n-1).to_f32() } else { step }
+    if !hidden {
+        if cats.is_empty() {
+            if xhi<=xlo { xhi = n.to_f64() }
+            let axis_x = Scale { lo:xlo,hi:xhi,origin:first+offset,span:spacing*(n-1).to_f32() }
+            let labels: Vec<f64> = if xhi>xlo { ticks(xlo,xhi,increment(xhi-xlo,if horizontal || wide { 10 } else { 7 })) } else { [xlo] }
+            for v in labels {
+                let x = project(axis_x,v)
+                caption(mut d,m,xat,decimal(v),if horizontal { left-30.0 } else { x },if horizontal { x-size*0.67 } else { bottom+6.0 },st.muted,false)
+            }
+        } else {
+            let stride = std.num.max(1.0,std.f32.ceil((if horizontal { size*1.35 } else { label_width+6.0 })/step)).to_u64()
+            for i in 0..std.num.min(n,cats.len()) {
+                if i%stride!=0 { continue }
+                let name = unquote(cats[i])
+                let x = first+step*(i.to_f32()+0.5)
+                caption(mut d,m,xat,name,if horizontal { left-label_width/2.0-10.0 } else { x },if horizontal { x-size*0.67 } else { bottom+6.0 },st.muted,false)
+            }
+        }
     }
     let bar: f32 = 0.0
-    let legend: f32 = 85.0
+    let legend = top
     for k in 0..series.len() {
         let item = series[k]
         let col = series_color(k,luminance(st.surface)<0.3)
         let width = step*0.68/std.num.max(1u64,bars).to_f32()
         let zero = project(axis,0.0)
         for i in 0..item.values.len() {
-            let x = 114.0+step*(i.to_f32()+0.5)
+            let x = first+offset+spacing*i.to_f32()
             let y = project(axis,item.values[i])
+            let p = point(!horizontal,x,y)
             if item.role=="bar" {
-                if data && width>=18.0 {
-                    caption(mut d,m,item.at,decimal(item.values[i]),x-step*0.34+bar*width+width/2.0,std.num.max(62.0,y-24.0),st.text,false)
+                let a0 = x-step*0.34+bar*width
+                let start = point(!horizontal,a0,std.num.min(y,zero))
+                let dims = point(!horizontal,width,std.f32.abs(y-zero))
+                box(mut d,start.x,start.y,dims.x,dims.y,col,1.5)
+                if data && width>=16.0 {
+                    let label = decimal(item.values[i])
+                    let mid = point(!horizontal,a0+width/2.0,(zero+y)/2.0)
+                    let tw = seq_width(label,m,size)
+                    if tw+3.0<=dims.x && size*1.35<=dims.y {
+                        caption(mut d,m,item.at,label,mid.x,mid.y-size*0.675,ink(st.text,col),false)
+                    } else if !horizontal && dims.y>0.0 {
+                        caption(mut d,m,item.at,label,mid.x,std.num.max(2.0,y-size*1.45),st.text,false)
+                    }
                 }
-                box(mut d,x-step*0.34+bar*width,std.num.min(y,zero),width,std.num.max(y,zero)-std.num.min(y,zero),col,2.0)
             } else {
                 if !tags[k][i].is_empty() {
-                    let pos = free_label(d,x,y-30.0,seq_width(tags[k][i],m,st.font_pt),st.font_pt*1.35)
+                    let pos = free_label(d,p.x,p.y-28.0,seq_width(tags[k][i],m,size),size*1.35)
                     caption(mut d,m,item.at,tags[k][i],pos.x,pos.y,st.text,false)
                 }
-                if i>0 { segment(mut d,x-step,project(axis,item.values[i-1]),x,y,col) }
-                box(mut d,x-3.0,y-3.0,6.0,6.0,col,3.0)
+                if i>0 {
+                    let prior = point(!horizontal,x-spacing,project(axis,item.values[i-1]))
+                    segment(mut d,prior.x,prior.y,p.x,p.y,col)
+                }
+                ring(mut d,p.x,p.y,2.0,col)
+                ring(mut d,p.x,p.y,1.0,col)
             }
         }
         if item.role=="bar" { bar+=1.0 }
         if !item.text.is_empty() {
-            let size = m.measure_line(item.text,mermaid.FontSpec { size_pt:st.font_pt })
-            box(mut d,legend,40.0,10.0,10.0,col,2.0)
-            caption(mut d,m,item.at,item.text,legend+16.0+size.w/2.0,36.0,st.text,false)
-            legend+=size.w+36.0
+            let x = right+20.0
+            if item.role=="line" { segment(mut d,x,legend+10.0,x+24.0,legend+10.0,col)
+                ring(mut d,x+12.0,legend+10.0,3.0,col) }
+            else { box(mut d,x+4.0,legend+3.0,16.0,14.0,col,2.0) }
+            caption(mut d,m,item.at,item.text,x+34.0+seq_width(item.text,m,size)/2.0,legend,st.text,false)
+            legend+=30.0
         }
         d.items.push(item.clone())
     }

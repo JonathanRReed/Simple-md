@@ -49,11 +49,30 @@ fn heading<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
     }
 }
 
-fn tick_size(span: f64) -> f64 {
+// Pele uses the 1, 2, 5 decimal sequence with rounded geometric thresholds.
+// Negative increments represent reciprocal steps to keep fractional ticks exact.
+fn increment(span: f64,count: u64) -> f64 {
+    let target = span/std.num.clamp(count,2u64,10u64).to_f64()
     let unit: f64 = 1.0
-    while span/unit>10.0 { unit*=10.0 }
-    while span/unit<1.0 && unit>0.000000001 { unit/=10.0 }
-    if span/unit<=1.25 { unit*0.2 } else if span/unit<=2.8 { unit*0.5 } else if span/unit<=6.0 { unit } else { unit*2.0 }
+    while target>=unit*10.0 && unit<1e16 { unit*=10.0 }
+    while target<unit && unit>1e-16 { unit/=10.0 }
+    let ratio = target/unit
+    let factor: f64 = if ratio>=7.07 { 10.0 } else if ratio>=3.16 { 5.0 } else if ratio>=1.41 { 2.0 } else { 1.0 }
+    if unit<1.0 { -std.f64.round(1.0/unit)/factor } else { unit*factor }
+}
+
+fn tick_index(v: f64,inc: f64) -> f64 { if inc<0.0 { v*(-inc) } else { v/inc } }
+fn tick_value(v: f64,inc: f64) -> f64 { if inc<0.0 { v/(-inc) } else { v*inc } }
+
+fn ticks(lo: f64,hi: f64,inc: f64) -> Vec<f64> {
+    let first = std.f64.ceil(tick_index(lo,inc)-1e-9)
+    let result: Vec<f64> = []
+    for i in 0u64..100 {
+        let v = tick_value(first+i.to_f64(),inc)
+        if v>hi+1e-10 { break }
+        result.push(v)
+    }
+    result
 }
 
 fn decimal(v: f64) -> str {
@@ -63,6 +82,6 @@ fn decimal(v: f64) -> str {
 
 fn series_color(i: u64,dark: bool) -> color.Rgba {
     let light = [0x426fa8ffu32,0xc55b24ff,0x258377ff,0x8053a2ff]
-    let night = [0x82b8f4ffu32,0xffac72ff,0x63c5abff,0xc8a8edff]
+    let night = [0x628dbeffu32,0xea985aff,0x47a68dff,0xad86c8ff]
     color.from_rgba_u32(if dark { night[i%4] } else { light[i%4] })
 }
