@@ -1,7 +1,7 @@
 """Work and held are split by file. Do not execute code embedded in documents."""
 from sources import Path,order,root,subprocess,sys
 import re,json
-kinds='flowchart sequence class state er gantt pie git mindmap timeline quadrant xy'.split()
+kinds='flowchart sequence class state er gantt pie git mindmap timeline quadrant xy journey'.split()
 def bench(k,n=12):
     lines={
     'flowchart':['flowchart TD']+[f'N{i} --> N{i+1}' for i in range(n-1)],
@@ -11,6 +11,7 @@ def bench(k,n=12):
     'state':['stateDiagram-v2']+[f'S{i} --> S{i+1}' for i in range(n-1)],
     'git':['gitGraph']+[f'commit id: "v{i}"' for i in range(n)],
     'timeline':['timeline']+[f'{2000+i} : Release {i}' for i in range(n)],
+    'journey':['journey','section Home']+[f'Task {i}: {i%5+1}: Me' for i in range(n)],
     'pie':['pie']+[f'"Group {i}" : {i+1}' for i in range(n)],
     'gantt':['gantt','First :id, 2025-01-01, 2d']+[f'Task {i} : 2d' for i in range(n-1)],
     'mindmap':['mindmap','  Root']+[f'    Topic {i}' for i in range(n-1)],
@@ -50,8 +51,14 @@ def corpus(group):
     for i,p in enumerate(files):
         if group=='work': add(p,(root/p).read_text(errors='replace'))
     if group=="work":
+        samples = {
+            '801': 'journey\nsection Start\nOpen: 3: Sam\nEdit: 5: Sam, Lin\nsection Finish\nSend: 4: Lin\n',
+            '802': 'journey\ntitle Getting there\nWalk: 3\nWait: 1\nRide: 5\n',
+        }
         for line in Path("gallery.txt").read_text().splitlines():
-            for i in line.split()[1:]:Path(f".run/sheet-{i}.mmd").write_bytes(Path(f".run/work-{i}.mmd").read_bytes())
+            for i in line.split()[1:]:
+                data = samples[i].encode() if i in samples else Path(f".run/work-{i}.mmd").read_bytes()
+                Path(f".run/sheet-{i}.mmd").write_bytes(data)
     Path('.run/'+group+'.json').write_text(json.dumps(cases))
     print(group,len(cases))
 if __name__=='__main__':

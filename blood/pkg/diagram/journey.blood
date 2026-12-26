@@ -1,0 +1,99 @@
+namespace diagram
+
+// Each column carries its own people. A repeated name needs no color key.
+fn journey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    let size = st.font_pt
+    let step = size*1.4+10.0
+    let width: f32 = 116.0
+    let tasks: Vec<Item> = []
+    let section = ""
+    let section_at = a.rows[0].at
+    let sections: Vec<Range> = []
+    let pending = false
+    let title = ""
+    let people = false
+    for r in a.rows {
+        let t = r.text
+        if t=="journey" && r.at.line==a.header { continue }
+        if r.at.line==a.header || t.contains("<") || t.contains("`") || t.contains("\\n") || t.contains("#") {
+            problem(mut d,r.at.line,"expected plain journey labels")
+            return
+        }
+        if t.starts_with("title ") && title.is_empty() && tasks.is_empty() {
+            title = after(t," ")
+            continue
+        }
+        if t.starts_with("section ") && !pending {
+            section = after(t," ")
+            section_at = r.at
+            width = std.num.max(width,seq_width(section,m,size)+28.0)
+            pending = true
+            continue
+        }
+        let fields = t.split(":")
+        if fields.len()<2 || fields.len()>3 || fields[0].trim().is_empty() || tasks.len()>=600 {
+            problem(mut d,r.at.line,"expected a journey step, score and optional people")
+            return
+        }
+        let score = std.num.parse_u64(fields[1].trim()) ?? 0
+        if score<1 || score>5 { problem(mut d,r.at.line,"expected a score from 1 to 5")
+            return }
+        let actors: Vec<str> = []
+        if fields.len()==3 {
+            for name in fields[2].split(",") {
+                if name.trim().is_empty() { problem(mut d,r.at.line,"expected a person")
+                    return }
+                actors.push(name.trim())
+            }
+            people = true
+        }
+        let who = std.text.join(actors,", ")
+        let text = fields[0].trim()
+        width = std.num.max(width,std.num.max(seq_width(text,m,size),seq_width(who,m,size))+28.0)
+        tasks.push(Item { role:"step",at:r.at,id:section.clone(),text:move text,target:move who,values:[score.to_f64()] })
+        sections.push(section_at)
+        pending = false
+    }
+    if tasks.is_empty() || pending { problem(mut d,section_at.line,"expected a journey step")
+        return }
+    let total = tasks.len().to_f32()*width
+    let left = std.num.max(42.0,(seq_width(title,m,size)-total)/2.0+16.0)
+    let top: f32 = if title.is_empty() { 12.0 } else { 16.0+step }
+    let row = if section.is_empty() { top } else { top+step+5.0 }
+    let plot = row+(if people { 2.0 } else { 1.0 })*step+22.0
+    d.scene.width = total+left*2.0
+    d.scene.height = plot+5.0*step
+    heading(mut d,a,st,m)
+    for score in 1u64..6 {
+        let y = plot+(5-score).to_f32()*step
+        caption(mut d,m,a.rows[0].at,"$score",left-19.0,y-size*0.675,st.muted,false)
+        rule(mut d,left,y,left+total,y,st.node_border,true)
+    }
+    let start = left
+    let last = mermaid.Pt {}
+    for i in 0..tasks.len() {
+        let task = tasks[i]
+        let x = left+i.to_f32()*width
+        let cx = x+width/2.0
+        if i+1==tasks.len() || sections[i+1].line!=sections[i].line {
+            if !task.id.is_empty() {
+                box(mut d,start,top,x+width-start-4.0,step,st.line,4.0)
+                caption(mut d,m,sections[i],task.id,(start+x+width)/2.0,top+5.0,ink(st.surface,st.line),true)
+            }
+            start = x+width
+        }
+        box(mut d,x,row,width-4.0,plot-row-22.0,st.node_fill,4.0)
+        caption(mut d,m,task.at,task.text,cx,row+5.0,st.text,false)
+        if !task.target.is_empty() { caption(mut d,m,task.at,task.target,cx,row+step+5.0,st.muted,false) }
+        let y = plot+(5.0-task.values[0].to_f32())*step
+        if i>0 {
+            segment(mut d,last.x,last.y,cx,y,st.text)
+            let j = d.scene.strokes.len()-1
+            d.scene.strokes[j].group = 2000+i.to_u32()
+            d.scene.strokes[j].width = 2.0
+        }
+        d.scene.fills.push(.Rect { x:cx-6.0,y:y-6.0,w:12.0,h:12.0,radius:6.0,corners:.Rounded,color:st.text,layer:2 })
+        last = mermaid.Pt.new(cx,y)
+        d.items.push(task.clone())
+    }
+}

@@ -47,6 +47,8 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     }
     if d.kind=="pie" { pie(mut d,a,st,m)
         return d }
+    if d.kind=="journey" { journey(mut d,a,st,m)
+        return d }
     if d.kind=="timeline" { timeline(mut d,a,st,m)
         return d }
     if d.kind=="quadrantChart" { quadrant(mut d,a,st,m)

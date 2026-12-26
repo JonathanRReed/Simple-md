@@ -73,6 +73,9 @@ def tasks(m):
 def values(m,items):
     t=m['type']
     def get(role):return [(norm(i['text']),i['values']) for i in items if i['role']==role]
+    if t=='journey':
+        return [(i['id'],i['text'],i['values'],i['target']) for i in items if i['role']=='step']==[
+            (task['section'],task['task'],[task['score']],', '.join(task['people'])) for task in m['tasks']]
     if t=='pie':return sorted(get('slice'))==sorted((norm(k),[v]) for k,v in m['sections'].items())
     if t=='xychart':return [(i['role'],i['text'],i['values']) for i in items if i['role'] in ('bar','line')]==[(s['type'],s['title'],[v[1] for v in s['data']]) for s in m['plots']]
     if t=='quadrantChart':return get('point')==[(norm(p['text']['text']),[p['x'],p['y']]) for p in m['points']]
@@ -90,6 +93,10 @@ def compare(m,n,p,join=True):
     edges=[(mapped(i['id']),mapped(i['target']),norm(i['text'])) for i in n['items'] if i['role']=='edge']
     if sorted(edges)!=sorted(connections(m)): return 'edges'
     if not values(m,n['items']):return 'values'
+    if m['type']=='journey':
+        expected={str(i) for i in range(1,6)} | set(m['sections']) | {m.get('title','')}
+        for task in m['tasks']:expected.update([task['task'],', '.join(task['people'])])
+        return 'same' if expected-{''}==set(n['labels']) else 'text'
     svg=oldsvg(p)
     if m['type'] in ('gitGraph','mindmap'):
         if not owners.branches(m,n,svg,norm,join):return 'owner or text'

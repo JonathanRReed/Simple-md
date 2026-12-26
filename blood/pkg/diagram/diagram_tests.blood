@@ -330,3 +330,15 @@ test "diagram.life lines go behind themed activation bars" {
         if s.p0.x==s.p1.x && s.dash_period>0.0 { assert(s.layer==0) }
     }
 }
+
+test "diagram.journey scores and people" {
+    for style in [mermaid.Style.light(),mermaid.Style.dark()] {
+        let d = render("journey\ntitle Plans\nsection Home\nTea: 5: Me, Cat\nWork: 1: Me",style,mermaid.HeadlessMeasure {})
+        assert(d.error.is_empty() && d.items.len()==2)
+        assert(d.items[0].target=="Me, Cat" && d.items[1].values[0]==1.0)
+        assert(d.scene.labels.len()==d.labels.len())
+    }
+    for bad in ["journey\nTea: 6", "journey\nsection Empty", "journey\nTask: 2: A: B", "journey\nA:1\nunknown"] {
+        assert(example(bad).line>0)
+    }
+}
