@@ -35,3 +35,10 @@ test "diagram.region headings and items" {
     drawn_words("cynefin-beta\ntitle Tasks\ncomplex\n  \"Explore\"\nclear\n  \"Read\"","Tasks complex Explore clear Read")
     assert(example("cynefin-beta\ncomplex\n  missing").line==3)
 }
+
+test "diagram.map labels and grammar terminals" {
+    drawn_words("wardley-beta\ntitle Website\nanchor User [0.8,0.1]\ncomponent Site [0.5,0.8]\nUser->Site","Website User Site")
+    assert(example("wardley-beta\ncomponent Bad [0,2]").line==2)
+    drawn_words("railroad-ebnf-beta\nword = \"start\", tail;\ntail = \"done\";","word start tail done")
+    assert(example("railroad-ebnf-beta\nword = head | tail;").line==2)
+}

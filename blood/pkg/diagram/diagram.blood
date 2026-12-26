@@ -36,11 +36,13 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
     configure(mut st,d)
     st.limits.max_nodes = 600
     st.limits.max_edges = 1500
-    let regions_chart = d.kind=="venn-beta" || d.kind=="cynefin-beta"
+    let regions_chart = d.kind=="wardley-beta" || d.kind=="railroad-ebnf-beta" || d.kind=="venn-beta" || d.kind=="cynefin-beta"
     if regions_chart || d.kind=="treeView-beta" || d.kind=="ishikawa" || d.kind=="ishikawa-beta" || d.kind=="info" {
         if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text!=d.kind {
             problem(mut d,a.header,"unsupported configuration or link")
-        } else if regions_chart { regions(mut d,a,st,m) }
+        } else if d.kind=="wardley-beta" { wardley(mut d,a,st,m) }
+        else if d.kind=="railroad-ebnf-beta" { railroad(mut d,a,st,m) }
+        else if regions_chart { regions(mut d,a,st,m) }
         else if d.kind=="info" {
             if a.rows.len()!=1 { problem(mut d,a.header,"expected info alone") }
             else {
