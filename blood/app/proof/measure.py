@@ -36,7 +36,8 @@ with candidate(mirror) as stage:
         patch("pkg/ui/mac/shell_mac.m",before, f"sm_mark({step}); "+before)
     patch("pkg/ui/mac/shell_mac.m",'#include "ui_abi.h"', '#include "ui_abi.h"\nextern void sm_mark(uint32_t);')
     patch("pkg/ui/mac/metal_mac.m","m->dropped_frames++;", 'fprintf(stderr,"dropped\\n"); m->dropped_frames++;')
-    patch("pkg/ui/mac/metal_mac.m","target_tex = drawable.texture;",'''[drawable addPresentedHandler:^(id<MTLDrawable> item) {
+    if not os.getenv("READER_PAINT"):
+        patch("pkg/ui/mac/metal_mac.m","target_tex = drawable.texture;",'''[drawable addPresentedHandler:^(id<MTLDrawable> item) {
                 fprintf(stderr,"display %.9f\\n",item.presentedTime);
             }];
             target_tex = drawable.texture;''')

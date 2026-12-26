@@ -20,9 +20,9 @@ def install(root, stage, patch):
     patch(cpu,"    if (!present_page(capture,z))",'''    static bool first=true;
     if (first) { sm_mark(36); first=false; }
     if (!present_page(capture,z))''')
-    patch(metal,'#include "paint.inc"', 'extern void sm_mark(uint32_t);\n#include "paint.inc"')
+    patch(metal,'#include "paint.inc"', 'extern void sm_mark(uint32_t);\n_Atomic uint64_t sm_gpu_ns;\n#include "paint.inc"')
     patch(metal,"if (done.status != MTLCommandBufferStatusCompleted) {\n                if (cb_flags",
-          '''fprintf(stderr,"gpu %.6f\\n",(done.GPUEndTime-done.GPUStartTime)*1000);
+          '''atomic_fetch_add(&sm_gpu_ns,(uint64_t)((done.GPUEndTime-done.GPUStartTime)*1e9));
             if (done.status != MTLCommandBufferStatusCompleted) {
                 if (cb_flags''')
     for line,step in [("[NSApplication sharedApplication];",28),("[NSApp setDelegate:g_app_delegate];",29),
@@ -35,7 +35,9 @@ def install(root, stage, patch):
     patch(native,"static uint64_t start;", "extern void blood_ui_document_menus(void); static uint64_t start;")
     patch(native,"if (!stage) start = now;", 'if (!stage) start = now; if (stage==6) { fprintf(stderr,"readable %llu\\n",now); blood_ui_document_menus(); }')
     patch(native,"#include <mach/mach.h>","#include <mach/mach.h>\n#include <libproc.h>")
-    patch(native,"struct rusage usage;", '''struct rusage_info_v6 energy={0};
+    patch(native,"struct rusage usage;", '''extern _Atomic uint64_t sm_gpu_ns;
+    if (stage==27 || stage==8) fprintf(stderr,"gpu %u %llu\\n",stage,(uint64_t)sm_gpu_ns);
+    struct rusage_info_v6 energy={0};
     if (proc_pid_rusage(getpid(),RUSAGE_INFO_V6,(rusage_info_t *)&energy)==0)
         fprintf(stderr,"energy %u %llu\\n",stage,energy.ri_energy_nj);
     struct rusage usage;''')
@@ -148,7 +150,7 @@ def windows(root,stage,exe,out):
                 data=launch(steps,label,which)
                 marks,energy,frames,ws={},{},[],{}
                 chip={}
-                gpu=0
+                gpu={}
                 for line in data.splitlines():
                     v=line.split()
                     if not v: continue
@@ -159,7 +161,7 @@ def windows(root,stage,exe,out):
                     if v[0]=="frame": frames.append(int(v[1])/1e6)
                     if v[0]=="chip": chip[int(v[1])]=float(v[2])
                     if v[0]=="ws": ws[int(v[1])]=float(v[2])
-                    if v[0]=="gpu" and 27 in marks and 8 not in marks: gpu+=float(v[1])
+                    if v[0]=="gpu": gpu[int(v[1])]=int(v[2])
                 if cold:
                     keys=[0,15,28,29,30,31,32,33,16,18,19,22,6]
                     row=[launch_ms,launch_ms-marks[6][0]]+[marks[b][0]-marks[a][0] for a,b in zip(keys,keys[1:])]
@@ -168,7 +170,7 @@ def windows(root,stage,exe,out):
                     assert len(frames)==120
                     row=[max(marks[k][1] for k in [8,40,60,80,100,120,140]),marks[12][1],sorted(frames)[113],
                          sum(t>1000/120 for t in frames),marks[8][3]-marks[27][3],marks[12][3]-marks[11][3],
-                         (energy[8]-energy[27])/1e6,(energy[12]-energy[11])/1e6,ws[8]-ws[27],gpu,chip[8],chip[12]/1.1,(ws[12]-ws[11])/1.1]
+                         (energy[8]-energy[27])/1e6,(energy[12]-energy[11])/1e6,ws[8]-ws[27],(gpu[8]-gpu[27])/1e6,chip[8],chip[12]/1.1,(ws[12]-ws[11])/1.1]
                 log(label,round(os.getloadavg()[0],2),*[round(x,3) for x in row])
                 results[which].append(row)
         for which,rows in results.items():
