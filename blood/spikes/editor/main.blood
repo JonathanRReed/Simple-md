@@ -2,6 +2,8 @@ namespace typing
 
 extern service Probe {
     fn peak() -> u64 = "typing_peak"
+    fn send(host: u64, action: u64, bytes: [u8]) -> u64 = "typing_send"
+    fn rect(x: f32, y: f32, w: f32, h: f32, anchor: u64) -> u64 = "typing_rect"
 }
 
 struct Stock {
