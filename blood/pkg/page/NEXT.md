@@ -43,6 +43,9 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 - A window always keeps a small empty page before its first document; it is never drawn.
 - The scroll bar's length is an estimate until the blocks were seen. The text doesn't move, the knob stays under the pointer while dragged but can change on release.
 
+- `a <script>alert(1)</script> b` in a paragraph shows `alert(1)` as text. Nothing runs, but GitHub drops it with its content.
+- A diamond in a diagram shows a faint seam where its two triangles meet. The activation bar of a sequence is a cold gray on the warm page.
+
 ## Decisions that must stay
 
 - Places are byte offsets in the source; footnotes come after the end. Selection, matches and the reader's place are all kept that way.

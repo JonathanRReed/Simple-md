@@ -23,23 +23,23 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Typing, 5 MB file, p95 to drawn frame | 100 keys at start, middle, end | under 2 ms | 2.0 ms offscreen (prototype) |
 | Typing, 50 MB file, p95 | same | under 2 ms | not tried |
 | Typing after 100,000 scattered edits | same | under 2 ms | not tried |
-| Scroll, 5 MB file, p95 frame | Read and Source | under 4 ms | Source 1.7 ms, Read 2.5 ms, both offscreen (prototypes) |
+| Scroll, 5 MB file, p95 frame | Read and Source | under 4 ms | Read, real window at 120 Hz: 4.7 to 6.1 ms until the GPU is done, 0 of 360 frames late. Source 1.7 ms offscreen (prototype) |
 | Markdown, full parse of 5 MB | prose, tables, READMEs; 100 runs | under 5 ms | **1.5 to 2.7 ms** on all cores, p95 at most 4.1 (`pkg/markdown`); GitHub's `cmark-gfm` 38 to 204 ms on the same files |
 | Markdown after one typed character, 5 MB | 11 kinds of place | p95 under 0.05 ms in ordinary blocks | 0.004 to 0.027 ms; 0.19 in a label used 1,000 times; **missed:** 3.8 in one 5 MB line, 7.1 when a fence opens before everything |
-| Cold start to readable text | 20 starts | under 120 ms (old gate 800) | bare Mac window: 105 ms until the GPU is done. Our one-line app: 238 ms by a method that waits for a second frame |
-| Warm open to readable text | 20 opens | under 16 ms (old gate 150) | not built |
-| First screen of a 20 MB file | 20 opens | under 16 ms, app running (old gate 200) | not built |
+| Cold start to readable text | 20 starts | under 120 ms (old gate 800) | **missed:** 169 to 183 ms (3 starts); AppKit and the window alone take 90 to 103 |
+| Warm open to readable text | 20 opens | under 16 ms (old gate 150) | **5 to 8 ms** for 5 MB and 50 MB (3 runs each) |
+| First screen of a 20 MB file | 20 opens | under 16 ms, app running (old gate 200) | **5 to 8 ms** for 50 MB |
 | Switch to an open tab, 100,000 characters | 20 switches | under 8 ms (old gate 50) | not built |
 | Find in 5 MB, first match shown | literal and pattern | under 1 ms and under 10 ms | not built |
 | **Light** | | | |
-| Memory, one file and ten files | macOS memory footprint, 2 s after the last frame, and while typing | under 60 MB and under 100 MB at rest | bare Mac window: 34 to 39 MB at rest, 153 MB while drawing, because the graphics driver takes and returns about 117 MB. Our app at rest: not measured |
-| Idle processor use | 60 s, window open | 0 wake-ups we cause | 0.008% of one core, 26 wake-ups in 61 s with one window; about 1.1% with two (1 s sample), because Blood wakes every 16 ms (prototype) |
-| App size, installed | all files | under 30 MB | 3.4 MB page prototype, without fonts or Quick Look |
+| Memory, one file and ten files | macOS memory footprint, 2 s after the last frame, and while typing | under 60 MB and under 100 MB at rest | sample page **57 to 59 MB** at rest; 5 MB file 76, and 275 while scrolling. Ten files not measured |
+| Idle processor use | 60 s, window open | 0 wake-ups we cause | reader window: at most 0.07% of one core, measuring included |
+| App size, installed | all files | under 30 MB | **2.7 MB**, without Quick Look |
 | **Correct** | | | |
 | CommonMark spec examples | official file | all | **652 of 652** |
 | GitHub dialect examples and real READMEs | official file, old corpus, real files | all, or named with a reason | **672 of 672** examples; 672 real files from this Mac the same as `cmark-gfm`; 34 of 41 saved github.com pages, the other 7 for named reasons |
 | Math, diagram types, code languages | old app's list, then rivals' | at least the longest list | diagrams 12 of the old app's 33 (interim: 119 of 144 unseen examples and 51 of 60 from real projects show the same content; some lines still cross boxes; 50 nodes in 0.06 ms, Pele 0.29), code languages 73 of 73 (91% like the old app on real files), common math drawn |
-| Hostile documents | fuzzing, old security cases | no crash, no script, no blocked load | not built |
+| Hostile documents | fuzzing, old security cases | no crash, no script, no blocked load | 7 kinds of hostile file: no crash, no script, no request, at most 0.29 s and 70 MB. No fuzzing of the whole app yet |
 | **For everyone** | | | |
 | VoiceOver: read, move, edit, hear changes | checklist, by hand | every step | text area answers correctly in process; not heard by a person yet |
 | Everything by keyboard | walk every command | 100% | not built |
