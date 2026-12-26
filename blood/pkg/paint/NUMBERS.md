@@ -1,6 +1,219 @@
 # Drawing the page on the processor
 
-Metal remains the default. Only the instrumented app has the switch.
+Metal is the default. Set `SIMPLEMD_BLOOD_DRAW=cpu` before starting the
+ordinary app to try the CPU path. The switch applies to all its windows.
+Both paths use the same document commands and CoreText glyphs.
+
+## Incremental drawing
+
+The renderer keeps the commands that produced each buffer. It estimates
+vertical movement by matching glyphs in the same column, then checks the
+commands in order. It marks cells in a 64 by 64 grid for unmatched old
+and new ink. The same comparison covers the exposed strip, fixed bars,
+scrollbar, selection, caret and sticky headings. It combines adjacent
+cells into disjoint rectangles. Above half the page it draws everything.
+A matching frame needs no new buffer, draw or presentation.
+
+Each window layer owns up to three IOSurfaces. A buffer can wrap at
+any row. Two layers display the parts of the same buffer above and below
+that row. The alternate measurement moves rows in memory. Offscreen
+exports always keep the rows contiguous. A hidden tab gives up its
+buffers when the shell retires the layer. A new scale or a reused
+atlas invalidates the old commands. Releasing an image frees its slot
+and compacts the image bytes. The glyph shelves, overflow area and symbol
+cache have fixed limits. Blood paints fewer than 1.5 million changed
+pixels on one thread. Larger jobs split the rows between workers.
+
+The Mac adapter has 314 lines in pkg/ui/mac/paint.inc, 64 in
+paint_cache.inc and 147 in damage.h. The test parent alone links
+IOReport. Its GPU Energy channel counts the whole Mac. The parent
+also samples WindowServer CPU time with ps because proc_pid_rusage on
+WindowServer returned EPERM. Neither reading identifies this app's share.
+The process energy counter and Metal command buffer times stay separate.
+
+## Second round checks
+
+I used the M4 Pro and a release build. On the 900 by 820 point window
+the CPU renderer uses device pixels at 2x. The executable grew by
+34,464 bytes, from 3,933,579 at ebeb245 to 3,968,043 at a3af8fd.
+At load 16.00, 13.46, 14.28 both renderers passed all 26 default
+proofs and the separate open_policy.py and commands.py checks. Each
+also matched four fresh renders in atlases.py. The app, ui and paint
+passed check. The app and paint passed lint and
+all three paint tests passed. Both changed Mac translation units passed
+Clang with -Wall -Wextra -Werror.
+
+### Window scrolling
+
+I alternated Metal, CPU and the CPU copy control, then reversed the
+order on the next pass. Each of five runs per path scheduled 120
+requests at 120 Hz, each scrolling 42 points. The generated inputs
+were 70 paragraphs, 70 code and table sections, and a 5,000,000-byte
+file of headings and cabin sentences. One-minute load ranged from
+7.35 to 11.13. Each cell gives the median of five runs.
+
+| Input | Renderer | Scroll MiB | Rest MiB | p95 ms | Late per 120 | Process mJ | Idle mJ |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Prose | Metal | 178.49 | 64.31 | 5.206 | 1 | 1634.11 | 0.91 |
+| Prose | CPU | 55.39 | 55.69 | 2.013 | 0 | 535.24 | 0.75 |
+| Code and tables | Metal | 178.70 | 64.74 | 9.159 | 9 | 1646.10 | 0.87 |
+| Code and tables | CPU | 55.19 | 55.56 | 3.816 | 0 | 1281.82 | 0.72 |
+| 5 MB | Metal | 192.19 | 78.05 | 3.702 | 0 | 619.21 | 0.94 |
+| 5 MB | CPU | 68.05 | 68.70 | 1.996 | 0 | 515.23 | 0.72 |
+
+Memory is the largest sampled task footprint during the run, sampled
+every 20 requests and at the end. The largest CPU sample across all
+runs was 68.56 MiB. Rest follows a jump and a 2.2 second pause. Idle
+energy covers the last 1.1 seconds. Process energy uses ri_energy_nj.
+Across all requests CPU was late 0 of 1,800 times. Metal was late
+17 times on prose, 54 on code and tables and zero on 5 MB. Late
+means over 8.33 ms through readiness. Physical presentation is unknown.
+
+Moving rows cost 622.10, 1321.09 and 580.09 mJ in the same order.
+The wrapped path used less energy on every input. The copy control
+used less memory on 5 MB at 57.49 MiB. I kept the wrapped path.
+
+| Input | Renderer | GPU mJ scroll / idle | WindowServer CPU ms scroll / idle | Metal GPU ms |
+| --- | --- | ---: | ---: | ---: |
+| Prose | Metal | 1143 / 500 | 530 / 427 | 219.48 |
+| Prose | CPU | 706 / 616 | 560 / 527 | 0 |
+| Code and tables | Metal | 1293 / 673 | 550 / 455 | 257.23 |
+| Code and tables | CPU | 548 / 715 | 490 / 455 | 0 |
+| 5 MB | Metal | 22299 / 21826 | 450 / 427 | 55.22 |
+| 5 MB | CPU | 20275 / 22340 | 560 / 482 | 0 |
+
+The parent sampled the whole GPU and WindowServer over the scroll
+interval and normalized their idle readings to one second. The GPU
+counter sometimes returned zero and idle use exceeded 22 J on 5 MB.
+Other applications shared the GPU. These readings cannot establish
+system energy savings. Metal GPU time sums the app's own command
+buffer intervals. Both paths still use the compositor.
+
+One earlier code run lost 19 submissions when the pool could not supply
+a writable buffer. The fix releases our reference to a busy buffer
+and draws into a new one. Core Animation keeps its reference. I reran
+the whole series. No submission failed. The copy control retired one
+busy buffer and the wrapped path needed none. A separate debug pass
+forced the busy case on frame 20. All 124 draws, including 120 scrolls,
+matched full CPU draws. One earlier launch stopped with active 1.
+The guard waited and retried.
+
+Each renderer switched 200 times across ten tabs. Median and p95
+were 2.51 and 8.61 ms on CPU, 2.08 and 7.36 ms on Metal. The inactive
+proofs exercised editing, tab changes and scripted resize. Physical
+input methods, two displays at different scales, sleep and wake,
+full screen and dragging a window edge remain unverified.
+
+### Launch stages
+
+I started the reader with spikes/page/sample.md in 20 alternating
+pairs. The last run began at load 10.70, 13.53, 14.10. The one-minute
+load ranged from 10.65 to 11.89 during launch. The parent took a
+timestamp before spawn. The reader stopped its clock at the first
+frame with words, after the GPU fence or CPU submission and transaction
+flush. Each row has its own median in milliseconds.
+
+| Stage | Metal | CPU |
+| --- | ---: | ---: |
+| Spawn to readable | 163.47 | 162.64 |
+| Spawn to run | 7.10 | 7.18 |
+| Run to AppKit | 7.36 | 8.26 |
+| NSApplication sharedApplication | 62.30 | 61.88 |
+| Policy and delegate | 0.19 | 0.19 |
+| finishLaunching | 0.90 | 0.92 |
+| Test policy and previous front app | 0.54 | 0.56 |
+| NSWindow creation | 30.25 | 39.32 |
+| Configure window and views | 1.58 | 1.19 |
+| Scale and layer setup | 0.02 | 0.01 |
+| Attach through layout start | 6.84 | 7.05 |
+| Visible layout | 4.59 | 4.52 |
+| First submission | 17.83 | 30.38 |
+| Submission return to readable | 16.53 | 0.16 |
+
+CPU used 12.10 ms for command preparation including glyph masks and
+18.05 ms for the first buffer, draw and presentation together. It
+reserves mask storage without clearing the whole bank. Metal prepares
+its device while AppKit starts. Its shorter submission leaves a longer
+wait at the fence. CPU finished first in 11 pairs, with a median paired
+saving of 1.46 ms. Both paths missed 120 ms.
+
+The first series at load 10.61 to 13.28 put CPU at 176.88 ms against
+175.25 for Metal, ahead in eight pairs. I also tried deferred NSWindow
+backing allocation on Metal in each series. It saved 1.18 ms per pair
+in the last series and cost 4.99 ms in the first. I kept the existing
+AppKit order. The result gives no reliable launch win.
+
+### Typing
+
+I took the median of five alternating runs. Each cell gives the p95
+in milliseconds for 100 insertions at the start, middle and end of
+a disposable file, in that order. The headless editor sent each change
+through the text client and awaited a finished offscreen frame. Machine
+load ranged from 16.00 to 18.64. This excludes the physical display.
+
+| File | Metal | CPU |
+| --- | ---: | ---: |
+| Prose | 6.991 / 5.994 / 6.126 | 0.909 / 0.391 / 0.135 |
+| Code and tables | 4.917 / 5.942 / 5.780 | 0.210 / 0.303 / 0.142 |
+| 5 MB | 5.835 / 6.154 / 6.430 | 0.289 / 0.547 / 0.180 |
+
+### Pixels and recovery
+
+At load 12.76, 13.74, 15.13 the debug run compared 20,000 generated
+frames with full CPU draws. It used seed 795261 and three independently
+aged buffers, two wrapped and one contiguous. Changes included glyph
+insertions and deletions, selections, scrolling, fixed controls, colors,
+dimensions and scale. All visible BGRA bytes matched. An early version
+recursively split overlapping rectangles until it exhausted the stack.
+The grid removed that recursion. An earlier size query returned zero
+before the first buffer existed. That produced an empty page and a NaN
+scrollbar origin. The query now uses the window's pixel dimensions.
+
+The first picture set combined five fixtures with four palettes in
+light and dark mode, at 1x and 2x. All 80 decoded RGBA pairs differed by
+at most one level per channel. I used a 901 point width and a half-point
+scroll request. The fixtures cover prose, checkboxes, code, tables, a
+strike, formulas, MDX, a generated image and a diagram with a dashed
+edge. The fixes included the half-pixel halo of rounded rectangles,
+all four image corners, and filtering of scaled symbols and pictures.
+The result covers headless output. It cannot establish compositor
+placement or display color management.
+
+At load 10.97, 14.47, 14.46 I repeated the comparison with 40 distinct
+documents. Eight different introductions changed the layout of each
+fixture. Widths ranged from 641 to 921 points. Each document used one
+of the eight themes and both scales. The largest difference across
+these 80 pairs was one level. No page needed an exception.
+
+On the CPU path at load 15.85, 12.78, 15.42, seeds 7021, 7643, 8891
+and 9901 each completed 50,000 mixed operations. The run included
+marked text, reloads, reopens and saves. At load 18.08, 13.84, 15.55
+the kill test used offset 7271 and checked all three documents after
+each of 1,000 interruptions. It recorded 18,873 acknowledgements.
+Every recovered version was allowed. These were process kills.
+The later busy-buffer change applies only to window presentation.
+
+### Reproduce the second round
+
+Run each command from blood on its own turn in the queue. The scripts
+generate inputs and private profiles. The window driver uses tools/proofs
+before each launch, including the 200-switch tab run. The first two
+commands compare decoded channels with Pillow and NumPy.
+
+```sh
+run_paint_check() { ~/.local/bin/mac-slot run --project Simple-md-Blood --gb "$1" --limit "$2" -- "${@:3}"; }
+READER_PAINT=pictures run_paint_check 4 210 python3 -B app/proof/measure.py
+READER_PAINT=gallery run_paint_check 4 140 python3 -B app/proof/measure.py
+READER_PAINT=windows run_paint_check 4 340 tools/proofs "$PWD/build/measure" measure.py
+run_paint_check 4 210 python3 -B app/proof/editor_measure.py paint
+SIMPLEMD_BLOOD_DRAW=cpu run_paint_check 5 300 python3 -B app/proof/editor_measure.py mixed 50000 7021 7643 8891 9901
+SIMPLEMD_BLOOD_DRAW=cpu run_paint_check 5 340 python3 -B app/proof/editor_measure.py kills 1000 7271
+```
+
+## First experiment at ebeb245
+
+The following measurements describe the earlier disposable build.
+
 The shared part is paint.draw. It accepts a list in device pixels, a
 read-only bank of masks and pictures, and rows of BGRA memory. It splits
 the rows among Blood tasks. Opaque spans use eight-lane SIMD stores.
@@ -8,11 +221,10 @@ For text it blends in linear light with the same polarity adjustment
 as the shader. A straight stroke uses the midpoint as its control point.
 
 The experiment reuses the Mac shaper and rasterizes glyphs and symbols
-once per cache entry. app/native/paint.inc has 239 lines, including
+once per cache entry. The former app/native/paint.inc had 239 lines, including
 the frame timer and comparison code. app/proof/paint.py patches only
 the disposable measurement copy. Its adapter handles one document
-window at one scale for a short run. The ordinary app has no dependency
-on paint. Keep the code for headless tests. Do not enable it for editing.
+window at one scale for a short run. The ordinary app at that revision had no dependency on paint.
 
 ## Without a window
 

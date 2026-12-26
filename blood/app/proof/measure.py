@@ -36,7 +36,8 @@ with candidate(mirror) as stage:
         patch("pkg/ui/mac/shell_mac.m",before, f"sm_mark({step}); "+before)
     patch("pkg/ui/mac/shell_mac.m",'#include "ui_abi.h"', '#include "ui_abi.h"\nextern void sm_mark(uint32_t);')
     patch("pkg/ui/mac/metal_mac.m","m->dropped_frames++;", 'fprintf(stderr,"dropped\\n"); m->dropped_frames++;')
-    patch("pkg/ui/mac/metal_mac.m","target_tex = drawable.texture;",'''[drawable addPresentedHandler:^(id<MTLDrawable> item) {
+    if not os.getenv("READER_PAINT"):
+        patch("pkg/ui/mac/metal_mac.m","target_tex = drawable.texture;",'''[drawable addPresentedHandler:^(id<MTLDrawable> item) {
                 fprintf(stderr,"display %.9f\\n",item.presentedTime);
             }];
             target_tex = drawable.texture;''')
@@ -78,12 +79,12 @@ with candidate(mirror) as stage:
             # callback explicitly in this copy, never in the executable.
             patch("app/main.blood","let args = std.os.args()", """let args = std.os.args()
         let probe = [0u8; 4]
-        paint_rows(mut probe,4,1,0,[paint.Item { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }],[])""")
+        paint_rows(mut probe,4,1,0,[paint.Item { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }],[],1)""")
             subprocess.run([root/"tools/target-objects","--instrument"],cwd=stage,check=True)
             raise SystemExit(0)
     exe = stage/"probe"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
-    if trial == "pictures":
+    if trial in ("pictures","gallery"):
         paint.pictures(root,stage,exe,out)
         raise SystemExit(0)
     for size in [5,50]:

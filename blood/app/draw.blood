@@ -155,3 +155,10 @@ fn Stage.measure_hint(mut s: Stage, hint: str, ink: u32) -> f32 needs { page.Sha
     s.runs.truncate(rows)
     width
 }
+
+@export("sm_paint")
+pub fn paint_rows(mut dst: [u8], stride: u64, width: u64, first: u64, items: [paint.Item], bank: [u8], area: u64) {
+    provide { std.tasks.PoolTasks } {
+        paint.draw_area(mut dst,stride,width,first,items,bank,area)
+    }
+}

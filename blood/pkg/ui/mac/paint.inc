@@ -1,0 +1,314 @@
+// The document renderer borrows the window layer for one call. Its buffer history
+// dies with the layer, including when the shell retires a hidden tab.
+typedef struct { IOSurfaceRef surface; Painted frame; int start; } PageBuffer;
+@interface UiPageBuffers : NSObject {
+@public
+    PageBuffer slots[3];
+    PageBuffer *shown;
+    CALayer *upper,*lower;
+}
+@end
+@implementation UiPageBuffers
+- (void)dealloc {
+    for (int i=0;i<3;i++) {
+        if (slots[i].surface) CFRelease(slots[i].surface);
+        free(slots[i].frame.items);
+    }
+}
+@end
+
+static ClipRect bounds[MAX_CLIPS];
+static InstanceBuffer letters;
+static PaintItem *list;
+static unsigned count,capacity;
+static int pw,ph;
+static Painted offscreen;
+static uint8_t *pixels;
+
+static void close_paint(void) {
+    free(masks); masks=NULL; next_photo=PHOTOS;
+    memset(photos,0,sizeof(photos));
+    free(list); list=NULL; capacity=0;
+    free(letters.items); letters=(InstanceBuffer){0};
+    free(offscreen.items); offscreen=(Painted){0};
+    free(pixels); pixels=NULL;
+    plain=nil;
+}
+
+static IOSurfaceRef new_surface(size_t stride) {
+    return IOSurfaceCreate((__bridge CFDictionaryRef)@{
+        (id)kIOSurfaceWidth:@(pw),(id)kIOSurfaceHeight:@(ph),(id)kIOSurfaceBytesPerRow:@(stride),
+        (id)kIOSurfaceBytesPerElement:@4,(id)kIOSurfacePixelFormat:@((uint32_t)'BGRA')});
+}
+
+static PageBuffer *acquire_buffer(UiPageBuffers *pool,size_t stride) {
+    PageBuffer *retire=NULL;
+    for (int i=0;i<3;i++) {
+        PageBuffer *b=pool->slots+i;
+        if (b==pool->shown) continue;
+        if (b->surface && (b->frame.w!=pw || b->frame.h!=ph)) {
+            CFRelease(b->surface); b->surface=NULL;
+            b->frame.w=0;
+        }
+        if (!b->surface) b->surface=new_surface(stride);
+        if (!b->surface) continue;
+        if (IOSurfaceIsInUse(b->surface)) { retire=b; continue; }
+        if (!IOSurfaceLock(b->surface,0,NULL)) return b;
+    }
+    // Core Animation can retain several frames across a display stall.
+    // Give up our reference, never write through the compositor's reference.
+    // A fresh surface has no history, so it gets a full frame.
+    if (!retire) return NULL;
+    CFRelease(retire->surface);
+    retire->surface=new_surface(stride);
+    retire->frame.w=0;
+    if (!retire->surface || IOSurfaceLock(retire->surface,0,NULL)) return NULL;
+    return retire;
+}
+
+static bool same_frame(Painted a,Painted b) {
+    return a.w==b.w && a.h==b.h && a.generation==b.generation && a.count==b.count &&
+        (!a.count || !memcmp(a.items,b.items,a.count*sizeof(PaintItem)));
+}
+
+static void repaint(uint8_t *dst,size_t stride,Painted *old,Painted next,int *start) {
+    Damage d=changes(*old,next);
+    size_t area=0;
+    for (int k=0;k<d.n;k++) {
+        PaintRect r=d.rect[k];
+        area+=(size_t)(r.r-r.l)*(r.b-r.t);
+    }
+    if (area*2>(size_t)next.w*next.h) {
+        d=(Damage){.n=1,.rect={{0,0,next.w,next.h}}};
+        area=(size_t)next.w*next.h;
+    }
+    // Logical row zero can wrap inside the buffer. Offscreen exports still
+    // need contiguous memory, so those move rows instead.
+    int origin=0;
+    if (start) {
+        if (area!=(size_t)next.w*next.h) origin=(*start-d.dy+next.h)%next.h;
+        *start=origin;
+    } else if (d.dy) memmove(dst+MAX(0,d.dy)*stride,dst+MAX(0,-d.dy)*stride,(next.h-abs(d.dy))*stride);
+    // Clip the list once. Split the draw only where the rows wrap.
+    unsigned n=0;
+    PaintItem *work=NULL;
+    size_t cap=0;
+    for (int k=0;k<d.n;k++) {
+        PaintRect r=d.rect[k];
+        for (int y=r.t;y<r.b;y++) memset(dst+((y+origin)%next.h)*stride+r.l*4,0,(r.r-r.l)*4);
+    }
+    for (unsigned i=0;i<next.count;i++) {
+        PaintRect box=extent(next.items+i);
+        for (int k=0;k<d.n;k++) {
+            PaintRect r=d.rect[k];
+            if (empty_rect(intersection(box,r))) continue;
+            PaintItem q=next.items[i];
+            q.left=MAX(q.left,r.l); q.right=MIN(q.right,r.r);
+            q.top=MAX(q.top,r.t); q.bottom=MIN(q.bottom,r.b);
+            if (n==cap) {
+                cap=cap ? cap*2 : 128;
+                work=realloc(work,cap*sizeof(*work));
+                if (!work) abort();
+            }
+            work[n++]=q;
+        }
+    }
+    size_t size=next.h*stride;
+    if (n) {
+        size_t split=next.h-origin;
+        sm_paint(dst+origin*stride,split*stride,stride,next.w,0,work,n,masks,next_photo,area);
+        if (origin) sm_paint(dst,origin*stride,stride,next.w,split,work,n,masks,next_photo,area);
+    }
+    free(work);
+    if (getenv("SMD_CHECK_PAINT")) {
+        uint8_t *ref=calloc(1,size);
+        sm_paint(ref,size,stride,next.w,0,next.items,next.count,masks,next_photo,area);
+        for (int y=0;y<next.h;y++) if (memcmp(ref+y*stride,dst+((y+origin)%next.h)*stride,next.w*4)) {
+            fprintf(stderr,"paint mismatch row %d dy %d area %zu\n",y,d.dy,area);
+            for (int x=0;x<next.w;x++) if(memcmp(ref+y*stride+x*4,dst+((y+origin)%next.h)*stride+x*4,4)) {
+                fprintf(stderr,"x %d ref %x dst %x\n",x,*(unsigned*)(ref+y*stride+x*4),*(unsigned*)(dst+((y+origin)%next.h)*stride+x*4)); break;
+            }
+            abort();
+        }
+        free(ref);
+    }
+    PaintItem *saved=realloc(old->items,next.count*sizeof(*saved));
+    if (next.count) memcpy(saved,next.items,next.count*sizeof(*saved));
+    *old=next;
+    old->items=saved;
+}
+
+static bool present_page(bool capture,float scale) {
+    Painted next={list,count,paint_generation,pw,ph};
+    if (!plain || capture) {
+        if (!same_frame(offscreen,next)) {
+            pixels=realloc(pixels,(size_t)pw*ph*4);
+            if (!pixels) return false;
+            repaint(pixels,pw*4,&offscreen,next,NULL);
+        }
+        return true;
+    }
+    static char key;
+    UiPageBuffers *pool=objc_getAssociatedObject(plain,&key);
+    if (!pool) {
+        pool=[UiPageBuffers new];
+        objc_setAssociatedObject(plain,&key,pool,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    bool wrap=true;
+    if (pool->shown && same_frame(pool->shown->frame,next) &&
+        (wrap ? pool->upper.contents : plain.contents)==(__bridge id)pool->shown->surface && plain.contentsScale==scale) return true;
+    size_t stride=(4*pw+63)&~63ul;
+    PageBuffer *b=acquire_buffer(pool,stride);
+    if (!b) return false;
+    repaint(IOSurfaceGetBaseAddress(b->surface),stride,&b->frame,next,wrap?&b->start:NULL);
+    IOSurfaceUnlock(b->surface,0,NULL);
+    pool->shown=b;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    plain.contentsScale=scale;
+    if (wrap) {
+        if (!pool->upper) {
+            plain.masksToBounds=YES;
+            pool->upper=[CALayer layer]; pool->lower=[CALayer layer];
+            [plain addSublayer:pool->upper]; [plain addSublayer:pool->lower];
+        }
+        // Both layers refer to the same surface. Crop at the parent bounds.
+        CGFloat w=pw/scale,h=ph/scale,offset=b->start/scale;
+        bool flipped=plain.geometryFlipped;
+        pool->upper.frame=CGRectMake(0,flipped ? -offset : offset,w,h);
+        pool->lower.frame=CGRectMake(0,flipped ? h-offset : offset-h,w,h);
+        pool->upper.contentsScale=pool->lower.contentsScale=scale;
+        pool->upper.contents=(__bridge id)b->surface;
+        pool->lower.contents=offset ? (__bridge id)b->surface : nil;
+    } else plain.contents=(__bridge id)b->surface;
+    [CATransaction commit];
+    [CATransaction flush];
+    return true;
+}
+
+static PaintItem *append_item(unsigned kind, blood_f32x4 box, blood_f32x4 clip, blood_f16x4 ink, float z) {
+    if (count==capacity) {
+        capacity = capacity ? 2*capacity : 1024;
+        list = realloc(list,capacity*sizeof(*list));
+        if (!list) abort();
+    }
+    PaintItem *q = list+count++;
+    *q = (PaintItem){.kind=kind,.x=box[0]*z,.y=box[1]*z,.w=box[2]*z,.h=box[3]*z,
+        .left=clip[0]*z,.top=clip[1]*z,.right=(clip[0]+clip[2])*z,.bottom=(clip[1]+clip[3])*z,
+        .r=ink[0],.g=ink[1],.b=ink[2],.a=ink[3],.sx=1,.sy=1};
+    if (!clip[2] && !clip[3]) { q->right=pw; q->bottom=ph; }
+    return q;
+}
+
+static void add_letter(GlyphInst g, unsigned texture, float z, unsigned cn) {
+    bool color=texture&GLYPH_COLOR_BIT;
+    unsigned slot = g.clip_ix&65535;
+    blood_f32x4 clip = slot<cn ? bounds[slot].rect*z : (blood_f32x4){0};
+    PaintItem *q = append_item(color?2:1,(blood_f32x4){g.pos[0],g.pos[1],g.size[0],g.size[1]},clip,g.color,1);
+    unsigned side = color ? COLOR_ATLAS_SIZE : ATLAS_SIZE;
+    q->pitch = color ? 4*side : side;
+    q->offset = (color ? ATLAS_SIZE*ATLAS_SIZE : 0) + (unsigned)(g.uv_pos[1]*side)*q->pitch
+        + (unsigned)(g.uv_pos[0]*side)*(color ? 4 : 1);
+    q->polarity = g.clip_ix>>30;
+    unsigned index=texture & ~GLYPH_COLOR_BIT;
+    if (index && index<=LARGE_GLYPH_CAP) {
+        q->pitch=q->w*(color?4:1);
+        q->offset=large_start[index-1];
+    } else if (index==GLYPH_FALLBACK) {
+        q->kind=0; q->edge=1; q->ea=q->a; q->a=0;
+        q->eb=q->b; q->eg=q->g; q->er=q->r;
+        q->b=q->g=q->r=0;
+    }
+}
+
+static uint64_t draw_page(UiMetal *m, bool capture, const QuadInst *quads, unsigned qn,
+    const TextRun *runs, unsigned rn, const uint8_t *text, uint64_t len,
+    const IconRun *icons, unsigned ni, const ImageInst *images, unsigned np,
+    const StrokeInst *lines, unsigned sn, const ClipRect *clips, unsigned cn) {
+    uint64_t start=now_ns(m);
+    float z=m->scale;
+    pw=roundf(m->width_pt*z); ph=roundf(m->height_pt*z);
+    if (pw<=0 || ph<=0 || pw>16384 || ph>16384 || cn>MAX_CLIPS) return 0;
+    if (atomic_exchange(&m->atlas_reset_bits,0) || m->atlas_overflowed) {
+        m->atlas_overflowed=false;
+        memset(m->glyph_map,0,sizeof(m->glyph_map));
+        m->shelf_x=m->shelf_y=m->color_shelf_x=m->color_shelf_y=1;
+        m->shelf_h=m->color_shelf_h=m->large_glyph_count=m->large_glyph_bytes=0;
+        clear_font_ids(m);
+        txb_frame_cache_clear(m);
+        atomic_store(&m->icon_atlas_full,true);
+        paint_generation++;
+    }
+    if (atomic_exchange(&m->icon_atlas_full,false)) {
+        reset_icon_atlas_idle(m);
+        paint_generation++;
+    }
+    if (cn) memcpy(bounds,clips,cn*sizeof(*clips));
+    if (!letters.items) {
+        letters.capacity=32768;
+        letters.items=calloc(letters.capacity,sizeof(GlyphInst)+sizeof(uint16_t));
+    }
+    count=0;
+    unsigned used=cn;
+    m->clip_dedup_gen++;
+    for (unsigned over=0;over<2;over++) {
+        for (unsigned i=0;i<qn;i++) {
+            QuadInst q=quads[i];
+            if (!!(q.flags&4)!=over) continue;
+            PaintItem *it=append_item(0,q.rect,q.clip,q.fill,z);
+            it->radius=q.radii[0]*z; it->tr=q.radii[1]*z;
+            it->br=q.radii[2]*z; it->bl=q.radii[3]*z;
+            it->edge=q.border[0]*z;
+            it->eb=q.second_ink[2]; it->eg=q.second_ink[1];
+            it->er=q.second_ink[0]; it->ea=q.second_ink[3];
+        }
+        for (unsigned i=0;i<sn;i++) {
+            StrokeInst s=lines[i];
+            if (!!(s.meta[2]&4)!=over) continue;
+            blood_f32x4 clip=s.meta[0]<cn ? bounds[s.meta[0]].rect : (blood_f32x4){0};
+            PaintItem *it=append_item(3,s.ctrl,clip,s.ink,z);
+            it->cx=it->w; it->cy=it->h; it->ex=s.end_w[0]*z; it->ey=s.end_w[1]*z;
+            it->radius=s.end_w[2]*z;
+        }
+        for (unsigned i=0;i<np;i++) {
+            ImageInst im=images[i];
+            if (!!(im.flags&4)!=over || !im.image || im.image>MAX_IMAGES) continue;
+            typeof(photos[0]) imdata=photos[im.image-1];
+            if (!imdata.w) continue;
+            PaintItem *it=append_item(2,im.rect,im.clip,im.tint,z);
+            it->pitch=4*imdata.w; it->offset=imdata.start;
+            it->sx=imdata.w/it->w; it->sy=imdata.h/it->h;
+            it->cx=imdata.w; it->cy=imdata.h;
+            if ((im.flags&32) && (im.flags>>16)<cn) {
+                ClipRect cr=bounds[im.flags>>16];
+                it->radius=cr.radii[0]*z; it->tr=cr.radii[1]*z;
+                it->br=cr.radii[2]*z; it->bl=cr.radii[3]*z;
+                it->left=cr.rect[0]*z; it->top=cr.rect[1]*z;
+                it->right=it->left+cr.rect[2]*z; it->bottom=it->top+cr.rect[3]*z;
+            }
+        }
+        unsigned n=0, side=1024;
+        while (ni>letters.capacity) if (!grow_glyphs(m,&letters)) return 0;
+        m->icon_atlas_size=side;
+        shape_icons_to_insts(m,icons,ni,text,len,over,-1,letters.items,&n,bounds,&used,cn,&side);
+        for (unsigned i=0;i<n;i++) {
+            GlyphInst g=((GlyphInst *)letters.items)[i];
+            add_letter(g,false,z,used);
+            PaintItem *q=list+count-1;
+            q->pitch=side; q->offset=SYMBOLS+(unsigned)(g.uv_pos[1]*side)*side+(unsigned)(g.uv_pos[0]*side);
+            q->sx=g.uv_size[0]*side/q->w; q->sy=g.uv_size[1]*side/q->h;
+            if (q->sx!=1 || q->sy!=1) { q->cx=g.uv_size[0]*side; q->cy=g.uv_size[1]*side; }
+            q->polarity=4;
+        }
+        n=0;
+        if (!shape_runs_to_glyphs(m,runs,rn,text,len,over,-1,&letters,&n,bounds,&used,cn)) return 0;
+        for (unsigned i=0;i<n;i++)
+            add_letter(((GlyphInst *)letters.items)[i],glyph_textures(&letters)[i],z,used);
+    }
+    if (!present_page(capture,z)) {
+        m->dropped_frames++;
+        if (m->icon_ready_cb) m->icon_ready_cb(m->icon_ready_ctx);
+        return 0;
+    }
+    return (now_ns(m)-start)/1000+1;
+}

@@ -220,7 +220,7 @@ typedef struct MacShell {
 
 // Opt in before opening the first shell. Document windows share a single
 // main-thread renderer. Other UI clients retain their own renderer and replay.
-static bool document_mode;
+static bool document_mode, cpu_documents;
 static UiMetal *documents;
 static dispatch_group_t preparing;
 static unsigned document_count;
@@ -232,6 +232,7 @@ static bool quiet_app;
 
 void blood_ui_prepare_documents(bool quiet) {
     document_mode = true;
+    cpu_documents = ui_cpu_documents();
     quiet_app = quiet;
     preparing = dispatch_group_create();
     dispatch_group_async(preparing, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -1492,7 +1493,7 @@ static void dispatch_edit_action(NSView *view, uint64_t handle, SEL action) {
     [self editorBlur];
     return YES;
 }
-- (CALayer *)makeBackingLayer { return [CAMetalLayer layer]; }
+- (CALayer *)makeBackingLayer { return cpu_documents ? [CALayer layer] : [CAMetalLayer layer]; }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)wantsUpdateLayer { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
@@ -3687,7 +3688,7 @@ void blood_ui_suspend_document(uint64_t host, bool hidden) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     s->metal_view.layer = [s->metal_view makeBackingLayer];
-    ((CAMetalLayer *)s->metal_view.layer).drawableSize = CGSizeMake(1, 1);
+    if (!cpu_documents) ((CAMetalLayer *)s->metal_view.layer).drawableSize = CGSizeMake(1, 1);
     ((CAMetalLayer *)s->overlay_metal_view.layer).drawableSize = CGSizeMake(1, 1);
     [CATransaction commit];
 }
