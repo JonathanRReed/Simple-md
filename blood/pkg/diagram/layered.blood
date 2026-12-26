@@ -95,8 +95,15 @@ fn ranks(mut p: Plane) -> u64 {
             last = std.num.max(last,next)
         }
     }
-    // Move a source toward its earliest successor when this shortens its
-    // outgoing edges without lengthening more incoming edges.
+    // A return edge also costs one slot per crossed rank. Count it in
+    // layout order. Its forward path already enforces the minimum span.
+    let returns = Vec.filled(n,0u64)
+    for e in p.edges {
+        if e.reverse && e.from!=e.to {
+            returns[e.to]+=1
+            incoming[e.from]+=1
+        }
+    }
     for u in order {
         let hi = last
         let count: u64 = 0
@@ -106,7 +113,7 @@ fn ranks(mut p: Plane) -> u64 {
             hi = std.num.min(hi,p.nodes[e.to].rank-2*e.length)
             count+=1
         }
-        if count>incoming[u] { p.nodes[u].rank = hi }
+        if count>0 && count+returns[u]>incoming[u] { p.nodes[u].rank = hi }
     }
     last
 }
@@ -199,9 +206,14 @@ fn reorder(nodes: Vec<Vertex>,mut layer: Vec<u64>,down: bool) {
         let (_,_,id) = keys[i]
         layer[i] = id
     }
+    transpose(nodes,mut layer)
+}
+
+priv fn transpose(nodes: Vec<Vertex>,mut layer: Vec<u64>) {
     for i in 1..layer.len() {
         let a = layer[i-1]
         let b = layer[i]
+        if nodes[a].up.len()*nodes[b].up.len()>256 || nodes[a].down.len()*nodes[b].down.len()>256 { continue }
         let delta = inversions(nodes,nodes[a].up,nodes[b].up)+inversions(nodes,nodes[a].down,nodes[b].down)
         if delta>0 { layer[i-1] = b
             layer[i] = a }
@@ -263,6 +275,15 @@ fn arrange(mut p: Plane,gap: f32,rank_gap: f32) -> mermaid.Pt {
             let r = if down { j } else { height-1-j }
             reorder(p.nodes,mut p.layers[r],down)
             let layer = p.layers[r]
+            for i in 0..layer.len() { p.nodes[layer[i]].x = i.to_f32() }
+        }
+    }
+    // The final median sweep can undo an improvement on the opposite
+    // face. Accept only swaps that lower the two-sided crossing count.
+    if wide {
+        for layer in mut p.layers {
+            if layer.len()<2 { continue }
+            transpose(p.nodes,mut layer)
             for i in 0..layer.len() { p.nodes[layer[i]].x = i.to_f32() }
         }
     }
