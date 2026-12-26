@@ -1,44 +1,44 @@
 [mac-slot] started after 0 s
 ok listed=0 picked=29 executed=29 passed=29 failed=0 skipped=0 refused=0
 Apple M4 Pro
- 4:47  up 2 days,  9:46, 2 users, load averages: 4.93 4.63 5.12
+ 4:49  up 2 days,  9:48, 2 users, load averages: 8.99 6.40 5.77
 ok: built probe.main -> .run/native
-.run/stress-cycle.mmd 699375 ns max 988833 ns 15500 labels
-.run/stress-depth.mmd 177916 ns max 266084 ns 0 labels Line 4097: expected at most 4096 statements
-.run/stress-label.mmd 8625 ns max 15875 ns 0 labels Line 2: expected lines up to 16384 bytes and at most 8192 lines
-.run/stress-lines.mmd 302458 ns max 371375 ns 0 labels Line 4097: expected at most 4096 statements
-.run/stress-nesting.mmd 14250 ns max 41334 ns 248 labels Line 10: subgraph limit exceeded
-.run/bench-class.mmd 18500 ns max 44291 ns 713 labels
-.run/bench-er.mmd 19500 ns max 89583 ns 713 labels
-.run/bench-flowchart-10.mmd 12000 ns max 24292 ns 310 labels
-.run/bench-flowchart-50.mmd 64792 ns max 102250 ns 1550 labels
-.run/bench-flowchart-500.mmd 715917 ns max 757584 ns 15500 labels
-.run/bench-gantt.mmd 16250 ns max 39083 ns 589 labels
-.run/bench-git.mmd 7583 ns max 29458 ns 403 labels
-.run/bench-mindmap.mmd 8250 ns max 26333 ns 372 labels
-.run/bench-pie.mmd 9000 ns max 16875 ns 744 labels
-.run/bench-quadrant.mmd 7916 ns max 18875 ns 372 labels
-.run/bench-sequence.mmd 7125 ns max 16041 ns 496 labels
-.run/bench-state.mmd 13958 ns max 46792 ns 372 labels
-.run/bench-timeline.mmd 6500 ns max 21584 ns 744 labels
-.run/bench-xy.mmd 3375 ns max 16166 ns 403 labels
-.run/bench-class.mmd 0.16058299999999548
-.run/bench-er.mmd 0.11783299999999741
-.run/bench-flowchart-10.mmd 0.10933299999999946
-.run/bench-flowchart-50.mmd 0.30095900000000597
-.run/bench-flowchart-500.mmd 2.2417080000000027
-.run/bench-gantt.mmd 0.07395800000000463
-.run/bench-git.mmd 0.04749999999998522
-.run/bench-mindmap.mmd 0.03887499999999022
-.run/bench-pie.mmd 0.04229100000000585
-.run/bench-quadrant.mmd 0.03249999999999886
-.run/bench-sequence.mmd 0.0609579999999994
-.run/bench-state.mmd 0.08687499999999204
-.run/bench-timeline.mmd 0.04008300000000986
-.run/bench-xy.mmd 0.05058399999998642
- 4:47  up 2 days,  9:46, 2 users, load averages: 4.93 4.63 5.12
-300000 cases, 94207 accepted, 0 over 50 ms, max 2792208 ns
- 4:48  up 2 days,  9:46, 2 users, load averages: 5.90 4.83 5.19
+.run/stress-cycle.mmd 694958 ns max 1825041 ns 15500 labels
+.run/stress-depth.mmd 185125 ns max 189667 ns 0 labels Line 4097: expected at most 4096 statements
+.run/stress-label.mmd 8709 ns max 13208 ns 0 labels Line 2: expected lines up to 16384 bytes and at most 8192 lines
+.run/stress-lines.mmd 345333 ns max 480583 ns 0 labels Line 4097: expected at most 4096 statements
+.run/stress-nesting.mmd 13584 ns max 52542 ns 248 labels Line 10: subgraph limit exceeded
+.run/bench-class.mmd 20666 ns max 96042 ns 713 labels
+.run/bench-er.mmd 20125 ns max 46250 ns 713 labels
+.run/bench-flowchart-10.mmd 15542 ns max 29875 ns 310 labels
+.run/bench-flowchart-50.mmd 64792 ns max 100416 ns 1550 labels
+.run/bench-flowchart-500.mmd 699250 ns max 885792 ns 15500 labels
+.run/bench-gantt.mmd 15458 ns max 26209 ns 589 labels
+.run/bench-git.mmd 7667 ns max 13917 ns 403 labels
+.run/bench-mindmap.mmd 8333 ns max 41125 ns 372 labels
+.run/bench-pie.mmd 9083 ns max 23458 ns 744 labels
+.run/bench-quadrant.mmd 7959 ns max 26292 ns 372 labels
+.run/bench-sequence.mmd 6833 ns max 22333 ns 496 labels
+.run/bench-state.mmd 14000 ns max 33250 ns 372 labels
+.run/bench-timeline.mmd 15000 ns max 46709 ns 744 labels
+.run/bench-xy.mmd 3375 ns max 10208 ns 403 labels
+.run/bench-class.mmd 0.13233400000000017
+.run/bench-er.mmd 0.12137500000000045
+.run/bench-flowchart-10.mmd 0.11137500000000244
+.run/bench-flowchart-50.mmd 0.3009580000000014
+.run/bench-flowchart-500.mmd 2.116749999999996
+.run/bench-gantt.mmd 0.0625
+.run/bench-git.mmd 0.05516600000001404
+.run/bench-mindmap.mmd 0.030708000000004176
+.run/bench-pie.mmd 0.04425000000000523
+.run/bench-quadrant.mmd 0.03504099999997834
+.run/bench-sequence.mmd 0.055709000000007336
+.run/bench-state.mmd 0.07424999999997794
+.run/bench-timeline.mmd 0.0801659999999913
+.run/bench-xy.mmd 0.046875
+ 4:49  up 2 days,  9:48, 2 users, load averages: 8.99 6.40 5.77
+300000 cases, 94207 accepted, 0 over 50 ms, max 1579250 ns
+ 4:49  up 2 days,  9:48, 2 users, load averages: 8.99 6.40 5.77
 work flowchart 166 / 173 {'same': 166, 'owner or text': 6, 'accept': 1}
 work sequence 66 / 68 {'same': 66, 'accept': 1, 'owner or text': 1}
 work class 64 / 67 {'same': 64, 'owner or text': 3}

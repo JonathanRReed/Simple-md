@@ -47,16 +47,16 @@ The sheets under [pictures](pictures) use three working examples per type, in bo
 | Gantt | equal | The four-point fit rule keeps short task names inside, but calendar labels are dense. |
 | Pie | better | Small percentages have a separate legend column, so they no longer crowd the rim. |
 | Git | equal | Horizontal text is easier to read. Parallel columns help, though long tags still cost space. |
-| Mind map | worse | Shorter branches help, but the deep example still spreads wider than Pele. |
+| Mind map | equal | Width-aware balancing keeps the deep example within Pele's width, with more height for wrapped text. |
 | Timeline | equal | Section and period colors make groups clear. Long rows still require scaling. |
-| Quadrant | worse | Long axis labels use more space, and the headless font misses an arrow glyph. |
+| Quadrant | equal | Horizontal axes use more side space but keep the arrows readable without turning the labels. |
 | XY | equal | The right legend and full-height axes help. Thin lines lose contrast over some bars. |
 
 ### Changes after the blind run
 
-Commit `f0ae209354f65d9fc466a8ff9f4eb2db54615d60` includes a further visual pass on Git, state, mind map and Gantt. The sheet judgments above refer to these latest files. The table at the top and the held-out geometry below refer to the earlier frozen candidate. I did not reopen the held-out data. On the follow-up the judge returned the same work and repository scores, with no measured geometry violations in those two sets. I checked both "literature review" and "chilling" against the measured bar extents. The latter measured 76.8 points inside an 84.82-point bar.
+Commit `a7371e47c2b6e4551668513d04c995dab60a39a4` includes a further visual pass on Git, state, mind map and Gantt. The headless renderer now uses Inter for text with long right arrows on both sides of the sheets. The deep mind map measures 1016.8 points wide, down from 1581.6. The sheet judgments above refer to these latest files. The table at the top and the held-out geometry below refer to the earlier frozen candidate. I did not reopen the held-out data. On the follow-up the judge returned the same work and repository scores, with no measured geometry violations in those two sets. I checked both "literature review" and "chilling" against the measured bar extents. The latter measured 76.8 points inside an 84.82-point bar.
 
-[Follow-up receipts](followup.txt) cover 29 tests, the release build, benchmarks, stress cases, 300000 additional fuzz inputs and both unblinded sets. The maximum fuzz time was 2.792208 ms. The three flowchart medians were 0.0120, 0.0648 and 0.7159 ms on the same machine. This follow-up does not establish that the 45 held-out label overlaps were repaired.
+[Follow-up receipts](followup.txt) cover 29 tests, the release build, benchmarks, stress cases, 300000 additional fuzz inputs and both unblinded sets. The maximum fuzz time was 1.57925 ms. The three flowchart medians were 0.0155, 0.0648 and 0.6993 ms on the same machine. This follow-up does not establish that the 45 held-out label overlaps were repaired.
 
 ## Geometry
 
