@@ -1,17 +1,22 @@
 #!/bin/sh
-# Deletes this project's build stores (they can be rebuilt) for finished checkouts.
-# usage: trim-cache [--dry-run] CHECKOUT...   CHECKOUT is a folder name such as t3-1234. Stores whose folder is gone go too.
-ws="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}/cache/blood/v1/ws"
+# Deletes this project's build stores; all of them can be rebuilt. bloodw calls it before every build.
+# usage: trim-cache [--dry-run] [CHECKOUT...]   CHECKOUT is a folder name such as t3-1234, for finished ones.
+# Goes: stores whose folder is gone, those of finished checkouts, and all but the newest three
+# that nobody used in the last 15 minutes. Only folders with an `origin` file of the compiler count.
+root="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}/cache"
 dry=; [ "$1" = "--dry-run" ] && { dry=1; shift; }
-cd "$ws" || exit 1
-for d in *; do
-  [ -f "$d/origin" ] || continue
+cd "$root/blood/v1/ws" 2>/dev/null || exit 0
+drop() {
+  echo "$(du -sm "$1" | cut -f1) MB  $2  ($3)"
+  [ -n "$dry" ] || rm -rf "./$1"
+}
+kept=0
+for d in $(for d in *; do [ -f "$d/origin" ] && echo "$(stat -f %m "$d" "$d"/*/* 2>/dev/null | sort -n | tail -1) $d"; done | sort -rn | cut -d' ' -f2); do
   path=$(grep -aoE '/[A-Za-z0-9_./ -]+' "$d/origin" | head -1)
   [ -n "$path" ] || continue
-  why=
-  [ -e "$path" ] || why="folder is gone"
-  for w in "$@"; do case "$path/" in */"$w"/*) why="finished: $w";; esac; done
-  [ -n "$why" ] || continue
-  echo "$(du -sm "$d" | cut -f1) MB  $path  ($why)"
-  [ -n "$dry" ] || rm -rf "./$d"
+  [ -e "$path" ] || { drop "$d" "$path" "folder is gone"; continue; }
+  for w in "$@"; do case "$path/" in */"$w"/*) drop "$d" "$path" "finished"; continue 2;; esac; done
+  kept=$((kept + 1))
+  [ "$kept" -gt 3 ] && [ -z "$(find "$d" -maxdepth 2 -mmin -15 | head -1)" ] && drop "$d" "$path" "old"
 done
+exit 0
