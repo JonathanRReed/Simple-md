@@ -403,3 +403,15 @@ test "diagram.loop sits inside both sides of an alternative" {
     assert(borders.len()==4)
     assert(borders[0]>=borders[2]+8.0 && borders[1]<=borders[3]-8.0)
 }
+
+test "diagram.packet splits fields at bit 32 and declines gaps" {
+    for style in [mermaid.Style.light(),mermaid.Style.dark()] {
+        let d = render("packet-beta\ntitle Flags\n0: \"S\"\n+7: \"Size\"\n8-39: \"Data\"",style,mermaid.HeadlessMeasure {})
+        assert(d.error.is_empty() && d.items.len()==4)
+        assert(d.items[2].values[1]==31.0 && d.items[3].values[0]==32.0)
+        assert(d.items[3].text=="Data" && d.items[3].values[1]==39.0)
+    }
+    for bad in ["2: \"gap\"","0: x","0-2: \"a\"\n2: \"b\"","+0: \"z\"","0-2048: \"x\""] {
+        assert(example("packet\n$bad").line>0)
+    }
+}

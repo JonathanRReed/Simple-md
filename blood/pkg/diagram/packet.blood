@@ -1,0 +1,79 @@
+namespace diagram
+
+// Bit numbers are inclusive. A field crossing a word boundary repeats its
+// label on the next row, with that row's own first and last bit.
+fn packet<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text!=d.kind {
+        problem(mut d,a.header,"expected a plain packet header")
+        return
+    }
+    let fields: Vec<Item> = []
+    let next: u64 = 0
+    let unit: f32 = 28.0
+    let top: f32 = 8.0
+    let title = ""
+    for i in 1..a.rows.len() {
+        let row = a.rows[i]
+        let t = row.text
+        if i==1 && t.starts_with("title ") {
+            title = after(t," ")
+            top+=st.font_pt*2.2
+            continue
+        }
+        let range = before(t,":")
+        let label = after(t,":")
+        if label.len()<3 || !label.starts_with("\"") || !label.ends_with("\"") {
+            problem(mut d,row.at.line,"expected a quoted packet field")
+            return
+        }
+        let name = unquote(label)
+        if name.contains("\"") || name.contains("\\") || name.contains("<") || name.trim()!=name {
+            problem(mut d,row.at.line,"expected a plain field label")
+            return
+        }
+        let end = next
+        if range.starts_with("+") {
+            let n = std.num.parse_u64(after(range,"+")) ?? 0
+            if n<1 || n>2048 { problem(mut d,row.at.line,"expected a positive field length")
+                return }
+            end+=n-1
+        } else {
+            let start = std.num.parse_u64(before(range,"-")) ?? 2048
+            end = if range.contains("-") { std.num.parse_u64(after(range,"-")) ?? 2048 } else { start }
+            if start!=next { problem(mut d,row.at.line,"expected bit $next")
+                return }
+        }
+        if end<next || end>=2048 { problem(mut d,row.at.line,"expected an increasing range below 2048 bits")
+            return }
+        while next<=end {
+            let last = std.num.min(end,next/32*32+31)
+            let w = seq_width(name,m,st.font_pt)+18.0
+            let ticks = seq_width("$next",m,st.font_pt)+if next==last { 8.0 } else { seq_width("$last",m,st.font_pt)+16.0 }
+            unit = std.num.max(unit,std.num.max(w,ticks)/(last-next+1).to_f32())
+            fields.push(Item { role:"field",at:row.at,text:name.clone(),values:[next.to_f64(),last.to_f64()] })
+            next = last+1
+        }
+    }
+    if fields.is_empty() || unit>124.0 { problem(mut d,a.header,"expected fields that fit a packet row")
+        return }
+    let size = st.font_pt
+    let width = unit*32.0
+    d.scene.width = width+24.0
+    d.scene.height = top+((next+31)/32).to_f32()*size*4.5
+    if title!="" { let _ = multiline(mut d,m,a.rows[1].at,title,width/2.0+12.0,6.0,st.text,size,0) }
+    for field in fields {
+        let first = field.values[0].to_u64()
+        let last = field.values[1].to_u64()
+        let x = 12.0+unit*(first%32).to_f32()
+        let y = top+(first/32).to_f32()*size*4.5
+        let w = unit*(last-first+1).to_f32()
+        let _ = multiline(mut d,m,field.at,"$first",x+seq_width("$first",m,size)/2.0+2.0,y,st.muted,size,0)
+        if first!=last {
+            let _ = multiline(mut d,m,field.at,"$last",x+w-seq_width("$last",m,size)/2.0-2.0,y,st.muted,size,0)
+        }
+        box(mut d,x+1.0,y+size*1.5,w-2.0,size*2.2,st.node_fill,2.0)
+        outline(mut d,x+1.0,y+size*1.5,w-2.0,size*2.2,st.node_border)
+        let _ = multiline(mut d,m,field.at,field.text,x+w/2.0,y+size*1.9,st.text,size,0)
+    }
+    d.items = move fields
+}
