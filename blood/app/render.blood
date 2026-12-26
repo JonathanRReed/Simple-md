@@ -10,6 +10,7 @@ pub struct RenderJob {
     pub zoom: f32 = 1.0
     pub dark: bool = false
     pub caret: Option<u64> = .None
+    pub side: bool = false
     pub open: bool = false
 }
 
@@ -41,9 +42,10 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
     defer tree.close()
     let t1 = std.sys.Clock.now()
     let theme = page.Theme.make(job.dark, job.zoom)
-    let read = page.read_document(tree, doc.text(), theme.measures(job.width - theme.side * 2.0))
+    let width = if job.side { job.width*0.5 } else { job.width }
+    let read = page.read_document(tree, doc.text(), theme.measures(width - theme.side * 2.0))
     let t2 = std.sys.Clock.now()
-    let p = page.Page.open(move read, move theme, folder_of(job.file), job.width, job.height, scale)
+    let p = page.Page.open(move read, move theme, folder_of(job.file), width, job.height, scale)
     defer p.forget_all()
     if job.scroll > 0.0 {
         let _ = p.settle(tree, doc.text())
@@ -51,6 +53,12 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
     }
     while !p.settle(tree, doc.text()) {}
     let t3 = std.sys.Clock.now()
+    let source = page.Source.new()
+    defer source.clear()
+    if job.side {
+        source.top = p.source_of(p.reading().0)
+        source.layout(tree,doc.text(),p.theme,width,job.height,0,false)
+    }
     let live = page.Live {}
     defer live.close()
     let photos = Photos.new()
@@ -65,6 +73,14 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
         } else { p.paint(mut s.seen) }
         let back = page.Quad { at: page.Rect { x: 0.0, y: 0.0, w: job.width, h: job.height }, clip: page.Rect { x: 0.0, y: 0.0, w: job.width, h: job.height }, fill: page.solid(p.theme.back, 255), edge: 0, line: 0.0, radii: [0.0, 0.0, 0.0, 0.0] }
         s.quad(back, false)
+        if job.side {
+            let clip = box(0.0,0.0,width,job.height)
+            for r in source.rows {
+                if r.id != 0 { s.words(page.Words { text: r.id, line: r.line, x: r.x, base: r.y+source.pitch*0.74, clip },false) }
+            }
+            s.quad(plain(box(width,0.0,1.0/scale,job.height),back.clip,page.solid(p.theme.rule,255),0,0.0),true)
+            s.shift(width)
+        }
         s.page(mut photos, scale, 0.0)
         let wanted = std.mem.take(mut photos.wanted)
         if wanted.is_empty() { break }

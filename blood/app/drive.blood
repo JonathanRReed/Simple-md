@@ -101,6 +101,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
         }
         "menu" => d.command(papers, n.to_i32(), host, jobs)
+        "linked" => {
+            let p: view Pane = d.panes[k]
+            if !p.editor.split || p.editor.source.top == 0 { return false }
+            let anchor = p.page.source_of(p.page.reading().0)
+            let expected = p.editor.source.top
+            return p.page.index.holding(anchor).i == p.page.index.holding(expected).i
+        }
         "shot" => return d.panes[k].sh.screenshot(rest)
         "say" => ()
         _ => return d.office.testing && Mac.test_step(host, what, rest, at.x, at.y) != 0

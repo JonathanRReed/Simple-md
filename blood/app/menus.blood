@@ -59,6 +59,7 @@ pub const DUPLICATE: i32 = 74
 pub const MOVE: i32 = 75
 pub const SPELL: i32 = 82
 pub const COMPARE: i32 = 83
+pub const SIDE: i32 = 84
 
 priv const CMD: u32 = 1
 priv const SHIFT: u32 = 2
@@ -123,6 +124,7 @@ pub fn build_menus(editable: bool) needs { Mac } {
     if editable {
         Mac.item(EDIT, "Read or Edit", "e", CMD)
         Mac.item(LIVE, "Live Preview", "1", CMD | ALT)
+        Mac.item(SIDE, "Side by Side", "2", CMD | ALT)
         Mac.item(SOURCE, "Source", "3", CMD | ALT)
         Mac.item(LINE_NUMBERS, "Line Numbers", "", 0)
         Mac.item(WRAP, "Wrap Lines", "", 0)

@@ -17,6 +17,7 @@ struct Editor {
     client: u64 = 0
     paused: u64 = 0
     live: bool = false
+    split: bool = false
     preview: page.Live = page.Live {}
     source: page.Source = page.Source.new()
     input: Vec<ui.engine.HostEvent> = []
@@ -185,14 +186,21 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     if p.editor.client != 0 { p.input_turn(mut s, mut o, now) }
     let commands = std.mem.take(mut p.editor.commands)
     for tag in commands {
-        if tag == EDIT || tag == SOURCE || tag == LIVE {
+        if tag == EDIT || tag == SOURCE || tag == LIVE || tag == SIDE {
             if tag != EDIT {
                 if tag == LIVE && !p.editor.live && p.editor.client != 0 { let place = p.page.display_place(p.editor.source.top); p.page.go(s.tree(), s.text(), place, 8.0) }
                 if tag == SOURCE && p.editor.live { p.editor.source.top = p.page.source_of(p.page.reading().0) }
                 p.editor.live = tag == LIVE
+                p.editor.split = tag == SIDE
             }
             if p.editor.search { p.end_search() }
             p.mode(mut s, tag != EDIT || p.editor.client == 0)
+            if p.page.width != p.column() {
+                let anchor = p.editor.source.top
+                p.page.change(s.tree(),s.text(),p.theme.clone(),p.column(),p.room())
+                let where_ = p.page.display_place(anchor)
+                p.page.go(s.tree(),s.text(),where_,8.0)
+            }
             p.dirty = true
         }
         else if tag == COMPARE {

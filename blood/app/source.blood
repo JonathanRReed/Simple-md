@@ -27,7 +27,14 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
             let l: view page.Live = p.editor.preview
             p.editor.geometry.clear()
             c.rows = [ui.MacRow { stops: [s.text().utf16_at(s.place.selection.head)], xs: [l.caret], y: p.down() + l.y, h: l.height }]
-        } else { s.place.top = p.editor.source.top }
+        } else {
+            s.place.top = p.editor.source.top
+            if p.editor.split {
+                let place = p.page.display_place(s.place.top)
+                p.page.go(s.tree(),s.text(),place,8.0)
+                while !p.page.settle(s.tree(),s.text()) {}
+            }
+        }
     } else {
         // The input method owns the provisional text. Keep it out of history and the log.
         let n = s.text().sum().utf16() - c.original.len + c.mark.len
@@ -47,7 +54,7 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
     needs { page.Shaper } {
     let down = p.down()
     let height = p.room() - 24.0
-    p.editor.source.layout(tree, now, p.theme, p.w, height, sel.head, p.editor.reveal)
+    p.editor.source.layout(tree, now, p.theme, p.column(), height, sel.head, p.editor.reveal)
     p.editor.reveal = false
     p.editor.last = sel
     let old = std.mem.take(mut c.rows)
@@ -84,7 +91,7 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
 
 fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
     let down = p.down()
-    let clip = box(0.0, down, p.w, p.h - down - 24.0)
+    let clip = box(0.0, down, p.column(), p.h - down - 24.0)
     let pitch = p.editor.source.pitch
     let sel = p.editor.last
     let lo = std.num.min(sel.anchor, sel.head)

@@ -1,7 +1,7 @@
 namespace app
 
 fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page.Shaper } {
-    if p.editor.client != 0 && !p.editor.live {
+    if p.editor.client != 0 && !p.editor.live && !p.editor.split {
         p.page.edited_in_source(s.tree(), s.text(), u.delta, u.changes)
     } else { p.page.edited(s.tree(), s.text(), u.delta, u.changes) }
     p.page.matches.clear()
@@ -292,7 +292,10 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
                         continue
                     }
                 }
-                let at = if p.editor.live {
+                let at = if p.editor.split && x >= p.column() {
+                    let place = p.page.place_at(x-p.column(),y-p.down()) ?? { continue }
+                    p.page.source_of(place)
+                } else if p.editor.live {
                     let hit = p.editor.preview.hit(x, y - p.down())
                     if hit is .Some(pos) { pos }
                     else if p.page.piece_at(x, y - p.down(), .Letter) is .Some(r) { p.page.source_of(r.0) }

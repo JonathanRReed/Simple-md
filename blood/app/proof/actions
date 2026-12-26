@@ -109,3 +109,17 @@ cmp "$tmp/elsewhere/photo.png" "$tmp"/image-*.png
 grep -q 'wrap = false' "$SIMPLEMD_BLOOD_HOME/config"
 grep -q 'line_numbers = true' "$SIMPLEMD_BLOOD_HOME/config"
 echo "Copied image, description caret and settings passed"
+cat > "$tmp/steps" <<STEPS
+open $tmp/scroll.md
+menu 84
+scroll -420
+linked
+stroke 0 a
+cmd z
+menu 51
+close
+STEPS
+cp "$here/first.md" "$tmp/scroll.md"
+perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps"
+cmp "$here/first.md" "$tmp/scroll.md"
+echo "Side by side linked scroll passed"

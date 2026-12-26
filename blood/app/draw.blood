@@ -139,3 +139,11 @@ pub fn Stage.tidy(mut s: Stage) needs { page.Shaper } {
         } else { page.Shaper.drop(w.id) }
     }
 }
+
+fn Stage.shift(mut s: Stage, dx: f32) {
+    for q in mut s.seen.quads { q.at.x += dx; q.clip.x += dx }
+    for q in mut s.seen.over { q.at.x += dx; q.clip.x += dx }
+    for q in mut s.seen.shots { q.at.x += dx; q.clip.x += dx }
+    for q in mut s.seen.icons { q.icon.x += dx; q.clip.x += dx }
+    for q in mut s.seen.words { q.x += dx; q.clip.x += dx }
+}

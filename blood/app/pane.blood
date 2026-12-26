@@ -118,7 +118,16 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     if p.editor.client != 0 && p.editor.live && p.editor.marked.at == ui.MAC_NONE {
         p.page.paint_live(p.editor.preview, p.editor.visible && p.editor.last.head == p.editor.last.anchor, mut p.stage.seen)
         p.stage.page(mut p.photos, p.scale, down)
-    } else if p.editor.client != 0 { p.draw_source(all) } else if p.ready {
+    } else if p.editor.client != 0 {
+        p.draw_source(all)
+        if p.editor.split {
+            let split = p.column()
+            p.page.paint(mut p.stage.seen)
+            p.stage.shift(split)
+            p.stage.page(mut p.photos,p.scale,down)
+            p.stage.quad(plain(box(split,down,1.0/p.scale,p.room()),all,page.solid(p.theme.rule,255),0,0.0),true)
+        }
+    } else if p.ready {
         p.page.paint(mut p.stage.seen)
         p.stage.page(mut p.photos, p.scale, down)
         p.stage.quad(plain(box(0.0, 0.0, p.w, down), all, page.solid(p.theme.back, 255), 0, 0.0), true)
