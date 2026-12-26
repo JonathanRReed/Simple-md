@@ -85,6 +85,7 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
     for item in d.items {
         if item.role=="config" && item.text.starts_with("title:") { g.title = .Some(unquote(after(item.text,":"))) }
     }
+    let styles = Flow {}
     let interfaces: u64 = 0
     let notes: u64 = 0
     let pending = ""
@@ -148,8 +149,19 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
         }
         if s=="}" || s=="end" { let _ = ns.pop() ?? mermaid.SubgraphId.of(0)
             continue }
-        if er && s.starts_with("class ") { continue }
-        if s.starts_with("callback ") || s.starts_with("classDef ") || s.starts_with("cssClass ") || s.starts_with("style ") || s.starts_with("note ") { continue }
+        let cmd = part(s)
+        if cmd=="callback" { d.items.push(Item { role:"link",at,text:s.clone() })
+            continue }
+        if cmd=="classDef" || cmd=="cssClass" || cmd=="style" || (er && cmd=="class") {
+            let spec = after(s," ")
+            let body = before(after(spec," "),";")
+            for id in unquote(part(spec)).split(",") {
+                if cmd=="classDef" { styles.classes.insert(id.clone(),paint(body)) }
+                else if cmd=="style" { styles.styles.insert(id.clone(),paint(body)) }
+                else { styles.assigned.insert(id.clone(),body.clone()) }
+            }
+            continue
+        }
         if s.starts_with("`") && s.contains("` --> `") {
             let src = entity(mut g,before(s," --> "))
             let dst = entity(mut g,after(s," --> "))
@@ -212,6 +224,7 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
                 break }
             let i = entity(mut g,before(key," <<"))
             let ident = g.nodes[i].key.clone()
+            if name.contains(":::") { styles.assigned.insert(ident.clone(),before(after(name,":::"),"{")) }
             if !a.sites.contains(ident) || name.contains("{") || s.starts_with("class ") { a.sites.insert(ident.clone(),at) }
             if name.contains(":") { a.members.insert("$ident\n${signature(after(name,":"))}",at) }
             if !ns.is_empty() { g.nodes[i].subgraph = .Some(ns[ns.len()-1]) }
@@ -224,11 +237,11 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
         if g.nodes.len()>600 || g.edges.len()>1500 { break }
     }
     a.rows = move rows
-    if er && !g.groups.is_empty() {
-        let f = Flow { graph:move g }
-        for sub in f.graph.groups { f.groups.insert(sub.key.clone(),sub.id.index()) }
-        resolve(mut f)
-        g = move f.graph
+    if er || !styles.classes.is_empty() || !styles.styles.is_empty() {
+        styles.graph = move g
+        if er { for sub in styles.graph.groups { styles.groups.insert(sub.key.clone(),sub.id.index()) } }
+        resolve(mut styles)
+        g = move styles.graph
     }
     if !er { for node in mut g.nodes {
         if !node.key.starts_with("note") { node.label = class_order(node.label) }

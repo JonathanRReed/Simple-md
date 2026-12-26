@@ -56,7 +56,9 @@ fn decoded(text: str) -> str {
     let s = clean(unquote(text)).replace("**","").replace("#quot;","\"").replace("#amp;","&").replace("#colon;",":").replace("#semi;",";").replace("&quot;","\"")
     if s.starts_with("<strong>") && s.ends_with("</strong>") && s.len()>17 { s = s[8..s.len()-9].clone() }
     if s.starts_with("fa:fa-") || s.starts_with("fab:fa-") || s.starts_with("fas:fa-") { s = after(s," ") }
-    if s.contains("_") && text.contains("`") { s = s.replace("_","") }
+    if text.contains("`") && s.starts_with("_") && s.ends_with("_") && s.len()>2 {
+        s = s[1..s.len()-1].clone()
+    }
     if s.starts_with("*") && s.ends_with("*") && s.len()>=2 { s = s[1..s.len()-1].clone() }
     if !s.contains("#") { return s }
     let out = ""
@@ -217,13 +219,14 @@ fn statement(mut f: Flow,mut a: Source,mut d: Drawing,src: str,r: Row) {
         if f.stack.len()>=8 || f.graph.groups.len()>=200 { problem(mut d,r.at.line,"subgraph limit exceeded")
             return }
         let name = unquote(before(rest,"["))
+        let key = if rest.starts_with("\"") && name.contains(" ") { "subGraph${f.graph.groups.len()}" } else { name.clone() }
         let title = if rest.contains("[") { decoded(before(after(rest,"["),"]")) } else { decoded(name) }
         let i = f.graph.groups.len()
         let id = mermaid.SubgraphId.of(i)
         let parent: Option<mermaid.SubgraphId> = if f.stack.is_empty() { .None } else { .Some(f.stack[f.stack.len()-1]) }
-        f.graph.groups.push(mermaid.Subgraph { id,key:name.clone(),title:move title,parent })
-        f.groups.insert(name.clone(),i)
-        a.sites.insert(name.clone(),r.at)
+        f.graph.groups.push(mermaid.Subgraph { id,key:key.clone(),title:move title,parent })
+        f.groups.insert(key.clone(),i)
+        a.sites.insert(key.clone(),r.at)
         f.stack.push(id)
         return
     }

@@ -160,7 +160,7 @@ fn median(mut values: Vec<f32>) -> f32 {
     (values[(n-1)/2]+values[n/2])/2.0
 }
 
-fn target(nodes: Vec<Vertex>,id: u64,down: bool,align: bool) -> f32 {
+priv fn target(nodes: Vec<Vertex>,id: u64,down: bool,align: bool) -> f32 {
     let points: Vec<f32> = []
     let neighbors: view Vec<u64> = if down { nodes[id].up } else { nodes[id].down }
     if neighbors.len()==1 { return nodes[neighbors[0]].x }
