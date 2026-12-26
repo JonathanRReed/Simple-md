@@ -21,11 +21,14 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.Overflow } {
         let middle = std.num.parse_u64(args[2])?
         let begin = now()
         let source = std.sys.Fs.read_text(args[1])?
-        let sh = ui.Window.open(880.0, 600.0, "SimpleMD Blood", .Light, .Headless {})
+        let picture = args[0] == "picture"
+        if picture && (args.len() < 5 || args[3] != "--headless-render") { return 4 }
+        let mode: ui.SurfaceMode = if picture { .Standard {} } else { .Headless {} }
+        let sh = ui.Window.open(880.0, 600.0, "SimpleMD Blood", .Light, mode)
         if !sh.is_open() { return 2 }
         defer sh.close()
-        if args[0] != "stock" { return 3 }
-        stock(move source, middle, mut sh, begin)
+        if args[0] == "stock" { stock(move source, middle, mut sh, begin) }
+        else { own(move source, middle, mut sh, begin, args[0]) }
         std.sys.Stdio.eprintln("peak ${Probe.peak()}")
         0
     }

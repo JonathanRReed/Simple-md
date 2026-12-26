@@ -1,0 +1,7 @@
+namespace typing
+
+fn ime(mut w: ui.Scene<ui.InputEvent>, mut sh: ui.Window, mut s: Editor)
+    needs { ui.WindowHost, std.sys.Stdio, Probe } {
+    seek(mut s, 0, false)
+    frame(mut w, mut sh, mut s, "focus", now())
+}

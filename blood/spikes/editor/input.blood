@@ -1,0 +1,113 @@
+namespace typing
+
+fn clear_mark(mut s: Editor) {
+    s.mark = ""
+    s.marked_at = 0
+}
+
+fn utf16(text: str) -> u32 { ui.edit_utf16(text, 0, text.len(), text.len()) }
+
+fn seek(mut s: Editor, at: u64, extend: bool) {
+    clear_mark(mut s)
+    if !extend { s.anchor = at }
+    s.caret = at
+    s.units = utf16(extract(s.doc, 0, at))
+}
+
+fn replace_selection(mut s: Editor, text: str) {
+    clear_mark(mut s)
+    let a = std.num.min(s.caret, s.anchor)
+    let b = std.num.max(s.caret, s.anchor)
+    if a < s.caret { s.units -= utf16(extract(s.doc, a, s.caret)) }
+    change(mut s.doc, a, b, text)
+    s.caret = a + text.len()
+    s.anchor = s.caret
+    s.units += utf16(text)
+}
+
+fn step(s: Editor, unit: ui.CaretUnit, right: bool) -> u64 {
+    let line = line_of(s.doc, s.caret)
+    let i = if !right && s.caret == s.doc.starts[line] && line > 0 && !(unit is .Line) { line - 1 } else { line }
+    let base = s.doc.starts[i]
+    let text = extract(s.doc, base, limit(s.doc, i))
+    let n = if unit is .Line { content_end(text) } else { text.len() }
+    base + ui.edit_step(text, 0, n, s.caret - base, right, unit)
+}
+
+fn press(mut s: Editor, key: ui.KeyIn, mods: ui.Mods) {
+    match ui.edit_key_on(key, mods, true) {
+        .Undo => if undo(mut s.doc) is .Some(at) { seek(mut s, at, false) }
+        .Redo => if redo(mut s.doc) is .Some(at) { seek(mut s, at, false) }
+        .Move { unit, right, extend } => {
+            let at = step(s, unit, right)
+            seek(mut s, at, extend)
+        }
+        .Delete { unit, right } => {
+            if s.caret == s.anchor { s.anchor = step(s, unit, right) }
+            if s.caret != s.anchor { replace_selection(mut s, "") }
+        }
+        _ => {
+            if key is .Space { replace_selection(mut s, " ") }
+            if key is .Enter {
+                if s.doc.original.contains("\r\n") { replace_selection(mut s, "\r\n") }
+                else { replace_selection(mut s, "\n") }
+            }
+        }
+    }
+}
+
+fn hit(s: Editor, x: f32, y: f32) -> u64 {
+    let i = std.num.min(s.rows.len() - 1, (std.num.max<f32>(0.0, y - TOP) / PITCH).to_u64())
+    let row = s.rows[i]
+    for j in 1..row.xs.len() {
+        if x - LEFT < (row.xs[j - 1] + row.xs[j]) * 0.5 { return row.offsets[j - 1] }
+    }
+    row.offsets[row.offsets.len() - 1]
+}
+
+fn wheel(mut s: Editor, dy: f32) {
+    if dy > 0.0 && s.rows.len() > 1 {
+        let i = std.num.clamp((dy / PITCH).to_u64(), 1, s.rows.len() - 1)
+        s.top = s.rows[i].line
+        s.skip = s.rows[i].wrap
+    } else if dy < 0.0 {
+        let count = std.num.max<u64>(1, (-dy / PITCH).to_u64())
+        let consumed = std.num.min(count, s.skip)
+        s.skip -= consumed
+        s.top -= std.num.min(s.top, count - consumed)
+    }
+}
+
+fn on(mut s: Editor, move e: ui.InputEvent, move cmds: ui.Cmds<ui.InputEvent>) -> ui.Cmds<ui.InputEvent> {
+    match e.kind {
+        .Text { text } => replace_selection(mut s, text)
+        .Composing { text, caret } => {
+            s.mark = text.clone()
+            s.marked_at = caret
+        }
+        .Key { key, .. } => press(mut s, key, e.mods)
+        .Wheel { dy, .. } => wheel(mut s, dy)
+        .Down { clicks, .. } => {
+            if s.mark.is_empty() && !s.rows.is_empty() {
+                let at = hit(s, e.x, e.y)
+                seek(mut s, at, e.mods.shift)
+                if clicks == 2 {
+                    let i = line_of(s.doc, at)
+                    let start = s.doc.starts[i]
+                    let text = extract(s.doc, start, limit(s.doc, i))
+                    let (a, b) = ui.edit_run(text, 0, content_end(text), at - start)
+                    s.anchor = start + a
+                    seek(mut s, start + b, true)
+                }
+                s.dragging = true
+            }
+        }
+        .Move => if s.dragging && !s.rows.is_empty() {
+            let at = hit(s, e.x, e.y)
+            seek(mut s, at, true)
+        }
+        .Up { .. } | .Cancel | .Blur => s.dragging = false
+        _ => ()
+    }
+    cmds
+}

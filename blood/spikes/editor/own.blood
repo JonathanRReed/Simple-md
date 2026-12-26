@@ -1,0 +1,63 @@
+namespace typing
+
+fn frame(mut w: ui.Scene<ui.InputEvent>, mut sh: ui.Window, mut s: Editor, label: str, begin: u64)
+    needs { ui.WindowHost, std.sys.Stdio } {
+    layout(mut s, sh)
+    // Input probes can run draw before we have measured the changed lines.
+    w.invalidate()
+    let kind = w.step_host_with(s, mut sh, draw)
+    assert !(kind is .Idle)
+    let encoded = now()
+    let _ = sh.present_offscreen(mut w, kind, false)
+    let cursor = if s.cursor.h > 0.0 { ui.ImeCursor.at(s.cursor, s.units, s.units) } else { ui.ImeCursor.inactive() }
+    assert sh.set_ime_cursor(cursor)
+    sample(label, begin, encoded, now())
+}
+
+fn own(move source: str, middle: u64, mut sh: ui.Window, begin: u64, mode: str)
+    needs { ui.WindowHost, std.sys.Stdio, Probe } {
+    let n = source.len()
+    let w = ui.Scene.open_in<ui.InputEvent>(1, 512, 880.0, 600.0)
+    let s = Editor { doc: Table.open(move source) }
+    if mode == "picture" {
+        s.top = line_of(s.doc, middle)
+        let start = s.doc.starts[s.top + 2]
+        s.anchor = start + "We followed the ".len()
+        let end = s.anchor + "**north bank** 🦦".len()
+        seek(mut s, end, true)
+        frame(mut w, mut sh, mut s, "picture", begin)
+        assert s.cursor.h > 0.0
+        return
+    }
+    frame(mut w, mut sh, mut s, "first", begin)
+    w.input_with(mut s, .Down { x: 53.0, y: 34.0 }, draw, on)
+    w.input_with(mut s, .Up { x: 53.0, y: 34.0 }, draw, on)
+    assert w.focused() == ui.key("page") && s.caret > 0
+    if mode == "ime" {
+        ime(mut w, mut sh, mut s)
+        return
+    }
+    for i in 0..20 {
+        let t = now()
+        let old = (s.top, s.skip)
+        w.input_with(mut s, .Wheel { x: 100.0, y: 120.0, dy: if i < 10 { 25.0 } else { -25.0 } }, draw, on)
+        assert old.0 != s.top || old.1 != s.skip
+        frame(mut w, mut sh, mut s, "scroll", t)
+    }
+    for pos in 0u64..3u64 {
+        let at = pos * 100 + (if pos == 0 { 0 } else if pos == 1 { middle } else { n })
+        seek(mut s, at, false)
+        s.top = line_of(s.doc, at)
+        if pos == 2 { s.top -= 1 }
+        s.skip = 0
+        frame(mut w, mut sh, mut s, "seek", now())
+        for i in 0u64..100u64 {
+            let t = now()
+            w.input_with(mut s, .Commit { text: "x" }, draw, on)
+            frame(mut w, mut sh, mut s, "$pos", t)
+            assert s.caret == at + i + 1 && s.cursor.h > 0.0
+        }
+        let typed = extract(s.doc, at, at + 100)
+        assert typed.len() == 100 && typed.replace("x", "").is_empty()
+    }
+}

@@ -1,0 +1,175 @@
+namespace typing
+
+const PITCH: f32 = 25.0
+const LEFT: f32 = 36.0
+const TOP: f32 = 24.0
+const WIDTH: f32 = 808.0
+const ROWS: u64 = 22
+
+struct Editor {
+    doc: Table
+    top: u64 = 0
+    skip: u64 = 0
+    caret: u64 = 0
+    anchor: u64 = 0
+    units: u32 = 0
+    mark: str = ""
+    marked_at: u64 = 0
+    rows: Vec<Row> = []
+    cursor: ui.Rect = ui.Rect.zero()
+    dragging: bool = false
+}
+
+struct Row {
+    line: u64
+    wrap: u64
+    text: str
+    offsets: Vec<u64>
+    xs: Vec<f32>
+    bold_a: u64
+    bold_b: u64
+}
+
+fn content_end(text: str) -> u64 {
+    if text.ends_with("\r\n") { text.len() - 2 }
+    else if text.ends_with("\n") { text.len() - 1 }
+    else { text.len() }
+}
+
+fn emphasis(text: str) -> (u64, u64) {
+    if text.starts_with("#") { return (0, text.len()) }
+    let a = text.find("**") ?? text.len()
+    if a == text.len() { return (0, 0) }
+    let b = text.find_from("**", a + 2) ?? text.len()
+    if b == text.len() { (0, 0) } else { (a, b + 2) }
+}
+
+fn measure(sh: ui.Window, text: str, start: u64, face: u64, mut bytes: Vec<u64>, mut widths: Vec<f32>)
+    needs { ui.WindowHost } {
+    if text.is_empty() { return }
+    let stops: Vec<u64> = []
+    let i: u64 = 0
+    while i < text.len() {
+        i = std.text.next_grapheme(text, i)
+        stops.push(i)
+    }
+    let n = stops.len()
+    let xs = Vec.filled<f32>(n, 0.0)
+    let dst = xs.items.slice_mut(0, n)
+    assert ui.WindowHost.field_offsets(sh.host_handle(), text, 16.0, face, stops.view_of(), mut dst) == n
+    let base = widths[widths.len() - 1]
+    for j in 0..n {
+        bytes.push(start + stops[j])
+        widths.push(base + xs[j])
+    }
+}
+
+fn wrap_line(mut s: Editor, sh: ui.Window, line: u64, skip: u64) needs { ui.WindowHost } {
+    let base = s.doc.starts[line]
+    let raw = extract(s.doc, base, limit(s.doc, line))
+    let n = content_end(raw)
+    let text = raw[0..n].clone()
+    if !s.mark.is_empty() && s.caret >= base && s.caret <= base + n {
+        let cut = s.caret - base
+        text = raw[0..cut].clone()
+        text.push(s.mark)
+        text.push(raw[cut..n])
+    }
+    let (a, b) = emphasis(text)
+    let offsets: Vec<u64> = [0]
+    let xs: Vec<f32> = [0.0]
+    measure(sh, text[0..a].clone(), 0, 4, mut offsets, mut xs)
+    measure(sh, text[a..b].clone(), a, 3, mut offsets, mut xs)
+    measure(sh, text[b..text.len()].clone(), b, 4, mut offsets, mut xs)
+    let first: u64 = 0
+    let wrap: u64 = 0
+    loop {
+        let last = first
+        let space = first
+        while last + 1 < xs.len() {
+            if last > first && xs[last + 1] - xs[first] > WIDTH {
+                if space > first { last = space }
+                break
+            }
+            last += 1
+            if text.byte(offsets[last] - 1) == 32 { space = last }
+        }
+        if wrap >= skip {
+            let lo = offsets[first]
+            let hi = offsets[last]
+            let row = Row {
+                line, wrap, text: text[lo..hi].clone()
+                offsets: [], xs: []
+                bold_a: std.num.clamp(a, lo, hi) - lo
+                bold_b: std.num.clamp(b, lo, hi) - lo
+            }
+            for i in first..=last {
+                row.offsets.push(base + offsets[i])
+                row.xs.push(xs[i] - xs[first])
+            }
+            s.rows.push(move row)
+        }
+        if last + 1 == xs.len() || s.rows.len() >= ROWS { break }
+        first = last
+        wrap += 1
+    }
+}
+
+fn x_at(r: Row, at: u64) -> f32 {
+    for i in 0..r.offsets.len() {
+        if at <= r.offsets[i] { return r.xs[i] }
+    }
+    r.xs[r.xs.len() - 1]
+}
+
+fn layout(mut s: Editor, sh: ui.Window) needs { ui.WindowHost } {
+    s.rows.clear()
+    s.cursor = ui.Rect.zero()
+    let start = std.num.min(s.top, s.doc.starts.len() - 1)
+    for line in start..s.doc.starts.len() {
+        let skip = if line == start { s.skip } else { 0u64 }
+        wrap_line(mut s, sh, line, skip)
+        if s.rows.len() >= ROWS { break }
+    }
+    let at = s.caret + s.marked_at
+    for i in 0..s.rows.len() {
+        let r = s.rows[i]
+        if line_of(s.doc, s.caret) == r.line && at >= r.offsets[0] && at <= r.offsets[r.offsets.len() - 1] {
+            s.cursor = ui.Rect.new(LEFT + x_at(r, at), TOP + i.to_f32() * PITCH + 2.0, 1.5, 21.0)
+        }
+    }
+}
+
+fn paint(mut v: ui.View<ui.InputEvent>, rect: ui.Rect, rgb: u32) {
+    let _ = v.paint_rect(ui.PaintRect { at: rect, fill: ui.Color.from_rgb(rgb, 1.0) })
+}
+
+fn draw(s: Editor, mut v: ui.View<ui.InputEvent>) {
+    let body = v.style(ui.Style { font: ui.Font { face: 4, explicit_face: true, size_pt: 16.0 }, color: .Some(ui.Color.from_rgb(0x253349, 1.0)) })
+    let strong = v.style(ui.Style { font: ui.Font { face: 3, explicit_face: true, size_pt: 16.0 }, color: .Some(ui.Color.from_rgb(0x00665d, 1.0)) })
+    let paper = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xfafaf7, 1.0)) })
+    v.col("page", ui.Box { h: .Fill, style: paper, pad: ui.Insets.xy(LEFT, TOP) }) { mut v =>
+        if s.cursor.h > 0.0 { paint(mut v, s.cursor, 0x155ce0) }
+        for i in 0..s.rows.len() {
+            let r = s.rows[i]
+            let y = TOP + i.to_f32() * PITCH
+            let a = x_at(r, std.num.min(s.anchor, s.caret))
+            let b = x_at(r, std.num.max(s.anchor, s.caret))
+            if b > a { paint(mut v, ui.Rect.new(LEFT + a, y, b - a, PITCH), 0xc5e0fc) }
+            if !s.mark.is_empty() && r.line == line_of(s.doc, s.caret) {
+                let l = x_at(r, s.caret)
+                let h = x_at(r, s.caret + s.mark.len())
+                if h > l { paint(mut v, ui.Rect.new(LEFT + l, y + 22.0, h - l, 1.0), 0x00665d) }
+            }
+        }
+        for i in 0..s.rows.len() {
+            let r = s.rows[i]
+            v.row_ix(i, ui.Box { h: .Fixed(PITCH), align: .Center }) { mut v =>
+                if r.bold_a > 0 { v.label_styled(r.text[0..r.bold_a], body) }
+                if r.bold_b > r.bold_a { v.label_styled(r.text[r.bold_a..r.bold_b], strong) }
+                if r.bold_b < r.text.len() { v.label_styled(r.text[r.bold_b..r.text.len()], body) }
+            }
+        }
+    }
+    v.on_input { move e => .Send(move e) }
+}
