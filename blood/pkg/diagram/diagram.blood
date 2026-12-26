@@ -16,6 +16,8 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     let st = style.clone()
     st.limits.max_nodes = 600
     st.limits.max_edges = 1500
+    if d.kind=="gantt" { gantt(mut d,a,st,m)
+        return d }
     if d.kind=="erDiagram" || d.kind=="classDiagram" || d.kind=="classDiagram-v2" {
         let g = entities(mut d,a)
         graph_layout(move g,mut d,a,st,m,src)

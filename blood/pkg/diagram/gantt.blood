@@ -1,0 +1,94 @@
+namespace diagram
+
+// Gregorian days relative to 1970-01-01, using March as the first month.
+fn date(s: str) -> Option<f64> {
+    let parts = s.trim().split("-")
+    if parts.len()!=3 { return .None }
+    let y = std.num.parse_i64(parts[0]) ?? { return .None }
+    let m = std.num.parse_i64(parts[1]) ?? { return .None }
+    let day = std.num.parse_i64(parts[2]) ?? { return .None }
+    if y<1 || y>9999 || m<1 || m>12 || day<1 || day>31 { return .None }
+    if m<=2 { y-=1
+        m+=12 }
+    .Some((365*y+y/4-y/100+y/400+(153*(m-3)+2)/5+day-719469).to_f64())
+}
+
+fn finish(s: str,start: f64) -> Option<f64> {
+    if date(s) is .Some(v) { return .Some(v) }
+    if s=="0" { return .Some(start) }
+    if s.is_empty() || (!s.ends_with("d") && !s.ends_with("w") && !s.ends_with("h") && !s.ends_with("m")) { return .None }
+    let .Some(n) = number(s[0..s.len()-1]) else { return .None }
+    let factor: f64 = if s.ends_with("w") { 7.0 } else if s.ends_with("h") { 1.0/24.0 } else if s.ends_with("m") { 1.0/1440.0 } else { 1.0 }
+    .Some(start+n*factor)
+}
+
+fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    let ends: Map<str,f64> = Map.new()
+    let lo: f64 = 1e20
+    let hi: f64 = -1e20
+    let prev: f64 = 0.0
+    let gutter: f32 = 120.0
+    let tasks: Vec<Item> = []
+    for r in a.rows {
+        let t = r.text
+        if t.starts_with("section ") { tasks.push(Item { role:"section",at:r.at,text:after(t," ") })
+            continue }
+        if !t.contains(":") || t.starts_with("title") || t.starts_with("todayMarker") || t.starts_with("axisFormat") || t.starts_with("dateFormat") { continue }
+        let fields = after(t,":").split(",").filter { f => match f.trim() { "crit" | "active" | "done" | "milestone" => false, _ => true } }
+        let n = fields.len()
+        if n==0 { problem(mut d,r.at.line,"expected a duration")
+            break }
+        let start = prev
+        let id = ""
+        if n>=2 {
+            let token = fields[n-2].trim()
+            if token.starts_with("after ") {
+                start = -1e20
+                for name in after(token," ").split(" ") {
+                    if name.is_empty() { continue }
+                    let end = ends.get(name) ?? { problem(mut d,r.at.line,"expected an earlier task")
+                        return }
+                    start = std.num.max(start,end)
+                }
+            } else if date(token) is .Some(day) { start = day }
+            else { id = token.clone() }
+            if n>=3 { id = fields[n-3].trim() }
+        }
+        let .Some(end) = finish(fields[n-1].trim(),start) else { problem(mut d,r.at.line,"expected YYYY-MM-DD or duration")
+            break }
+        if end<start { problem(mut d,r.at.line,"expected end after start")
+            break }
+        ends.insert(id.clone(),end)
+        lo = std.num.min(lo,start)
+        hi = std.num.max(hi,end)
+        prev = end
+        let text = before(t,":")
+        gutter = std.num.max(gutter,m.measure_line(text,mermaid.FontSpec {}).w+24.0)
+        tasks.push(Item { role:"task",at:r.at,text:move text,id:move id,values:[start,end] })
+        if tasks.len()>600 { problem(mut d,r.at.line,"expected at most 600 rows")
+            return }
+    }
+    if hi<lo { problem(mut d,a.header,"expected a task")
+        return }
+    let axis = Scale { lo,hi,origin:gutter,span:460.0 }
+    d.scene.width = gutter+490.0
+    heading(mut d,a,st,m)
+    let y: f32 = 60.0
+    for i in 0u64..5 {
+        let v = (hi-lo)*i.to_f64()/4.0
+        let x = project(axis,lo+v)
+        if i==0 || hi>lo { caption(mut d,m,a.rows[0].at,"+${v.to_i64()}d",x,35.0,st.muted,false) }
+    }
+    for task in tasks {
+        if task.role=="section" {
+            caption(mut d,m,task.at,task.text,gutter/2.0,y,st.text,true)
+        } else {
+            let x = project(axis,task.values[0])
+            let w = std.num.max(4.0,project(axis,task.values[1])-x)
+            box(mut d,x,y,w,16.0,st.node_border,4.0)
+            caption(mut d,m,task.at,task.text,gutter/2.0,y,st.text,false)
+        }
+        d.items.push(task.clone())
+        y+=28.0
+    }
+}

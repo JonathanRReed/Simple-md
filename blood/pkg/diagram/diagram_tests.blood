@@ -32,3 +32,9 @@ test "diagram.graphs" {
         assert(d.error.is_empty() && d.scene.nodes.len()==2 && d.scene.edges.len()==1)
     }
 }
+
+test "diagram.gantt" {
+    let d = example("gantt\nBuild :a, 2024-02-28, 2d\nShip :after a, 1d")
+    assert(d.error.is_empty() && d.items.len()==2)
+    assert(d.items[1].values[0]==(date("2024-03-01") ?? 0.0))
+}

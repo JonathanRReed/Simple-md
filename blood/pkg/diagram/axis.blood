@@ -1,0 +1,49 @@
+namespace diagram
+
+struct Scale {
+    lo: f64
+    hi: f64
+    origin: f32
+    span: f32
+}
+
+fn project(axis: Scale,v: f64) -> f32 {
+    if axis.hi<=axis.lo { return axis.origin }
+    axis.origin + axis.span*std.num.clamp((v-axis.lo)/(axis.hi-axis.lo),0.0,1.0).to_f32()
+}
+
+fn box(mut d: Drawing,x: f32,y: f32,w: f32,h: f32,c: color.Rgba,r: f32) {
+    d.scene.fills.push(.Rect { x,y,w,h,color:c,radius:r,corners:.Rounded,layer:0 })
+}
+
+fn segment(mut d: Drawing,x: f32,y: f32,u: f32,v: f32,c: color.Rgba) {
+    d.scene.strokes.push(mermaid.Stroke { kind:.Line,p0:mermaid.Pt.new(x,y),p1:mermaid.Pt.new(u,v),width:1.5,color:c })
+}
+
+fn caption<M: mermaid.TextMeasure>(mut d: Drawing,m: M,at: Range,text: str,cx: f32,y: f32,c: color.Rgba,bold: bool) {
+    let font = mermaid.FontSpec { weight:if bold { 700 } else { 400 } }
+    let label = clean(text).replace("\n"," ")
+    if label.is_empty() { return }
+    let size = m.measure_line(label,font)
+    let x = std.num.max(6.0,cx-size.w/2.0)
+    d.scene.width = std.num.max(d.scene.width,x+size.w+10.0)
+    d.scene.height = std.num.max(d.scene.height,y+size.h+10.0)
+    d.scene.labels.push(mermaid.Label { key:d.labels.len(),text:move label,x,y,w:size.w,h:size.h,font,color:c })
+    d.labels.push(at)
+}
+
+fn number(s: str) -> Option<f64> {
+    let n = std.num.parse_f64(s.trim()) ?? { return .None }
+    if n>= -1000000000000.0 && n<=1000000000000.0 { .Some(n) } else { .None }
+}
+
+fn heading<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    for row in a.rows {
+        if row.text.starts_with("title ") || row.text.starts_with("title:") {
+            let t = row.text[6..row.text.len()].trim()
+            caption(mut d,m,row.at,t,d.scene.width/2.0,10.0,st.text,true)
+            if d.title.is_empty() { d.title = unquote(t) }
+            break
+        }
+    }
+}
