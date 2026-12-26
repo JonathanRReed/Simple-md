@@ -88,7 +88,8 @@ pub fn line(r: Rules, root: u8, mut s: State, data: [u8], base: u64, mut out: Ve
             let end = marker(d[skip(d[0..trim],0)..trim]) == s.delimiter
             if end { s.delimiter = 0 }
             put(mut out,base,0,n,if end { .Plain } else { .StringLit })
-        } else if (lang >= SHELLSESSION && lang <= DIFF) || lang >= GIT_COMMIT || lang == CSV {
+        } else if lang == YAML { yaml_line(r,mut s,d,base,mut out) }
+        else if (lang >= SHELLSESSION && lang <= DIFF) || lang >= GIT_COMMIT || lang == CSV {
             record_line(r,lang,mut s,d,base,mut out)
         } else if lang == LATEX || lang == REGEXP { notation(lang,mut s,d,base,mut out)
         } else if lang == HTTP { http_line(r,mut s,d,base,mut out) }
@@ -207,6 +208,10 @@ priv fn quoted(lang: u8, mut s: State, d: [u8], a: u64, from: u64, base: u64, mu
             return i+1
         }
     }
+    if q == BLOCK && (lang <= TSX || lang == JAVA || lang == PHP || lang == KOTLIN) {
+        documentation(lang,d[start..i],base+start,mut out)
+        return i
+    }
     if (lang == JSON || lang == JSONC) && peek(d,skip(d,i)) == 58 { role = .Key }
     put(mut out,base,start,i,role)
     i
@@ -244,8 +249,8 @@ priv fn word_role(lang: u8, kind: u8, prev: u8, before: u8, next: u8, upper: boo
     if lang == RUST && next == 33 { return .Function }
     if next == 40 || (lang == SWIFT && next == 123) { return .Function }
     if next == 46 && (lang <= TSX || lang == JAVA || lang == CPP || lang == CSHARP) { return .Constant }
-    if before == 46 && lang == CSHARP { return .Symbol }
-    if upper && (lang == RUST || lang == CPP || lang == TYPESCRIPT || lang == TSX || lang == SWIFT || lang == CSHARP) { return .Type }
+    if before == 46 && (lang == CSHARP || lang == JAVA) { return .Symbol }
+    if upper && (lang == RUST || lang == TYPESCRIPT || lang == TSX || lang == CSHARP) { return .Type }
     if lang == JAVA && upper { return .Keyword }
     if before == 46 || next == 58 { return .Property }
     .Variable
@@ -266,6 +271,10 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
     let call: u64 = 0
     let pending = false
     let importing = false
+    let go_type = false
+    let signature = false
+    let condition = false
+    let declaring = false
     let n = d.len()
     while i < n {
         let a = i
@@ -282,7 +291,7 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
         let hash = lang == ELIXIR || lang == R || lang == JULIA || lang == PERL || (config && lang != BAT && lang != LOG && lang != SHELLSESSION) || shell || lang == PYTHON || lang == YAML || lang == GRAPHQL || lang == RUBY || lang == PHP
         let line_comment = (b == 59 && (lang == ASM || lang == CLOJURE || (lang == WASM && c == 59))) ||
             (b == 37 && lang == ERLANG) || (b == 45 && c == 45 && (lang == LUA || lang == HASKELL))
-        let slash = !hash && lang != SQL && lang != JSON && !markup_mode
+        let slash = !hash && lang != SQL && !markup_mode
         let close = b == 60 && s.embed != 0 && closing(lang,d,i+1)
         if close {
             s.quote = 0
@@ -307,6 +316,20 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
         prev = 0
         i += 1
         let role = Role.Punctuation
+        if (lang == CSHARP || lang == SOLIDITY) && b == 47 && has(d,a,"///") {
+            documentation(lang,d[a..n],base+a,mut out)
+            return
+        }
+        if b == 47 && (lang <= TSX || lang == RUBY) && c != 47 && c != 42 && c != 61 && !markup_mode &&
+            (before == 0 || before == 40 || before == 91 || before == 61 || before == 44 || before == 58 || before == 33 || prior == KEY) {
+            let end = pattern_end(d,a)
+            if end > a {
+                pattern(d,a,end,base,mut out)
+                i = end
+                before = 47
+                continue
+            }
+        }
         if close {
             s.embed = 0
             s.tag = 2
@@ -316,7 +339,7 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             i = quoted(lang,mut s,d,a,i+3,base,mut out)
             before = 0
             continue
-        } else if b == 60 && (markup_mode || (jsx && (alpha(c) || c == 47 || c == 62))) {
+        } else if b == 60 && (markup_mode || (jsx && starts_tag(lang,d,a,before))) {
             s.tag = 1
             if c == 47 { s.tag = 2
                 i += 1 }
@@ -349,7 +372,7 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
         } else if markup_mode && s.tag == 0 {
             while i < n && d[i] != 60 && !((jsx || component) && d[i] == 123) { i += 1 }
             role = .Plain
-        } else if line_comment || (b == 59 && lang == INI) || (b == 35 && hash) || (slash && b == 47 && c == 47 && lang != CSS) || (lang == SQL && b == 45 && c == 45) {
+        } else if line_comment || (b == 59 && lang == INI) || (b == 35 && hash && !(lang == PHP && c == 91) && !(shell && before == 123)) || ((slash || lang == PHP) && b == 47 && c == 47 && lang != CSS) || (lang == SQL && b == 45 && c == 45) {
             if s.embed == 0 { i = n }
             else { while i < n && !(d[i] == 60 && closing(lang,d,i+1)) { i += 1 } }
             role = .Comment
@@ -359,6 +382,15 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             continue
         } else if lang == RUST && b == 39 && alpha(c) && peek(d,i+1) != 39 {
             role = .Punctuation
+        } else if lang == SQL && prior == DECLARE && b == 34 {
+            put(mut out,base,a,i,.Punctuation)
+            let start = i
+            while i < n && d[i] != 34 { i += 1 }
+            put(mut out,base,start,i,.Type)
+            if i < n { put(mut out,base,i,i+1,.Punctuation)
+                i += 1 }
+            before = b
+            continue
         } else if b == 34 || b == 39 || (b == 96 && (lang <= TSX || lang == GO || shell || lang == SQL)) {
             if s.tag == 4 && has(d,i,"ts") && peek(d,i+2) == b { s.tag = 6 }
             s.quote = b
@@ -367,7 +399,9 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
                 s.quote = if lang == PYTHON && before == 0 { if b == 34 { 5u8 } else { 6u8 } } else { b + TRIPLE }
                 i += 2
             }
+            let first = out.len()
             i = quoted(lang,mut s,d,a,i,base,mut out)
+            if shell && command && before == 0 && b == 34 && out.len() == first+1 { out[first].role = .Function }
             before = b
             command = false
             continue
@@ -379,11 +413,11 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
                 continue
             }
             let j = skip(d,i+1)
-            if peek(d,j) == 60 || peek(d,j) == 45 { j += 1 }
+            if peek(d,j) == 60 || peek(d,j) == 45 || (lang == RUBY && peek(d,j) == 126) { j += 1 }
             if peek(d,j) == 39 || peek(d,j) == 34 { j += 1 }
             let start = j
             while j < n && (alpha(d[j]) || digit(d[j])) { j += 1 }
-            if j > start && (lang != PHP || peek(d,i+1) == 60) {
+            if j > start && (lang != RUBY || !blank(peek(d,i+1))) && (lang != PHP || peek(d,i+1) == 60) {
                 s.delimiter = marker(d[start..j])
                 if s.delimiter != 0 {
                     if peek(d,j) == 34 || peek(d,j) == 39 { j += 1 }
@@ -397,14 +431,15 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             role = .Operator
         } else if (lang == C || lang == CPP || lang == OBJECTIVE_C) && b == 35 {
             while i < n && alpha(d[i]) { i += 1 }
+            condition = has(d,a,"#if") || has(d,a,"#elif")
             role = .Directive
         } else if (lang == C || lang == CPP || lang == OBJECTIVE_C) && b == 60 && before == 35 {
             while i < n && d[i] != 62 { i += 1 }
             if i < n { i += 1 }
             role = .StringLit
         } else if css && b == 35 {
-            while i < n && (digit(d[i]) || alpha(d[i])) { i += 1 }
-            role = .Number
+            while i < n && (digit(d[i]) || alpha(d[i]) || d[i] == 45) { i += 1 }
+            role = if before == 58 || before == 40 || before == 44 || before == 61 || before == 48 { .Number } else { .Selector }
         } else if digit(b) || ((lang == YAML || lang == JSON) && b == 45 && digit(c)) {
             i = number_end(d,if b == 45 { i } else { a })
             role = if lang == PERL { .Plain } else if config && (lang == INI || lang == FISH || lang == CMAKE || lang == DOCKER || lang == MAKE || lang == SHELLSESSION || (lang == LOG && alpha(peek(d,i)))) { .Plain } else { .Number }
@@ -414,7 +449,7 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             let next = peek(d,skip(d,i))
             if s.tag != 0 {
                 if s.tag == 1 || s.tag == 2 {
-                    role = .Tag
+                    role = if jsx && b >= 65 && b <= 90 { .TypeName } else { .Tag }
                     if s.tag == 1 {
                         s.tag = 3
                         if !jsx && i-a == 6 && has(d,a,"script") { s.tag = 4 }
@@ -423,9 +458,10 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
                 } else { role = .Attribute }
             } else if css {
                 role = if lang == LESS && b == 64 && !has(d,a,"@media") { .Value } else if b == 64 { .Directive } else if lang != LESS && b == 45 && c == 45 && next == 58 { .Property }
+                    else if next == 40 && has(d,a,"light-dark(") { .Value }
                     else if b == 46 || next == 40 || before == 91 { .Selector }
                     else if a > 0 && digit(d[a-1]) { .Unit }
-                    else if next == 123 || next == 44 || (next == 58 && alpha(peek(d,i+1))) { .Tag } else { .Value }
+                    else if next == 91 || next == 123 || next == 44 || (next == 58 && alpha(peek(d,i+1))) { .Tag } else { .Value }
             } else if program {
                 prev = find(r,lang,d[a..i])
                 role = program_word(lang,prev,prior,before,next,b >= 65 && b <= 90)
@@ -439,7 +475,60 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             } else {
                 prev = find(r,lang,d[a..i])
                 role = word_role(lang,prev,prior,before,next,b >= 65 && b <= 90,command)
-                if lang == SWIFT && call > 0 && role != .Constant && role != .Keyword { role = .Function }
+                if lang <= TSX {
+                    if prev == KEY && has(d,a,"import") { importing = true }
+                    if importing && prev == 0 { role = .Plain }
+                    else if b >= 65 && b <= 90 && upper_name(d[a..i]) { role = .Constant }
+                    if before == 46 && next == 40 { role = .Function }
+                    if before == 46 && next != 40 && prev == KEY { role = .Property }
+                }
+                if lang == PYTHON && next == 40 && i-a >= 5 && has(d,i-5,"error") { role = .Constant }
+                if lang == SWIFT {
+                    if prev == KEY && (has(d,a,"func") || has(d,a,"init")) { signature = true }
+                    if prev == KEY && (has(d,a,"case") || has(d,a,"import") || has(d,a,"extension") || has(d,a,"class") || has(d,a,"struct") || has(d,a,"protocol") || has(d,a,"enum")) {
+                        declaring = !has(d,a,"case")
+                        condition = !declaring
+                    }
+                    if next == 123 && before != 46 && role == .Function { role = .Plain }
+                    if call > 0 && role != .Constant && role != .Keyword && (next == 58 || (!signature && next != 46)) { role = .Function }
+                    if before == 46 && next == 123 { role = .Function }
+                    if condition && prev == 0 { role = if next == 58 { .Parameter } else { .Plain } }
+                    if before == 64 { role = .Keyword }
+                    if b >= 65 && b <= 90 && prev == 0 && signature { role = .Plain }
+                    if declaring && b >= 65 && b <= 90 { role = .Type }
+                }
+                if lang == RUST && b >= 65 && b <= 90 && (upper_name(d[a..i]) || (before == 40 && next == 58)) { role = .Plain }
+                if lang == GO {
+                    if next == 46 {
+                        let j = i+1
+                        while j < n && (alpha(d[j]) || digit(d[j])) { j += 1 }
+                        go_type = peek(d,i+1) >= 65 && peek(d,i+1) <= 90 && (peek(d,j) == 123 ||
+                            (peek(d,j) != 40 && (before == 42 || before == 93 || (a > 0 && blank(d[a-1]) && alpha(before)))))
+                        if go_type { role = .Type }
+                    } else if (before == 46 && go_type) || (prev == 0 && (before == 42 || (next == 123 && b >= 65 && b <= 90) || before == 93) && next != 40) { role = .Type }
+                }
+                if lang == C || lang == CPP {
+                    if i-a > 2 && d[i-2] == 95 && d[i-1] == 116 {
+                        role = if has(d,a,"uint") || has(d,a,"int") || prev == KEY { .Keyword } else { .TypeName }
+                    }
+                    if before == 35 && prev == 0 { role = .Function }
+                    if condition && prev == 0 { role = .Function }
+                    if next == 46 || (next == 45 && peek(d,i+1) == 62) { role = .Constant }
+                    if lang == C && call > 0 && !signature && role == .Variable { role = .Function }
+                    if next == 40 && prior == KEY && role == .Function { signature = true }
+                }
+                if lang == SWIFT && next == 58 && before == 0 { role = .Function }
+                if lang == JAVA && before == 64 { role = .Keyword }
+                if lang == JAVA && b >= 65 && b <= 90 && upper_name(d[a..i]) && before != 46 { role = .Keyword }
+                if lang == CSHARP && before == 35 { role = .Directive }
+                if lang == PHP && before == 36 && i-a == 4 && has(d,a,"this") { role = .Constant }
+                if lang == PHP && (prior == DECLARE || (before == 62 && next == 40)) { role = .Function }
+                if lang == PHP && b == 95 && c == 95 && next != 40 { role = .Constant }
+                if lang == RUBY {
+                    if prev == KEY && (has(d,a,"class") || has(d,a,"module")) { declaring = true }
+                    if before == 46 && prev != KEY { role = .Function }
+                    if declaring && b >= 65 && b <= 90 { role = .Type }
+                }
                 if lang == CPP && next == 60 && call > 0 && before == 58 { role = .Type }
                 if lang == GRAPHQL && b >= 65 && b <= 90 && next != 123 && before != 58 && before != 91 && prior == 0 { role = .Plain }
                 if lang == GRAPHQL && next == 40 && prior != DECLARE { role = .Plain }
@@ -456,24 +545,31 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
                 if lang == PYTHON && before == 40 && next == 58 { role = .Parameter }
                 if shell && b == 45 && (command || before == 33 || before == 34) { role = .Operator }
                 if shell && (before == 60 || prior == DECLARE) { role = .Variable }
-                if lang == PHP && call > 0 && (before == 36 || before == 62) { role = .Function }
+
                 if lang == PHP && before == 63 { role = .Plain }
-                if (lang == JAVA && has(d,a,"import")) || (lang == CSHARP && has(d,a,"using")) { importing = true }
-                if importing && role != .Keyword { role = if lang == JAVA { .Keyword } else { .Type } }
+                if (lang == JAVA && (has(d,a,"import") || has(d,a,"package"))) || (lang == CSHARP && (has(d,a,"using") || has(d,a,"namespace"))) { importing = true }
+                if importing && (lang == JAVA || lang == CSHARP) && role != .Keyword { role = if lang == JAVA { .Keyword } else { .Type } }
                 pending = role == .Function || (lang == SWIFT && role == .Constant)
                 command = prev == KEY
             }
         } else if b == 46 {
             if lang == RUST { role = .Operator }
-        } else if b == 58 && css && alpha(c) {
+            if lang <= TSX && member_call(d,i) { role = .Function }
+        } else if b == 58 && css && (alpha(c) || c == 58 || c == 45) {
+            if c == 58 { i += 1 }
             while i < n && (alpha(d[i]) || d[i] == 45) { i += 1 }
             role = .Selector
         } else if b == 58 {
             if lang <= TSX || lang == YAML || lang == C || css || lang == RUST || lang == JAVA || lang == PHP || lang == GO { role = .Operator }
-            if lang == RUBY { role = .Symbol }
+            if lang == RUBY && c != 58 && before != 58 && alpha(c) { role = .Symbol }
         } else if b == 61 || b == 33 || b == 43 || b == 45 || b == 42 || b == 47 || b == 60 || b == 62 || b == 38 || b == 124 || b == 37 || b == 94 || b == 63 || b == 126 {
             if lang != YAML && (s.tag == 0 || b == 61) { role = .Operator }
         }
+        if shell && (b == 45 || b == 47 || b == 46) && !command { role = .StringLit }
+        if lang == SWIFT && (b == 64 || (b == 46 && call > 0 && !signature)) { role = if b == 64 { .Operator } else { .Function } }
+        if lang == RUST && b == 33 && (c == 40 || c == 91 || c == 123) { role = .Function }
+        if (lang == RUST || lang == JAVA || lang == CPP || lang == TYPESCRIPT || lang == TSX) && (b == 60 || b == 62) && a > 0 && !blank(d[a-1]) && c != 61 && c != b && before != 61 && before != 45 { role = .Punctuation }
+        if lang == C && call > 0 && !signature && (b == 40 || b == 41 || b == 44) { role = .Function }
         if program {
             if lang == PRISMA && ((b == 91 && c == 93) || (b == 93 && before == 91)) { role = .Operator }
             if lang == ASM && (b == 43 || b == 45) { role = .Punctuation }
@@ -507,15 +603,15 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
         }
         if b == 40 && (follows_call || call > 0) { call += 1 }
         if lang == JAVA && call > 0 && (prior == LITERAL || before == 34 || before == 48 || peek(d,a+1) == 34) && (b == 40 || b == 41) { role = .Function }
-        if lang == SWIFT && call > 0 && b == 44 { role = .Function }
-        if lang == PHP && call > 0 && b == 36 { role = .Function }
+        if lang == SWIFT && call > 0 && !signature && b == 44 { role = .Function }
+        if lang == PHP && b == 36 && has(d,i,"this") { role = .Constant }
         if b == 41 && call > 0 { call -= 1 }
         if lang == PYTHON && ((b == 45 && c == 62) || (b == 62 && before == 45)) { role = .Punctuation }
         if lang == XML && b == 61 { role = .Punctuation }
         if lang == GRAPHQL && b == 61 { role = .Punctuation }
         if lang == PYTHON && b == 64 { role = .Function }
         if lang == CSHARP && b == 36 && c == 34 { role = .StringLit }
-        if lang == C && ((b == 45 && c == 62) || (b == 62 && before == 45)) { role = .Punctuation }
+        if (lang == C || lang == CPP) && ((b == 45 && c == 62) || (b == 62 && before == 45)) { role = .Punctuation }
         if shell && b == 40 && c == 40 { command = true }
         if shell && b == 43 && before != 36 { role = .StringLit }
         if shell && digit(b) && before == 61 { role = .StringLit }
