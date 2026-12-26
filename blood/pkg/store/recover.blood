@@ -6,6 +6,12 @@ priv fn number(b: [u8], at: u64) -> u64 {
     x
 }
 
+// Undo can separate a CRLF that the original edit joined. Include the
+// unchanged half in the replacement so Document.edit sees whole line breaks.
+priv fn inside_break(c: text.Content, at: u64) -> bool {
+    at > 0 && at < c.len() && std.bytes.eq(c.bytes(at - 1, at + 1), b"\r\n")
+}
+
 priv fn replay(mut doc: text.Document, body: [u8]) fails { Problem } {
     let changes: Vec<text.Change> = []
     let i: u64 = 0
@@ -20,7 +26,22 @@ priv fn replay(mut doc: text.Document, body: [u8]) fails { Problem } {
         changes.push(text.Change { from, to: from + gone, text: value })
         i += n
     }
-    let delta = doc.edit(changes, [], text.Context {}) catch { _ => fail .Corrupt }
+    let delta = doc.edit(changes, [], text.Context {}) catch {
+        text.Refused.SplitsLineBreak { .. } => {
+            for c in mut changes {
+                if inside_break(doc.text(), c.from) {
+                    c.from -= 1
+                    c.text = "\r${c.text}"
+                }
+                if inside_break(doc.text(), c.to) {
+                    c.to += 1
+                    c.text.push("\n")
+                }
+            }
+            doc.edit(changes, [], text.Context {}) catch { _ => fail .Corrupt }
+        }
+        _ => fail .Corrupt
+    }
     if delta.is_empty() { fail .Corrupt }
 }
 

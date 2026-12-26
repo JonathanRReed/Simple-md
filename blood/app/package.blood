@@ -10,6 +10,7 @@ Package {
         Dep { name: "text", source: .Path { path: "../pkg/text" } }
         Dep { name: "markdown", source: .Path { path: "../pkg/markdown" } }
         Dep { name: "store", source: .Path { path: "../pkg/store" }, allow_ffi: true }
+        Dep { name: "session", source: .Path { path: "../pkg/session" } }
         Dep { name: "page", source: .Path { path: "../pkg/page" } }
         Dep { name: "mactext", source: .Path { path: "../pkg/mactext" }, allow_ffi: true }
     ]

@@ -1,0 +1,43 @@
+namespace session
+
+/// One pair of queues per open document. A stalled save cannot block the journal.
+pub struct Workers {
+    jobs: std.sync.Channel<Write>
+    done: std.sync.Channel<Receipt>
+    first: std.sync.Channel<store.Journal>
+    records: std.sync.Channel<store.Record>
+    source: std.sync.Atomic<u64>
+    errors: std.sync.Channel<store.Problem>
+    written: std.sync.Atomic<u64>
+    durable: std.sync.Atomic<u64>
+}
+
+pub fn Workers.new() -> Workers {
+    Workers { jobs: std.sync.Channel.new(1), done: std.sync.Channel.new(1), first: std.sync.Channel.new(1), records: std.sync.Channel.new(0),
+        source: std.sync.Atomic.new(0), errors: std.sync.Channel.new(1),
+        written: std.sync.Atomic.new(0), durable: std.sync.Atomic.new(0) }
+}
+
+pub fn Workers.close(move w: Workers) needs { store.Disk } fails { store.Problem } {
+    let Workers { first, records, jobs, done, errors, .. } = move w
+    std.sync.Channel.close_drain(move jobs) { move item => item.close() }
+    std.sync.Channel.release(move done)
+    std.sync.Channel.release(move errors)
+    let failed: Option<store.Problem> = .None
+    std.sync.Channel.close_drain(move first) { move item => item.close() catch { e => failed = .Some(e) } }
+    std.sync.Channel.release(move records)
+    if failed is .Some(e) { fail e }
+}
+
+pub fn Workers.drain(w: Workers) needs { store.Disk } fails { store.Problem } {
+    let j = w.first.recv() catch { _ => fail .Sequence }
+    store.drain(move j, w.records, w.written, w.durable) catch {
+        e => { let _ = w.errors.try_send(e.clone()); fail e }
+    }
+}
+
+pub fn Workers.written(w: Workers) -> u64 { w.written.load(.Acquire) }
+pub fn Workers.durable(w: Workers) -> u64 { w.durable.load(.Acquire) }
+
+/// Read the counters on the UI thread. A queued record alone has no crash guarantee.
+pub fn Session.pending(s: Session, w: Workers) -> u64 { s.rev().saturating_sub(w.written()) }

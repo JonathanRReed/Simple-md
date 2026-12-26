@@ -6,7 +6,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}"
 small="$root/cache/alone/$(printf %s "$here" | shasum | cut -c1-12)"
 mkdir -p "$small/pkg" "$small/app"
-for p in ui text markdown code store page mactext diagram; do
+for p in ui text markdown code store session page mactext diagram; do
   /usr/bin/rsync -a --delete --exclude build --exclude bench --exclude probe --exclude pictures --exclude ui/app --exclude workspace.blood --exclude package.lock "$here/../pkg/$p/" "$small/pkg/$p/" || exit 1
 done
 /usr/bin/rsync -a --delete --exclude build --exclude 'alone*' "$here/" "$small/app/"

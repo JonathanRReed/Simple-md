@@ -58,3 +58,28 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 - Files are watched by system events and read with `store.open`, not `store.watch`, which would keep a second copy.
 - The app registers for Markdown with rank `None`, so it never becomes the default.
 - Mac code: `app/native/app.m` 496 lines, `app/native/chart.m` 90 lines, test only `app/native/measure.inc` 20 lines, `pkg/mactext/native` 687 lines.
+
+## Editor checkpoint on t3/blood-the-editor
+
+The window still reads files. Only the headless journal proof can edit. It requires `SIMPLEMD_BLOOD_EDIT_ONLY` to name a private directory ending in `/session-proof`. Keep the guard. The proof creates its own files there and never takes a document name. No Mac code changed.
+
+- `e23c40a` fixes a recovery failure. Removing x between CR and LF joins them. Undo splits them again. Replay now replaces the whole break where necessary.
+- `15d42c0` adds `pkg/session`. Give each open document its own `Workers`. Call `open` on an opening worker. Run `drain` and `save_files` concurrently. Use `Session.apply` for every edit and pass its delta and changes to `Page.edited`. Keep the session outside the Desk box.
+- `18105c5` adds `--journal-probe`, `--journal-read` and `app/proof/kills.py`. The headless app types alternating ASCII and CJK characters. It creates a file after six characters and replaces it after fifteen. Each dot on stdout acknowledges one journal write. The supervisor kills the app and starts the same binary to recover the log.
+- `6708f8f` fixes the caret after a deletion joins CR and LF. It adds the corpus, refusal and competing writer tests. Call `poll` with monotonic milliseconds at save deadlines and worker completions. Show `pending`, `log_error`, `state`, `failure` and `notice` separately. Stop input, call `flush`, join both workers and call `check_closed` before releasing the session. A failed flush needs a choice while the session is still open.
+
+### What remains
+
+Source comes next. Connect the Mac client and the page engine to the same session. Replace the reader's wholesale document reload with `outside` for stable samples. Recheck after a busy save. Add file identity and resolved path checks under the edit guard before allowing any window write. A window must never edit the initial partial read.
+
+A changed BOM currently keeps both versions as a conflict. A second save request during a write returns false. The caller must retain that request. Recovery opens an unsaved copy because the log alone cannot establish the current disk baseline. The prior log stays on disk, so repeated recovery can produce duplicates. Startup discovery, journal failure recovery, stalled volumes, conflict choices, watcher events and quit still need app integration.
+
+See EDITOR.md for all 42 IDs. Ten have partial evidence. The other 32 include folding, Vim and link checking, which are outside this task. No Source, Live Preview, command, split, accessibility, event, picture, line movement or editor frame measurements yet.
+
+### Reproduce the checks
+
+From `blood/pkg/session`, run `./alone check session`, `./alone lint session` and repeat for `store`. Run `./alone test --engine native --release -k 'session.' -k 'store.recovery replays' -k 'store.two private journals' -k 'store.refuse skipped'`. All 12 passed. The byte checks cover 41 corpus files and ten editable fixtures on copies. Five encoded fixtures refused editing. The random test runs 50,000 steps on each of four seeds. It compares plain text, tokens, selection boundaries and reader row geometry with the Even shaper. It undoes to empty and replays the journal. It does not drive the input method or modes.
+
+From `blood`, run `app/alone check app`, `app/alone lint app` and `app/alone light build app.main --release -o simplemd-blood`. The binary lives in the mirror named by `app/alone`. Use that path as BINARY. The reader drive matched all 13 lines. Both a missing guard and a non-proof folder returned 2.
+
+Run `~/.local/bin/mac-slot run --project Simple-md-Blood --gb 2 --limit 240 -- python3 app/proof/kills.py BINARY`. On 6708f8f the final run shared a 5 GB, 320 second queue job with the build, native tests and reader drive. Apple M4 Pro load was 4.66, 5.33, 4.35 before the kills. One run recovered all 13,528 acknowledged edits across 1,000 kills. This checks generated input through the app's session and store. A kill can lose pending edits. It does not simulate power failure or exercise the window.

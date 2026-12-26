@@ -22,6 +22,14 @@ pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, ui.WindowHost, mactext.Native, ChartInk, mactext.Pixels, mactext.CoreText } {
         let args = std.os.args()
         let first = if args.len() > 0 { args[0].clone() } else { "" }
+        if first == "--journal-probe" || first == "--journal-read" {
+            let dir = std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_EDIT_ONLY") ?? { return 2 }
+            if !dir.starts_with("/") || dir.contains("/../") || !dir.ends_with("/session-proof") { return 2 }
+            provide { store.Native, store.Mac, std.tasks.PoolTasks } {
+                let result: Option<u8> = try journal_probe(dir, first == "--journal-read")
+                return result ?? 1
+            }
+        }
         if first == "--headless-render" {
             let job = render_job(args) ?? {
                 std.sys.Stdio.eprintln("simplemd-blood --headless-render IN OUT [--width N] [--height N] [--theme light|dark] [--scroll N] [--zoom N]")
