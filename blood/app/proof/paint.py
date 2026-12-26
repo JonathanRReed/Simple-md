@@ -30,6 +30,7 @@ def install(root, stage, patch):
                       ("win = [[NSWindow alloc] initWithContentRect:rect styleMask:mask backing:NSBackingStoreBuffered defer:NO];",32),
                       ("s->scale = (float)win.backingScaleFactor;",33)]:
         patch(shell,line,line+f" sm_mark({step});")
+    patch(shell,"defer:NO]; sm_mark(32);",'defer:getenv("SMD_DEFER")!=NULL]; sm_mark(32);')
     patch(shell,"s->scale = (kind & UI_WINDOW_SCALE_1X)",'s->scale = getenv("SMD_1X") || (kind & UI_WINDOW_SCALE_1X)')
     patch(native,"static uint64_t start;", "extern void blood_ui_document_menus(void); static uint64_t start;")
     patch(native,"if (!stage) start = now;", 'if (!stage) start = now; if (stage==6) { fprintf(stderr,"readable %llu\\n",now); blood_ui_document_menus(); }')
@@ -128,6 +129,7 @@ def windows(root,stage,exe,out):
         path=out/(label+".log")
         env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(stage/label),SMD_REPORT=str(path),
                  SIMPLEMD_BLOOD_DRAW=backend)
+        if backend=="defer": env.update(SIMPLEMD_BLOOD_DRAW="metal",SMD_DEFER="1")
         if backend=="copy": env.update(SIMPLEMD_BLOOD_DRAW="cpu",SMD_COPY="1")
         if debug: env.update(SMD_CHECK_PAINT="1",SMD_DAMAGE="1")
         subprocess.run([root/"tools/proofs",exe,"paint_window.py"],env=env,check=True)
@@ -138,7 +140,7 @@ def windows(root,stage,exe,out):
         cold=name=="cold"
         src=root/"spikes/page/sample.md" if cold else stage/(name+".md")
         steps=("cold " if cold else "scroll ")+str(src)
-        order=["metal","cpu"] if cold else ["metal","cpu","copy"]
+        order=["metal","cpu","defer"] if cold else ["metal","cpu","copy"]
         results={backend:[] for backend in order}
         for i in range(pairs):
             for which in (order if i%2==0 else reversed(order)):
