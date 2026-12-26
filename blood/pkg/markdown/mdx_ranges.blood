@@ -104,6 +104,7 @@ pub fn Tree.mdx_ranges(tree: Tree,d: [u8]) -> MdxRanges {
         if k<MDX_TAG || k>MDX_ERROR || a<until { return }
         // A blank line ends a Markdown paragraph, but can be inside a
         // JSX attribute or comment. Bound failed lookahead across the file.
+        if k==MDX_ERROR && recovery==0 { return }
         let limit = if k==MDX_ERROR { std.num.min(d.len(),a+recovery) } else { d.len() }
         let (actual,end) = mdx_token(d[0..limit],a)
         if end<=a {
