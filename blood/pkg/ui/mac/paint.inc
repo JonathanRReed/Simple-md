@@ -112,6 +112,15 @@ static bool same_frame(Painted a,Painted b) {
         (!a.count || !memcmp(a.items,b.items,a.count*sizeof(PaintItem)));
 }
 
+// The first opaque page quad already replaces every visible byte.
+static bool fills_page(Painted frame) {
+    if (!frame.count) return false;
+    PaintItem q=frame.items[0];
+    return !q.kind && !q.edge && !q.radius && !q.tr && !q.bl && !q.br && q.a==1 &&
+        q.left<=0 && q.top<=0 && q.right>=frame.w && q.bottom>=frame.h &&
+        q.x<=0 && q.y<=0 && q.x+q.w>=frame.w && q.y+q.h>=frame.h;
+}
+
 static void repaint(uint8_t *dst,size_t stride,Painted *old,Painted next,int *start) {
     size_t size=next.h*stride;
     Damage d=changes(*old,next);
@@ -131,6 +140,10 @@ static void repaint(uint8_t *dst,size_t stride,Painted *old,Painted next,int *st
         if (area!=(size_t)next.w*next.h) origin=(*start-d.dy+next.h)%next.h;
         *start=origin;
     } else if (d.dy) memmove(dst+MAX(0,d.dy)*stride,dst+MAX(0,-d.dy)*stride,(next.h-abs(d.dy))*stride);
+    if (start && area==(size_t)next.w*next.h && fills_page(next)) {
+        sm_paint(dst,size,stride,next.w,0,next.items,next.count,masks,next_photo,area);
+        goto complete;
+    }
     // Clip the list once. Split the draw only where the rows wrap.
     unsigned n=0;
     PaintItem *work=NULL;
