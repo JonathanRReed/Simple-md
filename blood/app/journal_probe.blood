@@ -7,6 +7,7 @@ fn journal_probe(dir: str, read: bool) -> u8
     fails { store.Problem, text.Refused, std.sys.IoError } {
     store.Disk.secure(dir)?
     let logs = store.drafts("$dir/log")?
+    if read && logs.is_empty() { logs = store.drafts("$dir/.drafts")? }
     if read {
         if logs.len() != 1 { return 3 }
         let draft = store.recover(logs[0])?

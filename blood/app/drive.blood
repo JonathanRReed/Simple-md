@@ -14,6 +14,9 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
     for line in steps.lines() {
         if line.trim() == "" { continue }
         let (what, rest) = cut(line.trim(), ' ')
+        if what == "play-keys" {
+            return play_keys(id,mut papers,jobs,news,io)
+        }
         let d = std.hot.box_take<Desk>(id)
         let ok = d.play(mut at, mut papers, what, rest, jobs)
         std.hot.box_put<Desk>(id, move d)
@@ -35,10 +38,11 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
 fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Workers) needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs } {
     let quiet: u64 = 0
     let end = ui.WindowHost.now_ns() + 5_000_000_000
-    let rounds: u64 = 12
+    let short = steps_for_probe(id)
+    let rounds: u64 = if short { 2 } else { 12 }
     while quiet < rounds && ui.WindowHost.now_ns() < end {
         let wait = round(id, mut papers, jobs, news, io, 0)
-        Mac.pump(0.01)
+        Mac.pump(if short { 0.001 } else { 0.01 })
         let d = std.hot.box_take<Desk>(id)
         if d.office.testing { rounds = 2 }
         let waits = d.waits()
@@ -136,4 +140,33 @@ fn Desk.say_state(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Stdio } {
     let chosen = ""
     if d.panes[k].ready { if d.panes[k].page.chosen() is .Some(r) { if paper_of(papers, d.panes[k].id) is .Some(i) { chosen = d.panes[k].page.plain(papers[i].syntax(), papers[i].content(), r.0, r.1) } } }
     std.sys.Stdio.eprintln("windows ${d.panes.len()} file ${name_of(d.panes[k].path)} ready ${d.panes[k].ready} offset ${d.panes[k].page.offset()} chosen [${chosen}] copied [${d.office.copied}] hover [${d.panes[k].hover}] find [${d.panes[k].find.query}] matches ${d.panes[k].page.matches.len()} toast [${d.panes[k].toast}]")
+}
+
+priv fn steps_for_probe(id: u64) -> bool {
+    let desk = std.hot.box_take<Desk>(id)
+    let probe = desk.office.headless && desk.office.guard.ends_with("/session-proof")
+    std.hot.box_put<Desk>(id, move desk)
+    probe
+}
+
+priv fn play_keys(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Workers)
+    -> u8 needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs, std.sys.Stdio } {
+    if !steps_for_probe(id) || papers.len() != 1 || papers[0].content().len() != 0 { return 2 }
+    for i in 0u64..32 {
+        let desk = std.hot.box_take<Desk>(id)
+        let client = desk.panes[0].editor.client
+        std.hot.box_put<Desk>(id, move desk)
+        if client == 0 { return 3 }
+        let c = ui.MacClient.take(client)
+        let ok = c.paste(if i % 2 == 0 { "a" } else { "猫" })
+        ui.MacClient.put(client, move c)
+        if !ok { return 4 }
+        let end = ui.WindowHost.now_ns() + 2_000_000_000
+        while io.written() < i+1 {
+            let _ = round(id,mut papers,jobs,news,io,0)
+            if ui.WindowHost.now_ns() >= end { return 5 }
+        }
+        if (try std.sys.Stdio.write_out(".")) is .Err(_) { return 6 }
+    }
+    0
 }
