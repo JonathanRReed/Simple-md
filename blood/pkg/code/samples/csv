@@ -1,0 +1,41 @@
+station_id,city,date,reading,active,notes
+0,"Oslo",2025-05-01,14,true,"first report"
+0,"Oslo",2025-05-02,,false,"missing, retry later"
+0,"Oslo",2025-05-03,14,true,"manual ""check"""
+0,"Oslo",2025-05-04,14,true,
+1,"Québec",2025-05-01,-8,false,"first report"
+1,"Québec",2025-05-02,,false,"missing, retry later"
+1,"Québec",2025-05-03,-8,false,"manual ""check"""
+1,"Québec",2025-05-04,-8,false,
+2,"Kyoto",2025-05-01,23,true,"first report"
+2,"Kyoto",2025-05-02,,false,"missing, retry later"
+2,"Kyoto",2025-05-03,23,true,"manual ""check"""
+2,"Kyoto",2025-05-04,23,true,
+3,"Lima",2025-05-01,19,true,"first report"
+3,"Lima",2025-05-02,,false,"missing, retry later"
+3,"Lima",2025-05-03,19,true,"manual ""check"""
+3,"Lima",2025-05-04,19,true,
+4,"Dakar",2025-05-01,31,false,"first report"
+4,"Dakar",2025-05-02,,false,"missing, retry later"
+4,"Dakar",2025-05-03,31,false,"manual ""check"""
+4,"Dakar",2025-05-04,31,false,
+5,"Berlin",2025-05-01,12,true,"first report"
+5,"Berlin",2025-05-02,,false,"missing, retry later"
+5,"Berlin",2025-05-03,12,true,"manual ""check"""
+5,"Berlin",2025-05-04,12,true,
+6,"Perth",2025-05-01,28,true,"first report"
+6,"Perth",2025-05-02,,false,"missing, retry later"
+6,"Perth",2025-05-03,28,true,"manual ""check"""
+6,"Perth",2025-05-04,28,true,
+7,"Dublin",2025-05-01,7,true,"first report"
+7,"Dublin",2025-05-02,,false,"missing, retry later"
+7,"Dublin",2025-05-03,7,true,"manual ""check"""
+7,"Dublin",2025-05-04,7,true,
+8,"Seoul",2025-05-01,15,false,"first report"
+8,"Seoul",2025-05-02,,false,"missing, retry later"
+8,"Seoul",2025-05-03,15,false,"manual ""check"""
+8,"Seoul",2025-05-04,15,false,
+9,"Delhi",2025-05-01,32,true,"first report"
+9,"Delhi",2025-05-02,,false,"missing, retry later"
+9,"Delhi",2025-05-03,32,true,"manual ""check"""
+9,"Delhi",2025-05-04,32,true,

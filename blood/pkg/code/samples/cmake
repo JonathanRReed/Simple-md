@@ -1,0 +1,57 @@
+cmake_minimum_required(VERSION 3.20)
+project(Weather VERSION 1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+option(BUILD_TESTING "Run station checks" ON)
+add_library(weather STATIC
+  src/report.cpp
+  src/data.cpp
+)
+target_include_directories(weather PUBLIC include)
+add_executable(report src/main.cpp)
+target_link_libraries(report PRIVATE weather)
+
+if(BUILD_TESTING)
+  enable_testing()
+  add_test(
+    NAME site-0
+    COMMAND report "Oslo" 14
+  )
+  add_test(
+    NAME site-1
+    COMMAND report "Québec" -8
+  )
+  add_test(
+    NAME site-2
+    COMMAND report "Kyoto" 23
+  )
+  add_test(
+    NAME site-3
+    COMMAND report "Lima" 19
+  )
+  add_test(
+    NAME site-4
+    COMMAND report "Dakar" 31
+  )
+  add_test(
+    NAME site-5
+    COMMAND report "Berlin" 12
+  )
+  add_test(
+    NAME site-6
+    COMMAND report "Perth" 28
+  )
+  add_test(
+    NAME site-7
+    COMMAND report "Dublin" 7
+  )
+  add_test(
+    NAME site-8
+    COMMAND report "Seoul" 15
+  )
+  add_test(
+    NAME site-9
+    COMMAND report "Delhi" 32
+  )
+endif()
+install(TARGETS report DESTINATION bin)

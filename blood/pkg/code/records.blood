@@ -1,0 +1,90 @@
+namespace code
+
+priv fn record_line(r: Rules, lang: u8, mut s: State, d: [u8], base: u64, mut out: Vec<Token>) {
+    let a = skip(d,0)
+    let n = d.len()
+    let b = peek(d,a)
+    if lang == DIFF {
+        let role = if b == 43 { Role.Inserted } else if b == 45 { Role.Deleted } else if b == 64 { Role.Heading } else { Role.Plain }
+        put(mut out,base,0,n,role)
+    } else if lang == CSV {
+        let i: u64 = 0
+        let start: u64 = 0
+        while i < n {
+            let ch = d[i]
+            i += 1
+            if ch == 34 { s.quote ^= 1 }
+            if (s.quote == 0 && ch == 44) || i == n {
+                let role = match s.tag {
+                    1 => Role.Keyword, 2 => Role.Type, 3 => Role.Comment, 4 => Role.StringLit,
+                    _ => Role.Plain,
+                }
+                put(mut out,base,start,i,role)
+                start = i
+                s.tag = (s.tag+1)%6
+            }
+        }
+        if s.quote == 0 { s.tag = 0 }
+    } else if lang == GIT_COMMIT || lang == GIT_REBASE {
+        if b == 35 {
+            let i = skip(d,a+1)
+            if has(d,i,"new file:") || has(d,i,"deleted:") || has(d,i,"modified:") {
+                put(mut out,base,0,i,.Comment)
+                put(mut out,base,i,n,if d[i] == 110 { .Inserted } else if d[i] == 100 { .Deleted } else { .Parameter })
+            } else { put(mut out,base,0,n,.Comment) }
+        } else if lang == GIT_REBASE {
+            let i = a
+            while i < n && alpha(d[i]) { i += 1 }
+            put(mut out,base,0,i,.Function)
+            put(mut out,base,i,n,.Plain)
+        } else { put(mut out,base,0,n,.Plain) }
+    } else if lang == SHELLSESSION && b != 36 && b != 35 { put(mut out,base,0,n,.Plain) }
+    else if lang == INI && b == 91 { put(mut out,base,0,n,.Heading) }
+    else if lang == BAT && has(d,a,"rem ") {
+        put(mut out,base,0,a+3,.Keyword)
+        put(mut out,base,a+3,n,.Comment)
+    } else if lang == LOG && digit(b) && peek(d,a+4) == 45 {
+        let i = a
+        while i < n && !blank(d[i]) { i += 1 }
+        put(mut out,base,0,i,.Comment)
+        tokens(r,lang,mut s,d[i..n],base+i,mut out)
+    } else { tokens(r,lang,mut s,d,base,mut out) }
+}
+
+priv fn config_role(lang: u8, kind: u8, before: u8, next: u8, first: bool) -> Role {
+    if kind == KEY { return .Keyword }
+    if kind == LITERAL { return .Constant }
+    if kind == CALL { return .Function }
+    if kind == TEXT { return .StringLit }
+    if kind == PARAM { return .Parameter }
+    if lang == INI && next == 61 { return .Key }
+    if lang == NIX && next == 61 { return .Attribute }
+    if lang == NGINX && first { return .Directive }
+    if lang == FISH && (first || before == 40) { return .Function }
+    if lang == CMAKE && next == 40 { return .Keyword }
+    if lang == MAKE && next == 58 { return .Function }
+    if lang == MAKE && before == 40 { return .StringLit }
+    if lang == BAT && before == 58 { return .Keyword }
+    if lang == POWERSHELL && next == 45 { return .Function }
+    .Plain
+}
+
+priv fn configs(mut r: Rules) {
+    for lang in [TOML, NIX, HCL, POWERSHELL, LOG] { add(mut r,lang,LITERAL,"true false") }
+    add(mut r, SHELLSESSION, KEY, "export cd source alias")
+    add(mut r, POWERSHELL, KEY, "if else elseif switch param function begin process end for foreach in while try catch finally return throw class using PSCustomObject int bool string")
+    add(mut r, BAT, KEY, "echo off on set setlocal endlocal EnableDelayedExpansion if else exist not for in do del rem call goto shift exit pause errorlevel defined equ neq lss leq gtr geq")
+    add(mut r, FISH, KEY, "if else end function begin switch case for in while return break continue and or not")
+    add(mut r, FISH, CALL, "set test math echo printf string read source")
+    add(mut r, DOCKER, KEY, "from as copy add run cmd entrypoint volume arg env shell expose healthcheck maintainer label onbuild stopsignal user workdir")
+    add(mut r, HCL, CALL, "variable output module provider resource data locals terraform")
+    add(mut r, HCL, KEY, "for in if string number bool object list map set")
+    add(mut r, NIX, KEY, "let in rec inherit with assert if then else or")
+    add(mut r, NIX, LITERAL, "null builtins")
+    add(mut r, CMAKE, KEY, "name command working_directory configurations")
+    add(mut r, MAKE, CALL, "wildcard patsubst foreach shell filter addprefix subst")
+    add(mut r, MAKE, KEY, "ifeq ifneq endif else include export define endef")
+    add(mut r, LOG, TEXT, "INFO ERROR")
+    add(mut r, LOG, PARAM, "DEBUG TRACE")
+    add(mut r, LOG, KEY, "WARN WARNING FATAL")
+}

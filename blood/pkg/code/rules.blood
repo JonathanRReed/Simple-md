@@ -85,6 +85,8 @@ pub fn Rules.language(r: Rules, name: [u8]) -> u8 {
     find(r, PLAIN, name[ext..name.len()])
 }
 
+priv const TEXT: u8 = 7
+priv const PARAM: u8 = 8
 priv const KEY: u8 = 1
 priv const LITERAL: u8 = 2
 priv const KIND: u8 = 3
@@ -143,5 +145,6 @@ pub fn rules() -> Rules {
     add(mut r, GRAPHQL, KEY, "schema type scalar interface union enum input directive extend fragment on implements")
     add(mut r, GRAPHQL, LITERAL, "true false null")
     add(mut r, HTTP, KEY, "GET POST PUT PATCH DELETE HEAD OPTIONS HTTP")
+    configs(mut r)
     r
 }

@@ -1,0 +1,45 @@
+#!/usr/bin/env fish
+set -g total 0
+set -g count 0
+
+function record -a city temp live
+    if test "$live" = true
+        set -g total (math $total + $temp)
+        set -g count (math $count + 1)
+        echo "$city: $temp"
+    end
+end
+
+# Station 0
+record "Oslo" 14 true
+
+# Station 1
+record "Québec" -8 false
+
+# Station 2
+record "Kyoto" 23 true
+
+# Station 3
+record "Lima" 19 true
+
+# Station 4
+record "Dakar" 31 false
+
+# Station 5
+record "Berlin" 12 true
+
+# Station 6
+record "Perth" 28 true
+
+# Station 7
+record "Dublin" 7 true
+
+# Station 8
+record "Seoul" 15 false
+
+# Station 9
+record "Delhi" 32 true
+
+if test $count -gt 0
+    echo "Mean:" (math $total / $count)
+end

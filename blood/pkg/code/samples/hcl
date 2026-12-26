@@ -1,0 +1,63 @@
+variable "region" {
+  type = string
+  default = "west"
+}
+
+locals {
+  stations = {
+    "site-0" = {
+      city = "Oslo"
+      reading = 14
+      active = true
+    }
+    "site-1" = {
+      city = "Québec"
+      reading = -8
+      active = false
+    }
+    "site-2" = {
+      city = "Kyoto"
+      reading = 23
+      active = true
+    }
+    "site-3" = {
+      city = "Lima"
+      reading = 19
+      active = true
+    }
+    "site-4" = {
+      city = "Dakar"
+      reading = 31
+      active = false
+    }
+    "site-5" = {
+      city = "Berlin"
+      reading = 12
+      active = true
+    }
+    "site-6" = {
+      city = "Perth"
+      reading = 28
+      active = true
+    }
+    "site-7" = {
+      city = "Dublin"
+      reading = 7
+      active = true
+    }
+    "site-8" = {
+      city = "Seoul"
+      reading = 15
+      active = false
+    }
+    "site-9" = {
+      city = "Delhi"
+      reading = 32
+      active = true
+    }
+  }
+}
+
+output "live" {
+  value = [for s in local.stations : s.city if s.active]
+}

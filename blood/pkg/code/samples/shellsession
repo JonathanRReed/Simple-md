@@ -1,0 +1,58 @@
+$ mkdir -p build
+$ export REPORT=build/summary.txt
+$ ./weather --version
+weather 1.0
+$ ./weather list --format=names
+Oslo
+Québec
+Kyoto
+Lima
+Dakar
+Berlin
+Perth
+Dublin
+Seoul
+Delhi
+$ ./weather read --id 0
+city: Oslo
+temperature: 14 °C
+online: true
+$ ./weather read --id 1
+city: Québec
+temperature: -8 °C
+online: false
+$ ./weather read --id 2
+city: Kyoto
+temperature: 23 °C
+online: true
+$ ./weather read --id 3
+city: Lima
+temperature: 19 °C
+online: true
+$ ./weather read --id 4
+city: Dakar
+temperature: 31 °C
+online: false
+$ ./weather read --id 5
+city: Berlin
+temperature: 12 °C
+online: true
+$ ./weather read --id 6
+city: Perth
+temperature: 28 °C
+online: true
+$ ./weather read --id 7
+city: Dublin
+temperature: 7 °C
+online: true
+$ ./weather read --id 8
+city: Seoul
+temperature: 15 °C
+online: false
+$ ./weather read --id 9
+city: Delhi
+temperature: 32 °C
+online: true
+$ ./weather report > "$REPORT"
+$ wc -l "$REPORT"
+7 build/summary.txt

@@ -1,0 +1,69 @@
+worker_processes auto;
+events {
+    worker_connections 256;
+}
+http {
+    upstream archive {
+        server 127.0.0.1:8100;
+        server 127.0.0.1:8101 backup;
+    }
+    server {
+        listen 8080;
+        server_name weather.example.org;
+        root /srv/www;
+        location / {
+            try_files $uri /index.html;
+        }
+        # Oslo
+        location /site-0/ {
+            proxy_pass http://archive/stations/0/;
+            proxy_set_header Host $host;
+        }
+        # Québec
+        location /site-1/ {
+            proxy_pass http://archive/stations/1/;
+            proxy_set_header Host $host;
+        }
+        # Kyoto
+        location /site-2/ {
+            proxy_pass http://archive/stations/2/;
+            proxy_set_header Host $host;
+        }
+        # Lima
+        location /site-3/ {
+            proxy_pass http://archive/stations/3/;
+            proxy_set_header Host $host;
+        }
+        # Dakar
+        location /site-4/ {
+            proxy_pass http://archive/stations/4/;
+            proxy_set_header Host $host;
+        }
+        # Berlin
+        location /site-5/ {
+            proxy_pass http://archive/stations/5/;
+            proxy_set_header Host $host;
+        }
+        # Perth
+        location /site-6/ {
+            proxy_pass http://archive/stations/6/;
+            proxy_set_header Host $host;
+        }
+        # Dublin
+        location /site-7/ {
+            proxy_pass http://archive/stations/7/;
+            proxy_set_header Host $host;
+        }
+        # Seoul
+        location /site-8/ {
+            proxy_pass http://archive/stations/8/;
+            proxy_set_header Host $host;
+        }
+        # Delhi
+        location /site-9/ {
+            proxy_pass http://archive/stations/9/;
+            proxy_set_header Host $host;
+        }
+        error_page 404 /missing.html;
+    }
+}

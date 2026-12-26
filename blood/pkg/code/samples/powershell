@@ -1,0 +1,60 @@
+# Load station readings.
+param([int]$Threshold = 18)
+$Stations = @(
+    [PSCustomObject]@{
+        City = "Oslo"
+        Celsius = 14
+        Online = $true
+    }
+    [PSCustomObject]@{
+        City = "Québec"
+        Celsius = -8
+        Online = $false
+    }
+    [PSCustomObject]@{
+        City = "Kyoto"
+        Celsius = 23
+        Online = $true
+    }
+    [PSCustomObject]@{
+        City = "Lima"
+        Celsius = 19
+        Online = $true
+    }
+    [PSCustomObject]@{
+        City = "Dakar"
+        Celsius = 31
+        Online = $false
+    }
+    [PSCustomObject]@{
+        City = "Berlin"
+        Celsius = 12
+        Online = $true
+    }
+    [PSCustomObject]@{
+        City = "Perth"
+        Celsius = 28
+        Online = $true
+    }
+    [PSCustomObject]@{
+        City = "Dublin"
+        Celsius = 7
+        Online = $true
+    }
+    [PSCustomObject]@{
+        City = "Seoul"
+        Celsius = 15
+        Online = $false
+    }
+    [PSCustomObject]@{
+        City = "Delhi"
+        Celsius = 32
+        Online = $true
+    }
+)
+$Live = $Stations | Where-Object { $_.Online }
+foreach ($Site in $Live) {
+    if ($Site.Celsius -gt $Threshold) {
+        Write-Host "$($Site.City): $($Site.Celsius)"
+    }
+}
