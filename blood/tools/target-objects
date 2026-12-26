@@ -1,0 +1,23 @@
+#!/bin/sh
+# Run from blood through mac-slot. Use the app's real reachable dependency graph.
+set -eu
+: "${MAC_SLOT_HELD:?run through mac-slot}"
+root=$PWD
+cache=${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}/cache/alone
+uptime
+app/alone check app
+cd "$cache/$(printf %s "$root/app" | shasum | cut -c1-12)"
+trap 'rm -rf cross' EXIT
+for target in aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+    rm -rf cross
+    echo "$target"
+    "$root/bloodw" build app.main --target "$target" --emit ir -o cross
+    export target
+    printf '%s\n' cross/*.ll | xargs -P2 -n1 sh -ec '
+        grep -q "^target triple = \"$target\"" "$0"
+        clang -target "$target" -c "$0" -o "$0.o"'
+    file cross/0004-entry.ll.o
+    grep -h '^define .*@blood\$' cross/*.ll | cut -d'$' -f2 | cut -d_ -f1 |
+        grep -E '^(app|ui|diagram|page|code|text|markdown|store|session|mactext|paint)$' | sort | uniq -c
+    uptime
+done
