@@ -17,8 +17,8 @@ A matching frame needs no new buffer, draw or presentation.
 Each window layer owns up to three IOSurfaces. A buffer can wrap at
 any row. Two layers display the parts of the same buffer above and below
 that row. The alternate measurement moves rows in memory. Offscreen
-exports always keep the rows contiguous. A hidden tab gives up its
-buffers when the shell retires the layer. A new scale or a reused
+exports always keep the rows contiguous. A hidden tab gives up its buffers.
+The next tab can borrow a recent image for one second. A new scale or a reused
 atlas invalidates the old commands. Releasing an image frees its slot
 and compacts the image bytes. The glyph shelves, overflow area and symbol
 cache have fixed limits. Blood paints fewer than 1.5 million changed
@@ -30,6 +30,199 @@ IOReport. Its GPU Energy channel counts the whole Mac. The parent
 also samples WindowServer CPU time with ps because proc_pid_rusage on
 WindowServer returned EPERM. Neither reading identifies this app's share.
 The process energy counter and Metal command buffer times stay separate.
+
+## Third round
+
+Metal is still the default. The document app chooses in
+`ui_cpu_documents`. The explicit choices are `SIMPLEMD_BLOOD_DRAW=cpu` and
+`SIMPLEMD_BLOOD_DRAW=metal`. The Mac files now have 419 lines in paint.inc,
+67 in paint_cache.inc, 7,321 in metal_mac.m, 6,802 in shell_mac.m,
+160 in ui_abi.h and 763 in app/native/app.m. The timing helper has 33.
+
+### Launch and the AppKit floor
+
+On the M4 Pro I used 40 runs per column, reversing the order on each
+pass. One-minute load ranged from 4.98 to 6.44. The parent sampled
+mach_absolute_time before spawn. The reader opened spikes/page/sample.md.
+The floor used a 900 by 820 point borderless window, a filled CATextLayer
+and one sentence. It used the same inactive policy as the reader. The CPU
+clock ends at submission and transaction flush. Metal includes its command
+buffer fence. No test waits for the physical display. Each cell is a separate
+median in milliseconds.
+
+| Stage | Floor | CPU | Metal | CPU only |
+| --- | ---: | ---: | ---: | ---: |
+| Spawn through readable | 118.42 | 174.17 | 179.79 | 182.15 |
+| Spawn through entry | 5.46 | 6.84 | 6.86 | 6.79 |
+| Entry through AppKit call | included below | 9.30 | 7.90 | 9.46 |
+| Shared application | 73.97 | 67.86 | 67.66 | 64.56 |
+| Policy and launch | 1.26 | 1.64 | 1.58 | 1.59 |
+| Create window | 25.68 | 40.27 | 35.55 | 39.07 |
+| Configure views | included in final draw | 1.20 | 1.39 | 1.20 |
+| Attach through layout start | | 6.67 | 12.12 | 14.46 |
+| Visible layout | | 4.45 | 4.44 | 4.41 |
+| Submit | 5.54 | 31.71 | 17.09 | 30.21 |
+| Return through readable | | 0.15 | 17.62 | 0.15 |
+
+CPU submission took 11.94 ms to prepare commands, 0.12 to acquire
+the surface, 1.19 to draw, 0.04 to update the layers and 18.23 to flush
+and return. The reader already starts the watch and read before AppKit.
+The shaper owns main-thread state. I left it there. No glyphs go to disk.
+
+In a separate series at load 6.57 to 8.16, preparing a default-size
+2x surface and ASCII Charter masks in parallel
+won 23 of 40 pairs with a median paired saving of 8.07 ms. In the previous
+40 pairs at load 9.46 to 14.29 it also won 23, saving 4.95 ms per pair.
+Preparing the surface cut the raster stage by 0.61 ms. This reserves a surface
+before the actual screen scale is known. Neither series established a
+consistent end-to-end gain. Loading PDFKit at print time won 20 of 40
+and cost 0.73 ms per pair. Deferred window backing won 19 of 40 in the
+earlier series and cost 0.79 ms. These trials stay in the measuring copy.
+
+The CPU path made zero device or shader requests. The Metal control
+requested both. The release reader has no direct Metal.framework link.
+dyld still reported Metal.framework in the floor and both CPU builds.
+The CPU-only experiment removed device creation and the GPU draw loop
+and let the release compiler discard unused code. Its binary contained no
+device entry points or embedded shader names. The instrumented CPU-only
+build won 15 of 40 starts and cost 7.45 ms per pair. The earlier
+six-way run put CPU only at 177.33 ms against 170.06 ms with both
+backends compiled in. The paired median in that run was within 0.03 ms.
+The uninstrumented executable shrank by 231,961 bytes, from 3,968,027
+to 3,736,066, excluding Info.plist. I kept both backends.
+
+A pilot with a newline appended to the path timed out before it could
+show words. The driver now writes just the path. One later launch hit
+the activation guard. tools/proofs retried it.
+
+### Ten native tabs
+
+The old inactive driver set a test pointer and sent a window to the
+back. AppKit selected the intended tab only 27 times in 270 attempts on
+each renderer. This invalidates that driver as a native switching test.
+The new probe selects the tab through NSWindowTabGroup, then checks
+selectedWindow after every switch. Both renderers passed 270 of 270.
+The app still uses its normal foreground behavior outside the driver.
+
+The ten generated files each start with a distinct heading followed
+by spikes/page/sample.md. The route visits all 90 directed pairs three
+times. Times include selection, serving the desk and submission or the
+Metal fence. Rest is the task footprint 2.2 seconds after opening the
+last tab. Peak is the largest sample taken every ten switches or at rest.
+
+| Driver | Draw | Load | Median ms | p95 ms | Selection alone p95 ms | Rest MiB | Peak MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Native | CPU | 6.14 | 15.30 | 18.68 | 8.10 | 167.94 | 168.59 |
+| Native | Metal | 5.98 | 14.90 | 18.07 | 6.91 | 178.27 | 312.83 |
+| Old control | CPU | 5.60 | 1.58 | 6.10 | 4.70 | 64.33 | 87.20 |
+| Old control | Metal | 5.28 | 2.88 | 8.43 | 4.89 | 74.44 | 231.50 |
+
+The native runs missed 4 ms and 80 MiB. In a separate trial I disabled
+window animations and implicit changes in the selection group. CPU p95
+was still 18.94 ms with 171.27 MiB at rest at load 5.30. I dropped that
+change. Selecting the window alone exceeded the entire time budget. On CPU the footprint grew by roughly
+13 MiB per additional native window after the third. These measurements
+do not identify which AppKit or renderer allocations account for it.
+
+### Window and recovery checks
+
+On suspension, the CPU path detaches both strips and keeps at most two
+surfaces up to 12 MiB each for one second. Reuse requires the same size,
+atlas generation and commands, or a writable buffer and a new damage
+comparison. A full opaque draw can use the original list without a
+separate clear. A failed surface allocation leaves the previous picture
+attached. The shell schedules a retry for that window after 50 ms.
+
+At load 5.16, 7.62, 9.70 the inactive CPU driver passed 13 scenarios.
+It delivered a Finder-style URL to the delegate before finishLaunching,
+opened two independent windows, covered the reader with another window,
+minimized it and hid the app. While suspended, three changes triggered
+no submissions. The first round back submitted the changed page. It
+posted screen sleep and wake notifications within the process. It also
+checked composition through NSTextInputClient, caret blink, spelling,
+drag autoscroll and find matches after scrolling.
+
+Scale changes used the view callback with injected 1x and 2x values.
+Changing the app appearance exercised the system appearance observer.
+The full-screen test called the delegate and resized the window. It
+did not change Spaces, global settings or physical displays.
+
+Three 120 Hz sweeps on a generated 60-paragraph file at load 4.98 to
+5.15 had p95 times of 7.97, 11.75 and 9.19 ms. They missed 1, 9 and 8
+deadlines out of 120. All 360 sizes submitted words and matched the
+requested backing dimensions. A separate sweep compared the painted
+rows with full redraws. These checks cover layer geometry and pixels
+through submission. They cannot verify presentation on the display.
+The worst 29.17 ms request spent 26.05 ms after the window resize call,
+and the next request already started 20.85 ms late.
+
+The first fault test quit before requesting a save. The draft journal
+held the edit. With an explicit save, separate failures of the command
+list, glyph storage, history, scratch space, comparison buffer and
+offscreen pixels kept the expected CRLF file. The first window fault test exposed a missed
+retry for tabs created hidden. The new test denies all new surfaces
+during resize, restores allocation, waits for submission and checks
+the saved bytes. These are injected allocation failures. They cannot
+rule out process termination under system-wide memory pressure.
+
+On CPU, seeds 16127, 16741, 17209 and 17881 each verified 50,000 mixed
+steps at load 11.64, 11.48, 11.43. The kill test at load 14.47, 12.22,
+11.70 used offset 27449 and recovered an allowed version after all 1,000
+interruptions across 18,686 acknowledgements. These runs cover the
+headless editor and recovery code. The subsequent full-window clear
+optimization has no effect on headless rendering.
+
+The 20-minute CPU soak started at load 12.96, 10.93, 11.29. It ran
+24,000 ticks at 20 Hz, alternating two illustrated readers, scrolling,
+changing themes and editing and undoing in a third pane. These are
+headless panes, so this run cannot measure native tab overhead.
+Every hundredth repaint matched a fresh draw, 286 comparisons in all.
+From minute one, 115 ten-second footprint samples ranged from 36.78 to
+37.44 MiB, a spread of 0.66 MiB. I stopped an earlier run when releasing
+and recreating the reference buffer introduced an 11.31 MiB swing. The
+completed run kept one reference buffer throughout.
+
+### Verification in the third round
+
+At load 5.45, 7.41, 9.54 all 26 default tools/proofs checks and the
+separate open_policy.py and commands.py checks passed on both
+renderers. All six allocation fault cases then passed on CPU.
+
+The 80 headless picture pairs at starting load 6.06, 8.73, 10.11
+differed by at most one level per channel. All 20,000 randomized frames
+matched the full redraw. The three paint tests passed. The app, ui and
+paint passed check. The app and paint passed lint with zero findings.
+The three changed Objective-C translation units passed Clang with
+-Wall -Wextra -Werror. The timings above precede a debug-only change
+that skips a comparison if the reference allocation fails.
+
+### Reproduce the third round
+
+Run from blood. The queue wrapper from the second round works here too.
+For APP use the absolute release executable from app/alone. Build
+build/read_pdf with the command in Verification before running the
+default proofs. All windows run inactive through tools/proofs.
+
+```sh
+out="$PWD/build/measure"
+READER_PAINT=prepare READER_PRINT_TRIAL=1 run_paint_check 4 130 python3 -B app/proof/measure.py
+READER_PAINT=only run_paint_check 4 130 python3 -B app/proof/measure.py
+STARTS="floor probe only metal" run_paint_check 4 210 tools/proofs "$out" starts.py
+STARTS="floor probe warm lazy only metal" run_paint_check 4 270 tools/proofs "$out" starts.py
+run_paint_check 4 60 tools/proofs "$out" tab_pairs.py
+SMD_TAB_CONTROL=1 run_paint_check 4 60 tools/proofs "$out" tab_pairs.py
+run_paint_check 4 90 python3 -B app/proof/editor_measure.py life
+run_paint_check 4 90 tools/proofs "$PWD/build/life" life.py
+run_paint_check 4 90 python3 -B app/proof/editor_measure.py faults
+run_paint_check 3 1290 python3 -B app/proof/soak.py 1200
+READER_PAINT=pictures run_paint_check 4 210 python3 -B app/proof/measure.py
+SIMPLEMD_BLOOD_DRAW=cpu run_paint_check 5 295 python3 -B app/proof/editor_measure.py mixed 50000 16127 16741 17209 17881
+SIMPLEMD_BLOOD_DRAW=cpu run_paint_check 5 345 python3 -B app/proof/editor_measure.py kills 1000 27449
+for mode in cpu metal; do
+    SIMPLEMD_BLOOD_DRAW=$mode run_paint_check 4 200 tools/proofs "$APP"
+    SIMPLEMD_BLOOD_DRAW=$mode run_paint_check 4 120 tools/proofs "$APP" open_policy.py commands.py
+done
+```
 
 ## Second round checks
 
@@ -98,7 +291,8 @@ forced the busy case on frame 20. All 124 draws, including 120 scrolls,
 matched full CPU draws. One earlier launch stopped with active 1.
 The guard waited and retried.
 
-Each renderer switched 200 times across ten tabs. Median and p95
+The inactive driver requested 200 switches across ten tabs.
+The [native selection check](#ten-native-tabs) supersedes these figures. Median and p95
 were 2.51 and 8.61 ms on CPU, 2.08 and 7.36 ms on Metal. The inactive
 proofs exercised editing, tab changes and scripted resize. Physical
 input methods, two displays at different scales, sleep and wake,
