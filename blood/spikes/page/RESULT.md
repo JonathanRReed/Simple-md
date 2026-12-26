@@ -92,9 +92,9 @@ The old worker's 73 Shiki loaders in `app/src/main/markdown.ts` cover the follow
 
 Blood's `syntax.lang_from_name` selects 12 specialized lexers. They cover Blood, Rust, Swift, Kotlin, JavaScript and TypeScript together including JSX and TSX, Python, shell including Bash and fish, JSON including JSONC and JSON5, C including C++ and Objective-C, SQL, YAML and TOML together, and diff. There is an opt-in generic lexer and a plain fallback. Aliases share a lexer and can lose language-specific token distinctions.
 
-These 54 old grammar names have no corresponding specialized lexer family in Blood. The reader must also map aliases such as shellscript to shell.
+These 53 old grammar names have no corresponding specialized lexer family in Blood. The reader must also map aliases such as shellscript to shell.
 
-html, css, scss, less, xml, vue, svelte, astro, graphql, http, shellsession, powershell, bat, fish, ini, dotenv, docker, hcl, nix, nginx, cmake, make, go, csharp, java, ruby, php, zig, lua, elixir, erlang, haskell, ocaml, scala, clojure, dart, r, julia, solidity, asm, wasm, groovy, perl, prisma, proto, regexp, csv, markdown, mdx, latex, typst, git-commit, git-rebase, log.
+html, css, scss, less, xml, vue, svelte, astro, graphql, http, shellsession, powershell, bat, ini, dotenv, docker, hcl, nix, nginx, cmake, make, go, csharp, java, ruby, php, zig, lua, elixir, erlang, haskell, ocaml, scala, clojure, dart, r, julia, solidity, asm, wasm, groovy, perl, prisma, proto, regexp, csv, markdown, mdx, latex, typst, git-commit, git-rebase, log.
 
 ## Interaction and scope
 
