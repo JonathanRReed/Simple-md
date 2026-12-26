@@ -22,20 +22,21 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Typing, 5 MB file, p95 to drawn frame | 100 keys at start, middle, end | under 2 ms | 2.0 ms offscreen (prototype) |
 | Typing, 50 MB file, p95 | same | under 2 ms | not tried |
 | Typing after 100,000 scattered edits | same | under 2 ms | not tried |
-| Scroll, 5 MB file, p95 frame | Read and Source | under 4 ms | Source 1.7 ms offscreen (prototype) |
+| Scroll, 5 MB file, p95 frame | Read and Source | under 4 ms | Source 1.7 ms, Read 2.5 ms, both offscreen (prototypes) |
+| Markdown, full parse of 5 MB | 5 processes | under 5 ms | 16.4 ms on one core (`md`) |
 | Cold start to readable text | 20 starts | under 120 ms (old gate 800) | not built |
 | Warm open to readable text | 20 opens | under 16 ms (old gate 150) | not built |
 | First screen of a 20 MB file | 20 opens | under 16 ms, app running (old gate 200) | not built |
 | Switch to an open tab, 100,000 characters | 20 switches | under 8 ms (old gate 50) | not built |
 | Find in 5 MB, first match shown | literal and pattern | under 1 ms and under 10 ms | not built |
 | **Light** | | | |
-| Memory, one file and ten files | whole process tree | under 60 MB and under 100 MB | 45 MB, 5 MB file (prototype) |
+| Memory, one file and ten files | macOS memory footprint, whole process tree | under 60 MB and under 100 MB | **far off:** page prototype 285 MB with 5 MB open, 251 MB with a tiny file. The 45 to 68 MB we quoted was resident memory, which leaves out graphics memory |
 | Idle processor use | 60 s, window open | 0 wake-ups we cause | not measured |
-| App size, installed | all files | under 30 MB | not measured |
+| App size, installed | all files | under 30 MB | 3.4 MB page prototype, without fonts or Quick Look |
 | **Correct** | | | |
 | CommonMark spec examples | official file | all | not measured |
-| GitHub dialect examples and real READMEs | official file, old corpus | all, or named with a reason | being measured |
-| Math, diagram types, code languages | old app's list, then rivals' | at least the longest list | gaps known: diagrams, raw HTML |
+| GitHub dialect examples and real READMEs | official file, old corpus | all, or named with a reason | plain `md`: 15 of 42 like the old app, 0 of 41 like GitHub (heading IDs, raw HTML and GitHub extras missing) |
+| Math, diagram types, code languages | old app's list, then rivals' | at least the longest list | diagrams 4 of the old app's 33, code languages 20 of 73, common math drawn |
 | Hostile documents | fuzzing, old security cases | no crash, no script, no blocked load | not built |
 | **For everyone** | | | |
 | VoiceOver: read, move, edit, hear changes | checklist, by hand | every step | not built |

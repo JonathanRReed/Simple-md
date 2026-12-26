@@ -16,7 +16,7 @@ So the target for each metric is its floor: what the machine itself needs, with 
 | Find a word in 5 MB | not published | 2.6 ms with the system's search | under 1 ms, on several cores | unknown until measured |
 | Typing lost after a crash | seconds, in apps that autosave on a timer | journal write 0.08 ms | nothing after a crash; at most 10 ms of typing after a power cut | a different class |
 | Save 5 MB, safe on disk | not published | 7.4 ms with a full flush | under 10 ms, never on the typing thread | at the floor |
-| Memory, 5 MB file | not published | 45 MB in our prototype | under 60 MB | unknown until measured |
+| Memory, 5 MB file | not published | not known yet: measure an empty Blood window first | under 60 MB | our page prototype takes 285 MB, so this is work, not a gift |
 | Frames dropped while scrolling | 0 (iA, Sublime, BBEdit) | 0 | 0, also with tables, math and pictures on screen | a tie at best. Rivals did it with plain source |
 
 A tie at a perfect score is the end of the road for that metric. Then the effort moves to the next one.
@@ -56,9 +56,10 @@ Jonathan, 2026-12-26: "if bloods isn't good enough build a better one using bloo
 | `ui` editor | failed: 50 ms per key at 5 MB, one style per field | ours |
 | `ui` text input | failed: ignores explicit replacements, cuts long input | ours, as a bridge or inside our window layer |
 | `ui` window and drawing | good so far; right click, waiting frames and redraw during menus open | decide after the menu test |
-| `md` | being measured | ours if it is slow or not exact |
-| `mermaid` | fewer diagram types than the old app | extend it or write ours, after the page test |
-| `math.tex`, `syntax` | close to the old app in the pictures | measure coverage, then decide per gap |
+| `md` | fast: 5 MB in 16.4 ms on one core, level with the best parsers' claims. No raw HTML tree, heading IDs or GitHub extras; no parsing of only the changed part | run the official CommonMark and GitHub examples, then extend it or write ours |
+| `mermaid` | 4 of the old app's 33 types | ours for the missing 29, the common ones first |
+| `math.tex` | readable, but it draws with stand-in measurements and a text font | our own drawing with the font's real glyphs and metrics |
+| `syntax` | 20 of the old app's 73 languages | ours for the missing 53, by need |
 
 ## Experiments, in order, each small and with a number that can fail
 

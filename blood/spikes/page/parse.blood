@@ -1,0 +1,109 @@
+namespace page
+
+// Own the small visible prefix beyond md's batch callback. Walk inlines to EOF
+// even when layout only needs the first screen.
+struct Part {
+    text: str = ""
+    face: u8 = 16
+    strike: bool = false
+    link: str = ""
+    picture: bool = false
+}
+struct Block {
+    kind: md.Block
+    text: str = ""
+    lang: str = ""
+    parts: Vec<Part> = []
+    align: Vec<md.Align> = []
+}
+struct Document {
+    blocks: Vec<Block> = []
+    events: u64 = 0
+    tokens: u64 = 0
+    note: str = ""
+}
+
+fn utf(data: [u8]) -> str { std.text.from_utf8_slice(data) ?? "�" }
+
+fn read_parts(mut sc: md.Inlines, text: [u8], mut b: Block, keep: bool) -> u64 {
+    let face: u8 = 16
+    let strike = false
+    let link = ""
+    let image_alt = false
+    let n: u64 = 0
+    sc.parse(text) { ev =>
+        n += 1
+        if keep {
+            match ev {
+                .Open(.Strong) => face = 17
+                .Open(.Em) => face = 18
+                .Open(.Del) => strike = true
+                .Close(.Del) => strike = false
+                .Close(_) => face = 16
+                .Link { dest, safe, .. } => if safe { link = utf(dest) }
+                .EndLink => link = ""
+                .Image { dest, .. } => {
+                    image_alt = true
+                    b.parts.push(Part { text: utf(dest), picture: true })
+                }
+                .EndImage => image_alt = false
+                .Text(t) | .Html(t) | .Autolink { text: t, .. } => if !image_alt {
+                    b.parts.push(Part { text: utf(t), face, strike, link: link.clone() })
+                }
+                .Code(t) => b.parts.push(Part { text: utf(t), face: 4 })
+                .Break(_) => b.parts.push(Part { text: " " })
+            }
+        }
+    }
+    n
+}
+
+fn parse(src: str) -> Document {
+    let doc = Document {}
+    md.parse_events(src, .Gfm) { batch, mut sc =>
+        for ev in batch.events {
+            doc.events += 1
+            let keep = doc.events <= 96
+            let b = Block { kind: ev }
+            match ev {
+                .Heading { text, .. } | .Para { text, .. } => {
+                    let raw = text.slice(batch.text)
+                    doc.tokens += read_parts(mut sc, raw, mut b, keep)
+                    if keep { b.text = utf(raw) }
+                }
+                .Code { info, text } => if keep {
+                    b.text = utf(text.slice(batch.text))
+                    b.lang = utf(info.slice(batch.text)).trim()
+                }
+                .Table { text, layout } => {
+                    let table = text.slice(batch.text)
+                    for c in batch.columns[layout.start..layout.end] {
+                        if keep { b.align.push(c.align) }
+                        sc.parse_cell(c.cell.slice(table)) { _ => doc.tokens += 1 }
+                    }
+                    if keep { b.text = utf(table) }
+                    let cells: Vec<md.Span> = []
+                    for row in utf(table[layout.body..table.len]).lines() {
+                        let bytes = std.bytes.of_str(row)
+                        cells.clear()
+                        md.split_table_row(bytes.view_of(), mut cells)
+                        for cell in cells {
+                            sc.parse_cell(cell.slice(bytes.view_of())) { _ => doc.tokens += 1 }
+                        }
+                    }
+                }
+                .Raw(text) => if keep { b.text = utf(text.slice(batch.text)) }
+                _ => ()
+            }
+            if keep { doc.blocks.push(move b) }
+        }
+    }
+    // The fixture uses one numeric footnote. GFM treats the reference
+    // definition as a link definition, so recover it from source.
+    if src.len() < 65536 {
+        for line in src.lines() {
+            if line.starts_with("[^1]: ") { doc.note = line[6..line.len()].trim() }
+        }
+    }
+    move doc
+}

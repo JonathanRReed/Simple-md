@@ -1,0 +1,247 @@
+namespace page
+
+fn token(dark: bool, tone: syntax.Tone, fg: ui.Color) -> ui.Color {
+    match tone {
+        .Keyword | .Operator => ink(dark,0x992638,0xf2968b)
+        .StringLit => ink(dark,0x265d3b,0xa9cc8e)
+        .Number | .Constant => ink(dark,0x225a8c,0x8ec0ea)
+        .Comment => ink(dark,0x5e5a50,0xa8a095)
+        .Function => ink(dark,0x66439e,0xcfaef0)
+        .Type | .Parameter => ink(dark,0x874717,0xe5be82)
+        _ => fg
+    }
+}
+
+fn fence(mut p: Paper, sh: ui.Window, b: Block) needs { ui.WindowHost } {
+    let lex = syntax.start(b.lang)
+    let lines = b.text.lines()
+    let h = 64.0+21.7*lines.len().to_f32()
+    p.fill(LEFT,p.y,COL,h,p.code.mix_srgb(p.fg,0.12),8.0)
+    p.fill(LEFT+1.0,p.y+1.0,COL-2.0,h-2.0,p.code,7.0)
+    p.fill(LEFT+1.0,p.y+1.0,COL-2.0,29.0,p.code.mix_srgb(p.fg,0.03),6.0)
+    p.fill(LEFT+1.0,p.y+29.0,COL-2.0,1.0,p.code.mix_srgb(p.fg,0.1),0.0)
+    p.label(LEFT+13.0,p.y+15.0,b.lang,11.0,4,p.muted,140.0,"")
+    for j in 0..2 {
+        let x = LEFT+COL-54.0-j.to_f32()*57.0
+        p.fill(x,p.y+5.0,45.0,21.0,p.code.mix_srgb(p.fg,0.14),5.0)
+        p.fill(x+1.0,p.y+6.0,43.0,19.0,p.code.mix_srgb(p.fg,0.04),4.0)
+        p.label(x+9.0,p.y+15.5,if j==0 { "Copy" } else { "Wrap" },11.0,0,p.muted,32.0,"")
+    }
+    let y = p.y+57.0
+    let spans: Vec<syntax.Span> = []
+    for line in lines {
+        spans.clear()
+        syntax.lex_line(mut lex,line,mut spans)
+        let x = LEFT+17.0
+        for s in spans {
+            let word = line[s.start..s.end].clone()
+            let w = sh.measure_text(word,14.0,4,"")
+            if s.tone != .Space { p.label(x,y,word,14.0,4,token(p.dark,s.tone,p.fg),w,"") }
+            x += w
+        }
+        y += 21.7
+    }
+    p.y += h+17.1
+}
+
+fn split_cell(sh: ui.Window, cell: str, face: u8, width: f32) -> Vec<str> needs { ui.WindowHost } {
+    let lines: Vec<str> = []
+    let line = ""
+    for word in cell.replace("-","- ").trim().split(" ") {
+        let space = if line.is_empty() || line.ends_with("-") { "" } else { " " }
+        let next = "$line$space$word"
+        if !line.is_empty() && sh.measure_text(next,17.1,face,"") > width {
+            lines.push(move line)
+            line = word.clone()
+        } else { line = move next }
+    }
+    lines.push(move line)
+    move lines
+}
+
+fn table(mut p: Paper, sh: ui.Window, b: Block) needs { ui.WindowHost } {
+    // The reader keeps sortable headers on one line. Size each column
+    // to its header or its widest unbreakable body word, whichever is wider.
+    let widths = Vec.filled<f32>(b.align.len(),24.0)
+    let rows = b.text.lines()
+    for i in 0..rows.len() {
+        if i == 1 { continue }
+        let bytes = std.bytes.of_str(rows[i])
+        let cells: Vec<md.Span> = []
+        md.split_table_row(bytes.view_of(),mut cells)
+        for j in 0..std.num.min(cells.len(),b.align.len()) {
+            let cell = utf(cells[j].slice(bytes.view_of()))
+            if i==0 {
+                widths[j] = 24.0+sh.measure_text(cell,17.1,17,"")
+            } else {
+                for word in cell.replace("-","- ").split(" ") {
+                    widths[j] = std.num.max(widths[j],24.0+sh.measure_text(word,17.1,16,""))
+                }
+            }
+        }
+    }
+    for i in 0..rows.len() {
+        if i == 1 { continue }
+        let face: u8 = if i==0 { 17 } else { 16 }
+        let bytes = std.bytes.of_str(rows[i])
+        let cells: Vec<md.Span> = []
+        md.split_table_row(bytes.view_of(),mut cells)
+        let all: Vec<Vec<str>> = []
+        let high: u64 = 1
+        for j in 0..std.num.min(cells.len(),b.align.len()) {
+            let lines = split_cell(sh,utf(cells[j].slice(bytes.view_of())),face,widths[j]-23.0)
+            high = std.num.max(high,lines.len())
+            all.push(move lines)
+        }
+        let x = LEFT
+        for j in 0..all.len() {
+            let y = p.y+20.8+(high-all[j].len()).to_f32()*12.825
+            for word in all[j] {
+                let w = sh.measure_text(word,17.1,face,"")
+                let dx = match b.align[j] {
+                    .Center => (widths[j]-w)/2.0
+                    .Right => widths[j]-12.0-w
+                    _ => 12.0
+                }
+                if x+dx+w <= LEFT+COL { p.label(x+dx,y,word,17.1,face,p.fg,w,"") }
+                y += 25.65
+            }
+            x += widths[j]
+        }
+        p.y += 16.0+high.to_f32()*25.65
+        p.fill(LEFT,p.y,COL,1.0,if i==0 { p.muted } else { p.rule },0.0)
+        p.y += 1.0
+    }
+    p.y += 17.1
+}
+
+fn paragraph(mut p: Paper, sh: ui.Window, b: Block, depth: u64, quoted: bool, moon: ui.ImageId, wave: ui.ImageId) needs { ui.WindowHost } {
+    if b.text.starts_with("[^1]:") { return }
+    if b.text.starts_with("$$$$") && b.text.ends_with("$$$$") && b.text.len()>4 {
+        p.y += 19.0
+        let _ = equation(mut p,b.text[2..b.text.len()-2].trim(),0.0,0.0,true)
+        return
+    }
+    if quoted && b.text.starts_with("[!NOTE]\n") {
+        let c = token(p.dark,.Number,p.fg)
+        p.fill(LEFT,p.y,COL,108.0,p.bg.mix_srgb(c,0.08),7.0)
+        p.fill(LEFT,p.y,3.0,108.0,c,0.0)
+        p.label(LEFT+22.0,p.y+26.4,"Note",19.0,17,c.mix_srgb(p.fg,0.35),100.0,"")
+        p.label(LEFT+22.0,p.y+63.1,b.text[8..b.text.len()].trim(),19.0,16,p.fg,COL-44.0,"")
+        p.y += 128.9
+        return
+    }
+    if b.text.ends_with("[^1]") && b.text.contains("$$") {
+        let parts = b.text[0..b.text.len()-4].clone().split("$$")
+        if parts.len()==3 {
+            let before = sh.measure_text(parts[0],19.0,16,"")
+            p.label(LEFT,p.y+18.0,parts[0],19.0,16,p.fg,before,"")
+            let advance = equation(mut p,parts[1],LEFT+before,p.y+24.0,false)
+            let after = sh.measure_text(parts[2],19.0,16,"")
+            let x = LEFT+before+advance
+            p.label(x,p.y+18.0,parts[2],19.0,16,p.fg,after,"")
+            p.label(x+after,p.y+10.0,"1",14.0,16,p.link,12.0,"#fn-1")
+            p.fill(x+after,p.y+17.0,8.0,1.0,p.link,0.0)
+            p.y += 53.1
+            return
+        }
+    }
+    let start = LEFT+depth.to_f32()*28.5+if quoted { 21.0 } else { 0.0 }
+    if quoted { p.fill(LEFT,p.y,2.0,LINE,p.bg.mix_srgb(p.fg,0.35),0.0) }
+    let x = start
+    let height = LINE
+    for a in b.parts {
+        if a.picture {
+            let id = if a.text.ends_with(".svg") { wave } else { moon }
+            p.marks.push(Mark { rect: ui.Rect.new(x,p.y,160.0,80.0), image: id, color: p.bg })
+            height = 90.0
+            x += 160.0
+            continue
+        }
+        let face: u8 = if quoted { 18 } else { a.face }
+        let code = face==4
+        let size: f32 = if code { 14.0 } else { 19.0 }
+        let link = !a.link.is_empty()
+        let words = a.text.split(" ")
+        for i in 0..words.len() {
+            if i>0 && x>start {
+                let gap = sh.measure_text(" ",size,face,"")
+                if link { p.fill(x,p.y+25.0,gap,1.0,p.link,0.0) }
+                x += gap
+            }
+            let s = words[i]
+            if s.is_empty() { continue }
+            if s.starts_with("$$") && s.ends_with("$$") && s.len()>2 {
+                x += equation(mut p,s[1..s.len()-1].clone(),x,p.y+22.0,false)
+                continue
+            }
+            let w = sh.measure_text(s,size,face,"")
+            let pad: f32 = if code { 6.6 } else { 0.0 }
+            if x+w+pad*2.0 > LEFT+COL { x = start; p.y += LINE }
+            if code {
+                p.fill(x,p.y+5.0,w+2.0*pad,22.0,p.bg.mix_srgb(p.fg,0.11),5.0)
+                p.fill(x+1.0,p.y+6.0,w+2.0*pad-2.0,20.0,p.code,4.0)
+            }
+            let c = if link { p.link } else { p.fg }
+            p.label(x+pad,p.y+15.0,s,size,face,c,w,a.link)
+            if a.strike || link {
+                p.fill(x,p.y+if link { 25.0 } else { 17.0 },w,1.0,c,0.0)
+            }
+            x += w+pad*2.0
+        }
+    }
+    p.y += height+if depth==0 { 17.1 } else { 0.0 }
+}
+
+fn layout(mut p: Paper, sh: ui.Window, doc: Document, moon: ui.ImageId, wave: ui.ImageId) needs { ui.WindowHost } {
+    let depth: u64 = 0
+    let quote = false
+    for b in doc.blocks {
+        if p.y >= p.height { break }
+        match b.kind {
+            .Heading { level,.. } => {
+                let (size,lh) = match level {
+                    1 => (38.95f32,44.79f32)
+                    2 => (29.45f32,35.93f32)
+                    3 => (23.75f32,30.88f32)
+                    _ => (20.52f32,28.73f32)
+                }
+                if p.y>16.0 { p.y += 1.8*size-17.1 }
+                p.label(LEFT,p.y+lh/2.0,b.text,size,17,p.fg,COL,"")
+                p.y += lh+0.55*size
+            }
+            .Item { kind,position,task } => {
+                if position is .First(_) { depth += 1 } else { p.y += 4.75 }
+                let x = LEFT+depth.to_f32()*28.5
+                if task is .None {
+                    let bullet = match kind {
+                        .Ordered(n) => "$n."
+                        .Bullet => if depth==1 { "•" } else { "◦" }
+                    }
+                    p.label(x-22.0,p.y+15.0,bullet,19.0,16,p.fg,18.0,"")
+                } else {
+                    let gray = ink(p.dark,0xcecece,0x696969)
+                    p.fill(x-22.5,p.y+8.0,13.0,13.0,gray,2.0)
+                    if task is .Checked {
+                        p.label(x-21.5,p.y+14.0,"✓",12.0,0,p.bg,12.0,"")
+                    } else { p.fill(x-21.5,p.y+9.0,11.0,11.0,p.bg,1.0) }
+                }
+            }
+            .EndList { count,.. } => { depth -= count; p.y += 17.1 }
+            .Quote(_) => quote = true
+            .EndQuote(_) => quote = false
+            .Para { .. } => paragraph(mut p,sh,b,depth,quote,moon,wave)
+            .Code { .. } => if b.lang=="mermaid" { diagram(mut p,sh,b.text) } else { fence(mut p,sh,b) }
+            .Table { .. } => table(mut p,sh,b)
+            _ => ()
+        }
+    }
+    if !doc.note.is_empty() {
+        p.label(LEFT+7.0,p.y+14.0,"1.",17.1,16,p.muted,18.0,"")
+        let end = LEFT+26.0+sh.measure_text(doc.note,17.1,16,"")+7.0
+        p.label(LEFT+26.0,p.y+14.0,doc.note,17.1,16,p.muted,COL-48.0,"")
+        p.label(end,p.y+14.0,"↩",17.1,16,p.link,18.0,"#fnref-1")
+        p.fill(end,p.y+23.0,16.0,1.0,p.link,0.0)
+        p.y += 44.0
+    }
+}

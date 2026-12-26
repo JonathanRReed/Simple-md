@@ -1,0 +1,100 @@
+namespace page
+
+const WIDTH: f32 = 760.0
+const LEFT: f32 = 73.5
+const COL: f32 = 613.0
+const LINE: f32 = 31.92
+
+fn ink(dark: bool, day: u32, night: u32) -> ui.Color {
+    ui.Color.from_rgb(if dark { night } else { day }, 1.0)
+}
+
+struct Mark {
+    rect: ui.Rect
+    color: ui.Color
+    text: str = ""
+    face: u8 = 16
+    size: f32 = 0.0
+    radius: f32 = 0.0
+    url: str = ""
+    image: ui.ImageId = ui.ImageId.none()
+}
+
+struct Chart {
+    x: f32
+    y: f32
+    scene: mermaid.Scene
+}
+
+struct Paper {
+    dark: bool
+    bg: ui.Color
+    fg: ui.Color
+    muted: ui.Color
+    rule: ui.Color
+    code: ui.Color
+    link: ui.Color
+    marks: Vec<Mark> = []
+    charts: Vec<Chart> = []
+    y: f32 = 16.0
+    scroll: f32 = 0.0
+    height: f32
+}
+
+fn paper(d: bool, height: f32) -> Paper {
+    Paper { dark: d, height,
+        bg: ink(d, 0xf9f6f0, 0x181614), fg: ink(d, 0x1d1b18, 0xede7dc),
+        muted: ink(d, 0x57524a, 0xb5ac9c), rule: ink(d, 0xd8d0c3, 0x4a443c),
+        code: ink(d, 0xf2ede4, 0x201d1a), link: ink(d, 0x26557d, 0x82b4da) }
+}
+
+fn Paper.fill(mut p: Paper, x: f32, y: f32, w: f32, h: f32, c: ui.Color, radius: f32) {
+    p.marks.push(Mark { rect: ui.Rect.new(x,y,w,h), color: c, radius })
+}
+
+fn Paper.label(mut p: Paper, x: f32, y: f32, s: str, size: f32, face: u8, c: ui.Color, w: f32, url: str) {
+    let r = ui.Rect.new(x,y-size*0.8,w+2.0,size*1.6)
+    p.marks.push(Mark { rect: r, color: c, text: s.clone(), size, face, url: url.clone() })
+}
+
+fn draw(p: Paper, mut v: ui.View<str>) {
+    let bg = v.style(ui.Style { bg: .Some(p.bg) })
+    v.stack("page", ui.Box { style: bg, h: .Fill }) { mut v =>
+        for i in 0..p.marks.len() {
+            let m = p.marks[i]
+            let r = m.rect
+            let y = r.y - p.scroll
+            if y >= p.height || y+r.h <= 0.0 { continue }
+            let pad = ui.Insets { top: std.num.max(0.0,y), left: r.x }
+            v.col_ix(i, ui.Box { pad }) { mut v =>
+                if !m.image.is_none() {
+                    let style = v.style(ui.Style { radius: 5.0, clip_children: true })
+                    v.col("clip",ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style }) { mut v =>
+                        v.image("image", ui.Size { w: r.w, h: r.h },m.image)
+                    }
+                } else if m.size > 0.0 {
+                    let font = ui.Font { size_pt: m.size, face: m.face, explicit_face: true }
+                    let style = v.style(ui.Style { font, color: .Some(m.color) })
+                    v.text_box("text",m.text,.Fixed(r.w),.Fixed(r.h),style)
+                    if !m.url.is_empty() { v.on_click(m.url.clone()) }
+                } else {
+                    let style = v.style(ui.Style { bg: .Some(m.color), radius: m.radius })
+                    v.rect("fill", ui.Box { style, w: .Fixed(r.w), h: .Fixed(r.h) })
+                }
+            }
+        }
+        for i in 0..p.charts.len() {
+            let a = p.charts[i]
+            if a.y >= p.height+p.scroll || a.y+a.scene.height <= p.scroll { continue }
+            v.canvas("lines$i",ui.Size { w: WIDTH, h: p.height }) { mut c, _ =>
+                edges(mut c,a,a.y-p.scroll)
+            }
+        }
+    }
+}
+
+fn frame(mut sh: ui.Window, mut scene: ui.Scene<str>, p: Paper) needs { ui.WindowHost } {
+    scene.invalidate()
+    let kind = scene.step_host_with(p,mut sh,draw)
+    let _ = sh.present_offscreen(mut scene,kind,false)
+}

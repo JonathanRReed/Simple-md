@@ -1,0 +1,942 @@
+[
+  {
+    "group": "github",
+    "id": "01-facebook-react-readme",
+    "counts": {
+      "headings": 9
+    },
+    "total": 9,
+    "other": 0,
+    "first": "document/h1[0]/@id"
+  },
+  {
+    "group": "github",
+    "id": "02-microsoft-vscode-readme",
+    "counts": {
+      "headings": 10,
+      "grammar": 1,
+      "sanitization": 1
+    },
+    "total": 12,
+    "other": 2,
+    "first": "document/p[5]/@align"
+  },
+  {
+    "group": "github",
+    "id": "03-microsoft-TypeScript-readme",
+    "counts": {
+      "headings": 5
+    },
+    "total": 5,
+    "other": 0,
+    "first": "document/h1[0]/@id"
+  },
+  {
+    "group": "github",
+    "id": "04-rust-lang-rust-readme",
+    "counts": {
+      "sanitization": 1,
+      "grammar": 2,
+      "headings": 7
+    },
+    "total": 10,
+    "other": 3,
+    "first": "document/div[0]"
+  },
+  {
+    "group": "github",
+    "id": "05-sbarex-qlmarkdown-test1",
+    "counts": {
+      "tables": 1,
+      "headings": 22,
+      "grammar": 5,
+      "enrichment": 2,
+      "alerts": 5,
+      "math": 2,
+      "accessibility": 3,
+      "text": 1,
+      "mermaid": 1,
+      "footnotes": 1
+    },
+    "total": 43,
+    "other": 26,
+    "first": "document/table[0]"
+  },
+  {
+    "group": "github",
+    "id": "06-nodejs-node-readme",
+    "counts": {
+      "headings": 26,
+      "grammar": 12,
+      "sanitization": 3
+    },
+    "total": 41,
+    "other": 24,
+    "first": "document/h3[40]"
+  },
+  {
+    "group": "github",
+    "id": "07-denoland-deno-readme",
+    "counts": {
+      "headings": 6,
+      "sanitization": 1
+    },
+    "total": 7,
+    "other": 1,
+    "first": "document/p[2]/img[0]"
+  },
+  {
+    "group": "github",
+    "id": "08-oven-sh-bun-readme",
+    "counts": {
+      "grammar": 4,
+      "sanitization": 5,
+      "headings": 9
+    },
+    "total": 18,
+    "other": 12,
+    "first": "document/p[0]/@align"
+  },
+  {
+    "group": "github",
+    "id": "09-sveltejs-svelte-readme",
+    "counts": {
+      "sanitization": 1,
+      "headings": 6
+    },
+    "total": 7,
+    "other": 1,
+    "first": "document/a[0]"
+  },
+  {
+    "group": "github",
+    "id": "10-vuejs-core-readme",
+    "counts": {
+      "headings": 10,
+      "grammar": 4,
+      "sanitization": 5
+    },
+    "total": 19,
+    "other": 11,
+    "first": "document/p[5]/@align"
+  },
+  {
+    "group": "github",
+    "id": "11-vitejs-vite-readme",
+    "counts": {
+      "grammar": 12,
+      "sanitization": 3,
+      "headings": 5
+    },
+    "total": 20,
+    "other": 16,
+    "first": "document/p[0]/@align"
+  },
+  {
+    "group": "github",
+    "id": "12-withastro-astro-readme",
+    "counts": {
+      "grammar": 9,
+      "sanitization": 4,
+      "headings": 8
+    },
+    "total": 21,
+    "other": 15,
+    "first": "document/p[1]/@align"
+  },
+  {
+    "group": "github",
+    "id": "13-d2l-ai-d2l-en-linear-algebra",
+    "counts": {
+      "headings": 14,
+      "enrichment": 4,
+      "text": 54,
+      "math": 176,
+      "grammar": 164
+    },
+    "total": 412,
+    "other": 398,
+    "first": "document/p[2]/#text[0]"
+  },
+  {
+    "group": "github",
+    "id": "14-tailwindlabs-tailwindcss-readme",
+    "counts": {
+      "grammar": 6,
+      "sanitization": 6,
+      "headings": 3
+    },
+    "total": 15,
+    "other": 12,
+    "first": "document/p[0]/@align"
+  },
+  {
+    "group": "github",
+    "id": "15-shadcn-ui-ui-readme",
+    "counts": {
+      "headings": 4,
+      "url-resolution": 1
+    },
+    "total": 5,
+    "other": 1,
+    "first": "document/p[6]/a[1]/@href"
+  },
+  {
+    "group": "github",
+    "id": "16-fastify-fastify-readme",
+    "counts": {
+      "sanitization": 6,
+      "grammar": 6,
+      "headings": 19
+    },
+    "total": 31,
+    "other": 12,
+    "first": "document/div[0]"
+  },
+  {
+    "group": "github",
+    "id": "17-expressjs-express-readme",
+    "counts": {
+      "sanitization": 3,
+      "headings": 16,
+      "grammar": 4
+    },
+    "total": 23,
+    "other": 11,
+    "first": "document/a[0]"
+  },
+  {
+    "group": "github",
+    "id": "18-axios-axios-readme",
+    "counts": {
+      "alerts": 1,
+      "headings": 98,
+      "tables": 3,
+      "sanitization": 15,
+      "grammar": 13
+    },
+    "total": 130,
+    "other": 35,
+    "first": "document/div[0]"
+  },
+  {
+    "group": "github",
+    "id": "19-lodash-lodash-readme",
+    "counts": {
+      "headings": 5,
+      "alerts": 1,
+      "sanitization": 2,
+      "grammar": 4
+    },
+    "total": 12,
+    "other": 7,
+    "first": "document/div[2]"
+  },
+  {
+    "group": "github",
+    "id": "20-webpack-webpack-readme",
+    "counts": {
+      "sanitization": 108,
+      "headings": 41,
+      "grammar": 107,
+      "tables": 19
+    },
+    "total": 275,
+    "other": 246,
+    "first": "document/div[0]"
+  },
+  {
+    "group": "github",
+    "id": "21-rollup-rollup-readme",
+    "counts": {
+      "grammar": 24,
+      "sanitization": 28,
+      "headings": 14
+    },
+    "total": 66,
+    "other": 53,
+    "first": "document/p[0]/@align"
+  },
+  {
+    "group": "github",
+    "id": "22-prettier-prettier-readme",
+    "counts": {
+      "headings": 6,
+      "grammar": 27,
+      "sanitization": 8
+    },
+    "total": 41,
+    "other": 36,
+    "first": "document/h2[1]"
+  },
+  {
+    "group": "github",
+    "id": "23-eslint-eslint-readme",
+    "counts": {
+      "sanitization": 8,
+      "grammar": 15,
+      "headings": 35,
+      "tables": 4
+    },
+    "total": 62,
+    "other": 35,
+    "first": "document/p[0]/#text[5]"
+  },
+  {
+    "group": "github",
+    "id": "24-pnpm-pnpm-readme",
+    "counts": {
+      "sanitization": 1,
+      "headings": 7,
+      "tables": 3,
+      "grammar": 2
+    },
+    "total": 13,
+    "other": 9,
+    "first": "document/picture[1]"
+  },
+  {
+    "group": "github",
+    "id": "25-yarnpkg-berry-readme",
+    "counts": {
+      "grammar": 7,
+      "sanitization": 5,
+      "headings": 17,
+      "tables": 2
+    },
+    "total": 31,
+    "other": 16,
+    "first": "document/p[0]/@align"
+  },
+  {
+    "group": "github",
+    "id": "26-supabase-supabase-readme",
+    "counts": {
+      "grammar": 4,
+      "sanitization": 3,
+      "headings": 8,
+      "accessibility": 12,
+      "tables": 1,
+      "url-resolution": 46
+    },
+    "total": 74,
+    "other": 68,
+    "first": "document/p[0]/@align"
+  },
+  {
+    "group": "github",
+    "id": "27-appwrite-appwrite-readme",
+    "counts": {
+      "sanitization": 1,
+      "grammar": 9,
+      "headings": 21,
+      "tables": 1,
+      "enrichment": 17,
+      "mermaid": 1
+    },
+    "total": 50,
+    "other": 30,
+    "first": "document/img[0]"
+  },
+  {
+    "group": "github",
+    "id": "28-prisma-prisma-readme",
+    "counts": {
+      "grammar": 9,
+      "sanitization": 9,
+      "headings": 11
+    },
+    "total": 29,
+    "other": 18,
+    "first": "document/p[0]/@align"
+  },
+  {
+    "group": "github",
+    "id": "29-mermaid-js-mermaid-readme",
+    "counts": {
+      "grammar": 21,
+      "sanitization": 8,
+      "headings": 65,
+      "enrichment": 1,
+      "mermaid": 10
+    },
+    "total": 105,
+    "other": 88,
+    "first": "document/p[0]/@align"
+  },
+  {
+    "group": "github",
+    "id": "30-KaTeX-KaTeX-readme",
+    "counts": {
+      "headings": 11,
+      "sanitization": 8,
+      "grammar": 4
+    },
+    "total": 23,
+    "other": 13,
+    "first": "document/h1[0]"
+  },
+  {
+    "group": "github",
+    "id": "31-remarkjs-remark-readme",
+    "counts": {
+      "headings": 19,
+      "accessibility": 4,
+      "sanitization": 2,
+      "grammar": 5,
+      "tables": 1
+    },
+    "total": 31,
+    "other": 12,
+    "first": "document/ul[4]/li[0]/input[0]/@aria-label"
+  },
+  {
+    "group": "github",
+    "id": "32-mdx-js-mdx-readme",
+    "counts": {
+      "headings": 6,
+      "tables": 1
+    },
+    "total": 7,
+    "other": 1,
+    "first": "document/table[16]"
+  },
+  {
+    "group": "github",
+    "id": "33-syntax-tree-mdast-readme",
+    "counts": {
+      "headings": 65,
+      "footnotes": 2,
+      "grammar": 2
+    },
+    "total": 69,
+    "other": 2,
+    "first": "document/p[+331]"
+  },
+  {
+    "group": "github",
+    "id": "34-electron-electron-readme",
+    "counts": {
+      "enrichment": 1,
+      "headings": 10
+    },
+    "total": 11,
+    "other": 1,
+    "first": "document/p[2]/#text[0]"
+  },
+  {
+    "group": "github",
+    "id": "35-typst-typst-readme",
+    "counts": {
+      "headings": 10,
+      "grammar": 9,
+      "sanitization": 7,
+      "text": 1,
+      "footnotes": 1
+    },
+    "total": 28,
+    "other": 21,
+    "first": "document/h1[0]"
+  },
+  {
+    "group": "github",
+    "id": "36-jqlang-jq-readme",
+    "counts": {
+      "headings": 14
+    },
+    "total": 14,
+    "other": 0,
+    "first": "document/h1[0]/@id"
+  },
+  {
+    "group": "github",
+    "id": "37-cli-cli-readme",
+    "counts": {
+      "headings": 14,
+      "alerts": 1
+    },
+    "total": 15,
+    "other": 4,
+    "first": "document/div[2]"
+  },
+  {
+    "group": "github",
+    "id": "38-github-docs-writing-mathematical-expressions",
+    "counts": {
+      "tables": 1,
+      "headings": 6,
+      "grammar": 7,
+      "sanitization": 4,
+      "url-resolution": 7
+    },
+    "total": 25,
+    "other": 21,
+    "first": "document/table[0]"
+  },
+  {
+    "group": "github",
+    "id": "39-github-docs-creating-diagrams",
+    "counts": {
+      "tables": 1,
+      "headings": 8,
+      "grammar": 2,
+      "url-resolution": 9,
+      "alerts": 1
+    },
+    "total": 21,
+    "other": 15,
+    "first": "document/table[0]"
+  },
+  {
+    "group": "github",
+    "id": "40-github-docs-organizing-information-with-collapsed-sections",
+    "counts": {
+      "tables": 1,
+      "headings": 3,
+      "grammar": 2,
+      "url-resolution": 3
+    },
+    "total": 9,
+    "other": 8,
+    "first": "document/table[0]"
+  },
+  {
+    "group": "github",
+    "id": "41-github-docs-basic-writing-and-formatting-syntax",
+    "counts": {
+      "tables": 35,
+      "headings": 27,
+      "grammar": 28,
+      "url-resolution": 27,
+      "sanitization": 38,
+      "alerts": 12,
+      "footnotes": 2
+    },
+    "total": 169,
+    "other": 143,
+    "first": "document/table[0]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-0",
+    "counts": {
+      "sanitization": 2,
+      "grammar": 1
+    },
+    "total": 3,
+    "other": 3,
+    "first": "document/p[1]/#text[0]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-1",
+    "counts": {},
+    "total": 0,
+    "other": 0,
+    "first": ""
+  },
+  {
+    "group": "legacy",
+    "id": "input-2",
+    "counts": {},
+    "total": 0,
+    "other": 0,
+    "first": ""
+  },
+  {
+    "group": "legacy",
+    "id": "input-3",
+    "counts": {},
+    "total": 0,
+    "other": 0,
+    "first": ""
+  },
+  {
+    "group": "legacy",
+    "id": "input-4",
+    "counts": {},
+    "total": 0,
+    "other": 0,
+    "first": ""
+  },
+  {
+    "group": "legacy",
+    "id": "input-5",
+    "counts": {
+      "headings": 10
+    },
+    "total": 10,
+    "other": 4,
+    "first": "document/h1[0]/#text[5]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-6",
+    "counts": {
+      "enrichment": 1,
+      "grammar": 2
+    },
+    "total": 3,
+    "other": 3,
+    "first": "document/p[0]/#text[0]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-7",
+    "counts": {
+      "text": 2,
+      "math": 6,
+      "grammar": 1,
+      "sanitization": 1
+    },
+    "total": 10,
+    "other": 10,
+    "first": "document/p[0]/#text[0]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-8",
+    "counts": {
+      "math": 1
+    },
+    "total": 1,
+    "other": 1,
+    "first": "document/p[0]/math[0]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-9",
+    "counts": {},
+    "total": 0,
+    "other": 0,
+    "first": ""
+  },
+  {
+    "group": "legacy",
+    "id": "input-10",
+    "counts": {
+      "text": 1,
+      "math": 1,
+      "grammar": 1
+    },
+    "total": 3,
+    "other": 3,
+    "first": "document/p[0]/#text[0]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-11",
+    "counts": {
+      "sanitization": 3,
+      "footnotes": 1
+    },
+    "total": 4,
+    "other": 4,
+    "first": "document/p[1]/sup[1]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-12",
+    "counts": {
+      "tables": 1,
+      "headings": 1
+    },
+    "total": 2,
+    "other": 2,
+    "first": "document/table[0]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-13",
+    "counts": {
+      "grammar": 1,
+      "headings": 1
+    },
+    "total": 2,
+    "other": 2,
+    "first": "document/code-block[0]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-14",
+    "counts": {
+      "math": 1,
+      "grammar": 1
+    },
+    "total": 2,
+    "other": 2,
+    "first": "document/p[0]/math[0]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-15",
+    "counts": {
+      "sanitization": 1
+    },
+    "total": 1,
+    "other": 1,
+    "first": "document/p[0]/code[0]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-16",
+    "counts": {
+      "math": 1,
+      "grammar": 4
+    },
+    "total": 5,
+    "other": 5,
+    "first": "document/p[0]/math[0]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-17",
+    "counts": {},
+    "total": 0,
+    "other": 0,
+    "first": ""
+  },
+  {
+    "group": "legacy",
+    "id": "input-18",
+    "counts": {},
+    "total": 0,
+    "other": 0,
+    "first": ""
+  },
+  {
+    "group": "legacy",
+    "id": "input-19",
+    "counts": {},
+    "total": 0,
+    "other": 0,
+    "first": ""
+  },
+  {
+    "group": "legacy",
+    "id": "input-20",
+    "counts": {},
+    "total": 0,
+    "other": 0,
+    "first": ""
+  },
+  {
+    "group": "legacy",
+    "id": "input-21",
+    "counts": {
+      "url-resolution": 1,
+      "text": 1
+    },
+    "total": 2,
+    "other": 2,
+    "first": "document/p[0]/a[1]/@href"
+  },
+  {
+    "group": "legacy",
+    "id": "input-22",
+    "counts": {
+      "url-resolution": 1,
+      "text": 1
+    },
+    "total": 2,
+    "other": 2,
+    "first": "document/p[0]/a[1]/@href"
+  },
+  {
+    "group": "legacy",
+    "id": "input-23",
+    "counts": {
+      "url-resolution": 1,
+      "text": 1
+    },
+    "total": 2,
+    "other": 2,
+    "first": "document/p[0]/a[1]/@href"
+  },
+  {
+    "group": "legacy",
+    "id": "input-24",
+    "counts": {},
+    "total": 0,
+    "other": 0,
+    "first": ""
+  },
+  {
+    "group": "legacy",
+    "id": "input-25",
+    "counts": {
+      "url-resolution": 1,
+      "text": 1
+    },
+    "total": 2,
+    "other": 2,
+    "first": "document/p[0]/a[1]/@href"
+  },
+  {
+    "group": "legacy",
+    "id": "input-26",
+    "counts": {
+      "url-resolution": 1,
+      "text": 1
+    },
+    "total": 2,
+    "other": 2,
+    "first": "document/p[0]/a[1]/@href"
+  },
+  {
+    "group": "legacy",
+    "id": "input-27",
+    "counts": {
+      "url-resolution": 1,
+      "text": 1
+    },
+    "total": 2,
+    "other": 2,
+    "first": "document/p[0]/a[1]/@href"
+  },
+  {
+    "group": "legacy",
+    "id": "input-28",
+    "counts": {
+      "url-resolution": 1,
+      "text": 1
+    },
+    "total": 2,
+    "other": 2,
+    "first": "document/p[0]/a[0]/@href"
+  },
+  {
+    "group": "legacy",
+    "id": "input-29",
+    "counts": {
+      "url-resolution": 1,
+      "text": 1
+    },
+    "total": 2,
+    "other": 2,
+    "first": "document/p[0]/a[0]/@href"
+  },
+  {
+    "group": "legacy",
+    "id": "input-30",
+    "counts": {
+      "url-resolution": 1,
+      "text": 1,
+      "grammar": 1
+    },
+    "total": 3,
+    "other": 3,
+    "first": "document/p[0]/a[0]/@href"
+  },
+  {
+    "group": "legacy",
+    "id": "input-31",
+    "counts": {
+      "url-resolution": 1,
+      "text": 2
+    },
+    "total": 3,
+    "other": 3,
+    "first": "document/p[0]/a[0]/@href"
+  },
+  {
+    "group": "legacy",
+    "id": "input-32",
+    "counts": {},
+    "total": 0,
+    "other": 0,
+    "first": ""
+  },
+  {
+    "group": "legacy",
+    "id": "input-33",
+    "counts": {},
+    "total": 0,
+    "other": 0,
+    "first": ""
+  },
+  {
+    "group": "legacy",
+    "id": "input-34",
+    "counts": {},
+    "total": 0,
+    "other": 0,
+    "first": ""
+  },
+  {
+    "group": "legacy",
+    "id": "input-35",
+    "counts": {},
+    "total": 0,
+    "other": 0,
+    "first": ""
+  },
+  {
+    "group": "legacy",
+    "id": "input-36",
+    "counts": {
+      "accessibility": 1,
+      "sanitization": 1,
+      "footnotes": 1
+    },
+    "total": 3,
+    "other": 2,
+    "first": "document/p[1]/sup[1]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-37",
+    "counts": {
+      "text": 1,
+      "grammar": 2,
+      "footnotes": 1
+    },
+    "total": 4,
+    "other": 4,
+    "first": "document/p[0]/#text[0]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-38",
+    "counts": {
+      "accessibility": 1,
+      "text": 1,
+      "grammar": 2,
+      "footnotes": 1
+    },
+    "total": 5,
+    "other": 4,
+    "first": "document/p[1]/#text[0]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-39",
+    "counts": {},
+    "total": 0,
+    "other": 0,
+    "first": ""
+  },
+  {
+    "group": "legacy",
+    "id": "input-40",
+    "counts": {
+      "tables": 1,
+      "headings": 2
+    },
+    "total": 3,
+    "other": 3,
+    "first": "document/table[0]"
+  },
+  {
+    "group": "legacy",
+    "id": "input-41",
+    "counts": {
+      "sanitization": 3,
+      "headings": 4,
+      "footnotes": 1
+    },
+    "total": 8,
+    "other": 6,
+    "first": "document/p[0]/picture[0]"
+  }
+]

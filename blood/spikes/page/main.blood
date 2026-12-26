@@ -1,0 +1,72 @@
+namespace page
+
+priv fn render(path: str, out: str, dark: bool, bench: bool) -> u8
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed } {
+    let src = std.sys.Fs.read_text(path)?
+    let height: f32 = if bench && out!="full" { 1000.0 } else { 2400.0 }
+    let sh = ui.Window.open(WIDTH,height,"SimpleMD Blood",if dark { .Dark } else { .Light },.Headless {})
+    defer sh.close()
+    if !sh.is_open() { return 2 }
+    let normal = sh.font(16,"Charter",0)
+    let bold = sh.font(17,"Charter-Bold",0)
+    let italic = sh.font(18,"Charter-Italic",0)
+    let math_face = sh.font(19,"STIX Two Math",0)
+    let png = std.sys.Fs.read("moon.png")?
+    let xml = std.sys.Fs.read("wave.svg")?
+    let pic = image.png_decode(png.view_of(),image.Caps {},.Libpng) ?? { return 3 }
+    let vec = svg.render(xml.view_of(),320,160) ?? { return 4 }
+    let moon = sh.upload_image(pic.pixels.view_of(),pic.w.to_u64(),pic.h.to_u64())
+    let wave = sh.upload_image(vec.pixels.view_of(),320,160)
+    if moon.is_none() || wave.is_none() { return 5 }
+    let scene = ui.Scene.open<str>(768,WIDTH,height)
+    defer scene.close()
+    let p = paper(dark,height)
+    let a = std.sys.Clock.now()
+    let doc = parse(src)
+    let b = std.sys.Clock.now()
+    layout(mut p,sh,doc,moon,wave)
+    let c = std.sys.Clock.now()
+    frame(mut sh,mut scene,p)
+    let d = std.sys.Clock.now()
+    let px = sh.pixel_size()
+    let links: u64 = 0
+    for mark in p.marks {
+        if mark.url.starts_with("https://") && mark.rect.w>0.0 && mark.rect.h>0.0 { links += 1 }
+    }
+    std.sys.Stdio.write_out("file=$path link_boxes=$links bytes=${src.len()} events=${doc.events} tokens=${doc.tokens} marks=${p.marks.len()} charts=${p.charts.len()} height=${p.y} pixels=${px.w}x${px.h} fonts=$normal/$bold/$italic/$math_face parse_ns=${b-a} layout_ns=${c-b} draw_ns=${d-c}\n")?
+    if !bench {
+        if !sh.screenshot(out) { return 6 }
+        return 0
+    }
+    if out=="full" { return 0 }
+    // Reuse a pre-laid strip. The viewport moves through 192 points.
+    let strip = paper(dark,height+200.0)
+    layout(mut strip,sh,doc,moon,wave)
+    strip.height = height
+    let samples = ""
+    for i in 1..=24 {
+        strip.scroll = i.to_f32()*8.0
+        let start = std.sys.Clock.now()
+        frame(mut sh,mut scene,strip)
+        let elapsed = std.sys.Clock.now()-start
+        samples.push(" $elapsed")
+    }
+    std.sys.Stdio.write_out("scroll_ns$samples\n")?
+    0
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        if args.len()==2 && args[0]=="html" {
+            let src = std.sys.Fs.read_text(args[1])?
+            std.sys.Stdio.write_out(md.to_html_with(src,md.Options.gfm()))?
+            return 0
+        }
+        if args.len()==1 && args[0]=="full" { return render("sample.md","full",false,true)? }
+        if args.len()==2 && args[0]=="bench" { return render(args[1],"",false,true)? }
+        if args.len()!=3 || args[0]!="--headless-render" { return 1 }
+        render("sample.md",args[1],args[2]=="dark",false)?
+    }
+}

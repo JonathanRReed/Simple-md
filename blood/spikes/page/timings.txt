@@ -1,0 +1,89 @@
+Apple M4 Pro
+25769803776
+14
+ProductName:		macOS
+ProductVersion:		27.4
+BuildVersion:		26D5036g
+ 3442689 .work/page
+file=sample.md link_boxes=2 bytes=1307 events=40 tokens=73 marks=207 charts=2 height=1904.9995 pixels=1520x4800 fonts=true/true/true/true parse_ns=184458 layout_ns=6669125 draw_ns=41584792
+file=sample.md link_boxes=2 bytes=1307 events=40 tokens=73 marks=207 charts=2 height=1904.9995 pixels=1520x4800 fonts=true/true/true/true parse_ns=49125 layout_ns=3921417 draw_ns=28334208
+ 0:47  up 2 days,  5:46, 2 users, load averages: 8.87 13.19 14.48
+file=sample.md link_boxes=2 bytes=1307 events=40 tokens=73 marks=207 charts=2 height=1904.9995 pixels=1520x4800 fonts=true/true/true/true parse_ns=48959 layout_ns=4312083 draw_ns=29508292
+            37208064  maximum resident set size
+           284935008  peak memory footprint
+file=sample.md link_boxes=2 bytes=1307 events=40 tokens=73 marks=133 charts=0 height=1126.8926 pixels=1520x2000 fonts=true/true/true/true parse_ns=50541 layout_ns=3550917 draw_ns=21378167
+scroll_ns 2938250 1900541 1944292 2343875 1930125 1979167 1927333 1922042 1971583 1972833 2001041 2278000 2044084 2150375 2043958 2012584 2299041 2156042 2363375 2080584 2231167 2100792 2184458 2149708
+            34603008  maximum resident set size
+           262669128  peak memory footprint
+file=.work/1MB.md link_boxes=2 bytes=1000000 events=30560 tokens=55772 marks=129 charts=0 height=1082.8926 pixels=1520x2000 fonts=true/true/true/true parse_ns=3197000 layout_ns=3566458 draw_ns=21010000
+scroll_ns 2829959 1932667 1842417 2631084 1948250 2008125 1952375 1968958 2025417 1929458 2017042 2277166 2020125 2201208 2082083 2025833 2312458 2123875 2385334 2097500 2131083 2137834 2103500 2111875
+            39550976  maximum resident set size
+           267666296  peak memory footprint
+file=.work/5MB.md link_boxes=2 bytes=5000000 events=152880 tokens=279006 marks=129 charts=0 height=1082.8926 pixels=1520x2000 fonts=true/true/true/true parse_ns=16245875 layout_ns=3946292 draw_ns=20857667
+scroll_ns 2818459 1905583 1958750 2278292 1899583 1908167 1969500 2007125 2010459 1966250 1966500 2312875 2049959 2077750 2029208 2108959 2317250 2060750 2398125 2075333 2087958 2099000 2082375 2095084
+            69812224  maximum resident set size
+           297927544  peak memory footprint
+ 0:47  up 2 days,  5:46, 2 users, load averages: 8.87 13.19 14.48
+file=sample.md link_boxes=2 bytes=1307 events=40 tokens=73 marks=207 charts=2 height=1904.9995 pixels=1520x4800 fonts=true/true/true/true parse_ns=52417 layout_ns=4516417 draw_ns=29208541
+            37486592  maximum resident set size
+           285229944  peak memory footprint
+file=sample.md link_boxes=2 bytes=1307 events=40 tokens=73 marks=133 charts=0 height=1126.8926 pixels=1520x2000 fonts=true/true/true/true parse_ns=47584 layout_ns=3353875 draw_ns=20602291
+scroll_ns 2788250 1917375 2115792 2720084 1963709 1991417 2086958 2310208 2124375 2029125 2046541 2392875 2094041 2166958 2056958 2020000 2290583 2075625 2344791 2046917 2073584 2091750 2095000 2141792
+            34537472  maximum resident set size
+           262620000  peak memory footprint
+file=.work/1MB.md link_boxes=2 bytes=1000000 events=30560 tokens=55772 marks=129 charts=0 height=1082.8926 pixels=1520x2000 fonts=true/true/true/true parse_ns=3109625 layout_ns=3801583 draw_ns=20636500
+scroll_ns 2751125 1932917 1863625 2219292 1946417 1953291 1980958 1989709 2040584 1985792 2090833 2245375 2107875 2215750 2123000 2092209 2328291 2061416 2305333 2019000 2037458 2221375 2111042 2218041
+            39649280  maximum resident set size
+           267748216  peak memory footprint
+file=.work/5MB.md link_boxes=2 bytes=5000000 events=152880 tokens=279006 marks=129 charts=0 height=1082.8926 pixels=1520x2000 fonts=true/true/true/true parse_ns=16417542 layout_ns=4293417 draw_ns=21100916
+scroll_ns 2860208 1999375 1899125 2346583 1960709 1962792 2020041 2000750 2007709 1982250 2054375 2329833 2076834 2129000 2045250 2052583 2327458 2202458 2485875 2118416 2163625 2140875 2155209 2181292
+            68485120  maximum resident set size
+           296600440  peak memory footprint
+ 0:47  up 2 days,  5:46, 2 users, load averages: 8.87 13.19 14.48
+file=sample.md link_boxes=2 bytes=1307 events=40 tokens=73 marks=207 charts=2 height=1904.9995 pixels=1520x4800 fonts=true/true/true/true parse_ns=47958 layout_ns=4299167 draw_ns=29957542
+            37535744  maximum resident set size
+           285295480  peak memory footprint
+file=sample.md link_boxes=2 bytes=1307 events=40 tokens=73 marks=133 charts=0 height=1126.8926 pixels=1520x2000 fonts=true/true/true/true parse_ns=48834 layout_ns=3596125 draw_ns=21196208
+scroll_ns 2802334 1978917 1915541 2329416 1976750 1949250 2117958 1983875 1998000 1977959 2062500 2265042 2110125 2105500 2117708 2118333 2334209 2101291 2515875 2112958 2130875 2120250 2177708 2182166
+            34652160  maximum resident set size
+           262751072  peak memory footprint
+file=.work/1MB.md link_boxes=2 bytes=1000000 events=30560 tokens=55772 marks=129 charts=0 height=1082.8926 pixels=1520x2000 fonts=true/true/true/true parse_ns=3199625 layout_ns=4121167 draw_ns=20909625
+scroll_ns 2902334 2036292 1974667 2399917 1983208 1948458 1952958 2006334 2066542 1985291 2138042 2373167 2096709 2212959 2136042 2095125 2347708 2120042 2604416 2090334 2126875 2095917 2047417 2052792
+            39469056  maximum resident set size
+           267567968  peak memory footprint
+file=.work/5MB.md link_boxes=2 bytes=5000000 events=152880 tokens=279006 marks=129 charts=0 height=1082.8926 pixels=1520x2000 fonts=true/true/true/true parse_ns=16378666 layout_ns=3739917 draw_ns=20290125
+scroll_ns 2671041 1836792 1813667 2157125 1856042 1981500 1922833 1944834 2016083 1933833 1954916 2213500 1988333 2078625 2020541 2040667 2290000 2140041 2415584 2080167 2107208 2097000 2148750 2079084
+            69517312  maximum resident set size
+           297649040  peak memory footprint
+ 0:47  up 2 days,  5:46, 2 users, load averages: 8.87 13.19 14.48
+file=sample.md link_boxes=2 bytes=1307 events=40 tokens=73 marks=207 charts=2 height=1904.9995 pixels=1520x4800 fonts=true/true/true/true parse_ns=50333 layout_ns=3831542 draw_ns=28265000
+            37421056  maximum resident set size
+           285164384  peak memory footprint
+file=sample.md link_boxes=2 bytes=1307 events=40 tokens=73 marks=133 charts=0 height=1126.8926 pixels=1520x2000 fonts=true/true/true/true parse_ns=50167 layout_ns=3601833 draw_ns=21385542
+scroll_ns 2867875 1985500 2123916 2593667 1961000 1895875 1929292 1921708 1949417 1894667 2004458 2276834 2042166 2315083 2092375 2108875 2302209 2094250 2515708 2098291 2134083 2101375 2082083 2110625
+            34553856  maximum resident set size
+           262669176  peak memory footprint
+file=.work/1MB.md link_boxes=2 bytes=1000000 events=30560 tokens=55772 marks=129 charts=0 height=1082.8926 pixels=1520x2000 fonts=true/true/true/true parse_ns=3299125 layout_ns=3592041 draw_ns=20518375
+scroll_ns 2778667 1927791 1863500 2462458 1892042 1902458 1908000 1950833 2035750 1909417 1935959 2202875 2015584 2128167 2042667 2063917 2320333 2117083 2571292 2082292 2110292 2080667 2198084 3125583
+            39469056  maximum resident set size
+           267551560  peak memory footprint
+file=.work/5MB.md link_boxes=2 bytes=5000000 events=152880 tokens=279006 marks=129 charts=0 height=1082.8926 pixels=1520x2000 fonts=true/true/true/true parse_ns=16424041 layout_ns=4271834 draw_ns=21331375
+scroll_ns 2818542 1945083 1869500 2303708 1947292 1922000 1954417 1991917 2011584 1980958 2025417 2274333 2072917 2134209 2079958 2041584 2363000 2065167 2388584 2104875 2064750 2082083 2125667 2122667
+            69681152  maximum resident set size
+           297812880  peak memory footprint
+ 0:47  up 2 days,  5:46, 2 users, load averages: 8.87 13.19 14.48
+file=sample.md link_boxes=2 bytes=1307 events=40 tokens=73 marks=207 charts=2 height=1904.9995 pixels=1520x4800 fonts=true/true/true/true parse_ns=47000 layout_ns=4079667 draw_ns=29588958
+            37273600  maximum resident set size
+           285016928  peak memory footprint
+file=sample.md link_boxes=2 bytes=1307 events=40 tokens=73 marks=133 charts=0 height=1126.8926 pixels=1520x2000 fonts=true/true/true/true parse_ns=51041 layout_ns=3770584 draw_ns=22221666
+scroll_ns 2930292 1982542 1951584 2320833 1944458 1950583 1923209 1986375 2029667 1961209 2055417 2348792 2112625 2199875 2142000 2077417 2321208 2173125 2488125 2153417 2174541 2123375 2122209 2106916
+            34848768  maximum resident set size
+           262931296  peak memory footprint
+file=.work/1MB.md link_boxes=2 bytes=1000000 events=30560 tokens=55772 marks=129 charts=0 height=1082.8926 pixels=1520x2000 fonts=true/true/true/true parse_ns=3078791 layout_ns=3618000 draw_ns=21554000
+scroll_ns 2927167 1941084 2230959 2649334 1957084 1932666 2068542 2277708 2043042 1986042 2058458 2348875 2081333 2151791 2046417 2112917 2414000 2161250 2471250 2174834 2181458 2191958 2140041 2229875
+            39452672  maximum resident set size
+           267535200  peak memory footprint
+file=.work/5MB.md link_boxes=2 bytes=5000000 events=152880 tokens=279006 marks=129 charts=0 height=1082.8926 pixels=1520x2000 fonts=true/true/true/true parse_ns=16505750 layout_ns=4360084 draw_ns=23601625
+scroll_ns 2973208 1965708 1983750 2391584 2001250 2009083 2019792 2984417 2102333 2016709 1999583 2323542 2120083 2153375 2198458 2099625 2461583 2232209 2528333 2197666 2249750 2157000 2190792 2167250
+            70893568  maximum resident set size
+           299008888  peak memory footprint
