@@ -7,22 +7,23 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
         if p.editor.live {
             let sel = s.place.selection
             let head = sel.head
-            p.page.picked = .Some((sel.anchor, head))
+            p.page.picked = .Some((p.page.display_place(sel.anchor), p.page.display_place(head)))
             while !p.page.settle(s.tree(), s.text()) {}
             p.editor.preview.close()
             p.editor.preview = p.page.focus(s.tree(), s.text(), head)
             if p.editor.reveal && (!p.editor.preview.found || p.editor.preview.y < 0.0 ||
                 p.editor.preview.y + p.editor.preview.height > p.room() - 24.0) {
-                p.page.go(s.tree(), s.text(), head, p.room() * 0.45)
+                let display = p.page.display_place(head)
+                p.page.go(s.tree(), s.text(), display, p.room() * 0.45)
                 while !p.page.settle(s.tree(), s.text()) {}
                 p.editor.preview.close()
                 p.editor.preview = p.page.focus(s.tree(), s.text(), head)
             }
-            p.editor.source.top = p.page.reading().0
+            p.editor.source.top = p.page.source_of(p.page.reading().0)
         }
         p.layout_source(s.text(), s.tree(), s.place.selection, mut c)
         if p.editor.live {
-            s.place.top = p.page.reading().0
+            s.place.top = p.page.source_of(p.page.reading().0)
             let l: view page.Live = p.editor.preview
             p.editor.geometry.clear()
             c.rows = [ui.MacRow { stops: [s.text().utf16_at(s.place.selection.head)], xs: [l.caret], y: p.down() + l.y, h: l.height }]

@@ -25,3 +25,10 @@ if "--reference" in sys.argv:
                    check=True,timeout=35,stdout=subprocess.DEVNULL)
     subprocess.run(["magick",case/"old-light.png",out/"link.png","+append","-strip",
                     out/"reader-and-live.png"],check=True)
+
+complex_source = here / "complex.md"
+for name,word in dict(long="walking-directions", quote="nested branch", wrapped="several lines",
+                      html="stays on", footnote="route").items():
+    at = complex_source.read_bytes().index(word.encode())+1
+    subprocess.run([sys.argv[1],"--headless-render",complex_source,out/(name+".png"),
+                    "--width","540","--height","910","--caret",str(at)],check=True)

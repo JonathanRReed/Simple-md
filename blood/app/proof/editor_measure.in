@@ -238,7 +238,8 @@ priv fn calm(mut p: page.Page, tree: markdown.Tree, content: text.Content) needs
         let l = p.focus(tree,content,at)
         if !l.found || l.y < 0.0 || l.y >= p.height {
             l.close()
-            p.go(tree,content,at,100.0)
+            let display = p.display_place(at)
+            p.go(tree,content,display,100.0)
             while !p.settle(tree,content) {}
             l = p.focus(tree,content,at)
         }

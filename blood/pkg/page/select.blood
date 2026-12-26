@@ -274,3 +274,12 @@ pub fn Page.code_at(p: Page, tree: markdown.Tree, now: text.Content, at: u64) ->
     tree.tokens(at, to) { t => if t.kind == markdown.CODE_TEXT || t.kind == markdown.CODE_BREAK { now.read(t.from, t.to) { d => out.push_bytes(d) } } }
     std.text.from_utf8_lossy(out.view_of())
 }
+
+/// The beginning of the block includes Markdown hidden by Read.
+pub fn Page.edit_start(p: Page, x: f32, y: f32) -> Option<u64> {
+    let .Some(spot) = p.spot(x,y) else { return .None }
+    let b: view Block = p.blocks[spot.block]
+    let r = b.laid.rows[spot.row]
+    if spot.y > 0.0 || spot.x < 0.0 || spot.x > r.width + 1.0 { return .None }
+    .Some(b.from)
+}

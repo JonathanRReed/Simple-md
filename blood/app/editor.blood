@@ -87,8 +87,8 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         p.editor.visible = true
         p.editor.blink = ui.WindowHost.now_ns() / 1_000_000 + 750
         let (top, _) = p.page.reading()
-        p.editor.source.top = top
-        if p.page.picked is .Some(sel) { s.place.selection = text.Selection { anchor: sel.0, head: sel.1 } }
+        p.editor.source.top = p.page.source_of(top)
+        if p.page.picked is .Some(sel) { s.place.selection = text.Selection { anchor: p.page.source_of(sel.0), head: p.page.source_of(sel.1) } }
         if p.editor.at is .Some(at) { s.place.selection = text.Selection.caret(at) }
         p.editor.reveal = p.editor.at is .Some(_)
         p.editor.at = .None
@@ -103,8 +103,8 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         p.editor.preview.close()
         p.editor.preview = page.Live {}
         let sel = s.place.selection
-        p.page.picked = .Some((sel.anchor, sel.head))
-        if !p.editor.live { p.page.go(s.tree(), s.text(), p.editor.source.top, 8.0) }
+        p.page.picked = .Some((p.page.display_place(sel.anchor),p.page.display_place(sel.head)))
+        if !p.editor.live { let place = p.page.display_place(p.editor.source.top); p.page.go(s.tree(), s.text(), place, 8.0) }
     }
     p.dirty = true
 }
@@ -174,8 +174,8 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     for tag in commands {
         if tag == EDIT || tag == SOURCE || tag == LIVE {
             if tag != EDIT {
-                if tag == LIVE && !p.editor.live && p.editor.client != 0 { p.page.go(s.tree(), s.text(), p.editor.source.top, 8.0) }
-                if tag == SOURCE && p.editor.live { p.editor.source.top = p.page.reading().0 }
+                if tag == LIVE && !p.editor.live && p.editor.client != 0 { let place = p.page.display_place(p.editor.source.top); p.page.go(s.tree(), s.text(), place, 8.0) }
+                if tag == SOURCE && p.editor.live { p.editor.source.top = p.page.source_of(p.page.reading().0) }
                 p.editor.live = tag == LIVE
             }
             p.mode(mut s, tag != EDIT || p.editor.client == 0)

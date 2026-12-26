@@ -104,3 +104,27 @@ test "Live Preview keeps a caret in indentation before a heading" {
         assert live.found && live.caret > 0.0
     }
 }
+
+test "double click starts at heading marker and Live uses the original footnote bytes" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "# Title\n\n> - a nested item\n\nReference[^a].\n\n[^a]: a **bold** note.\n"
+        let doc = text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let row = p.blocks[0].laid.rows[0]
+        assert p.edit_start(p.left+row.x+4.0,row.top-p.into+4.0) == .Some(0)
+        let at = raw.find("bold")? + 1
+        assert p.display_place(at) >= p.len
+        assert p.source_of(p.display_place(at)) == at
+        let live = p.focus(tree,doc.text(),at)
+        defer live.close()
+        assert live.found && live.id != 0
+        assert std.text.from_utf8_lossy(live.shown.text.view_of()).contains("**bold**")
+    }
+}

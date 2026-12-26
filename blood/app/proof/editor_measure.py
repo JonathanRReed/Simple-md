@@ -80,7 +80,7 @@ void sm_compose(uint64_t host) {
         subprocess.run([sys.executable,app/"proof/many.py",exe,"measure"],check=True)
         sys.exit(0)
     if len(sys.argv)>1 and sys.argv[1] == "calm":
-        for name in ["live","first","second"]:
+        for name in ["live","first","second","complex"]:
             path = stage/name
             path.mkdir()
             shutil.copy(app/"proof"/f"{name}.md",path/"note.md")

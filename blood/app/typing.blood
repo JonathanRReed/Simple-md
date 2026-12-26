@@ -275,7 +275,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
                 let at = if p.editor.live {
                     let hit = p.editor.preview.hit(x, y - p.down())
                     if hit is .Some(pos) { pos }
-                    else if p.page.piece_at(x, y - p.down(), .Letter) is .Some(r) { r.0 }
+                    else if p.page.piece_at(x, y - p.down(), .Letter) is .Some(r) { p.page.source_of(r.0) }
                     else { s.text().len() }
                 } else { p.editor.source.hit(x, y - p.down()) }
                 p.select(mut s, at, ev.kind == 3 || ev.mods & 2 != 0)
