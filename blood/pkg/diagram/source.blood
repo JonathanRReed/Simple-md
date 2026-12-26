@@ -44,6 +44,9 @@ struct Row {
 struct Source {
     rows: Vec<Row> = []
     words: Map<str,Range> = Map.new()
+    node_labels: Map<str,Range> = Map.new()
+    edge_labels: Vec<Range> = []
+    label_bytes: u64 = 0
     edges: Vec<Range> = []
     styles: Vec<Row> = []
     header: u64 = 0
@@ -129,6 +132,12 @@ fn tokenize(src: str, mut d: Drawing) -> Source {
         let row = Row { at, text: t.clone(), indent: raw.find(t) ?? 0 }
         if t.starts_with("linkStyle ") { a.styles.push(move row)
             continue }
+        if d.kind=="flowchart" || d.kind=="graph" {
+            a.rows.push(move row)
+            if a.rows.len()>4096 { problem(mut d,at.line,"statement limit exceeded")
+                break }
+            continue
+        }
         if t.contains("--") || t.contains("->") || t.contains("==") || t.contains("-.") || t.contains("..") || t.contains("~~") || t.contains("-x") || t.contains("-)") {
             a.edges.push(at)
         }

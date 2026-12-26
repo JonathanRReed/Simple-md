@@ -1,0 +1,122 @@
+namespace diagram
+
+// ASCII delimiters never split a UTF-8 scalar. Ranges remain in the original
+// byte stream, including CR and any indentation before the statement.
+@derive(Copy, Eq)
+enum Kind { Word, Shape, Arrow, Caption, Class, Group, EdgeId, End }
+
+struct Token {
+    kind: Kind
+    at: Range
+    text: str
+    inner: Range
+}
+
+fn starts(s: str,i: u64,t: str) -> bool {
+    if i+t.len()>s.len() { return false }
+    for j in 0..t.len() { if s.byte(i+j)!=t.byte(j) { return false } }
+    true
+}
+
+fn whitespace(b: u8) -> bool { b==32 || b==9 || b==13 || b==10 }
+
+fn trimmed(s: str,lo: u64,hi: u64,line: u64) -> Range {
+    let x = lo
+    let y = hi
+    while x<y && whitespace(s.byte(x)) { x+=1 }
+    while y>x && whitespace(s.byte(y-1)) { y-=1 }
+    Range { start:x,end:y,line }
+}
+
+fn token(s: str,base: u64,line: u64,kind: Kind,i: u64,j: u64,lo: u64,hi: u64) -> Token {
+    let r = trimmed(s,lo,hi,line)
+    Token { kind,at:Range { start:base+i,end:base+j,line },
+        text:s[r.start..r.end].clone(),inner:Range { start:base+r.start,end:base+r.end,line } }
+}
+
+fn arrow_start(s: str,i: u64) -> bool {
+    starts(s,i,"--") || starts(s,i,"-.") || starts(s,i,"==") || starts(s,i,"~~") ||
+    starts(s,i,"<--") || starts(s,i,"<==") || starts(s,i,"<-.") || starts(s,i,"o--") || starts(s,i,"x--")
+}
+
+fn arrow_end(s: str,start: u64) -> u64 {
+    let i = start
+    if starts(s,i,"<") || starts(s,i,"x") || starts(s,i,"o") { i+=1 }
+    while i<s.len() && (s.byte(i)==45 || s.byte(i)==46 || s.byte(i)==61 || s.byte(i)==126) { i+=1 }
+    if i<s.len() && (s.byte(i)==62 || s.byte(i)==120 || s.byte(i)==111) { i+=1 }
+    i
+}
+
+fn bracket(s: str,i: u64) -> (str,str) {
+    for (left,right) in [("(((",")))"),("((","))"),("([","])"),("(-","-)"),("[(",")]"),("[[","]]"),("{{","}}"),("@{","}"),("[","]"),("(",")"),("{","}"),(">","]"),("|","|")] {
+        if starts(s,i,left) { return (left.clone(),right.clone()) }
+    }
+    ("","")
+}
+
+fn scan(s: str,base: u64,line: u64,mut d: Drawing) -> Vec<Token> {
+    let out: Vec<Token> = []
+    let i: u64 = 0
+    let n = s.len()
+    while i<n {
+        if out.len()>4096 { problem(mut d,line,"expected fewer tokens")
+            break }
+        if whitespace(s.byte(i)) { i+=1
+            continue }
+        if starts(s,i,"%%") { break }
+        let start = i
+        let c = s.byte(i)
+        if c==59 || c==38 {
+            out.push(token(s,base,line,if c==59 { .End } else { .Group },i,i+1,i,i+1))
+            i+=1
+        } else if arrow_start(s,i) {
+            i = arrow_end(s,i)
+            let short = i-start==2
+            let a = i
+            if short {
+                while i<n && !arrow_start(s,i) && !starts(s,i,".-") { i+=1 }
+                if i==n { problem(mut d,line,"expected a closing arrow")
+                    break }
+                let stop = i
+                i = arrow_end(s,i)
+                let edge = token(s,base,line,.Arrow,start,i,stop,i)
+                edge.inner = trimmed(s,a,stop,line)
+                edge.inner.start+=base
+                edge.inner.end+=base
+                out.push(move edge)
+            } else { out.push(token(s,base,line,.Arrow,start,i,i,i))
+                out[out.len()-1].text = s[start..i].clone() }
+        } else if c==91 || c==40 || c==123 || c==62 || c==124 || starts(s,i,"@{") {
+            let (left,right) = bracket(s,i)
+            i+=left.len()
+            let a = i
+            let quoted = false
+            while i<n {
+                if !quoted && starts(s,i,right) { break }
+                if s.byte(i)==34 && (i==a || s.byte(i-1)!=92) { quoted = !quoted }
+                i+=1
+            }
+            if i==n { problem(mut d,line,"expected $right")
+                break }
+            let end = i+right.len()
+            out.push(token(s,base,line,if c==124 { .Caption } else { .Shape },start,end,a,i))
+            i = end
+        } else {
+            let cls = starts(s,i,":::")
+            if cls { i+=3 }
+            let a = i
+            while i<n {
+                let b = s.byte(i)
+                if whitespace(b) || b==59 || b==38 || b==91 || b==40 || b==123 || b==62 || b==124 || b==64 || starts(s,i,":::") || arrow_start(s,i) { break }
+                i+=1
+            }
+            if a==i { problem(mut d,line,"expected an identifier")
+                break }
+            let named = i<n && s.byte(i)==64 && !starts(s,i,"@{")
+            let end = if named { i+1 } else { i }
+            out.push(token(s,base,line,if cls { .Class } else if named { .EdgeId } else { .Word },start,end,a,i))
+            i = end
+        }
+    }
+    out
+}

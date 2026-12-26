@@ -91,3 +91,25 @@ test "diagram.stability" {
 test "diagram.truncated relation" {
     assert(example("classDiagram\nA \"-- B").line==2)
 }
+
+test "diagram.token ranges" {
+    let src = "flowchart LR\r\n  A[\"猫\"] -->|cats| B -->|dogs| A\r\n"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.edges.len()==2)
+    let n = d.items[0].at
+    assert(src[n.start..n.end]=="A[\"猫\"]")
+    let l = d.labels[3]
+    assert(src[l.start..l.end]=="dogs")
+    assert(d.items[2].at.end<d.items[3].at.start)
+}
+
+test "diagram.branch routing" {
+    let d = example("graph LR\nA{Ready?} -->|yes| B\nA -->|no| C")
+    let curves: u64 = 0
+    for s in d.scene.strokes { if s.kind==.QuadBezier { curves+=1 } }
+    assert(curves>=4)
+    for e in d.scene.edges {
+        let r = e.label_rect ?? mermaid.Rect {}
+        assert(r.w>0.0 && r.right()+12.0<e.waypoints[1].x)
+    }
+}

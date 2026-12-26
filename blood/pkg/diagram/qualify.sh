@@ -7,5 +7,5 @@ uptime
 .run/native .run/bench-*.mmd
 bun oracle.mjs .run/bench-*.mmd
 uptime
-.run/native --fuzz .run/sheet-*.mmd
+.run/native --fuzz .run/work-*.mmd
 uptime

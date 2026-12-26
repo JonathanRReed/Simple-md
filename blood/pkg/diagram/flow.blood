@@ -1,0 +1,314 @@
+namespace diagram
+
+struct Flow {
+    graph: Graph = Graph {}
+    groups: Map<str,u64> = Map.new()
+    stack: Vec<mermaid.SubgraphId> = []
+    previous: Vec<u64> = []
+    named: Set<str> = Set.new()
+    classes: Map<str,mermaid.NodeStyle> = Map.new()
+    styles: Map<str,mermaid.NodeStyle> = Map.new()
+    assigned: Map<str,str> = Map.new()
+}
+
+fn direction(text: str) -> mermaid.Dir {
+    match text { "LR"=>.Right,"RL"=>.Left,"BT"=>.Up,_=>.Down }
+}
+
+fn paint(text: str) -> mermaid.NodeStyle {
+    let p = mermaid.NodeStyle {}
+    for prop in text.split(",") {
+        let key = before(prop,":")
+        let v = after(prop,":")
+        if key=="stroke-width" {
+            if number(before(v,"px")) is .Some(w) { p.stroke_width = .Some(std.num.clamp(w,0.25,12.0).to_f32()) }
+        } else if key=="stroke-dasharray" { p.dashed = .Some(true) }
+        else if color.parse_hex(v) is .Some(bits) {
+            let c = color.from_rgba_u32(bits)
+            if key=="fill" { p.fill = .Some(c) }
+            if key=="stroke" { p.stroke = .Some(c) }
+            if key=="color" { p.text_color = .Some(c) }
+        }
+    }
+    p
+}
+
+fn shape(name: str) -> mermaid.NodeShape {
+    match name {
+        "rounded" | "event" | "round" => .Rounded
+        "circle" | "sm-circ" | "start" | "f-circ" | "cross-circ" => .Circle
+        "dbl-circ" | "double-circle" | "stop" | "fr-circ" => .DoubleCircle
+        "stadium" | "terminal" | "ellipse" => .Stadium
+        "diam" | "diamond" | "decision" | "question" => .Diamond
+        "hex" | "hexagon" | "prepare" => .Hexagon
+        "cyl" | "cylinder" | "database" | "db" | "disk" => .Cylinder
+        "subproc" | "subroutine" | "fr-rect" | "procs" | "processes" => .Subroutine
+        "trap-b" | "trapezoid-bottom" | "priority" | "trapezoid" => .Trapezoid
+        "trap-t" | "manual" | "trapezoid-top" => .TrapezoidAlt
+        "lean-r" | "in-out" => .Parallelogram
+        "lean-l" | "out-in" => .ParallelogramAlt
+        "odd" => .Asymmetric
+        _ => .Rect
+    }
+}
+
+fn decoded(text: str) -> str {
+    let s = clean(unquote(text)).replace("**","").replace("#quot;","\"").replace("#amp;","&").replace("#colon;",":").replace("#semi;",";").replace("&quot;","\"")
+    if s.starts_with("fa:fa-") || s.starts_with("fab:fa-") || s.starts_with("fas:fa-") { s = after(s," ") }
+    if s.contains("_") && text.contains("`") { s = s.replace("_","") }
+    if s.starts_with("*") && s.ends_with("*") && s.len()>=2 { s = s[1..s.len()-1].clone() }
+    if !s.contains("#") { return s }
+    let out = ""
+    let start: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i)!=35 { continue }
+        let j = i+1
+        while j<s.len() && j-i<9 && s.byte(j)>=48 && s.byte(j)<=57 { j+=1 }
+        if j>i+1 && j<s.len() && s.byte(j)==59 {
+            let v = std.num.parse_u64(s[i+1..j]) ?? 0
+            if v>0 && v<=1114111 && (v<55296 || v>57343) {
+                out.push(s[start..i])
+                std.text.push_scalar(mut out,v.to_u32())
+                start = j+1
+            }
+        }
+    }
+    out.push(s[start..s.len()])
+    out
+}
+
+fn node_spec(mut n: mermaid.FlowNode,t: Token,src: str) -> Range {
+    let spec = src[t.at.start..t.at.end]
+    let at = t.inner
+    if spec.starts_with("@{") {
+        let name = before(after(t.text,"shape:"),",")
+        if !name.is_empty() { n.shape = shape(unquote(name)) }
+        let v = after(t.text,"label:")
+        if !v.is_empty() {
+            let q = if v.starts_with("\"") { before(v[1..v.len()],"\"") } else { before(v,",") }
+            n.label = decoded(q)
+            at.start = t.inner.end-v.len()
+            at.end = at.start+q.len()
+            if v.starts_with("\"") { at.end = std.num.min(t.inner.end,at.end+2) }
+        }
+        match name {
+            "sm-circ" | "start" | "framed-circle" | "fr-circ" | "fork" | "join" | "hourglass" | "bolt" | "f-circ" | "cross-circ" => {
+                n.label = ""
+                if name=="framed-circle" { n.shape = .DoubleCircle }
+            }
+            _ => {}
+        }
+        return at
+    }
+    let value = t.text.clone()
+    if (value.starts_with("/") || value.starts_with("\\")) && (value.ends_with("/") || value.ends_with("\\")) && value.len()>=2 {
+        n.shape = if value.starts_with("/") { if value.ends_with("/") { .Parallelogram } else { .Trapezoid } } else if value.ends_with("/") { .TrapezoidAlt } else { .ParallelogramAlt }
+        value = value[1..value.len()-1].clone()
+        at.start+=1
+        at.end-=1
+    } else {
+        n.shape = if spec.starts_with("(((") { .DoubleCircle } else if spec.starts_with("((") { .Circle }
+            else if spec.starts_with("([") || spec.starts_with("(-") { .Stadium }
+            else if spec.starts_with("(") { .Rounded } else if spec.starts_with("[[") { .Subroutine }
+            else if spec.starts_with("[(") { .Cylinder } else if spec.starts_with("{{") { .Hexagon }
+            else if spec.starts_with("{") { .Diamond } else if spec.starts_with(">") { .Asymmetric } else { .Rect }
+    }
+    n.label = decoded(value)
+    at
+}
+
+fn group(mut f: Flow,mut a: Source,ts: Vec<Token>,mut pos: u64,src: str,mut d: Drawing) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    while pos<ts.len() && ts[pos].kind==.Word {
+        let key = ts[pos].text
+        let at = ts[pos].at
+        pos+=1
+        let spec = pos<ts.len() && ts[pos].kind==.Shape
+        if spec && (f.named.contains(key) || f.groups.contains(key)) {
+            pos+=1
+            continue
+        }
+        let id = vertex(mut f.graph,key,key)
+        if id>=600 { problem(mut d,at.line,"node limit 600 exceeded")
+            return [] }
+        if !a.words.contains(key) { a.words.insert(key.clone(),at) }
+        if !f.stack.is_empty() && f.graph.nodes[id].subgraph is .None {
+            f.graph.nodes[id].subgraph = .Some(f.stack[f.stack.len()-1])
+        }
+        if spec {
+            let label = node_spec(mut f.graph.nodes[id],ts[pos],src)
+            a.words.insert(key.clone(),Range { start:at.start,end:ts[pos].at.end,line:at.line })
+            a.node_labels.insert(key.clone(),label)
+            pos+=1
+        }
+        if pos<ts.len() && ts[pos].kind==.Class {
+            f.assigned.insert(key.clone(),ts[pos].text.clone())
+            pos+=1
+        }
+        ids.push(id)
+        if pos>=ts.len() || ts[pos].kind!=.Group { break }
+        pos+=1
+    }
+    ids
+}
+
+fn chain(mut f: Flow,mut a: Source,ts: Vec<Token>,src: str,mut d: Drawing) {
+    let i: u64 = 0
+    while i<ts.len() {
+        if ts[i].kind==.End { i+=1
+            continue }
+        let start = i
+        let continued = ts[i].kind==.Arrow && !f.previous.is_empty()
+        let prev = if continued { std.mem.take(mut f.previous) } else { group(mut f,mut a,ts,mut i,src,mut d) }
+        if !continued && i==start { problem(mut d,ts[i].at.line,"expected a node")
+            return }
+        while i<ts.len() && (ts[i].kind==.Arrow || ts[i].kind==.EdgeId) {
+            let at = ts[i].at
+            if ts[i].kind==.EdgeId { let _ = f.named.insert(ts[i].text.clone())
+                i+=1 }
+            if i>=ts.len() || ts[i].kind!=.Arrow { problem(mut d,at.line,"expected an arrow")
+                return }
+            let op = ts[i].text
+            let label = ts[i].inner
+            at.end = ts[i].at.end
+            i+=1
+            if i<ts.len() && ts[i].kind==.Caption {
+                label = ts[i].inner
+                at.end = ts[i].at.end
+                i+=1
+            }
+            let next = group(mut f,mut a,ts,mut i,src,mut d)
+            if next.is_empty() { problem(mut d,at.line,"expected an arrow target")
+                return }
+            let text = decoded(src[label.start..label.end])
+            for from in prev {
+                for to in next {
+                    if f.graph.edges.len()>=1500 || a.label_bytes+text.len()>262144 { problem(mut d,at.line,"edge or label limit exceeded")
+                        return }
+                    a.label_bytes+=text.len()
+                    let k = f.graph.edges.len()
+                    connect(mut f.graph,from,to,op,text)
+                    if op.contains("~") { f.graph.edges[k].line = .Invisible }
+                    if op.contains("=") { f.graph.edges[k].line = .Thick }
+                    if op.starts_with("x") { f.graph.edges[k].head_from = .Cross }
+                    if op.ends_with("x") { f.graph.edges[k].head_to = .Cross }
+                    if op.len()>3 { f.graph.edges[k].minlen = std.num.min(8u64,op.len()-2).to_u8() }
+                    a.edges.push(at)
+                    a.edge_labels.push(label)
+                }
+            }
+            prev = move next
+        }
+        f.previous = move prev
+    }
+}
+
+fn statement(mut f: Flow,mut a: Source,mut d: Drawing,src: str,r: Row) {
+    let t = r.text
+    let key = part(t)
+    let rest = after(t," ")
+    if key=="direction" {
+        if f.stack.is_empty() { f.graph.dir = direction(rest) }
+        else { f.graph.groups[f.stack[f.stack.len()-1].index()].dir = .Some(direction(rest)) }
+        return
+    }
+    if key=="subgraph" {
+        if f.stack.len()>=8 || f.graph.groups.len()>=200 { problem(mut d,r.at.line,"subgraph limit exceeded")
+            return }
+        let name = unquote(before(rest,"["))
+        let title = if rest.contains("[") { decoded(before(after(rest,"["),"]")) } else { decoded(name) }
+        let i = f.graph.groups.len()
+        let id = mermaid.SubgraphId.of(i)
+        let parent: Option<mermaid.SubgraphId> = if f.stack.is_empty() { .None } else { .Some(f.stack[f.stack.len()-1]) }
+        f.graph.groups.push(mermaid.Subgraph { id,key:name.clone(),title:move title,parent })
+        f.groups.insert(name.clone(),i)
+        a.words.insert(name.clone(),r.at)
+        f.stack.push(id)
+        return
+    }
+    if key=="end" {
+        if f.stack.is_empty() { problem(mut d,r.at.line,"expected a subgraph before end")
+            return }
+        let _ = f.stack.pop() ?? mermaid.SubgraphId.of(0)
+        return
+    }
+    if key=="style" || key=="classDef" || key=="class" {
+        let body = before(after(rest," "),";")
+        for name in part(rest).split(",") {
+            if key=="class" { f.assigned.insert(name.clone(),body.clone()) }
+            else if key=="style" { f.styles.insert(name.clone(),paint(body)) }
+            else { f.classes.insert(name.clone(),paint(body)) }
+        }
+        return
+    }
+    let ts = scan(t,r.at.start+r.indent,r.at.line,mut d)
+    if d.line==0 { chain(mut f,mut a,ts,src,mut d) }
+}
+
+fn resolve(mut f: Flow) {
+    let kept: Vec<mermaid.FlowNode> = []
+    let remap: Vec<u64> = []
+    for node in mut f.graph.nodes {
+        let id = node.key
+        let style = f.classes.get("default") ?? mermaid.NodeStyle {}
+        if f.assigned.lookup(id) is .Some(name) {
+            if f.classes.lookup(name) is .Some(p) { style = mermaid.NodeStyle.merge(style,p) }
+        }
+        if f.styles.lookup(id) is .Some(p) { style = mermaid.NodeStyle.merge(style,p) }
+        node.style = move style
+        remap.push(kept.len())
+        if f.groups.contains(id) { continue }
+        node.id = mermaid.NodeId.of(kept.len())
+        kept.push(node.clone())
+    }
+    for e in mut f.graph.edges {
+        let i = e.from.index()
+        let j = e.to.index()
+        if f.groups.lookup(f.graph.nodes[i].key) is .Some(sg) {
+            e.from_subgraph = .Some(mermaid.SubgraphId.of(sg))
+            e.from = mermaid.NodeId.of(0)
+        } else { e.from = mermaid.NodeId.of(remap[i]) }
+        if f.groups.lookup(f.graph.nodes[j].key) is .Some(sg) {
+            e.to_subgraph = .Some(mermaid.SubgraphId.of(sg))
+            e.to = mermaid.NodeId.of(0)
+        } else { e.to = mermaid.NodeId.of(remap[j]) }
+    }
+    f.graph.nodes = move kept
+}
+
+fn flow(mut d: Drawing,mut a: Source,src: str) -> Graph {
+    let f = Flow {}
+    for prop in d.items {
+        if prop.role=="config" && prop.text.starts_with("title:") { f.graph.title = .Some(unquote(after(prop.text,":"))) }
+    }
+    let rows = std.mem.take(mut a.rows)
+    let pending: Option<Range> = .None
+    for row in rows {
+        let r = row.clone()
+        if row.at.line==a.header {
+            f.graph.dir = direction(before(after(row.text," "),";"))
+            let cut = row.text.find(";") ?? { continue }
+            r.indent+=cut+1
+            r.text = row.text[cut+1..row.text.len()].clone()
+        }
+        if pending is .Some(at) {
+            r.text = src[at.start..row.at.end].clone()
+            r.at = Range { start:at.start,end:row.at.end,line:at.line }
+            r.indent = 0
+            pending = .None
+        }
+        if r.text.split("\"").len()%2==0 || (r.text.contains("@{") && !r.text.contains("}")) {
+            pending = .Some(Range { start:r.at.start+r.indent,end:r.at.end,line:r.at.line })
+            if r.text.len()>4096 { problem(mut d,r.at.line,"label limit exceeded")
+                break }
+            continue
+        }
+        statement(mut f,mut a,mut d,src,r)
+        if d.line>0 { break }
+    }
+    if pending is .Some(at) { problem(mut d,at.line,"expected closing quote or brace") }
+    if !f.stack.is_empty() { problem(mut d,rows[rows.len()-1].at.line,"expected end") }
+    a.rows = move rows
+    resolve(mut f)
+    move f.graph
+}

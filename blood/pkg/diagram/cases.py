@@ -52,11 +52,11 @@ def corpus(group):
             cases[path]=[p,j,kind]
     for i,line in enumerate(Path('sources.txt').read_text().splitlines()):
         split,p=line.split()
-        if split==group: add(p,Path('.run',str(i)).read_text(),kinds[i//18])
+        if split==group: add(p,Path('.run',str(i)).read_text(),kinds[i//18 if i<216 else (i-216)//12])
     paths=subprocess.check_output(['git','-C',str(root),'ls-files','app/test','app/docs','docs','*.md'],text=True).splitlines()
     files=sorted([x for x in paths if not x.startswith('blood/') and x.endswith(('.md','.mmd','.js','.ts','.tsx','.mdx','.markdown','.json','.txt'))],key=order)
     for i,p in enumerate(files):
-        if (i%3==0)==(group=='held'): add(p,(root/p).read_text(errors='replace'))
+        if group=='work': add(p,(root/p).read_text(errors='replace'))
     Path('.run/'+group+'.json').write_text(json.dumps(cases))
     print(group,len(cases))
 if __name__=='__main__':

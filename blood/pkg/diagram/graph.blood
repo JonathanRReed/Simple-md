@@ -3,6 +3,7 @@ namespace diagram
 struct Graph {
     nodes: Vec<mermaid.FlowNode> = []
     edges: Vec<mermaid.FlowEdge> = []
+    groups: Vec<mermaid.Subgraph> = []
     ids: Map<str,u64> = Map.new()
     dir: mermaid.Dir = .Down
     title: Option<str> = .None
@@ -38,7 +39,7 @@ fn graph_layout<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,a: Source,s
     }
     let graph = mermaid.Flowchart {
         dir:g.dir,title:move g.title,nodes:std.arena.Arena.from_vec(move g.nodes),
-        edges:std.arena.Arena.from_vec(move g.edges),subgraphs:std.arena.Arena.from_vec([]),classes:std.arena.Arena.from_vec([])
+        edges:std.arena.Arena.from_vec(move g.edges),subgraphs:std.arena.Arena.from_vec(move g.groups),classes:std.arena.Arena.from_vec([])
     }
     d.scene = mermaid.layout_flowchart(graph,st,m) ?? { problem(mut d,a.header,"expected a smaller graph")
         return }

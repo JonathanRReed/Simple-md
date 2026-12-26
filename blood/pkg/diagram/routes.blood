@@ -1,0 +1,142 @@
+namespace diagram
+
+// Work in rank and cross-rank coordinates. Two quadratics meet with the
+// same tangent at their midpoint. Split them at the label before drawing.
+fn point(horizontal: bool,u: f32,v: f32) -> mermaid.Pt {
+    if horizontal { mermaid.Pt.new(u,v) } else { mermaid.Pt.new(v,u) }
+}
+
+fn along(p: mermaid.Pt,horizontal: bool) -> f32 { if horizontal { p.x } else { p.y } }
+
+fn port(n: mermaid.LayoutNode,h: bool,sign: f32,old: mermaid.Pt) -> mermaid.Pt {
+    let r = n.rect
+    let p = r.center()
+    let extent = (if h { r.w } else { r.h })/2.0
+    let cross = (if h { r.h } else { r.w })/2.0
+    let offset = std.num.clamp(along(old,!h)-along(p,!h),-cross*0.45,cross*0.45)
+    match n.shape {
+        .Rect | .Rounded | .Subroutine => {},
+        .Circle | .DoubleCircle | .Stadium => { offset = 0.0 },
+        .Diamond => {
+            offset = std.num.clamp(offset,-4.0,4.0)
+            return point(h,along(p,h)+sign*extent*(1.0-std.f32.abs(offset)/cross),along(p,!h)+offset)
+        },
+        _ => { return old }
+    }
+    point(h,along(p,h)+sign*extent,along(p,!h)+offset)
+}
+
+fn arrow(mut s: mermaid.Scene,tip: mermaid.Pt,h: bool,sign: f32,col: color.Rgba) -> mermaid.Pt {
+    let u = along(tip,h)+sign*8.0
+    let v = along(tip,!h)
+    let idx = s.tris.len().to_u32()
+    s.tris.push(mermaid.SceneTri { a:tip,b:point(h,u,v-3.6),c:point(h,u,v+3.6) })
+    s.fills.push(.Tris { from:idx,len:1,color:col,layer:1 })
+    point(h,u-sign*0.5,v)
+}
+
+fn bend(mut s: mermaid.Scene,h: bool,u: f32,v: f32,x: f32,y: f32,group: u32,pen: mermaid.Stroke) {
+    let p = pen
+    p.group = group
+    p.p0 = point(h,u,v)
+    p.p1 = point(h,x,y)
+    if std.f32.abs(v-y)<0.01 { p.kind = .Line
+        s.strokes.push(p)
+        return }
+    let mid = (u+x)/2.0
+    p.kind = .QuadBezier
+    p.ctrl = point(h,mid,v)
+    p.p1 = point(h,mid,(v+y)/2.0)
+    s.strokes.push(p)
+    p.p0 = p.p1
+    p.ctrl = point(h,mid,y)
+    p.p1 = point(h,x,y)
+    s.strokes.push(p)
+}
+
+fn smooth(mut s: mermaid.Scene,st: mermaid.Style) {
+    let h = s.dir==.Left || s.dir==.Right
+    let base = s.nodes.len()+s.subgraphs.len()
+    let n = s.edges.len()
+    let incoming: Vec<u64> = Vec.filled(s.nodes.len(),0u64)
+    for e in s.edges { incoming[e.to.index()]+=1 }
+    let shifts: Vec<mermaid.Pt> = Vec.filled(n,mermaid.Pt {})
+    let redo: Vec<bool> = Vec.filled(n,false)
+    let pens: Vec<mermaid.Stroke> = Vec.filled(n,mermaid.Stroke { kind:.Line,p0:mermaid.Pt {},p1:mermaid.Pt {},color:st.line,width:st.stroke_width })
+    let keep: Vec<bool> = []
+    for k in 0..n {
+        let e = s.edges[k]
+        let simple = e.from_subgraph is .None && e.to_subgraph is .None && e.waypoints.len()>=2 && !e.self_loop && e.line!=.Invisible
+        if simple {
+            let a = s.nodes[e.from.index()].rank
+            let b = s.nodes[e.to.index()].rank
+            redo[k] = (a+1==b || b+1==a) && (e.head_from==.Normal || e.head_from==.None) && (e.head_to==.Normal || e.head_to==.None)
+        }
+        if e.line!=.Invisible && e.waypoints.len()>=2 {
+            if e.head_from==.Normal { keep.push(!redo[k]) }
+            if e.head_to==.Normal { keep.push(!redo[k]) }
+        }
+    }
+    let count: u64 = 0
+    for f in s.fills { if f is .Tris { layer:1,.. } { count+=1 } }
+    if count!=keep.len() { return }
+    let fills = std.mem.take(mut s.fills)
+    let i: u64 = 0
+    for f in fills {
+        if f is .Tris { layer:1,.. } {
+            i+=1
+            if !keep[i-1] { continue }
+        }
+        if f is .Rect { layer:1,.. } { continue }
+        s.fills.push(f)
+    }
+    let old = std.mem.take(mut s.strokes)
+    for p in old {
+        let g = p.group.to_u64()
+        if p.layer==1 && g>=base && g-base<n && redo[g-base] { pens[g-base] = p }
+        else { s.strokes.push(p) }
+    }
+    for k in 0..n {
+        if !redo[k] { continue }
+        let e = s.edges[k]
+        let a = s.nodes[e.from.index()]
+        let b = s.nodes[e.to.index()]
+        let sign: f32 = if along(a.rect.center(),h)<along(b.rect.center(),h) { 1.0 } else { -1.0 }
+        let from = port(a,h,sign,e.waypoints[0])
+        let to = port(b,h,-sign,e.waypoints[e.waypoints.len()-1])
+        let single = incoming[e.to.index()]==1
+        let first = e.head_from==.Normal
+        let last = e.head_to==.Normal
+        let label = e.label_rect
+        let p = pens[k]
+        let g = (base+k).to_u32()
+        s.edges[k].waypoints = [from,to]
+        let start = if first { arrow(mut s,from,h,sign,p.color) } else { from }
+        let end = if last { arrow(mut s,to,h,-sign,p.color) } else { to }
+        let u = along(start,h)
+        let v = along(start,!h)
+        let x = along(end,h)
+        let y = along(end,!h)
+        if label is .Some(r) {
+            let gap = sign*((if h { r.w } else { r.h })/2.0+1.0)
+            let mid = along(r.center(),h)
+            let across = along(r.center(),!h)
+            if single && (x-u)*sign>std.f32.abs(gap)*2.0+40.0 {
+                mid = x-gap-sign*15.0
+                across = y
+                let delta = point(h,mid-along(r.center(),h),across-along(r.center(),!h))
+                shifts[k] = delta
+                s.edges[k].label_rect = .Some(mermaid.Rect.new(r.x+delta.x,r.y+delta.y,r.w,r.h))
+            }
+            bend(mut s,h,u,v,mid-gap,across,g,p)
+            bend(mut s,h,mid+gap,across,x,y,g,p)
+        } else { bend(mut s,h,u,v,x,y,g,p) }
+    }
+    for l in mut s.labels {
+        let g = l.group.to_u64()
+        if l.is_edge_label && g>=base && g-base<n {
+            l.x+=shifts[g-base].x
+            l.y+=shifts[g-base].y
+        }
+    }
+}

@@ -89,6 +89,8 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         let args = std.os.args()
         let seeds: Vec<str> = []
         let st = mermaid.Style.light()
+        st.font_pt = 16.0
+        st.min_node_h = 48.0
         for path in args {
             if path=="--fuzz" { continue }
             let src = std.sys.Fs.read_text(path)?
@@ -97,10 +99,12 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
             let d = diagram.render(src,st,mermaid.HeadlessMeasure {})
             std.sys.write_text("$path.new",report(d))?
             if path.contains("sheet-") {
-                std.sys.write_text("$path.light.svg",mermaid.to_svg(d.scene,st))?
+                std.sys.write_text("$path.light.svg",mermaid.to_svg_bare(d.scene,st))?
                 let dark = mermaid.Style.dark()
+                dark.font_pt = st.font_pt
+                dark.min_node_h = st.min_node_h
                 let other = diagram.render(src,dark,mermaid.HeadlessMeasure {})
-                std.sys.write_text("$path.dark.svg",mermaid.to_svg(other.scene,dark))?
+                std.sys.write_text("$path.dark.svg",mermaid.to_svg_bare(other.scene,dark))?
             }
             if path.contains("bench-") && std.sys.Env.var("MAC_SLOT_HELD") is .Some(_) {
                 let times: Vec<u64> = []

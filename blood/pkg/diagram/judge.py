@@ -1,4 +1,5 @@
 """Compare visible text, connections and values, then inspect scene geometry."""
+import owners
 import collections, datetime, html, itertools, json, math, re, sys
 from xml.etree import ElementTree as ET
 from cases import Path,kinds
@@ -51,6 +52,8 @@ def mapped(k):
     return {'__st_start_0_0':'root_start','__st_end_0_0':'root_end'}.get(k,k)
 def compare(m,n,p):
     if 'error' in m or n['error']: return 'same' if 'error' in m and n['error'] else 'accept'
+    if m['type']=='flowchart':
+        return owners.flow(m,n,oldsvg(p),norm)
     edges=[(mapped(i['id']),mapped(i['target']),norm(i['text'])) for i in n['items'] if i['role']=='edge']
     if sorted(edges)!=sorted(connections(m)): return 'edges'
     if not values(m,n['items']):return 'values'
