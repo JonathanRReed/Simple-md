@@ -3,7 +3,7 @@ from pathlib import Path
 import os
 import shutil
 import subprocess
-import tempfile
+from instrument import candidate
 import hashlib
 
 assert os.environ.get("MAC_SLOT_HELD")
@@ -15,9 +15,7 @@ out.mkdir(exist_ok=True,parents=True)
 subprocess.run([app/"alone","build","app.main","--release","-o","simplemd-blood"],check=True)
 mirror = cache/hashlib.sha1(str(app).encode()).hexdigest()[:12]
 print("load",os.getloadavg(), "app bytes", (mirror/"simplemd-blood").stat().st_size+(app/"Info.plist").stat().st_size,flush=True)
-with tempfile.TemporaryDirectory(dir=out) as tmp:
-    stage = Path(tmp)/"candidate"
-    shutil.copytree(mirror,stage,ignore=shutil.ignore_patterns("build","simplemd-blood"))
+with candidate(mirror) as stage:
     def patch(name,old,new):
         p = stage/name
         s = p.read_text()

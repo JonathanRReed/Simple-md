@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tempfile
+from instrument import candidate
 import sys
 
 assert os.environ.get("MAC_SLOT_HELD")
@@ -13,9 +13,7 @@ cache = Path(os.environ.get("SIMPLEMD_BLOOD_ROOT", Path.home()/".t3/projects/sim
 app = root/"app"
 subprocess.run([app/"alone","check","app"], check=True)
 mirror = cache/hashlib.sha1(str(app).encode()).hexdigest()[:12]
-with tempfile.TemporaryDirectory(dir=root/"build") as folder:
-    stage = Path(folder)/"candidate"
-    shutil.copytree(mirror,stage,ignore=shutil.ignore_patterns("build","simplemd-blood"))
+with candidate(mirror) as stage:
     def patch(name,old,new):
         p = stage/"app"/name
         s = p.read_text()
