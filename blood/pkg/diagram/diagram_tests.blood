@@ -299,3 +299,10 @@ test "diagram.git authored names and configuration prose" {
     assert(d.scene.labels.len()==4 && d.scene.labels[1].text=="0-9e3779b")
     assert(example("gitGraph\ncommit id: \"A\"\ncommit id: \"A\"").line==3)
 }
+
+test "diagram.mind map retains repeated topics and literal emphasis" {
+    let d = example("---\nconfig:\n  markdownAlwaysOn: false\n---\nmindmap\n Plan\n   Plan\n     Plan[Draft]\n   **Review**\n   **Review**")
+    assert(d.error.is_empty() && d.scene.nodes.len()==5)
+    assert(d.scene.nodes[3].lines[0]=="**Review**" && d.scene.nodes[4].lines[0]=="**Review**")
+    assert(d.scene.edges[1].from.index()==1)
+}
