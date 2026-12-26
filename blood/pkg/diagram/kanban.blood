@@ -1,0 +1,64 @@
+namespace diagram
+
+// A board has two indentation levels. Reject decorations and nested cards
+// before drawing a column so no part of a task can disappear.
+fn kanban<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text!="kanban" || a.rows.len()<2 {
+        problem(mut d,a.header,"expected a plain board and columns")
+        return
+    }
+    let margin = a.rows[1].indent
+    let depth: u64 = 0
+    let column: u64 = 0
+    let widths: Vec<f32> = []
+    let count: Vec<u64> = []
+    let size = st.font_pt
+    for i in 1..a.rows.len() {
+        let row = a.rows[i]
+        let t = row.text
+        let header = row.indent==margin
+        if row.indent<margin || (!header && depth!=0 && row.indent!=depth) || i>600 {
+            problem(mut d,row.at.line,"expected columns and one level of cards")
+            return
+        }
+        let id = before(t,"[")
+        let label = t.clone()
+        if t.contains("[") && t.ends_with("]") { label = t[id.len()+1..t.len()-1].trim() }
+        if id.is_empty() || label.is_empty() || id.contains("]") || label.contains("[") || label.contains("]") ||
+           t.contains("{") || t.contains("}") || t.contains("<") || t.contains("::") || t.contains("(") ||
+           t.contains("\"") || t.contains("`") || t.contains("\\") || t.contains("%%") {
+            problem(mut d,row.at.line,"expected a plain card or id[label]")
+            return
+        }
+        if header {
+            column = widths.len()
+            widths.push(144.0)
+            count.push(0)
+        } else {
+            depth = row.indent
+            count[column]+=1
+        }
+        widths[column] = std.num.max(widths[column],seq_width(label,m,size)+40.0)
+        d.items.push(Item { role:if header { "column" } else { "card" },id,text:move label,group:column.to_u32(),at:row.at })
+    }
+    let step = size*2.1+12.0
+    let x: f32 = 10.0
+    let y: f32 = 0.0
+    for item in d.items {
+        let k = item.group.to_u64()
+        let w = widths[k]
+        if item.role=="column" {
+            if k>0 { x+=widths[k-1]+12.0 }
+            let h = (count[k]+1).to_f32()*step+8.0
+            box(mut d,x,8.0,w,h,st.node_fill,8.0)
+            box(mut d,x+10.0,14.0,w-20.0,3.0,series_color(k,luminance(st.surface)<0.3),1.5)
+            d.scene.height = std.num.max(d.scene.height,h+24.0)
+            d.scene.width = x+w+10.0
+            y = 12.0
+        } else {
+            box(mut d,x+8.0,y,w-16.0,step-8.0,st.surface,5.0)
+        }
+        let _ = multiline(mut d,m,item.at,item.text,x+w/2.0,y+(step-size*1.35)/2.0-3.0,st.text,size,0)
+        y+=step
+    }
+}
