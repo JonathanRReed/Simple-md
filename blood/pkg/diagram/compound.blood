@@ -5,6 +5,7 @@ struct Placement {
     parent: Vec<u64> = []
     children: Vec<Vec<u64>> = []
     local: Vec<Vec<Arc>> = []
+    exits: Vec<u64> = []
     tracks: Vec<Track> = []
     ranks: Vec<u32> = []
     budget: u64 = 14000
@@ -31,6 +32,7 @@ fn ancestry(parent: Vec<u64>,id: u64) -> Vec<u64> {
 fn partition(mut b: Placement,g: Graph) {
     let n = g.nodes.len()
     let root = n+g.groups.len()
+    b.exits = Vec.filled(root,0u64)
     b.children = Vec.filled(root+1,[])
     b.local = Vec.filled(root+1,[])
     b.ranks = Vec.filled(root,0u32)
@@ -56,6 +58,8 @@ fn partition(mut b: Placement,g: Graph) {
         while i>1 && j>1 && x[i-1]==y[j-1] { i-=1
             j-=1 }
         let container = x[i]
+        if i==2 { b.exits[x[1]]+=1 }
+        if j==2 { b.exits[y[1]]+=1 }
         b.tracks[e.id.index()].container = container
         b.local[container].push(Arc { id:e.id.index(),from:slots[x[i-1]],to:slots[y[j-1]],length:std.num.clamp(e.minlen.to_u64(),1,8) })
     }
@@ -72,13 +76,16 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
     let dir = if inner { g.groups[id-n].dir ?? g.dir } else { g.dir }
     let h = dir==.Left || dir==.Right
     let plane = Plane { horizontal:h,flipped:dir==.Left || dir==.Up }
-    for child in b.children[id] { plane.nodes.push(vertex_size(b.rects[child],h)) }
+    for child in b.children[id] {
+        if child>=n { plane.compound = true }
+        plane.nodes.push(vertex_size(b.rects[child],h))
+    }
     plane.edges = std.mem.take(mut b.local[id])
     if !split_edges(mut plane,b.tracks,mut b.budget) { return false }
     let space: f32 = if g.table { 42.0 } else if g.state { 21.0 } else { 28.0 }
     let size = arrange(mut plane,std.num.max(28.0,st.node_spacing),std.num.max(space,st.rank_spacing/2.0))
     let anonymous = inner && (g.groups[id-n].key.starts_with("note-group-") || g.groups[id-n].key.starts_with("divider-id-"))
-    let pad: f32 = if anonymous { 3.0 } else if inner { 18.0 } else { st.padding }
+    let pad: f32 = if anonymous { 3.0 } else if inner { std.num.max(18.0,b.exits[id].to_f32()*5.0+3.0) } else { st.padding }
     let title = b.rects[id]
     let dx = pad+std.num.max(0.0,(title.w-size.x)/2.0)
     let dy = pad+title.h

@@ -37,6 +37,7 @@ struct Plane {
     layers: Vec<Vec<u64>> = []
     horizontal: bool
     flipped: bool
+    compound: bool = false
 }
 
 // Iterative DFS removes only edges to ancestors. Reverse postorder is a
@@ -49,7 +50,12 @@ fn ranks(mut p: Plane) -> u64 {
     let cursor: Vec<u64> = Vec.filled(n,0u64)
     let stack: Vec<u64> = []
     let order: Vec<u64> = []
-    for root in 0..n {
+    // Root children list individual nodes before groups. In a cycle, start
+    // with the first connection in source order so the closing edge returns.
+    let roots: Vec<u64> = []
+    if p.compound { for e in p.edges { roots.push(e.from) } }
+    for i in 0..n { roots.push(i) }
+    for root in roots {
         if status[root]!=0 { continue }
         stack.push(root)
         status[root] = 1

@@ -128,7 +128,7 @@ fn ports(g: Graph,b: Placement) -> Vec<f32> {
 // The normal inter-rank corridor ends at the group boundary. A connection
 // to a deeper child continues in the group's side padding, clear of titles.
 fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mermaid.Pt,
-              sign: f32,stroke: mermaid.Stroke) -> mermaid.Pt {
+              sign: f32,stroke: mermaid.Stroke,mut lanes: Vec<u64>) -> mermaid.Pt {
     let parent = b.parent[id]
     if parent==t.container || parent>=b.parent.len() || b.parent[parent]!=t.container { return p }
     let sub = g.groups[parent-g.nodes.len()]
@@ -139,7 +139,11 @@ fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mer
     let v = along(p,!h)
     let boundary = if h { if sign>0.0 { r.right() } else { r.x } } else if sign>0.0 { r.bottom() } else { r.y }
     if (boundary-u)*sign<24.0 { return p }
-    let lane = if h { r.bottom()-9.0 } else if v<r.center().x { r.x+9.0 } else { r.right()-9.0 }
+    let left = !h && v<r.center().x
+    let slot = 3*(parent-g.nodes.len())+if h { 0 } else if left { 1 } else { 2 }
+    let inset = 4.0+lanes[slot].to_f32()*5.0
+    lanes[slot]+=1
+    let lane = if h { r.bottom()-inset } else if left { r.x+inset } else { r.right()-inset }
     let turn = u+sign*std.num.min(20.0,std.f32.abs(boundary-u)/2.0)
     bend(mut s,h,u,v,turn,lane,stroke.group,stroke)
     bend(mut s,h,turn,lane,boundary,lane,stroke.group,stroke)
@@ -150,6 +154,7 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
     let n = g.nodes.len()
     let base = g.groups.len()+n
     let offsets = ports(g,b)
+    let lanes = Vec.filled(g.groups.len()*3,0u64)
     let rels: Vec<str> = []
     for it in d.items { if it.role=="relation" { rels.push(it.text.replace(".","-")) } }
     for i in 0..g.edges.len() {
@@ -206,11 +211,16 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
                 path.push(p)
                 path.push(q)
             } else {
+                let entry = last
                 if !g.groups.is_empty() {
-                    current = group_exit(mut d.scene,b,g,t,u,first,sign,stroke)
-                    last = group_exit(mut d.scene,b,g,t,v,last,back,stroke)
+                    current = group_exit(mut d.scene,b,g,t,u,first,sign,stroke,mut lanes)
+                    last = group_exit(mut d.scene,b,g,t,v,last,back,stroke,mut lanes)
                 }
-                for j in 0..t.points.len() {
+                // Two facing group exits already have a clear corridor.
+                // Returning to the dummy rank would double back across it.
+                let bridge = !has && t.points.len()==1 && along(current,h)!=along(first,h) && along(last,h)!=along(entry,h)
+                let steps = if bridge { 0 } else { t.points.len() }
+                for j in 0..steps {
                     let p = t.points[j]
                     let gap = if has && j==((t.points.len()+1)/4)*2 { sign*((if h { r.w } else { r.h })/2.0+1.0) } else { 0.0 }
                     let x = along(p,h)
