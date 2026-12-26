@@ -16,22 +16,22 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Kill during save | crash at every step of a save | old or new file, never a mix, 100% | not built |
 | Typing lost after a kill or power cut | kill at 10,000 random moments | nothing; at most 10 ms of typing | not built |
 | Two writers, conflict and merge | `verify` model plus old cases | no reachable loss | not built |
-| Text input: emoji, dead keys, CJK, dictation | in process, then by hand | every case exact | in-process cases pass; explicit replacement and long commits missing |
+| Text input: emoji, dead keys, CJK, dictation | in process, then by hand | every case exact | 200,000 random input-method steps on two seeds, 0 differences; 5 MB in one commit. In process only: a real keyboard, dictation and candidate windows still need a person |
 | **Fast** | | | |
-| Keys shown at the first possible refresh | the system's own shown-at time | 99 in 100 | not measured |
+| Key to screen | the system's shown-at time, then a 240 fps video | median under 10 ms | 21.5 ms, the same as a bare window. Display sync off with 2 drawables reports 4 to 5 ms: **unproven until filmed** |
 | Document work per typed character, p95 | 50 MB file, after 100,000 scattered edits | under 0.05 ms | **0.002 ms** (`pkg/text`) |
 | Typing, 5 MB file, p95 to drawn frame | 100 keys at start, middle, end | under 2 ms | 2.0 ms offscreen (prototype) |
 | Typing, 50 MB file, p95 | same | under 2 ms | not tried |
 | Typing after 100,000 scattered edits | same | under 2 ms | not tried |
 | Scroll, 5 MB file, p95 frame | Read and Source | under 4 ms | Source 1.7 ms, Read 2.5 ms, both offscreen (prototypes) |
 | Markdown, full parse of 5 MB | 5 processes | under 5 ms | 16.4 ms on one core (`md`) |
-| Cold start to readable text | 20 starts | under 120 ms (old gate 800) | not built |
+| Cold start to readable text | 20 starts | under 120 ms (old gate 800) | bare Mac window: 105 ms until the GPU is done. Our one-line app: 238 ms by a method that waits for a second frame |
 | Warm open to readable text | 20 opens | under 16 ms (old gate 150) | not built |
 | First screen of a 20 MB file | 20 opens | under 16 ms, app running (old gate 200) | not built |
 | Switch to an open tab, 100,000 characters | 20 switches | under 8 ms (old gate 50) | not built |
 | Find in 5 MB, first match shown | literal and pattern | under 1 ms and under 10 ms | not built |
 | **Light** | | | |
-| Memory, one file and ten files | macOS memory footprint, whole process tree | under 60 MB and under 100 MB | **far off:** page prototype 285 MB with 5 MB open, 251 MB with a tiny file. The 45 to 68 MB we quoted was resident memory, which leaves out graphics memory |
+| Memory, one file and ten files | macOS memory footprint, 2 s after the last frame, and while typing | under 60 MB and under 100 MB at rest | bare Mac window: 34 to 39 MB at rest, 153 MB while drawing, because the graphics driver takes and returns about 117 MB. Our app at rest: not measured |
 | Idle processor use | 60 s, window open | 0 wake-ups we cause | 0.008% of one core, 26 wake-ups in 61 s with one window; about 1.1% with two (1 s sample), because Blood wakes every 16 ms (prototype) |
 | App size, installed | all files | under 30 MB | 3.4 MB page prototype, without fonts or Quick Look |
 | **Correct** | | | |
@@ -40,7 +40,7 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Math, diagram types, code languages | old app's list, then rivals' | at least the longest list | diagrams 4 of the old app's 33, code languages 20 of 73, common math drawn |
 | Hostile documents | fuzzing, old security cases | no crash, no script, no blocked load | not built |
 | **For everyone** | | | |
-| VoiceOver: read, move, edit, hear changes | checklist, by hand | every step | not built |
+| VoiceOver: read, move, edit, hear changes | checklist, by hand | every step | text area answers correctly in process; not heard by a person yet |
 | Everything by keyboard | walk every command | 100% | not built |
 | Contrast and larger text | every theme | WCAG AA in all themes | not measured |
 | **Complete** | | | |

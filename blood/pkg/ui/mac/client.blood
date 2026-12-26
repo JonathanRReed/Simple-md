@@ -1,0 +1,279 @@
+namespace ui
+
+/// The opt-in editor owns one main-thread client. AppKit reads an incremental
+/// UTF-16 mirror, including provisional text. Only finished edits enter the FIFO.
+@derive(Copy)
+@repr(C, nopad)
+pub struct EditorCAbi { priv tag: u8 }
+
+pub extern service MacTextHost {
+    @c_symbol("blood_ui_editor_request")
+    fn callback() -> std.ffi.CFn<ui.EditorCAbi>
+    fn attach(host: u64, box_id: u64, bytes: [u8], callback: std.ffi.CFn<ui.EditorCAbi>) -> u64 = "blood_ui_editor_attach"
+    fn splice(host: u64, at: u64, count: u64, bytes: [u8]) -> u64 = "blood_ui_editor_splice"
+    fn read(host: u64, at: u64, count: u64, mut out: [u8]) -> u64 = "blood_ui_editor_read"
+    fn next_line(host: u64, at: u64) -> u64 = "blood_ui_editor_line"
+    fn boundary(host: u64, at: u64) -> u64 = "blood_ui_editor_boundary"
+    fn notify(host: u64, flags: u64) -> u64 = "blood_ui_editor_notify"
+}
+
+pub const MAC_NONE: u64 = 0x7fffffffffffffff
+@derive(Copy, Eq)
+pub struct MacRange {
+    pub at: u64 = MAC_NONE
+    pub len: u64 = 0
+}
+
+pub struct MacChange {
+    pub range: MacRange
+    pub value: str
+    pub refused: bool = false
+}
+
+@derive(Copy)
+pub struct MacClause {
+    pub range: MacRange
+    pub style: u64
+    pub segment: u64
+}
+
+pub struct MacRow {
+    pub stops: Vec<u64>
+    pub xs: Vec<f32>
+    pub y: f32
+    pub h: f32
+}
+
+pub struct MacClient {
+    pub host: u64
+    pub selection: MacRange = MacRange { at: 0 }
+    pub mark: MacRange = MacRange {}
+    pub clauses: Vec<MacClause> = []
+    pub pending: Vec<MacChange> = []
+    pub rows: Vec<MacRow> = []
+    pub original: MacRange = MacRange {}
+    saved: str = ""
+    pub before: MacRange = MacRange {}
+    stale: bool = false
+}
+
+pub fn MacClient.open(host: u64, source: str) -> u64 needs { ui.MacTextHost } {
+    if false { let buf = Vec.filled<f32>(4, 0.0); let out = buf.items.slice_mut(0, 4); let _ = mac_request(0, 0, 0, 0, 0, 0, 0, [], [], mut out) }
+    let id = std.hot.box_new<MacClient>(MacClient { host })
+    if MacTextHost.attach(host, id, source, MacTextHost.callback()) == 0 {
+        std.hot.box_drop<MacClient>(id)
+        return 0
+    }
+    id
+}
+
+pub fn MacClient.close(host: u64, id: u64) needs { ui.MacTextHost } {
+    let _ = MacTextHost.attach(host, 0, "", MacTextHost.callback())
+    std.hot.box_drop<MacClient>(id)
+}
+
+pub fn MacClient.take(id: u64) -> MacClient { std.hot.box_take<MacClient>(id) }
+pub fn MacClient.put(id: u64, move c: MacClient) { std.hot.box_put<MacClient>(id, move c) }
+
+pub fn mac_slice(host: u64, r: MacRange) -> str needs { ui.MacTextHost } {
+    let bytes = Vec.filled<u8>(r.len * 3, 0)
+    let buf = bytes.items.slice_mut(0, bytes.len())
+    let n = MacTextHost.read(host, r.at, r.len, mut buf)
+    assert n <= r.len * 3
+    std.text.from_utf8_lossy(buf[0..n])
+}
+
+fn mac_valid(c: MacClient, r: MacRange) -> bool needs { ui.MacTextHost } {
+    r.at < MAC_NONE && r.len < MAC_NONE && MacTextHost.boundary(c.host, r.at) == 1 &&
+        MacTextHost.boundary(c.host, r.at + r.len) == 1
+}
+
+fn finish_mark(mut c: MacClient, cancel: bool) needs { ui.MacTextHost } {
+    if c.mark.at == MAC_NONE { return }
+    if cancel {
+        assert MacTextHost.splice(c.host, c.mark.at, c.mark.len, c.saved) == 1
+        c.selection = c.before
+    } else {
+        c.pending.push(MacChange { range: c.original, value: mac_slice(c.host, c.mark) })
+    }
+    c.saved = ""
+    c.mark = MacRange {}
+    c.clauses.clear()
+}
+
+/// Call after draining pending edits. Rebase the marked span through the
+/// caller's Delta. A stale explicit request is retained for recovery.
+pub fn MacClient.external(mut c: MacClient, r: MacRange, value: str, selection: MacRange, mark_at: u64)
+    -> bool needs { ui.MacTextHost } {
+    if !c.pending.is_empty() { return false }
+    let display = r
+    if c.mark.at != MAC_NONE {
+        if r.at > c.original.at && r.at >= c.original.at + c.original.len {
+            display.at = r.at - c.original.len + c.mark.len
+        } else if r.at + r.len > c.original.at { return false }
+    }
+    if MacTextHost.splice(c.host, display.at, display.len, value) != 1 { return false }
+    if c.mark.at != MAC_NONE {
+        c.selection.at = c.selection.at - c.mark.at + mark_at
+        c.mark.at = mark_at
+        c.original.at = mark_at
+        c.before = selection
+    } else { c.selection = selection }
+    c.stale = true
+    true
+}
+
+fn mac_stop(value: str, target: u64) -> bool {
+    let at = 0u64
+    let n = 0u64
+    while at < value.len() && n < target {
+        let (cp, size) = ui.utf8_scalar(value, at, value.len())
+        n += if cp > 65535 { 2 } else { 1 }
+        at += size
+    }
+    n == target && !(at > 0 && at < value.len() && value.byte(at-1) == 13 && value.byte(at) == 10)
+}
+
+fn mac_edit(mut c: MacClient, op: u64, request: MacRange, sel: MacRange, units: u64, value: str, attrs: [u64])
+    -> bool needs { ui.MacTextHost } {
+    if op == 3 || (op == 2 && value.is_empty()) { finish_mark(mut c, true); return true }
+    if op == 4 { finish_mark(mut c, false); return true }
+    let marked = c.mark.at != MAC_NONE
+    let r = if request.at != MAC_NONE { request } else if marked { c.mark } else { c.selection }
+    if (c.stale && request.at != MAC_NONE) || !mac_valid(c, r) { return false }
+    if op == 5 {
+        finish_mark(mut c, false)
+        c.selection = r
+        return true
+    }
+    if op == 2 && (sel.at > units || sel.len > units - sel.at || !mac_stop(value, sel.at) || !mac_stop(value, sel.at + sel.len)) { return false }
+    let inside = marked && r.at >= c.mark.at && r.at + r.len <= c.mark.at + c.mark.len
+    if marked && !inside { finish_mark(mut c, false) }
+    if op == 2 && !inside {
+        c.saved = mac_slice(c.host, r)
+        c.original = r
+        c.before = c.selection
+    }
+    assert MacTextHost.splice(c.host, r.at, r.len, value) == 1
+    if inside { c.mark.len = c.mark.len - r.len + units }
+    if op == 1 {
+        if inside { finish_mark(mut c, false) }
+        else { c.pending.push(MacChange { range: r, value: value.clone() }) }
+        c.selection = MacRange { at: r.at + units }
+    } else {
+        if !inside { c.mark = MacRange { at: r.at, len: units } }
+        c.selection = MacRange { at: r.at + sel.at, len: sel.len }
+        let kept: Vec<MacClause> = []
+        if inside {
+            let lo = r.at - c.mark.at
+            let hi = lo + r.len
+            for part in c.clauses {
+                let end = part.range.at + part.range.len
+                if part.range.at < lo {
+                    kept.push(MacClause { range: MacRange { at: part.range.at, len: std.num.min(end, lo) - part.range.at }, ..part })
+                }
+                if end > hi {
+                    let start = std.num.max(part.range.at, hi)
+                    kept.push(MacClause { range: MacRange { at: start - r.len + units, len: end-start }, ..part })
+                }
+            }
+        }
+        c.clauses = move kept
+        for i in 0..(attrs.len / 4) {
+            let j = i * 4
+            c.clauses.push(MacClause { range: MacRange { at: r.at - c.mark.at + attrs[j], len: attrs[j+1] },
+                style: attrs[j+2], segment: attrs[j+3] })
+        }
+    }
+    c.stale = false
+    true
+}
+
+fn mac_geometry(c: MacClient, op: u64, at: u64, len: u64, mut out: [f32]) -> u64 {
+    if c.rows.is_empty() { return MAC_NONE }
+    if op == 9 { return c.rows[0].stops[0] }
+    let last = c.rows[c.rows.len() - 1]
+    if op == 10 { return last.stops[last.stops.len() - 1] }
+    let found = false
+    let end = at
+    for i in 0..c.rows.len() {
+        let row = c.rows[i]
+        let n = row.stops.len() - 1
+        if op == 11 {
+            if out[1] < row.y + row.h || i + 1 == c.rows.len() {
+                for j in 1..=n {
+                    if out[0] < (row.xs[j-1] + row.xs[j]) * 0.5 { return row.stops[j-1] }
+                }
+                return row.stops[n]
+            }
+        } else {
+            if at > row.stops[n] || at + len < row.stops[0] { continue }
+            if i + 1 < c.rows.len() && c.rows[i+1].stops[0] == at { continue }
+            if op == 12 && at < row.stops[0] { return MAC_NONE }
+            let a = 0u64
+            let b = n
+            while a < n && row.stops[a] < at { a += 1 }
+            while b > a && row.stops[b-1] >= at + len { b -= 1 }
+            let x = row.xs[a]
+            let right = std.num.max(x + 1.5, row.xs[b])
+            if !found {
+                out[0] = x
+                out[1] = row.y
+                out[2] = right
+                found = true
+            }
+            out[0] = std.num.min(out[0], x)
+            out[2] = std.num.max(out[2], right)
+            out[3] = row.y + row.h
+            end = std.num.min(at + len, row.stops[n])
+            if op == 12 { break }
+        }
+    }
+    if !found { return MAC_NONE }
+    out[2] -= out[0]
+    out[3] -= out[1]
+    end
+}
+
+@c_fn("blood_ui_editor_request")
+pub fn mac_request(id: u64, op: u64, at: u64, len: u64, start: u64, size: u64, units: u64,
+    bytes: [u8], attrs: [u64], mut out: [f32]) -> u64 needs { ui.MacTextHost } {
+    let c = MacClient.take(id)
+    let result = 0u64
+    if op <= 5 {
+        let value = std.text.from_utf8_lossy(bytes)
+        let r = MacRange { at, len }
+        if mac_edit(mut c, op, r, MacRange { at: start, len: size }, units, value, attrs) { result = 1 }
+        else { c.pending.push(MacChange { range: r, value: move value, refused: true }) }
+    } else if op == 6 { result = c.selection.at }
+    else if op == 7 { result = c.selection.len }
+    else if op == 8 { result = c.mark.at }
+    else if op == 14 { result = c.mark.len }
+    else if op == 15 { c.stale = false }
+    else if op == 16 || op == 17 {
+        let pos = 0u64
+        let line = 0u64
+        loop {
+            if op == 17 && line == at { result = pos; break }
+            let next = MacTextHost.next_line(c.host, pos)
+            if op == 16 && at < next { result = line; break }
+            if next == MAC_NONE { result = MAC_NONE; break }
+            pos = next
+            line += 1
+        }
+    }
+    else if len < MAC_NONE && at < MAC_NONE { result = mac_geometry(c, op, at, len, mut out) }
+    else { result = MAC_NONE }
+    MacClient.put(id, move c)
+    result
+}
+
+/// Use the same replacement and recovery path for a paste as for insertText.
+/// The caller supplies the full UTF-8 clipboard value, including embedded NULs.
+pub fn MacClient.paste(mut c: MacClient, value: str) -> bool needs { ui.MacTextHost } {
+    if value.is_empty() { return false }
+    let units = ui.edit_utf16(value, 0, value.len(), value.len()).to_u64()
+    if mac_edit(mut c, 1, MacRange {}, MacRange {}, units, value, []) { return true }
+    c.pending.push(MacChange { range: c.selection, value: value.clone(), refused: true })
+    false
+}

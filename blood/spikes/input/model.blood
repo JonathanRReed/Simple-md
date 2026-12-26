@@ -1,0 +1,123 @@
+namespace typing
+
+fn extract(d: text.Document, a: u64, b: u64) -> str {
+    let bytes = d.text().bytes(a, b)
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+fn units(value: str) -> u64 { ui.edit_utf16(value, 0, value.len(), value.len()).to_u64() }
+
+fn span(d: text.Document, r: ui.MacRange) -> (u64, u64) {
+    (d.text().from_utf16(r.at), d.text().from_utf16(r.at + r.len))
+}
+
+fn range(d: text.Document, a: u64, b: u64) -> ui.MacRange {
+    let start = d.text().utf16_at(a)
+    ui.MacRange { at: start, len: d.text().utf16_at(b) - start }
+}
+
+fn apply(mut d: text.Document, r: ui.MacRange, value: str) -> text.Delta fails { text.Refused } {
+    let (a, b) = span(d, r)
+    if range(d, a, b) != r { fail text.Refused.OutOfRange { at: r.at } }
+    let delta = d.edit([text.Change { from: a, to: b, text: value.clone() }],
+        [text.Selection { anchor: a, head: b }], text.Context {})?
+    d.select_after([text.Selection.caret(a + value.len())])
+    delta
+}
+
+fn drain(mut d: text.Document, mut c: ui.MacClient, mut recovery: Vec<ui.MacChange>) {
+    let blocked = false
+    for change in c.pending {
+        if !change.refused && !blocked {
+            match try apply(mut d, change.range, change.value) {
+                .Ok(_) => continue
+                .Err(_) => blocked = true
+            }
+        }
+        recovery.push(ui.MacChange { range: change.range, value: change.value.clone(), refused: true })
+    }
+    c.pending.clear()
+}
+
+// The caller drains AppKit before applying an external edit. Never overwrite
+// the text under a provisional replacement. Return the conflict to the caller.
+fn external(mut d: text.Document, mut c: ui.MacClient, r: ui.MacRange, value: str) -> bool
+    needs { ui.MacTextHost } {
+    if !c.pending.is_empty() { return false }
+    let marked = c.mark.at != ui.MAC_NONE
+    let sel = if marked { c.original } else { c.selection }
+    if marked && r.at + r.len > sel.at && r.at < sel.at + sel.len { return false }
+    let (a, b) = span(d, if marked { c.before } else { sel })
+    let mark = d.text().from_utf16(sel.at)
+    let delta = apply(mut d, r, value) catch { _ => return false }
+    let mapped = range(d, delta.map(a, .After), delta.map(b, .After))
+    assert c.external(r, value, mapped, d.text().utf16_at(delta.map(mark, .After)))
+    true
+}
+
+fn step(d: text.Document, at: u64, right: bool, unit: ui.CaretUnit) -> u64 {
+    let line = d.text().point_at(at).line
+    let i = if !right && at == d.text().line_start(line) && line > 0 && !(unit is .Line) { line - 1 } else { line }
+    let row = d.text().line_span(i)
+    let end = if unit is .Line { row.to } else if i+1 < d.text().line_count() { d.text().line_start(i+1) } else { d.text().len() }
+    let raw = extract(d, row.from, end)
+    row.from + ui.edit_step(raw, 0, raw.len(), at - row.from, right, unit)
+}
+
+fn press(mut d: text.Document, mut c: ui.MacClient, key: ui.KeyIn, mods: ui.Mods)
+    -> bool needs { ui.MacTextHost, ui.WindowHost } {
+    let edit = ui.edit_key_on(key, mods, true)
+    if c.mark.at != ui.MAC_NONE && !(edit is .Paste) { return false }
+    let (a, b) = span(d, c.selection)
+    let value = ""
+    let r = c.selection
+    match edit {
+        .Undo | .Redo => {
+            let snap = d.snapshot()
+            defer snap.close()
+            let replay = if edit is .Undo { d.undo() } else { d.redo() }
+            if replay is .Some(item) {
+                let p = item.delta.splice(0)
+                let start = snap.text().utf16_at(p.at)
+                let count = snap.text().utf16_at(p.at + p.gone) - start
+                let s = item.selections[0]
+                c.selection = range(d, s.anchor, s.head)
+                assert ui.MacTextHost.splice(c.host, start, count, extract(d, p.now, p.now + p.added)) == 1
+            }
+            return true
+        }
+        .Move { unit, right, extend } => {
+            let at = step(d, if right { b } else { a }, right, unit)
+            c.selection = if !extend { range(d, at, at) }
+                else if right { range(d, a, at) } else { range(d, at, b) }
+            return true
+        }
+        .Delete { unit, right } => {
+            if a == b {
+                let at = step(d, a, right, unit)
+                r = range(d, std.num.min(a, at), std.num.max(a, at))
+            }
+        }
+        .Paste => {
+            let empty = Vec.filled<u8>(0, 0)
+            let buf = empty.items.slice_mut(0, 0)
+            let n = ui.WindowHost.clipboard_read(c.host, mut buf)
+            if n == 0 { return false }
+            let bytes = Vec.filled<u8>(n, 0)
+            let out = bytes.items.slice_mut(0, n)
+            if ui.WindowHost.clipboard_read(c.host, mut out) != n { return false }
+            return c.paste(std.text.from_utf8_lossy(out))
+        }
+        .SelectAll => { c.selection = range(d, 0, d.text().len()); return true }
+        _ => {
+            if key is .Space { value = " " }
+            else if key is .Enter { value = d.text().file().ending().text() }
+            else if key is .Tab { value = "\t" }
+            else { return false }
+        }
+    }
+    if r.len == 0 && value.is_empty() { return true }
+    if !external(mut d, mut c, r, value) { return false }
+    c.selection = ui.MacRange { at: r.at + units(value) }
+    true
+}

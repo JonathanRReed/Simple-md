@@ -1,0 +1,41 @@
+namespace probe
+
+priv extern service Native {
+    fn mode() -> i32 = "probe_mode"
+    fn turn() = "probe_turn"
+}
+
+priv struct State { two: bool, odd: bool = false }
+priv enum Msg { Toggle }
+
+priv fn shell(s: State, mut sh: ui.app.Shell<i32, Msg>) {
+    sh.window(1, "SimpleMD Blood", 760.0, 1000.0)
+    if s.two { sh.window(2, "Second", 760.0, 1000.0) }
+}
+
+priv fn draw(_id: i32, s: State, mut v: ui.View<Msg>) {
+    let face = v.style(ui.Style { font: ui.Font.sized(19.0, ui.FACE_REGULAR) })
+    v.col("root", ui.Box { h: .Fill }.with_pad_all(48.0)) { mut v =>
+        v.text_box("line", if s.odd { "Frame B" } else { "Frame A" }, .Fill, .Fixed(30.0), face)
+        v.key(.Home, ui.Mods {}, .Toggle)
+    }
+}
+
+priv fn update(mut s: State, move _msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    s.odd = !s.odd
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, Native } {
+        let mode = Native.mode()
+        let s = State { two: mode == 2 }
+        let r = if mode == 0 { ui.app.Runner.open_headless<i32, Msg>(.Retina2x) } else { ui.app.Runner.open<i32, Msg>() }
+        defer r.close()
+        r.wake_now()
+        while r.next(mut s, shell, draw, update) {
+            Native.turn()
+            if mode == 0 { return 0 }
+        }
+        1
+    }
+}

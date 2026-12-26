@@ -1,0 +1,201 @@
+namespace typing
+
+fn flush(mut d: text.Document, id: u64) {
+    let c = ui.MacClient.take(id)
+    let recovery: Vec<ui.MacChange> = []
+    drain(mut d, mut c, mut recovery)
+    assert recovery.is_empty()
+    ui.MacClient.put(id, move c)
+}
+
+fn same(d: text.Document, want: str) {
+    assert extract(d, 0, d.text().len()) == want
+}
+
+fn old_cases(mut sh: ui.Window, nl: str) needs { ui.WindowHost, ui.MacTextHost, Probe, std.sys.Stdio } fails { text.Refused } {
+    let prefix = "line$nl"
+    let source = "${prefix}end"
+    let host = sh.host_handle()
+    let d = text.Document.open(std.bytes.of_str(source), text.Options {})?
+    defer d.close()
+    let id = ui.MacClient.open(host, source)
+    assert id != 0
+    defer ui.MacClient.close(host, id)
+    let _ = Probe.send(host, 5, units(prefix), 0, "")
+    let emojis: Vec<str> = ["🦦", "👨‍👩‍👧‍👦", "🇯🇵"]
+    for emoji in emojis {
+        let _ = Probe.send(host, 1, ui.MAC_NONE, 0, emoji)
+        flush(mut d, id)
+        same(d, "$prefix${emoji}end")
+        let c = ui.MacClient.take(id)
+        assert press(mut d, mut c, .Left, ui.Mods {})
+        assert c.selection.at == units(prefix)
+        assert press(mut d, mut c, .Right, ui.Mods {})
+        assert c.selection.at == units(prefix) + units(emoji)
+        assert press(mut d, mut c, .Backspace, ui.Mods {})
+        same(d, "${prefix}end")
+        let z = ui.KeyIn.Char { ch: 'z' }
+        assert press(mut d, mut c, z, ui.Mods { cmd: true })
+        same(d, "$prefix${emoji}end")
+        assert press(mut d, mut c, z, ui.Mods { cmd: true })
+        same(d, "${prefix}end")
+        assert press(mut d, mut c, z, ui.Mods { cmd: true, shift: true })
+        prefix.push(emoji)
+        same(d, "${prefix}end")
+        ui.MacClient.put(id, move c)
+    }
+    let _ = Probe.send(host, 2, ui.MAC_NONE, 0, "´")
+    let _ = Probe.send(host, 3, ui.MAC_NONE, 0, "")
+    flush(mut d, id)
+    same(d, "${prefix}end")
+    let _ = Probe.send(host, 2, ui.MAC_NONE, 0, "´")
+    let _ = Probe.send(host, 1, ui.MAC_NONE, 0, "é")
+    prefix.push("é")
+    flush(mut d, id)
+    same(d, "${prefix}end")
+    let w = ui.Scene.open_in<ui.InputEvent>(1, 512, 880.0, 600.0)
+    let s = Editor {}
+    let recovery: Vec<ui.MacChange> = []
+    let updates: Vec<str> = ["に", "にほ", "にほん", "日本"]
+    for mark in updates {
+        let _ = Probe.send(host, 2, ui.MAC_NONE, 0, mark)
+        let _ = frame(mut w, mut sh, mut s, mut d, id, mut recovery, false)
+        same(d, "${prefix}end")
+        let check = Probe.check(host, s.caret, 1, s.cursor.x, s.cursor.y, "$prefix${mark}end")
+        if check != 0 { std.sys.Stdio.eprintln("AX failure $check") }
+        assert check == 0
+    }
+    let _ = Probe.send(host, 1, ui.MAC_NONE, 0, "日本")
+    flush(mut d, id)
+    same(d, "${prefix}日本end")
+    let _ = Probe.send(host, 1, 2, 2 + nl.len() + 2, "Z")
+    flush(mut d, id)
+    same(d, "liZ👨‍👩‍👧‍👦🇯🇵é日本end")
+}
+
+fn replacements(mut sh: ui.Window) needs { ui.WindowHost, ui.MacTextHost, Probe, std.sys.Stdio } fails { text.Refused } {
+    let host = sh.host_handle()
+    let source = "teh 🦦 日本"
+    let d = text.Document.open(std.bytes.of_str(source), text.Options {})?
+    defer d.close()
+    let id = ui.MacClient.open(host, source)
+    defer ui.MacClient.close(host, id)
+    let _ = Probe.send(host, 1, 0, 3, "the")
+    assert Probe.send(host, 7, 2, 999, "e 🦦 日本") == 1
+    let _ = Probe.send(host, 1, 5, 1, "bad")
+    let c = ui.MacClient.take(id)
+    let recovery: Vec<ui.MacChange> = []
+    drain(mut d, mut c, mut recovery)
+    assert recovery.len() == 1 && recovery[0].value == "bad"
+    same(d, "the 🦦 日本")
+    ui.MacClient.put(id, move c)
+    let _ = Probe.send(host, 5, 7, 2, "")
+    assert Probe.send(host, 8, 7, 2, "the 🦦 日本") == 1
+    let _ = Probe.send(host, 6, ui.MAC_NONE, 0, "東京")
+    assert Probe.send(host, 9, 7, 2, "") == 1 && Probe.send(host, 8, 8, 1, "the 🦦 東京") == 1
+    c = ui.MacClient.take(id)
+    assert c.clauses.len() == 2 && c.clauses[1].style == 2 && c.clauses[1].segment == 7
+    ui.MacClient.put(id, move c)
+    let _ = Probe.send(host, 2, 8, 1, "海")
+    let _ = Probe.send(host, 1, 7, 1, "北")
+    flush(mut d, id)
+    same(d, "the 🦦 北海")
+    let _ = Probe.send(host, 2, 7, 2, "大阪")
+    let _ = Probe.send(host, 1, 0, 3, "a")
+    flush(mut d, id)
+    same(d, "a 🦦 大阪")
+    let _ = Probe.send(host, 2, 5, 2, "東京")
+    c = ui.MacClient.take(id)
+    assert external(mut d, mut c, ui.MacRange { at: 0 }, "++")
+    assert c.mark.at == 7
+    ui.MacClient.put(id, move c)
+    let _ = Probe.send(host, 1, 5, 2, "stale")
+    c = ui.MacClient.take(id)
+    drain(mut d, mut c, mut recovery)
+    assert recovery.len() == 2 && recovery[1].value == "stale"
+    ui.MacClient.put(id, move c)
+    let _ = Probe.send(host, 4, 0, 0, "")
+    flush(mut d, id)
+    same(d, "++a 🦦 東京")
+    assert Probe.send(host, 7, 7, 2, "東京") == 1
+    let _ = Probe.send(host, 2, 7, 2, "京都")
+    let _ = Probe.send(host, 10, 0, 0, "")
+    let _ = Probe.send(host, 12, 0, 0, "")
+    flush(mut d, id)
+    same(d, "++a 🦦 東京\n")
+    let prefix = ""
+    for _i in 0..14 { prefix.push("water ") }
+    let _ = Probe.send(host, 1, 0, 10, prefix)
+    let _ = Probe.send(host, 2, ui.MAC_NONE, 0, "日本")
+    let s = Editor {}
+    let w = ui.Scene.open_in<ui.InputEvent>(1, 512, 880.0, 600.0)
+    let _ = frame(mut w, mut sh, mut s, mut d, id, mut recovery, false)
+    assert s.cursor.y > TOP + PITCH
+    let code = Probe.check(host, s.caret, 0, s.cursor.x, s.cursor.y, "${prefix}日本")
+    if code != 0 { std.sys.Stdio.eprintln("wrapped AX failure $code") }
+    assert code == 0
+}
+
+fn volume(mut sh: ui.Window) needs { ui.MacTextHost, ui.WindowHost, Probe } fails { text.Refused } {
+    let host = sh.host_handle()
+    let id = ui.MacClient.open(host, "")
+    defer ui.MacClient.close(host, id)
+    let d = text.Document.open([], text.Options {})?
+    defer d.close()
+    let expected = ""
+    for i in 0u64..1000u64 {
+        let value = "$i,"
+        let _ = Probe.send(host, 1, ui.MAC_NONE, 0, value)
+        expected.push(value)
+    }
+    let c = ui.MacClient.take(id)
+    assert c.pending.len() == 1000
+    ui.MacClient.put(id, move c)
+    flush(mut d, id)
+    same(d, expected)
+    let big = ""
+    for _i in 0..500000 { big.push("012345🦦") }
+    assert big.len() == 5000000
+    let _ = Probe.send(host, 1, 0, expected.len(), big)
+    flush(mut d, id)
+    same(d, big)
+    assert Probe.send(host, 11, 0, 0, big) == 1
+    c = ui.MacClient.take(id)
+    assert c.paste(big)
+    ui.MacClient.put(id, move c)
+    flush(mut d, id)
+    assert d.text().len() == 10000000 && extract(d, big.len(), d.text().len()) == big
+    let s = Editor { skip: 100 }
+    let w = ui.Scene.open_in<ui.InputEvent>(1, 512, 880.0, 600.0)
+    let recovery: Vec<ui.MacChange> = []
+    let _ = frame(mut w, mut sh, mut s, mut d, id, mut recovery, false)
+    assert s.rows.len() == ROWS && s.rows[0].offsets[0] > 4096
+}
+
+fn cases(mut sh: ui.Window) needs { ui.WindowHost, ui.MacTextHost, Probe, std.sys.Stdio } fails { text.Refused } {
+    pointers(mut sh)
+    old_cases(mut sh, "\n")?
+    old_cases(mut sh, "\r\n")?
+    std.sys.Stdio.eprintln("LF + CRLF passed")
+    replacements(mut sh)?
+    std.sys.Stdio.eprintln("replacement, composition, AX passed")
+    volume(mut sh)?
+    std.sys.Stdio.eprintln("volume passed")
+}
+
+fn pointers(mut sh: ui.Window) needs { ui.WindowHost } {
+    let w = ui.Scene.open_in<ui.InputEvent>(1, 512, 880.0, 600.0)
+    let s = Editor {}
+    let _ = w.step_host_with(s, mut sh, draw)
+    for i in 0u32..3u32 {
+        let b = if i == 2 { 2u32 } else { 1u32 }
+        let flags = 2u32 | (if i == 1 { 8u32 } else { 0u32 }) | (b << 16) | ((i+1) << 18)
+        let ev = ui.engine.HostEvent { kind: 4, mods: flags, a: 1024, b: 1024, t_ns: 1000 }
+        assert ui.engine.dispatch_host_event_with(ev, mut w, mut s, draw, on)
+        let .Some(e) = s.event else { assert false; return }
+        assert e.mods.shift && e.mods.ctrl == (i == 1)
+        let .Down { button, clicks } = e.kind else { assert false; return }
+        assert clicks == i + 1 && (button is .Middle) == (i == 2)
+        assert ui.engine.dispatch_host_event_with(ui.engine.HostEvent { kind: 5, ..ev }, mut w, mut s, draw, on)
+    }
+}

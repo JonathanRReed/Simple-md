@@ -1,0 +1,16 @@
+Package {
+    name: "probe"
+    entry: "probe.main"
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["probe_*"]
+        macos: Link {
+            c_sources: ["native/probe.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit", "Metal", "QuartzCore"]
+        }
+    }
+}

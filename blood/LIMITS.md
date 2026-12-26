@@ -11,12 +11,12 @@ So the target for each metric is its floor: what the machine itself needs, with 
 | Open a 4.5 MB file, app running | iA Writer 320 ms (from launch) | read 0.1 ms, find all lines 0.2 ms, then one refresh | next refresh or the one after, 16 ms | about 20 times |
 | Cold start to a usable window | iA Writer 250 ms | about 80 ms for an empty Mac app | 120 ms | about 2 times. **10 is impossible**: macOS alone takes 80 |
 | Work per keystroke, 5 MB file | not published | tens of microseconds | under 0.5 ms | unknown until measured |
-| Key to light | Sublime about 35 ms with a light sensor on an older Mac | up to one 8.3 ms refresh, plus the system's own composition and the panel | the first refresh the system allows, every time | at most 2 to 3 times. The display sets this limit |
+| Key to light | Sublime about 35 ms with a light sensor on an older Mac | 21 ms with normal settings, for a bare window too. About 5 ms reported with display sync off and 2 drawables | under 10 ms | 2 times for sure is not shown yet; up to 5 times if a 240 fps video confirms it |
 | Parse Markdown | about 250 MiB/s on one core (parsers' own claims) | memory speed on 14 cores | 5 MB in under 5 ms; one edit under 0.05 ms | about 4 times whole, 100 times or more per edit |
 | Find a word in 5 MB | not published | 2.6 ms with the system's search | under 1 ms, on several cores | unknown until measured |
 | Typing lost after a crash | seconds, in apps that autosave on a timer | journal write 0.08 ms | nothing after a crash; at most 10 ms of typing after a power cut | a different class |
 | Save 5 MB, safe on disk | not published | 7.4 ms with a full flush | under 10 ms, never on the typing thread | at the floor |
-| Memory, 5 MB file | not published | not known yet: measure an empty Blood window first | under 60 MB | our page prototype takes 285 MB, so this is work, not a gift |
+| Memory, 5 MB file | not published | 34 to 39 MB for a bare window at rest, about 153 MB while it draws (`spikes/glass`) | under 60 MB at rest | possible. The 285 MB of the page prototype was mostly the driver's peak |
 | Frames dropped while scrolling | 0 (iA, Sublime, BBEdit) | 0 | 0, also with tables, math and pictures on screen | a tie at best. Rivals did it with plain source |
 
 A tie at a perfect score is the end of the road for that metric. Then the effort moves to the next one.
@@ -54,16 +54,31 @@ Jonathan, 2026-12-26: "if bloods isn't good enough build a better one using bloo
 | Part | Verdict so far | Next |
 | --- | --- | --- |
 | `ui` editor | failed: 50 ms per key at 5 MB, one style per field | ours |
-| `ui` text input | failed: ignores explicit replacements, cuts long input | fixed in our copy of `ui`, first of all patches |
+| `ui` text input | failed: ignored explicit replacements, cut long input | **replaced** in our copy of `ui`. Left to do with the real editor: macOS holds a full second copy of the text (about 2 bytes per letter, and an edit near the start moves the rest). Let it read the document directly instead |
 | `ui` window and drawing | menus and right click work through our 130-line bridge. Drawing and timers stop while a right-click menu is open | **decided 2026-12-26: our own copy of `ui`,** pinned at f3fc22cb, in `blood/pkg/ui`, every change kept as a separate small patch. The bridge stays for menus |
 | `md` | fast: 5 MB in 16.4 ms on one core, level with the best parsers' claims. No raw HTML tree, heading IDs or GitHub extras; no parsing of only the changed part | run the official CommonMark and GitHub examples, then extend it or write ours |
 | `mermaid` | 4 of the old app's 33 types | ours for the missing 29, the common ones first |
 | `math.tex` | readable, but it draws with stand-in measurements and a text font | our own drawing with the font's real glyphs and metrics |
 | `syntax` | 20 of the old app's 73 languages | ours for the missing 53, by need |
 
+## What the compiler itself costs
+
+`blood test` builds every test it picks into one program, so its memory grows with the number of tests. Measured on 2026-12-26 in our workspace (`--engine native --release`, 2 jobs, one after another in the queue, load 14, one run each):
+
+| Tests picked | Peak memory | Time |
+| --- | --- | --- |
+| 1 of `store` | 0.6 GB | 2 s |
+| all 18 of `store` | 0.6 GB | 4 s |
+| all 27 of `text`, in its own small workspace | 0.3 GB | 4 s |
+| 31 of `ui.doc` | 0.6 GB | 2 s |
+| 72 of `ui` | 1.4 GB | 24 s |
+| all 1,547, by leaving out the name | 14 GB, then stopped | over 107 s |
+
+Smallest case that shows it: `bloodw test --engine native --release` in any folder of the workspace, without `-k`. Our store code is not involved. So `bloodw` demands a name and sends every test run through the queue, one at a time.
+
 ## Experiments, in order, each small and with a number that can fail
 
-1. Time to the glass: draw at once, two or three waiting frames, 120 Hz kept or not. Fails if more than 1 in 100 keys misses the first possible refresh.
+1. Time to the glass. Done in part: drawing at once saves 8 ms over waiting for a tick; two waiting frames alone and a held 120 Hz change nothing. Open: film display sync off with two drawables. Fails above 10 ms.
 2. Cold start of an almost empty Blood window with one line of text. Fails above 120 ms.
 3. Parser core on 5 MB: all lines, all blocks, on one core and on ten. Fails above 20 ms and 5 ms.
 4. Piece tree with 100,000 scattered edits. Fails above 0.5 ms per key.
