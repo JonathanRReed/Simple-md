@@ -1,10 +1,10 @@
 namespace diagram
 
-fn branch_edge(mut d: Drawing,e: mermaid.FlowEdge,at: Range,p: mermaid.Pt,q: mermaid.Pt,c: color.Rgba,h: bool,turn: Option<(f32,f32)>) {
+fn branch_edge(mut d: Drawing,e: mermaid.FlowEdge,at: Range,p: mermaid.Pt,q: mermaid.Pt,c: color.Rgba,h: bool,turn: Option<(f32,f32)>,width: f32) {
     let i = e.from.index()
     let j = e.to.index()
     let group = 2000+e.id.raw_u32()
-    let pen = mermaid.Stroke { kind:.Line,p0:p,p1:q,color:c,width:1.8,group,dash_period:if e.line==.Dotted { 6.0 } else { 0.0 } }
+    let pen = mermaid.Stroke { kind:.Line,p0:p,p1:q,color:c,width,group,dash_period:if e.line==.Dotted { 6.0 } else { 0.0 } }
     if turn is .Some((x,y)) {
         let a = along(p,!h)
         let b = along(q,!h)
@@ -192,7 +192,7 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
                 turn = .Some((x,x+span))
             }
         }
-        branch_edge(mut d,e,edge_at(a,e.id.index()),p0,p1,c,h,turn)
+        branch_edge(mut d,e,edge_at(a,e.id.index()),p0,p1,c,h,turn,1.8)
     }
     let end = point(h,cursor+12.0,step*lanes.len().to_f32()+16.0)
     d.scene.width = std.num.max(d.scene.width,end.x)
@@ -213,8 +213,8 @@ fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermai
     let span: Vec<f32> = Vec.filled(n,0.0f32)
     let size = st.font_pt
     for node in g.nodes {
-        let w = seq_width(node.label,m,size)+20.0
-        let h = node.label.split("\n").len().to_f32()*size*1.35+16.0
+        let w = seq_width(node.label,m,size)+18.0
+        let h = node.label.split("\n").len().to_f32()*size*1.35+10.0
         let form = g.icons.get(node.key) ?? ""
         if form=="((" { w = std.f32.hypot(w,h)
             h = w }
@@ -229,40 +229,36 @@ fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermai
         parent[j] = i
         level[j] = level[i]+1
     }
-    let reach: Vec<f32> = []
-    for r in sizes { reach.push(r.w) }
+    // Assign the deepest stacks first, but paint siblings in source order.
+    let roots: Vec<(u64,u64)> = []
     for k in 0..n {
         let i = n-1-k
-        span[i] = std.num.max(span[i],sizes[i].h+16.0)
+        span[i] = std.num.max(span[i],sizes[i].h+10.0)
         if i>0 {
             span[parent[i]]+=span[i]
-            let path = sizes[parent[i]].w+32.0+reach[i]
-            let width = std.num.max(reach[parent[i]],path)
-            reach[parent[i]] = width
+            if parent[i]==0 { roots.push(((span[i]*10.0).to_u64(),n-i)) }
         }
     }
+    roots.sort()
     let total = [0.0f32,0.0]
-    let extent = [0.0f32,0.0]
+    for j in 0..roots.len() {
+        let (_,index) = roots[roots.len()-1-j]
+        let i = n-index
+        let k: u64 = if total[0]<=total[1] { 0 } else { 1 }
+        side[i] = if k==0 { 1.0 } else { -1.0 }
+        total[k]+=span[i]
+    }
     let color_index: u64 = 0
     let minx: f32 = 0.0
     let maxx = sizes[0].w
     for i in 1..n {
         let p = parent[i]
         if p==0 {
-            // Stack long branches on the same side if that saves width
-            // without making the tree disproportionately tall.
-            let right_cost = std.num.max(0.0,reach[i]-extent[0])+1.5*std.num.max(total[0]+span[i],total[1])
-            let left_cost = std.num.max(0.0,reach[i]-extent[1])+1.5*std.num.max(total[1]+span[i],total[0])
-            let overloaded = total[0]+span[i]>span[0]*0.65 && total[0]>total[1]
-            let k: u64 = if total[0]==0.0 || (!overloaded && right_cost<=left_cost) { 0 } else { 1 }
-            extent[k] = std.num.max(extent[k],reach[i])
-            side[i] = if k==0 { 1.0 } else { -1.0 }
-            total[k]+=span[i]
             group[i] = color_index
             color_index+=1
         } else { side[i] = side[p]
             group[i] = group[p] }
-        let left = if side[i]>0.0 { sizes[p].right()+32.0 } else { sizes[p].x-32.0-sizes[i].w }
+        let left = if side[i]>0.0 { sizes[p].right()+24.0 } else { sizes[p].x-24.0-sizes[i].w }
         sizes[i].x = left
         minx = std.num.min(minx,left)
         maxx = std.num.max(maxx,sizes[i].right())
@@ -294,11 +290,11 @@ fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermai
         let form = g.icons.get(n0.key) ?? ""
         if form==")" || form=="))" {
             topic_outline(mut d,r,form==")",fill,c)
-        } else if !form.is_empty() || i==0 || level[i]==1 {
+        } else {
             let n = n0.clone()
             if form.is_empty() { n.shape = if i==0 { .Stadium } else { .Rounded } }
             n.style.fill = .Some(fill)
-            n.style.stroke = .Some(if i==0 { st.node_border } else { c })
+            n.style.stroke = .Some(if i==0 { st.node_border } else if level[i]>1 && form.is_empty() { fill } else { c })
             draw_shape(mut d,n,r,st)
         }
         branch_node(mut d,n0,at,r,n0.shape)
@@ -316,12 +312,13 @@ fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermai
         let j = e.to.index()
         let p = sizes[i].center()
         let slot = i*2+if side[j]>0.0 { 1 } else { 0 }
-        let step = std.num.min(12.0,sizes[i].h*0.7/counts[slot].to_f32())
+        let step = std.num.min(7.0,sizes[i].h*0.48/counts[slot].to_f32())
         p.y+=(used[slot].to_f32()-(counts[slot]-1).to_f32()/2.0)*step
         used[slot]+=1
         let q = sizes[j].center()
         let from = mermaid.Pt.new(p.x+side[j]*sizes[i].w/2.0,p.y)
         let to = mermaid.Pt.new(q.x-side[j]*sizes[j].w/2.0,q.y)
-        branch_edge(mut d,e,edge_at(a,e.id.index()),from,to,series_color(group[j],dark),true,.None)
+        let width = std.num.max(1.2,3.6-0.65*level[i].to_f32())
+        branch_edge(mut d,e,edge_at(a,e.id.index()),from,to,series_color(group[j],dark),true,.None,width)
     }
 }
