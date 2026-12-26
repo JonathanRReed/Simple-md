@@ -123,3 +123,53 @@ that prints the numeric value first. It now checks both numeric states
 and the page's pressed state. The unchecked and checked buttons appeared
 together. The separate navigation proof used a supplied result for the
 line prompt and a private pasteboard.
+
+## Reader changes and safety checks
+
+On the M4 Pro, I ran the window proofs through mac-slot with 4 GB,
+a 280 second limit and a private TMPDIR, using the release binary from NEXT.md.
+The final window pass on b4300f6 started at load 4.66, 7.21, 7.30.
+I ran each of the following once, in order.
+
+```sh
+clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation -framework PDFKit -framework CoreGraphics app/proof/read_pdf.m -o build/read_pdf
+for proof in right zen long-table nearby drop window editor actions picker output viewer tables fold split review patterns controls navigation
+do
+    tools/when-free "app/proof/$proof" "$bin" "$PWD/build/$proof" || exit 1
+done
+tools/when-free python3 -B app/proof/writer.py "$bin"
+tools/when-free python3 -B app/proof/open_policy.py
+python3 -B app/proof/real.py "$bin" "$project"
+```
+
+All passed. The writer issued 1,284 changes at load 9.27, 8.10, 7.62.
+The reader ended at the bottom of the 2,442 byte file. All 120 real-file
+copies matched. The open-policy check refused editing after a link and
+allowed it after an explicit open. The earlier run after the split change
+also passed. Its first attempt stopped at output because I omitted the
+read_pdf build. I built the helper and repeated the suite. The private
+drop board logged sandbox_extension_consume warnings in window and drop.
+The files and expected refusals matched. No safety assertion timed out.
+
+During development the new command check left both tabs open after
+Command+W. The shell menu had no explicit target in the inactive window.
+It now calls performClose on the current window. The long table first had
+no sortable header. After the layout fix a nearest-word click still hit
+the neighboring name column. I changed the new proof to locate the
+second header by its sort action. The 150-row clipboard and the separate
+250-row page test passed. The nearby proof first tried to verify visible
+text in an empty file. I put a word in the fixture and reran it.
+
+The mixed and interruption commands are unchanged from the preceding
+section. The first run at 168d15d used load 5.87, 6.63, 6.66 for the
+four seeds and 8.46, 7.05, 6.80 for interruptions. All 200,000 operations
+passed in 90.96 seconds. All 1,000 interruptions passed in 172.44 seconds
+with 18,346 acknowledgements.
+
+At 25f34da I repeated both in one 5 GB, 405 second queue slot. The
+change after the window run nested a test driver condition for lint and
+let the startup probe take 20 samples. No application behavior changed.
+The mixed run at load 8.04, 8.03, 7.64 took 94.72 seconds. Seeds 17, 51,
+227 and 1229 each verified 50,000 operations. The 1,000 interruptions
+at load 11.14, 9.51, 8.28 took 174.13 seconds. All 18,342 acknowledged
+states met the recovery check. No interruption test failed or timed out.
