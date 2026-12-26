@@ -16,6 +16,13 @@ subprocess.run([app/"alone","build","app.main","--release","-o","simplemd-blood"
 mirror = cache/hashlib.sha1(str(app).encode()).hexdigest()[:12]
 print("load",os.getloadavg(), "app bytes", (mirror/"simplemd-blood").stat().st_size+(app/"Info.plist").stat().st_size,flush=True)
 with candidate(mirror) as stage:
+    if os.environ.get("READER_PAINT")=="only":
+        import cpu_only
+        cpu_only.strip_backend(stage)
+        subprocess.run([root/"bloodw","build","app.main","--release","-o","small"],cwd=stage,check=True)
+        cpu_only.verify(stage/"small")
+        for name in ["metal_mac.m","paint_cache.inc"]:
+            shutil.copy(mirror/"pkg/ui/mac"/name,stage/"pkg/ui/mac"/name)
     def patch(name,old,new):
         p = stage/name
         s = p.read_text()
@@ -74,6 +81,7 @@ with candidate(mirror) as stage:
     if trial:
         import paint
         paint.install(root,stage,patch)
+        if trial=="only": cpu_only.strip_backend(stage)
         if trial == "objects":
             # IR emission cannot see calls from the native adapter. Root the
             # callback explicitly in this copy, never in the executable.
@@ -84,6 +92,10 @@ with candidate(mirror) as stage:
             raise SystemExit(0)
     exe = stage/"probe"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
+    if trial=="only":
+        cpu_only.verify(exe)
+        shutil.copy(exe,out/"only")
+        raise SystemExit(0)
     if trial=="prepare":
         shutil.copy(exe,out/"probe")
         raise SystemExit(0)
