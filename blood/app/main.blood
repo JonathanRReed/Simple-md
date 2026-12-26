@@ -30,7 +30,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             return render_page(job)?
         }
         let steps: Option<str> = .None
-        if first == "--headless-drive" && args.len() == 2 {
+        let window = first == "--window-drive"
+        if first == "--headless-drive" || window {
+            if args.len() != 2 { return 1 }
             if std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME") is .None {
                 std.sys.Stdio.eprintln("Set SIMPLEMD_BLOOD_HOME to an empty folder: a test must not change the real settings.")
                 return 1
@@ -42,14 +44,14 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             // Finder may add arguments of its own, like -psn_0_123.
             for a in args { if !a.starts_with("-") { files.push(joined(here, a)) } }
         }
-        provide { Mac, Bell, store.Native, store.Mac, std.tasks.PoolTasks } { return run(files, steps) }
+        provide { Mac, Bell, store.Native, store.Mac, std.tasks.PoolTasks } { return run(files, steps, window) }
     }
 }
 
 /// The app from its first window to its last.
-fn run(files: [str], steps: Option<str>) -> u8 needs { ui.WindowHost, Mac, Bell, mactext.Native, mactext.Pixels, page.Shaper, store.Disk, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+fn run(files: [str], steps: Option<str>, window: bool) -> u8 needs { ui.WindowHost, Mac, Bell, mactext.Native, mactext.Pixels, page.Shaper, store.Disk, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     mactext.Native.connect()
-    Mac.start()
+    Mac.start(if window { 1 } else { 0 })
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
     let news: std.sync.Channel<News> = std.sync.Channel.new(0)
     let code: u8 = 0
@@ -57,7 +59,8 @@ fn run(files: [str], steps: Option<str>) -> u8 needs { ui.WindowHost, Mac, Bell,
         let one = fork { work(jobs, news) }
         let two = fork { work(jobs, news) }
         let settings = read_settings()
-        let d = new_desk(settings, steps is .Some(_))
+        let d = new_desk(settings, !window && steps is .Some(_))
+        d.office.testing = window
         for f in files { d.open_file(f, 0, jobs) }
         if d.panes.is_empty() { let _ = d.open_window(0) }
         let papers = Vec.new_linear<Paper>()

@@ -17,7 +17,9 @@ pub const ORDER_REOPEN: u32 = 4
 pub const ORDER_FILE: u32 = 5
 
 pub extern service Mac {
-    fn start() = "sm_start"
+    fn start(testing: u32) = "sm_start"
+    fn test_copy(s: [u8]) = "sm_test_copy"
+    fn test_step(host: u64, what: [u8], rest: [u8], x: f32, y: f32) -> u32 = "sm_test_step"
     fn take(mut out: Order, mut text: [u8]) -> u32 = "sm_take"
     fn dark() -> u32 = "sm_dark"
     fn attach(host: u64, beside: u64) = "sm_attach"

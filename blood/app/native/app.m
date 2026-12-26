@@ -29,6 +29,12 @@ static NSMutableArray<SmItem *> *orders;
 static SmTarget *target;
 static NSMenu *menu; // The one that items are added to.
 static NSMenu *recent;
+static NSPasteboard *testBoard;
+static __weak NSWindow *testWindow;
+static NSString *panelPath;
+static NSInteger popupTag;
+static void releaseBoard(void) { @autoreleasepool { [testBoard releaseGlobally]; } }
+static NSWindow *current(void) { return testBoard ? testWindow : NSApp.keyWindow; }
 static struct { uint64_t host; __weak NSWindow *window; } windows[MOST];
 static struct { int32_t id; dispatch_source_t file, folder; } watches[MOST];
 
@@ -79,8 +85,8 @@ static NSString *text_of(const uint8_t *s, size_t n) {
 
 @implementation SmTarget
 - (void)pick:(NSMenuItem *)sender {
-    if (sender.representedObject) add(2, 0, host_of(NSApp.keyWindow), sender.representedObject);
-    else add(1, (int32_t)sender.tag, host_of(NSApp.keyWindow), nil);
+    if (sender.representedObject) add(2, 0, host_of(current()), sender.representedObject);
+    else add(1, (int32_t)sender.tag, host_of(current()), nil);
 }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)o change:(NSDictionary *)c context:(void *)x {
     (void)path; (void)o; (void)c; (void)x;
@@ -116,8 +122,9 @@ static BOOL drop(NSView *me, SEL what, id<NSDraggingInfo> info) {
 }
 
 // Before the first window: files that Finder opens arrive while the app starts.
-void sm_start(void) {
+void sm_start(uint32_t testing) {
     @autoreleasepool {
+        if (testing) { testBoard = [NSPasteboard pasteboardWithUniqueName]; atexit(releaseBoard); }
         target = [SmTarget new];
         Class c = objc_getClass("UiAppDelegate");
         class_addMethod(c, @selector(application:openURLs:), (IMP)open_urls, "v@:@@");
@@ -156,10 +163,19 @@ void sm_attach(uint64_t host, uint64_t beside) {
     }
 }
 
-void sm_front(uint64_t host) { @autoreleasepool { [window_of(host) makeKeyAndOrderFront:nil]; } }
+void sm_front(uint64_t host) {
+    @autoreleasepool {
+        NSWindow *w = window_of(host);
+        if (testBoard) {
+            testWindow = w;
+            w.level = NSNormalWindowLevel - 1;
+            [w orderBack:nil];
+        } else [w makeKeyAndOrderFront:nil];
+    }
+}
 
 // The window that has the keyboard, or 0.
-uint64_t sm_key(void) { return host_of(NSApp.keyWindow); }
+uint64_t sm_key(void) { return host_of(current()); }
 
 void sm_title(uint64_t host, const uint8_t *title, size_t n, const uint8_t *path, size_t m) {
     @autoreleasepool {
@@ -237,6 +253,10 @@ void sm_item(int32_t tag, const uint8_t *title, size_t n, const uint8_t *key, si
         if (keys & 16) { i.hidden = YES; i.allowsKeyEquivalentWhenHidden = YES; }
         i.tag = tag;
         i.target = tag >= 0 ? target : nil;
+        // The shell sends Quit only to open windows. Keep it available after the last close.
+        if (own == @selector(pick:) && [i.keyEquivalent isEqual:@"q"]) {
+            for (NSMenuItem *old in menu.itemArray) if ([old.keyEquivalent isEqual:@"q"]) [menu removeItem:old];
+        }
         if (tag == -1) [menu insertItem:i atIndex:0]; else [menu addItem:i];
     }
 }
@@ -289,12 +309,23 @@ void sm_popup(void) {
 void sm_popup_show(uint64_t host, float x, float y) {
     @autoreleasepool {
         NSView *v = window_of(host).contentView.subviews.lastObject;
+        if (testBoard) {
+            NSInteger index = [menu indexOfItemWithTag:popupTag];
+            if (index >= 0) [menu performActionForItemAtIndex:index];
+            popupTag = 0;
+            return;
+        }
         if (v) [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(x, v.flipped ? y : v.bounds.size.height - y) inView:v];
     }
 }
 
 void sm_open_panel(void) {
     @autoreleasepool {
+        if (testBoard) {
+            if (panelPath) add(2, 0, 0, panelPath);
+            panelPath = nil;
+            return;
+        }
         NSOpenPanel *p = NSOpenPanel.openPanel;
         p.allowsMultipleSelection = YES;
         [p beginWithCompletionHandler:^(NSModalResponse r) {
@@ -366,5 +397,77 @@ void sm_pump(double seconds) {
         NSDate *until = seconds > 0 ? [NSDate dateWithTimeIntervalSinceNow:seconds] : NSDate.distantPast;
         for (NSEvent *e; (e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES]); until = NSDate.distantPast)
             [NSApp sendEvent:e];
+    }
+}
+
+// --window-drive uses the app's event queue. No global events, clipboard or modal UI.
+@interface SmDrop : NSObject
+@end
+@implementation SmDrop
+- (NSPasteboard *)draggingPasteboard { return testBoard; }
+@end
+
+void sm_test_copy(const uint8_t *s, size_t n) {
+    @autoreleasepool {
+        [testBoard clearContents];
+        [testBoard setString:text_of(s, n) forType:NSPasteboardTypeString];
+    }
+}
+
+uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *b, size_t m, float x, float y) {
+    @autoreleasepool {
+        NSWindow *w = window_of(host);
+        if (!testBoard || NSApp.active) return 0;
+        NSView *v = w.contentView.subviews.lastObject;
+        NSString *step = text_of(a, n), *value = text_of(b, m);
+        if ([step isEqual:@"cmd"]) {
+            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand
+                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
+                characters:value charactersIgnoringModifiers:value isARepeat:NO keyCode:0];
+            if (!w) return [NSApp.mainMenu performKeyEquivalent:e];
+            [NSApp postEvent:e atStart:YES];
+        } else if ([step isEqual:@"close"]) {
+            [w performClose:nil];
+        } else if ([step isEqual:@"right"]) {
+            popupTag = value.integerValue;
+            for (NSUInteger t = NSEventTypeRightMouseDown; t <= NSEventTypeRightMouseUp; ++t) {
+                NSEvent *e = [NSEvent mouseEventWithType:t location:[v convertPoint:NSMakePoint(x, y) toView:nil]
+                    modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber
+                    context:nil eventNumber:1 clickCount:1 pressure:1];
+                // AppKit's mouse factory sets button zero even for a right press.
+                CGEventRef event = e.CGEvent;
+                CGEventSetIntegerValueField(event, kCGMouseEventButtonNumber, kCGMouseButtonRight);
+                e = [NSEvent eventWithCGEvent:event];
+                if (e.buttonNumber != 1 || e.window != w) return 0;
+                [NSApp postEvent:e atStart:NO];
+            }
+        } else if ([step isEqual:@"board"]) {
+            return [[testBoard stringForType:NSPasteboardTypeString] isEqual:value];
+        } else if ([step isEqual:@"panel"]) {
+            panelPath = value;
+        } else if ([step isEqual:@"finder"]) {
+            [NSApp.delegate application:NSApp openURLs:@[[NSURL fileURLWithPath:value]]];
+        } else if ([step isEqual:@"drop"]) {
+            [testBoard clearContents];
+            [testBoard writeObjects:@[[NSURL fileURLWithPath:value]]];
+            id info = [SmDrop new];
+            return [v draggingEntered:info] == NSDragOperationCopy && [v performDragOperation:info];
+        } else if ([step isEqual:@"recent"]) {
+            NSInteger index = [recent indexOfItemWithTitle:value];
+            if (index < 0) return 0;
+            [recent performActionForItemAtIndex:index];
+        } else if ([step isEqual:@"resize"]) {
+            NSRect frame = w.frame;
+            frame.size = NSSizeFromString(value);
+            [w setFrame:frame display:YES];
+        } else if ([step isEqual:@"appearance"]) {
+            NSApp.appearance = [NSAppearance appearanceNamed:[value isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        } else if ([step isEqual:@"pause"]) {
+            [NSThread sleepForTimeInterval:0.15];
+        } else if ([step isEqual:@"state"]) {
+            fprintf(stderr, "frame %s tabs %lu visible %d\n", NSStringFromRect(w.frame).UTF8String,
+                (unsigned long)w.tabbedWindows.count, w.visible);
+        } else return 0;
+        return 1;
     }
 }

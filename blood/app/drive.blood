@@ -1,6 +1,8 @@
 /// `--headless-drive FILE`: plays steps on the real app without a window on the screen, one per line:
 /// `open PATH`, `size W H`, `scroll DY`, `at WORD` (the mouse goes to a word), `to X Y`, `click [N]`,
 /// `shift-click`, `drag WORD`, `key CODE MODS`, `type TEXT`, `menu TAG`, `shot PNG`, `say`.
+/// `--window-drive FILE` adds AppKit steps. See proof/window for the private panel result,
+/// file drop, menu, shortcut, appearance, frame, clipboard and quit checks.
 namespace app
 
 @derive(Copy)
@@ -20,7 +22,7 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             return 1
         }
         settle(id, mut papers, jobs, news)
-        if what == "say" {
+        if what == "say" || what == "state" {
             let d = std.hot.box_take<Desk>(id)
             d.say_state(papers)
             std.hot.box_put<Desk>(id, move d)
@@ -33,10 +35,12 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
 fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>) needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs } {
     let quiet: u64 = 0
     let end = ui.WindowHost.now_ns() + 5_000_000_000
-    while quiet < 12 && ui.WindowHost.now_ns() < end {
+    let rounds: u64 = 12
+    while quiet < rounds && ui.WindowHost.now_ns() < end {
         let wait = round(id, mut papers, jobs, news, 0)
         Mac.pump(0.01)
         let d = std.hot.box_take<Desk>(id)
+        if d.office.testing { rounds = 2 }
         let waits = d.waits()
         std.hot.box_put<Desk>(id, move d)
         quiet = if wait < 20 || waits { 0 } else { quiet + 1 }
@@ -44,12 +48,13 @@ fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: st
 }
 
 fn Desk.waits(d: Desk) -> bool {
-    for p in d.panes { if p.part || (p.path != "" && !p.ready && p.words.0 == "") { return true } }
+    for p in d.panes { if p.check_at != 0 || p.part || (p.path != "" && !p.ready && p.words.0 == "") { return true } }
     false
 }
 
 fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, rest: str, jobs: std.sync.Channel<Job>) -> bool needs { ui.WindowHost, Mac, page.Shaper } {
-    if d.panes.is_empty() { return false }
+    if what == "quit?" { return d.office.quitting && d.panes.is_empty() }
+    if d.panes.is_empty() { return d.office.testing && what == "cmd" && Mac.test_step(0, what, rest, 0.0, 0.0) != 0 }
     let k = d.panes.len() - 1
     let host = d.panes[k].host
     let (a, b) = cut(rest, ' ')
@@ -85,16 +90,16 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.event(mut papers, host, e, jobs)
         }
         "type" => {
-            for c in std.bytes.of_str(rest) {
+            for c in rest.chars() {
                 let e = event(8, 0, 0.0, 0.0)
-                e.b = c.to_i32()
+                e.b = c.to_u64().to_i32()
                 d.event(mut papers, host, e, jobs)
             }
         }
         "menu" => d.command(papers, n.to_i32(), host, jobs)
         "shot" => return d.panes[k].sh.screenshot(rest)
         "say" => ()
-        _ => return false
+        _ => return d.office.testing && Mac.test_step(host, what, rest, at.x, at.y) != 0
     }
     true
 }
@@ -122,6 +127,11 @@ fn Pane.place_of(mut p: Pane, papers: Vec<Paper>, word: str) -> Option<(f32, f32
 
 fn Desk.say_state(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Stdio } {
     let k = d.panes.len() - 1
+    if d.office.testing {
+        let p: view Pane = d.panes[k]
+        let r = if p.ready { p.page.reading() } else { (0u64, 0.0f32) }
+        std.sys.Stdio.eprintln("dark ${d.office.dark} words [${p.words.0}] place ${r.0} ${r.1} size ${p.w} ${p.h}")
+    }
     let chosen = ""
     if d.panes[k].ready { if d.panes[k].page.chosen() is .Some(r) { if paper_of(papers, d.panes[k].id) is .Some(i) { chosen = d.panes[k].page.plain(papers[i].tree, papers[i].doc.text(), r.0, r.1) } } }
     std.sys.Stdio.eprintln("windows ${d.panes.len()} file ${name_of(d.panes[k].path)} ready ${d.panes[k].ready} offset ${d.panes[k].page.offset()} chosen [${chosen}] copied [${d.office.copied}] hover [${d.panes[k].hover}] find [${d.panes[k].find.query}] matches ${d.panes[k].page.matches.len()} toast [${d.panes[k].toast}]")

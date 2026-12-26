@@ -268,7 +268,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
     }
 }
 
-fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed) needs { ui.WindowHost, page.Shaper } {
+fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed) needs { Mac, ui.WindowHost, page.Shaper } {
     let i = paper_of(papers, p.id) ?? { return }
     let now = papers[i].doc.text()
     let copy = ""
@@ -287,9 +287,9 @@ fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed)
     if copy != "" { p.put_away(mut o, copy) }
 }
 
-fn Pane.put_away(p: Pane, mut o: Office, s: str) needs { ui.WindowHost } {
+fn Pane.put_away(p: Pane, mut o: Office, s: str) needs { ui.WindowHost, Mac } {
     if s == "" { return }
-    let _ = ui.WindowHost.clipboard_write(p.host, std.bytes.of_str(s))
+    if o.testing { Mac.test_copy(s) } else if !o.headless && !o.testing { let _ = ui.WindowHost.clipboard_write(p.host, std.bytes.of_str(s)) }
     o.copied = s.clone()
 }
 
@@ -314,7 +314,7 @@ fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u
     let low = url.lower()
     if note == 0 && (low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:")) {
         o.copied = "open $url"
-        if !o.headless { let _ = Mac.open_link(url) }
+        if !o.headless && !o.testing { let _ = Mac.open_link(url) }
         return
     }
     let i = paper_of(papers, p.id) ?? { return }
@@ -463,6 +463,11 @@ fn Pane.step(mut p: Pane, papers: Vec<Paper>, next: bool) needs { page.Shaper } 
 /// A command of a menu, for the window `host`.
 pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     match tag {
+        QUIT => {
+            d.office.quitting = true
+            for p in mut d.panes { p.closing = true }
+            return
+        }
         OPEN => return Mac.open_panel()
         NEW_WINDOW => {
             let _ = d.open_window(0)
@@ -504,7 +509,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         PASTE => {
             if p.find.focus {
                 let buf = Vec.filled<u8>(2048, 0)
-                let n = ui.WindowHost.clipboard_read(p.host, mut buf)
+                let n = if o.testing || o.headless { 0 } else { ui.WindowHost.clipboard_read(p.host, mut buf) }
                 p.find.query.push(first_line(std.text.from_utf8_lossy(buf.view_of()[0..std.num.min(n, 2048)])))
                 p.look_for()
             }
@@ -523,7 +528,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         TOP => p.jump(false)
         BOTTOM => p.jump(true)
         RELOAD => p.check_at = 1
-        REVEAL => { if !o.headless { Mac.reveal(p.path) } }
+        REVEAL => { if !o.headless && !o.testing { Mac.reveal(p.path) } }
         _ => ()
     }
     if copy != "" { p.put_away(mut o, copy) }

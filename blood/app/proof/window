@@ -1,0 +1,109 @@
+#!/bin/sh
+# Run through tools/light or mac-slot. Only the app's Metal backing is saved.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+bin=$1
+out=${2:-$(mktemp -d)}
+tmp=$(mktemp -d)
+trap 'chmod 600 "$tmp/locked.md" 2>/dev/null || :; rm -rf "$tmp"' EXIT
+mkdir -p "$out"
+cp "$here/first.md" "$here/second.md" "$tmp"
+printf '\000binary' > "$tmp/data.md"
+touch "$tmp/locked.md"
+chmod 000 "$tmp/locked.md"
+mkfile -n 65m "$tmp/large.md"
+export SIMPLEMD_BLOOD_HOME="$tmp/settings"
+run() {
+    cat > "$tmp/steps"
+    perl -e 'alarm 5; exec @ARGV' "$bin" --window-drive "$tmp/steps" > "$out/$1.log" 2>&1 || { cat "$out/$1.log"; exit 1; }
+    cat "$out/$1.log"
+    grep -q 'visible 1' "$out/$1.log"
+}
+run open <<STEPS
+state
+panel $tmp/first.md
+cmd o
+resize {780, 620}
+resize {720, 600}
+appearance light
+state
+shot $out/light.png
+at cellone
+click 2
+right 10
+board cellone
+at weblink
+right 18
+board https://example.com/page?x=1
+cmd c
+board cellone
+cmd f
+state
+key 27 0
+appearance dark
+state
+shot $out/dark.png
+close
+cmd q
+quit?
+STEPS
+grep -Fq 'words [Read something]' "$out/open.log"
+grep -Fq 'find [cellone]' "$out/open.log"
+grep -q 'dark false .*size 720.0 600.0' "$out/open.log"
+grep -q 'dark true .*size 720.0 600.0' "$out/open.log"
+# Replace the file from outside the app after its first scrolled frame.
+rm -f "$tmp/ready.png"
+(
+    for i in $(seq 1 200); do
+        if test -s "$tmp/ready.png"; then
+            { printf 'Added.\n\n'; cat "$tmp/first.md"; } > "$tmp/new"
+            mv "$tmp/new" "$tmp/first.md"
+            exit 0
+        fi
+        sleep 0.02
+    done
+    exit 1
+) &
+writer=$!
+run reopen <<STEPS
+state
+recent first.md
+scroll -1200
+state
+shot $tmp/ready.png
+pause
+state
+drop $tmp/second.md
+state
+cmd n
+state
+cmd t
+state
+cmd q
+quit?
+STEPS
+wait "$writer"
+test "$(grep '^frame' "$out/open.log" | tail -1)" = "$(grep '^frame' "$out/reopen.log" | head -1)"
+awk '/words \[\] place/ {if (++n==1) {a=$6; y=$7} else if (n==2) ok=(a>8 && $6==a+8 && y==$7)} END {exit !ok}' "$out/reopen.log"
+grep -q 'windows 2 file second.md ready true' "$out/reopen.log"
+grep -q 'windows 4 file ' "$out/reopen.log"
+test "$(grep -c 'tabs 2' "$out/reopen.log")" = 2
+run files <<STEPS
+finder $tmp/first.md
+state
+finder $tmp/locked.md
+state
+finder $tmp/data.md
+state
+finder $tmp/large.md
+state
+finder $tmp/gone.md
+state
+cmd q
+quit?
+STEPS
+grep -q 'file first.md ready true' "$out/files.log"
+for text in "locked.md can't be read" "data.md isn't text" "large.md is too large" "gone.md isn't there"; do
+    grep -Fq "$text" "$out/files.log"
+done
+echo "Passed. Pictures and logs in $out"

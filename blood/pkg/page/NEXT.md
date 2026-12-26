@@ -20,13 +20,17 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 - Checked by `proof/run`: open, resize, scroll by wheel, double click, drag, Copy, Copy as Markdown, hover address, a web link (recorded, not opened), an `#anchor`, a relative file with an anchor, Back, find with count and next.
 - Checked by the 12 page tests: layout after random edits equals a fresh one, copied text for random ranges, copy as Markdown, finding, places under a point.
 - Random edits: 4 runs of 5,500 through the queue. Three passed; one failed at edit 4,066. The fault is fixed and the page tests pass since, but the full 22,000 have not run again.
-- A real window was opened once for 3 seconds: it started, used no processor time when idle, and was stopped by a signal. Nobody has looked at it.
-- Written but never tried: menus and shortcuts in a real window, Cmd-O, Open Recent, drops, tabs, Finder's Open With, right click, following a changed file, live resizing, Quit and saving the window's place, light and dark switching with the system.
+- `tools/light app/proof/window BINARY FOLDER` opens inactive windows behind other windows. It checks Cmd-O with a supplied result, Open Recent, the drop handler with a private pasteboard, the Finder delegate, Cmd-N and Cmd-T, right-click Copy and Copy Link, Cmd-C, Cmd-F, Quit with and without windows, the empty view and four file errors. It changes the app appearance and frame, compares the frame across runs and replaces a file above the reading place. The PNGs come from the window's Metal renderer.
+- Check by hand on copies. Press Cmd-O and pick two files. Both should open in tabs.
+- Use Finder's Open With and drag another file over the page. Each should open once.
+- Right-click a link in a background window. Its menu should offer Copy Link for that window.
+- Drag a window edge and move between tabs. The text should reflow under the title bar without flashing.
+- Switch macOS appearance with Match System selected. Every window should follow.
 - No number has been measured through the queue. Nothing here may be quoted as a result.
 
 ## Open, most important first
 
-1. Try the list "never tried" in a real window, a few seconds at a time, and fix what is wrong.
+1. Do the five manual checks above.
 2. Numbers through the queue against the targets: first readable frame 120 ms, 5 and 50 MB opened in 16 ms, scrolling 5 MB at 120 Hz with 0 dropped frames, 60 MB at rest, 0 processor use when idle, app under 30 MB. Method: `spikes/glass/RESULT.md`. Suspects: the math font (about 30 ms at its first use), Metal's memory, `Tree.open_at` in 50 MB, finding and copying very large selections.
 3. VoiceOver: `Page.voices()` gives headings, links, lists, tables and pictures, but the app doesn't hand them to macOS. `pkg/ui` lacks roles for links, pictures and heading levels.
 4. Hostile documents: deep nesting, huge tables, giant lines, broken pictures, picture bombs, `javascript:` links, scripts in HTML and SVG. The limits are written (`native/picture.m`, `raw.blood`, `Pane.follow`), the proof is not.
@@ -42,7 +46,6 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 - A window always keeps a small empty page before its first document; it is never drawn.
 - The scroll bar's length is an estimate until the blocks were seen. The text doesn't move, the knob may a little.
 - A cell that ends in a character like `&amp;` in the last column still copies a line break when taken by itself.
-- `drive.blood` types only ASCII.
 - `<script>alert(1)</script>` leaves a lone `>` on the page (seen by the lead with `<details>` in the paragraph before).
 - The limits of an integral stand too far from its sign.
 
@@ -57,4 +60,4 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 - Nothing is fetched. Only `http`, `https` and `mailto` go to the browser, after a click.
 - Files are watched by system events and read with `store.open`, not `store.watch`, which would keep a second copy.
 - The app registers for Markdown with rank `None`, so it never becomes the default.
-- Mac code: `app/native/app.m` 370 lines, `pkg/mactext/native` 687 lines.
+- Mac code: `app/native/app.m` 473 lines, `pkg/mactext/native` 687 lines.

@@ -1,6 +1,7 @@
 /// The menu bar and its commands. AppKit handles the keys and calls back with a number.
 namespace app
 
+pub const QUIT: i32 = 7
 pub const OPEN: i32 = 1
 pub const NEW_WINDOW: i32 = 2
 pub const NEW_TAB: i32 = 3
@@ -38,6 +39,7 @@ priv fn line() needs { Mac } { Mac.item(0, "", "", 0) }
 pub fn build_menus() needs { Mac } {
     Mac.menu_again("SimpleMD Blood")
     Mac.item(-1, "About SimpleMD Blood", "", 0)
+    Mac.item(QUIT, "Quit SimpleMD Blood", "q", CMD)
     Mac.menu("File", 1, 0)
     Mac.item(NEW_WINDOW, "New Window", "n", CMD)
     Mac.item(NEW_TAB, "New Tab", "t", CMD)
@@ -94,7 +96,7 @@ pub struct MenuState {
 pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if was == now { return }
     let first = was.theme == 9
-    if first || was.page != now.page { for t in [RELOAD, REVEAL, COPY_SOURCE, ALL, FIND, TOP, BOTTOM] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
+    if first || was.page != now.page { for t in [RELOAD, REVEAL, ALL, FIND, TOP, BOTTOM] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
     if first || was.picked != now.picked { for t in [COPY, COPY_SOURCE, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
     Mac.state(BACK, if now.back { 1 } else { 0 }, 0)
