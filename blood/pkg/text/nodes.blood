@@ -1,0 +1,89 @@
+namespace text
+
+/// Tree nodes live in pages of atomic words that the document and its snapshots share. The writer
+/// never changes a node that a living snapshot can see, so a reader on another thread always finds
+/// the numbers it started with. The words are atomic so that even a mistake here could only give a
+/// wrong number, never a torn read or a wild pointer.
+priv struct Page { cells: Vec<std.sync.Atomic<u64>> }
+
+/// Entries per node, and the fewest a node other than the root may hold.
+priv const WIDTH: u64 = 32
+priv const FEWEST: u64 = 8
+/// A node is the time it was born, then `WIDTH` entries of three words.
+priv const NODE_CELLS: u64 = 97
+priv const PAGE_NODES: u64 = 64
+/// Node number 0 is never handed out.
+priv const NO_NODE: u64 = 0
+
+/// One line of a node. In a leaf `key` is a place in the text store: chunk, then offset. Above the
+/// leaves it is a child: its number of entries, then its node number.
+@derive(Copy, Eq)
+priv struct Entry {
+    key: u64 = 0
+    sum: Sum = Sum {}
+}
+
+@inline
+priv fn high(key: u64) -> u64 { key >> 32 }
+
+@inline
+priv fn low(key: u64) -> u64 { key & 0xFFFF_FFFF }
+
+@inline
+priv fn key_of(hi: u64, lo: u64) -> u64 { (hi << 32) | lo }
+
+@inline
+priv fn entry_at(node: [std.sync.Atomic<u64>], i: u64) -> Entry {
+    let at = 1 + i * 3
+    Entry {
+        key: node[at].load(.Relaxed)
+        sum: Sum { size: node[at + 1].load(.Relaxed), units: node[at + 2].load(.Relaxed) }
+    }
+}
+
+@inline
+priv fn put_entry(node: [std.sync.Atomic<u64>], i: u64, e: Entry) {
+    let at = 1 + i * 3
+    node[at].store(e.key, .Relaxed)
+    node[at + 1].store(e.sum.size, .Relaxed)
+    node[at + 2].store(e.sum.units, .Relaxed)
+}
+
+/// Lends the cells of one node.
+@inline
+priv fn with_node(pages: Shared<Vec<Shared<Page>>>, id: u64, f: |[std.sync.Atomic<u64>]| -> ()) {
+    Shared.with(pages) { all =>
+        let list: [Shared<Page>] = all.view_linear()
+        Shared.with(list[id / PAGE_NODES]) { page =>
+            let cells: [std.sync.Atomic<u64>] = page.cells
+            let at = id % PAGE_NODES * NODE_CELLS
+            f(cells[at..at + NODE_CELLS])
+        }
+    }
+}
+
+priv fn read_entry(pages: Shared<Vec<Shared<Page>>>, id: u64, i: u64) -> Entry {
+    let e = Entry {}
+    with_node(pages, id) { node => e = entry_at(node, i) }
+    e
+}
+
+priv fn new_pages() -> Shared<Vec<Shared<Page>>> { Shared.new(Vec.new_linear<Shared<Page>>()) }
+
+/// The same pages and one more. Snapshots keep the shorter list they were given.
+priv fn add_page(move pages: Shared<Vec<Shared<Page>>>) -> Shared<Vec<Shared<Page>>> {
+    let next = Shared.with(pages) { all =>
+        let copy: Vec<Shared<Page>> = Vec.with_capacity<Shared<Page>>(all.len() + 1)
+        for i in 0..all.len() { copy.push_linear(Shared.share(all[i])) }
+        copy
+    }
+    next.push_linear(Shared.new(Page { cells: Vec.zeroed_atomic_u64(PAGE_NODES * NODE_CELLS) }))
+    release_pages(move pages)
+    Shared.new(move next)
+}
+
+priv fn release_pages(move pages: Shared<Vec<Shared<Page>>>) {
+    Shared.release_with(move pages) { move all =>
+        Vec.drain_with(move all) { move page => Shared.release(move page) }
+    }
+}

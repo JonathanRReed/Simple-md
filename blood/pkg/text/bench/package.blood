@@ -1,0 +1,6 @@
+Package {
+    name: "text-bench"
+    entry: "textbench.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "text", source: .Path { path: ".." } }]
+}

@@ -1,0 +1,76 @@
+namespace text
+
+/// The same counts as `weigh`, one byte at a time.
+fn plain_weigh(d: [u8]) -> Sum {
+    let breaks: u64 = 0
+    let chars: u64 = 0
+    let wide: u64 = 0
+    for i in 0..d.len() {
+        let b = d[i]
+        if b == LF || (b == CR && !(i + 1 < d.len() && d[i + 1] == LF)) { breaks += 1 }
+        if b < 0x80 || b >= 0xC0 { chars += 1 }
+        if b >= 0xF0 { wide += 1 }
+    }
+    sum_of(d.len(), breaks, chars + wide, chars)
+}
+
+fn next_random(mut seed: u64) -> u64 {
+    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    let x = seed ^ (seed >> 33)
+    x.wrapping_mul(0xff51afd7ed558ccd) ^ (x >> 29)
+}
+
+const WORDS: [str; 14] = [
+    "a", "word ", "\n", "\r\n", "\r", "\r\r\n", "\n\n", "é", "e\u{301}", "日本", "🦦", "👨‍👩‍👧‍👦", "🇯🇵", "\t- x ",
+]
+
+fn random_text(mut seed: u64, size: u64) -> str {
+    let out = ""
+    while out.len() < size { out.push(WORDS[next_random(mut seed) % WORDS.len()]) }
+    out
+}
+
+test "weigh and the finders match a byte by byte count" (seed: u64) {
+    let s = seed + 1
+    for round in 0u64..60 {
+        let made = random_text(mut s, next_random(mut s) % 6000)
+        let d: [u8] = made
+        let want = plain_weigh(d)
+        assert weigh(d) == want
+        let breaks: u64 = 0
+        let units: u64 = 0
+        for i in 0..d.len() {
+            let b = d[i]
+            if !is_tail(b) {
+                if round < 6 { assert at_utf16(d, units) == i }
+                units += if b >= 0xF0 { 2 } else { 1 }
+            }
+            if b == LF || (b == CR && !(i + 1 < d.len() && d[i + 1] == LF)) {
+                breaks += 1
+                if round < 6 { assert after_break(d, breaks) == i + 1 }
+            }
+        }
+        assert breaks == want.breaks() && units == want.utf16()
+    }
+}
+
+test "weigh takes any bytes" {
+    let s: u64 = 7
+    let d: Vec<u8> = []
+    for n in 0u64..300 {
+        assert weigh(d) == plain_weigh(d)
+        d.push((next_random(mut s) % 256).to_u8())
+        if n % 3 == 0 { d.push([CR, LF, 0xF0, 0x80, 0xBF, 0][next_random(mut s) % 6]) }
+    }
+}
+
+test "a safe cut never splits a character or a CRLF" {
+    let made = "é\r\n🦦\r\r\n\n日"
+    let d: [u8] = made
+    for at in 0..=d.len() {
+        let cut = safe_cut(d, at)
+        assert cut <= at && at - cut <= 3
+        assert cut == d.len() || !is_tail(d[cut])
+        assert cut == 0 || cut == d.len() || !(d[cut] == LF && d[cut - 1] == CR)
+    }
+}

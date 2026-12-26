@@ -1,0 +1,287 @@
+namespace text
+
+/// Whether the edit just made continues the newest undo step.
+priv fn joins(d: Document, selections: [Selection], context: Context) -> bool {
+    let h = d.history
+    if !h.open || context.kind == .Other || h.next == h.oldest { return false }
+    let step = step_at(h, h.next - 1)
+    if step.kind != context.kind || step.turn_count != d.cuts.len() { return false }
+    if context.at_ms < step.at_ms || context.at_ms - step.at_ms >= d.pause_ms { return false }
+    if !selections_match(h, step, selections) { return false }
+    if context.kind == .Typing { typing_continues(d, step) } else { deleting_continues(d, step) }
+}
+
+/// The caret didn't move since the step.
+priv fn selections_match(h: History, step: Step, now: [Selection]) -> bool {
+    if now.len() != step.after_count { return false }
+    let at = step.selections + step.before_count.to_u64()
+    for i in 0..now.len() { if item(h.selections, at + i) != now[i] { return false } }
+    true
+}
+
+/// Joining rewrites the pieces of the step, so a step with many of them is left as it is.
+priv const JOIN_PIECES: u64 = 64
+
+priv fn typing_continues(d: Document, step: Step) -> bool {
+    let added: u64 = 0
+    let gone: u64 = 0
+    for i in 0..d.cuts.len() {
+        let t = turn_at(d.history, step.turns + i)
+        let cut = d.cuts[i]
+        if d.fresh.is_empty() || cut.from != cut.to || cut.from != t.from - gone + added + t.added { return false }
+        added += t.added
+        gone += t.gone
+    }
+    for p in d.fresh { if p.sum.breaks() > 0 { return false } }
+    step.turn_count == 1 || step_pieces(d.history, step) <= JOIN_PIECES
+}
+
+priv fn deleting_continues(d: Document, step: Step) -> bool {
+    if !d.fresh.is_empty() { return false }
+    let gone: u64 = 0
+    for i in 0..d.cuts.len() {
+        let t = turn_at(d.history, step.turns + i)
+        let cut = d.cuts[i]
+        let at = t.from - gone
+        if t.added > 0 || (cut.to != at && cut.from != at) { return false }
+        gone += t.gone
+    }
+    step_pieces(d.history, step) <= JOIN_PIECES
+}
+
+priv fn step_pieces(h: History, step: Step) -> u64 { h.pieces.end - turn_at(h, step.turns).pieces }
+
+/// Writes the edit just made into the newest step.
+priv fn join_step(mut d: Document, context: Context) {
+    let step = step_at(d.history, d.history.next - 1)
+    let old = step.weight
+    step.weight = if context.kind == .Typing && step.turn_count == 1 {
+        old + continue_text(mut d.history, step, d.fresh)
+    } else { rewrite_turns(mut d, step, context.kind) }
+    step.at_ms = context.at_ms
+    step.new_state = d.state
+    d.history.weight = d.history.weight - old + step.weight
+    set_after(mut d.history, step, d.after)
+}
+
+/// Adds typed pieces to the only range of the newest step. Returns what they weigh.
+priv fn continue_text(mut h: History, step: Step, fresh: Vec<Entry>) -> u64 {
+    let t = turn_at(h, step.turns)
+    let weight: u64 = 0
+    for p in fresh {
+        let last = h.pieces.end - 1
+        let before = item(h.pieces, last)
+        if t.added_count > 0 && continues(before, p) {
+            set_item(mut h.pieces, last, Entry { key: before.key, sum: before.sum.plus(p.sum) })
+        } else {
+            push_item(mut h.pieces, p)
+            t.added_count += 1
+            weight += PIECE_WEIGHT
+        }
+        t.added += p.sum.bytes()
+        weight += p.sum.bytes()
+    }
+    set_item(mut h.turns, step.turns, t)
+    weight
+}
+
+/// Writes all ranges of the newest step again, each with its new pieces. Returns the new weight.
+priv fn rewrite_turns(mut d: Document, step: Step, kind: Kind) -> u64 {
+    let start = turn_at(d.history, step.turns).pieces
+    let old = items(d.history.pieces, start, d.history.pieces.end)
+    cut_back(mut d.history.pieces, start)
+    let gone_at: u64 = 0
+    let shift: u64 = 0
+    for i in 0..step.turn_count.to_u64() {
+        let t = turn_at(d.history, step.turns + i)
+        let cut = d.cuts[i]
+        let list = t.pieces - start
+        let was = old.view_of()[list..list + t.gone_count]
+        let put = old.view_of()[list + t.gone_count..list + t.gone_count + t.added_count]
+        let new = d.gone.view_of()[gone_at..gone_at + cut.gone_count]
+        let backward = kind == .Deleting && cut.to == t.from - shift
+        shift += t.gone
+        gone_at += cut.gone_count
+        if backward { t.from -= cut.to - cut.from }
+        t.gone += cut.to - cut.from
+        t.pieces = d.history.pieces.end
+        t.gone_count = push_joined(mut d.history.pieces, if backward { new } else { was }, if backward { was } else { new })
+        let fresh = d.fresh.view_of()[cut.fresh_from..cut.fresh_from + cut.fresh_count]
+        t.added += size_of_pieces(fresh)
+        t.added_count = push_joined(mut d.history.pieces, put, fresh)
+        set_item(mut d.history.turns, step.turns + i, t)
+    }
+    weigh_step(d.history, step)
+}
+
+/// Adds two lists as one, joining pieces that continue each other. Returns how many were added.
+priv fn push_joined(mut r: Reel<Entry>, a: [Entry], b: [Entry]) -> u64 {
+    let list: Vec<Entry> = []
+    for p in a { push_piece(mut list, 0, p) }
+    for p in b { push_piece(mut list, 0, p) }
+    for p in list { push_item(mut r, p) }
+    list.len()
+}
+
+priv fn size_of_pieces(pieces: [Entry]) -> u64 {
+    let size: u64 = 0
+    for p in pieces { size += p.sum.bytes() }
+    size
+}
+
+/// What the newest step weighs.
+priv fn weigh_step(h: History, step: Step) -> u64 {
+    let weight = STEP_WEIGHT + step.turn_count.to_u64() * TURN_WEIGHT + step.before_count.to_u64() * SELECTION_WEIGHT
+    for i in turn_at(h, step.turns).pieces..h.pieces.end { weight += weight_of(item(h.pieces, i)) }
+    weight
+}
+
+/// Makes a new step of the edit just made.
+priv fn add_step(mut d: Document, before: [Selection], context: Context, old_state: u64) {
+    let turns = d.history.turns.end
+    let gone_at: u64 = 0
+    for i in 0..d.cuts.len() {
+        let cut = d.cuts[i]
+        let fresh = d.fresh.view_of()[cut.fresh_from..cut.fresh_from + cut.fresh_count]
+        push_item(mut d.history.turns, Turn {
+            from: cut.from
+            gone: cut.to - cut.from
+            added: size_of_pieces(fresh)
+            pieces: d.history.pieces.end
+            gone_count: cut.gone_count
+            added_count: cut.fresh_count
+            lead: d.drafts[i].lead
+            trail: d.drafts[i].trail
+        })
+        for k in gone_at..gone_at + cut.gone_count { push_item(mut d.history.pieces, d.gone[k]) }
+        for p in fresh { push_item(mut d.history.pieces, p) }
+        gone_at += cut.gone_count
+    }
+    let selections = d.history.selections.end
+    for s in before { push_item(mut d.history.selections, s) }
+    let step = Step {
+        turns
+        turn_count: d.cuts.len().to_u32()
+        selections
+        before_count: before.len().to_u32()
+        after_count: 0
+        kind: context.kind
+        at_ms: context.at_ms
+        old_state
+        new_state: d.state
+        weight: 0
+    }
+    step.weight = weigh_step(d.history, step)
+    d.history.weight += step.weight
+    push_item(mut d.history.steps, step)
+    d.history.next += 1
+    d.history.open = context.kind != .Other
+    set_after(mut d.history, step, d.after)
+}
+
+/// Writes the newest step with the selections after it.
+priv fn set_after(mut h: History, step: Step, after: [Selection]) {
+    cut_back(mut h.selections, step.selections + step.before_count.to_u64())
+    for s in after { push_item(mut h.selections, s) }
+    set_item(mut h.steps, h.steps.end - 1, Step { after_count: after.len().to_u32(), ..step })
+}
+
+/// Drops the steps that were undone, because a new edit took their place.
+priv fn forget_redo(mut d: Document) {
+    let next = d.history.next
+    if next == d.history.steps.end { return }
+    let step = step_at(d.history, next)
+    let pieces = turn_at(d.history, step.turns).pieces
+    let lost = items(d.history.pieces, pieces, d.history.pieces.end)
+    for i in next..d.history.steps.end { d.history.weight -= step_at(d.history, i).weight }
+    cut_back(mut d.history.steps, next)
+    cut_back(mut d.history.turns, step.turns)
+    cut_back(mut d.history.pieces, pieces)
+    cut_back(mut d.history.selections, step.selections)
+    d.history.open = false
+    end_uses(mut d, lost)
+}
+
+/// Drops the oldest steps while the history is over its limit. The newest step always stays.
+priv fn trim_history(mut d: Document) {
+    if d.history.weight <= d.history.limit { return }
+    let from = first_piece(d.history, d.history.oldest)
+    while d.history.weight > d.history.limit && d.history.oldest + 1 < d.history.next {
+        d.history.weight -= step_at(d.history, d.history.oldest).weight
+        d.history.oldest += 1
+    }
+    let to = first_piece(d.history, d.history.oldest)
+    if to == from { return }
+    let lost = items(d.history.pieces, from, to)
+    let step = step_at(d.history, d.history.oldest)
+    let oldest = d.history.oldest
+    cut_front(mut d.history.steps, oldest)
+    cut_front(mut d.history.turns, step.turns)
+    cut_front(mut d.history.pieces, to)
+    cut_front(mut d.history.selections, step.selections)
+    end_uses(mut d, lost)
+}
+
+priv fn first_piece(h: History, step: u64) -> u64 { turn_at(h, step_at(h, step).turns).pieces }
+
+/// Takes back the newest step.
+pub fn Document.undo(mut d: Document) -> Option<Replay> {
+    if !d.can_undo() { return .None }
+    d.history.next -= 1
+    let step = step_at(d.history, d.history.next)
+    let delta = replay(mut d, step, false)
+    d.state = step.old_state
+    let from = step.selections
+    let selections = items(d.history.selections, from, from + step.before_count.to_u64())
+    .Some(Replay { delta: move delta, selections: move selections })
+}
+
+/// Does the last undone step again.
+pub fn Document.redo(mut d: Document) -> Option<Replay> {
+    if !d.can_redo() { return .None }
+    let step = step_at(d.history, d.history.next)
+    d.history.next += 1
+    let delta = replay(mut d, step, true)
+    d.state = step.new_state
+    let from = step.selections + step.before_count.to_u64()
+    let selections = items(d.history.selections, from, from + step.after_count.to_u64())
+    .Some(Replay { delta: move delta, selections: move selections })
+}
+
+/// Puts one side of a step in place of the other: the new pieces when `forward`, else the old.
+priv fn replay(mut d: Document, step: Step, forward: bool) -> Delta {
+    d.history.open = false
+    d.rev += 1
+    let delta = Delta { rev: d.rev }
+    d.cuts.clear()
+    d.fresh.clear()
+    d.gone.clear()
+    let added: u64 = 0
+    let gone: u64 = 0
+    for i in 0..step.turn_count.to_u64() {
+        let t = turn_at(d.history, step.turns + i)
+        let after = t.from - gone + added
+        added += t.added
+        gone += t.gone
+        let (out, put) = if forward {
+            (Span { from: t.from, to: t.from + t.gone }, Span { from: after, to: after + t.added })
+        } else { (Span { from: after, to: after + t.added }, Span { from: t.from, to: t.from + t.gone }) }
+        let known = d.fresh.len()
+        let pieces = if forward { t.pieces + t.gone_count } else { t.pieces }
+        for k in 0..if forward { t.added_count } else { t.gone_count } { d.fresh.push(item(d.history.pieces, pieces + k)) }
+        d.cuts.push(Cut { from: out.from, to: out.to, fresh_from: known, fresh_count: d.fresh.len() - known })
+        let kept = t.lead + t.trail
+        push_splice(mut delta, Splice {
+            at: out.from + t.lead
+            gone: out.to - out.from - kept
+            added: put.to - put.from - kept
+            now: put.from + t.lead
+        })
+    }
+    count_uses(mut d.uses, d.fresh, 1)
+    apply_cuts(mut d.tree, mut d.now, mut d.cuts, d.fresh, mut d.gone)
+    let gone_pieces = std.mem.take(mut d.gone)
+    end_uses(mut d, gone_pieces)
+    d.gone = move gone_pieces
+    delta
+}

@@ -1,0 +1,146 @@
+// What the property tests hold the document against: plain loops over a plain byte string, and a
+// walk over the whole tree that adds everything up again.
+namespace text
+
+/// Recounts the tree, the node lists, the chunk uses and the history of a document.
+fn check_document(d: Document) {
+    let seen: Vec<bool> = Vec.filled<bool>(d.tree.used, false)
+    let uses: Vec<u64> = Vec.filled<u64>(d.uses.len(), 0)
+    let last: u8 = 0
+    let live = check_node(d.now, d.now.root, d.now.height, true, mut seen, mut uses, mut last)
+    assert live == d.tree.live
+    for id in d.tree.free { take_node(mut seen, id) }
+    for r in d.tree.retired { take_node(mut seen, r.node) }
+    assert d.tree.live + d.tree.free.len() + d.tree.retired.len() + 1 == d.tree.used
+    check_history(d, mut uses)
+    for i in 0..uses.len() { assert i == FILE_CHUNK || uses[i] == d.uses[i] }
+}
+
+fn take_node(mut seen: Vec<bool>, id: u64) {
+    assert id != NO_NODE && !seen[id]
+    seen[id] = true
+}
+
+fn check_node(c: Content, e: Entry, level: u64, root: bool, mut seen: Vec<bool>, mut uses: Vec<u64>, mut last: u8) -> u64 {
+    take_node(mut seen, low(e.key))
+    let count = high(e.key)
+    assert count <= WIDTH && (root || count >= FEWEST) && (level == 0 || count >= 2)
+    let sum = Sum {}
+    let nodes: u64 = 1
+    for i in 0..count {
+        let child = read_entry(c.pages, low(e.key), i)
+        sum = sum.plus(child.sum)
+        if level > 0 { nodes += check_node(c, child, level - 1, false, mut seen, mut uses, mut last) } else {
+            uses[high(child.key)] += child.sum.bytes()
+            check_piece(c, child, mut last)
+        }
+    }
+    assert sum == e.sum
+    nodes
+}
+
+fn check_piece(c: Content, p: Entry, mut last: u8) {
+    let size = p.sum.bytes()
+    assert size > 0 && size <= PIECE_BYTES
+    with_piece(c.chunks, p) { d =>
+        assert plain_weigh(d) == p.sum
+        assert !is_tail(d[0]) && !(last == CR && d[0] == LF)
+        last = d[size - 1]
+    }
+}
+
+fn check_history(d: Document, mut uses: Vec<u64>) {
+    let h = d.history
+    assert h.oldest <= h.next && h.next <= h.steps.end
+    let weight: u64 = 0
+    for i in h.oldest..h.steps.end {
+        let step = step_at(h, i)
+        let mine = STEP_WEIGHT + step.turn_count.to_u64() * TURN_WEIGHT + step.before_count.to_u64() * SELECTION_WEIGHT
+        for k in 0..step.turn_count.to_u64() {
+            let t = turn_at(h, step.turns + k)
+            let all = items(h.pieces, t.pieces, t.pieces + t.gone_count + t.added_count)
+            assert size_of_pieces(all.view_of()[0..t.gone_count]) == t.gone
+            assert size_of_pieces(all.view_of()[t.gone_count..all.len()]) == t.added
+            for p in all {
+                mine += weight_of(p)
+                uses[high(p.key)] += p.sum.bytes()
+            }
+        }
+        assert mine == step.weight
+        weight += mine
+    }
+    assert weight == h.weight && (weight <= h.limit || h.oldest + 1 >= h.next)
+}
+
+/// Whether the text is exactly `want`, read both ways.
+fn same_text(c: Content, want: Vec<u8>) -> bool {
+    if c.len() != want.len() { return false }
+    let at: u64 = 0
+    let same = true
+    c.read(0, c.len()) { d =>
+        if !std.bytes.eq(d, want.view_of()[at..at + d.len()]) { same = false }
+        at += d.len()
+    }
+    same && at == want.len()
+}
+
+fn plain_split(d: [u8], at: u64) -> bool {
+    at > 0 && at < d.len() && (is_tail(d[at]) || (d[at] == LF && d[at - 1] == CR))
+}
+
+/// Compares every kind of lookup at one position with a count from the start of the text.
+fn check_lookups(c: Content, d: [u8], at: u64) {
+    let whole = plain_weigh(d)
+    assert c.sum() == whole && c.line_count() == whole.breaks() + 1
+    let char_at = at
+    while char_at > 0 && char_at < d.len() && is_tail(d[char_at]) { char_at -= 1 }
+    let line: u64 = 0
+    let start: u64 = 0
+    for i in 0..char_at {
+        if d[i] == LF || (d[i] == CR && !(i + 1 < d.len() && d[i + 1] == LF)) {
+            line += 1
+            start = i + 1
+        }
+    }
+    let end = start
+    while end < d.len() && d[end] != LF && d[end] != CR { end += 1 }
+    let units = plain_weigh(d[0..char_at]).utf16()
+    assert c.utf16_at(at) == units
+    assert c.from_utf16(units) == char_at
+    if char_at < d.len() && d[char_at] >= 0xF0 { assert c.from_utf16(units + 1) == char_at }
+    assert c.point_at(at) == Point { line, column: at - start }
+    assert c.line_start(line) == start
+    assert c.line_span(line) == Span { from: start, to: end }
+    if at <= end { assert c.offset_of(Point { line, column: at - start }) == at }
+    assert c.sum_before(char_at).chars() == plain_weigh(d[0..char_at]).chars()
+}
+
+/// Whether `delta` turns `old` into `new`, taking the added bytes from `new`.
+fn delta_fits(delta: Delta, old: Vec<u8>, new: Vec<u8>) -> bool {
+    let built: Vec<u8> = []
+    let at: u64 = 0
+    for i in 0..delta.len() {
+        let s = delta.splice(i)
+        if s.at < at || s.at + s.gone > old.len() || s.now + s.added > new.len() { return false }
+        built.push_bytes(old.view_of()[at..s.at])
+        if built.len() != s.now { return false }
+        built.push_bytes(new.view_of()[s.now..s.now + s.added])
+        at = s.at + s.gone
+    }
+    built.push_bytes(old.view_of()[at..old.len()])
+    std.bytes.eq(built, new)
+}
+
+/// `Delta.map` for one position, worked out by walking over the splices.
+fn plain_map(delta: Delta, at: u64, side: Side) -> u64 {
+    let out = at
+    for i in 0..delta.len() {
+        let s = delta.splice(i)
+        let end = s.at + s.gone
+        if s.at > at { break }
+        out = if at > end || (at == end && s.gone > 0) { s.now + s.added + at - end } else if at == s.at && s.gone > 0 {
+            s.now
+        } else if side == .Before { s.now } else { s.now + s.added }
+    }
+    out
+}

@@ -1,0 +1,326 @@
+namespace text
+
+fn bytes_of(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+
+/// The same edit on a plain byte string.
+fn plain_edit(d: Vec<u8>, changes: [Change]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    for i in 0..changes.len() {
+        out.push_bytes(d.view_of()[at..changes[i].from])
+        out.push_str(changes[i].text)
+        at = changes[i].to
+    }
+    out.push_bytes(d.view_of()[at..d.len()])
+    out
+}
+
+/// What a plain look at the bytes says about an edit.
+fn plain_refusal(d: [u8], changes: [Change]) -> Option<Refused> {
+    let done: u64 = 0
+    for i in 0..changes.len() {
+        let c = changes[i]
+        if c.from < done || c.to < c.from { return .Some(.OutOfOrder { at: c.from }) }
+        if c.to > d.len() { return .Some(.OutOfRange { at: c.to }) }
+        for at in [c.from, c.to] {
+            if plain_split(d, at) {
+                return .Some(if is_tail(d[at]) { .SplitsCharacter { at } } else { .SplitsLineBreak { at } })
+            }
+        }
+        done = c.to
+    }
+    .None
+}
+
+struct Kept { text: Vec<u8>, before: Vec<Selection> }
+
+linear struct Pair { snapshot: Snapshot, text: Vec<u8> }
+
+/// A document next to the plain bytes it must equal, with the text of every undo step.
+linear struct Trial {
+    doc: Document
+    plain: Vec<u8>
+    past: Vec<Kept>
+    future: Vec<Kept>
+    snapshots: Vec<Pair>
+    seed: u64
+    clock: u64
+    carets: Vec<u64>
+    kind: Kind
+    edits: u64
+    refused: u64
+}
+
+fn new_trial(text: str, seed: u64, limit: u64) -> Trial fails { Refused } {
+    let doc = Document.open(bytes_of(text), Options { history_bytes: limit })?
+    Trial {
+        doc: move doc
+        plain: bytes_of(text)
+        past: []
+        future: []
+        snapshots: Vec.new_linear<Pair>()
+        seed
+        clock: 0
+        carets: []
+        kind: .Other
+        edits: 0
+        refused: 0
+    }
+}
+
+fn pick(mut t: Trial, n: u64) -> u64 { next_random(mut t.seed) % n }
+
+/// A random position, nearly always one where an edit is allowed.
+fn pick_place(mut t: Trial) -> u64 {
+    let at = pick(mut t, t.plain.len() + 1)
+    if pick(mut t, 200) == 0 { return at }
+    while plain_split(t.plain, at) { at -= 1 }
+    at
+}
+
+fn random_changes(mut t: Trial, most: u64, wide: u64) -> Vec<Change> {
+    let count = if pick(mut t, 4) == 0 { 1 + pick(mut t, most) } else { 1 }
+    let places: Vec<u64> = []
+    for _ in 0..count { places.push(pick_place(mut t)) }
+    places.sort()
+    let out: Vec<Change> = []
+    for i in 0..count {
+        let from = places[i]
+        let limit = if i + 1 < count { places[i + 1] } else { t.plain.len() }
+        let to = if pick(mut t, 3) == 0 { from } else { std.num.min(limit, from + pick(mut t, wide)) }
+        while to > from && plain_split(t.plain, to) && pick(mut t, 200) > 0 { to -= 1 }
+        let words = if pick(mut t, 3) == 0 { 0 } else { pick(mut t, 4) }
+        let text = ""
+        for _ in 0..words { text.push(WORDS[pick(mut t, WORDS.len())]) }
+        out.push(Change { from, to, text: move text })
+    }
+    out
+}
+
+/// Typing or deleting at the carets of the last edit, so that steps join.
+fn follow_changes(mut t: Trial) -> Vec<Change> {
+    let word = ["x", "é", "🦦", " ", "\n"][pick(mut t, 5)]
+    let out: Vec<Change> = []
+    let done: u64 = 0
+    for at in t.carets {
+        let from = at
+        let to = at
+        if t.kind == .Deleting {
+            if t.seed % 3 == 0 { to = next_place(t.plain, at) } else { from = place_before(t.plain, at) }
+        }
+        if from < done { from = done }
+        if to < from { to = from }
+        done = to
+        out.push(Change { from, to, text: if t.kind == .Deleting { "" } else { word.clone() } })
+    }
+    out
+}
+
+fn next_place(d: [u8], at: u64) -> u64 {
+    let to = std.num.min(at + 1, d.len())
+    while plain_split(d, to) { to += 1 }
+    to
+}
+
+fn place_before(d: [u8], at: u64) -> u64 {
+    let from = at.saturating_sub(1)
+    while plain_split(d, from) { from -= 1 }
+    from
+}
+
+fn carets_of(t: Trial) -> Vec<Selection> { [Selection.caret(at) for at in t.carets] }
+
+/// One edit on both sides, compared.
+fn try_edit(mut t: Trial, changes: Vec<Change>, kind: Kind) {
+    let refusal = plain_refusal(t.plain, changes)
+    let steps = t.doc.history.next
+    let context = Context { kind, at_ms: t.clock }
+    let before = carets_of(t)
+    match try t.doc.edit(changes, before, context) {
+        .Err(e) => {
+            assert refusal == .Some(e)
+            t.refused += 1
+        }
+        .Ok(delta) => {
+            assert refusal is .None
+            let next = plain_edit(t.plain, changes)
+            assert delta_fits(delta, t.plain, next)
+            check_map(mut t, delta)
+            t.carets = []
+            for i in 0..delta.len() { t.carets.push(delta.splice(i).now + delta.splice(i).added) }
+            let old = std.mem.replace(mut t.plain, move next)
+            if delta.is_empty() { return }
+            t.edits += 1
+            t.future.clear()
+            if t.doc.history.next > steps { t.past.push(Kept { text: move old, before: move before }) }
+        }
+    }
+}
+
+fn check_map(mut t: Trial, delta: Delta) {
+    for _ in 0..3 {
+        let at = pick(mut t, t.plain.len() + 1)
+        assert delta.map(at, .Before) == plain_map(delta, at, .Before)
+        assert delta.map(at, .After) == plain_map(delta, at, .After)
+    }
+}
+
+fn try_undo(mut t: Trial) -> bool {
+    let .Some(back) = t.doc.undo() else { return false }
+    let .Some(kept) = t.past.try_pop() else {
+        assert false
+        return false
+    }
+    assert delta_fits(back.delta, t.plain, kept.text)
+    assert back.selections == kept.before
+    t.future.push(Kept { text: std.mem.replace(mut t.plain, kept.text.clone()), before: kept.before.clone() })
+    t.carets = []
+    true
+}
+
+fn try_redo(mut t: Trial) -> bool {
+    let .Some(again) = t.doc.redo() else { return false }
+    let .Some(kept) = t.future.try_pop() else {
+        assert false
+        return false
+    }
+    assert delta_fits(again.delta, t.plain, kept.text)
+    t.past.push(Kept { text: std.mem.replace(mut t.plain, kept.text.clone()), before: kept.before.clone() })
+    t.carets = []
+    true
+}
+
+fn take_snapshot(mut t: Trial) {
+    if t.snapshots.len() >= 5 {
+        let i = pick(mut t, 5)
+        let .Some(pair) = t.snapshots.try_remove(i) else { return }
+        close_pair(move pair)
+    }
+    let snapshot = t.doc.snapshot()
+    t.snapshots.push_linear(Pair { snapshot: move snapshot, text: t.plain.clone() })
+}
+
+fn close_pair(move p: Pair) {
+    let Pair { snapshot, text } = move p
+    assert same_text(snapshot.text(), text)
+    snapshot.close()
+}
+
+/// One random thing a person or a program could do.
+fn random_step(mut t: Trial, most: u64, wide: u64) {
+    t.clock += if pick(mut t, 20) == 0 { 5000 } else { 10 }
+    let choice = pick(mut t, 100)
+    if choice < 45 {
+        let changes = random_changes(mut t, most, wide)
+        t.kind = [Kind.Typing, Kind.Deleting, Kind.Other][pick(mut t, 3)]
+        let kind = t.kind
+        try_edit(mut t, changes, kind)
+    } else if choice < 80 && !t.carets.is_empty() {
+        if pick(mut t, 6) == 0 { t.kind = if t.kind == .Typing { .Deleting } else { .Typing } }
+        let changes = follow_changes(mut t)
+        let kind = t.kind
+        try_edit(mut t, changes, kind)
+    } else if choice < 88 { let _ = try_undo(mut t) } else if choice < 95 { let _ = try_redo(mut t) } else {
+        take_snapshot(mut t)
+    }
+}
+
+fn check_trial(mut t: Trial) {
+    check_document(t.doc)
+    assert same_text(t.doc.text(), t.plain)
+    let at = pick(mut t, t.plain.len() + 1)
+    check_lookups(t.doc.text(), t.plain, at)
+    if !t.snapshots.is_empty() {
+        let i = pick(mut t, t.snapshots.len())
+        assert same_text(t.snapshots[i].snapshot.text(), t.snapshots[i].text)
+    }
+}
+
+fn finish_trial(move t: Trial, first: Vec<u8>) {
+    while try_redo(mut t) {}
+    let end = t.plain.clone()
+    while try_undo(mut t) {}
+    assert t.past.is_empty() && t.plain == first && same_text(t.doc.text(), first)
+    check_document(t.doc)
+    while try_redo(mut t) {}
+    assert t.future.is_empty() && t.plain == end && same_text(t.doc.text(), end)
+    check_document(t.doc)
+    close_trial(move t)
+}
+
+fn close_trial(move t: Trial) {
+    let Trial { doc, snapshots, .. } = move t
+    Vec.drain_with(move snapshots) { move p => close_pair(move p) }
+    doc.close()
+}
+
+const EDITS: u64 = 2_000
+
+/// Runs `edits` edits and checks everything after each step.
+fn run_trial(seed: u64, edits: u64, limit: u64, longest: u64, most: u64, wide: u64) fails { Refused } {
+    let s = seed * 7919 + 1
+    let first = random_text(mut s, next_random(mut s) % (longest / 4))
+    let t = new_trial(first, s, limit)?
+    while t.edits < edits {
+        if t.plain.len() > longest { shrink(mut t) } else { random_step(mut t, most, wide) }
+        check_trial(mut t)
+    }
+    assert t.edits == edits
+    if limit == std.u64.MAX { finish_trial(move t, bytes_of(first)) } else { close_trial(move t) }
+}
+
+fn shrink(mut t: Trial) {
+    let to = t.plain.len() - 100
+    while plain_split(t.plain, to) { to -= 1 }
+    try_edit(mut t, [Change { from: 0, to, text: "" }], .Other)
+}
+
+test "random edits, undo, redo, lookups and snapshots equal a plain string" (seed: u64) {
+    run_trial(seed, EDITS, std.u64.MAX, 3_000, 6, 12)?
+}
+
+test "random edits with hundreds of ranges equal a plain string" (seed: u64) {
+    run_trial(seed, 100, std.u64.MAX, 40_000, 600, 40)?
+}
+
+test "random edits with a small history equal a plain string" (seed: u64) {
+    run_trial(seed, 1_000, 3_000, 3_000, 40, 12)?
+}
+
+/// A tree of four levels: one inserted letter after every other byte.
+fn tall_document(pieces: u64) -> Document fails { Refused } {
+    let d = Document.open(Vec.filled<u8>(pieces * 2, 'o'), Options {})?
+    let changes = [Change { from: 2 * i, to: 2 * i, text: "x" } for i in 0..pieces]
+    let done = try d.edit(changes, [], Context {})
+    assert done is .Ok(_)
+    d
+}
+
+fn reach(size: u64, mut seed: u64) -> u64 {
+    match next_random(mut seed) % 3 {
+        0 => 40,
+        1 => 3_000,
+        _ => size,
+    }
+}
+
+test "wide random edits cut through a tall tree" (seed: u64) {
+    let s = seed + 100
+    let d = tall_document(20_000)?
+    assert d.now.height == 3
+    for _ in 0u64..12 {
+        let old = d.text().bytes(0, d.text().len())
+        // Leave slivers at the ends, or a few bytes inside one leaf.
+        let a = std.num.min(next_random(mut s) % reach(old.len() + 1, mut s), old.len())
+        let b = old.len().saturating_sub(next_random(mut s) % reach(old.len() + 1, mut s))
+        let changes = [Change { from: std.num.min(a, b), to: std.num.max(a, b), text: "new" }]
+        let new = plain_edit(old, changes)
+        assert (try d.edit(changes, [], Context {})) is .Ok(_)
+        check_document(d)
+        assert same_text(d.text(), new) && d.undo() is .Some(_)
+        check_document(d)
+        assert same_text(d.text(), old) && d.redo() is .Some(_)
+        if next_random(mut s) % 3 > 0 { assert d.undo() is .Some(_) }
+    }
+    d.close()
+}

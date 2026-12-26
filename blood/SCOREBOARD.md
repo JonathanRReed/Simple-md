@@ -12,13 +12,14 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | --- | --- | --- | --- |
 | **Never loses a word** | | | |
 | Bytes kept on open and save | old byte fixtures, corpus, random files | 100%, no exceptions | not built |
-| Random edits, undo all, redo all | property test against a plain string | 0 differences in 10,000,000 edits | 0 in 4,000 (prototype) |
+| Random edits, undo all, redo all | property test against a plain string | 0 differences in 10,000,000 edits | 0 in 1,116,000 (`pkg/text`) |
 | Kill during save | crash at every step of a save | old or new file, never a mix, 100% | not built |
 | Typing lost after a kill or power cut | kill at 10,000 random moments | nothing; at most 10 ms of typing | not built |
 | Two writers, conflict and merge | `verify` model plus old cases | no reachable loss | not built |
 | Text input: emoji, dead keys, CJK, dictation | in process, then by hand | every case exact | in-process cases pass; explicit replacement and long commits missing |
 | **Fast** | | | |
 | Keys shown at the first possible refresh | the system's own shown-at time | 99 in 100 | not measured |
+| Document work per typed character, p95 | 50 MB file, after 100,000 scattered edits | under 0.05 ms | **0.002 ms** (`pkg/text`) |
 | Typing, 5 MB file, p95 to drawn frame | 100 keys at start, middle, end | under 2 ms | 2.0 ms offscreen (prototype) |
 | Typing, 50 MB file, p95 | same | under 2 ms | not tried |
 | Typing after 100,000 scattered edits | same | under 2 ms | not tried |

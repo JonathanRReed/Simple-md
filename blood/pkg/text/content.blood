@@ -1,0 +1,301 @@
+namespace text
+
+/// One state of the text, for reading. A `Document` has one that moves with every edit, a
+/// `Snapshot` has one that stays. All positions are byte offsets from the start of the text, and a
+/// byte order mark is not part of the text. A position past the end means the end; no question
+/// about a position ever stops the program.
+pub linear struct Content {
+    priv pages: Shared<Vec<Shared<Page>>>
+    priv root: Entry
+    /// Levels above the leaves.
+    priv height: u64
+    priv chunks: Chunks
+    priv file: FileFacts
+}
+
+/// What the file looked like when it was opened. Offsets count from the start of the text.
+@derive(Copy, Eq)
+pub struct FileFacts {
+    /// The file starts with the three bytes EF BB BF.
+    pub bom: bool = false
+    /// The first byte that is not UTF-8. Such a document refuses every edit.
+    pub damaged_at: Option<u64> = .None
+    /// The first NUL byte, a sign that this is not a text file.
+    pub nul_at: Option<u64> = .None
+    pub lf: u64 = 0
+    pub crlf: u64 = 0
+    pub cr: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum Ending { Lf, CrLf, Cr }
+
+/// The line ending the file uses most: what Enter should type. LF when there is none or a tie.
+pub fn FileFacts.ending(f: FileFacts) -> Ending {
+    if f.lf >= f.crlf && f.lf >= f.cr { .Lf } else if f.crlf >= f.cr { .CrLf } else { .Cr }
+}
+
+pub fn Ending.text(e: Ending) -> str {
+    match e {
+        .Lf => "\n",
+        .CrLf => "\r\n",
+        .Cr => "\r",
+    }
+}
+
+/// Half-open, in bytes.
+@derive(Copy, Eq)
+pub struct Span {
+    pub from: u64
+    pub to: u64
+}
+
+/// `line` counts from 0. `column` counts bytes from the start of the line.
+@derive(Copy, Eq)
+pub struct Point {
+    pub line: u64
+    pub column: u64
+}
+
+/// Where a search ended: a piece, what lies before it, and its place in its leaf.
+@derive(Copy)
+priv struct Spot {
+    piece: Entry
+    before: Sum
+    leaf: u64
+    index: u64
+    count: u64
+}
+
+/// The totals of the whole text.
+@inline
+pub fn Content.sum(c: Content) -> Sum { c.root.sum }
+
+@inline
+pub fn Content.len(c: Content) -> u64 { c.root.sum.bytes() }
+
+/// At least 1: an empty text has one empty line.
+@inline
+pub fn Content.line_count(c: Content) -> u64 { c.root.sum.breaks() + 1 }
+
+@inline
+pub fn Content.file(c: Content) -> FileFacts { c.file }
+
+/// Walks down to the piece that holds unit `goal`, or to the last piece. The text isn't empty.
+priv fn find_spot(c: Content, by: Measure, goal: u64) -> Spot {
+    let at = Spot { piece: c.root, before: Sum {}, leaf: 0, index: 0, count: 0 }
+    for _ in 0..=c.height { at = step_down(c, at, by, goal) }
+    at
+}
+
+@inline
+priv fn step_down(c: Content, from: Spot, by: Measure, goal: u64) -> Spot {
+    let leaf = low(from.piece.key)
+    let count = high(from.piece.key)
+    let before = from.before
+    let index: u64 = 0
+    let piece = Entry {}
+    with_node(c.pages, leaf) { node =>
+        piece = entry_at(node, 0)
+        while index + 1 < count {
+            let next = before.plus(piece.sum)
+            if along(next, by) > goal { break }
+            before = next
+            index += 1
+            piece = entry_at(node, index)
+        }
+    }
+    Spot { piece, before, leaf, index, count }
+}
+
+/// Everything before `at`. Inside a character it counts to the start of that character, and
+/// between CR and LF the line break is not over yet.
+pub fn Content.sum_before(c: Content, at: u64) -> Sum {
+    if at >= c.len() { return c.root.sum }
+    let spot = find_spot(c, .Bytes, at)
+    let sum = spot.before
+    with_piece(c.chunks, spot.piece) { d =>
+        sum = sum.plus(sum_to(d, spot.piece.sum, at - spot.before.bytes()))
+    }
+    sum
+}
+
+/// The sum of `d[0..at]`, where `whole` is the sum of `d`.
+priv fn sum_to(d: [u8], whole: Sum, at: u64) -> Sum {
+    let cut = at
+    while cut > 0 && at - cut < 3 && is_tail(d[cut]) { cut -= 1 }
+    if is_tail(d[cut]) { cut = at }
+    let split = cut > 0 && d[cut] == LF && d[cut - 1] == CR
+    if split { return weigh(d[0..cut]).minus(sum_of(0, 1, 0, 0)) }
+    if cut * 2 <= d.len() { weigh(d[0..cut]) } else { whole.minus(weigh(d[cut..d.len()])) }
+}
+
+/// The line and byte column of a position.
+pub fn Content.point_at(c: Content, at: u64) -> Point {
+    let here = std.num.min(at, c.len())
+    let line = c.sum_before(here).breaks()
+    Point { line, column: here - c.line_start(line) }
+}
+
+/// The position of a point. A column past the end of its line means the end of that line.
+pub fn Content.offset_of(c: Content, p: Point) -> u64 {
+    let line = c.line_span(p.line)
+    if p.column > line.to - line.from { line.to } else { line.from + p.column }
+}
+
+/// Where a line starts. A line past the last one means the last one.
+pub fn Content.line_start(c: Content, line: u64) -> u64 {
+    let n = std.num.min(line, c.root.sum.breaks())
+    if n == 0 { 0 } else { break_span(c, n).to }
+}
+
+/// A line without its line break.
+pub fn Content.line_span(c: Content, line: u64) -> Span {
+    let last = c.root.sum.breaks()
+    let n = std.num.min(line, last)
+    let from = if n == 0 { 0 } else { break_span(c, n).to }
+    Span { from, to: if n == last { c.len() } else { break_span(c, n + 1).from } }
+}
+
+/// Where break number `n` lies, counted from 1. A CRLF always lies in one piece.
+priv fn break_span(c: Content, n: u64) -> Span {
+    let spot = find_spot(c, .Breaks, n - 1)
+    let base = spot.before.bytes()
+    let span = Span { from: base, to: base }
+    with_piece(c.chunks, spot.piece) { d =>
+        let end = after_break(d, n - spot.before.breaks())
+        let size: u64 = if end > 1 && d[end - 1] == LF && d[end - 2] == CR { 2 } else { 1 }
+        span = Span { from: base + end - size, to: base + end }
+    }
+    span
+}
+
+/// The UTF-16 offset of a position, for macOS text input and VoiceOver.
+pub fn Content.utf16_at(c: Content, at: u64) -> u64 { c.sum_before(at).utf16() }
+
+/// The position of a UTF-16 offset. The second half of a surrogate pair means its character.
+pub fn Content.from_utf16(c: Content, units: u64) -> u64 {
+    if units >= c.root.sum.utf16() { return c.len() }
+    let spot = find_spot(c, .Utf16, units)
+    let at = spot.before.bytes()
+    with_piece(c.chunks, spot.piece) { d => at += at_utf16(d, units - spot.before.utf16()) }
+    at
+}
+
+/// Lends the bytes of `[from, to)` to `f`, piece by piece and in order, without a copy. A piece
+/// never ends inside a character or a CRLF, unless the range does.
+pub fn Content.read(c: Content, from: u64, to: u64, f: |[u8]| -> ()) {
+    let end = std.num.min(to, c.len())
+    let at = from
+    while at < end {
+        let spot = find_spot(c, .Bytes, at)
+        let base = spot.before.bytes()
+        with_node(c.pages, spot.leaf) { node =>
+            for i in spot.index..spot.count {
+                if base >= end { break }
+                let p = entry_at(node, i)
+                let size = p.sum.bytes()
+                let lo = std.num.max(at, base) - base
+                let hi = std.num.min(end - base, size)
+                with_piece(c.chunks, p) { d => f(d[lo..hi]) }
+                base += size
+            }
+        }
+        at = base
+    }
+}
+
+/// Appends the bytes of `[from, to)` to `out`.
+pub fn Content.copy_into(c: Content, from: u64, to: u64, mut out: Vec<u8>) {
+    if to > from { out.reserve_u8(std.num.min(to, c.len()).saturating_sub(from)) }
+    c.read(from, to) { d => out.push_bytes(d) }
+}
+
+/// A copy of `[from, to)`.
+pub fn Content.bytes(c: Content, from: u64, to: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    c.copy_into(from, to, mut out)
+    out
+}
+
+/// Lends everything a save must write: the byte order mark if the file had one, then the text.
+pub fn Content.read_file(c: Content, f: |[u8]| -> ()) {
+    if c.file.bom { f(b"\xEF\xBB\xBF") }
+    c.read(0, c.len()) { d => f(d) }
+}
+
+/// The bytes just before and just after a position, 0 where there is none.
+priv fn bytes_around(c: Content, at: u64) -> (u8, u8) {
+    let left: u8 = 0
+    let right: u8 = 0
+    let first = at > 0
+    c.read(at.saturating_sub(1), at + 1) { d =>
+        if first { left = d[0] }
+        first = false
+        right = d[d.len() - 1]
+    }
+    if at >= c.len() { right = 0 }
+    (left, right)
+}
+
+/// Remembers the last piece it looked at, for questions about positions that only go up.
+@derive(Copy)
+priv struct Walker {
+    piece: Entry
+    base: u64
+    leaf: u64
+    index: u64
+    count: u64
+}
+
+priv fn new_walker() -> Walker {
+    Walker { piece: Entry {}, base: 0, leaf: NO_NODE, index: 0, count: 0 }
+}
+
+/// `bytes_around` without a new search when the piece is still the same or comes soon after it.
+priv fn walk_to(c: Content, mut w: Walker, at: u64) -> (u8, u8) {
+    if at >= c.len() { return bytes_around(c, at) }
+    if w.leaf != NO_NODE { skip_pieces(c, mut w, at) }
+    if at >= w.base + w.piece.sum.bytes() {
+        let s = find_spot(c, .Bytes, at)
+        w = Walker { piece: s.piece, base: s.before.bytes(), leaf: s.leaf, index: s.index, count: s.count }
+    }
+    if at <= w.base { return bytes_around(c, at) }
+    let left: u8 = 0
+    let right: u8 = 0
+    with_piece(c.chunks, w.piece) { d =>
+        left = d[at - w.base - 1]
+        right = d[at - w.base]
+    }
+    (left, right)
+}
+
+/// Moves along the leaf while its pieces end at or before `at`.
+priv fn skip_pieces(c: Content, mut w: Walker, at: u64) {
+    let next = w
+    with_node(c.pages, w.leaf) { node =>
+        while next.base + next.piece.sum.bytes() <= at && next.index + 1 < next.count {
+            next.base += next.piece.sum.bytes()
+            next.index += 1
+            next.piece = entry_at(node, next.index)
+        }
+    }
+    w = next
+}
+
+priv fn share_content(c: Content) -> Content {
+    Content {
+        pages: Shared.share(c.pages)
+        root: c.root
+        height: c.height
+        chunks: share_chunks(c.chunks)
+        file: c.file
+    }
+}
+
+priv fn release_content(move c: Content) {
+    let Content { pages, chunks, .. } = move c
+    let Chunks { closed, .. } = move chunks
+    release_pages(move pages)
+    release_chunks(move closed)
+}

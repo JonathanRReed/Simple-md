@@ -1,0 +1,131 @@
+namespace text
+
+/// Text that never changes again: the file as it was read, a paste, or a full typing buffer.
+priv struct Chunk { bytes: Vec<u8> }
+
+/// Typed text collects in one open buffer of this size. A snapshot copies only that buffer.
+priv const OPEN_BYTES: u64 = 16_384
+/// Text from this size on gets a chunk of its own.
+priv const OWN_CHUNK: u64 = 4_096
+/// The longest piece. It bounds what a search inside one piece can cost.
+priv const PIECE_BYTES: u64 = 4_096
+/// Chunk 0 is the file.
+priv const FILE_CHUNK: u64 = 0
+
+/// The closed chunks, and the open one that only this holder can see.
+priv linear struct Chunks {
+    closed: Shared<Vec<Shared<Chunk>>>
+    open: Vec<u8>
+    open_id: u64
+}
+
+priv fn new_chunks(move file: Vec<u8>) -> Chunks {
+    let all: Vec<Shared<Chunk>> = Vec.new_linear<Shared<Chunk>>()
+    all.push_linear(Shared.new(Chunk { bytes: move file }))
+    all.push_linear(Shared.new(Chunk { bytes: [] }))
+    Chunks { closed: Shared.new(move all), open: [], open_id: 1 }
+}
+
+/// Lends the bytes of one piece.
+priv fn with_piece(c: Chunks, p: Entry, f: |[u8]| -> ()) {
+    let from = low(p.key)
+    let to = from + p.sum.bytes()
+    Shared.with(c.closed) { all =>
+        let list: [Shared<Chunk>] = all.view_linear()
+        Shared.with(list[high(p.key)]) { chunk =>
+            let d: [u8] = if high(p.key) == c.open_id { c.open } else { chunk.bytes }
+            f(d[from..to])
+        }
+    }
+}
+
+/// The part `[from, to)` of a piece. Both ends must be safe cuts.
+priv fn part(c: Chunks, p: Entry, from: u64, to: u64) -> Entry {
+    let size = p.sum.bytes()
+    if from >= to { return Entry {} }
+    if to - from == size { return p }
+    let sum = Sum {}
+    with_piece(c, p) { d =>
+        sum = if (to - from) * 2 <= size { weigh(d[from..to]) } else {
+            p.sum.minus(weigh(d[0..from])).minus(weigh(d[to..size]))
+        }
+    }
+    Entry { key: p.key + from, sum }
+}
+
+/// Adds a piece to a list, as one with the last piece when it simply continues it.
+@inline
+priv fn push_piece(mut list: Vec<Entry>, base: u64, p: Entry) {
+    if p.sum.bytes() == 0 { return }
+    let n = list.len()
+    if n > base && continues(list[n - 1], p) { list[n - 1].sum = list[n - 1].sum.plus(p.sum) } else { list.push(p) }
+}
+
+/// Whether two neighbors can be one piece.
+@inline
+priv fn continues(last: Entry, p: Entry) -> bool {
+    let size = last.sum.bytes()
+    last.key + size == p.key && size + p.sum.bytes() <= PIECE_BYTES
+}
+
+/// Lists the pieces of `d`, which lies at `key` in the store. The part before `from` is left out.
+priv fn push_pieces(mut list: Vec<Entry>, key: u64, d: [u8], from: u64) {
+    let at = from
+    while at < d.len() {
+        let end = safe_cut(d, std.num.min(at + PIECE_BYTES, d.len()))
+        list.push(Entry { key: key + at, sum: weigh(d[at..end]) })
+        at = end
+    }
+}
+
+/// Stores new text for good and returns where it lies. `spare` holds numbers of dropped chunks.
+priv fn store_text(mut c: Chunks, mut spare: Vec<u64>, d: [u8]) -> u64 {
+    if d.len() >= OWN_CHUNK { return key_of(close_chunk(mut c, mut spare, d.to_vec()), 0) }
+    if c.open.len() + d.len() > OPEN_BYTES {
+        let full = std.mem.take(mut c.open)
+        close_open_chunk(mut c, mut spare, move full)
+    }
+    if c.open.cap() == 0 { c.open.reserve_u8(OPEN_BYTES) }
+    let at = c.open.len()
+    c.open.push_bytes(d)
+    key_of(c.open_id, at)
+}
+
+/// Puts the full buffer in the place that was kept for it, and keeps a place for the next one.
+priv fn close_open_chunk(mut c: Chunks, mut spare: Vec<u64>, move full: Vec<u8>) {
+    let id = c.open_id
+    set_chunk(mut c, id, move full)
+    c.open_id = close_chunk(mut c, mut spare, [])
+}
+
+/// Adds a chunk under a spare number or a new one, and returns the number.
+priv fn close_chunk(mut c: Chunks, mut spare: Vec<u64>, move bytes: Vec<u8>) -> u64 {
+    let id = spare.try_pop() ?? Shared.with(c.closed) { all => all.len() }
+    set_chunk(mut c, id, move bytes)
+    id
+}
+
+/// The same list with another chunk at `id`. Snapshots keep the list they were given.
+priv fn set_chunk(mut c: Chunks, id: u64, move bytes: Vec<u8>) {
+    let fresh = Shared.new(Chunk { bytes: move bytes })
+    let next = Shared.with(c.closed) { all =>
+        let copy: Vec<Shared<Chunk>> = Vec.with_capacity<Shared<Chunk>>(all.len() + 1)
+        for i in 0..all.len() {
+            if i == id { copy.push_linear(Shared.share(fresh)) } else { copy.push_linear(Shared.share(all[i])) }
+        }
+        if id == all.len() { copy.push_linear(Shared.share(fresh)) }
+        copy
+    }
+    Shared.release(move fresh)
+    release_chunks(std.mem.replace(mut c.closed, Shared.new(move next)))
+}
+
+priv fn share_chunks(c: Chunks) -> Chunks {
+    Chunks { closed: Shared.share(c.closed), open: c.open.clone(), open_id: c.open_id }
+}
+
+priv fn release_chunks(move closed: Shared<Vec<Shared<Chunk>>>) {
+    Shared.release_with(move closed) { move all =>
+        Vec.drain_with(move all) { move chunk => Shared.release(move chunk) }
+    }
+}

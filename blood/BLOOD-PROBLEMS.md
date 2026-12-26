@@ -54,3 +54,30 @@ returned nil here. The top items created by `build_native_menus` all had
 the title `NSMenuItem`. Their submenus had the intended titles. In the
 spike, copying `item.submenu.title` to each top item's `title` let the
 driver find Edit and preserved the original responder actions.
+
+## Borrowing a `Shared` out of a `Vec` inside a nested closure
+
+`check` accepts this, but `test` and `build` refuse it with "BIR ownership rule
+LinearAtExit: linear value left unconsumed at function exit".
+
+```blood
+struct Page { cells: Vec<u64> }
+
+fn lend(pages: Shared<Vec<Shared<Page>>>, i: u64, f: |[u64]| -> ()) {
+    Shared.with(pages) { all =>
+        Shared.with(all[i]) { page => f(page.cells) }
+    }
+}
+```
+
+It only happens when the inner closure calls a closure parameter. Taking a view
+of the list first works: `let list: [Shared<Page>] = all.view_linear()`, then
+`Shared.with(list[i])`. `pkg/text/nodes.blood` does that.
+
+## `std.simd` helpers that aren't intrinsics are not inlined
+
+In a release build with `--opt 3`, `m.select_u8(1, 0)` and `v.in_range(0x80, 0xBF)`
+on 16 lanes stay function calls that pass vectors through memory. Counting line
+breaks and characters in 5 MB took 1.4 ms with them and 0.24 ms without. Use
+`std.simd.u8x16.select`, `splat` and the operators, which are intrinsics.
+`pkg/text/scan.blood` does that.

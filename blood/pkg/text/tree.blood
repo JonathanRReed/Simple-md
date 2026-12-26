@@ -1,0 +1,375 @@
+namespace text
+
+/// The side of the tree that only the document has: which nodes may be changed or reused.
+///
+/// Time is counted in snapshots. A node born after the newest living snapshot is seen by nobody
+/// else and is changed in place. An older one is left alone: the writer takes a copy and puts the
+/// old node on the `retired` list until no snapshot from its lifetime is left.
+priv linear struct Tree {
+    now: u64
+    /// When the newest living snapshot was taken, or 0.
+    frozen: u64
+    /// Something was written since the newest snapshot.
+    changed: bool
+    /// Node numbers in use or handed back so far, and how many the pages hold.
+    used: u64
+    room: u64
+    /// Nodes in the current tree.
+    live: u64
+    free: Vec<u64>
+    retired: Vec<Retired>
+    sweep_at: u64
+    holds: Vec<Hold>
+    /// Entries of the nodes being rebuilt, used as a stack.
+    stack: Vec<Entry>
+}
+
+@derive(Copy)
+priv struct Retired { node: u64, born: u64, gone: u64 }
+
+/// A snapshot shares the token. Once only our own share is left, the snapshot is gone.
+priv linear struct Hold { at: u64, token: Shared<u64> }
+
+/// Replaces bytes `[from, to)` with `fresh_count` of the new pieces, starting at `fresh_from`.
+@derive(Copy)
+priv struct Cut {
+    from: u64
+    to: u64
+    fresh_from: u64 = 0
+    fresh_count: u64 = 0
+    gone_count: u64 = 0
+}
+
+priv const FIRST_SWEEP: u64 = 64
+
+priv fn new_tree() -> Tree {
+    Tree {
+        now: 1
+        frozen: 0
+        changed: true
+        used: 1
+        room: 0
+        live: 0
+        free: []
+        retired: []
+        sweep_at: FIRST_SWEEP
+        holds: Vec.new_linear<Hold>()
+        stack: []
+    }
+}
+
+priv fn release_tree(move t: Tree) {
+    let Tree { holds, .. } = move t
+    Vec.drain_with(move holds) { move h => release_hold(move h) }
+}
+
+priv fn release_hold(move h: Hold) {
+    let Hold { token, .. } = move h
+    Shared.release(move token)
+}
+
+/// A token for a snapshot of the tree as it is now.
+priv fn hold_now(mut t: Tree) -> Shared<u64> {
+    let n = t.holds.len()
+    if !t.changed && n > 0 && t.holds[n - 1].at + 1 == t.now { return Shared.share(t.holds[n - 1].token) }
+    let token = Shared.new(t.now)
+    let mine = Shared.share(token)
+    t.holds.push_linear(Hold { at: t.now, token: move mine })
+    t.frozen = t.now
+    t.now += 1
+    t.changed = false
+    token
+}
+
+/// Forgets snapshots that were closed. Must run before anything is written.
+priv fn begin_write(mut t: Tree) {
+    t.changed = true
+    let i = t.holds.len()
+    while i > 0 {
+        i -= 1
+        if Shared.strong_count(t.holds[i].token) == 1 {
+            let .Some(old) = t.holds.try_remove(i) else { continue }
+            release_hold(move old)
+        }
+    }
+    let n = t.holds.len()
+    t.frozen = if n == 0 { 0 } else { t.holds[n - 1].at }
+    if t.retired.len() >= t.sweep_at { sweep(mut t) }
+}
+
+/// Hands back the retired nodes that no living snapshot can see.
+priv fn sweep(mut t: Tree) {
+    let kept: u64 = 0
+    for i in 0..t.retired.len() {
+        let r = t.retired[i]
+        if is_seen(t.holds, r) {
+            t.retired[kept] = r
+            kept += 1
+        } else { t.free.push(r.node) }
+    }
+    t.retired.truncate(kept)
+    t.sweep_at = std.num.max(FIRST_SWEEP, kept * 2)
+}
+
+priv fn is_seen(holds: Vec<Hold>, r: Retired) -> bool {
+    for i in 0..holds.len() {
+        if holds[i].at >= r.born && holds[i].at < r.gone { return true }
+    }
+    false
+}
+
+priv fn new_node(mut t: Tree, mut c: Content) -> u64 {
+    t.live += 1
+    let id = t.free.try_pop() ?? NO_NODE
+    if id == NO_NODE {
+        if t.used >= t.room { grow(mut t, mut c) }
+        id = t.used
+        t.used += 1
+    }
+    let now = t.now
+    with_node(c.pages, id) { node => node[0].store(now, .Relaxed) }
+    id
+}
+
+priv fn grow(mut t: Tree, mut c: Content) {
+    let old = std.mem.replace(mut c.pages, new_pages())
+    release_pages(std.mem.replace(mut c.pages, add_page(move old)))
+    t.room += PAGE_NODES
+}
+
+priv fn born(c: Content, id: u64) -> u64 {
+    let at: u64 = 0
+    with_node(c.pages, id) { node => at = node[0].load(.Relaxed) }
+    at
+}
+
+priv fn drop_node(mut t: Tree, c: Content, id: u64) {
+    t.live -= 1
+    let since = born(c, id)
+    if since > t.frozen { t.free.push(id) } else {
+        t.retired.push(Retired { node: id, born: since, gone: t.now })
+    }
+}
+
+/// The node itself if it may be changed, otherwise a new one to hold its next version.
+priv fn own_node(mut t: Tree, mut c: Content, id: u64) -> u64 {
+    if id != NO_NODE {
+        if born(c, id) > t.frozen { return id }
+        drop_node(mut t, c, id)
+    }
+    new_node(mut t, mut c)
+}
+
+/// Pushes the entries of a node on the stack.
+priv fn unpack(mut t: Tree, c: Content, e: Entry) {
+    with_node(c.pages, low(e.key)) { node =>
+        for i in 0..high(e.key) { t.stack.push(entry_at(node, i)) }
+    }
+}
+
+/// Moves the stack from `base` up into nodes, evenly filled, and leaves one entry for each. The
+/// first of them takes the place of node `old`.
+priv fn pack(mut t: Tree, mut c: Content, base: u64, old: u64) {
+    let n = t.stack.len() - base
+    if n == 0 {
+        if old != NO_NODE { drop_node(mut t, c, old) }
+        return
+    }
+    let nodes = (n + WIDTH - 1) / WIDTH
+    for k in 0..nodes {
+        let from = base + n * k / nodes
+        let to = base + n * (k + 1) / nodes
+        let id = own_node(mut t, mut c, if k == 0 { old } else { NO_NODE })
+        t.stack[base + k] = write_node(t.stack.view_of()[from..to], c, id)
+    }
+    t.stack.truncate(base + nodes)
+}
+
+priv fn write_node(list: [Entry], c: Content, id: u64) -> Entry {
+    let sum = Sum {}
+    with_node(c.pages, id) { node =>
+        for i in 0..list.len() {
+            put_entry(node, i, list[i])
+            sum = sum.plus(list[i].sum)
+        }
+    }
+    Entry { key: key_of(list.len(), id), sum }
+}
+
+/// Lists the pieces under a node in `gone` and gives up its nodes.
+priv fn drop_tree(mut t: Tree, c: Content, e: Entry, level: u64, mut gone: Vec<Entry>) {
+    for i in 0..high(e.key) {
+        let child = read_entry(c.pages, low(e.key), i)
+        if level == 0 { gone.push(child) } else { drop_tree(mut t, c, child, level - 1, mut gone) }
+    }
+    drop_node(mut t, c, low(e.key))
+}
+
+/// Replaces `[from, to)` of a node by `fresh`. Leaves on the stack what now takes its place: none,
+/// one or more entries of the same level. The pieces cut out are added to `gone`.
+priv fn rewrite(mut t: Tree, mut c: Content, e: Entry, level: u64, from: u64, to: u64, fresh: [Entry], mut gone: Vec<Entry>) {
+    let base = t.stack.len()
+    if level == 0 { rewrite_leaf(mut t, c, e, from, to, fresh, mut gone) } else {
+        rewrite_inner(mut t, mut c, e, level, from, to, fresh, mut gone)
+        mend(mut t, mut c, base, level - 1)
+    }
+    pack(mut t, mut c, base, low(e.key))
+}
+
+priv fn rewrite_leaf(mut t: Tree, c: Content, e: Entry, from: u64, to: u64, fresh: [Entry], mut gone: Vec<Entry>) {
+    let base = t.stack.len()
+    let at: u64 = 0
+    let placed = false
+    for i in 0..high(e.key) {
+        let p = read_entry(c.pages, low(e.key), i)
+        let size = p.sum.bytes()
+        let lo = std.num.clamp(from, at, at + size) - at
+        let hi = std.num.clamp(to, at, at + size) - at
+        push_piece(mut t.stack, base, part(c.chunks, p, 0, lo))
+        if !placed && at + size > from {
+            for f in fresh { push_piece(mut t.stack, base, f) }
+            placed = true
+        }
+        if hi > lo { gone.push(part(c.chunks, p, lo, hi)) }
+        push_piece(mut t.stack, base, part(c.chunks, p, hi, size))
+        at += size
+    }
+    if !placed { for f in fresh { push_piece(mut t.stack, base, f) } }
+}
+
+/// The new pieces go into the first child that reaches `from`, so typing continues the piece on
+/// its left.
+priv fn rewrite_inner(mut t: Tree, mut c: Content, e: Entry, level: u64, from: u64, to: u64, fresh: [Entry], mut gone: Vec<Entry>) {
+    let at: u64 = 0
+    let first = true
+    let last = true
+    for i in 0..high(e.key) {
+        let child = read_entry(c.pages, low(e.key), i)
+        let end = at + child.sum.bytes()
+        if first && end >= from {
+            first = false
+            last = end < to
+            rewrite(mut t, mut c, child, level - 1, from - at, std.num.min(to, end) - at, fresh, mut gone)
+        } else if first || !last { t.stack.push(child) } else if end < to {
+            drop_tree(mut t, c, child, level - 1, mut gone)
+        } else {
+            last = false
+            rewrite(mut t, mut c, child, level - 1, 0, to - at, [], mut gone)
+        }
+        at = end
+    }
+}
+
+/// Joins nodes that became too small with a neighbor. `level` is that of the nodes on the stack.
+priv fn mend(mut t: Tree, mut c: Content, base: u64, level: u64) {
+    let i = base
+    while i < t.stack.len() && t.stack.len() - base > 1 {
+        if high(t.stack[i].key) >= FEWEST {
+            i += 1
+            continue
+        }
+        let left = if i + 1 < t.stack.len() { i } else { i - 1 }
+        join_nodes(mut t, mut c, left, level)
+        i = left
+    }
+}
+
+/// Makes one node, or two well filled ones, of the two at `left` on the stack.
+priv fn join_nodes(mut t: Tree, mut c: Content, left: u64, level: u64) {
+    let a = t.stack[left]
+    let b = t.stack[left + 1]
+    let top = t.stack.len()
+    unpack(mut t, c, a)
+    unpack(mut t, c, b)
+    if level > 0 { mend(mut t, mut c, top, level - 1) }
+    drop_node(mut t, c, low(b.key))
+    pack(mut t, mut c, top, low(a.key))
+    t.stack[left] = t.stack[top]
+    if t.stack.len() == top + 2 { t.stack[left + 1] = t.stack[top + 1] } else {
+        t.stack.copy_within(left + 1, left + 2, top - left - 2)
+        top -= 1
+    }
+    t.stack.truncate(top)
+}
+
+/// Replaces one range. `gone` receives the pieces cut out.
+priv fn splice(mut t: Tree, mut c: Content, from: u64, to: u64, fresh: [Entry], mut gone: Vec<Entry>) {
+    t.stack.clear()
+    rewrite(mut t, mut c, c.root, c.height, from, to, fresh, mut gone)
+    set_root(mut t, mut c)
+}
+
+/// Turns what is on the stack, nodes of the level of the old root, into the new root.
+priv fn set_root(mut t: Tree, mut c: Content) {
+    while t.stack.len() > 1 {
+        pack(mut t, mut c, 0, NO_NODE)
+        c.height += 1
+    }
+    if t.stack.is_empty() {
+        c.root = Entry { key: key_of(0, new_node(mut t, mut c)) }
+        c.height = 0
+        return
+    }
+    c.root = t.stack[0]
+    while c.height > 0 && high(c.root.key) == 1 {
+        let only = read_entry(c.pages, low(c.root.key), 0)
+        drop_node(mut t, c, low(c.root.key))
+        c.root = only
+        c.height -= 1
+    }
+}
+
+/// Applies all cuts, which are in order and in positions of the text before the first. Few cuts
+/// go one by one. For many it is faster to walk once over all pieces and build a new tree.
+priv fn apply_cuts(mut t: Tree, mut c: Content, mut cuts: Vec<Cut>, fresh: [Entry], mut gone: Vec<Entry>) {
+    begin_write(mut t)
+    if cuts.len() > 32 && cuts.len() > t.live / 2 { return rebuild(mut t, mut c, mut cuts, fresh, mut gone) }
+    let added: u64 = 0
+    let taken: u64 = 0
+    for cut in mut cuts {
+        let known = gone.len()
+        let before = c.len()
+        let from = cut.from + added - taken
+        splice(mut t, mut c, from, from + (cut.to - cut.from), fresh[cut.fresh_from..cut.fresh_from + cut.fresh_count], mut gone)
+        cut.gone_count = gone.len() - known
+        added += c.len() + (cut.to - cut.from) - before
+        taken += cut.to - cut.from
+    }
+}
+
+priv fn rebuild(mut t: Tree, mut c: Content, mut cuts: Vec<Cut>, fresh: [Entry], mut gone: Vec<Entry>) {
+    let old: Vec<Entry> = []
+    drop_tree(mut t, c, c.root, c.height, mut old)
+    t.stack.clear()
+    let walk = Walk { index: 0, inside: 0 }
+    let at: u64 = 0
+    for cut in mut cuts {
+        move_pieces(c.chunks, old, mut walk, cut.from - at, mut t.stack, 0)
+        let known = gone.len()
+        move_pieces(c.chunks, old, mut walk, cut.to - cut.from, mut gone, known)
+        cut.gone_count = gone.len() - known
+        for f in fresh[cut.fresh_from..cut.fresh_from + cut.fresh_count] { push_piece(mut t.stack, 0, f) }
+        at = cut.to
+    }
+    move_pieces(c.chunks, old, mut walk, c.len() - at, mut t.stack, 0)
+    pack(mut t, mut c, 0, NO_NODE)
+    c.height = 0
+    set_root(mut t, mut c)
+    if t.stack.cap() > 4096 { t.stack = [] }
+}
+
+/// A place in a list of pieces.
+@derive(Copy)
+priv struct Walk { index: u64, inside: u64 }
+
+/// Moves the next `size` bytes of the old pieces to a list whose own part starts at `base`.
+priv fn move_pieces(c: Chunks, old: Vec<Entry>, mut walk: Walk, size: u64, mut out: Vec<Entry>, base: u64) {
+    let left = size
+    while left > 0 {
+        let p = old[walk.index]
+        let end = std.num.min(p.sum.bytes(), walk.inside + left)
+        push_piece(mut out, base, part(c, p, walk.inside, end))
+        left -= end - walk.inside
+        walk = if end == p.sum.bytes() { Walk { index: walk.index + 1, inside: 0 } } else { Walk { index: walk.index, inside: end } }
+    }
+}

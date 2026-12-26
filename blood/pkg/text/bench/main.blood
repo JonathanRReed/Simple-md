@@ -1,0 +1,254 @@
+// Measures one file in one process: bench SHAPE MEGABYTES [flat].
+namespace textbench
+
+const SCATTERED: u64 = 100_000
+const SAMPLES: u64 = 4_000
+
+pub fn main() -> u8 fails { text.Refused } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 2 { return 2 }
+        let size = (std.num.parse_u64(args[1]) catch { std.Malformed { .. } => 5, std.Overflow { .. } => 5 }) * 1_000_000
+        let name = "${args[0]} ${args[1]} MB"
+        let file = if args[0] == "line" { giant_line(size) } else { prose(size) }
+        if args.len() > 2 { measure_flat(name, move file, size) } else { measure(name, move file)? }
+        0
+    }
+}
+
+fn prose(size: u64) -> str {
+    let out = ""
+    out.reserve(size + 200)
+    while out.len() < size {
+        out.push("## Heading by the wäter\n\nA paragraph with **bold** words, a [link](https://example.com) and 日本語.\n")
+        out.push("- a list item with an emoji 🦦 and some more plain words to make it an ordinary line\n\n")
+    }
+    out
+}
+
+fn giant_line(size: u64) -> str {
+    let out = ""
+    out.reserve(size + 200)
+    while out.len() < size { out.push("some words, an é, 日本語 and one 🦦 without any line break at all, ") }
+    out
+}
+
+fn random(mut seed: u64) -> u64 {
+    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    let x = seed ^ (seed >> 33)
+    x.wrapping_mul(0xff51afd7ed558ccd) ^ (x >> 29)
+}
+
+fn micros(ns: u64) -> str {
+    let hundredths = (ns + 5) / 10
+    let rest = hundredths % 100
+    "${hundredths / 100}.${if rest < 10 { "0" } else { "" }}$rest"
+}
+
+fn say(line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$line\n") catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln(line) }
+}
+
+fn report(name: str, mut times: Vec<u64>) needs { std.sys.Stdio } {
+    times.sort()
+    let n = times.len()
+    let p95 = times[(n * 95 + 99) / 100 - 1]
+    say("$name | ${micros(times[(n + 1) / 2 - 1])} / ${micros(p95)} / ${micros(times[n - 1])} | n=$n")
+    times.clear()
+}
+
+fn place(d: text.Document, mut seed: u64) -> u64 {
+    let at = random(mut seed) % (d.text().len() + 1)
+    d.text().from_utf16(d.text().utf16_at(at))
+}
+
+fn measure(name: str, move file: str) needs { std.sys.Stdio } fails { text.Refused } {
+    let bytes = std.bytes.of_str(file)
+    let size = bytes.len()
+    let times: Vec<u64> = []
+    for _ in 0u64..11 {
+        let copy = bytes.clone()
+        let start = std.perf.now_ns()
+        let d = try text.Document.open(move copy, text.Options {})
+        times.push(std.perf.now_ns() - start)
+        match move d {
+            .Ok(open) => open.close(),
+            .Err(_) => {}
+        }
+    }
+    report("$name load", mut times)
+    let again = bytes.clone()
+    let copied = std.perf.rss_bytes() ?? 0
+    let before = std.perf.heap_bytes()
+    let d = text.Document.open(move bytes, text.Options {})?
+    let held = std.perf.heap_bytes() - before
+    say("$name heap bytes asked for by load, beyond the file: ${held / 1024} KB of ${size / 1024} KB")
+    measure_document("$name fresh", mut d)
+    let seed: u64 = 42
+    for i in 0..SCATTERED { times.push(scatter(mut d, mut seed, i)) }
+    report("$name the scattered edits themselves", mut times)
+    say("$name memory added by them: ${((std.perf.rss_bytes() ?? 0).saturating_sub(copied)) / 1024} KB")
+    measure_document("$name edited", mut d)
+    measure_replace_all("$name", mut d)
+    d.close()
+    // Last, because it leaves the process with warm memory.
+    measure_worst(name, again)?
+}
+
+/// The same edits three times over, keeping the best time of each. What is still slow then is slow
+/// because of the engine, not because the Mac was busy. Goes far enough for the history to be full.
+fn measure_worst(name: str, bytes: Vec<u8>) needs { std.sys.Stdio } fails { text.Refused } {
+    let best: Vec<u64> = Vec.filled<u64>(SCATTERED * 3, std.u64.MAX)
+    for _ in 0u64..3 {
+        let d = text.Document.open(bytes.clone(), text.Options {})?
+        let seed: u64 = 42
+        for i in 0..best.len() { best[i] = std.num.min(best[i], scatter(mut d, mut seed, i)) }
+        d.close()
+    }
+    report("$name scattered edits, best of 3 for each", mut best)
+}
+
+fn scatter(mut d: text.Document, mut seed: u64, i: u64) -> u64 {
+    let at = place(d, mut seed)
+    let to = if i % 4 == 0 { d.text().from_utf16(d.text().utf16_at(at) + 3) } else { at }
+    let start = std.perf.now_ns()
+    let done = try d.replace(at, to, if i % 4 == 0 { "" } else if i % 4 == 1 { "word " } else { "x" })
+    let time = std.perf.now_ns() - start
+    assert done is .Ok(_)
+    time
+}
+
+fn type_char(mut d: text.Document, at: u64, ms: u64) -> u64 {
+    let start = std.perf.now_ns()
+    let done = try d.edit([text.Change { from: at, to: at, text: "x" }], [text.Selection.caret(at)], text.Context { kind: .Typing, at_ms: ms })
+    let time = std.perf.now_ns() - start
+    if done is .Err(_) { std.u64.MAX } else { time }
+}
+
+fn measure_document(name: str, mut d: text.Document) needs { std.sys.Stdio } {
+    let times: Vec<u64> = Vec.with_capacity<u64>(SAMPLES * 4)
+    let seed: u64 = 7
+    let len = d.text().len()
+    measure_typing(name, mut d, mut times)
+    for _ in 0..SAMPLES {
+        let at = random(mut seed) % len
+        let start = std.perf.now_ns()
+        let p = d.text().point_at(at)
+        let back = d.text().line_start(p.line)
+        times.push(std.perf.now_ns() - start)
+        if back.black_box() > at { say("wrong line") }
+    }
+    report("$name line of a byte and its start", mut times)
+    for _ in 0..SAMPLES {
+        let at = random(mut seed) % len
+        let start = std.perf.now_ns()
+        let units = d.text().utf16_at(at)
+        let back = d.text().from_utf16(units)
+        times.push(std.perf.now_ns() - start)
+        if back.black_box() > at { say("wrong unit") }
+    }
+    report("$name UTF-16 there and back", mut times)
+    measure_reading(name, d, mut times)
+    measure_snapshots(name, mut d, mut times)
+}
+
+fn measure_typing(name: str, mut d: text.Document, mut times: Vec<u64>) needs { std.sys.Stdio } {
+    let seed: u64 = 99
+    for i in 0..SAMPLES {
+        let at = place(d, mut seed)
+        times.push(type_char(mut d, at, i * 10_000))
+    }
+    report("$name typed character, each somewhere else", mut times)
+    let at = place(d, mut seed)
+    for i in 0u64..500 { let _ = type_char(mut d, at + i, i) }
+    let allocs = std.perf.heap_allocs()
+    for i in 0..SAMPLES * 4 { times.push(type_char(mut d, at + 500 + i, 500 + i)) }
+    let made = std.perf.heap_allocs() - allocs
+    report("$name typed character, running text", mut times)
+    say("$name heap allocations for ${SAMPLES * 4} typed characters: $made")
+    for _ in 0..SAMPLES {
+        let start = std.perf.now_ns()
+        let back = d.undo()
+        times.push(std.perf.now_ns() - start)
+        if back is .None { say("no undo") }
+    }
+    report("$name undo", mut times)
+}
+
+fn measure_reading(name: str, d: text.Document, mut times: Vec<u64>) needs { std.sys.Stdio } {
+    let seed: u64 = 3
+    let lines = d.text().line_count()
+    for _ in 0..SAMPLES {
+        let sum: u64 = 0
+        let start = std.perf.now_ns()
+        let from = if lines < 50 { random(mut seed) % d.text().len() } else { d.text().line_start(random(mut seed) % (lines - 50)) }
+        let to = if lines < 50 { from + 4_000 } else { d.text().line_start(d.text().point_at(from).line + 50) }
+        d.text().read(from, to) { chunk => sum += chunk.len() + chunk[0].to_u64() }
+        times.push(std.perf.now_ns() - start)
+        if sum.black_box() == 0 { say("nothing read") }
+    }
+    report("$name read 50 lines, or 4,000 bytes of the one line", mut times)
+}
+
+fn measure_snapshots(name: str, mut d: text.Document, mut times: Vec<u64>) needs { std.sys.Stdio } {
+    let seed: u64 = 5
+    let typed: Vec<u64> = Vec.with_capacity<u64>(SAMPLES)
+    for i in 0..SAMPLES {
+        let start = std.perf.now_ns()
+        let s = d.snapshot()
+        times.push(std.perf.now_ns() - start)
+        let at = place(d, mut seed)
+        typed.push(type_char(mut d, at, i * 10_000))
+        s.close()
+    }
+    report("$name snapshot", mut times)
+    report("$name typed character while a snapshot is held", mut typed)
+}
+
+/// Every "or" in the text becomes "of": as many matches as asked for, or all there are.
+fn measure_replace_all(name: str, mut d: text.Document) needs { std.sys.Stdio } {
+    let len = d.text().len()
+    let gap = len / 100_000
+    let changes: Vec<text.Change> = []
+    for i in 0u64..100_000 {
+        let from = d.text().from_utf16(d.text().utf16_at(i * gap))
+        if from >= (if changes.is_empty() { 0 } else { changes[changes.len() - 1].to }) {
+            changes.push(text.Change { from, to: d.text().from_utf16(d.text().utf16_at(from) + 2), text: "new" })
+        }
+    }
+    let start = std.perf.now_ns()
+    let done = try d.edit(changes, [], text.Context {})
+    let mid = std.perf.now_ns()
+    let back = d.undo()
+    let end = std.perf.now_ns()
+    if done is .Err(_) || back is .None { say("replace all failed") }
+    say("$name Replace All with ${changes.len()} matches: ${(mid - start) / 1000} us, its undo ${(end - mid) / 1000} us")
+}
+
+/// The same edits on the prototype's flat table. It is given fewer when the file is big.
+fn measure_flat(name: str, move file: str, size: u64) needs { std.sys.Stdio } {
+    let edits = if size > 5_000_000 { 4_000 } else { SCATTERED }
+    let times: Vec<u64> = []
+    let start = std.perf.now_ns()
+    let t = Table.open(move file)
+    say("$name flat load ${micros(std.perf.now_ns() - start)}")
+    let seed: u64 = 42
+    for round in 0u64..2 {
+        for _ in 0u64..500 {
+            let at = flat_place(t, mut seed)
+            let begin = std.perf.now_ns()
+            change(mut t, at, at, "x")
+            times.push(std.perf.now_ns() - begin)
+        }
+        report("$name flat ${if round == 0 { "fresh" } else { "after $edits scattered edits" }} typed character", mut times)
+        if round == 0 {
+            for i in 0..edits {
+                let at = flat_place(t, mut seed)
+                change(mut t, at, at, if i % 2 == 0 { "word " } else { "x" })
+            }
+        }
+    }
+}
+
+/// The start of a random line, which is always a place where an edit is allowed.
+fn flat_place(t: Table, mut seed: u64) -> u64 { t.starts[random(mut seed) % t.starts.len()] }

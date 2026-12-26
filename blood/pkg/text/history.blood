@@ -1,0 +1,144 @@
+namespace text
+
+priv const BLOCK: u64 = 1_024
+
+/// A list that loses old items at the front and new ones at the back. Places never shift. The items
+/// lie in blocks that are never moved: growing one long `Vec` stopped typing for up to 3 ms.
+priv struct Reel<T> {
+    blocks: Vec<Vec<T>>
+    /// The place of the first item of the first block, always a multiple of `BLOCK`.
+    first: u64
+    end: u64
+}
+
+priv fn new_reel<T>() -> Reel<T> { Reel { blocks: [], first: 0, end: 0 } }
+
+@inline
+priv fn item<T: std.Copy>(r: Reel<T>, i: u64) -> T { r.blocks[(i - r.first) / BLOCK][i % BLOCK] }
+
+@inline
+priv fn set_item<T: std.Copy>(mut r: Reel<T>, i: u64, move x: T) { r.blocks[(i - r.first) / BLOCK][i % BLOCK] = move x }
+
+priv fn push_item<T: std.Copy>(mut r: Reel<T>, move x: T) {
+    let block = (r.end - r.first) / BLOCK
+    if block == r.blocks.len() { r.blocks.push(if block == 0 { [] } else { Vec.with_capacity<T>(BLOCK) }) }
+    r.blocks[block].push(move x)
+    r.end += 1
+}
+
+priv fn items<T: std.Copy + std.Clone>(r: Reel<T>, from: u64, to: u64) -> Vec<T> {
+    let out: Vec<T> = []
+    let at = from
+    while at < to {
+        let lo = at % BLOCK
+        let hi = std.num.min(BLOCK, lo + to - at)
+        out.append_move(r.blocks[(at - r.first) / BLOCK].slice(lo, hi))
+        at += hi - lo
+    }
+    out
+}
+
+/// Forgets the items from `end` on.
+priv fn cut_back<T: std.Copy>(mut r: Reel<T>, end: u64) {
+    if end == r.end { return }
+    let left = end - r.first
+    r.blocks.truncate((left + BLOCK - 1) / BLOCK)
+    if left % BLOCK > 0 { r.blocks[left / BLOCK].truncate(left % BLOCK) }
+    r.end = end
+}
+
+/// Forgets the items before `start`, a whole block at a time.
+priv fn cut_front<T: std.Copy>(mut r: Reel<T>, start: u64) {
+    let count = (start - r.first) / BLOCK
+    if count == 0 { return }
+    r.blocks.drop_front(count)
+    r.first += count * BLOCK
+}
+
+/// One replaced range of a step, in positions of the text before the step. `pieces` is where its
+/// pieces start: first those taken out, then those put in. When a range had to take in the CR
+/// before it or the LF after it, `lead` and `trail` say so, and the delta leaves them out.
+@derive(Copy)
+priv struct Turn {
+    from: u64
+    gone: u64
+    added: u64
+    pieces: u64
+    gone_count: u64
+    added_count: u64
+    lead: u64
+    trail: u64
+}
+
+/// What kind of edit it is. Edits of one kind that follow each other in place become one undo step.
+@derive(Copy, Eq)
+pub enum Kind {
+    /// Text from the keyboard.
+    Typing
+    /// Backspace and forward delete.
+    Deleting
+    /// Paste, a command, Replace All: always a step of its own.
+    Other
+}
+
+@derive(Copy)
+priv struct Step {
+    turns: u64
+    turn_count: u32
+    selections: u64
+    before_count: u32
+    after_count: u32
+    kind: Kind
+    at_ms: u64
+    old_state: u64
+    new_state: u64
+    weight: u64
+}
+
+/// Undo and redo. Steps keep pieces, not text: nothing in the text store ever changes, so a piece
+/// is all it takes to put text back, however long it is.
+priv struct History {
+    steps: Reel<Step>
+    turns: Reel<Turn>
+    pieces: Reel<Entry>
+    selections: Reel<Selection>
+    /// Steps before `next` can be undone, the others redone.
+    next: u64
+    /// The oldest step that is still kept.
+    oldest: u64
+    /// The last step may take in the next edit.
+    open: bool
+    weight: u64
+    limit: u64
+}
+
+priv fn new_history(limit: u64) -> History {
+    History {
+        steps: new_reel()
+        turns: new_reel()
+        pieces: new_reel()
+        selections: new_reel()
+        next: 0
+        oldest: 0
+        open: false
+        weight: 0
+        limit
+    }
+}
+
+@inline
+priv fn step_at(h: History, i: u64) -> Step { item(h.steps, i) }
+
+@inline
+priv fn turn_at(h: History, i: u64) -> Turn { item(h.turns, i) }
+
+priv const STEP_WEIGHT: u64 = 64
+/// A selection before the step and one after it.
+priv const SELECTION_WEIGHT: u64 = 32
+priv const TURN_WEIGHT: u64 = 64
+priv const PIECE_WEIGHT: u64 = 24
+
+/// What a piece in the history costs: its own record, and its text unless that lies in the file.
+priv fn weight_of(p: Entry) -> u64 {
+    PIECE_WEIGHT + if high(p.key) == FILE_CHUNK { 0 } else { p.sum.bytes() }
+}

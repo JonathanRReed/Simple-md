@@ -1,0 +1,161 @@
+// Kernel: weigh counts line breaks, code points and UTF-16 units 64 bytes at a time with SIMD.
+// Reference: scan_tests.blood#plain_weigh
+// Test: scan_tests.blood#weigh and the finders match a byte by byte count
+namespace text
+
+priv const LF: u8 = 10
+priv const CR: u8 = 13
+/// Fills up a short block. It is none of the bytes that `Tally` counts.
+priv const FILLER: u8 = 0
+
+@derive(Copy)
+priv struct Tally {
+    lf: simd<u8, 16>
+    cr: simd<u8, 16>
+    tail: simd<u8, 16>
+    astral: simd<u8, 16>
+}
+
+@inline
+priv fn Tally.new() -> Tally {
+    let zero = std.simd.u8x16.splat(0)
+    Tally { lf: zero, cr: zero, tail: zero, astral: zero }
+}
+
+/// 1 in every lane where `m` holds. The `std.simd` helpers that aren't intrinsics are calls through
+/// memory in 0.0.23, which made this loop 5 times slower, so only operators and intrinsics here.
+@inline(always)
+priv fn ones(m: simd<bool, 16>) -> simd<u8, 16> {
+    std.simd.u8x16.select(m, std.simd.u8x16.splat(1), std.simd.u8x16.splat(0))
+}
+
+/// Adds 16 bytes. A lane holds up to 255, so at most 255 calls before `total`.
+@overflow(wrap)
+@inline(always)
+priv fn Tally.add(t: Tally, v: simd<u8, 16>) -> Tally {
+    let from_tail: simd<u8, 16> = v - std.simd.u8x16.splat(0x80)
+    Tally {
+        lf: t.lf + ones(v == std.simd.u8x16.splat(LF))
+        cr: t.cr + ones(v == std.simd.u8x16.splat(CR))
+        tail: t.tail + ones(from_tail < std.simd.u8x16.splat(0x40))
+        astral: t.astral + ones(v >= std.simd.u8x16.splat(0xF0))
+    }
+}
+
+@inline(always)
+priv fn total(v: simd<u8, 16>) -> u64 {
+    std.simd.u8x16.udot(std.simd.u32x4.splat(0), v, std.simd.u8x16.splat(1)).reduce_add().to_u64()
+}
+
+/// Everything `Sum` counts, for any bytes. A CR and LF pair inside `d` is one break.
+priv fn weigh(d: [u8]) -> Sum {
+    let lf: u64 = 0
+    let cr: u64 = 0
+    let tail: u64 = 0
+    let astral: u64 = 0
+    let at: u64 = 0
+    while at < d.len() {
+        let end = std.num.min(at + 3840, d.len())
+        let t = weigh_block(d[at..end])
+        lf += total(t.lf)
+        cr += total(t.cr)
+        tail += total(t.tail)
+        astral += total(t.astral)
+        at = end
+    }
+    let pairs = if cr > 0 && lf > 0 { count_pairs(d) } else { 0 }
+    let chars = d.len() - tail
+    sum_of(d.len(), lf + cr - pairs, chars + astral, chars)
+}
+
+priv fn weigh_block(d: [u8]) -> Tally {
+    let t = Tally.new()
+    let at: u64 = 0
+    while at + 64 <= d.len() {
+        t = t.add(std.simd.u8x16.load(d, at)).add(std.simd.u8x16.load(d, at + 16))
+        t = t.add(std.simd.u8x16.load(d, at + 32)).add(std.simd.u8x16.load(d, at + 48))
+        at += 64
+    }
+    while at < d.len() {
+        t = t.add(std.simd.u8x16.load_tail(d, at, FILLER))
+        at += 16
+    }
+    t
+}
+
+/// How many times CR is followed by LF.
+priv fn count_pairs(d: [u8]) -> u64 {
+    let pairs: u64 = 0
+    let at: u64 = 0
+    while at + 17 <= d.len() {
+        let cr = std.simd.u8x16.load(d, at) == std.simd.u8x16.splat(CR)
+        let lf = std.simd.u8x16.load(d, at + 1) == std.simd.u8x16.splat(LF)
+        pairs += total(ones(cr) & ones(lf))
+        at += 16
+    }
+    while at + 1 < d.len() {
+        if d[at] == CR && d[at + 1] == LF { pairs += 1 }
+        at += 1
+    }
+    pairs
+}
+
+@inline
+priv fn is_tail(b: u8) -> bool { b & 0xC0 == 0x80 }
+
+/// The last place at or before `at` that splits no character and no CRLF. In damaged text a run of
+/// more than three continuation bytes is not a character, and is cut anywhere.
+priv fn safe_cut(d: [u8], at: u64) -> u64 {
+    if at >= d.len() { return d.len() }
+    let cut = at
+    while cut > 0 && at - cut < 3 && is_tail(d[cut]) { cut -= 1 }
+    if is_tail(d[cut]) { return at }
+    if cut > 0 && d[cut] == LF && d[cut - 1] == CR { cut - 1 } else { cut }
+}
+
+/// Where the break number `n` of `d` ends, counted from 1.
+priv fn after_break(d: [u8], n: u64) -> u64 {
+    let (at, left) = near(d, .Breaks, n - 1)
+    while at < d.len() {
+        let b = d[at]
+        at += 1
+        if b == LF || (b == CR && (at == d.len() || d[at] != LF)) {
+            if left == 0 { return at }
+            left -= 1
+        }
+    }
+    at
+}
+
+/// Where the character that holds UTF-16 unit `n` of `d` starts.
+priv fn at_utf16(d: [u8], n: u64) -> u64 {
+    let (at, left) = near(d, .Utf16, n)
+    let start = at
+    while at < d.len() {
+        let b = d[at]
+        if !is_tail(b) {
+            start = at
+            let wide: u64 = if b >= 0xF0 { 2 } else { 1 }
+            if left < wide { return at }
+            left -= wide
+        }
+        at += 1
+    }
+    start
+}
+
+/// Skips whole blocks that end at or before `goal`. Returns the place and what is left to walk.
+priv fn near(d: [u8], by: Measure, goal: u64) -> (u64, u64) {
+    let at: u64 = 0
+    let left = goal
+    for step in [512u64, 64u64] {
+        while at + step < d.len() {
+            let end = safe_cut(d, at + step)
+            let here = along(weigh(d[at..end]), by)
+            if here > left { break }
+            left -= here
+            at = end
+        }
+    }
+    (at, left)
+}

@@ -1,0 +1,72 @@
+namespace text
+
+/// One replaced range: `gone` bytes at `at` in the old text became `added` bytes at `now` in the
+/// new text.
+@derive(Copy, Eq)
+pub struct Splice {
+    pub at: u64 = 0
+    pub gone: u64 = 0
+    pub added: u64 = 0
+    pub now: u64 = 0
+}
+
+/// What one edit, undo or redo changed: splices in order that don't overlap. `rev` names the text
+/// after it, and the text before it was `rev - 1`. A delta with no splices changed nothing.
+pub struct Delta {
+    pub rev: u64
+    priv count: u64 = 0
+    /// Most edits have one splice. It is kept here, so that typing allocates nothing.
+    priv only: Splice = Splice {}
+    priv many: Vec<Splice> = []
+}
+
+@inline
+pub fn Delta.len(d: Delta) -> u64 { d.count }
+
+@inline
+pub fn Delta.is_empty(d: Delta) -> bool { d.count == 0 }
+
+@inline
+pub fn Delta.splice(d: Delta, i: u64) -> Splice { if d.many.is_empty() { d.only } else { d.many[i] } }
+
+priv fn push_splice(mut d: Delta, s: Splice) {
+    if d.count == 0 { d.only = s } else {
+        if d.count == 1 { d.many.push(d.only) }
+        d.many.push(s)
+    }
+    d.count += 1
+}
+
+/// Which way a position goes when text is inserted exactly there, or replaced around it.
+@derive(Copy, Eq)
+pub enum Side { Before, After }
+
+/// Where a position of the old text is in the new text. A position at the edge of replaced text
+/// stays at that edge. Only one strictly inside it, or at a plain insertion, needs the side.
+pub fn Delta.map(d: Delta, at: u64, side: Side) -> u64 {
+    let lo: u64 = 0
+    let hi = d.count
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if d.splice(mid).at <= at { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { return at }
+    let s = d.splice(lo - 1)
+    let end = s.at + s.gone
+    if at > end || (at == end && s.gone > 0) { return s.now + s.added + (at - end) }
+    if at == s.at && s.gone > 0 { return s.now }
+    if side == .Before { s.now } else { s.now + s.added }
+}
+
+/// `anchor` is where a selection began and `head` is the end that moves, before or after it.
+@derive(Copy, Eq)
+pub struct Selection {
+    pub anchor: u64 = 0
+    pub head: u64 = 0
+}
+
+pub fn Selection.caret(at: u64) -> Selection { Selection { anchor: at, head: at } }
+
+pub fn Selection.map(s: Selection, d: Delta, side: Side) -> Selection {
+    Selection { anchor: d.map(s.anchor, side), head: d.map(s.head, side) }
+}
