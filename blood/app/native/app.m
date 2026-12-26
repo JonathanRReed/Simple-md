@@ -13,6 +13,7 @@ extern void blood_ui_prepare_documents(bool);
 extern void blood_ui_document_menus(void);
 extern void blood_ui_suspend_document(uint64_t, bool);
 extern void blood_ui_capture_document(uint64_t);
+extern NSView *blood_ui_editor_view(uint64_t host);
 extern void *blood_mac_nswindow(uint64_t host);
 
 typedef struct {
@@ -198,7 +199,7 @@ void sm_attach(uint64_t host) {
         if (!w) return;
         objc_setAssociatedObject(w, &HostKey, @(host), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         static BOOL once;
-        NSView *v = w.contentView.subviews.firstObject;
+        NSView *v = blood_ui_editor_view(host);
         if (!once) {
             once = YES;
             [NSNotificationCenter.defaultCenter addObserver:target selector:@selector(visibility:)
@@ -421,7 +422,7 @@ void sm_popup(void) {
 
 void sm_popup_show(uint64_t host, float x, float y) {
     @autoreleasepool {
-        NSView *v = window_of(host).contentView.subviews.firstObject;
+        NSView *v = blood_ui_editor_view(host);
         if (testBoard) {
             NSInteger index = [menu indexOfItemWithTag:popupTag];
             if (index >= 0) [menu performActionForItemAtIndex:index];
@@ -463,7 +464,7 @@ void sm_reveal(const uint8_t *path, size_t n) {
 
 void sm_look_up(uint64_t host, const uint8_t *word, size_t n, float x, float y) {
     @autoreleasepool {
-        NSView *v = window_of(host).contentView.subviews.firstObject;
+        NSView *v = blood_ui_editor_view(host);
         NSAttributedString *s = [[NSAttributedString alloc] initWithString:text_of(word, n) attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:17]}];
         [v showDefinitionForAttributedString:s atPoint:NSMakePoint(x, v.flipped ? y : v.bounds.size.height - y)];
     }
@@ -548,6 +549,7 @@ void sm_test_copy(const uint8_t *s, size_t n) {
 }
 
 #include "find.inc"
+#include "test_tabs.inc"
 #include "picker.inc"
 #include "settings.inc"
 
@@ -558,8 +560,9 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             fprintf(stderr, "Drive stopped: board %d, active %d, key %d, front %d, policy %ld\n", testBoard != nil, NSApp.active, w.isKeyWindow, NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == getpid(), (long)NSApp.activationPolicy);
             return 0;
         }
-        NSView *v = w.contentView.subviews.firstObject;
+        NSView *v = blood_ui_editor_view(host);
         NSString *step = text_of(a, n), *value = text_of(b, m);
+        if ([step isEqual:@"tabs"]) return tabStep(w,value);
         if ([step isEqual:@"shown"]) {
             SmTabs *bar = tabsFor(w);
             SmTab *tab = bar.accessibilityValue;
@@ -617,7 +620,7 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         } else if ([step isEqual:@"editor-value"]) {
             return [[v accessibilityValue] isEqual:value];
         } else if ([step isEqual:@"cmd"]) {
-            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | ([value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : ([value isEqual:@"P"] || [value isEqual:@"J"]) ? NSEventModifierFlagShift : 0)
+            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | ([value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : ([value isEqual:@"P"] || [value isEqual:@"J"] || [value isEqual:@"T"] || [value isEqual:@"{"] || [value isEqual:@"}"]) ? NSEventModifierFlagShift : 0)
                 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
                 characters:value charactersIgnoringModifiers:value isARepeat:NO keyCode:0];
             if (!w) return [NSApp.mainMenu performKeyEquivalent:e];

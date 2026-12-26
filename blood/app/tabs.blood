@@ -147,7 +147,7 @@ fn Desk.move_tab(mut d: Desk, k: u64, destination: u64, near: u64) needs { ui.Wi
         d.panes[k].sh = d.panes[j].sh.clone()
         d.panes[k].host = d.panes[j].host
         d.select_tab(k)
-        if destination==0 { let _ = try d.panes.pop() }
+        if destination==0 { d.panes.truncate(j) }
     }
     let index = target ?? (d.panes.len()-1)
     let i = k

@@ -23,7 +23,7 @@ if scroll:
 with log.open("w") as stream:
     print("spawn",lib.mach_absolute_time()*scale[0]//scale[1],file=stream,flush=True)
     with subprocess.Popen([exe,"--window-drive",exe.parent/"steps"],stderr=subprocess.PIPE,text=True) as result:
-        timeout=threading.Timer(12,result.kill)
+        timeout=threading.Timer(35 if (exe.parent/"steps").read_text().count("\n")>=99 else 12,result.kill)
         timeout.start()
         for line in result.stderr:
             stream.write(line)
