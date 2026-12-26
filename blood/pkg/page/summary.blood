@@ -8,6 +8,7 @@ pub struct Summary {
     pub checked: u64 = 0
     pub done: bool = false
     priv at: u64 = 0
+    priv html: Option<u64> = .None
     priv code: bool = false
     priv word: bool = false
     priv quoted: bool = false
@@ -25,6 +26,20 @@ pub fn Summary.step(mut s: Summary, tree: markdown.Tree, now: text.Content) {
     tree.tokens(start, end) { t =>
         if t.from < start || (t.from == end && end < tree.len) { return }
         let k = t.kind
+        if k==markdown.HTML { s.html = .Some(t.from) }
+        if k==markdown.HTML_END && s.html is .Some(at) {
+            s.html = .None
+            // Count the same inert text the reader displays. Keep a single
+            // unbroken HTML block from taking over the idle pass.
+            if t.from>at && t.from-at<=524288 {
+                let shown = read_html(tree,now.bytes(at,t.from),Facts.new(),at,t.from)
+                for piece in shown.pieces {
+                    s.word = false
+                    s.count(shown.text.view_of()[piece.from.to_u64()..piece.to.to_u64()])
+                }
+                s.word = false
+            }
+        }
         if k == markdown.CODE { s.code = true }
         if k == markdown.CODE_END { s.code = false }
         if s.code { return }
