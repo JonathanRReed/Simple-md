@@ -34,6 +34,7 @@ tabs ax 1
 menu 51
 editor-value two
 commit Bee
+tabs edited 1
 cmd 1
 shown {a}
 editor-value 日本one
@@ -82,7 +83,7 @@ tabs middle
 tabs count 2
 tabs plus
 tabs count 3
-tabs edited 1
+tabs edited 0
 tabs hover
 tabs count 2
 cmd t

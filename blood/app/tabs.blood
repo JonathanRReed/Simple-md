@@ -87,7 +87,7 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
         Mac.tabs(host,count,d.panes[k].id,d.panes[k].theme.back,d.panes[k].theme.ink)
         for other in d.panes {
             if other.host != host { continue }
-            let flags = if other.editor.active && !other.editor.clean { 1u32 } else { 0u32 }
+            let flags = if other.editor.edited { 1u32 } else { 0u32 }
             Mac.tab(host,other.id,other.path,flags | if other.pinned { 2 } else { 0 })
         }
         let top = Mac.top(host)

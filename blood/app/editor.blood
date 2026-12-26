@@ -4,6 +4,7 @@ struct Editor {
     jump: Option<(u64,u64)> = .None
     active: bool = false
     clean: bool = false
+    edited: bool = false
     spelling: bool = true
     errors: Vec<text.Span> = []
     spell_at: u64 = 0
@@ -199,9 +200,10 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
         if !p.editor.active { continue }
         let i = paper_of(papers, p.id) ?? { continue }
         let .Ok(s) = try papers[i].writing.pop_linear() else { continue }
-        let before = p.editor.clean
+        let before = p.editor.edited
         wait = std.num.min(wait, p.edit_turn(mut s, papers[i].io, mut d.office, now))
-        if before != p.editor.clean { p.tab_changed = true }
+        p.editor.edited = !s.saved() || p.editor.marked.at!=ui.MAC_NONE || !p.editor.recovery.is_empty() || s.incoming is .Some(_)
+        if before != p.editor.edited { p.tab_changed = true }
         if s.duplicate != "" { copies.push((p.host, std.mem.take(mut s.duplicate))) }
         papers[i].writing.push_linear(move s)
         if !p.closing && !papers[i].io.stopped() {
