@@ -457,3 +457,6 @@ One run of `python3 -B app/proof/editor_measure.py kills 1000` with
 seed offsets 83323 and 84911 verified all 17,772 acknowledgements
 across 1,000 interruptions. Load was 14.53, 20.35, 16.64. I changed
 only the seeds in disposable copies of the two proof drivers.
+
+One run of `tools/proofs "$bin" start` passed at load 8.74, 11.86,
+15.86 after 1,600 seconds in the queue.
