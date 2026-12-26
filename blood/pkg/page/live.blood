@@ -180,6 +180,12 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
 pub fn Page.focus(p: Page, tree: markdown.Tree, c: text.Content, at: u64) -> Live needs { Shaper } {
     if p.index.count == 0 { return Live { at, found: true, x: p.left, caret: p.left, y: p.theme.top, height: p.theme.line } }
     let entry = p.index.holding(at)
+    // Indentation and blank lines can precede the first visible leaf.
+    if p.gone(entry) {
+        entry = p.shown_from(entry.i,false) ?? {
+            return Live { at, found: true, x: p.left, caret: p.left, y: p.theme.top, height: p.theme.line }
+        }
+    }
     let y = -p.into
     for k in p.slot(p.first)..p.blocks.len() {
         let b: view Block = p.blocks[k]

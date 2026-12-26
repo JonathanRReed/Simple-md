@@ -86,3 +86,21 @@ test "Source edits update the reader index without shaping a hidden reader" {
         for i in 0..p.blocks.len() { assert portrait(p.blocks[i]) == portrait(fresh.blocks[i]) }
     }
 }
+
+test "Live Preview keeps a caret in indentation before a heading" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "  # Title"
+        let doc = text.Document.open(std.bytes.of_str(raw), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let live = p.focus(tree,doc.text(),1)
+        defer live.close()
+        assert live.found && live.caret > 0.0
+    }
+}
