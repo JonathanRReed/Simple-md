@@ -234,7 +234,9 @@ fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { pag
         0.0
     } else { p.stage.say(query, 26.0, y + 19.0, 13.0, 400, ink, inner, true) }
     if p.find.focus { p.stage.quad(plain(box(26.0 + std.num.min(n, w - 22.0), y + 6.0, 1.5, 16.0), all, page.solid(p.theme.link, 255), 0, 0.0), true) }
+    if p.split.focused { p.swap_reader() }
     let count = if p.find.problem != "" { p.find.problem.clone() } else if p.ready { if query == "" { "" } else if p.page.matches.is_empty() { if p.find.search.done { "No matches" } else { "…" } } else { "${p.page.match_now + 1} of ${p.page.matches.len()}${if p.find.search.done { "" } else { "+" }}" } } else { "" }
+    if p.split.focused { p.swap_reader() }
     let _ = p.stage.say(count, 16.0 + w + 12.0, y + 19.0, 12.0, 400, muted, all, true)
     let x = p.w - 142.0
     let _ = p.stage.say(".*",x+6.0,y+18.0,15.0,600,if p.find.pattern { page.solid(p.theme.link,255) } else { muted },all,true)

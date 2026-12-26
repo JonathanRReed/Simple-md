@@ -412,7 +412,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             p.dirty = true
         }
         let at = paper_of(papers, p.id)
-        let busy = if at is .Some(i) { p.work(papers[i], now) } else { false }
+        let busy = if at is .Some(i) { p.work(papers[i], papers, now) } else { false }
         let visible = d.office.headless || Mac.visible(p.host) != 0
         let returning = visible && p.suspended
         p.suspended = !visible
@@ -480,6 +480,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
             out.sortable = !table.labels.is_empty()
         }
         out.picked = d.panes[k].page.chosen() is .Some(_) || d.panes[k].find.focus
+        if d.panes[k].split.focused { out.picked = d.panes[k].split.right[0].chosen() is .Some(_) || d.panes[k].find.focus }
         out.found = d.panes[k].find.query != ""
     }
     out

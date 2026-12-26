@@ -7,6 +7,8 @@ struct Split {
     revision: u64 = 0
     right: Vec<page.Page> = []
     focused: bool = false
+    routing: bool = false
+    link: Option<(str,str)> = .None
 }
 
 fn Split.clear(mut s: Split) needs { page.Shaper } {
@@ -18,6 +20,7 @@ fn Split.clear(mut s: Split) needs { page.Shaper } {
 
 fn Desk.split_reader(mut d: Desk, k: u64, papers: Vec<Paper>) needs { ui.WindowHost, page.Shaper } {
     if d.panes[k].split.id != 0 {
+        d.panes[k].focus_reader(false)
         d.panes[k].split.clear()
         return d.panes[k].fit(papers)
     }
@@ -42,6 +45,7 @@ fn Desk.sync_splits(mut d: Desk, papers: Vec<Paper>) needs { page.Shaper } {
         let i = paper_of(papers,id) ?? papers.len()
         if other == d.panes.len() || i == papers.len() || !d.panes[other].ready || d.panes[other].part ||
             d.panes[k].editor.client != 0 || !d.panes[k].ready || d.panes[k].outline.open {
+            d.panes[k].focus_reader(false)
             d.panes[k].split.clear()
             d.panes[k].fit(papers)
             continue
@@ -65,6 +69,12 @@ fn Pane.second_page(mut p: Pane, other: Paper, path: str, revision: u64, at: (u6
     p.split.right.clear()
     p.split.right.push(move r)
     p.split.revision = revision
+    if p.split.focused {
+        p.drag = .Nothing
+        p.swap_reader()
+        p.look_for()
+        p.swap_reader()
+    }
     p.dirty = true
 }
 
@@ -73,47 +83,60 @@ fn Pane.right_frame(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
     let i = paper_of(papers,p.split.id) ?? { return }
     let w = p.w-p.column()
     let h = p.room()
+    let pull = p.split.focused && p.pulls()
+    let y = p.mouse.1-p.down()
+    let x = p.mouse.0-p.column()
     for r in mut p.split.right {
         if r.width != w || r.height != h || r.theme.size != p.theme.size || r.theme.zoom != p.theme.zoom ||
             r.theme.dark != p.theme.dark || r.theme.family != p.theme.family || r.theme.github != p.theme.github {
             r.change(papers[i].syntax(),papers[i].content(),p.theme.clone(),w,h)
         }
+        if pull { r.scroll_by(if y<0.0 { y*0.25 } else { (y-h)*0.25 }) }
         while !r.settle(papers[i].syntax(),papers[i].content()) {}
+        if pull && p.drag is .Text { first,grain,.. } {
+            r.pick_to(first,x,std.num.clamp(y,1.0,h-1.0),grain)
+        }
     }
 }
 
-fn Pane.split_event(mut p: Pane, ev: ui.engine.HostEvent) -> bool {
+// The two readers share input and Find. Only the page changes during
+// dispatch. The window, editor, file identity and save permissions stay put.
+fn Pane.swap_reader(mut p: Pane) {
+    let other = p.split.right.pop() ?? { return }
+    p.split.right.push(std.mem.replace(mut p.page,move other))
+    p.split.routing = !p.split.routing
+}
+
+fn Pane.reader_id(p: Pane) -> u64 { if p.split.routing { p.split.id } else { p.id } }
+
+fn Pane.focus_reader(mut p: Pane,right: bool) {
+    if p.split.focused==right || p.split.right.is_empty() { return }
+    if p.split.focused { p.swap_reader() }
+    p.close_find()
+    p.page.held_knob = .None
+    if p.split.focused { p.swap_reader() }
+    p.split.focused = right
+    p.drag = .Nothing
+    p.glide = .None
+    p.dirty = true
+}
+
+fn Pane.right_command(p: Pane,tag: i32) -> bool {
+    p.split.focused && (tag==COPY || tag==COPY_SOURCE || tag==COPY_LINK || tag==ALL ||
+        tag==FIND || tag==FIND_SELECTED || tag==REGEX || tag==NEXT || tag==PREVIOUS ||
+        tag==PASTE || tag==TOP || tag==BOTTOM || tag==SECTION)
+}
+
+fn Pane.right_event(mut p: Pane,ev: ui.engine.HostEvent,x: f32,y: f32) -> bool {
     if p.split.right.is_empty() { return false }
-    let x = ev.a.to_f32()/16.0
-    let y = ev.b.to_f32()/16.0
-    if ev.kind == 3 || ev.kind == 4 {
-        if ev.kind == 4 {
-            p.split.focused = x >= p.column()
-            p.find.focus = false
-            p.dirty = true
-        }
-        if x >= p.column() { p.mouse = (x,y); return true }
+    if ev.kind==6 { return p.mouse.0>=p.column() }
+    // Keep the same reader throughout a drag, even across the divider.
+    if ev.kind>=3 && ev.kind<=5 && p.drag is .Nothing && y>=p.down() && y<p.down()+p.room() {
+        let right = x>=p.column()
+        if ev.kind==4 { p.focus_reader(right) }
+        return right
     }
-    if ev.kind == 6 && p.mouse.0 >= p.column() {
-        p.split.right[0].scroll_by(-y)
-        p.dirty = true
-        return true
-    }
-    if ev.kind == 7 && p.split.focused && ev.mods & 1 == 0 {
-        let room = p.room()-48.0
-        match ev.a {
-            32 | 0xF72D => p.split.right[0].scroll_by(room)
-            0xF72C => p.split.right[0].scroll_by(-room)
-            0xF700 => p.split.right[0].scroll_by(-60.0)
-            0xF701 => p.split.right[0].scroll_by(60.0)
-            0xF729 => p.split.right[0].scroll_to(0.0)
-            0xF72B => { let end = p.split.right[0].most(); p.split.right[0].scroll_to(end) }
-            _ => return false
-        }
-        p.dirty = true
-        return true
-    }
-    false
+    p.split.focused
 }
 
 fn Stage.right_page(mut s: Stage, r: page.Page, mut photos: Photos, scale: f32, down: f32, split: f32, all: page.Rect, focused: bool) needs { page.Shaper } {

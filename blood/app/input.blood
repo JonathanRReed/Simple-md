@@ -36,8 +36,27 @@ pub fn Pane.fit(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
     p.dirty = true
 }
 
+fn Pane.search_step(mut p: Pane,paper: Paper) needs { page.Shaper, Mac } {
+    if p.find.pattern { p.pattern_search(paper) }
+    else {
+        let budget = p.find.search.budget(200_000)
+        p.page.search_on(paper.syntax(), paper.content(), mut p.find.search, budget)
+    }
+    if p.find.resume != 0 && p.find.search.done {
+        let n = p.page.matches.len()
+        let i = p.find.closed_at
+        if n > 0 { p.page.show_match(paper.syntax(),paper.content(),if p.find.resume > 0 { (i+1)%n } else { (i+n-1)%n }) }
+        p.find.resume = 0
+    }
+    if p.find.fresh && !p.page.matches.is_empty() && (p.find.search.done || p.page.matches[p.page.matches.len() - 1].from >= p.page.reading().0) {
+        p.find.fresh = false
+        p.page.show_match(paper.syntax(), paper.content(), p.page.match_near())
+    }
+    p.dirty = true
+}
+
 /// Things to do between two frames. True while there is more.
-pub fn Pane.work(mut p: Pane, paper: Paper, now: u64) -> bool needs { page.Shaper, Mac } {
+pub fn Pane.work(mut p: Pane, paper: Paper, papers: Vec<Paper>, now: u64) -> bool needs { page.Shaper, Mac } {
     let more = false
     if p.copied_until != 0 && now >= p.copied_until {
         p.copied_until = 0
@@ -47,22 +66,13 @@ pub fn Pane.work(mut p: Pane, paper: Paper, now: u64) -> bool needs { page.Shape
     let down = p.mouse.1
     if p.ready {
         if p.find.open && !p.find.search.done && !p.part {
-            if p.find.pattern { p.pattern_search(paper) }
-            else {
-                let budget = p.find.search.budget(200_000)
-                p.page.search_on(paper.syntax(), paper.content(), mut p.find.search, budget)
-            }
-            if p.find.resume != 0 && p.find.search.done {
-                let n = p.page.matches.len()
-                let i = p.find.closed_at
-                if n > 0 { p.page.show_match(paper.syntax(),paper.content(),if p.find.resume > 0 { (i+1)%n } else { (i+n-1)%n }) }
-                p.find.resume = 0
-            }
-            if p.find.fresh && !p.page.matches.is_empty() && (p.find.search.done || p.page.matches[p.page.matches.len() - 1].from >= p.page.reading().0) {
-                p.find.fresh = false
-                p.page.show_match(paper.syntax(), paper.content(), p.page.match_near())
-            }
-            p.dirty = true
+            if p.split.focused {
+                if paper_of(papers,p.split.id) is .Some(i) {
+                    p.swap_reader()
+                    p.search_step(papers[i])
+                    p.swap_reader()
+                }
+            } else { p.search_step(paper) }
             more = true
         }
         if p.anchor != "" && !p.part {
@@ -102,7 +112,7 @@ pub fn Pane.frame(mut p: Pane, papers: Vec<Paper>, at: Option<u64>, now: u64) ->
     p.right_frame(papers)
     let text = papers[i].content()
     let down = p.down()
-    let pulls = p.pulls()
+    let pulls = !p.split.focused && p.pulls()
     if p.ready {
         if p.glide is .Some(g) {
             let t = std.num.clamp(now.saturating_sub(g.from).to_f32() / 180_000_000.0, 0.0, 1.0)
@@ -132,6 +142,7 @@ pub fn Pane.pulls(p: Pane) -> bool {
 }
 
 fn Pane.glide_by(mut p: Pane, by: f32) needs { ui.WindowHost } {
+    if p.split.routing { p.page.scroll_by(by); p.dirty = true; return }
     let rest: f32 = if p.glide is .Some(g) { g.whole - g.done } else { 0.0 }
     p.glide = .Some(Glide { from: ui.WindowHost.now_ns(), whole: rest + by, done: 0.0 })
     p.dirty = true
@@ -149,7 +160,6 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         return
     }
     let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
-    if d.panes[k].split_event(ev) { return }
     if ev.kind == 4 && !d.panes[k].zen && d.panes[k].ready && d.panes[k].editor.client == 0 && y >= d.panes[k].h-FOOTER {
         if d.panes[k].outline_button(x,y) && (ev.mods >> 16) & 3 == 0 {
             return d.panes[k].toggle_outline(papers)
@@ -159,6 +169,32 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         if d.panes[k].has_task_button(x,y) { d.pick(k,TASKS,papers) }
         return
     }
+    if ev.kind>=3 && ev.kind<=8 {
+        let right = d.panes[k].right_event(ev,x,y)
+        let edge = d.panes[k].column()
+        let pointer = ev.kind>=3 && ev.kind<=5
+        let local = if right && pointer && (y>=d.panes[k].down() || !(d.panes[k].drag is .Nothing)) { x-edge } else { x }
+        if right {
+            d.panes[k].swap_reader()
+            d.panes[k].mouse.0-=edge
+        }
+        d.panes[k].reader_event(mut d.office,papers,ev,local,y,jobs)
+        if !right { return }
+        d.panes[k].swap_reader()
+        d.panes[k].mouse.0+=edge
+        let h = d.panes[k].room()
+        d.panes[k].page.height = h
+        // Local links from the borrowed page get a separate read-only tab.
+        if std.mem.take(mut d.panes[k].split.link) is .Some((path,anchor)) {
+            let id = d.open_window(host)
+            if id==0 { return }
+            let other = d.pane_of(id,0) ?? { return }
+            d.panes[other].editor.authorized = false
+            d.panes[other].read(d.office.settings,path,jobs)
+            d.panes[other].anchor = anchor
+        }
+        return
+    }
     match ev.kind {
         2 => {
             d.panes[k].w = x
@@ -166,16 +202,6 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             d.panes[k].top = Mac.top(host)
             d.panes[k].fit(papers)
         }
-        3 => d.panes[k].moved(x, y)
-        4 => {
-            let button = (ev.mods >> 16) & 3
-            d.panes[k].moved(x, y)
-            if button == 1 || ev.mods & 8 != 0 { d.panes[k].ask_menu(mut d.office, x, y) } else if button == 0 { d.panes[k].pressed(mut d.office, papers, x, y, ev.mods & 2 != 0, std.num.max(ev.mods >> 18, 1), jobs) }
-        }
-        5 => if (ev.mods >> 16) & 3 == 0 { d.panes[k].released(mut d.office, papers, x, y, jobs) }
-        6 => d.panes[k].wheel(x, y)
-        7 => d.panes[k].key(papers, ev.a, ev.mods)
-        8 => if ev.mods & 1 == 0 && ev.b >= 32 && ev.b != 127 && !(ev.b >= 0xF700 && ev.b < 0xF800) { d.panes[k].typed(ev.b.to_u32()) }
         10 => {
             if ev.mods & 1 != 0 {
                 d.office.quitting = true
@@ -195,9 +221,26 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     }
 }
 
+fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.HostEvent,x: f32,y: f32,jobs: std.sync.Channel<Job>)
+    needs { ui.WindowHost, Mac, page.Shaper } {
+    match ev.kind {
+        3 => p.moved(x, y)
+        4 => {
+            let button = (ev.mods >> 16) & 3
+            p.moved(x, y)
+            if button == 1 || ev.mods & 8 != 0 { p.ask_menu(mut o, x, y) } else if button == 0 { p.pressed(mut o, papers, x, y, ev.mods & 2 != 0, std.num.max(ev.mods >> 18, 1), jobs) }
+        }
+        5 => if (ev.mods >> 16) & 3 == 0 { p.released(mut o, papers, x, y, jobs) }
+        6 => p.wheel(x, y)
+        7 => p.key(papers, ev.a, ev.mods)
+        8 => if ev.mods & 1 == 0 && ev.b >= 32 && ev.b != 127 && !(ev.b >= 0xF700 && ev.b < 0xF800) { p.typed(ev.b.to_u32()) }
+        _ => ()
+    }
+}
+
 fn Pane.wheel(mut p: Pane, x: f32, y: f32) {
     p.glide = .None
-    p.following = false
+    if !p.split.routing { p.following = false }
     // What was under the mouse has moved away.
     p.hover = ""
     if !p.ready { return }
@@ -297,7 +340,7 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
 }
 
 fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, shift: bool, clicks: u32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
-    if clicks == 2 && p.ready && !p.part && o.logs != "" && y >= p.down() {
+    if !p.split.routing && clicks == 2 && p.ready && !p.part && o.logs != "" && y >= p.down() {
         if p.page.edit_start(x,y - p.down()) is .Some(at) {
             p.editor.at = .Some(at)
             let tag = if p.editor.live { LIVE } else { SOURCE }
@@ -361,7 +404,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
 }
 
 fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed) needs { Mac, ui.WindowHost, page.Shaper } {
-    let i = paper_of(papers, p.id) ?? { return }
+    let i = paper_of(papers, p.reader_id()) ?? { return }
     let now = papers[i].content()
     let copy = ""
     if p.ready {
@@ -413,14 +456,13 @@ fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u
         if !o.headless && !o.testing { let _ = Mac.open_link(url) }
         return
     }
-    let i = paper_of(papers, p.id) ?? { return }
-    let here = p.stop()
+    let i = paper_of(papers, p.reader_id()) ?? { return }
+    let here: Option<Stop> = if p.split.routing { .None } else { p.stop() }
     let place: Option<u64> = .None
     if note > 0 { if p.ready { place = p.page.note_at(note) } } else if url.starts_with("#") { place = anchor_in(papers[i], unescaped(url[1..url.len()].clone())) }
     if note > 0 || url.starts_with("#") {
         let at = place ?? { return p.tell("There is no $url in this document") }
-        if here is .Some(s) { p.back.push(s) }
-        p.ahead.clear()
+        if here is .Some(s) { p.back.push(s); p.ahead.clear() }
         if p.ready { p.page.go(papers[i].syntax(), papers[i].content(), at, 12.0) }
         p.dirty = true
         return
@@ -432,9 +474,14 @@ fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u
     if colon < d_.len() && colon < slash { return p.tell("This kind of link isn't opened: $url") }
     let hash = std.bytes.find_byte(d_, 0, d_.len(), '#')
     let file = unescaped(url[0..hash].clone())
-    let path = joined(folder_of(p.path), file)
+    let path = joined(if p.split.routing { p.page.room.folder.clone() } else { folder_of(p.path) }, file)
     let ends = file.lower()
     if !(ends.ends_with(".md") || ends.ends_with(".markdown") || ends.ends_with(".mdown") || ends.ends_with(".mdx") || ends.ends_with(".txt")) { return p.tell("Only Markdown files open here: $file") }
+    if p.split.routing {
+        let anchor = if hash+1<url.len() { unescaped(url[hash+1..url.len()].clone()) } else { "" }
+        p.split.link = .Some((path,anchor))
+        return
+    }
     if here is .Some(s) { p.back.push(s) }
     p.ahead.clear()
     p.go_to(mut o, papers, path, .None, jobs)
@@ -496,7 +543,7 @@ fn Pane.ask_menu(mut p: Pane, mut o: Office, x: f32, y: f32) needs { ui.WindowHo
     Mac.item(COPY_SOURCE, "Copy as Markdown", "", 0)
     if link != "" { Mac.item(COPY_LINK, "Copy Link", "", 0) }
     o.asked = (p.id, link, "", x, y)
-    Mac.popup_show(p.host, x, y)
+    Mac.popup_show(p.host, if p.split.routing { x+p.column() } else { x }, y)
 }
 
 fn Pane.close_find(mut p: Pane) {
@@ -514,7 +561,7 @@ fn Pane.close_find(mut p: Pane) {
 
 fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.WindowHost, Mac, page.Shaper } {
     if mods & 1 != 0 { return }
-    if key == 63232 || key == 63276 || key == 63273 { p.following = false }
+    if !p.split.routing && (key == 63232 || key == 63276 || key == 63273) { p.following = false }
     if p.outline.focus {
         if key == 27 { return p.toggle_outline(papers) }
         if key == 13 { return p.outline_click(papers, 43.0) }
@@ -543,7 +590,7 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
         }
         return
     }
-    if key == 13 && !p.stage.seen.shots.is_empty() { return p.view_picture() }
+    if !p.split.routing && key == 13 && !p.stage.seen.shots.is_empty() { return p.view_picture() }
     let screen = p.room() - 48.0
     match key {
         32 => p.glide_by(if mods & 2 != 0 { -screen } else { screen })
@@ -558,7 +605,7 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
 }
 
 fn Pane.jump(mut p: Pane, end: bool) {
-    if !end { p.following = false }
+    if !p.split.routing && !end { p.following = false }
     p.glide = .None
     if p.ready { p.page.scroll_to(if end { p.page.most() } else { 0.0 }) }
     p.dirty = true
@@ -566,7 +613,7 @@ fn Pane.jump(mut p: Pane, end: bool) {
 
 /// To the next or the previous match.
 fn Pane.step(mut p: Pane, papers: Vec<Paper>, next: bool) needs { page.Shaper } {
-    let i = paper_of(papers, p.id) ?? { return }
+    let i = paper_of(papers, p.reader_id()) ?? { return }
     if p.ready {
         let n = p.page.matches.len()
         if n == 0 { return }
@@ -586,9 +633,8 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         if d.panes[k].picker.kind != 0 { d.panes[k].dismiss_picker() }
         if tag == SPLIT_READ { return d.split_reader(k,papers) }
         if tag == FOCUS_OTHER && d.panes[k].split.id != 0 {
-            d.panes[k].split.focused = !d.panes[k].split.focused
-            d.panes[k].find.focus = false
-            d.panes[k].dirty = true
+            let right = !d.panes[k].split.focused
+            d.panes[k].focus_reader(right)
             return
         }
         if tag == ZEN {
@@ -653,7 +699,16 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         }
         _ => ()
     }
-    if d.pane_of(0, host) is .Some(k) { d.panes[k].command(mut d.office, papers, tag, jobs) }
+    if d.pane_of(0, host) is .Some(k) {
+        let right = d.panes[k].right_command(tag)
+        if right { d.panes[k].swap_reader() }
+        d.panes[k].command(mut d.office, papers, tag, jobs)
+        if right {
+            d.panes[k].swap_reader()
+            let h = d.panes[k].room()
+            d.panes[k].page.height = h
+        }
+    }
 }
 
 fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
@@ -748,7 +803,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         }
         return p.step(papers,tag == NEXT)
     }
-    let i = paper_of(papers, p.id) ?? { return }
+    let i = paper_of(papers, p.reader_id()) ?? { return }
     let now = papers[i].content()
     if !p.ready { return }
     p.dirty = true
@@ -774,7 +829,6 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         }
         OUTLINE => p.toggle_outline(papers)
         FIND | FIND_SELECTED => {
-            p.split.focused = false
             p.outline.focus = false
             if p.page.chosen() is .Some(r) { if r.1 - r.0 < 200 && (tag == FIND_SELECTED || p.find.query == "") { p.find.query = first_line(p.page.plain(papers[i].syntax(), now, r.0, r.1)) } }
             if !p.find.open {

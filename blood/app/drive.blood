@@ -87,6 +87,22 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             at.y = m.to_f32()
             d.event(mut papers, host, event(3, 0, at.x, at.y), jobs)
         }
+        "at-right" | "drag-right" => {
+            if d.panes[k].split.right.is_empty() { return false }
+            d.panes[k].swap_reader()
+            let hit = d.panes[k].place_of(papers,rest)
+            d.panes[k].swap_reader()
+            let pos = hit ?? { return false }
+            if what=="drag-right" { d.event(mut papers,host,event(4,1 << 18,at.x,at.y),jobs) }
+            at.x = pos.0+d.panes[k].column()
+            at.y = pos.1
+            d.event(mut papers,host,event(3,0,at.x,at.y),jobs)
+            if what=="drag-right" { d.event(mut papers,host,event(5,0,at.x,at.y),jobs) }
+        }
+        "right-match" => {
+            let p: view Pane = d.panes[k]
+            return p.split.focused && p.page.matches.is_empty() && p.split.right[0].matches.len()==n.to_u64() && p.split.right[0].match_now==m.to_u64()
+        }
         "at" | "drag" => {
             let to = d.panes[k].place_of(papers, rest) ?? { return false }
             if what == "drag" { d.event(mut papers, host, event(4, 1 << 18, at.x, at.y), jobs) }
@@ -195,7 +211,7 @@ fn event(kind: u32, mods: u32, x: f32, y: f32) -> ui.engine.HostEvent {
 
 /// Where a word stands on the screen, by asking the page like the mouse does.
 fn Pane.place_of(mut p: Pane, papers: Vec<Paper>, word: str) -> Option<(f32, f32)> needs { page.Shaper } {
-    let i = paper_of(papers, p.id) ?? { return .None }
+    let i = paper_of(papers, p.reader_id()) ?? { return .None }
     let now = papers[i].content()
     let y: f32 = 3.0
     while y < p.room() {

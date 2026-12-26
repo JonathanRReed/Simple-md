@@ -1,0 +1,53 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/other"
+export SIMPLEMD_BLOOD_HOME="$tmp/home" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
+right="$tmp/other/right.md"
+printf '# Search\n\nOne **raven** two raven.\n\n[local](next.md) [jump](#bottom) [web](https://example.com/)\n\n' > "$right"
+for i in $(seq 1 60); do echo "Row $i"; echo; done >> "$right"
+printf '# Bottom\n\nReached\n' >> "$right"
+printf 'Left only\n' > "$tmp/left.md"
+printf 'Untouched\n' > "$tmp/other/next.md"
+cp "$right" "$tmp/before"
+cat > "$tmp/steps" <<STEPS
+open $right
+open $tmp/left.md
+menu 92
+at-right raven
+click 2
+cmd c
+board raven
+cmd f
+right-match 2 0
+cmd g
+right-match 2 1
+key 27 0
+at-right web
+click
+say
+at-right jump
+click
+split 0 1
+at-right Reached
+click 2
+cmd c
+board Reached
+menu 32
+at-right local
+click
+front-file next.md
+menu 51
+type refused
+state
+cmd q
+quit?
+STEPS
+"$1" --window-drive "$tmp/steps" >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit 1; }
+cat "$tmp/log"
+grep -Fq 'copied [open https://example.com/]' "$tmp/log"
+grep -Fq 'Open this file directly' "$tmp/log"
+cmp "$right" "$tmp/before"
+printf 'Untouched\n' | cmp - "$tmp/other/next.md"
+printf 'Left only\n' | cmp - "$tmp/left.md"
