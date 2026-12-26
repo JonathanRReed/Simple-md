@@ -7,7 +7,7 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
   platform link commands. Keep linux/wayland_stubs.c for the Mac link and
   ios/surface.blood for the shared routing tests. Resolve abi and the
   test dependency verify with Blood 0.0.23. Run `./bloodw pkg lock` in
-  blood before the first check. Run `spikes/host/test.sh` through mac-slot
+  blood before the first check. Run batches 0 to 5 of `spikes/host/test.sh N` through mac-slot
   for the UI tests and a headless menus build with workspace dependencies.
 * app/runner.blood. Live Mac windows share NSApp and check all inboxes
   before a blocking poll. Let two quiet windows use the same idle wait as
@@ -18,3 +18,7 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
   that provides WindowHost, which Blood rejects once a workspace app
   depends on ui.app. It contains no tests. Check both packages with
   `./bloodw check pkg/ui/ spikes/host/app`.
+* Tests only. spikes/host/suite.sh stages upstream source fixtures in
+  a temporary copy for tests that compare backends. Batch 0 builds menus
+  against local dependencies and compares its image at 2x. The other
+  batches split native compiler work to limit memory.

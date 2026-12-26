@@ -140,4 +140,3 @@ Stack                             11.7M     496K     496K       0K       0K     
 Stack Guard                       56.1M       0K       0K       0K       0K       0K       0K        8
 owned unmapped                    4096K    4096K    4096K       0K       0K       0K       0K       32
 owned unmapped (graphics)        199.3M   198.3M    6480K       0K       0K       0K       0K       60
-
