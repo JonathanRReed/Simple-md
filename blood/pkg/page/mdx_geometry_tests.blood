@@ -138,3 +138,49 @@ test "MDX HTML details disclose their children and void tags leave the parent ba
         assert p.source(tree,doc.text(),0,tree.len)==source
     }
 }
+
+test "MDX step line and indent survive code and table before a grid with local pictures" {
+    let source="<Steps>\n<Step title='Read'>\n\n```sh\nrun\n```\n\n| Name | MB |\n| --- | --- |\n| library | 4 |\n\n</Step>\n</Steps>\n\n<Columns cols={2}>\n<Card title='Left'>\n\n![hill](1200x500.png)\n\n</Card>\n<Card title='Right'>\n\n<img src='900x300.png' alt='sea' />\n\n</Card>\n</Columns>"
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.for_path("step.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.room.width=660.0
+        p.height=2200.0
+        while !p.settle(tree,doc.text()) {}
+        let rail: f32=0.0
+        let left: f32=0.0
+        let blocks: u64=0
+        let pictures=false
+        for b in p.blocks {
+            let l: view Laid=b.laid
+            if l.height==0.0 { continue }
+            if l.shown.cards {
+                assert l.pics.len()==2 && l.pics[0].x+l.pics[0].w<330.0
+                assert l.pics[1].x>330.0 && l.pics[1].x+l.pics[1].w<660.0
+                for pic in l.pics { assert pic.y>0.0 && pic.y+pic.h<l.height }
+                pictures=true
+                continue
+            }
+            if l.shown.step==1 { left=l.rows[0].x }
+            for m in l.marks {
+                if m.w!=1.5 { continue }
+                if blocks==0 { rail=m.x }
+                assert m.x==rail && rail>0.0 && m.x<left
+                for row in l.rows { assert row.x>=left }
+                blocks+=1
+            }
+        }
+        assert blocks==3 && pictures
+        let spoken=""
+        for voice in p.voices() {
+            if voice.role==.Picture { spoken.push(voice.label) }
+        }
+        assert spoken=="hillsea"
+    }
+}
