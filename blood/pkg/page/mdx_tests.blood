@@ -128,7 +128,7 @@ test "MDX panels switch across a code block by click, arrow and search" {
     }
 }
 
-test "MDX long attributes keep UTF8, hover text and full Copy" {
+test "MDX long attributes keep UTF8 in disclosure and full source Copy" {
     let state = std.sync.Shared.new_mutex(EvenState.new())
     defer std.sync.Shared.release_mutex(move state)
     provide { std.sys.Host, Even(state) } {
@@ -140,8 +140,9 @@ test "MDX long attributes keep UTF8, hover text and full Copy" {
         defer tree.close()
         let p = new_page(tree,doc.text())
         p.go(tree,doc.text(),0,0.0)
-        assert p.blocks[0].laid.shown.hints[0].full==value
-        assert p.plain(tree,doc.text(),0,source.len()).contains(value)
+        assert p.blocks[0].laid.targets[0].detail==source
+        assert p.plain(tree,doc.text(),0,source.len()).trim()=="Chart"
+        assert p.source(tree,doc.text(),0,source.len())==source
         p.forget_all()
     }
 }
@@ -256,12 +257,18 @@ test "MDX controls show meaning and expose attributes without running expression
             let value = s.plain(0,s.here())
             text_out.push(value)
             if s.alert==4 {
-                alert = s.look_at(0).bits & BOLD!=0 && !b.laid.icons.is_empty() && value.contains("Careful") && value.contains("{1}")
+                alert = s.look_at(0).bits & BOLD!=0 && !b.laid.icons.is_empty() && value.contains("Careful") && !value.contains("{1}")
                 assert b.laid.targets[0].detail.contains("data={1}")
             }
             if s.cards {
                 cards = s.pieces.len()==3 && s.pieces[0].card==s.pieces[1].card && s.pieces[1].card!=s.pieces[2].card && value.contains("A") && value.contains("B") && value.contains("Two")
-                assert b.laid.targets[0].url=="/x"
+                let link=false
+                let grid=false
+                for target in b.laid.targets {
+                    if target.url=="/x" { link=true }
+                    if target.detail.contains("cols={2}") { grid=true }
+                }
+                assert link && grid
             }
             if value=="Use safe." { badge = s.look_at(4).bits & KBD!=0 }
         }

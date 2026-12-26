@@ -10,6 +10,7 @@ struct Component {
     group: u64 = 0
     panel: u32 = 0
     accent: u32
+    directive: bool = false
     framed: bool
     grid: bool
     card: bool
@@ -17,15 +18,15 @@ struct Component {
     steps: u32 = 0
 }
 
-@derive(Copy)
-struct Attribute { span: text.Span, prominent: bool }
 struct Caption {
     title: Option<text.Span> = .None
     icon: Option<text.Span> = .None
     href: str = ""
     extra: bool = false
-    chips: Vec<text.Span> = []
-    values: Vec<Attribute> = []
+    description: Option<text.Span> = .None
+    field: str = ""
+    items: Vec<str> = []
+    columns: u64 = 0
     image: str = ""
     alt: str = ""
     number: u64 = 0
@@ -33,9 +34,10 @@ struct Caption {
 }
 
 struct Panel { at: u64, label: str }
-struct TabRow { code: bool = false, panels: Vec<Panel> = [], selected: u64 = 0 }
+struct TabRow { items: Vec<str> = [], code: bool = false, panels: Vec<Panel> = [], selected: u64 = 0 }
 
 struct Components {
+    directives: Map<u64,u64> = Map.new()
     grids: Map<u64,Vec<CardPart>> = Map.new()
     headings: Map<u64,u64> = Map.new()
     cuts: Vec<u64> = []
@@ -52,7 +54,7 @@ struct Components {
 
 priv fn accent(name: str) -> u32 {
     match name {
-        "Callout" | "Admonition" | "Info" | "Note" => 1
+        "Callout" | "Aside" | "Admonition" | "Info" | "Note" => 1
         "Tip" => 2
         "Warning" => 4
         "Danger" | "Caution" => 5
@@ -76,24 +78,41 @@ priv fn literal(d: [u8],a: u64,end: u64) -> Option<text.Span> {
 
 priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
     let color = accent(r.name)
+    let key = ""
+    let field = r.name=="ParamField" || r.name=="ResponseField"
+    let name = ""
+    let kind = ""
+    let required = false
     for mark in r.syntax {
-        if mark.kind=="expression" { c.chips.push(text.Span { from:mark.start,to:mark.end }) }
-        if mark.kind=="expression" && mark.end-mark.start>42 {
-            c.values.push(Attribute { span:text.Span { from:mark.start,to:mark.end },prominent:false })
+        if mark.kind=="expression" {
+            c.extra=true
+            let value = std.text.from_utf8_lossy(d[mark.start+1..mark.end-1]).trim().clone()
+            if key=="items" && r.name=="Tabs" { c.items=tab_items(std.bytes.of_str(value)) }
+            if key=="cols" { c.columns=column_count(value) }
+            if key=="required" { required=value=="true" }
+            key=""
         }
         if mark.kind!="attribute" { continue }
+        key = std.text.from_utf8_lossy(d[mark.start..mark.end]).trim().clone()
+        if key=="required" { required=true }
         let span = literal(d,mark.end,r.end) ?? { c.extra = true; continue }
-        let key = std.text.from_utf8_lossy(d[mark.start..mark.end])
+        let value = std.text.from_utf8_lossy(d[span.from..span.to])
+        if field {
+            if key=="name" || key=="path" || key=="query" || key=="header" || key=="body" || key=="cookie" { name=value.clone() }
+            if key=="type" { kind=value.clone() }
+            if key=="required" { required=value=="true" }
+        }
+        if key=="cols" { c.columns=column_count(value) }
+        if key=="description" { c.description=.Some(span) }
+        if key=="name" && (r.name=="File" || r.name=="Folder" || r.name=="FileTree.Folder" || r.name=="FileTree.File") { c.title=.Some(span) }
         if key=="icon" { c.icon = .Some(span) }
         else if key=="href" && (r.name=="Card" || r.name=="LinkCard") { c.href = std.text.from_utf8_lossy(d[span.from..span.to]) }
         else if key=="title" || key=="label" || key=="caption" || (key=="value" && c.tab=="") { c.title = .Some(span) }
         else { c.extra = true }
-        let prominent = key=="title" || key=="type" || key=="label" || key=="href" || key=="icon" || key=="caption"
-        if prominent || span.to-span.from>42 { c.values.push(Attribute { span,prominent }) }
         if key=="title" || key=="label" || (key=="value" && c.tab=="") {
             c.tab = std.text.from_utf8_lossy(d[span.from..span.to])
         }
-        if key=="type" && (r.name=="Callout" || r.name=="Admonition") {
+        if key=="type" && (r.name=="Callout" || r.name=="Admonition" || r.name=="Aside") {
             color = match std.text.from_utf8_lossy(d[span.from..span.to]).lower() {
                 "tip" | "success" => 2
                 "important" => 3
@@ -107,7 +126,36 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
             if key=="alt" { c.alt = std.text.from_utf8_lossy(d[span.from..span.to]) }
         }
     }
+    if field {
+        c.field=if name=="" { "Field" } else { name }
+        if kind!="" { c.field.push("  $kind") }
+        if required { c.field.push("  required") }
+    }
     color
+}
+
+priv fn column_count(value: str) -> u64 {
+    match value { "1" => 1, "2" => 2, "3" => 3, "4" => 4, _ => 0 }
+}
+
+/// Accept a literal list of quoted labels, never an expression as a label.
+priv fn tab_items(d: [u8]) -> Vec<str> {
+    let labels: Vec<str> = []
+    if d.len()<2 || d[0]!='[' || d[d.len()-1]!=']' { return labels }
+    let i: u64=1
+    while i<d.len()-1 {
+        while i<d.len()-1 && d[i]<=32 { i+=1 }
+        if i==d.len()-1 { break }
+        if d[i]!=34 && d[i]!=39 { return [] }
+        let end=std.bytes.find_byte(d,i+1,d.len(),d[i])
+        if end>=d.len()-1 { return [] }
+        labels.push(std.text.from_utf8_lossy(d[i+1..end]))
+        i=end+1
+        while i<d.len()-1 && d[i]<=32 { i+=1 }
+        if i<d.len()-1 && d[i]!=',' { return [] }
+        i+=1
+    }
+    labels
 }
 
 /// Store parents by index. Finding an enclosing component needs one
@@ -131,6 +179,8 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
     let parent: u64 = 0
     for r in spans.ranges {
         let fence = r.kind=="fence"
+        let directive = r.kind=="aside"
+        if directive && r.syntax.len()!=3 { continue }
         if !fence && r.name=="" { continue }
         while parent>0 && out.frames[parent-1].end<=r.start { parent = out.frames[parent-1].parent }
         let owner = if parent>0 { out.frames[parent-1].group } else { 0u64 }
@@ -145,34 +195,43 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         for mark in r.syntax {
             if mark.kind=="tag-name" && mark.start>r.start+1 { end = mark.start-2 }
         }
-        let body = if fence { r.start } else { markdown.tag_end(source,r.start) }
+        if directive {
+            end=r.syntax[2].start
+            out.directives.insert(r.start,r.syntax[1].end)
+            out.directives.insert(end,r.end)
+        }
+        let body = if directive { r.syntax[1].end } else if fence { r.start } else { markdown.tag_end(source,r.start) }
         let fold = end<r.end && (r.name=="Accordion" || r.name=="Details" || r.name=="Expandable")
         let group: u64 = 0
         let panel: u64 = 0
         if r.name=="Tabs" || r.name=="CodeGroup" {
-            out.rows.push(TabRow { code:r.name=="CodeGroup" })
+            out.rows.push(TabRow { items:std.mem.take(mut label.items),code:r.name=="CodeGroup" })
             group = out.rows.len()
-        } else if owner>0 && out.frames[parent-1].panel==0 && (fence || r.name=="Tab" || r.name=="TabItem" || r.name=="TabPanel") {
+        } else if owner>0 && out.frames[parent-1].panel==0 && (fence || r.name=="Tab" || r.name=="Tabs.Tab" || r.name=="TabItem" || r.name=="TabPanel") {
             group = owner
             panel = out.rows[group-1].panels.len()+1
             if fence { label.tab = fence_title(source[r.start..r.end]) }
+            if label.tab=="" && panel<=out.rows[group-1].items.len() {
+                label.tab=out.rows[group-1].items[panel-1].clone()
+            }
             let title = if label.tab=="" { "Tab $panel" } else { label.tab.clone() }
             out.rows[group-1].panels.push(Panel { at:r.start,label:title })
         }
         let grid = r.name=="CardGrid" || r.name=="CardGroup" || r.name=="Cards" || r.name=="Columns"
         let card = (r.name=="Card" || r.name=="LinkCard") && (end<r.end || source[r.end-2]=='/')
         let pill = r.name=="Badge" || r.name=="Kbd" || r.name=="kbd" || r.name=="Key"
-        let framed = r.name=="Step" || !pill && panel==0 && !card && !grid && r.name!="Step" && (color>0 || fold || r.name=="Frame" || r.name=="Image")
-        if framed || card || grid || panel>0 || r.name=="Step" {
+        let file = r.name=="File" || r.name=="Folder" || r.name=="FileTree.Folder" || r.name=="FileTree.File" || r.name=="FileTree" || r.name=="Files"
+        let framed = file || label.field!="" || r.name=="Step" || color>0 || fold || r.name=="Frame" || r.name=="Image"
+        if framed || card || grid || panel>0 {
             out.cuts.push(r.start)
             out.cuts.push(r.end)
-            if fold || (group>0 && panel==0) || grid { out.cuts.push(body) }
+            if directive || fold || (group>0 && panel==0) || grid { out.cuts.push(body) }
             if end<r.end && !card { out.cuts.push(end) }
         }
-        if color>0 || card || grid || panel>0 || fold || pill || r.name=="Step" || !label.values.is_empty() || label.image!="" || label.number>0 {
+        if framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.image!="" {
             out.captions.insert(r.start,move label)
         }
-        out.frames.push(Component { start:r.start,end,after:r.end,body,framed,grid,card,parent,accent:if r.name=="Step" { STEP_LINE } else { color },fold,group,panel:panel.to_u32() })
+        out.frames.push(Component { directive,start:r.start,end,after:r.end,body,framed,grid,card,parent,accent:if r.name=="Step" { STEP_LINE } else { color },fold,group,panel:panel.to_u32() })
         parent = out.frames.len()
     }
     // Some sites write a heading for each step instead of a Step tag.
@@ -250,6 +309,25 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
         out.pieces.push(Piece { part:.Text,from:0,to:out.here() })
         return .Some(move out)
     }
+    if info.directives.get_view(from) is .Some(stop) {
+        let out = Shown.new()
+        let j=info.last_start(from)
+        if j==0 || info.frames[j-1].start!=from { return .Some(move out) }
+        out.alert=info.frames[j-1].accent
+        let a: u64=0
+        let b=std.num.min(stop.to_owned()-from,src.len())
+        while a<b && src[a]==':' { a+=1 }
+        let name=a
+        while a<b && src[a]>32 && src[a]!='[' { a+=1 }
+        let end=a
+        while a<b && src[a]<=32 { a+=1 }
+        while b>a && src[b-1]<=32 { b-=1 }
+        if b>a+1 && src[a]=='[' && src[b-1]==']' { a+=1; b-=1 }
+        if a==b { a=name; b=end }
+        out.add(src[a..b],from+a,b-a,Look { to:0,bits:BOLD })
+        out.pieces.push(Piece { part:.Text,from:0,to:out.here() })
+        return .Some(move out)
+    }
     if info.expand || !(src.starts_with("import ") || src.starts_with("export ")) { return .None }
     let esm = false
     let only = true
@@ -305,18 +383,6 @@ pub fn Page.next_panel(mut p: Page,right: bool) -> bool needs { Shaper } {
     true
 }
 
-/// Only the on-screen layout shortens values. Search, Copy and paper read the full tag.
-fn Shown.attribute(mut s: Shown,d: [u8],a: Attribute,compact: bool) {
-    let look = Look { to:0,bits:if a.prominent { CAPTION } else { CAPTION | MUTED } }
-    if !compact || a.prominent || d.len()<=42 { s.add(d,a.span.from,d.len(),look); return }
-    let n: u64 = 32
-    while n>0 && (d[n] & 192)==128 { n-=1 }
-    let from = s.here()
-    s.add(d[0..n],a.span.from,n,look)
-    s.add("…",a.span.from+n,d.len()-n,look)
-    s.hints.push(Hint { from,to:s.here(),full:std.text.from_utf8_lossy(d) })
-}
-
 priv fn fence_title(d: [u8]) -> str {
     let i: u64 = 0
     while i<d.len() && (d[i]==32 || d[i]==9 || d[i]==96 || d[i]==126) { i+=1 }
@@ -343,7 +409,7 @@ pub fn Page.tag_pair(p: Page,at: u64) -> Option<TagPair> {
     let i = c.last_start(at)
     while i>0 {
         let f = c.frames[i-1]
-        if f.start<at && f.body>f.start && f.end<f.after && at<f.after {
+        if !f.directive && f.start<at && f.body>f.start && f.end<f.after && at<f.after {
             return .Some(TagPair { start:f.start,body:f.body,close:f.end,after:f.after })
         }
         i = f.parent
@@ -354,7 +420,7 @@ pub fn Page.tag_pair(p: Page,at: u64) -> Option<TagPair> {
 pub fn Page.tag_names(p: Page,now: text.Content) -> Vec<str> {
     let names: Vec<str> = []
     for f in p.facts.components.frames {
-        if f.body<=f.start || f.body>now.len() { continue }
+        if f.directive || f.body<=f.start || f.body>now.len() { continue }
         let d = now.bytes(f.start,f.body)
         let i: u64 = 1
         while i<d.len() && d[i]>32 && d[i]!='>' && d[i]!='/' { i+=1 }

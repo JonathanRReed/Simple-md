@@ -5,6 +5,14 @@ namespace page
 fn Page.read_cards(p: Page,tree: markdown.Tree,now: text.Content,parts: Vec<CardPart>) -> Shown {
     let out = Shown.new()
     out.cards=true
+    let parent=p.facts.components.frames[parts[0].card-1].parent
+    if parent>0 && p.facts.components.captions.get_view(p.facts.components.frames[parent-1].start) is .Some(label) {
+        out.columns=label.columns
+        if label.extra && p.facts.components.compact && p.facts.components.frames[parent-1].grid {
+            let grid=p.facts.components.frames[parent-1]
+            out.details.push(Detail { at:0,source:std.text.from_utf8_lossy(now.bytes(grid.start,grid.body)) })
+        }
+    }
     let last_item: u64 = std.u64.MAX
     let numbers = Numbers.new()
     for i in 0..parts.len() {
@@ -13,8 +21,12 @@ fn Page.read_cards(p: Page,tree: markdown.Tree,now: text.Content,parts: Vec<Card
         let nodes = tree.open_at(part.at+1)
         let leaf = markdown.Token { kind:part.kind,value:0,from:part.at,to:part.to }
         for node in nodes { if node.kind==part.kind { leaf=node } }
-        let last = i+1==parts.len() || parts[i+1].kind!=part.kind || parts[i+1].at!=part.to ||
-            part.kind==markdown.PARA || tree.open_at(part.to+1).is_empty()
+        let last=true
+        if i+1<parts.len() && parts[i+1].kind==part.kind && part.kind!=markdown.PARA {
+            for node in tree.open_at(part.to+1) {
+                if node.kind==leaf.kind && node.from==leaf.from { last=false }
+            }
+        }
         let child = read_block(tree,now,p.facts,leaf,part.at,part.to,last,p.rules,p.colors)
         if child.pieces.is_empty() { continue }
         let indent: u32 = 0

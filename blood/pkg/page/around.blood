@@ -65,6 +65,10 @@ priv fn margin_after(s: Side, shared: u64, size: f32) -> f32 {
     m
 }
 
+priv fn side_space(f: Frame,em: f32) -> f32 {
+    if f.kind==markdown.MDX_TAG && f.value==STEP_LINE { em*1.4 } else { em+2.0 }
+}
+
 /// How far a block's content is from the edges of the column.
 priv fn inset(frames: [Frame], size: f32) -> (f32, f32) {
     let em = size * size_in(frames)
@@ -74,7 +78,10 @@ priv fn inset(frames: [Frame], size: f32) -> (f32, f32) {
         if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { left += em * 1.5 } else if is_alert(f) {
             left += em + 3.0
             right += em
-        } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG { left += em + 2.0; if f.kind==markdown.MDX_TAG && f.value!=STEP_LINE { right+=em*0.6 } }
+        } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG {
+            left += side_space(f,em)
+            if f.kind==markdown.MDX_TAG && f.value!=STEP_LINE { right+=em*0.6 }
+        }
     }
     // Deep nesting leaves the text some room.
     (left, right)
@@ -139,7 +146,10 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { edge += em * 1.5 } else if is_alert(f) {
             edge += em + 3.0
             far += em
-        } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG { edge += em + 2.0; if f.kind==markdown.MDX_TAG && f.value!=STEP_LINE { far=std.num.min(right,far+em*0.6) } }
+        } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG {
+            edge += side_space(f,em)
+            if f.kind==markdown.MDX_TAG && f.value!=STEP_LINE { far=std.num.min(right,far+em*0.6) }
+        }
         if i >= shared {
             if f.kind == markdown.ITEM && i > 0 && i - 1 < shared && !same { waiting = std.num.max(waiting, em * 0.25) }
             if f.kind==markdown.MDX_TAG && f.value!=STEP_LINE {
@@ -176,6 +186,15 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     let detail = !out.shown.details.is_empty() && !out.shown.cards
     let usable = if marker || detail { std.num.max(em,width-offset-if detail { em*1.6 } else { 0.0 }) } else { width }
     let bottom = lay_pieces(mut out, x+offset, y, usable, style, me, room, t, mut tables, mut maths)
+    // Inline code in a heading can have a taller box than the font strut.
+    if !facts.components.frames.is_empty() || !facts.components.problem.is_empty() {
+        for mark in mut out.marks {
+            if mark.area!=0 { continue }
+            if mark.x<0.0 { mark.w+=mark.x; mark.x=0.0 }
+            if mark.y<0.0 { mark.h+=mark.y; mark.y=0.0 }
+            bottom=std.num.max(bottom,mark.y+mark.h)
+        }
+    }
     if out.shown.group>0 {
         bottom = tab_row(mut out,facts.components.rows[out.shown.group-1],x,bottom,usable,style,t)
     }
@@ -190,7 +209,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
             out.icons.push(Icon { name:out.shown.alert,x,y:mid-8.0,size:16.0,rgba:color })
         } else {
             let radius = em*0.53
-            if step { x-=em+2.0 }
+            if step { x=std.num.max(0.0,x-em*1.4) }
             else { out.marks.push(plain_mark(x+radius-0.75,y,1.5,bottom-y,solid(t.link,OPAQUE))) }
             let disk = plain_mark(x,mid-radius,2.0*radius,2.0*radius,solid(t.link,OPAQUE))
             disk.radii = [radius,radius,radius,radius]
@@ -232,7 +251,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     let place: f32 = 0.0
     for i in 0..me.frames.len() {
         let f = me.frames[i]
-        if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { place += em * 1.5 } else if is_alert(f) { place += em + 3.0 } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG { place += em + 2.0 }
+        if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { place += em * 1.5 } else if is_alert(f) { place += em + 3.0 } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG { place += side_space(f,em) }
         if i >= numbered && (f.kind == markdown.ITEM || f.kind == markdown.FOOTNOTE) {
             let list = if i > 0 { me.frames[i - 1] } else { f }
             if room.printing {

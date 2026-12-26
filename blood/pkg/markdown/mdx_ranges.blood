@@ -100,12 +100,14 @@ pub fn Tree.component_ranges(tree: Tree,d: [u8],fences: bool) -> MdxRanges {
     let out = MdxRanges {}
     if !tree.options.mdx || tree.len!=d.len() { return out }
     let stack: Vec<u64> = []
+    let asides: Vec<u64> = []
     let until: u64 = 0
     let flow_end: u64 = 0
     let recovery = tree.len
     tree.tokens(0,tree.len) { token =>
         let a = token.from
         let k = token.kind
+        if fences && k==TEXT && a>=until && a<d.len() && (d[a]==':' || is_blank_byte(d[a])) { directive(mut out,mut asides,d,a) }
         if fences && k==CODE && token.value==1 && a>=until {
             out.ranges.push(MdxRange { kind:"fence",start:a,end:a })
         }
@@ -164,4 +166,41 @@ pub fn Tree.component_ranges(tree: Tree,d: [u8],fences: bool) -> MdxRanges {
         out.error(start,"Unclosed tag $name")
     }
     out
+}
+
+/// Docusaurus and Starlight directives are a presentation extension. Only
+/// literal paragraph lines qualify. Leave unmatched openings as source.
+priv fn directive(mut out: MdxRanges,mut open: Vec<u64>,d: [u8],start: u64) {
+    let a=skip_blanks(d,start)
+    if a+3>d.len() || !d[a..d.len()].starts_with(":::") { return }
+    let end=line_stop(d,a,d.len())
+    if !own_line(d,a,end) { return }
+    let name=a+3
+    while name<end && d[name]==':' { name+=1 }
+    if skip_blanks(d,name)==end {
+        if open.is_empty() { return }
+        let i=open[open.len()-1]
+        if name-a<out.ranges[i].syntax[0].start-out.ranges[i].start { return }
+        open.truncate(open.len()-1)
+        out.ranges[i].syntax.push(MdxMark { kind:"close",start:a,end })
+        out.ranges[i].end=end
+        return
+    }
+    let stop=name_end(d,name)
+    if stop<end && d[stop]!='[' && !is_blank_byte(d[stop]) { return }
+    let title = match std.text.from_utf8_lossy(d[name..stop]) {
+        "note" => "Note"
+        "tip" => "Tip"
+        "info" => "Info"
+        "warning" => "Warning"
+        "danger" => "Danger"
+        "caution" => "Caution"
+        _ => return
+    }
+    if open.len()>=128 { return }
+    open.push(out.ranges.len())
+    out.ranges.push(MdxRange { kind:"aside",name:title,start:a,end,syntax:[
+        MdxMark { kind:"type",start:name,end:stop },
+        MdxMark { kind:"title",start:skip_blanks(d,stop),end }
+    ] })
 }

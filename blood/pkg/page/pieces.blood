@@ -460,6 +460,7 @@ priv fn lay_cards(mut out: Laid,x: f32,y: f32,width: f32,s: Style,me: Side,room:
     let count = starts.len()
     starts.push(pieces.len())
     let columns = std.num.min(count,if width>=s.size*42.0 { 3u64 } else if width>=s.size*25.0 { 2u64 } else { 1u64 })
+    if out.shown.columns>0 { columns=std.num.min(columns,out.shown.columns) }
     let w = (width+gap)/columns.to_f32()-gap
     let top = y
     let first: u64 = 0
@@ -471,7 +472,10 @@ priv fn lay_cards(mut out: Laid,x: f32,y: f32,width: f32,s: Style,me: Side,room:
             let a = pieces[starts[i]].from
             let inset = gap
             for j in 0..out.shown.details.len() {
-                if out.shown.details[j].at==a { more(mut out,j,left+w,top+gap,s,t); inset+=s.size*1.5 }
+                if out.shown.details[j].at==a {
+                    more(mut out,j,left+w-inset+gap,top+gap,s,t)
+                    inset+=s.size*1.5
+                }
             }
             bottom = std.num.max(bottom,lay_range(mut out,mut pieces[starts[i]..starts[i+1]],left+gap,top+gap,std.num.max(1.0,w-gap-inset),s,me,room,t,mut tables,mut maths)+gap)
         }

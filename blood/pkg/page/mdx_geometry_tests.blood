@@ -1,0 +1,120 @@
+namespace page
+
+test "MDX reported pages keep frame edges, steps and columns inside the measure" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        for name in ["a","b","d"] {
+            let bytes=std.sys.Fs.read("pkg/page/examples/$name.mdx")?
+            let tree=markdown.parse(bytes,markdown.Options.for_path("page.mdx"))
+            defer tree.close()
+            let doc=text.Document.open(move bytes,text.Options {})?
+            defer doc.close()
+            for width in [340.0f32,660.0f32] {
+                let p=new_page(tree,doc.text())
+                defer p.forget_all()
+                p.room.width=width
+                p.height=3000.0
+                while !p.settle(tree,doc.text()) {}
+                let words=""
+                let cards: u64=0
+                let rails: u64=0
+                let tabs=false
+                let steps=false
+                let list=false
+                for b in p.blocks {
+                    let l: view Laid=b.laid
+                    if l.height==0.0 { continue }
+                    let s: view Shown=l.shown
+                    let body=s.plain(0,s.here())
+                    words.push(body)
+                    for m in l.marks {
+                        if m.area>0 { continue }
+                        assert m.x>=-0.5 && m.x+m.w<=width+0.5
+                        assert m.y>=-0.5 && m.y+m.h<=l.height+0.5
+                        if m.w==1.5 { rails+=1 }
+                    }
+                    for row in l.rows {
+                        assert row.top>=0.0 && row.top+row.height<=l.height+0.5
+                        if row.area==0 { assert row.x>=0.0 && row.x+row.width<=width+0.5 }
+                    }
+                    for area in l.areas { assert area.x>=0.0 && area.x+area.w<=width+0.5 }
+                    if body.contains("npm install") {
+                        assert l.marks[1].cut==1
+                        tabs=true
+                    }
+                    if body.contains("Download") {
+                        assert tabs && l.marks[1].cut==2 && l.marks[1].y>0.0
+                        steps=true
+                    }
+                    if body.contains("check two") {
+                        assert steps && l.rows[0].x>60.0 && l.marks[1].cut==1
+                    }
+                    if body.contains("Inside a list") {
+                        assert l.marks[0].x>=p.theme.size*1.5
+                        list=true
+                    }
+                    if s.cards {
+                        cards+=1
+                        if name=="b" { assert !body.contains("Open") }
+                        if name!="d" { continue }
+                        let boxes: Vec<Mark>=[]
+                        for mark in l.marks { if mark.edge==solid(p.theme.rule,OPAQUE) && mark.line==1.0 { boxes.push(mark) } }
+                        assert boxes.len()==2 && s.pieces.len()==4
+                        assert s.pieces[1].part is .Code { .. } && s.pieces[3].part is .Table { .. }
+                        assert boxes[0].x+boxes[0].w<boxes[1].x || boxes[0].y+boxes[0].h<boxes[1].y
+                        assert (boxes[0].y==boxes[1].y)==(width>500.0)
+                        for row in l.rows {
+                            let box=if row.from<s.pieces[2].from { boxes[0] } else { boxes[1] }
+                            assert row.x>box.x && row.top>box.y && row.top+row.height<box.y+box.h
+                            if row.area==0 { assert row.x+row.width<box.x+box.w }
+                            else { let area=l.areas[row.area.to_u64()-1]; assert area.x+area.w<box.x+box.w }
+                        }
+                    }
+                }
+                if name=="a" { assert tabs && steps && rails>=4 && !words.contains("\n\nDouble") }
+                if name=="b" { assert cards==1 && words.contains("Text in the card.") && !words.contains("onClick") }
+                if name=="d" {
+                    assert cards==1 && list && !words.contains(":::") && !words.contains("className")
+                    assert words.contains("First text") && !words.contains("Second text") && !words.contains("{2}")
+                    assert words.contains("id  string  required") && words.contains("Old html here")
+                }
+            }
+        }
+    }
+}
+
+test "MDX directives nest without changing fences or plain Markdown" {
+    let source="::::note[Outside]\nOuter\n\n:::tip Inner\nInside\n:::\n\n```md\n:::danger\n:::\n```\n::::\n\nEnd"
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.for_path("n.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.frames.len()==2 && c.frames[1].parent==1
+    assert c.frames[0].accent==1 && c.frames[1].accent==2
+    let plain=markdown.parse(source,markdown.Options.for_path("n.md"))
+    defer plain.close()
+    assert components(plain,doc.text()).frames.is_empty()
+}
+
+test "MDX labels come from static attributes and HTML uses the reader's inline styles" {
+    let source="<Tabs items={['One', 'Two']}><Tabs.Tab>First</Tabs.Tab><TabItem value='key' label='Shown'>Second</TabItem></Tabs>\n\n<ResponseField required type='number' name='score'>Value.</ResponseField>\n\n<Files><Folder name='app'><File name='index.ts'/></Folder></Files>\n\n<div><p><span>One</span><br/><strong>Two</strong></p></div>"
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let panels: view Vec<Panel> = p.facts.components.rows[0].panels
+        assert panels[0].label=="One" && panels[1].label=="Shown"
+        let words=p.plain(tree,doc.text(),0,tree.len)
+        assert words.contains("score  number  required") && words.contains("Value.")
+        assert words.contains("app") && words.contains("index.ts") && words.contains("One\nTwo")
+        assert !words.contains("Folder") && !words.contains("Second") && !words.contains("items")
+        assert p.source(tree,doc.text(),0,tree.len)==source
+    }
+}
