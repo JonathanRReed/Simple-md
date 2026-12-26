@@ -148,6 +148,19 @@ pub fn Shown.place_of(s: Shown, source: u64) -> u32 {
     best
 }
 
+/// Where a selection that ends at a source byte ends: before the space that only stands between cells.
+pub fn Shown.end_of(s: Shown, source: u64) -> u32 {
+    let at = s.place_of(source)
+    let i = s.map.len()
+    while i > 0 && s.map[i - 1].at >= at { i -= 1 }
+    if i == 0 { return at }
+    let m = s.map[i - 1]
+    if m.same { return std.num.min(at, m.at + m.len) }
+    let d = s.text.view_of()
+    while at > m.at + 1 && d[at.to_u64() - 1] == '\t' { at -= 1 }
+    at
+}
+
 /// The look at a shown byte.
 pub fn Shown.look_at(s: Shown, at: u32) -> Look {
     let lo: u64 = 0

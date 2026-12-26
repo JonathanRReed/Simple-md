@@ -28,7 +28,7 @@ test "what is copied is what the tree says is shown, for random ranges" {
     provide { std.sys.Host, Even(state) } {
         let d = Dice { x: 11 }
         for _ in 0..40u64 {
-            let source = plain_text(mut d, 40)
+            let source = "Start.\n\n${plain_text(mut d, 40)}"
             let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
             defer doc.close()
             let tree = markdown.parse(source, markdown.Options.github())
@@ -36,7 +36,11 @@ test "what is copied is what the tree says is shown, for random ranges" {
             let p = new_page(tree, doc.text())
             // `shown_text` shows only plain text in parts, so the ranges start and end in it or at a token.
             let cuts: Vec<u64> = [source.len()]
+            let deep: u64 = 0
             tree.tokens(0, source.len()) { t =>
+                if t.kind == markdown.IMAGE { deep += 1 }
+                if t.kind == markdown.IMAGE_END { deep -= 1 }
+                if deep > 0 { return }
                 cuts.push(t.from)
                 if t.kind == markdown.TEXT { for i in t.from..t.to { if source.is_char_boundary(i) { cuts.push(i) } } }
             }
@@ -76,6 +80,26 @@ priv fn count_of(mut p: Page, tree: markdown.Tree, now: text.Content, query: str
     p.search()
     while !s.done { p.search_on(tree, now, mut s, 10) }
     p.matches.len()
+}
+
+test "a cell taken by a double click is copied without the space to the next one" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source = "| a | b |\n|---|---|\n| one | two |\n| three | four |\n"
+        let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        let d = std.bytes.of_str(source)
+        for w in ["one", "two", "three", "four"] {
+            let at = std.bytes.find(d, 0, d.len(), std.bytes.of_str(w))
+            assert p.plain(tree, doc.text(), at, at + w.len()) == w
+        }
+        let one = std.bytes.find(d, 0, d.len(), std.bytes.of_str("one"))
+        assert p.plain(tree, doc.text(), one, one + 9) == "one\ttwo"
+    }
 }
 
 test "finding sees what is shown and ignores case unless told" {

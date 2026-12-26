@@ -179,7 +179,8 @@ pub fn Page.plain(mut p: Page, tree: markdown.Tree, now: text.Content, from: u64
     p.each_shown(tree, now, from, to) { t =>
         if t.a < t.z {
             if !out.is_empty() && t.entry.flags & COUNTS != 0 { out.push_str(if in_tight_item(t.side) { "\n" } else { "\n\n" }) }
-            out.push_str(t.shown.plain(t.a, t.z))
+            // Folded metadata is copied as it is written.
+            if t.side.leaf.kind == markdown.FRONT { now.read(t.start, t.start + t.entry.len) { d => out.push_bytes(d) } } else { out.push_str(t.shown.plain(t.a, t.z)) }
         }
     }
     std.text.from_utf8_lossy(out.view_of())
@@ -199,8 +200,9 @@ pub fn Page.source(mut p: Page, tree: markdown.Tree, now: text.Content, from: u6
         let s0 = if a == 0 { start } else { shown.source_of(a, false) }
         let s1 = if z >= shown.here() { start + t.entry.len } else { shown.source_of(z, true) }
         if a > 0 || z < shown.here() {
-            for n in tree.nodes_around(s0) { if a > 0 && n.kind >= 128 && n.from >= start && n.from < s0 && shown.place_of(n.from) >= a && shown.place_of(n.to) <= z { s0 = std.num.min(s0, n.from) } }
-            for n in tree.nodes_around(s1) { if z < shown.here() && n.kind >= 128 && n.to > s1 && n.to <= start + t.entry.len && shown.place_of(n.to) <= z && shown.place_of(n.from) >= a { s1 = std.num.max(s1, n.to) } }
+            let (whole_from, whole_to) = with_marks(tree, start, start + t.entry.len, shown, a, z)
+            s0 = std.num.min(s0, whole_from)
+            s1 = std.num.max(s1, whole_to)
         }
         if side.leaf.kind != markdown.FRONT && a == 0 && !side.frames.is_empty() && first is .None {
             // The mark of the item that the selection starts in.
@@ -226,6 +228,27 @@ pub fn Page.source(mut p: Page, tree: markdown.Tree, now: text.Content, from: u6
     std.text.from_utf8_lossy(d[0..end])
 }
 
+/// The source from the first to the last of the bold, code, links and so on that lie inside the shown
+/// bytes `a..z`, with their marks.
+priv fn with_marks(tree: markdown.Tree, start: u64, end: u64, shown: Shown, a: u32, z: u32) -> (u64, u64) {
+    let open: Vec<(u32, u64)> = []
+    let from = std.u64.MAX
+    let to: u64 = 0
+    tree.tokens(start, end) { t =>
+        let k = t.kind
+        if k == markdown.EM_OPEN || k == markdown.STRONG_OPEN || k == markdown.STRIKE_OPEN || k == markdown.CODE_OPEN || k == markdown.MATH_OPEN || (k >= markdown.LINK && k & 1 == 0) { open.push((k + 1, t.from)) } else if open.len() > 0 && open[open.len() - 1].0 == k {
+            let at = open[open.len() - 1].1
+            open.truncate(open.len() - 1)
+            let (x, y) = (shown.place_of(at), shown.place_of(t.to))
+            if x >= a && y <= z && x < y {
+                from = std.num.min(from, at)
+                to = std.num.max(to, t.to)
+            }
+        }
+    }
+    (from, to)
+}
+
 /// Reads the shown blocks between two places in order, with the shown bytes of each that are meant.
 fn Page.each_shown(mut p: Page, tree: markdown.Tree, now: text.Content, from: u64, to: u64, f: |Taken| -> ()) {
     if p.index.count == 0 || from >= to { return }
@@ -237,7 +260,7 @@ fn Page.each_shown(mut p: Page, tree: markdown.Tree, now: text.Content, from: u6
         let shown = p.read(tree, now, e, side.leaf)
         let start = p.source_of(e.from)
         let a = if from <= e.from { 0 } else { shown.place_of(start + (from - e.from)) }
-        let z = if to >= e.from + e.entry.len { shown.here() } else { shown.place_of(start + (to - e.from)) }
+        let z = if to >= e.from + e.entry.len { shown.here() } else { shown.end_of(start + (to - e.from)) }
         f(Taken { entry: e.entry, side, shown, a, z, start, body: e.from < p.len })
         i = e.i + 1
     }

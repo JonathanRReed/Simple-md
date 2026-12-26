@@ -69,8 +69,7 @@ fn Page.replace_part(mut p: Page, tree: markdown.Tree, now: text.Content, part: 
     for x in move blocks {
         if x.i < a { kept.push(x) } else if x.i >= b {
             let at = x.from + new - old
-            let was = x.from
-            x.laid.moved(|q: u64| if q >= was { q - was + at } else { q })
+            x.laid.moved(|q: u64| if q >= end { q + new - old } else { q })
             x.i = x.i + count - (b - a)
             x.from = at
             x.place = x.place + new - old

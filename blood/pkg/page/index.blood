@@ -270,7 +270,7 @@ pub fn Index.guess_again(mut x: Index, by: f32) {
     for c in mut x.chunks {
         for e in mut c.list {
             e.height *= by
-            e.flags &= COUNTS
+            e.flags &= MEASURED ^ 255
         }
         sum_up(mut c)
     }

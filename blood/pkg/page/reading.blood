@@ -93,3 +93,6 @@ pub fn Page.mention_of(p: Page, number: u64) -> Option<u64> {
     for r in p.facts.refs { if r.key == p.facts.order[number - 1] { return .Some(r.at) } }
     .None
 }
+
+/// Nothing to read.
+pub fn Reading.none() -> Reading { Reading { facts: Facts.new(), index: Index.of([]), moved: [], len: 0 } }

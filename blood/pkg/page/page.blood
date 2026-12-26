@@ -459,3 +459,15 @@ fn Page.uncover(mut p: Page, a: Area, x: f32) {
     let at = x - a.x - p.aside(a)
     if at < 8.0 || at > a.w - 40.0 { let _ = p.slide(a, at - a.w * 0.3) }
 }
+
+/// Shows "Copied" at the block of code that starts at a source byte, or nowhere.
+pub fn Page.copied(mut p: Page, at: Option<u64>) needs { Shaper } {
+    let was = p.room.copied
+    p.room.copied = if at is .Some(x) { x + 1 } else { 0 }
+    let old = std.mem.take(mut p.blocks)
+    for b in move old {
+        let mine = false
+        for h in b.laid.hits { if h.what is .Copy { at: x } { if x + 1 == was || x + 1 == p.room.copied { mine = true } } }
+        if mine { b.laid.drop() } else { p.blocks.push(b) }
+    }
+}

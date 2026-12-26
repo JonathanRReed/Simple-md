@@ -205,7 +205,7 @@ fn Page.shown_range(p: Page, b: Block, from: u64, to: u64) -> (u32, u32) {
     let end = b.place + p.block_len(b)
     let s: view Shown = b.laid.shown
     let a = if from <= b.place { 0 } else { s.place_of(b.from + (from - b.place)) }
-    let z = if to >= end { s.here() } else if to <= b.place { 0 } else { s.place_of(b.from + (to - b.place)) }
+    let z = if to >= end { s.here() } else if to <= b.place { 0 } else { s.end_of(b.from + (to - b.place)) }
     (a, z)
 }
 
