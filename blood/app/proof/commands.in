@@ -1,0 +1,83 @@
+namespace app
+
+
+priv fn finished(host: u64) needs { ui.WindowHost } {
+    let token = ui.WindowHost.gpu_fence(host, 0)
+    while token != 0 { token = ui.WindowHost.gpu_fence(host, token) }
+}
+
+
+
+// Check the real menu against shortcuts and exact palette lookups. The
+// fixtures enable context-specific items without executing destructive actions.
+fn walk_commands() needs { Mac } {
+    let routes = Vec.filled(128,0u8)
+    for editing in [false,true] {
+        let picker = Picker { kind:PALETTE }
+        picker.commands(true,MenuState { page:true, reader:!editing, editing, source:editing,
+            watch:!editing, saved:true, closed:true, changed:true, split:!editing, table:true,
+            sortable:true, fence:true, back:true, forward:true, picked:true, found:true })
+        for i in 0..picker.items.len() {
+            picker.query = picker.items[i].title.clone()
+            picker.filter()
+            assert(!picker.rows.is_empty() && picker.rows[0]==i)
+            routes[picker.items[i].tag.to_u64()] = 1
+        }
+    }
+    Mac.walk(routes)
+}
+
+fn measure_commands(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>,
+    news: std.sync.Channel<News>, io: session.Pool) -> u8
+    needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs, std.sys.Stdio } {
+    if papers.len()!=3 { return 1 }
+    walk_commands()
+    for i in 0u64..20 {
+        let k = i%2
+        let d = std.hot.box_take<Desk>(id)
+        let host = d.panes[k].host
+        assert(papers[k].content().len()==100000 && d.panes[k].suspended)
+        let start = ui.WindowHost.now_ns()
+        Mac.front(host)
+        let _ = d.serve(mut papers,jobs)
+        let submit = ui.WindowHost.now_ns()
+        finished(host)
+        let end = ui.WindowHost.now_ns()
+        assert(Mac.key()==host && !d.panes[k].suspended && !d.panes[k].stage.seen.words.is_empty())
+        std.sys.Stdio.eprintln("timing tab ${submit-start} ${end-start}")
+        std.hot.box_put<Desk>(id,move d)
+    }
+    let d = std.hot.box_take<Desk>(id)
+    let host = d.panes[2].host
+    Mac.front(host)
+    d.command(papers,FIND,host,jobs)
+    std.hot.box_put<Desk>(id,move d)
+    settle(id,mut papers,jobs,news,io)
+    for i in 0u64..6 {
+        finished(host)
+        let desk = std.hot.box_take<Desk>(id)
+        let pattern = i%2==1
+        desk.panes[2].find.pattern = pattern
+        desk.panes[2].find.query = if pattern { "c.b.n" } else { "cabin" }
+        assert(papers[2].content().len()==5000000)
+        let start = ui.WindowHost.now_ns()
+        desk.panes[2].look_for()
+        loop {
+            let _ = desk.serve(mut papers,jobs)
+            if !desk.panes[2].find.fresh { break }
+            if desk.panes[2].find.search.done { return 2 }
+        }
+        let submit = ui.WindowHost.now_ns()
+        finished(host)
+        let end = ui.WindowHost.now_ns()
+        let color = page.solid(page.mix(0xff9600,desk.panes[2].theme.back,12),255)
+        let shown = for q in desk.panes[2].stage.seen.quads {
+            if q.fill==color && q.at.y>0.0 && q.at.y<desk.panes[2].h { break true }
+        } else { false }
+        assert(shown && desk.panes[2].page.matches[0].from==18)
+        let name = if pattern { "pattern" } else { "literal" }
+        std.sys.Stdio.eprintln("timing $name ${submit-start} ${end-start}")
+        std.hot.box_put<Desk>(id,move desk)
+    }
+    0
+}
