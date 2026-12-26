@@ -148,11 +148,12 @@ fn states(mut d: Drawing,mut a: Source) -> Graph {
                 if concurrent.contains(if next { idx+1 } else { idx }) { section_id+=1
                     nest(mut f,"divider-id-$section_id","",.Some(.Down)) }
             } else {
+                let named = f.graph.ids.contains(key) || decl.contains(" as ")
                 let j = state_id(mut f,mut a,key,false,at)
                 f.graph.nodes[j].label = title.clone()
                 if decl.contains("<<") || decl.contains("[[") {
                     f.graph.nodes[j].shape = if decl.contains("choice") { .Diamond } else { .Rect }
-                    if !decl.contains("choice") { f.graph.nodes[j].label = "" }
+                    if !named || !decl.contains("choice") { f.graph.nodes[j].label = "" }
                 }
             }
             continue

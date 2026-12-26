@@ -290,6 +290,8 @@ test "diagram.forward Gantt dependencies preserve section order" {
 test "diagram.choice and escaped transition" {
     let d = example("stateDiagram-v2\nA --> check : result#colon; yes\nstate check <<choice>>\ncheck --> B")
     assert(d.error.is_empty() && d.scene.nodes[1].shape==.Diamond)
+    let pseudo = example("stateDiagram-v2\nstate fork <<choice>>\nfork --> B")
+    assert(pseudo.scene.nodes[0].lines.is_empty())
     assert(d.scene.nodes[1].lines[0]=="check" && d.scene.edges[0].label_lines[0]=="result: yes")
 }
 
