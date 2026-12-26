@@ -458,11 +458,20 @@ priv fn lay_cards(mut out: Laid,x: f32,y: f32,width: f32,s: Style,room: Room,t: 
             let left = x+(i-first).to_f32()*(w+gap)
             let a = out.shown.pieces[i].from
             let b = out.shown.pieces[i].to
-            bottom = std.num.max(bottom,lay_text(mut out,a,b,left+gap,top+gap,std.num.max(1.0,w-gap*2.0),s,0,0,0,room,t,mut maths)+gap)
+            let inset = gap
+            for j in 0..out.shown.details.len() {
+                if out.shown.details[j].at==a { more(mut out,j,left+w,top+gap,s,t); inset+=s.size*1.5 }
+            }
+            bottom = std.num.max(bottom,lay_text(mut out,a,b,left+gap,top+gap,std.num.max(1.0,w-gap-inset),s,0,0,0,room,t,mut maths)+gap)
         }
         for i in first..last {
             let box = plain_mark(x+(i-first).to_f32()*(w+gap),top,w,bottom-top,0)
             box.line = 1.0
+            for l in out.shown.links {
+                if l.at==out.shown.pieces[i].from && l.url!="" {
+                    out.targets.push(Target { rect:Rect { x:box.x,y:box.y,w:box.w,h:box.h },url:l.url.clone() })
+                }
+            }
             box.edge = solid(t.rule,OPAQUE)
             box.radii = [8.0,8.0,8.0,8.0]
             out.marks.push(box)

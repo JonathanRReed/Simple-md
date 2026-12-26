@@ -157,15 +157,30 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
 
     out.top = y
     let style = text_style(t, em, me)
-    let bottom = lay_pieces(mut out, x, y, width, style, me, room, t, mut tables, mut maths)
-    if !facts.components.expand && !facts.components.rows.is_empty() && !out.shown.map.is_empty() {
-        let c: view Components = facts.components
-        let i = c.last_start(out.shown.map[0].from)
-        if i>0 {
-            let f = c.frames[i-1]
-            if f.group>0 && f.panel==0 && out.shown.map[0].from==f.start+1 {
-                bottom = tab_row(mut out,c.rows[f.group-1],x,bottom,width,style,t)
-            }
+    let marker = out.shown.alert>0 || (out.shown.step>0 && !room.printing)
+    let offset = if marker { em*1.3 } else { 0.0 }
+    let detail = !out.shown.details.is_empty() && !out.shown.cards
+    let usable = std.num.max(em,width-offset-if detail { em*1.6 } else { 0.0 })
+    let bottom = lay_pieces(mut out, x+offset, y, usable, style, me, room, t, mut tables, mut maths)
+    if out.shown.group>0 {
+        bottom = tab_row(mut out,facts.components.rows[out.shown.group-1],x,bottom,usable,style,t)
+    }
+    if detail {
+        more(mut out,0,x+width,y,style,t)
+        bottom = std.num.max(bottom,y+style.line)
+    }
+    if marker && bottom>y {
+        let mid = y+style.line*0.5
+        if out.shown.alert>0 {
+            let color = solid(alert_color(out.shown.alert,t),OPAQUE)
+            out.icons.push(Icon { name:out.shown.alert,x,y:mid-8.0,size:16.0,rgba:color })
+        } else {
+            let radius = em*0.53
+            let disk = plain_mark(x,mid-radius,2.0*radius,2.0*radius,solid(t.link,OPAQUE))
+            disk.radii = [radius,radius,radius,radius]
+            out.marks.push(disk)
+            let small = Style { size:em*0.7,face:1,weight:600,ink:solid(t.back,OPAQUE),..style }
+            let _ = put_label(mut out,"${out.shown.step}",small,x+em*0.3,mid+em*0.25,0,false)
         }
     }
     if bottom == y && me.leaf.kind != 2 && me.leaf.kind != markdown.RULE {
@@ -314,7 +329,7 @@ priv fn way_back(mut out: Laid, facts: Facts, number: u64, x: f32, width: f32, s
 }
 
 priv fn tab_row(mut out: Laid,row: TabRow,x: f32,y: f32,width: f32,s: Style,t: Theme) -> f32 needs { Shaper } {
-    if row.panels.len()<2 { return y }
+    if row.panels.is_empty() { return y }
     let left = x
     let top = y
     for i in 0..row.panels.len() {
@@ -333,4 +348,10 @@ priv fn tab_row(mut out: Laid,row: TabRow,x: f32,y: f32,width: f32,s: Style,t: T
         left+=w
     }
     top+s.line
+}
+
+priv fn more(mut out: Laid,i: u64,right: f32,top: f32,s: Style,t: Theme) needs { Shaper } {
+    let left = right-s.size*1.5
+    let _ = put_label(mut out,"…",Style { ink:solid(t.muted,OPAQUE),..s },left,top+s.line*0.65,0,false)
+    out.targets.push(Target { rect:Rect { x:left,y:top,w:s.size*1.5,h:s.line },detail:out.shown.details[i].source.clone() })
 }

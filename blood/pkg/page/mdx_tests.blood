@@ -212,3 +212,55 @@ test "MDX bare fences form panels by filename or language" {
     assert c.rows[0].panels[0].label=="main.js" && c.rows[0].panels[1].label=="swift"
     assert c.hidden_by(c.rows[0].panels[1].at,[]) is .Some(_)
 }
+
+test "MDX controls show meaning and expose attributes without running expressions" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source = "<Callout type='warning' title='Careful' data={1}>Save.</Callout>\n\n<Tabs><Tab title='A'>First</Tab><Tab title='B'>Second</Tab></Tabs>\n\n<CardGroup cols={2}><Card title='One' href='/x'>A\n\nB</Card><Card title='Two'>C</Card></CardGroup>\n\nUse <Badge>safe</Badge>."
+        let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source,markdown.Options.for_path("a.mdx"))
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        defer p.forget_all()
+        p.go(tree,doc.text(),0,0.0)
+        while !p.settle(tree,doc.text()) {}
+        let text_out = ""
+        let cards = false
+        let alert = false
+        let badge = false
+        for b in p.blocks {
+            let s: view Shown = b.laid.shown
+            let value = s.plain(0,s.here())
+            text_out.push(value)
+            if s.alert==4 {
+                alert = s.look_at(0).bits & BOLD!=0 && !b.laid.icons.is_empty() && value.contains("Careful") && value.contains("{1}")
+                assert b.laid.targets[0].detail.contains("data={1}")
+            }
+            if s.cards {
+                cards = s.pieces.len()==2 && value.contains("A") && value.contains("B") && value.contains("Two")
+                assert b.laid.targets[0].url=="/x"
+            }
+            if value=="Use safe." { badge = s.look_at(4).bits & KBD!=0 }
+        }
+        assert alert && cards && badge
+        assert text_out.contains("First") && !text_out.contains("Second") && !text_out.contains("title=")
+        let spoken = false
+        for v in p.voices() { if v.label.contains("data={1}") { spoken = true } }
+        assert spoken
+    }
+}
+
+test "MDX one broken line leaves the next list alone" {
+    let source = "Before\n<Chart data={\n\n- next"
+    let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree = markdown.parse(source,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let read = read_document(tree,doc.text(),Measures { size:18.0,line:30.0,code_line:24.0,width:700.0 })
+    let error = read.index.holding(9)
+    assert error.from==7 && error.entry.len==13
+    let shown = mdx_section(tree,doc.text().bytes(7,20),read.facts,7,20) ?? { assert false; return }
+    assert shown.plain(0,shown.here()).ends_with("<Chart data={")
+}

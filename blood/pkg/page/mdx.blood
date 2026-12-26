@@ -6,6 +6,11 @@ struct Component { start: u64, end: u64, after: u64, body: u64, framed: bool, gr
 @derive(Copy)
 struct Attribute { span: text.Span, prominent: bool }
 struct Caption {
+    title: Option<text.Span> = .None
+    icon: Option<text.Span> = .None
+    href: str = ""
+    extra: bool = false
+    chips: Vec<text.Span> = []
     values: Vec<Attribute> = []
     image: str = ""
     alt: str = ""
@@ -17,6 +22,7 @@ struct Panel { at: u64, label: str }
 struct TabRow { code: bool = false, panels: Vec<Panel> = [], selected: u64 = 0 }
 
 struct Components {
+    headings: Map<u64,u64> = Map.new()
     cuts: Vec<u64> = []
     rows: Vec<TabRow> = []
     focus: u64 = 0
@@ -56,12 +62,17 @@ priv fn literal(d: [u8],a: u64,end: u64) -> Option<text.Span> {
 priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
     let color = accent(r.name)
     for mark in r.syntax {
+        if mark.kind=="expression" { c.chips.push(text.Span { from:mark.start,to:mark.end }) }
         if mark.kind=="expression" && mark.end-mark.start>42 {
             c.values.push(Attribute { span:text.Span { from:mark.start,to:mark.end },prominent:false })
         }
         if mark.kind!="attribute" { continue }
-        let span = literal(d,mark.end,r.end) ?? { continue }
+        let span = literal(d,mark.end,r.end) ?? { c.extra = true; continue }
         let key = std.text.from_utf8_lossy(d[mark.start..mark.end])
+        if key=="icon" { c.icon = .Some(span) }
+        else if key=="href" && (r.name=="Card" || r.name=="LinkCard") { c.href = std.text.from_utf8_lossy(d[span.from..span.to]) }
+        else if key=="title" || key=="label" || key=="caption" || (key=="value" && c.tab=="") { c.title = .Some(span) }
+        else { c.extra = true }
         let prominent = key=="title" || key=="type" || key=="label" || key=="href" || key=="icon" || key=="caption"
         if prominent || span.to-span.from>42 { c.values.push(Attribute { span,prominent }) }
         if key=="title" || key=="label" || (key=="value" && c.tab=="") {
@@ -135,18 +146,33 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         }
         let grid = r.name=="CardGrid" || r.name=="CardGroup" || r.name=="Cards"
         let card = r.name=="Card" || r.name=="LinkCard"
-        let framed = panel==0 && !card && !grid && r.name!="Step" && (color>0 || fold || r.kind=="jsx-flow")
+        let pill = r.name=="Badge" || r.name=="Kbd" || r.name=="Key"
+        let framed = !pill && panel==0 && !card && !grid && r.name!="Step" && (color>0 || fold || r.kind=="jsx-flow")
         if framed || card || grid || panel>0 || r.name=="Step" {
             out.cuts.push(r.start)
             out.cuts.push(r.end)
             if fold || (group>0 && panel==0) || grid { out.cuts.push(body) }
             if end<r.end && !card { out.cuts.push(end) }
         }
-        if !label.values.is_empty() || label.image!="" || label.number>0 {
+        if color>0 || card || grid || panel>0 || fold || pill || r.name=="Step" || !label.values.is_empty() || label.image!="" || label.number>0 {
             out.captions.insert(r.start,move label)
         }
         out.frames.push(Component { start:r.start,end,after:r.end,body,framed,grid,card,parent,accent:color,fold,group,panel })
         parent = out.frames.len()
+    }
+    // Some sites write a heading for each step instead of a Step tag.
+    for i in 0..out.frames.len() {
+        let f = out.frames[i]
+        if f.accent!=3 || f.group>0 || f.steps>0 || f.body>=f.end { continue }
+        let level: u32 = 0
+        tree.tokens(f.body,f.end) { t =>
+            if t.kind!=markdown.HEADING || t.from>=f.end { return }
+            if level==0 { level = t.value & 7 }
+            if t.value & 7==level {
+                out.frames[i].steps+=1
+                out.headings.insert(t.from,out.frames[i].steps)
+            }
+        }
     }
     out.cuts.sort()
     out
@@ -203,7 +229,9 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
             out.add(info.problem,info.at,0,Look { to:0,bits:BOLD })
             out.text.push_byte(10)
         }
-        out.add(src,from,src.len(),Look { to:0,bits:CODE })
+        let n = src.len()
+        if !info.nested { while n>0 && (src[n-1]==10 || src[n-1]==13) { n-=1 } }
+        out.add(src[0..n],from,n,Look { to:0,bits:CODE })
         out.pieces.push(Piece { part:.Text,from:0,to:out.here() })
         return .Some(move out)
     }
@@ -276,7 +304,7 @@ fn Shown.attribute(mut s: Shown,d: [u8],a: Attribute,compact: bool) {
 
 priv fn fence_title(d: [u8]) -> str {
     let i: u64 = 0
-    while i<d.len() && (d[i]<=32 || d[i]==96 || d[i]==126) { i+=1 }
+    while i<d.len() && (d[i]==32 || d[i]==9 || d[i]==96 || d[i]==126) { i+=1 }
     let a = i
     while i<d.len() && d[i]>32 { i+=1 }
     let language = std.text.from_utf8_lossy(d[a..i])
