@@ -4,7 +4,11 @@
 also leaves multiline typing, hit testing, selection paint and caret placement
 to the app. This alone rules it out for SimpleMD's source editor.
 
-**Custom editor on ui: pending native measurements.** The prototype uses a
+**Custom editor on ui: yes for a prototype.** On the 5 MB file, the worst
+typing p95 across three positions was 0.794 ms to encoding and 1.991 ms
+through offscreen presentation. Stock took 50.463 ms p95 at the start
+before Metal submission. Keep the custom drawing path and qualify live text
+input before building the daily editor. The prototype uses a
 piece table and an array of line starts. It reads only the logical lines
 needed to fill 22 rows. CoreText supplies positions at grapheme boundaries
 through `WindowHost.field_offsets`. Rows wrap at spaces, then at graphemes.
@@ -16,6 +20,51 @@ text client for explicit replacement ranges, surrounding text, point lookup
 and long commits. Add accessibility and spelling separately. The 49 lines in
 `native/input.m` drive the existing client and read peak memory for this test.
 They do not implement those production services.
+
+## Queued measurements
+
+Apple M4 Pro, 14 logical cores, 24 GiB, macOS 27.4 build 26D5036g.
+One complete queued pass of commit 5d53852. Load averages were
+12.38 / 16.34 / 21.33 before each custom file and stock 10 KB,
+then 12.19 / 16.24 / 21.27 for the remaining stock files. The earlier
+aborted pass is excluded. Its one-minute load was 22.29 before stock 5 MB.
+
+All times are milliseconds. Each triple is p50 / p95 / max, nearest rank.
+Each typing cell has 100 samples unless a smaller count follows the triple.
+A blank cell means the size stopped early. EOF shows the last short line and
+the new line only. It has less text to draw than the other two positions.
+
+| Input to encoded frame | Start | Middle | End |
+| --- | --- | --- | --- |
+| own 10 KB | 0.587/0.683/0.714 | 0.601/0.683/0.849 | 0.037/0.056/0.095 |
+| own 250 KB | 0.591/0.711/0.804 | 0.558/0.645/0.708 | 0.037/0.060/0.100 |
+| own 1 MB | 0.565/0.630/0.690 | 0.568/0.643/0.803 | 0.036/0.048/0.069 |
+| own 5 MB | 0.623/0.794/0.922 | 0.622/0.740/0.775 | 0.043/0.060/0.099 |
+| stock 10 KB | 6.065/6.358/6.474 | 6.103/6.400/6.466 | 6.140/6.409/7.381 |
+| stock 250 KB | 8.742/9.273/9.757 n=63 |  |  |
+| stock 1 MB | 31.481/32.327/32.327 n=17 |  |  |
+| stock 5 MB | 48.413/50.463/50.839 n=38 |  |  |
+
+First frame is one observation per process. Scroll has 20 samples per row.
+The last column gives typing p95 including offscreen presentation at each
+completed or partially measured position, in start, middle, end order.
+
+| File | First encoded | First offscreen | Scroll to encode | Scroll through offscreen | Peak RSS MiB | Typing through offscreen p95 |
+| --- | ---: | ---: | --- | --- | ---: | --- |
+| own 10 KB | 18.722 | 35.303 | 0.449/0.717/0.855 | 1.114/2.420/3.623 | 32.4 | 1.813 / 1.891 / 0.849 |
+| own 250 KB | 19.459 | 36.127 | 0.459/0.676/0.835 | 0.984/1.479/1.772 | 32.8 | 2.102 / 1.534 / 0.599 |
+| own 1 MB | 19.956 | 35.795 | 0.514/0.742/2.234 | 1.030/1.877/3.151 | 34.8 | 1.809 / 1.780 / 0.948 |
+| own 5 MB | 22.859 | 39.398 | 0.497/0.750/0.924 | 0.986/1.650/1.713 | 44.8 | 1.732 / 1.991 / 0.687 |
+| stock 10 KB | 22.187 | 46.364 | 0.027/0.041/0.052 | 0.610/0.766/0.884 | 117.0 | 10.346 / 10.246 / 10.525 |
+| stock 250 KB | 28.395 | 68.340 | 0.559/0.583/0.593 | 5.355/7.340/8.777 | 817.6 | 29.931 |
+| stock 1 MB | 49.075 | 146.643 | 2.137/2.194/2.194 | 18.375/29.205/29.844 | 1216.7 | 116.015 |
+| stock 5 MB | 69.499 | skipped | 10.314/10.605/10.734 | skipped | 66.8 | skipped |
+
+The stock 5 MB RSS covers encoding only. The full run exceeded the queue's
+memory allowance. Stock 250 KB stopped because the offscreen pass exceeded
+the time budget even though encoding alone stayed below 16 ms p95.
+
+[Headless picture at byte 2,500,000](pictures/middle.png)
 
 ## Input and correctness
 
@@ -32,7 +81,9 @@ then committed as é on a second attempt. The Japanese updates were に, にほ,
 にほん and 日本 before the final 日本 commit. The test checked the whole
 document after each provisional update and each committed change. It queried
 `firstRectForCharacterRange:actualRange:` after each mark and compared it to
-the rectangle used for the painted caret, in view points. No window was shown.
+the rectangle used for the painted caret, in view points. On CRLF, the four Japanese updates returned x positions 130.08, 145.26,
+160.45 and 146.64 at y 76.00 with a 1.50 by 21.00 point caret. The final
+LF and CRLF buffers were 10,045 and 10,047 bytes. No window was shown.
 
 The VM refused the random edit test at its 64 MiB byte cap. All three tests
 passed with the native engine. Across eight seeds the property test made
