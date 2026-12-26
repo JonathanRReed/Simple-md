@@ -1,6 +1,14 @@
 namespace store
 
 pub extern service Native {
+    fn nonce() -> u64 = "smd_nonce"
+    fn create(path: [u8]) -> i32 = "smd_create"
+    fn write(fd: i32, data: [u8]) -> i32 = "smd_write"
+    fn metadata(fd: i32, path: [u8], id: Identity) -> i32 = "smd_metadata"
+    fn flush(fd: i32) -> i32 = "smd_flush"
+    fn publish(a: [u8], b: [u8], op: i32) -> i32 = "smd_publish"
+    fn remove(path: [u8]) -> i32 = "smd_remove"
+    fn sync(dir: [u8]) -> i32 = "smd_sync"
     fn reader(path: [u8], follow: i32, mut id: Identity, mut target: [u8]) -> i32 = "smd_reader"
     fn load(fd: i32, path: [u8], id: Identity, mut out: [u8]) -> i32 = "smd_load"
     fn finish(fd: i32) -> i32 = "smd_close"
@@ -22,6 +30,20 @@ priv fn checked(n: i32) -> i32 fails { Problem } {
 }
 
 pub layer Mac: Disk needs { Native } {
+    fn nonce() -> u64 { Native.nonce() }
+    fn create(path: str) -> i32 fails { Problem } { checked(Native.create(std.bytes.of_str(path)))? }
+    fn write(fd: i32, data: [u8]) fails { Problem } { let _ = checked(Native.write(fd, data))? }
+    fn metadata(fd: i32, file: File) fails { Problem } {
+        let _ = checked(Native.metadata(fd, std.bytes.of_str(file.resolved), file.id))?
+    }
+    fn flush(fd: i32) fails { Problem } { let _ = checked(Native.flush(fd))? }
+    fn close(fd: i32) fails { Problem } { let _ = checked(Native.finish(fd))? }
+    fn publish(a: str, b: str, operation: Publish) fails { Problem } {
+        let op: i32 = match operation { .Swap => 1, .Exclusive => 0, .Link => 2 }
+        let _ = checked(Native.publish(std.bytes.of_str(a), std.bytes.of_str(b), op))?
+    }
+    fn remove(path: str) fails { Problem } { let _ = checked(Native.remove(std.bytes.of_str(path)))? }
+    fn sync(dir: str) fails { Problem } { let _ = checked(Native.sync(std.bytes.of_str(dir)))? }
     fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } {
         let name = std.bytes.of_str(path)
         let target = Vec.filled<u8>(1024, 0)

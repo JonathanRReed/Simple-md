@@ -1,0 +1,89 @@
+namespace store
+
+@derive(Copy)
+pub enum Publish { Swap, Exclusive, Link }
+
+priv fn folder(path: str) -> str {
+    let i = path.len()
+    while i > 0 && path.byte(i - 1) != '/' { i -= 1 }
+    if i == 0 { "." } else if i == 1 { "/" } else { path[0..i - 1].clone() }
+}
+
+priv fn encoded(shot: text.Snapshot) -> Vec<u8> fails { Problem } {
+    let c = shot.text()
+    let size = c.len() + if c.file().bom { 3 } else { 0 }
+    if size > LIMIT { fail .TooLarge }
+    let bytes = Vec.with_capacity<u8>(size)
+    c.read_file() { part => bytes.push_bytes(part) }
+    bytes
+}
+
+priv fn stage(tmp: str, data: [u8], base: Option<view File>) needs { Disk } fails { Problem } {
+    let fd = Disk.create(tmp)?
+    errdefer { let _ = try Disk.remove(tmp) }
+    defer Disk.close(fd)?
+    Disk.write(fd, data)?
+    if base is .Some(file) { Disk.metadata(fd, file)? }
+    Disk.flush(fd)?
+}
+
+/// New documents and conflict copies share the same exclusive publication path.
+pub fn create(path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
+    let dir = folder(path)
+    let tmp = "$dir/.simplemd-${Disk.nonce()}"
+    let data = encoded(shot)?
+    stage(tmp, data, .None)?
+    errdefer { let _ = try Disk.remove(tmp) }
+    Disk.publish(tmp, path, .Exclusive) catch {
+        Problem.Unsupported => {
+            Disk.publish(tmp, path, .Link)?
+            Disk.remove(tmp)?
+        }
+        _ => ?
+    }
+    Disk.sync(dir)?
+}
+
+priv fn matches(path: str, data: Vec<u8>, inode: u64) -> bool needs { Disk } {
+    let .Ok(now) = try Disk.read(path, false, LIMIT) else { return false }
+    now.id.links == 1 && now.id.inode == inode && now.bytes == data
+}
+
+// After the first swap no unconditional cleanup is safe. Every name may hold a foreign write.
+priv fn rollback(tmp: str, target: str, data: Vec<u8>, inode: u64) needs { Disk } fails { Problem } {
+    if matches(target, data, inode) {
+        Disk.publish(tmp, target, .Swap) catch { _ => fail .Conflict(tmp.clone()) }
+        if !matches(tmp, data, inode) {
+            Disk.publish(tmp, target, .Swap) catch { _ => fail .Conflict(tmp.clone()) }
+        }
+    }
+    Disk.sync(folder(target)) catch { _ => fail .Conflict(tmp.clone()) }
+    fail .Conflict(tmp.clone())
+}
+
+/// Call on a worker with a snapshot and the exact version previously opened.
+pub fn save(base: File, shot: text.Snapshot) needs { Disk } fails { Problem } {
+    if base.id.links != 1 { fail .HardLinks }
+    if base.id.writable == 0 { fail .ReadOnly }
+    if !std.bytes.is_valid_utf8(base.bytes) || base.bytes.contains(0) { fail .Encoding }
+    let dir = folder(base.resolved)
+    let tmp = "$dir/simplemd-conflict-${Disk.nonce()}"
+    let data = encoded(shot)?
+    stage(tmp, data, .Some(base))?
+    let staged = Disk.read(tmp, false, LIMIT)?
+    if staged.bytes != data || staged.id.links != 1 { fail .Conflict(tmp) }
+    let current = open(base.path)?
+    if current.resolved != base.resolved || current.id != base.id || current.bytes != base.bytes {
+        fail .Conflict(tmp)
+    }
+    Disk.publish(tmp, base.resolved, .Swap) catch {
+        e => { Disk.remove(tmp)?; fail e }
+    }
+    if !matches(tmp, base.bytes, base.id.inode) {
+        rollback(tmp, base.resolved, data, staged.id.inode)?
+    }
+    if (try Disk.sync(dir)) is .Err(_) || !matches(base.resolved, data, staged.id.inode) ||
+        !matches(tmp, base.bytes, base.id.inode) || (try Disk.remove(tmp)) is .Err(_) {
+        rollback(tmp, base.resolved, data, staged.id.inode)?
+    }
+}

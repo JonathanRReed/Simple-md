@@ -70,3 +70,67 @@ int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, siz
     return 0;
 }
 int smd_close(int fd) { return close(fd) ? error() : 0; }
+
+#include <copyfile.h>
+#include <sys/attr.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <sys/file.h>
+
+uint64_t smd_nonce(void) {
+    uint64_t n;
+    arc4random_buf(&n,sizeof n);
+    return n;
+}
+int smd_create(const char *s, size_t n) {
+    char p[PATH_MAX];
+    if (!path(p,s,n)) return -8;
+    int fd = open(p,O_CREAT|O_EXCL|O_CLOEXEC|O_WRONLY|O_NOFOLLOW|O_EXLOCK|O_NONBLOCK,0600);
+    return fd < 0 ? error() : fd;
+}
+int smd_write(int fd, const char *data, size_t len) {
+    while (len) {
+        ssize_t written = write(fd,data,len);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) return error();
+        data += written; len -= written;
+    }
+    return 0;
+}
+int smd_flush(int fd) { return fcntl(fd,F_FULLFSYNC) ? error() : 0; }
+int smd_metadata(int fd, const char *s, size_t n, const Identity *expected) {
+    char p[PATH_MAX];
+    struct stat st;
+    if (!path(p,s,n)) return -8;
+    int src = open(p,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC|O_NOCTTY);
+    if (src < 0) return error();
+    int rc = 0;
+    struct attrlist attrs = {.bitmapcount=ATTR_BIT_MAP_COUNT, .commonattr=ATTR_CMN_CRTIME};
+    if (fstat(src,&st) || !S_ISREG(st.st_mode) || !same(*expected,identity(st))) rc = -6;
+    else if (fchown(fd,st.st_uid,st.st_gid) || fchmod(fd,st.st_mode & 0777) ||
+             fcopyfile(src,fd,NULL,COPYFILE_XATTR|COPYFILE_ACL) ||
+             fsetattrlist(fd,&attrs,&st.st_birthtimespec,sizeof st.st_birthtimespec,0)) rc = error();
+    close(src);
+    return rc;
+}
+int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
+    char x[PATH_MAX], y[PATH_MAX];
+    if (!path(x,a,an) || !path(y,b,bn)) return -8;
+    if (op == 2) return link(x,y) ? error() : 0;
+    if (!renamex_np(x,y,op ? RENAME_SWAP : RENAME_EXCL)) return 0;
+    return errno == EINVAL ? -5 : error();
+}
+int smd_remove(const char *s, size_t n) {
+    char p[PATH_MAX];
+    if (!path(p,s,n)) return -8;
+    return unlink(p) ? error() : 0;
+}
+int smd_sync(const char *s, size_t n) {
+    char p[PATH_MAX];
+    if (!path(p,s,n)) return -8;
+    int fd = open(p,O_DIRECTORY|O_RDONLY|O_CLOEXEC);
+    if (fd < 0) return error();
+    int rc = fsync(fd) ? error() : 0;
+    close(fd);
+    return rc;
+}

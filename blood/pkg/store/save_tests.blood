@@ -1,0 +1,25 @@
+namespace store
+
+test "save keeps mixed endings, BOM, birth time and mode and never replaces on create" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-save")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path = "${std.r#test.TempDir.path(td)}/note.md"
+        let doc = text.Document.open(std.bytes.of_str("﻿first\r\nsecond\rlast "), text.Options {})?
+        defer doc.close()
+        let old = doc.snapshot()
+        defer old.close()
+        create(path, old)?
+        let base = open(path)?
+        let _ = doc.replace(0, 5, "edited")?
+        let next = doc.snapshot()
+        defer next.close()
+        assert (try create(path, next)) is .Err(.Occupied)
+        save(base, next)?
+        let saved = open(path)?
+        assert saved.bytes == std.bytes.of_str("﻿edited\r\nsecond\rlast ")
+        assert saved.id.mode == base.id.mode && saved.id.created_ns == base.id.created_ns
+        assert (try save(base, old)) is .Err(_)
+        assert open(path)?.bytes == saved.bytes
+    }
+}

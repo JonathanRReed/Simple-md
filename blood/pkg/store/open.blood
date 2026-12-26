@@ -41,6 +41,15 @@ pub struct File {
 }
 
 pub service Disk {
+    fn nonce() -> u64
+    fn create(path: str) -> i32 fails { Problem }
+    fn write(fd: i32, data: [u8]) fails { Problem }
+    fn metadata(fd: i32, file: File) fails { Problem }
+    fn flush(fd: i32) fails { Problem }
+    fn close(fd: i32) fails { Problem }
+    fn publish(a: str, b: str, operation: Publish) fails { Problem }
+    fn remove(path: str) fails { Problem }
+    fn sync(dir: str) fails { Problem }
     fn read(path: str, follow: bool, limit: u64) -> File fails { Problem }
 }
 
