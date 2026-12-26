@@ -70,11 +70,12 @@ pub fn recover(log: str) -> Draft needs { Disk } fails { Problem } {
     let rev = number(b, 8)
     let p = number(b, 16)
     let n = number(b, 24)
-    if p > b.len() || n > LIMIT || p + n + 40 > b.len() { fail .Corrupt }
+    if p >= 1024 || p > b.len() || n > LIMIT || p + n + 40 > b.len() { fail .Corrupt }
     let at = 32 + p + n
     let hash = checksum(MAGIC, b[0..at])
     if hash != number(b, at) { fail .Corrupt }
     let path = std.text.from_utf8_slice(b[32..32 + p]) catch { _ => fail .Corrupt }
+    if !valid_path(path) { fail .Corrupt }
     let doc = text.Document.open(file.bytes.slice(32 + p, at), text.Options {}) catch { _ => fail .Corrupt }
     errdefer doc.close()
     at += 8

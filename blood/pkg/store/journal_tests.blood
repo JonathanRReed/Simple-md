@@ -109,3 +109,18 @@ test "a matching revision from another document cannot enter the journal" {
         assert (try record(d, edit)) is .Err(.Sequence)
     }
 }
+
+test "a relative path cannot redirect recovery" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-path-log")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let d = text.Document.open([97], text.Options {})?
+        defer d.close()
+        let base = d.snapshot()
+        defer base.close()
+        if (try begin("${std.r#test.TempDir.path(td)}/log", "../note", base)) is .Ok(j) {
+            j.close()?
+            assert false
+        }
+    }
+}
