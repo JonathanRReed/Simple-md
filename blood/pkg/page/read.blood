@@ -243,7 +243,23 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 while n<end && d[n]>32 { n+=1 }
                 if n>1 {
                     r.out.add(d[1..n],t.from+1,n-1,Look { to:0,bits:CAPTION | MUTED })
+                    if facts.components.captions.get_view(t.from) is .Some(c) {
+                        if c.number>0 { r.out.add(" ${c.number}",t.from+n,0,Look { to:0,bits:CAPTION }) }
+                        for span in c.values {
+                            if span.from<t.from+n || span.to>t.from+end { continue }
+                            let a = span.from-t.from
+                            r.out.add(d[n..a],t.from+n,a-n,Look { to:0,bits:CAPTION | MUTED })
+                            n = span.to-t.from
+                            r.out.add(d[a..n],span.from,n-a,Look { to:0,bits:CAPTION })
+                        }
+                    }
                     if n<end { r.out.add(d[n..end],t.from+n,end-n,Look { to:0,bits:CAPTION | MUTED }) }
+                    if facts.components.captions.get_view(t.from) is .Some(c) {
+                        if c.image!="" && !is_far(c.image) {
+                            break_line(mut r,t.to-1,0)
+                            put_item(mut r,Thing.Picture { address:c.image.clone(),night:"",alt:c.alt.clone(),width:0.0,height:0.0,part:0.0 },t.to-1,0)
+                        }
+                    }
                     r.out.add(" ",t.to-1,1,Look { to:0,bits:0 })
                     return
                 }

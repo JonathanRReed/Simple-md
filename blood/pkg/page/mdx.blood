@@ -1,9 +1,17 @@
 namespace page
 
 @derive(Copy)
-struct Component { start: u64, end: u64, parent: u64, accent: u32, fold: bool }
+struct Component { start: u64, end: u64, parent: u64, accent: u32, fold: bool, steps: u64 = 0 }
+
+struct Caption {
+    values: Vec<text.Span> = []
+    image: str = ""
+    alt: str = ""
+    number: u64 = 0
+}
 
 struct Components {
+    captions: Map<u64,Caption> = Map.new()
     frames: Vec<Component> = []
     problem: str = ""
     at: u64 = 0
@@ -22,6 +30,45 @@ priv fn accent(name: str) -> u32 {
     }
 }
 
+/// Only quoted literals can affect the presentation. Expressions stay text.
+priv fn literal(d: [u8],a: u64,end: u64) -> Option<text.Span> {
+    let i = a
+    while i<end && d[i]<=32 { i+=1 }
+    if i>=end || d[i]!='=' { return .None }
+    i+=1
+    while i<end && d[i]<=32 { i+=1 }
+    if i>=end || (d[i]!=34 && d[i]!=39) { return .None }
+    let to = std.bytes.find_byte(d,i+1,end,d[i])
+    if to>=end { return .None }
+    .Some(text.Span { from:i+1,to })
+}
+
+priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
+    let color = accent(r.name)
+    for mark in r.syntax {
+        if mark.kind!="attribute" { continue }
+        let span = literal(d,mark.end,r.end) ?? { continue }
+        let key = std.text.from_utf8_lossy(d[mark.start..mark.end])
+        if key=="title" || key=="type" || key=="label" || key=="href" || key=="icon" || key=="caption" {
+            c.values.push(span)
+        }
+        if key=="type" && r.name=="Callout" {
+            color = match std.text.from_utf8_lossy(d[span.from..span.to]).lower() {
+                "tip" | "success" => 2
+                "important" => 3
+                "warning" | "warn" => 4
+                "danger" | "caution" | "error" => 5
+                _ => 1
+            }
+        }
+        if r.name=="Image" || r.name=="Frame" {
+            if key=="src" { c.image = std.text.from_utf8_lossy(d[span.from..span.to]) }
+            if key=="alt" { c.alt = std.text.from_utf8_lossy(d[span.from..span.to]) }
+        }
+    }
+    color
+}
+
 /// Store parents by index. Finding an enclosing component needs one
 /// binary search and a walk up the nesting chain.
 fn components(tree: markdown.Tree,now: text.Content) -> Components {
@@ -36,8 +83,18 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
     }
     let parent: u64 = 0
     for r in spans.ranges {
-        if r.kind!="jsx-flow" || r.name=="" || r.name=="Tab" || r.name=="TabItem" { continue }
+        if (r.kind!="jsx-flow" && r.kind!="jsx-text") || r.name=="" { continue }
         while parent>0 && out.frames[parent-1].end<=r.start { parent = out.frames[parent-1].parent }
+        let label = Caption {}
+        let color = caption(mut label,r,source)
+        if r.name=="Step" && parent>0 {
+            out.frames[parent-1].steps+=1
+            label.number = out.frames[parent-1].steps
+        }
+        if !label.values.is_empty() || label.image!="" || label.number>0 {
+            out.captions.insert(r.start,move label)
+        }
+        if r.kind!="jsx-flow" || r.name=="Tab" || r.name=="TabItem" || r.name=="Step" { continue }
         // Stop before the closing marker. A paragraph can start with
         // that marker and continue with the next sibling.
         let end = r.end
@@ -55,7 +112,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
                 if node.kind==markdown.PARA && node.from==r.start { fold = separate }
             }
         }
-        out.frames.push(Component { start:r.start,end,parent,accent:accent(r.name),fold })
+        out.frames.push(Component { start:r.start,end,parent,accent:color,fold })
         parent = out.frames.len()
     }
     out
