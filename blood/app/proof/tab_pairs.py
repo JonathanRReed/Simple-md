@@ -17,7 +17,7 @@ def install(tabs):
     assert len(set(zip(route,route[1:])))==90 and route[0]==route[-1]==9
     tabs=tabs.replace("for i in 0..20u64 {",f"let route: [u64;90] = {route[1:]}\n            for i in 0..270u64 {{")
     tabs=tabs.replace("let k = i%10","let k = route[i%90]")
-    tabs=tabs.replace('eprintln("switch $elapsed $submit")','eprintln("switch $elapsed $submit")\n                if i%10==9 { Bell.mark(41) }')
+    tabs=tabs.replace('eprintln("switch $elapsed $submit $select")','eprintln("switch $elapsed $submit $select")\n                if i%10==9 { Bell.mark(41) }')
     return tabs.replace("0.02)","0.003)")
 
 
@@ -40,12 +40,13 @@ def run():
                 assert not any("dropped" in l or "command buffer failed" in l for l in lines)
                 ms=[int(l.split()[1])/1e6 for l in lines if l.startswith("switch ")]
                 submit=[int(l.split()[2])/1e6 for l in lines if l.startswith("switch ")]
+                select=[int(l.split()[3])/1e6 for l in lines if l.startswith("switch ")]
                 mem=[float(l.split()[3]) for l in lines if l.startswith(("mark 26 ","mark 41 "))]
                 assert len(ms)==(270 if count==10 else 0) and len(mem)==1+len(ms)//10
                 print(backend,count,os.getloadavg(),"rest",mem[0],"max",max(mem),file=report,flush=True)
                 if ms:
                     print("submit median",statistics.median(submit),"p95",sorted(submit)[256],
-                          "fence median",statistics.median(ms),"p95",sorted(ms)[256],file=report,flush=True)
+                          "select p95",sorted(select)[256],"fence median",statistics.median(ms),"p95",sorted(ms)[256],file=report,flush=True)
 
 
 if __name__=="__main__": run()

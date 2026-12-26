@@ -114,7 +114,18 @@ quit?
     for theme in (24,25):
         for family in range(26,30):
             steps += f"menu {theme}\nmenu {family}\ntabs ax 11\n"
-    run(steps+"menu 104\ntabs into\ntabs windows 1\ntabs count 12\ncmd q\nquit?")
+    run(steps+f"""menu 104
+open {c}
+tabs count 2
+tabs into
+shown {c}
+tabs count 12
+tabs windows 2
+menu 105
+tabs windows 1
+tabs count 13
+cmd q
+quit?""")
     assert all(p.read_bytes()==b"line\r\n" for p in notes)
     run(f"""finder {a}
 tabs prefer 0
