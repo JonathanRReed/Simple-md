@@ -152,13 +152,14 @@ fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mer
     let u = along(p,h)
     let v = along(p,!h)
     let boundary = if h { if sign>0.0 { r.right() } else { r.x } } else if sign>0.0 { r.bottom() } else { r.y }
-    if (boundary-u)*sign<24.0 { return p }
+    if (boundary-u)*sign<group_padding(b,parent)+6.0 { return p }
     let left = !h && v<r.center().x
     let slot = 3*(parent-g.nodes.len())+if h { 0 } else if left { 1 } else { 2 }
-    let inset = 4.0+lanes[slot].to_f32()*5.0
+    let inset = 7.0+lanes[slot].to_f32()*7.0
     lanes[slot]+=1
     let lane = if h { r.bottom()-inset } else if left { r.x+inset } else { r.right()-inset }
-    let turn = u+sign*std.num.min(20.0,std.f32.abs(boundary-u)/2.0)
+    let reach: f32 = if lanes[slot]%2==1 { 30.0 } else { 12.0 }
+    let turn = u+sign*std.num.min(reach,std.f32.abs(boundary-u)/2.0)
     bend(mut s,h,u,v,turn,lane,stroke.group,stroke)
     bend(mut s,h,turn,lane,boundary,lane,stroke.group,stroke)
     point(h,boundary,lane)

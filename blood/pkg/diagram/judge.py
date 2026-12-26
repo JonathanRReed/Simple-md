@@ -167,6 +167,12 @@ def examples():
         faults = geometry.native(n)
         if source.stem=='queue':
             nodes = dict(zip((i['id'] for i in n['items'] if i['role']=='node'),n['nodes']))
+            # An exit on the outer face must travel out of the group before turning back.
+            edges = [i for i in n['items'] if i['role']=='edge']
+            group = len(nodes)+len(n['clusters'])+next(i for i,e in enumerate(edges) if e['id']=='Queue')
+            stroke = next(s for s in n['strokes'] if s[0]==group)
+            if abs(stroke[2]-sum(nodes['Queue'][::2]))>.5 or stroke[6]<=stroke[2]:
+                faults['wrong face'] += 1
             if nodes['Mail'][0] < nodes['Queue'][0]+nodes['Queue'][2]:
                 faults['backwards exit'] += 1
         print(source.name,dict(faults))

@@ -372,3 +372,13 @@ test "diagram.nested target enters through group padding" {
     }
     assert(side)
 }
+
+test "diagram.small rank shifts stay straight through a label" {
+    let t = Track { horizontal:true,label:mermaid.Rect.new(35.0,14.0,20.0,20.0) }
+    for x in [15.0f32,30.0,45.0,60.0,75.0] {
+        t.points.push(mermaid.Pt.new(x,if x==45.0 { 24.0 } else { 20.0 }))
+    }
+    align_track(mut t,mermaid.Pt.new(0.0,20.0),mermaid.Pt.new(90.0,20.0))
+    for p in t.points { assert(p.y==20.0) }
+    assert(t.label.center().y==20.0)
+}
