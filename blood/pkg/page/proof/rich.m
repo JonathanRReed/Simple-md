@@ -1,4 +1,4 @@
-// Only the converter is called here. No pasteboard, window or HTML importer.
+// A private named pasteboard only. No window or HTML importer.
 #import <AppKit/AppKit.h>
 static NSPasteboard *testBoard;
 static NSString *text_of(const uint8_t *s, size_t n) {
@@ -16,7 +16,14 @@ int main(int argc,char **argv) {
             NSRange a=[html rangeOfString:@"<article>"], b=[html rangeOfString:@"</article>"];
             if (a.location==NSNotFound || b.location==NSNotFound) return 3;
             NSString *body=[html substringWithRange:NSMakeRange(a.location, NSMaxRange(b)-a.location)];
-            rtf=sm_rtf([body dataUsingEncoding:NSUTF8StringEncoding]);
+            NSData *article=[body dataUsingEncoding:NSUTF8StringEncoding];
+            testBoard=[NSPasteboard pasteboardWithUniqueName];
+            BOOL ok=sm_rich((const uint8_t *)"# Test",6,article.bytes,article.length,1);
+            NSString *plain=[testBoard stringForType:NSPasteboardTypeString];
+            NSString *markup=[testBoard stringForType:NSPasteboardTypeHTML];
+            rtf=[testBoard dataForType:NSPasteboardTypeRTF];
+            [testBoard releaseGlobally];
+            if (!ok || ![plain isEqual:@"# Test"] || ![markup hasSuffix:body] || !rtf.length) return 7;
             if (![rtf writeToFile:[path stringByAppendingString:@".rtf"] atomically:YES]) return 4;
         }
         NSAttributedString *text=[[NSAttributedString alloc] initWithRTF:rtf documentAttributes:nil];

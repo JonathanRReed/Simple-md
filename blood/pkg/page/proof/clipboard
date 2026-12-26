@@ -1,0 +1,23 @@
+#!/bin/sh
+# Run through tools/proofs APP ../../pkg/page/proof/clipboard
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
+printf '# Hello\n\n**World**' >"$tmp/note.md"
+cat >"$tmp/steps" <<STEPS
+open $tmp/note.md
+cmd a
+cmd c
+table-board # Hello;;**World**
+menu 121
+table-board # Hello;;**World**
+menu 122
+say
+menu 11
+table-board # Hello;;**World**
+cmd q
+quit?
+STEPS
+perl -e 'alarm 10; exec @ARGV' "$1" --window-drive "$tmp/steps" >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit 1; }
+grep -Fq 'copied [<article><h1 id="hello">Hello</h1><p><strong>World</strong></p></article>]' "$tmp/log" || { cat "$tmp/log"; exit 1; }
