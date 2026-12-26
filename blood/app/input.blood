@@ -180,7 +180,12 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
                 return
             }
             .Knob { at } => {
-                if p.page.knob() is .Some(r) { p.page.scroll_to(((y - down - at - 2.0) / std.num.max(p.page.height - r.h - 4.0, 1.0)).to_f64() * p.page.most()) }
+                if p.page.knob() is .Some(r) {
+                    let track = std.num.max(p.page.height - r.h - 4.0, 1.0)
+                    let top = std.num.clamp(y - down - at - 2.0, 0.0, track)
+                    p.page.held_knob = .Some(page.Rect { y: top + 2.0, ..r })
+                    p.page.scroll_to((top / track).to_f64() * p.page.most())
+                }
                 p.dirty = true
                 return
             }
@@ -247,7 +252,11 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
     if !p.ready { return }
     let at = y - down
     if x > p.w - 16.0 {
-        if p.page.knob() is .Some(r) { p.drag = .Knob { at: if at >= r.y && at < r.y + r.h { at - r.y } else { r.h / 2.0 } } }
+        if p.page.knob() is .Some(r) {
+            let inside = at >= r.y && at < r.y + r.h
+            p.drag = .Knob { at: if inside { at - r.y } else { r.h / 2.0 } }
+            if !inside { p.moved(x, y) }
+        }
         return
     }
     if p.page.under(x, at) is .Press { what } {
@@ -294,6 +303,7 @@ fn Pane.put_away(p: Pane, mut o: Office, s: str) needs { ui.WindowHost, Mac } {
 }
 
 fn Pane.released(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    p.page.held_knob = .None
     let was = p.drag
     p.drag = .Nothing
     p.dirty = true

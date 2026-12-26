@@ -86,7 +86,7 @@ test "a cell taken by a double click is copied without the space to the next one
     let state = std.sync.Shared.new_mutex(EvenState.new())
     defer std.sync.Shared.release_mutex(move state)
     provide { std.sys.Host, Even(state) } {
-        let source = "| a | b |\n|---|---|\n| one | two |\n| three | four |\n"
+        let source = "| a | b |\n|---|---|\n| one | two |\n| three | four |\n| five | six&amp; |\n| seven | eight |\n"
         let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
         defer doc.close()
         let tree = markdown.parse(source, markdown.Options.github())
@@ -97,6 +97,8 @@ test "a cell taken by a double click is copied without the space to the next one
             let at = std.bytes.find(d, 0, d.len(), std.bytes.of_str(w))
             assert p.plain(tree, doc.text(), at, at + w.len()) == w
         }
+        let six = std.bytes.find(d, 0, d.len(), std.bytes.of_str("six"))
+        assert p.plain(tree, doc.text(), six, six + 8) == "six&"
         let one = std.bytes.find(d, 0, d.len(), std.bytes.of_str("one"))
         assert p.plain(tree, doc.text(), one, one + 9) == "one\ttwo"
     }
@@ -144,5 +146,21 @@ test "a point finds its letter, word and link" {
         assert p.under(p.left + r.x + wide * 30.0, y) is .Nothing
         p.pick_to((0, 3), p.left + r.x + wide * 5.5, y, .Word)
         assert p.chosen() == .Some((0, 7))
+    }
+}
+
+test "a silent element after details leaves no closing bracket" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source = "<details><summary>More</summary></details>\n\n<script>alert(1)</script>\n\nEnd.\n"
+        let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        let plain = p.plain(tree, doc.text(), 0, source.len())
+        assert !plain.contains(">") && !plain.contains("alert") && plain.contains("End.")
+        assert after_element("<SCRIPT>x</ScRiPt >ok", 8, "script") == 19
     }
 }

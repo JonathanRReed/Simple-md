@@ -157,7 +157,7 @@ pub fn Shown.end_of(s: Shown, source: u64) -> u32 {
     let m = s.map[i - 1]
     if m.same { return std.num.min(at, m.at + m.len) }
     let d = s.text.view_of()
-    while at > m.at + 1 && d[at.to_u64() - 1] == '\t' { at -= 1 }
+    while at > m.at + 1 && (d[at.to_u64() - 1] == '\t' || d[at.to_u64() - 1] == '\n') { at -= 1 }
     at
 }
 

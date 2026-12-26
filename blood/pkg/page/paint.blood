@@ -142,10 +142,11 @@ fn Page.paint_block(p: Page, b: Block, y: f32, view_: Rect, mut out: Picture) ne
 
 /// The scroll bar's knob: as long as the part that is seen, but never too small to catch.
 pub fn Page.knob(p: Page) -> Option<Rect> {
+    if p.held_knob is .Some(r) { return .Some(r) }
     let most = p.most()
     if most < 1.0 { return .None }
     let whole = most + p.height.to_f64()
-    let h = std.num.max(p.height * (p.height.to_f64() / whole).to_f32(), 32.0)
+    let h = std.num.clamp((p.height - 4.0) * (p.height.to_f64() / whole).to_f32(), 32.0, p.height - 4.0)
     let part = std.num.clamp(p.offset() / most, 0.0, 1.0).to_f32()
     .Some(Rect { x: p.width - 11.0, y: 2.0 + (p.height - h - 4.0) * part, w: 8.0, h })
 }

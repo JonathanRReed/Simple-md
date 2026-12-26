@@ -18,8 +18,8 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 ## What was checked, and what was not
 
 - Checked by `proof/run`: open, resize, scroll by wheel, double click, drag, Copy, Copy as Markdown, hover address, a web link (recorded, not opened), an `#anchor`, a relative file with an anchor, Back, find with count and next.
-- Checked by the 12 page tests: layout after random edits equals a fresh one, copied text for random ranges, copy as Markdown, finding, places under a point.
-- Random edits: 4 runs of 5,500 through the queue. Three passed; one failed at edit 4,066. The fault is fixed and the page tests pass since, but the full 22,000 have not run again.
+- Checked by the page tests: layout after random edits equals a fresh one, copied text for random ranges, copy as Markdown, finding, places under a point.
+- The queue ran all 13 page tests successfully, including 22,000 edits in four seeds and the random scrolling test.
 - `tools/light app/proof/window BINARY FOLDER` opens inactive windows behind other windows. It checks Cmd-O with a supplied result, Open Recent, the drop handler with a private pasteboard, the Finder delegate, Cmd-N and Cmd-T, right-click Copy and Copy Link, Cmd-C, Cmd-F, Quit with and without windows, the empty view and four file errors. It changes the app appearance and frame, compares the frame across runs and replaces a file above the reading place. The PNGs come from the window's Metal renderer.
 - Check by hand on copies. Press Cmd-O and pick two files. Both should open in tabs.
 - Use Finder's Open With and drag another file over the page. Each should open once.
@@ -36,7 +36,6 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 4. Hostile documents: deep nesting, huge tables, giant lines, broken pictures, picture bombs, `javascript:` links, scripts in HTML and SVG. The limits are written (`native/picture.m`, `raw.blood`, `Pane.follow`), the proof is not.
 5. Proof pictures: 12 pages, light and dark, the old app on the left (`spikes/page/reference.ts`), and 6 kept in `pkg/page/pictures`. So far only a few single pages were looked at.
 6. The table of all core Reader IDs in `FEATURES.md`: works, partly, missing.
-7. Repeat the 20,000 random edits, and the test that scrolls in random steps.
 8. Diagrams: merge the local branch `blood`, then `diagram.render(source, style, measure)`; `spikes/page/figures.blood` paints one. Use the page's font and colors. On an error or an unknown type show the source and one line that says why. Today the source shows with a label.
 9. Outline from the headings.
 10. Smaller: Look Up (`Mac.look_up` exists, no menu item), finding by pattern, sorting tables and copying them as TSV, an app icon, READMEs for `page`, `mactext` and `app`.
@@ -44,10 +43,7 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 ## Known faults
 
 - A window always keeps a small empty page before its first document; it is never drawn.
-- The scroll bar's length is an estimate until the blocks were seen. The text doesn't move, the knob may a little.
-- A cell that ends in a character like `&amp;` in the last column still copies a line break when taken by itself.
-- `<script>alert(1)</script>` leaves a lone `>` on the page (seen by the lead with `<details>` in the paragraph before).
-- The limits of an integral stand too far from its sign.
+- The scroll bar's length is an estimate until the blocks were seen. The text doesn't move, the knob stays under the pointer while dragged but can change on release.
 
 ## Decisions that must stay
 

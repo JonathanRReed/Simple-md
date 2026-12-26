@@ -92,6 +92,21 @@ priv fn after(d: [u8], from: u64, mark: str) -> u64 {
     }
 }
 
+/// Skip the entire matching end tag, including its closing angle bracket.
+priv fn after_element(d: [u8], from: u64, name: str) -> u64 {
+    let i = from
+    while i < d.len() {
+        i = std.bytes.find_byte(d, i, d.len(), '<')
+        if i + 1 >= d.len() { break }
+        if d[i + 1] == '/' {
+            let (tag, len) = read_tag(d[i..d.len()])
+            if tag.name == name { return i + len }
+        }
+        i += 1
+    }
+    d.len()
+}
+
 /// Elements whose text is never shown: code, styles and what only programs read.
 priv fn is_silent(name: str) -> bool {
     name == "script" || name == "style" || name == "title" || name == "template" || name == "noscript" || name == "iframe" || name == "object" || name == "textarea" || name == "select" || name == "svg" || name == "math"
@@ -144,7 +159,7 @@ priv fn read_marks(mut out: Vec<HtmlMark>, d: [u8], base: u64) {
         }
         let kind: u8 = if t.name == "details" { if t.close { FOLD_END } else { FOLD } } else if t.name == "summary" && t.close { FOLD_BODY } else if t.name == "div" || t.name == "center" { if t.close { ALIGNED_END } else { ALIGNED } } else { 0 }
         if kind != 0 { out.push(HtmlMark { at: base + i, to: base + i + len, kind, value: if kind == FOLD { if t.has("open") { 1u8 } else { 0u8 } } else if kind == ALIGNED { align_of(t) } else { 0u8 } }) }
-        if is_silent(t.name) && !t.close { i = after(d, i + len, "</${t.name}") } else { i += len }
+        if is_silent(t.name) && !t.close { i = after_element(d, i + len, t.name) } else { i += len }
     }
 }
 
@@ -234,7 +249,7 @@ priv fn html_shows(d: [u8]) -> bool {
         let (t, len) = read_tag(d[i..d.len()])
         if len > 0 && !t.close {
             if t.name == "img" || t.name == "hr" || t.name == "details" || is_text_tag(t.name) { return true }
-            if is_silent(t.name) { end = after(d, end, "</${t.name}") }
+            if is_silent(t.name) { end = after_element(d, end, t.name) }
         }
         i = end
     }

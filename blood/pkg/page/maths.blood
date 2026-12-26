@@ -24,6 +24,10 @@ impl math.tex.MathMetrics for Tight {
         let g = m.font.glyph_metrics_by_id(glyph_id, fallback_cp)
         let i = glyph_id.to_u64() * 4
         if glyph_id == 0 || i + 3 >= m.boxes.len() { return g }
+        // The integral's advance already includes the slant. TeX adds it to the upper limit.
+        if fallback_cp >= 0x222B && fallback_cp <= 0x2233 {
+            g.advance = std.num.max(g.advance - g.italic_correction, g.advance * 0.4)
+        }
         math.tex.GlyphMetrics { ascent: std.num.max(m.boxes[i + 3], 0.0), descent: std.num.max(-m.boxes[i + 1], 0.0), has_exact_extents: true, ..g }
     }
     fn text_metrics(m: Tight, text: str) -> math.tex.TextMetrics { m.font.text_metrics(text) }

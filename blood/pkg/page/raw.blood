@@ -53,7 +53,7 @@ priv fn read_html(tree: markdown.Tree, src: [u8], facts: Facts, from: u64, to: u
             if end > i {
                 let (tag, len) = read_tag(raw[i..raw.len()])
                 if len > 0 && is_silent(tag.name) {
-                    i = if tag.close { end } else { after(raw, end, "</${tag.name}") }
+                    i = if tag.close { end } else { after_element(raw, end, tag.name) }
                     continue
                 }
                 if len > 0 && !is_text_tag(tag.name) {
