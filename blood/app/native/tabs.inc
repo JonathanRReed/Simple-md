@@ -44,8 +44,11 @@ static CGFloat titleHeight(NSWindow *w) { return MAX(0,w.contentView.bounds.size
 - (NSArray *)accessibilityTabs { return self.tabs; }
 - (NSArray *)accessibilityChildren { return self.tabs; }
 - (id)accessibilityValue { return self.selected < self.tabs.count ? self.tabs[self.selected] : nil; }
-- (CGFloat)width { return MAX(112,floor((NSWidth(self.bounds)-30)/MAX(1,self.count))); }
-- (NSUInteger)capacity { return MAX(1,floor((NSWidth(self.bounds)-30)/self.width)); }
+- (NSUInteger)capacity {
+    return MAX(1,MIN((CGFloat)self.count,floor((NSWidth(self.bounds)-30)/112)));
+}
+- (CGFloat)width { return MAX(1,(NSWidth(self.bounds)-30)/self.capacity); }
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.arrowCursor]; }
 - (void)reveal {
     if (self.selected < self.first) self.first = self.selected;
     if (self.selected >= self.first+self.capacity) self.first = self.selected+1-self.capacity;
@@ -126,7 +129,7 @@ static CGFloat titleHeight(NSWindow *w) { return MAX(0,w.contentView.bounds.size
                             NSParagraphStyleAttributeName:style};
     [NSGraphicsContext saveGraphicsState];
     NSRectClip(NSMakeRect(0,0,NSWidth(self.bounds)-30,28));
-    for (NSUInteger i=self.first;i<self.count && i<=self.first+self.capacity;i++) {
+    for (NSUInteger i=self.first;i<self.count && i<self.first+self.capacity;i++) {
         SmTab *tab = self.tabs[i];
         CGFloat x = (i-self.first)*self.width;
         NSRect r = NSMakeRect(x,0,self.width,28);

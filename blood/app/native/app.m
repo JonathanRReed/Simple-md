@@ -295,7 +295,12 @@ void sm_zen(uint64_t host, uint32_t enabled) {
 float sm_top(uint64_t host) {
     NSWindow *w = window_of(host);
     if (!w || titleStrip(w).hidden) return 0;
-    return titleHeight(w) + (tabsFor(w).count>1 ? 28 : 0);
+    SmTabs *bar = tabsFor(w);
+    CGFloat top = titleHeight(w);
+    if (bar.count<2) return top;
+    CGFloat y = NSHeight(w.contentView.bounds)-top-28;
+    if (NSMinY(bar.frame)!=y) [bar setFrameOrigin:NSMakePoint(0,y)];
+    return top+28;
 }
 
 void sm_frame(uint64_t host, float *f, size_t n) {
