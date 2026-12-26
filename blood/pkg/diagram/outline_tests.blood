@@ -27,3 +27,11 @@ test "diagram.workflow words and refusals" {
     assert(example("swimlane-beta\nsubgraph Process\nA").line>0)
     assert(example("usecase-beta\nactor user\nuser -- missing").line==3)
 }
+
+test "diagram.region headings and items" {
+    let sets = "venn-beta\ntitle Sets\nset A\n  text \"Solo\"\nset B\nunion A,B\n  text \"Both\""
+    drawn_words(sets,"Sets A Solo B Both")
+    assert(example(sets.replace("A,B","A,C")).line==6)
+    drawn_words("cynefin-beta\ntitle Tasks\ncomplex\n  \"Explore\"\nclear\n  \"Read\"","Tasks complex Explore clear Read")
+    assert(example("cynefin-beta\ncomplex\n  missing").line==3)
+}
