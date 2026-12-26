@@ -24,7 +24,8 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Typing, 50 MB file, p95 | same | under 2 ms | not tried |
 | Typing after 100,000 scattered edits | same | under 2 ms | not tried |
 | Scroll, 5 MB file, p95 frame | Read and Source | under 4 ms | Source 1.7 ms, Read 2.5 ms, both offscreen (prototypes) |
-| Markdown, full parse of 5 MB | 5 processes | under 5 ms | 16.4 ms on one core (`md`) |
+| Markdown, full parse of 5 MB | prose, tables, READMEs; 100 runs | under 5 ms | **1.5 to 2.7 ms** on all cores, p95 at most 4.1 (`pkg/markdown`); GitHub's `cmark-gfm` 38 to 204 ms on the same files |
+| Markdown after one typed character, 5 MB | 11 kinds of place | p95 under 0.05 ms in ordinary blocks | 0.004 to 0.027 ms; 0.19 in a label used 1,000 times; **missed:** 3.8 in one 5 MB line, 7.1 when a fence opens before everything |
 | Cold start to readable text | 20 starts | under 120 ms (old gate 800) | bare Mac window: 105 ms until the GPU is done. Our one-line app: 238 ms by a method that waits for a second frame |
 | Warm open to readable text | 20 opens | under 16 ms (old gate 150) | not built |
 | First screen of a 20 MB file | 20 opens | under 16 ms, app running (old gate 200) | not built |
@@ -35,8 +36,8 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | Idle processor use | 60 s, window open | 0 wake-ups we cause | 0.008% of one core, 26 wake-ups in 61 s with one window; about 1.1% with two (1 s sample), because Blood wakes every 16 ms (prototype) |
 | App size, installed | all files | under 30 MB | 3.4 MB page prototype, without fonts or Quick Look |
 | **Correct** | | | |
-| CommonMark spec examples | official file | all | not measured |
-| GitHub dialect examples and real READMEs | official file, old corpus | all, or named with a reason | plain `md`: 15 of 42 like the old app, 0 of 41 like GitHub (heading IDs, raw HTML and GitHub extras missing) |
+| CommonMark spec examples | official file | all | **652 of 652** |
+| GitHub dialect examples and real READMEs | official file, old corpus, real files | all, or named with a reason | **672 of 672** examples; 672 real files from this Mac the same as `cmark-gfm`; 34 of 41 saved github.com pages, the other 7 for named reasons |
 | Math, diagram types, code languages | old app's list, then rivals' | at least the longest list | diagrams 4 of the old app's 33, code languages 73 of 73 (91% like the old app on real files), common math drawn |
 | Hostile documents | fuzzing, old security cases | no crash, no script, no blocked load | not built |
 | **For everyone** | | | |
