@@ -142,15 +142,43 @@ fn service_group(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool {
         if east_west(a) { horizontal[edge.from] = true } else { vertical[edge.from] = true }
         if east_west(z) { horizontal[edge.to] = true } else { vertical[edge.to] = true }
     }
-    let used: Set<u64> = Set.new()
-    let widths = Vec.filled(2*n,0.0f32)
-    let heights = Vec.filled(2*n,0.0f32)
+    // A collision splits its own row or column. Keep later ranks
+    // beyond the whole split so a port never turns into its own box.
+    let across = Vec.filled(n,1u64)
+    let down = Vec.filled(n,1u64)
+    let count: Map<u64,u64> = Map.new()
+    let offsets = Vec.filled(n,0u64)
     for i in 0..n {
-        // A vertical fan-out needs more columns, never more rows.
-        while !used.insert(cols[i]+rows[i]*2*n) {
-            if vertical[i] && !horizontal[i] { cols[i]+=1 }
-            else { rows[i]+=1 }
+        let cell = cols[i]+rows[i]*n
+        let slot = count.get(cell) ?? 0
+        offsets[i] = slot
+        count.insert(cell,slot+1)
+        if vertical[i] && !horizontal[i] {
+            let span = std.num.max(across[cols[i]],slot+1)
+            across[cols[i]] = span
+        } else {
+            let span = std.num.max(down[rows[i]],slot+1)
+            down[rows[i]] = span
         }
+    }
+    let left: u64 = 0
+    let top: u64 = 0
+    for i in 0..n {
+        let w = across[i]
+        let h = down[i]
+        across[i] = left
+        down[i] = top
+        left+=w
+        top+=h
+    }
+    let widths = Vec.filled(left,0.0f32)
+    let heights = Vec.filled(top,0.0f32)
+    for i in 0..n {
+        let sideways = vertical[i] && !horizontal[i]
+        let x = across[cols[i]]+if sideways { offsets[i] } else { 0 }
+        let y = down[rows[i]]+if sideways { 0u64 } else { offsets[i] }
+        cols[i] = x
+        rows[i] = y
         let r = b.rects[children[i]]
         let w = std.num.max(widths[cols[i]],r.w)
         let h = std.num.max(heights[rows[i]],r.h)
