@@ -63,6 +63,24 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         widths.push(w)
         if !h { step = std.num.max(step,w*2.0) }
     }
+    // Interval coloring keeps long forks out of both the commit labels
+    // above and the tags below. Reuse a lane after a merge finishes.
+    let slots = Vec.filled(g.edges.len(),0u64)
+    let ends: Vec<Vec<u64>> = Vec.filled(lanes.len(),[])
+    if h {
+        for e in g.edges {
+            let i = e.from.index()
+            let j = e.to.index()
+            if track[i]==track[j] || j<=i+1 { continue }
+            let band = std.num.min(track[i],track[j])
+            let slot: u64 = 0
+            while slot<ends[band].len() && ends[band][slot]>i { slot+=1 }
+            if slot==ends[band].len() { ends[band].push(j) }
+            else { ends[band][slot] = j }
+            slots[e.id.index()] = slot
+            step = std.num.max(step,82.0+slot.to_f32()*7.0)
+        }
+    }
     let origin = if !g.show_branches { 16.0 } else if h { left } else { 64.0 }
     let cursor = origin
     if count==0 { cursor+=78.0 }
@@ -136,7 +154,12 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         if h && track[i]!=track[j] {
             let x = p.x+widths_by_column[columns[i]]/2.0+4.0
             let y = q.x-widths_by_column[columns[j]]/2.0-4.0
-            let lane = std.num.min(p.y,q.y)+38.0
+            if y-x>=52.0 {
+                // Fork after an incoming merge in the same inter-column gap.
+                x+=4.0
+                y-=4.0
+            }
+            let lane = std.num.min(p.y,q.y)+38.0+slots[e.id.index()].to_f32()*7.0
             p0 = mermaid.Pt.new(p.x+6.0,p.y+if p.y<q.y { 3.5 } else { -3.5 })
             p1 = mermaid.Pt.new(q.x-6.0,q.y+if p.y<q.y { -3.5 } else { 3.5 })
             turn = .Some((x,y,lane))

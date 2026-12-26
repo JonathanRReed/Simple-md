@@ -85,6 +85,15 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
         plane.nodes.push(vertex_size(b.rects[child],h))
     }
     plane.edges = std.mem.take(mut b.local[id])
+    // A loop belongs beside its node even when the rank has siblings.
+    let extra_width = Vec.filled(plane.nodes.len(),0.0f32)
+    for e in plane.edges {
+        if e.from!=e.to { continue }
+        let text = b.tracks[e.id].label
+        let side = if h { text.h } else { text.w }
+        extra_width[e.from]+=side+if g.state { 18.0 } else { 30.0 }
+    }
+    for k in 0..extra_width.len() { plane.nodes[k].across+=extra_width[k] }
     if !split_edges(mut plane,b.tracks,mut b.budget) { return false }
     let space: f32 = if g.table { 42.0 } else if g.state { 21.0 } else { 28.0 }
     // Fan-in needs enough depth for adjacent curves to meet their ports
@@ -96,6 +105,10 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
         }
     }
     let size = arrange(mut plane,std.num.max(28.0,st.node_spacing),std.num.max(space,st.rank_spacing/2.0))
+    for k in 0..extra_width.len() {
+        plane.nodes[k].x-=extra_width[k]/2.0
+        plane.nodes[k].across-=extra_width[k]
+    }
     let anonymous = inner && (g.groups[id-n].key.starts_with("note-group-") || g.groups[id-n].key.starts_with("divider-id-"))
     let pad: f32 = if anonymous { 3.0 } else if inner { group_padding(b,id) } else { st.padding }
     let title = b.rects[id]
@@ -117,6 +130,7 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
     let main = along(size,h)
     let margin: f32 = 0.0
     let loops = Vec.filled(plane.nodes.len(),0u64)
+    let widths = Vec.filled(plane.nodes.len(),0.0f32)
     for e in plane.edges {
         let t = b.tracks[e.id]
         let text = t.label
@@ -129,8 +143,8 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
             let z = plane.nodes[e.to]
             let label_cross = if h { text.h } else { text.w }
             let label_along = if h { text.w } else { text.h }
-            let lane = outer+if g.state { 18.0+label_cross/2.0 } else { 30.0+label_cross/2.0 }
-            outer = lane+label_cross/2.0
+            let lane = a.x+a.across/2.0+widths[e.from]+if g.state { 18.0+label_cross/2.0 } else { 30.0+label_cross/2.0 }
+            widths[e.from] = lane+label_cross/2.0-a.x-a.across/2.0
             let gap = std.num.max(24.0,label_along/2.0+12.0)+loops[e.from].to_f32()*24.0
             loops[e.from]+=1
             let u = a.y-gap

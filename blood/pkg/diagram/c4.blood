@@ -24,7 +24,7 @@ fn arguments(body: str) -> Vec<str> {
 }
 
 fn c4(mut d: Drawing,mut a: Source) -> Graph {
-    let g = Graph {}
+    let g = Graph { dir:.Right }
     let stack: Vec<mermaid.SubgraphId> = []
     let keys: Set<str> = Set.new()
     let types: Vec<str> = ["Person","System","SystemDb","SystemQueue","Container","ContainerDb","ContainerQueue","Component","ComponentDb","ComponentQueue"]

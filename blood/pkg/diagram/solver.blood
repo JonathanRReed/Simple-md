@@ -111,7 +111,16 @@ fn keep(mut p: Paper,s: mermaid.Stroke) {
 fn detour(mut p: Paper,s: mermaid.Stroke) -> bool {
     let a = s.p0
     let b = s.p1
-    let h = std.f32.abs(a.x-b.x)>std.f32.abs(a.y-b.y)
+    let horizontal = std.f32.abs(a.x-b.x)>std.f32.abs(a.y-b.y)
+    for h in [horizontal,!horizontal] {
+        if detour_axis(mut p,s,h) { return true }
+    }
+    false
+}
+
+fn detour_axis(mut p: Paper,s: mermaid.Stroke,h: bool) -> bool {
+    let a = s.p0
+    let b = s.p1
     let start = along(a,h)
     let end = along(b,h)
     let center = (along(a,!h)+along(b,!h))/2.0
@@ -191,7 +200,10 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
     if branch {
         for e in s.edges { p.ports.push((e.waypoints[0],e.waypoints[e.waypoints.len()-1])) }
     }
-    for stroke in s.strokes {
+    let cursor: u64 = 0
+    while cursor<s.strokes.len() {
+        let stroke = s.strokes[cursor]
+        cursor+=1
         let id = stroke.group.to_u64()
         if id==0 || id<offset || id-offset>=s.edges.len() { p.lines.push(stroke)
             continue }
@@ -201,7 +213,26 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
         let e = s.edges[id-offset]
         let from = if e.from_subgraph is .None { e.from.index() } else { std.u64.MAX }
         let to = if e.to_subgraph is .None { e.to.index() } else { std.u64.MAX }
-        if lane_free(mut p,stroke,from,to) { keep(mut p,stroke) }
+        // Decide on both halves of a bend together. Its midpoint can
+        // itself be inside a box, so fixing one half cannot work.
+        let clear = lane_free(mut p,stroke,from,to)
+        if !branch && stroke.kind==.QuadBezier && cursor<s.strokes.len() {
+            let next = s.strokes[cursor]
+            if next.group==stroke.group && next.kind==.QuadBezier && next.p0==stroke.p1 {
+                if next.p1.x<0.0 || next.p1.y<0.0 || next.p1.x>w || next.p1.y>h { return false }
+                cursor+=1
+                if clear && lane_free(mut p,next,from,to) {
+                    keep(mut p,stroke)
+                    keep(mut p,next)
+                } else {
+                    let whole = stroke
+                    whole.p1 = next.p1
+                    if !detour(mut p,whole) { return false }
+                }
+                continue
+            }
+        }
+        if clear { keep(mut p,stroke) }
         else if !detour(mut p,stroke) { return false }
     }
     s.strokes = move p.lines

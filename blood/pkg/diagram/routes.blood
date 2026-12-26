@@ -167,6 +167,15 @@ fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mer
     let node = b.rects[id]
     let face = if h { if sign>0.0 { node.right() } else { node.x } } else if sign>0.0 { node.bottom() } else { node.y }
     if (boundary-face)*sign<group_padding(b,parent)+6.0 { return p }
+    if h {
+        // Unequal widths alone do not justify a trip around the group.
+        let open = for sibling in b.children[parent] {
+            if sibling==id { continue }
+            let other = b.rects[sibling]
+            if other.y<=v && other.bottom()>=v && (other.center().x-face)*sign>0.0 { break false }
+        } else { true }
+        if open { return p }
+    }
     // Leave the bounding rectangle before turning past a sloping face.
     if (face-u)*sign>0.1 {
         bend(mut s,h,u,v,face,v,stroke.group,stroke)
