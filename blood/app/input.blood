@@ -843,6 +843,10 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         }
         return
     }
+    if (tag==COPY_RICH || tag==COPY_HTML) && p.editor.client==0 && p.ready {
+        let i=paper_of(papers,p.reader_id()) ?? { return }
+        return p.copy_reader(mut o,papers[i].syntax(),papers[i].content(),tag)
+    }
     if o.logs != "" && (tag == SOURCE || tag == EDIT || tag == LIVE || tag == SIDE || (p.editor.active && tag >= EDIT) || (p.editor.client != 0 && (tag == FIND || tag == NEXT || tag == PREVIOUS || tag == ALL || tag == PASTE || tag == COPY || tag == COPY_SOURCE))) {
         p.editor.commands.push(tag)
         return
@@ -868,7 +872,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
     p.dirty = true
     let copy = ""
     match tag {
-        COPY | COPY_SOURCE | COPY_HTML | COPY_RICH => return p.copy_reader(mut o,papers[i].syntax(),now,tag)
+        COPY | COPY_SOURCE => return p.copy_reader(mut o,papers[i].syntax(),now,tag)
         COPY_LINK => copy = o.asked.1.clone()
         ALL => { if !p.part { p.page.pick_all() } }
         PASTE => {

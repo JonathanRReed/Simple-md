@@ -6,7 +6,8 @@ const COPY_HTML: i32 = 122
 fn Pane.copy_reader(mut p: Pane,mut o: Office,tree: markdown.Tree,now: text.Content,tag: i32) needs { Mac,ui.WindowHost,page.Shaper } {
     if p.find.focus { p.put_away(mut o,p.find.query); return }
     let range=p.page.chosen() ?? { return }
-    let source=p.page.source(tree,now,range.0,range.1)
+    let whole=range.0==0 && range.1>=tree.len
+    let source=if whole { source_string(now,0,tree.len) } else { p.page.source(tree,now,range.0,range.1) }
     if tag==COPY_SOURCE { p.put_away(mut o,source); return }
     let plain=source.clone()
     // A word picked inside a styled run copies the word itself. The explicit
@@ -15,7 +16,7 @@ fn Pane.copy_reader(mut p: Pane,mut o: Office,tree: markdown.Tree,now: text.Cont
         let literal=source_string(now,range.0,range.1)
         if !literal.contains("\n") && p.page.plain(tree,now,range.0,range.1)==literal { plain=literal }
     }
-    let article=if range.0==0 && range.1>=tree.len {
+    let article=if whole {
         article_html(tree,now,p.page.room.folder,p.page.facts.includes(),true)
     } else { fragment(source,tree.options,p.page.room.folder) }
     p.publish_copy(mut o,tag,plain,article)
