@@ -65,3 +65,12 @@ test "diagram.radar values and refusals" {
     assert(example(src.replace("max 5","max 3")).line>0)
     assert(example(src.replace("max 5","unknown")).line==6)
 }
+
+test "diagram.requirement forward reference and direction" {
+    let src = "requirementDiagram\ndirection LR\na - satisfies -> b\nelement a {\ntype: device\n}\nrequirement b:::pass {\ntext: Starts<br/>quickly\n}\nclassDef pass fill:#ff0000"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.edges.len()==1)
+    assert(d.scene.nodes[0].rect.right()<d.scene.nodes[1].rect.x)
+    assert(d.scene.nodes[1].style.fill==.Some(color.from_rgba_u32(0xff0000ff)))
+    assert(example(src.replace("-> b","-> missing")).line==3)
+}
