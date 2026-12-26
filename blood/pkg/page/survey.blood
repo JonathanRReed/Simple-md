@@ -60,6 +60,7 @@ pub fn survey(tree: markdown.Tree, now: text.Content, from: u64, to: u64, m: Mea
     let paragraph = false
     let sliced = false
     let line_start = false
+    let card = false
     let value: u32 = 0
     let noted: u64 = 0
     // What is open already: its first block came before, or is the first one here.
@@ -76,13 +77,15 @@ pub fn survey(tree: markdown.Tree, now: text.Content, from: u64, to: u64, m: Mea
             // A flow tag following another tag can share its paragraph.
             // Give it a slice so a panel never hides the next panel.
             if tree.options.mdx && paragraph {
-                if line_start && kind==markdown.MDX_TAG && leaf is .Some(at) && t.from>at {
+                let next_card = kind==markdown.MDX_TAG && is_card(now.bytes(t.from,std.num.min(t.to,t.from+10)))
+                if line_start && kind==markdown.MDX_TAG && leaf is .Some(at) && t.from>at && !(card && next_card) {
                     let first = out.starts.len()
                     add_leaf(mut out,now,markdown.PARA,value,at,t.from,m,if noted>0 { NOTED } else { 0 })
                     if sliced { out.starts[first].flags &= COUNTS ^ 255 }
                     sliced = true
                     leaf = .Some(t.from)
                 }
+                if kind==markdown.MDX_TAG { card = next_card }
                 if kind!=markdown.SPACE && kind!=markdown.PREFIX { line_start = kind==markdown.HARD_BREAK }
             }
             if kind == markdown.FOOT_REF { out.refs.push(NoteRef { at: t.from, key: markdown.note_key_of(now.bytes(t.from, t.to), tree.options) }) } else if kind == markdown.FOOT_MARK && !out.notes.is_empty() {
@@ -96,6 +99,7 @@ pub fn survey(tree: markdown.Tree, now: text.Content, from: u64, to: u64, m: Mea
         if is_leaf(kind) {
             paragraph = kind==markdown.PARA
             line_start = false
+            card = false
             sliced = false
             leaf = .Some(t.from)
             value = t.value

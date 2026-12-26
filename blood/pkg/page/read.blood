@@ -498,6 +498,7 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
         }
     }
     let done = false
+    let cards: Vec<u32> = []
     tree.tokens(from, to) { t =>
         if done || t.from >= to && t.kind < 128 { return }
         if t.kind == markdown.PARA_END || t.kind == markdown.HEADING_END {
@@ -508,12 +509,24 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
         if tree.options.mdx && t.kind==markdown.HARD_BREAK && (r.out.here()==0 || t.to==to) { return }
         let a = std.num.max(t.from, from)
         let b = std.num.min(t.to, to)
+        if t.kind==markdown.MDX_TAG && is_card(src[a-from..b-from]) && (a==from || !cards.is_empty()) {
+            cards.push(r.out.here())
+        }
         inline_token(mut r, markdown.Token { from: a, to: b, ..t }, src[a - from..b - from], facts)
     }
     finish(mut r)
     let level = leaf.value & 7
     let to_here = r.out.here()
     if tree.options.mdx && to_here==0 { return Shown.new() }
+    if !cards.is_empty() && leaf.kind==markdown.PARA {
+        r.out.cards = true
+        for i in 0..cards.len() {
+            let end = if i+1<cards.len() { cards[i+1] } else { to_here }
+            r.out.pieces.push(Piece { part:.Text,from:cards[i],to:end })
+        }
+        let Reader { out, .. } = r
+        return out
+    }
     let formula = is_formula(r.out, 0, to_here)
     r.out.pieces.push(Piece { part: if leaf.kind == markdown.HEADING { Part.Heading { level } } else { Part.Text }, from: 0, to: to_here, align: if formula { CENTER } else { facts.regions.align_at(from) } })
     if tree.options.mdx && facts.components.summary(from) {

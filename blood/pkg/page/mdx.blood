@@ -128,7 +128,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         if !label.values.is_empty() || label.image!="" || label.number>0 {
             out.captions.insert(r.start,move label)
         }
-        if r.kind!="jsx-flow" || r.name=="Step" { continue }
+        if r.kind!="jsx-flow" || r.name=="Step" || r.name=="Card" || r.name=="LinkCard" { continue }
         // Stop before the closing marker. A paragraph can start with
         // that marker and continue with the next sibling.
         let end = r.end
@@ -272,4 +272,9 @@ fn Shown.attribute(mut s: Shown,d: [u8],a: Attribute,compact: bool) {
     s.add(d[0..n],a.span.from,n,look)
     s.add("…",a.span.from+n,d.len()-n,look)
     s.hints.push(Hint { from,to:s.here(),full:std.text.from_utf8_lossy(d) })
+}
+
+fn is_card(d: [u8]) -> bool {
+    (d.starts_with("<Card") && d.len()>5 && d[5]<=32) ||
+        (d.starts_with("<LinkCard") && d.len()>9 && d[9]<=32)
 }

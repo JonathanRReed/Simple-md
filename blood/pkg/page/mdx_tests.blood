@@ -142,3 +142,32 @@ test "MDX long attributes keep UTF8, hover text and full Copy" {
         p.forget_all()
     }
 }
+
+test "MDX adjacent cards share wide rows and wrap on narrow pages" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source = "<CardGrid>\n<Card title='First' />\n<LinkCard title='Second' />\n</CardGrid>"
+        let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source,markdown.Options.for_path("a.mdx"))
+        defer tree.close()
+        for width in [320.0f32,760.0f32] {
+            let p = paper(tree,doc.text(),"/x",width,900.0)
+            let seen = false
+            while p.next_block(tree,doc.text()) is .Some(l) {
+                defer l.drop()
+                if !l.shown.cards { continue }
+                assert l.shown.pieces.len()==2
+                let start = l.shown.pieces[1].from
+                for row in l.rows {
+                    if row.from==start {
+                        assert (row.x>l.rows[0].x)==(width>500.0)
+                        seen = true
+                    }
+                }
+            }
+            assert seen
+        }
+    }
+}
