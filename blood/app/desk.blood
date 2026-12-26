@@ -114,6 +114,7 @@ pub fn Pane.read(mut p: Pane, settings: Settings, path: str, jobs: std.sync.Chan
     p.turn += 1
     p.path = path.clone()
     p.identity = .None
+    p.part = false
     p.goal = goal
     p.words = ("", "")
     ask(p, jobs)
@@ -134,6 +135,13 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
         p.dirty = true
     } else if n.turn == p.turn {
         if n.problem is .Some(why) {
+            if p.part && why != .Same {
+                p.page.forget_all()
+                p.ready = false
+                p.identity = .None
+                p.part = false
+                p.dirty = true
+            }
             if why == .Same {} else if why == .Busy { p.check_at = ui.WindowHost.now_ns() + 150_000_000 } else if p.ready { p.tell(words_for(why, p.path).0) } else {
                 p.words = words_for(why, p.path)
                 p.identity = .None
@@ -142,28 +150,27 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
         } else {
             let News { doc, tree, read, part, id, .. } = move n
             let kept: Option<(u64, f32)> = p.goal
-            let same = false
-            if p.ready { kept = .Some(p.page.reading()) }
+            let same = p.part && p.identity == .Some(id.clone())
+            if part { kept = .None } else if p.ready && (!p.part || p.goal is .None) { kept = .Some(p.page.reading()) }
             let at = paper_of(papers, p.id)
             if move doc is .Some(new) {
                 if move tree is .Some(t) {
                     if at is .Some(i) {
-                        if kept is .Some(r) { kept = .Some((moved_place(papers[i].doc.text(), new.text(), r.0), r.1)) }
+                        if p.ready && !p.part {
+                            if kept is .Some(r) { kept = .Some((moved_place(papers[i].doc.text(), new.text(), r.0), r.1)) }
+                        }
                         std.mem.replace(mut papers[i].doc, move new).close()
                         std.mem.replace(mut papers[i].tree, move t).close()
                     } else { papers.push_linear(Paper { id: p.id, doc: move new, tree: move t }) }
                 } else { new.close() }
-            } else if move tree is .Some(t) {
-                if at is .Some(i) { std.mem.replace(mut papers[i].tree, move t).close() } else { t.close() }
-                same = true
-            }
+            } else if move tree is .Some(t) { t.close() }
             if move read is .Some(r) {
                 if paper_of(papers, p.id) is .Some(i) {
                     p.show(papers[i], move r, kept, same)
                     p.part = part
                     p.identity = .Some(id)
                     if !part { p.goal = .None }
-                    recent = !same
+                    recent = !part
                 }
             }
             if recent {
@@ -235,10 +242,10 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
             d.panes.push(p)
             continue
         }
-        if p.ready {
+        if p.ready && !p.part {
             d.office.settings.left(p.path, p.page.reading())
-            p.page.forget_all()
         }
+        p.page.forget_all()
         let f: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
         Mac.frame(p.host, mut f)
         if f[2] > 0.0 { d.office.settings.frame = f }
@@ -309,7 +316,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
     let recent = d.office.settings.recent.clone()
     for p in mut d.panes {
         let now = ui.WindowHost.now_ns()
-        if p.check_at != 0 && now >= p.check_at {
+        if !p.part && p.check_at != 0 && now >= p.check_at {
             p.check_at = 0
             Mac.watch(p.id.to_i32(), p.path)
             ask(p, jobs)
@@ -335,7 +342,8 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             if !moving { busy = true }
         }
         if busy { wait = 0 }
-        for t in [p.check_at, p.toast_until, p.copied_until] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
+        let check = if p.part { 0u64 } else { p.check_at }
+        for t in [check, p.toast_until, p.copied_until] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
     }
     let state = d.state()
     if !d.office.headless && !d.panes.is_empty() { show_state(d.office.menu, state) }

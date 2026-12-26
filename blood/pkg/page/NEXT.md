@@ -21,6 +21,7 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 - Checked by the page tests: layout after random edits equals a fresh one, copied text for random ranges, copy as Markdown, finding, places under a point.
 - The queue ran 22,000 edits in four seeds and random scrolling. After adding chart and footnote checks, 15 passed, including one cached result.
 - `tools/light app/proof/window BINARY FOLDER` opens inactive windows behind other windows. It checks Cmd-O with a supplied result, Open Recent, the drop handler with a private pasteboard, the Finder delegate, Cmd-N and Cmd-T, right-click Copy and Copy Link, Cmd-C, Cmd-F, Quit with and without windows, the empty view and four file errors. It changes the app appearance and frame, compares the frame across runs and replaces a file above the reading place. The PNGs come from the window's Metal renderer.
+- `tools/light app/proof/large BINARY` verifies that the full file replaces a preview, restores a saved position and rejects a later zero byte.
 - Check by hand on copies. Press Cmd-O and pick two files. Both should open in tabs.
 - Use Finder's Open With and drag another file over the page. Each should open once.
 - Right-click a link in a background window. Its menu should offer Copy Link for that window.
@@ -28,14 +29,14 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 - Switch macOS appearance with Match System selected. Every window should follow.
 - Core Reader coverage is in READER.md. All 54 IDs match FEATURES.md in order. There are 12 working, 18 partial and 24 missing.
 - Run `~/.local/bin/mac-slot run --project Simple-md-Blood --gb 3 --limit 200 -- python3 app/proof/compare.py BINARY`. I reviewed 12 pairs in both themes. Six examples in pictures have the old app left and Blood right. I added space around display math and return links to repeated footnotes, then checked both again. The old app still aligns equation numbers better and gives syntax tokens more distinct colors.
-- Run the same queue command with `app/proof/hostile.py`. At load 3.23, 2.91, 3.63 each generated file ran once. The seven processes took 0.13 to 0.30 seconds each, peak RSS 69,468,160 bytes. No crash or request reached the loopback listener. HTML copy excluded script text and the javascript link reported rejection. This tests these inputs, not every execution or network path.
+- Run the same queue command with `app/proof/hostile.py`. At load 3.76, 2.80, 3.17 each generated file ran once. The seven processes took 0.13 to 0.29 seconds each, peak RSS 69,681,152 bytes. No process crashed and the loopback listener received no connection. HTML copy excluded script text and the javascript link reported rejection. This tests these inputs, not every execution or network path.
 
 ## Open, most important first
 
 1. Do the five manual checks above.
-2. Numbers through the queue against the targets: first readable frame 120 ms, 5 and 50 MB opened in 16 ms, scrolling 5 MB at 120 Hz with 0 dropped frames, 60 MB at rest, 0 processor use when idle, app under 30 MB. Method: `spikes/glass/RESULT.md`. Suspects: the math font (about 30 ms at its first use), Metal's memory, `Tree.open_at` in 50 MB, finding and copying very large selections.
+2. See NUMBERS.md for the queue runs. Cold start, large document memory and literal zero idle CPU remain open. Check foreground presentation on a separate test machine.
 3. Try VoiceOver speech by hand. The process reads its own AppKit tree in `app/proof/window`, including levels, links, list rows, cells and image alt text.
-10. Smaller: Look Up (`Mac.look_up` exists, no menu item), finding by pattern, sorting tables and copying them as TSV, an app icon, READMEs for `page`, `mactext` and `app`.
+4. Smaller items include Look Up (`Mac.look_up` exists, no menu item), finding by pattern, sorting tables and copying them as TSV, an app icon, READMEs for `page`, `mactext` and `app`.
 
 ## Known faults
 
@@ -53,4 +54,4 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 - Nothing is fetched. Only `http`, `https` and `mailto` go to the browser, after a click.
 - Files are watched by system events and read with `store.open`, not `store.watch`, which would keep a second copy.
 - The app registers for Markdown with rank `None`, so it never becomes the default.
-- Mac code: `app/native/app.m` 485 lines, `app/native/chart.m` 90 lines, `pkg/mactext/native` 687 lines.
+- Mac code: `app/native/app.m` 496 lines, `app/native/chart.m` 90 lines, test only `app/native/measure.inc` 20 lines, `pkg/mactext/native` 687 lines.

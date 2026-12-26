@@ -56,7 +56,7 @@ priv fn trouble_of(p: store.Problem) -> Trouble {
 }
 
 /// Does jobs until there are no more.
-pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { store.Disk, ChartInk, mactext.Pixels, Bell, std.tasks.Tasks } {
+pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { store.Disk, store.Native, ChartInk, mactext.Pixels, Bell, std.tasks.Tasks } {
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed => return }
         match job {
@@ -88,7 +88,25 @@ priv fn failed(pane: u64, turn: u64, path: str, why: Trouble, out: std.sync.Chan
     tell(move n, out)
 }
 
-priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know: Option<store.Identity>, out: std.sync.Channel<News>) needs { store.Disk, Bell, std.tasks.Tasks } {
+/// Give the window a first screen without allocating or indexing a whole large file.
+/// The complete read still checks the path, encoding and size before entering Recents.
+priv fn preview(pane: u64, turn: u64, path: str, measures: page.Measures, out: std.sync.Channel<News>) needs { store.Native, Bell } {
+    let .Some((id, bytes)) = store.preview(path, LONG, FIRST * 2) else { return }
+    let doc = match try text.Document.open(move bytes, text.Options {}) {
+        .Ok(d) => move d
+        .Err(_) => return
+    }
+    if doc.text().file().nul_at is .Some(_) {
+        doc.close()
+        return
+    }
+    let tree = markdown.glimpse(doc.text(), markdown.Options.github(), 0, FIRST).into_tree()
+    let read = page.read_document(tree, doc.text(), measures)
+    tell(News { pane, turn, path: path.clone(), doc: .Some(move doc), tree: .Some(move tree), read: .Some(read), part: true, id, problem: .None, photo: .None }, out)
+}
+
+priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know: Option<store.Identity>, out: std.sync.Channel<News>) needs { store.Disk, store.Native, Bell, std.tasks.Tasks } {
+    if know is .None { preview(pane, turn, path, measures, out) }
     let file = match try store.open(path) {
         .Ok(f) => f
         .Err(e) => return failed(pane, turn, path, trouble_of(e), out)
@@ -108,16 +126,9 @@ priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know
     let options = markdown.Options.github()
     let shot = doc.snapshot()
     defer shot.close()
-    let whole = Option<text.Document>.Some(move doc)
-    if shot.text().len() > LONG && know is .None {
-        let tree = markdown.glimpse(shot.text(), options, 0, FIRST).into_tree()
-        let read = page.read_document(tree, shot.text(), measures)
-        tell(News { pane, turn, path: path.clone(), doc: move whole, tree: .Some(move tree), read: .Some(read), part: true, id: id.clone(), problem: .None, photo: .None }, out)
-        whole = .None
-    }
     let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
     let tree = markdown.parse_all(shot, options, stop)
     let read: Option<page.Reading> = .None
     if tree is .Some(t) { read = .Some(page.read_document(t, shot.text(), measures)) }
-    tell(News { pane, turn, path: path.clone(), doc: move whole, tree: move tree, read, part: false, id, problem: .None, photo: .None }, out)
+    tell(News { pane, turn, path: path.clone(), doc: .Some(move doc), tree: move tree, read, part: false, id, problem: .None, photo: .None }, out)
 }

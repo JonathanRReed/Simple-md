@@ -3,6 +3,7 @@
 // which the main loop empties. No document is read here.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#import <Metal/Metal.h>
 #include <fcntl.h>
 #include <pthread.h>
 
@@ -124,7 +125,17 @@ static BOOL drop(NSView *me, SEL what, id<NSDraggingInfo> info) {
 // Before the first window: files that Finder opens arrive while the app starts.
 void sm_start(uint32_t testing) {
     @autoreleasepool {
-        if (testing) { testBoard = [NSPasteboard pasteboardWithUniqueName]; atexit(releaseBoard); }
+        if (testing == 1) { testBoard = [NSPasteboard pasteboardWithUniqueName]; atexit(releaseBoard); }
+        // Let the driver prepare its first command while AppKit starts.
+        if (testing != 2) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            @autoreleasepool {
+                NSArray<id<MTLDevice>> *devices = MTLCopyAllDevices();
+                if (devices.count == 1) {
+                    id<MTLCommandQueue> queue = [devices.firstObject newCommandQueue];
+                    [[queue commandBuffer] commit];
+                }
+            }
+        });
         target = [SmTarget new];
         Class c = objc_getClass("UiAppDelegate");
         class_addMethod(c, @selector(application:openURLs:), (IMP)open_urls, "v@:@@");

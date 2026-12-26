@@ -1,0 +1,66 @@
+"""Instrument an isolated release copy only. Run from blood through mac-slot."""
+from pathlib import Path
+import os
+import shutil
+import subprocess
+import tempfile
+import hashlib
+
+assert os.environ.get("MAC_SLOT_HELD")
+root = Path(__file__).resolve().parents[2]
+app = root/"app"
+cache = Path(os.environ.get("SIMPLEMD_BLOOD_ROOT", Path.home()/".t3/projects/simple-md-blood"))/"cache/alone"
+out = root/"build/measure"
+out.mkdir(exist_ok=True,parents=True)
+subprocess.run([app/"alone","build","app.main","--release","-o","simplemd-blood"],check=True)
+mirror = cache/hashlib.sha1(str(app).encode()).hexdigest()[:12]
+print("load",os.getloadavg(), "app bytes", (mirror/"simplemd-blood").stat().st_size+(app/"Info.plist").stat().st_size,flush=True)
+with tempfile.TemporaryDirectory(dir=out) as tmp:
+    stage = Path(tmp)/"candidate"
+    shutil.copytree(mirror,stage,ignore=shutil.ignore_patterns("build","simplemd-blood"))
+    def patch(name,old,new):
+        p = stage/name
+        s = p.read_text()
+        assert old in s,old
+        p.write_text(s.replace(old,new,1))
+    shutil.copy(app/"proof/measure.in",stage/"app/measure.blood")
+    patch("app/native/app.m","#include <fcntl.h>",'#include <fcntl.h>\n#include "measure.inc"')
+    patch("app/native.blood","fn start(", 'fn until(deadline: u64) = "sm_until"\n    fn start(')
+    patch("app/native.blood","fn wake(", 'fn mark(stage: u32) = "sm_mark"\n    fn wake(')
+    patch("app/main.blood","mactext.Native.connect()", "Bell.mark(0)\n    mactext.Native.connect()")
+    patch("app/main.blood","for f in files",'''if steps is .Some(s) { if s.starts_with("cold ") { d.open_file(s[5..s.len()].clone(), 0, jobs) } }
+        for f in files''')
+    patch("app/main.blood","let papers =", "Bell.mark(1)\n        let papers =")
+    patch("app/main.blood","code = drive(", "code = measure(")
+    for before,step in [("let store.File",3),("let facts = doc",4),("tell(News { pane, turn",5),("let tree = markdown.parse_all",13),("let read: Option<page.Reading>",14)]:
+        patch("app/work.blood",before, f"Bell.mark({step})\n    "+before)
+    for before,step in [("ensure_app_initialized(tstr);",15),("s->metal = ui_metal_create((__bridge",16)]:
+        patch("pkg/ui/mac/shell_mac.m",before, f"sm_mark({step}); "+before)
+    patch("pkg/ui/mac/shell_mac.m",'#include "ui_abi.h"', '#include "ui_abi.h"\nextern void sm_mark(uint32_t);')
+    patch("pkg/ui/mac/metal_mac.m","m->dropped_frames++;", 'fprintf(stderr,"dropped\\n"); m->dropped_frames++;')
+    patch("pkg/ui/mac/metal_mac.m","target_tex = drawable.texture;",'''[drawable addPresentedHandler:^(id<MTLDrawable> item) {
+                fprintf(stderr,"display %.9f\\n",item.presentedTime);
+            }];
+            target_tex = drawable.texture;''')
+    exe = stage/"probe"
+    subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
+    for size in [5,50]:
+        para = b"## A heading\n\n" + b"The cabin stood at the far side of the lake. "*10 + b"\n\n"
+        (stage/f"{size}.md").write_bytes((para*(size*1000000//len(para)+1))[:size*1000000])
+    for mode,src in [("cold",root/"spikes/page/sample.md"),("scroll",stage/"5.md"),("large",stage/"50.md")]:
+        for i in range(3):
+            (stage/"steps").write_text(f"{mode} {src}")
+            result = subprocess.run([exe,"--window-drive",stage/"steps"],env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(stage/f"{mode}{i}")),capture_output=True,text=True,timeout=5)
+            log = result.stderr
+            (out/f"{mode}{i}.log").write_text(log)
+            if result.returncode or "command buffer failed" in log: raise RuntimeError(log[-1000:])
+            print("renderer drops",log.splitlines().count("dropped"),end=" ")
+            marks = {int(x[1]):list(map(float,x[2:])) for x in (l.split() for l in log.splitlines() if l.startswith("mark "))}
+            first = marks[6][0]-marks.get(2,[0])[0]
+            print(mode,i,"load",round(os.getloadavg()[0],2),"first",round(first,2),"full",round(marks[7][0]-marks.get(2,[0])[0],2),"phases", {k:round(v[0],1) for k,v in marks.items() if k<=5 or k>=13},flush=True)
+            if 12 in marks:
+                print("rest MB and graphics MB",marks[12][1:3],"idle CPU ms",round(marks[12][3]-marks[11][3],3),flush=True)
+            if mode=="scroll":
+                frames = sorted(int(l.split()[1])/1e6 for l in log.splitlines() if l.startswith("frame "))
+                shown = [float(l.split()[1]) for l in log.splitlines() if l.startswith("display ") and float(l.split()[1])>0]
+                print("scroll MB and graphics MB",marks[8][1:3],"p95",round(frames[113],2),"late",sum(t>1000/120 for t in frames),"present times",len(shown),"jump",round(marks[10][0]-marks[9][0],2),flush=True)

@@ -49,9 +49,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
 }
 
 /// The app from its first window to its last.
-fn run(files: [str], steps: Option<str>, window: bool) -> u8 needs { ui.WindowHost, Mac, Bell, mactext.Native, ChartInk, mactext.Pixels, page.Shaper, store.Disk, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+fn run(files: [str], steps: Option<str>, window: bool) -> u8 needs { ui.WindowHost, Mac, Bell, mactext.Native, ChartInk, mactext.Pixels, page.Shaper, store.Disk, store.Native, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     mactext.Native.connect()
-    Mac.start(if window { 1 } else { 0 })
+    Mac.start(if window { 1 } else if steps is .Some(_) { 2 } else { 0 })
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
     let news: std.sync.Channel<News> = std.sync.Channel.new(0)
     let code: u8 = 0

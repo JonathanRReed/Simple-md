@@ -548,7 +548,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
     match tag {
         COPY | COPY_SOURCE => { if p.find.focus { copy = p.find.query.clone() } else if p.page.chosen() is .Some(r) { copy = if tag == COPY { p.page.plain(papers[i].tree, now, r.0, r.1) } else { p.page.source(papers[i].tree, now, r.0, r.1) } } }
         COPY_LINK => copy = o.asked.1.clone()
-        ALL => p.page.pick_all()
+        ALL => { if !p.part { p.page.pick_all() } }
         PASTE => {
             if p.find.focus {
                 let buf = Vec.filled<u8>(2048, 0)
