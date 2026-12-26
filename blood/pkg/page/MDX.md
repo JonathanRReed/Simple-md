@@ -32,6 +32,8 @@ of an error, and the kinds and positions of syntax spans.
 python3 -B pkg/markdown/mdx_fetch.py
 pkg/markdown/mdx_compare dev
 pkg/markdown/mdx_compare held
+cp ../app/test/fixtures/mdx-editing.mdx build/mdx/fixture-0.mdx
+pkg/markdown/mdx_compare builds
 app/alone test -k markdown.MDX -k page.MDX --engine native --release
 tools/when-free app/proof/mdx "$bin"
 python3 -B app/proof/mdx_output.py "$bin"
@@ -67,7 +69,9 @@ The comparison does not check every error location or JS grammar rule.
 * MDX-09 through MDX-11. The inactive editor proof exercises Command+/
   and undo on a disposable uppercase file, followed by Read. It checks
   the Markdown variant too. The range probe uses a release build.
-  A separate debug versus release comparison remains open.
+  At load 10.31, 12.74, 12.85 the default and release probes emitted
+  byte-identical range, syntax and error JSON for all 329 inputs in one
+  run of the builds command.
 
 ## Limits
 

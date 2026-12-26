@@ -15,6 +15,18 @@ Package {
 }
 END
 (cd "$mirror" && "$OLDPWD/bloodw" build mdxprobe.main --release -o mdxprobe)
+if [ "$1" = builds ]; then
+    (cd "$mirror" && "$OLDPWD/bloodw" build mdxprobe.main -o mdxprobe-dev)
+    files=(build/mdx/dev-*.mdx build/mdx/held-*.mdx build/mdx/fixture-*.mdx)
+    "$mirror/mdxprobe-dev" "${files[@]}"
+    results=()
+    for file in "${files[@]}"; do results+=("$file.json"); done
+    shasum -a 256 "${results[@]}" >build/mdx/dev.sha256
+    "$mirror/mdxprobe" "${files[@]}"
+    shasum -a 256 -c build/mdx/dev.sha256 >build/mdx/checked
+    wc -l build/mdx/checked
+    exit 0
+fi
 if [ "$1" = typing ]; then exec "$mirror/mdxprobe" typing; fi
 files=(build/mdx/"$1"-*.mdx)
 "$mirror/mdxprobe" "${files[@]}"
