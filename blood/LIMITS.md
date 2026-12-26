@@ -88,3 +88,12 @@ Smallest case that shows it: `bloodw test --engine native --release` in any fold
 ## What we won't do
 
 Faster by drawing something false: no picture of an old window shown as if it were ready, no text that appears before it is stored, no estimate shown as a fact. No feature from the "Not planned" list. No benchmark tuned to one file: every number runs on prose, tables, code, math, one giant line and CJK.
+
+## From zero
+
+Jonathan, 2026-12-26: "we can boil the ocean and start from zero on anything", and MDX counts as much as Markdown. Next in line, each first as a small experiment that must win on numbers:
+
+1. **Our own drawing without Metal.** One cleared pixel already charges 116 MiB of graphics memory (`pkg/page/NUMBERS.md`), so the scrolling goal of 120 can't be met with Metal. Draw letters, boxes and lines on the processor into two shared surfaces, only what changed. To win: under 80 MiB while scrolling, no frame late at 120 Hz on a large window, the same pixels, and a faster start. If it only wins at rest, use it there and keep Metal for scrolling.
+2. **A diagram engine built around one layout.** `pkg/diagram` is ours, but each type routes its own lines and faults get patched one by one. One shared solver for boxes, groups, labels and lines, where "no line through a box, none on top of another, no covered text" are rules and not repairs. Then every one of the 33 types on top of it. To win: no fault on 150 unseen diagrams, and more of them drawn than by the old app.
+3. **MDX as a language of its own,** not Markdown with exceptions: components drawn natively, nothing run, nothing hidden.
+4. **Math** as a full engine with its own fuzzing against KaTeX, not only the common commands.
