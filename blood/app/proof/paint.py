@@ -116,6 +116,8 @@ def pictures(root,stage,exe,out):
 
 def windows(root,stage,exe,out):
     inputs(root,stage)
+    subprocess.run(["clang","-dynamiclib","-fobjc-arc","-framework","Foundation","-lIOReport",
+                    root/"app/proof/paint_energy.m","-o",stage/"energy.dylib"],check=True)
     report=(out/"windows.txt").open("w")
     def log(*args):
         print(*args,file=report,flush=True)
@@ -143,6 +145,7 @@ def windows(root,stage,exe,out):
                 label=f"{name}-{i}-{which}"
                 data=launch(steps,label,which)
                 marks,energy,frames,ws={},{},[],{}
+                chip={}
                 gpu=0
                 for line in data.splitlines():
                     v=line.split()
@@ -152,6 +155,7 @@ def windows(root,stage,exe,out):
                     if v[0]=="mark": marks.setdefault(int(v[1]),list(map(float,v[2:])))
                     if v[0]=="energy": energy[int(v[1])]=int(v[2])
                     if v[0]=="frame": frames.append(int(v[1])/1e6)
+                    if v[0]=="chip": chip[int(v[1])]=float(v[2])
                     if v[0]=="ws": ws[int(v[1])]=float(v[2])
                     if v[0]=="gpu" and 27 in marks and 8 not in marks: gpu+=float(v[1])
                 if cold:
@@ -162,7 +166,7 @@ def windows(root,stage,exe,out):
                     assert len(frames)==120
                     row=[max(marks[k][1] for k in [8,40,60,80,100,120,140]),marks[12][1],sorted(frames)[113],
                          sum(t>1000/120 for t in frames),marks[8][3]-marks[27][3],marks[12][3]-marks[11][3],
-                         (energy[8]-energy[27])/1e6,(energy[12]-energy[11])/1e6,ws[8]-ws[27],gpu]
+                         (energy[8]-energy[27])/1e6,(energy[12]-energy[11])/1e6,ws[8]-ws[27],gpu,chip[8],chip[12]/1.1,(ws[12]-ws[11])/1.1]
                 log(label,round(os.getloadavg()[0],2),*[round(x,3) for x in row])
                 results[which].append(row)
         for which,rows in results.items():
