@@ -1,6 +1,6 @@
 namespace session
 
-priv fn boundary(value: str, at: u64) -> bool {
+fn boundary(value: str, at: u64) -> bool {
     value.is_char_boundary(at) && !(at > 0 && at < value.len() && value.byte(at-1) == 13 && value.byte(at) == 10)
 }
 

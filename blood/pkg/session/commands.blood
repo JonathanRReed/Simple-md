@@ -22,6 +22,7 @@ pub enum Command {
 
 pub struct Plan {
     pub consumed: bool = false
+    pub matches: u64 = 0
     pub changes: Vec<text.Change> = []
     pub after: Option<text.Selection> = .None
 }
@@ -278,14 +279,15 @@ pub fn plan(c: text.Content, sel: text.Selection, cmd: Command) -> Plan {
             let out = Plan {}
             if search.is_empty() { return out }
             let data = raw(c,0,c.len())
+            let hits: Vec<text.Span> = []
             let start = if all { 0u64 } else { a }
             while start < data.len() {
                 let i = data.find_from(search,start) ?? { break }
                 start = i + search.len()
-                out.changes.push(text.Change { from: i, to: start, text: value.clone() })
+                hits.push(text.Span { from: i, to: start })
                 if !all { break }
             }
-            out
+            replacements(data,sel,hits,value)
         }
     }
 }
@@ -338,4 +340,43 @@ priv fn unfence(c: text.Content, a: u64, b: u64) -> Option<Plan> {
         return .Some(replace(x,c.line_span(end).to,raw(c,left,right),pos,stop))
     }
     .None
+}
+
+/// A dense set of matches can be replayed as one bounded replacement.
+/// Copy the original separators verbatim. Sparse edits retain their own
+/// splices so undo does not take ownership of a large untouched middle.
+pub fn replacements(source: str, sel: text.Selection, hits: [text.Span], value: str) -> Plan {
+    let count = hits.len()
+    if count == 0 || value.len() > store.LIMIT / count { return Plan {} }
+    let first = hits[0].from
+    let last = hits[count-1].to
+    let at = first
+    let size = source.len()
+    let picked = sel
+    for hit in hits {
+        if hit.from < at || hit.to < hit.from || hit.to > source.len() ||
+            !boundary(source,hit.from) || !boundary(source,hit.to) { return Plan {} }
+        size = size - (hit.to-hit.from) + value.len()
+        at = hit.to
+    }
+    if size > store.LIMIT { return Plan {} }
+    let out = Plan { matches: count }
+    if count < 128 || last-first > 4_000_000 || last-first > count*256 {
+        for hit in hits { out.changes.push(text.Change { from: hit.from, to: hit.to, text: value.clone() }) }
+        return out
+    }
+    let bytes = std.bytes.Bytes.with_capacity(last-first + value.len()*count)
+    at = first
+    for hit in hits {
+        bytes.push_str(source[at..hit.from])
+        let left = first+bytes.len()
+        bytes.push_str(value)
+        let right = first+bytes.len()
+        if sel.head >= hit.from { picked.head = if sel.head == hit.from { left } else { right + sel.head.saturating_sub(hit.to) } }
+        if sel.anchor >= hit.from { picked.anchor = if sel.anchor == hit.from { left } else { right + sel.anchor.saturating_sub(hit.to) } }
+        at = hit.to
+    }
+    out.after = .Some(picked)
+    out.changes.push(text.Change { from: first, to: last, text: bytes.to_str() ?? { return Plan {} } })
+    out
 }

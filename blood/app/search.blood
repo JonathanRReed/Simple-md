@@ -52,15 +52,15 @@ fn Pane.find_source(mut p: Pane, mut s: session.Session, tag: i32, now: u64)
         let size = Mac.replacement(p.host,mut out)
         if size > out.len() { p.tell("Replacement is too long."); return }
         let value = std.text.from_utf8_lossy(out[0..size])
-        let changes: Vec<text.Change> = []
-        for i in 0..n {
-            if tag == 77 && i != index { continue }
-            let r = p.editor.matches[i]
-            changes.push(text.Change { from: r.from, to: r.to, text: value.clone() })
-        }
+        let data = source_string(s.text(),0,s.text().len())
+        let hits: [text.Span] = p.editor.matches
+        let ranges = if tag == 77 { hits[index..index+1] } else { hits }
+        let plan = session.replacements(data,s.place.selection,ranges,value)
+        if plan.matches == 0 { p.tell("Cannot replace these ranges."); return }
+        let session.Plan { changes, after, .. } = move plan
         let old = s.snapshot()
         defer old.close()
-        let u = s.apply(.Edit { changes: move changes, kind: .Other, after: .None },now) catch { e => {
+        let u = s.apply(.Edit { changes: move changes, kind: .Other, after },now) catch { e => {
             p.tell("Cannot replace this range: $e")
             return
         } }

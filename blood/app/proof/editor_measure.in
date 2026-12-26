@@ -41,6 +41,12 @@ fn measure_editor(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, 
             wait = round(id,mut papers,jobs,news,io, std.num.min(wait, 530))
         }
         Mac.mark(2)
+        let rest = ui.WindowHost.now_ns()+6_000_000_000
+        let tick = 0u64
+        while ui.WindowHost.now_ns() < rest {
+            tick = round(id,mut papers,jobs,news,io,std.num.min(tick,rest.saturating_sub(ui.WindowHost.now_ns())/1_000_000+1))
+        }
+        Mac.mark(3)
         return
     }
     if mode == "age" {
@@ -80,7 +86,7 @@ fn measure_editor(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, 
         let start = ui.WindowHost.now_ns()
         let cmd = session.Command.Replace { search: "needle", value: "new", all: true }
         let plan = session.plan(papers[0].content(), text.Selection {}, cmd)
-        assert plan.changes.len() == 50_000
+        assert plan.matches == 50_000
         let update = papers[0].writing[0].apply(.Edit { changes: plan.changes, after: .None, kind: .Other }, 0) ?? { assert false; .None }
         assert update is .Some(_)
         std.sys.Stdio.eprintln("replace 50000 plan + session ${ui.WindowHost.now_ns()-start} ns")
@@ -104,22 +110,48 @@ fn measure_editor(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, 
         let times: Vec<u64> = []
         let own: Vec<u64> = []
         let mirror: Vec<u64> = []
+        let costs: Vec<Vec<u64>> = [[],[],[],[],[]]
+        let work: Vec<u64> = []
+        let waits: Vec<u64> = []
+        let prepared: Vec<u64> = []
         let n = if mode == "paste" { 1u64 } else { 100u64 }
         let before = papers[0].content().len()
         for _ in 0..n {
-            let start = ui.WindowHost.now_ns()
+            let start = std.perf.now_ns()
             let c = ui.MacClient.take(client)
             assert c.paste(value)
             ui.MacClient.put(client, move c)
-            mirror.push(ui.WindowHost.now_ns()-start)
+            let entered = std.perf.now_ns()
+            mirror.push(entered-start)
             let _ = round(id,mut papers,jobs,news,io,0)
-            own.push(ui.WindowHost.now_ns()-start)
+            let sent = std.perf.now_ns()
+            own.push(sent-start)
             done_frame(host)
-            times.push(ui.WindowHost.now_ns()-start)
+            let elapsed = std.perf.now_ns()-start
+            times.push(elapsed)
+            let waited = Mac.waited()
+            assert waited <= elapsed
+            waits.push(waited)
+            work.push(elapsed-waited)
+            let frame = std.hot.box_take<Desk>(id)
+            let prev = entered
+            for i in 0u64..4 {
+                let tick = frame.panes[0].editor.profile[i]
+                costs[i].push(tick.saturating_sub(prev))
+                prev = tick
+            }
+            costs[4].push(sent.saturating_sub(prev))
+            prepared.push(prev.saturating_sub(start))
+            std.hot.box_put<Desk>(id,move frame)
         }
         assert papers[0].content().len() == before + n*value.len()
         samples("$mode $k mirror",mut mirror)
+        let labels = ["edit","layout","geometry","draw","present"]
+        for i in 0u64..5 { samples("$mode $k ${labels[i]}",mut costs[i]) }
+        samples("$mode $k before-present",mut prepared)
         samples("$mode $k submit",mut own)
+        samples("$mode $k wait",mut waits)
+        samples("$mode $k work",mut work)
         samples("$mode $k finished",mut times)
     }
 }

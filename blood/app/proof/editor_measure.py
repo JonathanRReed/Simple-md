@@ -28,6 +28,17 @@ with candidate(mirror) as stage:
             continue
         }
         let ok = d.play''')
+    patch("editor.blood","struct Editor {","struct Editor {\n    profile: [u64; 4] = [0; 4]")
+    patch("editor.blood","    let commands =", "    p.editor.profile[0] = std.perf.now_ns()\n    let commands =")
+    patch("source.blood","    p.editor.reveal = false", "    p.editor.profile[1] = std.perf.now_ns()\n    p.editor.reveal = false")
+    patch("source.blood","    ui.MacClient.put(id, move c)\n    let _", "    p.editor.profile[2] = std.perf.now_ns()\n    ui.MacClient.put(id, move c)\n    let _")
+    patch("pane.blood","    let _ = p.stage.show", "    p.editor.profile[3] = std.perf.now_ns()\n    let _ = p.stage.show")
+    patch("native.blood","fn start(", 'fn waited() -> u64 = "sm_waited"\n    fn start(')
+    metal = stage/"pkg/ui/mac/metal_mac.m"
+    text = metal.read_text()
+    assert text.count("atomic_store(&m->offscreen_fresh, completed);") >= 1
+    metal.write_text("static unsigned long long waited; unsigned long long sm_waited(void) { return waited; }\n"+
+        text.replace("atomic_store(&m->offscreen_fresh, completed);", "waited = now_ns(m) - t_sub1; atomic_store(&m->offscreen_fresh, completed);", 1))
     mix = len(sys.argv)>1 and sys.argv[1] in ("mixed","kills")
     if mix:
         if sys.argv[1] == "kills":

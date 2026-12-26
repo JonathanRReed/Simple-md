@@ -103,3 +103,17 @@ test "spelling checks visible prose including link labels without code, URLs or 
     assert checked.contains("prose") && checked.contains("label") && checked.contains("inner")
     assert !checked.contains("code") && !checked.contains("https") && !checked.contains("<")
 }
+
+test "dense replacement preserves untouched separators, selection and one undo" {
+    let raw = repeat("a\r\n🐈\r",500)
+    let d = text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer d.close()
+    let sel = text.Selection.caret(raw.len())
+    let plan = plan(d.text(),sel,.Replace { search: "a", value: "word", all: true })
+    assert plan.matches == 500 && plan.changes.len() == 1
+    let _ = d.edit(plan.changes,[sel],text.Context {})?
+    assert plan.after == .Some(text.Selection.caret(d.text().len()))
+    assert d.text().bytes(0,d.text().len()) == std.bytes.of_str(repeat("word\r\n🐈\r",500))
+    assert d.undo() is .Some(_) && d.is_saved()
+    assert replacements(raw,sel,[text.Span { from: 1, to: 2 }],"").matches == 0
+}

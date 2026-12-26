@@ -307,7 +307,8 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
                 activity = true
             } else if ev.kind == 5 { p.editor.drag = false }
             else if ev.kind == 7 {
-                if ev.a == 118 && ev.mods & 3 == 3 && !p.editor.recovery.is_empty() {
+                if ev.a == 103 && ev.mods & 8 != 0 { p.editor.commands.push(GOTO) }
+                else if ev.a == 118 && ev.mods & 3 == 3 && !p.editor.recovery.is_empty() {
                     let value = p.editor.recovery[0].clone()
                     p.editor.recovery.drop_front(1)
                     p.commit(mut s, value, .Other, now)
@@ -334,7 +335,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
 priv fn Pane.planned(mut p: Pane, mut s: session.Session, command: session.Command, now: u64) -> bool
     needs { ui.MacTextHost, ui.WindowHost, page.Shaper } {
     let plan = session.plan(s.text(), s.place.selection, command)
-    let session.Plan { changes, after, consumed } = move plan
+    let session.Plan { changes, after, consumed, .. } = move plan
     if changes.is_empty() {
         if after is .Some(sel) { p.select(mut s, sel.head, false); return true }
         return consumed
