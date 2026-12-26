@@ -34,6 +34,7 @@ pub fn read_document(tree: markdown.Tree, now: text.Content, m: Measures) -> Rea
 /// Definitions by the key of their label. The first one counts.
 priv fn read_links(mut f: Facts, tree: markdown.Tree, now: text.Content) {
     f.links.clear()
+    if !tree.has_definitions() { return }
     let source = now.bytes(0, std.num.min(now.len(), tree.len))
     for d in tree.definitions(source) { if f.links.get_view(d.key) is .None { f.links.insert(d.key, (d.url.clone(), d.title.clone())) } }
 }

@@ -1,0 +1,210 @@
+namespace app
+
+struct Choice {
+    title: str
+    hint: str
+    tag: i32 = 0
+    host: u64 = 0
+    path: str = ""
+    at: u64 = 0
+}
+
+struct Picker {
+    kind: i32 = 0
+    loading: bool = false
+    items: Vec<Choice> = []
+    rows: Vec<u64> = []
+    query: str = ""
+    selected: u64 = 0
+}
+
+fn Picker.file(mut p: Picker, path: str, host: u64) {
+    if path == "" { return }
+    for item in p.items { if item.path == path { return } }
+    p.items.push(Choice { title: name_of(path), hint: name_of(folder_of(path)), host, path: path.clone() })
+}
+
+fn MenuEntry.hint(e: MenuEntry) -> str {
+    if e.key == "" { return "" }
+    let out = ""
+    if e.keys & 8 != 0 { out.push("⌃") }
+    if e.keys & 4 != 0 { out.push("⌥") }
+    if e.keys & 2 != 0 { out.push("⇧") }
+    if e.keys & 1 != 0 { out.push("⌘") }
+    out.push(if e.tag == TOP { "↑" } else if e.tag == BOTTOM { "↓" } else { e.key.upper() })
+    out
+}
+
+fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
+    let ready = state.page
+    let editing = state.editing
+    for e in menu_book(editable).entries {
+        let t = e.tag
+        if (t == MARK_SEEN && !state.changed) || (t == PIN && !state.saved) { continue }
+        if !state.watch && (t == FOLLOW || t == LOCK) { continue }
+        if state.locked && t >= EDIT { continue }
+        if t == REOPEN_TAB && !state.closed { continue }
+        if t <= 0 || t == QUIT || t == PALETTE || t == COPY || t == PASTE || t == ALL || t == CUT || e.keys & HIDDEN != 0 { continue }
+        if (t == BACK && !state.back) || (t == FORWARD && !state.forward) || ((t == NEXT || t == PREVIOUS) && !state.found) { continue }
+        if !ready && (t == PIN || t == SECTION || t == TASKS || t == RELOAD || t == REVEAL || t == SIBLINGS || t == FIND || t == FIND_SELECTED || t == TOP || t == BOTTOM || t == OUTLINE || t == COPY_SOURCE || t >= EDIT) { continue }
+        if !editing && t >= EDIT && t != LIVE && t != EDIT && t != SIDE && t != SOURCE { continue }
+        if editing && (t == SECTION || t == TASKS || t == OUTLINE || t == TOP || t == BOTTOM || t == RELOAD || t == FIND_SELECTED) { continue }
+        p.items.push(Choice { title: if t == PIN && state.pinned { "Unpin Tab" } else if t == LOCK && state.locked { "Unlock Review" } else { e.label.clone() }, hint: e.hint(), tag: t })
+    }
+    p.items.push(Choice { title: "Quit SimpleMD Blood", hint: "⌘Q", tag: QUIT })
+}
+
+// Stable order within each group keeps tabs ahead of recent files.
+fn rank(value: str, query: str) -> u64 {
+    if query == "" { return 0 }
+    let s = value.lower()
+    if s == query { return 0 }
+    if s.starts_with(query) { return 1 }
+    if s.contains(query) { return 2 }
+    let q = std.bytes.of_str(query)
+    let i: u64 = 0
+    for b in std.bytes.of_str(s) {
+        if b == q[i] {
+            i += 1
+            if i == q.len() { return 3 }
+        }
+    }
+    9
+}
+
+fn Picker.filter(mut p: Picker) {
+    p.selected = 0
+    p.rows.clear()
+    let q = p.query.trim().lower()
+    let scores: Vec<u64> = []
+    for x in p.items {
+        let score = rank(x.title, q)
+        // Loose letters would match almost any long folder path.
+        if score == 9 && x.path.lower().contains(q) { score = 4 }
+        scores.push(score)
+    }
+    for score in 0..5u64 {
+        for i in 0..scores.len() { if scores[i] == score { p.rows.push(i) } }
+    }
+}
+
+fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
+    let picker = Picker { kind }
+    let host = d.panes[k].host
+    if kind == PALETTE {
+        picker.commands(d.office.logs != "", d.menu_for(k))
+    } else if kind == TASKS {
+        let p: view Pane = d.panes[k]
+        if p.editor.client != 0 || !p.ready || p.part { return }
+        let i = paper_of(papers,p.id) ?? { return }
+        let now = papers[i].content()
+        for at in p.summary.tasks {
+            let line = now.point_at(at).line
+            let to = std.num.min(now.line_span(line).to,at+256)
+            let title = std.text.from_utf8_lossy(now.bytes(at,to))
+            picker.items.push(Choice { title, hint: "Line ${line+1}", at })
+        }
+    } else if kind == QUICK {
+        for pinned in [true, false] { for p in d.panes { if p.pinned == pinned { picker.file(p.path, p.host) } } }
+        for r in d.office.settings.recent { picker.file(r.path, 0) }
+    } else {
+        if d.panes[k].path == "" || !d.panes[k].ready { return }
+        d.panes[k].choice += 1
+        picker.loading = true
+        Mac.siblings(host, d.panes[k].choice, folder_of(d.panes[k].path))
+    }
+    picker.filter()
+    d.panes[k].picker = picker
+    d.panes[k].dirty = true
+    Mac.picker(host, 1)
+}
+
+fn Pane.dismiss_picker(mut p: Pane) needs { Mac } {
+    p.picker = Picker {}
+    p.dirty = true
+    Mac.picker(p.host, 0)
+}
+
+fn Picker.frame(p: Picker, w: f32, h: f32, top: f32) -> page.Rect {
+    let width = std.num.min(520.0, w - 32.0)
+    let count = std.num.clamp(((h - top - 100.0) / 32.0).to_u64(), 1, 9)
+    let height = 58.0 + std.num.max(1, std.num.min(count, p.rows.len())).to_f32() * 32.0
+    box((w-width)*0.5, top + std.num.min(70.0, (h-top-height)*0.25), width, height)
+}
+
+fn Picker.first(p: Picker, rect: page.Rect) -> u64 {
+    (p.selected + 1).saturating_sub(((rect.h - 58.0) / 32.0).to_u64())
+}
+
+fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    let host = d.panes[k].host
+    let picker = std.mem.replace(mut d.panes[k].picker, Picker {})
+    let enter = false
+    if ev.kind == 8 {
+        if ev.b >= 32 && ev.b != 127 && ev.mods & 1 == 0 && picker.query.len() < 256 {
+            picker.query.push_char(std.text.Char(ev.b.to_u32()))
+            picker.filter()
+        }
+    } else if ev.kind == 7 {
+        if ev.a == 27 { return d.panes[k].dismiss_picker() }
+        if ev.a == 127 {
+            let i = picker.query.len().saturating_sub(1)
+            while i > 0 && !picker.query.is_char_boundary(i) { i -= 1 }
+            picker.query = picker.query[0..i].clone()
+            picker.filter()
+        }
+        if ev.a == 63232 { picker.selected = picker.selected.saturating_sub(1) }
+        if ev.a == 63233 { picker.selected = std.num.min(picker.selected + 1, picker.rows.len().saturating_sub(1)) }
+        enter = ev.a == 13
+    } else if ev.kind == 4 {
+        let r = picker.frame(d.panes[k].w, d.panes[k].h, d.panes[k].top)
+        let y = ev.b.to_f32()/16.0
+        if !r.holds(ev.a.to_f32()/16.0, y) { return d.panes[k].dismiss_picker() }
+        if y >= r.y + 50.0 && y < r.y + r.h - 8.0 {
+            picker.selected = picker.first(r) + ((y - r.y - 50.0)/32.0).to_u64()
+            enter = true
+        }
+    }
+    if enter && picker.selected < picker.rows.len() {
+        let item: view Choice = picker.items[picker.rows[picker.selected]]
+        d.panes[k].dismiss_picker()
+        if picker.kind == TASKS {
+            let i = paper_of(papers,d.panes[k].id) ?? { return }
+            d.panes[k].glide = .None
+            d.panes[k].page.go(papers[i].syntax(),papers[i].content(),item.at,12.0)
+        } else if item.tag != 0 { d.command(papers, item.tag, host, jobs) }
+        else if item.host != 0 {
+            if d.pane_of(0, item.host) is .Some(_) { Mac.front(item.host) }
+        } else { d.open_file(item.path, host, jobs) }
+        return
+    }
+    d.panes[k].picker = picker
+    if ev.kind == 7 || ev.kind == 8 { d.panes[k].dirty = true }
+}
+
+fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32) needs { page.Shaper } {
+    let r = p.frame(w,h,top)
+    let all = box(0.0,top,w,h-top)
+    let ink = page.solid(t.ink,255)
+    let muted = page.solid(t.muted,255)
+    s.quad(plain(all,all,0x00000035,0,0.0),true)
+    s.quad(plain(r,all,page.solid(t.back,255),page.solid(t.rule,255),12.0),true)
+    let label = if p.kind == PALETTE { "Command Palette" } else if p.kind == QUICK { "Open Quickly" } else if p.kind == TASKS { "Tasks" } else { "Files in This Folder" }
+    let q = if p.query == "" { label } else { p.query.clone() }
+    let _ = s.say(q,r.x+18.0,r.y+28.0,16.0,500,if p.query == "" { muted } else { ink },r,true)
+    s.quad(plain(box(r.x+1.0,r.y+43.0,r.w-2.0,1.0),r,page.solid(t.rule,255),0,0.0),true)
+    let y = r.y+50.0
+    if p.rows.is_empty() { let _ = s.say(if p.loading { "Reading folder…" } else { "No matches" },r.x+18.0,y+21.0,14.0,400,muted,r,true) }
+    for i in p.first(r)..p.rows.len() {
+        if y+32.0 > r.y+r.h { break }
+        let item: view Choice = p.items[p.rows[i]]
+        let row = box(r.x+7.0,y,r.w-14.0,32.0)
+        if i == p.selected { s.quad(plain(row,r,page.solid(t.select,255),0,6.0),true) }
+        let right = r.x+r.w-18.0
+        let hint = std.num.min(135.0,r.w*0.33)
+        let _ = s.say(item.title,r.x+18.0,y+21.0,14.0,500,ink,box(r.x+16.0,y,r.w-hint-36.0,32.0),true)
+        let width = s.measure_hint(item.hint,muted)
+        let _ = s.say(item.hint,right-std.num.min(hint,width),y+21.0,12.0,400,muted,box(right-hint,y,hint,32.0),true)
+        y += 32.0
+    }
+}

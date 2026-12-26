@@ -30,9 +30,9 @@ with candidate(mirror) as stage:
         for f in files''')
     patch("app/main.blood","let papers =", "Bell.mark(1)\n        let papers =")
     patch("app/main.blood","code = drive(", "code = measure(")
-    for before,step in [("let store.File",3),("let facts = doc",4),("tell(News { pane, turn",5),("let tree = markdown.parse_all",13),("let read: Option<page.Reading>",14)]:
+    for before,step in [("let store.File",3),("let facts = doc",4),("tell(News { pane, turn, path: path.clone(), doc: .Some(move doc), tree: move tree",5),("let tree = markdown.parse_all",13),("let read: Option<page.Reading>",14)]:
         patch("app/work.blood",before, f"Bell.mark({step})\n    "+before)
-    for before,step in [("ensure_app_initialized(tstr);",15),("s->metal = ui_metal_create((__bridge",16)]:
+    for before,step in [("ensure_app_initialized(tstr);",15),("s->metal = document_mode ? document_renderer() : ui_metal_create((__bridge",16)]:
         patch("pkg/ui/mac/shell_mac.m",before, f"sm_mark({step}); "+before)
     patch("pkg/ui/mac/shell_mac.m",'#include "ui_abi.h"', '#include "ui_abi.h"\nextern void sm_mark(uint32_t);')
     patch("pkg/ui/mac/metal_mac.m","m->dropped_frames++;", 'fprintf(stderr,"dropped\\n"); m->dropped_frames++;')
@@ -40,6 +40,12 @@ with candidate(mirror) as stage:
                 fprintf(stderr,"display %.9f\\n",item.presentedTime);
             }];
             target_tex = drawable.texture;''')
+    patch("app/native.blood", "fn until(", 'fn stamp(stage: u32) = "sm_mark"\n    fn until(')
+    patch("pkg/ui/mac/shell_mac.m","documents = ui_metal_prepare_text();", "documents = ui_metal_prepare_text(); sm_mark(17);")
+    patch("pkg/ui/mac/shell_mac.m","    uint64_t mus = ui_metal_render_frame(", "    static bool first = true; if (first) sm_mark(19);\n    uint64_t mus = ui_metal_render_frame(")
+    patch("pkg/ui/mac/shell_mac.m","    if (document_mode) ui_metal_end_frame", "    if (first) { sm_mark(22); first = false; }\n    if (document_mode) ui_metal_end_frame")
+    patch("app/desk.blood","    let theme = d.theme()", "    let theme = d.theme()\n    Mac.stamp(23)")
+    patch("app/desk.blood","            let _ = p.frame", "            if d.office.menu.theme == 9 { Mac.stamp(18) }\n            let _ = p.frame")
     exe = stage/"probe"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
     for size in [5,50]:
@@ -53,7 +59,11 @@ with candidate(mirror) as stage:
             (out/f"{mode}{i}.log").write_text(log)
             if result.returncode or "command buffer failed" in log: raise RuntimeError(log[-1000:])
             print("renderer drops",log.splitlines().count("dropped"),end=" ")
-            marks = {int(x[1]):list(map(float,x[2:])) for x in (l.split() for l in log.splitlines() if l.startswith("mark "))}
+            marks = {}
+            for line in log.splitlines():
+                if line.startswith("mark "):
+                    fields = line.split()
+                    marks.setdefault(int(fields[1]), list(map(float,fields[2:])))
             first = marks[6][0]-marks.get(2,[0])[0]
             print(mode,i,"load",round(os.getloadavg()[0],2),"first",round(first,2),"full",round(marks[7][0]-marks.get(2,[0])[0],2),"phases", {k:round(v[0],1) for k,v in marks.items() if k<=5 or k>=13},flush=True)
             if 12 in marks:

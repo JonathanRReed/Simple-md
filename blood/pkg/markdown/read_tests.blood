@@ -40,6 +40,14 @@ test "raw headings are in the outline and count for anchors" {
     assert out == "1 go false, 1 ---go--run true, 2 go-1 true, 2 go-2 false, "
 }
 
+test "definition presence includes footnotes and skips inline links" {
+    for s in ["[x](url)", "[x]: url", "[^x]: note"] {
+        let t = parse(s, Options.github())
+        assert t.has_definitions() == (s != "[x](url)")
+        t.close()
+    }
+}
+
 test "links and definitions say where they lead" {
     let source = "[a](b 'c') ![d][e] <http://f> www.g.h [j]\n\n[e]: <k l> \"m\"\n[E]: n\n[^o]: p\n"
     let t = parse(source, Options.github())

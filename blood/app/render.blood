@@ -11,6 +11,10 @@ pub struct RenderJob {
     pub dark: bool = false
     pub caret: Option<u64> = .None
     pub side: bool = false
+    previous: str = ""
+    picker: i32 = 0
+    tabs: Vec<str> = []
+    query: str = ""
     pub open: bool = false
 }
 
@@ -45,8 +49,10 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
     let width = if job.side { job.width*0.5 } else { job.width }
     let read = page.read_document(tree, doc.text(), theme.measures(width - theme.side * 2.0))
     let t2 = std.sys.Clock.now()
-    let p = page.Page.open(move read, move theme, folder_of(job.file), width, job.height, scale)
+    let height = if job.caret is .None && !job.side { std.num.max(40.0,job.height-FOOTER) } else { job.height }
+    let p = page.Page.open(move read, move theme, folder_of(job.file), width, height, scale)
     defer p.forget_all()
+    if job.previous != "" { p.changed = page.changed_span(std.sys.Fs.read(job.previous)?,doc.text().bytes(0,doc.text().len())) }
     if job.scroll > 0.0 {
         let _ = p.settle(tree, doc.text())
         p.scroll_to(job.scroll)
@@ -94,6 +100,21 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
             let d = pixels_of(w.path, w.w, w.h)
             photos.put(host, w.path, w.w, w.h, d)
         }
+    }
+    if job.caret is .None && !job.side {
+        let summary = page.Summary.new()
+        while !summary.done { summary.step(tree,doc.text()) }
+        footer(mut s,summary,p.theme,job.width,job.height)
+    }
+    if job.picker != 0 {
+        let picker = Picker { kind: job.picker, query: job.query.clone() }
+        if job.picker == PALETTE { picker.commands(true, MenuState { page: true, reader: true, saved: true, watch: true }) }
+        else {
+            picker.file(job.file, host)
+            for path in job.tabs { picker.file(path, 0) }
+        }
+        picker.filter()
+        picker.draw(mut s, p.theme, job.width, job.height, 0.0)
     }
     let _ = s.show(host, ui.PRESENT_OFFSCREEN | 6)
     let t4 = std.sys.Clock.now()

@@ -20,18 +20,21 @@ fn measure(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<J
     }
     let first = true
     loop {
-        let _ = round(id, mut papers, jobs, news, io, 4)
         let desk = std.hot.box_take<Desk>(id)
         let ready = desk.panes[0].ready && !desk.panes[0].stage.seen.words.is_empty()
         let part = desk.panes[0].part
         std.hot.box_put<Desk>(id, move desk)
-        if !ready { continue }
+        if !ready {
+            let _ = round(id, mut papers, jobs, news, io, 4)
+            continue
+        }
         if first {
             finished(host)
             Bell.mark(6)
             first = false
         }
         if !part { break }
+        let _ = round(id, mut papers, jobs, news, io, 4)
     }
     finished(host)
     Bell.mark(7)

@@ -161,6 +161,11 @@ fn Page.paint_bar(p: Page, mut out: Picture) {
 /// Selected text and found places, below the letters.
 fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mut out: Picture) needs { Shaper } {
     let size = p.block_len(b)
+    if p.changed is .Some(span) {
+        if span.1 > b.place && span.0 < b.place + size {
+            p.paint_range(b, y, clips, shifts, span.0, span.1, solid(p.theme.link, 45), false, mut out)
+        }
+    }
     for k in p.matches_in(b.place, b.place + size) {
         let m = p.matches[k]
         let now = k == p.match_now

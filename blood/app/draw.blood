@@ -147,3 +147,11 @@ fn Stage.shift(mut s: Stage, dx: f32) {
     for q in mut s.seen.icons { q.icon.x += dx; q.clip.x += dx }
     for q in mut s.seen.words { q.x += dx; q.clip.x += dx }
 }
+
+/// Measure a shortcut with the same shaping and cache as its actual row.
+fn Stage.measure_hint(mut s: Stage, hint: str, ink: u32) -> f32 needs { page.Shaper } {
+    let rows = s.runs.len()
+    let width = s.say(hint,0.0,0.0,12.0,400,ink,box(0.0,0.0,1.0,1.0),true)
+    s.runs.truncate(rows)
+    width
+}

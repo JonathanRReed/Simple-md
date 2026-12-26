@@ -1,0 +1,135 @@
+namespace page
+
+/// Read a bounded stretch between frames. Offsets stay in the source,
+/// including when an earlier code block contains apparent task markers.
+pub struct Summary {
+    pub words: u64 = 0
+    pub tasks: Vec<u64> = []
+    pub checked: u64 = 0
+    pub done: bool = false
+    priv at: u64 = 0
+    priv code: bool = false
+    priv word: bool = false
+    priv quoted: bool = false
+    priv heading: bool = false
+    priv first: bool = true
+    priv title: str = ""
+}
+
+pub fn Summary.new() -> Summary { Summary {} }
+
+pub fn Summary.step(mut s: Summary, tree: markdown.Tree, now: text.Content) {
+    if s.done { return }
+    let start = s.at
+    let end = std.num.min(tree.len, start + 131072)
+    tree.tokens(start, end) { t =>
+        if t.from < start || (t.from == end && end < tree.len) { return }
+        let k = t.kind
+        if k == markdown.CODE { s.code = true }
+        if k == markdown.CODE_END { s.code = false }
+        if s.code { return }
+        if k == markdown.FRONT_END && t.from <= 65536 {
+            s.title = metadata_title(std.text.from_utf8_lossy(now.bytes(0,t.from)))
+        }
+        if k == markdown.HEADING && t.value & 7 == 1 && s.first {
+            s.heading = s.title == ""
+            s.first = false
+        }
+        if k == markdown.HEADING_END { s.heading = false }
+        if k == markdown.TASK_BOX {
+            s.tasks.push(t.from)
+            if t.to >= t.from+3 && now.bytes(t.from,t.to)[1] != ' ' { s.checked += 1 }
+        }
+        if k == markdown.TEXT || k == markdown.CODE_TEXT || k == markdown.MATH_TEXT || k == markdown.PLAIN_CELL {
+            if s.heading && s.title.len() < 1024 {
+                s.title.push(std.text.from_utf8_lossy(now.bytes(t.from, std.num.min(t.to,t.from+1024))))
+            }
+            now.read(t.from,t.to) { part => s.count(part) }
+        } else if k == markdown.ENTITY || k == markdown.ESCAPE {
+            let value = markdown.decode(now.bytes(t.from,t.to), tree.options)
+            if s.heading && s.title.len() < 1024 { s.title.push(value) }
+            s.count(std.bytes.of_str(value))
+        } else if k == markdown.LINE_END || k == markdown.SOFT_BREAK || k == markdown.HARD_BREAK || k == markdown.CELL_END || k == markdown.BLANK || k == markdown.CODE_BREAK {
+            s.word = false
+            if s.heading { s.title.push(" ") }
+        }
+    }
+    s.at = end
+    s.done = end == tree.len
+}
+
+priv fn Summary.count(mut s: Summary, bytes: [u8]) {
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b = bytes[i]
+        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+        let apostrophe = b == 39
+        i += 1
+        if b >= 128 {
+            let start = i-1
+            while i < bytes.len() && bytes[i] & 192 == 128 { i += 1 }
+            for c in std.text.from_utf8_lossy(bytes[start..i]).chars() {
+                letter = markdown.is_word_scalar(c.to_u64().to_u32())
+                apostrophe = c.to_u64() == 0x2019
+            }
+        }
+        if letter && !s.word { s.words += 1 }
+        s.quoted = s.word && apostrophe && !s.quoted
+        s.word = letter || s.quoted
+    }
+}
+
+priv fn metadata_title(source: str) -> str {
+    let title = ""
+    let folded = false
+    let seen = false
+    for line in source.lines() {
+        if folded && line.starts_with(" ") {
+            if title != "" { title.push(" ") }
+            title.push(line.trim())
+            continue
+        }
+        folded = false
+        if !line.starts_with("title:") { continue }
+        if seen { return "" }
+        seen = true
+        let value = line[6..line.len()].trim()
+        if value == ">-" || value == ">" || value == "|" || value == "|-" { folded = true; continue }
+        if value.len() >= 2 && ((value.starts_with("\"") && value.ends_with("\"")) || (value.starts_with("'") && value.ends_with("'"))) {
+            title = value[1..value.len()-1].trim().clone()
+        } else if value != "" && !value.starts_with("[") && !value.starts_with("{") && !value.starts_with("#") && !value.starts_with("\"") && !value.starts_with("'") {
+            let v = value.lower()
+            if v != "null" && v != "true" && v != "false" && v != "~" {
+                let pieces = value.split(" #")
+                for piece in pieces { title = piece.trim().clone(); break }
+            }
+        }
+    }
+    title
+}
+
+pub fn Summary.title_of(s: Summary, name: str) -> str {
+    if s.title.trim() != "" { return s.title.trim().clone() }
+    if name == "" { return "Untitled" }
+    let i = name.len()
+    while i > 0 && name.byte(i-1) != '.' { i -= 1 }
+    if i > 1 { name[0..i-1].clone() } else { name.clone() }
+}
+
+/// The nearest preceding heading through the line before its next peer.
+pub fn section(tree: markdown.Tree, now: text.Content, at: u64) -> str {
+    let start: u64 = 0
+    let level: u32 = 0
+    let end = tree.len
+    tree.tokens(0, tree.len) { t =>
+        if t.kind != markdown.HEADING || t.from >= end { return }
+        if t.from <= at { start = t.from; level = t.value & 7 }
+        else if t.value & 7 <= level { end = t.from }
+    }
+    if level == 0 { return "" }
+    let from = now.line_start(now.point_at(start).line)
+    let source = std.text.from_utf8_lossy(now.bytes(from,end))
+    let stop = source.len()
+    while stop > 0 && (source.byte(stop-1) == 10 || source.byte(stop-1) == 13) { stop -= 1 }
+    source[0..stop].clone()
+}

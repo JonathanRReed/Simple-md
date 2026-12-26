@@ -81,6 +81,16 @@ priv fn make_pages(move list: Vec<Shared<Segment>>) -> Vec<Shared<Page>> {
     pages
 }
 
+/// Whether definitions need any source bytes, including footnote labels.
+pub fn Tree.has_definitions(t: Tree) -> bool {
+    let pages: [Shared<Page>] = t.pages.view_linear()
+    for i in 0..pages.len() {
+        let count = Shared.with(pages[i]) { p => p.defs }
+        if count != 0 { return true }
+    }
+    false
+}
+
 pub fn Tree.close(move t: Tree) {
     let Tree { pages, known, .. } = move t
     Shared.release(move known)

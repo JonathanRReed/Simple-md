@@ -9,7 +9,7 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | OPEN-64 | partly | The real view accepted a file URL on the private drop board. Unsupported extensions need work. |
 | APP-31 | partly | Window Open Recent restored a place. The empty page lists more than five files. |
 | READ-01 | works | The window opened first.md in Read. |
-| READ-63 | partly | Desk uses the filename, ignoring metadata and H1. |
+| READ-63 | partly | The page title test covers quoted, numeric and folded titles, H1 with inline formatting, a filename stem and Untitled. The metadata reader supports a subset of YAML and reads at most 64 KiB. |
 | READ-51 | works | The metadata comparison starts collapsed. |
 | GH-01 | works | Both alert pictures show five types. |
 | GH-03 | works | The lists picture and accessibility rows show checked and unchecked tasks. |
@@ -31,29 +31,29 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | FIND-10 | partly | The drive repeats an open search. Closing clears the matches needed by Pane.step. |
 | NAV-01 | partly | The window shortcut opens Outline. No footer button. |
 | NAV-06 | partly | The window test filters and clicks Section 42. Enter selects the first result. Space types in the filter. |
-| NAV-19 | missing | No task navigator in menus. |
-| READ-41 | missing | No word count in Pane.draw. |
+| NAV-19 | partly | The footer opens Tasks. The picker proof checks two task labels and selects the second by keyboard. The list follows source order, including footnotes. |
+| READ-41 | partly | The reader counts prose between frames. The page test covers links, Unicode, metadata, code and task markers. Raw HTML and MDX differ. See pictures/reader/changes-light.png. |
 | NAV-09 | works | The drive opens second.md at its middle anchor. |
 | NAV-15 | works | The drive returns to first.md. |
 | NAV-16 | partly | Pane.travel handles Forward. The drive only tested Back. |
-| NAV-52 | missing | No section copy in Outline. |
+| NAV-52 | partly | Copy Section takes the section at the reading position. The page test checks CRLF and subheadings. The picker proof checks the copied text. Native clipboard failure has a separate message. No outline row action. |
 | TAB-48 | works | Window Cmd-T added a native tab. |
 | TAB-41 | partly | Window performClose worked. The shell owns Cmd-W. |
-| TAB-22 | missing | Desk has no closed tab history. |
-| TAB-46 | missing | No pin command in menus. |
+| TAB-22 | works | The picker proof closes a saved file and reopens it in the session. Cmd-Shift-T uses up to 40 recent direct opens. A missing file shows the open error. |
+| TAB-46 | partly | Pin Tab protects a tab against ordinary close. Pinned tabs come first in Open Quickly. The picker proof unpins and closes. Native tab order and pins across launches remain open. |
 | TAB-25 | missing | A pane owns one window with no split. |
-| TAB-31 | missing | No command palette in menus. |
-| OPEN-14 | missing | No Open Quickly command. |
-| OPEN-01 | missing | The empty window lists recent files only. |
+| TAB-31 | partly | Cmd-Shift-P filters the menu list with shortcut hints. The picker proof runs Outline by typing otln. Native window commands and some editor availability rules remain open. |
+| OPEN-14 | works | Cmd-Shift-O searches open paths and recent files. The picker proof filters two names, switches tabs and checks the front window. No project or machine search. |
+| OPEN-01 | partly | Files in This Folder lists visible Markdown siblings on request. The picker proof checks Finder order, mixed extensions, a hidden file and a subfolder. Large folders show the first 300 or no rows beyond 20,000 entries. |
 | TAB-42 | missing | No Zen command in menus. |
 | CFG-122 | partly | The window followed both app appearance changes. System switching needs a person. |
 | CFG-118 | missing | View zoom changes the full page. No separate reading size control. |
 | CFG-16 | missing | Theme.make uses Editorial only. |
 | READ-57 | partly | The View menu binds Command+= to zoom_step. No physical keyboard check. |
-| WATCH-01 | missing | The watcher reloads without change marks. |
-| WATCH-03 | missing | No Mark Seen command. |
-| WATCH-06 | missing | The replacement test preserves a line. There is no tail mode. |
-| LOCK-01 | missing | No review lock in Desk. |
+| WATCH-01 | partly | ChangesOnDisk compares against the first version until Mark Seen. A page test covers two rewrites and reversion. A single highlight spans disjoint edits. Pure deletions have no new text to highlight. |
+| WATCH-03 | works | Mark Seen clears the baseline and visible span. The writer proof checks the flag after the menu action for Cmd-Shift-M. |
+| WATCH-06 | partly | Follow Tail anchors a reader at the end after a reload. Scrolling up cancels it. The writer proof checks the final size and distance to the bottom. |
+| LOCK-01 | partly | Lock for Review requires a saved file in Read. It blocks editor entry and accepts outside changes. Once a session has entered Edit, even a clean session must reopen to lock. |
 | OUT-11 | missing | No print command in menus. |
 | OUT-12 | missing | No PDF export in menus. |
 | OUT-01 | missing | No HTML export in menus. |

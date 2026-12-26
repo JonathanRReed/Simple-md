@@ -492,6 +492,7 @@ struct UiMetal {
     // Glyphs reset only on face/scale changes; icons also reset on atlas exhaustion.
     // Atomic so concurrent replace_face / eviction cannot race or lose a reset.
     _Atomic uint32_t           atlas_reset_bits;
+    bool                       compact_atlas;
     bool                       atlas_needs_clear;
     bool                       color_atlas_needs_clear;
     atomic_bool                icon_atlas_full;
@@ -2503,7 +2504,7 @@ static CFDictionaryRef font_attrs_for_ctfont(UiMetal *m, CTFontRef font) {
 // uninitialized 1 px gutters cannot bleed along glyph edges.
 static bool ensure_glyph_atlas(UiMetal *m) {
     if (m->atlas_tex) return true;
-    MTLTextureDescriptor *ad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:ATLAS_SIZE height:ATLAS_SIZE mipmapped:NO];
+    MTLTextureDescriptor *ad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:ATLAS_SIZE height:(m->compact_atlas ? 512 : ATLAS_SIZE) mipmapped:NO];
     ad.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
     ad.storageMode = MTLStorageModePrivate;
     id<MTLTexture> atlas = [m->device newTextureWithDescriptor:ad];
@@ -2526,7 +2527,7 @@ static bool ensure_color_glyph_atlas(UiMetal *m) {
     if (m->color_atlas_tex) return true;
     MTLTextureDescriptor *ad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
                                                                                   width:COLOR_ATLAS_SIZE
-                                                                                 height:COLOR_ATLAS_SIZE
+                                                                                 height:(m->compact_atlas ? 128 : COLOR_ATLAS_SIZE)
                                                                               mipmapped:NO];
     ad.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
     ad.storageMode = MTLStorageModePrivate;
@@ -5376,10 +5377,101 @@ UiMetal *ui_metal_create(void *ca_metal_layer_or_null, uint32_t width_pt, uint32
         return NULL;
     }
 
-    if (headless) {
-        // offscreen_tex is allocated lazily on the first headless render or capture.
-    } else if (ca_metal_layer_or_null) {
-        m->layer = (__bridge CAMetalLayer *)ca_metal_layer_or_null;
+    if (ca_metal_layer_or_null && !headless) {
+        ui_metal_bind(m, ca_metal_layer_or_null, width_pt, height_pt, m->scale);
+    } else if (!headless) {
+        // A windowed renderer without a drawable layer can never present a frame.
+        fprintf(stderr, "ui metal: windowed renderer without a CAMetalLayer\n");
+        ui_metal_destroy(m);
+        return NULL;
+    }
+    return m;
+}
+
+static bool clear_glyph_texture(id<MTLCommandBuffer> cb, id<MTLTexture> texture) {
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = texture;
+    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+    id<MTLRenderCommandEncoder> encoder = [cb renderCommandEncoderWithDescriptor:pass];
+    if (!encoder) return false;
+    [encoder endEncoding];
+    return true;
+}
+
+// Keep full-width shelves, but commit only the first rows for short texts.
+// The first overflow grows to full height. Previous frames still sample the
+// old texture. This frame's new glyphs are staged and will land after the copy.
+static bool fit_glyph_rows(UiMetal *m, id<MTLTexture> __strong *atlas, unsigned rows, bool clear) {
+    id<MTLTexture> old = *atlas;
+    if (!old || rows <= old.height) return true;
+    MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:old.pixelFormat
+        width:old.width height:old.width mipmapped:NO];
+    desc.storageMode = old.storageMode;
+    desc.usage = old.usage;
+    id<MTLTexture> next = [m->device newTextureWithDescriptor:desc];
+    if (!next) return false;
+    if (!clear) {
+        id<MTLCommandBuffer> cb = [m->queue commandBuffer];
+        if (!clear_glyph_texture(cb, next)) return false;
+        id<MTLBlitCommandEncoder> copy = [cb blitCommandEncoder];
+        if (!copy) return false;
+        [copy copyFromTexture:old sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
+            sourceSize:MTLSizeMake(old.width,old.height,1) toTexture:next destinationSlice:0
+            destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
+        [copy endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+        if (cb.status != MTLCommandBufferStatusCompleted) return false;
+    }
+    *atlas = next;
+    return true;
+}
+
+// Shaping uses square texture coordinates. Adjust them once, after we
+// know the final shelf height for both the base and overlay runs.
+static bool fit_atlases(UiMetal *m, InstanceBuffer *b, uint32_t n) {
+    if (!fit_glyph_rows(m, &m->atlas_tex, m->shelf_y + m->shelf_h + 1, m->atlas_needs_clear) ||
+        !fit_glyph_rows(m, &m->color_atlas_tex, m->color_shelf_y + m->color_shelf_h + 1, m->color_atlas_needs_clear)) return false;
+    float mono = (float)ATLAS_SIZE / m->atlas_tex.height;
+    float color = m->color_atlas_tex ? (float)COLOR_ATLAS_SIZE / m->color_atlas_tex.height : 1;
+    if (mono == 1 && color == 1) return true;
+    GlyphInst *items = b->items;
+    const uint16_t *textures = glyph_textures(b);
+    for (uint32_t i = 0; i < n; ++i) {
+        if (textures[i] & ~GLYPH_COLOR_BIT) continue;
+        float factor = textures[i] ? color : mono;
+        items[i].uv_pos[1] *= factor;
+        items[i].uv_size[1] *= factor;
+    }
+    return true;
+}
+
+// The first page needs a clear glyph atlas. Run that pass on the same
+// device and queue before the window exists. A failure retries at draw.
+UiMetal *ui_metal_prepare_text(void) {
+    UiMetal *m = ui_metal_create(NULL, 1, 1, 2, true);
+    if (!m) return NULL;
+    m->compact_atlas = true;
+    if (!ensure_glyph_atlas(m)) return m;
+    id<MTLCommandBuffer> cb = [m->queue commandBuffer];
+    if (clear_glyph_texture(cb, m->atlas_tex)) {
+        [cb commit];
+        [cb waitUntilCompleted];
+        m->atlas_needs_clear = cb.status != MTLCommandBufferStatusCompleted;
+    }
+    return m;
+}
+
+// The document app serializes submissions on the main thread. A window owns
+// its layer. Only the command queue, atlases and image IDs span submissions.
+void ui_metal_bind(UiMetal *m, void *layer, uint32_t w, uint32_t h, float scale) {
+    m->layer = (__bridge CAMetalLayer *)layer;
+    if (m->headless && layer) m->headless = false;
+    ui_metal_resize(m, w, h, scale);
+    if (!layer) return;
+    if (m->layer.device != m->device || m->layer.pixelFormat != MTLPixelFormatBGRA8Unorm_sRGB) {
         m->layer.device = m->device;
         m->layer.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
         // Framebuffer-only until a frame first frosts: the blur reads the drawable, and a drawable
@@ -5390,17 +5482,29 @@ UiMetal *ui_metal_create(void *ca_metal_layer_or_null, uint32_t width_pt, uint32
         // and Linux wgpu so WindowServer performs the exact sRGB -> display gamut transform.
         CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         if (srgb) { m->layer.colorspace = srgb; CGColorSpaceRelease(srgb); }
-        m->layer.contentsScale = m->scale;
-        m->layer.drawableSize = CGSizeMake(width_pt * m->scale, height_pt * m->scale);
-        // Keep 3 on the main layer to match RING_COUNT for stall-free 120 Hz ProMotion triple buffering.
-        m->layer.maximumDrawableCount = 3;
-    } else {
-        // A windowed renderer without a drawable layer can never present a frame.
-        fprintf(stderr, "ui metal: windowed renderer without a CAMetalLayer\n");
-        ui_metal_destroy(m);
-        return NULL;
     }
-    return m;
+    m->layer.contentsScale = m->scale;
+    m->layer.drawableSize = CGSizeMake(w * m->scale, h * m->scale);
+}
+
+// Metal retains resources through completion. Drop our references even on
+// a failed submission. Only an explicit offscreen readback needs the pixels.
+void ui_metal_end_frame(UiMetal *m, bool keep_pixels) {
+    m->last_frame.valid = false;
+    m->layer = nil;
+    m->overlay_layer = nil;
+    m->overlay_allocated = false;
+    m->blur_tex_a = nil;
+    m->blur_tex_b = nil;
+    if (!keep_pixels) {
+        m->offscreen_tex = nil;
+        atomic_store(&m->offscreen_fresh, false);
+    }
+    for (uint32_t i = 0; i < RING_COUNT; i++) {
+        m->slots[i] = (InstanceSlot){0};
+        m->icon_stage[i] = nil;
+        m->glyph_stage[i] = nil;
+    }
 }
 
 void ui_metal_resize(UiMetal *m, uint32_t width_pt, uint32_t height_pt, float scale) {
@@ -6447,6 +6551,7 @@ uint64_t ui_metal_render_frame(
             }
         }
         uint32_t ov_g_count = gn - ov_g_start;
+        if (m->compact_atlas && gn && !fit_atlases(m, &slot->glyphs, gn)) return drop_frame(m);
         m->glyph_budget_active = false;
 #ifdef UI_METAL_TEST
         m->last_clip_count = cn;
@@ -6517,35 +6622,12 @@ uint64_t ui_metal_render_frame(
             if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
             return drop_frame(m);
         }
-        bool atlas_cleared = false;
-        if (m->atlas_needs_clear && m->atlas_tex) {
-            MTLRenderPassDescriptor *cpd = [MTLRenderPassDescriptor renderPassDescriptor];
-            cpd.colorAttachments[0].texture = m->atlas_tex;
-            cpd.colorAttachments[0].loadAction = MTLLoadActionClear;
-            cpd.colorAttachments[0].storeAction = MTLStoreActionStore;
-            cpd.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
-            id<MTLRenderCommandEncoder> cenc = [cb renderCommandEncoderWithDescriptor:cpd];
-            if (!cenc) {
-                if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
-                return drop_frame(m);
-            }
-            [cenc endEncoding];
-            atlas_cleared = true;
-        }
-        bool color_atlas_cleared = false;
-        if (m->color_atlas_needs_clear && m->color_atlas_tex) {
-            MTLRenderPassDescriptor *cpd = [MTLRenderPassDescriptor renderPassDescriptor];
-            cpd.colorAttachments[0].texture = m->color_atlas_tex;
-            cpd.colorAttachments[0].loadAction = MTLLoadActionClear;
-            cpd.colorAttachments[0].storeAction = MTLStoreActionStore;
-            cpd.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
-            id<MTLRenderCommandEncoder> cenc = [cb renderCommandEncoderWithDescriptor:cpd];
-            if (!cenc) {
-                if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
-                return drop_frame(m);
-            }
-            [cenc endEncoding];
-            color_atlas_cleared = true;
+        bool atlas_cleared = m->atlas_needs_clear && m->atlas_tex;
+        bool color_atlas_cleared = m->color_atlas_needs_clear && m->color_atlas_tex;
+        if ((atlas_cleared && !clear_glyph_texture(cb, m->atlas_tex)) ||
+            (color_atlas_cleared && !clear_glyph_texture(cb, m->color_atlas_tex))) {
+            if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
+            return drop_frame(m);
         }
         if (m->icon_atlas_prev || m->icon_upload_n > 0 || m->glyph_blit_n > 0) {
             id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];

@@ -10,6 +10,10 @@ priv fn render_job(args: [str]) -> Option<RenderJob> {
         let a: str = args[i]
         let next = if i + 1 < args.len() { args[i + 1].clone() } else { "" }
         i += 2
+        if a == "--previous" { job.previous = next; continue }
+        if a == "--palette" { job.picker = PALETTE; job.query = next; continue }
+        if a == "--quick" { job.picker = QUICK; job.query = next; continue }
+        if a == "--tab" { job.tabs.push(next); continue }
         if a == "--side" { job.side = true; i -= 1 } else if a == "--caret" { job.caret = .Some(std.num.parse_u64(next) ?? 0) } else if a == "--width" { job.width = number(next, 900.0).to_f32() } else if a == "--height" { job.height = number(next, 1200.0).to_f32() } else if a == "--scroll" { job.scroll = number(next, 0.0) } else if a == "--zoom" { job.zoom = number(next, 1.0).to_f32() } else if a == "--theme" { job.dark = next == "dark" } else {
             i -= 1
             if job.file.len() == 0 { job.file = a.clone() } else { job.out = a.clone() }
@@ -66,12 +70,7 @@ fn run(files: [str], steps: Option<str>, window: bool) -> u8 needs { ui.WindowHo
     let io = session.Pool.new()
     let guard = std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_EDIT_ONLY") ?? ""
     scope {
-        let journal = fork { try io.journal() }
-        let second_log = fork { try io.journal() }
-        let saver = fork { try io.save_files() }
-        let other = fork { try io.save_files() }
         let one = fork { work(jobs, news) }
-        let two = fork { work(jobs, news) }
         let settings = read_settings()
         let d = new_desk(settings, !window && steps is .Some(_))
         d.office.testing = window
@@ -84,9 +83,18 @@ fn run(files: [str], steps: Option<str>, window: bool) -> u8 needs { ui.WindowHo
             d.office.logs = d.office.settings.journal_dir()
         }
         for f in files { d.open_file(f, 0, jobs) }
+        let papers = Vec.new_linear<Paper>()
+        if !d.panes.is_empty() {
+            d.receive(mut papers, news)
+            if d.panes[0].ready { let _ = d.serve(mut papers, jobs) }
+        }
+        let two = fork { work(jobs, news) }
+        let journal = fork { try io.journal() }
+        let second_log = fork { try io.journal() }
+        let saver = fork { try io.save_files() }
+        let other = fork { try io.save_files() }
         if d.office.logs != "" { d.reopen_draft() }
         if d.panes.is_empty() { let _ = d.open_window(0) }
-        let papers = Vec.new_linear<Paper>()
         let id = std.hot.box_new<Desk>(move d)
         if steps is .Some(s) { code = drive(s, id, mut papers, jobs, news, io) } else {
             let wait: u64 = 0

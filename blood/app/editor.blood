@@ -47,6 +47,7 @@ fn client_range(c: text.Content, sel: text.Selection) -> ui.MacRange {
 
 fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
     needs { ui.WindowHost, Mac, store.Disk, page.Shaper } fails { store.Problem } {
+    if p.locked { p.tell("Unlock review to edit this file."); p.editor.commands.clear(); p.editor.at = .None; return }
     if p.part || (!p.path.is_empty() && !p.ready) { p.tell("Read only while loading."); p.editor.commands.clear(); return }
     if p.path != "" && !p.editor.authorized { p.tell("Open this file directly to edit it."); p.editor.commands.clear(); return }
     let base: Option<store.File> = .None
@@ -73,6 +74,10 @@ fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
     let paper = Paper { id: p.id, doc: move empty, tree: move blank, io: move io }
     paper.writing.push_linear(move s)
     papers.push_linear(move paper)
+    p.checking = false
+    p.following = false
+    p.changes = page.ChangesOnDisk {}
+    p.page.changed = .None
     p.editor.active = true
     p.editor.source.wrap = o.settings.wrap
     p.editor.source.numbers = o.settings.numbers
@@ -97,6 +102,7 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         } else { ui.MacClient.open(p.host, source_string(s.text(), 0, s.text().len())) }
         if id == 0 { p.tell("Could not start text input."); return }
         p.editor.client = id
+        p.page.height = p.room()
         p.editor.visible = true
         p.editor.blink = ui.WindowHost.now_ns() / 1_000_000 + 750
         p.editor.stop_blink = p.editor.blink + 4500
@@ -114,6 +120,7 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         if ui.MacTextHost.activate(p.host, 0) == 0 { return }
         p.editor.paused = p.editor.client
         p.editor.client = 0
+        p.page.height = p.room()
         p.editor.preview.close()
         p.editor.preview = page.Live {}
         let sel = s.place.selection
@@ -270,6 +277,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             o.quitting = false
             p.editor.closing = false
             p.tell("Finish editing or save a copy before closing.")
+            if s.failure is .Some(_) && s.saved() { let _ = s.save(io, now, "") }
         } else if !s.ready_to_close(io, now) {
             p.closing = false
             p.editor.closing = true

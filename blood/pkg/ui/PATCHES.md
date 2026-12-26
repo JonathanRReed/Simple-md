@@ -63,3 +63,14 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
   single growth step to 2048. The old and new light renders of alerts
   and lists from app/proof/compare.py had zero changed pixels with
   `magick compare -metric AE`. The full atlas growth path was not tested.
+
+* Document windows opt in with `blood_ui_prepare_documents`. This requires a
+  single main thread for all windows, one display mode per process, and a shared
+  image ID space. Ordinary UI clients keep separate renderers and frame replay.
+  A worker opens the pipelines and clears the monochrome atlas. The app uses
+  full-width glyph shelves with fewer rows until a larger page needs them.
+  Submissions bind the target window's layer and size. Metal retains submitted
+  buffers until completion. The shell drops its frame references immediately.
+  Only an explicit driver capture holds an offscreen texture for readback.
+  `app/proof/atlases.py` checks fresh and shared renders of Latin, Chinese and
+  emoji text. `app/proof/picker` checks tab switches in an inactive window.

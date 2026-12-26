@@ -1,0 +1,38 @@
+namespace page
+
+priv fn summarize(source: str) -> Summary {
+    let .Ok(doc) = try text.Document.open(std.bytes.of_str(source), text.Options {}) else { assert false; return Summary {} }
+    defer doc.close()
+    let tree = markdown.parse(source, markdown.Options.github())
+    defer tree.close()
+    let result = Summary {}
+    while !result.done { result.step(tree, doc.text()) }
+    result
+}
+
+test "reader title chooses a scalar, visible H1 or stem" {
+    assert summarize("---\ntitle: \"Trip notes\"\n---\n# Other").title_of("x.md") == "Trip notes"
+    assert summarize("---\ntitle: 2026\n---\n# Other").title_of("x.md") == "2026"
+    assert summarize("---\ntitle: >-\n  A folded\n  title\n---\n# Other").title_of("x.md") == "A folded title"
+    assert summarize("---\ntitle: true\n---\n# Other").title_of("x.md") == "Other"
+    assert summarize("## Heading\n\n# A **bold** [title](x) with `code`\n\n# Last").title_of("x.md") == "A bold title with code"
+    assert summarize("```md\n# In code\n```").title_of("x.1.md") == "x.1"
+    assert summarize("").title_of("") == "Untitled"
+}
+
+test "reader prose and task markers skip fenced code and metadata" {
+    let s = summarize("---\ntitle: words not counted\n---\n# Hello\n\n- [x] Café 你好 👋\n- [ ] [Now](https://example.org) `here`\n\n```\n- [ ] not a task\n```")
+    assert s.words == 5
+    assert s.tasks.len() == 2 && s.checked == 1
+    assert summarize("hel**lo** isn't one").words == 3
+}
+
+test "reader section keeps subheadings and original endings" {
+    let source = "Intro\r\n\r\n# First\r\n\r\n## Inside\r\n\r\nText\r\n\r\n# Last\r\n"
+    let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree = markdown.parse(source, markdown.Options.github())
+    defer tree.close()
+    assert section(tree,doc.text(),0) == ""
+    assert section(tree,doc.text(),11) == "# First\r\n\r\n## Inside\r\n\r\nText"
+}

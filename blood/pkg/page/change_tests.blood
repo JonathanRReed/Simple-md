@@ -1,0 +1,19 @@
+namespace page
+
+test "changes remember the first version until seen" {
+    let a = text.Document.open(std.bytes.of_str("one\ntwo"),text.Options {})?
+    defer a.close()
+    let b = text.Document.open(std.bytes.of_str("ONE\ntwo"),text.Options {})?
+    defer b.close()
+    let c = text.Document.open(std.bytes.of_str("ONE\nTWO"),text.Options {})?
+    defer c.close()
+    let changes = ChangesOnDisk {}
+    changes.accept(a.text(),b.text())
+    assert changes.span == .Some((0,3))
+    changes.accept(b.text(),c.text())
+    assert changes.span == .Some((0,7))
+    changes.accept(c.text(),a.text())
+    assert changes.span is .None
+    assert changed_span("x\n","x\ny") == .Some((2,3))
+    assert changed_span("abc","") == .Some((0,0))
+}

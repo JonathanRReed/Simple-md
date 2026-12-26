@@ -1,0 +1,77 @@
+#!/bin/sh
+# Inactive window, isolated settings and no edits to the source files.
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
+mkdir "$tmp/inner.md"
+for f in "note 2.md" "note 10.md" "Zebra.MDX" "apple.markdown" ".hidden.md" "plain.txt"; do
+  printf '# %s' "$f" >"$tmp/$f"
+done
+cat >"$tmp/steps" <<STEPS
+open $tmp/note 2.md
+open $tmp/note 10.md
+front-file note 10.md
+benchmark-picker
+menu 35
+choices note 2.md|note 10.md
+type nt2
+choices note 2.md
+key 13 0
+front-file note 2.md
+open $tmp/note 10.md
+front-file note 10.md
+cmd P
+type otln
+choices Outline
+key 13 0
+state
+menu 34
+menu 37
+choices apple.markdown|note 2.md|note 10.md|Zebra.MDX
+key 63233 0
+key 13 0
+front-file note 2.md
+open $tmp/note 10.md
+menu 51
+menu 36
+stroke 0 a
+key 27 0
+editor-value # note 10.md
+cmd q
+quit?
+STEPS
+uptime
+perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps" >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit 1; }
+cat "$tmp/log"
+grep -q 'outline rows 1' "$tmp/log"
+test "$(grep -c '^picker ' "$tmp/log")" = 10
+printf '# First\n\nSubstance\n\n## Child\n\n- [x] one\n- [ ] two\n\n# Last\n' >"$tmp/chapter.md"
+cat >"$tmp/steps" <<STEPS
+open $tmp/chapter.md
+menu 40
+say
+menu 41
+choices [x] one|[ ] two
+key 63233 0
+key 13 0
+open $tmp/note 10.md
+menu 39
+close
+state
+open $tmp/note 10.md
+menu 39
+close
+state
+menu 38
+front-file note 10.md
+state
+cmd q
+quit?
+STEPS
+perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps" >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit 1; }
+cat "$tmp/log"
+grep -Fq 'copied [# First' "$tmp/log"
+grep -Fq -- '- [ ] two] hover' "$tmp/log"
+test "$(grep -c 'windows 2 file note 10.md' "$tmp/log")" = 2
+grep -q 'windows 1 file chapter.md' "$tmp/log"

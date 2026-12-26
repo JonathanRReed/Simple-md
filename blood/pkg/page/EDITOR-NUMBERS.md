@@ -49,3 +49,42 @@ Use `kills 1000` for the interruption run. The supervisor chooses a random ackno
 The final interruption run on 35e8408 completed all 1,000 kills in 154.85 seconds at starting load 6.07, 4.09, 3.69. It observed 18,379 acknowledged states. The combined queue job ran the mixed and kill scripts in sequence with 5 GB and a 325 second limit. Both built in the fixed folder. The earlier guard decision used the same two tests on dc313bb with 200,000 steps in 69.99 seconds and 1,000 kills in 154.91 seconds. The later run includes the new Mac mirror, search, image, side view and performance code. The random selection of operations does not exercise every menu command.
 
 The Mac input spike, `bash spikes/input/run.sh prove` under mac-slot with 3 GB, passed 100,000 UTF-16 operations, composition, accessibility queries and volume checks. A separate native buffer test compared 100,000 UTF-16 edits with NSMutableString. It includes insertions larger than the free space in the gap. The spike and the window test do not establish hardware dictation, accent popovers, a real third-party input method or spoken VoiceOver output.
+
+## Twenty documents with one renderer
+
+The `app/proof/start` command in NUMBERS.md ends with the same
+`editor_measure.py many` job as above. One run started at load 7.53, 7.74,
+6.44. Immediately after editing, the single document used 228.83 MiB and
+the twenty documents used 235.09 MiB. After 10.13 seconds at rest the
+twenty documents used 25.08 MiB, including 4.41 MiB of graphics. The prior
+run used 499.58 MiB, including 388.48 MiB of graphics. Both measurements
+use offscreen renderers. Neither includes twenty native window objects.
+All twenty files matched their expected bytes and three drafts reopened.
+
+The shared renderer keeps its glyph and icon atlases. Each frame releases
+its vertex and staging buffers after submission. A Metal command retains
+the resources it needs through completion. The inactive window driver also
+checks which tabs stop drawing. Actual occlusion and the absence of a flash
+on return need a person.
+
+## Safety reruns on the shared renderer
+
+From `blood/`, with `TMPDIR` set as above, I ran both commands in one
+mac-slot job with 5 GB and a 375 second limit.
+
+```sh
+python3 -B app/proof/editor_measure.py mixed 50000
+python3 -B app/proof/editor_measure.py kills 1000
+```
+
+On the final source the four seeds passed 200,000 steps in 90.37 seconds
+at load 7.23, 7.52, 6.44. The 1,000 interruptions passed with 18,332
+acknowledgements in 163.00 seconds at load 8.89, 8.03, 6.77. The editor,
+actions, open policy and real file proofs passed in a separate job. All 120
+copies matched their expected bytes, permissions and tags.
+
+An earlier run stopped at interruption 623 on the five-second save deadline.
+I found that an earlier watcher change suppressed editor file notifications.
+I restored the editor's notification timing and kept the reader's throttle
+separate. I did not establish the cause of that timeout. Two full interruption
+runs then passed. No test deadline or recovery assertion changed.

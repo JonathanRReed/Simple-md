@@ -107,3 +107,35 @@ The final run on b6df28f passed 38 selected tests, all three reader proofs, the 
 - A user should try long typing sessions, right-to-left selection, Japanese reconversion, dictation, accents, drag behavior, real save panels, the conflict sheet, system spelling, narrow splits and VoiceOver. Source exposes visible rows. Live Preview publishes only the active caret bounds and uses Source during composition.
 - The measured work before and during submission met the typing target after subtracting only the explicit offscreen GPU wait. Four finished frame cases still exceeded 2 ms. The 20-window graphics footprint is high. Next profile Metal target retention and glyph drawing. Replace All timing excludes the preview scan and display.
 - The reader still searches literally. Editor regex replacement is literal text, skips zero-length matches, and declines overlong searches. See EDITOR.md for the other partial cases. Folding, Vim and link checking remain outside this task.
+
+## Shared renderer and reader commands
+
+The current ID list is in READER.md. Run `app/proof/start` through mac-slot
+with 4 GB and 240 seconds. Use the release binary from the editor setup above
+for `python3 -B app/proof/atlases.py BINARY`, `app/proof/picker BINARY`
+and `python3 -B app/proof/writer.py BINARY`. Use mac-slot and a private TMPDIR.
+A test stops if its window becomes active. Run the window proofs separately
+from the interruption tests.
+
+* Try Cmd-Shift-O with similar names open in two folders. Type part of a
+  name, move with the arrow keys and press Return. Cmd-Shift-P lists commands.
+  Try typing while editing, after composing Japanese, then with Find open.
+  Check that the document never receives the query.
+* Click the task count. Pick an entry, scroll, then choose Copy Section.
+  Try the same in a file with setext headings and line endings from Windows.
+* Open a saved file in Read and choose Lock for Review. Follow Tail should
+  stay at the end during outside appends. Try scrolling away and Cmd-Shift-M.
+  Check an atomic replacement and a deletion. The highlight covers the span
+  between the first and last changed lines.
+* Cover a window, edit its file in another app, then uncover it. Repeat with
+  an image and a second display at a different scale. The inactive window
+  proof treats only its selected window as visible. It cannot detect a flash
+  on a real display.
+* Headless pictures accept `--quick QUERY` with repeated `--tab PATH`,
+  `--palette QUERY`, or `--previous OLD_FILE`. The old reference driver
+  renders the article only. It has no command picker or live watch state.
+
+The safety scripts are unchanged. The reader drive expects a different final
+anchor offset because the word count now has a separate 32-point footer.
+The app has 642 lines in native/app.m and 35 in native/picker.inc. The Mac
+shell and Metal files grew by 83 and 82 lines respectively.

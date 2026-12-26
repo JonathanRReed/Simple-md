@@ -22,6 +22,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
     if place is .Some(at) { x.go(paper.syntax(), paper.content(), at.0, at.1) }
     if p.outline.open { p.outline.load(paper) }
     p.page = x
+    p.summary = page.Summary.new()
     p.ready = true
     p.find.search = page.Search.new(p.find.query, p.find.search.exact)
     p.dirty = true
@@ -35,7 +36,7 @@ pub fn Pane.fit(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
 }
 
 /// Things to do between two frames. True while there is more.
-pub fn Pane.work(mut p: Pane, paper: Paper, now: u64) -> bool needs { page.Shaper } {
+pub fn Pane.work(mut p: Pane, paper: Paper, now: u64) -> bool needs { page.Shaper, Mac } {
     let more = false
     if p.copied_until != 0 && now >= p.copied_until {
         p.copied_until = 0
@@ -57,6 +58,13 @@ pub fn Pane.work(mut p: Pane, paper: Paper, now: u64) -> bool needs { page.Shape
             let name = std.mem.take(mut p.anchor)
             if anchor_in(paper, name) is .Some(at) { p.page.go(paper.syntax(), paper.content(), at, 12.0) }
             p.dirty = true
+        }
+        if !p.part && !p.summary.done && !p.dirty && p.editor.client == 0 {
+            p.summary.step(paper.syntax(), paper.content())
+            if p.summary.done {
+                Mac.title(p.host,p.summary.title_of(name_of(p.path)),p.path)
+                p.dirty = true
+            } else { more = true }
         }
         if !p.dirty && p.glide is .None && p.page.prepare(paper.syntax(), paper.content(), true) { more = true }
     }
@@ -95,6 +103,12 @@ pub fn Pane.frame(mut p: Pane, papers: Vec<Paper>, at: Option<u64>, now: u64) ->
             p.page.scroll_by(if y < 0.0 { y * 0.25 } else { (y - p.page.height) * 0.25 })
         }
         while !p.page.settle(papers[i].syntax(), text) {}
+        // The first pass replaces height estimates near the end. Re-anchor
+        // against those measured rows before publishing the frame.
+        if p.following && p.page.most() - p.page.offset() > 0.25 {
+            p.page.scroll_to(p.page.most())
+            while !p.page.settle(papers[i].syntax(), text) {}
+        }
         if pulls { if p.drag is .Text { first, grain, .. } { p.page.pick_to(first, p.mouse.0, std.num.clamp(p.mouse.1 - down, 1.0, p.page.height - 1.0), grain) } }
     }
     true
@@ -113,11 +127,19 @@ fn Pane.glide_by(mut p: Pane, by: f32) needs { ui.WindowHost } {
 
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
+    if d.panes[k].picker.kind != 0 && ev.kind >= 3 && ev.kind <= 8 {
+        d.pick_event(k, papers, ev, jobs)
+        return
+    }
     if d.panes[k].editor.client != 0 && ev.kind >= 3 && ev.kind <= 8 {
         d.panes[k].editor.input.push(ev)
         return
     }
     let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+    if ev.kind == 4 && d.panes[k].ready && d.panes[k].editor.client == 0 && y >= d.panes[k].h-FOOTER {
+        if d.panes[k].has_task_button(x,y) { d.pick(k,TASKS,papers) }
+        return
+    }
     match ev.kind {
         2 => {
             d.panes[k].w = x
@@ -139,6 +161,11 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             if ev.mods & 1 != 0 {
                 d.office.quitting = true
                 for p in mut d.panes { p.closing = true }
+            } else if d.panes[k].pinned {
+                d.panes[k].tell("Unpin this tab to close it.")
+                for p in d.panes {
+                    if p.host != host && !p.closing { Mac.front(p.host); break }
+                }
             } else { d.panes[k].closing = true }
         }
         12 | 13 => {
@@ -151,6 +178,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
 
 fn Pane.wheel(mut p: Pane, x: f32, y: f32) {
     p.glide = .None
+    p.following = false
     // What was under the mouse has moved away.
     p.hover = ""
     if !p.ready { return }
@@ -460,6 +488,7 @@ fn Pane.close_find(mut p: Pane) {
 
 fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.WindowHost, Mac, page.Shaper } {
     if mods & 1 != 0 { return }
+    if key == 63232 || key == 63276 || key == 63273 { p.following = false }
     if p.outline.focus {
         if key == 27 { return p.toggle_outline(papers) }
         if key == 13 { return p.outline_click(papers, 43.0) }
@@ -502,6 +531,7 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
 }
 
 fn Pane.jump(mut p: Pane, end: bool) {
+    if !end { p.following = false }
     p.glide = .None
     if p.ready { p.page.scroll_to(if end { p.page.most() } else { 0.0 }) }
     p.dirty = true
@@ -520,10 +550,18 @@ fn Pane.step(mut p: Pane, papers: Vec<Paper>, next: bool) needs { page.Shaper } 
 
 /// A command of a menu, for the window `host`.
 pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    if d.pane_of(0, host) is .Some(k) {
+        if d.panes[k].picker.kind != 0 { d.panes[k].dismiss_picker() }
+        if tag == PALETTE || tag == QUICK || tag == SIBLINGS || tag == TASKS { return d.pick(k, tag, papers) }
+    }
     match tag {
         QUIT => {
             d.office.quitting = true
             for p in mut d.panes { p.closing = true }
+            return
+        }
+        REOPEN_TAB => {
+            if (try d.office.closed.pop()) is .Ok(path) { d.open_file(path, host, jobs) }
             return
         }
         OPEN => return Mac.open_panel()
@@ -559,6 +597,30 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
 }
 
 fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    if tag == MARK_SEEN {
+        p.changes = page.ChangesOnDisk {}
+        p.page.changed = .None
+        p.dirty = true
+        return
+    }
+    if tag == FOLLOW || tag == LOCK {
+        if !p.ready || p.part || p.path == "" || p.editor.active || !p.editor.commands.is_empty() {
+            return p.tell("Open a saved file in Read first.")
+        }
+        if tag == FOLLOW {
+            p.following = !p.following
+            if p.following { p.jump(true) }
+        } else { p.locked = !p.locked }
+        p.dirty = true
+        return
+    }
+    if tag == PIN {
+        if p.ready && !p.part && p.path != "" {
+            p.pinned = !p.pinned
+            p.tell(if p.pinned { "Tab pinned" } else { "Tab unpinned" })
+        }
+        return
+    }
     if o.logs != "" && (tag == SOURCE || tag == EDIT || tag == LIVE || tag == SIDE || (p.editor.active && tag >= EDIT) || (p.editor.client != 0 && (tag == FIND || tag == NEXT || tag == PREVIOUS || tag == ALL || tag == PASTE || tag == COPY || tag == COPY_SOURCE))) {
         p.editor.commands.push(tag)
         return
@@ -573,6 +635,13 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
     let copy = ""
     match tag {
         COPY | COPY_SOURCE => { if p.find.focus { copy = p.find.query.clone() } else if p.page.chosen() is .Some(r) { copy = if tag == COPY { p.page.plain(papers[i].syntax(), now, r.0, r.1) } else { p.page.source(papers[i].syntax(), now, r.0, r.1) } } }
+        SECTION => {
+            if p.part || p.editor.client != 0 { return }
+            let source = page.section(papers[i].syntax(),now,p.page.source_of(p.page.reading().0))
+            if source == "" { return p.tell("No section at the reading position.") }
+            if o.testing || o.headless { p.put_away(mut o,source) }
+            else if ui.WindowHost.clipboard_write(p.host,std.bytes.of_str(source)) == 0 { p.tell("Could not write to the clipboard.") }
+        }
         COPY_LINK => copy = o.asked.1.clone()
         ALL => { if !p.part { p.page.pick_all() } }
         PASTE => {
@@ -617,4 +686,10 @@ fn Pane.travel(mut p: Pane, mut o: Office, papers: Vec<Paper>, back: bool, jobs:
     let s = to ?? { return }
     if here is .Some(h) { if back { p.ahead.push(h) } else { p.back.push(h) } }
     p.go_to(mut o, papers, s.path, .Some((s.place, s.down)), jobs)
+}
+
+fn Pane.has_task_button(p: Pane, x: f32, y: f32) -> bool {
+    p.ready && p.summary.done && !p.summary.tasks.is_empty() && p.editor.client == 0 &&
+        p.editor.status == "" && !p.outline.open && p.toast == "" && p.hover == "" &&
+        box(p.w-126.0,p.h-32.0,116.0,24.0).holds(x,y)
 }

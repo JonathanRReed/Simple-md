@@ -145,6 +145,8 @@ typedef struct MacShell {
     bool               glass_was_active;
     GlassKnobs         glass;
     UiMetal         *metal;
+    bool               suspended;
+    bool               picker;
     bool               metal_trace;
     // CADisplayLink instance on macOS 14.0+ (typed as id for pre-14 deployment-target safety).
     id                 display_link;
@@ -215,6 +217,37 @@ typedef struct MacShell {
     uint32_t           last_strokes;
     uint32_t           last_images;
 } MacShell;
+
+// Opt in before opening the first shell. Document windows share a single
+// main-thread renderer. Other UI clients retain their own renderer and replay.
+static bool document_mode;
+static UiMetal *documents;
+static dispatch_group_t preparing;
+static unsigned document_count;
+static uint64_t capture_host;
+
+// A quiet app has no Dock icon and rarely becomes active on its own. A
+// prohibited one never does, but macOS does not show its windows either.
+static bool quiet_app;
+
+void blood_ui_prepare_documents(bool quiet) {
+    document_mode = true;
+    quiet_app = quiet;
+    preparing = dispatch_group_create();
+    dispatch_group_async(preparing, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool { documents = ui_metal_prepare_text(); }
+    });
+}
+
+static UiMetal *document_renderer(void) {
+    if (preparing) {
+        dispatch_group_wait(preparing, DISPATCH_TIME_FOREVER);
+        preparing = nil;
+    }
+    if (!documents) documents = ui_metal_prepare_text();
+    if (documents) document_count++;
+    return documents;
+}
 
 static UiHostTable     g_shells = UI_HOST_TABLE_INIT;
 static UiAppDelegate  *g_app_delegate = nil;
@@ -731,7 +764,8 @@ static void sync_metal_scale(MacShell *s) {
     if (!s || !s->metal) return;
     float ui_sc = s->ui_scale > 0.0f ? s->ui_scale : 1.0f;
     float eff_scale = s->scale * ui_sc;
-    ui_metal_resize(s->metal, s->w_pt, s->h_pt, eff_scale);
+    if (!document_mode) ui_metal_resize(s->metal, s->w_pt, s->h_pt, eff_scale);
+    if (s->suspended) return;
     sync_metal_view_layer(s, s->metal_view);
     sync_metal_view_layer(s, s->overlay_metal_view);
 }
@@ -911,6 +945,19 @@ static void on_icon_ready(void *ctx) {
     }
     pthread_mutex_unlock(&s->mu);
     if (wake && !tl_live_poll.in_appkit_send) post_wakeup_event();
+}
+
+static bool repaint_document(void *ptr, void *ctx) {
+    (void)ctx;
+    on_icon_ready(ptr);
+    return false;
+}
+
+static void document_icons_ready(void *ctx) {
+    (void)ctx;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        (void)ui_host_table_for_each(&g_shells, repaint_document, NULL);
+    });
 }
 
 static void on_shader_ready(void *ctx) {
@@ -2441,7 +2488,7 @@ static void ensure_app_initialized(NSString *title) {
     if (g_app_inited) return;
     [NSApplication sharedApplication];
     NSWindow.allowsAutomaticWindowTabbing = NO;
-    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    [NSApp setActivationPolicy:quiet_app ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
     g_app_delegate = [[UiAppDelegate alloc] init];
     [NSApp setDelegate:g_app_delegate];
     build_native_menus(g_app_delegate, title);
@@ -2555,7 +2602,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
     if (s->headless) {
         @autoreleasepool {
             ui_shell_core_set_visible(&s->core, !start_hidden);
-            s->metal = ui_metal_create(NULL, s->w_pt, s->h_pt, s->scale, true);
+            s->metal = document_mode ? document_renderer() : ui_metal_create(NULL, s->w_pt, s->h_pt, s->scale, true);
             if (!s->metal) {
                 (void)ui_host_table_release(&g_shells, handle, wake_shell_for_close);
                 pthread_cond_destroy(&s->cv);
@@ -2566,7 +2613,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
             }
             s->metal_trace = ui_metal_trace_enabled(s->metal);
             s->a11y = ui_mac_a11y_create(NULL, on_a11y_action, s);
-            ui_metal_set_shader_ready_cb(s->metal, on_shader_ready, s);
+            if (!document_mode) ui_metal_set_shader_ready_cb(s->metal, on_shader_ready, s);
             return handle;
         }
     }
@@ -2657,14 +2704,17 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
 
         // Real NSVisualEffectView behind the leading sidebar_w points the host presents with
         // (hidden until a present asks for one).
-        NSVisualEffectView *vev = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 0.0, (CGFloat)s->h_pt)];
-        vev.hidden = YES;
-        vev.material = NSVisualEffectMaterialSidebar;
-        vev.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-        vev.state = NSVisualEffectStateFollowsWindowActiveState;
-        vev.appearance = [NSAppearance appearanceNamed:start_light ? NSAppearanceNameVibrantLight : NSAppearanceNameVibrantDark];
-        vev.autoresizingMask = NSViewHeightSizable;
-        [root addSubview:vev];
+        NSVisualEffectView *vev = nil;
+        if (!document_mode) {
+            vev = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 0.0, (CGFloat)s->h_pt)];
+            vev.hidden = YES;
+            vev.material = NSVisualEffectMaterialSidebar;
+            vev.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+            vev.state = NSVisualEffectStateFollowsWindowActiveState;
+            vev.appearance = [NSAppearance appearanceNamed:start_light ? NSAppearanceNameVibrantLight : NSAppearanceNameVibrantDark];
+            vev.autoresizingMask = NSViewHeightSizable;
+            [root addSubview:vev];
+        }
 
         // Strictly opaque backing behind non-overlay content panes, so the desktop cannot bleed
         // through; OverlayHud windows stay transparent so rounded Metal pills clip cleanly.
@@ -2695,7 +2745,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
         s->metal_view = mv;
         s->scale = (float)win.backingScaleFactor;
         if (s->scale < 1.0f) s->scale = 2.0f;
-        s->metal = ui_metal_create((__bridge void *)mv.layer, s->w_pt, s->h_pt, s->scale, false);
+        s->metal = document_mode ? document_renderer() : ui_metal_create((__bridge void *)mv.layer, s->w_pt, s->h_pt, s->scale, false);
         if (!s->metal) {
             // No GPU pipeline means no frame can ever be drawn: put the window back and answer
             // failure, rather than hand the host a shell whose every present returns 0.
@@ -2710,8 +2760,9 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
 
         s->metal_trace = ui_metal_trace_enabled(s->metal);
         s->a11y = ui_mac_a11y_create((__bridge void *)mv, on_a11y_action, s);
-        ui_metal_set_icon_ready_cb(s->metal, on_icon_ready, s);
-        ui_metal_set_shader_ready_cb(s->metal, on_shader_ready, s);
+        if (document_mode) ui_metal_set_icon_ready_cb(s->metal, document_icons_ready, NULL);
+        else ui_metal_set_icon_ready_cb(s->metal, on_icon_ready, s);
+        if (!document_mode) ui_metal_set_shader_ready_cb(s->metal, on_shader_ready, s);
 
         if (@available(macOS 14.0, *)) {
             if ([win respondsToSelector:@selector(displayLinkWithTarget:selector:)]) {
@@ -3015,7 +3066,7 @@ static uint64_t poll_headless_shell(
                 cur->w_pt = (uint32_t)lroundf(rw);
                 cur->h_pt = (uint32_t)lroundf(rh);
                 float ui_sc = cur->ui_scale > 0.0f ? cur->ui_scale : 1.0f;
-                if (cur->metal) ui_metal_resize(cur->metal, cur->w_pt, cur->h_pt, cur->scale * ui_sc);
+                if (cur->metal && !document_mode) ui_metal_resize(cur->metal, cur->w_pt, cur->h_pt, cur->scale * ui_sc);
                 ev.a = (int32_t)lroundf(rw * 16.0f);
                 ev.b = (int32_t)lroundf(rh * 16.0f);
             }
@@ -3372,7 +3423,7 @@ static uint64_t blood_ui_poll_impl(
                             if (!by_menu) dst = borrow_shell(dst_handle);
                         }
                         bool by_ime = false;
-                        if (dst && !by_menu && (mods & (1u | 8u)) == 0 && dst->metal_view) {
+                        if (dst && !dst->picker && !by_menu && (mods & (1u | 8u)) == 0 && dst->metal_view) {
                             pthread_mutex_lock(&dst->mu);
                             UiMetalView *client = (UiMetalView *)dst->metal_view;
                             bool ime_on = editor_turn ? (named == 0 || client.hasMarkedText)
@@ -3608,6 +3659,30 @@ static _Thread_local bool tl_test_last_present_sync_tx = false;
 static _Thread_local uint32_t tl_test_present_seq = 0u;
 #endif
 
+void blood_ui_suspend_document(uint64_t host, bool hidden) {
+    BORROW_SHELL(s, host);
+    if (!s || !document_mode || s->suspended == hidden) return;
+    s->suspended = hidden;
+    if (!hidden) {
+        s->sync_next_present = true;
+        return;
+    }
+    set_display_link_active(s, false);
+    // A zero size is ignored. Clearing contents detaches the image queue.
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    ((CAMetalLayer *)s->metal_view.layer).drawableSize = CGSizeMake(1, 1);
+    ((CAMetalLayer *)s->overlay_metal_view.layer).drawableSize = CGSizeMake(1, 1);
+    [CATransaction commit];
+}
+
+void blood_ui_document_picker(uint64_t host, bool open) {
+    BORROW_SHELL(s, host);
+    if (s) s->picker = open;
+}
+
+void blood_ui_capture_document(uint64_t host) { capture_host = host; }
+
 // Every slice is lent for this call only: ui_metal_render_frame copies them, and keeps no pointer.
 uint64_t blood_ui_present_frame(
     uint64_t host,
@@ -3631,6 +3706,10 @@ uint64_t blood_ui_present_frame(
     bool on_main = [NSThread isMainThread];
     bool caller_sync_tx = ((flags & UI_PRESENT_SYNC_TX) != 0) && on_main;
 
+    if (document_mode) {
+        if (s->suspended && !offscreen_only) return 0;
+        ui_metal_bind(s->metal, (__bridge void *)s->metal_view.layer, s->w_pt, s->h_pt, s->scale * s->ui_scale);
+    }
     if (!offscreen_only) set_display_link_active(s, any_active);
 
     uint32_t qn = (uint32_t)(quad_count < UINT32_MAX ? quad_count : UINT32_MAX);
@@ -3709,6 +3788,7 @@ uint64_t blood_ui_present_frame(
         frame_flags
     );
 
+    if (document_mode) ui_metal_end_frame(s->metal, capture_host == host && offscreen_only);
     uint64_t sync_flush_ns = 0uLL;
     bool sync_flushed = false;
     if (!offscreen_only && !s->headless && on_main) {
@@ -3988,7 +4068,12 @@ uint64_t blood_ui_screenshot(uint64_t host, const uint8_t *path, uint64_t path_l
     cpath[path_len] = '\0';
     bool ok = false;
     @autoreleasepool {
+        if (document_mode && capture_host != host) return 0;
         ok = ui_metal_screenshot(s->metal, cpath);
+        if (document_mode) {
+            capture_host = 0;
+            ui_metal_end_frame(s->metal, false);
+        }
     }
     return ok ? 1u : 0u;
 }
@@ -4189,7 +4274,7 @@ uint64_t blood_ui_set_min_size(uint64_t host, float min_w_pt, float min_h_pt) {
             if (min_w_u > s->w_pt) s->w_pt = min_w_u;
             if (min_h_u > s->h_pt) s->h_pt = min_h_u;
             float ui_sc = s->ui_scale > 0.0f ? s->ui_scale : 1.0f;
-            if (s->metal) ui_metal_resize(s->metal, s->w_pt, s->h_pt, s->scale * ui_sc);
+            if (s->metal && !document_mode) ui_metal_resize(s->metal, s->w_pt, s->h_pt, s->scale * ui_sc);
             shell_record_ev_size(s, (int32_t)(s->w_pt * 16u), (int32_t)(s->h_pt * 16u));
         }
         return 1u;
@@ -4371,7 +4456,7 @@ uint64_t blood_ui_set_ui_scale(uint64_t host, uint64_t scale_milli) {
     if (s->a11y) ui_mac_a11y_set_ui_scale(s->a11y, next_ui);
     pthread_mutex_unlock(&s->a11y_mu);
     if (s->headless) {
-        if (s->metal) ui_metal_resize(s->metal, s->w_pt, s->h_pt, s->scale * s->ui_scale);
+        if (s->metal && !document_mode) ui_metal_resize(s->metal, s->w_pt, s->h_pt, s->scale * s->ui_scale);
         return 1u;
     }
     if (!s->window) return 1u;
@@ -4466,7 +4551,7 @@ void blood_ui_set_logical_size(uint64_t host, uint32_t w_pt, uint32_t h_pt) {
         s->shadow_dirty = true;
     }
     if (s->headless) {
-        if (s->metal) ui_metal_resize(s->metal, s->w_pt, s->h_pt, s->scale * ui_sc);
+        if (s->metal && !document_mode) ui_metal_resize(s->metal, s->w_pt, s->h_pt, s->scale * ui_sc);
         return;
     }
     if (!s->window) return;
@@ -5058,7 +5143,7 @@ static void finish_close_shell(MacShell *s) {
     // Stop every callback that still names s before the memory it points at goes away. AppKit
     // owns these: left attached, the next setFrameSize:/windowWillClose:/display link tick would
     // lock the destroyed mutex and write through freed memory.
-    ui_metal_set_icon_ready_cb(s->metal, NULL, NULL);
+    if (!document_mode) ui_metal_set_icon_ready_cb(s->metal, NULL, NULL);
     ui_metal_set_shader_ready_cb(s->metal, NULL, NULL);
     ui_metal_set_post_pass(s->metal, NULL, NULL);
     ui_metal_set_overlay_layer(s->metal, NULL);
@@ -5081,7 +5166,10 @@ static void finish_close_shell(MacShell *s) {
             s->fullscreen_toolbar = nil;
         }
     }
-    ui_metal_destroy(s->metal);
+    if (!document_mode || --document_count == 0) {
+        ui_metal_destroy(s->metal);
+        documents = NULL;
+    }
     s->metal = NULL;
     free(s->overlay_hits_heap);
     s->overlay_hits_heap = NULL;

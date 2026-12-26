@@ -141,7 +141,7 @@ pub fn anchor_of(title: str) -> str {
     out
 }
 
-priv fn is_word_scalar(c: u32) -> bool {
+pub fn is_word_scalar(c: u32) -> bool {
     let lo: u64 = 0
     let hi: u64 = WORDS.len() / 2
     while lo < hi {

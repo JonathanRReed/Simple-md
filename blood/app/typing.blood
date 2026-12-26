@@ -4,6 +4,7 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
     if p.editor.client != 0 && !p.editor.live && !p.editor.split {
         p.page.edited_in_source(s.tree(), s.text(), u.delta, u.changes)
     } else { p.page.edited(s.tree(), s.text(), u.delta, u.changes) }
+    p.summary = page.Summary.new()
     p.page.matches.clear()
     p.page.picked = .None
     p.editor.reveal = true

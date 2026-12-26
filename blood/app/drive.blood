@@ -14,6 +14,21 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
     for line in steps.lines() {
         if line.trim() == "" { continue }
         let (what, rest) = cut(line.trim(), ' ')
+        if what == "benchmark-picker" {
+            let d = std.hot.box_take<Desk>(id)
+            let host = d.panes[d.panes.len() - 1].host
+            for tag in [QUICK, PALETTE] {
+                for _ in 0..5 {
+                    let start = ui.WindowHost.now_ns()
+                    d.command(papers, tag, host, jobs)
+                    let elapsed = ui.WindowHost.now_ns() - start
+                    std.sys.Stdio.eprintln("picker $tag $elapsed ns")
+                    d.panes[d.panes.len() - 1].dismiss_picker()
+                }
+            }
+            std.hot.box_put<Desk>(id, move d)
+            continue
+        }
         if what == "play-keys" {
             return play_keys(id,mut papers,jobs,news,io)
         }
@@ -52,7 +67,7 @@ fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: st
 }
 
 fn Desk.waits(d: Desk) -> bool {
-    for p in d.panes { if !p.photos.pending.is_empty() || p.check_at != 0 || p.part || (p.path != "" && !p.ready && p.words.0 == "") { return true } }
+    for p in d.panes { if p.picker.loading || !p.photos.pending.is_empty() || p.check_at != 0 || p.part || (p.path != "" && !p.ready && p.words.0 == "") { return true } }
     false
 }
 
@@ -108,7 +123,25 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let expected = p.editor.source.top
             return p.page.index.holding(anchor).i == p.page.index.holding(expected).i
         }
-        "shot" => return d.panes[k].sh.screenshot(rest)
+        "choices" => {
+            let p: view Picker = d.panes[k].picker
+            let names = ""
+            for i in p.rows {
+                if names != "" { names.push("|") }
+                names.push(p.items[i].title)
+            }
+            return names == rest
+        }
+        "front-file" => {
+            let i = d.pane_of(0, Mac.key()) ?? { return false }
+            for p in d.panes { if p.suspended == (p.host == Mac.key()) { return false } }
+            return name_of(d.panes[i].path) == rest && !d.panes[i].dirty && !d.panes[i].stage.seen.words.is_empty()
+        }
+        "shot" => {
+            Mac.capture(host)
+            d.panes[k].draw(d.office.settings.recent, ui.PRESENT_OFFSCREEN | 6)
+            return d.panes[k].sh.screenshot(rest)
+        }
         "say" => ()
         _ => return d.office.testing && Mac.test_step(host, what, rest, at.x, at.y) != 0
     }
@@ -143,6 +176,11 @@ fn Desk.say_state(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Stdio } {
         if p.outline.open { std.sys.Stdio.eprintln("outline rows ${p.outline.rows.len()} active ${p.outline.active} query [${p.outline.query}]") }
         let r = if p.ready { p.page.reading() } else { (0u64, 0.0f32) }
         std.sys.Stdio.eprintln("dark ${d.office.dark} words [${p.words.0}] place ${r.0} ${r.1} size ${p.w} ${p.h}")
+    }
+    if d.panes[k].locked || d.panes[k].following || d.panes[k].page.changed is .Some(_) {
+        let p: view Pane = d.panes[k]
+        let tail = p.page.most() - p.page.offset()
+        std.sys.Stdio.eprintln("review locked ${p.locked} following ${p.following} changed ${p.page.changed is .Some(_)} tail $tail bytes ${p.page.len}")
     }
     let chosen = ""
     if d.panes[k].ready { if d.panes[k].page.chosen() is .Some(r) { if paper_of(papers, d.panes[k].id) is .Some(i) { chosen = d.panes[k].page.plain(papers[i].syntax(), papers[i].content(), r.0, r.1) } } }

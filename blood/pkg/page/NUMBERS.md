@@ -36,3 +36,71 @@ Warm time starts at open_file in an empty running window. The generated files co
 - Both previews met 16 ms. Previously the 50 MB first frame took 18.32, 18.01 and 18.28 ms at load 2.03. It waited for all bytes and the text index. Reading 48,000 bytes through the same file checks now lets the page draw during that work. The full 50 MB still costs about 23 ms beyond the target. The full read and text index took 10 to 12 ms and parallel parsing another 7 to 8 ms before surveying and replacing the preview. The large proof checks a saved place at the end and a zero byte beyond the prefix.
 - The sample met 60 MiB at rest. The icon atlas starts at 1 MiB instead of 4. The 5 MB case is about 16.5 MiB over that goal. Its footprint grew about 32 MiB between requesting the document and completing the first frames, including file storage and the document and Markdown indexes. Graphics account for 206 MiB while scrolling and 8 MiB at rest. A smaller icon atlas alone cannot close the gap on a large file.
 - Idle CPU missed literal zero. The app blocks for events when quiet. These samples include measurement calls and AppKit wakeups. At most 0.07% of one core was charged over each interval. The test cannot separate that overhead from reader work or establish long term idle behavior.
+
+## Shared renderer, 26 December
+
+On an M4 Pro running macOS 27.4 I ran the following in the worktree based on
+`4cdbeea`, with the renderer and reader changes. Each column is a fresh
+process. The queue started at load 7.90, 7.88, 6.39. The one-minute load
+was 7.67 to 7.90 for the cold samples and 7.21 to 7.27 for the 5 MB samples.
+
+```sh
+~/.local/bin/mac-slot run --project Simple-md-Blood --gb 4 --limit 285 -- app/proof/start
+```
+
+The times below are cumulative milliseconds. Rows overlap because the
+worker reads and parses while the main thread creates the window. Another
+worker opens the Metal pipelines and clears the first glyph texture.
+
+| Milestone | 1 | 2 | 3 |
+|---|---:|---:|---:|
+| Default font metrics ready | 7.6 | 6.4 | 6.8 |
+| Enter AppKit setup | 7.6 | 6.4 | 6.8 |
+| Sample read | 7.9 | 6.5 | 7.0 |
+| Text indexed | 8.0 | 6.5 | 7.0 |
+| Markdown parsed | 8.3 | 6.6 | 7.1 |
+| Initial block estimates, title and count ready | 8.4 | 6.7 | 7.1 |
+| Metal worker finished | 16.1 | 14.5 | 15.9 |
+| Window and layer created | 88.7 | 88.9 | 126.6 |
+| Window attached | 96.2 | 93.5 | 140.1 |
+| Begin visible layout | 100.2 | 96.5 | 143.2 |
+| Begin Metal submission | 104.5 | 100.8 | 147.8 |
+| Return from submission | 115.9 | 113.2 | 161.0 |
+| Readable frame, GPU fence | 127.13 | 127.42 | 173.41 |
+| Bare window, GPU fence | 95.9 | 94.8 | 86.8 |
+| Sample at rest, MiB | 48.24 | 46.55 | 46.75 |
+| 5 MB after scroll at rest, MiB | 67.63 | 67.72 | 67.81 |
+| 5 MB scroll p95, ms | 4.00 | 5.61 | 4.00 |
+
+The median fell from 174.65 to 127.42 ms. It missed 120 ms by 7.42 ms
+and took 32.62 ms more than the median bare window. The third run spent
+about 120 ms in AppKit setup and window creation alone. The bare program
+clears an 880 by 600 window and starts at main. The reader uses the sample,
+dimensions and timing boundary described above. Neither measures when a
+person sees the text. The shell still initializes its system menus. The
+app fills its menus later. CoreText shaping still runs on the main thread.
+
+The reader met 50 MiB for the sample and missed 60 MiB for the 5 MB file.
+Only 4.41 MiB of that file's resting footprint was graphics. The reader
+skips copying the entire source for a definitions lookup if the Markdown
+index has none. While scrolling, the three runs used 265.88 to 266.08 MiB,
+including 202.88 MiB of graphics. No scroll request missed its deadline.
+The 5 MB full opens took 14.36, 19.77 and 14.77 ms. The 50 MB full opens
+took 30.81, 36.68 and 30.46 ms.
+
+With the release binary, `app/proof/atlases.py` compared each shared frame
+with a fresh renderer. Latin text, 520 Chinese characters, 250 emoji code
+points and the original Latin text again each had zero differing pixels.
+
+I ran `app/proof/picker BINARY` in the same queue job at load 7.08, 7.64,
+6.42. With two saved tabs the five empty-query runs took 0.58 to 5.54
+microseconds for Open Quickly and 2.00 to 10.88 microseconds for the
+palette. This times command dispatch through building the first list.
+It excludes drawing, display time and the asynchronous folder scan.
+
+At load 6.75, 7.56, 6.40, `python3 -B app/proof/writer.py BINARY` made
+7,858 writes in one 380 ms loop. Every 32nd write replaced the file and
+the others appended. The locked reader showed the final 2,596 bytes,
+finished zero points from the bottom, refused to enter Source and cleared
+the marks. The test checks the final state and the unchanged bytes on disk.
+It does not establish a latency bound during the burst.

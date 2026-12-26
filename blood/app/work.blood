@@ -21,6 +21,7 @@ pub linear struct News {
     pub id: store.Identity
     pub problem: Option<Trouble>
     pub photo: Option<Decoded>
+    summary: page.Summary = page.Summary.new()
 }
 
 pub struct Decoded { pub chart: Option<page.Chart> = .None, pub path: str, pub w: u32, pub h: u32, pub pixels: Vec<u8> }
@@ -129,6 +130,12 @@ priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know
     let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
     let tree = markdown.parse_all(shot, options, stop)
     let read: Option<page.Reading> = .None
-    if tree is .Some(t) { read = .Some(page.read_document(t, shot.text(), measures)) }
-    tell(News { pane, turn, path: path.clone(), doc: .Some(move doc), tree: move tree, read, part: false, id, problem: .None, photo: .None }, out)
+    let summary = page.Summary.new()
+    if tree is .Some(t) {
+        read = .Some(page.read_document(t, shot.text(), measures))
+        // Small documents can put the title and footer in the first frame.
+        // Larger ones count a stretch at a time once the reader is idle.
+        if t.len <= 65536 { summary.step(t, shot.text()) }
+    }
+    tell(News { pane, turn, path: path.clone(), doc: .Some(move doc), tree: move tree, read, summary, part: false, id, problem: .None, photo: .None }, out)
 }

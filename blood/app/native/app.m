@@ -3,10 +3,13 @@
 // which the main loop empties. No document is read here.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
-#import <Metal/Metal.h>
+#include <stdatomic.h>
 #include <fcntl.h>
 #include <pthread.h>
 
+extern void blood_ui_prepare_documents(bool);
+extern void blood_ui_suspend_document(uint64_t, bool);
+extern void blood_ui_capture_document(uint64_t);
 extern void *blood_mac_nswindow(uint64_t host);
 
 typedef struct {
@@ -39,7 +42,11 @@ static void releaseBoard(void) { @autoreleasepool { [testBoard releaseGlobally];
 static NSWindow *current(void) { return testBoard ? testWindow : NSApp.keyWindow; }
 static NSMutableDictionary<NSNumber *, NSArray *> *watches;
 
+// Before the first attachment the main thread will drain both queues
+// without sleeping. Do not post to NSApp while it is being initialized.
+static atomic_bool attached;
 void sm_wake(void) {
+    if (!atomic_load(&attached)) return;
     @autoreleasepool {
         NSEvent *e = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0
             timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
@@ -52,6 +59,14 @@ static void add(uint32_t kind, int32_t tag, uint64_t host, NSString *text) {
     i->order = (SmOrder){ .kind = kind, .tag = tag, .host = host };
     i->text = text;
     pthread_mutex_lock(&lock);
+    if (kind == 5) {
+        for (SmItem *pending in orders) {
+            if (pending->order.kind == kind && pending->order.tag == tag) {
+                pthread_mutex_unlock(&lock);
+                return;
+            }
+        }
+    }
     if (!orders) orders = [NSMutableArray new];
     [orders addObject:i];
     pthread_mutex_unlock(&lock);
@@ -84,6 +99,9 @@ static NSString *text_of(const uint8_t *s, size_t n) {
 }
 
 @implementation SmTarget
+- (void)visibility:(NSNotification *)note {
+    if (host_of(note.object)) sm_wake();
+}
 - (void)pick:(NSMenuItem *)sender {
     if (sender.representedObject) add(2, 0, host_of(current()), sender.representedObject);
     else add(1, (int32_t)sender.tag, host_of(current()), nil);
@@ -124,17 +142,11 @@ static BOOL drop(NSView *me, SEL what, id<NSDraggingInfo> info) {
 // Before the first window: files that Finder opens arrive while the app starts.
 void sm_start(uint32_t testing) {
     @autoreleasepool {
-        if (testing == 1) { testBoard = [NSPasteboard pasteboardWithUniqueName]; atexit(releaseBoard); }
-        // Let the driver prepare its first command while AppKit starts.
-        if (testing != 2) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            @autoreleasepool {
-                NSArray<id<MTLDevice>> *devices = MTLCopyAllDevices();
-                if (devices.count == 1) {
-                    id<MTLCommandQueue> queue = [devices.firstObject newCommandQueue];
-                    [[queue commandBuffer] commit];
-                }
-            }
-        });
+        blood_ui_prepare_documents(testing == 1);
+        if (testing == 1) {
+            testBoard = [NSPasteboard pasteboardWithUniqueName];
+            atexit(releaseBoard);
+        }
         target = [SmTarget new];
         Class c = objc_getClass("UiAppDelegate");
         class_addMethod(c, @selector(application:openURLs:), (IMP)open_urls, "v@:@@");
@@ -152,6 +164,7 @@ uint32_t sm_dark(void) {
 
 // A window that the shell opened: it takes drops, shows its title, and can become a tab of another.
 void sm_attach(uint64_t host, uint64_t beside) {
+    atomic_store(&attached, true);
     @autoreleasepool {
         NSWindow *w = window_of(host);
         if (!w) return;
@@ -160,6 +173,8 @@ void sm_attach(uint64_t host, uint64_t beside) {
         NSView *v = w.contentView.subviews.lastObject;
         if (!once) {
             once = YES;
+            [NSNotificationCenter.defaultCenter addObserver:target selector:@selector(visibility:)
+                name:NSWindowDidChangeOcclusionStateNotification object:nil];
             class_addMethod(v.class, @selector(draggingEntered:), (IMP)drag_in, "Q@:@");
             class_addMethod(v.class, @selector(performDragOperation:), (IMP)drop, "c@:@");
             [NSApp addObserver:target forKeyPath:@"effectiveAppearance" options:0 context:NULL];
@@ -183,6 +198,20 @@ void sm_front(uint64_t host) {
         } else [w makeKeyAndOrderFront:nil];
     }
 }
+
+// The inactive test window is deliberately behind other applications.
+uint32_t sm_visible(uint64_t host) {
+    @autoreleasepool {
+        NSWindow *w = window_of(host);
+        if (!w) return 1;
+        BOOL visible = testBoard ? (!testWindow || w == testWindow) :
+            (w.isVisible && !w.isMiniaturized && (w.occlusionState & NSWindowOcclusionStateVisible));
+        blood_ui_suspend_document(host, !visible);
+        return visible;
+    }
+}
+
+void sm_capture(uint64_t host) { blood_ui_capture_document(host); }
 
 // The window that has the keyboard, or 0.
 uint64_t sm_key(void) { return host_of(current()); }
@@ -283,6 +312,8 @@ static NSMenuItem *find_item(NSMenu *m, int32_t tag) {
 void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
     @autoreleasepool {
         NSMenuItem *i = find_item(NSApp.mainMenu, tag);
+        if (tag == 44) i.title = on ? @"Unlock Review" : @"Lock for Review";
+        if (tag == 39) i.title = on ? @"Unpin Tab" : @"Pin Tab";
         i.enabled = enabled != 0;
         i.state = on ? NSControlStateValueOn : NSControlStateValueOff;
     }
@@ -429,11 +460,15 @@ void sm_test_copy(const uint8_t *s, size_t n) {
 }
 
 #include "find.inc"
+#include "picker.inc"
 
 uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *b, size_t m, float x, float y) {
     @autoreleasepool {
         NSWindow *w = window_of(host);
-        if (!testBoard || NSApp.active) return 0;
+        if (!testBoard || NSApp.active) {
+            fprintf(stderr, "Drive stopped: board %d, active %d, key %d, front %d, policy %ld\n", testBoard != nil, NSApp.active, w.isKeyWindow, NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == getpid(), (long)NSApp.activationPolicy);
+            return 0;
+        }
         NSView *v = w.contentView.subviews.lastObject;
         NSString *step = text_of(a, n), *value = text_of(b, m);
         if ([step isEqual:@"pattern"]) {
@@ -461,7 +496,7 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         } else if ([step isEqual:@"editor-value"]) {
             return [[v accessibilityValue] isEqual:value];
         } else if ([step isEqual:@"cmd"]) {
-            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | ([value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : 0)
+            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | ([value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : [value isEqual:@"P"] ? NSEventModifierFlagShift : 0)
                 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
                 characters:value charactersIgnoringModifiers:value isARepeat:NO keyCode:0];
             if (!w) return [NSApp.mainMenu performKeyEquivalent:e];

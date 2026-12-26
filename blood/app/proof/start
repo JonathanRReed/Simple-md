@@ -1,0 +1,12 @@
+#!/bin/sh
+# Run from blood with mac-slot. The bare Metal window stays behind other apps.
+set -eu
+: "${MAC_SLOT_HELD:?Run through mac-slot}"
+mkdir -p build/tmp
+export TMPDIR="$PWD/build/tmp/"
+uptime
+sed 's/\[w orderFrontRegardless\]/w.level = NSNormalWindowLevel - 1; [w orderBack:nil]/g;s/spin(1.0)/spin(0.02)/' spikes/glass/start.m >build/bare.m
+clang -O2 -fobjc-arc build/bare.m -framework AppKit -framework Metal -framework QuartzCore -o build/bare
+for i in 1 2 3; do build/bare m | grep 'GPU finished'; done
+python3 -B app/proof/measure.py
+python3 -B app/proof/editor_measure.py many

@@ -39,6 +39,8 @@ pub struct Pane {
     pub words: (str, str)
     pub stage: Stage
     pub photos: Photos
+    choice: i32 = 0
+    picker: Picker = Picker {}
     outline: Outline = Outline {}
     pub find: Finder
     pub drag: Drag
@@ -54,6 +56,13 @@ pub struct Pane {
     pub buttons: Vec<Press>
     pub back: Vec<Stop>
     pub ahead: Vec<Stop>
+    summary: page.Summary = page.Summary.new()
+    changes: page.ChangesOnDisk = page.ChangesOnDisk {}
+    following: bool = false
+    locked: bool = false
+    checking: bool = false
+    pinned: bool = false
+    suspended: bool = false
     pub dirty: bool
     voices: Vec<u64> = []
     pub closing: bool
@@ -98,7 +107,12 @@ pub fn new_pane(id: u64, sh: ui.Window, w: f32, h: f32, move theme: page.Theme) 
 /// Where the page starts below the edge of the window.
 pub fn Pane.down(p: Pane) -> f32 { p.top + if p.editor.search { 64.0 } else if p.find.open { FIND_BAR } else { 0.0 } }
 
-pub fn Pane.room(p: Pane) -> f32 { std.num.max(p.h - p.down(), 40.0) }
+const FOOTER: f32 = 32.0
+
+pub fn Pane.room(p: Pane) -> f32 {
+    let footer = if p.editor.client == 0 { FOOTER } else { 0.0 }
+    std.num.max(p.h - p.down() - footer, 40.0)
+}
 
 priv fn box(x: f32, y: f32, w: f32, h: f32) -> page.Rect { page.Rect { x, y, w, h } }
 
@@ -149,6 +163,19 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         p.stage.quad(plain(bar, all, page.solid(p.theme.back, 255), 0, 0.0), true)
         let _ = p.stage.say(p.editor.status, 16.0, p.h - 8.0, 12.0, 400, muted, bar, true)
     }
+    if p.ready && p.editor.client == 0 && p.summary.done && p.editor.status == "" && chip == "" {
+        footer(mut p.stage,p.summary,p.theme,p.w,p.h)
+    }
+    if p.ready && p.editor.client == 0 && (p.locked || p.following || p.page.changed is .Some(_)) {
+        let label = if p.locked { "Locked  " } else { "" }
+        if p.following { label.push("Following  ") }
+        if p.page.changed is .Some(_) { label.push("Changed") }
+        if chip == "" && p.editor.status == "" {
+            let clip = box(10.0,p.h-FOOTER,p.w-244.0,FOOTER)
+            let _ = p.stage.say(label,16.0,p.h-11.0,12.0,500,page.solid(p.theme.link,255),clip,true)
+        }
+    }
+    if p.picker.kind != 0 { p.picker.draw(mut p.stage, p.theme, p.w, p.h, p.top) }
     let _ = p.stage.show(p.host, flags)
     p.stage.tidy()
     p.dirty = false
@@ -220,5 +247,18 @@ pub fn words_for(t: Trouble, path: str) -> (str, str) {
         .Huge => ("$name is too large", "SimpleMD Blood reads files up to 64 MB.")
         .Busy => ("$name is being written", "Try again in a moment.")
         _ => ("$name can't be opened", "The system reported an error while reading it.")
+    }
+}
+
+fn footer(mut s: Stage, info: page.Summary, t: page.Theme, w: f32, h: f32) needs { page.Shaper } {
+    let label = if info.words == 1 { "1 word" } else { "${info.words} words" }
+    let width: f32 = if info.tasks.is_empty() { 118.0 } else { 222.0 }
+    let bar = box(0.0,h-FOOTER,w,FOOTER)
+    s.quad(plain(bar,bar,page.solid(t.back,255),0,0.0),true)
+    s.quad(plain(box(0.0,bar.y,w,0.5),bar,page.solid(t.rule,255),0,0.0),true)
+    let at = box(w-width-10.0,h-27.0,width,24.0)
+    let _ = s.say(label,at.x+10.0,at.y+16.0,12.0,400,page.solid(t.muted,255),at,true)
+    if !info.tasks.is_empty() {
+        let _ = s.say("${info.checked}/${info.tasks.len()} tasks",at.x+116.0,at.y+16.0,12.0,500,page.solid(t.link,255),at,true)
     }
 }

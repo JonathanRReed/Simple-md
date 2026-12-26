@@ -18,6 +18,7 @@ pub struct Office {
     /// The last thing that was copied or opened outside, for tests.
     pub copied: str
     pub quitting: bool
+    closed: Vec<str> = []
     guard: str = ""
     logs: str = ""
 }
@@ -32,7 +33,7 @@ pub fn live(host: u64, ev: ui.engine.HostEvent, box_id: u64) -> u64 needs { ui.W
     let done: u64 = 0
     provide { mactext.CoreText } {
         for p in mut d.panes {
-            if p.host != host { continue }
+            if p.host != host || p.suspended { continue }
             p.w = ev.a.to_f32() / 16.0
             p.h = ev.b.to_f32() / 16.0
             let room = p.room()
@@ -60,13 +61,12 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
     let known = f[2] > 200.0 && f[3] > 150.0
     let (w, h): (f32, f32) = if known { (f[2], f[3]) } else { (900.0, 820.0) }
     let mode: ui.SurfaceMode = if d.office.headless { .Headless {} } else { .Standard { min_w_pt: 360.0, min_h_pt: 240.0, start_hidden: beside != 0 || d.office.testing } }
-    let sh = ui.Window.open(w, h, "SimpleMD Blood", if d.office.dark { .Dark } else { .Light }, mode)
     let id = d.office.next
     d.office.next += 1
-    let p = new_pane(id, sh, w, h, d.theme())
+    let theme = d.theme()
+    let sh = ui.Window.open(w, h, "SimpleMD Blood", if d.office.dark { .Dark } else { .Light }, mode)
+    let p = new_pane(id, sh, w, h, move theme)
     if !p.sh.is_open() { return 0 }
-    let first = d.panes.is_empty() && d.office.menu.theme == 9 && !d.office.headless
-    if first { build_menus(d.office.logs != "") }
     Mac.attach(p.host, beside)
     if known && beside == 0 && !d.office.headless {
         // The next window doesn't hide the one before.
@@ -77,14 +77,13 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
     p.top = Mac.top(p.host)
     d.panes.push(p)
     if beside != 0 || d.office.testing { Mac.front(d.panes[d.panes.len() - 1].host) }
-    d.list_recent()
     id
 }
 
 fn Desk.list_recent(d: Desk) needs { Mac } {
     let paths = ""
     for r in d.office.settings.recent { paths.push("${r.path}\n") }
-    if !d.office.headless { Mac.recent(paths, CLEAR_RECENT) }
+    if !d.office.headless && d.office.menu.theme != 9 { Mac.recent(paths, CLEAR_RECENT) }
 }
 
 /// Which window has a number or a host.
@@ -110,8 +109,26 @@ pub fn Desk.open_file(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<
         }
     }
     let k = d.pane_of(0, if host != 0 { host } else { Mac.key() }) ?? { if d.panes.is_empty() { std.u64.MAX } else { d.panes.len() - 1 } }
-    if k == std.u64.MAX || d.panes[k].path != "" || d.panes[k].editor.active {
-        let beside = if k == std.u64.MAX { 0 } else { d.panes[k].host }
+    if k == std.u64.MAX {
+        // Watch before submitting the read. A replacement during AppKit
+        // startup must trigger another read after the window opens.
+        let id = d.office.next
+        let f = d.office.settings.frame
+        let w = if f[2] > 200.0 && f[3] > 150.0 { f[2] } else { 900.0 }
+        let theme = d.theme()
+        let m = theme.measures(std.num.max(w - theme.side * 2.0, 80.0))
+        Mac.watch(id.to_i32(), path)
+        let _ = jobs.send(.Read { pane: id, turn: 1, path: path.clone(), measures: m, know: .None })
+        if d.open_window(0) == 0 {
+            Mac.unwatch(id.to_i32())
+            return
+        }
+        d.panes[0].editor.authorized = true
+        d.panes[0].begin_read(d.office.settings, path)
+        return
+    }
+    if d.panes[k].path != "" || d.panes[k].editor.active {
+        let beside = d.panes[k].host
         let id = d.open_window(beside)
         k = d.pane_of(id, 0) ?? { return }
     }
@@ -121,15 +138,23 @@ pub fn Desk.open_file(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<
 
 /// Sends a worker for a file and shows it in window `k` when it comes.
 pub fn Pane.read(mut p: Pane, settings: Settings, path: str, jobs: std.sync.Channel<Job>) needs { Mac } {
+    p.begin_read(settings, path)
+    ask(p, jobs)
+    Mac.watch(p.id.to_i32(), path)
+}
+
+fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) {
     let goal = settings.place_in(path)
+    p.changes = page.ChangesOnDisk {}
+    p.locked = false
+    p.following = false
+    p.checking = true
     p.turn += 1
     p.path = path.clone()
     p.identity = .None
     p.part = false
     p.goal = goal
     p.words = ("", "")
-    ask(p, jobs)
-    Mac.watch(p.id.to_i32(), path)
 }
 
 priv fn ask(p: Pane, jobs: std.sync.Channel<Job>) {
@@ -146,6 +171,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
         p.photos.put(p.host, x.path, x.w, x.h, x.pixels)
         p.dirty = true
     } else if n.turn == p.turn {
+        p.checking = n.part
         if n.problem is .Some(why) {
             if p.part && why != .Same {
                 p.page.forget_all()
@@ -160,7 +186,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 p.dirty = true
             }
         } else {
-            let News { doc, tree, read, part, id, .. } = move n
+            let News { doc, tree, read, summary, part, id, .. } = move n
             let kept: Option<(u64, f32)> = p.goal
             let same = p.part && p.identity == .Some(id.clone())
             if part { kept = .None } else if p.ready && (!p.part || p.goal is .None) { kept = .Some(p.page.reading()) }
@@ -168,6 +194,9 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
             if move doc is .Some(new) {
                 if move tree is .Some(t) {
                     if at is .Some(i) {
+                        if p.ready && !p.part && !part && p.identity is .Some(_) {
+                            p.changes.accept(papers[i].doc.text(),new.text())
+                        }
                         if p.ready && !p.part {
                             if kept is .Some(r) { kept = .Some((moved_place(papers[i].doc.text(), new.text(), r.0), r.1)) }
                         }
@@ -178,7 +207,11 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
             } else if move tree is .Some(t) { t.close() }
             if move read is .Some(r) {
                 if paper_of(papers, p.id) is .Some(i) {
+                    if p.picker.kind == TASKS || p.picker.kind == SIBLINGS { p.dismiss_picker() }
                     p.show(papers[i], move r, kept, same)
+                    p.summary = summary
+                    p.page.changed = p.changes.span
+                    if p.following { p.jump(true) }
                     p.part = part
                     if o.logs != "" {
                         p.editor.status = if part { "Read only while loading" }
@@ -193,7 +226,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 }
             }
             if recent {
-                Mac.title(p.host, name_of(p.path), p.path)
+                Mac.title(p.host, p.summary.title_of(name_of(p.path)), p.path)
                 o.settings.seen(p.path, .None)
             }
             return recent
@@ -265,6 +298,9 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
         }
         if p.ready && !p.part {
             d.office.settings.left(p.path, p.page.reading())
+            if !d.office.quitting && p.path != "" && p.editor.authorized {
+                d.office.remember_closed(p.path)
+            }
         }
         p.editor.source.clear()
         p.editor.preview.close()
@@ -303,6 +339,17 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
     }
     let d = std.hot.box_take<Desk>(box_id)
     d.take_orders(mut papers, jobs)
+    d.receive(mut papers, news)
+    let editing = if d.office.logs != "" {
+        d.editors(mut papers, io, jobs)
+    } else { IDLE }
+    let next = std.num.min(editing, d.serve(mut papers, jobs))
+    d.update_menus()
+    std.hot.box_put<Desk>(box_id, move d)
+    next
+}
+
+fn Desk.receive(mut d: Desk, mut papers: Vec<Paper>, news: std.sync.Channel<News>) needs { ui.WindowHost, Mac, page.Shaper } {
     loop {
         match move news.try_recv() {
             .Ok(n) => {
@@ -311,12 +358,6 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
             .Err(_) => break
         }
     }
-    let editing = if d.office.logs != "" {
-        d.editors(mut papers, io, jobs)
-    } else { IDLE }
-    let next = std.num.min(editing, d.serve(mut papers, jobs))
-    std.hot.box_put<Desk>(box_id, move d)
-    next
 }
 
 /// Orders from the menus and the system.
@@ -328,9 +369,19 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
         match o.kind {
             ORDER_MENU => d.command(papers, o.tag, o.host, jobs)
             ORDER_OPEN => d.open_file(path, o.host, jobs)
+            6 => if d.pane_of(0, o.host) is .Some(k) {
+                if d.panes[k].picker.kind == SIBLINGS && d.panes[k].choice == o.tag {
+                    if path != "" { d.panes[k].picker.file(path, 0) }
+                    else { d.panes[k].picker.loading = false; d.panes[k].picker.filter(); d.panes[k].dirty = true }
+                }
+            }
             ORDER_COLORS => d.restyle(papers)
             ORDER_REOPEN => { if d.panes.is_empty() { let _ = d.open_window(0) } }
-            ORDER_FILE => { if d.pane_of(o.tag.to_u64(), 0) is .Some(k) { d.panes[k].check_at = ui.WindowHost.now_ns() + 80_000_000 } }
+            ORDER_FILE => if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
+                if d.panes[k].editor.active || d.panes[k].check_at == 0 {
+                    d.panes[k].check_at = ui.WindowHost.now_ns() + 80_000_000
+                }
+            }
             _ => ()
         }
     }
@@ -344,8 +395,9 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
     let recent = d.office.settings.recent.clone()
     for p in mut d.panes {
         let now = ui.WindowHost.now_ns()
-        if !p.editor.active && !p.part && p.check_at != 0 && now >= p.check_at {
+        if !p.editor.active && !p.checking && !p.part && p.check_at != 0 && now >= p.check_at {
             p.check_at = 0
+            p.checking = true
             Mac.watch(p.id.to_i32(), p.path)
             ask(p, jobs)
         }
@@ -356,10 +408,14 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         }
         let at = paper_of(papers, p.id)
         let busy = if at is .Some(i) { p.work(papers[i], now) } else { false }
-        if p.dirty || p.glide is .Some(_) {
+        let visible = d.office.headless || Mac.visible(p.host) != 0
+        let returning = visible && p.suspended
+        p.suspended = !visible
+        if visible && (returning || p.dirty || p.glide is .Some(_)) {
             let _ = p.frame(papers, at, now)
             let moving = p.glide is .Some(_) || p.pulls()
-            p.draw(recent, if moving { 7 } else { 6 } | off)
+            let sync = if returning { ui.PRESENT_SYNC_TX } else { 0u64 }
+            p.draw(recent, if moving { 7 } else { 6 } | off | sync)
             if !d.office.headless && p.editor.client == 0 { p.publish_voices() }
             let wanted = std.mem.take(mut p.photos.wanted)
             for w in wanted {
@@ -370,25 +426,50 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             if !moving { busy = true }
         }
         if busy { wait = 0 }
-        let check = if p.part { 0u64 } else { p.check_at }
+        let check = if p.checking || p.part { 0u64 } else { p.check_at }
         for t in [check, p.toast_until, p.copied_until] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
     }
-    let state = d.state()
-    if !d.office.headless && !d.panes.is_empty() { show_state(d.office.menu, state) }
-    d.office.menu = state
     wait
 }
 
+fn Desk.update_menus(mut d: Desk) needs { Mac } {
+    let state = d.state()
+    let first = d.office.menu.theme == 9 && !d.office.headless && !d.panes.is_empty()
+    if first { build_menus(d.office.logs != "") }
+    if !d.office.headless && !d.panes.is_empty() { show_state(d.office.menu, state) }
+    d.office.menu = state
+    if first { d.list_recent() }
+}
+
 fn Desk.state(d: Desk) -> MenuState needs { Mac } {
-    let out = MenuState { theme: d.office.settings.theme }
+    let out = MenuState { theme: d.office.settings.theme, closed: !d.office.closed.is_empty() }
     let k = d.pane_of(0, Mac.key()) ?? { return out }
+    d.menu_for(k)
+}
+
+fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
+    let out = MenuState { theme: d.office.settings.theme, closed: !d.office.closed.is_empty() }
     out.back = !d.panes[k].back.is_empty()
     out.forward = !d.panes[k].ahead.is_empty()
     if d.panes[k].ready {
         out.page = true
-        if d.panes[k].editor.client != 0 { out.picked = true; return out }
+        out.locked = d.panes[k].locked
+        out.following = d.panes[k].following
+        out.changed = d.panes[k].page.changed is .Some(_)
+        out.watch = !d.panes[k].part && d.panes[k].path != "" && !d.panes[k].editor.active
+        out.pinned = d.panes[k].pinned
+        out.saved = !d.panes[k].part && d.panes[k].path != ""
+        out.reader = !d.panes[k].part && d.panes[k].editor.client == 0
+        if d.panes[k].editor.client != 0 { out.editing = true; out.picked = true; out.found = d.panes[k].editor.search; return out }
         out.picked = d.panes[k].page.chosen() is .Some(_) || d.panes[k].find.focus
         out.found = d.panes[k].find.query != ""
     }
     out
+}
+
+fn Office.remember_closed(mut o: Office, path: str) {
+    if o.closed.len() >= 40 {
+        if (try o.closed.remove(0)) is .Err(_) { assert false }
+    }
+    o.closed.push(path.clone())
 }

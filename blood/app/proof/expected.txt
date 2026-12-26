@@ -7,7 +7,7 @@ windows 1 file first.md ready true offset 0.0 chosen [] copied [open https://exa
 windows 1 file first.md ready true offset 900.0 chosen [] copied [open https://example.com/page?x=1] hover [] find [] matches 0 toast []
 windows 1 file first.md ready true offset 940.0 chosen [] copied [open https://example.com/page?x=1] hover [] find [needle] matches 59 toast []
 windows 1 file first.md ready true offset 940.0 chosen [] copied [open https://example.com/page?x=1] hover [] find [needle] matches 59 toast []
-windows 1 file first.md ready true offset 14462.497734069824 chosen [] copied [open https://example.com/page?x=1] hover [#last-part] find [needle] matches 0 toast []
+windows 1 file first.md ready true offset 14495.357727050781 chosen [] copied [open https://example.com/page?x=1] hover [#last-part] find [needle] matches 0 toast []
 windows 1 file first.md ready true offset 0.0 chosen [] copied [open https://example.com/page?x=1] hover [] find [needle] matches 0 toast []
 windows 1 file second.md ready true offset 4204.509735107422 chosen [] copied [open https://example.com/page?x=1] hover [second.md#middle] find [needle] matches 0 toast []
 windows 1 file first.md ready true offset 0.0 chosen [] copied [open https://example.com/page?x=1] hover [] find [needle] matches 0 toast []
