@@ -70,3 +70,27 @@ fn Pane.find_source(mut p: Pane, mut s: session.Session, tag: i32, now: u64)
         p.select(mut s,at.to,true)
     }
 }
+
+fn Pane.pattern_search(mut p: Pane, paper: Paper) needs { Mac } {
+    if Mac.pattern(p.find.query,if p.find.search.exact { 1 } else { 0 }) == 0 {
+        p.find.problem = "Invalid pattern"
+        p.find.search.done = true
+        return
+    }
+    let spans = Vec.filled<u32>(32768,0)
+    let bytes: u64 = 0
+    while bytes < 100000 {
+        let block = p.page.next_search(paper.syntax(),paper.content(),mut p.find.search) ?? { return }
+        bytes += block.shown.text.len()+128
+        let count = Mac.pattern_ranges(block.shown.text.view_of(),mut spans).to_u64()
+        if count > spans.len() || p.page.matches.len()+count/2 > 100000 {
+            p.find.problem = "Narrow search"
+            p.find.search.done = true
+            p.page.search()
+            return
+        }
+        for i in 0..count/2 {
+            if block.matched(spans[i*2],spans[i*2+1]) is .Some(hit) { p.page.matches.push(hit) }
+        }
+    }
+}

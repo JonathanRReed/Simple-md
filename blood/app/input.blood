@@ -46,7 +46,14 @@ pub fn Pane.work(mut p: Pane, paper: Paper, now: u64) -> bool needs { page.Shape
     let down = p.mouse.1
     if p.ready {
         if p.find.open && !p.find.search.done && !p.part {
-            p.page.search_on(paper.syntax(), paper.content(), mut p.find.search, 200_000)
+            if p.find.pattern { p.pattern_search(paper) }
+            else { p.page.search_on(paper.syntax(), paper.content(), mut p.find.search, 200_000) }
+            if p.find.resume != 0 && p.find.search.done {
+                let n = p.page.matches.len()
+                let i = p.find.closed_at
+                if n > 0 { p.page.show_match(paper.syntax(),paper.content(),if p.find.resume > 0 { (i+1)%n } else { (i+n-1)%n }) }
+                p.find.resume = 0
+            }
             if p.find.fresh && !p.page.matches.is_empty() && (p.find.search.done || p.page.matches[p.page.matches.len() - 1].from >= p.page.reading().0) {
                 p.find.fresh = false
                 p.page.show_match(paper.syntax(), paper.content(), p.page.match_near())
@@ -213,6 +220,8 @@ fn Pane.typed(mut p: Pane, c: u32) {
 /// Starts the search again for a query that changed.
 pub fn Pane.look_for(mut p: Pane) {
     p.find.search = page.Search.new(p.find.query, p.find.search.exact)
+    p.find.problem = ""
+    p.find.resume = 0
     p.find.fresh = true
     if p.ready { p.page.search() }
     p.dirty = true
@@ -298,6 +307,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
             .Next => p.step(papers, true)
             .Previous => p.step(papers, false)
             .Close => p.close_find()
+            .Pattern => { p.find.pattern = !p.find.pattern; p.look_for() }
             .Exact => {
                 p.find.search.exact = !p.find.search.exact
                 p.look_for()
@@ -482,6 +492,7 @@ fn Pane.ask_menu(mut p: Pane, mut o: Office, x: f32, y: f32) needs { ui.WindowHo
 
 fn Pane.close_find(mut p: Pane) {
     if !p.find.open { return }
+    p.find.closed_at = p.page.match_now
     p.find.open = false
     p.find.focus = false
     if p.ready {
@@ -625,6 +636,12 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
 }
 
 fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    if tag == REGEX {
+        if !p.ready || p.editor.client != 0 { return }
+        p.find.pattern = !p.find.pattern
+        if p.find.open { p.look_for() }
+        return
+    }
     if tag == COPY_TSV {
         if !p.ready || p.part || p.editor.client != 0 { return }
         let i = paper_of(papers,p.id) ?? { return }
@@ -662,7 +679,19 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
     }
     if p.editor.active && (tag == BACK || tag == FORWARD) { return }
     if tag == BACK || tag == FORWARD { return p.travel(mut o, papers, tag == BACK, jobs) }
-    if tag == NEXT || tag == PREVIOUS { return p.step(papers, tag == NEXT) }
+    if tag == NEXT || tag == PREVIOUS {
+        if !p.find.open && p.ready && p.find.query != "" {
+            p.find.open = true
+            p.find.focus = true
+            p.page.height -= FIND_BAR
+            p.page.scroll_by(FIND_BAR)
+            p.look_for()
+            p.find.fresh = false
+            p.find.resume = if tag == NEXT { 1 } else { -1 }
+            return
+        }
+        return p.step(papers,tag == NEXT)
+    }
     let i = paper_of(papers, p.id) ?? { return }
     let now = papers[i].content()
     if !p.ready { return }

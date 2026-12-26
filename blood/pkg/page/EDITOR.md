@@ -47,4 +47,4 @@ Normal launches open documents in Read. Users can edit files they opened directl
 | SAVE-232 | partly | Compare Versions shows both texts with the same actions as File. Session tests verify conflicting versions and stale comparison rejection. The sheet needs a manual trial. |
 | LINK-01 | missing | Link checking is outside the brief. |
 
-FIND-03 is a Reader ID. The editor bar supports regular expressions and a literal replacement. The rendered reader still uses literal search. The pattern bar declines empty matches and stops on an invalid pattern, excessive results or a progress timeout.
+FIND-03 is a Reader ID. The editor bar supports regular expressions and a literal replacement. The rendered reader supports literals and regular expressions within a block. The pattern bar declines empty matches and stops on an invalid pattern, excessive results or a progress timeout.

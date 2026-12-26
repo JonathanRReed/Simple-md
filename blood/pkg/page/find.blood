@@ -105,3 +105,21 @@ pub fn Page.match_near(p: Page) -> u64 {
     }
     if lo < p.matches.len() { lo } else { 0 }
 }
+
+/// One block for a host pattern matcher. Match offsets are UTF-8 offsets
+/// in the same visible text that literal search uses.
+pub struct SearchBlock { pub shown: Shown, place: u64, source: u64 }
+
+pub fn Page.next_search(mut p: Page, tree: markdown.Tree, now: text.Content, mut s: Search) -> Option<SearchBlock> {
+    let f = p.shown_from(s.next,false) ?? { s.done = true; return .None }
+    s.next = f.i+1
+    let side = p.side(tree,now,f)
+    .Some(SearchBlock { shown: p.read(tree,now,f,side.leaf), place: f.from, source: p.source_of(f.from) })
+}
+
+pub fn SearchBlock.matched(b: SearchBlock, from: u32, to: u32) -> Option<Match> {
+    if from >= to || to > b.shown.here() { return .None }
+    let a = b.place + b.shown.source_of(from,false).saturating_sub(b.source)
+    let z = b.place + b.shown.source_of(to,true).saturating_sub(b.source)
+    if z > a { .Some(Match { from: a, to: z }) } else { .None }
+}

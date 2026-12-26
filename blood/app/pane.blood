@@ -71,6 +71,10 @@ pub struct Pane {
 }
 
 pub struct Finder {
+    pattern: bool = false
+    problem: str = ""
+    closed_at: u64 = 0
+    resume: i32 = 0
     pub open: bool
     pub focus: bool
     pub query: str
@@ -88,7 +92,7 @@ pub enum Drag { Nothing, Text { first: (u64, u64), grain: page.Grain, moved: boo
 @derive(Copy)
 pub struct Glide { pub from: u64, pub whole: f32, pub done: f32 }
 
-pub enum Act { Open { path: str }, Panel, Next, Previous, Close, Exact }
+pub enum Act { Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern }
 
 pub struct Press { pub at: page.Rect, pub act: Act }
 
@@ -216,7 +220,7 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
 
 fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { page.Shaper } {
     let y = p.top + 5.0
-    let w = std.num.min(p.w - 230.0, 420.0)
+    let w = std.num.min(p.w - 258.0, 420.0)
     let field = box(16.0, y, w, 28.0)
     p.stage.quad(plain(field, all, page.solid(p.theme.code_back, 255), page.solid(if p.find.focus { p.theme.link } else { p.theme.muted }, 255), 6.0), true)
     let query = p.find.query.clone()
@@ -226,9 +230,12 @@ fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { pag
         0.0
     } else { p.stage.say(query, 26.0, y + 19.0, 13.0, 400, ink, inner, true) }
     if p.find.focus { p.stage.quad(plain(box(26.0 + std.num.min(n, w - 22.0), y + 6.0, 1.5, 16.0), all, page.solid(p.theme.link, 255), 0, 0.0), true) }
-    let count = if p.ready { if query == "" { "" } else if p.page.matches.is_empty() { if p.find.search.done { "No matches" } else { "…" } } else { "${p.page.match_now + 1} of ${p.page.matches.len()}${if p.find.search.done { "" } else { "+" }}" } } else { "" }
+    let count = if p.find.problem != "" { p.find.problem.clone() } else if p.ready { if query == "" { "" } else if p.page.matches.is_empty() { if p.find.search.done { "No matches" } else { "…" } } else { "${p.page.match_now + 1} of ${p.page.matches.len()}${if p.find.search.done { "" } else { "+" }}" } } else { "" }
     let _ = p.stage.say(count, 16.0 + w + 12.0, y + 19.0, 12.0, 400, muted, all, true)
-    let x = p.w - 116.0
+    let x = p.w - 142.0
+    let _ = p.stage.say(".*",x+6.0,y+18.0,15.0,600,if p.find.pattern { page.solid(p.theme.link,255) } else { muted },all,true)
+    p.buttons.push(Press { at: box(x,y+2.0,24.0,24.0),act: .Pattern })
+    x += 26.0
     let acts: [(str, Act); 4] = [("textformat", .Exact), ("chevron.up", .Previous), ("chevron.down", .Next), ("xmark", .Close)]
     for a in acts {
         let on = a.1 is .Exact && p.find.search.exact

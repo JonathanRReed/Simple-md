@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home"
+printf '雪 first **cat12** and Cat8.\n\n🐾 cat125 and cat.\n' >"$tmp/note.md"
+cat >"$tmp/steps" <<STEPS
+open $tmp/note.md
+cmd f
+type cat[0-9]+
+match 0 0
+cmd P
+type Use Regular Expressions
+choices Use Regular Expressions
+key 13 0
+match 3 0
+cmd g
+match 3 1
+key 27 0
+match 0 0
+cmd g
+match 3 2
+key 27 0
+menu 16
+match 3 1
+type [
+find-error Invalid pattern
+key 127 0
+match 3 0
+menu 87
+match 0 0
+cmd q
+quit?
+STEPS
+perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps"
+echo "Reader patterns and closed Find passed"

@@ -37,6 +37,8 @@ pub extern service Mac {
     fn spelling(text: [u8], mut positions: [u64]) -> u64 = "sm_spelling"
     fn compare(host: u64, draft: [u8], disk: [u8]) = "sm_compare"
     fn search(host: u64, open: u32) = "sm_search"
+    fn pattern(query: [u8], exact: u32) -> u32 = "sm_pattern"
+    fn pattern_ranges(text: [u8], mut out: [u32]) -> u32 = "sm_pattern_ranges"
     fn matches(host: u64, mut ranges: [u64]) -> u64 = "sm_matches"
     fn replacement(host: u64, mut bytes: [u8]) -> u64 = "sm_replacement"
     fn table_html(mut out: [u8]) -> u64 = "sm_table_html"

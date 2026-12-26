@@ -116,6 +116,8 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
         }
         "menu" => d.command(papers, n.to_i32(), host, jobs)
+        "match" => return d.panes[k].page.matches.len() == n.to_u64() && d.panes[k].page.match_now == m.to_u64()
+        "find-error" => return d.panes[k].find.problem == rest
         "picture" => {
             let g: view Picker = d.panes[k].picker
             if g.kind != PICTURE { return rest == "closed" }
