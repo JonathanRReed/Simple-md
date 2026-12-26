@@ -1,0 +1,42 @@
+## Cards with code
+
+<Columns cols={2}>
+  <Card title="Install">
+    ```sh
+    brew install thing
+    ```
+  </Card>
+  <Card title="Sizes">
+
+  | Name | MB |
+  | --- | ---: |
+  | ours | 4 |
+  | old | 274 |
+
+  </Card>
+</Columns>
+
+:::note
+Docusaurus style note.
+:::
+
+- In a list:
+  <Note>Inside a list item.</Note>
+- Next
+
+<Tabs items={['One', 'Two']}><Tabs.Tab>First text</Tabs.Tab><Tabs.Tab>Second text</Tabs.Tab></Tabs>
+
+<ParamField path="id" type="string" required>The **id** of the thing.</ParamField>
+
+<CodeGroup>
+```js app.js
+let a = 1
+```
+```py app.py
+a = 1
+```
+</CodeGroup>
+
+<div className="hero"><p>Old **html** here</p></div>
+
+Last line, <Kbd>Cmd</Kbd> + <Kbd>K</Kbd>.
