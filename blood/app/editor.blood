@@ -2,6 +2,7 @@ namespace app
 
 struct Editor {
     active: bool = false
+    clean: bool = false
     spelling: bool = true
     errors: Vec<text.Span> = []
     spell_at: u64 = 0
@@ -103,6 +104,10 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
             previous
         } else { ui.MacClient.open(p.host, source_string(s.text(), 0, s.text().len())) }
         if id == 0 { p.tell("Could not start text input."); return }
+        p.changes = page.ChangesOnDisk {}
+        p.page.changed = .None
+        p.page.marks.clear()
+        p.page.mark_index = .None
         p.editor.client = id
         p.page.height = p.room()
         p.editor.visible = true
@@ -176,6 +181,11 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
             let tag = p.output_tag
             p.output_tag = 0
             if p.ready && paper_of(papers,p.id) is .Some(i) { p.output(d.office,papers[i],tag) }
+        }
+        if p.locked && !p.editor.commands.is_empty() {
+            p.editor.commands.clear()
+            p.editor.at = .None
+            p.tell("Unlock review to edit this file.")
         }
         if !p.editor.active && !p.editor.commands.is_empty() {
             p.begin_edit(d.office, mut papers) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); continue } }
@@ -263,6 +273,10 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     }
     if s.saved() && s.path != "" { p.editor.authorized = true }
     if s.path != p.path {
+        if p.pinned {
+            o.settings.pin(p.path,false)
+            o.settings.pin(s.path,true)
+        } else { p.pinned = o.settings.pins.contains(s.path) }
         p.path = s.path.clone()
         Mac.title(p.host, name_of(p.path), p.path)
         Mac.watch(p.id.to_i32(), p.path)
@@ -272,11 +286,22 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         let old = s.snapshot()
         defer old.close()
         let update = s.outside(io, now, false) catch { e => { p.tell(session.reason(e)); .None } }
-        if update is .Some(u) { p.changed(s, old.text(), u) }
+        if update is .Some(u) {
+            p.changed(s, old.text(), u)
+            if p.editor.client == 0 {
+                p.changes.accept(old.text(),s.text())
+                p.page.changed = p.changes.span
+                p.page.marks = std.mem.take(mut p.changes.marks)
+                p.page.mark_index = .None
+                if p.following { p.jump(true) }
+            }
+        }
         if !s.checking && s.path != "" { Mac.watch(p.id.to_i32(), s.path) }
     }
     if p.editor.search && p.editor.search_rev != s.rev() && p.editor.marked.at == ui.MAC_NONE { p.find_source(mut s,76,now) }
-    let words = status(s, io, now)
+    p.editor.clean = s.state(now) == .Saved && s.path != "" && s.log_error is .None && s.pending(io) == 0 &&
+        !s.checking && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty()
+    let words = if p.editor.client == 0 && p.editor.clean { "" } else { status(s, io, now) }
     if words != p.editor.status { p.editor.status = words; p.dirty = true }
     if p.closing || p.editor.closing {
         if s.failure is .Some(_) || s.incoming is .Some(_) || s.log_error is .Some(_) || p.editor.marked.at != ui.MAC_NONE || !p.editor.recovery.is_empty() {

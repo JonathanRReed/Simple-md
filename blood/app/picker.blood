@@ -135,6 +135,7 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
         }
     } else if kind == QUICK {
         for pinned in [true, false] { for p in d.panes { if p.pinned == pinned { picker.file(p.path, p.host) } } }
+        for path in d.office.settings.pins { picker.file(path,0) }
         for r in d.office.settings.recent { picker.file(r.path, 0) }
     } else {
         if d.panes[k].path == "" || !d.panes[k].ready { return }

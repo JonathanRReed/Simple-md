@@ -40,7 +40,7 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | TAB-48 | works | Window Cmd-T added a native tab. |
 | TAB-41 | partly | Window performClose worked. The shell owns Cmd-W. |
 | TAB-22 | works | The picker proof closes a saved file and reopens it in the session. Cmd-Shift-T uses up to 40 recent direct opens. A missing file shows the open error. |
-| TAB-46 | partly | Pin Tab protects a tab against ordinary close. Pinned tabs come first in Open Quickly. The picker proof unpins and closes. Native tab order and pins across launches remain open. |
+| TAB-46 | partly | Pin Tab protects a tab against ordinary close. Pinned tabs come first in Open Quickly. The picker proof unpins and closes. review restores the pin when the user reopens that path after restart. Pins do not open files on launch. Native tab order still differs. |
 | TAB-25 | missing | A pane owns one window with no split. |
 | TAB-31 | partly | Cmd-Shift-P filters the menu list with shortcut hints. The picker proof runs Outline by typing otln. Native window commands and some editor availability rules remain open. |
 | OPEN-14 | works | Cmd-Shift-O searches open paths and recent files. The picker proof filters two names, switches tabs and checks the front window. No project or machine search. |
@@ -53,7 +53,7 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | WATCH-01 | partly | ChangesOnDisk compares against the first version until Mark Seen. A page test covers two rewrites and reversion. Separate marks, deletion ticks and keyboard navigation use a bounded line comparison. It can group distant changes when the next 24 lines do not align or its comparison budget runs out. See pictures/review. |
 | WATCH-03 | works | Mark Seen clears the baseline and visible span. The writer proof checks the flag after the menu action for Cmd-Shift-M. |
 | WATCH-06 | partly | Follow Tail anchors a reader at the end after a reload. Scrolling up cancels it. The writer proof checks the final size and distance to the bottom. |
-| LOCK-01 | partly | Lock for Review requires a saved file in Read. It blocks editor entry and accepts outside changes. Once a session has entered Edit, even a clean session must reopen to lock. |
+| LOCK-01 | works | review refuses a dirty lock, saves and locks without reopening, accepts an external replacement, navigates both marks and blocks editor entry. |
 | OUT-11 | partly | File > Print and Cmd-P use the light PDF at full width. The proof inspects the shared pages without calling a printer. A person must try the print panel. |
 | OUT-12 | partly | The output proof exports through the palette and refuses an occupied name. read_pdf checks the link, bookmark and character bounds. paper.py compares tagged text and ordinary extraction separately. Five files differed in ordinary extraction. See pictures/print. |
 | OUT-01 | works | The output proof chose HTML from the palette. html_export.py parsed the standalone light document, checked the local PNG and task states, rejected active markup and outside images, and preserved an occupied file. Formulas and diagrams use source text. |

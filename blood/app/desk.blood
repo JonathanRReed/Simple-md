@@ -150,6 +150,7 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) {
     p.following = false
     p.checking = true
     p.turn += 1
+    p.pinned = settings.pins.contains(path)
     p.path = path.clone()
     p.identity = .None
     p.part = false
@@ -457,7 +458,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
         out.locked = d.panes[k].locked
         out.following = d.panes[k].following
         out.changed = d.panes[k].page.changed is .Some(_)
-        out.watch = !d.panes[k].part && d.panes[k].path != "" && !d.panes[k].editor.active
+        out.watch = !d.panes[k].part && d.panes[k].path != "" && d.panes[k].editor.client == 0 && (!d.panes[k].editor.active || d.panes[k].editor.clean || out.locked)
         out.pinned = d.panes[k].pinned
         out.saved = !d.panes[k].part && d.panes[k].path != ""
         out.pattern = d.panes[k].find.pattern

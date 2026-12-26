@@ -1,0 +1,69 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
+printf 'a\n\nb\n\nc\n\nd\n' >"$tmp/note.md"
+cat >"$tmp/steps" <<STEPS
+open $tmp/note.md
+menu 51
+stroke 7 x
+menu 50
+menu 44
+state
+menu 52
+pause
+menu 44
+state
+shot $tmp/ready.png
+pause
+pause
+menu 90
+state
+menu 90
+state
+menu 91
+state
+menu 51
+state
+menu 42
+menu 44
+menu 39
+cmd q
+quit?
+STEPS
+(
+    for j in $(seq 1 200); do
+        if [ -s "$tmp/ready.png" ]; then
+            printf 'xa\n\nc\n\nD\n' >"$tmp/new"
+            mv "$tmp/new" "$tmp/note.md"
+            exit 0
+        fi
+        sleep 0.02
+    done
+    exit 1
+) &
+writer=$!
+perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps" >"$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
+wait "$writer"
+cat "$tmp/out"
+grep -Fq 'Open a saved file in Read first.' "$tmp/out"
+grep -Fq 'review locked true' "$tmp/out"
+test "$(grep -Fc 'Change 1 of 2' "$tmp/out")" = 2
+grep -Fq 'Change 2 of 2' "$tmp/out"
+grep -Fq 'Unlock review to edit this file.' "$tmp/out"
+printf 'xa\n\nc\n\nD\n' >"$tmp/expect"
+cmp "$tmp/expect" "$tmp/note.md"
+cat >"$tmp/steps" <<STEPS
+open $tmp/note.md
+close
+state
+menu 39
+close
+cmd q
+quit?
+STEPS
+perl -e 'alarm 6; exec @ARGV' "$1" --window-drive "$tmp/steps" >"$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
+grep -Fq 'Unpin this tab to close it.' "$tmp/out"
+if grep -q '^pin =' "$tmp/home/state"; then exit 1; fi
+echo 'Pins survived restart and unpin cleared state.'

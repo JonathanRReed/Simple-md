@@ -20,6 +20,7 @@ pub struct Settings {
     pub zoom: f32
     pub frame: [f32; 4]
     pub recent: Vec<Recent>
+    pins: Vec<str> = []
     priv config_was: str
     priv state_was: str
 }
@@ -51,6 +52,7 @@ pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs } {
                 i += 1
             }
         }
+        if key == "pin" && value.starts_with("/") && !s.pins.contains(value) { s.pins.push(value.clone()) }
         if key == "recent" && s.recent.len() < MOST_RECENT {
             let (place, rest) = cut(value, ' ')
             let (down, path) = cut(rest, ' ')
@@ -81,6 +83,7 @@ priv fn cut(s: str, at: u8) -> (str, str) {
 pub fn Settings.save(mut s: Settings) needs { std.sys.Fs } {
     let config = "# SimpleMD Blood\ntheme = ${if s.theme == 1 { "light" } else if s.theme == 2 { "dark" } else { "system" }}\nzoom = ${s.zoom}\npalette = ${s.family}\ngithub_style = ${s.github}\nreading_size = ${s.reading_size}\nwrap = ${s.wrap}\nline_numbers = ${s.numbers}\n"
     let state = "window = ${s.frame[0]} ${s.frame[1]} ${s.frame[2]} ${s.frame[3]}\n"
+    for path in s.pins { state.push("pin = $path\n") }
     for r in s.recent { state.push("recent = ${r.place} ${r.down} ${r.path}\n") }
     if config != s.config_was && write_file(s.dir, "config", config) { s.config_was = config }
     if state != s.state_was && write_file(s.dir, "state", state) { s.state_was = state }
@@ -128,4 +131,16 @@ fn Settings.journal_dir(s: Settings) -> str needs { std.sys.Fs } {
     if !s.dir.starts_with("/") { return "" }
     std.sys.Fs.make_dir_all(s.dir) catch { std.sys.IoError => return "" }
     "${s.dir}/drafts"
+}
+
+/// A pin carries no permission to open a path. Restore its state only
+/// when the user opens the file again.
+fn Settings.pin(mut s: Settings, path: str, on: bool) {
+    if !path.starts_with("/") || path.contains("\n") || path.contains("\r") || path.trim() != path { return }
+    for i in 0..s.pins.len() {
+        if s.pins[i] != path { continue }
+        if !on { if (try s.pins.remove(i)) is .Err(_) { assert false } }
+        return
+    }
+    if on { s.pins.push(path.clone()) }
 }

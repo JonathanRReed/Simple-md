@@ -689,19 +689,24 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         return
     }
     if tag == FOLLOW || tag == LOCK {
-        if !p.ready || p.part || p.path == "" || p.editor.active || !p.editor.commands.is_empty() {
+        if !p.ready || p.part || p.path == "" || p.editor.client != 0 || (p.editor.active && !p.editor.clean && !(tag == LOCK && p.locked)) || !p.editor.commands.is_empty() {
             return p.tell("Open a saved file in Read first.")
         }
         if tag == FOLLOW {
             p.following = !p.following
             if p.following { p.jump(true) }
-        } else { p.locked = !p.locked }
+        } else {
+            p.locked = !p.locked
+            p.toast = ""
+            p.toast_until = 0
+        }
         p.dirty = true
         return
     }
     if tag == PIN {
         if p.ready && !p.part && p.path != "" {
             p.pinned = !p.pinned
+            o.settings.pin(p.path,p.pinned)
             p.tell(if p.pinned { "Tab pinned" } else { "Tab unpinned" })
         }
         return
