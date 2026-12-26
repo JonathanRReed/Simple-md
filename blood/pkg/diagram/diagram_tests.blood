@@ -169,3 +169,15 @@ test "diagram.long label rank and clusters" {
     assert(sub.scene.nodes[0].rect.y<sub.scene.nodes[1].rect.y)
     assert(sub.scene.subgraphs[0].rect.contains_rect(sub.scene.nodes[0].rect,0.01))
 }
+
+test "diagram.own state and relation ranges" {
+    let s = "stateDiagram-v2\nstate Active {\n[*] --> On\n--\n[*] --> Busy\n}\nActive --> Done : ok\nnote left of Done : Read"
+    let d = example(s)
+    assert(d.error.is_empty() && d.scene.nodes[0].key=="divider-id-1_start")
+    assert(d.scene.nodes[3].rect.x>d.scene.nodes[1].rect.x)
+    let note = d.scene.nodes[d.scene.nodes.len()-1]
+    let host = d.scene.nodes[d.scene.nodes.len()-2]
+    assert(note.rect.right()<host.rect.x && note.rect.center().y==host.rect.center().y)
+    let diagram = example("classDiagram\nclass Foo {\n+int value\n}\nFoo --> Bar : writes")
+    assert(diagram.labels[1].line==3 && diagram.labels[diagram.labels.len()-1].line==5)
+}

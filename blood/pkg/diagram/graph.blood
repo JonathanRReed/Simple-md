@@ -1,6 +1,7 @@
 namespace diagram
 
 struct Graph {
+    state: bool = false
     table: bool = false
     nodes: Vec<mermaid.FlowNode> = []
     edges: Vec<mermaid.FlowEdge> = []
@@ -30,7 +31,7 @@ fn connect(mut g: Graph,from: u64,to: u64,op: str,label: str) {
 }
 
 fn graph_layout<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,a: Source,st: mermaid.Style,m: M,src: str) {
-    if g.nodes.is_empty() { problem(mut d,a.header,"expected a node")
+    if g.nodes.is_empty() && g.groups.is_empty() { problem(mut d,a.header,"expected a node")
         return }
     if g.nodes.len()>600 || g.edges.len()>1500 { problem(mut d,a.header,"expected at most 600 nodes and 1500 edges")
         return }
@@ -60,7 +61,7 @@ fn member(mut g: Graph,i: u64,text: str) {
     }
 }
 
-fn entities(mut d: Drawing,a: Source) -> Graph {
+fn entities(mut d: Drawing,mut a: Source) -> Graph {
     let g = Graph { table:true }
     let er = d.kind=="erDiagram"
     for item in d.items {
@@ -68,11 +69,15 @@ fn entities(mut d: Drawing,a: Source) -> Graph {
     }
     let ns: Vec<mermaid.SubgraphId> = []
     let block: Option<u64> = .None
-    for row in a.rows {
+    let rows = std.mem.take(mut a.rows)
+    for row in rows {
         if row.at.line==a.header { continue }
+        let at = statement_range(row)
         let s = row.text.replace("\t"," ")
         if block is .Some(i) {
-            member(mut g,i,if er { before(s,"}") } else { signature(before(s,"}")) })
+            let entry = if er { before(s,"}") } else { signature(before(s,"}")) }
+            member(mut g,i,entry)
+            if !entry.is_empty() { a.members.insert("${g.nodes[i].key}\n$entry",at) }
             if s.contains("}") { block = .None }
             continue
         }
@@ -88,6 +93,7 @@ fn entities(mut d: Drawing,a: Source) -> Graph {
                 break }
             let id = mermaid.SubgraphId.of(g.groups.len())
             let parent: Option<mermaid.SubgraphId> = if ns.is_empty() { .None } else { .Some(ns[ns.len()-1]) }
+            a.sites.insert(name.clone(),at)
             g.groups.push(mermaid.Subgraph { id,key:name.clone(),title:move label,parent })
             ns.push(id)
             continue
@@ -98,6 +104,10 @@ fn entities(mut d: Drawing,a: Source) -> Graph {
         if s.starts_with("`") && s.contains("` --> `") {
             let src = entity(mut g,before(s," --> "))
             let dst = entity(mut g,after(s," --> "))
+            a.sites.insert(g.nodes[src].key.clone(),at)
+            a.sites.insert(g.nodes[dst].key.clone(),at)
+            a.edges.push(at)
+            a.edge_labels.push(at)
             connect(mut g,src,dst,"-->","")
             continue
         }
@@ -118,6 +128,21 @@ fn entities(mut d: Drawing,a: Source) -> Graph {
             let from = entity(mut g,words[0])
             let to = entity(mut g,if words[j].contains("::") { words[j].clone() } else { before(words[j],":") })
             let label = if er { after(s.replace(":::","@"),":") } else if words[j].contains("::") { after(after(s,words[j]),":") } else { after(after(s,words[k]),":") }
+            let split = s.find(words[k]) ?? 0
+            let end = std.num.min(s.len(),split+words[k].len())
+            let token = if starts(s,split,words[k]) { token_range(at,split,end) } else { at }
+            if !a.sites.contains(g.nodes[from].key) { a.sites.insert(g.nodes[from].key.clone(),token_range(at,0,words[0].len())) }
+            if !a.sites.contains(g.nodes[to].key) {
+                let start = s.find_from(words[j],end) ?? 0
+                a.sites.insert(g.nodes[to].key.clone(),if start>0 { token_range(at,start,start+words[j].len()) } else { at })
+            }
+            if !ns.is_empty() {
+                let owner = ns[ns.len()-1]
+                if g.nodes[from].subgraph is .None { g.nodes[from].subgraph = .Some(owner) }
+                if g.nodes[to].subgraph is .None { g.nodes[to].subgraph = .Some(owner) }
+            }
+            a.edges.push(token)
+            a.edge_labels.push(if s.ends_with(label) { token_range(at,s.len()-label.len(),s.len()) } else { at })
             connect(mut g,from,to,words[k],label)
             let last = g.edges.len()-1
             if !er && (words[k].starts_with("<|") || words[k].starts_with("o")) { g.edges[last].head_from = .None }
@@ -132,6 +157,9 @@ fn entities(mut d: Drawing,a: Source) -> Graph {
             if key.is_empty() { problem(mut d,row.at.line,"expected an entity name")
                 break }
             let i = entity(mut g,before(key," <<"))
+            let ident = g.nodes[i].key.clone()
+            if !a.sites.contains(ident) || name.contains("{") || s.starts_with("class ") { a.sites.insert(ident.clone(),at) }
+            if name.contains(":") { a.members.insert("$ident\n${signature(after(name,":"))}",at) }
             if !ns.is_empty() { g.nodes[i].subgraph = .Some(ns[ns.len()-1]) }
             if key.contains(" <<") { member(mut g,i,after(key," ")) }
             if name.contains("{") {
@@ -141,6 +169,7 @@ fn entities(mut d: Drawing,a: Source) -> Graph {
         }
         if g.nodes.len()>600 || g.edges.len()>1500 { break }
     }
+    a.rows = move rows
     if !er { for node in mut g.nodes { node.label = class_order(node.label) } }
     if block is .Some(_) { problem(mut d,a.rows[a.rows.len()-1].at.line,"expected }") }
     g
@@ -168,24 +197,6 @@ fn marker(mut d: Drawing,p: mermaid.Pt,q: mermaid.Pt,token: str,c: color.Rgba) {
 }
 
 fn decorate<M: mermaid.TextMeasure>(mut d: Drawing,st: mermaid.Style,m: M) {
-    let groups: Set<u32> = Set.new()
-    let rules: Vec<mermaid.Rect> = []
-    for label in mut d.scene.labels {
-        if label.is_edge_label { continue }
-        if groups.insert(label.group) {
-            label.font.weight = 700
-            let i = label.group.to_u64()
-            if i<d.scene.nodes.len() && d.scene.nodes[i].lines.len()>1 {
-                let r = d.scene.nodes[i].rect
-                rules.push(mermaid.Rect.new(r.x,label.y+label.h,r.w,0.0))
-            }
-        } else if d.kind!="erDiagram" {
-            label.align = .Left
-            label.x+=12.0
-            label.w = std.num.max(1.0,label.w-24.0)
-        }
-    }
-    for r in rules { segment(mut d,r.x,r.y,r.x+r.w,r.y,st.surface_border) }
     let er = d.kind=="erDiagram"
     let rels: Vec<Item> = []
     for e in d.items { if e.role=="relation" { rels.push(e.clone()) } }

@@ -36,23 +36,6 @@ fn widths<M: mermaid.TextMeasure>(lines: Vec<str>,m: M,font: mermaid.FontSpec) -
     [cols[0],cols[1],cols[2],cols[3]]
 }
 
-fn size_tables<M: mermaid.TextMeasure>(mut g: Graph,st: mermaid.Style,m: M) {
-    let font = mermaid.FontSpec { size_pt:st.font_pt }
-    for n in mut g.nodes {
-        let lines = n.label.split("\n")
-        if lines.len()<2 { continue }
-        let cols = widths(lines,m,font)
-        let need = cols[0]+cols[1]+cols[2]+cols[3]
-        let w = m.measure_line(" ",font).w
-        if w<=0.0 || need>3000.0 { continue }
-        let last = m.measure_line(lines[lines.len()-1],font).w
-        let pad = ""
-        while pad.len()<512 && last+pad.len().to_f32()*w<need { pad.push(" ") }
-        n.label = std.text.join(lines,"\n")
-        n.label.push(pad)
-    }
-}
-
 fn columns<M: mermaid.TextMeasure>(mut d: Drawing,st: mermaid.Style,m: M) {
     let labels = std.mem.take(mut d.scene.labels)
     let ranges = std.mem.take(mut d.labels)
@@ -71,13 +54,14 @@ fn columns<M: mermaid.TextMeasure>(mut d: Drawing,st: mermaid.Style,m: M) {
         let r = d.scene.nodes[g-base].rect
         let c = cols[g-base]
         let cells = fields(l.text)
-        let x = r.x+8.0
+        let x = r.x+12.0
         for j in 0u64..4 {
             if !cells[j].is_empty() {
                 let cell = l.clone()
                 cell.text = cells[j].clone()
                 cell.align = .Left
                 cell.x = x
+                if j==0 { cell.color = ink(st.muted,st.node_fill) }
                 cell.w = m.measure_line(cell.text,cell.font).w
                 cell.key = d.labels.len()+100000
                 d.scene.labels.push(move cell)
@@ -85,7 +69,7 @@ fn columns<M: mermaid.TextMeasure>(mut d: Drawing,st: mermaid.Style,m: M) {
             }
             x+=c[j]
         }
-        rule(mut d,r.x,l.y+l.h,r.right(),l.y+l.h,st.surface_border,false)
+
     }
 }
 

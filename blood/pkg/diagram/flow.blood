@@ -131,13 +131,13 @@ fn group(mut f: Flow,mut a: Source,ts: Vec<Token>,mut pos: u64,src: str,mut d: D
         let id = vertex(mut f.graph,key,key)
         if id>=600 { problem(mut d,at.line,"node limit 600 exceeded")
             return [] }
-        if !a.words.contains(key) { a.words.insert(key.clone(),at) }
+        if !a.sites.contains(key) { a.sites.insert(key.clone(),at) }
         if !f.stack.is_empty() && f.graph.nodes[id].subgraph is .None {
             f.graph.nodes[id].subgraph = .Some(f.stack[f.stack.len()-1])
         }
         if spec {
             let label = node_spec(mut f.graph.nodes[id],ts[pos],src)
-            a.words.insert(key.clone(),Range { start:at.start,end:ts[pos].at.end,line:at.line })
+            a.sites.insert(key.clone(),Range { start:at.start,end:ts[pos].at.end,line:at.line })
             a.node_labels.insert(key.clone(),label)
             pos+=1
         }
@@ -222,7 +222,7 @@ fn statement(mut f: Flow,mut a: Source,mut d: Drawing,src: str,r: Row) {
         let parent: Option<mermaid.SubgraphId> = if f.stack.is_empty() { .None } else { .Some(f.stack[f.stack.len()-1]) }
         f.graph.groups.push(mermaid.Subgraph { id,key:name.clone(),title:move title,parent })
         f.groups.insert(name.clone(),i)
-        a.words.insert(name.clone(),r.at)
+        a.sites.insert(name.clone(),r.at)
         f.stack.push(id)
         return
     }
