@@ -1,0 +1,9 @@
+sequenceDiagram
+alt valid
+    A->>B: Read
+    loop retry
+        B-->>A: Wait
+    end
+else invalid
+    B-->>A: Stop
+end

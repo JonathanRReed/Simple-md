@@ -154,7 +154,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
     let width = q.depth.to_f32()*10.0
     for i in 0..n { width+=gaps[i]
         xs.push(width) }
-    width = std.num.max(width+gaps[n]+q.depth.to_f32()*10.0,widest)
+    width = std.num.max(width+gaps[n]+q.depth.to_f32()*10.0,widest+q.depth.to_f32()*20.0)
     d.scene.width = width
     let top = 14.0+band
     let y = top+height+22.0
@@ -231,7 +231,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
         } else {
             let w = seq_width(e.kind,m,size)+20.0
             let span = seq_width(e.text,m,size)+w+45.0
-            let frame = frame_span(q.events,k,xs,width,span)
+            let frame = frame_span(q.events,k,xs,width,span,frames.len())
             frame.top = y
             let x = frame.left
             let tx = x+12.0
@@ -334,9 +334,10 @@ struct FrameSpan {
     top: f32 = 0.0
 }
 
-fn frame_span(events: Vec<Event>,index: u64,xs: Vec<f32>,width: f32,head: f32) -> FrameSpan {
+fn frame_span(events: Vec<Event>,index: u64,xs: Vec<f32>,width: f32,head: f32,level: u64) -> FrameSpan {
     let lo = width
     let hi: f32 = 0.0
+    let pad: f32 = 25.0
     let depth: u64 = 0
     for i in index+1..events.len() {
         let e = events[i]
@@ -344,11 +345,13 @@ fn frame_span(events: Vec<Event>,index: u64,xs: Vec<f32>,width: f32,head: f32) -
             if depth==0 { break }
             depth-=1
         } else if e.kind=="note" || e.kind=="message" {
+            pad = std.num.max(pad,25.0+depth.to_f32()*10.0)
             lo = std.num.min(lo,std.num.min(xs[e.src],xs[e.dst]))
             hi = std.num.max(hi,std.num.max(xs[e.src],xs[e.dst]))
         } else if e.kind=="alt" || e.kind=="par" || e.kind=="opt" || e.kind=="critical" || e.kind=="loop" || e.kind=="break" || e.kind=="rect" || e.kind=="par_over" { depth+=1 }
     }
-    if hi<lo { return FrameSpan { left:6.0,right:width-6.0 } }
-    let left = std.num.max(6.0,std.num.min(lo-25.0,width-head-8.0))
-    FrameSpan { left,right:std.num.min(width-6.0,std.num.max(left+head,hi+25.0)) }
+    let edge = 6.0+level.to_f32()*10.0
+    if hi<lo { return FrameSpan { left:edge,right:width-edge } }
+    let left = std.num.max(edge,std.num.min(lo-pad,width-head-edge-2.0))
+    FrameSpan { left,right:std.num.min(width-edge,std.num.max(left+head,hi+pad)) }
 }

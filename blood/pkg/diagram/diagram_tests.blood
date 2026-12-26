@@ -382,3 +382,24 @@ test "diagram.small rank shifts stay straight through a label" {
     for p in t.points { assert(p.y==20.0) }
     assert(t.label.center().y==20.0)
 }
+
+test "diagram.ownership counts clear their own edges" {
+    let d = example("classDiagram\nDocument \"1\" *-- \"1\" Session : owns\nWindow ..> Session : reads")
+    let counts: u64 = 0
+    for label in d.scene.labels {
+        if label.text!="1" { continue }
+        counts+=1
+        assert(clear_of_edges(d.scene,mermaid.Rect.new(label.x,label.y,label.w,label.h)))
+    }
+    assert(counts==2)
+}
+
+test "diagram.loop sits inside both sides of an alternative" {
+    let d = example("sequenceDiagram\nalt valid\nA->>B: Read\nloop retry\nB-->>A: Wait\nend\nelse invalid\nB-->>A: Stop\nend")
+    let borders: Vec<f32> = []
+    for line in d.scene.strokes {
+        if line.p0.x==line.p1.x && line.p1.y-line.p0.y>50.0 && line.dash_period==0.0 { borders.push(line.p0.x) }
+    }
+    assert(borders.len()==4)
+    assert(borders[0]>=borders[2]+8.0 && borders[1]<=borders[3]-8.0)
+}
