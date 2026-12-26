@@ -36,7 +36,10 @@ The process energy counter and Metal command buffer times stay separate.
 I used the M4 Pro and a release build. On the 900 by 820 point window
 the CPU renderer uses device pixels at 2x. The executable grew by
 34,464 bytes, from 3,933,579 at ebeb245 to 3,968,043 at a3af8fd.
-The app, ui and paint passed check. The app and paint passed lint and
+At load 16.00, 13.46, 14.28 both renderers passed all 26 default
+proofs and the separate open_policy.py and commands.py checks. Each
+also matched four fresh renders in atlases.py. The app, ui and paint
+passed check. The app and paint passed lint and
 all three paint tests passed. Both changed Mac translation units passed
 Clang with -Wall -Wextra -Werror.
 
@@ -76,6 +79,12 @@ all four image corners, and filtering of scaled symbols and pictures.
 The result covers headless output. It cannot establish compositor
 placement or display color management.
 
+At load 10.97, 14.47, 14.46 I repeated the comparison with 40 distinct
+documents. Eight different introductions changed the layout of each
+fixture. Widths ranged from 641 to 921 points. Each document used one
+of the eight themes and both scales. The largest difference across
+these 80 pairs was one level. No page needed an exception.
+
 On the CPU path at load 15.85, 12.78, 15.42, seeds 7021, 7643, 8891
 and 9901 each completed 50,000 mixed operations. The run included
 marked text, reloads, reopens and saves. At load 18.08, 13.84, 15.55
@@ -83,6 +92,23 @@ the kill test used offset 7271 and checked all three documents after
 each of 1,000 interruptions. It recorded 18,873 acknowledgements.
 Every recovered version was allowed. These were process kills.
 The later busy-buffer change applies only to window presentation.
+
+### Reproduce the second round
+
+Run each command from blood on its own turn in the queue. The scripts
+generate inputs and private profiles. The window driver uses tools/proofs
+before each launch, including the 200-switch tab run. The first two
+commands compare decoded channels with Pillow and NumPy.
+
+```sh
+run_paint_check() { ~/.local/bin/mac-slot run --project Simple-md-Blood --gb "$1" --limit "$2" -- "${@:3}"; }
+READER_PAINT=pictures run_paint_check 4 210 python3 -B app/proof/measure.py
+READER_PAINT=gallery run_paint_check 4 140 python3 -B app/proof/measure.py
+READER_PAINT=windows run_paint_check 4 340 tools/proofs "$PWD/build/measure" measure.py
+run_paint_check 4 210 python3 -B app/proof/editor_measure.py paint
+SIMPLEMD_BLOOD_DRAW=cpu run_paint_check 5 300 python3 -B app/proof/editor_measure.py mixed 50000 7021 7643 8891 9901
+SIMPLEMD_BLOOD_DRAW=cpu run_paint_check 5 340 python3 -B app/proof/editor_measure.py kills 1000 7271
+```
 
 ## First experiment at ebeb245
 
