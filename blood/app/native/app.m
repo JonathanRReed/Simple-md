@@ -146,6 +146,13 @@ void sm_start(uint32_t testing) {
         if (testing == 1) {
             testBoard = [NSPasteboard pasteboardWithUniqueName];
             atexit(releaseBoard);
+            // Catch even a brief activation between scripted steps.
+            [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification
+                object:nil queue:nil usingBlock:^(NSNotification *note) {
+                    (void)note;
+                    fprintf(stderr, "Drive stopped: active 1\n");
+                    exit(1);
+                }];
         }
         target = [SmTarget new];
         Class c = objc_getClass("UiAppDelegate");

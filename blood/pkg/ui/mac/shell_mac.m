@@ -226,8 +226,8 @@ static dispatch_group_t preparing;
 static unsigned document_count;
 static uint64_t capture_host;
 
-// A quiet app has no Dock icon. AppKit can still bring it forward at launch,
-// see tools/when-free. A prohibited one stays back, but shows no windows.
+// Keep test launches out of the foreground. Allow windows only after
+// finishLaunching, before creating the first shell.
 static bool quiet_app;
 
 void blood_ui_prepare_documents(bool quiet) {
@@ -2488,11 +2488,12 @@ static void ensure_app_initialized(NSString *title) {
     if (g_app_inited) return;
     [NSApplication sharedApplication];
     NSWindow.allowsAutomaticWindowTabbing = NO;
-    [NSApp setActivationPolicy:quiet_app ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
+    [NSApp setActivationPolicy:quiet_app ? NSApplicationActivationPolicyProhibited : NSApplicationActivationPolicyRegular];
     g_app_delegate = [[UiAppDelegate alloc] init];
     [NSApp setDelegate:g_app_delegate];
     build_native_menus(g_app_delegate, title);
     [NSApp finishLaunching];
+    if (quiet_app) [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
     pid_t self_pid = getpid();
     if (front && front.processIdentifier > 0 && front.processIdentifier != self_pid &&
