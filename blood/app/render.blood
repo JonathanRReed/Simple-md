@@ -56,7 +56,12 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
     let height = if job.caret is .None && !job.side { std.num.max(40.0,job.height-FOOTER) } else { job.height }
     let p = page.Page.open(move read, move theme, folder_of(job.file), width, height, scale)
     defer p.forget_all()
-    if job.previous != "" { p.changed = page.changed_span(std.sys.Fs.read(job.previous)?,doc.text().bytes(0,doc.text().len())) }
+    if job.previous != "" {
+        let before = std.sys.Fs.read(job.previous)?
+        let after = doc.text().bytes(0,doc.text().len())
+        p.changed = page.changed_span(before,after)
+        p.marks = page.change_marks(before,after)
+    }
     if job.scroll > 0.0 {
         let _ = p.settle(tree, doc.text())
         p.scroll_to(job.scroll)

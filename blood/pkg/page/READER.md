@@ -50,7 +50,7 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | CFG-118 | works | typography clicks the reader toolbar, exercises 10 and 40 px, switches to fixed 16 px, restores 21 px and checks restart. |
 | CFG-16 | works | The page test checks the 16 px body, 24 px line, 980 px limit and reflow. GitHub style uses the system face. See pictures/themes for all four color pairs. |
 | READ-57 | works | The inactive window received Command+= and verified zoom 1.1 with reading size still 21 px. |
-| WATCH-01 | partly | ChangesOnDisk compares against the first version until Mark Seen. A page test covers two rewrites and reversion. A single highlight spans disjoint edits. Pure deletions have no new text to highlight. |
+| WATCH-01 | partly | ChangesOnDisk compares against the first version until Mark Seen. A page test covers two rewrites and reversion. Separate marks, deletion ticks and keyboard navigation use a bounded line comparison. It can group distant changes when the next 24 lines do not align or its comparison budget runs out. See pictures/review. |
 | WATCH-03 | works | Mark Seen clears the baseline and visible span. The writer proof checks the flag after the menu action for Cmd-Shift-M. |
 | WATCH-06 | partly | Follow Tail anchors a reader at the end after a reload. Scrolling up cancels it. The writer proof checks the final size and distance to the bottom. |
 | LOCK-01 | partly | Lock for Review requires a saved file in Read. It blocks editor entry and accepts outside changes. Once a session has entered Edit, even a clean session must reopen to lock. |

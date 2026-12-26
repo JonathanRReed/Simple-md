@@ -211,6 +211,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     p.show(papers[i], move r, kept, same)
                     p.summary = summary
                     p.page.changed = p.changes.span
+                    p.page.marks = std.mem.take(mut p.changes.marks)
                     if p.following { p.jump(true) }
                     p.part = part
                     if o.logs != "" {

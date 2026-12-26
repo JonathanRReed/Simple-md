@@ -48,6 +48,8 @@ pub struct Page {
     /// Blocks laid out so far, for tests and measurements.
     pub made: u64
     pub picked: Option<(u64, u64)>
+    pub marks: Vec<Match> = []
+    pub mark_index: Option<u64> = .None
     pub changed: Option<(u64,u64)> = .None
     pub matches: Vec<Match>
     pub match_now: u64

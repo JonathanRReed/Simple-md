@@ -17,3 +17,21 @@ test "changes remember the first version until seen" {
     assert changed_span("x\n","x\ny") == .Some((2,3))
     assert changed_span("abc","") == .Some((0,0))
 }
+
+test "separate rewrites and a deletion keep the unchanged lines clear" {
+    let marks = change_marks("a\r\nkeep\r\nb\r\nend\r\ntail","A\r\nkeep\r\nend\r\nTAIL")
+    assert marks.len() == 3
+    assert marks[0] == Match { from: 0, to: 3 }
+    assert marks[1] == Match { from: 9, to: 9 }
+    assert marks[2] == Match { from: 14, to: 18 }
+    assert change_marks("a\nb","a\n")[0] == Match { from: 2, to: 2 }
+    assert change_marks("a","")[0] == Match { from: 0, to: 0 }
+    assert change_marks("x","x").is_empty()
+}
+
+test "deleted paragraph does not mark the next paragraph as rewritten" {
+    let marks = change_marks("a\n\nb\n\nc\n\nd\n","a\n\nc\n\nD\n")
+    assert marks.len() == 2
+    assert marks[0] == Match { from: 3, to: 3 }
+    assert marks[1] == Match { from: 6, to: 8 }
+}

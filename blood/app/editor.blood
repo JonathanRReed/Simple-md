@@ -78,6 +78,8 @@ fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
     p.following = false
     p.changes = page.ChangesOnDisk {}
     p.page.changed = .None
+    p.page.marks.clear()
+    p.page.mark_index = .None
     p.editor.active = true
     p.editor.source.wrap = o.settings.wrap
     p.editor.source.numbers = o.settings.numbers

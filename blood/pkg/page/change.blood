@@ -4,12 +4,17 @@ namespace page
 /// the file identity without changing the text.
 pub struct ChangesOnDisk {
     baseline: Option<Vec<u8>> = .None
+    pub marks: Vec<Match> = []
     pub span: Option<(u64,u64)> = .None
 }
 
 pub fn ChangesOnDisk.accept(mut c: ChangesOnDisk, old: text.Content, now: text.Content) {
     if c.baseline is .None { c.baseline = .Some(old.bytes(0,old.len())) }
-    if c.baseline is .Some(before) { c.span = changed_span(before,now.bytes(0,now.len())) }
+    if c.baseline is .Some(before) {
+        let after = now.bytes(0,now.len())
+        c.span = changed_span(before,after)
+        c.marks = change_marks(before,after)
+    }
     if c.span is .None { c.baseline = .None }
 }
 
@@ -26,4 +31,69 @@ pub fn changed_span(before: [u8], after: [u8]) -> Option<(u64,u64)> {
     while a > 0 && after[a-1] != 10 && after[a-1] != 13 { a -= 1 }
     while b < after.len() && after[b] != 10 && after[b] != 13 { b += 1 }
     .Some((a,b))
+}
+
+/// A line includes its terminator. A mark of length zero means deletion.
+priv fn line_end(d: [u8], at: u64) -> u64 {
+    let i = at
+    while i < d.len() && d[i] != 10 && d[i] != 13 { i += 1 }
+    if i == d.len() { return i }
+    if d[i] == 13 && i+1 < d.len() && d[i+1] == 10 { return i+2 }
+    i+1
+}
+
+priv fn ahead(d: [u8], at: u64) -> Vec<u64> {
+    let out: Vec<u64> = [at]
+    let i = at
+    while i < d.len() && out.len() <= 24 { i = line_end(d,i); out.push(i) }
+    out
+}
+
+/// Prefer the closest pair of equal lines. Bound the work for documents
+/// with no common lines or thousands of separate edits.
+pub fn change_marks(old: [u8], now: [u8]) -> Vec<Match> {
+    let marks: Vec<Match> = []
+    let i: u64 = 0
+    let j: u64 = 0
+    let budget: u64 = 65536
+    while i < old.len() || j < now.len() {
+        let a = line_end(old,i)
+        let b = line_end(now,j)
+        if old[i..a] == now[j..b] { i = a; j = b; continue }
+        let start = j
+        loop {
+            if i == old.len() || j == now.len() || budget == 0 || marks.len() >= 4096 {
+                i = old.len()
+                j = now.len()
+                break
+            }
+            let left = ahead(old,i)
+            let right = ahead(now,j)
+            let best: u64 = 50
+            let x = left[1]
+            let y = right[1]
+            for m in 0..left.len()-1 {
+                if m >= best || budget == 0 { break }
+                for n in 0..right.len()-1 {
+                    if m+n >= best || budget == 0 { break }
+                    budget -= 1
+                    // A blank line after a deleted paragraph is a poor
+                    // anchor when the next paragraph still matches.
+                    let blank = old[left[m]] == 10 || old[left[m]] == 13
+                    let score = m+n + if blank { 2u64 } else { 0u64 }
+                    if score < best && old[left[m]..left[m+1]] == now[right[n]..right[n+1]] {
+                        best = score
+                        x = left[m]
+                        y = right[n]
+                        break
+                    }
+                }
+            }
+            i = x
+            j = y
+            if best < 50 { break }
+        }
+        marks.push(Match { from: start, to: j })
+    }
+    marks
 }

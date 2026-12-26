@@ -660,9 +660,31 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         if data != "" { p.put_away(mut o,data) }
         return
     }
+    if tag == NEXT_CHANGE || tag == PREV_CHANGE {
+        let n = p.page.marks.len()
+        if n == 0 || !p.ready || p.editor.client != 0 { return }
+        let i = paper_of(papers,p.id) ?? { return }
+        let next = tag == NEXT_CHANGE
+        let k = if p.page.mark_index is .Some(last) {
+            if next { (last+1)%n } else { (last+n-1)%n }
+        } else {
+            let place = p.page.reading().0
+            let j: u64 = 0
+            while j < n && p.page.marks[j].from < place { j += 1 }
+            if next { j%n } else { (j+n-1)%n }
+        }
+        p.following = false
+        p.glide = .None
+        p.page.mark_index = .Some(k)
+        p.page.go(papers[i].syntax(),papers[i].content(),p.page.display_place(p.page.marks[k].from),36.0)
+        p.tell("Change ${k+1} of $n")
+        return
+    }
     if tag == MARK_SEEN {
         p.changes = page.ChangesOnDisk {}
         p.page.changed = .None
+        p.page.marks.clear()
+        p.page.mark_index = .None
         p.dirty = true
         return
     }

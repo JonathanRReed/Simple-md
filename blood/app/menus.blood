@@ -33,6 +33,8 @@ pub const CONTRAST: i32 = 29
 pub const SORT_TABLE: i32 = 85
 pub const WRAP_CODE: i32 = 88
 pub const COPY_CODE: i32 = 89
+pub const NEXT_CHANGE: i32 = 90
+pub const PREV_CHANGE: i32 = 91
 pub const REGEX: i32 = 87
 pub const COPY_TSV: i32 = 86
 pub const PICTURE: i32 = 49
@@ -187,6 +189,8 @@ fn menu_book(editable: bool) -> MenuBook {
         book.item(0, "", "", 0)
     }
     book.item(LOCK, "Lock for Review", "", 0)
+    book.item(NEXT_CHANGE, "Next Change", "\u{F701}", CMD | ALT)
+    book.item(PREV_CHANGE, "Previous Change", "\u{F700}", CMD | ALT)
     book.item(MARK_SEEN, "Mark Seen", "M", CMD | SHIFT)
     book.item(FOLLOW, "Follow Tail", "", 0)
     book.item(TASKS, "Tasks", "", 0)
@@ -274,6 +278,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(PICTURE,if now.reader || now.preview { 1 } else { 0 },0)
     Mac.state(REOPEN_TAB, if now.closed { 1 } else { 0 }, 0)
     Mac.state(LOCK, if now.watch { 1 } else { 0 }, if now.locked { 1 } else { 0 })
+    for t in [NEXT_CHANGE,PREV_CHANGE] { Mac.state(t,if now.changed && now.reader { 1 } else { 0 },0) }
     Mac.state(MARK_SEEN, if now.changed { 1 } else { 0 }, 0)
     Mac.state(FOLLOW, if now.watch { 1 } else { 0 }, if now.following { 1 } else { 0 })
     Mac.state(PIN, if now.saved { 1 } else { 0 }, if now.pinned { 1 } else { 0 })
