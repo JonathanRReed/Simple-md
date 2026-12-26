@@ -1,0 +1,5 @@
+Package {
+    name: "text"
+    caps: []
+    test_caps: [.Env, .Fs, .Net, .Process, .Clock, .Random, .Stdio, .Tty, .Scheduler]
+}

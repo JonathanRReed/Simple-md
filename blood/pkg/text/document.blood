@@ -1,0 +1,376 @@
+namespace text
+
+/// One range to replace, in positions of the text before the edit.
+pub struct Change {
+    pub from: u64
+    pub to: u64
+    pub text: str
+}
+
+/// Why an edit was refused. A refused edit changed nothing.
+@derive(Copy, Eq, Show)
+pub enum Refused {
+    /// The range ends after the text.
+    OutOfRange { at: u64 }
+    /// The range starts before the one in front of it ends, or ends before it starts.
+    OutOfOrder { at: u64 }
+    /// The position is inside a UTF-8 character.
+    SplitsCharacter { at: u64 }
+    /// The position is between CR and LF.
+    SplitsLineBreak { at: u64 }
+    /// The file isn't UTF-8 from this byte on, so it is only for reading.
+    Damaged { at: u64 }
+    /// The text would pass `MAX_BYTES`.
+    TooLong
+}
+
+@derive(Copy)
+pub struct Options {
+    /// The history gives up its oldest steps above this, but always keeps the newest.
+    pub history_bytes: u64 = 33_554_432
+    /// Typing after a pause this long starts a new undo step.
+    pub pause_ms: u64 = 1_000
+}
+
+/// How an edit came about, which decides whether it continues the last undo step.
+@derive(Copy)
+pub struct Context {
+    pub kind: Kind = .Other
+    /// Any clock that doesn't run backwards.
+    pub at_ms: u64 = 0
+}
+
+/// What an undo or redo gives back: what changed in the text, and the selections of that moment.
+pub struct Replay {
+    pub delta: Delta
+    pub selections: Vec<Selection>
+}
+
+/// A cut being planned. `text_from..text_to` lies in `Document.typed`.
+@derive(Copy)
+priv struct Draft {
+    from: u64
+    to: u64
+    text_from: u64
+    text_to: u64
+    left: u8
+    right: u8
+    lead: u64 = 0
+    trail: u64 = 0
+}
+
+/// The text of one file while it is being edited. One owner writes; `snapshot` gives other
+/// threads something to read. Must be closed.
+pub linear struct Document {
+    priv now: Content
+    priv tree: Tree
+    priv history: History
+    priv pause_ms: u64
+    priv rev: u64
+    priv state: u64
+    priv next_state: u64
+    priv saved: u64
+    /// Bytes of each chunk that the tree and the history still use, and the numbers free again.
+    /// The file itself always stays and is not counted.
+    priv uses: Vec<u64>
+    priv spare: Vec<u64>
+    // Working space, kept so that typing allocates nothing.
+    priv drafts: Vec<Draft>
+    priv typed: Vec<u8>
+    priv cuts: Vec<Cut>
+    priv fresh: Vec<Entry>
+    priv gone: Vec<Entry>
+    priv after: Vec<Selection>
+}
+
+/// Takes the bytes of a file, exactly as they are. Fails only above `MAX_BYTES`. Damaged text and
+/// NUL bytes are reported by `text().file()`.
+pub fn Document.open(move file: Vec<u8>, options: Options) -> Document fails { Refused } {
+    if file.len() > MAX_BYTES { fail .TooLong }
+    let start: u64 = if std.bytes.starts_with(file, b"\xEF\xBB\xBF") { 3 } else { 0 }
+    let fresh: Vec<Entry> = []
+    push_pieces(mut fresh, key_of(FILE_CHUNK, 0), file, start)
+    let sum = Sum {}
+    for p in fresh { sum = sum.plus(p.sum) }
+    let facts = file_facts(file, start, sum)
+    let now = Content { pages: new_pages(), root: Entry {}, height: 0, chunks: new_chunks(move file), file: facts }
+    let tree = new_tree()
+    let gone: Vec<Entry> = []
+    splice(mut tree, mut now, 0, 0, fresh, mut gone)
+    tree.stack = []
+    Document {
+        now: move now
+        tree: move tree
+        history: new_history(options.history_bytes)
+        pause_ms: options.pause_ms
+        rev: 0
+        state: 0
+        next_state: 1
+        saved: 0
+        uses: [0, 0]
+        spare: []
+        drafts: []
+        typed: []
+        cuts: []
+        fresh: []
+        gone: []
+        after: []
+    }
+}
+
+priv fn file_facts(file: [u8], start: u64, sum: Sum) -> FileFacts {
+    let d = file[start..file.len()]
+    let nul = d.find_byte(0, d.len(), 0)
+    let cr = std.bytes.count_byte(d, CR)
+    let lf = if cr == 0 { sum.breaks() } else { std.bytes.count_byte(d, LF) }
+    let crlf = lf + cr - sum.breaks()
+    FileFacts {
+        bom: start > 0
+        damaged_at: first_damage(d)
+        nul_at: if nul < d.len() { .Some(nul) } else { .None }
+        lf: lf - crlf
+        crlf
+        cr: cr - crlf
+    }
+}
+
+priv fn first_damage(d: [u8]) -> Option<u64> {
+    std.bytes.validate_utf8(d) catch { std.Malformed { at } => return .Some(at) }
+    .None
+}
+
+pub fn Document.close(move d: Document) {
+    let Document { now, tree, .. } = move d
+    release_tree(move tree)
+    release_content(move now)
+}
+
+/// The text as it is now, for every question about it.
+@inline
+pub fn Document.text(d: Document) -> view Content from { d } { d.now }
+
+/// Goes up by one with every edit, undo and redo.
+@inline
+pub fn Document.rev(d: Document) -> u64 { d.rev }
+
+/// Names what the text says now. Undo brings back the name along with the text.
+@inline
+pub fn Document.state(d: Document) -> u64 { d.state }
+
+/// Tells the document which state is on disk: `Snapshot.state` of what was written.
+pub fn Document.mark_saved(mut d: Document, state: u64) {
+    d.saved = state
+    if state == d.state { d.history.open = false }
+}
+
+/// Whether the text is the same as what was opened or last saved.
+@inline
+pub fn Document.is_saved(d: Document) -> bool { d.saved == d.state }
+
+/// Ends the open undo step, for example when the caret moves.
+pub fn Document.end_step(mut d: Document) { d.history.open = false }
+
+@inline
+pub fn Document.can_undo(d: Document) -> bool { d.history.next > d.history.oldest }
+
+@inline
+pub fn Document.can_redo(d: Document) -> bool { d.history.next < reel_end(d.history.steps) }
+
+/// Replaces one range, as an undo step of its own.
+pub fn Document.replace(mut d: Document, from: u64, to: u64, text: str) -> Delta fails { Refused } {
+    d.edit([Change { from, to, text: text.clone() }], [], Context {})?
+}
+
+/// Applies all changes at once. They are in order and don't overlap, and all positions are those
+/// of the text before the edit. Either all of them happen or, with an error, none. `selections` are
+/// those before the edit, which undo gives back.
+pub fn Document.edit(mut d: Document, changes: [Change], selections: [Selection], context: Context) -> Delta fails { Refused } {
+    plan(mut d, changes)?
+    let delta = delta_of(d.rev, changes)
+    if d.drafts.is_empty() { return Delta { rev: d.rev } }
+    place_texts(mut d)
+    d.gone.clear()
+    apply_cuts(mut d.tree, mut d.now, mut d.cuts, d.fresh, mut d.gone)
+    forget_redo(mut d)
+    move_selections(mut d.after, selections, delta)
+    let old = d.state
+    d.state = d.next_state
+    d.next_state += 1
+    d.rev += 1
+    if joins(d, selections, context) { join_step(mut d, context) } else { add_step(mut d, selections, context, old) }
+    trim_history(mut d)
+    delta
+}
+
+/// Replaces the selections that redo will give back for the newest step. Without this they are the
+/// carets after each new text.
+pub fn Document.select_after(mut d: Document, after: [Selection]) {
+    if !d.can_undo() || d.can_redo() { return }
+    let step = step_at(d.history, d.history.next - 1)
+    set_after(mut d.history, step, after)
+}
+
+/// Checks every change and lists the cuts to make in `drafts`.
+priv fn plan(mut d: Document, changes: [Change]) fails { Refused } {
+    if d.now.file.damaged_at is .Some(at) { fail .Damaged { at } }
+    d.drafts.clear()
+    d.typed.clear()
+    let done: u64 = 0
+    let walker = new_walker()
+    for i in 0..changes.len() {
+        let from = changes[i].from
+        let to = changes[i].to
+        if from < done || to < from { fail .OutOfOrder { at: from } }
+        if to > d.now.len() { fail .OutOfRange { at: to } }
+        let (left, right) = check_edge(d.now, mut walker, from)?
+        if to > from {
+            let (_, after) = check_edge(d.now, mut walker, to)?
+            right = after
+        }
+        if i > 0 && from == done && !d.drafts.is_empty() && d.drafts[d.drafts.len() - 1].to == from {
+            extend_draft(mut d, to, changes[i].text, right)
+        } else {
+            finish_draft(mut d)
+            open_draft(mut d, from, to, changes[i].text, left, right)
+        }
+        done = to
+    }
+    finish_draft(mut d)
+    if d.now.len() + d.typed.len() > MAX_BYTES { fail .TooLong }
+}
+
+priv fn check_edge(c: Content, mut walker: Walker, at: u64) -> (u8, u8) fails { Refused } {
+    let (left, right) = walk_to(c, mut walker, at)
+    if is_tail(right) { fail .SplitsCharacter { at } }
+    if left == CR && right == LF { fail .SplitsLineBreak { at } }
+    (left, right)
+}
+
+/// Starts a cut. The CR in front of its text only counts when `finish_draft` takes it in.
+priv fn open_draft(mut d: Document, from: u64, to: u64, text: str, left: u8, right: u8) {
+    d.typed.push(CR)
+    let text_from = d.typed.len()
+    d.typed.push_str(text)
+    d.drafts.push(Draft { from, to, text_from, text_to: d.typed.len(), left, right })
+}
+
+/// A change that starts where the last one ended is made in the same cut.
+priv fn extend_draft(mut d: Document, to: u64, text: str, right: u8) {
+    let i = d.drafts.len() - 1
+    d.typed.push_str(text)
+    d.drafts[i].to = to
+    d.drafts[i].right = right
+    d.drafts[i].text_to = d.typed.len()
+}
+
+/// Drops the last cut if it does nothing. If it would bring a CR and an LF together that were
+/// apart, takes that neighbor into the cut and writes it again, so that both lie in one piece.
+priv fn finish_draft(mut d: Document) {
+    if d.drafts.is_empty() { return }
+    let i = d.drafts.len() - 1
+    let cut = d.drafts[i]
+    if cut.lead + cut.trail > 0 { return }
+    let empty = cut.text_from == cut.text_to
+    if empty && cut.from == cut.to {
+        d.drafts.truncate(i)
+        return
+    }
+    let lead = cut.left == CR && (if empty { cut.right } else { d.typed[cut.text_from] }) == LF
+    let trail = cut.right == LF && (if empty { lead } else { d.typed[cut.text_to - 1] == CR })
+    if lead {
+        d.drafts[i].lead = 1
+        d.drafts[i].text_from -= 1
+    }
+    if trail {
+        d.typed.push(LF)
+        d.drafts[i].trail = 1
+        d.drafts[i].text_to += 1
+    }
+}
+
+/// Stores the new text and turns `drafts` into `cuts`. A text that repeats is stored once.
+priv fn place_texts(mut d: Document) {
+    d.cuts.clear()
+    d.fresh.clear()
+    for i in 0..d.drafts.len() {
+        let draft = d.drafts[i]
+        let known = d.fresh.len()
+        let from = known
+        if i > 0 && repeats(d, i) { from = d.cuts[i - 1].fresh_from } else { store_draft(mut d, draft) }
+        let count = if from < known { known - from } else { d.fresh.len() - known }
+        d.cuts.push(Cut {
+            from: draft.from - draft.lead
+            to: draft.to + draft.trail
+            fresh_from: from
+            fresh_count: count
+        })
+        count_uses(mut d.uses, d.fresh.view_of()[from..from + count], 2)
+    }
+}
+
+priv fn repeats(d: Document, i: u64) -> bool {
+    let a = d.drafts[i - 1]
+    let b = d.drafts[i]
+    let text: [u8] = d.typed
+    a.text_to > a.text_from && std.bytes.eq(text[a.text_from..a.text_to], text[b.text_from..b.text_to])
+}
+
+priv fn store_draft(mut d: Document, draft: Draft) {
+    if draft.text_from == draft.text_to { return }
+    let open = d.now.chunks.open_id
+    let text = d.typed.view_of()[draft.text_from..draft.text_to]
+    let key = store_text(mut d.now.chunks, mut d.spare, text)
+    let last = std.num.max(high(key), d.now.chunks.open_id)
+    if d.uses.len() <= last { d.uses.append_copy(Vec.filled<u64>(last + 1 - d.uses.len(), 0)) }
+    push_pieces(mut d.fresh, key, text, 0)
+    if d.now.chunks.open_id != open && d.uses[open] == 0 { drop_chunk(mut d, open) }
+}
+
+priv fn count_uses(mut uses: Vec<u64>, pieces: [Entry], times: u64) {
+    for p in pieces { if high(p.key) != FILE_CHUNK { uses[high(p.key)] += p.sum.bytes() * times } }
+}
+
+/// Takes pieces off the count and gives back every closed chunk that nothing uses any more.
+priv fn end_uses(mut d: Document, pieces: Vec<Entry>) {
+    for p in pieces {
+        let id = high(p.key)
+        if id == FILE_CHUNK { continue }
+        d.uses[id] -= p.sum.bytes()
+        if d.uses[id] == 0 && id != d.now.chunks.open_id { drop_chunk(mut d, id) }
+    }
+}
+
+priv fn drop_chunk(mut d: Document, id: u64) {
+    set_chunk(mut d.now.chunks, id, [])
+    d.spare.push(id)
+}
+
+priv fn delta_of(rev: u64, changes: [Change]) -> Delta {
+    let delta = Delta { rev: rev + 1 }
+    let added: u64 = 0
+    let gone: u64 = 0
+    for i in 0..changes.len() {
+        let s = Splice {
+            at: changes[i].from
+            gone: changes[i].to - changes[i].from
+            added: changes[i].text.len()
+            now: changes[i].from - gone + added
+        }
+        push_splice(mut delta, s)
+        added += s.added
+        gone += s.gone
+    }
+    delta
+}
+
+/// With one selection for each change, a caret after each new text. Otherwise the old ones, moved.
+priv fn move_selections(mut out: Vec<Selection>, before: [Selection], delta: Delta) {
+    out.clear()
+    let paired = before.len() == delta.len()
+    for i in 0..before.len() {
+        if paired {
+            let s = delta.splice(i)
+            out.push(Selection.caret(s.now + s.added))
+        } else { out.push(before[i].map(delta, .After)) }
+    }
+}

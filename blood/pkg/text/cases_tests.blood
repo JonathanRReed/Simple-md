@@ -1,0 +1,345 @@
+namespace text
+
+fn open_text(s: str) -> Document fails { Refused } { Document.open(bytes_of(s), Options {})? }
+
+fn says(d: Document, want: str) -> bool { same_text(d.text(), bytes_of(want)) }
+
+/// An edit that must be allowed.
+fn must(mut d: Document, changes: [Change], selections: [Selection], context: Context) -> Delta {
+    d.edit(changes, selections, context) catch {
+        _ => {
+            assert false
+            Delta { rev: 0 }
+        }
+    }
+}
+
+fn put(mut d: Document, from: u64, to: u64, text: str) -> Delta {
+    must(mut d, [Change { from, to, text: text.clone() }], [], Context {})
+}
+
+/// An undo or redo that must have something to do.
+fn some(move r: Option<Replay>) -> Replay {
+    match move r {
+        .Some(found) => found,
+        .None => {
+            assert false
+            Replay { delta: Delta { rev: 0 }, selections: [] }
+        }
+    }
+}
+
+fn type_at(mut d: Document, at: u64, text: str, ms: u64) {
+    let context = Context { kind: .Typing, at_ms: ms }
+    let _ = must(mut d, [Change { from: at, to: at, text: text.clone() }], [Selection.caret(at)], context)
+}
+
+fn delete_range(mut d: Document, from: u64, to: u64, caret: u64, ms: u64) {
+    let context = Context { kind: .Deleting, at_ms: ms }
+    let _ = must(mut d, [Change { from, to, text: "" }], [Selection.caret(caret)], context)
+}
+
+fn undo_all(mut d: Document) -> u64 {
+    let steps: u64 = 0
+    while d.undo() is .Some(_) { steps += 1 }
+    steps
+}
+
+test "typing is one step until a pause, a move, a line break or a paste" {
+    let d = open_text("ab")?
+    type_at(mut d, 2, "c", 0)
+    type_at(mut d, 3, "d", 900)
+    type_at(mut d, 4, "e", 1_800)
+    assert d.history.next == 1
+    type_at(mut d, 5, "f", 2_800)
+    assert d.history.next == 2
+    type_at(mut d, 0, "g", 2_801)
+    assert d.history.next == 3
+    type_at(mut d, 1, "\n", 2_802)
+    assert d.history.next == 4
+    type_at(mut d, 2, "h", 2_803)
+    assert d.history.next == 4
+    let _ = must(mut d, [Change { from: 3, to: 3, text: "pasted" }], [Selection.caret(3)], Context { kind: .Other, at_ms: 2_804 })
+    type_at(mut d, 9, "i", 2_805)
+    assert d.history.next == 6
+    d.end_step()
+    type_at(mut d, 10, "j", 2_806)
+    assert d.history.next == 7
+    assert undo_all(mut d) == 7 && says(d, "ab")
+    d.close()
+}
+
+test "undo and redo give back the selections of that moment" {
+    let d = open_text("one two")?
+    let picked = Selection { anchor: 7, head: 4 }
+    let _ = must(mut d, [Change { from: 4, to: 7, text: "x" }], [picked], Context { kind: .Typing })
+    type_at(mut d, 5, "y", 1)
+    assert d.history.next == 1 && says(d, "one xy")
+    let back = some(d.undo())
+    assert back.selections == [picked] && says(d, "one two")
+    let again = some(d.redo())
+    assert again.selections == [Selection.caret(6)] && says(d, "one xy")
+    d.select_after([picked])
+    let _ = d.undo()
+    let third = some(d.redo())
+    assert third.selections == [picked]
+    d.close()
+}
+
+test "backspace and forward delete join in one step each" {
+    let d = open_text("abcdef")?
+    delete_range(mut d, 3, 4, 4, 0)
+    delete_range(mut d, 2, 3, 3, 1)
+    delete_range(mut d, 1, 2, 2, 2)
+    assert d.history.next == 1 && says(d, "aef")
+    delete_range(mut d, 1, 2, 1, 3)
+    assert says(d, "af") && undo_all(mut d) == 1 && says(d, "abcdef")
+    assert d.redo() is .Some(_) && says(d, "af")
+    d.close()
+}
+
+test "several carets type as one step" {
+    let d = open_text("a\nb\nc")?
+    for k in 0u64..5 {
+        let carets: Vec<Selection> = [Selection.caret(at) for at in [1 + k, 3 + 2 * k, 5 + 3 * k]]
+        let changes = [Change { from: s.head, to: s.head, text: "x" } for s in carets]
+        let delta = must(mut d, changes, carets, Context { kind: .Typing, at_ms: k })
+        assert delta.len() == 3 && delta.splice(2).now == 5 + 3 * k + 2
+    }
+    assert says(d, "axxxxx\nbxxxxx\ncxxxxx") && undo_all(mut d) == 1 && says(d, "a\nb\nc")
+    d.close()
+}
+
+test "saved means the same text as on disk, also after undo and redo" {
+    let d = open_text("a")?
+    assert d.is_saved()
+    type_at(mut d, 1, "b", 0)
+    assert !d.is_saved()
+    let s = d.snapshot()
+    type_at(mut d, 2, "c", 1)
+    d.mark_saved(s.state)
+    s.close()
+    assert !d.is_saved()
+    let state = d.state()
+    d.mark_saved(state)
+    type_at(mut d, 3, "d", 2)
+    assert d.history.next == 2 && !d.is_saved()
+    let _ = d.undo()
+    assert d.is_saved() && says(d, "abc")
+    let _ = d.undo()
+    assert !d.is_saved()
+    let _ = d.redo()
+    assert d.is_saved()
+    d.close()
+}
+
+test "an edit that would split a character or a CRLF is refused and changes nothing" {
+    let d = open_text("é\r\n🦦")?
+    assert (try d.replace(1, 1, "x")).err() == .Some(.SplitsCharacter { at: 1 })
+    assert (try d.replace(0, 1, "")).err() == .Some(.SplitsCharacter { at: 1 })
+    assert (try d.replace(3, 3, "x")).err() == .Some(.SplitsLineBreak { at: 3 })
+    assert (try d.replace(2, 3, "")).err() == .Some(.SplitsLineBreak { at: 3 })
+    assert (try d.replace(4, 9, "")).err() == .Some(.OutOfRange { at: 9 })
+    assert (try d.replace(4, 2, "")).err() == .Some(.OutOfOrder { at: 4 })
+    let two = [Change { from: 0, to: 2, text: "a" }, Change { from: 5, to: 5, text: "b" }]
+    assert (try d.edit(two, [], Context {})).err() == .Some(.SplitsCharacter { at: 5 })
+    assert says(d, "é\r\n🦦") && d.rev() == 0 && !d.can_undo()
+    d.close()
+}
+
+test "a CR and an LF that meet become one line break and part again on undo" {
+    let d = open_text("a\rx\nb")?
+    assert d.text().line_count() == 3
+    let delta = put(mut d, 2, 3, "")
+    assert delta.len() == 1 && delta.splice(0) == Splice { at: 2, gone: 1, added: 0, now: 2 }
+    assert d.text().line_count() == 2 && says(d, "a\r\nb")
+    let back = some(d.undo())
+    assert back.delta.splice(0) == Splice { at: 2, gone: 0, added: 1, now: 2 }
+    assert d.text().line_count() == 3
+    let _ = put(mut d, 3, 3, "\r")
+    let _ = put(mut d, 2, 2, "\n")
+    assert says(d, "a\r\nx\r\nb") && d.text().line_count() == 3
+    check_document(d)
+    d.close()
+}
+
+test "the file facts: endings, byte order mark, damage and NUL" {
+    let d = open_text("\u{feff}a\r\nb\r\nc\nd\r")?
+    let f = d.text().file()
+    assert f.bom && f.crlf == 2 && f.lf == 1 && f.cr == 1 && f.ending() == .CrLf && f.ending().text() == "\r\n"
+    assert d.text().len() == 10 && d.text().line_start(1) == 3
+    d.close()
+    let bad = Document.open([97, 0, 98, 0xFF, 10, 0xE2, 0x82], Options {})?
+    assert bad.text().file().damaged_at == .Some(3) && bad.text().file().nul_at == .Some(1)
+    assert (try bad.replace(0, 0, "x")).err() == .Some(.Damaged { at: 3 })
+    assert bad.text().bytes(0, 99) == [97, 0, 98, 0xFF, 10, 0xE2, 0x82]
+    bad.close()
+}
+
+test "an empty document answers every question" {
+    let d = open_text("")?
+    let t = d.text()
+    assert t.len() == 0 && t.line_count() == 1 && t.point_at(9) == Point { line: 0, column: 0 }
+    assert t.line_span(4) == Span { from: 0, to: 0 } && t.utf16_at(3) == 0 && t.from_utf16(3) == 0
+    assert t.file().ending() == .Lf && t.bytes(0, 9).is_empty()
+    assert d.undo() is .None && d.redo() is .None && put(mut d, 0, 0, "").is_empty()
+    let s = d.snapshot()
+    let _ = put(mut d, 0, 0, "x")
+    assert s.text().len() == 0 && says(d, "x")
+    let _ = put(mut d, 0, 1, "")
+    assert says(d, "") && undo_all(mut d) == 2
+    s.close()
+    check_document(d)
+    d.close()
+}
+
+test "a million empty lines, edited at both ends and emptied" {
+    let d = Document.open(Vec.filled<u8>(1_000_000, LF), Options {})?
+    assert d.text().line_count() == 1_000_001 && d.text().line_start(777_777) == 777_777
+    let _ = put(mut d, 0, 0, "first")
+    let _ = put(mut d, 1_000_005, 1_000_005, "last")
+    assert d.text().line_span(1_000_000) == Span { from: 1_000_005, to: 1_000_009 }
+    let _ = put(mut d, 0, 1_000_009, "")
+    assert d.text().len() == 0
+    check_document(d)
+    assert undo_all(mut d) == 3 && d.text().line_count() == 1_000_001
+    check_document(d)
+    d.close()
+}
+
+test "one line of 5 MB" {
+    let file = ""
+    while file.len() < 5_000_000 { file.push("wörd 🦦 ") }
+    let d = open_text(file)?
+    let size = file.len()
+    assert d.text().line_count() == 1 && d.text().line_span(0) == Span { from: 0, to: size }
+    let units = d.text().sum().utf16()
+    for k in 0u64..200 {
+        let at = file.floor_char_boundary(k * 24_989)
+        assert d.text().from_utf16(d.text().utf16_at(at)) == at
+        let _ = put(mut d, at, at, "x")
+        assert d.text().sum().utf16() == units + 1
+        let _ = d.undo()
+    }
+    check_document(d)
+    assert says(d, file)
+    d.close()
+}
+
+test "a snapshot kept through 10,000 edits doesn't change, and its nodes come back" {
+    let s: u64 = 5
+    let first = random_text(mut s, 20_000)
+    let d = open_text(first)?
+    let kept = d.snapshot()
+    for i in 0u64..10_000 {
+        let at = next_random(mut s) % (d.text().len() + 1)
+        let _ = try d.replace(at, at, "y")
+        if i % 7 == 0 { d.snapshot().close() }
+    }
+    assert same_text(kept.text(), bytes_of(first))
+    check_document(d)
+    kept.close()
+    let _ = put(mut d, 0, 0, "z")
+    assert d.tree.retired.len() < 200 && d.tree.used < 1_500
+    check_document(d)
+    d.close()
+}
+
+fn post(ch: std.sync.Channel<Snapshot>, move shot: Snapshot) {
+    match ch.send(move shot) {
+        .Ok(_) => {}
+        .Err(back) => match move back {
+            .Full { item } => item.close(),
+            .Closed { item } => item.close(),
+        }
+    }
+}
+
+/// Takes a snapshot out of the box on this thread, asks it something and closes it.
+fn with_posted(ch: std.sync.Channel<Snapshot>, ask: |Snapshot| -> bool) -> bool {
+    match try ch.recv() {
+        .Ok(shot) => {
+            let answer = ask(shot)
+            shot.close()
+            answer
+        }
+        .Err(_) => false
+    }
+}
+
+test "other threads read a snapshot while typing goes on" {
+    let s: u64 = 11
+    let first = random_text(mut s, 200_000)
+    let want = bytes_of(first)
+    let d = open_text(first)?
+    let post_box: std.sync.Channel<Snapshot> = std.sync.Channel.new(2)
+    provide { std.tasks.PoolTasks } {
+        for _ in 0u64..20 {
+            let now = d.text().bytes(0, d.text().len())
+            let sum = d.text().sum()
+            post(post_box, d.snapshot())
+            post(post_box, d.snapshot())
+            scope {
+                let a = fork { with_posted(post_box) { shot => same_text(shot.text(), now) } }
+                let b = fork { with_posted(post_box) { shot => read_lines(shot.text()) == sum.breaks() + 1 } }
+                for _ in 0u64..500 {
+                    let at = next_random(mut s) % (d.text().len() + 1)
+                    let _ = try d.replace(at, at, "typed")
+                }
+                let same = std.tasks.Task.join_ok(move a)
+                let counted = std.tasks.Task.join_ok(move b)
+                assert same && counted
+            }
+        }
+    }
+    std.sync.Channel.close_drain(move post_box) { move shot => shot.close() }
+    check_document(d)
+    let _ = undo_all(mut d)
+    assert same_text(d.text(), want)
+    d.close()
+}
+
+/// Walks a text line by line and returns how many there are.
+fn read_lines(c: Content) -> u64 {
+    let lines: u64 = 0
+    let at: u64 = 0
+    while lines < c.line_count() {
+        let span = c.line_span(lines)
+        if span.from < at || c.line_start(lines) != span.from { return 0 }
+        at = span.to
+        lines += 1
+    }
+    lines
+}
+
+test "text that nothing uses any more is given back" {
+    let paste = "0123456789"
+    while paste.len() < 100_000 { paste.push(paste.clone()) }
+    let d = Document.open([], Options { history_bytes: 1_000_000 })?
+    for _ in 0u64..100 {
+        let _ = put(mut d, 0, d.text().len(), paste)
+    }
+    let held: u64 = 0
+    for i in 0..d.uses.len() { if d.uses[i] > 0 { held += 1 } }
+    assert held < 12 && d.uses.len() < 16
+    check_document(d)
+    d.close()
+}
+
+test "the byte fixtures of the old app come back identical" {
+    provide { std.sys.Host } {
+        let dir = "../../../app/test/fixtures/bytes"
+        let files: u64 = 0
+        for name in ["astral", "binary-looking", "bom-crlf", "cr", "crlf", "invalid-utf8", "irregular-table", "lf", "metadata", "mixed", "no-final-newline", "utf16be-bom", "utf16be", "utf16le-bom", "utf16le"] {
+            let bytes = std.sys.Fs.read("$dir/$name.md")?
+            let d = Document.open(bytes.clone(), Options {})?
+            let out: Vec<u8> = []
+            d.text().read_file() { chunk => out.push_bytes(chunk) }
+            assert out == bytes
+            assert (d.text().file().damaged_at is .None) == std.bytes.is_valid_utf8(bytes)
+            files += 1
+            d.close()
+        }
+        assert files == 15
+    }
+}

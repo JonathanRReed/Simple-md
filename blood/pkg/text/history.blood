@@ -1,0 +1,110 @@
+namespace text
+
+/// A list that loses old items at the front and new ones at the back. Places never shift.
+priv struct Reel<T> {
+    items: Vec<T>
+    first: u64
+}
+
+priv fn reel_end<T>(r: Reel<T>) -> u64 { r.first + r.items.len() }
+
+priv fn cut_back<T>(mut r: Reel<T>, end: u64) { r.items.truncate(end - r.first) }
+
+/// Forgets the items before `start`, once that is worth moving the others.
+priv fn cut_front<T>(mut r: Reel<T>, start: u64) {
+    let n = start - r.first
+    if n * 2 < r.items.len() || n == 0 { return }
+    r.items.drop_front(n)
+    r.first = start
+}
+
+/// One replaced range of a step, in positions of the text before the step. `pieces` is where its
+/// pieces start: first those taken out, then those put in. When a range had to take in the CR
+/// before it or the LF after it, `lead` and `trail` say so, and the delta leaves them out.
+@derive(Copy)
+priv struct Turn {
+    from: u64
+    gone: u64
+    added: u64
+    pieces: u64
+    gone_count: u64
+    added_count: u64
+    lead: u64
+    trail: u64
+}
+
+/// What kind of edit it is. Edits of one kind that follow each other in place become one undo step.
+@derive(Copy, Eq)
+pub enum Kind {
+    /// Text from the keyboard.
+    Typing
+    /// Backspace and forward delete.
+    Deleting
+    /// Paste, a command, Replace All: always a step of its own.
+    Other
+}
+
+@derive(Copy)
+priv struct Step {
+    turns: u64
+    turn_count: u32
+    selections: u64
+    before_count: u32
+    after_count: u32
+    kind: Kind
+    at_ms: u64
+    old_state: u64
+    new_state: u64
+    weight: u64
+}
+
+/// Undo and redo. Steps keep pieces, not text: nothing in the text store ever changes, so a piece
+/// is all it takes to put text back, however long it is.
+priv struct History {
+    steps: Reel<Step>
+    turns: Reel<Turn>
+    pieces: Reel<Entry>
+    selections: Reel<Selection>
+    /// Steps before `next` can be undone, the others redone.
+    next: u64
+    /// The oldest step that is still kept.
+    oldest: u64
+    /// The last step may take in the next edit.
+    open: bool
+    weight: u64
+    limit: u64
+}
+
+priv fn new_history(limit: u64) -> History {
+    History {
+        steps: Reel { items: [], first: 0 }
+        turns: Reel { items: [], first: 0 }
+        pieces: Reel { items: [], first: 0 }
+        selections: Reel { items: [], first: 0 }
+        next: 0
+        oldest: 0
+        open: false
+        weight: 0
+        limit
+    }
+}
+
+@inline
+priv fn step_at(h: History, i: u64) -> Step { h.steps.items[i - h.steps.first] }
+
+@inline
+priv fn turn_at(h: History, i: u64) -> Turn { h.turns.items[i - h.turns.first] }
+
+priv const STEP_WEIGHT: u64 = 80
+priv const TURN_WEIGHT: u64 = 64
+priv const PIECE_WEIGHT: u64 = 24
+
+/// What a piece in the history costs: its own record, and its text unless that lies in the file.
+priv fn weight_of(p: Entry) -> u64 {
+    PIECE_WEIGHT + if high(p.key) == FILE_CHUNK { 0 } else { p.sum.bytes() }
+}
+
+priv fn selections_of(h: History, from: u64, count: u64) -> Vec<Selection> {
+    let at = from - h.selections.first
+    h.selections.items.slice(at, at + count)
+}

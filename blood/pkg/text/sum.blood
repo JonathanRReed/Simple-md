@@ -1,0 +1,59 @@
+namespace text
+
+/// The longest document: offsets are kept as `u32` inside the tree.
+pub const MAX_BYTES: u64 = 4_294_967_295
+
+/// What a stretch of text adds up to. Two words, each holding two `u32` counts, so adding or
+/// subtracting a whole `Sum` is two machine operations. No count can pass `MAX_BYTES`, so the
+/// halves never run into each other. A new count (blocks, heights) becomes a third word here.
+@derive(Copy, Eq)
+pub struct Sum {
+    priv size: u64 = 0
+    priv units: u64 = 0
+}
+
+priv const LOW: u64 = 0xFFFF_FFFF
+
+@inline
+priv fn sum_of(bytes: u64, breaks: u64, utf16: u64, chars: u64) -> Sum {
+    Sum { size: (bytes << 32) | breaks, units: (utf16 << 32) | chars }
+}
+
+@inline
+pub fn Sum.bytes(s: Sum) -> u64 { s.size >> 32 }
+
+/// Line breaks: LF, CRLF and lone CR each count once.
+@inline
+pub fn Sum.breaks(s: Sum) -> u64 { s.size & LOW }
+
+/// UTF-16 code units, the unit of macOS text input and VoiceOver.
+@inline
+pub fn Sum.utf16(s: Sum) -> u64 { s.units >> 32 }
+
+/// Unicode code points.
+@inline
+pub fn Sum.chars(s: Sum) -> u64 { s.units & LOW }
+
+@inline
+pub fn Sum.plus(a: Sum, b: Sum) -> Sum {
+    Sum { size: a.size + b.size, units: a.units + b.units }
+}
+
+/// `a` without `b`, where `b` is a part of `a`.
+@inline
+pub fn Sum.minus(a: Sum, b: Sum) -> Sum {
+    Sum { size: a.size - b.size, units: a.units - b.units }
+}
+
+/// The count that a search walks along.
+@derive(Copy, Eq)
+priv enum Measure { Bytes, Breaks, Utf16 }
+
+@inline
+priv fn along(s: Sum, by: Measure) -> u64 {
+    match by {
+        .Bytes => s.bytes(),
+        .Breaks => s.breaks(),
+        .Utf16 => s.utf16(),
+    }
+}
