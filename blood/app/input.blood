@@ -352,6 +352,7 @@ fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed)
                 p.page.copied(.Some(at))
                 p.copied_until = ui.WindowHost.now_ns() + SECOND * 3 / 2
             }
+            .Sort { col } => p.page.cycle(col)
             .Wrap { at } => p.page.wrap(at)
             .Fold { at } => p.page.fold(papers[i].syntax(), now, at)
             .Back { at } => p.page.go(papers[i].syntax(), now, at, 60.0)
@@ -563,6 +564,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             return
         }
         if d.panes[k].picker.kind != 0 { d.panes[k].dismiss_picker() }
+        if tag == SORT_TABLE && d.panes[k].editor.client == 0 { return d.pick(k,tag,papers) }
         if tag == PICTURE { return d.panes[k].view_picture() }
         if tag == PALETTE || tag == QUICK || tag == SIBLINGS || tag == TASKS { return d.pick(k, tag, papers) }
     }
@@ -623,6 +625,13 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
 }
 
 fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    if tag == COPY_TSV {
+        if !p.ready || p.part || p.editor.client != 0 { return }
+        let i = paper_of(papers,p.id) ?? { return }
+        let data = p.page.table_tsv(papers[i].syntax(),papers[i].content())
+        if data != "" { p.put_away(mut o,data) }
+        return
+    }
     if tag == MARK_SEEN {
         p.changes = page.ChangesOnDisk {}
         p.page.changed = .None

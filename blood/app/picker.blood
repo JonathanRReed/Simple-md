@@ -47,6 +47,12 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
         if t == PICTURE && !state.reader && !state.preview { continue }
         if !state.reader && (t == PRINT || t == PDF || t == HTML) { continue }
         if !state.watch && (t == FOLLOW || t == LOCK) { continue }
+        if t == SORT_TABLE || t == COPY_TSV {
+            if (t == SORT_TABLE && state.sortable) || (t == COPY_TSV && state.table) {
+                p.items.push(Choice { title: e.label.clone(), hint: "", tag: t })
+            }
+            continue
+        }
         if state.locked && t >= EDIT { continue }
         if t == REOPEN_TAB && !state.closed { continue }
         if t <= 0 || t == QUIT || t == PALETTE || t == COPY || t == PASTE || t == ALL || t == CUT || e.keys & HIDDEN != 0 { continue }
@@ -98,6 +104,12 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
     let host = d.panes[k].host
     if kind == PALETTE {
         picker.commands(d.office.logs != "", d.menu_for(k))
+    } else if kind == SORT_TABLE {
+        let table = d.panes[k].page.table_choice() ?? { return }
+        if table.labels.is_empty() { return }
+        for i in 0..table.labels.len() {
+            picker.items.push(Choice { title: table.labels[i].clone(), hint: "Column ${i+1}", at: table.at })
+        }
     } else if kind == TASKS {
         let p: view Pane = d.panes[k]
         if p.editor.client != 0 || !p.ready || p.part { return }
@@ -173,7 +185,9 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
     if enter && picker.selected < picker.rows.len() {
         let item: view Choice = picker.items[picker.rows[picker.selected]]
         d.panes[k].dismiss_picker()
-        if picker.kind == TASKS {
+        if picker.kind == SORT_TABLE {
+            d.panes[k].page.cycle(page.Column { at: item.at, index: picker.rows[picker.selected] })
+        } else if picker.kind == TASKS {
             let i = paper_of(papers,d.panes[k].id) ?? { return }
             d.panes[k].glide = .None
             d.panes[k].page.go(papers[i].syntax(),papers[i].content(),item.at,12.0)
@@ -194,7 +208,7 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32)
     let muted = page.solid(t.muted,255)
     s.quad(plain(all,all,0x00000035,0,0.0),true)
     s.quad(plain(r,all,page.solid(t.back,255),page.solid(t.rule,255),12.0),true)
-    let label = if p.kind == PALETTE { "Command Palette" } else if p.kind == QUICK { "Open Quickly" } else if p.kind == TASKS { "Tasks" } else { "Files in This Folder" }
+    let label = if p.kind == PALETTE { "Command Palette" } else if p.kind == QUICK { "Open Quickly" } else if p.kind == TASKS { "Tasks" } else if p.kind == SORT_TABLE { "Sort Table by Column" } else { "Files in This Folder" }
     let q = if p.query == "" { label } else { p.query.clone() }
     let _ = s.say(q,r.x+18.0,r.y+28.0,16.0,500,if p.query == "" { muted } else { ink },r,true)
     s.quad(plain(box(r.x+1.0,r.y+43.0,r.w-2.0,1.0),r,page.solid(t.rule,255),0,0.0),true)

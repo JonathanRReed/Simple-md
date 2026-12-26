@@ -23,8 +23,8 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | READ-06 | partly | Two diagram kinds and a fallback in charts.md. The package supports twelve families. |
 | READ-25 | partly | app/proof/viewer opens with Return in Read, cycles visible pictures and opens View Picture with Return in the Side by Side palette. It checks the original bytes. Split editing keeps plain Return for newlines. Individual pictures lack keyboard focus. See pictures/viewer. |
 | READ-11 | partly | Pane.wheel routes horizontal deltas to area_at and slide. No trackpad check. |
-| READ-13 | missing | The table layout has no sort action. |
-| READ-22 | missing | Selection copies tabs. No table export command. |
+| READ-13 | partly | tables clicks a header, uses the column picker and compares the original file. Page tests cover numeric sorting, ties, blanks and return to source order. Only Markdown tables laid out in one block sort. Unit conversion and locale sorting remain open. |
+| READ-22 | partly | Copy Table as TSV uses the first visible Markdown table. tables checks the private board after sorting. A page test checks 250 rows across slices. No raw HTML table action. |
 | FIND-01 | works | The drive finds 59 matches for needle. |
 | FIND-02 | works | The case test in select_tests and the Exact button in Pane.pressed cover both modes. |
 | FIND-03 | missing | Search accepts literals. |

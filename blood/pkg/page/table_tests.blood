@@ -1,0 +1,50 @@
+namespace page
+
+test "table headers cycle, ties stay stable and TSV follows the display" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "Intro\n\n| Name | Count |\n| --- | ---: |\n| **Z** | 10 |\n| A | 2 |\n| B | 2 |\n| C | |\n"
+        let doc = text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        defer p.forget_all()
+        let original = "Name\tCount\nZ\t10\nA\t2\nB\t2\nC\t"
+        let sorted = "Name\tCount\nA\t2\nB\t2\nZ\t10\nC\t"
+        for step in 0..4u64 {
+            assert p.settle(tree,doc.text())
+            assert p.table_tsv(tree,doc.text()) == if step == 1 { sorted } else { original }
+            let table = p.table_choice() ?? { assert false; return }
+            assert table.labels.len() == 2 && table.labels[1] == "Count"
+            let first = ""
+            for b in p.blocks {
+                for piece in b.laid.shown.pieces {
+                    if piece.part is .Table { cells, .. } { first = b.laid.shown.plain(cells[2].from,cells[2].to) }
+                }
+            }
+            assert first == if step == 1 { "A" } else { "Z" }
+            p.cycle(Column { at: table.at, index: 1 })
+        }
+        assert doc.text().bytes(0,doc.text().len()) == std.bytes.of_str(raw)
+    }
+}
+
+test "TSV includes rows below the loaded slices" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "| Name | Count |\n| --- | ---: |\n"
+        let want = "Name\tCount"
+        for i in 0..250u64 { raw.push("| Row $i | $i |\n"); want.push("\nRow $i\t$i") }
+        let doc = text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        defer p.forget_all()
+        assert p.settle(tree,doc.text())
+        assert p.table_tsv(tree,doc.text()) == want
+    }
+}

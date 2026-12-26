@@ -1,0 +1,102 @@
+/// Sorting permutes cells for layout, never the source text or its offsets.
+namespace page
+
+@derive(Copy)
+pub struct Column { pub at: u64, pub index: u64, pub descending: bool = false }
+
+pub fn Page.cycle(mut p: Page, col: Column) needs { Shaper } {
+    let next: Option<Column> = .Some(col)
+    if p.room.order is .Some(old) && old.at == col.at && old.index == col.index {
+        next = if old.descending { .None } else { .Some(Column { descending: true, ..col }) }
+    }
+    p.room.order = next
+    p.picked = .None
+    p.forget_all()
+}
+
+priv struct Key { row: u64, words: str, number: Option<f64> }
+
+fn ordered_cells(s: Shown, cells: [Cell], count: u64, col: Column) -> Vec<Cell> {
+    if count == 0 || col.index >= count || cells.len()%count != 0 || cells.len() < 3*count { return cells.to_vec() }
+    let keys: Vec<Key> = []
+    let numeric = true
+    for i in 1..cells.len()/count {
+        let c = cells[i*count+col.index]
+        let words = s.plain(c.from,c.to).trim().lower()
+        let number: Option<f64> = try std.num.parse_f64(words.replace(",","").replace("%",""))
+        if !words.is_empty() && number is .None { numeric = false }
+        keys.push(Key { row: i, words, number })
+    }
+    keys.sort_by { a,b =>
+        if a.words.is_empty() != b.words.is_empty() { return if a.words.is_empty() { .Greater } else { .Less } }
+        let order = a.words.cmp(b.words)
+        if numeric && a.number is .Some(x) && b.number is .Some(y) {
+            order = if x < y { .Less } else if y < x { .Greater } else { .Equal }
+        }
+        match order {
+            .Equal => a.row.cmp(b.row)
+            .Less => if col.descending { .Greater } else { .Less }
+            .Greater => if col.descending { .Less } else { .Greater }
+        }
+    }
+    let out = cells[0..count].to_vec()
+    for key in keys { for j in 0..count { out.push(cells[key.row*count+j]) } }
+    out
+}
+
+pub struct TableChoice { pub at: u64, pub labels: Vec<str> }
+
+/// Keyboard commands use the first table in view. Never sort a fraction
+/// of a table when another block holds the remaining rows.
+pub fn Page.table_choice(p: Page) -> Option<TableChoice> {
+    let y = -p.into
+    for i in p.slot(p.first)..p.blocks.len() {
+        if y >= p.height { break }
+        let b: view Block = p.blocks[i]
+        y += b.laid.height
+        if y <= 0.0 || b.around.me.leaf.kind != markdown.TABLE { continue }
+        for piece in b.laid.shown.pieces {
+            if piece.part is .Table { columns, cells, first, last } {
+                let labels: Vec<str> = []
+                if first && last && cells.len() >= columns.to_u64()*3 {
+                    for j in 0..columns.to_u64() {
+                        let cell = cells[j]
+                        let title = b.laid.shown.plain(cell.from,cell.to)
+                        labels.push(if title == "" { "Column ${j+1}" } else { title.clone() })
+                    }
+                }
+                return .Some(TableChoice { at: b.around.me.leaf.from, labels })
+            }
+        }
+    }
+    .None
+}
+
+pub fn Page.table_tsv(mut p: Page, tree: markdown.Tree, now: text.Content) -> str {
+    let choice = p.table_choice() ?? { return "" }
+    let out = ""
+    let i = p.index.holding(choice.at).i
+    while i < p.index.count {
+        let f = p.index.at(i)
+        if f.entry.kind.to_u32() != markdown.TABLE { break }
+        let leaf = p.side(tree,now,f).leaf
+        if leaf.from != choice.at { break }
+        let s = p.read(tree,now,f,leaf)
+        for piece in s.pieces {
+            if piece.part is .Table { columns, cells, first, last } && columns > 0 {
+                let list = if first && last && p.room.order is .Some(col) && col.at == choice.at {
+                    ordered_cells(s,cells,columns.to_u64(),col)
+                } else { cells.clone() }
+                for j in 0..list.len() {
+                    if j%columns.to_u64() != 0 { out.push("\t") }
+                    else if j > 0 || !first { out.push("\n") }
+                    let c = list[j]
+                    out.push(s.plain(c.from,c.to).replace("\t"," ").replace("\r"," ").replace("\n"," "))
+                }
+                if last { return out }
+            }
+        }
+        i += 1
+    }
+    out
+}

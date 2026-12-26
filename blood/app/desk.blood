@@ -207,7 +207,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
             } else if move tree is .Some(t) { t.close() }
             if move read is .Some(r) {
                 if paper_of(papers, p.id) is .Some(i) {
-                    if p.picker.kind == PICTURE || p.picker.kind == TASKS || p.picker.kind == SIBLINGS { p.dismiss_picker() }
+                    if p.picker.kind == SORT_TABLE || p.picker.kind == PICTURE || p.picker.kind == TASKS || p.picker.kind == SIBLINGS { p.dismiss_picker() }
                     p.show(papers[i], move r, kept, same)
                     p.summary = summary
                     p.page.changed = p.changes.span
@@ -462,6 +462,10 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
         out.preview = d.panes[k].editor.split && !d.panes[k].part
         out.reader = !d.panes[k].part && d.panes[k].editor.client == 0
         if d.panes[k].editor.client != 0 { out.editing = true; out.picked = true; out.found = d.panes[k].editor.search; return out }
+        if out.reader && d.panes[k].page.table_choice() is .Some(table) {
+            out.table = true
+            out.sortable = !table.labels.is_empty()
+        }
         out.picked = d.panes[k].page.chosen() is .Some(_) || d.panes[k].find.focus
         out.found = d.panes[k].find.query != ""
     }

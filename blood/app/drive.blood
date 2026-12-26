@@ -121,6 +121,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if g.kind != PICTURE { return rest == "closed" }
             return g.items[g.selected].title == rest
         }
+        "table-board" => return d.office.testing && Mac.test_step(host,"board",rest.replace("|","\t").replace(";","\n"),0.0,0.0) != 0
         "typography" => {
             let t: view page.Theme = d.panes[k].page.theme
             return t.reading_size.to_f64() == n && std.f32.abs(t.zoom - m.to_f32()) < 0.001

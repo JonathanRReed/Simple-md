@@ -1,0 +1,38 @@
+#!/bin/sh
+# Use real header clicks and the private clipboard.
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/settings"
+printf '| Name | Count |\n| --- | ---: |\n| **Z** | 10 |\n| A | 2 |\n| B | 2 |\n' >"$tmp/note.md"
+cp "$tmp/note.md" "$tmp/expected"
+cat >"$tmp/steps" <<STEPS
+open $tmp/note.md
+at Count
+click
+cmd P
+type Copy Table as TSV
+choices Copy Table as TSV
+key 13 0
+table-board Name|Count;A|2;B|2;Z|10
+cmd P
+type Sort Table by Column
+choices Sort Table by Column…
+key 13 0
+choices Name|Count
+key 63233 0
+key 13 0
+menu 86
+table-board Name|Count;Z|10;A|2;B|2
+at Count
+click
+at Name
+click
+menu 86
+table-board Name|Count;A|2;B|2;Z|10
+cmd q
+quit?
+STEPS
+perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps"
+cmp "$tmp/note.md" "$tmp/expected"
+echo "Table order and private clipboard passed"

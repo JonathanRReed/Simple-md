@@ -43,7 +43,7 @@ priv fn portrait(b: Block) -> str {
     out
 }
 
-priv fn new_page(tree: markdown.Tree, now: text.Content) -> Page needs { Shaper } {
+fn new_page(tree: markdown.Tree, now: text.Content) -> Page needs { Shaper } {
     let theme = Theme.make(false, 1.0)
     let read = read_document(tree, now, theme.measures(500.0))
     Page.open(move read, move theme, "/x", 560.0, 700.0, 2.0)
