@@ -4,6 +4,7 @@ namespace session
 pub struct Workers {
     jobs: std.sync.Channel<Write>
     done: std.sync.Channel<Receipt>
+    samples: std.sync.Channel<Sample>
     first: std.sync.Channel<store.Journal>
     records: std.sync.Channel<Entry>
     source: std.sync.Atomic<u64>
@@ -13,15 +14,16 @@ pub struct Workers {
 }
 
 pub fn Workers.new() -> Workers {
-    Workers { jobs: std.sync.Channel.new(1), done: std.sync.Channel.new(1), first: std.sync.Channel.new(1), records: std.sync.Channel.new(0),
+    Workers { samples: std.sync.Channel.new(1), jobs: std.sync.Channel.new(1), done: std.sync.Channel.new(1), first: std.sync.Channel.new(1), records: std.sync.Channel.new(0),
         source: std.sync.Atomic.new(0), errors: std.sync.Channel.new(0),
         written: std.sync.Atomic.new(0), durable: std.sync.Atomic.new(0) }
 }
 
 pub fn Workers.close(move w: Workers) needs { store.Disk } fails { store.Problem } {
-    let Workers { first, records, jobs, done, errors, .. } = move w
+    let Workers { first, records, jobs, done, samples, errors, .. } = move w
     std.sync.Channel.close_drain(move jobs) { move item => item.close() }
     std.sync.Channel.release(move done)
+    std.sync.Channel.release(move samples)
     std.sync.Channel.release(move errors)
     let failed: Option<store.Problem> = .None
     std.sync.Channel.close_drain(move first) { move item => item.close() catch { e => failed = .Some(e) } }

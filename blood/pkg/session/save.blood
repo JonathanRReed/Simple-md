@@ -15,6 +15,7 @@ pub fn Session.due(s: Session, now: u64) -> bool {
 }
 
 linear struct Write {
+    compare: bool = false
     shot: text.Snapshot
     base: Option<store.File>
     path: str
@@ -37,7 +38,7 @@ fn Write.close(move job: Write) {
 /// Move the baseline to the worker so scheduling stays independent of file size.
 pub fn Session.save(mut s: Session, w: Workers, now: u64, path: str) -> bool {
     if w.source.load(.Acquire) != s.doc.source() { return false }
-    if s.started is .Some(_) {
+    if s.started is .Some(_) || s.checking {
         if !path.is_empty() || s.requests.is_empty() || !s.requests[s.requests.len()-1].is_empty() {
             s.requests.push(path.clone())
         }
@@ -48,11 +49,18 @@ pub fn Session.save(mut s: Session, w: Workers, now: u64, path: str) -> bool {
     if path.is_empty() && s.saved() { return false }
     s.doc.end_step()
     let job = Write { shot: s.doc.snapshot(), base: std.mem.replace(mut s.base, .None), path: path.clone() }
+    if !enqueue(mut s, w, move job) { return false }
+    s.started = .Some(now)
+    s.failure = .None
+    true
+}
+
+fn enqueue(mut s: Session, w: Workers, move job: Write) -> bool {
     match w.jobs.try_send(move job) {
-        .Ok(_) => { s.started = .Some(now); s.failure = .None; true }
+        .Ok(_) => true
         .Err(back) => {
-            let job = match move back { .Full { item } => move item, .Closed { item } => move item }
-            let Write { shot, base, .. } = move job
+            let returned = match move back { .Full { item } => move item, .Closed { item } => move item }
+            let Write { shot, base, .. } = move returned
             shot.close()
             s.base = move base
             s.failure = .Some(.Io)
@@ -95,9 +103,12 @@ fn write(move job: Write) -> Receipt needs { store.Disk } {
 
 pub fn Workers.save_files(w: Workers) needs { store.Disk } {
     defer std.sync.Channel.close(w.done)
+    defer std.sync.Channel.close(w.samples)
     loop {
         let .Ok(job) = try w.jobs.recv() else { return }
-        if w.done.send(write(move job)) is .Err(_) { return }
+        if job.compare {
+            if w.samples.send(inspect(move job)) is .Err(_) { return }
+        } else if w.done.send(write(move job)) is .Err(_) { return }
     }
 }
 
@@ -127,12 +138,16 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
         s.incoming = .None
         if s.base is .Some(f) { s.path = f.path.clone() }
     }
+    queued(mut s, w, started)
+    true
+}
+
+fn queued(mut s: Session, w: Workers, started: u64) {
     while !s.requests.is_empty() {
         let path = s.requests[0].clone()
         s.requests.drop_front(1)
         if s.save(w, started, path) { break }
     }
-    true
 }
 
 pub fn reason(p: store.Problem) -> str {
@@ -153,6 +168,7 @@ pub fn reason(p: store.Problem) -> str {
 /// for Retry or Save As. Untitled and guarded first edits remain drafts.
 pub fn Session.flush(mut s: Session, w: Workers, now: u64) fails { store.Problem } {
     if w.source.load(.Acquire) != s.doc.source() { fail .Sequence }
+    if s.checking { fail .Busy }
     let _ = s.poll(w, now, false)
     while s.started is .Some(_) { if !s.receive(w, true) { fail .Io } }
     if s.failure is .Some(e) { fail e.clone() }

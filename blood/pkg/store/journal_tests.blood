@@ -238,3 +238,29 @@ test "recovery replays undo that separates a new CRLF" {
         }
     }
 }
+
+test "a BOM change replays along with undo and redo" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-bom")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let doc = text.Document.open([], text.Options {})?
+        defer doc.close()
+        let base = doc.snapshot()
+        defer base.close()
+        let path = {
+            let j = begin("${std.r#test.TempDir.path(td)}/log", "", base)?
+            defer j.close()?
+            let delta = doc.edit([], [], text.Context { bom: .Some(true) })?
+            j.append([record(doc, delta)?])?
+            let undo = doc.undo() ?? { assert false; return }
+            j.append([record(doc, undo.delta)?])?
+            let redo = doc.redo() ?? { assert false; return }
+            j.append([record(doc, redo.delta)?])?
+            let _ = j.flush()?
+            j.path.clone()
+        }
+        let draft = recover(path)?
+        defer draft.close()?
+        assert !draft.torn && draft.rev == 3 && draft.doc.text().file().bom
+    }
+}

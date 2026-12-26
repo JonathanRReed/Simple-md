@@ -49,7 +49,7 @@ priv fn exercise(mut s: Session, w: Workers, path: str) needs { store.Disk } fai
 }
 
 test "outside changes undo, merge disjoint edits and retain conflicting versions" {
-    provide { std.sys.Host, store.Native, store.Mac } {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
         let td = std.r#test.TempDir.with_prefix("session-outside")?
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
@@ -59,24 +59,31 @@ test "outside changes undo, merge disjoint edits and retain conflicting versions
         defer w.close()?
         let s = open("$root/log", .Some(store.open(path)?), true, w)?
         defer s.close()
-        std.sys.write_text(path, "a\nb\ncat\n")?
-        assert s.outside(store.open(path)?, 10)? is .Some(_)
-        assert s.saved()
-        let _ = s.apply(.Undo, 20)?
-        assert !s.saved() && s.text().bytes(0, 99) == std.bytes.of_str("a\nb\nc\n")
-        let _ = s.apply(.Redo, 30)?
-        assert s.saved()
-        let _ = s.insert("x", .Typing, 40)?
-        std.sys.write_text(path, "a\nb\ndog\n")?
-        let _ = s.outside(store.open(path)?, 50)?
-        assert !s.saved() && !s.due(4000)
-        assert s.text().bytes(0, 99) == std.bytes.of_str("xa\nb\ndog\n")
-        std.sys.write_text(path, "z\nb\ndog\n")?
-        let _ = s.outside(store.open(path)?, 60)?
-        assert s.state(60) == .Conflict && !s.save(w, 70, "")
-        assert s.text().bytes(0, 99) == std.bytes.of_str("xa\nb\ndog\n")
-        assert s.incoming == .Some(store.open(path)?)
-        w.finish()
+        scope {
+            let worker = fork { w.save_files() }
+            defer std.tasks.Task.join_ok(move worker)
+            defer w.finish()
+            std.sys.write_text(path, "a\nb\ncat\n")?
+            assert s.check_disk(w)
+            assert s.outside(w, 10, true)? is .Some(_)
+            assert s.saved()
+            let _ = s.apply(.Undo, 20)?
+            assert !s.saved() && s.text().bytes(0, 99) == std.bytes.of_str("a\nb\nc\n")
+            let _ = s.apply(.Redo, 30)?
+            assert s.saved()
+            let _ = s.insert("x", .Typing, 40)?
+            std.sys.write_text(path, "a\nb\ndog\n")?
+            assert s.check_disk(w)
+            let _ = s.outside(w, 50, true)?
+            assert !s.saved() && !s.due(4000)
+            assert s.text().bytes(0, 99) == std.bytes.of_str("xa\nb\ndog\n")
+            std.sys.write_text(path, "z\nb\ndog\n")?
+            assert s.check_disk(w)
+            let _ = s.outside(w, 60, true)?
+            assert s.state(60) == .Conflict && !s.save(w, 70, "")
+            assert s.text().bytes(0, 99) == std.bytes.of_str("xa\nb\ndog\n")
+            assert s.incoming == .Some(store.open(path)?)
+        }
         w.drain()?
     }
 }
@@ -294,5 +301,43 @@ test "save while saving persists later input and preserves queued Save As" {
         w.drain()?
         s.check_closed(w)?
         assert std.sys.Fs.read_text("$root/a")? == "ab" && std.sys.Fs.read_text("$root/b")? == "ab"
+    }
+}
+
+test "outside BOM alone is undoable and a stale merge cannot replace later typing" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-sample")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path, "a\nb\nc")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log", .Some(store.open(path)?), true, w)?
+        defer s.close()
+        scope {
+            let worker = fork { w.save_files() }
+            defer std.tasks.Task.join_ok(move worker)
+            defer w.finish()
+            std.sys.write_text(path, "﻿a\nb\nc")?
+            assert s.check_disk(w)
+            assert s.outside(w, 1, true)? is .Some(_) && s.saved() && s.text().file().bom
+            let _ = s.apply(.Undo, 2)?
+            assert !s.text().file().bom && !s.saved()
+            let _ = s.apply(.Redo, 3)?
+            assert s.text().file().bom && s.saved()
+            std.sys.write_text(path, "a\nb\ncat")?
+            assert s.check_disk(w)
+            let _ = s.insert("x", .Typing, 4)?
+            assert s.outside(w, 5, true)? is .None && s.checking
+            assert s.text().bytes(0, 100) == std.bytes.of_str("xa\nb\nc")
+            assert s.outside(w, 6, true)? is .Some(_) && !s.saved()
+            assert !s.text().file().bom && s.text().bytes(0, 100) == std.bytes.of_str("xa\nb\ncat")
+        }
+        w.drain()?
+        let d = store.recover(s.log)?
+        defer d.close()?
+        assert !d.torn && d.rev == s.rev() && !d.doc.text().file().bom
+        assert d.doc.text().bytes(0, 100) == s.text().bytes(0, 100)
     }
 }

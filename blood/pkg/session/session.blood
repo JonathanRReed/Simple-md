@@ -21,6 +21,7 @@ pub linear struct Session {
     priv delay: u64 = 100
     priv restarting: bool = false
     priv requests: Vec<str> = []
+    pub checking: bool = false
     pub log: str
     pub place: Place = Place {}
     pub log_error: Option<store.Problem> = .None
@@ -146,10 +147,14 @@ priv fn stop(c: text.Content, at: u64) -> u64 {
 
 /// All commands, input, incoming edits and history pass here before the page sees the new tree.
 pub fn Session.apply(mut s: Session, move action: Action, now: u64) -> Option<Update> fails { text.Refused } {
+    apply_file(mut s, move action, now, .None)?
+}
+
+fn apply_file(mut s: Session, move action: Action, now: u64, bom: Option<bool>) -> Option<Update> fails { text.Refused } {
     let cost = 0u64
     let delta = match move action {
         .Edit { changes, kind, after } => {
-            if changes.len() == 1 {
+            if bom is .None && changes.len() == 1 {
                 let c: view text.Change = changes[0]
                 if c.to <= s.text().len() && c.from < c.to && c.to - c.from == c.text.len() &&
                     std.bytes.eq(s.text().bytes(c.from, c.to), c.text) { return .None }
@@ -161,7 +166,7 @@ pub fn Session.apply(mut s: Session, move action: Action, now: u64) -> Option<Up
                 }
             }
             let before = marks(s.place)
-            let d = s.doc.edit(changes, before, text.Context { kind, at_ms: now })?
+            let d = s.doc.edit(changes, before, text.Context { kind, at_ms: now, bom })?
             if d.is_empty() { return .None }
             s.place.top = d.map(s.place.top, .Before)
             let next = after ?? s.place.selection.map(d, .After)

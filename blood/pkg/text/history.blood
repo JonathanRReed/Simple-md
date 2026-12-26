@@ -83,6 +83,7 @@ pub enum Kind {
 
 @derive(Copy)
 priv struct Step {
+    toggles_bom: bool
     turns: u64
     turn_count: u32
     selections: u64

@@ -61,6 +61,12 @@ pub struct Record {
 pub fn record(doc: text.Document, delta: text.Delta) -> Record fails { Problem } {
     if doc.source() != delta.source || doc.rev() != delta.rev || delta.is_empty() { fail .Sequence }
     let body = std.bytes.Bytes.new()
+    // No valid source offset can have this value.
+    if delta.bom is .Some(bom) {
+        body.push_u64_le(std.u64.MAX)
+        body.push_u64_le(if bom { 1 } else { 0 })
+        body.push_u64_le(0)
+    }
     for i in 0..delta.len() {
         let s = delta.splice(i)
         body.push_u64_le(s.at)
