@@ -142,7 +142,7 @@ fn states(mut d: Drawing,mut a: Source) -> Graph {
             let next = i<rows.len() && rows[i].text=="{"
             if s.ends_with("{") || next {
                 if next { i+=1 }
-                let name = if f.graph.ids.lookup(key) is .Some(j) { f.graph.nodes[j].label.clone() } else { title.clone() }
+                let name = if !decl.contains(" as ") && f.graph.ids.lookup(key) is .Some(j) { f.graph.nodes[j].label.clone() } else { title.clone() }
                 nest(mut f,key,name,.None)
                 a.sites.insert(key.clone(),at)
                 if concurrent.contains(if next { idx+1 } else { idx }) { section_id+=1
@@ -152,7 +152,7 @@ fn states(mut d: Drawing,mut a: Source) -> Graph {
                 f.graph.nodes[j].label = title.clone()
                 if decl.contains("<<") || decl.contains("[[") {
                     f.graph.nodes[j].shape = if decl.contains("choice") { .Diamond } else { .Rect }
-                    f.graph.nodes[j].label = ""
+                    if !decl.contains("choice") { f.graph.nodes[j].label = "" }
                 }
             }
             continue
@@ -167,7 +167,7 @@ fn states(mut d: Drawing,mut a: Source) -> Graph {
             let u = state_id(mut f,mut a,left,false,token_range(at,0,left.len()))
             let start = s.len()-tail.len()
             let v = state_id(mut f,mut a,right,true,token_range(at,start,start+right.len()))
-            let label = clean(after(tail.replace(":::","@"),":"))
+            let label = clean(after(tail.replace(":::","@"),":")).replace("#colon;",":").replace("#semi;",";")
             let label_start = s.find_from(":",start+right.len()) ?? s.len()
             state_link(mut f,mut a,u,v,"-->",label,token_range(at,split,split+3),token_range(at,label_start,s.len()))
             continue
