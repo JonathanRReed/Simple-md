@@ -1,0 +1,15 @@
+namespace mdxprobe
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        for path in std.os.args() {
+            let raw = std.sys.Fs.read(path)?
+            let tree = markdown.parse(raw,markdown.Options.for_path(path))
+            defer tree.close()
+            if tree.fault(raw) is .Some(reason) { std.sys.Stdio.eprintln("$path $reason"); return 1 }
+            let parsed = tree.mdx_ranges(raw)
+            std.sys.write_text("$path.json",std.json.encode(parsed))?
+        }
+        0
+    }
+}

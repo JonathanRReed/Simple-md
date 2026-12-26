@@ -1,0 +1,20 @@
+#!/bin/bash
+set -eu
+: "${MAC_SLOT_HELD:?run in mac-slot from blood}"
+app/alone check app
+mirror="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}/cache/alone/$(printf %s "$PWD/app" | shasum | cut -c1-12)"
+probe="$mirror/pkg/markdown/probe"
+mkdir -p "$probe"
+cp pkg/markdown/mdx_probe.in "$probe/main.blood"
+cat >"$probe/package.blood" <<'END'
+Package {
+    name: "mdx-probe"
+    entry: "mdxprobe.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "markdown", source: .Path { path: ".." } }]
+}
+END
+(cd "$mirror" && "$OLDPWD/bloodw" build mdxprobe.main --release -o mdxprobe)
+files=(build/mdx/"$1"-*.mdx)
+"$mirror/mdxprobe" "${files[@]}"
+bun pkg/markdown/mdx_compare.mjs "${files[@]}"

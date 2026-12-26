@@ -117,7 +117,7 @@ priv fn continue_leaf(mut p: Parser, d: [u8]) -> bool {
     let leaf = p.s.leaf
     let blank = is_blank_line(p)
     if leaf.kind == IN_FENCE {
-        if p.indent <= 3 && !blank && d[p.ink] == leaf.mark && closes_fence(mut p, d, leaf) { return true }
+        if (p.o.mdx || p.indent <= 3) && !blank && d[p.ink] == leaf.mark && closes_fence(mut p, d, leaf) { return true }
         let left = leaf.rule
         while left > 0 && p.at < p.end && is_blank_byte(d[p.at]) {
             skip_columns(mut p, d, 1)

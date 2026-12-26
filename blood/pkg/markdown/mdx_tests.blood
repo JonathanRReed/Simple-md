@@ -25,3 +25,38 @@ test "MDX incremental edits equal a fresh parse" {
     provide { std.sys.Host } { if wrong!="" { std.sys.Stdio.eprintln(wrong) } }
     assert wrong=="" && made>400
 }
+
+test "MDX spans include children, attributes and exact byte positions" {
+    let s = "import X from 'm'\nexport const x=1\n\n<Note>\n<A b={1}>hi</A>\n</Note>\n\n{/* text */}"
+    let t = parse(s,Options.for_path("page.mdx"))
+    defer t.close()
+    let r = t.mdx_ranges(s)
+    assert r.problem=="" && r.ranges.len()==4
+    assert r.ranges[0].kind=="esm" && r.ranges[0].end==34
+    assert r.ranges[1].kind=="jsx-flow" && r.ranges[1].end>r.ranges[2].end
+    assert r.ranges[2].kind=="jsx-text" && r.ranges[2].syntax.len()==4
+    assert r.ranges[2].syntax[1].kind=="attribute" && r.ranges[2].syntax[2].kind=="expression"
+    assert r.ranges[3].kind=="mdx-comment"
+}
+
+test "MDX rejects unclosed and excessively nested components without discarding source" {
+    let s = ""
+    for _ in 0..129 { s.push("<X>") }
+    let t = parse(s,Options.for_path("doc.mdx"))
+    defer t.close()
+    assert t.mdx_ranges(s).problem=="Nested MDX shown as source"
+    for v in ["<Note>","x {value","<X value={a}","</Other>"] {
+        let tree = parse(v,Options.for_path("doc.mdx"))
+        assert tree.fault(v) is .None && tree.mdx_ranges(v).problem!=""
+        tree.close()
+    }
+}
+
+test "MDX fences can be indented without swallowing the next element" {
+    let s = "    ```js\n    <Hidden />\n    ```\n\n<Card\n  title=\"One\"\n>\nBody\n</Card>"
+    let tree = parse(s,Options.for_path("p.mdx"))
+    defer tree.close()
+    assert tree.fault(s) is .None
+    let r = tree.mdx_ranges(s)
+    assert r.problem=="" && r.ranges.len()==1 && r.ranges[0].name=="Card"
+}

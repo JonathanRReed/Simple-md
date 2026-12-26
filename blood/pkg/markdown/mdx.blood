@@ -15,7 +15,7 @@ priv fn esm_at(d: [u8],i: u64) -> bool {
     i+6<d.len() && is_blank_byte(d[i+6]) && (d[i..i+6]==std.bytes.of_str("import") || d[i..i+6]==std.bytes.of_str("export"))
 }
 
-priv fn js_end(d: [u8],start: u64,esm: bool) -> u64 {
+fn js_end(d: [u8],start: u64,esm: bool) -> u64 {
     let i = start
     let depth: u64 = 0
     let quote: u8 = 0
@@ -43,7 +43,7 @@ priv fn js_end(d: [u8],start: u64,esm: bool) -> u64 {
     if esm && depth==0 && quote==0 { i } else { 0 }
 }
 
-priv fn tag_end(d: [u8],at: u64) -> u64 {
+fn tag_end(d: [u8],at: u64) -> u64 {
     let i = at+1
     let quote: u8 = 0
     while i<d.len() {
@@ -61,7 +61,7 @@ priv fn tag_end(d: [u8],at: u64) -> u64 {
     0
 }
 
-priv fn mdx_token(d: [u8],i: u64) -> (u32,u64) {
+fn mdx_token(d: [u8],i: u64) -> (u32,u64) {
     if d[i]=='{' {
         let end = js_end(d,i,false)
         let a = skip_blanks(d,i+1)
