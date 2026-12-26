@@ -57,6 +57,9 @@ pub fn survey(tree: markdown.Tree, now: text.Content, from: u64, to: u64, m: Mea
     let boxes: Vec<Box> = []
     // The end of a block that ends right at `from` isn't one of ours.
     let leaf: Option<u64> = .None
+    let paragraph = false
+    let sliced = false
+    let line_start = false
     let value: u32 = 0
     let noted: u64 = 0
     // What is open already: its first block came before, or is the first one here.
@@ -70,6 +73,18 @@ pub fn survey(tree: markdown.Tree, now: text.Content, from: u64, to: u64, m: Mea
     tree.tokens(from, to) { t =>
         let kind = t.kind
         if kind < 128 {
+            // A flow tag following another tag can share its paragraph.
+            // Give it a slice so a panel never hides the next panel.
+            if tree.options.mdx && paragraph {
+                if line_start && kind==markdown.MDX_TAG && leaf is .Some(at) && t.from>at {
+                    let first = out.starts.len()
+                    add_leaf(mut out,now,markdown.PARA,value,at,t.from,m,if noted>0 { NOTED } else { 0 })
+                    if sliced { out.starts[first].flags &= COUNTS ^ 255 }
+                    sliced = true
+                    leaf = .Some(t.from)
+                }
+                if kind!=markdown.SPACE && kind!=markdown.PREFIX { line_start = kind==markdown.HARD_BREAK }
+            }
             if kind == markdown.FOOT_REF { out.refs.push(NoteRef { at: t.from, key: markdown.note_key_of(now.bytes(t.from, t.to), tree.options) }) } else if kind == markdown.FOOT_MARK && !out.notes.is_empty() {
                 out.notes[out.notes.len() - 1].key = markdown.note_key_of(now.bytes(t.from, t.to), tree.options)
             } else if kind == markdown.RULE {
@@ -79,11 +94,17 @@ pub fn survey(tree: markdown.Tree, now: text.Content, from: u64, to: u64, m: Mea
             return
         }
         if is_leaf(kind) {
+            paragraph = kind==markdown.PARA
+            line_start = false
+            sliced = false
             leaf = .Some(t.from)
             value = t.value
             for b in mut boxes { b.filled = true }
         } else if kind & 1 == 1 && is_leaf(kind - 1) {
+            let first = out.starts.len()
             if leaf is .Some(at) { add_leaf(mut out, now, kind - 1, value, at, t.from, m, if noted > 0 { NOTED } else { 0 }) }
+            if sliced && first<out.starts.len() { out.starts[first].flags &= COUNTS ^ 255 }
+            paragraph = false
             leaf = .None
         } else if is_container(kind) {
             boxes.push(Box { from: t.from, filled: false })

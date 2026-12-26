@@ -88,3 +88,39 @@ test "MDX presentation uses quoted attributes and never treats expressions as pa
     let image = c.captions.get_view(c.frames[2].start) ?? { assert false; return }
     assert image.image=="fig.png" && image.alt=="Hill"
 }
+
+test "MDX panels switch across a code block by click, arrow and search" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source = "<Tabs>\n<Tab title='One'>\n\n```js\nfirst\n```\n</Tab>\n<TabItem label='Two'>\n\nsecond\n\n</TabItem>\n</Tabs>"
+        let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source,markdown.Options.for_path("a.mdx"))
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        let now = doc.text()
+        p.go(tree,now,0,0.0)
+        let buttons: Vec<u64> = []
+        for block in p.blocks {
+            for h in block.laid.hits { if h.what is .Fold { at } { buttons.push(at) } }
+        }
+        assert buttons.len()==2
+        let first = p.index.holding(buttons[0])
+        let second = p.index.holding(buttons[1])
+        assert !p.gone(first) && p.gone(second)
+        p.fold(tree,now,buttons[1])
+        assert p.gone(first) && !p.gone(second)
+        assert p.next_panel(false)
+        assert !p.gone(first) && p.gone(second)
+        let search = Search.new("second",true)
+        p.search()
+        p.search_on(tree,now,mut search,1024)
+        assert p.matches.len()==1
+        p.show_match(tree,now,0)
+        assert p.gone(first) && !p.gone(second)
+        p.expand_components()
+        assert !p.gone(first) && !p.gone(second)
+        p.forget_all()
+    }
+}

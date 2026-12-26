@@ -1,16 +1,22 @@
 namespace page
 
 @derive(Copy)
-struct Component { start: u64, end: u64, parent: u64, accent: u32, fold: bool, steps: u64 = 0 }
+struct Component { start: u64, end: u64, parent: u64, accent: u32, fold: bool, steps: u64 = 0, group: u64 = 0, panel: u64 = 0 }
 
 struct Caption {
     values: Vec<text.Span> = []
     image: str = ""
     alt: str = ""
     number: u64 = 0
+    tab: str = ""
 }
 
+struct Panel { at: u64, label: str }
+struct TabRow { panels: Vec<Panel> = [], selected: u64 = 0 }
+
 struct Components {
+    rows: Vec<TabRow> = []
+    focus: u64 = 0
     captions: Map<u64,Caption> = Map.new()
     frames: Vec<Component> = []
     problem: str = ""
@@ -52,6 +58,9 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
         if key=="title" || key=="type" || key=="label" || key=="href" || key=="icon" || key=="caption" {
             c.values.push(span)
         }
+        if key=="title" || key=="label" || (key=="value" && c.tab=="") {
+            c.tab = std.text.from_utf8_lossy(d[span.from..span.to])
+        }
         if key=="type" && r.name=="Callout" {
             color = match std.text.from_utf8_lossy(d[span.from..span.to]).lower() {
                 "tip" | "success" => 2
@@ -91,10 +100,25 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.frames[parent-1].steps+=1
             label.number = out.frames[parent-1].steps
         }
+        let group: u64 = 0
+        let panel: u64 = 0
+        if spans.problem=="" && r.kind=="jsx-flow" {
+            if r.name=="Tabs" || r.name=="CodeGroup" {
+                out.rows.push(TabRow {})
+                group = out.rows.len()
+            } else if parent>0 && (r.name=="Tab" || r.name=="TabItem" || r.name=="TabPanel") {
+                group = out.frames[parent-1].group
+                if group>0 && out.frames[parent-1].panel==0 {
+                    panel = out.rows[group-1].panels.len()+1
+                    let title = if label.tab=="" { "Tab $panel" } else { label.tab.clone() }
+                    out.rows[group-1].panels.push(Panel { at:r.start,label:title })
+                } else { group = 0 }
+            }
+        }
         if !label.values.is_empty() || label.image!="" || label.number>0 {
             out.captions.insert(r.start,move label)
         }
-        if r.kind!="jsx-flow" || r.name=="Tab" || r.name=="TabItem" || r.name=="Step" { continue }
+        if r.kind!="jsx-flow" || r.name=="Step" { continue }
         // Stop before the closing marker. A paragraph can start with
         // that marker and continue with the next sibling.
         let end = r.end
@@ -112,7 +136,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
                 if node.kind==markdown.PARA && node.from==r.start { fold = separate }
             }
         }
-        out.frames.push(Component { start:r.start,end,parent,accent:color,fold })
+        out.frames.push(Component { start:r.start,end,parent,accent:color,fold,group,panel })
         parent = out.frames.len()
     }
     out
@@ -139,6 +163,7 @@ fn Components.hidden_by(c: Components,at: u64,flipped: Vec<u64>) -> Option<u64> 
     let i = c.last_start(at)
     while i>0 {
         let f = c.frames[i-1]
+        if f.panel>0 && at<f.end && c.rows[f.group-1].selected+1!=f.panel { return .Some(f.start) }
         if f.fold && at>f.start && at<f.end && !flipped.contains(f.start) { return .Some(f.start) }
         i = f.parent
     }
@@ -150,7 +175,7 @@ fn Components.enclosing(c: Components,at: u64) -> Vec<Frame> {
     let lo = c.last_start(at)
     while lo>0 {
         let f = c.frames[lo-1]
-        if f.end>at {
+        if f.end>at && f.panel==0 {
             out.push(Frame { kind:markdown.MDX_TAG,from:f.start,value:f.accent })
         }
         lo = f.parent
@@ -204,4 +229,25 @@ pub fn Page.restore_components(mut p: Page,tree: markdown.Tree,now: text.Content
 pub fn Page.expand_components(mut p: Page) needs { Shaper } {
     p.facts.components.expand = true
     p.forget_all()
+}
+
+fn Components.choose(mut c: Components,at: u64) -> bool {
+    let i = c.last_start(at)
+    if i==0 || c.expand { return false }
+    let f = c.frames[i-1]
+    if f.start!=at || f.panel==0 { return false }
+    c.focus = f.group
+    c.rows[f.group-1].selected = f.panel-1
+    true
+}
+
+pub fn Page.next_panel(mut p: Page,right: bool) -> bool needs { Shaper } {
+    let focus = p.facts.components.focus
+    if focus==0 || p.facts.components.expand { return false }
+    let i = focus-1
+    let n = p.facts.components.rows[i].panels.len()
+    let at = p.facts.components.rows[i].selected
+    p.facts.components.rows[i].selected = (at+if right { 1 } else { n-1 })%n
+    p.forget_all()
+    true
 }
