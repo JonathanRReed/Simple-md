@@ -260,7 +260,7 @@ test "MDX controls show meaning and expose attributes without running expression
                 assert b.laid.targets[0].detail.contains("data={1}")
             }
             if s.cards {
-                cards = s.pieces.len()==2 && value.contains("A") && value.contains("B") && value.contains("Two")
+                cards = s.pieces.len()==3 && s.pieces[0].card==s.pieces[1].card && s.pieces[1].card!=s.pieces[2].card && value.contains("A") && value.contains("B") && value.contains("Two")
                 assert b.laid.targets[0].url=="/x"
             }
             if value=="Use safe." { badge = s.look_at(4).bits & KBD!=0 }
@@ -319,4 +319,39 @@ test "MDX outline and prose use the text inside pills and omit attribute code" {
     let headings = tree.headings_in(std.bytes.of_str(source))
     assert headings.len()==1 && headings[0].title=="Press E now"
     assert summary.words==5 && summary.title_of("")=="Press E now"
+}
+
+test "MDX cards keep leaves, diagram source, list positions and table cells in their columns" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source = "<Columns cols={2}>\n<Card title='Install'>\n\n```sh\nbrew install\n```\n\n- first\n- second\n\n```mermaid\ngraph TD\nA-->B\n```\n</Card>\n<Card title='Sizes'>\n\n| Name | MB |\n| --- | ---: |\n| ours | 4 |\n\n</Card>\n</Columns>"
+        let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source,markdown.Options.for_path("a.mdx"))
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        defer p.forget_all()
+        p.room.width=700.0
+        p.height=1800.0
+        while !p.settle(tree,doc.text()) {}
+        let seen=false
+        for b in p.blocks {
+            let l: view Laid = b.laid
+            if !l.shown.cards { continue }
+            let pieces: view Vec<Piece> = l.shown.pieces
+            assert pieces.len()==7
+            assert pieces[1].part is .Code { .. } && pieces[2].indent==1 && pieces[3].mark=="•"
+            assert l.pics.len()==1 && l.pics[0].path=="L:graph TD\nA-->B"
+            assert l.pics[0].x+l.pics[0].w<350.0
+            assert pieces[6].part is .Table { .. }
+            for row in l.rows {
+                if row.from>=pieces[5].from { assert row.x>350.0 }
+                else { assert row.x<350.0 }
+                assert row.top+row.height<=l.height
+            }
+            seen=true
+        }
+        assert seen
+    }
 }

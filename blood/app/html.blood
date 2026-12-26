@@ -81,7 +81,13 @@ fn make_html(tree: markdown.Tree, now: text.Content, folder: str) -> Vec<u8> nee
         defer l.drop()
         if l.shown.cards { out.push("<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14em),1fr));gap:1em\">") }
         if l.shown.alert>0 { out.push("<aside style=\"border-left:3px solid #986128;padding-left:1em\">") }
+        let card: u64 = 0
         for piece in l.shown.pieces {
+            if piece.card!=card {
+                if card>0 { out.push("</div>") }
+                out.push("<div style=\"border:1px solid #dedee2;border-radius:8px;padding:1em;min-width:0;overflow:auto\">")
+                card=piece.card
+            }
             match piece.part {
                 .Heading { level } => {
                     let anchor = escaped(markdown.anchor_of(l.shown.plain(piece.from,piece.to)))
@@ -98,7 +104,8 @@ fn make_html(tree: markdown.Tree, now: text.Content, folder: str) -> Vec<u8> nee
                 .Table { columns, cells, first, last } => table_html(mut out,l,cells,columns,first,last)
                 .Rule => out.push("<hr>")
                 _ => {
-                    out.push(if l.shown.cards { "<p style=\"border:1px solid #dedee2;border-radius:8px;padding:1em;margin:0\">" } else { "<p>" })
+                    out.push("<p>")
+                    if piece.mark!="" { out.push("${escaped(piece.mark)} ") }
                     if piece.from == 0 { out.push(l.list_mark) }
                     inline_html(mut out,l,piece.from,piece.to)
                     out.push("</p>")
@@ -106,6 +113,7 @@ fn make_html(tree: markdown.Tree, now: text.Content, folder: str) -> Vec<u8> nee
             }
             if out.len() > 134217728 { return [] }
         }
+        if card>0 { out.push("</div>") }
         if l.shown.cards { out.push("</div>") }
         if l.shown.alert>0 { out.push("</aside>") }
         for tag in l.shown.tags { out.push("<details><summary>…</summary><code>${escaped(tag)}</code></details>") }

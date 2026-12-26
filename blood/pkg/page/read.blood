@@ -510,46 +510,22 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
         }
     }
     let done = false
-    let cards: Vec<u32> = []
-    let j = facts.components.last_start(from)
-    let card_end: u64 = 0
-    let grid = j>0 && facts.components.frames[j-1].start==from && facts.components.frames[j-1].card
     tree.tokens(from, to) { t =>
         if done || t.from >= to && t.kind < 128 { return }
-        // Card boundaries already separate the pieces. A line or a
-        // paragraph break between siblings adds no line inside either one.
-        if grid && card_end>0 && t.from>=card_end && (t.kind==markdown.PARA_END || t.kind==markdown.HARD_BREAK || t.kind==markdown.SOFT_BREAK) { return }
         if t.kind == markdown.PARA_END || t.kind == markdown.HEADING_END {
-            if grid && t.from>from && t.from<to { break_line(mut r,t.from,0) }
-            else if t.from > from { done = true }
+            if t.from > from { done = true }
             return
         }
         if t.kind == markdown.PARA || t.kind == markdown.HEADING { return }
         if tree.options.mdx && t.kind==markdown.HARD_BREAK && (ends_open(r) || t.to==to) { return }
         let a = std.num.max(t.from, from)
         let b = std.num.min(t.to, to)
-        if grid && t.kind==markdown.MDX_TAG {
-            let at = facts.components.last_start(a)
-            if at>0 && facts.components.frames[at-1].start==a && facts.components.frames[at-1].card {
-                card_end = facts.components.frames[at-1].after
-                cards.push(r.out.here())
-            }
-        }
         inline_token(mut r, markdown.Token { from: a, to: b, ..t }, src[a - from..b - from], facts)
     }
     finish(mut r)
     let level = leaf.value & 7
     let to_here = r.out.here()
     if tree.options.mdx && to_here==0 && r.out.group==0 && r.out.details.is_empty() { return Shown.new() }
-    if !cards.is_empty() && leaf.kind==markdown.PARA {
-        r.out.cards = true
-        for i in 0..cards.len() {
-            let end = if i+1<cards.len() { cards[i+1] } else { to_here }
-            r.out.pieces.push(Piece { part:.Text,from:cards[i],to:end })
-        }
-        let Reader { out, .. } = r
-        return out
-    }
     let formula = is_formula(r.out, 0, to_here)
     r.out.pieces.push(Piece { part: if leaf.kind == markdown.HEADING { Part.Heading { level } } else { Part.Text }, from: 0, to: to_here, align: if formula { CENTER } else { facts.regions.align_at(from) } })
     if tree.options.mdx && facts.components.summary(from) {

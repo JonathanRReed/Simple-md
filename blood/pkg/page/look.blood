@@ -81,6 +81,8 @@ pub enum Part {
 
 /// A stretch of the text that is laid out in one way.
 pub struct Piece {
+    pub card: u64 = 0
+    key: u64 = 0
     pub part: Part
     pub from: u32
     pub to: u32

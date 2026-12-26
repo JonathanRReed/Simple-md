@@ -3,10 +3,16 @@ namespace page
 
 /// Lays out all pieces and says where they end.
 priv fn lay_pieces(mut out: Laid, x: f32, y: f32, width: f32, style: Style, me: Side, room: Room, t: Theme, mut tables: Tables, mut maths: Maths) -> f32 needs { Shaper } {
-    if out.shown.cards { return lay_cards(mut out,x,y,width,style,room,t,mut maths) }
+    if out.shown.cards { return lay_cards(mut out,x,y,width,style,me,room,t,mut tables,mut maths) }
+    let pieces = std.mem.take(mut out.shown.pieces)
+    let end = lay_range(mut out,mut pieces,x,y,width,style,me,room,t,mut tables,mut maths)
+    out.shown.pieces = pieces
+    end
+}
+
+priv fn lay_range(mut out: Laid,mut pieces: [Piece],x: f32,y: f32,width: f32,style: Style,me: Side,room: Room,t: Theme,mut tables: Tables,mut maths: Maths) -> f32 needs { Shaper } {
     let at = y
     let waiting: f32 = 0.0
-    let pieces = std.mem.take(mut out.shown.pieces)
     for i in 0..pieces.len() {
         if room.order is .Some(col) && col.at == me.leaf.from && me.leaf.kind == markdown.TABLE {
             if pieces[i].part is .Table { columns, cells, first, last } && first && last {
@@ -15,6 +21,7 @@ priv fn lay_pieces(mut out: Laid, x: f32, y: f32, width: f32, style: Style, me: 
             }
         }
         let p: view Piece = pieces[i]
+        let key = if p.card>0 { p.key } else { me.leaf.from }
         let em = style.size
         let above: f32 = if i == 0 { 0.0 } else { match p.part {
             .Heading { level } => std.num.max(waiting, em * t.heading(level).size * 1.8)
@@ -55,13 +62,13 @@ priv fn lay_pieces(mut out: Laid, x: f32, y: f32, width: f32, style: Style, me: 
                 out.hits.push(Hit { x: left, y: at, w: room_here, h: bottom - at, what: .Fold { at: fold }, area: 0 })
                 if i + 1 == pieces.len() && !open { waiting = em * 0.9 }
             }
-            .Code { language, first, last } => bottom = lay_code(mut out, p, language, first, last, left, at, room_here, me.leaf.from, room, t, mut maths)
-            .Diagram { .. } => bottom = lay_chart(mut out, p, left, at, room_here, me.leaf.from, room, t, mut maths)
+            .Code { language, first, last } => bottom = lay_code(mut out, p, language, first, last, left, at, room_here, key, room, t, mut maths)
+            .Diagram { .. } => bottom = lay_chart(mut out, p, left, at, room_here, key, room, t, mut maths)
             .Table { columns, cells, first, last } => {
                 let sort = first && (last || out.shown.join_table) && !room.printing && me.leaf.kind == markdown.TABLE && cells.len() >= 3*columns.to_u64() && columns <= MOST_COLUMNS
-                bottom = lay_table(mut out, columns, cells, first, sort, left, at, room_here, style, me.leaf.from, room, t, mut tables, mut maths)
+                bottom = lay_table(mut out, columns, cells, first, sort, left, at, room_here, style, key, room, t, mut tables, mut maths)
             }
-            .Front { cells, open, first, last } => bottom = lay_front(mut out, p, cells, open, first, last, left, at, room_here, me.leaf.from, room, t, mut maths)
+            .Front { cells, open, first, last } => bottom = lay_front(mut out, p, cells, open, first, last, left, at, room_here, key, room, t, mut maths)
         }
         if p.mark.len() > 0 && p.part is .Text {
             let base = at + strut(style, face_of(style, 0)).0
@@ -73,7 +80,6 @@ priv fn lay_pieces(mut out: Laid, x: f32, y: f32, width: f32, style: Style, me: 
         }
         at = bottom
     }
-    out.shown.pieces = pieces
     at
 }
 
@@ -444,9 +450,15 @@ priv fn hold_wide(mut out: Laid, marks: u64, labels: u64, x: f32, y: f32, width:
     for i in labels..out.labels.len() { out.labels[i].area = area }
 }
 
-priv fn lay_cards(mut out: Laid,x: f32,y: f32,width: f32,s: Style,room: Room,t: Theme,mut maths: Maths) -> f32 needs { Shaper } {
+priv fn lay_cards(mut out: Laid,x: f32,y: f32,width: f32,s: Style,me: Side,room: Room,t: Theme,mut tables: Tables,mut maths: Maths) -> f32 needs { Shaper } {
     let gap = s.size*0.65
-    let count = out.shown.pieces.len()
+    let pieces = std.mem.take(mut out.shown.pieces)
+    let starts: Vec<u64> = []
+    for i in 0..pieces.len() {
+        if i==0 || pieces[i].card!=pieces[i-1].card { starts.push(i) }
+    }
+    let count = starts.len()
+    starts.push(pieces.len())
     let columns = std.num.min(count,if width>=s.size*42.0 { 3u64 } else if width>=s.size*25.0 { 2u64 } else { 1u64 })
     let w = (width+gap)/columns.to_f32()-gap
     let top = y
@@ -456,19 +468,18 @@ priv fn lay_cards(mut out: Laid,x: f32,y: f32,width: f32,s: Style,room: Room,t: 
         let bottom = top
         for i in first..last {
             let left = x+(i-first).to_f32()*(w+gap)
-            let a = out.shown.pieces[i].from
-            let b = out.shown.pieces[i].to
+            let a = pieces[starts[i]].from
             let inset = gap
             for j in 0..out.shown.details.len() {
                 if out.shown.details[j].at==a { more(mut out,j,left+w,top+gap,s,t); inset+=s.size*1.5 }
             }
-            bottom = std.num.max(bottom,lay_text(mut out,a,b,left+gap,top+gap,std.num.max(1.0,w-gap-inset),s,0,0,0,room,t,mut maths)+gap)
+            bottom = std.num.max(bottom,lay_range(mut out,mut pieces[starts[i]..starts[i+1]],left+gap,top+gap,std.num.max(1.0,w-gap-inset),s,me,room,t,mut tables,mut maths)+gap)
         }
         for i in first..last {
             let box = plain_mark(x+(i-first).to_f32()*(w+gap),top,w,bottom-top,0)
             box.line = 1.0
             for l in out.shown.links {
-                if l.at==out.shown.pieces[i].from && l.url!="" {
+                if l.at==pieces[starts[i]].from && l.url!="" {
                     out.targets.push(Target { rect:Rect { x:box.x,y:box.y,w:box.w,h:box.h },url:l.url.clone() })
                 }
             }
@@ -479,5 +490,6 @@ priv fn lay_cards(mut out: Laid,x: f32,y: f32,width: f32,s: Style,room: Room,t: 
         top = bottom+gap
         first = last
     }
+    out.shown.pieces=pieces
     top-gap
 }

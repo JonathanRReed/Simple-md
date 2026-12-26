@@ -123,7 +123,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         adds = false
     }
     let (left, right) = inset(me.frames, t.size)
-    right = std.num.min(right,std.num.max(room.width-em*6.0,0.0)*0.4)
+    if !facts.components.frames.is_empty() { right = std.num.min(right,std.num.max(room.width-em*6.0,0.0)*0.4) }
     let most_left = std.num.max(room.width - right - em * 6.0, 0.0)
     let x = std.num.min(left, most_left)
     let width = std.num.max(room.width - x - right, em * 2.0)

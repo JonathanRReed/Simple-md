@@ -36,6 +36,7 @@ struct Panel { at: u64, label: str }
 struct TabRow { code: bool = false, panels: Vec<Panel> = [], selected: u64 = 0 }
 
 struct Components {
+    grids: Map<u64,Vec<CardPart>> = Map.new()
     headings: Map<u64,u64> = Map.new()
     cuts: Vec<u64> = []
     rows: Vec<TabRow> = []
@@ -158,7 +159,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             let title = if label.tab=="" { "Tab $panel" } else { label.tab.clone() }
             out.rows[group-1].panels.push(Panel { at:r.start,label:title })
         }
-        let grid = r.name=="CardGrid" || r.name=="CardGroup" || r.name=="Cards"
+        let grid = r.name=="CardGrid" || r.name=="CardGroup" || r.name=="Cards" || r.name=="Columns"
         let card = (r.name=="Card" || r.name=="LinkCard") && (end<r.end || source[r.end-2]=='/')
         let pill = r.name=="Badge" || r.name=="Kbd" || r.name=="kbd" || r.name=="Key"
         let framed = r.name=="Step" || !pill && panel==0 && !card && !grid && r.name!="Step" && (color>0 || fold || r.name=="Frame" || r.name=="Image")
