@@ -65,7 +65,7 @@ fn graph_layout<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,a: Source,s
 fn entity(mut g: Graph,s: str) -> u64 {
     let name = before(before(before(s,"["),"{"),":::")
     let key = unquote(before(name,"~"))
-    let alias = before(after(s,"["),"]")
+    let alias = before(after(before(s,"{"),"["),"]")
     let text = if alias.is_empty() { if name.contains("~") { "$key<${before(after(name,"~"),"~")}>" } else { name.clone() } } else { alias.clone() }
     let i = vertex(mut g,key,text)
     if !alias.is_empty() { g.nodes[i].label = clean(alias) }

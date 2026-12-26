@@ -131,3 +131,10 @@ test "diagram.keep branch headings and named categories" {
     drawn_words("---\ntitle: Campaigns\n---\nquadrantChart\nA: [0.3,0.6]","Campaigns")
     drawn_words("xychart-beta\nx-axis [alloc, churn, tree, generational, concurrent]\nbar [2,1,2,1,2]","alloc churn tree generational concurrent")
 }
+
+test "diagram.member brackets and escaped tags stay in their own labels" {
+    let d = example("classDiagram\nclass Bucket {list[Entry] slots}\nBucket --> Index")
+    assert(d.error.is_empty() && d.scene.nodes[0].lines[0]=="Bucket")
+    assert(d.scene.nodes[0].lines[1]=="list[Entry] slots")
+    drawn_words("timeline\n2003 : a &lt;b&gt; b : <b>bold</b>","a <b> b bold")
+}

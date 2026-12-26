@@ -34,7 +34,7 @@ fn timeline<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
             count+=1
             if count>1500 { problem(mut d,r.at.line,"event limit exceeded")
                 return }
-            let text = clean(e).replace("<b>","").replace("</b>","").replace("<i>","").replace("</i>","").replace("<u>","").replace("</u>","").replace("<s>","").replace("</s>","")
+            let text = clean(e.replace("<b>","").replace("</b>","").replace("<i>","").replace("</i>","").replace("<u>","").replace("</u>","").replace("<s>","").replace("</s>",""))
             let w = seq_width(text,m,size)+28.0
             periods[i].width = std.num.max(periods[i].width,w)
             periods[i].events.push(Item { role:"event",text:move text,at:r.at,id:name.clone() })
