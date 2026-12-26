@@ -81,3 +81,20 @@ test "MDX dollar components and multiline attribute tokens" {
     tree.tokens(0,tree.len) { t => if t.kind==MDX_TAG { tags+=1 } }
     assert tags==3
 }
+
+test "MDX ranges cross blank lines inside JSX comments and attributes" {
+    let s = "{/*\nfirst\n\nsecond\n*/}\n\n<Image\n src={{ light: 'a' }}\n\n width={42} />"
+    let tree = parse(s,Options.for_path("page.mdx"))
+    defer tree.close()
+    let spans = tree.mdx_ranges(s)
+    assert spans.problem=="" && spans.ranges.len()==2
+    assert spans.ranges[0].kind=="mdx-comment" && spans.ranges[1].name=="Image"
+}
+
+test "MDX final boolean attribute span reaches the closing slash" {
+    let s = "<Link enabled />"
+    let tree = parse(s,Options.for_path("a.mdx"))
+    defer tree.close()
+    let spans = tree.mdx_ranges(s)
+    assert spans.ranges[0].syntax[1].end==14
+}
