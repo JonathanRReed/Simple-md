@@ -14,11 +14,11 @@ fn mindmap(mut d: Drawing,mut a: Source) -> Graph {
             pending.push(row.text)
             if pending.len()>4096 { problem(mut d,row.at.line,"topic label too long")
                 break }
-            if !row.text.contains("`"") { continue }
+            if !row.text.contains("`\"") { continue }
             r.text = std.mem.take(mut pending)
             r.indent = indent
             r.at = Range { start:initial.start,end:row.at.end,line:initial.line }
-        } else if r.text.contains(""`") && !r.text.contains("`"") {
+        } else if r.text.contains("\"`") && !r.text.contains("`\"") {
             pending = r.text.clone()
             initial = r.at
             indent = r.indent
