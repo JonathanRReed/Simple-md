@@ -17,8 +17,8 @@ A matching frame needs no new buffer, draw or presentation.
 Each window layer owns up to three IOSurfaces. A buffer can wrap at
 any row. Two layers display the parts of the same buffer above and below
 that row. The alternate measurement moves rows in memory. Offscreen
-exports always keep the rows contiguous. A hidden tab gives up its buffers.
-The next tab can borrow a recent image for one second. A new scale or a reused
+exports always keep the rows contiguous. A hidden window gives up its buffers.
+The next window can borrow a recent image for one second. A new scale or a reused
 atlas invalidates the old commands. Releasing an image frees its slot
 and compacts the image bytes. The glyph shelves, overflow area and symbol
 cache have fixed limits. Blood paints fewer than 1.5 million changed
@@ -30,6 +30,46 @@ IOReport. Its GPU Energy channel counts the whole Mac. The parent
 also samples WindowServer CPU time with ps because proc_pid_rusage on
 WindowServer returned EPERM. Neither reading identifies this app's share.
 The process energy counter and Metal command buffer times stay separate.
+
+## Tabs in one window
+
+Each window polls one host. Its selected pane owns the frame and
+accessibility tree. Switching moves those buffers to the next pane.
+The old pane keeps its document, edits, selection and scroll position.
+Hidden readers outside the last ten selections release their shaped lines.
+An inactive editor keeps its UTF-16 mirror for incoming edits. One AppKit
+text view serves the window. It finishes composition before detaching
+the old callback.
+
+### What the proofs exercise
+
+Run `tools/proofs "$APP" tabs.py picker window zen` in the Mac queue.
+The driver sends events to its own inactive windows and checks the selected
+tab, represented URL and edited flag. It never changes system preferences.
+
+| Behavior | Proof in app/proof |
+| --- | --- |
+| Command-T and the plus button | tabs.py opens an empty tab both ways and checks the count. |
+| Command-W | tabs.py checks that the window keeps its other documents. picker checks pinned tabs. |
+| Shift-Command-T | tabs.py reopens third.md and checks its path. |
+| Control-Tab and Shift-Control-Tab | tabs.py sends both key events through the desk. |
+| Shift-Command-[ and Shift-Command-] | tabs.py posts the shifted braces through AppKit. |
+| Command-1 through Command-9 | tabs.py checks each path in twelve tabs. Command-9 chooses the last. |
+| Move Tab to New Window | tabs.py checks two windows and the moved document. |
+| Merge All Windows | tabs.py checks one window, the count and selected file. |
+| Window menu | tabs.py rebuilds the menu and selects third.md. |
+| Prefer tabs | tabs.py injects Manual and Always for Finder opens. The full screen branch needs a manual check. |
+| Restart | tabs.py launches again with the same private profile and checks the selected file. Restored paths require Open before editing. |
+| Open Recent | window and tabs.py open a named recent file. |
+| Open twice | tabs.py opens the same path again and checks the count. |
+| Pointer and keyboard | tabs.py drags within a bar and between windows, tears off a tab, scrolls and closes with hover and middle click. Move Tab Left and Right are in the Window menu. |
+| Appearance | tabs.py checks the selection in eight themes. zen hides and restores the strip. The bar uses no animations. |
+| Accessibility | tabs.py checks the group role, tab subroles, distinct names, selected state, press and custom close actions. |
+| Input methods | tabs.py marks Japanese text, switches, types in the second tab and checks both buffers and saved files. |
+| Hidden disk conflict | tabs.py replaces the file while its tab is hidden. It checks both the retained draft and the outside bytes. |
+
+These checks cannot establish physical presentation, spoken VoiceOver
+output, input through a real candidate window or the feel of a drag.
 
 ## Third round
 
