@@ -70,7 +70,7 @@ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLI
 #define GLYPH_FALLBACK      (LARGE_GLYPH_CAP + 1)
 #define GLYPH_COLOR_BIT     0x8000u
 #define COLOR_GLYPH_KEY_BIT (1uLL << 50)
-#define ICON_ATLAS_INIT_SIZE 1024u
+#define ICON_ATLAS_INIT_SIZE 512u
 #define ICON_ATLAS_MAX_SIZE  2048u
 #define GLYPH_HASH_SIZE   32768
 #define ICON_HASH_SIZE    2048
@@ -3947,15 +3947,14 @@ static id<MTLTexture> alloc_icon_atlas_texture(UiMetal *m, uint32_t size) {
     return [m->device newTextureWithDescriptor:iad];
 }
 
-// Doubles the icon atlas from 1024 to 2048 without stalling in-flight frames. The caller must have
+// Grows the icon atlas to 2048 without stalling in-flight frames. The caller must have
 // already copied any pending icon bytes out of m->icon_raster_buf (cleared below). Existing texels
 // are blitted from icon_atlas_prev into the top-left quadrant before this frame's icon uploads.
 static bool grow_icon_atlas(UiMetal *m) {
     if (!m || !m->device || !m->icon_atlas_tex || m->icon_atlas_prev) return false;
     uint32_t old_size = m->icon_atlas_size;
     if (old_size == 0u || old_size >= ICON_ATLAS_MAX_SIZE) return false;
-    uint32_t new_size = old_size * 2u;
-    if (new_size > ICON_ATLAS_MAX_SIZE) new_size = ICON_ATLAS_MAX_SIZE;
+    uint32_t new_size = ICON_ATLAS_MAX_SIZE;
     id<MTLTexture> next = alloc_icon_atlas_texture(m, new_size);
     if (!next) return false;
     clear_icon_atlas_rect(m, next, old_size, 0u, new_size - old_size, old_size);
@@ -3966,7 +3965,7 @@ static bool grow_icon_atlas(UiMetal *m) {
     return true;
 }
 
-// Allocate the BGRA8 icon atlas (starting at 1024x1024 = 4 MiB, growing to 2048x2048 = 16 MiB on
+// Allocate the BGRA8 icon atlas (starting at 512x512 = 1 MiB, growing to 2048x2048 = 16 MiB on
 // demand) and live background icon queues lazily on the first frame with icons. Per-ring upload
 // staging buffers allocate lazily per slot starting at ICON_STAGE_INIT_BYTES.
 static bool ensure_icon_atlas(UiMetal *m) {

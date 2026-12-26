@@ -59,3 +59,7 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
   carries the level, 1 to 6. On macOS 26 and later use AXHeading. Older
   systems keep the static text and the heading role description.
   app/proof/window reads the Metal view's accessibility children in process.
+* mac/metal_mac.m. Start the icon atlas at 512 square and keep the
+  single growth step to 2048. The old and new light renders of alerts
+  and lists from app/proof/compare.py had zero changed pixels with
+  `magick compare -metric AE`. The full atlas growth path was not tested.
