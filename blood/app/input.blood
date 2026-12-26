@@ -48,7 +48,10 @@ pub fn Pane.work(mut p: Pane, paper: Paper, now: u64) -> bool needs { page.Shape
     if p.ready {
         if p.find.open && !p.find.search.done && !p.part {
             if p.find.pattern { p.pattern_search(paper) }
-            else { p.page.search_on(paper.syntax(), paper.content(), mut p.find.search, 200_000) }
+            else {
+                let budget = p.find.search.budget(200_000)
+                p.page.search_on(paper.syntax(), paper.content(), mut p.find.search, budget)
+            }
             if p.find.resume != 0 && p.find.search.done {
                 let n = p.page.matches.len()
                 let i = p.find.closed_at

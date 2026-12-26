@@ -1,12 +1,9 @@
 namespace app
 
-
 priv fn finished(host: u64) needs { ui.WindowHost } {
     let token = ui.WindowHost.gpu_fence(host, 0)
     while token != 0 { token = ui.WindowHost.gpu_fence(host, token) }
 }
-
-
 
 // Check the real menu against shortcuts and exact palette lookups. The
 // fixtures enable context-specific items without executing destructive actions.
@@ -52,8 +49,10 @@ fn measure_commands(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>
     Mac.front(host)
     d.command(papers,FIND,host,jobs)
     std.hot.box_put<Desk>(id,move d)
-    settle(id,mut papers,jobs,news,io)
     for i in 0u64..6 {
+        // Separate requests by more than a refresh. Finish the previous
+        // count so a pending frame cannot occupy the next drawable.
+        settle(id,mut papers,jobs,news,io)
         finished(host)
         let desk = std.hot.box_take<Desk>(id)
         let pattern = i%2==1

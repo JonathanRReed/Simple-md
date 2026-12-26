@@ -40,6 +40,12 @@ pub fn Page.search(mut p: Page) {
     p.match_now = 0
 }
 
+/// Limit only the first pass. A nearby hit can paint before counting
+/// the rest of a large document.
+pub fn Search.budget(s: Search, normal: u64) -> u64 {
+    if s.next==0 { std.num.min(normal,4096) } else { normal }
+}
+
 /// Searches on for about `bytes` of source.
 pub fn Page.search_on(mut p: Page, tree: markdown.Tree, now: text.Content, mut s: Search, bytes: u64) {
     let read: u64 = 0
