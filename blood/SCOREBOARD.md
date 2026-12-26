@@ -38,7 +38,7 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | **Correct** | | | |
 | CommonMark spec examples | official file | all | **652 of 652** |
 | GitHub dialect examples and real READMEs | official file, old corpus, real files | all, or named with a reason | **672 of 672** examples; 672 real files from this Mac the same as `cmark-gfm`; 34 of 41 saved github.com pages, the other 7 for named reasons |
-| Math, diagram types, code languages | old app's list, then rivals' | at least the longest list | diagrams 12 of the old app's 33 (interim: 119 of 144 unseen examples and 51 of 60 from real projects show the same content; some lines still cross boxes; 50 nodes in 0.06 ms, Pele 0.29), code languages 73 of 73 (91% like the old app on real files), common math drawn |
+| Math, diagram types, code languages | old app's list, then rivals' | at least the longest list | diagrams 14 of the old app's 33. 150 unseen examples: **126 drawn without a fault**, 140 drawn at all; old app 121 and 145 (Astra's count, it misses arrow tips behind a bar). 50 nodes laid out in 0.067 ms. Code languages 73 of 73: 95.3% of characters colored right in the top 20, 89.1% in the other 53. Common math drawn |
 | Hostile documents | fuzzing, old security cases | no crash, no script, no blocked load | 7 kinds of hostile file: no crash, no script, no request, at most 0.29 s and 70 MB. No fuzzing of the whole app yet |
 | **For everyone** | | | |
 | VoiceOver: read, move, edit, hear changes | checklist, by hand | every step | text area answers correctly in process; not heard by a person yet |
