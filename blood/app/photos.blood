@@ -78,3 +78,8 @@ pub fn pixels_of(path: str, w: u32, h: u32) -> Vec<u8> needs { mactext.Pixels } 
     if mactext.Pixels.picture_pixels(path, w, h, mut out) == 0 { out.clear() }
     out
 }
+
+fn Photos.loaded(p: Photos, path: str) -> bool {
+    for item in p.list { if item.path == path && item.id != 0 { return true } }
+    false
+}

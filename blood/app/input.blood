@@ -128,6 +128,7 @@ fn Pane.glide_by(mut p: Pane, by: f32) needs { ui.WindowHost } {
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
     if d.panes[k].picker.kind != 0 && ev.kind >= 3 && ev.kind <= 8 {
+        if d.panes[k].picker.kind == PICTURE { return d.panes[k].picture_event(ev) }
         d.pick_event(k, papers, ev, jobs)
         return
     }
@@ -373,7 +374,9 @@ fn Pane.released(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32,
     let click = if was is .Text { first, grain, .. } { grain == .Letter && first.0 == first.1 } else { false }
     if !p.ready { return }
     if !click || p.page.chosen() is .Some(_) { return }
-    if p.page.under(x, y - p.top - if p.find.open { FIND_BAR } else { 0.0 }) is .Link { url, note, .. } { p.follow(mut o, papers, url, note, jobs) }
+    let under = p.page.under(x,y-p.down())
+    if under is .Link { url, note, .. } { p.follow(mut o,papers,url,note,jobs) }
+    else if under is .Picture { path } && !page.is_chart(path) && p.photos.loaded(path) { p.view_picture() }
 }
 
 /// A place in a document to come back to.
@@ -519,6 +522,7 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
         }
         return
     }
+    if key == 13 && !p.stage.seen.shots.is_empty() { return p.view_picture() }
     let screen = p.room() - 48.0
     match key {
         32 => p.glide_by(if mods & 2 != 0 { -screen } else { screen })
@@ -553,7 +557,13 @@ fn Pane.step(mut p: Pane, papers: Vec<Paper>, next: bool) needs { page.Shaper } 
 /// A command of a menu, for the window `host`.
 pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     if d.pane_of(0, host) is .Some(k) {
+        if d.panes[k].picker.kind == PICTURE && (tag == LARGER || tag == SMALLER || tag == ACTUAL) {
+            d.panes[k].picker.magnify(tag)
+            d.panes[k].dirty = true
+            return
+        }
         if d.panes[k].picker.kind != 0 { d.panes[k].dismiss_picker() }
+        if tag == PICTURE { return d.panes[k].view_picture() }
         if tag == PALETTE || tag == QUICK || tag == SIBLINGS || tag == TASKS { return d.pick(k, tag, papers) }
     }
     match tag {

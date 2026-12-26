@@ -1,0 +1,69 @@
+/// A viewer owns the keyboard like a picker. It never navigates away
+/// from the document or changes the page's scroll position.
+namespace app
+
+fn gallery(shots: [page.Shot], photos: Photos, x: f32, y: f32) -> Picker {
+    let g = Picker { kind: PICTURE }
+    for shot in shots {
+        if page.is_chart(shot.path) || !photos.loaded(shot.path) { continue }
+        if shot.at.holds(x,y) && shot.clip.holds(x,y) { g.selected = g.items.len() }
+        g.items.push(Choice { title: name_of(shot.path), hint: "", path: shot.path.clone(), at: g.items.len() })
+    }
+    g
+}
+
+fn Pane.view_picture(mut p: Pane) needs { Mac, ui.WindowHost } {
+    if !p.ready || p.part || (p.editor.client != 0 && !p.editor.split) || p.editor.search || p.editor.marked.at != ui.MAC_NONE { return }
+    let g = gallery(p.stage.seen.shots,p.photos,p.mouse.0,p.mouse.1)
+    if g.items.is_empty() { return p.tell("No loaded picture in view.") }
+    p.glide = .None
+    p.picker = move g
+    p.dirty = true
+    Mac.picker(p.host,1)
+}
+
+fn Pane.picture_event(mut p: Pane, ev: ui.engine.HostEvent) needs { Mac } {
+    let n = p.picker.items.len()
+    if ev.kind == 7 {
+        if ev.a == 27 || ev.a == 13 { return p.dismiss_picker() }
+        if ev.a == 43 || ev.a == 61 { p.picker.magnify(LARGER) }
+        if ev.a == 45 { p.picker.magnify(SMALLER) }
+        if ev.a == 48 { p.picker.magnify(ACTUAL) }
+        if ev.a == 63234 { p.picker.selected = (p.picker.selected+n-1)%n }
+        if ev.a == 63235 { p.picker.selected = (p.picker.selected+1)%n }
+    } else if ev.kind == 4 {
+        let x = ev.a.to_f32()/16.0
+        let y = ev.b.to_f32()/16.0
+        if n > 1 && x < 48.0 { p.picker.selected = (p.picker.selected+n-1)%n }
+        else if n > 1 && x >= p.w-48.0 && y > p.top+42.0 { p.picker.selected = (p.picker.selected+1)%n }
+        else { return p.dismiss_picker() }
+    } else { return }
+    p.dirty = true
+}
+
+fn Picker.picture(g: Picker, mut s: Stage, mut photos: Photos, t: page.Theme, all: page.Rect, top: f32, scale: f32) needs { page.Shaper } {
+    let item: view Choice = g.items[g.selected]
+    let ink = page.solid(t.ink,255)
+    let n = g.items.len()
+    let title = if n > 1 { "${g.selected+1} / $n    ${item.title}" } else { item.title.clone() }
+    let _ = s.say(title,20.0,top+27.0,14.0,500,ink,box(0.0,top,all.w-56.0,42.0),true)
+    s.symbol("xmark",all.w-33.0,top+13.0,15.0,ink,all,5,true)
+    if n > 1 {
+        s.symbol("chevron.left",16.0,all.h*0.5,16.0,ink,all,5,true)
+        s.symbol("chevron.right",all.w-32.0,all.h*0.5,16.0,ink,all,5,true)
+    }
+    let size = page.Shaper.picture(item.path)
+    if size.w <= 0.0 || size.h <= 0.0 { return }
+    let w = std.num.max(all.w - if n > 1 { 96.0 } else { 40.0 },1.0)
+    let h = std.num.max(all.h-top-62.0,1.0)
+    let fit = std.num.min(w/size.w,h/size.h)
+    let by = std.num.min(fit,std.num.min(2.0,fit)*g.zoom)
+    let at = box((all.w-size.w*by)/2.0,top+42.0+(h-size.h*by)/2.0,size.w*by,size.h*by)
+    s.seen.clear()
+    s.seen.shots.push(page.Shot { path: item.path.clone(), at, clip: all })
+    s.page(mut photos,scale,0.0)
+}
+
+fn Picker.magnify(mut g: Picker, tag: i32) {
+    g.zoom = if tag == ACTUAL { 1.0 } else { page.zoom_step(g.zoom,tag == LARGER) }
+}

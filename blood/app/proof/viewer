@@ -1,0 +1,40 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
+cp spikes/page/moon.png "$tmp/"
+cp spikes/page/wave.svg "$tmp/"
+printf '# Evening\n\n![Moon](moon.png)\n\n![Wave](wave.svg)\n' >"$tmp/note.md"
+cp "$tmp/note.md" "$tmp/expected"
+cat >"$tmp/steps" <<STEPS
+open $tmp/note.md
+pause
+key 13 0
+picture moon.png
+cmd =
+picture moon.png
+key 63235 0
+picture wave.svg
+key 27 0
+picture closed
+menu 84
+pause
+cmd P
+type View Picture
+choices View Picture
+key 13 0
+picture moon.png
+cmd =
+picture moon.png
+key 63235 0
+picture wave.svg
+key 27 0
+picture closed
+menu 52
+cmd q
+quit?
+STEPS
+perl -e 'alarm 9; exec @ARGV' "$1" --window-drive "$tmp/steps"
+cmp "$tmp/note.md" "$tmp/expected"
+echo "Read and Side by Side viewer passed"

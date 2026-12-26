@@ -7,6 +7,7 @@ pub struct RenderJob {
     pub width: f32 = 900.0
     pub height: f32 = 1200.0
     pub scroll: f64 = 0.0
+    viewer: bool = false
     family: u32 = 0
     github: bool = false
     size: u32 = 19
@@ -72,6 +73,7 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
     defer live.close()
     let photos = Photos.new()
     let s = Stage.new()
+    let showing = false
     for _ in 0..16 {
         while !p.settle(tree, doc.text()) {}
         s.clear()
@@ -90,7 +92,10 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
             s.quad(plain(box(width,0.0,1.0/scale,job.height),back.clip,page.solid(p.theme.rule,255),0,0.0),true)
             s.shift(width)
         }
-        s.page(mut photos, scale, 0.0)
+        let g = if job.viewer { gallery(s.seen.shots,photos,-1.0,-1.0) } else { Picker {} }
+        showing = !g.items.is_empty()
+        if showing { g.picture(mut s,mut photos,p.theme,back.clip,0.0,scale) }
+        else { s.page(mut photos, scale, 0.0) }
         let wanted = std.mem.take(mut photos.wanted)
         if wanted.is_empty() { break }
         for w in wanted {
@@ -104,7 +109,7 @@ pub fn render_page(job: RenderJob) -> u8 needs { ui.WindowHost, mactext.Native, 
             photos.put(host, w.path, w.w, w.h, d)
         }
     }
-    if job.caret is .None && !job.side {
+    if job.caret is .None && !job.side && !showing {
         let summary = page.Summary.new()
         while !summary.done { summary.step(tree,doc.text()) }
         footer(mut s,summary,p.theme,job.width,job.height)

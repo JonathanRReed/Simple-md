@@ -21,7 +21,7 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | READ-04 | works | The math picture shows inline fractions, roots and scripts. |
 | READ-05 | works | The math picture shows display integrals, cases, matrices and sums. |
 | READ-06 | partly | Two diagram kinds and a fallback in charts.md. The package supports twelve families. |
-| READ-25 | missing | Pane.key has no image viewer. |
+| READ-25 | partly | app/proof/viewer opens with Return in Read, cycles visible pictures and opens View Picture with Return in the Side by Side palette. It checks the original bytes. Split editing keeps plain Return for newlines. Individual pictures lack keyboard focus. See pictures/viewer. |
 | READ-11 | partly | Pane.wheel routes horizontal deltas to area_at and slide. No trackpad check. |
 | READ-13 | missing | The table layout has no sort action. |
 | READ-22 | missing | Selection copies tabs. No table export command. |

@@ -30,6 +30,7 @@ pub const EDITORIAL: i32 = 26
 pub const GITHUB: i32 = 27
 pub const SOLARIZED: i32 = 28
 pub const CONTRAST: i32 = 29
+pub const PICTURE: i32 = 49
 pub const GITHUB_STYLE: i32 = 48
 pub const BACK: i32 = 30
 pub const FORWARD: i32 = 31
@@ -184,6 +185,7 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(FOLLOW, "Follow Tail", "", 0)
     book.item(TASKS, "Tasks", "", 0)
     book.item(SECTION, "Copy Section", "", 0)
+    book.item(PICTURE, "View Picture", "", 0)
     book.item(OUTLINE, "Outline", "O", CMD | ALT | SHIFT)
     book.item(0, "", "", 0)
     book.item(LARGER, "Zoom In", "+", CMD)
@@ -230,6 +232,7 @@ pub struct MenuState {
     closed: bool = false
     pinned: bool = false
     saved: bool = false
+    preview: bool = false
     reader: bool = false
     pub page: bool = false
     pub picked: bool = false
@@ -248,6 +251,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if first || was.page != now.page { for t in [RELOAD, REVEAL, ALL, FIND, OUTLINE, TOP, BOTTOM, SIBLINGS] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
     if first || was.picked != now.picked { for t in [COPY, COPY_SOURCE, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
+    Mac.state(PICTURE,if now.reader || now.preview { 1 } else { 0 },0)
     Mac.state(REOPEN_TAB, if now.closed { 1 } else { 0 }, 0)
     Mac.state(LOCK, if now.watch { 1 } else { 0 }, if now.locked { 1 } else { 0 })
     Mac.state(MARK_SEEN, if now.changed { 1 } else { 0 }, 0)

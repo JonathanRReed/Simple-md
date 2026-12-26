@@ -130,6 +130,13 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     p.buttons.clear()
     p.stage.clear()
     p.stage.quad(plain(all, all, page.solid(p.theme.back, 255), 0, 0.0), false)
+    if p.picker.kind == PICTURE {
+        p.picker.picture(mut p.stage,mut p.photos,p.theme,all,p.top,p.scale)
+        let _ = p.stage.show(p.host,flags)
+        p.stage.tidy()
+        p.dirty = false
+        return
+    }
     if p.editor.client != 0 && p.editor.live && p.editor.marked.at == ui.MAC_NONE {
         p.page.paint_live(p.editor.preview, p.editor.visible && p.editor.last.head == p.editor.last.anchor, mut p.stage.seen)
         p.stage.page(mut p.photos, p.scale, down)
