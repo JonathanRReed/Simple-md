@@ -259,3 +259,22 @@ test "diagram.reciprocal transitions keep separate tips" {
     let right = b.label_rect ?? mermaid.Rect {}
     assert(left.right()<right.x && left.y==right.y)
 }
+
+test "diagram.three groups of six coincident markers" {
+    let src = "gantt\ndateFormat HH:mm\naxisFormat %H:%M\n"
+    for clock in ["17:30","17:45","17:58"] {
+        for _ in 0u64..6 { src.push("Gate :vert, g, $clock, 2m\n") }
+    }
+    let d = example(src)
+    assert(d.error.is_empty())
+    let count: u64 = 0
+    for a in d.scene.labels {
+        if a.text!="Gate" { continue }
+        count+=1
+        for b in d.scene.labels {
+            if a.key==b.key || b.text!="Gate" { continue }
+            assert(a.x+a.w<=b.x || b.x+b.w<=a.x || a.y+a.h<=b.y || b.y+b.h<=a.y)
+        }
+    }
+    assert(count==18)
+}
