@@ -136,7 +136,8 @@ fn replacements(mut sh: ui.Window) needs { ui.WindowHost, ui.MacTextHost, Probe,
     assert code == 0
 }
 
-fn volume(host: u64) needs { ui.MacTextHost, Probe } fails { text.Refused } {
+fn volume(mut sh: ui.Window) needs { ui.MacTextHost, ui.WindowHost, Probe } fails { text.Refused } {
+    let host = sh.host_handle()
     let id = ui.MacClient.open(host, "")
     defer ui.MacClient.close(host, id)
     let d = text.Document.open([], text.Options {})?
@@ -159,6 +160,11 @@ fn volume(host: u64) needs { ui.MacTextHost, Probe } fails { text.Refused } {
     flush(mut d, id)
     same(d, big)
     assert Probe.send(host, 11, 0, 0, big) == 1
+    let s = Editor { skip: 100 }
+    let w = ui.Scene.open_in<ui.InputEvent>(1, 512, 880.0, 600.0)
+    let recovery: Vec<ui.MacChange> = []
+    let _ = frame(mut w, mut sh, mut s, mut d, id, mut recovery, false)
+    assert s.rows.len() == ROWS && s.rows[0].offsets[0] > 4096
 }
 
 fn cases(mut sh: ui.Window) needs { ui.WindowHost, ui.MacTextHost, Probe, std.sys.Stdio } fails { text.Refused } {
@@ -168,7 +174,7 @@ fn cases(mut sh: ui.Window) needs { ui.WindowHost, ui.MacTextHost, Probe, std.sy
     std.sys.Stdio.eprintln("LF + CRLF passed")
     replacements(mut sh)?
     std.sys.Stdio.eprintln("replacement, composition, AX passed")
-    volume(sh.host_handle())?
+    volume(mut sh)?
     std.sys.Stdio.eprintln("volume passed")
 }
 

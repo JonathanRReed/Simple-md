@@ -17,6 +17,7 @@ struct Editor {
     rows: Vec<Row> = []
     cursor: ui.Rect = ui.Rect.zero()
     dragging: bool = false
+    drag_anchor: u64 = 0
 }
 
 struct Row {
@@ -63,7 +64,7 @@ fn measure(sh: ui.Window, text: str, start: u64, face: u64, mut bytes: Vec<u64>,
     }
 }
 
-fn wrap_line(mut s: Editor, sh: ui.Window, line: u64, skip: u64, base: u64, text: str) needs { ui.WindowHost } {
+fn wrap_line(mut s: Editor, sh: ui.Window, line: u64, skip: u64, base: u64, text: str, first_wrap: u64) -> u64 needs { ui.WindowHost } {
     let (a, b) = emphasis(text)
     let offsets: Vec<u64> = [0]
     let xs: Vec<f32> = [0.0]
@@ -75,7 +76,7 @@ fn wrap_line(mut s: Editor, sh: ui.Window, line: u64, skip: u64, base: u64, text
     for i in 1..offsets.len() {
         utf16.push(utf16[i-1] + ui.edit_utf16(text, offsets[i-1], offsets[i]-offsets[i-1], offsets[i]-offsets[i-1]).to_u64())
     }
-    let wrap: u64 = 0
+    let wrap = first_wrap
     loop {
         let last = first
         let space = first
@@ -106,6 +107,7 @@ fn wrap_line(mut s: Editor, sh: ui.Window, line: u64, skip: u64, base: u64, text
         first = last
         wrap += 1
     }
+    wrap + 1
 }
 
 fn x_at(r: Row, at: u64) -> f32 {
@@ -131,22 +133,32 @@ fn layout(mut s: Editor, sh: ui.Window, d: text.Document, mut c: ui.MacClient)
     let base = d.text().utf16_at(d.text().line_start(start))
     for line in start..(start + ROWS) {
         let skip = if line == start { s.skip } else { 0u64 }
-        if s.mark.at == ui.MAC_NONE {
+        let provisional = s.mark.at != ui.MAC_NONE
+        let next = if provisional { ui.MacTextHost.next_line(c.host, base) } else { 0u64 }
+        let end = 0u64
+        if !provisional {
             if line >= d.text().line_count() { break }
             let r = d.text().line_span(line)
-            // Bound shaping for a giant logical line. Do not split a scalar.
-            let end = std.num.min(r.to, r.from + 8192)
-            if end < r.to { end = d.text().from_utf16(d.text().utf16_at(end)) }
-            wrap_line(mut s, sh, line, skip, d.text().utf16_at(r.from), extract(d, r.from, end))
+            base = d.text().utf16_at(r.from)
+            end = d.text().utf16_at(r.to)
         } else {
-            let next = ui.MacTextHost.next_line(c.host, base)
-            let total = d.text().sum().utf16() - c.original.len + c.mark.len
-            let end = if next == ui.MAC_NONE { total } else { next }
-            let raw = ui.mac_slice(c.host, ui.MacRange { at: base, len: end - base })
-            wrap_line(mut s, sh, line, skip, base, raw[0..content_end(raw)])
-            if next == ui.MAC_NONE { break }
-            base = next
+            end = if next == ui.MAC_NONE { d.text().sum().utf16() - c.original.len + c.mark.len } else { next }
         }
+        // Shape a page at a time, well below field_offsets' byte limit.
+        // The following page starts a new visual row of the same logical line.
+        let wrap = 0u64
+        loop {
+            let stop = std.num.min(end, base + 4096)
+            while stop < end && ui.MacTextHost.boundary(c.host, stop) == 0 { stop += 1 }
+            let raw = if provisional { ui.mac_slice(c.host, ui.MacRange { at: base, len: stop-base }) }
+                else { extract(d, d.text().from_utf16(base), d.text().from_utf16(stop)) }
+            let n = if provisional && stop == end { content_end(raw) } else { raw.len() }
+            wrap = wrap_line(mut s, sh, line, skip, base, raw[0..n], wrap)
+            if stop == end || s.rows.len() >= ROWS { break }
+            base = stop
+        }
+        if provisional && next == ui.MAC_NONE { break }
+        base = next
         if s.rows.len() >= ROWS { break }
     }
     for i in 0..s.rows.len() {

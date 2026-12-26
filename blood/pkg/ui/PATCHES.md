@@ -40,3 +40,6 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
 * Pass the editor callback when attaching the view, as poll_live does.
   This keeps the standalone Objective-C smoke test and apps without an
   editor linkable without a Blood editor symbol.
+* The input spike shapes large lines in pages, tests scrolling into a
+  5 MB line and keeps a drag anchor. Command-Shift-V inserts the next
+  refused input at the chosen point without replacing existing text.
