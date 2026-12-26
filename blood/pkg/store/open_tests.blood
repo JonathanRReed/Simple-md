@@ -1,0 +1,13 @@
+namespace store
+
+test "open returns the original 15 byte fixtures" {
+    provide { std.sys.Host, Native, Mac } {
+        for name in ["astral", "binary-looking", "bom-crlf", "cr", "crlf", "invalid-utf8", "irregular-table", "lf", "metadata", "mixed", "no-final-newline", "utf16be-bom", "utf16be", "utf16le-bom", "utf16le"] {
+            let path = "../../../app/test/fixtures/bytes/$name.md"
+            let file = open(path)?
+            assert file.bytes == std.sys.Fs.read(path)?
+            assert file.id.size == file.bytes.len() && file.id.inode != 0
+        }
+        assert (try open(".")) is .Err(.NotRegular)
+    }
+}

@@ -1,0 +1,39 @@
+namespace store
+
+pub extern service Native {
+    fn reader(path: [u8], follow: i32, mut id: Identity, mut target: [u8]) -> i32 = "smd_reader"
+    fn load(fd: i32, path: [u8], id: Identity, mut out: [u8]) -> i32 = "smd_load"
+    fn finish(fd: i32) -> i32 = "smd_close"
+}
+
+priv fn checked(n: i32) -> i32 fails { Problem } {
+    if n >= 0 { return n }
+    match -n {
+        1 => fail .Missing
+        2 => fail .ReadOnly
+        3 => fail .Full
+        4 => fail .Occupied
+        5 => fail .Unsupported
+        6 => fail .Busy
+        7 => fail .NotRegular
+        8 => fail .InvalidPath
+        _ => fail .Io
+    }
+}
+
+pub layer Mac: Disk needs { Native } {
+    fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } {
+        let name = std.bytes.of_str(path)
+        let target = Vec.filled<u8>(1024, 0)
+        let id = Identity {}
+        let fd = checked(Native.reader(name, if follow { 1 } else { 0 }, mut id, mut target))?
+        defer { let _ = Native.finish(fd) }
+        if id.size > limit { fail .TooLarge }
+        let data = Vec.filled<u8>(id.size, 0)
+        let _ = checked(Native.load(fd, name, id, mut data))?
+        let n: u64 = 0
+        while n < target.len() && target[n] != 0 { n += 1 }
+        let resolved = std.text.from_utf8_slice(target[0..n]) catch { _ => fail .InvalidPath }
+        File { path: path.clone(), resolved, id, bytes: move data }
+    }
+}

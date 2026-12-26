@@ -1,0 +1,49 @@
+namespace store
+
+pub const LIMIT: u64 = 67_108_864
+
+@derive(Eq, Show)
+pub enum Problem {
+    Missing
+    ReadOnly
+    Full
+    Occupied
+    Unsupported
+    Busy
+    NotRegular
+    TooLarge
+    InvalidPath
+    HardLinks
+    Encoding
+    Conflict(str)
+    Io
+}
+
+@derive(Copy, Eq, Show)
+@repr(C)
+pub struct Identity {
+    pub device: u64 = 0
+    pub inode: u64 = 0
+    pub size: u64 = 0
+    pub modified_ns: i64 = 0
+    pub changed_ns: i64 = 0
+    pub created_ns: i64 = 0
+    pub mode: u64 = 0
+    pub links: u64 = 0
+    pub writable: u64 = 0
+}
+
+pub struct File {
+    pub path: str
+    pub resolved: str
+    pub id: Identity
+    pub bytes: Vec<u8>
+}
+
+pub service Disk {
+    fn read(path: str, follow: bool, limit: u64) -> File fails { Problem }
+}
+
+pub fn open(path: str) -> File needs { Disk } fails { Problem } {
+    Disk.read(path, true, LIMIT)?
+}
