@@ -1,0 +1,50 @@
+package weather
+
+data class Station(
+    val city: String,
+    val celsius: Int,
+    val online: Boolean
+)
+
+fun main() {
+    val readings = listOf(
+        Station(
+            "Oslo", 14, true
+        ),
+        Station(
+            "Québec", -8, false
+        ),
+        Station(
+            "Kyoto", 23, true
+        ),
+        Station(
+            "Lima", 19, true
+        ),
+        Station(
+            "Dakar", 31, false
+        ),
+        Station(
+            "Berlin", 12, true
+        ),
+        Station(
+            "Perth", 28, true
+        ),
+        Station(
+            "Dublin", 7, true
+        ),
+        Station(
+            "Seoul", 15, false
+        ),
+        Station(
+            "Delhi", 32, true
+        ),
+    )
+    val live = readings.filter { it.online }
+    if (live.isEmpty()) return
+    val mean = live.map { it.celsius }.average()
+    for (item in live) {
+        if (item.celsius > mean) {
+            println("${item.city}: ${item.celsius}°C")
+        }
+    }
+}

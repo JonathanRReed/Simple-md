@@ -1,0 +1,49 @@
+; x86-64, System V
+section .data
+readings:
+    ; Oslo
+    dd 14
+    dd 1
+    ; Québec
+    dd -8
+    dd 0
+    ; Kyoto
+    dd 23
+    dd 1
+    ; Lima
+    dd 19
+    dd 1
+    ; Dakar
+    dd 31
+    dd 0
+    ; Berlin
+    dd 12
+    dd 1
+    ; Perth
+    dd 28
+    dd 1
+    ; Dublin
+    dd 7
+    dd 1
+    ; Seoul
+    dd 15
+    dd 0
+    ; Delhi
+    dd 32
+    dd 1
+
+section .text
+global sum_live
+sum_live:
+    xor eax, eax
+    mov ecx, 10
+    lea rsi, [rel readings]
+.next:
+    cmp dword [rsi+4], 0
+    je .offline
+    add eax, [rsi]
+.offline:
+    add rsi, 8
+    dec ecx
+    jnz .next
+    ret

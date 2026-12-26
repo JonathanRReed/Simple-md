@@ -1,0 +1,47 @@
+syntax = "proto3";
+
+package weather.v1;
+
+option java_multiple_files = true;
+option java_package = "org.example.weather";
+
+// Values in degrees Celsius.
+message Reading {
+  string station_id = 1;
+  double celsius = 2;
+  int64 observed_at = 3;
+  Status status = 4;
+  map<string, string> metadata = 5;
+}
+
+enum Status {
+  STATUS_UNKNOWN = 0;
+  ONLINE = 1;
+  OFFLINE = 2;
+  RETIRED = 3;
+}
+
+message Station {
+  string id = 1;
+  string city = 2;
+  optional Reading latest = 3;
+  repeated string tags = 4;
+}
+
+message Request {
+  oneof filter {
+    string region = 1;
+    string city = 2;
+  }
+  uint32 limit = 3;
+}
+
+message Report {
+  repeated Station stations = 1;
+  double mean = 2;
+}
+
+service Weather {
+  rpc List(Request) returns (Report);
+  rpc Watch(Request) returns (stream Reading);
+}

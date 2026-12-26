@@ -1,0 +1,63 @@
+use strict;
+use warnings;
+use utf8;
+
+my @readings = (
+    {
+        city => "Oslo",
+        celsius => 14,
+        online => 1,
+    },
+    {
+        city => "Québec",
+        celsius => -8,
+        online => 0,
+    },
+    {
+        city => "Kyoto",
+        celsius => 23,
+        online => 1,
+    },
+    {
+        city => "Lima",
+        celsius => 19,
+        online => 1,
+    },
+    {
+        city => "Dakar",
+        celsius => 31,
+        online => 0,
+    },
+    {
+        city => "Berlin",
+        celsius => 12,
+        online => 1,
+    },
+    {
+        city => "Perth",
+        celsius => 28,
+        online => 1,
+    },
+    {
+        city => "Dublin",
+        celsius => 7,
+        online => 1,
+    },
+    {
+        city => "Seoul",
+        celsius => 15,
+        online => 0,
+    },
+    {
+        city => "Delhi",
+        celsius => 32,
+        online => 1,
+    },
+);
+my ($total, $count) = (0, 0);
+for my $site (@readings) {
+    next unless $site->{online};
+    $total += $site->{celsius};
+    ++$count;
+}
+printf "Mean: %.1f\n", $total / $count if $count;

@@ -1,0 +1,62 @@
+#set page(paper: "a4")
+#set text(size: 11pt)
+#let reading(city, value, online) = [
+  == #city
+  #if online [*#value °C*] else [_Offline_]
+]
+
+= Weather report
+Only live stations contribute to the mean.
+
+// site-0
+#reading(
+  "Oslo", 14, true,
+)
+
+// site-1
+#reading(
+  "Québec", -8, false,
+)
+
+// site-2
+#reading(
+  "Kyoto", 23, true,
+)
+
+// site-3
+#reading(
+  "Lima", 19, true,
+)
+
+// site-4
+#reading(
+  "Dakar", 31, false,
+)
+
+// site-5
+#reading(
+  "Berlin", 12, true,
+)
+
+// site-6
+#reading(
+  "Perth", 28, true,
+)
+
+// site-7
+#reading(
+  "Dublin", 7, true,
+)
+
+// site-8
+#reading(
+  "Seoul", 15, false,
+)
+
+// site-9
+#reading(
+  "Delhi", 32, true,
+)
+
+= Mean
+$ overline(T) = 1/n sum_(i=1)^n T_i $

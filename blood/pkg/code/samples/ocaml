@@ -1,0 +1,67 @@
+(* Latest readings *)
+type station = {
+  city : string;
+  celsius : int;
+  online : bool;
+}
+
+let readings = [
+  {
+    city = "Oslo";
+    celsius = 14;
+    online = true;
+  };
+  {
+    city = "Québec";
+    celsius = -8;
+    online = false;
+  };
+  {
+    city = "Kyoto";
+    celsius = 23;
+    online = true;
+  };
+  {
+    city = "Lima";
+    celsius = 19;
+    online = true;
+  };
+  {
+    city = "Dakar";
+    celsius = 31;
+    online = false;
+  };
+  {
+    city = "Berlin";
+    celsius = 12;
+    online = true;
+  };
+  {
+    city = "Perth";
+    celsius = 28;
+    online = true;
+  };
+  {
+    city = "Dublin";
+    celsius = 7;
+    online = true;
+  };
+  {
+    city = "Seoul";
+    celsius = 15;
+    online = false;
+  };
+  {
+    city = "Delhi";
+    celsius = 32;
+    online = true;
+  };
+]
+
+let () =
+  let live = List.filter (fun s -> s.online) readings in
+  let total = List.fold_left (fun n s -> n + s.celsius) 0 live in
+  match live with
+  | [] -> print_endline "No readings"
+  | _ -> Printf.printf "Mean: %.1f\n"
+      (float_of_int total /. float_of_int (List.length live))

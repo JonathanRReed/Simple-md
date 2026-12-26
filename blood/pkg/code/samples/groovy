@@ -1,0 +1,50 @@
+import groovy.transform.Immutable
+
+@Immutable
+class Station {
+    String city
+    int celsius
+    boolean online
+}
+
+def readings = [
+    new Station(
+        'Oslo', 14, true
+    ),
+    new Station(
+        'Québec', -8, false
+    ),
+    new Station(
+        'Kyoto', 23, true
+    ),
+    new Station(
+        'Lima', 19, true
+    ),
+    new Station(
+        'Dakar', 31, false
+    ),
+    new Station(
+        'Berlin', 12, true
+    ),
+    new Station(
+        'Perth', 28, true
+    ),
+    new Station(
+        'Dublin', 7, true
+    ),
+    new Station(
+        'Seoul', 15, false
+    ),
+    new Station(
+        'Delhi', 32, true
+    ),
+]
+
+def live = readings.findAll { it.online }
+if (!live) return
+def mean = live.sum { it.celsius } / live.size()
+live.each { s ->
+    if (s.celsius > mean) {
+        println "${s.city}: ${s.celsius}°C"
+    }
+}

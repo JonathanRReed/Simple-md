@@ -4,7 +4,7 @@ namespace code
 pub enum Role {
     Plain, Space, Keyword, Type, Function, StringLit, Escape, Number, Constant, Comment,
     Property, Tag, Attribute, Operator, Punctuation, Inserted, Deleted, Heading, Link,
-    Parameter, Variable, Key, Unit, Symbol, Selector, Builtin, Value, Directive,
+    Parameter, Variable, Key, Unit, Symbol, Selector, Builtin, TypeName, Value, Directive,
 }
 
 @derive(Copy)
@@ -34,7 +34,7 @@ pub fn palette(role: Role) -> u8 {
     match role {
         .Keyword | .Operator | .Deleted | .Key | .Unit | .Directive => 1,
         .StringLit | .Escape | .Inserted | .Tag => 2,
-        .Constant | .Number | .Symbol | .Builtin | .Value => 3,
+        .Constant | .Number | .Symbol | .Builtin | .TypeName | .Value => 3,
         .Comment => 4,
         .Function | .Type | .Attribute | .Selector => 5,
         .Parameter => 6,

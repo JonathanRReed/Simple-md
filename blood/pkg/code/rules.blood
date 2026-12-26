@@ -146,5 +146,6 @@ pub fn rules() -> Rules {
     add(mut r, GRAPHQL, LITERAL, "true false null")
     add(mut r, HTTP, KEY, "GET POST PUT PATCH DELETE HEAD OPTIONS HTTP")
     configs(mut r)
+    programs(mut r)
     r
 }

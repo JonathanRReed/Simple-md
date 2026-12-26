@@ -1,0 +1,47 @@
+struct Station
+    city::String
+    celsius::Int
+    online::Bool
+end
+
+readings = [
+    Station(
+        "Oslo", 14, true
+    ),
+    Station(
+        "Québec", -8, false
+    ),
+    Station(
+        "Kyoto", 23, true
+    ),
+    Station(
+        "Lima", 19, true
+    ),
+    Station(
+        "Dakar", 31, false
+    ),
+    Station(
+        "Berlin", 12, true
+    ),
+    Station(
+        "Perth", 28, true
+    ),
+    Station(
+        "Dublin", 7, true
+    ),
+    Station(
+        "Seoul", 15, false
+    ),
+    Station(
+        "Delhi", 32, true
+    ),
+]
+
+function report(items)
+    live = filter(s -> s.online, items)
+    isempty(live) && return
+    total = sum(s.celsius for s in live)
+    println("Mean: $(total / length(live))")
+end
+
+report(readings)

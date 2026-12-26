@@ -1,0 +1,43 @@
+(ns weather.core)
+
+(def readings
+  [
+   {:city "Oslo"
+    :celsius 14
+    :online true}
+   {:city "Québec"
+    :celsius -8
+    :online false}
+   {:city "Kyoto"
+    :celsius 23
+    :online true}
+   {:city "Lima"
+    :celsius 19
+    :online true}
+   {:city "Dakar"
+    :celsius 31
+    :online false}
+   {:city "Berlin"
+    :celsius 12
+    :online true}
+   {:city "Perth"
+    :celsius 28
+    :online true}
+   {:city "Dublin"
+    :celsius 7
+    :online true}
+   {:city "Seoul"
+    :celsius 15
+    :online false}
+   {:city "Delhi"
+    :celsius 32
+    :online true}
+  ])
+
+(defn report [items]
+  (let [live (filter :online items)
+        total (reduce + (map :celsius live))]
+    (when (seq live)
+      (println "Mean:" (/ total (count live))))))
+
+(report readings)

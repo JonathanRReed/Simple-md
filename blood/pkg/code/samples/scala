@@ -1,0 +1,49 @@
+package weather
+
+case class Station(
+  city: String,
+  celsius: Int,
+  online: Boolean
+)
+
+object Report extends App {
+  val readings = List(
+    Station(
+      "Oslo", 14, true
+    ),
+    Station(
+      "Québec", -8, false
+    ),
+    Station(
+      "Kyoto", 23, true
+    ),
+    Station(
+      "Lima", 19, true
+    ),
+    Station(
+      "Dakar", 31, false
+    ),
+    Station(
+      "Berlin", 12, true
+    ),
+    Station(
+      "Perth", 28, true
+    ),
+    Station(
+      "Dublin", 7, true
+    ),
+    Station(
+      "Seoul", 15, false
+    ),
+    Station(
+      "Delhi", 32, true
+    ),
+  )
+  val live = readings.filter(_.online)
+  if (live.nonEmpty) {
+    val mean = live.map(_.celsius).sum.toDouble / live.size
+    for (s <- live if s.celsius > mean) {
+      println(s"${s.city}: ${s.celsius}°C")
+    }
+  }
+}
