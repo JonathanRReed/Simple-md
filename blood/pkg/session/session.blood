@@ -1,0 +1,174 @@
+namespace session
+
+@derive(Copy)
+pub struct Place {
+    pub selection: text.Selection = text.Selection {}
+    pub top: u64 = 0
+    pub down: f32 = 0.0
+}
+
+pub struct Update {
+    pub delta: text.Delta
+    pub changes: markdown.Changes
+}
+
+pub linear struct Session {
+    priv doc: text.Document
+    priv tree: markdown.Tree
+    priv records: std.sync.Sink<store.Record>
+    pub log: str
+    pub place: Place = Place {}
+    pub log_error: Option<store.Problem> = .None
+    priv base: Option<store.File>
+    pub incoming: Option<store.File> = .None
+    priv allowed: bool
+    priv changed: u64 = 0
+    priv last: u64 = 0
+    priv started: Option<u64> = .None
+    pub failure: Option<store.Problem> = .None
+    pub notice: store.Notice = store.Notice {}
+}
+
+pub fn Session.text(s: Session) -> view text.Content from { s } { s.doc.text() }
+pub fn Session.tree(s: Session) -> view markdown.Tree from { s } { s.tree }
+pub fn Session.rev(s: Session) -> u64 { s.doc.rev() }
+pub fn Session.saved(s: Session) -> bool { s.doc.is_saved() }
+pub fn Session.end_step(mut s: Session) { s.doc.end_step() }
+
+pub fn Session.close(move s: Session) {
+    let Session { doc, tree, records, .. } = move s
+    std.sync.Sink.close(records)
+    std.sync.Sink.release(move records)
+    tree.close()
+    doc.close()
+}
+
+/// Run on the opening worker. Editing starts only after the checkpoint was flushed.
+pub fn open(dir: str, move base: Option<store.File>, reading: bool, io: Workers) -> Session
+    needs { store.Disk } fails { store.Problem } {
+    let bytes: Vec<u8> = []
+    if base is .Some(f) {
+        if f.id.writable == 0 { fail .ReadOnly }
+        if f.bytes.contains(0) || !std.bytes.is_valid_utf8(f.bytes) { fail .Encoding }
+        bytes = f.bytes.clone()
+    }
+    let doc = text.Document.open(move bytes, text.Options {}) catch { _ => fail .TooLarge }
+    start(dir, move doc, move base, reading, io)?
+}
+
+/// A recovered log has no trusted current disk baseline. Open as an unsaved
+/// copy. A new exclusive save cannot overwrite an intervening disk version.
+pub fn resume(dir: str, move draft: store.Draft, io: Workers) -> Session
+    needs { store.Disk } fails { store.Problem } {
+    let doc = draft.take_document()?
+    doc.mark_saved(std.u64.MAX)
+    start(dir, move doc, .None, false, io)?
+}
+
+priv fn start(dir: str, move doc: text.Document, move base: Option<store.File>, reading: bool, io: Workers) -> Session
+    needs { store.Disk } fails { store.Problem } {
+    errdefer doc.close()
+    let path = if base is .Some(f) { f.path.clone() } else { "" }
+    let shot = doc.snapshot()
+    defer shot.close()
+    let j = store.begin(dir, path, shot)?
+    let log = j.path.clone()
+    match io.first.try_send(move j) {
+        .Ok(_) => {}
+        .Err(back) => match move back {
+            .Closed { item } => { item.close()?; fail .Sequence }
+            .Full { item } => { item.close()?; fail .Sequence }
+        }
+    }
+    std.sync.Channel.close(io.first)
+    io.written.store(doc.rev(), .Release)
+    io.durable.store(doc.rev(), .Release)
+    let tree = if base is .Some(f) {
+        let skip: u64 = if doc.text().file().bom { 3 } else { 0 }
+        markdown.parse(f.bytes.view_of()[skip..f.bytes.len()], markdown.Options.github())
+    } else { markdown.parse(doc.text().bytes(0, doc.text().len()), markdown.Options.github()) }
+    Session { doc: move doc, tree: move tree, base: move base, log, records: io.records.sink(), allowed: !reading }
+}
+
+pub enum Action {
+    Edit { changes: Vec<text.Change>, kind: text.Kind, after: Option<text.Selection> }
+    Undo
+    Redo
+}
+
+/// Keep the scroll anchor and its fractional offset with each undo selection.
+priv fn marks(p: Place) -> Vec<text.Selection> {
+    [p.selection, text.Selection { anchor: p.top, head: p.down.to_bits().to_u64() }]
+}
+
+priv fn record(mut s: Session, delta: text.Delta) {
+    if s.log_error is .Some(_) { return }
+    let item = store.record(s.doc, delta) catch { e => { s.log_error = .Some(e); return } }
+    if s.records.try_send(move item) is .Err(_) { s.log_error = .Some(.Io) }
+}
+
+priv fn units(value: str) -> u64 {
+    let n = 0u64
+    for c in value.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+/// All commands, input, incoming edits and history pass here before the page sees the new tree.
+pub fn Session.apply(mut s: Session, move action: Action, now: u64) -> Option<Update> fails { text.Refused } {
+    let cost = 0u64
+    let delta = match move action {
+        .Edit { changes, kind, after } => {
+            if changes.len() == 1 {
+                let c = changes[0]
+                if c.to <= s.text().len() && c.from < c.to && c.to - c.from == c.text.len() &&
+                    std.bytes.eq(s.text().bytes(c.from, c.to), c.text) { return .None }
+            }
+            if !s.allowed {
+                for c in changes {
+                    let old = s.text().utf16_at(c.to).saturating_sub(s.text().utf16_at(c.from))
+                    cost += std.num.max(old, units(c.text))
+                }
+            }
+            let before = marks(s.place)
+            let d = s.doc.edit(changes, before, text.Context { kind, at_ms: now })?
+            if d.is_empty() { return .None }
+            s.place.top = d.map(s.place.top, .Before)
+            s.place.selection = after ?? s.place.selection.map(d, .After)
+            s.doc.select_after(marks(s.place))
+            if kind == .Typing {
+                for c in changes { if c.text.trim().is_empty() { s.doc.end_step(); break } }
+            }
+            move d
+        }
+        other => {
+            let replay = if other is .Undo { s.doc.undo() } else { s.doc.redo() }
+            let .Some(r) = move replay else { return .None }
+            let text.Replay { selections, delta } = move r
+            if selections.len() == 2 {
+                s.place = Place { selection: selections[0], top: selections[1].anchor, down: std.f32.from_bits(selections[1].head.to_u32()) }
+            } else { s.place = Place {} }
+            move delta
+        }
+    }
+    record(mut s, delta)
+    if s.doc.is_saved() { s.changed = 0 }
+    else if !s.allowed {
+        if s.changed > 0 && now.saturating_sub(s.last) >= 1500 { s.allowed = true }
+        s.changed += cost
+        if s.changed >= 12 { s.allowed = true }
+    }
+    s.last = now
+    let (next, changes) = s.tree.edited(s.doc.text(), delta)
+    std.mem.replace(mut s.tree, move next).close()
+    .Some(Update { delta: move delta, changes: move changes })
+}
+
+pub fn Session.insert(mut s: Session, value: str, kind: text.Kind, now: u64) -> Option<Update> fails { text.Refused } {
+    let sel = s.place.selection
+    let from = std.num.min(sel.anchor, sel.head)
+    let to = std.num.max(sel.anchor, sel.head)
+    let ending = s.text().file().ending().text()
+    let data = if !value.contains("\r") && !value.contains("\n") { value.clone() } else { value.replace("\r\n", "\n").replace("\r", "\n").replace("\n", ending) }
+    let after = text.Selection.caret(from + data.len())
+    s.apply(.Edit { changes: [text.Change { from, to, text: move data }], kind, after: .Some(after) }, now)?
+}

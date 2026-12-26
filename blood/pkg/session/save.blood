@@ -1,0 +1,161 @@
+namespace session
+
+@derive(Copy, Eq)
+pub enum State { Saved, Editing, Saving, Slow, Failed, Conflict }
+
+pub fn Session.state(s: Session, now: u64) -> State {
+    if s.started is .Some(t) { return if now.saturating_sub(t) > 1000 { .Slow } else { .Saving } }
+    if s.incoming is .Some(_) { return .Conflict }
+    if s.failure is .Some(_) { return .Failed }
+    if s.saved() { .Saved } else { .Editing }
+}
+
+pub fn Session.due(s: Session, now: u64) -> bool {
+    s.state(now) == .Editing && s.base is .Some(_) && s.allowed && now.saturating_sub(s.last) >= 900
+}
+
+linear struct Write {
+    shot: text.Snapshot
+    base: Option<store.File>
+    path: str
+}
+
+struct Receipt {
+    source: u64
+    state: u64
+    base: Option<store.File>
+    notice: store.Notice
+    error: Option<store.Problem>
+}
+
+fn Write.close(move job: Write) {
+    let Write { shot, .. } = move job
+    shot.close()
+}
+
+/// Save As uses exclusive creation. A cancelled panel never submits a request.
+/// Move the baseline to the worker so scheduling stays independent of file size.
+pub fn Session.save(mut s: Session, w: Workers, now: u64, path: str) -> bool {
+    if s.started is .Some(_) { return false }
+    if path.is_empty() && (s.incoming is .Some(_) || s.base is .None) { return false }
+    s.allowed = true
+    if path.is_empty() && s.saved() { return false }
+    s.doc.end_step()
+    let job = Write { shot: s.doc.snapshot(), base: std.mem.replace(mut s.base, .None), path: path.clone() }
+    match w.jobs.try_send(move job) {
+        .Ok(_) => { s.started = .Some(now); s.failure = .None; true }
+        .Err(back) => {
+            let job = match move back { .Full { item } => move item, .Closed { item } => move item }
+            let Write { shot, base, .. } = move job
+            shot.close()
+            s.base = move base
+            s.failure = .Some(.Io)
+            false
+        }
+    }
+}
+
+fn publish(job: Write, mut notice: store.Notice) -> store.File needs { store.Disk } fails { store.Problem } {
+    let path = job.path.clone()
+    if path.is_empty() {
+        let .Some(base) = job.base else { fail .InvalidPath }
+        notice = store.save(base, job.shot)?
+        path = base.path.clone()
+    } else { store.create(path, job.shot)? }
+    let file = store.open(path)?
+    let at = 0u64
+    let same = true
+    job.shot.text().read_file() { part =>
+        let end = at + part.len()
+        if end > file.bytes.len() || !std.bytes.eq(part, file.bytes.view_of()[at..end]) { same = false }
+        at = end
+    }
+    if !same || at != file.bytes.len() { fail .Conflict(path) }
+    move file
+}
+
+fn write(move job: Write) -> Receipt needs { store.Disk } {
+    let notice = store.Notice {}
+    let result = try publish(job, mut notice)
+    let Write { shot, base, .. } = move job
+    defer shot.close()
+    let error: Option<store.Problem> = .None
+    match move result {
+        .Ok(file) => base = .Some(move file)
+        .Err(e) => error = .Some(move e)
+    }
+    Receipt { source: shot.source, state: shot.state, base: move base, notice: move notice, error: move error }
+}
+
+pub fn Workers.save_files(w: Workers) needs { store.Disk } {
+    defer std.sync.Channel.close(w.done)
+    loop {
+        let .Ok(job) = try w.jobs.recv() else { return }
+        if w.done.send(write(move job)) is .Err(_) { return }
+    }
+}
+
+pub fn Workers.finish(w: Workers) {
+    std.sync.Channel.close(w.jobs)
+    std.sync.Channel.close(w.records)
+}
+
+/// Wait only when flushing for close. Typing after a request stays dirty.
+pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
+    if s.started is .None { return false }
+    let r = if wait {
+        w.done.recv() catch { std.sync.ChannelClosed => { s.failure = .Some(.Io); s.started = .None; return false } }
+    } else {
+        let .Ok(item) = w.done.try_recv() else { return false }
+        move item
+    }
+    if r.source != s.doc.source() { s.failure = .Some(.Sequence); return false }
+    let Receipt { state, base, notice, error, .. } = move r
+    s.base = move base
+    s.started = .None
+    s.failure = move error
+    if s.failure is .None {
+        s.doc.mark_saved(state)
+        s.notice = move notice
+        s.incoming = .None
+    }
+    true
+}
+
+pub fn reason(p: store.Problem) -> str {
+    match p {
+        .Full => "The disk is full. Free space or save a copy on another disk."
+        .ReadOnly => "This file is read-only. Save a copy."
+        .Missing => "The file was moved or deleted. Use Save As."
+        .Occupied => "That name is taken. Choose another name."
+        .Conflict(path) => "The file changed during saving. Check $path before trying again."
+        .TooLarge => "The file is too large to save. Copy your edits."
+        .Encoding => "This file is not UTF-8 text. Open a UTF-8 copy."
+        .Busy => "The file is busy. Try again."
+        _ => "Could not save. Try again or use Save As."
+    }
+}
+
+/// Stop accepting input before this call. On failure leave both workers alive
+/// for Retry or Save As. Untitled and guarded first edits remain drafts.
+pub fn Session.flush(mut s: Session, w: Workers, now: u64) fails { store.Problem } {
+    if s.started is .Some(_) { let _ = s.receive(w, true) }
+    if s.failure is .Some(e) { fail e.clone() }
+    if s.log_error is .Some(e) { fail e.clone() }
+    if s.incoming is .Some(f) { fail .Conflict(f.path.clone()) }
+    if !s.saved() && s.allowed && s.base is .Some(_) {
+        if !s.save(w, now, "") || !s.receive(w, true) || !s.saved() { fail s.failure.clone() ?? store.Problem.Io }
+    }
+    w.finish()
+}
+
+/// Only call after both workers joined successfully.
+pub fn Session.check_closed(s: Session, w: Workers) needs { store.Disk } fails { store.Problem } {
+    if s.rev() != w.durable() || s.started is .Some(_) { fail .Sequence }
+    if !s.saved() { return }
+    let draft = store.recover(s.log)?
+    if s.base is .Some(f) {
+        if draft.path == f.path { draft.clear_saved()?; return }
+    }
+    draft.close()?
+}

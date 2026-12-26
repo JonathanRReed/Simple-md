@@ -1,0 +1,113 @@
+namespace session
+
+priv fn roll(mut seed: u64, limit: u64) -> u64 {
+    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    (seed >> 32) % limit
+}
+
+priv fn tokens(tree: markdown.Tree, len: u64) -> Vec<markdown.Token> {
+    let out: Vec<markdown.Token> = []
+    tree.tokens(0, len) { token => out.push(token) }
+    out
+}
+
+priv fn layout(tree: markdown.Tree, c: text.Content) -> page.Page needs { page.Shaper } {
+    let theme = page.Theme.make(false, 1.0)
+    let read = page.read_document(tree, c, theme.measures(340.0))
+    page.Page.open(move read, move theme, "/", 400.0, 180.0, 2.0)
+}
+
+priv fn compare(s: Session, model: str, mut p: page.Page) needs { page.Shaper } {
+    assert std.bytes.eq(s.text().bytes(0, s.text().len()), model)
+    assert model.is_char_boundary(s.place.selection.head) && model.is_char_boundary(s.place.selection.anchor)
+    let fresh = markdown.parse(model, markdown.Options.github())
+    defer fresh.close()
+    assert tokens(fresh, model.len()) == tokens(s.tree(), model.len())
+    while !p.settle(s.tree(), s.text()) {}
+    let q = layout(fresh, s.text())
+    defer q.forget_all()
+    let (at, down) = p.reading()
+    q.go(fresh, s.text(), at, down)
+    while !q.settle(fresh, s.text()) {}
+    assert q.index.count == p.index.count && q.len == p.len
+    for b in p.blocks {
+        let f = q.index.at(b.i)
+        assert b.place == f.from
+        for a in q.blocks {
+            if a.i != b.i { continue }
+            assert a.laid.height == b.laid.height && a.laid.rows.len() == b.laid.rows.len()
+            for i in 0..a.laid.rows.len() {
+                let x = a.laid.rows[i]
+                let y = b.laid.rows[i]
+                assert x.from == y.from && x.to == y.to && x.width == y.width && x.base == y.base && x.x == y.x
+            }
+        }
+    }
+}
+
+priv fn play(mut s: Session, seed: u64, count: u64) needs { page.Shaper } fails { text.Refused } {
+    let rng = seed
+    let history: Vec<str> = [""]
+    let step = 0u64
+    let p = layout(s.tree(), s.text())
+    defer p.forget_all()
+    let values: [str; 13] = ["x", " ", "*", "🐾", "手", "é", "\n", "# ", "\n\n", "- [ ] ", "**bold**", "a\nb", "`"]
+    for i in 0..count {
+        let which = roll(mut rng, 10)
+        let change = if which == 0 && step > 0 {
+            step -= 1
+            s.apply(.Undo, i)?
+        } else if which == 1 && step + 1 < history.len() {
+            step += 1
+            s.apply(.Redo, i)?
+        } else {
+            let value = values[roll(mut rng, values.len())]
+            let old: view str = history[step]
+            let a = old.floor_char_boundary(roll(mut rng, old.len() + 1))
+            let end = if old.len() > 180 || which < 4 { a + roll(mut rng, old.len() - a + 1) } else { a }
+            let b = old.floor_char_boundary(end)
+            let next = "${old[0..a]}$value${old[b..old.len()]}"
+            s.place.selection = text.Selection { anchor: a, head: b }
+            let update = s.insert(value, .Other, i)?
+            if next != history[step] {
+                step += 1
+                history.truncate(step)
+                history.push(move next)
+            }
+            move update
+        }
+        if change is .Some(u) { p.edited(s.tree(), s.text(), u.delta, u.changes) }
+        if which == 7 { p.scroll_to(roll(mut rng, 500).to_f64()) }
+        compare(s, history[step], mut p)
+    }
+    while s.apply(.Undo, count)? is .Some(_) { step -= 1 }
+    assert step == 0 && s.text().len() == 0 && s.saved()
+}
+
+test "random edits and history match plain text, fresh tokens and reader rows" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-random")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let count = 50_000u64
+        for seed in [17u64, 51, 227, 1229] {
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log", .None, false, w)?
+            defer s.close()
+            let state = std.sync.Shared.new_mutex(page.EvenState.new())
+            defer std.sync.Shared.release_mutex(move state)
+            scope {
+                let worker = fork { w.drain()? }
+                let result = provide { page.Even(state) } { try play(mut s, seed, count) }
+                w.finish()
+                std.tasks.Task.join(move worker)?
+                result?
+            }
+            let draft = store.recover(s.log)?
+            defer draft.close()?
+            assert !draft.torn && draft.rev == s.rev() && draft.doc.text().len() == 0
+            std.sync.Shared.with_mutex(state) { mut st => assert st.live == 0 }
+        }
+    }
+}

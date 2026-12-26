@@ -1,0 +1,11 @@
+Package {
+    name: "session"
+    caps: []
+    test_caps: [.Fs, .Stdio, .Env, .Process, .Clock, .Scheduler]
+    test_deps: [Dep { name: "page", source: .Path { path: "../page" } }]
+    deps: [
+        Dep { name: "text", source: .Path { path: "../text" } }
+        Dep { name: "markdown", source: .Path { path: "../markdown" } }
+        Dep { name: "store", source: .Path { path: "../store" }, allow_ffi: true }
+    ]
+}

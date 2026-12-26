@@ -1,0 +1,59 @@
+namespace session
+
+priv fn boundary(value: str, at: u64) -> bool {
+    value.is_char_boundary(at) && !(at > 0 && at < value.len() && value.byte(at-1) == 13 && value.byte(at) == 10)
+}
+
+/// Trim common bytes without cutting a character or a CRLF in either version.
+fn difference(old: str, next: str) -> text.Change {
+    let n = std.num.min(old.len(), next.len())
+    let from = 0u64
+    while from < n && old.byte(from) == next.byte(from) { from += 1 }
+    while !boundary(old, from) || !boundary(next, from) { from -= 1 }
+    let a = old.len()
+    let b = next.len()
+    while a > from && b > from && old.byte(a-1) == next.byte(b-1) { a -= 1; b -= 1 }
+    while !boundary(old, a) || !boundary(next, b) { a += 1; b += 1 }
+    text.Change { from, to: a, text: next[from..b].clone() }
+}
+
+/// Feed stable watcher samples here. On Busy, read again after the save completes.
+pub fn Session.outside(mut s: Session, move file: store.File, now: u64) -> Option<Update> fails { store.Problem } {
+    if s.started is .Some(_) { fail .Busy }
+    let .Some(base) = s.base else { fail .InvalidPath }
+    if file.path != base.path { fail .InvalidPath }
+    if file.bytes.contains(0) { fail .Encoding }
+    if file.bytes == base.bytes {
+        s.base = .Some(move file)
+        s.incoming = .None
+        return .None
+    }
+    let disk = std.text.from_utf8(file.bytes) catch { _ => fail .Encoding }
+    let before = std.text.from_utf8(base.bytes) catch { _ => fail .Encoding }
+    let current = std.bytes.Bytes.new()
+    s.text().read_file() { part => current.push_bytes(part) }
+    let local = current.to_str() catch { _ => fail .Encoding }
+    let merged = store.merge(before, local, disk)
+    // The document stores BOM outside the editable range. Never strip a changed BOM.
+    if merged is .Conflict { .. } || disk.starts_with("﻿") != s.text().file().bom {
+        s.incoming = .Some(move file)
+        return .None
+    }
+    let .Clean(next) = move merged else { fail .Sequence }
+    let was_allowed = s.allowed
+    let changed = s.changed
+    let update: Option<Update> = .None
+    if next != local {
+        let skip: u64 = if s.text().file().bom { 3 } else { 0 }
+        let c = difference(local[skip..local.len()], next[skip..next.len()])
+        update = s.apply(.Edit { changes: [move c], kind: .Other, after: .None }, now) catch { _ => fail .Encoding }
+    }
+    // After a merge the old saved state is no longer on disk, even if undo reaches it.
+    s.doc.mark_saved(if next == disk { s.doc.state() } else { std.u64.MAX })
+    s.allowed = was_allowed
+    s.changed = if s.saved() { 0 } else { changed }
+    s.base = .Some(move file)
+    s.incoming = .None
+    s.failure = .None
+    move update
+}

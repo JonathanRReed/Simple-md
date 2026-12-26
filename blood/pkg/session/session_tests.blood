@@ -1,0 +1,202 @@
+namespace session
+
+test "snapshot save, more typing, undo, redo and recovery agree on bytes" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-save")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path, "﻿a\r\nb\r")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log", .Some(store.open(path)?), true, w)?
+        defer s.close()
+        let log = s.log.clone()
+        scope {
+            let journal = fork { w.drain()? }
+            let saves = fork { w.save_files() }
+            let result: Option<()> = try exercise(mut s, w, path)
+            w.finish()
+            std.tasks.Task.join_ok(move saves)
+            std.tasks.Task.join(move journal)?
+            assert result is .Some(_)
+        }
+        assert w.written() == s.rev() && w.durable() == s.rev()
+        let draft = store.recover(log)?
+        defer draft.close()?
+        assert !draft.torn && draft.doc.text().bytes(0, 100) == std.bytes.of_str("a\r\n🐈x!b\r")
+    }
+}
+
+priv fn exercise(mut s: Session, w: Workers, path: str) needs { store.Disk } fails { store.Problem, text.Refused } {
+    assert !s.save(w, 0, "")
+    s.place = Place { selection: text.Selection.caret(3), top: 1, down: 1.25 }
+    let _ = s.insert("🐈", .Typing, 1)?
+    let _ = s.insert("x", .Typing, 2)?
+    assert s.due(902)
+    assert s.save(w, 902, "")
+    assert s.state(1903) == .Slow
+    let _ = s.insert("!", .Typing, 903)?
+    assert s.receive(w, true) && !s.saved()
+    assert store.open(path)?.bytes == std.bytes.of_str("﻿a\r\n🐈xb\r")
+    let _ = s.apply(.Undo, 904)?
+    assert s.saved() && s.place.selection.head == 8
+    let _ = s.apply(.Undo, 905)?
+    assert s.place.selection.head == 3 && s.place.top == 1 && s.place.down == 1.25
+    let _ = s.apply(.Redo, 906)?
+    let _ = s.apply(.Redo, 907)?
+    assert !s.saved()
+}
+
+test "outside changes undo, merge disjoint edits and retain conflicting versions" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-outside")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path, "a\nb\nc\n")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log", .Some(store.open(path)?), true, w)?
+        defer s.close()
+        std.sys.write_text(path, "a\nb\ncat\n")?
+        assert s.outside(store.open(path)?, 10)? is .Some(_)
+        assert s.saved()
+        let _ = s.apply(.Undo, 20)?
+        assert !s.saved() && s.text().bytes(0, 99) == std.bytes.of_str("a\nb\nc\n")
+        let _ = s.apply(.Redo, 30)?
+        assert s.saved()
+        let _ = s.insert("x", .Typing, 40)?
+        std.sys.write_text(path, "a\nb\ndog\n")?
+        let _ = s.outside(store.open(path)?, 50)?
+        assert !s.saved() && !s.due(4000)
+        assert s.text().bytes(0, 99) == std.bytes.of_str("xa\nb\ndog\n")
+        std.sys.write_text(path, "z\nb\ndog\n")?
+        let _ = s.outside(store.open(path)?, 60)?
+        assert s.state(60) == .Conflict && !s.save(w, 70, "")
+        assert s.text().bytes(0, 99) == std.bytes.of_str("xa\nb\ndog\n")
+        assert s.incoming == .Some(store.open(path)?)
+        w.finish()
+        w.drain()?
+    }
+}
+
+test "first autosave needs a deliberate edit and 900 ms idle" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-first")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path, "Before")?
+        for pause in [true, false] {
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log", .Some(store.open(path)?), true, w)?
+            defer s.close()
+            let _ = s.insert("x", .Typing, 1)?
+            assert !s.due(9000)
+            let _ = s.apply(.Undo, 10000)?
+            let _ = s.insert(if pause { "a" } else { "🐈🐈🐈🐈🐈x" }, .Typing, 12000)?
+            assert !s.due(20000)
+            let then: u64 = if pause { 13500 } else { 12010 }
+            let _ = s.insert("y", .Typing, then)?
+            assert !s.due(then + 899) && s.due(then + 900)
+            w.finish()
+            w.drain()?
+        }
+    }
+}
+
+test "old app byte fixtures survive editing, saving, undo and saving again" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-bytes")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let fixtures = std.sys.Env.var("SESSION_FIXTURES") ?? "../../../app/test/fixtures/bytes"
+        for name in ["lf", "crlf", "cr", "mixed", "bom-crlf", "no-final-newline", "astral", "binary-looking", "irregular-table", "metadata"] {
+            let bytes = std.sys.Fs.read("$fixtures/$name.md")?
+            let path = "$root/$name.md"
+            std.sys.Fs.write(path, bytes)?
+            let w = Workers.new()
+            defer w.close()?
+            let file = store.open(path)?
+            let id = file.id.clone()
+            let s = open("$root/log", .Some(move file), true, w)?
+            defer s.close()
+            assert !s.save(w, 0, "") && store.open(path)?.id == id
+            let at = s.text().line_start(1)
+            s.place.selection = text.Selection.caret(at)
+            let _ = s.insert("edited ", .Other, 50)?
+            scope {
+                let worker = fork { w.save_files() }
+                defer std.tasks.Task.join_ok(move worker)
+                defer w.finish()
+                assert s.save(w, 100, "") && s.receive(w, true) && s.saved()
+                let _ = s.apply(.Undo, 110)?
+                assert s.save(w, 120, "") && s.receive(w, true) && s.saved()
+            }
+            w.drain()?
+            assert store.open(path)?.bytes == bytes
+            store.recover(s.log)?.clear_saved()?
+        }
+    }
+}
+
+test "undo after forming a CRLF replays in the journal" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-crlf")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path, "\rx\n")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log", .Some(store.open(path)?), true, w)?
+        defer s.close()
+        s.place.selection = text.Selection { anchor: 1, head: 2 }
+        let _ = s.insert("", .Deleting, 1)?
+        let _ = s.apply(.Undo, 2)?
+        w.finish()
+        w.drain()?
+        let draft = store.recover(s.log)?
+        defer draft.close()?
+        assert !draft.torn && draft.rev == 2
+    }
+}
+
+test "untitled work survives close, failed exclusive creation and retry" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-untitled")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/occupied.md"
+        std.sys.write_text(path, "Original")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log", .None, false, w)?
+        defer s.close()
+        let _ = s.insert("New 🐾", .Other, 1)?
+        s.flush(w, 2)?
+        w.drain()?
+        s.check_closed(w)?
+        let io = Workers.new()
+        defer io.close()?
+        let next = resume("$root/log", store.recover(s.log)?, io)?
+        defer next.close()
+        assert !next.saved() && next.text().bytes(0, 20) == std.bytes.of_str("New 🐾")
+        scope {
+            let worker = fork { io.save_files() }
+            defer std.tasks.Task.join_ok(move worker)
+            defer io.finish()
+            assert next.save(io, 10, path) && next.receive(io, true)
+            assert next.failure == .Some(.Occupied) && !next.saved()
+            assert store.open(path)?.bytes == std.bytes.of_str("Original")
+            assert next.save(io, 11, "$root/new.md")
+            let _ = next.insert("More ", .Other, 12)?
+            next.flush(io, 13)?
+        }
+        io.drain()?
+        next.check_closed(io)?
+        assert store.open("$root/new.md")?.bytes == std.bytes.of_str("More New 🐾")
+    }
+}
