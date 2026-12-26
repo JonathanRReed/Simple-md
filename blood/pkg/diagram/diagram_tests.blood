@@ -278,3 +278,11 @@ test "diagram.three groups of six coincident markers" {
     }
     assert(count==18)
 }
+
+test "diagram.forward Gantt dependencies preserve section order" {
+    let d = example("gantt\nsection One\nA :a, 2026-01-01, 1d\nB :b, after c, 1d\nsection Two\nC :c, after a, 3d")
+    assert(d.error.is_empty() && d.items[2].id=="b")
+    assert(d.items[2].values[0]==(date("2026-01-05") ?? 0.0))
+    assert(example("gantt\nA :a, after b, 1d\nB :b, after a, 3d").line>0)
+    assert(example("gantt\nA :a, 2026-02-29, 1d").line>0)
+}
