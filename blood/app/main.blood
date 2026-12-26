@@ -1,0 +1,33 @@
+/// SimpleMD Blood.
+namespace app
+
+priv fn number(s: str, otherwise: f64) -> f64 { std.num.parse_f64(s) ?? otherwise }
+
+priv fn render_job(args: [str]) -> Option<RenderJob> {
+    let job = RenderJob { file: "", out: "" }
+    let i: u64 = 1
+    while i < args.len() {
+        let a: str = args[i]
+        let next = if i + 1 < args.len() { args[i + 1].clone() } else { "" }
+        i += 2
+        if a == "--width" { job.width = number(next, 900.0).to_f32() } else if a == "--height" { job.height = number(next, 1200.0).to_f32() } else if a == "--scroll" { job.scroll = number(next, 0.0) } else if a == "--zoom" { job.zoom = number(next, 1.0).to_f32() } else if a == "--theme" { job.dark = next == "dark" } else {
+            i -= 1
+            if job.file.len() == 0 { job.file = a.clone() } else { job.out = a.clone() }
+        }
+    }
+    if job.file.len() == 0 || job.out.len() == 0 { .None } else { .Some(job) }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, ui.WindowHost, mactext.Native, mactext.CoreText } {
+        let args = std.os.args()
+        if args.len() > 0 && args[0] == "--headless-render" {
+            let job = render_job(args) ?? {
+                std.sys.Stdio.eprintln("simplemd-blood --headless-render IN OUT [--width N] [--height N] [--theme light|dark] [--scroll N] [--zoom N]")
+                return 1
+            }
+            return render_page(job)?
+        }
+        0
+    }
+}
