@@ -1,0 +1,181 @@
+/// All coordinates are device pixels. The caller owns the BGRA destination
+/// and a read-only bank of byte masks and premultiplied BGRA pictures.
+namespace paint
+
+pub const BOX: u32 = 0
+pub const MASK: u32 = 1
+pub const PICTURE: u32 = 2
+pub const CURVE: u32 = 3
+
+@repr(C)
+pub struct Item {
+    kind: u32 = 0, offset: u32 = 0, pitch: u32 = 0, polarity: u32 = 0
+    x: f32, y: f32, w: f32, h: f32
+    left: f32 = 0.0, top: f32 = 0.0, right: f32 = 100000.0, bottom: f32 = 100000.0
+    b: f32 = 0.0, g: f32 = 0.0, r: f32 = 0.0, a: f32 = 1.0
+    radius: f32 = 0.0, cx: f32 = 0.0, cy: f32 = 0.0, ex: f32 = 0.0, ey: f32 = 0.0
+    sx: f32 = 1.0, sy: f32 = 1.0
+}
+
+priv fn unit(v: f32) -> f32 { std.num.clamp(v,0.0,1.0) }
+
+priv fn decode(v: f32) -> f32 {
+    if v <= 0.04045 { v/12.92 } else { std.f32.pow((v+0.055)/1.055,2.4) }
+}
+
+priv fn encode(v: f32) -> f32 {
+    if v <= 0.0031308 { v*12.92 } else { 1.055*std.f32.pow(v,1.0/2.4)-0.055 }
+}
+
+priv fn byte(v: f32) -> u8 { (unit(v)*255.0+0.5).to_u8() }
+
+/// Match the text shader's stem weight on light and dark paper.
+priv fn weight(a: f32, ink: f32, paper: f32) -> f32 {
+    let back = decode(paper)
+    if std.f32.abs(ink-back)<0.02 { return a }
+    unit((decode(paper+(encode(ink)-paper)*a)-back)/(ink-back))
+}
+
+priv fn coverage(a: f32, ink: f32, mode: u32) -> f32 {
+    if mode==1 { return weight(a,ink,0.94) }
+    if mode==2 { return weight(a,ink,0.06) }
+    let t = unit((encode(ink)-0.35)/0.3)
+    let light = weight(a,ink,0.94)
+    light+(weight(a,ink,0.06)-light)*t*t*(3.0-2.0*t)
+}
+
+priv fn distance(q: Item, x: f32, y: f32) -> f32 {
+    let t: f32 = 0.5
+    let dx: f32 = 0.0
+    let dy: f32 = 0.0
+    for i in 0..6 {
+        let u = 1.0-t
+        dx = u*u*q.x+2.0*t*u*q.cx+t*t*q.ex-x
+        dy = u*u*q.y+2.0*t*u*q.cy+t*t*q.ey-y
+        if i==5 { break }
+        let vx = 2.0*(u*(q.cx-q.x)+t*(q.ex-q.cx))
+        let vy = 2.0*(u*(q.cy-q.y)+t*(q.ey-q.cy))
+        t = unit(t-(dx*vx+dy*vy)/(vx*vx+vy*vy+0.00001))
+    }
+    std.f32.sqrt(dx*dx+dy*dy)
+}
+
+priv fn rounded(q: Item, x: f32, y: f32) -> f32 {
+    let dx = std.f32.abs(x-q.x-q.w*0.5)-q.w*0.5+q.radius
+    let dy = std.f32.abs(y-q.y-q.h*0.5)-q.h*0.5+q.radius
+    let a = std.num.max(dx,0.0)
+    let b = std.num.max(dy,0.0)
+    unit(0.5+q.radius-std.f32.sqrt(a*a+b*b)-std.num.min(0.0,std.num.max(dx,dy)))
+}
+
+priv fn solid(mut dst: [u8], start: u64, end: u64, color: u32) {
+    let v = std.simd.u32x8.splat(color)
+    let i = start
+    while i+32<=end { std.simd.u32x8.store(v,mut dst,i); i+=32 }
+    while i<end {
+        dst[i] = (color&255).to_u8()
+        dst[i+1] = ((color>>8)&255).to_u8()
+        dst[i+2] = ((color>>16)&255).to_u8()
+        dst[i+3] = 255
+        i+=4
+    }
+}
+
+priv fn edge(x: f32, limit: u64) -> u64 {
+    std.num.clamp(std.f32.ceil(x-0.5),0.0,limit.to_f32()).to_u64()
+}
+
+priv fn blend(v: f32, old: u8, inv: f32, linear: [f32], gamma: [u8]) -> u8 {
+    gamma[(unit(v+linear[old.to_u64()]*inv)*4096.0+0.5).to_u64()]
+}
+
+priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], bank: [u8], linear: [f32], gamma: [u8]) {
+    let last = first+dst.len()/stride
+    let weights = [0.0f32; 256]
+    let prev: f32 = -1.0
+    let mode = 0u32
+    for q in items {
+        if q.a<=0.0 { continue }
+        let x = q.x
+        let y = q.y
+        let end = x+q.w
+        let bottom = y+q.h
+        if q.kind==CURVE {
+            let pad = q.radius+1.0
+            x = std.num.min(q.x,std.num.min(q.cx,q.ex))-pad
+            y = std.num.min(q.y,std.num.min(q.cy,q.ey))-pad
+            end = std.num.max(q.x,std.num.max(q.cx,q.ex))+pad
+            bottom = std.num.max(q.y,std.num.max(q.cy,q.ey))+pad
+        }
+        if bottom<=first.to_f32() || y>=last.to_f32() { continue }
+        let top = std.num.max(first,edge(std.num.max(q.top,y),last))
+        let stop = edge(std.num.min(q.bottom,bottom),last)
+        let left = edge(std.num.max(q.left,x),width)
+        let right = edge(std.num.min(q.right,end),width)
+        if top>=stop || left>=right { continue }
+        let fill = q.kind==BOX && q.radius==0.0 && q.a==1.0
+        let color = 0u32
+        if fill {
+            color = 0xff000000 | byte(encode(q.b)).to_u32() | (byte(encode(q.g)).to_u32()<<8) | (byte(encode(q.r)).to_u32()<<16)
+        }
+        if q.kind==MASK {
+            let ink = unit((q.r*0.2126+q.g*0.7152+q.b*0.0722)/q.a)
+            if ink!=prev || mode!=q.polarity {
+                for n in 0..256 { weights[n] = coverage(n.to_f32()/255.0,ink,q.polarity) }
+                prev = ink
+                mode = q.polarity
+            }
+        }
+        for row in top..stop {
+            let base = (row-first)*stride
+            if fill { solid(mut dst,base+left*4,base+right*4,color); continue }
+            let py = row.to_f32()+0.5
+            for col in left..right {
+                let px = col.to_f32()+0.5
+                let a: f32 = 1.0
+                let b = q.b
+                let g = q.g
+                let r = q.r
+                let alpha = q.a
+                if q.kind==MASK || q.kind==PICTURE {
+                    let size = if q.kind==MASK { 1u64 } else { 4u64 }
+                    let ix = ((px-q.x)*q.sx).to_u64()*size
+                    let iy = ((py-q.y)*q.sy).to_u64()
+                    let at = q.offset.to_u64()+iy*q.pitch.to_u64()+ix
+                    if ix+size>q.pitch.to_u64() || at+size>bank.len() { continue }
+                    if q.kind==MASK {
+                        a = weights[bank[at].to_u64()]
+                    } else {
+                        alpha = bank[at+3].to_f32()/255.0
+                        if alpha==0.0 { continue }
+                        b = decode(bank[at].to_f32()/(255.0*alpha))*alpha
+                        g = decode(bank[at+1].to_f32()/(255.0*alpha))*alpha
+                        r = decode(bank[at+2].to_f32()/(255.0*alpha))*alpha
+                    }
+                } else if q.kind==CURVE {
+                    a = unit(0.5+(q.radius-distance(q,px,py))/1.5)
+                } else if q.radius>0.0 { a = rounded(q,px,py) }
+                if a<=0.002 { continue }
+                let i = base+col*4
+                let inv = 1.0-alpha*a
+                dst[i] = blend(b*a,dst[i],inv,linear,gamma)
+                dst[i+1] = blend(g*a,dst[i+1],inv,linear,gamma)
+                dst[i+2] = blend(r*a,dst[i+2],inv,linear,gamma)
+                dst[i+3] = byte(alpha*a+inv*dst[i+3].to_f32()/255.0)
+            }
+        }
+    }
+}
+
+/// Repaint a contiguous range of rows. Each worker owns whole rows.
+pub fn draw(mut dst: [u8], stride: u64, width: u64, first: u64, items: [Item], bank: [u8]) needs { std.tasks.Tasks } {
+    if stride==0 || width>stride/4 || dst.len()%stride!=0 { return }
+    let linear = [0.0f32; 256]
+    let gamma = [0u8; 4097]
+    for i in 0..256 { linear[i] = decode(i.to_f32()/255.0) }
+    for i in 0..4097 { gamma[i] = byte(encode(i.to_f32()/4096.0)) }
+    let rows = std.num.max(64u64,(dst.len()/stride+7)/8)
+    std.tasks.par_for_chunks_mut(mut dst,rows*stride) { n, mut chunk =>
+        band(mut chunk,stride,first+n*rows,width,items,bank,linear,gamma)
+    }
+}
