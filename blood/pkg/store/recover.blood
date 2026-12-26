@@ -20,7 +20,8 @@ priv fn replay(mut doc: text.Document, body: [u8]) fails { Problem } {
         changes.push(text.Change { from, to: from + gone, text: value })
         i += n
     }
-    let _ = doc.edit(changes, [], text.Context {}) catch { _ => fail .Corrupt }
+    let delta = doc.edit(changes, [], text.Context {}) catch { _ => fail .Corrupt }
+    if delta.is_empty() { fail .Corrupt }
 }
 
 pub linear struct Draft {
@@ -85,7 +86,7 @@ pub fn recover(log: str) -> Draft needs { Disk } fails { Problem } {
         let end = at + 8 + size
         hash = checksum(hash, b[at..end])
         if hash != number(b, end) { break }
-        replay(mut doc, b[at + 8..end])?
+        if rev == std.u64.MAX || (try replay(mut doc, b[at + 8..end])) is .Err(_) { break }
         at = end + 8
         rev += 1
     }

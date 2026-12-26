@@ -124,3 +124,39 @@ test "a relative path cannot redirect recovery" {
         }
     }
 }
+
+test "forged lengths, a bad splice and a symlink never replay into the document" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-forged")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        for i in 0u64..6 {
+            let path = "$root/draft-$i.smd"
+            let b = std.bytes.Bytes.new()
+            b.push_u64_le(MAGIC)
+            b.push_u64_le(if i == 4 { std.u64.MAX } else { 0 })
+            b.push_u64_le(if i == 0 { std.u64.MAX } else { 0 })
+            b.push_u64_le(if i == 1 { std.u64.MAX } else { 1 })
+            b.push_bytes(b"a")
+            let h = checksum(MAGIC, b)
+            b.push_u64_le(h)
+            let start = b.len()
+            b.push_u64_le(if i == 2 { std.u64.MAX } else { 25 })
+            b.push_u64_le(if i == 3 { std.u64.MAX } else { 1 })
+            b.push_u64_le(0)
+            b.push_u64_le(if i == 5 { std.u64.MAX } else { 1 })
+            b.push_bytes(b"b")
+            let tail = checksum(h, b.view_of()[start..b.len()])
+            b.push_u64_le(tail)
+            let fd = Disk.create(path)?
+            Disk.write(fd, b)?
+            Disk.close(fd)?
+            if (try recover(path)) is .Ok(d) {
+                defer d.close()?
+                assert i >= 2 && d.torn && d.doc.text().bytes(0, 3) == [97]
+            } else { assert i < 2 }
+        }
+        run("ln", ["-s", "$root/draft-2.smd", "$root/draft-link.smd"])?
+        if (try recover("$root/draft-link.smd")) is .Ok(d) { d.close()?; assert false }
+    }
+}
