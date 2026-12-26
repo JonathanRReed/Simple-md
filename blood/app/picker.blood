@@ -134,7 +134,6 @@ fn Picker.filter(mut p: Picker) {
 
 fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
     let picker = Picker { kind }
-    let host = d.panes[k].host
     if kind == PALETTE {
         picker.commands(d.office.logs != "", d.menu_for(k))
     } else if kind == SORT_TABLE {
@@ -162,12 +161,12 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
         if d.panes[k].path == "" || !d.panes[k].ready { return }
         d.panes[k].choice += 1
         picker.loading = true
-        Mac.siblings(host, d.panes[k].choice, folder_of(d.panes[k].path))
+        Mac.siblings(d.panes[k].id, d.panes[k].choice, folder_of(d.panes[k].path))
     }
     picker.filter()
     d.panes[k].picker = picker
     d.panes[k].dirty = true
-    Mac.picker(host, 1)
+    Mac.picker(d.panes[k].host, 1)
 }
 
 fn Pane.dismiss_picker(mut p: Pane) needs { Mac } {
@@ -250,7 +249,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         picker.scanned = true
         picker.loading = true
         d.panes[k].choice+=1
-        Mac.nearby(host,d.panes[k].choice,folder_of(d.panes[k].path))
+        Mac.nearby(d.panes[k].id,d.panes[k].choice,folder_of(d.panes[k].path))
     }
     d.panes[k].picker = picker
     if ev.kind == 7 || ev.kind == 8 { d.panes[k].dirty = true }

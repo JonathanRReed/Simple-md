@@ -150,9 +150,9 @@ static CGFloat titleHeight(NSWindow *w) { return MAX(0,w.contentView.bounds.size
 static NSColor *tabColor(uint32_t rgb) {
     return [NSColor colorWithSRGBRed:(rgb>>16)/255. green:((rgb>>8)&255)/255. blue:(rgb&255)/255. alpha:1];
 }
+static NSWindowUserTabbingPreference testPreference = NSWindowUserTabbingPreferenceAlways;
 uint32_t sm_prefer(uint64_t host) {
-    if (testBoard) return 1;
-    switch (NSWindow.userTabbingPreference) {
+    switch (testBoard ? testPreference : NSWindow.userTabbingPreference) {
         case NSWindowUserTabbingPreferenceManual: return 0;
         case NSWindowUserTabbingPreferenceInFullScreen: return !!(window_of(host).styleMask & NSWindowStyleMaskFullScreen);
         default: return 1;

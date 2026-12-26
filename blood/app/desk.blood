@@ -419,13 +419,13 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
         match o.kind {
             ORDER_MENU => d.command(papers, o.tag, o.host, jobs)
             ORDER_OPEN => d.open_file(path, o.host, jobs)
-            6 => if d.pane_of(0, o.host) is .Some(k) {
+            6 => if d.pane_of(o.host,0) is .Some(k) {
                 if d.panes[k].picker.kind == SIBLINGS && d.panes[k].choice == o.tag {
                     if path != "" { d.panes[k].picker.file(path, 0) }
                     else { d.panes[k].picker.loading = false; d.panes[k].picker.filter(); d.panes[k].dirty = true }
                 }
             }
-            7 => if d.pane_of(0,o.host) is .Some(k) {
+            7 => if d.pane_of(o.host,0) is .Some(k) {
                 if d.panes[k].picker.kind==QUICK && d.panes[k].choice==o.tag {
                     if path!="" {
                         for file in path.lines() { d.panes[k].picker.file(file,0) }

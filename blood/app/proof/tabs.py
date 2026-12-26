@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 assert os.environ["MAC_SLOT_HELD"]
 with tempfile.TemporaryDirectory() as tmp:
@@ -115,3 +116,51 @@ quit?
             steps += f"menu {theme}\nmenu {family}\ntabs ax 11\n"
     run(steps+"menu 104\ntabs into\ntabs windows 1\ntabs count 12\ncmd q\nquit?")
     assert all(p.read_bytes()==b"line\r\n" for p in notes)
+    run(f"""finder {a}
+tabs prefer 0
+finder {b}
+tabs windows 2
+tabs prefer 1
+finder {c}
+tabs windows 2
+tabs count 2
+shown {c}
+cmd w
+recent third.md
+shown {c}
+cmd q
+quit?
+""")
+    conflict = root/"draft.md"
+    conflict.write_bytes(b"before")
+    ready = root/"ready.png"
+    steps = root/"steps"
+    steps.write_text(f"""open {b}
+open {conflict}
+menu 51
+commit Mine
+cmd 1
+shown {b}
+shot {ready}
+pause
+pause
+hidden-conflict {conflict}
+cmd 2
+editor-value Minebefore
+cmd s
+cmd q
+editor-value Minebefore
+""")
+    with subprocess.Popen([sys.argv[1],"--window-drive",steps],env=env,stderr=subprocess.PIPE,text=True) as child:
+        try:
+            end = time.monotonic()+8
+            while not ready.exists() and child.poll() is None and time.monotonic()<end:
+                time.sleep(.002)
+            conflict.write_bytes(b"outside")
+            log = child.communicate(timeout=6)[1]
+            if child.returncode:
+                print(log)
+                sys.exit(1)
+        finally:
+            if child.poll() is None: child.kill()
+    assert conflict.read_bytes()==b"outside" and list((root/".drafts").glob("*.smd"))

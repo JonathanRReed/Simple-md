@@ -4,6 +4,10 @@ static BOOL tabStep(NSWindow *w, NSString *value) {
     NSArray<NSString *> *args = [value componentsSeparatedByString:@" "];
     NSString *op = args.firstObject;
     NSUInteger i = args.lastObject.integerValue;
+    if ([op isEqual:@"prefer"]) {
+        testPreference = i ? NSWindowUserTabbingPreferenceAlways : NSWindowUserTabbingPreferenceManual;
+        return YES;
+    }
     if ([op isEqual:@"windows"]) {
         NSUInteger count = 0;
         for (NSWindow *other in NSApp.windows) if (host_of(other) && other.windowNumber>0) count++;

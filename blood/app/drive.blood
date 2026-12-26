@@ -230,6 +230,15 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return names == rest
         }
+        "hidden-conflict" => {
+            for p in d.panes {
+                if !p.selected && p.path==rest {
+                    let i = paper_of(papers,p.id) ?? { return false }
+                    return p.editor.active && papers[i].writing[0].incoming is .Some(_)
+                }
+            }
+            return false
+        }
         "front-file" => {
             let i = d.pane_of(0, Mac.key()) ?? { return false }
             for p in d.panes { if p.suspended == (p.id == d.panes[i].id) { return false } }
