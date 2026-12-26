@@ -37,7 +37,7 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | **Correct** | | | |
 | CommonMark spec examples | official file | all | not measured |
 | GitHub dialect examples and real READMEs | official file, old corpus | all, or named with a reason | plain `md`: 15 of 42 like the old app, 0 of 41 like GitHub (heading IDs, raw HTML and GitHub extras missing) |
-| Math, diagram types, code languages | old app's list, then rivals' | at least the longest list | diagrams 4 of the old app's 33, code languages 20 of 73, common math drawn |
+| Math, diagram types, code languages | old app's list, then rivals' | at least the longest list | diagrams 4 of the old app's 33, code languages 73 of 73 (91% like the old app on real files), common math drawn |
 | Hostile documents | fuzzing, old security cases | no crash, no script, no blocked load | not built |
 | **For everyone** | | | |
 | VoiceOver: read, move, edit, hear changes | checklist, by hand | every step | text area answers correctly in process; not heard by a person yet |

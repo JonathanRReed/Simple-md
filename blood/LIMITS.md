@@ -59,7 +59,7 @@ Jonathan, 2026-12-26: "if bloods isn't good enough build a better one using bloo
 | `md` | fast: 5 MB in 16.4 ms on one core, level with the best parsers' claims. No raw HTML tree, heading IDs or GitHub extras; no parsing of only the changed part | run the official CommonMark and GitHub examples, then extend it or write ours |
 | `mermaid` | 4 of the old app's 33 types | ours for the missing 29, the common ones first |
 | `math.tex` | readable, but it draws with stand-in measurements and a text font | our own drawing with the font's real glyphs and metrics |
-| `syntax` | 20 of the old app's 73 languages | ours for the missing 53, by need |
+| `syntax` | 20 of the old app's 73 languages | **replaced** by `pkg/code`: all 73, 204 MB/s. On held-out real files 95.3% like Shiki for the twenty most used (target 97), 89.1% for the others (target 90). Next round, later: PHP 83, Swift 90, CSS 92, C and C++ 92, Ruby 93, shell 94, SQL 94, then assembly, log, HCL, Julia, HTTP |
 
 ## What the compiler itself costs
 
