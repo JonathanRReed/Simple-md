@@ -47,3 +47,5 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
   queue as insertText. The spike injects 5 MB after clipboard decoding
   and checks the bytes without reading the user's pasteboard. Refresh
   candidate coordinates after publishing the new layout.
+* spikes/input/RESULT.md records the queued runs, host diff counts,
+  reproduction commands and checks that need a person.
