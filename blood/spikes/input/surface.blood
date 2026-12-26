@@ -241,4 +241,3 @@ fn wheel(mut s: Editor, dy: f32) {
         s.top -= std.num.min(s.top, count - consumed)
     }
 }
-

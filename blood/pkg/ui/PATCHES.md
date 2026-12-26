@@ -43,3 +43,7 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
 * The input spike shapes large lines in pages, tests scrolling into a
   5 MB line and keeps a drag anchor. Command-Shift-V inserts the next
   refused input at the chosen point without replacing existing text.
+* MacClient.paste sends the complete clipboard value through the same
+  queue as insertText. The spike injects 5 MB after clipboard decoding
+  and checks the bytes without reading the user's pasteboard. Refresh
+  candidate coordinates after publishing the new layout.

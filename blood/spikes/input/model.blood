@@ -66,9 +66,9 @@ fn step(d: text.Document, at: u64, right: bool, unit: ui.CaretUnit) -> u64 {
 
 fn press(mut d: text.Document, mut c: ui.MacClient, key: ui.KeyIn, mods: ui.Mods)
     -> bool needs { ui.MacTextHost, ui.WindowHost } {
-    if c.mark.at != ui.MAC_NONE { return false }
-    let (a, b) = span(d, c.selection)
     let edit = ui.edit_key_on(key, mods, true)
+    if c.mark.at != ui.MAC_NONE && !(edit is .Paste) { return false }
+    let (a, b) = span(d, c.selection)
     let value = ""
     let r = c.selection
     match edit {
@@ -106,7 +106,7 @@ fn press(mut d: text.Document, mut c: ui.MacClient, key: ui.KeyIn, mods: ui.Mods
             let bytes = Vec.filled<u8>(n, 0)
             let out = bytes.items.slice_mut(0, n)
             if ui.WindowHost.clipboard_read(c.host, mut out) != n { return false }
-            value = std.text.from_utf8_lossy(out)
+            return c.paste(std.text.from_utf8_lossy(out))
         }
         .SelectAll => { c.selection = range(d, 0, d.text().len()); return true }
         _ => {

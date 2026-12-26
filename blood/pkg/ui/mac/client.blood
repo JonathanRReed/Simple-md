@@ -267,3 +267,13 @@ pub fn mac_request(id: u64, op: u64, at: u64, len: u64, start: u64, size: u64, u
     MacClient.put(id, move c)
     result
 }
+
+/// Use the same replacement and recovery path for a paste as for insertText.
+/// The caller supplies the full UTF-8 clipboard value, including embedded NULs.
+pub fn MacClient.paste(mut c: MacClient, value: str) -> bool needs { ui.MacTextHost } {
+    if value.is_empty() { return false }
+    let units = ui.edit_utf16(value, 0, value.len(), value.len()).to_u64()
+    if mac_edit(mut c, 1, MacRange {}, MacRange {}, units, value, []) { return true }
+    c.pending.push(MacChange { range: c.selection, value: value.clone(), refused: true })
+    false
+}

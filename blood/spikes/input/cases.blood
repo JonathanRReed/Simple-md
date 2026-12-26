@@ -160,6 +160,11 @@ fn volume(mut sh: ui.Window) needs { ui.MacTextHost, ui.WindowHost, Probe } fail
     flush(mut d, id)
     same(d, big)
     assert Probe.send(host, 11, 0, 0, big) == 1
+    c = ui.MacClient.take(id)
+    assert c.paste(big)
+    ui.MacClient.put(id, move c)
+    flush(mut d, id)
+    assert d.text().len() == 10000000 && extract(d, big.len(), d.text().len()) == big
     let s = Editor { skip: 100 }
     let w = ui.Scene.open_in<ui.InputEvent>(1, 512, 880.0, 600.0)
     let recovery: Vec<ui.MacChange> = []
