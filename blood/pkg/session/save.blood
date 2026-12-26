@@ -36,7 +36,7 @@ fn Write.close(move job: Write) {
 /// Save As uses exclusive creation. A cancelled panel never submits a request.
 /// Move the baseline to the worker so scheduling stays independent of file size.
 pub fn Session.save(mut s: Session, w: Workers, now: u64, path: str) -> bool {
-    if s.started is .Some(_) { return false }
+    if w.source.load(.Acquire) != s.doc.source() || s.started is .Some(_) { return false }
     if path.is_empty() && (s.incoming is .Some(_) || s.base is .None) { return false }
     s.allowed = true
     if path.is_empty() && s.saved() { return false }
@@ -102,7 +102,7 @@ pub fn Workers.finish(w: Workers) {
 
 /// Wait only when flushing for close. Typing after a request stays dirty.
 pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
-    if s.started is .None { return false }
+    if w.source.load(.Acquire) != s.doc.source() || s.started is .None { return false }
     let r = if wait {
         w.done.recv() catch { std.sync.ChannelClosed => { s.failure = .Some(.Io); s.started = .None; return false } }
     } else {
@@ -139,6 +139,8 @@ pub fn reason(p: store.Problem) -> str {
 /// Stop accepting input before this call. On failure leave both workers alive
 /// for Retry or Save As. Untitled and guarded first edits remain drafts.
 pub fn Session.flush(mut s: Session, w: Workers, now: u64) fails { store.Problem } {
+    if w.source.load(.Acquire) != s.doc.source() { fail .Sequence }
+    let _ = s.poll(w, now, false)
     if s.started is .Some(_) { let _ = s.receive(w, true) }
     if s.failure is .Some(e) { fail e.clone() }
     if s.log_error is .Some(e) { fail e.clone() }
@@ -151,11 +153,29 @@ pub fn Session.flush(mut s: Session, w: Workers, now: u64) fails { store.Problem
 
 /// Only call after both workers joined successfully.
 pub fn Session.check_closed(s: Session, w: Workers) needs { store.Disk } fails { store.Problem } {
-    if s.rev() != w.durable() || s.started is .Some(_) { fail .Sequence }
+    if w.source.load(.Acquire) != s.doc.source() || s.rev() != w.durable() || s.started is .Some(_) { fail .Sequence }
     if !s.saved() { return }
     let draft = store.recover(s.log)?
     if s.base is .Some(f) {
-        if draft.path == f.path { draft.clear_saved()?; return }
+        // Save As may have changed the path since the initial checkpoint.
+        // clear_saved rereads this file and verifies every byte before removal.
+        draft.path = f.path.clone()
+        draft.clear_saved()?
+        return
     }
     draft.close()?
+}
+
+
+/// Run on a worker notification or idle deadline. Closing drains pending
+/// requests but must leave a failed save available for an explicit retry.
+pub fn Session.poll(mut s: Session, w: Workers, now: u64, autosave: bool) -> bool {
+    if w.source.load(.Acquire) != s.doc.source() { return false }
+    let changed = s.receive(w, false)
+    if w.errors.try_recv() is .Ok(e) {
+        s.log_error = .Some(e)
+        changed = true
+    }
+    if autosave && s.due(now) { return s.save(w, now, "") }
+    changed
 }

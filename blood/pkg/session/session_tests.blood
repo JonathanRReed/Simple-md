@@ -113,9 +113,18 @@ test "old app byte fixtures survive editing, saving, undo and saving again" {
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
         let fixtures = std.sys.Env.var("SESSION_FIXTURES") ?? "../../../app/test/fixtures/bytes"
+        let corpus = "$fixtures/../../corpus/snapshots"
+        let inputs: Vec<str> = []
         for name in ["lf", "crlf", "cr", "mixed", "bom-crlf", "no-final-newline", "astral", "binary-looking", "irregular-table", "metadata"] {
-            let bytes = std.sys.Fs.read("$fixtures/$name.md")?
-            let path = "$root/$name.md"
+            inputs.push("$fixtures/$name.md")
+        }
+        for entry in std.sys.Fs.list(corpus)? {
+            if entry.name.ends_with(".md") { inputs.push("$corpus/${entry.name}") }
+        }
+        assert inputs.len() == 51
+        for i in 0..inputs.len() {
+            let bytes = std.sys.Fs.read(inputs[i])?
+            let path = "$root/$i.md"
             std.sys.Fs.write(path, bytes)?
             let w = Workers.new()
             defer w.close()?
@@ -155,6 +164,7 @@ test "undo after forming a CRLF replays in the journal" {
         defer s.close()
         s.place.selection = text.Selection { anchor: 1, head: 2 }
         let _ = s.insert("", .Deleting, 1)?
+        assert s.place.selection.head == 2
         let _ = s.apply(.Undo, 2)?
         w.finish()
         w.drain()?
@@ -198,5 +208,62 @@ test "untitled work survives close, failed exclusive creation and retry" {
         io.drain()?
         next.check_closed(io)?
         assert store.open("$root/new.md")?.bytes == std.bytes.of_str("More New 🐾")
+    }
+}
+
+test "unsupported encodings never start an editing session" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let fixtures = std.sys.Env.var("SESSION_FIXTURES") ?? "../../../app/test/fixtures/bytes"
+        let td = std.r#test.TempDir.with_prefix("session-refuse")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        for name in ["invalid-utf8", "utf16be", "utf16le", "utf16be-bom", "utf16le-bom"] {
+            let w = Workers.new()
+            defer w.close()?
+            let path = "$root/$name.md"
+            let bytes = std.sys.Fs.read("$fixtures/$name.md")?
+            std.sys.Fs.write(path, bytes)?
+            match try open("$root/log", .Some(store.open(path)?), true, w) {
+                .Ok(s) => { s.close(); assert false }
+                .Err(e) => assert e == .Encoding
+            }
+            assert store.open(path)?.bytes == bytes
+        }
+    }
+}
+
+test "idle save reaches disk, a competing writer wins and Save As keeps both versions" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-race")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path, "a\r\nb\r\nc\n")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log", .Some(store.open(path)?), false, w)?
+        defer s.close()
+        let _ = s.insert("paste\rline\n", .Other, 5)?
+        assert s.pending(w) == 1
+        scope {
+            let save = fork { w.save_files() }
+            defer std.tasks.Task.join_ok(move save)
+            defer w.finish()
+            assert !s.poll(w, 904, true)
+            assert s.poll(w, 905, true) && s.receive(w, true) && s.saved()
+            assert store.open(path)?.bytes == std.bytes.of_str("paste\r\nline\r\na\r\nb\r\nc\n")
+            let _ = s.insert("local", .Typing, 1000)?
+            std.sys.write_text(path, "foreign")?
+            assert s.save(w, 1001, "") && s.receive(w, true)
+            assert s.state(1002) == .Failed && !s.saved()
+            assert store.open(path)?.bytes == std.bytes.of_str("foreign")
+            assert s.save(w, 1010, "$root/copy.md")
+            s.flush(w, 1011)?
+        }
+        w.drain()?
+        s.check_closed(w)?
+        assert store.drafts("$root/log")?.is_empty()
+        assert store.open(path)?.bytes == std.bytes.of_str("foreign")
+        assert store.open("$root/copy.md")?.bytes == std.bytes.of_str("paste\r\nline\r\nlocala\r\nb\r\nc\n")
     }
 }

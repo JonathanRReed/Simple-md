@@ -81,6 +81,7 @@ priv fn start(dir: str, move doc: text.Document, move base: Option<store.File>, 
         }
     }
     std.sync.Channel.close(io.first)
+    io.source.store(doc.source(), .Release)
     io.written.store(doc.rev(), .Release)
     io.durable.store(doc.rev(), .Release)
     let tree = if base is .Some(f) {
@@ -113,13 +114,26 @@ priv fn units(value: str) -> u64 {
     n
 }
 
+// A deletion can join an existing CR and LF. Never leave the next
+// keystroke addressed between them or in the middle of a scalar.
+priv fn stop(c: text.Content, at: u64) -> u64 {
+    if at == 0 || at >= c.len() { return std.num.min(at, c.len()) }
+    let offset = c.sum_before(at).bytes()
+    if offset > 0 {
+        let split = false
+        c.read(offset - 1, offset + 1) { part => split = std.bytes.eq(part, b"\r\n") }
+        if split { return offset + 1 }
+    }
+    offset
+}
+
 /// All commands, input, incoming edits and history pass here before the page sees the new tree.
 pub fn Session.apply(mut s: Session, move action: Action, now: u64) -> Option<Update> fails { text.Refused } {
     let cost = 0u64
     let delta = match move action {
         .Edit { changes, kind, after } => {
             if changes.len() == 1 {
-                let c = changes[0]
+                let c: view text.Change = changes[0]
                 if c.to <= s.text().len() && c.from < c.to && c.to - c.from == c.text.len() &&
                     std.bytes.eq(s.text().bytes(c.from, c.to), c.text) { return .None }
             }
@@ -133,7 +147,10 @@ pub fn Session.apply(mut s: Session, move action: Action, now: u64) -> Option<Up
             let d = s.doc.edit(changes, before, text.Context { kind, at_ms: now })?
             if d.is_empty() { return .None }
             s.place.top = d.map(s.place.top, .Before)
-            s.place.selection = after ?? s.place.selection.map(d, .After)
+            let next = after ?? s.place.selection.map(d, .After)
+            let head = stop(s.text(), next.head)
+            let anchor = if next.head == next.anchor { head } else { stop(s.text(), next.anchor) }
+            s.place.selection = text.Selection { head, anchor }
             s.doc.select_after(marks(s.place))
             if kind == .Typing {
                 for c in changes { if c.text.trim().is_empty() { s.doc.end_step(); break } }
