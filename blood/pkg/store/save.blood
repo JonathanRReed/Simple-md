@@ -153,3 +153,21 @@ pub fn save(base: File, shot: text.Snapshot) -> Notice needs { Disk } fails { Pr
     }
     notice
 }
+
+/// An exclusive rename only. Never delete the source as a fallback if
+/// another writer raced, or if the target is on a different volume.
+pub fn relocate(base: File, target: str) -> File needs { Disk } fails { Problem } {
+    if base.id.links != 1 || base.id.writable == 0 { fail .ReadOnly }
+    if !unchanged(open(base.path)?, base) { fail .Conflict(base.path.clone()) }
+    if base.path != base.resolved { fail .Unsupported }
+    Disk.publish(base.path, target, .Exclusive)?
+    Disk.sync(folder(target)) catch { _ => fail .Conflict(target.clone()) }
+    if folder(target) != folder(base.path) {
+        Disk.sync(folder(base.path)) catch { _ => fail .Conflict(target.clone()) }
+    }
+    let moved = open(target) catch { _ => fail .Conflict(target.clone()) }
+    if moved.id.device != base.id.device || moved.id.inode != base.id.inode || moved.bytes != base.bytes {
+        fail .Conflict(target.clone())
+    }
+    move moved
+}

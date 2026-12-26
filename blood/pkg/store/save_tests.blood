@@ -168,3 +168,23 @@ test "staging must not grant an inherited ACL to a private note" {
         run("sh", ["-ec", "! ls -le \"$1\" | grep -q 'everyone allow read'", "test", path])?
     }
 }
+
+test "relocation refuses an occupied name and a changed source" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-relocate")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let old = "$root/before.md"
+        std.sys.write_text(old,"a")?
+        let original = open(old)?
+        let base = open(original.resolved)?
+        std.sys.write_text("$root/occupied.md","b")?
+        assert (try relocate(base,"$root/occupied.md")) is .Err(.Occupied)
+        assert std.sys.Fs.read_text("$root/occupied.md")? == "b"
+        std.sys.write_text(old,"replacement")?
+        assert (try relocate(base,"$root/new.md")) is .Err(.Conflict(_))
+        let next = relocate(open(original.resolved)?,"$root/new.md")?
+        assert next.bytes == std.bytes.of_str("replacement")
+        assert (try open(old)) is .Err(.Missing)
+    }
+}
