@@ -48,6 +48,7 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
     let editing = state.editing
     for e in menu_book(editable).entries {
         let t = e.tag
+        if t == SIBLINGS && !state.folders { continue }
         if (t == MARK_SEEN && !state.changed) || (t == PIN && !state.saved) { continue }
         if t == SMALL_TEXT && (state.github || state.size <= 10) { continue }
         if t == BIG_TEXT && (state.github || state.size >= 40) { continue }
@@ -133,6 +134,7 @@ fn Picker.filter(mut p: Picker) {
 }
 
 fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
+    if kind == SIBLINGS && !d.menu_for(k).folders { return }
     let picker = Picker { kind }
     let host = d.panes[k].host
     if kind == PALETTE {
@@ -241,7 +243,8 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         } else if item.tag != 0 { d.command(papers, item.tag, host, jobs) }
         else if item.host != 0 {
             if d.pane_of(0, item.host) is .Some(_) { Mac.front(item.host) }
-        } else { d.open_file(item.path, host, jobs) }
+        } else if picker.kind == QUICK { d.open_in(item.path,host,jobs,false) }
+        else { d.open_file(item.path, host, jobs) }
         return
     }
     if picker.kind==QUICK && !picker.scanned && !picker.query.trim().is_empty() &&
@@ -250,7 +253,16 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         picker.scanned = true
         picker.loading = true
         d.panes[k].choice+=1
-        Mac.nearby(host,d.panes[k].choice,folder_of(d.panes[k].path))
+        let roots: Vec<str> = []
+        for pane in d.panes {
+            if !pane.editor.authorized || pane.path == "" || pane.path.contains("\n") || pane.path.contains("\r") { continue }
+            if pane.host != host && !d.office.settings.prefs.everywhere { continue }
+            let folder = folder_of(pane.path)
+            if !roots.contains(folder) { roots.push(folder) }
+        }
+        let folders = ""
+        for root in roots { folders.push("$root\n") }
+        Mac.nearby(host,d.panes[k].choice,folders)
     }
     d.panes[k].picker = picker
     if ev.kind == 7 || ev.kind == 8 { d.panes[k].dirty = true }

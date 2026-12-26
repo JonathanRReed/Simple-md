@@ -137,12 +137,31 @@ fn Preferences.edit_mode(p: Preferences) -> i32 {
     if p.mode == 0 { LIVE } else if p.mode == 1 { SIDE } else { SOURCE }
 }
 
+priv fn config_path(entry: str) -> str needs { Mac } {
+    let out: [u8;1024] = [0;1024]
+    let n = Mac.config_target(entry,mut out)
+    if n == 0 { return "" }
+    std.text.from_utf8_lossy(out[0..n])
+}
+
+fn Preferences.reading(p: Preferences, move t: page.Theme) -> page.Theme needs { page.Shaper } {
+    if !t.github {
+        t.reading_face = if p.face >= 2 { p.face+1 } else { p.face }
+        t.line = t.size * (p.height.to_f32()/100.0)
+        if p.face != 0 || p.width != 58 {
+            t.measure = page.Shaper.font(page.reading_name(t.reading_face),t.size,400,0).zero * p.width.to_f32()
+        }
+    }
+    t
+}
+
 /// Read again before a patch. A window closing never writes preferences.
 priv fn Settings.refresh(mut s: Settings, initial: bool) needs { std.sys.Fs, Mac } {
-    let path = "${s.dir}/config"
-    let status = Mac.config_watch(path)
+    let entry = "${s.dir}/config"
+    let path = config_path(entry)
+    let status = if path == "" { -1 } else { Mac.config_watch(path) }
     s.reload = false
-    s.retry = if status < 0 || status >= 2 { 1 } else { 0 }
+    s.retry = if path != entry || status < 0 || status >= 2 { 1 } else { 0 }
     s.issue = "Cannot read the config. Check its size, type and permissions."
     let changed = s.prefs != s.applied
     defer s.prefs = s.applied
@@ -163,13 +182,13 @@ priv fn Settings.refresh(mut s: Settings, initial: bool) needs { std.sys.Fs, Mac
     }
     if changed || (initial && !exists) {
         let patched = patch_config(source,s.applied,s.prefs,!exists)
-        if patched.len() >= 1_000_000 || !write_file(s.dir,"config",patched) {
+        if patched.len() >= 1_000_000 || config_path(entry) != path || !write_file(folder_of(path),name_of(path),patched) {
             s.issue = "Could not save the config."
             return
         }
         source = patched
         let watch = Mac.config_watch(path)
-        s.retry = if watch == 1 { 0 } else { 1 }
+        s.retry = if watch == 1 && entry == path { 0 } else { 1 }
         s.exists = true
     } else if exists { s.exists = true }
     else if s.exists { s.issue = "Config missing. Using defaults." }
@@ -195,6 +214,8 @@ fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac,
     let prefs = d.office.settings.prefs
     if before != prefs {
         for p in mut d.panes {
+            if (!prefs.folders && p.picker.kind == SIBLINGS) ||
+                (prefs.everywhere != before.everywhere && p.picker.kind == QUICK) { p.dismiss_picker() }
             p.editor.source.wrap = prefs.wrap
             p.editor.source.numbers = prefs.numbers
             if p.editor.spelling != prefs.spelling {
@@ -212,7 +233,8 @@ priv fn toggle(on: bool) -> u32 { if on { 1 } else { 0 } }
 fn Settings.show(s: Settings, open: bool) needs { Mac } {
     let p = s.prefs
     Mac.preferences(toggle(open),[p.theme,p.light,p.dark,toggle(p.github),p.reading_size-10,
-        toggle(p.wrap),toggle(p.numbers),toggle(p.spelling),p.mode,p.paper],s.issue)
+        toggle(p.wrap),toggle(p.numbers),toggle(p.spelling),p.mode,p.paper,
+        p.face,p.height-100,p.width-40,toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere)],s.issue)
 }
 
 fn Preferences.select(mut p: Preferences, field: i32, option: u64) {
@@ -228,6 +250,13 @@ fn Preferences.select(mut p: Preferences, field: i32, option: u64) {
         7 => p.spelling = n == 1
         8 => if n < 3 { p.mode = n }
         9 => if n < 3 { p.paper = n }
+        10 => if !p.github && n < 5 { p.face = n }
+        11 => if !p.github && n <= 150 { p.height = n+100 }
+        12 => if !p.github && n <= 120 { p.width = n+40 }
+        13 => p.window = n == 1
+        14 => p.folders = n == 1
+        15 => p.autosave = n == 1
+        16 => p.everywhere = n == 1
         _ => ()
     }
 }
