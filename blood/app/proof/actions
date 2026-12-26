@@ -32,3 +32,30 @@ test "$(cat "$tmp/target.md")" = axnote
 cmp "$tmp/copy.md" "$tmp/target.md"
 grep -q 'windows 2 file copy.md' "$tmp/result"
 echo "Move, approved Save As and Duplicate passed"
+# A failed save in a second window must not keep the first from flushing.
+printf 'first' > "$tmp/first.md"
+cat > "$tmp/steps" <<STEPS
+open $tmp/first.md
+cmd e
+commit LongPendingEdit
+cmd n
+commit Unnamed
+panel $tmp/target.md
+menu 53
+cmd q
+state
+STEPS
+perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps" > "$tmp/result" 2>&1 || { cat "$tmp/result"; exit 1; }
+cat "$tmp/result"
+test "$(cat "$tmp/first.md")" = LongPendingEditfirst
+test "$(cat "$tmp/target.md")" = axnote
+test "$(find "$tmp/.drafts" -name '*.smd' | wc -l)" -eq 1
+cat > "$tmp/steps" <<STEPS
+editor-value Unnamed
+panel $tmp/restored.md
+menu 53
+close
+STEPS
+perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps"
+test "$(cat "$tmp/restored.md")" = Unnamed
+echo "Independent close after failed save passed"

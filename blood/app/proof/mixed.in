@@ -1,0 +1,218 @@
+namespace app
+
+priv struct Model {
+    path: str
+    steps: Vec<str>
+    index: u64 = 0
+}
+
+priv fn Model.edit(mut m: Model, value: str) {
+    if value == m.steps[m.index] { return }
+    m.index += 1
+    m.steps.truncate(m.index)
+    m.steps.push(value.clone())
+}
+
+priv fn check_frame(p: Pane, paper: Paper, expected: str) needs { ui.MacTextHost, page.Shaper } {
+    let s: view session.Session = paper.writing[0]
+    let head = s.place.selection.head
+    let actual = source_string(s.text(),0,s.text().len())
+    assert actual == expected && actual.is_char_boundary(head)
+    let fresh = markdown.parse(expected,markdown.Options.github())
+    defer fresh.close()
+    assert tape(fresh) == tape(s.tree())
+    let c = ui.MacClient.take(p.editor.client)
+    assert ui.mac_slice(c.host,ui.MacRange { at: 0, len: s.text().sum().utf16() }) == expected
+    assert c.selection == client_range(s.text(),s.place.selection)
+    ui.MacClient.put(p.editor.client,move c)
+    let current: view page.Source = p.editor.source
+    let src = page.Source.new()
+    defer src.clear()
+    src.top = current.top
+    src.layout(fresh,s.text(),p.theme,p.w,p.room()-24.0,head,false)
+    let slot = current.row(head) ?? { assert false; return }
+    assert current.rows[slot].y >= 0.0 && current.rows[slot].y < current.height
+    assert src.rows.len() == current.rows.len()
+    for j in 0..src.rows.len() {
+        let a = src.rows[j]
+        let b = current.rows[j]
+        assert a.from == b.from && a.to == b.to && a.x == b.x && a.y == b.y
+    }
+    if !p.editor.live { return }
+    let read = page.read_document(fresh,s.text(),p.theme.measures(p.page.room.width))
+    let q = page.Page.open(move read,p.theme.clone(),folder_of(p.path),p.page.width,p.page.height,p.page.scale)
+    defer q.forget_all()
+    let (place, down) = p.page.reading()
+    q.go(fresh,s.text(),place,down)
+    while !q.settle(fresh,s.text()) {}
+    let l = q.focus(fresh,s.text(),head)
+    defer l.close()
+    assert l.found && p.editor.preview.found
+    assert l.y == p.editor.preview.y && l.caret == p.editor.preview.caret
+    assert l.y >= 0.0 && l.y < q.height
+    assert q.index.count == p.page.index.count && q.blocks.len() == p.page.blocks.len()
+    for i in 0..q.blocks.len() {
+        let x: view page.Laid = q.blocks[i].laid
+        let y: view page.Laid = p.page.blocks[i].laid
+        assert x.height == y.height && x.rows.len() == y.rows.len()
+        for j in 0..x.rows.len() {
+            let a = x.rows[j]
+            let b = y.rows[j]
+            assert a.from == b.from && a.to == b.to && a.base == b.base && a.width == b.width && a.x == b.x
+        }
+    }
+}
+
+priv fn write_ack(value: str) needs { std.sys.Stdio } {
+    assert (try std.sys.Stdio.write_out("$value\n")) is .Ok(_)
+}
+
+priv fn choose_paper(papers: Vec<Paper>, path: str) -> u64 {
+    for i in 0..papers.len() { if !papers[i].writing.is_empty() && papers[i].writing[0].path == path { return i } }
+    assert false
+    0
+}
+
+priv fn save_model(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool, m: Model)
+    needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper, std.sys.Fs } {
+    let i = choose_paper(papers,m.path)
+    let end = ui.WindowHost.now_ns() + 5_000_000_000
+    loop {
+        let now = ui.WindowHost.now_ns()/1_000_000
+        let state = papers[i].writing[0].state(now)
+        if state == .Saved && !papers[i].writing[0].checking && papers[i].io.durable() == papers[i].writing[0].rev() { break }
+        if state == .Editing || state == .Failed {
+            let desk = std.hot.box_take<Desk>(id)
+            let k = desk.pane_of(papers[i].id,0) ?? { assert false; 0 }
+            desk.panes[k].editor.commands.push(SAVE)
+            std.hot.box_put<Desk>(id,move desk)
+        }
+        let _ = round(id,mut papers,jobs,news,io,1)
+        assert ui.WindowHost.now_ns() < end
+    }
+    let data = std.sys.Fs.read(m.path) ?? { assert false; return }
+    assert data == std.bytes.of_str(m.steps[m.index])
+}
+
+fn mixed(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool, args: str)
+    needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper, std.sys.Fs, std.sys.Stdio } {
+    let (seed,rest) = cut(args,32)
+    let (steps,kind) = cut(rest,32)
+    let count = std.num.parse_u64(steps) ?? 0
+    let rng = std.num.parse_u64(seed) ?? 0
+    let kill = kind == "kill"
+    let models: Vec<Model> = []
+    assert papers.len() == 3 && steps_for_probe(id)
+    for j in 0u64..3 {
+        let path = papers[j].writing[0].path.clone()
+        assert path.ends_with("/$j.md")
+        models.push(Model { path, steps: ["note$j"] })
+    }
+    let edits = 0u64
+    let marked = 0u64
+    let external = 0u64
+    let reopened = 0u64
+    let saves = 0u64
+    let values: [str; 7] = ["x","cat","🐾","é","東京","hello","paper"]
+    for tick in 0..count {
+        let j = dice(mut rng,3)
+        let path = models[j].path.clone()
+        let op = dice(mut rng, 16)
+        let i = choose_paper(papers,path)
+        let d = std.hot.box_take<Desk>(id)
+        let k = d.pane_of(papers[i].id,0) ?? { assert false; 0 }
+        let client = d.panes[k].editor.client
+        let before = models[j].steps[models[j].index].clone()
+        let n = before.len()
+        if (kill && tick == 19) || (!kill && tick % 1201 == 301) {
+            std.hot.box_put<Desk>(id,move d)
+            save_model(id,mut papers,jobs,news,io,models[j])
+            let desk = std.hot.box_take<Desk>(id)
+            desk.panes[k].closing = true
+            std.hot.box_put<Desk>(id,move desk)
+            settle(id,mut papers,jobs,news,io)
+            let next = std.hot.box_take<Desk>(id)
+            next.open_file(path,0,jobs)
+            std.hot.box_put<Desk>(id,move next)
+            settle(id,mut papers,jobs,news,io)
+            let active = std.hot.box_take<Desk>(id)
+            active.panes[active.panes.len()-1].editor.commands.push(SOURCE)
+            std.hot.box_put<Desk>(id,move active)
+            models[j] = Model { path: path.clone(), steps: [before.clone()] }
+            reopened += 1
+        } else if (kill && tick == 11) || (!kill && tick % 619 == 174) {
+            std.hot.box_put<Desk>(id,move d)
+            save_model(id,mut papers,jobs,news,io,models[j])
+            let value = "incoming$tick"
+            if kill { write_ack("plan $j $value") }
+            assert (try std.sys.write_text(path,value)) is .Ok(_)
+            let desk = std.hot.box_take<Desk>(id)
+            desk.panes[k].check_at = 1
+            std.hot.box_put<Desk>(id,move desk)
+            settle(id,mut papers,jobs,news,io)
+            models[j].edit(value)
+            external += 1
+        } else {
+            if op == 0 && models[j].index > 0 {
+                models[j].index -= 1
+                d.panes[k].editor.commands.push(UNDO)
+            } else if op == 1 && models[j].index+1 < models[j].steps.len() {
+                models[j].index += 1
+                d.panes[k].editor.commands.push(REDO)
+            } else if op == 2 {
+                let mode = if d.panes[k].editor.live { SOURCE } else { LIVE }
+                d.panes[k].editor.commands.push(mode)
+            } else if op == 3 && n > 0 && !before.starts_with("#") {
+                d.panes[k].editor.commands.push(HEADING)
+                models[j].edit("# $before")
+            } else if op == 4 && (kill || tick%19 == 0) {
+                d.panes[k].editor.commands.push(SAVE)
+                saves += 1
+            } else if op == 5 {
+                d.panes[k].editor.input.push(event(6,0,0.0,-2.0))
+            } else {
+                let a = before.floor_char_boundary(dice(mut rng,n+1))
+                let b = if n > 64 { n } else { a }
+                d.panes[k].select(mut papers[i].writing[0],a,false)
+                if b > a { d.panes[k].select(mut papers[i].writing[0],b,true) }
+                let value = if op == 6 { "日本" } else if op == 7 { "x" } else { values[dice(mut rng,values.len())].clone() }
+                if op == 6 {
+                    Mac.compose(d.panes[k].host)
+                    marked += 1
+                } else if op == 7 {
+                    let key = event(8,0,0.0,0.0)
+                    key.b = 120
+                    d.panes[k].editor.input.push(key)
+                } else {
+                    let c = ui.MacClient.take(client)
+                    assert c.paste(value)
+                    ui.MacClient.put(client,move c)
+                }
+                models[j].edit("${before[0..a]}$value${before[b..n]}")
+                edits += 1
+            }
+            std.hot.box_put<Desk>(id,move d)
+        }
+        let expected = models[j].steps[models[j].index].clone()
+        if kill { write_ack("plan $j $expected") }
+        let _ = round(id,mut papers,jobs,news,io,0)
+        let idx = choose_paper(papers,path)
+        let desk = std.hot.box_take<Desk>(id)
+        let pane = desk.pane_of(papers[idx].id,0) ?? { assert false; 0 }
+        let got = source_string(papers[idx].content(),0,papers[idx].content().len())
+        if got != expected { std.sys.Stdio.eprintln("$seed $tick op $op doc $j expected [$expected] got [$got]") }
+        check_frame(desk.panes[pane],papers[idx],expected)
+        std.hot.box_put<Desk>(id,move desk)
+        if kill {
+            let end = ui.WindowHost.now_ns()+3_000_000_000
+            while papers[idx].io.durable() != papers[idx].writing[0].rev() {
+                let _ = round(id,mut papers,jobs,news,io,0)
+                assert ui.WindowHost.now_ns() < end
+            }
+            write_ack("ack $j $expected")
+        }
+        if (tick+1)%10000 == 0 { std.sys.Stdio.eprintln("$seed ${tick+1} passed") }
+    }
+    for m in models { save_model(id,mut papers,jobs,news,io,m) }
+    std.sys.Stdio.eprintln("$seed $count verified, edits $edits marks $marked reload $external reopen $reopened saves $saves")
+}

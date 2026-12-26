@@ -28,8 +28,54 @@ with candidate(mirror) as stage:
             continue
         }
         let ok = d.play''')
+    mix = len(sys.argv)>1 and sys.argv[1] in ("mixed","kills")
+    if mix:
+        if sys.argv[1] == "kills":
+            patch("journal_probe.blood","        if logs.len() != 1 { return 3 }",'''        for name in logs {
+            let .Ok(item) = try store.recover(name) else { continue }
+            defer item.close()?
+            let body = source_string(item.doc.text(),0,item.doc.text().len())
+            write_ack("${item.path} $body")
+        }
+        return 0
+        if logs.len() != 1 { return 3 }''')
+        patch("native.blood","fn start(", 'fn compose(host: u64) = "sm_compose"\n    fn start(')
+        with (stage/"app/native/app.m").open("a") as f:
+            f.write('''
+extern NSView *blood_ui_editor_view(uint64_t);
+void sm_compose(uint64_t host) {
+    @autoreleasepool {
+        id<NSTextInputClient> view = (id)blood_ui_editor_view(host);
+        [view setMarkedText:@"日" selectedRange:NSMakeRange(1,0) replacementRange:NSMakeRange(NSNotFound,0)];
+        [view insertText:@"日本" replacementRange:NSMakeRange(NSNotFound,0)];
+    }
+}
+''')
+        shutil.copy(app/"proof/mixed.in",stage/"app/mixed.blood")
+        patch("editor_measure.blood", '    if mode == "documents"', '''    if mode.starts_with("mixed ") {
+            mixed(id,mut papers,jobs,news,io,mode[6..mode.len()])
+            return
+        }
+        if mode == "documents"''')
+        patch("main.blood","    let guard = ",'''    let log_fault = std.sync.Shared.new_mutex(0u64)
+    let save_fault = std.sync.Shared.new_mutex(0u64)
+    defer std.sync.Shared.release_mutex(move log_fault)
+    defer std.sync.Shared.release_mutex(move save_fault)
+    let guard = ''')
+        patch("main.blood","    if (try io.close())",'''    let attempts = std.sync.Shared.with_mutex(log_fault) { mut n => n }
+    let saves = std.sync.Shared.with_mutex(save_fault) { mut n => n }
+    std.sys.Stdio.eprintln("journal writes $attempts, file writes $saves")
+    assert attempts > 6 && saves > 2
+    if (try io.close())''')
+        for method, fault, at in [("journal","log",5),("save_files","save",1)]:
+            name = stage/"app/main.blood"
+            name.write_text(name.read_text().replace("fork { try io."+method+"() }",
+                "fork { provide { Interrupted("+fault+"_fault,"+str(at)+") } { try io."+method+"() } }"))
     exe = stage/"probe"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
+    if mix:
+        subprocess.run([sys.executable,app/"proof"/("mixed.py" if sys.argv[1]=="mixed" else "mixed_kills.py"),exe,*sys.argv[2:]],check=True)
+        sys.exit(0)
     if len(sys.argv)>1 and sys.argv[1] == "many":
         subprocess.run([sys.executable,app/"proof/many.py",exe,"measure"],check=True)
         sys.exit(0)
