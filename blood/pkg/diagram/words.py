@@ -20,8 +20,8 @@ def check(split):
         drawn = words(' '.join(native['labels']))
         absent = original-drawn
         total['drawn']+=1
-        total['source']+=original.total()
-        total['absent']+=absent.total()
+        total['source']+=sum(original.values())
+        total['absent']+=sum(absent.values())
         if 'error' in json.loads(Path(path+'.old').read_text()):
             continue
         svg = ET.parse(path+'.old.svg').getroot()
@@ -30,7 +30,7 @@ def check(split):
         # Restrict the second check to source words the reference actually shows.
         missing = absent & (visible-drawn)
         total['paired']+=1
-        total['missing']+=missing.total()
+        total['missing']+=sum(missing.values())
         total['flagged']+=bool(missing)
         if missing and split!='round':
             print(path,dict(missing))
