@@ -16,8 +16,8 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | GH-04 | works | The details picture shows bold text inside an open disclosure and hides a closed one. |
 | MDX-01 | partly | The generated JSX case made no request. There is no separate MDX preview. |
 | READ-02 | partly | The code pictures show native highlighting. Token colors differ from Shiki. |
-| READ-102 | partly | The code picture shows Wrap. Pane.do_deed toggles a block. No accessibility pressed state. |
-| READ-03 | partly | The code picture shows Copy and Pane.do_deed calls code_at. No button click proof. |
+| READ-102 | works | controls clicks one of two Wrap buttons, checks their opposite accessibility values and unchanged Source setting, and turns wrapping off in the palette. |
+| READ-03 | works | controls clicks Copy and compares the private clipboard including the final newline and no fences. |
 | READ-04 | works | The math picture shows inline fractions, roots and scripts. |
 | READ-05 | works | The math picture shows display integrals, cases, matrices and sums. |
 | READ-06 | partly | Two diagram kinds and a fallback in charts.md. The package supports twelve families. |
@@ -29,7 +29,7 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | FIND-02 | works | The case test in select_tests and the Exact button in Pane.pressed cover both modes. |
 | FIND-03 | works | patterns toggles regular expressions through the palette, tests Unicode offsets and rejects an invalid pattern. The reader searches shown text one block at a time, skips empty matches and limits long searches. |
 | FIND-10 | works | patterns closes Find, sends Command+G and checks the next result, then repeats backward. |
-| NAV-01 | partly | The window shortcut opens Outline. No footer button. |
+| NAV-01 | works | controls clicks the footer icon and verifies the outline row. The window proof covers the shortcut. |
 | NAV-06 | partly | The window test filters and clicks Section 42. Enter selects the first result. Space types in the filter. |
 | NAV-19 | partly | The footer opens Tasks. The picker proof checks two task labels and selects the second by keyboard. The list follows source order, including footnotes. |
 | READ-41 | partly | The reader counts prose between frames. The page test covers links, Unicode, metadata, code and task markers. Raw HTML and MDX differ. See pictures/reader/changes-light.png. |

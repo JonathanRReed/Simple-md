@@ -145,6 +145,9 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     }
     let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
     if ev.kind == 4 && d.panes[k].ready && d.panes[k].editor.client == 0 && y >= d.panes[k].h-FOOTER {
+        if d.panes[k].outline_button(x,y) && (ev.mods >> 16) & 3 == 0 {
+            return d.panes[k].toggle_outline(papers)
+        }
         let tag = d.panes[k].size_button(x,y)
         if tag != 0 && (ev.mods >> 16) & 3 == 0 { return d.command(papers,tag,host,jobs) }
         if d.panes[k].has_task_button(x,y) { d.pick(k,TASKS,papers) }
@@ -636,6 +639,14 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
 }
 
 fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    if tag == WRAP_CODE || tag == COPY_CODE {
+        if !p.ready || p.part || p.editor.client != 0 { return }
+        if p.page.fence() is .Some(at) {
+            p.do_deed(mut o,papers,if tag == WRAP_CODE { page.Deed.Wrap { at } } else { page.Deed.Copy { at } })
+            p.dirty = true
+        }
+        return
+    }
     if tag == REGEX {
         if !p.ready || p.editor.client != 0 { return }
         p.find.pattern = !p.find.pattern

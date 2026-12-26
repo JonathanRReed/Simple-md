@@ -32,10 +32,12 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
         }
         origin.insert(v.id, v.at)
         ids.push(v.id)
+        let role = if v.pressed is .Some(_) { ui.engine.Role.Switch } else { role_of(v.role) }
+        let flags: u8 = if v.pressed is .Some(true) { ui.CHECKED } else { 0 }
         nodes.push(ui.engine.A11yNode {
             id: v.id, parent: v.parent, x, y, w: v.at.w, h: v.at.h
             label_at: bytes.len().to_u32(), label_len: v.label.len().to_u32(), value_at: 0, value_len: 0
-            pos_in_set: v.level, set_size: 0, role: role_of(v.role).raw(), flags: 0, reserved: 0, pad: 0
+            pos_in_set: v.level, set_size: 0, role: role.raw(), flags, reserved: 0, pad: 0
         })
         bytes.push_str(v.label)
     }

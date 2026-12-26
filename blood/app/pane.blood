@@ -183,8 +183,8 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         if p.following { label.push("Following  ") }
         if p.page.changed is .Some(_) { label.push("Changed") }
         if chip == "" && p.editor.status == "" {
-            let clip = box(10.0,p.h-FOOTER,std.num.max(p.w-350.0,0.0),FOOTER)
-            let _ = p.stage.say(label,16.0,p.h-11.0,12.0,500,page.solid(p.theme.link,255),clip,true)
+            let clip = box(44.0,p.h-FOOTER,std.num.max(p.w-390.0,0.0),FOOTER)
+            let _ = p.stage.say(label,46.0,p.h-11.0,12.0,500,page.solid(p.theme.link,255),clip,true)
         }
     }
     if p.picker.kind != 0 { p.picker.draw(mut p.stage, p.theme, p.w, p.h, p.top) }
@@ -272,8 +272,9 @@ fn footer(mut s: Stage, info: page.Summary, t: page.Theme, w: f32, h: f32) needs
     s.quad(plain(bar,bar,page.solid(t.back,255),0,0.0),true)
     s.quad(plain(box(0.0,bar.y,w,0.5),bar,page.solid(t.rule,255),0,0.0),true)
     let at = box(w-width-10.0,h-27.0,width,24.0)
+    s.symbol("list.bullet",16.0,h-22.0,14.0,page.solid(t.link,255),bar,5,true)
     let left = at.x - 100.0
-    if left >= 8.0 {
+    if left >= 44.0 {
         let link = page.solid(t.link,255)
         let ink = page.solid(t.muted,255)
         if !t.github && t.reading_size > 10 { s.symbol("minus",left+7.0,at.y+6.0,12.0,link,bar,5,true) }
@@ -286,10 +287,14 @@ fn footer(mut s: Stage, info: page.Summary, t: page.Theme, w: f32, h: f32) needs
     }
 }
 
+fn Pane.outline_button(p: Pane, x: f32, y: f32) -> bool {
+    p.summary.done && p.editor.status == "" && p.toast == "" && p.hover == "" && box(8.0,p.h-29.0,30.0,28.0).holds(x,y)
+}
+
 fn Pane.size_button(p: Pane, x: f32, y: f32) -> i32 {
     if !p.summary.done || p.theme.github || p.editor.status != "" || p.toast != "" || p.hover != "" { return 0 }
     let left = p.w - if p.summary.tasks.is_empty() { 228.0 } else { 332.0 }
-    if left < 8.0 { return 0 }
+    if left < 44.0 { return 0 }
     if p.theme.reading_size > 10 && box(left,p.h-27.0,26.0,24.0).holds(x,y) { return SMALL_TEXT }
     if p.theme.reading_size < 40 && box(left+68.0,p.h-27.0,26.0,24.0).holds(x,y) { return BIG_TEXT }
     0

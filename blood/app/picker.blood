@@ -47,6 +47,10 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
         if t == PICTURE && !state.reader && !state.preview { continue }
         if !state.reader && (t == PRINT || t == PDF || t == HTML) { continue }
         if !state.watch && (t == FOLLOW || t == LOCK) { continue }
+        if t == WRAP_CODE || t == COPY_CODE {
+            if state.fence { p.items.push(Choice { title: e.label.clone(), hint: "", tag: t }) }
+            continue
+        }
         if t == REGEX {
             if state.reader { p.items.push(Choice { title: e.label.clone(), hint: "", tag: t }) }
             continue

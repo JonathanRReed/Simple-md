@@ -14,6 +14,7 @@ pub struct Voice {
     pub at: Rect
     pub label: str
     /// 1 to 6 for headings.
+    pub pressed: Option<bool> = .None
     pub level: u32
 }
 
@@ -77,6 +78,14 @@ fn Page.tell(p: Page, b: Block, y: f32, mut t: Teller) needs { Shaper } {
         }
     }
     let i: u64 = 0
+    for hit in b.laid.hits {
+        let at = Rect { x: p.left + hit.x - p.shift_of(b,hit.area), y: y + hit.y, w: hit.w, h: hit.h }
+        if hit.what is .Wrap { at: key } {
+            t.out.push(Voice { id: name_of(b.place, 241), parent, role: .Button, at, label: "Wrap Code", level: 0, pressed: .Some(p.room.wrapped.contains(key)) })
+        } else if hit.what is .Copy { .. } {
+            t.out.push(Voice { id: name_of(b.place, 242), parent, role: .Button, at, label: "Copy Code", level: 0 })
+        }
+    }
     for l in shown.links {
         if i >= 64 { break }
         if p.box_of(b, y, l.at, l.to) is .Some(at) { t.out.push(Voice { id: name_of(b.place, 256 + i), parent: 0, role: .Link, at, label: shown.plain(l.at, l.to), level: 0 }) }
@@ -108,4 +117,19 @@ priv fn join(a: Rect, b: Rect) -> Rect {
     let x = std.num.min(a.x, b.x)
     let y = std.num.min(a.y, b.y)
     Rect { x, y, w: std.num.max(a.x + a.w, b.x + b.w) - x, h: std.num.max(a.y + a.h, b.y + b.h) - y }
+}
+
+/// The keyboard commands apply to the first visible fence.
+pub fn Page.fence(p: Page) -> Option<u64> {
+    let y = -p.into
+    for k in p.slot(p.first)..p.blocks.len() {
+        if y >= p.height { break }
+        let b: view Block = p.blocks[k]
+        y += b.laid.height
+        if y <= 0.0 { continue }
+        for piece in b.laid.shown.pieces {
+            if piece.part is .Code { .. } && b.around.me.leaf.kind == markdown.CODE { return .Some(b.around.me.leaf.from) }
+        }
+    }
+    .None
 }

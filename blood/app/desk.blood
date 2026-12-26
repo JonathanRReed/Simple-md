@@ -463,6 +463,10 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
         out.preview = d.panes[k].editor.split && !d.panes[k].part
         out.reader = !d.panes[k].part && d.panes[k].editor.client == 0
         if d.panes[k].editor.client != 0 { out.editing = true; out.picked = true; out.found = d.panes[k].editor.search; return out }
+        if out.reader && d.panes[k].page.fence() is .Some(at) {
+            out.fence = true
+            out.wrapped = d.panes[k].page.room.wrapped.contains(at)
+        }
         if out.reader && d.panes[k].page.table_choice() is .Some(table) {
             out.table = true
             out.sortable = !table.labels.is_empty()

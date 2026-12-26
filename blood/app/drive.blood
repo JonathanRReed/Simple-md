@@ -116,6 +116,27 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
         }
         "menu" => d.command(papers, n.to_i32(), host, jobs)
+        "control" => {
+            let p: view Pane = d.panes[k]
+            for v in p.page.voices() {
+                if v.label == rest && v.role == page.Role.Button {
+                    at.x = v.at.x + v.at.w/2.0
+                    at.y = p.down() + v.at.y + v.at.h/2.0
+                    return true
+                }
+            }
+            return false
+        }
+        "wrapped" => {
+            let p: view Pane = d.panes[k]
+            let active = p.page.room.wrapped.len()
+            for v in p.page.voices() {
+                if v.label == "Wrap Code" && v.pressed is .Some(on) {
+                    return on == (n != 0.0) && active == n.to_u64()
+                }
+            }
+            return false
+        }
         "match" => return d.panes[k].page.matches.len() == n.to_u64() && d.panes[k].page.match_now == m.to_u64()
         "find-error" => return d.panes[k].find.problem == rest
         "picture" => {

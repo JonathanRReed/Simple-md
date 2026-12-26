@@ -1,0 +1,47 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home"
+cat >"$tmp/note.md" <<'NOTE'
+# Tools
+
+```js
+let name = "kite"
+```
+
+```sh
+echo hello
+```
+NOTE
+cat >"$tmp/steps" <<STEPS
+open $tmp/note.md
+size 800 600
+to 21 584
+click
+state
+menu 34
+wrapped 0
+control Wrap Code
+click
+wrapped 1
+tree
+control Copy Code
+click
+table-board let name = "kite";
+state
+cmd P
+type Wrap Code
+choices Wrap Code
+key 13 0
+wrapped 0
+cmd q
+quit?
+STEPS
+perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps" >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit 1; }
+cat "$tmp/log"
+grep -q 'outline rows 1' "$tmp/log"
+grep -q '^AXCheckBox 0 1$' "$tmp/log"
+grep -q '^AXCheckBox 0 0$' "$tmp/log"
+grep -Fq 'copied [let name = "kite"' "$tmp/log"
+grep -q 'wrap = true' "$tmp/home/config"
