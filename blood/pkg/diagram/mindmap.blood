@@ -4,6 +4,7 @@ fn mindmap<M: mermaid.TextMeasure>(mut d: Drawing,mut a: Source,m: M,size: f32) 
     let g = Graph { dir:.Right }
     let markdown = true
     for item in d.items {
+        if item.role=="config" && item.text.starts_with("title:") { g.title = .Some(unquote(after(item.text,":"))) }
         if item.role=="config" && item.text.replace(" ","")=="markdownAlwaysOn:false" { markdown = false }
     }
     let levels: Vec<u64> = []
@@ -28,7 +29,12 @@ fn mindmap<M: mermaid.TextMeasure>(mut d: Drawing,mut a: Source,m: M,size: f32) 
             indent = r.indent
             continue
         }
-        if r.at.line==a.header || r.text.starts_with("::") { continue }
+        if r.at.line==a.header {
+            let root = after(r.text," ")
+            if root.is_empty() { continue }
+            r.text = move root
+        }
+        if r.text.starts_with("::") { continue }
         while !levels.is_empty() && levels[levels.len()-1]>=r.indent {
             let _ = levels.pop() ?? 0
             let _ = parents.pop() ?? 0

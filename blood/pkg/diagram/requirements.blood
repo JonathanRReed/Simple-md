@@ -116,6 +116,17 @@ fn property_text<M: mermaid.TextMeasure>(label: str,m: M,pt: f32) -> Text {
         if !rows[i].contains(":") { key = "" }
         let value = measure(body,m,pt,222.0)
         values = std.num.max(values,value.w)
+        // The fixed probe measures every character as Latin. Reserve
+        // a full em for wide fallback glyphs in mixed-script values.
+        for line in value.lines {
+            let em: f32 = 0.0
+            for j in 0..line.len() {
+                let b = line.byte(j)
+                if b>=224 { em+=1.0 }
+                else if b<128 || b>=192 { em+=0.6 }
+            }
+            values = std.num.max(values,em*pt)
+        }
         t.column = std.num.max(t.column,seq_width(key,m,pt*0.86)+16.0)
         t.fields.push(key.clone())
         if value.lines.is_empty() { t.lines.push("") }

@@ -33,6 +33,17 @@ priv fn commit_dot(mut d: Drawing,p: mermaid.Pt,r: f32,c: color.Rgba) {
     d.scene.fills.push(.Rect { x:p.x-r,y:p.y-r,w:2.0*r,h:2.0*r,color:c,radius:r,corners:.Rounded,layer:3 })
 }
 
+priv fn branch_title<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermaid.Style,m: M) {
+    let .Some(title) = g.title else { return }
+    let at = a.rows[0].at
+    for item in d.items { if item.role=="config" && item.text.starts_with("title:") { at = item.at } }
+    for row in a.rows { if row.text.starts_with("title ") { at = row.at } }
+    d.scene.title = .Some(title.clone())
+    caption(mut d,m,at,title,d.scene.width/2.0,6.0,st.text,true)
+    let k = d.scene.labels.len()
+    if k>0 { d.scene.labels[k-1].group = std.u32.MAX }
+}
+
 fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermaid.Style,m: M) {
     let count = g.nodes.len()
     if count>600 { problem(mut d,a.header,"expected 1 to 600 commits")
@@ -75,10 +86,11 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         if g.joins.contains(e.id.index()) { merged[e.to.index()] = true }
         else if track[i]!=track[e.to.index()] { forks[i]+=1 }
     }
+    let banner = if g.title is .Some(_) { size*1.5+12.0 } else { 0.0 }
     let origin = if !g.show_branches { 16.0 } else if h { left } else { 64.0 }
-    let cursor = origin
+    let cursor = origin+if h { 0.0 } else { banner }
     if count==0 { cursor+=78.0 }
-    let lane = step/2.0
+    let lane = step/2.0+if h { banner } else { 0.0 }
     let columns: Vec<u64> = Vec.filled(count,0u64)
     for e in g.edges {
         let i = e.from.index()
@@ -104,7 +116,7 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         let n = g.nodes[k]
         let at = location(a,n.key)
         let col = lane+track[k].to_f32()*step
-        let u = if g.dir==.Up { cursor+origin-center_u[columns[k]] } else { center_u[columns[k]] }
+        let u = if g.dir==.Up { cursor+origin+banner-center_u[columns[k]] } else { center_u[columns[k]] }
         let xy = point(h,u,col)
         let r = mermaid.Rect.new(xy.x-7.0,xy.y-7.0,14.0,14.0)
         branch_node(mut d,n,at,r,.Circle)
@@ -140,12 +152,12 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         let key = keys[i]
         let col = lane+i.to_f32()*step
         let c = series_color(i,dark)
-        let center = point(h,origin/2.0,col)
+        let center = point(h,origin/2.0+if h { 0.0 } else { banner },col)
         if !g.show_branches { continue }
         let w = seq_width(key,m,size)+22.0
         box(mut d,center.x-w/2.0,center.y-17.0,w,34.0,c,5.0)
         let _ = multiline(mut d,m,location(a,key),key,center.x,center.y-size*0.675,ink(st.text,c),size,1800+i.to_u32())
-        let p = point(h,origin,col)
+        let p = point(h,origin+if h { 0.0 } else { banner },col)
         let q = point(h,cursor,col)
         rule(mut d,p.x,p.y,q.x,q.y,st.node_border,true)
     }
@@ -184,7 +196,8 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
     }
     let end = point(h,cursor+12.0,step*lanes.len().to_f32()+16.0)
     d.scene.width = std.num.max(d.scene.width,end.x)
-    d.scene.height = end.y
+    d.scene.height = end.y+if h { banner } else { 0.0 }
+    branch_title(mut d,g,a,st,m)
 }
 
 fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermaid.Style,m: M) {
@@ -257,7 +270,9 @@ fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermai
     let height = std.num.max(sizes[0].h+32.0,std.num.max(total[0],total[1])+24.0)
     let first = [(height-total[0])/2.0,(height-total[1])/2.0]
     d.scene.width = maxx-minx+32.0
-    d.scene.height = height
+    let banner = if g.title is .Some(_) { size*1.5+12.0 } else { 0.0 }
+    d.scene.height = height+banner
+    branch_title(mut d,g,a,st,m)
     let dark = luminance(st.surface)<0.3
     for i in 0..n {
         let p = parent[i]
@@ -272,7 +287,7 @@ fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermai
             offset[i] = top
         }
         sizes[i].x+=16.0-minx
-        sizes[i].y = center-sizes[i].h/2.0
+        sizes[i].y = banner+center-sizes[i].h/2.0
         let r = sizes[i]
         let c = series_color(group[i],dark)
         let fill = if i==0 { st.node_fill } else { color.Rgba { r:(c.r+st.surface.r*5.0)/6.0,g:(c.g+st.surface.g*5.0)/6.0,b:(c.b+st.surface.b*5.0)/6.0,a:1.0 } }

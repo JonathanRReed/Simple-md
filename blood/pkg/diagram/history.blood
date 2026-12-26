@@ -12,6 +12,7 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
     let empty: u64 = 1000
     for prop in d.items {
         if prop.role!="config" { continue }
+        if prop.text.starts_with("title:") { g.title = .Some(unquote(after(prop.text,":"))) }
         let s = prop.text.replace(" ","").replace("'","").replace("\"","")
         if s.contains("mainBranchName:") {
             let name = before(before(after(s,"mainBranchName:"),","),"}")

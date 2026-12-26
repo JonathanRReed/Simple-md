@@ -122,3 +122,12 @@ test "diagram.emphasis leaves code literal" {
     let flow = example("graph TD\nA[\"<strong>Read</strong>\"] --> B")
     assert(flow.scene.labels[0].text=="Read" && flow.scene.labels[0].font.weight==700)
 }
+
+test "diagram.keep branch headings and named categories" {
+    let d = example("xychart\nx-axis [Jan,Feb]\nbar [2,4,6]")
+    assert(d.error.is_empty() && d.items[0].values.len()==3)
+    drawn_words("gitGraph\ntitle Release flow\ncommit","Release flow")
+    drawn_words("---\ntitle: Schedule\n---\nmindmap Project\n  Design","Schedule Project Design")
+    drawn_words("---\ntitle: Campaigns\n---\nquadrantChart\nA: [0.3,0.6]","Campaigns")
+    drawn_words("xychart-beta\nx-axis [alloc, churn, tree, generational, concurrent]\nbar [2,1,2,1,2]","alloc churn tree generational concurrent")
+}
