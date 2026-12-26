@@ -99,7 +99,7 @@ priv fn alert_color(value: u32, t: Theme) -> u32 {
 }
 
 /// Lays out one block with its surroundings.
-pub fn lay_block(move shown: Shown, around: Around, room: Room, t: Theme, mut tables: Tables, mut maths: Maths) -> Laid needs { Shaper } {
+pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t: Theme, mut tables: Tables, mut maths: Maths) -> Laid needs { Shaper } {
     let me: view Side = around.me
     let out = Laid.new(move shown)
     if out.shown.pieces.is_empty() && me.leaf.kind != 2 { return out }
@@ -189,7 +189,7 @@ pub fn lay_block(move shown: Shown, around: Around, room: Room, t: Theme, mut ta
             let list = if i > 0 { me.frames[i - 1] } else { f }
             draw_marker(mut out, f, list, std.num.min(place, most_left), base, style, t)
         }
-        if f.kind == markdown.FOOTNOTE && i >= kept && !continues { way_back(mut out, f.number, x, width, style, t) }
+        if f.kind == markdown.FOOTNOTE && i >= kept && !continues { way_back(mut out, facts, f.number, x, width, style, t) }
     }
     out
 }
@@ -260,13 +260,27 @@ priv fn draw_marker(mut out: Laid, f: Frame, list: Frame, x: f32, base: f32, sty
     out.marks.push(dot)
 }
 
-/// The arrow behind a footnote that leads to where it was mentioned.
-priv fn way_back(mut out: Laid, number: u64, x: f32, width: f32, style: Style, t: Theme) needs { Shaper } {
-    if out.rows.is_empty() || number == 0 { return }
+/// One return link for each mention of this footnote.
+priv fn way_back(mut out: Laid, facts: Facts, number: u64, x: f32, width: f32, style: Style, t: Theme) needs { Shaper } {
+    if out.rows.is_empty() || number == 0 || number > facts.order.len() { return }
     let r = out.rows[out.rows.len() - 1]
     if r.area != 0 { return }
-    let at = std.num.min(r.x + r.width + style.size * 0.35, x + width - style.size)
+    let x0 = r.x + r.width + style.size * 0.35
+    let y = r.top
     let link = Style { ink: solid(t.link, OPAQUE), bits: 0, face: 1, weight: 400, ..style }
-    let w = put_label(mut out, "↩\u{FE0E}", link, at, r.base, 0, false)
-    out.hits.push(Hit { x: at - 3.0, y: r.top, w: w + 6.0, h: r.height, what: .Back { number }, area: 0 })
+    let count: u64 = 0
+    for ref in facts.refs {
+        if ref.key != facts.order[number - 1] { continue }
+        count += 1
+        if x0 + style.size * 2.0 > x + width {
+            x0 = x
+            y += r.height
+            out.height = std.num.max(out.height, y + r.height)
+        }
+        let label = if count == 1 { "↩\u{FE0E}" } else { "↩\u{FE0E}$count" }
+        let w = put_label(mut out, label, link, x0, y + r.base - r.top, 0, false)
+        out.hits.push(Hit { x: x0 - 3.0, y, w: w + 6.0, h: r.height, what: .Back { at: ref.at }, area: 0 })
+        x0 += w + 7.0
+        if count == 64 { break }
+    }
 }

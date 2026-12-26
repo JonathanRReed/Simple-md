@@ -96,7 +96,7 @@ pub enum Deed {
     Copy { at: u64 }
     Wrap { at: u64 }
     Fold { at: u64 }
-    Back { number: u64 }
+    Back { at: u64 }
 }
 
 @derive(Copy)
@@ -166,7 +166,7 @@ pub fn Laid.moved(mut l: Laid, by: |u64| -> u64) {
             .Copy { at } => .Copy { at: by(at) }
             .Wrap { at } => .Wrap { at: by(at) }
             .Fold { at } => .Fold { at: by(at) }
-            .Back { number } => .Back { number }
+            .Back { at } => .Back { at: by(at) }
         }
         h.what = what
     }

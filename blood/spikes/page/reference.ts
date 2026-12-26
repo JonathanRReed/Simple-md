@@ -6,16 +6,16 @@ const {chromium} = await import(process.env.PW || process.env.HOME + "/.bun/inst
 const {renderBlocks, renderMarkdown} = await import(old + "/src/main/markdown.ts");
 const {DEFAULT_SETTINGS} = await import(old + "/src/shared/types.ts");
 const file = (path:string) => Bun.file(path).text();
-const work = import.meta.dir + "/.work";
+const work = process.env.READER_OUT || import.meta.dir + "/.work";
 mkdirSync(work, {recursive:true});
 const katex = old + "/node_modules/katex/dist";
-const fixture = import.meta.dir + "/sample.md";
+const fixture = process.env.READER_FILE || import.meta.dir + "/sample.md";
 const {blocks} = await renderBlocks(await file(fixture), fixture);
 
 const browser = await chromium.launch({executablePath:process.env.CHROME || process.env.HOME +
   "/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell"});
 try {
-  const page = await browser.newPage({viewport:{width:760,height:2400},deviceScaleFactor:2});
+  const page = await browser.newPage({viewport:{width:760,height:process.env.READER_FILE ? 760 : 2400},deviceScaleFactor:2});
   await page.route(/^https?:/, r => r.abort());
   page.on("pageerror", e=>console.error(e));
   await Bun.write(work+"/reader.html", `<!doctype html><meta charset="utf-8">
@@ -37,7 +37,7 @@ try {
     if (!result.success) throw result.logs;
     await page.addScriptTag({content:await result.outputs[0].text()});
   }
-  await page.evaluate(async ({blocks,settings})=>{
+  await page.evaluate(async ({blocks,settings,checkSample})=>{
     document.documentElement.dataset.theme="light";
     window.applyDocumentStyle(settings);
     const doc = document.querySelector("article");
@@ -58,11 +58,11 @@ try {
       window.updateFragments(doc);
       window.containRenderedTables(doc,true);
       await window.renderDiagrams(doc,{eager:true});
-      if(doc.querySelectorAll(".diagram-canvas svg").length!==2 || doc.querySelectorAll("pre.shiki").length!==2) throw Error("Missing diagrams or tokens");
+      if(checkSample && (doc.querySelectorAll(".diagram-canvas svg").length!==2 || doc.querySelectorAll("pre.shiki").length!==2)) throw Error("Missing diagrams or tokens");
     }
     await Promise.all([...document.images].map(i=>i.decode()));
     await document.fonts.ready;
-  },{blocks,settings:DEFAULT_SETTINGS});
+  },{blocks,settings:DEFAULT_SETTINGS,checkSample:!process.env.READER_FILE});
   for(const theme of ["light","dark"]) {
     const rects=await page.evaluate(async theme=>{
       document.documentElement.dataset.theme=theme;

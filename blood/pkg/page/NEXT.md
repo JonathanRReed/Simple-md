@@ -19,23 +19,22 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 
 - Checked by `proof/run`: open, resize, scroll by wheel, double click, drag, Copy, Copy as Markdown, hover address, a web link (recorded, not opened), an `#anchor`, a relative file with an anchor, Back, find with count and next.
 - Checked by the page tests: layout after random edits equals a fresh one, copied text for random ranges, copy as Markdown, finding, places under a point.
-- The queue ran all 13 page tests successfully, including 22,000 edits in four seeds and the random scrolling test.
+- The queue ran 22,000 edits in four seeds and random scrolling. After adding chart and footnote checks, 15 passed, including one cached result.
 - `tools/light app/proof/window BINARY FOLDER` opens inactive windows behind other windows. It checks Cmd-O with a supplied result, Open Recent, the drop handler with a private pasteboard, the Finder delegate, Cmd-N and Cmd-T, right-click Copy and Copy Link, Cmd-C, Cmd-F, Quit with and without windows, the empty view and four file errors. It changes the app appearance and frame, compares the frame across runs and replaces a file above the reading place. The PNGs come from the window's Metal renderer.
 - Check by hand on copies. Press Cmd-O and pick two files. Both should open in tabs.
 - Use Finder's Open With and drag another file over the page. Each should open once.
 - Right-click a link in a background window. Its menu should offer Copy Link for that window.
 - Drag a window edge and move between tabs. The text should reflow under the title bar without flashing.
 - Switch macOS appearance with Match System selected. Every window should follow.
-- No number has been measured through the queue. Nothing here may be quoted as a result.
+- Core Reader coverage is in READER.md. All 54 IDs match FEATURES.md in order. There are 12 working, 18 partial and 24 missing.
+- Run `~/.local/bin/mac-slot run --project Simple-md-Blood --gb 3 --limit 200 -- python3 app/proof/compare.py BINARY`. I reviewed 12 pairs in both themes. Six examples in pictures have the old app left and Blood right. I added space around display math and return links to repeated footnotes, then checked both again. The old app still aligns equation numbers better and gives syntax tokens more distinct colors.
+- Run the same queue command with `app/proof/hostile.py`. At load 3.23, 2.91, 3.63 each generated file ran once. The seven processes took 0.13 to 0.30 seconds each, peak RSS 69,468,160 bytes. No crash or request reached the loopback listener. HTML copy excluded script text and the javascript link reported rejection. This tests these inputs, not every execution or network path.
 
 ## Open, most important first
 
 1. Do the five manual checks above.
 2. Numbers through the queue against the targets: first readable frame 120 ms, 5 and 50 MB opened in 16 ms, scrolling 5 MB at 120 Hz with 0 dropped frames, 60 MB at rest, 0 processor use when idle, app under 30 MB. Method: `spikes/glass/RESULT.md`. Suspects: the math font (about 30 ms at its first use), Metal's memory, `Tree.open_at` in 50 MB, finding and copying very large selections.
 3. Try VoiceOver speech by hand. The process reads its own AppKit tree in `app/proof/window`, including levels, links, list rows, cells and image alt text.
-4. Hostile documents: deep nesting, huge tables, giant lines, broken pictures, picture bombs, `javascript:` links, scripts in HTML and SVG. The limits are written (`native/picture.m`, `raw.blood`, `Pane.follow`), the proof is not.
-5. Proof pictures: 12 pages, light and dark, the old app on the left (`spikes/page/reference.ts`), and 6 kept in `pkg/page/pictures`. So far only a few single pages were looked at.
-6. The table of all core Reader IDs in `FEATURES.md`: works, partly, missing.
 10. Smaller: Look Up (`Mac.look_up` exists, no menu item), finding by pattern, sorting tables and copying them as TSV, an app icon, READMEs for `page`, `mactext` and `app`.
 
 ## Known faults
@@ -50,7 +49,7 @@ State of 2026-12-26: `blood/app` opens files, scrolls, selects, copies, finds an
 - Edits go through `markdown.Changes` and block signatures, so one typed character lays out only its block. The editor builds on `edited.blood`.
 - The document and its tree (`Paper`) are linear and stay outside the box that holds `Desk`. AppKit runs its own loop while an edge is dragged, and `live` may then use only the box; `Page.stretch` lays out what is there without the tree.
 - Text is shaped once as whole paragraphs and drawn as prepared glyphs.
-- Only the main thread uses `mactext.Native` and `Mac`. Workers may use `mactext.Pixels` , `ChartInk` and `Bell`, which are marked `shareable` because they keep nothing between calls.
+- Only the main thread uses `mactext.Native` and `Mac`. Workers may use `mactext.Pixels`, `ChartInk` and `Bell`, which are marked `shareable` because they keep nothing between calls.
 - Nothing is fetched. Only `http`, `https` and `mailto` go to the browser, after a click.
 - Files are watched by system events and read with `store.open`, not `store.watch`, which would keep a second copy.
 - The app registers for Markdown with rank `None`, so it never becomes the default.

@@ -77,10 +77,10 @@ priv fn boxes_in(mut out: Laid, from: u32, to: u32, width: f32, s: Style, room: 
                 boxes.push(picture_box(mut out, i.at, if t.dark && night.len() > 0 { night } else { address }, alt, own_w, own_h, part, width, alone, s, room, t))
             }
             .Formula { source, display } => {
-                let size = s.size * if display { 1.15 } else { 1.06 }
+                let size = s.size * if display { 1.22 } else { 1.06 }
                 let f = maths.typeset(source, display, size, s.ink)
                 for id in f.texts { out.texts.push(id) }
-                boxes.push(Boxed { at: i.at, w: f.w, up: f.up + if display { 4.0 } else { 0.0 }, down: f.down + if display { 4.0 } else { 0.0 }, pic: .None, chip: 0, chip_w: 0.0, formula: .Some(f) })
+                boxes.push(Boxed { at: i.at, w: f.w, up: f.up + if display { 10.0 * t.zoom } else { 0.0 }, down: f.down + if display { 10.0 * t.zoom } else { 0.0 }, pic: .None, chip: 0, chip_w: 0.0, formula: .Some(f) })
             }
             .Check { done: _ } => ()
         }

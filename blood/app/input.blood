@@ -310,7 +310,7 @@ fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed)
             }
             .Wrap { at } => p.page.wrap(at)
             .Fold { at } => p.page.fold(papers[i].tree, now, at)
-            .Back { number } => { if p.page.mention_of(number) is .Some(at) { p.page.go(papers[i].tree, now, at, 60.0) } }
+            .Back { at } => p.page.go(papers[i].tree, now, at, 60.0)
         }
     }
     if copy != "" { p.put_away(mut o, copy) }
@@ -318,7 +318,7 @@ fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed)
 
 fn Pane.put_away(p: Pane, mut o: Office, s: str) needs { ui.WindowHost, Mac } {
     if s == "" { return }
-    if o.testing { Mac.test_copy(s) } else if !o.headless && !o.testing { let _ = ui.WindowHost.clipboard_write(p.host, std.bytes.of_str(s)) }
+    if o.testing { Mac.test_copy(s) } else if !o.headless { let _ = ui.WindowHost.clipboard_write(p.host, std.bytes.of_str(s)) }
     o.copied = s.clone()
 }
 

@@ -164,3 +164,21 @@ test "a silent element after details leaves no closing bracket" {
         assert after_element("<SCRIPT>x</ScRiPt >ok", 8, "script") == 19
     }
 }
+
+test "footnote return links point to each mention" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source = "A[^a] B[^a]\n\n[^a]: A note.\n"
+        let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        defer p.forget_all()
+        assert p.settle(tree, doc.text())
+        let targets: Vec<u64> = []
+        for b in p.blocks { for h in b.laid.hits { if h.what is .Back { at } { targets.push(at) } } }
+        assert targets.len() == 2 && targets[0] == 1 && targets[1] == 7
+    }
+}

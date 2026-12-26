@@ -165,7 +165,7 @@ fn Page.lay(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Bl
     let shown = p.read(tree, now, f, a.me.leaf)
     let knows = signature(a)
     p.made += 1
-    let laid = lay_block(shown, a, p.room, p.theme, mut p.tables, mut p.maths)
+    let laid = lay_block(shown, a, p.facts, p.room, p.theme, mut p.tables, mut p.maths)
     Block { i: f.i, place: f.from, from, laid, around: a, knows }
 }
 
@@ -375,7 +375,7 @@ pub fn Page.stretch(mut p: Page, width: f32, height: f32) needs { Shaper } {
         b.laid.drop()
         let Block { i, place: at, from, laid, around, knows } = b
         let Laid { shown, .. } = laid
-        let new = lay_block(shown, around, p.room, p.theme, mut p.tables, mut p.maths)
+        let new = lay_block(shown, around, p.facts, p.room, p.theme, mut p.tables, mut p.maths)
         p.index.measured(i, new.height)
         p.blocks.push(Block { i, place: at, from, laid: new, around, knows })
     }
