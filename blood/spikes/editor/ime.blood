@@ -1,0 +1,74 @@
+namespace typing
+
+fn deliver(mut w: ui.Scene<ui.InputEvent>, mut sh: ui.Window, mut s: Editor, action: u64, text: str)
+    needs { ui.WindowHost, std.sys.Stdio, Probe } {
+    assert Probe.send(sh.host_handle(), action, text) == 1
+    let zero = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
+    let events: [ui.engine.HostEvent; 4] = [zero, zero, zero, zero]
+    let n = sh.poll(0, mut events)
+    assert n > 0
+    for i in 0..n {
+        if sh.event_input(events[i], 0.0, 0.0) is .Some(input) {
+            w.input_with(mut s, input, draw, on)
+        }
+    }
+    frame(mut w, mut sh, mut s, "ime", now())
+    if action == 1 {
+        assert s.mark == text && s.marked_at == text.len()
+        let c = s.cursor
+        assert c.h == 21.0 && c.x > LEFT
+        assert Probe.rect(c.x, c.y, c.w, c.h, s.units.to_u64()) == 1
+    } else { assert s.mark.is_empty() }
+}
+
+fn check_bytes(s: Editor, expected: str) {
+    assert extract(s.doc, 0, s.doc.size) == expected
+}
+
+fn ime(mut w: ui.Scene<ui.InputEvent>, mut sh: ui.Window, mut s: Editor)
+    needs { ui.WindowHost, std.sys.Stdio, Probe } {
+    let at = s.doc.starts[2]
+    let prefix = extract(s.doc, 0, at)
+    let suffix = extract(s.doc, at, s.doc.size)
+    seek(mut s, at, false)
+    frame(mut w, mut sh, mut s, "focus", now())
+    let emojis: Vec<str> = ["🦦", "👨‍👩‍👧‍👦", "🇯🇵"]
+    for emoji in emojis {
+        let start = s.caret
+        deliver(mut w, mut sh, mut s, 0, emoji)
+        assert s.caret == start + emoji.len()
+        check_bytes(s, "$prefix$emoji$suffix")
+        w.input_with(mut s, .Key { key: .Left }, draw, on)
+        assert s.caret == start
+        w.input_with(mut s, .Key { key: .Right }, draw, on)
+        assert s.caret == start + emoji.len()
+        w.input_with(mut s, .Key { key: .Backspace }, draw, on)
+        assert s.caret == start
+        check_bytes(s, "$prefix$suffix")
+        let z = ui.KeyIn.Char { ch: 'z' }
+        w.input_with(mut s, .Key { key: z, mods: ui.Mods { cmd: true } }, draw, on)
+        check_bytes(s, "$prefix$emoji$suffix")
+        w.input_with(mut s, .Key { key: z, mods: ui.Mods { cmd: true } }, draw, on)
+        check_bytes(s, "$prefix$suffix")
+        w.input_with(mut s, .Key { key: z, mods: ui.Mods { cmd: true, shift: true } }, draw, on)
+        prefix.push(emoji)
+        check_bytes(s, "$prefix$suffix")
+    }
+    deliver(mut w, mut sh, mut s, 1, "´")
+    check_bytes(s, "$prefix$suffix")
+    deliver(mut w, mut sh, mut s, 2, "")
+    check_bytes(s, "$prefix$suffix")
+    deliver(mut w, mut sh, mut s, 1, "´")
+    deliver(mut w, mut sh, mut s, 0, "é")
+    prefix.push("é")
+    check_bytes(s, "$prefix$suffix")
+    let updates: Vec<str> = ["に", "にほ", "にほん", "日本"]
+    for mark in updates {
+        deliver(mut w, mut sh, mut s, 1, mark)
+        check_bytes(s, "$prefix$suffix")
+    }
+    deliver(mut w, mut sh, mut s, 0, "日本")
+    prefix.push("日本")
+    check_bytes(s, "$prefix$suffix")
+    std.sys.Stdio.eprintln("IME bytes verified ${s.doc.size}")
+}

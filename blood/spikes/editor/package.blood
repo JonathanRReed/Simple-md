@@ -1,0 +1,17 @@
+Package {
+    name: "typing"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.doc", source: .Blood },
+        Dep { name: "ui.authority", source: .Blood },
+    ]
+    ffi: .Some { value: Ffi {
+        symbols: ["typing_*"]
+        macos: Link {
+            c_sources: ["native/input.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["AppKit"]
+        }
+    } }
+}
