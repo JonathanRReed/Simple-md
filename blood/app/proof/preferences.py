@@ -27,6 +27,30 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()/"build") as tmp:
 
     drive(f"""open {root}/one.md
 open {root}/two.md
+reading-layout 0 168 58
+cmd -
+typography 19 0.9
+cmd 0
+typography 19 1
+cmd P
+type Reading Font: System
+key 13 0
+reading-layout 1 168 58
+cmd P
+type Reading Width: Wide
+key 13 0
+reading-layout 1 168 100
+cmd P
+type Reading Width: Narrow
+key 13 0
+reading-layout 1 168 48
+cmd P
+type Reading Font: Charter
+key 13 0
+cmd P
+type Reading Width: Normal
+key 13 0
+reading-layout 0 168 58
 cmd ,
 setting 10 2
 setting 11 95

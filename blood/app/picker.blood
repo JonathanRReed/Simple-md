@@ -4,6 +4,7 @@ struct Choice {
     title: str
     hint: str
     tag: i32 = 0
+    setting: i32 = 0
     host: u64 = 0
     path: str = ""
     at: u64 = 0
@@ -91,6 +92,13 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
         if !editing && t >= EDIT && t != LIVE && t != EDIT && t != SIDE && t != SOURCE { continue }
         if editing && (t == SECTION || t == TASKS || t == OUTLINE || t == TOP || t == BOTTOM || t == RELOAD || t == FIND_SELECTED) { continue }
         p.items.push(Choice { title: if t == PIN && state.pinned { "Unpin Tab" } else if t == LOCK && state.locked { "Unlock Review" } else { e.label.clone() }, hint: e.hint(), tag: t })
+    }
+    if !state.github {
+        p.items.push(Choice { title: "Reading Font: Charter", hint: "", setting: 10 })
+        p.items.push(Choice { title: "Reading Font: System", hint: "", setting: 10, at: 1 })
+        p.items.push(Choice { title: "Reading Width: Narrow", hint: "48", setting: 12, at: 8 })
+        p.items.push(Choice { title: "Reading Width: Normal", hint: "58", setting: 12, at: 18 })
+        p.items.push(Choice { title: "Reading Width: Wide", hint: "100", setting: 12, at: 60 })
     }
     p.items.push(Choice { title: "Quit SimpleMD Blood", hint: "⌘Q", tag: QUIT })
 }
@@ -240,7 +248,8 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             let i = paper_of(papers,d.panes[k].id) ?? { return }
             d.panes[k].glide = .None
             d.panes[k].page.go(papers[i].syntax(),papers[i].content(),item.at,12.0)
-        } else if item.tag != 0 { d.command(papers, item.tag, host, jobs) }
+        } else if item.setting != 0 { d.office.settings.prefs.select(item.setting,item.at) }
+        else if item.tag != 0 { d.command(papers, item.tag, host, jobs) }
         else if item.host != 0 {
             if d.pane_of(0, item.host) is .Some(_) { Mac.front(item.host) }
         } else if picker.kind == QUICK { d.open_in(item.path,host,jobs,false) }
