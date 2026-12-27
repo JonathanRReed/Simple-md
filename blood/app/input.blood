@@ -24,6 +24,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
     if p.outline.open { p.outline.load(paper) }
     p.damaged = paper.content().file().damaged_at is .Some(_)
     p.revision += 1
+    if !same { p.reader_focus=false }
     p.note=NotePopup {}
     p.previous_ranges.clear()
     p.later_ranges.clear()
@@ -166,6 +167,7 @@ priv fn Desk.open_link_tab(mut d: Desk,k: u64,host: u64,jobs: std.sync.Channel<J
 
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
+    if ev.kind==4 && d.panes[k].reader_focus { d.panes[k].reader_focus=false; d.panes[k].dirty=true }
     if ev.kind==7 && ev.a==27 && d.panes[k].drag is .RailDrag { .. } {
         d.panes[k].drag=.Nothing
         return
@@ -1051,7 +1053,12 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             d.panes[k].page.forget_all()
         }
         let mode = tag==SOURCE || tag==LIVE || tag==SIDE || tag==EDIT
-        if mode { d.panes[k].hover=""; d.panes[k].note=NotePopup {} }
+        if mode {
+            d.panes[k].reader_focus=tag==EDIT && d.panes[k].editor.client!=0
+            if d.panes[k].reader_focus { d.panes[k].reader_accent=Mac.accent() }
+            d.panes[k].hover=""
+            d.panes[k].note=NotePopup {}
+        }
         if mode && (d.panes[k].picker.docked || d.panes[k].outline.open) {
             d.panes[k].picker.focus = false
             d.panes[k].outline.focus = false

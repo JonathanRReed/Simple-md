@@ -21,6 +21,7 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_reader_focus.py','A11Y-04')
 works('app/format_tests.blood','FMT-81')
 works('pkg/page/fence_languages_tests.blood','SRC-59')
 works('app/proof/daily_formulas.py','CFG-85')
