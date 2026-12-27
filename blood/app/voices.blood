@@ -55,7 +55,8 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
         origin.insert(id,r)
         ids.push(id)
     }
-    let focus = 0u64
+    let focus = if ids.contains(p.task_focus) { p.task_focus } else { 0u64 }
+    if p.editor.client==0 && focus==0 { p.task_focus=0 }
     if p.picker.focus && p.picker.selected < p.picker.rows.len() {
         let g: view Picker = p.picker
         let r = g.frame(p.w,p.h,p.top)

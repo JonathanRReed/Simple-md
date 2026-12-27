@@ -107,7 +107,7 @@ priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, 
         }
     }
     if web && token==0 && room.web.len()==200 && !room.web.is_empty() && room.web[0].token!=0 { state=8 }
-    let blocked = (is_far(address) && state!=1) || !picture_limit(address)
+    let blocked = (is_far(address) && state!=1) || !address_limit(address)
     if !blocked && address.len() > 0 {
         let relative = if address.starts_with("/") { address[1..address.len()].clone() } else { address.clone() }
         let path = path_of(room.folder, relative)

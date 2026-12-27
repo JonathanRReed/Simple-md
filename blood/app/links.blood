@@ -20,7 +20,7 @@ struct Inventory {
 
 priv fn Inventory.add(mut list: Inventory, url: str, at: u64, picture: bool, foot: bool) {
     if !foot && (url == "" || url == "#" || page.is_far(url) || (picture && url.starts_with("#"))) { return }
-    if url.len() > 8192 || list.targets.len() >= 200 { list.incomplete = true; return }
+    if !page.address_limit(url) || list.targets.len() >= 200 { list.incomplete = true; return }
     let i = list.targets.len()
     list.targets.push(Target { url: url.clone(), at, picture, foot })
     while i > 0 && list.targets[i-1].at > at { list.targets.swap(i,i-1); i -= 1 }

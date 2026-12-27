@@ -168,6 +168,7 @@ priv fn Desk.open_link_tab(mut d: Desk,k: u64,host: u64,jobs: std.sync.Channel<J
 
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
+    if ev.kind==4 || ev.kind==7 { d.panes[k].task_focus=0 }
     if ev.kind==4 && d.panes[k].web.action!="" {
         for button in d.panes[k].buttons {
             if button.act is .LoadPictures && button.at.holds(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) {
@@ -190,6 +191,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         if id<FIRST_CONTROL && d.panes[k].picker.kind==0 && d.panes[k].editor.client==0 {
             for v in d.panes[k].page.voices() {
                 if v.id==id && v.task is .Some(start) {
+                    d.panes[k].task_focus=id
                     return d.panes[k].toggle_read_task(d.office,papers,start,start)
                 }
             }

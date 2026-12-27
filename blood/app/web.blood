@@ -39,7 +39,7 @@ fn Pane.allow_pictures(mut p: Pane) {
 }
 
 priv fn add_picture(mut urls: Vec<str>, url: str) {
-    if urls.len()<200 && url.len()<=8192 && page.web_address(url) && !urls.contains(url) { urls.push(url.clone()) }
+    if urls.len()<200 && page.address_limit(url) && page.web_address(url) && !urls.contains(url) { urls.push(url.clone()) }
 }
 
 priv fn picture_urls(paper: Paper) -> Vec<str> {

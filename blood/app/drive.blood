@@ -535,6 +535,17 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "reveal" => return d.panes[k].revealed==(n!=0.0)
         "zen" => return d.panes[k].zen == (n != 0.0)
+        "press-task" | "focused-task" => {
+            let id=0u64
+            for v in d.panes[k].page.voices() {
+                if v.task is .Some(_) && v.label==rest { id=v.id; break }
+            }
+            if id==0 { return false }
+            if what=="focused-task" { return d.panes[k].task_focus==id }
+            d.panes[k].voices.push(id)
+            d.event(mut papers,host,ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_PRESS,a:id.to_i32(),b:(id>>32).to_i32(),t_ns:0 },jobs)
+            return true
+        }
         "control" => {
             let p: view Pane = d.panes[k]
             for v in p.page.voices() {
