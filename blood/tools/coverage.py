@@ -76,9 +76,7 @@ map_checks('partly','app/copying_tests.blood','CLIP-27','Plain cells pass. Inlin
 map_checks('partly','app/proof/clipboard_parity.py','CLIP-44 CLIP-45','Parentheses and unmatched brackets pass. Entity spellings remain open.')
 
 works('app/spelling_tests.blood','SPELL-03 SPELL-06 SPELL-08 SPELL-09 SPELL-15 SPELL-18')
-partly('app/spelling_tests.blood','SPELL-07')
-for key in 'SPELL-07'.split():
-    proofs[key] = proofs[key][0], proofs[key][1] + ' A moved caret rejects the reply. A delayed AppKit reply still needs a window check.'
+map_checks('partly','app/spelling_tests.blood','SPELL-07','A moved caret rejects the reply. A delayed AppKit reply still needs a window check.')
 partly('app/spelling_tests.blood','SPELL-13 SPELL-17')
 
 works('app/proof/github_writing.py','GH-14 GH-15 GH-16 GH-17 GH-19 GH-22 GH-24 GH-25 GH-27 GH-28 GH-29')
@@ -113,7 +111,7 @@ for i,line in enumerate(lines):
     if state=='not applicable: old internals':
         continue
     seen.add(key)
-    plan = plan.split('<br>Blood: ')[0]
+    plan,_,prior = plan.partition('<br>Blood: ')
     if description.startswith('later: other platform'):
         state,why = 'does not apply','Other platform'
     elif key in proofs:
@@ -121,7 +119,9 @@ for i,line in enumerate(lines):
     elif key.startswith('VIM-'):
         state,why = 'missing','No Vim command interpreter'
     else:
-        state,why = 'missing','No mapped proof'
+        # Retain explicit reasons for open rows without promoting them to evidence.
+        reason = prior if state=='missing' and prior and '`' not in prior else 'No mapped proof'
+        state,why = 'missing',reason
         missing[key.split('-')[0]] += 1
     counts[state] += 1
     lines[i] = f'| {key} | {description} | {old} | {plan}<br>Blood: {why} | {state} |'
