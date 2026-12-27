@@ -9,7 +9,9 @@ prove([
                      "key 63275 0", "key 13 0", source("Pier"), "resize-tabs 80", "sidebar 140",
                      "resize-tabs 900", "sidebar 420", "to 420 230", "click 2",
                      "sidebar 180", "menu 194", "sidebar 0", source("Pier")]),
-    ("zen", notes, ["open {1}", "menu 94", "zen 1", "reveal 0", "to 300 2", "reader-idle",
+    ("zen", notes, ["open {1}", "size 900 640", "zen-hint", "zen 1", "reveal 0",
+                    "zen-edge 7 0", "zen-edge 6 1", "to 300 300", "zen-edge 633 0",
+                    "zen-edge 634 1", "reader-idle",
                     "reveal 1", "to 300 300", "reveal 0", "menu 189", "reveal 1", "key 27 0",
                     "menu 36", "key 27 0", "zen 1", "key 27 0", "zen 0", source("North")]),
 ])

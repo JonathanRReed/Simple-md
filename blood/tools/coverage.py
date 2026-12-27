@@ -21,6 +21,8 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/proof/tab_layout.py','TAB-13 TAB-131',
+           'Brackets the actual four-second hint and 80 ms reveal deadlines. Checks both six-point edges, keyboard reveal and Escape ordering.')
 works('app/proof/daily_reader_focus.py','A11Y-04')
 works('app/format_tests.blood','FMT-81')
 works('pkg/page/fence_languages_tests.blood','SRC-59')
@@ -216,7 +218,6 @@ works('app/proof/tab_panes.py','TAB-26')
 works('app/proof/tab_layout.py','TAB-10 TAB-117')
 map_checks('works','app/proof/tab_layout.py','TAB-11 TAB-12','The sidebar shares the Files and Outline width limits and resets to their default on double click.')
 map_checks('works','app/proof/tab_layout.py','TAB-115 TAB-136','and `blood/app/proof/tab_keys.py` check both orientations.')
-map_checks('partly','app/proof/tab_layout.py','TAB-13 TAB-131','and `blood/app/proof/outline-zen` check pointer and keyboard reveal and Escape. Exact timing needs a clock check.')
 map_checks('partly','app/proof/tab_daily.py','TAB-129','The native menu targets an inactive tab and disables Copy Path on untitled tabs. Move and Duplicate need file tests.')
 works('app/proof/native_controls.py','TAB-119 FIND-13 FIND-34 NAV-14 NAV-23 NAV-24')
 works('app/proof/native_controls.py','TAB-139 TAB-104 APP-29 APP-30 APP-75 APP-14')

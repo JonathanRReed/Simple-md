@@ -424,6 +424,23 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if what=="resize-tabs" { d.event(mut papers,host,event(5,0,n.to_f32(),240.0),jobs) }
         }
         "sidebar" => return d.panes[k].left()==n.to_f32() && (d.panes[k].picker.kind==TAB_LIST)==(n>0.0)
+        "zen-hint" => {
+            let start=ui.WindowHost.now_ns()
+            d.command(papers,ZEN,host,jobs)
+            let end=ui.WindowHost.now_ns()
+            let due=d.panes[k].toast_until
+            return d.panes[k].zen && d.panes[k].toast=="Press Esc to exit Zen" &&
+                due>=start+4_000_000_000 && due<=end+4_000_000_000
+        }
+        "zen-edge" => {
+            let y=n.to_f32()
+            let start=ui.WindowHost.now_ns()
+            d.event(mut papers,host,event(3,0,300.0,y),jobs)
+            let end=ui.WindowHost.now_ns()
+            let due=d.panes[k].reveal_at
+            if m==0.0 { return due==0 && !d.panes[k].revealed }
+            return !d.panes[k].revealed && due>=start+80_000_000 && due<=end+80_000_000
+        }
         "reveal" => return d.panes[k].revealed==(n!=0.0)
         "zen" => return d.panes[k].zen == (n != 0.0)
         "control" => {
