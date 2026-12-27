@@ -2,6 +2,13 @@
 
 ## Source fidelity, round nine
 
+**Changed after this round.** Settings that only change looks no longer
+replace a drawing by an error: `fontFamily`, `themeCSS`, `htmlLabels`,
+`rotateCommitLabel`, `randomize`, unknown `layout` names, unknown icons,
+sprites and classes, and an unclosed directive are ignored. All 150 draw
+again and 149 are clean. `open-state-07` has type below 9 points. The 23
+sources below that returned errors earn no credit, so 75 stays 75.
+
 The renderer at `728d63f5` earned **75 of 150** in my manual review.
 I carried forward the 40 original credits and the 15 additions below.
 The [review of all 95 misses](fidelity-9.tsv) groups each source by its

@@ -278,21 +278,6 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
     }
     if !quoted.is_empty() { problem(mut d,opening.line,"expected closing class title delimiter") }
     a.rows = move rows
-    if !er {
-        for key in styles.assigned.keys_view() {
-            for name in (styles.assigned.get(key) ?? "").split(" ") {
-                if !name.is_empty() && !styles.classes.contains(name) {
-                    let line = location(a,key).line
-                    for row in a.rows {
-                        if row.text.starts_with("cssClass ") && row.text.contains(name) { line = row.at.line
-                            break }
-                    }
-                    problem(mut d,line,"class style $name needs a local classDef")
-                    return g
-                }
-            }
-        }
-    }
     if er || !styles.classes.is_empty() || !styles.styles.is_empty() {
         styles.graph = move g
         if er { for sub in styles.graph.groups { styles.groups.insert(sub.key.clone(),sub.id.index()) } }

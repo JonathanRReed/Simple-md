@@ -45,8 +45,8 @@ fn mindmap<M: mermaid.TextMeasure>(mut d: Drawing,mut a: Source,m: M,size: f32) 
                     continue
                 }
             }
-            problem(mut d,r.at.line,"unsupported mind map icon or class")
-            break
+            // An unknown icon or class only changes looks. Keep the topic.
+            continue
         }
         while !levels.is_empty() && levels[levels.len()-1]>=r.indent {
             let _ = levels.pop() ?? 0

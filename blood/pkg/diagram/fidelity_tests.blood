@@ -64,11 +64,11 @@ test "diagram.layered services separate placement from port side" {
     assert(d.line==0 && d.scene.nodes[0].rect.bottom()<d.scene.nodes[1].rect.y)
 }
 
-test "diagram.unsupported content identifies the line" {
-    assert(example("flowchart TB\nA --> B\n%%{init: dark").line==3)
-    assert(example("mindmap\n  Tree\n  ::icon(pack:missing)").line==3)
-    assert(example("classDiagram\nclass A:::external").line==2)
-    assert(example("C4Container\nContainer(a, \"API\", $$sprite=\"missing\")").line==2)
+test "diagram.unknown looks keep the drawing" {
+    assert(example("flowchart TB\nA --> B\n%%{init: dark").scene.nodes.len()==2)
+    assert(example("mindmap\n  Tree\n  ::icon(pack:missing)").scene.nodes.len()==1)
+    assert(example("classDiagram\nclass A:::external").scene.nodes.len()==1)
+    assert(example("C4Container\nContainer(a, \"API\", $$sprite=\"missing\")").scene.nodes.len()==1)
 }
 
 test "diagram.local symbols work without an icon pack" {
@@ -78,10 +78,10 @@ test "diagram.local symbols work without an icon pack" {
     assert(c.line==0 && c.scene.nodes[0].shape==.Subroutine)
 }
 
-test "diagram.external styling and unsupported layout requests show source errors" {
-    for option in ["fontFamily: Remote","themeCSS: body","htmlLabels: true","layout: missing","randomize: true"] {
+test "diagram.settings we do not apply keep the drawing" {
+    for option in ["fontFamily: Remote","themeCSS: body","htmlLabels: true","layout: missing","randomize: true","rotateCommitLabel: true"] {
         let d = example("---\nconfig:\n  $option\n---\nflowchart LR\nA --> B")
-        assert(d.line==3 && d.scene.nodes.is_empty())
+        assert(d.line==0 && d.scene.nodes.len()==2 && d.scene.edges.len()==1)
     }
 }
 

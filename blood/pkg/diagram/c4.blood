@@ -145,8 +145,7 @@ fn c4(mut d: Drawing,mut a: Source) -> Graph {
         let sprite = ""
         let fields = arguments(body,mut sprite)
         if !sprite.is_empty() && sprite!="user" && sprite!="browser" && sprite!="terminal" && sprite!="component" {
-            problem(mut d,line,"unsupported local C4 sprite: $sprite")
-            break
+            sprite = ""
         }
         if body.contains("$$") { d.items.push(Item { at:r.at,role:"config",text:s.clone() }) }
         let index_label = ""
