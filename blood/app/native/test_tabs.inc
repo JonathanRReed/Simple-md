@@ -1,0 +1,86 @@
+// Synthetic events target the inactive app's own view. No global input.
+static BOOL tabStep(NSWindow *w, NSString *value) {
+    SmTabs *bar = tabsFor(w);
+    NSArray<NSString *> *args = [value componentsSeparatedByString:@" "];
+    NSString *op = args.firstObject;
+    NSUInteger i = args.lastObject.integerValue;
+    if ([op isEqual:@"prefer"]) {
+        testPreference = i ? NSWindowUserTabbingPreferenceAlways : NSWindowUserTabbingPreferenceManual;
+        return YES;
+    }
+    if ([op isEqual:@"windows"]) {
+        NSUInteger count = 0;
+        for (NSWindow *other in NSApp.windows) if (window_of(host_of(other))==other) count++;
+        fprintf(stderr,"windows %lu expected %lu, %lu tabs on %s\n",count,i,bar.count,w.title.UTF8String);
+        return count==i;
+    }
+    if ([op isEqual:@"count"]) return bar.count==i && bar.hidden==(i<2);
+    if ([op isEqual:@"menu"]) {
+        NSMenu *list = NSApp.windowsMenu;
+        [list.delegate menuNeedsUpdate:list];
+        for (NSMenuItem *item in list.itemArray) {
+            if (item.action==@selector(choose:) && [item.title isEqual:[value substringFromIndex:5]]) {
+                [list performActionForItemAtIndex:[list indexOfItem:item]];
+                return YES;
+            }
+        }
+        return NO;
+    }
+    if ([op isEqual:@"ax"]) {
+        if (bar.hidden || ![bar.accessibilityRole isEqual:NSAccessibilityTabGroupRole] ||
+            bar.accessibilityTabs.count!=bar.count) return NO;
+        NSMutableSet *names = [NSMutableSet new];
+        NSUInteger selected = 0;
+        for (SmTab *tab in bar.tabs) {
+            if (![tab.accessibilitySubrole isEqual:NSAccessibilityTabButtonSubrole]) return NO;
+            [names addObject:tab.accessibilityLabel];
+            if (tab.accessibilitySelected) selected++;
+        }
+        return selected==1 && names.count==bar.count && bar.selected==i;
+    }
+    if ([op isEqual:@"press"]) return i<bar.count && [bar.tabs[i] accessibilityPerformPress];
+    if ([op isEqual:@"close"]) {
+        if (i>=bar.count) return NO;
+        NSAccessibilityCustomAction *action = bar.tabs[i].accessibilityCustomActions.firstObject;
+        return action && [action.name isEqual:@"Close Tab"] && action.handler();
+    }
+    if ([op isEqual:@"edited"]) return w.documentEdited==!!i;
+    if ([op isEqual:@"scroll"]) {
+        CGEventRef event = CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitLine,1,-1);
+        NSUInteger first = bar.first;
+        [bar scrollWheel:[NSEvent eventWithCGEvent:event]];
+        CFRelease(event);
+        return bar.first>first;
+    }
+    if (bar.hidden) return NO;
+    NSPoint start = NSMakePoint((bar.selected-bar.first+0.5)*bar.width,14);
+    if ([op isEqual:@"plus"]) start.x = NSWidth(bar.bounds)-14;
+    if ([op isEqual:@"hover"]) start.x = (bar.selected-bar.first)*bar.width+12;
+    NSEvent *(^mouse)(NSEventType,NSPoint) = ^NSEvent *(NSEventType type,NSPoint pt) {
+        return [NSEvent mouseEventWithType:type location:[bar convertPoint:pt toView:nil] modifierFlags:0
+            timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
+            eventNumber:1 clickCount:1 pressure:1];
+    };
+    if ([op isEqual:@"middle"]) {
+        CGEventRef event = mouse(NSEventTypeOtherMouseDown,start).CGEvent;
+        CGEventSetIntegerValueField(event,kCGMouseEventButtonNumber,2);
+        [bar otherMouseDown:[NSEvent eventWithCGEvent:event]];
+        return YES;
+    }
+    [bar mouseMoved:mouse(NSEventTypeMouseMoved,start)];
+    [bar mouseDown:mouse(NSEventTypeLeftMouseDown,start)];
+    NSPoint end = start;
+    if ([op isEqual:@"drag"]) end.x = (i+0.5)*bar.width;
+    if ([op isEqual:@"out"]) end.y = 95;
+    if ([op isEqual:@"into"]) {
+        for (NSWindow *other in NSApp.orderedWindows) {
+            if (other==w || !host_of(other)) continue;
+            NSPoint pt = NSMakePoint(NSMidX(other.frame),NSMidY(other.frame));
+            end = [bar convertPoint:[w convertPointFromScreen:pt] fromView:nil];
+            break;
+        }
+    }
+    if (!NSEqualPoints(start,end)) [bar mouseDragged:mouse(NSEventTypeLeftMouseDragged,end)];
+    [bar mouseUp:mouse(NSEventTypeLeftMouseUp,end)];
+    return YES;
+}

@@ -3751,7 +3751,9 @@ uint64_t blood_ui_present_frame(
     if (!offscreen_only && !s->headless) {
         if (on_main) {
             @autoreleasepool {
-                bool has_sib = shell_has_sibling_above_metal(s);
+                // Document chrome always sits above the page, including the
+                // footer. No second fullscreen drawable or overlay hit target.
+                bool has_sib = !document_mode && shell_has_sibling_above_metal(s);
                 bool want_ov = has_sib && (shell_overlay_has_hits(s)
                     || frame_has_overlay(quads, qn, tris, tn, icons, ic_n, runs, rn, strokes, sn, images, img_n));
                 ov_toggled = sync_overlay_metal_view(s, want_ov);

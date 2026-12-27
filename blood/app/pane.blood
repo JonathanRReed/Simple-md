@@ -24,6 +24,10 @@ pub struct Pane {
     pub id: u64
     pub sh: ui.Window
     pub host: u64
+    selected: bool = true
+    tab_changed: bool = true
+    used: u64 = 0
+    needs_fit: bool = false
     pub w: f32
     pub h: f32
     pub scale: f32

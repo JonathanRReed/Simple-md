@@ -35,22 +35,28 @@ def attempt(i):
         script = root/"steps"
         script.write_text("\n".join(steps))
         target = rng.randrange(1,36)
+        phase = (i-offset)%10
+        if phase in (1,2): env["SMD_STOP_PHASE"] = str(phase)
+        else: phase = 0
         records = b""
         with subprocess.Popen([exe,"--headless-drive",script],env=env,stdout=subprocess.PIPE,bufsize=0) as child:
             try:
-                while records.count(b"ack ") < target:
-                    if not select.select([child.stdout],[],[],8)[0]:
+                while (b"boundary\n" not in records if phase else records.count(b"ack ") < target):
+                    if not select.select([child.stdout],[],[],35)[0]:
                         raise TimeoutError((i,records))
                     data = child.stdout.read(4096)
                     if not data:
                         raise ValueError((i,child.wait(),records))
                     records += data
-                time.sleep(rng.random()*.003)
+                if not phase: time.sleep(rng.random()*.003)
             finally:
                 child.kill()
                 child.wait(timeout=5)
             records += child.stdout.read()
             assert child.returncode == -signal.SIGKILL
+        if phase:
+            assert records.endswith(b"boundary\n") and records.count(b"ack ")==6
+            records = records[:-9]
         for row in records.decode().splitlines():
             op, j, text = row.split(" ",2)
             if op == "ack":

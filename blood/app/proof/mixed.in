@@ -126,6 +126,17 @@ fn mixed(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std
         let i = choose_paper(papers,path)
         let d = std.hot.box_take<Desk>(id)
         let k = d.pane_of(papers[i].id,0) ?? { assert false; 0 }
+        d.select_tab(k)
+        if (kill && tick==6) || (!kill && tick%1709==3) {
+            let doc = d.panes[k].id
+            let host = d.panes[k].host
+            d.move_tab(k,0,0)
+            let moved = d.pane_of(doc,0) ?? { assert false; 0 }
+            assert d.panes[moved].host != host
+            d.move_tab(moved,host,0)
+            k = d.pane_of(doc,0) ?? { assert false; 0 }
+        }
+        assert d.panes[k].selected
         let client = d.panes[k].editor.client
         let before = models[j].steps[models[j].index].clone()
         let n = before.len()
@@ -209,11 +220,14 @@ fn mixed(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std
         check_frame(desk.panes[pane],papers[idx],expected)
         std.hot.box_put<Desk>(id,move desk)
         if kill {
-            let end = ui.WindowHost.now_ns()+3_000_000_000
+            // A busy disk may take seconds. A lost wakeup would never end.
+            let start = ui.WindowHost.now_ns()
             while papers[idx].io.durable() != papers[idx].writing[0].rev() {
                 let _ = round(id,mut papers,jobs,news,io,0)
-                assert ui.WindowHost.now_ns() < end
+                assert ui.WindowHost.now_ns() < start+30_000_000_000
             }
+            let wait = (ui.WindowHost.now_ns()-start)/1_000_000
+            if wait > 1000 { std.sys.Stdio.eprintln("slow draft $wait ms") }
             write_ack("ack $j $expected")
         }
         if (tick+1)%10000 == 0 { std.sys.Stdio.eprintln("$seed ${tick+1} passed") }

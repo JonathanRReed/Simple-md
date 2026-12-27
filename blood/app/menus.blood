@@ -6,6 +6,14 @@ pub const SETTINGS: i32 = 97
 pub const QUIT: i32 = 7
 pub const OPEN: i32 = 1
 pub const NEW_WINDOW: i32 = 2
+const CLOSE_TAB: i32 = 101
+const NEXT_TAB: i32 = 102
+const PREV_TAB: i32 = 103
+const DETACH: i32 = 104
+const MERGE: i32 = 105
+const MOVE_LEFT: i32 = 106
+const MOVE_RIGHT: i32 = 107
+const NUMBER_TAB: i32 = 108
 pub const NEW_TAB: i32 = 3
 pub const RELOAD: i32 = 4
 pub const REVEAL: i32 = 5
@@ -247,8 +255,13 @@ fn menu_book(editable: bool) -> MenuBook {
     book.menu_again("Window")
     book.item(0, "", "", 0)
     book.item(PIN, "Pin Tab", "", 0)
-    book.item(-3, "Show Previous Tab", "{", CMD | SHIFT)
-    book.item(-2, "Show Next Tab", "}", CMD | SHIFT)
+    book.item(PREV_TAB, "Show Previous Tab", "{", CMD | SHIFT)
+    book.item(NEXT_TAB, "Show Next Tab", "}", CMD | SHIFT)
+    book.item(MOVE_LEFT,"Move Tab Left","",0)
+    book.item(MOVE_RIGHT,"Move Tab Right","",0)
+    book.item(DETACH,"Move Tab to New Window","",0)
+    book.item(MERGE,"Merge All Windows","",0)
+    for i in 0..9 { book.item(NUMBER_TAB+i.to_i32(),"Select Tab","${i+1}",CMD | HIDDEN) }
     book
 }
 

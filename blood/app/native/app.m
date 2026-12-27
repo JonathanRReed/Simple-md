@@ -13,6 +13,7 @@ extern void blood_ui_prepare_documents(bool);
 extern void blood_ui_document_menus(void);
 extern void blood_ui_suspend_document(uint64_t, bool);
 extern void blood_ui_capture_document(uint64_t);
+extern NSView *blood_ui_editor_view(uint64_t host);
 extern void *blood_mac_nswindow(uint64_t host);
 
 typedef struct {
@@ -27,7 +28,7 @@ typedef struct {
 @implementation SmItem
 @end
 
-@interface SmTarget : NSObject
+@interface SmTarget : NSObject <NSMenuDelegate>
 @end
 
 static char HostKey;
@@ -95,7 +96,9 @@ uint32_t sm_take(SmOrder *out, uint8_t *text, size_t cap) {
 static NSWindow *window_of(uint64_t host) { return host ? (__bridge NSWindow *)blood_mac_nswindow(host) : nil; }
 
 static uint64_t host_of(NSWindow *w) {
-    return [objc_getAssociatedObject(w, &HostKey) unsignedLongLongValue];
+    // A closed window can remain in NSApp.windows until its autorelease
+    // pool drains. The shell clears its delegate before closing it.
+    return w.delegate ? [objc_getAssociatedObject(w, &HostKey) unsignedLongLongValue] : 0;
 }
 
 static NSString *text_of(const uint8_t *s, size_t n) {
@@ -107,7 +110,8 @@ static NSString *text_of(const uint8_t *s, size_t n) {
     if (host_of(note.object)) sm_wake();
 }
 - (void)closeTab:(NSMenuItem *)sender {
-    [current() performClose:sender];
+    (void)sender;
+    add(1,101,host_of(current()),nil);
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if (item.action != @selector(closeTab:)) return item.enabled;
@@ -190,14 +194,14 @@ uint32_t sm_dark(void) {
 }
 
 // A window that the shell opened: it takes drops, shows its title, and can become a tab of another.
-void sm_attach(uint64_t host, uint64_t beside) {
+void sm_attach(uint64_t host) {
     atomic_store(&attached, true);
     @autoreleasepool {
         NSWindow *w = window_of(host);
         if (!w) return;
         objc_setAssociatedObject(w, &HostKey, @(host), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         static BOOL once;
-        NSView *v = w.contentView.subviews.lastObject;
+        NSView *v = blood_ui_editor_view(host);
         if (!once) {
             once = YES;
             [NSNotificationCenter.defaultCenter addObserver:target selector:@selector(visibility:)
@@ -221,10 +225,8 @@ void sm_attach(uint64_t host, uint64_t beside) {
         }
         [v registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
         w.titleVisibility = NSWindowTitleVisible;
-        w.tabbingMode = NSWindowTabbingModePreferred;
-        w.tabbingIdentifier = @"page";
-        NSWindow *b = window_of(beside);
-        if (b) [b addTabbedWindow:w ordered:NSWindowAbove];
+        w.tabbingMode = NSWindowTabbingModeDisallowed;
+        w.excludedFromWindowsMenu = YES;
     }
 }
 
@@ -279,19 +281,26 @@ static NSView *titleStrip(NSWindow *w) {
     return strip;
 }
 
+#include "tabs.inc"
+
 void sm_zen(uint64_t host, uint32_t enabled) {
     NSWindow *w = window_of(host);
     if (!w) return;
     w.titleVisibility = enabled ? NSWindowTitleHidden : NSWindowTitleVisible;
     titleStrip(w).hidden = enabled;
+    tabsFor(w).hidden = enabled || tabsFor(w).count<2;
 }
 
 // Height of the title bar and the tabs, which the page starts below.
 float sm_top(uint64_t host) {
     NSWindow *w = window_of(host);
     if (!w || titleStrip(w).hidden) return 0;
-    CGFloat h = w.contentView.bounds.size.height - NSMaxY(w.contentLayoutRect);
-    return (float)(h > 0 ? h : 0);
+    SmTabs *bar = tabsFor(w);
+    CGFloat top = titleHeight(w);
+    if (bar.count<2) return top;
+    CGFloat y = NSHeight(w.contentView.bounds)-top-28;
+    if (NSMinY(bar.frame)!=y) [bar setFrameOrigin:NSMakePoint(0,y)];
+    return top+28;
 }
 
 void sm_frame(uint64_t host, float *f, size_t n) {
@@ -340,6 +349,7 @@ void sm_menu_again(const uint8_t *title, size_t n) {
         NSString *t = text_of(title, n);
         for (NSMenuItem *i in NSApp.mainMenu.itemArray) if ([i.submenu.title isEqualToString:t]) menu = i.submenu;
         if (menu == NSApp.windowsMenu) {
+            menu.delegate = target;
             for (NSMenuItem *item in menu.itemArray) {
                 if (item.action != @selector(performClose:) || ![item.keyEquivalent isEqual:@"w"]) continue;
                 item.title = @"Close Tab";
@@ -355,8 +365,7 @@ void sm_menu_again(const uint8_t *title, size_t n) {
 void sm_item(int32_t tag, const uint8_t *title, size_t n, const uint8_t *key, size_t m, uint32_t keys) {
     @autoreleasepool {
         if (!n) { [menu addItem:NSMenuItem.separatorItem]; return; }
-        SEL own = tag == -1 ? @selector(orderFrontStandardAboutPanel:) : tag == -2 ? @selector(selectNextTab:) :
-            tag == -3 ? @selector(selectPreviousTab:) : tag == -4 ? @selector(toggleFullScreen:) : @selector(pick:);
+        SEL own = tag == -1 ? @selector(orderFrontStandardAboutPanel:) : tag == -4 ? @selector(toggleFullScreen:) : @selector(pick:);
         NSMenuItem *i = [[NSMenuItem alloc] initWithTitle:text_of(title, n) action:own keyEquivalent:text_of(key, m)];
         i.keyEquivalentModifierMask = (keys & 1 ? NSEventModifierFlagCommand : 0) | (keys & 2 ? NSEventModifierFlagShift : 0) |
             (keys & 4 ? NSEventModifierFlagOption : 0) | (keys & 8 ? NSEventModifierFlagControl : 0);
@@ -420,7 +429,7 @@ void sm_popup(void) {
 
 void sm_popup_show(uint64_t host, float x, float y) {
     @autoreleasepool {
-        NSView *v = window_of(host).contentView.subviews.lastObject;
+        NSView *v = blood_ui_editor_view(host);
         if (testBoard) {
             NSInteger index = [menu indexOfItemWithTag:popupTag];
             if (index >= 0) [menu performActionForItemAtIndex:index];
@@ -462,7 +471,7 @@ void sm_reveal(const uint8_t *path, size_t n) {
 
 void sm_look_up(uint64_t host, const uint8_t *word, size_t n, float x, float y) {
     @autoreleasepool {
-        NSView *v = window_of(host).contentView.subviews.lastObject;
+        NSView *v = blood_ui_editor_view(host);
         NSAttributedString *s = [[NSAttributedString alloc] initWithString:text_of(word, n) attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:17]}];
         [v showDefinitionForAttributedString:s atPoint:NSMakePoint(x, v.flipped ? y : v.bounds.size.height - y)];
     }
@@ -548,6 +557,7 @@ void sm_test_copy(const uint8_t *s, size_t n) {
 
 #include "rich.inc"
 #include "find.inc"
+#include "test_tabs.inc"
 #include "picker.inc"
 #include "settings.inc"
 
@@ -558,8 +568,16 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             fprintf(stderr, "Drive stopped: board %d, active %d, key %d, front %d, policy %ld\n", testBoard != nil, NSApp.active, w.isKeyWindow, NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == getpid(), (long)NSApp.activationPolicy);
             return 0;
         }
-        NSView *v = w.contentView.subviews.lastObject;
+        NSView *v = blood_ui_editor_view(host);
         NSString *step = text_of(a, n), *value = text_of(b, m);
+        if ([step isEqual:@"tabs"]) return tabStep(w,value);
+        if ([step isEqual:@"shown"]) {
+            SmTabs *bar = tabsFor(w);
+            SmTab *tab = bar.accessibilityValue;
+            return w==current() && tab && tab.accessibilitySelected && [tab.path isEqual:value] &&
+                (value.length ? [w.representedURL.path isEqual:value] : !w.representedURL) &&
+                w.documentEdited==tab.edited && (bar.hidden==(bar.count<2 || titleStrip(w).hidden));
+        }
         if ([step isEqual:@"nearby-roots"]) {
             NSString *home = @"/Users/Proof";
             for (NSString *name in @[@"/",@"/Users",home,@"/Users/Proof/Library",@"/users/proof/library/Notes"])
@@ -580,8 +598,8 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             NSView *strip = titleStrip(w);
             BOOL hidden = value.boolValue;
             fprintf(stderr, "chrome height %.1f top %.1f tabs %lu hidden %d\n",
-                strip.frame.size.height,sm_top(host),w.tabbedWindows.count,strip.hidden);
-            return strip && strip.hidden == hidden && w.tabbedWindows.count == 2 &&
+                strip.frame.size.height,sm_top(host),tabsFor(w).count,strip.hidden);
+            return strip && strip.hidden == hidden && tabsFor(w).count == 2 &&
                 !w.contentView.hidden && (sm_top(host) == 0) == hidden &&
                 (w.titleVisibility == NSWindowTitleHidden) == hidden &&
                 [w standardWindowButton:NSWindowCloseButton].hiddenOrHasHiddenAncestor == hidden;
@@ -610,7 +628,7 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         } else if ([step isEqual:@"editor-value"]) {
             return [[v accessibilityValue] isEqual:value];
         } else if ([step isEqual:@"cmd"]) {
-            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | ([value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : ([value isEqual:@"P"] || [value isEqual:@"J"]) ? NSEventModifierFlagShift : 0)
+            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | ([value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : ([value isEqual:@"P"] || [value isEqual:@"J"] || [value isEqual:@"T"] || [value isEqual:@"{"] || [value isEqual:@"}"]) ? NSEventModifierFlagShift : 0)
                 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
                 characters:value charactersIgnoringModifiers:value isARepeat:NO keyCode:0];
             if (!w) return [NSApp.mainMenu performKeyEquivalent:e];
@@ -658,7 +676,7 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             read_tree(v.accessibilityChildren);
         } else if ([step isEqual:@"state"]) {
             fprintf(stderr, "frame %s tabs %lu visible %d\n", NSStringFromRect(w.frame).UTF8String,
-                (unsigned long)w.tabbedWindows.count, w.visible);
+                (unsigned long)tabsFor(w).count, w.visible);
         } else return 0;
         return 1;
     }
@@ -764,3 +782,8 @@ uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap
 #include "review.inc"
 #include "paper.inc"
 #include "links.inc"
+
+extern uint64_t blood_ui_editor_park(uint64_t);
+extern void blood_ui_editor_resume(uint64_t,uint64_t,uint64_t);
+uint64_t sm_park(uint64_t host) { return blood_ui_editor_park(host); }
+void sm_resume(uint64_t host,uint64_t key,uint64_t box) { blood_ui_editor_resume(host,key,box); }

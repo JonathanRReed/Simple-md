@@ -21,6 +21,9 @@ pub struct Office {
     closed: Vec<str> = []
     guard: str = ""
     logs: str = ""
+    tab_file: str = ""
+    recorded: bool = false
+    switches: u64 = 0
 }
 
 priv const IDLE: u64 = 86_400_000
@@ -33,7 +36,7 @@ pub fn live(host: u64, ev: ui.engine.HostEvent, box_id: u64) -> u64 needs { ui.W
     let done: u64 = 0
     provide { mactext.CoreText } {
         for p in mut d.panes {
-            if p.host != host || p.suspended { continue }
+            if !p.selected || p.host != host || p.suspended { continue }
             p.w = ev.a.to_f32() / 16.0
             p.h = ev.b.to_f32() / 16.0
             let room = p.room()
@@ -69,10 +72,18 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
     let id = d.office.next
     d.office.next += 1
     let theme = d.theme()
+    if d.pane_of(0,beside) is .Some(i) {
+        let p = new_pane(id,d.panes[i].sh,d.panes[i].w,d.panes[i].h,move theme)
+        p.selected = false
+        p.words = ("Read something", "Open a Markdown file or drop one here.")
+        d.panes.push(p)
+        d.select_tab(d.panes.len()-1)
+        return id
+    }
     let sh = ui.Window.open(w, h, "SimpleMD Blood", if d.office.dark { .Dark } else { .Light }, mode)
     let p = new_pane(id, sh, w, h, move theme)
     if !p.sh.is_open() { return 0 }
-    Mac.attach(p.host, beside)
+    Mac.attach(p.host)
     if known && beside == 0 && !d.office.headless {
         // The next window doesn't hide the one before.
         let step = d.panes.len().to_f32() * 24.0
@@ -93,7 +104,7 @@ fn Desk.list_recent(d: Desk) needs { Mac } {
 
 /// Which window has a number or a host.
 pub fn Desk.pane_of(d: Desk, id: u64, host: u64) -> Option<u64> {
-    for i in 0..d.panes.len() { if (id != 0 && d.panes[i].id == id) || (host != 0 && d.panes[i].host == host) { return .Some(i) } }
+    for i in 0..d.panes.len() { if (id != 0 && d.panes[i].id == id) || (host != 0 && d.panes[i].host == host && d.panes[i].selected) { return .Some(i) } }
     .None
 }
 
@@ -104,7 +115,7 @@ pub fn Desk.open_file(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<
 
 fn Desk.open_in(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>, window: bool) needs { ui.WindowHost, Mac, page.Shaper } {
     for i in 0..d.panes.len() {
-        if d.panes[i].path == path && d.panes[i].ready {
+        if d.panes[i].path == path && (d.panes[i].ready || d.panes[i].checking) {
             if !d.panes[i].editor.authorized {
                 d.panes[i].editor.authorized = true
                 d.panes[i].toast = ""
@@ -113,7 +124,7 @@ fn Desk.open_in(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>, 
                 if d.panes[i].editor.status == "Read only. Use Open to edit this file." { d.panes[i].editor.status = "" }
                 d.panes[i].dirty = true
             }
-            Mac.front(d.panes[i].host)
+            d.select_tab(i)
             return
         }
     }
@@ -137,7 +148,8 @@ fn Desk.open_in(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>, 
         return
     }
     if d.panes[k].path != "" || d.panes[k].editor.active {
-        let beside = if window { 0u64 } else { d.panes[k].host }
+        let apart = window || (host == 0 && !d.office.headless && Mac.prefer(d.panes[k].host) == 0)
+        let beside = if apart { 0u64 } else { d.panes[k].host }
         let id = d.open_window(beside)
         k = d.pane_of(id, 0) ?? { return }
     }
@@ -160,6 +172,7 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) {
     p.checking = true
     p.turn += 1
     p.pinned = settings.pins.contains(path)
+    p.tab_changed = true
     p.path = path.clone()
     p.identity = .None
     p.part = false
@@ -175,7 +188,7 @@ priv fn ask(p: Pane, jobs: std.sync.Channel<Job>) {
 /// Takes what a worker brings. True when there is a new document.
 pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: News) -> bool needs { ui.WindowHost, Mac, page.Shaper } {
     if n.report is .Some(report) {
-        if o.headless || Mac.key() == p.host { p.link_results(papers,n.turn,report) }
+        if p.selected && (o.headless || Mac.key() == p.host) { p.link_results(papers,n.turn,report) }
         else if p.picker.kind == CHECK_LINKS { p.dismiss_picker() }
         n.close()
         return false
@@ -253,7 +266,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 }
             }
             if recent {
-                Mac.title(p.host, p.summary.title_of(name_of(p.path)), p.path)
+                if p.selected { Mac.title(p.host, p.summary.title_of(name_of(p.path)), p.path) }
                 o.settings.seen(p.path, .None)
             }
             return recent
@@ -306,7 +319,8 @@ pub fn Desk.restyle(mut d: Desk, papers: Vec<Paper>) needs { ui.WindowHost, Mac,
     d.office.dark = if d.office.settings.prefs.theme == 0 { Mac.dark() != 0 } else { d.office.settings.prefs.theme == 2 }
     let theme = d.theme()
     for p in mut d.panes {
-        let _ = ui.WindowHost.set_theme(p.host, if d.office.dark { 0 } else { 1 })
+        p.tab_changed = true
+        if p.selected { let _ = ui.WindowHost.set_theme(p.host, if d.office.dark { 0 } else { 1 }) }
         p.theme = theme.clone()
         p.fit(papers)
     }
@@ -317,9 +331,22 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
     let any = false
     for p in d.panes { if p.closing { any = true } }
     if !any { return }
+    for i in 0..d.panes.len() {
+        if !d.panes[i].closing || !d.panes[i].selected { continue }
+        let target: Option<u64> = .None
+        for j in 0..d.panes.len() {
+            if d.panes[j].host == d.panes[i].host && !d.panes[j].closing {
+                target = .Some(j)
+                if j > i { break }
+            }
+        }
+        if target is .Some(k) { d.select_tab(k) }
+    }
+    let windows: Vec<ui.Window> = []
     let old = std.mem.take(mut d.panes)
     for p in move old {
         if !p.closing {
+            p.tab_changed = true
             d.panes.push(p)
             continue
         }
@@ -331,8 +358,16 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
         }
         p.editor.source.clear()
         p.editor.preview.close()
-        if p.editor.client != 0 { ui.MacClient.close(p.host, p.editor.client) }
-        if p.editor.paused != 0 { ui.MacClient.close(p.host, p.editor.paused) }
+        let box = p.editor.client | p.editor.paused
+        if box != 0 {
+            if p.selected { ui.MacClient.close(p.host, box) }
+            else {
+                let c = ui.MacClient.take(box)
+                Mac.resume(0,c.host,0)
+                ui.MacClient.put(box,move c)
+                std.hot.box_drop<ui.MacClient>(box)
+            }
+        }
         p.page.forget_all()
         let f: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
         Mac.frame(p.host, mut f)
@@ -342,12 +377,14 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
         p.stage.tidy()
         p.split.clear()
         p.photos.close(p.host)
-        p.sh.close()
+        if p.selected { windows.push(p.sh) }
         if paper_of(papers, p.id) is .Some(i) {
             papers.swap(i, papers.len() - 1)
             if move (try papers.pop_linear()) is .Ok(o) { if (try o.close()) is .Err(_) { d.office.quitting = false } }
         }
     }
+    for sh in mut windows { sh.close() }
+    if d.office.testing && !d.panes.is_empty() && d.pane_of(0,Mac.key()) is .None { Mac.front(d.panes[d.panes.len()-1].host) }
     d.office.settings.save()
 }
 
@@ -356,7 +393,7 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
     let evs: [ui.engine.HostEvent; 64] = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 64]
     let hosts: Vec<u64> = []
     let peek = std.hot.box_take<Desk>(box_id)
-    for p in peek.panes { hosts.push(p.host) }
+    for p in peek.panes { if p.selected { hosts.push(p.host) } }
     std.hot.box_put<Desk>(box_id, move peek)
     if hosts.is_empty() { Mac.pump(wait.to_f64() / 1000.0) }
     for i in 0..hosts.len() {
@@ -367,8 +404,10 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
     }
     let d = std.hot.box_take<Desk>(box_id)
     d.take_orders(mut papers, jobs)
+    d.remember_tabs()
     d.apply_settings(papers)
     d.receive(mut papers, news)
+    d.update_tabs(papers)
     let editing = if d.office.logs != "" {
         d.editors(mut papers, io, jobs)
     } else { IDLE }
@@ -398,13 +437,13 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
         match o.kind {
             ORDER_MENU => d.command(papers, o.tag, o.host, jobs)
             ORDER_OPEN => d.open_file(path, o.host, jobs)
-            6 => if d.pane_of(0, o.host) is .Some(k) {
+            6 => if d.pane_of(o.host,0) is .Some(k) {
                 if d.panes[k].picker.kind == SIBLINGS && d.panes[k].choice == o.tag {
                     if path != "" { d.panes[k].picker.file(path, 0) }
                     else { d.panes[k].picker.loading = false; d.panes[k].picker.filter(); d.panes[k].dirty = true }
                 }
             }
-            7 => if d.pane_of(0,o.host) is .Some(k) {
+            7 => if d.pane_of(o.host,0) is .Some(k) {
                 if d.panes[k].picker.kind==QUICK && d.panes[k].choice==o.tag {
                     if path!="" {
                         for file in path.lines() { d.panes[k].picker.file(file,0) }
@@ -427,6 +466,11 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 }
             }
             9 => d.office.settings.prefs.select(o.tag,o.host)
+            10 | 11 | 12 => if d.pane_of(o.tag.to_u64(),0) is .Some(k) {
+                if o.kind==10 { d.select_tab(k) }
+                else if o.kind==11 { d.close_tab(k) }
+                else { d.move_tab(k,o.host,std.num.parse_u64(path) ?? 0) }
+            }
             ORDER_COLORS => d.restyle(papers)
             ORDER_REOPEN => { if d.panes.is_empty() { let _ = d.open_window(0) } }
             ORDER_FILE => if o.tag == -1 { d.office.settings.reload = true } else if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
@@ -442,6 +486,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
 /// Timers, searching, drawing. It returns how many milliseconds there is nothing to do.
 fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) -> u64 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost, store.Disk } {
     d.sweep(mut papers)
+    d.update_tabs(papers)
     d.sync_splits(papers)
     let wait = if d.office.settings.retry == 0 { IDLE } else { d.office.settings.retry.saturating_sub(ui.WindowHost.now_ns()/1_000_000) }
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
@@ -468,8 +513,9 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             p.dirty = true
         }
         let at = paper_of(papers, p.id)
-        let busy = if at is .Some(i) { p.work(papers[i], papers, now) } else { false }
-        let visible = d.office.headless || Mac.visible(p.host) != 0
+        let busy = false
+        if p.selected { if at is .Some(i) { busy = p.work(papers[i], papers, now) } }
+        let visible = p.selected && (d.office.headless || Mac.visible(p.host) != 0)
         let returning = visible && p.suspended
         p.suspended = !visible
         if visible && (returning || p.dirty || p.glide is .Some(_)) {
@@ -488,7 +534,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         }
         if busy { wait = 0 }
         let check = if p.checking || p.part { 0u64 } else { p.check_at }
-        for t in [check, p.toast_until, p.copied_until, p.picker.deadline] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
+        for t in [check, p.toast_until, if p.selected { p.copied_until } else { 0 }, p.picker.deadline] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
     }
     wait
 }

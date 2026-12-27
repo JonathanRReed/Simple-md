@@ -92,6 +92,13 @@ fn run(files: [str], steps: Option<str>, window: bool) -> u8 needs { ui.WindowHo
         } else if steps is .None && guard == "" {
             d.office.logs = d.office.settings.journal_dir()
         }
+        if steps is .None || (window && std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_RESTORE") is .Some(_)) {
+            let folder = d.office.settings.journal_dir()
+            if folder != "" {
+                d.office.tab_file = "${folder_of(folder)}/tabs"
+                if files.is_empty() { d.restore_tabs(jobs) }
+            }
+        }
         for f in files { d.open_file(f, 0, jobs) }
         let papers = Vec.new_linear<Paper>()
         if !d.panes.is_empty() {

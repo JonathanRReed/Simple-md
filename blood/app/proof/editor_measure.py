@@ -49,6 +49,25 @@ with candidate(mirror) as stage:
     mix = len(sys.argv)>1 and sys.argv[1] in ("mixed","kills")
     if mix:
         if sys.argv[1] == "kills":
+            # Stop at a known boundary inside the real transition. The parent
+            # checks all three journals against the same durable acknowledgements.
+            patch("native.blood","fn start(", 'fn boundary(phase: u32) = "sm_boundary"\n    fn start(')
+            with (stage/"app/native/app.m").open("a") as f:
+                f.write(r"""
+#include <unistd.h>
+void sm_boundary(uint32_t phase) {
+    static int armed;
+    if (!phase) {
+        const char *point = getenv("SMD_STOP_PHASE");
+        armed = point ? atoi(point) : 0;
+    } else if ((int)phase == armed) {
+        if (write(STDOUT_FILENO,"boundary\n",9)!=9) abort();
+        for (;;) pause();
+    }
+}
+""")
+            patch("tabs.blood","    p.selected = false","    p.selected = false\n    Mac.boundary(1)")
+            patch("tabs.blood","        d.panes[k].host = d.panes[j].host","        d.panes[k].host = d.panes[j].host\n        Mac.boundary(2)")
             patch("journal_probe.blood","        if logs.len() != 1 { return 3 }",'''        for name in logs {
             let .Ok(item) = try store.recover(name) else { continue }
             defer item.close()?
@@ -70,6 +89,8 @@ void sm_compose(uint64_t host) {
 }
 ''')
         shutil.copy(app/"proof/mixed.in",stage/"app/mixed.blood")
+        if sys.argv[1]=="kills":
+            patch("mixed.blood","            d.move_tab(k,0,0)", "            Mac.boundary(0)\n            d.move_tab(k,0,0)")
         patch("editor_measure.blood", '    if mode == "documents"', '''    if mode.starts_with("mixed ") {
             mixed(id,mut papers,jobs,news,io,mode[6..mode.len()])
             return

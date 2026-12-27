@@ -4,6 +4,7 @@ struct Editor {
     jump: Option<(u64,u64)> = .None
     active: bool = false
     clean: bool = false
+    edited: bool = false
     spelling: bool = true
     errors: Vec<text.Span> = []
     spell_at: u64 = 0
@@ -82,6 +83,7 @@ fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
     p.page.changed = .None
     p.page.marks.clear()
     p.page.mark_index = .None
+    p.tab_changed = true
     p.editor.active = true
     p.editor.spelling = o.settings.prefs.spelling
     p.editor.source.wrap = o.settings.prefs.wrap
@@ -191,13 +193,17 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
             p.editor.at = .None
             p.tell("Unlock review to edit this file.")
         }
+        if !p.selected && !p.editor.active { continue }
         if !p.editor.active && !p.editor.commands.is_empty() {
             p.begin_edit(d.office, mut papers) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); continue } }
         }
         if !p.editor.active { continue }
         let i = paper_of(papers, p.id) ?? { continue }
         let .Ok(s) = try papers[i].writing.pop_linear() else { continue }
+        let before = p.editor.edited
         wait = std.num.min(wait, p.edit_turn(mut s, papers[i].io, mut d.office, now))
+        p.editor.edited = !s.saved() || p.editor.marked.at!=ui.MAC_NONE || !p.editor.recovery.is_empty() || s.incoming is .Some(_)
+        if before != p.editor.edited { p.tab_changed = true }
         if s.duplicate != "" { copies.push((p.host, std.mem.take(mut s.duplicate))) }
         papers[i].writing.push_linear(move s)
         if !p.closing && !papers[i].io.stopped() {
@@ -285,7 +291,8 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             o.settings.pin(s.path,true)
         } else { p.pinned = o.settings.pins.contains(s.path) }
         p.path = s.path.clone()
-        Mac.title(p.host, name_of(p.path), p.path)
+        p.tab_changed = true
+        if p.selected { Mac.title(p.host, name_of(p.path), p.path) }
         Mac.watch(p.id.to_i32(), p.path)
     }
     if p.check_at != 0 && now >= p.check_at / 1_000_000 && (s.incoming is .Some(_) || s.check_disk(io)) { p.check_at = 0 }
@@ -355,7 +362,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         }
     }
     let wait = if (s.pending(io) > 0 && (s.log_error is .None || now >= s.retry_at)) || s.checking || s.state(now) == .Saving || s.state(now) == .Slow { 10u64 } else { 86_400_000u64 }
-    if p.editor.client != 0 {
+    if p.selected && p.editor.client != 0 {
         let layout = p.dirty
         if now >= p.editor.blink {
             if now >= p.editor.stop_blink {

@@ -144,7 +144,6 @@ fn Picker.filter(mut p: Picker) {
 fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
     if kind == SIBLINGS && !d.menu_for(k).folders { return }
     let picker = Picker { kind }
-    let host = d.panes[k].host
     if kind == PALETTE {
         picker.commands(d.office.logs != "", d.menu_for(k))
     } else if kind == SORT_TABLE {
@@ -165,19 +164,19 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
             picker.items.push(Choice { title, hint: "Line ${line+1}", at })
         }
     } else if kind == QUICK {
-        for pinned in [true, false] { for p in d.panes { if p.pinned == pinned { picker.file(p.path, p.host) } } }
+        for pinned in [true, false] { for p in d.panes { if p.pinned == pinned { picker.file(p.path, p.id) } } }
         for path in d.office.settings.pins { picker.file(path,0) }
         for r in d.office.settings.recent { picker.file(r.path, 0) }
     } else {
         if d.panes[k].path == "" || !d.panes[k].ready { return }
         d.panes[k].choice += 1
         picker.loading = true
-        Mac.siblings(host, d.panes[k].choice, folder_of(d.panes[k].path))
+        Mac.siblings(d.panes[k].id, d.panes[k].choice, folder_of(d.panes[k].path))
     }
     picker.filter()
     d.panes[k].picker = picker
     d.panes[k].dirty = true
-    Mac.picker(host, 1)
+    Mac.picker(d.panes[k].host, 1)
 }
 
 fn Pane.dismiss_picker(mut p: Pane) needs { Mac } {
@@ -251,7 +250,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         } else if item.setting != 0 { d.office.settings.prefs.select(item.setting,item.at) }
         else if item.tag != 0 { d.command(papers, item.tag, host, jobs) }
         else if item.host != 0 {
-            if d.pane_of(0, item.host) is .Some(_) { Mac.front(item.host) }
+            if d.pane_of(item.host,0) is .Some(i) { d.select_tab(i) }
         } else if picker.kind == QUICK { d.open_in(item.path,host,jobs,false) }
         else { d.open_file(item.path, host, jobs) }
         return
@@ -265,13 +264,13 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         let roots: Vec<str> = []
         for pane in d.panes {
             if !pane.editor.authorized || pane.path == "" || pane.path.contains("\n") || pane.path.contains("\r") { continue }
-            if pane.host != host && !d.office.settings.prefs.everywhere { continue }
+            if pane.id != d.panes[k].id && !d.office.settings.prefs.everywhere { continue }
             let folder = folder_of(pane.path)
             if !roots.contains(folder) { roots.push(folder) }
         }
         let folders = ""
         for root in roots { folders.push("$root\n") }
-        Mac.nearby(host,d.panes[k].choice,folders)
+        Mac.nearby(d.panes[k].id,d.panes[k].choice,folders)
     }
     d.panes[k].picker = picker
     if ev.kind == 7 || ev.kind == 8 { d.panes[k].dirty = true }

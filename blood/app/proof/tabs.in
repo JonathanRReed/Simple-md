@@ -4,7 +4,27 @@
             let desk = std.hot.box_take<Desk>(id)
             desk.open_file(file,Mac.key(),jobs)
             std.hot.box_put<Desk>(id,move desk)
-            settle(id,mut papers,jobs,news,io)
+            // The 100-document run needs a completed page for each file,
+            // without waiting through quiet periods between successive opens.
+            if path.lines().len() <= 10 { settle(id,mut papers,jobs,news,io) }
+            else {
+                let end = ui.WindowHost.now_ns()+3_000_000_000
+                loop {
+                    let _ = round(id,mut papers,jobs,news,io,1)
+                    let frame = std.hot.box_take<Desk>(id)
+                    let k = frame.pane_of(0,host) ?? { assert false; 0 }
+                    let done = frame.panes[k].ready && !frame.panes[k].part && !frame.panes[k].stage.seen.words.is_empty()
+                    std.hot.box_put<Desk>(id,move frame)
+                    if done { break }
+                    assert ui.WindowHost.now_ns()<end
+                }
+                finished(host)
+            }
+            let shown = std.hot.box_take<Desk>(id)
+            let active = shown.pane_of(0,host) ?? { assert false; 0 }
+            assert shown.panes[active].path==file && !shown.panes[active].stage.seen.words.is_empty()
+            assert Mac.test_step(host,"shown",file,0.0,0.0)!=0
+            std.hot.box_put<Desk>(id,move shown)
         }
         let desk = std.hot.box_take<Desk>(id)
         assert desk.panes.len()==path.lines().len()
@@ -39,12 +59,15 @@
                 let next = d.panes[k].host
                 assert d.panes[k].suspended
                 let start = ui.WindowHost.now_ns()
-                Mac.front(next)
+                d.select_tab(k)
+                let select = ui.WindowHost.now_ns()-start
                 let _ = d.serve(mut papers,jobs)
+                let submit = ui.WindowHost.now_ns()-start
                 finished(next)
                 let elapsed = ui.WindowHost.now_ns()-start
+                assert d.pane_of(0,next)==.Some(k) && Mac.test_step(next,"shown",d.panes[k].path,0.0,0.0)!=0
                 assert Mac.key()==next && !d.panes[k].suspended && !d.panes[k].stage.seen.words.is_empty()
-                std.sys.Stdio.eprintln("switch $elapsed")
+                std.sys.Stdio.eprintln("switch $elapsed $submit $select")
                 std.hot.box_put<Desk>(id,move d)
                 Mac.pump(0.02)
             }

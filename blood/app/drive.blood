@@ -74,7 +74,7 @@ fn Desk.waits(d: Desk) -> bool {
 fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, rest: str, jobs: std.sync.Channel<Job>) -> bool needs { ui.WindowHost, Mac, page.Shaper } {
     if what == "quit?" { return d.office.quitting && d.panes.is_empty() }
     if d.panes.is_empty() { return d.office.testing && what == "cmd" && Mac.test_step(0, what, rest, 0.0, 0.0) != 0 }
-    let k = d.panes.len() - 1
+    let k = d.driver_pane()
     let host = d.panes[k].host
     let (a, b) = cut(rest, ' ')
     let (n, m) = (std.num.parse_f64(a) ?? 0.0, std.num.parse_f64(b) ?? 0.0)
@@ -242,9 +242,18 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return names == rest
         }
+        "hidden-conflict" => {
+            for p in d.panes {
+                if !p.selected && p.path==rest {
+                    let i = paper_of(papers,p.id) ?? { return false }
+                    return p.editor.active && papers[i].writing[0].incoming is .Some(_)
+                }
+            }
+            return false
+        }
         "front-file" => {
             let i = d.pane_of(0, Mac.key()) ?? { return false }
-            for p in d.panes { if p.suspended == (p.host == Mac.key()) { return false } }
+            for p in d.panes { if p.suspended == (p.id == d.panes[i].id) { return false } }
             return name_of(d.panes[i].path) == rest && !d.panes[i].dirty && !d.panes[i].stage.seen.words.is_empty()
         }
         "shot" => {
@@ -279,8 +288,13 @@ fn Pane.place_of(mut p: Pane, papers: Vec<Paper>, word: str) -> Option<(f32, f32
     .None
 }
 
-fn Desk.say_state(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Stdio } {
-    let k = d.panes.len() - 1
+fn Desk.driver_pane(d: Desk) -> u64 needs { Mac } {
+    let host = if d.office.headless { d.panes[d.panes.len()-1].host } else { Mac.key() }
+    d.pane_of(0,host) ?? (d.panes.len()-1)
+}
+
+fn Desk.say_state(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Stdio, Mac } {
+    let k = d.driver_pane()
     if d.office.testing {
         let p: view Pane = d.panes[k]
         if p.outline.open { std.sys.Stdio.eprintln("outline rows ${p.outline.rows.len()} active ${p.outline.active} query [${p.outline.query}]") }

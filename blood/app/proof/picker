@@ -57,11 +57,11 @@ key 63233 0
 key 13 0
 open $tmp/note 10.md
 menu 39
-close
+cmd w
 state
 open $tmp/note 10.md
 menu 39
-close
+cmd w
 state
 menu 38
 front-file note 10.md
