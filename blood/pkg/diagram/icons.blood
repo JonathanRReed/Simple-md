@@ -54,3 +54,22 @@ fn symbol(mut d: Drawing,kind: str,x: f32,y: f32,c: color.Rgba) {
 priv fn arch(mut d: Drawing,x: f32,y: f32,u: f32,v: f32,a: f32,b: f32,c: color.Rgba) {
     d.scene.strokes.push(mermaid.Stroke { kind:.QuadBezier,p0:mermaid.Pt.new(x,y),ctrl:mermaid.Pt.new(u,v),p1:mermaid.Pt.new(a,b),color:c,width:1.5 })
 }
+
+// Scale only the symbol. Arc radii are stored in p1 and angles in ctrl.
+fn sized_symbol(mut d: Drawing,kind: str,x: f32,y: f32,c: color.Rgba,size: f32) {
+    let start = d.scene.strokes.len()
+    symbol(mut d,kind,x,y,c)
+    if size==20.0 { return }
+    let scale = size/20.0
+    for i in start..d.scene.strokes.len() {
+        let s = d.scene.strokes[i]
+        s.p0 = mermaid.Pt.new(x+(s.p0.x-x)*scale,y+(s.p0.y-y)*scale)
+        if s.kind==.Arc { s.p1.x*=scale }
+        else {
+            s.p1 = mermaid.Pt.new(x+(s.p1.x-x)*scale,y+(s.p1.y-y)*scale)
+            if s.kind==.QuadBezier { s.ctrl = mermaid.Pt.new(x+(s.ctrl.x-x)*scale,y+(s.ctrl.y-y)*scale) }
+        }
+        s.width*=std.f32.sqrt(scale)
+        d.scene.strokes[i] = s
+    }
+}

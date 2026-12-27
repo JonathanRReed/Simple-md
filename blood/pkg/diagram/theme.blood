@@ -44,7 +44,7 @@ fn configure(mut st: mermaid.Style,mut d: Drawing,a: Source) {
     let name = a.options.get("theme") ?? ""
     d.neutral = name=="neutral"
     d.neo = a.options.lookup("look")==.Some("neo")
-    if d.neo { st.stroke_width = 2.0 }
+    if d.neo || name.starts_with("redux") || name.starts_with("neo") { st.stroke_width = 2.0 }
     d.color_groups = name.ends_with("-color")
     d.edge_background = d.color_groups || a.options.contains("edgeLabelBackground")
     match name {
@@ -53,8 +53,12 @@ fn configure(mut st: mermaid.Style,mut d: Drawing,a: Source) {
         "neutral" => palette(mut st,[0xffffffff,0x222222ff,0xeeeeeeff,0x999999ff,0x444444ff,0xf8f8f8ff,0xaaaaaaff])
         "base" => palette(mut st,[0xffffffff,0x333333ff,0xfff4ddff,0xd4bb87ff,0x333333ff,0xf9ffecff,0xa6b381ff])
         "dark" | "classic-dark" => palette(mut st,[0x333333ff,0xeeeeeeff,0x1f2020ff,0xccccccff,0xd3d3d3ff,0x3b3d40ff,0x989a9cff])
-        "neo" | "redux" | "redux-color" => palette(mut st,[0xffffffff,0x202938ff,0xeaf1ffff,0x6788beff,0x485a72ff,0xf5f8fdff,0xa6bad8ff])
-        "neo-dark" | "redux-dark" | "redux-dark-color" => palette(mut st,[0x161b26ff,0xecf1ffff,0x273955ff,0x87adf3ff,0xa3b5daff,0x202939ff,0x566f96ff])
+        "neo" => palette(mut st,[0xffffffff,0x272438ff,0xf2efffff,0x7562baff,0x49435fff,0xf8f7fcff,0xb7afd2ff])
+        "neo-dark" => palette(mut st,[0x191824ff,0xf1efffff,0x36304fff,0xb7a6ffff,0xc9c2dfff,0x252238ff,0x685d8dff])
+        "redux" => palette(mut st,[0xffffffff,0x20242aff,0xf3f5f7ff,0x66717fff,0x414b56ff,0xfafbfcff,0xb5bdc6ff])
+        "redux-dark" => palette(mut st,[0x171b21ff,0xf1f4f8ff,0x2b333dff,0x9bafc4ff,0xc0cbd7ff,0x222830ff,0x5f7185ff])
+        "redux-color" => palette(mut st,[0xffffffff,0x202938ff,0xeaf1ffff,0x6788beff,0x485a72ff,0xf5f8fdff,0xa6bad8ff])
+        "redux-dark-color" => palette(mut st,[0x161b26ff,0xecf1ffff,0x273955ff,0x87adf3ff,0xa3b5daff,0x202939ff,0x566f96ff])
         _ => {}
     }
     if a.options.len()>0 {

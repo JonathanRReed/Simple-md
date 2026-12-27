@@ -66,9 +66,9 @@ fn message_tip(mut d: Drawing,x: f32,y: f32,sign: f32,op: str,st: mermaid.Style)
         d.scene.fills.push(.Tris { from:index,len:1,color:st.line,layer:1 })
     } else if op.contains(">>") || op.contains("<<") {
         let _ = arrow(mut d.scene,mermaid.Pt.new(x,y),true,-sign,st.line)
-    } else {
+    } else if !op.contains(">") {
         if !op.contains("\\") { segment(mut d,u,y-4.0,x,y,st.line) }
-        if !op.contains("/") && !op.ends_with(")") { segment(mut d,u,y+4.0,x,y,st.line) }
+        if !op.contains("/") { segment(mut d,u,y+4.0,x,y,st.line) }
     }
 }
 
@@ -111,11 +111,12 @@ fn message_run(mut d: Drawing,e: Event,x: f32,u: f32,y: f32,st: mermaid.Style,lo
         rule(mut d,turn,y,turn,end,st.line,dashed)
         start = turn
     }
-    rule(mut d,start,end,stop,end,st.line,dashed)
+    let tip = if op.contains("x") && stop!=u { stop-incoming*5.0 } else { stop }
+    rule(mut d,start,end,tip,end,st.line,dashed)
     if origin!=x { connection(mut d,x+out*4.0,y,st.line) }
     if stop!=u { connection(mut d,u-incoming*4.0,end,st.line) }
     if reverse || op.contains("<<") { message_tip(mut d,origin,y,-out,op,st) }
-    if !reverse { message_tip(mut d,stop,end,incoming,op,st) }
+    if !reverse { message_tip(mut d,tip,end,incoming,op,st) }
     end
 }
 

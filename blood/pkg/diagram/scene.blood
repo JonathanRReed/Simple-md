@@ -209,12 +209,12 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             if icon=="junction" { r = mermaid.Rect.new(0.0,0.0,10.0,10.0) }
             else if dense {
                 t.pitch = st.font_pt*1.06
-                if tight || deployment { r.w = t.w+14.0 }
+                if tight || deployment { r.w = t.w+if node.shape==.Subroutine { 24.0 } else { 14.0 } }
                 t.h = t.pitch*t.lines.len().to_f32()
                 r.h = t.h+if node.shape==.Cylinder { 30.0 } else { 16.0 }
             } else if d.kind=="architecture-beta" {
-                r.h = t.h+if n>6 { 42.0 } else { 54.0 }
-                r.w = std.num.max(r.w,84.0)
+                r.h = t.h+g.service_icon+if n>6 { 22.0 } else { 34.0 }
+                r.w = std.num.max(r.w,std.num.max(84.0,g.service_icon+24.0))
             } else { r.h+=26.0 }
         }
         if g.table && !er {
@@ -248,6 +248,7 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
         }
         if !g.outlines.is_empty() && g.outlines.lookup(node.key) is .Some(form) {
             if form=="divided" || form=="anchor" { r.h+=16.0 }
+            if form=="queue" { r.w+=18.0 }
             if form=="lined" { r.w+=16.0 }
             if form=="display" || form=="bow" { r.w+=32.0 }
             if paper_shape(form) { r.h+=22.0 }
@@ -429,7 +430,7 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             if !g.outlines.is_empty() && g.outlines.lookup(node.key) is .Some(form) {
                 if form=="divided" || form=="anchor" || form=="lined-doc" { body.y+=12.0
                     body.h-=12.0 }
-                if form=="lined" { body.x+=12.0
+                if form=="lined" || form=="queue" { body.x+=12.0
                     body.w-=12.0 }
                 if paper_shape(form) { body.h-=12.0 }
             }
@@ -438,11 +439,13 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
                 body.h-=14.0
             }
             if !dense && !icon.is_empty() && icon!="junction" {
-                let extra: f32 = if d.kind=="architecture-beta" { (r.h-t.h-54.0)/2.0+4.0 }
+                let service = d.kind=="architecture-beta"
+                let extra: f32 = if service { (r.h-t.h-g.service_icon-34.0)/2.0+4.0 }
                     else if node.shape==.Cylinder { 10.0 } else { 0.0 }
-                symbol(mut d,icon,r.center().x,r.y+19.0+extra,ink(st.text,node.style.fill ?? st.node_fill))
-                body.y+=26.0+extra
-                body.h-=26.0+extra
+                let size = if service { g.service_icon } else { 20.0 }
+                sized_symbol(mut d,icon,r.center().x,r.y+9.0+size/2.0+extra,ink(st.text,node.style.fill ?? st.node_fill),size)
+                body.y+=size+6.0+extra
+                body.h-=size+6.0+extra
             }
             let start = d.scene.labels.len()
             text_runs(mut d.scene,t,body,(base+i).to_u32(),st.font_pt,node.style.text_color ?? st.text,false)

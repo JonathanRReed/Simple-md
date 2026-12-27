@@ -219,6 +219,7 @@ fn c4(mut d: Drawing,mut a: Source) -> Graph {
             if op.ends_with("_Ext") { g.nodes[id].style.dashed = .Some(true) }
             if kind=="Person" { g.nodes[id].shape = .Rounded }
             if kind.ends_with("Db") { g.nodes[id].shape = .Cylinder }
+            if kind.ends_with("Queue") { g.outlines.insert(key.clone(),"queue") }
             if sprite=="component" { g.nodes[id].shape = .Subroutine }
         }
     }

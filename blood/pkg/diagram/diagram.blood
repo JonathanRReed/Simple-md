@@ -42,6 +42,17 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
     if st.padding==20.0 { st.padding = 14.0 }
     if st.node_spacing==36.0 { st.node_spacing = 24.0 }
     if st.rank_spacing==44.0 { st.rank_spacing = 36.0 }
+    for item in d.items {
+        if item.role!="config" { continue }
+        let key = before(item.text,":").replace("'","").replace("\"","")
+        let value = unquote(after(item.text,":"))
+        if key=="fontFamily" || key=="themeCSS" || (key=="htmlLabels" && value=="true") ||
+            (key=="randomize" && value=="true") || (key=="rotateCommitLabel" && value=="true") ||
+            (key=="layout" && value!="elk" && value!="layered" && value!="dagre" && !(value=="tidy-tree" && d.kind=="mindmap")) {
+            problem(mut d,item.at.line,"unsupported diagram setting: $key")
+            return d
+        }
+    }
     configure(mut st,mut d,a)
     d.font_pt = st.font_pt
     st.limits.max_nodes = 600
@@ -79,12 +90,6 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
         return d
     }
     if d.kind=="flowchart" || d.kind=="graph" {
-        for item in d.items {
-            if item.role=="config" && item.text.replace(" ","")=="layout:grid" {
-                problem(mut d,item.at.line,"grid placement is not supported")
-                return d
-            }
-        }
         let g = flow(mut d,mut a,src)
         graph_layout(move g,mut d,a,st,m,src)
         return d

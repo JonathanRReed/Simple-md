@@ -63,6 +63,12 @@ fn extended_shape(mut d: Drawing,n: mermaid.FlowNode,r: mermaid.Rect,st: mermaid
     } else if form=="dot" { box(mut d,x,y,r.w,r.h,border,r.h/2.0) }
     else {
         draw_shape(mut d,n,r,st)
+        if form=="queue" {
+            for dx in [-10.0f32,10.0] {
+                d.scene.strokes.push(mermaid.Stroke { kind:.QuadBezier,p0:mermaid.Pt.new(x+6.0,y),
+                    ctrl:mermaid.Pt.new(x+6.0+dx,p.y),p1:mermaid.Pt.new(x+6.0,v),color:border })
+            }
+        }
         if form=="divided" { rule(mut d,x,y+10.0,u,y+10.0,border,false) }
         if form=="lined" { rule(mut d,x+10.0,y,x+10.0,v,border,false) }
         if form=="anchor" { ring(mut d,p.x,y+8.0,4.0,border) }

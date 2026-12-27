@@ -15,6 +15,16 @@ fn architecture(mut d: Drawing,mut a: Source) -> Graph {
         let setting = item.text.replace(" ","").replace("\"","").replace("'","")
         if setting=="layout:layered" || setting=="layout:dagre" { g.layered_services = true }
         if setting=="markdownAlwaysOn:false" { markdown = false }
+        if setting.starts_with("iconSize:") || setting.starts_with("padding:") {
+            let icon = setting.starts_with("iconSize:")
+            let value = number(after(setting,":")) ?? -1.0
+            if value<0.0 || value>256.0 || (icon && value<12.0) {
+                problem(mut d,item.at.line,"expected icon size 12 to 256 or padding 0 to 256")
+                return g
+            }
+            if icon { g.service_icon = value.to_f32() }
+            else { g.service_padding = .Some(value.to_f32()) }
+        }
     }
     let groups: Map<str,u64> = Map.new()
     let icons: Vec<str> = ["cloud","database","disk","internet","server"]
@@ -365,7 +375,7 @@ fn service_group(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool {
         right[x] = u
         bottom[y] = v
     }
-    let pad = if dense { 8.0 } else { std.num.max(24.0,st.padding) }
+    let pad = g.service_padding ?? (if dense { 8.0 } else { std.num.max(24.0,st.padding) })
     for edge in b.local[id] {
         let (a,z) = g.ports[edge.id]
         if a==z { pad = std.num.max(pad,36.0) }
