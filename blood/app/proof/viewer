@@ -12,7 +12,31 @@ open $tmp/note.md
 pause
 key 13 0
 picture moon.png
+picture-zoom 0
+key 49 0
+picture-zoom 100
+key 95 0
+picture-zoom 75
+key 45 0
+picture-zoom 50
+key 45 0
+picture-zoom 25
+key 49 0
 cmd =
+picture-zoom 125
+key 43 0
+picture-zoom 150
+key 61 0
+picture-zoom 200
+key 61 0
+picture-zoom 300
+key 61 0
+picture-zoom 400
+key 48 0
+picture-zoom 0
+key 63234 0
+picture wave.svg
+key 63235 0
 picture moon.png
 key 63235 0
 picture wave.svg

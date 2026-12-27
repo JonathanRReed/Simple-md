@@ -15,6 +15,7 @@ struct Picker {
     deadline: u64 = 0
     incomplete: bool = false
     zoom: f32 = 1.0
+    fit_zoom: f32 = 1.0
     kind: i32 = 0
     loading: bool = false
     scanned: bool = false
