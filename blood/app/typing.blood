@@ -362,6 +362,64 @@ fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now:
     let line = s.text().point_at(head).line
     let span = s.text().line_span(line)
     let at = head
+    if mods & 13==8 {
+        // Send the Mac text bindings through the same selection and grapheme
+        // operations as their arrow and delete equivalents.
+        let movement=match key {
+            98 => 0xF702i32
+            102 => 0xF703
+            112 => 0xF700
+            110 => 0xF701
+            104 => 127
+            100 => 0xF728
+            118 | 0xF701 => 0xF72D
+            0xF700 => 0xF72C
+            _ => 0
+        }
+        if movement!=0 { return p.press_key(mut s,movement,mods & 2,now) }
+        if key==97 || key==101 {
+            if !p.editor.others.is_empty() { return p.move_many(mut s,if key==97 { 0xF702 } else { 0xF703 },1 | (mods & 2),now) }
+            return p.select(mut s,if key==97 { span.from } else { span.to },shift)
+        }
+        if !p.editor.others.is_empty() { return }
+        if key==107 {
+            if sel.anchor!=head { return p.commit(mut s,"",.Deleting,now) }
+            let end=if head==span.to { adjacent(s.text(),head,true,false) } else { span.to }
+            if end>head { let _=p.execute_plan(mut s,single_edit(head,end,"",head,head),now) }
+            return
+        }
+        if key==111 {
+            let left=std.num.min(sel.anchor,head)
+            let _=p.execute_plan(mut s,single_edit(left,std.num.max(sel.anchor,head),s.text().file().ending().text(),left,left),now)
+            return
+        }
+        if key==116 && sel.anchor==head && head>span.from {
+            let middle=if head==span.to { adjacent(s.text(),head,false,false) } else { head }
+            if middle<=span.from { return }
+            let left=adjacent(s.text(),middle,false,false)
+            let right=adjacent(s.text(),middle,true,false)
+            let swapped="${source_string(s.text(),middle,right)}${source_string(s.text(),left,middle)}"
+            let _=p.execute_plan(mut s,single_edit(left,right,move swapped,right,right),now)
+            return
+        }
+    }
+    if alt && (key==0xF700 || key==0xF701) {
+        if cmd || !p.editor.others.is_empty() { return }
+        let a=std.num.min(sel.anchor,head)
+        let b=std.num.max(sel.anchor,head)
+        let first=s.text().point_at(a).line
+        let end=s.text().point_at(b)
+        let last=if b>a && end.column==0 { end.line-1 } else { end.line }
+        let origin=s.text().line_start(first)
+        let plan=line_edit(s.text(),first,last,if shift { DUPLICATE_LINE } else if key==0xF700 { LINE_UP } else { LINE_DOWN })
+        if plan.after is .Some(range) {
+            let moved=if shift && key==0xF700 { origin } else { range.anchor }
+            let size=s.text().line_span(last).to-origin
+            plan.after=.Some(text.Selection { anchor:moved+std.num.min(sel.anchor-origin,size),head:moved+std.num.min(head-origin,size) })
+            let _=p.execute_plan(mut s,move plan,now)
+        }
+        return
+    }
     let del = key == 127 || key == 0xF728
     let row = p.editor.source.row(head)
     if key != 0xF700 && key != 0xF701 { p.editor.column = .None }
@@ -1456,7 +1514,7 @@ priv fn Pane.vim_event(mut p: Pane,mut s: session.Session,ev: ui.engine.HostEven
         return false
     }
     if ev.kind!=7 && ev.kind!=8 { return false }
-    if ev.mods&1!=0 || p.editor.search { return false }
+    if ev.mods&5!=0 || p.editor.search { return false }
     if p.editor.vim.mode==.Insert && !(ev.kind==7 && ev.a==27) { return false }
     let key = if ev.kind==8 {
         let value=""

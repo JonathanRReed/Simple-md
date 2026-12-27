@@ -313,6 +313,10 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
         } else if v.seeking.len()<512 { v.seeking.push(key) }
         return VimStep {}
     }
+    if key=="Enter" && !visual && v.keys=="" {
+        let row=c.point_at(at).line
+        if row<last_line(c) { return go_to(first_nonblank(c,c.line_span(row+1))) }
+    }
     if key=="Enter" || key=="Backspace" || key=="Tab" { v.keys=""; return VimStep {} }
     let repeat=key=="." && v.keys==""
     let cmd=if repeat { v.last.clone() } else { "${v.keys}$key" }

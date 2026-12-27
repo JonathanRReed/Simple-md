@@ -21,6 +21,11 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+partly('app/proof/daily_mac_keys.py','SRC-54 FMT-111',
+       'Checks Mac letter bindings, grapheme deletion, selections and Option line edits. Control-arrow syntax jumps and every app shortcut collision remain open.')
+map_checks('works','app/proof/daily_mac_keys.py','VIM-04 VIM-08',
+           'Normal commands and unmapped keys, Insert list continuation, indentation and table traversal. `blood/app/proof/vim-window` checks native mode changes.')
+partly('app/proof/daily_mac_keys.py','VIM-09','Enter advances a line and unused Control keys do not edit. Native Option and IME routing remain open.')
 map_checks('works','app/proof/daily_margin.py','SRC-50',
            'The native Find bar is at the top with 64 points of clearance in both directions. `blood/app/proof/selection_keys.py` checks multiple selections.')
 map_checks('works','app/proof/daily_fragments.py','NAV-57',
@@ -151,7 +156,6 @@ partly('app/proof/cli.py','CLI-79 CLI-145')
 map_checks('works','app/proof/cli.py','CLI-129 CLI-130 CLI-131 CLI-134','and `blood/app/proof/cli_export.py`')
 works('app/proof/vim-window','VIM-01 VIM-03 VIM-06 VIM-07 VIM-26')
 map_checks('works','app/proof/vim.py','VIM-02','and `blood/app/proof/vim.tsv`')
-partly('app/proof/vim-window','VIM-08 VIM-09')
 map_checks('partly','app/proof/vim.py','VIM-11 VIM-12 VIM-13 VIM-14 VIM-17 VIM-18 VIM-20 VIM-21 VIM-22 VIM-23','and `blood/app/proof/vim.tsv`')
 
 map_checks('partly','app/proof/side_keys.py','SIDE-10','checks deep scrolling. Geometry reads remain uncounted.')
@@ -186,7 +190,6 @@ map_checks('works','app/proof/daily_navigation.py','TAB-138',
            'and `blood/app/proof/daily_shortcuts.py` check keyboard navigation and native palette dispatch.')
 partly('app/proof/daily_navigation.py','NAV-11 NAV-12',
        'Hover shows a relative destination in Read. Keyboard focus and split preview need checks.')
-map_checks('partly','app/proof/daily_edges.py','VIM-04','Insert mode continues lists. Other Markdown bindings still need checks.')
 works('app/proof/native_controls.py','FMT-18 FMT-33')
 works('app/proof/routes.py','APP-15 APP-16')
 map_checks('partly','app/proof/themes.py','NAV-26 NAV-47 MDX-13','Eight palettes pass contrast checks. Rendered labels and forced colors need verification.')
