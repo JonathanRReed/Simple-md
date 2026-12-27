@@ -12,6 +12,18 @@
 #define MOST_PIXELS 150e6
 #define MOST_SVG_BYTES (8u << 20)
 
+// The user may have opened a note through a linked folder. That link is theirs. A link below
+// the folder is the document's, and pictureData refuses it.
+uint64_t smt_real_folder(const uint8_t *folder, uint64_t len, uint8_t *out, uint64_t cap) {
+    char name[PATH_MAX], real[PATH_MAX];
+    if (len >= sizeof name || memchr(folder,0,len)) return 0;
+    memcpy(name,folder,len);
+    name[len] = 0;
+    if (!realpath(name,real) || strlen(real) > cap) return 0;
+    memcpy(out,real,strlen(real));
+    return strlen(real);
+}
+
 // Keep the checked descriptor for the read. A rename cannot redirect it
 // into a different folder. Negative width tells the reader access was denied.
 static NSData *pictureData(const uint8_t *path, uint64_t len, float *out, BOOL *svg) {

@@ -96,6 +96,8 @@ pub service Shaper {
     fn glyph_boxes(font: u32, from: u32, count: u32) -> Vec<f32>
     /// The word around a byte.
     fn word(text: [u8], at: u32) -> (u32, u32)
+    /// Where a folder really is, when a symlink leads to it. Empty when it isn't there.
+    fn real_folder(folder: str) -> str
     /// How large a local picture is, from its first bytes. Zero when it can't be shown.
     fn picture(path: str) -> Size
 }

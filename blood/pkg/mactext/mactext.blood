@@ -17,6 +17,7 @@ pub extern service Native {
     fn glyph_boxes(font: u32, from: u32, count: u32, mut out: [f32]) -> u64 = "smt_glyph_boxes"
     fn word(text: [u8], at: u32) -> u64 = "smt_word"
     fn picture_size(path: [u8], mut out: page.Size) -> u32 = "smt_picture_size"
+    fn real_folder(folder: [u8], mut out: [u8]) -> u64 = "smt_real_folder"
     /// Lets the Metal renderer ask for lines.
     fn connect() = "smt_connect"
 }
@@ -82,6 +83,10 @@ pub layer CoreText: page.Shaper needs { Native } {
     fn word(text: [u8], at: u32) -> (u32, u32) {
         let said = Native.word(text, at)
         ((said >> 32).to_u32(), (said & 0xFFFFFFFF).to_u32())
+    }
+    fn real_folder(folder: str) -> str {
+        let out: [u8;1024] = [0;1024]
+        std.text.from_utf8_lossy(out[0..Native.real_folder(folder,mut out)])
     }
     fn picture(path: str) -> page.Size {
         let out = page.Size {}

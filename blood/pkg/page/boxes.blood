@@ -104,6 +104,10 @@ priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, 
         let path = path_of(room.folder, relative)
         let inside = room.folder.starts_with("/") && room.folder != "/" && path.starts_with("${room.folder}/")
         blocked = !inside || path.contains("\u{0}") || is_far(relative)
+        if !blocked {
+            let real = Shaper.real_folder(room.folder)
+            if real != "" { path = "$real${path[room.folder.len()..path.len()]}" }
+        }
         let size = if blocked { Size {} } else { Shaper.picture(path) }
         if size.w<0.0 { blocked=true }
         if size.w > 0.0 && size.h > 0.0 {

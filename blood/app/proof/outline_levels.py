@@ -33,6 +33,9 @@ say
         # A marker goes to its heading, the bare rail to the clicked place. Without a rail nothing moves.
         assert (first>500)==enabled and last>500,result.stderr
         def after_click(more):
+            # The app reopens a note where it was left, so start without a history.
+            for path in profile.iterdir():
+                if path.name!="config": path.unlink()
             steps.write_text(f"open {note}\nsize 800 600\nto 12 300\nclick\n{more}\n")
             return subprocess.run([sys.argv[1],"--headless-drive",steps],text=True,capture_output=True,
                                   env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(profile)),timeout=10).returncode==0

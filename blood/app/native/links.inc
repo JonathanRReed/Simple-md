@@ -1,7 +1,8 @@
 #include <sys/mount.h>
 
 // Return -1 only for a target that is not there, -2 for one we did not look at.
-// Walk below the open document only. No symlink, device, FIFO or mount crossing.
+// Walk below the open document only. No symlink, device, FIFO or mount crossing below its folder.
+// The folder itself may be a link: the user opened it, not the document.
 int64_t sm_local_target(const uint8_t *base, size_t n, const uint8_t *path, size_t m,
                         uint8_t *out, size_t cap) {
     if (n < 2 || n >= PATH_MAX || base[0] != '/' || !m || m >= PATH_MAX || path[0] == '/' ||
@@ -10,7 +11,7 @@ int64_t sm_local_target(const uint8_t *base, size_t n, const uint8_t *path, size
     memcpy(root,base,n); root[n] = 0;
     memcpy(name,path,m); name[m] = 0;
     int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
-    int fd = open(root,flags | O_DIRECTORY);
+    int fd = open(root,O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_DIRECTORY);
     if (fd < 0) return -2;
     int64_t result = -2;
     struct statfs fs;

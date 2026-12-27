@@ -51,4 +51,23 @@ with tempfile.TemporaryDirectory() as tmp:
         assert chip(path)==blocked,path[:40]
     assert chip("/a,b.png")==chip("a,b.png")!=blocked
     (Path("build")/"picture-states.png").write_bytes(render("# Pier\n\n![West ferry](missing.png)\n\n![East ferry](../outside.png)"))
+    # The user may open a note through a linked folder. Its pictures and imports still belong to it.
+    (folder/"part.mdx").write_text("Ferry times\n")
+    direct = {kind: render(selected,kind=kind) for kind in ("png","html")}
+    parts = folder/"parts.mdx"
+    parts.write_text('import Part from "./part.mdx"\n\n<Part />\n')
+    def see(file):
+        subprocess.run([sys.argv[1],"--headless-render",file,root/"part.png"],env=env,stdout=subprocess.DEVNULL,check=True,timeout=8)
+        return (root/"part.png").read_bytes()
+    imported = see(parts)
+    parts.write_text('import Part from "./gone.mdx"\n\n<Part />\n')
+    assert imported!=see(parts)
+    parts.write_text('import Part from "./part.mdx"\n\n<Part />\n')
+    (root/"linked").symlink_to(folder)
+    real, note = note, root/"linked"/"art.md"
+    assert {kind: render(selected,kind=kind) for kind in direct}==direct
+    assert chip("alias.png")==chip("../outside.png")==blocked
+    assert see(root/"linked"/"parts.mdx")==imported
+    print("linked folder keeps pictures and imports, links below it stay blocked",flush=True)
+    note = real
     print("blocked, missing, alt text and rooted artwork passed")
