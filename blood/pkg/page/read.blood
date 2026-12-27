@@ -868,6 +868,10 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
         r.out.links[link.to_u64()-1].url = label.href.clone()
         r.worn.push(Worn { name:"card",bits:0,link })
     }
+    if f.card && f.body==f.end && label.title is .None && label.description is .None && label.image=="" {
+        let name=if d.starts_with("<LinkCard") { "LinkCard" } else { "Card" }
+        r.out.add(name,t.from+1,name.len(),Look { to:0,bits:BOLD })
+    }
     if f.fold && label.title is .None { r.out.add("Details",t.from,1,Look { to:0,bits:BOLD }) }
     if r.out.alert>0 && label.title is .None && !c.compact {
         r.out.add(alert_name(f.accent),t.from,1,Look { to:0,bits:BOLD })

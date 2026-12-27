@@ -97,6 +97,11 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if key=="src" && (r.name=="Image" || r.name=="img" || r.name=="Frame") {
                 if pictures.get_view(value) is .Some(file) { c.image=file.to_owned() }
             }
+            // Keep an expression as literal, source-mapped text. Never
+            // evaluate it to obtain a card title.
+            if key=="title" && (r.name=="Card" || r.name=="LinkCard") {
+                c.title=.Some(text.Span { from:mark.start,to:mark.end })
+            }
             if key=="items" && r.name=="Tabs" { c.items=tab_items(std.bytes.of_str(value)) }
             if key=="cols" { c.columns=column_count(value) }
             if key=="required" { required=value=="true" }

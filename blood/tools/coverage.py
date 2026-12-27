@@ -21,6 +21,9 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_mdx.py','MDX-24 MDX-29')
+map_checks('works','pkg/markdown/mdx_tests.blood','MDX-42',
+           'Checks completed ranges and failure offsets. app/proof/daily_mdx.py verifies escaped failing source for the same eight inputs.')
 map_checks('works','app/proof/daily_mdx_repair.py','MDX-54',
            'Read and Live reject task changes until repair. Source still edits the intact Markdown, as in mdx_writing.py.')
 partly('app/proof/daily_mdx_repair.py','SIDE-16','Split preserves the source and clears a visible MDX diagnostic after repair. An internal renderer failure has not been injected.')
@@ -124,7 +127,6 @@ works('app/proof/daily_images.py','LIVE-08')
 partly('app/proof/daily_images.py','READ-25','Enter opens a picture in Read. In split view, View Picture opens it and Enter remains with the editor.')
 works('app/mdx_ranges_tests.blood','MDX-34 MDX-40')
 works('app/proof/daily_mdx.py','MDX-23 MDX-26')
-partly('app/proof/daily_mdx.py','MDX-24','Nested labels, emphasis and escaped text render. The outer Card omits the title expression.')
 works('app/proof/clipboard_parity.py','CLIP-45')
 map_checks('works','pkg/page/live_tests.blood','CFG-84',
            'Read and Live extract the same formula for three inline delimiters and a display block. Double dollars use display styling even within a sentence.')
@@ -152,7 +154,6 @@ map_checks('works','pkg/page/summary_tests.blood','READ-45','checks "reader stat
 works('app/proof/github.py','GH-05 GH-06 GH-07 GH-26 GH-32')
 works('app/proof/github_articles.py','GH-08 GH-10 GH-11')
 partly('app/proof/github.py','GH-09 GH-12')
-map_checks('partly','app/proof/mdx_output.py','MDX-29',', `blood/pkg/page/mdx_tests.blood`')
 works('app/proof/find_highlights.py','FIND-26 FIND-32')
 works('app/proof/find_read.py','FIND-04 FIND-07 FIND-09 FIND-11 FIND-20 FIND-21 FIND-22 FIND-23 FIND-24 FIND-29 FIND-30')
 works('app/proof/patterns','FIND-12 FIND-14 FIND-27 FIND-40')
@@ -248,7 +249,6 @@ works('app/proof/mdx','MDX-09 MDX-10 MDX-14')
 works('app/proof/mdx_output.py','MDX-02 MDX-03 MDX-04 MDX-05')
 partly('app/proof/mdx_output.py','MDX-51')
 works('app/proof/daily_commands.py','NAV-30 READ-89 MDX-08 MDX-21 SRC-23 FMT-51 FMT-60 FMT-61 VIM-05 VIM-16')
-partly('pkg/markdown/mdx_tests.blood','MDX-42')
 works('pkg/markdown/mdx_compare','MDX-11')
 works('pkg/page/change_tests.blood','WATCH-02')
 works('app/proof/review','LOCK-02')
