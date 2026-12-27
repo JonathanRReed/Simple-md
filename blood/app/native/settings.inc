@@ -1,17 +1,36 @@
-// The indices match the preferences sent by Settings.show.
+// The indices match Settings.show. Tests exercise the same controls and actions.
+static NSInteger settingValue(NSControl *c) {
+    if ([c isKindOfClass:NSPopUpButton.class]) return ((NSPopUpButton *)c).indexOfSelectedItem;
+    if ([c isKindOfClass:NSSegmentedControl.class]) return ((NSSegmentedControl *)c).selectedSegment;
+    if ([c isKindOfClass:NSSwitch.class]) return ((NSSwitch *)c).state;
+    return c.integerValue;
+}
+static void setSetting(NSControl *c, NSInteger value) {
+    if ([c isKindOfClass:NSPopUpButton.class]) [(NSPopUpButton *)c selectItemAtIndex:value];
+    else if ([c isKindOfClass:NSSegmentedControl.class]) ((NSSegmentedControl *)c).selectedSegment=value;
+    else if ([c isKindOfClass:NSSwitch.class]) ((NSSwitch *)c).state=value;
+    else c.integerValue=value;
+}
+
 @interface SmPreferences : NSObject
 @property NSWindow *window;
-@property NSArray<NSPopUpButton *> *fields;
-@property NSTextField *notice;
+@property NSArray<NSControl *> *fields;
+@property NSTextField *notice, *sample;
+@property NSView *more;
+@property NSMutableDictionary<NSNumber *,NSTextField *> *values;
 @end
-
 static SmPreferences *preferences;
 
 @implementation SmPreferences
-- (void)change:(NSPopUpButton *)sender {
-    add(9, (int32_t)sender.tag, (uint64_t)sender.indexOfSelectedItem, nil);
+- (void)change:(NSControl *)sender {
+    add(9,(int32_t)sender.tag,(uint64_t)settingValue(sender),nil);
 }
-
+- (void)expand:(NSButton *)sender {
+    _more.hidden = sender.state==NSControlStateValueOff;
+    sender.title = _more.hidden ? @"More" : @"Less";
+    if (!_more.hidden) [_more scrollRectToVisible:_more.bounds];
+    else [_window.contentView.subviews.firstObject scrollPoint:NSZeroPoint];
+}
 - (instancetype)init {
     if (!(self = [super init])) return nil;
     _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,540,720)
@@ -19,81 +38,142 @@ static SmPreferences *preferences;
         backing:NSBackingStoreBuffered defer:NO];
     _window.title = @"Settings";
     _window.releasedWhenClosed = NO;
-    _window.contentMinSize = NSMakeSize(450,650);
+    _window.contentMinSize = NSMakeSize(540,450);
     _window.collectionBehavior = NSWindowCollectionBehaviorFullScreenNone;
     _window.tabbingMode = NSWindowTabbingModeDisallowed;
     [_window standardWindowButton:NSWindowZoomButton].enabled = NO;
     [_window center];
 
-    NSArray *labels = @[@"Appearance", @"Light theme", @"Dark theme", @"Reading style",
-        @"Reading size", @"Wrap source lines", @"Line numbers", @"Check spelling",
-        @"Edit in", @"Paper size", @"Reading font", @"Line height", @"Column width",
-        @"Open files in", @"Files in this folder", @"Autosave", @"Open Quickly", @"Always show document info"];
-    NSArray *themes = @[@"Editorial", @"GitHub", @"Solarized", @"High Contrast"];
-    NSArray *toggle = @[@"Off", @"On"];
-    NSMutableArray *sizes = [NSMutableArray array];
-    for (int n = 10; n <= 40; ++n) [sizes addObject:[NSString stringWithFormat:@"%d px",n]];
-    NSMutableArray *heights = [NSMutableArray array], *widths = [NSMutableArray array];
-    for (int n = 100; n <= 250; ++n) [heights addObject:[NSString stringWithFormat:@"%.2f",n/100.0]];
-    for (int n = 40; n <= 160; ++n) [widths addObject:[NSString stringWithFormat:@"%d characters",n]];
-    NSArray *options = @[@[@"System", @"Light", @"Dark"], themes, themes, @[@"Editorial", @"GitHub"],
-        sizes, toggle, toggle, toggle, @[@"Live Preview", @"Side by Side", @"Source"],
-        @[@"Automatic", @"A4", @"Letter"], @[@"Charter", @"System", @"Georgia", @"Times New Roman", @"Helvetica"],
-        heights, widths, @[@"Tabs", @"Windows"], toggle, toggle, @[@"This project", @"All open folders"], toggle];
-    NSMutableArray *fields = [NSMutableArray array], *rows = [NSMutableArray array];
-    for (NSUInteger i = 0; i < labels.count; ++i) {
-        NSPopUpButton *button = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-        [button addItemsWithTitles:options[i]];
-        button.accessibilityLabel = labels[i];
-        button.tag = i;
-        button.target = self;
-        button.action = @selector(change:);
-        [button.widthAnchor constraintEqualToConstant:208].active = YES;
-        [fields addObject:button];
-    }
-    for (NSNumber *index in @[@0,@1,@2,@3,@10,@4,@11,@12,@17,@8,@5,@6,@7,@15,@13,@14,@16,@9]) {
-        NSUInteger i = index.unsignedIntegerValue;
-        [rows addObject:@[[NSTextField labelWithString:labels[i]], fields[i]]];
-    }
-    _fields = fields;
-    NSGridView *grid = [NSGridView gridViewWithViews:rows];
-    grid.rowAlignment = NSGridRowAlignmentFirstBaseline;
-    grid.rowSpacing = 4;
-    grid.columnSpacing = 16;
-    [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
-    for (NSNumber *row in @[@3,@9,@14]) [grid rowAtIndex:row.integerValue].topPadding = 8;
-    for (NSUInteger i = 0; i < rows.count; i++) {
-        NSView *button = rows[i][1];
-        button.nextKeyView = rows[(i+1)%rows.count][1];
-    }
-    _window.initialFirstResponder = fields[0];
+    NSArray *labels = @[@"Appearance",@"Light theme",@"Dark theme",@"Reading style",@"Size",
+        @"Wrap source lines",@"Line numbers",@"Check spelling",@"Edit in",@"Paper size",
+        @"Font",@"Line height",@"Column width",@"Open files in",@"Files in this folder",
+        @"Autosave",@"Open Quickly",@"Always show document info"];
+    NSArray *themes = @[@"Editorial",@"GitHub",@"Solarized",@"Contrast"];
+    NSDictionary *choices = @{@0:@[@"System",@"Light",@"Dark"],@1:themes,@2:themes,@3:@[@"Editorial",@"GitHub"],
+        @8:@[@"Live Preview",@"Side by Side",@"Source"],@9:@[@"Automatic",@"A4",@"Letter"],
+        @10:@[@"Charter",@"System",@"Georgia",@"Times New Roman",@"Helvetica"],
+        @13:@[@"Tabs",@"Windows"],@16:@[@"This project",@"All open folders"]};
+    NSMutableArray *fields = [NSMutableArray array];
+    _values = [NSMutableDictionary dictionary];
+    NSStackView *body = [NSStackView stackViewWithViews:@[]];
+    body.orientation = NSUserInterfaceLayoutOrientationVertical;
+    body.spacing = 6;
+    body.edgeInsets = NSEdgeInsetsMake(18,0,20,0);
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:_window.contentView.bounds];
+    scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    scroll.hasVerticalScroller = YES;
+    scroll.drawsBackground = NO;
+    [_window.contentView addSubview:scroll];
+    scroll.documentView = body;
+    body.translatesAutoresizingMaskIntoConstraints = NO;
+    [body.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor].active = YES;
+    [body.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor].active = YES;
+    NSStackView *group = body;
     _notice = [NSTextField wrappingLabelWithString:@""];
-    _notice.textColor = NSColor.systemRedColor;
-    _notice.maximumNumberOfLines = 3;
-    NSView *view = _window.contentView;
-    for (NSView *child in @[grid, _notice]) {
-        child.translatesAutoresizingMaskIntoConstraints = NO;
-        [view addSubview:child];
-        [child.centerXAnchor constraintEqualToAnchor:view.centerXAnchor].active = YES;
+    [_notice.widthAnchor constraintEqualToConstant:472].active = YES;
+    [body addArrangedSubview:_notice];
+    for (NSNumber *key in @[@0,@1,@2,@3,@10,@4,@11,@12,@8,@15,@5,@6,@7,@17,@13,@14,@16,@9]) {
+        NSInteger i=key.integerValue;
+        if (i==5) {
+            NSButton *more = [NSButton buttonWithTitle:@"More" target:self action:@selector(expand:)];
+            [more setButtonType:NSButtonTypePushOnPushOff];
+            [body addArrangedSubview:more];
+            group = [NSStackView stackViewWithViews:@[]];
+            group.orientation = NSUserInterfaceLayoutOrientationVertical;
+            group.spacing = 6;
+            [body addArrangedSubview:group];
+            _more = group;
+            _more.hidden = YES;
+        }
+        if (i==3 || i==8) {
+            NSTextField *title = [NSTextField labelWithString:i==3 ? @"Reading" : @"Editing"];
+            title.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
+            [title.widthAnchor constraintEqualToConstant:472].active = YES;
+            [body setCustomSpacing:18 afterView:body.arrangedSubviews.lastObject];
+            [body addArrangedSubview:title];
+        }
+        NSControl *field;
+        NSTextField *label = [NSTextField labelWithString:labels[i]];
+        NSStackView *row = [NSStackView stackViewWithViews:@[label,[NSView new]]];
+        [row.widthAnchor constraintEqualToConstant:472].active = YES;
+        [row.heightAnchor constraintEqualToConstant:i==1 || i==2 ? 38 : 29].active = YES;
+        if (i<=3 || i==8 || i==13) {
+            field = [NSSegmentedControl segmentedControlWithLabels:choices[key] trackingMode:NSSegmentSwitchTrackingSelectOne target:nil action:nil];
+            field.controlSize=NSControlSizeSmall;
+            [field.widthAnchor constraintEqualToConstant:346].active = YES;
+        } else if (i==4 || i==11 || i==12) {
+            NSStepper *step = [NSStepper new];
+            step.maxValue = i==4 ? 30 : i==11 ? 150 : 120;
+            step.valueWraps = NO;
+            field = step;
+            _values[key] = [NSTextField labelWithString:@""];
+            [row addArrangedSubview:_values[key]];
+        } else if (choices[key]) {
+            NSPopUpButton *menu = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+            [menu addItemsWithTitles:choices[key]];
+            [menu.widthAnchor constraintEqualToConstant:180].active = YES;
+            field = menu;
+        } else field = [NSSwitch new];
+        field.tag=i;
+        field.accessibilityLabel=labels[i];
+        field.target=self;
+        field.action=@selector(change:);
+        [fields addObject:field];
+        [row addArrangedSubview:field];
+        [group addArrangedSubview:row];
+        if (i==12) {
+            _sample = [NSTextField wrappingLabelWithString:@""];
+            [_sample.heightAnchor constraintEqualToConstant:76].active=YES;
+            [body addArrangedSubview:_sample];
+        }
     }
-    [grid.topAnchor constraintEqualToAnchor:view.topAnchor constant:28].active = YES;
-    [_notice.topAnchor constraintEqualToAnchor:grid.bottomAnchor constant:14].active = YES;
-    [_notice.widthAnchor constraintEqualToAnchor:view.widthAnchor constant:-48].active = YES;
+    _fields=[fields sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"tag" ascending:YES]]];
+    _window.initialFirstResponder=_fields[0];
     return self;
 }
 @end
 
-void sm_preferences(uint32_t open, const uint32_t *values, size_t count, const uint8_t *issue, size_t n) {
+static NSImage *swatch(const uint32_t *colors) {
+    NSColor *paper=tabColor(colors[0]), *ink=tabColor(colors[1]), *accent=tabColor(colors[2]);
+    return [NSImage imageWithSize:NSMakeSize(18,16) flipped:NO drawingHandler:^BOOL(NSRect r) {
+        [paper setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:3 yRadius:3] fill];
+        [ink setFill]; NSRectFill(NSMakeRect(3,9,12,2));
+        [accent setFill]; NSRectFill(NSMakeRect(3,5,8,2));
+        return YES;
+    }];
+}
+
+void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32_t *colors, size_t length,
+                    const uint8_t *issue, size_t n) {
     @autoreleasepool {
         if (open && !preferences) preferences = [SmPreferences new];
-        if (!preferences || count != preferences.fields.count) return;
-        for (NSUInteger i = 0; i < count; i++) [preferences.fields[i] selectItemAtIndex:values[i]];
-        for (NSNumber *i in @[@4,@10,@11,@12])
-            preferences.fields[i.unsignedIntegerValue].enabled = values[3] == 0;
-        preferences.notice.stringValue = text_of(issue,n);
-        preferences.window.appearance = values[0] == 0 ? nil :
-            [NSAppearance appearanceNamed:values[0] == 2 ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-        if (open && !testBoard) [preferences.window makeKeyAndOrderFront:nil];
+        SmPreferences *p=preferences;
+        if (!p || count!=p.fields.count || length!=24) return;
+        for (NSUInteger i=0;i<count;i++) setSetting(p.fields[i],v[i]);
+        for (NSNumber *i in @[@4,@10,@11,@12]) p.fields[i.unsignedIntegerValue].enabled = !v[3];
+        for (NSInteger i=0;i<8;i++)
+            [(NSSegmentedControl *)p.fields[1+i/4] setImage:swatch(colors+3*i) forSegment:i%4];
+        p.notice.stringValue=text_of(issue,n);
+        p.notice.hidden=!n;
+        BOOL dark=v[0]==0 ? sm_dark() : v[0]==2;
+        const uint32_t *theme=colors+3*(dark ? 4+v[2] : v[1]);
+        p.window.appearance=[NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        p.window.backgroundColor=tabColor(theme[0]);
+        p.notice.textColor=tabColor(theme[1]);
+        p.values[@4].stringValue=[NSString stringWithFormat:@"%u px",10+v[4]];
+        p.values[@11].stringValue=[NSString stringWithFormat:@"%.2f",1+v[11]/100.];
+        p.values[@12].stringValue=[NSString stringWithFormat:@"%u characters",40+v[12]];
+        CGFloat size=v[3] ? 16 : 10+v[4];
+        CGFloat pitch=size*(v[3] ? 1.5 : 1+v[11]/100.);
+        NSString *face=((NSPopUpButton *)p.fields[10]).titleOfSelectedItem;
+        NSFont *font=(!v[3] ? [NSFont fontWithName:face size:size] : nil) ?: [NSFont systemFontOfSize:size];
+        NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];
+        style.minimumLineHeight=style.maximumLineHeight=pitch;
+        p.sample.preferredMaxLayoutWidth=v[3] ? 472 : MIN(472, (40+v[12])*size*.36);
+        p.sample.attributedStringValue=[[NSAttributedString alloc] initWithString:@"We crossed the footbridge at dawn. Across the lake, the first ferry pulled away from the pier."
+            attributes:@{NSFontAttributeName:font,NSForegroundColorAttributeName:tabColor(theme[1]),NSParagraphStyleAttributeName:style}];
+        if (open && !testBoard) [p.window makeKeyAndOrderFront:nil];
     }
 }
 

@@ -85,6 +85,20 @@ pub fn Theme.styled(dark: bool, zoom: f32, a: Appearance) -> Theme needs { Shape
     }
 }
 
+/// Paper, ink and accent for the native theme selector.
+pub fn swatches() -> Vec<u32> {
+    let out: Vec<u32> = []
+    for dark in [false,true] {
+        for family in 0..4u32 {
+            let t = palette(family,dark)
+            out.push(t.back)
+            out.push(t.ink)
+            out.push(t.link)
+        }
+    }
+    out
+}
+
 fn plain_theme() -> Theme {
     Theme { dark: false, zoom: 1.0, back: 0, ink: 0, muted: 0, link: 0, rule: 0, code_back: 0, table_back: 0, select: 0, keyword: 0, string_ink: 0, number: 0, comment: 0, name: 0, type_ink: 0, size: 19.0, line: 32.0, code_size: 14.0, code_line: 21.7, measure: 600.0, code_measure: 800.0, top: 16.0, bottom: 96.0, side: 24.0 }
 }

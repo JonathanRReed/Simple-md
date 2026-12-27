@@ -250,7 +250,7 @@ fn Settings.show(s: Settings, open: bool) needs { Mac } {
     let p = s.prefs
     Mac.preferences(toggle(open),[p.theme,p.light,p.dark,toggle(p.github),p.reading_size-10,
         toggle(p.wrap),toggle(p.numbers),toggle(p.spelling),p.mode,p.paper,
-        p.face,p.height-100,p.width-40,toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere),toggle(p.keep_info)],s.issue)
+        p.face,p.height-100,p.width-40,toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere),toggle(p.keep_info)],page.swatches(),s.issue)
 }
 
 fn Preferences.select(mut p: Preferences, field: i32, option: u64) {

@@ -638,10 +638,10 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         if ([step isEqual:@"setting"] || [step isEqual:@"setting-is"]) {
             NSArray *parts = [value componentsSeparatedByString:@" "];
             if (!preferences || parts.count != 2) return 0;
-            NSPopUpButton *button = preferences.fields[[parts[0] integerValue]];
-            if ([step isEqual:@"setting-is"]) return button.indexOfSelectedItem == [parts[1] integerValue];
+            NSControl *button = preferences.fields[[parts[0] integerValue]];
+            if ([step isEqual:@"setting-is"]) return settingValue(button) == [parts[1] integerValue];
             if (!button.enabled) return 0;
-            [button selectItemAtIndex:[parts[1] integerValue]];
+            setSetting(button,[parts[1] integerValue]);
             return [button sendAction:button.action to:button.target];
         } else if ([step isEqual:@"settings-issue"]) {
             return preferences && [preferences.notice.stringValue containsString:value];
