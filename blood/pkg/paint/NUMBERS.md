@@ -141,6 +141,41 @@ from before the flush to renderer return. Menu construction already
 follows the first submission. The spread of the samples limits what
 we can attribute to the frameworks and document types.
 
+### Recovery and checks
+
+At load 25.55, 25.48, 21.49, the CPU headless driver passed four
+50,000-step sequences. Each step selected its document before sending
+input. The runs included 324 disk changes and 168 closes and reopens.
+The tests also detached and rejoined tabs. The CPU kill run at load
+9.29, 9.60, 10.52 verified all three documents after each of 1,000
+process kills across 15,652 acknowledgements. It stopped 100 times
+after the old pane lost selection, 100 times just after changing the
+host and 800 times at random. These are headless transitions through
+the same desk code. They do not test power loss.
+
+Session passed 24 of 24 and the combined links and config selection
+passed 15 of 15. Neither refused a test. The slab, accessibility and
+Mac smoke selection passed 152 of 153 with zero refusals. The iOS
+link test at `pkg/ui/mac_smoke_tests.blood:133` invokes Clang on
+`pkg/ui/ios/BloodViewController.m`. The checkout at d357040 and
+the candidate both contain only surface.blood in that directory.
+The standalone shader check returned early because Xcode reported a
+missing Metal Toolchain. The native Metal smoke passed.
+
+The app, UI and paint passed check. App and paint passed lint.
+Clang with C23, ARC, Wall, Wextra and Werror first found unused
+parameters on the weak raster fallback. The changed translation
+units passed after the fix. The first window driver sent text to the
+background view. Using the shell's editor view fixed the crash and
+the editor, picker and context menu failures. Counting every AppKit
+window after merging also failed. The test now checks the live host
+for each window. Both renderers passed tabs.py on the corrected build.
+
+The changed Mac sources in app/native and pkg/ui/mac totalled 7,751
+lines at d357040 and 8,171 after the change. This includes 86 lines
+of tab driver code. The separate native floor and life probes grew
+from 110 to 123 lines. Counts use wc -l.
+
 ### Reproduce the tab round
 
 Run each command in the Mac queue from `blood`. Use the release
@@ -159,6 +194,9 @@ for mode in cpu metal; do
 done
 SIMPLEMD_BLOOD_DRAW=cpu python3 -B app/proof/editor_measure.py mixed 50000 28013 28151 28277 29021
 SIMPLEMD_BLOOD_DRAW=cpu python3 -B app/proof/editor_measure.py kills 1000 39043
+pkg/session/alone test -k session. --engine native --release --timeout 150
+app/alone test -k links -k config --engine native --release --timeout 150
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./bloodw test pkg/ui/slab_tests.blood pkg/ui/slab_layout_tests.blood pkg/ui/slab_motion_tests.blood pkg/ui/a11y_tests.blood pkg/ui/mac_smoke_tests.blood --engine native --release --timeout 150
 ```
 
 ## Third round
