@@ -58,10 +58,10 @@ pub fn new_desk(settings: Settings, headless: bool) -> Desk needs { Mac } {
     Desk { panes: [], office: Office { settings: settings.clone(), dark, next: 1, menu: MenuState {}, asked: (0, "", "", 0.0, 0.0), headless, copied: "", quitting: false } }
 }
 
-fn Desk.theme(d: Desk) -> page.Theme needs { page.Shaper } {
+fn Desk.theme(d: Desk) -> page.Theme needs { page.Shaper, Mac } {
     let p = d.office.settings.prefs
     p.reading(page.Theme.styled(d.office.dark,d.office.settings.zoom,page.Appearance {
-        family: p.family(d.office.dark), github: p.github, reading_size: p.reading_size }))
+        family: if Mac.increase_contrast()!=0 { 3 } else { p.family(d.office.dark) }, github: p.github, reading_size: p.reading_size }))
 }
 
 /// Opens a window, beside the tabs of another one if `beside` isn't 0. It gives its number.
@@ -476,7 +476,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                         let p = std.mem.replace(mut d.panes[k].picker,Picker {})
                         p.loading = false
                         p.filter()
-                        if p.rows.len() == 300 {
+                        if p.docked || p.rows.len() == 300 {
                             for i in 0..p.rows.len() { if p.items[p.rows[i]].path == d.panes[k].path { p.selected = i } }
                         }
                         d.panes[k].picker = move p
@@ -583,9 +583,9 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         let visible = p.selected && (d.office.headless || Mac.visible(p.host) != 0)
         let returning = visible && p.suspended
         p.suspended = !visible
-        if visible && (returning || p.dirty || p.glide is .Some(_)) {
-            let _ = p.frame(papers, at, now)
-            let moving = p.glide is .Some(_) || p.pulls()
+        if visible && (returning || p.dirty) {
+            let _ = p.frame(papers, at)
+            let moving = p.pulls()
             let sync = if returning { ui.PRESENT_SYNC_TX } else { 0u64 }
             if !p.ready { p.now = Mac.seconds() }
             p.draw(recent, if moving { 7 } else { 6 } | off | sync)

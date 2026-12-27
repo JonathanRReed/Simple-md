@@ -48,3 +48,10 @@ test "config keeps unknown future values and a leading byte order mark" {
     assert patched == "${source}reading-font-family = system-ui\n"
     assert parse_config(patched).prefs == new
 }
+
+test "config keeps document info off by default and remembers a visible bar" {
+    let defaults = Preferences {}
+    assert !defaults.keep_info
+    let p = parse_config("show-document-info=true").prefs
+    assert p.keep_info && parse_config(patch_config("",defaults,p,false)).prefs == p
+}

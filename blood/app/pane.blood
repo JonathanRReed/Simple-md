@@ -62,7 +62,6 @@ pub struct Pane {
     outline: Outline = Outline {}
     pub find: Finder
     pub drag: Drag
-    pub glide: Option<Glide>
     pub mouse: (f32, f32)
     pub over: u64
     pub hover: str
@@ -107,10 +106,6 @@ pub struct Stop { authorized: bool, pub path: str, pub place: u64, pub down: f32
 @derive(Copy)
 pub enum Drag { Nothing, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
 
-/// A scroll by a key, which takes a moment.
-@derive(Copy)
-pub struct Glide { pub from: u64, pub whole: f32, pub done: f32 }
-
 pub enum Act { New, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern }
 
 pub struct Press { pub at: page.Rect, pub act: Act }
@@ -123,7 +118,7 @@ pub fn new_pane(id: u64, sh: ui.Window, w: f32, h: f32, move theme: page.Theme) 
         id, host: sh.host_handle(), sh: sh.clone(), w, h, scale: 2.0, top: 0.0, theme, page: blank, ready: false, path: "", turn: 0, identity: .None, part: false, goal: .None, anchor: "", words: ("", "")
         stage: Stage.new(), photos: Photos.new()
         find: Finder { open: false, focus: false, query: "", search: page.Search.new("", false), fresh: false }
-        drag: .Nothing, glide: .None, mouse: (-1.0, -1.0), over: 0, hover: "", toast: "", toast_until: 0, copied_until: 0, check_at: 0
+        drag: .Nothing, mouse: (-1.0, -1.0), over: 0, hover: "", toast: "", toast_until: 0, copied_until: 0, check_at: 0
         buttons: [], back: [], ahead: [], dirty: true, closing: false
     }
 }
@@ -179,10 +174,10 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         if p.page.offset() > 8.0 { p.stage.quad(plain(box(0.0, down - 0.5, p.w, 0.5), all, page.solid(p.theme.rule, 255), 0, 0.0), true) }
     } else { p.draw_words(recent, all) }
     if p.top > 0.0 {
-        let strip = box(0.0,0.0,p.w,p.top)
+        let strip = box(0.0,0.0,p.w,if p.find.open { down } else { p.top })
         p.stage.quad(plain(strip,strip,page.solid(frame_color(p.theme),255),0,0.0),true)
         if p.single && p.path != "" {
-            let title = name_of(p.path)
+            let title = p.stage.fitted(name_of(p.path),p.w-168.0,CAPTION,400,ink)
             let width = p.stage.measure_hint(title,ink)
             let x = std.num.max(84.0,std.f32.floor((p.w-width)*0.5))
             let _ = p.stage.say(title,x,std.f32.floor(p.top*0.5)+4.0,CAPTION,400,ink,box(x,0.0,p.w-x-84.0,p.top),true)
@@ -199,13 +194,14 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         p.stage.quads.truncate(base)
         p.stage.quad(plain(box(12.0, y, std.num.min(w + 18.0, p.w - 24.0), 24.0), all, page.solid(p.theme.code_back, 255), page.solid(p.theme.rule, 255), 6.0), true)
     }
-    if p.editor.status != "" && (p.editor.status != "Saved" || p.editor.vim.enabled) {
+    let quiet = p.editor.status == "" || p.editor.status == "Saved" || p.editor.status == "Editing" || p.editor.status == "Writing recovery draft…"
+    if !quiet || (p.editor.vim.enabled && p.editor.client!=0) {
         let bar = box(0.0, p.h - 24.0, p.w, 24.0)
         p.stage.quad(plain(bar, all, page.solid(p.theme.back, 255), 0, 0.0), true)
         let status = if p.editor.vim.enabled && p.editor.client!=0 { "${p.editor.vim.status()}    ${p.editor.status}" } else { p.editor.status.clone() }
         let _ = p.stage.say(status, 16.0, p.h - 8.0, 12.0, 400, muted, bar, true)
     }
-    if p.info_visible() && p.ready && p.editor.client == 0 && p.summary.done && p.editor.status == "" && chip == "" {
+    if p.info_visible() && p.ready && p.summary.done && quiet && !p.editor.vim.enabled && chip == "" {
         p.draw_info()
     }
     if p.ready && p.editor.client == 0 && (p.locked || p.following || p.paused_tail || p.page.changed is .Some(_)) {
@@ -237,10 +233,10 @@ fn markdown_path(path: str) -> bool {
 }
 
 fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { page.Shaper } {
-    let y = p.top + 5.0
-    let w = std.num.min(p.w - 258.0, 420.0)
-    let field = box(16.0, y, w, 28.0)
-    p.stage.quad(plain(field, all, page.solid(p.theme.code_back, 255), page.solid(if p.find.focus { p.theme.link } else { p.theme.muted }, 255), 6.0), true)
+    let y = p.top + 6.0
+    let w = p.w - 272.0
+    let field = box(PANEL, y, w, 28.0)
+    p.stage.quad(plain(field, all, page.solid(p.theme.back,255), page.solid(if p.find.focus { p.theme.link } else { p.theme.muted }, 255), CORNER), true)
     let query = p.find.query.clone()
     let inner = box(24.0, y, w - 16.0, 28.0)
     let n = if query == "" {

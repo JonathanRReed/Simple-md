@@ -185,8 +185,8 @@ void sm_start(uint32_t testing) {
     }
 }
 
-uint32_t sm_reduce_motion(void) {
-    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+uint32_t sm_increase_contrast(void) {
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
 }
 
 uint64_t sm_seconds(void) { return (uint64_t)time(NULL); }
@@ -215,6 +215,11 @@ void sm_attach(uint64_t host) {
             class_addMethod(v.class, @selector(draggingEntered:), (IMP)drag_in, "Q@:@");
             class_addMethod(v.class, @selector(performDragOperation:), (IMP)drop, "c@:@");
             NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
+            [workspace addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+                object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                    (void)note;
+                    add(3,0,0,nil);
+                }];
             [workspace addObserverForName:NSWorkspaceScreensDidSleepNotification object:nil
                 queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
                     (void)note;

@@ -120,17 +120,19 @@ void sm_search(uint64_t host, uint32_t open) {
             bar.replacement.placeholderString = @"Replace with";
             bar.replacement.tag = Replace;
             for (NSTextField *field in @[bar.query,bar.replacement]) {
+                field.accessibilityLabel = field.placeholderString;
                 field.delegate = bar;
                 field.target = bar;
                 field.action = @selector(request:);
                 [bar addSubview:field];
             }
             bar.count = [NSTextField labelWithString:@""];
-            bar.count.font = [NSFont systemFontOfSize:11];
+            bar.count.font = [NSFont systemFontOfSize:12];
             [bar addSubview:bar.count];
             bar.pattern = [NSButton checkboxWithTitle:@"Regex" target:bar action:@selector(request:)];
             bar.exact = [NSButton checkboxWithTitle:@"Aa" target:bar action:@selector(request:)];
             bar.exact.toolTip = @"Match case";
+            bar.exact.accessibilityLabel = bar.exact.toolTip;
             bar.words = [NSButton checkboxWithTitle:@"Whole words" target:bar action:@selector(request:)];
             bar.selection = [NSButton checkboxWithTitle:@"In selection" target:bar action:@selector(request:)];
             bar.selection.enabled = open == 2;
@@ -139,6 +141,9 @@ void sm_search(uint64_t host, uint32_t open) {
             for (NSInteger i=0; i<(NSInteger)titles.count; ++i) {
                 NSButton *b = [NSButton buttonWithTitle:titles[i] target:bar action:@selector(request:)];
                 b.tag = Replace+i;
+                if (b.tag == Forward) b.accessibilityLabel = @"Find Next";
+                if (b.tag == Backward) b.accessibilityLabel = @"Find Previous";
+                if (b.tag == ReplaceAll) b.accessibilityLabel = @"Replace All";
                 b.bezelStyle = NSBezelStylePush;
                 [bar addSubview:b];
             }

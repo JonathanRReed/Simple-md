@@ -98,7 +98,7 @@ pub fn Stage.page(mut s: Stage, mut photos: Photos, z: f32, down: f32) {
         if photos.find(q.path, q.at.w * z, q.at.h * z) is .Some(id) {
             let clip = s.clips.len().to_u32()
             if clip < 200 {
-                s.clips.push(ui.engine.clip_rect_rounded(rect(q.at), 5.0, 5.0, 5.0, 5.0))
+                s.clips.push(ui.engine.clip_rect_rounded(rect(q.at), CORNER, CORNER, CORNER, CORNER))
                 s.images.push(ui.engine.image_inst(rect(q.at), rect(q.clip), ui.ImageId { raw: id }, 0, 1.0).with_clip_ix(clip))
             } else { s.images.push(ui.engine.image_inst(rect(q.at), rect(q.clip), ui.ImageId { raw: id }, 0, 1.0)) }
         }
@@ -150,8 +150,12 @@ fn Stage.shift(mut s: Stage, dx: f32) {
 
 /// Measure a shortcut with the same shaping and cache as its actual row.
 fn Stage.measure_hint(mut s: Stage, hint: str, ink: u32) -> f32 needs { page.Shaper } {
+    s.measure(hint,CAPTION,400,ink)
+}
+
+fn Stage.measure(mut s: Stage, hint: str, size: f32, weight: u32, ink: u32) -> f32 needs { page.Shaper } {
     let rows = s.runs.len()
-    let width = s.say(hint,0.0,0.0,12.0,400,ink,box(0.0,0.0,1.0,1.0),true)
+    let width = s.say(hint,0.0,0.0,size,weight,ink,box(0.0,0.0,1.0,1.0),true)
     s.runs.truncate(rows)
     width
 }
@@ -161,4 +165,22 @@ pub fn paint_rows(mut dst: [u8], stride: u64, width: u64, first: u64, items: [pa
     provide { std.tasks.PoolTasks } {
         paint.draw_area(mut dst,stride,width,first,items,bank,area)
     }
+}
+
+/// Keep the end of a filename visible. Never cut through a UTF-8 scalar.
+fn Stage.fitted(mut s: Stage, label: str, width: f32, size: f32, weight: u32, ink: u32) -> str needs { page.Shaper } {
+    if s.measure(label,size,weight,ink)<=width { return label.clone() }
+    let end = label.len().saturating_sub(7)
+    while end<label.len() && !label.is_char_boundary(end) { end+=1 }
+    let suffix = if end==0 { "…" } else { "…${label[end..label.len()]}" }
+    let lo = 0u64
+    let hi = end
+    while lo+1<hi {
+        let i = (lo+hi)/2
+        while i>lo && !label.is_char_boundary(i) { i-=1 }
+        if i==lo { break }
+        let part = "${label[0..i]}${suffix}"
+        if s.measure(part,size,weight,ink)<=width { lo=i } else { hi=i }
+    }
+    "${label[0..lo]}${suffix}"
 }

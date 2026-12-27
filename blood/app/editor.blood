@@ -116,7 +116,6 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
     if edit && p.editor.client == 0 {
         p.close_find()
         p.outline.open = false
-        p.glide = .None
         let id = if p.editor.paused != 0 {
             if ui.MacTextHost.activate(p.host, p.editor.paused) == 0 { return }
             let previous = p.editor.paused

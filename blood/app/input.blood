@@ -82,14 +82,14 @@ pub fn Pane.work(mut p: Pane, paper: Paper, papers: Vec<Paper>, now: u64) -> boo
             if anchor_in(paper, name) is .Some(at) { p.page.go(paper.syntax(), paper.content(), at, 12.0) }
             p.dirty = true
         }
-        if !p.part && !p.summary.done && !p.dirty && p.editor.client == 0 {
+        if !p.part && !p.summary.done && !p.dirty && (p.editor.client==0 || p.info_visible()) {
             p.summary.step(paper.syntax(), paper.content())
             if p.summary.done {
                 Mac.title(p.host,p.summary.title_of(name_of(p.path)),p.path)
                 p.dirty = true
             } else { more = true }
         }
-        if !p.dirty && p.glide is .None && p.page.prepare(paper.syntax(), paper.content(), true) { more = true }
+        if !p.dirty && p.page.prepare(paper.syntax(), paper.content(), true) { more = true }
     }
     let _ = down
     more
@@ -108,7 +108,7 @@ priv fn anchor_in(paper: Paper, name: str) -> Option<u64> {
 }
 
 /// Moves what moves by itself and makes the page complete for drawing.
-pub fn Pane.frame(mut p: Pane, papers: Vec<Paper>, at: Option<u64>, now: u64) -> bool needs { page.Shaper } {
+pub fn Pane.frame(mut p: Pane, papers: Vec<Paper>, at: Option<u64>) -> bool needs { page.Shaper } {
     let i = at ?? { return false }
     if p.editor.client != 0 { return true }
     p.right_frame(papers)
@@ -116,12 +116,6 @@ pub fn Pane.frame(mut p: Pane, papers: Vec<Paper>, at: Option<u64>, now: u64) ->
     let down = p.down()
     let pulls = !p.split.focused && p.pulls()
     if p.ready {
-        if p.glide is .Some(g) {
-            let t = std.num.clamp(now.saturating_sub(g.from).to_f32() / 180_000_000.0, 0.0, 1.0)
-            let want = g.whole * (1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t))
-            p.page.scroll_by(want - g.done)
-            p.glide = if t >= 1.0 { .None } else { .Some(Glide { done: want, ..g }) }
-        }
         if pulls {
             let y = p.mouse.1 - down
             p.page.scroll_by(if y < 0.0 { y * 0.25 } else { (y - p.page.height) * 0.25 })
@@ -144,10 +138,8 @@ pub fn Pane.pulls(p: Pane) -> bool {
     if p.drag is .Text { moved, .. } { moved && (p.mouse.1 < p.down() || p.mouse.1 > p.h) } else { false }
 }
 
-fn Pane.glide_by(mut p: Pane, by: f32) needs { ui.WindowHost, Mac } {
-    if p.split.routing || Mac.reduce_motion() != 0 { p.glide = .None; p.page.scroll_by(by); p.dirty = true; return }
-    let rest: f32 = if p.glide is .Some(g) { g.whole - g.done } else { 0.0 }
-    p.glide = .Some(Glide { from: ui.WindowHost.now_ns(), whole: rest + by, done: 0.0 })
+fn Pane.scroll_by(mut p: Pane, by: f32) {
+    p.page.scroll_by(by)
     p.dirty = true
 }
 
@@ -161,6 +153,10 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         let y = ev.b.to_f32()/16.0
         let edge = d.panes[k].column()
         let top = d.panes[k].down()
+        if ev.kind==3 && y>=top && std.f32.abs(x-edge)<=STEP && !d.panes[k].resizing_side && d.panes[k].drag is .Nothing {
+            let _ = ui.WindowHost.set_cursor(host,ui.PointerCursor.ResizeEW.raw())
+            return
+        }
         if ev.kind==4 && y>=top && std.f32.abs(x-edge)<=STEP {
             d.panes[k].resizing_side = true
             return
@@ -185,7 +181,10 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         if d.panes[k].picker.docked {
             if ev.kind==4 { d.panes[k].picker.focus = x>=edge; d.panes[k].dirty = true }
             let inside = if ev.kind==6 { d.panes[k].mouse.0>=edge } else { x>=edge }
-            if ev.kind==3 { d.panes[k].mouse = (x,y) }
+            if ev.kind==3 && inside {
+                d.panes[k].mouse = (x,y)
+                let _ = ui.WindowHost.set_cursor(host,1)
+            }
             if (ev.kind<7 && !inside) || (ev.kind>=7 && !d.panes[k].picker.focus && ev.a!=27) {
                 return d.panes[k].reader_event(mut d.office,papers,ev,x,y,jobs)
             }
@@ -196,14 +195,19 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         d.pick_event(k, papers, ev, jobs)
         return
     }
-    if d.panes[k].editor.client != 0 && ev.kind >= 3 && ev.kind <= 8 {
-        d.panes[k].editor.input.push(ev)
-        return
-    }
     if d.panes[k].info && (ev.kind==4 || (ev.kind==7 && ev.a==27)) {
         d.panes[k].info = false
         d.panes[k].dirty = true
         if ev.kind==7 { return }
+    }
+    if d.panes[k].editor.client != 0 && ev.kind >= 3 && ev.kind <= 8 {
+        if ev.kind==3 {
+            let visible = d.panes[k].info_visible()
+            d.panes[k].mouse = (ev.a.to_f32()/16.0,ev.b.to_f32()/16.0)
+            if visible!=d.panes[k].info_visible() { d.panes[k].dirty = true }
+        }
+        d.panes[k].editor.input.push(ev)
+        return
     }
     if ev.kind==7 && ev.a==27 && d.panes[k].zen && !d.panes[k].find.open {
         return d.command(papers,ZEN,host,jobs)
@@ -294,7 +298,6 @@ fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.
 }
 
 fn Pane.wheel(mut p: Pane, x: f32, y: f32) {
-    p.glide = .None
     // What was under the mouse has moved away.
     p.hover = ""
     if !p.ready { return }
@@ -426,7 +429,6 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
         return
     }
     let down = p.down()
-    p.glide = .None
     p.dirty = true
     if y < down {
         p.find.focus = p.find.open && y > p.top
@@ -684,11 +686,11 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
     if !p.split.routing && key == 13 && !p.stage.seen.shots.is_empty() { return p.view_picture() }
     let screen = p.room() - 48.0
     match key {
-        32 => p.glide_by(if mods & 2 != 0 { -screen } else { screen })
-        0xF72C => p.glide_by(-screen)
-        0xF72D => p.glide_by(screen)
-        0xF700 => p.glide_by(-60.0)
-        0xF701 => p.glide_by(60.0)
+        32 => p.scroll_by(if mods & 2 != 0 { -screen } else { screen })
+        0xF72C => p.scroll_by(-screen)
+        0xF72D => p.scroll_by(screen)
+        0xF700 => p.scroll_by(-60.0)
+        0xF701 => p.scroll_by(60.0)
         0xF729 => p.jump(false)
         0xF72B => p.jump(true)
         _ => ()
@@ -697,7 +699,6 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
 
 fn Pane.jump(mut p: Pane, end: bool) {
     if !p.split.routing && !end { p.pause_tail() }
-    p.glide = .None
     if p.ready { p.page.scroll_to(if end { p.page.most() } else { 0.0 }) }
     p.dirty = true
 }
@@ -889,7 +890,6 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
             if next { j%n } else { (j+n-1)%n }
         }
         p.following = false
-        p.glide = .None
         p.page.mark_index = .Some(k)
         p.page.go(papers[i].syntax(),papers[i].content(),p.page.display_place(p.page.marks[k].from),36.0)
         p.tell("Change ${k+1} of $n")

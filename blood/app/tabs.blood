@@ -16,7 +16,6 @@ fn Pane.park(mut p: Pane) needs { Mac, ui.WindowHost } {
     p.suspended = true
     p.drag = .Nothing
     p.editor.drag = false
-    p.glide = .None
     p.stage.clear()
     p.stage.seen.clear()
     p.photos.close(p.host)

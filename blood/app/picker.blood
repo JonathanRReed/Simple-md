@@ -65,7 +65,7 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
             continue
         }
         if (t == MARK_SEEN && !state.changed) || (t == PIN && !state.saved) { continue }
-        if t == INFO { if state.reader { p.items.push(Choice { title:e.label.clone(), hint:e.hint(), tag:t }) }; continue }
+        if t == INFO { if state.page { p.items.push(Choice { title:e.label.clone(), hint:e.hint(), tag:t }) }; continue }
         if t == SMALL_TEXT && (state.github || state.size <= 10) { continue }
         if t == BIG_TEXT && (state.github || state.size >= 40) { continue }
         if t == PICTURE && !state.reader && !state.preview { continue }
@@ -307,7 +307,6 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             if d.panes[k].editor.client != 0 {
                 d.panes[k].editor.jump = .Some((at,picker.revision))
             } else {
-                d.panes[k].glide = .None
                 d.panes[k].following = false
                 d.panes[k].page.go(papers[i].syntax(),content,d.panes[k].page.display_place(item.at),12.0)
             }
@@ -316,7 +315,6 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             if d.panes[k].find.open && !d.panes[k].split.focused { d.panes[k].look_for() }
         } else if picker.kind == TASKS {
             let i = paper_of(papers,d.panes[k].id) ?? { return }
-            d.panes[k].glide = .None
             d.panes[k].page.go(papers[i].syntax(),papers[i].content(),item.at,12.0)
         } else if item.setting != 0 { d.office.settings.prefs.select(item.setting,item.at) }
         else if item.tag != 0 { d.command(papers, item.tag, host, jobs) }
@@ -400,17 +398,20 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32)
         else if p.kind == CHECK_LINKS && p.items.is_empty() { "No broken local links" }
         else { "No matches" },r.x+18.0,y+21.0,14.0,400,muted,r,true) }
     for i in p.first(r)..p.rows.len() {
-        if y+32.0 > r.y+r.h { break }
+        if y+ROW > r.y+r.h-INSET { break }
         let item: view Choice = p.items[p.rows[i]]
         let row = box(r.x+INSET,y,r.w-16.0,ROW)
         if i == p.selected { s.quad(plain(row,r,page.solid(t.select,255),0,CORNER),true) }
         let right = r.x+r.w-18.0
-        let hint = if p.kind == SIBLINGS { 0.0 } else { std.num.min(135.0,r.w*0.33) }
+        let hint = if p.kind == SIBLINGS || item.hint=="" { 0.0 } else { std.num.min(135.0,r.w*0.33) }
         let icon = if item.heading { "number" } else if item.path!="" { "doc.text" } else { "command" }
         let marked = p.kind==PALETTE || p.kind==QUICK || p.kind==SIBLINGS
-        if marked { s.symbol(icon,r.x+18.0,y+9.0,LABEL,muted,row,ICON,true) }
+        let first = i==p.first(r) || p.items[p.rows[i-1]].path!="" || p.items[p.rows[i-1]].heading
+        if marked && (icon!="command" || first) { s.symbol(icon,r.x+18.0,y+9.0,LABEL,muted,row,ICON,true) }
         let x = r.x+if marked { 42.0 } else { 18.0 }
-        let _ = s.say(item.title,x,y+21.0,LABEL,if i==p.selected { 500 } else { 400 },ink,box(x,y,right-x-hint,ROW),true)
+        let weight = if i==p.selected { 500u32 } else { 400u32 }
+        let title = if item.path=="" { item.title.clone() } else { s.fitted(item.title,right-x-hint,LABEL,weight,ink) }
+        let _ = s.say(title,x,y+21.0,LABEL,weight,ink,box(x,y,right-x-hint,ROW),true)
         if hint == 0.0 { y += 32.0; continue }
         let width = s.measure_hint(item.hint,muted)
         let _ = s.say(item.hint,right-std.num.min(hint,width),y+21.0,12.0,400,muted,box(right-hint,y,hint,32.0),true)

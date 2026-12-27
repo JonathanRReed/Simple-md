@@ -50,7 +50,7 @@ for mode in os.getenv("LOOK_MODES","light dark").split():
         def shot(view):
             return f"shot {name(view)}.page.png\nframe-picture {name(view)}\n"
         steps = f"appearance {mode}\n"+shot("start")+f"open {files[0]}\n"+shot("one")
-        for tag, view, close in [(37,"files","menu 37"),(34,"outline","menu 34"),(36,"palette","key 27 0"),(14,"find","key 27 0"),(59,"live","menu 50"),(51,"source","menu 50"),(84,"side","menu 50")]:
+        for tag, view, close in [(186,"info","key 27 0"),(37,"files","menu 37"),(34,"outline","menu 34"),(36,"palette","key 27 0"),(14,"find","key 27 0"),(59,"live","menu 50"),(51,"source","menu 50"),(84,"side","menu 50")]:
             steps += f"menu {tag}\n"+("type ferry\n" if tag==14 else "")+shot(view)+close+"\n"
         steps += "".join(f"open {f}\n" for f in files[1:4])+shot("tabs")
         steps += "resize {600, 660}\n"+shot("narrow")

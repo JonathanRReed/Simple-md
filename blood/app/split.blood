@@ -134,7 +134,6 @@ fn Pane.focus_reader(mut p: Pane,right: bool) {
     if p.split.focused { p.swap_reader() }
     p.split.focused = right
     p.drag = .Nothing
-    p.glide = .None
     p.dirty = true
 }
 

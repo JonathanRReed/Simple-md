@@ -317,9 +317,9 @@ priv fn draw_marker(mut out: Laid, f: Frame, list: Frame, x: f32, base: f32, sty
     let em = style.size
     let ink = solid(t.ink, OPAQUE)
     if f.kind == markdown.ITEM && f.value > 0 {
-        let size = std.f32.round(em * 0.68)
+        let size = std.f32.round(em * 0.76)
         let box = plain_mark(x - em * 1.4, std.f32.round(base - em * 0.33 - size / 2.0), size, size, if f.value == 2 { solid(t.link, OPAQUE) } else { solid(t.back, OPAQUE) })
-        box.radii = [3.0, 3.0, 3.0, 3.0]
+        box.radii = [4.0, 4.0, 4.0, 4.0]
         box.edge = if f.value == 2 { solid(t.link, OPAQUE) } else { solid(t.muted, OPAQUE) }
         box.line = 1.0
         if f.value == 2 { out.icons.push(Icon { name: ICON_CHECK, x: box.x, y: box.y, size, rgba: solid(t.back, OPAQUE) }) }

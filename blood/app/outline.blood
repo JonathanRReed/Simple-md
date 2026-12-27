@@ -98,7 +98,6 @@ fn Pane.outline_click(mut p: Pane, papers: Vec<Paper>, y: f32) needs { page.Shap
     if y < SIDE_HEAD { return }
     let at = p.outline_row(y) ?? { return }
     let i = paper_of(papers, p.id) ?? { return }
-    p.glide = .None
     p.page.go(papers[i].syntax(), papers[i].content(), at, 8.0)
 }
 

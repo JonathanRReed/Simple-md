@@ -39,7 +39,7 @@ def theme(name,mode):
     back = colors['back']
     fills = [back,colors['select'],colors['code_back'],colors['table_back'],
              mix(colors['ink'],colors['code_back'],4),
-             mix(colors['ink'],colors['back'],4)]
+             mix(colors["ink"],colors["back"],4),mix(colors["ink"],colors["back"],5)]
     fills += [mix(colors[key],back,8) for key in keys[8:]]
     fills += [mix((255,150,0),back,12),mix((255,213,0),back,8)]
     for key in ['ink','muted','link',*keys[8:]]:

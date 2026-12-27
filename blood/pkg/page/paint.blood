@@ -163,9 +163,11 @@ pub fn Page.knob(p: Page) -> Option<Rect> {
 }
 
 fn Page.paint_bar(p: Page, mut out: Picture) {
-    if p.knob() is .Some(r) {
+    if p.knob() is .Some(knob) {
+        let r = knob
         let over = if p.mouse is .Some(m) { m.0 > p.width - 16.0 } else { false }
-        out.over.push(Quad { at: r, clip: Rect { x: 0.0, y: 0.0, w: p.width, h: p.height }, fill: solid(p.theme.ink, if over { 100 } else { 56 }), edge: 0, line: 0.0, radii: [4.0, 4.0, 4.0, 4.0] })
+        if !over && p.held_knob is .None { r.x+=3.0; r.w-=3.0 }
+        out.over.push(Quad { at: r, clip: Rect { x: 0.0, y: 0.0, w: p.width, h: p.height }, fill: solid(p.theme.muted, if over { 255 } else { 210 }), edge: 0, line: 0.0, radii: [4.0, 4.0, 4.0, 4.0] })
     }
 }
 

@@ -20,7 +20,7 @@ pub extern service Mac {
     fn encode_picture(path: [u8], w: f32, h: f32) -> u64 = "sm_encode_picture"
     fn png_bytes(mut out: [u8]) = "sm_png_bytes"
     fn seconds() -> u64 = "sm_seconds"
-    fn reduce_motion() -> u32 = "sm_reduce_motion"
+    fn increase_contrast() -> u32 = "sm_increase_contrast"
     fn letter() -> u32 = "sm_letter"
     fn begin_pdf(w: f32, h: f32) -> u32 = "sm_begin_pdf"
     fn sheet() = "sm_sheet"

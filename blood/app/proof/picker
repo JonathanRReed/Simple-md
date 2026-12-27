@@ -29,7 +29,7 @@ state
 menu 34
 menu 37
 choices apple.markdown|note 2.md|note 10.md|Zebra.MDX
-key 63233 0
+key 63232 0
 key 13 0
 front-file note 2.md
 open $tmp/note 10.md

@@ -140,7 +140,7 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
                 if hit.from >= r.to { break }
                 let a = r.caret(hit.from)
                 let b = r.caret(hit.to)
-                p.stage.quad(plain(box(std.num.min(a,b),y,std.f32.abs(b-a),pitch),clip,0xffba4270,0,2.0),false)
+                p.stage.quad(plain(box(std.num.min(a,b),y,std.f32.abs(b-a),pitch),clip,page.solid(page.mix(0xff9600,p.theme.back,12),255),0,2.0),false)
             }
             for miss in p.editor.errors {
                 if miss.to <= r.from || miss.from >= r.to { continue }

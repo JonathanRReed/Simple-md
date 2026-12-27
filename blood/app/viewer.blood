@@ -16,7 +16,6 @@ fn Pane.view_picture(mut p: Pane) needs { Mac, ui.WindowHost } {
     if !p.ready || p.part || (p.editor.client != 0 && !p.editor.split) || p.editor.search || p.editor.marked.at != ui.MAC_NONE { return }
     let g = gallery(p.stage.seen.shots,p.photos,p.mouse.0,p.mouse.1)
     if g.items.is_empty() { return p.tell("No loaded picture in view.") }
-    p.glide = .None
     p.picker = move g
     p.dirty = true
     Mac.picker(p.host,1)
