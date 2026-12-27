@@ -68,6 +68,11 @@ priv fn raw_pieces(raw: [u8],places: Vec<(u64,u64)>,options: markdown.Options,fa
                     let hidden = facts.regions.hides(at)
                     if !hidden { block_tag(mut w, tag, at, len, facts) }
                     i = end
+                    // HTML consumes one line ending immediately after <pre>.
+                    if !hidden && tag.name == "pre" && !tag.close {
+                        if i < raw.len() && raw[i] == '\r' { i += 1 }
+                        if i < raw.len() && raw[i] == '\n' { i += 1 }
+                    }
                     continue
                 }
                 if len == 0 {

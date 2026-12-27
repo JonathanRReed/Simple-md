@@ -72,3 +72,9 @@ test "HTML distinguishes unavailable image labels and literal math from prose an
     assert html.contains("aria-label=\"Picture unavailable\" style")
     assert html.contains("<code class=\"math-inline\">x</code> <code>x</code>")
 }
+
+test "HTML pre ignores only the first line ending" {
+    let html = article_for("<pre>\r\n\n  word\n</pre>")?
+    assert html.contains(">\n  word\n</code></pre>")
+    assert !html.contains(">\n\n  word")
+}

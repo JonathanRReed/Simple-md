@@ -157,7 +157,7 @@ priv fn containers(mut out: str, before: [page.Frame], after: [page.Frame], fact
                     for ref in facts.refs {
                         if ref.key != facts.order[f.number-1] { continue }
                         count += 1
-                        out.push("<a data-footnote-backref href=\"#ref:${ref.at}\" aria-label=\"Back to reference $count\">↩</a>")
+                        out.push(" <a data-footnote-backref href=\"#ref:${ref.at}\" aria-label=\"Back to reference $count\">↩</a>")
                         if count == 64 { break }
                     }
                 }
