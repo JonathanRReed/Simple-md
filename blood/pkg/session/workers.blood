@@ -10,6 +10,7 @@ pub struct Workers {
     ended: std.sync.Atomic<bool>
     source: std.sync.Atomic<u64>
     errors: std.sync.Channel<Result<str, store.Problem>>
+    next_batch: std.sync.Atomic<u64>
     written: std.sync.Atomic<u64>
     durable: std.sync.Atomic<u64>
 }
@@ -17,7 +18,7 @@ pub struct Workers {
 pub fn Workers.new() -> Workers {
     Workers { samples: std.sync.Channel.new(1), jobs: std.sync.Channel.new(0), done: std.sync.Channel.new(0), first: std.sync.Channel.new(1), records: std.sync.Channel.new(0),
         ended: std.sync.Atomic.new(false), source: std.sync.Atomic.new(0), errors: std.sync.Channel.new(0),
-        written: std.sync.Atomic.new(0), durable: std.sync.Atomic.new(0) }
+        next_batch: std.sync.Atomic.new(0), written: std.sync.Atomic.new(0), durable: std.sync.Atomic.new(0) }
 }
 
 pub fn Workers.close(move w: Workers) needs { store.Disk } fails { store.Problem } {

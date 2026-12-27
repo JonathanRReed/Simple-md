@@ -244,3 +244,35 @@ test "retry ordinary autosave failures at increasing intervals and stop on missi
         w.drain()?
     }
 }
+
+test "the first edit and close flush immediately, burst edits share a fixed deadline" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-burst")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.None,false,w)?
+        defer s.close()
+        for now in [100u64,101,119,120,121] {
+            let _ = s.insert("x",.Typing,now)?
+            let pool = Pool.new()
+            defer pool.close()?
+            w.dispatch_at(pool,s,now,now == 121)?
+            pool.finish()
+            pool.journal()?
+            if now == 101 || now == 119 {
+                if move pool.next() is .Some(reply) { reply.close()?; assert false }
+                assert w.durable() == 1 && s.pending(w) == s.rev()-1
+            } else {
+                let .Some(reply) = pool.next() else { assert false; return }
+                w.accept(move reply)?
+                assert w.durable() == s.rev() && s.pending(w) == 0
+            }
+        }
+        w.seal(s)?
+        let draft = store.recover(s.log)?
+        defer draft.close()?
+        assert draft.rev == 5 && draft.doc.text().bytes(0,99) == std.bytes.of_str("xxxxx")
+    }
+}

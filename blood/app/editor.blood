@@ -227,7 +227,7 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
         if s.duplicate != "" { copies.push((p.host, std.mem.take(mut s.duplicate))) }
         papers[i].writing.push_linear(move s)
         if !p.closing && !papers[i].io.stopped() {
-            papers[i].io.dispatch(pool, papers[i].writing[0]) catch { e => { p.tell(session.reason(e)); d.office.quitting = false } }
+            papers[i].io.dispatch_at(pool,papers[i].writing[0],now,p.editor.closing) catch { e => { p.tell(session.reason(e)); d.office.quitting = false } }
         }
     }
     for copy in copies { d.open_file(copy.1,copy.0,jobs) }
