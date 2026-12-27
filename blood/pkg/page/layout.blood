@@ -48,6 +48,7 @@ pub struct Mark {
     pub area: u32
     /// Bit 0: it goes on above the block, bit 1: below. There it has no corners.
     pub cut: u8
+    pub task: bool = false
     pub quiet: bool
 }
 

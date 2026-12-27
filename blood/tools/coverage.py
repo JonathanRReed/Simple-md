@@ -21,6 +21,8 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_footnotes.py','FMT-83 FMT-87')
+partly('app/proof/daily_footnotes.py','MDX-54','Live ignores the click until the user completes the tag. Source can still toggle a task before the error.')
 map_checks('works','app/proof/daily_images.py','LIVE-17 LIVE-21',
            'The viewer shows multiline titles from quoted and list definitions. `blood/pkg/page/live_tests.blood` checks the table addresses and titles.')
 works('app/proof/daily_modal.py','VIM-10')
@@ -217,7 +219,6 @@ works('app/proof/mdx_writing.py','MDX-18 MDX-19 MDX-28 MDX-30 MDX-32 MDX-52 MDX-
 map_checks('partly','app/proof/mdx_writing.py','MDX-33','The formula and expression survive. The following component position needs a rendering check.')
 works('pkg/page/live_tests.blood','MDX-20')
 works('app/spelling_tests.blood','MDX-50')
-map_checks('partly','app/mdx_ranges_tests.blood','MDX-54','Invalid MDX blocks Live checkbox clicks. Earlier valid tasks still accept the source command.')
 
 works('pkg/page/source_tests.blood','LIVE-01')
 works('pkg/page/grid_tests.blood','LIVE-10 LIVE-19')

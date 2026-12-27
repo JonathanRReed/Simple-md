@@ -265,6 +265,27 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return false
         }
+        "at-task" | "task-count" => {
+            let p: view Pane=d.panes[k]
+            let top= -p.page.into
+            let count=0u64
+            for block in p.page.blocks {
+                if block.i<p.page.first { continue }
+                for mark in block.laid.marks {
+                    if !mark.task { continue }
+                    let y=top+mark.y+mark.h/2.0
+                    if y<0.0 || y>=p.room() { continue }
+                    if what=="at-task" && count==n.to_u64() {
+                        at.x=p.left()+p.page.left+mark.x+mark.w/2.0
+                        at.y=p.down()+y
+                        return true
+                    }
+                    count+=1
+                }
+                top+=block.laid.height
+            }
+            return what=="task-count" && count==n.to_u64()
+        }
         "inside-image" => {
             let p: view Pane=d.panes[k]
             let top = -p.page.into

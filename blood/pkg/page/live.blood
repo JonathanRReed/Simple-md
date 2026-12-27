@@ -367,9 +367,9 @@ pub fn Page.task_at(p: Page, tree: markdown.Tree, c: text.Content, x: f32, y: f3
         let b: view Block = p.blocks[k]
         if y >= top && y < top + b.laid.height {
             for m in b.laid.marks {
-                if m.w != m.h || m.line != 1.0 || m.radii[0] != 3.0 { continue }
+                if !m.task { continue }
                 if x < p.left + m.x || x > p.left + m.x + m.w || y < top + m.y || y > top + m.y + m.h { continue }
-                let line = c.line_span(c.point_at(b.place).line)
+                let line = c.line_span(c.point_at(b.from).line)
                 let at: Option<u64> = .None
                 tree.tokens(line.from, line.to) { token => if token.kind == markdown.TASK_BOX { at = .Some(token.from + 1) } }
                 return at
