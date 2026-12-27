@@ -1,5 +1,6 @@
 """Run with tools/proofs APP saving.py. All writes are in a disposable editing folder."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -194,6 +195,24 @@ quit?
     assert (root/"Note.md").read_bytes()==b"note"
 
 
+def move_position(root):
+    path = root/"note.md"
+    raw = "".join(f"Passage {i}\n\n" for i in range(300)).encode()
+    path.write_bytes(raw)
+    log = drive(root,"""open @/note.md
+scroll -830
+state
+panel @/renamed.md
+menu 75
+state
+cmd q
+quit?
+""")
+    places = re.findall(r"place (\d+) ([-.0-9]+) size",log)
+    assert len(places)==2 and int(places[0][0])>0 and places[0]==places[1],places
+    assert (root/"renamed.md").read_bytes()==raw and not path.exists()
+
+
 def pinned_move(root):
     before = root/"note.md"
     (root/"sub").mkdir()
@@ -243,7 +262,7 @@ quit?
     assert path.read_bytes()==(root/"safe.md").read_bytes()==b"base"
 
 
-for case in (failed_save_as,permission,missing,locked,conflict,revert,rename,readonly,malformed,pinned_move):
+for case in (failed_save_as,permission,missing,locked,conflict,revert,rename,readonly,malformed,pinned_move,move_position):
     with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         print(case.__name__,flush=True)
         case(Path(tmp))
