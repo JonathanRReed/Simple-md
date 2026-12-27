@@ -13,6 +13,7 @@ pub struct Vim {
     pub keys: str = ""
     pub seeking: str = ""
     priv query: str = ""
+    priv whole: bool = false
     priv find_char: str = ""
     priv backwards: bool = false
     priv anchor: u64 = 0
@@ -122,22 +123,23 @@ priv fn word_object(c: text.Content,at: u64,outer: bool,step: |u64,bool| -> u64)
     text.Span { from:x,to:y }
 }
 
-priv fn search_motion(c: text.Content,at: u64,query: str,backwards: bool) -> u64 {
-    if query=="" { return at }
+priv fn Vim.match_at(v: Vim,c: text.Content,at: u64,backwards: bool,include: bool) -> Option<u64> {
+    if v.query=="" { return .None }
     let raw=vim_text(c,0,c.len())
-    if !backwards {
-        let start=std.num.min(at+1,raw.len())
-        return raw.find_from(query,start) ?? (raw.find(query) ?? at)
-    }
-    let previous=at
+    let first: Option<u64> = .None
+    let last: Option<u64> = .None
     let start=0u64
     while start<raw.len() {
-        let match_at=raw.find_from(query,start) ?? { break }
-        if match_at>=at && previous<at { break }
-        previous=match_at
-        start=match_at+query.len()
+        let pos=raw.find_from(v.query,start) ?? { break }
+        start=pos+v.query.len()
+        if v.whole && ((pos>0 && word_kind(c,pos-1,false)==1) || word_kind(c,start,false)==1) { continue }
+        if include && pos<=at && at<start { return .Some(pos) }
+        if !backwards && pos>at { return .Some(pos) }
+        if backwards && pos>=at && last is .Some(prev) && prev<at { return last }
+        if first is .None { first=.Some(pos) }
+        last=.Some(pos)
     }
-    previous
+    if backwards { last } else { first }
 }
 
 priv fn first_nonblank(c: text.Content,line: text.Span) -> u64 {
@@ -376,9 +378,9 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
     if v.seeking!="" {
         if key=="Enter" {
             v.backwards=v.seeking.starts_with("?")
-            if v.seeking.len()>1 { v.query=v.seeking[1..v.seeking.len()].clone() }
+            if v.seeking.len()>1 { v.whole=false; v.query=v.seeking[1..v.seeking.len()].clone() }
             v.seeking=""
-            return go_to(search_motion(c,at,v.query,v.backwards))
+            return go_to(v.match_at(c,at,v.backwards,false) ?? at)
         }
         if key=="Backspace" {
             v.seeking=v.seeking[0..v.seeking.floor_char_boundary(v.seeking.len()-1)].clone()
@@ -396,7 +398,23 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
     if cmd=="" { return VimStep {} }
     if cmd=="/" || cmd=="?" { v.seeking=cmd.clone(); return VimStep {} }
     if cmd=="u" || cmd=="Redo" { v.mode=.Normal; return VimStep { history:if cmd=="u" { -1 } else { 1 } } }
-    if cmd=="n" || cmd=="N" { return go_to(search_motion(c,at,v.query,v.backwards!=(cmd=="N"))) }
+    if cmd=="*" || cmd=="#" {
+        let start=at
+        while start<line.to && word_kind(c,start,false)==0 { start=step(start,true) }
+        if start>=line.to { return VimStep {} }
+        let word=word_object(c,start,false,step)
+        v.query=vim_text(c,word.from,word.to)
+        v.whole=word_kind(c,start,false)==1
+        v.backwards=cmd=="#"
+        return go_to(v.match_at(c,word.from,v.backwards,false) ?? at)
+    }
+    if cmd=="n" || cmd=="N" { return go_to(v.match_at(c,at,v.backwards!=(cmd=="N"),false) ?? at) }
+    if cmd=="gn" || cmd=="gN" {
+        let pos=v.match_at(c,at,v.backwards!=(cmd=="gN"),!visual) ?? { return VimStep {} }
+        if !visual { v.anchor=pos }
+        v.mode=.Visual
+        return v.visual(c,step(pos+v.query.len(),false),step)
+    }
     if cmd=="v" || cmd=="V" {
         let mode=if cmd=="v" { Mode.Visual } else { Mode.Lines }
         if v.mode==mode { v.mode=.Normal; return go_to(at) }
