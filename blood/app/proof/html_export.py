@@ -39,6 +39,7 @@ with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
     root = Path(tmp).resolve()
     folder = root/'note'
     folder.mkdir()
+    (folder/'.git').mkdir()  # its own project, so ../moon.png is outside
     for parent in [root,folder]:
         shutil.copyfile('spikes/page/moon.png',parent/'moon.png')
     (folder/'linked.png').symlink_to(root/'moon.png')
