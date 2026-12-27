@@ -1013,6 +1013,17 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return false
         }
+        "context-target" => {
+            if !d.office.headless { return false }
+            let p: view Pane=d.panes[k]
+            let target=menu_target(p.page.room.folder,b)
+            if a=="blocked" { return target is .Blocked }
+            if a=="follow" { return target is .Follow }
+            d.office.asked=(p.id,b.clone(),"",0.0,0.0)
+            if a=="show" && target is .Reveal(_) { d.command(papers,SHOW_LINK_FILE,host,jobs); return true }
+            if a=="tab" && target is .Follow { d.command(papers,OPEN_LINK_TAB,host,jobs); return true }
+            return false
+        }
         "open-failure" => {
             let p: view Pane=d.panes[k]
             if !p.words.0.contains(name_of(p.path)) || p.words.1=="" { return false }

@@ -865,10 +865,17 @@ fn Pane.ask_menu(mut p: Pane, mut o: Office, x: f32, y: f32) needs { ui.WindowHo
     Mac.item(COPY_SOURCE, "Copy as Markdown", "", 0)
     Mac.item(COPY_RICH,"Copy as rich text","",0)
     Mac.item(COPY_HTML,"Copy as HTML","",0)
-    if link != "" && (external_link(link) || !link.contains(":")) {
-        Mac.item(FOLLOW_LINK,"Open Link","",0)
-        Mac.item(COPY_LINK, "Copy Link", "", 0)
-        if p.stdin_name=="" && local_note(link) is .Some(_) { Mac.item(OPEN_LINK_TAB,"Open in New Tab","",0) }
+    match menu_target(p.page.room.folder,link) {
+        .Blocked => link=""
+        .Follow => {
+            Mac.item(FOLLOW_LINK,"Open Link","",0)
+            Mac.item(COPY_LINK,"Copy Link","",0)
+            if p.stdin_name=="" && local_note(link) is .Some(_) { Mac.item(OPEN_LINK_TAB,"Open in New Tab","",0) }
+        }
+        .Reveal(_) => {
+            Mac.item(SHOW_LINK_FILE,"Reveal in Finder","",0)
+            Mac.item(COPY_LINK,"Copy Link","",0)
+        }
     }
     let path=""
     // A linked image has both actions. Only expose a path already
@@ -1042,6 +1049,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             if id!=d.panes[k].id && id!=d.panes[k].split.id { return }
             let j=d.pane_of(id,0) ?? { return }
             if d.panes[j].stdin_name!="" { return }
+            if !(menu_target(folder_of(d.panes[j].path),d.office.asked.1) is .Follow) { return }
             let (file,anchor)=local_note(d.office.asked.1) ?? { return }
             let path=joined(folder_of(d.panes[j].path),file)
             for existing in 0..d.panes.len() {
@@ -1253,7 +1261,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         p.dirty=true
         return
     }
-    if tag==LOOK_UP || (tag>=FOLLOW_LINK && tag<=VIEW_IMAGE) {
+    if tag==LOOK_UP || tag==SHOW_LINK_FILE || (tag>=FOLLOW_LINK && tag<=VIEW_IMAGE) {
         return p.context_action(mut o,papers,tag,jobs)
     }
     if tag==TASK && p.editor.client==0 {
