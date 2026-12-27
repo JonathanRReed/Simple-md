@@ -255,7 +255,6 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
                 if token.kind==markdown.ROW || token.kind==markdown.TABLE_LINE { state.table=true }
             }
         }
-        state.writable = !d.panes[k].split.focused && d.panes[k].can_edit_reading(d.office)
         picker.commands(d.office.logs != "",state)
     } else if kind == SORT_TABLE {
         let table = d.panes[k].page.table_choice() ?? { return }

@@ -706,6 +706,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     out.forward = !d.panes[k].ahead.is_empty()
     if d.panes[k].ready {
         out.page = true
+        out.writable = !d.panes[k].split.focused && d.panes[k].can_edit_reading(d.office)
         out.folders = d.office.settings.prefs.folders && d.panes[k].editor.authorized && d.panes[k].path != ""
         out.links = d.panes[k].stdin_name == "" && !d.panes[k].part && !d.panes[k].split.focused && !d.panes[k].damaged
         out.waiting = d.panes[k].editor.waiting

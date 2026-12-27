@@ -21,6 +21,8 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/proof/daily_menu.py','FMT-121 FMT-123',
+           'AppKit menu labels and command state in Read, review lock and all three editor layouts. The updater is outside this build.')
 map_checks('works','app/proof/daily_palette.py','A11Y-01 A11Y-15',
            'Palette and Open Quickly render on the first frame and retain typing after Tab and Shift-Tab. `blood/app/proof/daily_shortcuts.py` checks the palette shortcut.')
 works('app/proof/native_controls.py','TAB-89')
