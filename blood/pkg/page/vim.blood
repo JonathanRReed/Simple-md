@@ -3,7 +3,7 @@
 namespace page
 
 @derive(Copy,Eq)
-pub enum Mode { Normal, Insert, Visual, Lines }
+pub enum Mode { Normal, Insert, Replace, Visual, Lines }
 
 priv struct Register { value: str, line: bool }
 
@@ -39,6 +39,7 @@ pub fn Vim.status(v: Vim) -> str {
     match v.mode {
         .Normal => if v.keys=="" { "NORMAL" } else { "NORMAL  ${v.keys}" }
         .Insert => "INSERT"
+        .Replace => "REPLACE"
         .Visual => "VISUAL"
         .Lines => "VISUAL LINE"
     }
@@ -57,11 +58,11 @@ pub fn Vim.changed(mut v: Vim,d: text.Delta) {
 
 priv fn go_to(at: u64) -> VimStep { VimStep { selection:.Some(text.Selection.caret(at)) } }
 
-priv fn vim_edit(a: u64,b: u64,value: str,at: u64) -> VimStep {
+fn vim_edit(a: u64,b: u64,value: str,at: u64) -> VimStep {
     VimStep { edit:.Some(text.Change { from:a,to:b,text:value.clone() }),selection:.Some(text.Selection.caret(at)) }
 }
 
-priv fn vim_text(c: text.Content,a: u64,b: u64) -> str { std.text.from_utf8_lossy(c.bytes(a,b)) }
+fn vim_text(c: text.Content,a: u64,b: u64) -> str { std.text.from_utf8_lossy(c.bytes(a,b)) }
 
 priv fn word_kind(c: text.Content,i: u64,big: bool) -> u8 {
     if i>=c.len() { return 0 }
@@ -348,6 +349,7 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
     let line=c.line_span(c.point_at(at).line)
     if key=="Escape" {
         let pos=at
+        if v.mode==.Replace && at>line.from { pos=step(at,false) }
         if v.mode==.Insert {
             if at>v.insertion && v.insert_key!="" {
                 v.inserted=vim_text(c,v.insertion,at)
@@ -360,6 +362,15 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
         v.register=""
         v.seeking=""
         return go_to(pos)
+    }
+    if v.mode==.Replace {
+        if key=="Backspace" { return go_to(if at>line.from { step(at,false) } else { at }) }
+        if key=="Enter" { return vim_edit(at,at,c.file().ending().text(),at+c.file().ending().text().len()) }
+        let value=if key=="Tab" { "\t" } else { key.clone() }
+        if value=="" || value.floor_char_boundary(value.len()-1)!=0 { return VimStep {} }
+        let end=if at<line.to { step(at,true) } else { at }
+        if vim_text(c,at,end)==value { return go_to(end) }
+        return vim_edit(at,end,value,at+value.len())
     }
     if v.mode==.Insert { return VimStep {} }
     if v.seeking!="" {
@@ -415,6 +426,31 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
     let count=std.num.min(10000u64,std.num.parse_u64(cmd[0..i]) ?? 0)
     let n=std.num.max(1u64,count)
     let k=cmd[i..cmd.len()]
+    if k=="Increment" || k=="Decrement" {
+        let change=number_edit(c,at,k=="Increment",n)
+        if change.edit is .Some(_) { v.last=cmd.clone() }
+        return change
+    }
+    if k=="R" && !visual { v.mode=.Replace; return VimStep {} }
+    if k=="J" || k=="gJ" {
+        let row=c.point_at(if visual { std.num.min(v.anchor,at) } else { at }).line
+        let end=if visual { c.point_at(std.num.max(v.anchor,at)).line }
+            else { std.num.min(last_line(c),row+std.num.max(2u64,n)-1) }
+        v.mode=.Normal
+        if end<=row { return go_to(at) }
+        let from=c.line_span(row).to
+        let joined=""
+        let pos=from
+        for r in row+1..=end {
+            let next=c.line_span(r)
+            let first=if k=="J" { first_nonblank(c,next) } else { next.from }
+            pos=from+joined.len()
+            if k=="J" && first<next.to { joined.push(" ") }
+            joined.push(vim_text(c,first,next.to))
+        }
+        v.last=cmd.clone()
+        return vim_edit(from,c.line_span(end).to,joined,pos)
+    }
     if k=="r" { v.keys=cmd.clone(); return VimStep {} }
     if k.starts_with("r") {
         let end=at

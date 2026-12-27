@@ -1521,7 +1521,8 @@ priv fn Pane.vim_event(mut p: Pane,mut s: session.Session,ev: ui.engine.HostEven
         value.push_char(std.text.Char(ev.b.to_u32()))
         value
     } else if ev.mods&8!=0 {
-        if ev.a==114 { "Redo" } else { return true }
+        if ev.a==114 { "Redo" } else if ev.a==97 { "Increment" }
+        else if ev.a==120 { "Decrement" } else { return true }
     } else {
         match ev.a {
             27 => "Escape"
