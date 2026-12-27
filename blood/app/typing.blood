@@ -235,7 +235,7 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         return
     }
     if tag == FORMAT_TABLE || (tag>=ROW_ABOVE && tag<=ALIGN_NONE) {
-        if page.grid_at(s.tree(),s.text(),a) is .Some(g) {
+        if page.grid_at(s.tree(),s.text(),a,tag==FORMAT_TABLE) is .Some(g) {
             let _ = p.execute_plan(mut s,grid_plan(s.text(),move g,tag),now)
         } else { p.tell("Place the caret in a table.") }
         return
@@ -785,14 +785,7 @@ priv fn grid_plan(c: text.Content, move g: page.Grid, tag: i32) -> session.Plan 
         if spec==mark { return session.Plan {} }
         return session.Plan { changes:[text.Change { from:start,to:start+mark.len(),text:spec }] }
     }
-    if action==FORMAT_TABLE {
-        for row in g.rows {
-            // The reader splits an unescaped pipe even between backticks.
-            // Never pad inside a pair of runs spanning that boundary.
-            if row.crosses_code() { return session.Plan {} }
-        }
-    }
-    if i==1 { i=0 }
+    if i==1 && action!=FORMAT_TABLE { i=0 }
     // Preserve overflow cells. Widen the header and divider when necessary.
     if g.rows.len()>1_000_000/g.width { return session.Plan {} }
     for k in 0..g.rows.len() {
@@ -850,7 +843,10 @@ priv fn grid_plan(c: text.Content, move g: page.Grid, tag: i32) -> session.Plan 
         row.start=from+out.len()
         if row.cells.len()==1 || row.cells[0].trim()=="" { row.left=true }
         if row.cells.len()==1 || row.cells[row.cells.len()-1].trim()=="" { row.right=true }
-        if k==i { caret=row.stop(j) }
+        if k==i {
+            caret=row.stop(j)
+            if action==FORMAT_TABLE { caret+=std.num.min(g.offset,row.cells[j].trim().len()) }
+        }
         if row.left { out.push("|") }
         for m in 0..row.cells.len() {
             if m>0 { out.push("|") }

@@ -14,10 +14,13 @@ priv fn skip_cell_space(d: [u8], from: u64, to: u64) -> u64 {
 
 @inline(always)
 priv fn separator(d: [u8],from: u64,i: u64) -> bool {
-    d[i]=='|' && (i==from || d[i-1]!=92)
+    if d[i]!='|' { return false }
+    let start=i
+    while start>from && d[start-1]==92 { start-=1 }
+    (i-start)%2==0
 }
 
-/// The next `|` that ends a cell, or `to`. One after a backslash doesn't, whatever is before that.
+/// The next `|` that ends a cell, or `to`. Only an odd backslash run escapes the pipe.
 @inline
 pub fn cell_stop(d: [u8], from: u64, to: u64) -> u64 {
     let i = from
