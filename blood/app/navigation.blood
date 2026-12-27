@@ -33,8 +33,15 @@ fn Pane.heading_path(mut p: Pane,paper: Paper) {
         p.rail.heading=std.u64.MAX
         return
     }
+    let reading=p.page.reading().0
+    // The heading at the top names its own section. The path would cover it.
+    if p.page.index.holding(reading).entry.kind.to_u32()==markdown.HEADING {
+        p.rail.path=""
+        p.rail.heading=std.u64.MAX
+        return
+    }
     let headings=p.summary.headings.view_of()
-    let here=p.page.source_of(p.page.reading().0)
+    let here=p.page.source_of(reading)
     let lo=0u64
     let hi=headings.len()
     while lo<hi {
