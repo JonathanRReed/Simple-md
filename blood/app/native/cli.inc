@@ -11,6 +11,11 @@ uint64_t sm_cwd(uint8_t *out, size_t cap) {
     return getcwd((char *)out, cap) ? strlen((char *)out) : 0;
 }
 
+uint32_t sm_existing_export(const uint8_t *path, size_t n) {
+    struct stat info;
+    return !lstat(text_of(path,n).fileSystemRepresentation,&info);
+}
+
 // Render into a private sibling directory. A PNG encoder needs a path.
 uint64_t sm_stage_export(const uint8_t *dir, size_t n, uint8_t *out, size_t cap) {
     if (n + 32 >= cap) return 0;

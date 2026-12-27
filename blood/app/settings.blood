@@ -28,6 +28,14 @@ pub struct Settings {
 
 priv const MOST_RECENT: u64 = 100
 
+// Export uses the same schema without starting a watch or creating a profile.
+fn export_size() -> u32 needs { std.sys.Env, std.sys.Fs, Mac } {
+    let dir = std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "/tmp"}/.config/simplemd-blood"
+    let file = config_path("$dir/config")
+    if file == "" { return 0 }
+    parse_config(file_text(file)).prefs.paper
+}
+
 /// Reads the settings. Without files, or with strange ones, everything has its usual value.
 pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
     let dir = std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "/tmp"}/.config/simplemd-blood"

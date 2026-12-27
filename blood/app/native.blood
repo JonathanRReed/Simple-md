@@ -28,8 +28,11 @@ pub extern service Mac {
     fn always_scroll() -> u32 = "sm_always_scroll"
     fn reduce_motion() -> u32 = "sm_reduce_motion"
     fn increase_contrast() -> u32 = "sm_increase_contrast"
-    fn letter() -> u32 = "sm_letter"
-    fn begin_pdf(w: f32, h: f32) -> u32 = "sm_begin_pdf"
+    fn country(mut out: [u8]) -> u64 = "sm_region"
+    fn existing_export(path: [u8]) -> u32 = "sm_existing_export"
+    fn language(raw: [u8], mut out: [u8]) -> u64 = "sm_language"
+    fn image_budget(reset: u32) -> u32 = "sm_image_budget"
+    fn begin_pdf(w: f32, h: f32, title: [u8]) -> u32 = "sm_begin_pdf"
     fn sheet() = "sm_sheet"
     fn band(y: f32, top: f32, scale: f32) = "sm_band"
     fn heading(name: [u8], anchor: [u8], y: f32) = "sm_heading"
@@ -125,6 +128,11 @@ pub shareable extern service Bell {
 }
 
 layer MacImages: HtmlImages needs { Mac } {
+    fn language(raw: str) -> str {
+        let out: [u8;128] = [0;128]
+        let n = Mac.language(raw,mut out)
+        if n == 0 { "en" } else { std.text.from_utf8_lossy(out[0..n]) }
+    }
     fn png(path: str, width: f32, height: f32) -> str {
         let n = Mac.encode_picture(path,width,height)
         if n == 0 { return "" }
@@ -135,7 +143,10 @@ layer MacImages: HtmlImages needs { Mac } {
 }
 
 fn make_html(tree: markdown.Tree, now: text.Content, folder: str, imports: Vec<page.Include>) -> Vec<u8> needs { Mac, page.Shaper } {
-    provide { MacImages } { return html_document(tree,now,folder,imports) }
+    let _ = Mac.image_budget(1)
+    let result = provide { MacImages } { html_document(tree,now,folder,imports) }
+    if Mac.image_budget(0) == 0 { return [] }
+    result
 }
 
 fn article_html(tree: markdown.Tree, now: text.Content, folder: str, imports: Vec<page.Include>, copy: bool) -> str needs { Mac, page.Shaper } {

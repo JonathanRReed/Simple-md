@@ -70,6 +70,12 @@ partly('app/proof/writer.py','SAVE-119')
 works('pkg/page/NUMBERS.md','PERF-04 PERF-07')
 partly('pkg/page/NUMBERS.md','PERF-01 PERF-02 PERF-03 PERF-08')
 
+works('app/config_tests.blood','OUT-14 CFG-86')
+works('app/proof/export_details.py','OUT-02 OUT-05 OUT-24 OUT-27 OUT-28')
+partly('app/proof/export_details.py','OUT-35')
+for key in 'OUT-35'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Counts aliases once. Repeated occurrences still encode separately.'
+works('app/proof/cli_export.py','OUT-25')
 counts = Counter()
 missing = Counter()
 unmapped = []

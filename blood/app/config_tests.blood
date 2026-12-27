@@ -116,3 +116,15 @@ test "profile defaults and explicit editor, paper and palette choices round trip
         assert c.problems==2 && c.first.starts_with("Line 2:") && c.first.contains(why)
     }
 }
+
+test "automatic paper follows country and explicit paper wins" {
+    let defaults = parse_config("paper-size=auto").prefs
+    for country in "BZ CA CL CO CR GT MX NI PA PH PR SV US VE".split_whitespace() {
+        assert uses_letter(defaults.paper,country)
+        assert !uses_letter(parse_config("paper-size=a4").prefs.paper,country)
+    }
+    for country in ["", "U", "USA", "GB", "DE", "JP"] {
+        assert !uses_letter(defaults.paper,country)
+        assert uses_letter(parse_config("paper-size=letter").prefs.paper,country)
+    }
+}
