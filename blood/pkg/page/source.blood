@@ -35,6 +35,7 @@ pub struct Source {
     pub pitch: f32 = 23.0
     pub gutter: f32 = 0.0
     pub height: f32 = 0.0
+    pub plain_message: bool = false
     pub numbers: bool = false
     pub wrap: bool = true
     pub horizontal: f32 = 0.0
@@ -158,7 +159,9 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
         }
         let raw = c.bytes(span.from, span.to)
         let lines: Vec<Line> = []
-        let runs = source_runs(tree, c, t, span, font.id, mut s.rules)
+        let runs: Vec<Run> = if s.plain_message {
+            [Run { to: raw.len().to_u32(), font: font.id, rgba: solid(t.ink,255) }]
+        } else { source_runs(tree, c, t, span, font.id, mut s.rules) }
         let id = 0u32
         let generation = 0u64
         let plain = t.custom_code=="" && for b in raw { if b < 32 || b > 126 { break false } } else { true }

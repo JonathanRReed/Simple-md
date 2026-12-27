@@ -447,6 +447,11 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return d.panes.len() == 2
         }
+        "plain-source" => {
+            let p: view Pane=d.panes[k]
+            let s: view page.Source=p.editor.source
+            return p.editor.client!=0 && !p.editor.live && s.wrap && !s.numbers && s.rows.len()>1 && s.rows[1].line>0
+        }
         "source-layout" => {
             let p: view Pane=d.panes[k]
             let source: view page.Source=p.editor.source

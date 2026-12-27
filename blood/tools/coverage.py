@@ -21,6 +21,8 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/proof/daily_git.py','SRC-52',
+           'All five names stay wrapped without numbers. `blood/pkg/page/source_tests.blood` checks the ink on Markdown syntax.')
 works('app/proof/daily_frames.py','SRC-20 SRC-22 LIVE-09 LIVE-34 LIVE-35 LIVE-38')
 map_checks('works','app/proof/daily_search_limits.py','FIND-05',
            '`blood/app/search_tests.blood` checks the budget in UTF-16 units plus 16 per rendered block, text run and object.')

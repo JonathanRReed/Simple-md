@@ -9,6 +9,15 @@ fn Pane.preview_width(p: Pane) -> f32 {
 }
 
 fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper, ui.MacTextHost } {
+    // Git opens these extensionless messages as plain, wrapped text.
+    let path: view str=p.path
+    p.editor.source.plain_message=path.ends_with("/COMMIT_EDITMSG") || path.ends_with("/MERGE_MSG") ||
+        path.ends_with("/SQUASH_MSG") || path.ends_with("/TAG_EDITMSG") || path.ends_with("/NOTES_EDITMSG")
+    if p.editor.source.plain_message {
+        p.editor.live=false
+        p.editor.source.wrap=true
+        p.editor.source.numbers=false
+    }
     if p.page.theme.writing!=p.editor.live {
         let theme=if p.editor.live { p.theme.for_writing() } else { p.theme.clone() }
         p.page.change(s.tree(),s.text(),move theme,p.preview_width(),p.room())
