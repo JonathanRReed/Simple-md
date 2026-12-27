@@ -106,11 +106,16 @@ fn paste_as_markdown(html: str,plain: str) -> str {
             }
             .Rule => { out.push("---"); continue }
             .Table { columns,cells,.. } => {
-                if columns<2 { return "" }
                 let n=columns.to_u64()
+                if shown.pieces.len()==1 && plain.contains("\t") && (columns<2 ||
+                    (cells.len()==n && !cells.is_empty() && cells[0].span==columns)) {
+                    let tsv=session.paste_table("",plain)
+                    if tsv!="" { return tsv }
+                }
+                if columns==0 { return "" }
                 for i in 0..cells.len() {
                     if i%n==0 { if i>0 { out.push("\n") }; out.push("|") }
-                    let cell=shown.plain(cells[i].from,cells[i].to).trim().replace("|","\\|").replace("\n","<br>")
+                    let cell=shown.plain(cells[i].from,cells[i].to).trim().replace("\\","\\\\").replace("|","\\|").replace("\n","<br>")
                     out.push(" $cell |")
                     if i+1==n { out.push("\n|"); for _ in 0..n { out.push(" --- |") } }
                 }

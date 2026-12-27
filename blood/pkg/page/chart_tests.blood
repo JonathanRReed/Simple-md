@@ -33,3 +33,26 @@ test "diagram.failed math and Mermaid retain copyable source" {
         assert(found==2)
     }
 }
+
+test "math with extra info keeps the ordinary copy code control" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let raw="```math extra\nx\n```"
+        let d=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer d.close()
+        let t=markdown.parse(raw,markdown.Options.github())
+        defer t.close()
+        let p=new_page(t,d.text())
+        defer p.forget_all()
+        while !p.settle(t,d.text()) {}
+        let found=false
+        for b in p.blocks {
+            for h in b.laid.hits {
+                if h.what is .Copy { at } { found=p.code_at(t,d.text(),at).trim()=="x" }
+                assert !(h.what is .CopyMath { .. })
+            }
+        }
+        assert found
+    }
+}

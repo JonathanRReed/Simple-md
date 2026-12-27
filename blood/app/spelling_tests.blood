@@ -1,0 +1,69 @@
+namespace app
+
+priv fn checked_words(raw: str,path: str,start: u64,end: u64) -> str {
+    let t=markdown.parse(raw,markdown.Options.for_path(path))
+    defer t.close()
+    let words=""
+    for span in session.prose(t,start,end) {
+        assert span.from>=start && span.to<=end && span.from<span.to
+        words.push(raw[span.from..span.to])
+    }
+    words
+}
+
+test "spelling skips metadata and MDX syntax while keeping children and labels" {
+    assert Preferences {}.spelling
+    let raw="--- \r\ntitle: notprose\r\n--- \r\n\r\nimport Card from \"./card\"\n\n<Card titel=\"x\">\n\nSome prse inside.\n\n</Card>\n\nValue {computd} here.\n"
+    let words=checked_words(raw,"a.mdx",0,raw.len())
+    assert words.contains("Some prse inside.") && words.contains("Value") && words.contains("here.")
+    for part in ["notprose","Card","import","computd","titel","---"] { assert !words.contains(part) }
+    let note="---\ntitle: Skip\n---\n\nUse `npm instal` here. A [labl](https://exampel.test/pth \"Titel\") link. Text <span clas=\"x\">innr</span> end.\n\n```js\nconst mispeled = 1\n```\n\nAfter."
+    let prose=checked_words(note,"note.md",0,note.len())
+    for word in ["Use","here.","labl","Titel","innr","After."] { assert prose.contains(word) }
+    for skip in ["Skip","instal","exampel","clas","span","mispeled"] { assert !prose.contains(skip) }
+}
+
+test "spelling only emits visible bytes even across a fence" {
+    let raw="Prose with `code` and https://x.test here.\n\n```\nfenced\n```\n\n".repeat(2000)
+    let start=raw.len()/2
+    let words=checked_words(raw,"note.md",start,start+4000)
+    assert words.contains("Prose") && words.len()>500 && words.len()<2000
+    assert !words.contains("fenced") && !words.contains("https") && !words.contains("code")
+    let mid=raw.find("fenced")?+2
+    assert checked_words(raw,"note.md",mid,mid+1)==""
+}
+
+test "spelling refuses stale and multiline replies and undo preserves the original file" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td=std.r#test.TempDir.with_prefix("spell-proof")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root=std.r#test.TempDir.path(td)
+        let path="$root/note.md"
+        let raw="\u{feff}# Title\r\nwrod 😀\rtrailing  \nlast\r\n"
+        std.sys.write_text(path,raw)?
+        let workers=session.Workers.new()
+        defer workers.close()?
+        let s=session.open("$root/log",.Some(store.open(path)?),true,workers)?
+        defer s.close()
+        let range=text.Span { from:9,to:13 }
+        s.place.selection=text.Selection.caret(13)
+        for reply in ["","wo\nrd","wo\rrd"] {
+            assert correction_plan(s.text(),s.place.selection,range,reply.clone()).changes.is_empty()
+        }
+        assert correction_plan(s.text(),text.Selection.caret(12),range,"word").changes.is_empty()
+        let plan=correction_plan(s.text(),s.place.selection,range,"word")
+        let _=s.apply(.Edit { changes:plan.changes.clone(),kind:.Other,after:plan.after },1)?
+        let after: Vec<u8>=[]
+        s.text().read_file { bytes => for b in bytes { after.push(b) } }
+        assert after==std.bytes.of_str(raw.replace("wrod","word"))
+        let _=s.insert("!",.Typing,2)?
+        let _=s.apply(.Undo,3)?
+        assert s.text().bytes(9,13)==b"word" && s.place.selection==text.Selection.caret(13)
+        let _=s.apply(.Undo,4)?
+        let before: Vec<u8>=[]
+        s.text().read_file { bytes => for b in bytes { before.push(b) } }
+        assert before==std.bytes.of_str(raw) && s.saved() && s.place.selection==text.Selection.caret(13)
+        workers.finish()
+        workers.drain()?
+    }
+}

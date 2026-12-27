@@ -9,3 +9,54 @@ test "clipboard HTML uses visible text, safe links, lists and tables" {
     assert paste_as_markdown("<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>","")==table
     assert paste_as_markdown("","A\tB\n1\t2")==table
 }
+
+test "explicit paste prefers the HTML table and uses the first row as headers" {
+    let html="<div><table><tr><td>色</td><td>Size</td></tr><tr><td>x|y</td><td></td></tr></table></div>"
+    assert paste_as_markdown(html,"Other\tHeaders\n1\t2")=="| 色 | Size |\n| --- | --- |\n| x\\|y |  |"
+    let text="名前\tIcon\tNotes\r\n\t🐈\ta|b\r\n"
+    let table="| 名前 | Icon | Notes |\n| --- | --- | --- |\n|  | 🐈 | a\\|b |"
+    assert paste_as_markdown("",text)==table
+    assert paste_as_markdown("","a\tb\nc\td\te")==""
+    assert paste_as_markdown("","This sentence has\tan incidental tab.")==""
+    assert paste_as_markdown("<p><i>Prose</i></p>","Prose")=="*Prose*"
+}
+
+test "HTML paste keeps prose around multiple tables and pads missing cells" {
+    let t="<table><tr><td>A</td><td>B</td></tr></table>"
+    let row="| A | B |\n| --- | --- |"
+    assert paste_as_markdown("<h2>Notes</h2>$t<p>Between</p>$t<p>End</p>","x\ty\n1\t2")=="## Notes\n\n$row\n\nBetween\n\n$row\n\nEnd"
+    for tag in ["<td>","<td rowspan='2'>","<td colspan='2'>"] {
+        let html="<table><tr><th>A</th><th>B</th></tr><tr>${tag}Data</td></tr></table>"
+        assert paste_as_markdown(html,"A B\nData")=="$row\n| Data |  |"
+    }
+}
+
+test "HTML paste drops executable and hidden content" {
+    let raw="<html><head><title>Doc1</title><style>p {margin:0}</style></head><body><!-- Word --><p>Hello <b>world</b></p><script>alert(1)</script><template>Hidden</template></body></html>"
+    assert paste_as_markdown(raw,"")=="Hello **world**"
+    for tag in ["title","style","script","template"] {
+        assert paste_as_markdown("<$tag>Junk</$tag><p>Body</p>","")=="Body"
+    }
+}
+
+test "HTML paste keeps tight nested lists and tab indented code" {
+    assert paste_as_markdown("<ul><li>a<ul><li>b</li></ul></li></ul>","")=="- a\n  - b"
+    let code="\tfirst()\n\tsecond()"
+    assert paste_as_markdown("",code)==""
+    assert paste_as_markdown("<pre><code>$code</code></pre>",code)=="```\n$code\n```"
+    assert paste_as_markdown("<p>Visible</p>","first\tsecond\nthird\tfourth")=="Visible"
+}
+
+test "pasting a single merged heading falls back to the rectangular TSV" {
+    assert paste_as_markdown("<table><tr><td colspan='3'>Merged</td></tr></table>","a\tb\n1\t2")=="| a | b |\n| --- | --- |\n| 1 | 2 |"
+}
+
+test "paste keeps literal slashes in HTML cells" {
+    let html="<table><tr><th>A</th><th>B</th></tr><tr><td>a\\|b</td><td>z</td></tr></table>"
+    assert paste_as_markdown(html,"")=="| A | B |\n| --- | --- |\n| a\\\\\\|b | z |"
+}
+
+test "HTML paste keeps multiple nested list items in order" {
+    let html="<ul><li>Outer<ul><li>Inner <strong>bold</strong><ol><li>Deep</li></ol></li></ul></li><li>Next</li></ul>"
+    assert paste_as_markdown(html,"")=="- Outer\n  - Inner **bold**\n    1. Deep\n- Next"
+}

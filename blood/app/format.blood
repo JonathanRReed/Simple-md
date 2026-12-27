@@ -1,0 +1,161 @@
+namespace app
+
+fn line_value(c: text.Content, line: u64) -> str {
+    let span=c.line_span(line)
+    source_string(c,span.from,span.to)
+}
+
+// A selection stays in the document. Use any existing line breaks on
+// either side of the insertion before adding blank lines.
+fn insert_block(c: text.Content, at: u64, table: bool) -> session.Plan {
+    let line=c.point_at(at).line
+    let span=c.line_span(line)
+    let nl=c.file().ending().text()
+    let left=if at>span.from { "$nl$nl" } else if line>0 && line_value(c,line-1).trim()!="" { nl.clone() } else { "" }
+    let right=if at<span.to { "$nl$nl" } else if (line+1<c.line_count() && line_value(c,line+1).trim()!="") ||
+        (at==c.len() && at>0 && at==span.from) { nl.clone() } else { "" }
+    let body=if table { "| Header | Header |$nl| --- | --- |$nl|  |  |$nl|  |  |" } else { "---" }
+    let pos=at+left.len()+if table { 2u64 } else { 3u64 }
+    single_edit(at,at,"$left$body$right",pos,if table { pos+6 } else { pos })
+}
+
+priv fn fence_prefix(row: str) -> str {
+    let i=0u64
+    while i<row.len() && (row.byte(i)==32 || row.byte(i)==9 || row.byte(i)==62) { i+=1 }
+    row[0..i].clone()
+}
+
+fn fence_edit(tree: markdown.Tree,c: text.Content,sel: text.Selection) -> session.Plan {
+    let a=std.num.min(sel.anchor,sel.head)
+    let b=std.num.max(sel.anchor,sel.head)
+    let first=c.point_at(a).line
+    let point=c.point_at(b)
+    let last=if point.column==0 && point.line>first { point.line-1 } else { point.line }
+    let prefix=fence_prefix(line_value(c,first))
+    for i in first..=last {
+        let span=c.line_span(i)
+        if protected_line(tree,span) {
+            for node in tree.nodes_around(span.to) {
+                if node.kind==markdown.CODE && node.value!=0 && node.from<=a && node.to>=b {
+                    let plan=session.plan(c,sel,.Code)
+                    if !plan.changes.is_empty() && plan.changes[0].text.len()<plan.changes[0].to-plan.changes[0].from {
+                        return move plan
+                    }
+                }
+            }
+            return session.Plan {}
+        }
+        if fence_prefix(line_value(c,i))!=prefix { return session.Plan {} }
+    }
+    let plan=session.plan(c,sel,.Code)
+    if prefix=="" || plan.changes.is_empty() { return move plan }
+    let start=c.line_start(first)
+    let end=c.line_span(last).to
+    let body=source_string(c,start,end)
+    let width=(plan.after ?? { return session.Plan {} }).head-start
+    let fence="$prefix${padding(width,"`")}"
+    let nl=c.file().ending().text()
+    let pos=start+fence.len()
+    single_edit(start,end,"$fence$nl$body$nl$fence",pos,pos)
+}
+
+fn underline(tree: markdown.Tree,span: text.Span) -> bool {
+    let found=false
+    tree.tokens(span.from,span.to) { t => if t.kind==markdown.UNDERLINE { found=true } }
+    found
+}
+
+// Only unwrap punctuation the parser paired. Underscores inside words
+// and escaped tildes have no matching open and close tokens.
+fn unwrap_style(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: i32) -> Option<session.Plan> {
+    if a==b { return .None }
+    let kind=match tag { BOLD => markdown.STRONG_OPEN, ITALIC => markdown.EM_OPEN,
+        STRIKE => markdown.STRIKE_OPEN, _ => markdown.CODE_OPEN }
+    let starts: Vec<markdown.Token>=[]
+    let result: Option<session.Plan>=.None
+    tree.tokens(c.line_start(c.point_at(a).line),c.line_span(c.point_at(b).line).to) { t =>
+        if t.kind==kind { starts.push(t) }
+        if t.kind!=kind+1 || starts.is_empty() { return }
+        let open=starts.pop() ?? { return }
+        if !(open.from==a && t.to==b || open.to==a && t.from==b) { return }
+        let body=source_string(c,open.to,t.from)
+        if tag==INLINE_CODE && body.starts_with(" ") && body.ends_with(" ") && body.trim()!="" {
+            body=body[1..body.len()-1].clone()
+        }
+        let end=open.from+body.len()
+        result=.Some(single_edit(open.from,t.to,move body,open.from,end))
+    }
+    move result
+}
+
+// A list marker can interrupt the parser's paragraph before the closing
+// display delimiter. Exclude those marks from the command in one pass.
+fn task_changes(tree: markdown.Tree,c: text.Content,first: u64,last: u64,click: bool = false) -> session.Plan {
+    let plan=session.Plan {}
+    let skip=mdx_exclusions(tree,c,click)
+    let next=0u64
+    tree.tokens(c.line_start(first),c.line_span(last).to) { token =>
+        if token.kind!=markdown.TASK_BOX { return }
+        while next<skip.len() && skip[next].to<=token.from { next+=1 }
+        if next<skip.len() && skip[next].from<=token.from { return }
+        let at=token.from+1
+        let mark=if c.bytes(at,at+1)[0]==32 { "x" } else { " " }
+        plan.changes.push(text.Change { from:at,to:at+1,text:mark })
+    }
+    if plan.changes.is_empty() { return move plan }
+    let start=first
+    while start>0 && line_value(c,start-1).trim()!="" { start-=1 }
+    let open=false
+    let pending=0u64
+    let index=0u64
+    let keep: Vec<text.Change>=[]
+    for i in start..c.line_count() {
+        let line=line_value(c,i)
+        if line.trim()=="" { open=false }
+        if line.trim()=="$$$$" && !protected_line(tree,c.line_span(i)) {
+            if open { keep.truncate(pending) } else { pending=keep.len() }
+            open=!open
+        }
+        let end=c.line_span(i).to
+        while index<plan.changes.len() && plan.changes[index].from<end {
+            keep.push(plan.changes[index].clone())
+            index+=1
+        }
+        if i>=last && !open { break }
+    }
+    session.Plan { changes:move keep }
+}
+
+// Allow whole inline tags and expressions inside styled prose. Reject
+// boundaries within their syntax and lines consisting only of JSX.
+fn mdx_prose(tree: markdown.Tree,span: text.Span,a: u64,b: u64) -> bool {
+    if !tree.options.mdx || a==b { return false }
+    let prose=false
+    let safe=true
+    tree.tokens(span.from,span.to) { t =>
+        if t.kind==markdown.TEXT && t.to>a && t.from<b { prose=true }
+        if t.kind==markdown.MDX_TAG || t.kind==markdown.MDX_EXPRESSION {
+            if (t.from<a && a<t.to) || (t.from<b && b<t.to) { safe=false }
+        } else if t.kind==markdown.MDX_ERROR || t.kind==markdown.MDX_ESM || t.kind==markdown.MDX_COMMENT ||
+            t.kind==markdown.RAW || protected_block(t.kind) { safe=false }
+    }
+    safe && prose
+}
+
+// MDX ranges can cross a blank line and several Markdown blocks. A task
+// in an expression or an export is source text, even if it looks like a list.
+priv fn mdx_exclusions(tree: markdown.Tree,c: text.Content,click: bool) -> Vec<text.Span> {
+    let spans: Vec<text.Span>=[]
+    if !tree.options.mdx { return spans }
+    let raw=c.bytes(0,c.len())
+    let parsed=tree.mdx_ranges(raw)
+    for r in parsed.ranges {
+        let end=if r.kind.starts_with("jsx-") { markdown.tag_end(raw,r.start) } else { r.end }
+        if end>r.start { spans.push(text.Span { from:r.start,to:end }) }
+    }
+    if parsed.problem!="" {
+        spans.push(text.Span { from:if click { 0u64 } else { parsed.offset },to:c.len() })
+        spans.sort_by_key { s => s.from }
+    }
+    move spans
+}

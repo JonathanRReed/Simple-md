@@ -197,6 +197,7 @@ priv fn containers(mut out: str, before: [page.Frame], after: [page.Frame], fact
 
 fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<page.Include>,copy: bool) -> str needs { HtmlImages,page.Shaper } {
     let out="<article>"
+    let ids=markdown.HtmlAnchors.new()
     let p = page.paper(tree,now,folder,735.0,900.0)
     p.facts.fill(imports)
     if !copy && now.len() > 0 {
@@ -224,7 +225,7 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
 
             match piece.part {
                 .Heading { level } => {
-                    let anchor = escaped(markdown.anchor_of(l.shown.plain(piece.from,piece.to)))
+                    let anchor = escaped(ids.next(l.shown.plain(piece.from,piece.to)))
                     out.push("<h$level id=\"$anchor\"${alignment(piece.align)}>")
                     inline_html(mut out,l,piece.from,piece.to,false)
                     out.push("</h$level>")

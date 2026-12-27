@@ -605,7 +605,7 @@ priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markd
     out.looks = color_code(now, out.text, language, leaf, from, rules, colors)
     let here = out.here()
     let diagram = language.lower() == "mermaid"
-    if diagram && leaf.from == from && last { out.pieces.push(Piece { part: .Diagram { language: language.clone() }, from: 0, to: here }) } else if language.lower() == "math" && leaf.from == from && last {
+    if diagram && leaf.from == from && last { out.pieces.push(Piece { part: .Diagram { language: language.clone() }, from: 0, to: here }) } else if info.trim().lower() == "math" && leaf.from == from && last {
         let source = std.text.from_utf8_lossy(out.text.view_of())
         let map = Shown.new()
         map.items.push(Item { at: 0, thing: .Formula { source, display: true } })

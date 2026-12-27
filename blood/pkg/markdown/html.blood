@@ -222,3 +222,14 @@ priv fn push_text_decoded(mut out: std.bytes.Bytes, d: [u8], modern: bool) {
         }
     }
 }
+
+// Export walks rendered headings in order, including headings inside MDX.
+// Keep the same collision rules as the reader without a second parse.
+pub struct HtmlAnchors {
+    priv names: Anchors = Anchors { seen: Map.new() }
+}
+
+pub fn HtmlAnchors.next(mut ids: HtmlAnchors,title: str) -> str {
+    unique_anchor(mut ids.names,anchor_of(title))
+}
+pub fn HtmlAnchors.new() -> HtmlAnchors { HtmlAnchors {} }

@@ -108,9 +108,8 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         let n=Mac.correction(p.host,p.revision,mut bytes)
         if n==0 { return }
         let value=std.text.from_utf8_lossy(bytes[0..n])
-        if value.contains("\r") || value.contains("\n") { return }
-        let end=range.from+value.len()
-        let _=p.execute_plan(mut s,single_edit(range.from,b,move value,end,end),now)
+        let plan=correction_plan(s.text(),sel,range,move value)
+        let _=p.execute_plan(mut s,move plan,now)
         return
     }
     if p.editor.toggle==tag && tag!=0 && p.editor.styled==sel {
@@ -165,10 +164,34 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         let _ = p.execute_plan(mut s,move plan,now)
         return
     }
-    if tag==LINK && !can_wrap(s.tree(),a,b) { return }
+    if tag==TABLE {
+        let _=p.execute_plan(mut s,insert_block(s.text(),b,true),now)
+        return
+    }
+    if tag==CODE {
+        p.apply_style(mut s,tag,fence_edit(s.tree(),s.text(),sel),now)
+        return
+    }
+    if tag==LINK && !can_wrap(s.tree(),a,b,true) { return }
     if tag==BOLD || tag==ITALIC || tag==STRIKE || tag==INLINE_CODE {
         let span=s.text().line_span(s.text().point_at(a).line)
-        if b<=span.to && protected_line(s.tree(),span) && tag!=INLINE_CODE { return }
+        if b<=span.to && protected_line(s.tree(),span) && !mdx_prose(s.tree(),span,a,b) { return }
+        if unwrap_style(s.tree(),s.text(),a,b,tag) is .Some(plan) {
+            p.apply_style(mut s,tag,move plan,now)
+            return
+        }
+        if (tag==BOLD || tag==ITALIC) && a<b && b<=span.to {
+            let raw=source_string(s.text(),a,b)
+            let body=raw.trim()
+            if body=="" { return }
+            if body!=raw {
+                let start=a+(raw.find(body) ?? 0)
+                let range=text.Selection { anchor:start,head:start+body.len() }
+                let plan=session.plan(s.text(),range,if tag==BOLD { .Bold } else { .Italic })
+                p.apply_style(mut s,tag,move plan,now)
+                return
+            }
+        }
     }
     if tag==BOLD || tag==ITALIC || tag==STRIKE {
         if mixed_style(s.tree(),s.text(),a,b,tag) is .Some(plan) {
@@ -190,7 +213,7 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         return
     }
     if writing_command(tag, o.headless) is .Some(command) {
-        if tag==BOLD || tag==ITALIC || tag==LINK || tag==CODE {
+        if tag==BOLD || tag==ITALIC || tag==LINK {
             let plan = session.plan(s.text(),sel,command)
             p.apply_style(mut s,tag,move plan,now)
         } else { let _ = p.planned(mut s, command, now) }
@@ -278,7 +301,7 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
                 p.edit_many(mut s,PLAIN_PASTE,value,now)
                 return
             }
-            if tag!=PLAIN_PASTE && a<b && paste_address(value) is .Some(url) && can_wrap(s.tree(),a,b) {
+            if tag!=PLAIN_PASTE && a<b && paste_address(value) is .Some(url) && paste_prose(s.tree(),a,b) {
                 let _ = p.planned(mut s, .Link(url), now)
             } else if value != "" { p.commit(mut s, value, .Other, now) }
         }
@@ -536,12 +559,12 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
                         continue
                     }
                     if p.page.task_at(s.tree(), s.text(), x, y - p.down()) is .Some(mark) {
-                        let old = s.snapshot()
-                        defer old.close()
-                        let change = text.Change { from: mark, to: mark + 1, text: if s.text().bytes(mark, mark + 1)[0] == 32 { "x" } else { " " } }
-                        let action = session.Action.Edit { changes: [move change], kind: .Other, after: .Some(s.place.selection) }
-                        let update = s.apply(move action, now) catch { e => { p.tell("Could not change task: $e"); continue } }
-                        if update is .Some(u) { p.changed(s, old.text(), u) }
+                        let line=s.text().point_at(mark).line
+                        let plan=task_changes(s.tree(),s.text(),line,line,true)
+                        if plan.changes.len()==1 && plan.changes[0].from==mark {
+                            plan.after=.Some(s.place.selection)
+                            let _=p.execute_plan(mut s,move plan,now)
+                        }
                         continue
                     }
                 }
@@ -619,8 +642,6 @@ priv fn writing_command(tag: i32, headless: bool) -> Option<session.Command> nee
         BOLD => .Some(.Bold)
         ITALIC => .Some(.Italic)
         LINK => .Some(.Link(""))
-        CODE => .Some(.Code)
-        TABLE => .Some(.Table)
         GOTO => {
             if headless { return .None }
             let bytes = Vec.filled<u8>(65536, 0)
@@ -638,7 +659,7 @@ priv const CELL_BACK: i32 = -1
 priv const CELL_NEXT: i32 = -2
 priv const CELL_DOWN: i32 = -3
 
-priv fn padding(count: u64, mark: str) -> str {
+fn padding(count: u64, mark: str) -> str {
     let s = ""
     for _ in 0..count { s.push(mark) }
     move s
@@ -797,7 +818,7 @@ priv fn grid_plan(c: text.Content, move g: page.Grid, tag: i32) -> session.Plan 
     session.Plan { changes:[text.Change { from,to,text:move out }],after:.Some(text.Selection.caret(caret)) }
 }
 
-priv fn single_edit(a: u64,b: u64,move value: str,start: u64,end: u64) -> session.Plan {
+fn single_edit(a: u64,b: u64,move value: str,start: u64,end: u64) -> session.Plan {
     session.Plan { changes:[text.Change { from:a,to:b,text:move value }],
         after:.Some(text.Selection { anchor:start,head:end }) }
 }
@@ -841,11 +862,11 @@ priv fn footnote(c: text.Content,b: u64) -> session.Plan {
         after:.Some(text.Selection.caret(at)) }
 }
 
-priv fn protected_block(k: u32) -> bool {
+fn protected_block(k: u32) -> bool {
     k==markdown.CODE || k==markdown.FRONT || k==markdown.HTML || k==markdown.TABLE || k==markdown.DEFINITION
 }
 
-priv fn protected_line(tree: markdown.Tree,span: text.Span) -> bool {
+fn protected_line(tree: markdown.Tree,span: text.Span) -> bool {
     for node in tree.open_at(span.from) {
         if protected_block(node.kind) && node.from<span.from {
             let closed=false
@@ -867,29 +888,18 @@ priv fn format_selection(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: 
     let point = c.point_at(b)
     let last = if point.column==0 && point.line>first { point.line-1 } else { point.line }
     if tag>=LINE_UP { return line_edit(c,first,last,tag) }
-    if tag==FOOTNOTE { return footnote(c,b) }
-    if tag==RULE {
-        let pos = c.line_span(last).to
-        let nl = c.file().ending().text()
-        let left = if pos==0 { "" } else { "$nl$nl" }
-        let right = if pos==c.len() { "" } else { nl.clone() }
-        let at = pos+left.len()+3
-        return single_edit(pos,pos,"${left}---$right",at,at)
+    if tag==FOOTNOTE || tag==RULE {
+        if protected_line(tree,c.line_span(last)) { return session.Plan {} }
+        if tag==FOOTNOTE { return footnote(c,b) }
+        return insert_block(c,c.line_span(last).to,false)
     }
     let plan = session.Plan {}
-    if tag==TASK {
-        tree.tokens(c.line_start(first),c.line_span(last).to) { token =>
-            if token.kind!=markdown.TASK_BOX { return }
-            let at = token.from+1
-            let mark = if c.bytes(at,at+1)[0]==32 { "x" } else { " " }
-            plan.changes.push(text.Change { from:at,to:at+1,text:mark })
-        }
-        return plan
-    }
+    if tag==TASK { return task_changes(tree,c,first,last) }
     let count = 0u64
     for i in first..=last {
         let span = c.line_span(i)
-        if protected_line(tree,span) {
+        if underline(tree,span) { continue }
+        if protected_line(tree,span) && !(first==last && (tag==STRIKE || tag==INLINE_CODE) && mdx_prose(tree,span,a,b)) {
             if tree.options.mdx && (tag==BOLD || tag==ITALIC || tag==STRIKE) {
                 let mixed=false
                 tree.tokens(span.from,span.to) { t => if t.kind==markdown.MDX_EXPRESSION || t.kind==markdown.MDX_TAG { mixed=true } }
@@ -912,12 +922,19 @@ priv fn format_selection(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: 
             let cmd: session.Command = if tag==HEADING { .Heading(1) } else { .Heading((tag-BODY).to_u64()) }
             let part = session.plan(c,text.Selection.caret(span.from),cmd)
             for change in part.changes { plan.changes.push(change.clone()) }
+            if i+1<c.line_count() && underline(tree,c.line_span(i+1)) {
+                plan.changes.push(text.Change { from:span.to,to:c.line_span(i+1).to,text:"" })
+            }
             continue
         }
         let k = 0u64
         while k<row.len() && (row.byte(k)==32 || row.byte(k)==9 || (tag!=QUOTE && row.byte(k)==62)) { k+=1 }
         let rest = row[k..row.len()]
         if tag==BODY {
+            if i+1<c.line_count() && underline(tree,c.line_span(i+1)) {
+                plan.changes.push(text.Change { from:span.to,to:c.line_span(i+1).to,text:"" })
+                continue
+            }
             let end = 0u64
             while end<rest.len() && rest.byte(end)==35 { end+=1 }
             if end>=1 && end<=6 && end<rest.len() && rest.byte(end)==32 {
@@ -930,15 +947,20 @@ priv fn format_selection(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: 
             let x = span.from+k
             plan.changes.push(text.Change { from:x,to:if remove { x+mark.len() } else { x },text:if remove { "" } else { mark.clone() } })
         } else {
-            let x = std.num.max(a,span.from+k)
+            let x = if first==last && tag==INLINE_CODE { a } else { std.num.max(a,span.from+k) }
             let y = std.num.min(b,span.to)
             if first!=last {
                 tree.tokens(span.from,span.to) { t =>
                     if t.kind==markdown.ITEM_MARK || t.kind==markdown.TASK_BOX || t.kind==markdown.PREFIX { x=std.num.max(x,t.to) }
                 }
+                if x<y && row.byte(x-span.from)==35 {
+                    let end=y
+                    while end>x && row.byte(end-span.from-1)==35 { end-=1 }
+                    if end>x && row.byte(end-span.from-1)==32 { y=end }
+                }
                 while x<y && (row.byte(x-span.from)==35 || row.byte(x-span.from)==32) { x+=1 }
             }
-            while y>x && row.byte(y-span.from-1)==32 { y-=1 }
+            while (first!=last || tag!=INLINE_CODE) && y>x && row.byte(y-span.from-1)==32 { y-=1 }
             if x>y || (x==y && a!=b) { continue }
             let body = source_string(c,x,y)
             if first!=last && tag==INLINE_CODE && body.starts_with("`") {
@@ -954,7 +976,7 @@ priv fn format_selection(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: 
             let mark = match tag { BOLD => "**", ITALIC => "*", STRIKE => "~~", _ => "`" }
             if tag==INLINE_CODE {
                 while body.contains(mark) { mark.push("`") }
-                if body.starts_with("`") || body.ends_with("`") { mark.push(" ") }
+                if body.starts_with("`") || body.ends_with("`") || (body.starts_with(" ") && body.ends_with(" ") && body.trim()!="") { mark.push(" ") }
             }
             let right = if mark.ends_with(" ") { " ${mark.trim()}" } else { mark.clone() }
             let n = mark.len()
@@ -973,21 +995,43 @@ priv fn format_selection(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: 
         }
     }
     if first!=last && !plan.changes.is_empty() {
-        let end = c.line_span(last).to
-        for change in plan.changes { end=end-(change.to-change.from)+change.text.len() }
+        // A heading edit may consume a Setext underline beyond the selection.
+        // Only the removed bytes inside the selection move its end.
+        let boundary=c.line_span(last).to
+        let end=boundary
+        for change in plan.changes {
+            if change.from>boundary { break }
+            end=end-(std.num.min(change.to,boundary)-change.from)+change.text.len()
+        }
         plan.after=.Some(text.Selection { anchor:c.line_start(first),head:end })
     }
     move plan
 }
 
-priv fn can_wrap(tree: markdown.Tree,a: u64,b: u64) -> bool {
+// Unlike the Link command, a URL paste inside an existing link should
+// replace just the selection. Never construct a nested link or image.
+priv fn paste_prose(tree: markdown.Tree,a: u64,b: u64) -> bool {
+    if !can_wrap(tree,a,b) { return false }
+    for n in tree.nodes_around(a) {
+        if n.to>a && (n.kind==markdown.LINK || n.kind==markdown.IMAGE || n.kind==markdown.AUTO) { return false }
+    }
+    let plain=true
+    tree.tokens(a,b) { t =>
+        if t.from<b && (t.kind==markdown.LINK || t.kind==markdown.IMAGE || t.kind==markdown.AUTO ||
+            t.kind==markdown.TARGET || t.kind==markdown.TAG_OPEN || t.kind==markdown.TAG_CLOSE ||
+            t.kind==markdown.TAG_COMMENT || t.kind==markdown.RULE) { plain=false }
+    }
+    plain
+}
+
+priv fn can_wrap(tree: markdown.Tree,a: u64,b: u64,allow_code: bool = false) -> bool {
     let ok = true
     for node in tree.open_at(a) {
         if protected_block(node.kind) && a<node.to { ok=false }
     }
     tree.tokens(a,b) { t =>
         if t.kind!=0 && protected_block(t.kind-1) && t.from==a { ok=true }
-        if (t.from<b && protected_block(t.kind)) || t.kind==markdown.MATH_TEXT || t.kind==markdown.RAW || t.kind==markdown.CODE_TEXT || t.kind==markdown.CODE_OPEN ||
+        if (t.from<b && protected_block(t.kind)) || t.kind==markdown.MATH_TEXT || t.kind==markdown.RAW || (!allow_code && (t.kind==markdown.CODE_TEXT || t.kind==markdown.CODE_OPEN)) ||
             (t.kind>=markdown.MDX_TAG && t.kind<=markdown.MDX_ERROR) { ok=false }
     }
     ok

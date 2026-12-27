@@ -98,7 +98,7 @@ def edges(mode):
         edit(quoted, [*to_b,"menu 69"], nl.join(["> | a    | b   |","> | ---- | --- |",r"> | x\|y | 猫  |","- outside | alone"]))
         code = nl.join(["|a|b|","|:-|-:|",r"|`a\|b`|👩‍🚀|"])
         edit(code, ["menu 69"], nl.join(["| a      | b    |","| :----- | ---: |",r"| `a\|b` | 👩‍🚀   |"]))
-        edit("one"+nl+"two", ["key 63235 0"]*3+["menu 68"], nl.join(["one","","| Header | Header |","| --- | --- |","|  |  |","|  |  |","","","two"]))
+        edit("one"+nl+"two", ["key 63235 0"]*3+["menu 68"], nl.join(["one","","| Header | Header |","| --- | --- |","|  |  |","|  |  |","","two"]))
 
 
 def writing(mode):
