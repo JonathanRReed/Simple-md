@@ -1,5 +1,5 @@
 """Run from blood under mac-slot. Time headless drive steps, including settling.
-The first open excludes process launch. Input samples include the app loop.
+Peak RSS covers the entire child process. The first open excludes process launch. Input samples include the app loop.
 Pass a previous instrumented bench-app to alternate the order for eleven pairs.
 """
 import hashlib
@@ -29,7 +29,7 @@ finally:
     driver.write_text(original)
 candidate = mirror/"bench-app"
 binaries = [Path(sys.argv[1]).resolve(), candidate] if len(sys.argv)>1 else [candidate]
-samples = {exe: {"open": [], "scroll": [], "type": []} for exe in binaries}
+samples = {exe: {"open": [], "scroll": [], "type": [], "peak MiB": []} for exe in binaries}
 with tempfile.TemporaryDirectory() as folder:
     base = Path(folder).resolve()
     sample = Path("spikes/page/sample.md").read_bytes()
@@ -48,8 +48,11 @@ with tempfile.TemporaryDirectory() as folder:
             profile = base/f"profile-{binaries.index(exe)}-{i}"
             env = dict(os.environ,SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(base),
                        SIMPLEMD_BLOOD_DRAW="cpu")
-            res = subprocess.run([exe,"--headless-drive",steps],env=env,capture_output=True,text=True,timeout=18)
+            res = subprocess.run(["/usr/bin/time", "-l", exe,"--headless-drive",steps],env=env,capture_output=True,text=True,timeout=18)
             assert res.returncode==0,res.stderr[-600:]
+            rss = [int(line.split()[0]) for line in res.stderr.splitlines() if "maximum resident set size" in line]
+            assert len(rss)==1, res.stderr[-600:]
+            samples[exe]["peak MiB"].append(rss[0]/(1024*1024))
             for key,n in (("open",1),("scroll",120),("type",80)):
                 times = [int(line.split()[2])/1e6 for line in res.stderr.splitlines()
                          if line.startswith(f"timing {key} ")]
