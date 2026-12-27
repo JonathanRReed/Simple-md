@@ -24,9 +24,9 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         control = render("![a](moon.png)",theme)
         assert render(f"![a](moon.png#gh-{theme}-mode-only)", theme) == control
         assert render(f"![a](moon.png#gh-{other}-mode-only)", theme) != control
-        # Match the saved DOM fixture's compound media query. First match wins.
+        # Match the saved DOM fixture's compound media query. First match wins, then the 2x picture.
         source = (f'<picture><source media="(prefers-color-scheme: {other})" srcset="other.png">'
-                  f'<source media="(prefers-color-scheme: {theme}) and (min-width: 0px)" srcset="moon.png 1x, b.png 2x">'
+                  f'<source media="(prefers-color-scheme: {theme}) and (min-width: 0px)" srcset="b.png 1x, moon.png 2x">'
                   f'<source media="(prefers-color-scheme:{theme})" srcset="later.png">'
                   '<img src="fallback.png" alt="a" onerror="no()"></picture>')
         assert render(source, theme) == render('<img src="moon.png" alt="a">',theme), theme

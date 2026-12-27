@@ -51,7 +51,8 @@ quit?
                                   SIMPLEMD_BLOOD_EDIT_ONLY=str(root)),timeout=15)
     assert run.returncode==0, run.stderr[-500:]
     states = [line for line in run.stderr.splitlines() if line.startswith("AXCheckBox ") and line.endswith(" Check pier")]
-    assert states[-3:]==[f"AXCheckBox 0 {value} Check pier" for value in (0,1,0)], states
+    # Trees three to five surround the two presses.
+    assert states[2:5]==[f"AXCheckBox 0 {value} Check pier" for value in (0,1,0)], states
     assert note.read_text().startswith("- [ ] Check")
     for label in ["AXRow 0 Time","AXCell 0 Time, ascending","AXCell 0 Time, descending",
                   "AXCheckBox 0 0 Check pier","AXCheckBox 0 1 Board"]:
