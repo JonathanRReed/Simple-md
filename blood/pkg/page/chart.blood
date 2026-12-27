@@ -1,6 +1,7 @@
 namespace page
 
 pub struct Chart {
+    pub caption: str = ""
     pub w: f32
     pub h: f32
     pub smallest: f32 = 16.0

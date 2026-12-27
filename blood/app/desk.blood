@@ -220,6 +220,11 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
     if p.editor.active && n.photo is .None { n.close(); return false }
     let recent = false
     if n.photo is .Some(x) {
+        if x.export_chart {
+            p.finish_chart_copy(mut o,x,n.turn)
+            n.close()
+            return false
+        }
         if x.chart is .Some(c) { p.page.received(x.path, c) }
         p.photos.put(p.host, x.path, x.w, x.h, x.pixels)
         p.dirty = true

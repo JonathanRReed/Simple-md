@@ -97,6 +97,8 @@ fn Page.tell(p: Page, b: Block, y: f32, mut t: Teller) needs { Shaper } {
             }
         } else if hit.what is .Wrap { at: key } {
             t.out.push(Voice { id: name_of(b.place, 241), parent, role: .Button, at, label: "Wrap Code", level: 0, pressed: .Some(p.room.wrapped.contains(key)) })
+        } else if hit.what is .CopyMath { at:key } {
+            t.out.push(Voice { id:name_of(key,242),parent,role:.Button,at,label:"Copy Source",level:0 })
         } else if hit.what is .Copy { .. } {
             t.out.push(Voice { id: name_of(b.place, 242), parent, role: .Button, at, label: "Copy Code", level: 0 })
         }

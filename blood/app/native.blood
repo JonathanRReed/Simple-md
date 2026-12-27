@@ -62,6 +62,7 @@ pub extern service Mac {
     fn confirm_replace(path: [u8], bytes: u64) -> u32 = "sm_confirm_replace"
     fn save_panel(root: [u8], name: [u8], mut out: [u8]) -> u64 = "sm_save_panel"
     fn start(testing: u32) = "sm_start"
+    fn copy_chart(svg:[u8], rgba:[u8], w:u32, h:u32, testing:u32) -> u32 = "sm_copy_chart"
     fn rich(s: [u8],article: [u8],testing: u32) -> u32 = "sm_rich"
     fn test_copy(s: [u8]) = "sm_test_copy"
     fn test_step(host: u64, what: [u8], rest: [u8], x: f32, y: f32) -> u32 = "sm_test_step"

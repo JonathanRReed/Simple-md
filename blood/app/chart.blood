@@ -51,6 +51,13 @@ priv fn measure_chart(src: str) -> Charter needs { ChartInk } {
 priv fn chart_color(rgb: u32) -> color.Rgba { color.from_rgba_u32(page.solid(rgb, 255)) }
 
 fn chart(path: str, t: page.Theme) -> Decoded needs { ChartInk } {
+    chart_output(path,t,false)
+}
+
+fn chart_output(path: str, t: page.Theme, vector: bool) -> Decoded needs { ChartInk } {
+    if path.len()>262146 {
+        return Decoded { path:path.clone(),w:0,h:0,pixels:[],chart:.Some(page.Chart { w:0.0,h:0.0,error:"Line 1: expected at most 262144 bytes" }) }
+    }
     let st = if t.dark { mermaid.Style.dark() } else { mermaid.Style.light() }
     st.font_pt = 16.0
     st.text = chart_color(t.ink)
@@ -66,7 +73,8 @@ fn chart(path: str, t: page.Theme) -> Decoded needs { ChartInk } {
     let d = diagram.render(src, st, measure_chart(src))
     let s: view mermaid.Scene = d.scene
     let out = Decoded { path: path.clone(), w: 0, h: 0, pixels: [] }
-    let size = page.Chart { w: s.width, h: s.height, error: d.error.clone() }
+    let caption = if d.title!="" { d.title.clone() } else { s.title.clone() ?? d.kind.clone() }
+    let size = page.Chart { caption,w: s.width, h: s.height, error: d.error.clone() }
     for l in s.labels { size.smallest = std.num.min(size.smallest, l.font.size_pt) }
     if size.error == "" {
         let scale = std.num.min(2.0, 4096.0 / std.num.max(s.width, s.height))
@@ -75,8 +83,11 @@ fn chart(path: str, t: page.Theme) -> Decoded needs { ChartInk } {
         } else {
             out.w = std.f32.ceil(s.width * scale).to_u32()
             out.h = std.f32.ceil(s.height * scale).to_u32()
-            out.pixels = Vec.filled<u8>(out.w.to_u64() * out.h.to_u64() * 4, 0)
-            if !paint_chart(d, scale, mut out) { size.error = "Could not draw the diagram" }
+            if vector { out.svg = diagram.svg(d,st) }
+            else {
+                out.pixels = Vec.filled<u8>(out.w.to_u64() * out.h.to_u64() * 4, 0)
+                if !paint_chart(d, scale, mut out) { size.error = "Could not draw the diagram" }
+            }
         }
     }
     out.chart = .Some(size)
@@ -110,7 +121,7 @@ priv fn paint_chart(d: diagram.Drawing, scale: f32, mut out: Decoded) -> bool ne
     for i in 0..s.labels.len() {
         let l: view mermaid.Label = s.labels[i]
         let align: f32 = match l.align { .Center => 0.5, .Left => 0.0, .Right => 1.0 }
-        ops.push(Ink { kind: if d.vertical_label == .Some(i) { 6 } else { 5 }, rgba: color.to_rgba_u32(l.color), x: l.x, y: l.y, w: l.w, h: l.h, a: l.font.size_pt, b: align, start: names.len().to_u32(), count: l.text.len().to_u32() })
+        ops.push(Ink { kind: if d.vertical_label == .Some(i) { 6 } else { 5 }, rgba: color.to_rgba_u32(l.color), x: l.x, y: l.y, w: l.w, h: l.h, a: l.font.size_pt, b: align, line:l.font.weight.to_f32(), dash:if l.font.italic { 1.0 } else { 0.0 }, start: names.len().to_u32(), count: l.text.len().to_u32() })
         names.push_str(l.text)
     }
     ChartInk.paint(ops, names.view_of(), out.w, out.h, scale, mut out.pixels) != 0

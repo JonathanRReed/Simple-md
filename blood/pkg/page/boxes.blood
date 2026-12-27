@@ -3,6 +3,7 @@ namespace page
 
 /// A formula with its glyphs and lines, from the start of its baseline.
 pub struct Typeset {
+    fallback: bool = false
     /// Lines that `Shaper` keeps, and where each starts, `y` upwards.
     pub texts: Vec<u32>
     pub places: Vec<(f32, f32)>
@@ -80,7 +81,8 @@ priv fn boxes_in(mut out: Laid, from: u32, to: u32, width: f32, s: Style, room: 
                 let size = s.size * if display { 1.22 } else { 1.06 }
                 let f = maths.typeset(source, display, size, s.ink)
                 for id in f.texts { out.texts.push(id) }
-                boxes.push(Boxed { at: i.at, w: f.w, up: f.up + if display { 10.0 * t.zoom } else { 0.0 }, down: f.down + if display { 10.0 * t.zoom } else { 0.0 }, pic: .None, chip: 0, chip_w: 0.0, formula: .Some(f) })
+                let tools:f32 = if f.fallback && !room.printing { 98.0*t.zoom } else { 0.0 }
+                boxes.push(Boxed { at: i.at, w: f.w+tools, up: f.up + if display { 10.0 * t.zoom } else { 0.0 }, down: f.down + if display { 10.0 * t.zoom } else { 0.0 }, pic: .None, chip: 0, chip_w: 0.0, formula: .Some(f) })
             }
             .Check { done: _ } => ()
         }
@@ -158,7 +160,26 @@ priv fn put_box(mut out: Laid, mut b: Boxed, r: Row, t: Theme) needs { Shaper } 
         return
     }
     if std.mem.take(mut b.formula) is .Some(f) {
+        if f.fallback && b.w>f.w {
+            let s = Style { size:11.0*z,line:16.0*z,weight:500,ink:solid(t.muted,OPAQUE),bits:0,face:1,tabular:false,track:0.0 }
+            let at = out.shown.source_of(b.at,false)
+            let before = out.labels.len()
+            let _ = button(mut out,"Copy Source",s,x+b.w,r.base-15.0*z,.CopyMath { at },false,t)
+            out.hits[out.hits.len()-1].area = r.area
+            if before<out.labels.len() { out.labels[before].area = r.area }
+            out.marks[out.marks.len()-1].area = r.area
+        }
         for i in 0..f.texts.len() { out.labels.push(Label { text: f.texts[i], x: x + f.places[i].0, base: r.base - f.places[i].1, width: f.w, size: f.up, area: r.area, quiet: false }) }
         for m in f.rules { out.marks.push(Mark { x: m.x + x, y: m.y + r.base, area: r.area, ..m }) }
     }
+}
+
+pub fn Page.formula_source(p:Page,at:u64) -> str {
+    for block in p.blocks {
+        let shown:view Shown = block.laid.shown
+        for item in shown.items {
+            if item.thing is .Formula { source,.. } && shown.source_of(item.at,false)==at { return source.clone() }
+        }
+    }
+    ""
 }

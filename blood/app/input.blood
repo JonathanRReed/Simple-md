@@ -234,7 +234,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         }
     }
     if d.panes[k].picker.kind != 0 && !d.panes[k].picker.docked && ev.kind >= 3 && ev.kind <= 8 {
-        if d.panes[k].picker.kind == PICTURE { return d.panes[k].picture_event(ev) }
+        if d.panes[k].picker.kind == PICTURE { return d.panes[k].picture_event(ev,mut d.office,jobs) }
         d.pick_event(k, papers, ev, jobs)
         return
     }
@@ -491,7 +491,11 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
         }
         return
     }
-    if p.page.under(x, at) is .Press { what } {
+    let target = p.page.under(x,at)
+    if target is .Picture { path } && page.is_chart(path) && p.photos.loaded(path) {
+        return p.view_chart(path)
+    }
+    if target is .Press { what } {
         p.do_deed(mut o, papers, what)
         return
     }
@@ -515,6 +519,7 @@ fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed)
     let copy = ""
     if p.ready {
         match what {
+            .CopyMath { at } => copy = p.page.formula_source(at)
             .Copy { at } => {
                 copy = p.page.code_at(papers[i].syntax(), now, at)
                 p.page.copied(.Some(at))
@@ -781,6 +786,9 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         }
         if d.file_command(k,tag) { return }
         if tag>=CLOSE_TAB && tag<=NUMBER_TAB+8 { return d.tab_order(k,tag) }
+        if d.panes[k].picker.kind==PICTURE && (tag==COPY || tag==COPY_SOURCE) && d.panes[k].picker.diagram_open() {
+            return d.panes[k].copy_chart(mut d.office,jobs,if tag==COPY { 1 } else { 2 })
+        }
         if d.panes[k].picker.kind == PICTURE && (tag == LARGER || tag == SMALLER || tag == ACTUAL) {
             d.panes[k].picker.magnify(tag)
             d.panes[k].dirty = true

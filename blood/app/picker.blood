@@ -1,6 +1,7 @@
 namespace app
 
 struct Choice {
+    diagram_size: page.Size = page.Size {}
     title: str
     hint: str
     folder: bool = false
@@ -13,6 +14,9 @@ struct Choice {
 }
 
 struct Picker {
+    pan_x:f32 = 0.0
+    pan_y:f32 = 0.0
+    chart_request:u64 = 0
     folder: str = ""
     docked: bool = false
     focus: bool = true
