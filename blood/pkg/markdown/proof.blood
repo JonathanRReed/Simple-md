@@ -217,6 +217,16 @@ pub fn prove_edits(seed: u64, size: u64, count: u64, mut made: u64) -> str {
     let dice = new_dice(seed)
     let options = if dice.next(3) == 0 { Options.gfm() } else { Options.github() }
     let source = random_document(mut dice,size)
+    if size >= 20000 && seed % 8 == 0 {
+        source = match (seed / 8) % 6 {
+            0 => "A long paragraph.\n".repeat(1300)
+            1 => "a".repeat(size)
+            2 => "> ".repeat(10000)
+            3 => "${"[".repeat(10000)}x${"]".repeat(10000)}"
+            4 => "```\n${"code\n".repeat(4000)}"
+            _ => "<!--\n${"text\n".repeat(4000)}"
+        }
+    }
     edits_with(move dice,source,options,size,count,mut made)
 }
 

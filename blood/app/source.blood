@@ -1,5 +1,13 @@
 namespace app
 
+fn Pane.source_width(p: Pane) -> f32 {
+    if p.editor.split && p.editor.client!=0 { std.f32.floor(p.w*p.editor.divider.to_f32()/100.0) } else { p.column() }
+}
+
+fn Pane.preview_width(p: Pane) -> f32 {
+    if p.editor.split && p.editor.client!=0 { p.w-p.source_width() } else { p.column() }
+}
+
 fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper, ui.MacTextHost } {
     let id = p.editor.client
     let c = ui.MacClient.take(id)
@@ -29,7 +37,7 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
             c.rows = [ui.MacRow { stops: [s.text().utf16_at(s.place.selection.head)], xs: [l.caret], y: p.down() + l.y, h: l.height }]
         } else {
             s.place.top = p.editor.source.top
-            if p.editor.split {
+            if p.editor.split && !p.editor.preview_leads {
                 let place = p.page.display_place(s.place.top)
                 p.page.go(s.tree(),s.text(),place,8.0)
                 while !p.page.settle(s.tree(),s.text()) {}
@@ -56,41 +64,41 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
     let down = p.down()
     let height = p.room() - 24.0
     if sel.anchor != sel.head { p.editor.source.folds.clear() }
-    p.editor.source.layout(tree, now, p.theme, p.column(), height, sel.head, p.editor.reveal)
+    p.editor.source.layout(tree, now, p.theme, p.source_width(), height, sel.head, p.editor.reveal)
     p.editor.reveal = false
     p.editor.last = sel
     let old = std.mem.take(mut c.rows)
     let keys = std.mem.take(mut p.editor.geometry)
+    let ascii = now.sum().utf16()==now.len()
     for r in p.editor.source.rows {
         if r.y + p.editor.source.pitch < 0.0 || r.y >= height { continue }
         let key = (r.generation, r.line, r.x)
         p.editor.geometry.push(key)
-        let pos = now.utf16_at(r.from)
+        let pos = if ascii { r.from } else { now.utf16_at(r.from) }
         let reused = for i in 0..keys.len() {
             if keys[i] != key || old[i].stops.is_empty() { continue }
             let row = ui.MacRow { stops: std.mem.take(mut old[i].stops), xs: std.mem.take(mut old[i].xs), y: down+r.y, h: p.editor.source.pitch }
             let first = row.stops[0]
-            if first != pos { for offset in mut row.stops { offset = offset - first + pos } }
+            if first != pos { for offset in mut row.stops { offset=offset-first+pos } }
             c.rows.push(move row)
             break true
         } else { false }
         if reused { continue }
-        let raw = now.bytes(r.from, r.to)
-        let stops = Vec.with_capacity<u64>(raw.len()+1)
-        let xs = Vec.with_capacity<f32>(raw.len()+1)
-        // The source face has fixed advances and disables ligatures. Verify
-        // the measured extent before interpolating printable ASCII stops.
-        let plain = for b in raw { if b < 32 || b > 126 { break false } } else { raw.len() > 2 }
-        if plain {
-            let left = r.caret(r.from)
-            let advance = r.caret(r.from+1)-left
-            let width = r.caret(r.to)-left
-            if advance > 0.0 && std.f32.abs(width-advance*raw.len().to_f32()) < 0.01 {
-                for i in 0..=raw.len() { stops.push(pos+i); xs.push(left+advance*i.to_f32()) }
-                c.rows.push(ui.MacRow { stops: move stops, xs: move xs, y: down+r.y, h: p.editor.source.pitch })
-                continue
-            }
+        let size = r.to-r.from
+        // Only printable ASCII in the fixed-width source font uses arithmetic stops.
+        if r.advance>0.0 && size>2 {
+            let last = r.x+r.advance*size.to_f32()
+            let stops = Vec.filled(size+1,pos+size)
+            let xs = Vec.filled(size+1,last)
+            let offsets = stops.items.slice_mut(0,size)
+            let positions = xs.items.slice_mut(0,size)
+            for i in 0..size { offsets[i]=pos+i; positions[i]=r.x+r.advance*i.to_f32() }
+            c.rows.push(ui.MacRow { stops:move stops, xs:move xs, y:down+r.y, h:p.editor.source.pitch })
+            continue
         }
+        let raw = now.bytes(r.from,r.to)
+        let stops = Vec.with_capacity<u64>(size+1)
+        let xs = Vec.with_capacity<f32>(size+1)
         let at = 0u64
         loop {
             stops.push(pos)
@@ -106,12 +114,13 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
 
 fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
     let down = p.down()
-    let clip = box(0.0, down, p.column(), p.h - down - 24.0)
+    let clip = box(0.0, down, p.source_width(), p.h - down - 24.0)
     let pitch = p.editor.source.pitch
     let sel = p.editor.last
     let lo = std.num.min(sel.anchor, sel.head)
     let hi = std.num.max(sel.anchor, sel.head)
     let caret = p.editor.source.row(sel.head)
+    let matches: [text.Span] = if p.editor.near.is_empty() { p.editor.matches } else { p.editor.near }
     let match_index = 0u64
     for i in 0..p.editor.source.rows.len() {
         let r = p.editor.source.rows[i]
@@ -125,9 +134,9 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
             let _ = p.stage.say("${r.number + 1}", 15.0, base, 12.0, 400, page.solid(p.theme.muted, 255), clip, false)
         }
         if r.id != 0 {
-            while match_index < p.editor.matches.len() && p.editor.matches[match_index].to <= r.from { match_index += 1 }
-            for j in match_index..p.editor.matches.len() {
-                let hit = p.editor.matches[j]
+            while match_index < matches.len() && matches[match_index].to <= r.from { match_index += 1 }
+            for j in match_index..matches.len() {
+                let hit = matches[j]
                 if hit.from >= r.to { break }
                 let a = r.caret(hit.from)
                 let b = r.caret(hit.to)
@@ -153,6 +162,16 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
                 }
             }
             p.stage.words(page.Words { text: r.id, line: r.line, x: r.x, base, clip }, false)
+        }
+        for extra in p.editor.others {
+            let left=std.num.min(extra.anchor,extra.head)
+            let right=std.num.max(extra.anchor,extra.head)
+            if left>r.to { break }
+            if right<r.from { continue }
+            let a = r.caret(std.num.max(left,r.from))
+            let b = r.caret(std.num.min(right,r.to))
+            let color = if extra.anchor==extra.head { p.theme.link } else { p.theme.select }
+            p.stage.quad(plain(box(std.num.min(a,b),y,std.num.max(1.0,std.f32.abs(b-a)),pitch),clip,page.solid(color,255),0,0.0),false)
         }
         if caret == .Some(i) && lo == hi && p.editor.visible {
             let x = std.f32.round(r.caret(sel.head) * p.scale) / p.scale

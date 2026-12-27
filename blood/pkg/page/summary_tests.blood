@@ -49,3 +49,7 @@ test "prose counts static HTML and MDX children but skips scripts and expression
     s.step(tree,doc.text())
     assert s.words==2
 }
+
+test "summary counts a word across the step boundary once" {
+    assert summarize("${"x".repeat(131071)}éword last").words == 2
+}

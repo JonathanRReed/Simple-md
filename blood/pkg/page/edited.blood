@@ -14,8 +14,43 @@ pub fn Page.edited(mut p: Page, tree: markdown.Tree, now: text.Content, delta: t
 /// anchor. Avoid shaping an invisible reader paragraph on every key.
 pub fn Page.edited_in_source(mut p: Page, tree: markdown.Tree, now: text.Content, delta: text.Delta, changes: markdown.Changes) needs { Shaper } {
     p.forget_all()
+    // A word edit keeps all other slices intact. Recut if repeated
+    // typing or deletion would leave this slice too large or empty.
+    if delta.len() == 1 && p.index.count > 0 && p.index.bytes == p.len && !tree.options.mdx {
+        let e = delta.splice(0)
+        let here = p.index.holding(e.at)
+        let size = (here.entry.len + e.added).saturating_sub(e.gone)
+        if size > 0 && size <= SLICE + SLICE / 8 && (changes.word || p.same_rows(tree, now, e, here, changes)) {
+            p.index.resize(here.i, size)
+            p.len = now.len()
+            for a in mut p.sideways { a.key = delta.map(a.key, .After) }
+            for x in mut p.room.wrapped { x = delta.map(x, .After) }
+            p.tables.forget()
+            return
+        }
+    }
     p.refresh(tree, now, delta, changes, false)
 }
+
+/// A letter inserted inside code or a plain table cell cannot move a
+/// line break. Keep the row slices if the document is still one block.
+priv fn Page.same_rows(p: Page, tree: markdown.Tree, now: text.Content, e: text.Splice, here: Found, changes: markdown.Changes) -> bool {
+    let code = here.entry.kind == markdown.CODE.to_u8()
+    if !code && here.entry.kind != markdown.TABLE.to_u8() { return false }
+    if e.gone != 0 || e.added != 1 || e.at == 0 || e.at >= p.len || p.index.count < 2 ||
+        p.index.counted(1) != p.index.count || has_far(p.facts) || p.room.order is .Some(_) ||
+        changes.parts.len() != 1 || changes.parts[0].old_blocks != 1 || changes.parts[0].blocks != 1 ||
+        !changes.labels.is_empty() || !changes.lists.is_empty() { return false }
+    let d = now.bytes(e.at-1,e.at+2)
+    if !letter(d[1]) || !letter(d[2]) || (!letter(d[0]) && (code || d[0] != '|')) { return false }
+    let found = false
+    tree.tokens(e.at,e.at+1) { token =>
+        if token.kind == (if code { markdown.CODE_TEXT } else { markdown.PLAIN_CELL }) { found = true }
+    }
+    found
+}
+
+priv fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
 
 priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta: text.Delta, changes: markdown.Changes, visible: bool) needs { Shaper } {
     let (place, down) = if visible { p.reading() } else { (0u64, 0.0f32) }

@@ -2,6 +2,7 @@
 namespace app
 
 pub enum Job {
+    Copy { pane: u64, turn: u64, path: str, bytes: Vec<u8> }
     Links { pane: u64, turn: u64, folder: str, source: str }
     /// Reads a document for a window. `know` is what the file was like if it is shown already.
     Read { pane: u64, turn: u64, path: str, measures: page.Measures, know: Option<store.Identity> }
@@ -11,6 +12,9 @@ pub enum Job {
 
 /// A document, or a part of one, as it comes from a worker.
 pub linear struct News {
+    compared: Vec<u8> = []
+    copied: bool = false
+    error: Option<store.Problem> = .None
     pub pane: u64
     pub turn: u64
     pub path: str
@@ -64,6 +68,12 @@ pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { st
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed => return }
         match job {
+            .Copy { pane,turn,path,bytes } => {
+                let n = news(pane,turn,path)
+                n.copied = true
+                store.create_bytes(path,bytes) catch { e => n.error = .Some(e) }
+                tell(move n,out)
+            }
             .Links { pane,turn,folder,source } => {
                 let n = news(pane,turn,"")
                 n.report = .Some(check_links(source,folder))
@@ -121,7 +131,13 @@ priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know
         .Err(e) => return failed(pane, turn, path, trouble_of(e), out)
     }
     let store.File { id, bytes, .. } = file
-    if know is .Some(k) { if k == id { return failed(pane, turn, path, .Same, out) } }
+    if know is .Some(k) && k == id {
+        // Equal timestamps and size do not prove the bytes stayed the same.
+        let n = news(pane, turn, path)
+        n.problem = .Some(.Same)
+        n.compared = move bytes
+        return tell(move n, out)
+    }
     let doc = match try text.Document.open(move bytes, text.Options {}) {
         .Ok(d) => move d
         .Err(_) => return failed(pane, turn, path, .Huge, out)
@@ -154,4 +170,15 @@ priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know
         next.imports=.Some(move includes)
         tell(move next,out)
     }
+}
+
+fn same_file(shown: text.Content, bytes: [u8]) -> bool {
+    let at: u64 = 0
+    let same = true
+    shown.read_file() { part =>
+        let end = at + part.len()
+        if end > bytes.len() || !std.bytes.eq(part, bytes[at..end]) { same = false }
+        at = end
+    }
+    same && at == bytes.len()
 }

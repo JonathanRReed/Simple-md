@@ -1,7 +1,226 @@
 # Native diagram results
 
-See the [third trial](THIRD.md) for the latest results. Blood won 39 of
-90 anonymous comparisons and drew 102 clean diagrams in the new 150.
+## Source fidelity and full-panel fit, December 26
+
+The release probe returned 150 drawings. **40 of 150 earned full source
+credit** in the [fixture review](fidelity.tsv). These are different
+counts. Pele returned 149 drawings. I did not score Pele for fidelity.
+
+I compared the source, the supported settings in the [style inventory](README.md#author-styling-and-layout)
+and the probe output. I screened visible words against the source words
+also displayed by Pele, allowing the generated database type to spell
+out a DB suffix. I excluded unsupported themes, looks, fonts, layout
+engines, external assets and uncertain styling, even if the drawing
+looked reasonable. A setting kept only as metadata did not get credit.
+I checked the folded state example against its source because Pele
+rejected it. This is a conservative review of these inputs. The word
+check cannot prove label ownership or equivalent meaning.
+
+The two halves of the [public set](third.tsv) had already been scored.
+I used the prior failures in this round. The split names in the review
+identify inputs and do not represent a new blind trial.
+
+| Kind | Prior drawings | Current drawings | Full source credit | Pass geometry and fit |
+| --- | ---: | ---: | ---: | ---: |
+| Architecture | 14 | 15 | 5 | 15 |
+| C4 | 14 | 15 | 8 | 14 |
+| Class | 15 | 15 | 4 | 15 |
+| ER | 15 | 15 | 2 | 15 |
+| Flowchart | 15 | 15 | 3 | 15 |
+| Git | 15 | 15 | 8 | 15 |
+| Mind map | 15 | 15 | 2 | 15 |
+| Requirement | 14 | 15 | 0 | 15 |
+| Sequence | 14 | 15 | 6 | 13 |
+| State | 15 | 15 | 2 | 15 |
+| Total | 146 | 150 | 40 | 147 |
+
+Every requirement fixture requested a look or layout we do not reproduce.
+The 40 comparison pairs are separate from these 150. I reused the 40
+source hashes and appearances from sheet 6, then randomized the sides.
+All 80 panels contained drawings. I inspected selected pairs including
+the banking layout, nested services, junction, hub, bends and cherry picks.
+Pele still makes the longer banking relationships easier to trace.
+
+### What the fit check missed
+
+[geometry.py](geometry.py) now uses the smaller of 1, 720 divided by
+drawing width and 480 divided by drawing height. The 3:2 panel is a
+comparison target. The [reader](../page/chart.blood) uses the column
+width and allows scrolling. These fixed-metric results do not measure
+native text on a display.
+
+| Comparison pair | Old width-only pt | Old full-panel pt | New full-panel pt |
+| --- | ---: | ---: | ---: |
+| 17 | 11.01 | 4.05 | 9.02 |
+| 23 | 9.53 | 5.31 | 9.44 |
+
+The previous 146 drawings had no width-only failures. With the new
+checks they had 15 fit failures and 13 slanted architecture segments.
+The 150 new drawings had three fit failures, one C4 deployment and two
+sequences. There were no other measured faults. The 40 comparison
+drawings went from two fit failures and 21 slanted segments to zero.
+The checker tests architecture paths against unrelated service boxes.
+It allows short right-angle curves. It cannot detect every doubled-back
+route, distinguish all crossings or assess legibility of fallback glyphs.
+
+### Checks
+
+I ran each probe once in the Mac queue on the M4 Pro. The earlier build
+started at load 8.98, 8.38, 9.09 and the stricter baseline checks at
+11.61, 9.28, 9.36. The final [qualification](qualify.sh) started at
+7.75, 9.07, 9.22. The [50 and 500 node chains](cases.py) took 0.060125
+and 0.635958 ms before, then 0.062917 and 0.692292 ms after. Each time
+is the median of 31 warm calls. The [500 node cycle](stress.py) took
+2.303 ms at the median and 80.472 ms at worst. Three further runs of 31
+calls at load 10.32, 9.87, 9.53 had cycle medians of 0.929, 0.959 and
+0.970 ms. Their maximum was 1.175 ms. I do not know the cause of the spike.
+
+Check, lint, the Python geometry tests and the feature inventory passed.
+Of 108 diagram tests, 106 ran and two came from cache. The release probe
+ran 300,000 random and mutated inputs, then 300,000 cuts and swaps at
+load 8.60, 9.21, 9.27 across the 150 fixtures, local inputs and both
+comparison sets. No case crashed or took more than 50 ms. The slowest
+cut or swap took 38.67 ms. For 200 edits of each kind, the median
+movement was 5.04 points for renames and 10.14 for insertions.
+
+## Public replay, December 26
+
+Blood drew 146 of 150 public inputs. Pele drew 149. The table compares
+the [published trial](THIRD.md) with the uncommitted renderer before and
+after the second pass on `c881a4e`. Each row has 15 inputs. Drawing a
+fixture does not establish that every label, style or relationship matches.
+
+| Kind | Published | Before | After | Pele |
+| --- | ---: | ---: | ---: | ---: |
+| Architecture | 1 | 10 | 14 | 15 |
+| C4 | 5 | 14 | 14 | 15 |
+| Class | 15 | 15 | 15 | 15 |
+| ER | 14 | 14 | 15 | 15 |
+| Flowchart | 13 | 13 | 15 | 15 |
+| Git | 13 | 15 | 15 | 15 |
+| Mind map | 14 | 14 | 15 | 15 |
+| Requirement | 0 | 14 | 14 | 15 |
+| Sequence | 14 | 14 | 14 | 15 |
+| State | 14 | 14 | 15 | 14 |
+| Total | 103 | 137 | 146 | 149 |
+
+I verified [the manifest](third.tsv) against Mermaid revision
+`ef22d26f0e006097633e95145c004f625708b6da`.
+The SHA-256 of the manifest, including paths and file hashes, is
+`3ceda614179ab85c60db12378e4414abfe0d26b2ff4c4b1f8747c6d7fcc36664`.
+The [replay](replay.py) sorts each family by content hash and alternates
+seven and eight development files. The closed 75 stayed unrendered this
+round until the renderer was frozen. These examples have a published score
+and are not a new independent sample.
+
+The final renderer drew all 75 development files and 71 closed files.
+It fell back to source on a cross-group alignment, a C4 declaration,
+a requirement relationship and a sequence routing failure. I made no
+renderer changes after the closed run. Both versions used the updated
+[checker](geometry.py). Before, it found one shared route, one line
+along a C4 border and two examples with type smaller than 9 points at
+720 points wide. After, it found no faults in the 146 drawings. The
+fit check uses fixed metrics before the reader's scrolling safeguard.
+
+I ran the release probes once each in the Mac queue on an M4 Pro at load
+6.94, 8.20, 9.23. For 31 warm runs of the [flowchart chains](cases.py),
+the 50 and 500 node medians were 0.058500 and 0.643333 ms before at load
+7.53, 9.34, 10.00. [Qualification](qualify.sh) measured 0.060542 and
+0.618000 ms after at load 7.03, 8.27, 9.27. All 100 diagram tests passed.
+The final test invocation reused cached results. The preceding run
+executed 98 and reused two. [Edit movement](edits.py) stayed at medians
+of 5.04 points for 200 renames and 10.14 for 200 insertions.
+
+The probe ran 300,000 random and mutated inputs during qualification.
+At load 6.86, 8.14, 9.20 it ran another 300,000 cuts and swaps over all
+150 public fixtures, the local sets and the gallery candidates. Neither
+run crashed or exceeded 50 ms per case. The separate A/B sheet contains
+ten other public examples per family, selected in path hash order from
+distinct bodies that both renderers drew. Both sides use Helvetica and
+a shared palette where the SVG permits. Authored styling can still differ.
+I checked all 80 panels for content and sampled both appearances. The
+sheet has no preference score. I did not test native app rendering.
+
+## Offline regression check, December 26
+
+I compared the release probe at `c881a4e` with the local edits in the
+Mac queue on an M4 Pro. The [third trial](THIRD.md) remains the latest
+public score. The downloaded Mermaid inputs and original state sheets
+were absent. I used no network sources.
+
+The development set contained 178 distinct strings from the package
+examples, local app tests, diagram unit tests and six earlier picture
+sources. I added twelve examples and repeated four earlier drawings for
+visual review. Some test strings are malformed by design. This counts
+inputs that produced drawings, including repeats. It does not measure
+Mermaid coverage. The same version of [geometry.py](geometry.py) found
+two kinks before and no faults after. Both kinks were in a horizontal
+state fork. The replay ran once at load 9.02, 10.26, 10.35.
+
+| Header | Inputs | Drawn before | Drawn after |
+| --- | ---: | ---: | ---: |
+| agentflow-beta | 2 | 1 | 1 |
+| architecture-beta | 6 | 3 | 6 |
+| block-beta | 2 | 1 | 1 |
+| C4 | 6 | 4 | 6 |
+| classDiagram | 10 | 9 | 9 |
+| cynefin-beta | 2 | 1 | 1 |
+| erDiagram | 3 | 3 | 3 |
+| eventmodeling | 2 | 1 | 1 |
+| flowchart | 44 | 42 | 42 |
+| Fragments or unknown headers | 11 | 0 | 0 |
+| gantt | 12 | 8 | 8 |
+| gitGraph | 14 | 13 | 13 |
+| info | 1 | 0 | 0 |
+| ishikawa | 3 | 2 | 2 |
+| journey | 6 | 2 | 2 |
+| kanban | 2 | 2 | 2 |
+| mindmap | 5 | 5 | 5 |
+| packet | 2 | 1 | 1 |
+| pie | 4 | 4 | 4 |
+| quadrantChart | 3 | 2 | 2 |
+| radar-beta | 2 | 2 | 2 |
+| railroad-ebnf-beta | 2 | 1 | 1 |
+| requirementDiagram | 4 | 3 | 4 |
+| sankey | 2 | 1 | 1 |
+| sequenceDiagram | 9 | 9 | 9 |
+| stateDiagram-v2 | 19 | 19 | 19 |
+| swimlane-beta | 2 | 1 | 1 |
+| timeline | 2 | 2 | 2 |
+| treemap-beta | 1 | 1 | 1 |
+| treeView-beta | 2 | 1 | 1 |
+| usecase-beta | 2 | 1 | 1 |
+| venn-beta | 1 | 1 | 1 |
+| wardley-beta | 2 | 1 | 1 |
+| xychart | 4 | 4 | 4 |
+
+The [probe](probe/main.blood) took the median of 31 warm calls on the
+[cases.py](cases.py) flowchart chains. At load 8.93, 10.10, 10.08 the
+50 and 500 node times were 0.057791 and 0.620500 ms. The final
+[qualify.sh](qualify.sh) run at 10.56, 10.33, 10.36 gave 0.060791 and
+0.628167 ms. The 500 node cycle took 1.019750 ms. Fixed metrics exclude
+native text shaping and painting.
+
+[edits.py](edits.py) ran once per version on the same 200 trees per edit
+type. At loads 10.47, 11.37, 10.71 and 10.56, 10.33, 10.36 the medians
+of untouched node movement were unchanged. Renames moved them 5.04 points
+and leaf additions 10.14 points. The 90th percentiles were 28.8 and 57.6.
+
+### Separate synthetic comparison
+
+I froze 40 generated inputs before changing the renderer. I knew the
+templates. I kept their output closed until after qualification. Each of
+state, C4, architecture and Git had ten cases. Both versions of Blood
+drew all 40 with no measured faults. Pele drew all 40. No judge scored
+them. The sheet uses fixed text metrics and alternates light and dark.
+
+The Mac queue ran the comparison once at load 13.17, 11.35, 10.75.
+The release probe's `--damage` run used those 40 inputs, the 194 local
+inputs and 16 benchmarks. Seed 2519 completed 300,000 cuts and swaps
+without a crash. The slowest call took 1.53 ms. The separate
+`qualify.sh` run completed 300,000 random and mutated inputs with the
+178 local seeds. The slowest call took 18.19 ms. These runs do not
+establish a worst case or cover the absent Mermaid fixtures.
 
 ## Second routing trial, December 26
 

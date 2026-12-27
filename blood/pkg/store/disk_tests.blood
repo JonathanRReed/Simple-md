@@ -75,6 +75,7 @@ priv layer Sim(m: Shared<std.sync.Mutex<Medium>>): Disk {
             s.swapped = !s.swapped
         }
     }
+    fn remove_version(_path: str, _expected: Identity) fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)?; s.temp.clear() } }
     fn remove(_path: str) fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)?; s.temp.clear() } }
     fn sync(_dir: str) fails { Problem } {
         Shared.with_mutex(m) { mut s => tick(mut s)?; s.stable = s.target.clone(); s.flushed = s.temp.clone() }
@@ -83,7 +84,7 @@ priv layer Sim(m: Shared<std.sync.Mutex<Medium>>): Disk {
         Shared.with_mutex(m) { mut s =>
             tick(mut s)?
             if path == "/doc" {
-                simulated(s.target, if s.swapped { 2 } else { 1 })
+                simulated(s.target, if s.swapped || s.unsupported { 2 } else { 1 })
             } else {
                 simulated(s.temp, if s.swapped { 1 } else { 2 })
             }
@@ -200,4 +201,22 @@ test "a metadata warning still publishes the new text" {
         assert notice == Notice { lost_attributes: ["com.apple.metadata:_kMDItemUserTags"] }
     }
     Shared.with_mutex(m) { mut s => assert s.target == [98] }
+}
+
+test "a full disk or a failed staging close leaves the original ready for retry" {
+    let d = text.Document.open([98], text.Options {})?
+    defer d.close()
+    let shot = d.snapshot()
+    defer shot.close()
+    for at in [2u64,4,5] {
+        let m = Shared.new_mutex(Medium { at, fault: 1 })
+        defer Shared.release_mutex(move m)
+        provide { Sim(m) } {
+            let base = simulated([97],1)
+            assert (try save(base,shot)) is .Err(.Full)
+            Shared.with_mutex(m) { mut s => assert s.stable == [97] && s.target == [97] && s.temp.is_empty() }
+            let _ = save(base,shot)?
+            Shared.with_mutex(m) { mut s => assert s.stable == [98] && s.temp.is_empty() }
+        }
+    }
 }

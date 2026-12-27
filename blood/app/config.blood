@@ -19,6 +19,8 @@ struct Preferences {
     numbers: bool = false
     spelling: bool = true
     mode: u32 = 2
+    divider: u32 = 50
+    vim: bool = false
     paper: u32 = 0
 }
 
@@ -38,8 +40,8 @@ priv const LOOKS: [str;3] = ["system","light","dark"]
 priv const MODES: [str;3] = ["live","split","source"]
 priv const PAPER_SIZES: [str;3] = ["auto","a4","letter"]
 priv const FONTS: [str;5] = ["charter","system-ui","georgia","times new roman","helvetica"]
-priv const KEYS: [str;17] = ["appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
-    "reading-font-family","reading-line-height","content-width","open-in","folder-files","autosave","open-quickly-scope"]
+priv const KEYS: [str;19] = ["appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
+    "reading-font-family","reading-line-height","content-width","open-in","folder-files","autosave","open-quickly-scope","preview-divider","vim"]
 
 priv fn choice(value: str, names: [str]) -> Option<u32> {
     for i in 0..names.len() { if names[i] == value { return .Some(i.to_u32()) } }
@@ -64,6 +66,8 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
         "theme" | "appearance" => p.theme = choice(v,LOOKS) ?? { return "Expected system, light or dark." }
         "theme-light" => p.light = choice(v,LIGHT_NAMES) ?? { return "Expected a light theme." }
         "theme-dark" => p.dark = choice(v,DARK_NAMES) ?? { return "Expected a dark theme." }
+        "vim" => p.vim=flag(v) ?? { return "Expected true or false for vim." }
+        "preview-divider" => p.divider = std.num.clamp(std.num.parse_u64(value) ?? { return "Expected a percentage." },20,80).to_u32()
         "mode" => p.mode = choice(v,MODES) ?? { return "Expected live, split or source." }
         "paper-size" => p.paper = choice(v,PAPER_SIZES) ?? { return "Expected auto, a4 or letter." }
         "reading-style" => {
@@ -122,6 +126,8 @@ priv fn Preferences.value(p: Preferences, key: str) -> str {
         "appearance" | "theme" => LOOKS[p.theme.to_u64()].clone()
         "theme-light" => LIGHT_NAMES[p.light.to_u64()].clone()
         "theme-dark" => DARK_NAMES[p.dark.to_u64()].clone()
+        "vim" => "${p.vim}"
+        "preview-divider" => "${p.divider}"
         "mode" => MODES[p.mode.to_u64()].clone()
         "paper-size" => PAPER_SIZES[p.paper.to_u64()].clone()
         "reading-style" => if p.github { "github" } else { "editorial" }

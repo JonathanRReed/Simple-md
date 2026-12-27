@@ -15,6 +15,8 @@ fn Paper.syntax(p: Paper) -> view markdown.Tree from { p } {
 }
 
 pub struct Pane {
+    missing: bool = false
+    copying: bool = false
     output_tag: i32 = 0
     split: Split = Split {}
     zen: bool = false
@@ -69,8 +71,10 @@ pub struct Pane {
     summary: page.Summary = page.Summary.new()
     changes: page.ChangesOnDisk = page.ChangesOnDisk {}
     following: bool = false
+    paused_tail: bool = false
     locked: bool = false
     checking: bool = false
+    reread: bool = false
     pinned: bool = false
     suspended: bool = false
     pub dirty: bool
@@ -156,7 +160,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     } else if p.editor.client != 0 {
         p.draw_source(all)
         if p.editor.split {
-            let split = p.column()
+            let split = p.source_width()
             p.page.paint(mut p.stage.seen)
             p.stage.shift(split)
             p.stage.page(mut p.photos,p.scale,down)
@@ -173,7 +177,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     if p.find.open { p.draw_find(all, ink, muted) }
     let chip = if p.toast != "" { p.toast.clone() } else { p.hover.clone() }
     if chip != "" {
-        let y = p.h - 34.0
+        let y = p.h - if p.editor.status == "" { 34.0 } else { 56.0 }
         let base = p.stage.quads.len()
         p.stage.quad(plain(box(12.0, y, 10.0, 24.0), all, page.solid(p.theme.code_back, 255), page.solid(p.theme.rule, 255), 6.0), true)
         let w = p.stage.say(chip, 21.0, y + 16.0, 12.0, 400, muted, box(0.0, 0.0, p.w - 24.0, p.h), true)
@@ -183,18 +187,24 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     if p.editor.status != "" {
         let bar = box(0.0, p.h - 24.0, p.w, 24.0)
         p.stage.quad(plain(bar, all, page.solid(p.theme.back, 255), 0, 0.0), true)
-        let _ = p.stage.say(p.editor.status, 16.0, p.h - 8.0, 12.0, 400, muted, bar, true)
+        let status = if p.editor.vim.enabled && p.editor.client!=0 { "${p.editor.vim.status()}    ${p.editor.status}" } else { p.editor.status.clone() }
+        let _ = p.stage.say(status, 16.0, p.h - 8.0, 12.0, 400, muted, bar, true)
     }
     if (!p.zen || p.revealed) && p.ready && p.editor.client == 0 && p.summary.done && p.editor.status == "" && chip == "" {
         footer(mut p.stage,p.summary,p.theme,p.w,p.h)
     }
-    if p.ready && p.editor.client == 0 && (p.locked || p.following || p.page.changed is .Some(_)) {
-        let label = if p.locked { "Locked  " } else { "" }
-        if p.following { label.push("Following  ") }
-        if p.page.changed is .Some(_) { label.push("Changed") }
+    if p.ready && p.editor.client == 0 && (p.locked || p.following || p.paused_tail || p.page.changed is .Some(_)) {
         if chip == "" && p.editor.status == "" {
             let clip = box(44.0,p.h-FOOTER,std.num.max(p.w-390.0,0.0),FOOTER)
-            let _ = p.stage.say(label,46.0,p.h-11.0,12.0,500,page.solid(p.theme.link,255),clip,true)
+            let link = page.solid(p.theme.link,255)
+            if p.locked { let _ = p.stage.say("Unlock Tab",46.0,p.h-11.0,12.0,500,link,clip,true) }
+            let x = p.follow_left()
+            if p.following || p.paused_tail {
+                let label = if p.following { "Following" } else { "Jump to latest" }
+                let _ = p.stage.say(label,x,p.h-11.0,12.0,500,link,clip,true)
+                x += 100.0
+            }
+            if p.page.changed is .Some(_) { let _ = p.stage.say("Changed",x,p.h-11.0,12.0,500,link,clip,true) }
         }
     }
     if p.picker.kind != 0 { p.picker.draw(mut p.stage, p.theme, p.w, p.h, p.top) }
@@ -322,4 +332,24 @@ fn Pane.size_button(p: Pane, x: f32, y: f32) -> i32 {
     if p.theme.reading_size > 10 && box(left,p.h-27.0,26.0,24.0).holds(x,y) { return SMALL_TEXT }
     if p.theme.reading_size < 40 && box(left+68.0,p.h-27.0,26.0,24.0).holds(x,y) { return BIG_TEXT }
     0
+}
+
+fn Pane.follow_left(p: Pane) -> f32 { if p.locked { 142.0 } else { 46.0 } }
+
+fn Pane.review_button(p: Pane, x: f32) -> i32 {
+    if p.editor.status != "" || p.toast != "" || p.hover != "" || x >= p.w-346.0 { return 0 }
+    if p.locked && x >= 46.0 && x < 136.0 { return LOCK }
+    if (p.following || p.paused_tail) && x >= p.follow_left() && x < p.follow_left()+94.0 { return FOLLOW }
+    0
+}
+
+fn Pane.pause_tail(mut p: Pane) {
+    if p.following { p.paused_tail = true; p.following = false }
+}
+
+fn Pane.resume_tail(mut p: Pane) {
+    if p.paused_tail && p.page.most() - p.page.offset() <= 2.0 {
+        p.following = true
+        p.paused_tail = false
+    }
 }

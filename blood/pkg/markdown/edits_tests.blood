@@ -23,3 +23,20 @@ test "a document read in pieces" (seed: u64) {
 }
 
 test "random bytes" (seed: u64) { assert prove_noise(seed, 1 + seed % 700) == "" }
+
+test "word edits preserve the whole paragraph and fall back at a line break" {
+    let source = "The cabin stands beside the lake.\n".repeat(1000)
+    let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+    defer doc.close()
+    let tree = parse(std.bytes.of_str(source), Options.github())
+    defer tree.close()
+    for at in [0u64, 3401, 17002, 34] {
+        let cut = at == 34
+        let change = text.Change { from: at, to: if cut { at+1 } else { at }, text: if cut { "" } else { "a" } }
+        let delta = doc.edit([change], [], text.Context { kind: .Other, at_ms: 0 })?
+        let (next, changes) = tree.edited(doc.text(), delta)
+        assert changes.word != cut
+        assert check_same(next, doc.text().bytes(0, doc.text().len())).wrong == ""
+        std.mem.replace(mut tree, move next).close()
+    }
+}

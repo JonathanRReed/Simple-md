@@ -11,6 +11,7 @@ struct Paper {
     lines: Vec<mermaid.Stroke> = []
     paths: Vec<Vec<u64>>
     ports: Vec<(mermaid.Pt,mermaid.Pt)> = []
+    clearance: f32 = 0.0
     remaining: u64 = 400000
 }
 
@@ -93,7 +94,14 @@ fn lane_free(mut p: Paper,s: mermaid.Stroke,from: u64,to: u64) -> bool {
         p.remaining-=cost
         for i in p.strips[k] {
             if i==from || i==to { continue }
-            if hits(s.p0,s.p1,c,p.occupied[i],10) { return false }
+            let r = p.occupied[i]
+            if p.clearance>0.0 && from!=std.u64.MAX && to!=std.u64.MAX {
+                r.x-=p.clearance
+                r.y-=p.clearance
+                r.w+=2.0*p.clearance
+                r.h+=2.0*p.clearance
+            }
+            if hits(s.p0,s.p1,c,r,10) { return false }
         }
         for i in p.paths[k] { if coincident(p,s,p.lines[i]) { return false } }
     }
@@ -174,6 +182,7 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
     if w<=0.0 || h<=0.0 || w>1000000.0 || h>1000000.0 { return false }
     let count = strip(std.num.max(w,h))+2
     let p = Paper { width:w,height:h,horizontal:w>h,strips:Vec.filled(count,[]),paths:Vec.filled(count,[]) }
+    if d.kind=="architecture-beta" { p.clearance = 1.0 }
     let sequence = d.kind=="sequenceDiagram"
     let n = s.nodes.len()
     let base = s.subgraphs.len()
@@ -236,7 +245,7 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
         // A decision diamond needs curved exits on both branches so
         // either caption can be traced back to the same junction.
         let decision = from<n && s.nodes[from].shape==.Diamond && e.label_rect is .Some(_)
-        if !branch && !decision && !e.self_loop && (d.kind.starts_with("C4") || d.kind=="flowchart" || d.kind=="graph") {
+        if !branch && !decision && !e.self_loop && ((d.kind.starts_with("C4") && !e.reversed) || d.kind=="flowchart" || d.kind=="graph") {
             let next = shortcut(mut p,s.strokes,cursor-1,from,to)
             if next>=cursor { cursor = next
                 continue }
@@ -263,7 +272,50 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
         if clear { keep(mut p,stroke) }
         else if !detour(mut p,stroke) { return false }
     }
+    if d.kind=="architecture-beta" { round_elbows(mut p) }
     s.strokes = move p.lines
     d.scene = move s
     true
+}
+
+// Round only solved, axis-aligned corners. Leave a corner square if
+// rounding it would cut across the edge of a service or caption.
+priv fn round_elbows(mut p: Paper) {
+    let lines = std.mem.take(mut p.lines)
+    for current in lines {
+        let i = p.lines.len()
+        if i==0 || current.group==0 || current.kind!=.Line {
+            p.lines.push(current)
+            continue
+        }
+        let prev = p.lines[i-1]
+        let a = prev.p0
+        let b = current.p0
+        let c = current.p1
+        if prev.kind!=.Line || prev.group!=current.group || prev.p1!=b || (a.x==b.x)==(b.x==c.x) {
+            p.lines.push(current)
+            continue
+        }
+        let u = std.f32.hypot(a.x-b.x,a.y-b.y)
+        let v = std.f32.hypot(c.x-b.x,c.y-b.y)
+        let radius = std.num.min(7.0,std.num.min(u,v)*0.45)
+        if radius<1.0 || p.remaining<p.occupied.len() { p.lines.push(current)
+            continue }
+        p.remaining-=p.occupied.len()
+        let left = mermaid.Pt.new(b.x+(a.x-b.x)*radius/u,b.y+(a.y-b.y)*radius/u)
+        let right = mermaid.Pt.new(b.x+(c.x-b.x)*radius/v,b.y+(c.y-b.y)*radius/v)
+        let clear = for r in p.occupied { if hits(left,right,b,r,6) { break false } } else { true }
+        let tail = current
+        if clear {
+            let turn = current
+            turn.kind = .QuadBezier
+            turn.p0 = left
+            turn.ctrl = b
+            turn.p1 = right
+            p.lines[i-1].p1 = left
+            p.lines.push(turn)
+            tail.p0 = right
+        }
+        p.lines.push(tail)
+    }
 }

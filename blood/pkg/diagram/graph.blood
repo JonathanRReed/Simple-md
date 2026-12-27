@@ -1,10 +1,17 @@
 namespace diagram
 
 struct Graph {
+    shape_columns: u64 = 0
+    boundary_columns: u64 = 0
+    bold: Set<str> = Set.new()
+    edge_ink: Map<u64,mermaid.NodeStyle> = Map.new()
+    offsets: Map<u64,mermaid.Pt> = Map.new()
     icons: Map<str,str> = Map.new()
+    alignments: Vec<(u64,u64,bool)> = []
     ports: Vec<(str,str)> = []
     flexible: bool = false
     state: bool = false
+    tags: Map<u64,str> = Map.new()
     marks: Map<u64,str> = Map.new()
     joins: Set<u64> = Set.new()
     branches: Vec<(u64,u64,str)> = []
@@ -57,9 +64,10 @@ fn graph_layout<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,a: Source,s
     if g.flexible {
         for row in a.rows { if part(row.text)=="direction" || row.text.starts_with("direction;") { g.flexible = false } }
     }
-    if !build_scene(move g,mut d,st,m) { problem(mut d,a.header,"graph exceeds routing or canvas limit")
+    links(mut g,a)
+    if !build_scene(mut g,mut d,st,m) { problem(mut d,a.header,"graph exceeds routing or canvas limit")
         return }
-    annotate(mut d,a,st,src)
+    annotate(mut d,a,st,src,g)
 }
 
 fn entity(mut g: Graph,s: str) -> u64 {
@@ -153,13 +161,9 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
         if cmd=="callback" { d.items.push(Item { role:"link",at,text:s.clone() })
             continue }
         if cmd=="classDef" || cmd=="cssClass" || cmd=="style" || (er && cmd=="class") {
-            let spec = after(s," ")
+            let spec = after(s," ").replace(", ",",")
             let body = before(after(spec," "),";")
-            for id in unquote(part(spec)).split(",") {
-                if cmd=="classDef" { styles.classes.insert(id.clone(),paint(body)) }
-                else if cmd=="style" { styles.styles.insert(id.clone(),paint(body)) }
-                else { styles.assigned.insert(id.clone(),body.clone()) }
-            }
+            for id in unquote(part(spec)).split(",") { style_rule(mut styles,cmd,id,body) }
             continue
         }
         if s.starts_with("`") && s.contains("` --> `") {
@@ -173,7 +177,14 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
             continue
         }
         let words = s.replace("..>","..> ").split(" ").filter { v => !v.is_empty() }
-        if er && s.contains("||--o{") && !s.contains(" ||--o{") {
+        if er && s.starts_with("\"") && s.contains("\" ") {
+            let key = before(after(s,"\""),"\"")
+            let body = after(s,"\" ")
+            let op = part(body)
+            if op.contains("--") || op.contains("..") {
+                words = [key,op,unquote(before(after(body," "),":"))]
+            }
+        } else if er && s.contains("||--o{") && !s.contains(" ||--o{") {
             words = [before(s,"||--o{"),"||--o{",before(after(s,"||--o{"),":")]
         } else if er && s.contains(" to ") && s.contains(":") {
             let lhs = before(s,":").split(" ")
@@ -187,7 +198,7 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
             let k: u64 = if words[1].starts_with("\"") { 2 } else { 1 }
             if k+1>=words.len() { problem(mut d,row.at.line,"expected a relationship target")
                 break }
-            let j = if words[k+1].starts_with("\"") && k+2<words.len() { k+2 } else { k+1 }
+            let j = if !er && words[k+1].starts_with("\"") && k+2<words.len() { k+2 } else { k+1 }
             let from = if words[k].starts_with("()") { vertex(mut g,"interface$interfaces",words[0]) } else { entity(mut g,words[0]) }
             if words[k].starts_with("()") { interfaces+=1 }
             let right = if words[j].contains("::") { words[j].clone() } else { before(words[j],":") }

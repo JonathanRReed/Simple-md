@@ -85,7 +85,7 @@ fn message(mut d: Drawing,e: Event,x: f32,u: f32,y: f32,st: mermaid.Style) -> f3
     }
     rule(mut d,start,end,u,end,st.line,op.contains("--"))
     let reverse = op.starts_with("/") || op.starts_with("\\") || op.starts_with("|")
-    if reverse || op.contains("<<") { message_tip(mut d,x,y,-sign,op,st) }
+    if reverse || op.contains("<<") { message_tip(mut d,x,y,if e.src==e.dst { -1.0 } else { -sign },op,st) }
     if !reverse { message_tip(mut d,u,end,sign,op,st) }
     for side in [true,false] {
         if (side && op.starts_with("()")) || (!side && op.ends_with("()")) {
@@ -116,6 +116,13 @@ fn close_bar(mut d: Drawing,mut p: Actor,x: f32,y: f32,st: mermaid.Style,blocked
 fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: mermaid.Style,m: M) {
     d.scene.kind = .Sequence
     let n = q.actors.len()
+    let message_align = "center"
+    let note_align = "center"
+    for item in d.items {
+        if item.role!="config" { continue }
+        if item.text.starts_with("messageAlign:") { message_align = unquote(after(item.text,":")) }
+        if item.text.starts_with("noteAlign:") { note_align = unquote(after(item.text,":")) }
+    }
     let size = st.font_pt
     let gaps: Vec<f32> = Vec.filled(n+1,96.0f32)
     let height: f32 = 48.0
@@ -173,8 +180,9 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
                 let left = xs[e.src]-widths[e.src]/2.0-10.0
                 let right = xs[e.dst-1]+widths[e.dst-1]/2.0+10.0
                 let c = series_color(k,luminance(st.surface)<0.3)
-                box(mut d,left,4.0,right-left,1.0,color.Rgba { r:c.r,g:c.g,b:c.b,a:0.12 },2.0)
-                let _ = multiline(mut d,m,e.at,e.text,x,10.0,st.muted,size,g)
+                let bg = e.tint ?? color.Rgba { r:c.r,g:c.g,b:c.b,a:0.12 }
+                box(mut d,left,4.0,right-left,1.0,bg,2.0)
+                let _ = multiline(mut d,m,e.at,e.text,x,10.0,ink(st.muted,over_page(bg,st.surface)),size,g)
             }
         } else if e.kind=="create" { creating = .Some(e.src)
             y+=height/2.0 }
@@ -192,7 +200,10 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             let icon = created && q.actors[e.dst].kind=="actor"
             let end_x = if icon { u-sign*11.0 } else if created { u-sign*widths[e.dst]/2.0 } else { bar_edge(u,depth,x>=u) }
             let cx = if x==u { start_x+18.0+w/2.0 } else { (start_x+end_x)/2.0 }
-            y = multiline(mut d,m,e.at,e.text,cx,y,st.text,size,g)+6.0
+            let first_label = d.scene.labels.len()
+            let bg = if frames.is_empty() { st.surface } else { frames[frames.len()-1].background ?? st.surface }
+            y = multiline(mut d,m,e.at,e.text,cx,y,ink(st.text,bg),size,g)+6.0
+            align_labels(mut d.scene,first_label,message_align,cx-w/2.0,w)
             if !e.number.is_empty() {
                 let diameter = size*1.35+4.0
                 let wnum = std.num.max(diameter,seq_width(e.number,m,size)+12.0)
@@ -218,7 +229,9 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             let x = if e.op=="left" { xs[e.src]-w/2.0-12.0 } else if e.op=="right" { xs[e.src]+w/2.0+12.0 } else { (xs[e.src]+xs[e.dst])/2.0 }
             x = std.num.max(x,w/2.0+6.0)
             d.scene.width = std.num.max(d.scene.width,x+w/2.0+6.0)
+            let first_label = d.scene.labels.len()
             let bottom = multiline(mut d,m,e.at,e.text,x,y+8.0,st.text,size,g)+8.0
+            align_labels(mut d.scene,first_label,note_align,x-w/2.0+12.0,w-24.0)
             box(mut d,x-w/2.0,y,w,bottom-y,st.node_fill,2.0)
             outline(mut d,x-w/2.0,y,w,bottom-y,st.node_border)
             for j in 0..n {
@@ -228,6 +241,10 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
         } else if e.kind=="title" { y = multiline(mut d,m,e.at,e.text,width/2.0,y,st.text,size,g)+10.0 }
         else if e.kind=="end" {
             let frame = frames.pop() ?? { continue }
+            if frame.fill is .Some(index) {
+                d.scene.fills[index] = .Rect { x:frame.left,y:frame.top,w:frame.right-frame.left,h:y-frame.top,
+                    color:frame.background ?? st.surface,radius:0.0,corners:.Rounded,layer:0 }
+            }
             outline(mut d,frame.left,frame.top,frame.right-frame.left,y-frame.top,st.node_border)
             y+=14.0
         } else {
@@ -254,6 +271,14 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
                 tx = frame.left+12.0
                 rule(mut d,frame.left,y,frame.right,y,st.node_border,true)
             } else {
+                if !frames.is_empty() { frame.background = frames[frames.len()-1].background }
+                if e.kind=="rect" && e.tint is .Some(c) {
+                    frame.background = .Some(over_page(c,frame.background ?? st.surface))
+                    let index = d.scene.fills.len()
+                    frame.fill = .Some(index)
+                    let _ = d.backdrops.insert(index)
+                    box(mut d,x,y,1.0,1.0,st.surface,0.0)
+                }
                 frames.push(frame)
                 if e.kind=="rect" { y+=10.0
                     continue }
@@ -346,6 +371,8 @@ struct FrameSpan {
     left: f32
     right: f32
     top: f32 = 0.0
+    fill: Option<u64> = .None
+    background: Option<color.Rgba> = .None
 }
 
 fn frame_span(events: Vec<Event>,index: u64,xs: Vec<f32>,width: f32,head: f32,level: u64) -> FrameSpan {
@@ -368,4 +395,12 @@ fn frame_span(events: Vec<Event>,index: u64,xs: Vec<f32>,width: f32,head: f32,le
     if hi<lo { return FrameSpan { left:edge,right:width-edge } }
     let left = std.num.max(edge,std.num.min(lo-pad,width-head-edge-2.0))
     FrameSpan { left,right:std.num.min(width-edge,std.num.max(left+head,hi+pad)) }
+}
+
+priv fn align_labels(mut s: mermaid.Scene,first: u64,side: str,x: f32,w: f32) {
+    if side!="left" && side!="right" { return }
+    for i in first..s.labels.len() {
+        let width = s.labels[i].w
+        s.labels[i].x = if side=="left" { x } else { x+w-width }
+    }
 }

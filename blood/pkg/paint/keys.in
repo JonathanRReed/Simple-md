@@ -1,0 +1,79 @@
+        if what == "frames" {
+            let d = std.hot.box_take<Desk>(id)
+            let (width, position) = cut(rest, ' ')
+            let base = std.num.parse_u64(position) ?? 0
+            if base > 0 { d.panes[0].select(mut papers[0].writing[0],base,false) }
+            let host = d.panes[0].host
+            let height = (d.panes[0].down()+36.0+d.panes[0].editor.source.pitch*60.0).to_u64()+1
+            std.hot.box_put<Desk>(id,move d)
+            assert Mac.test_step(host,"resize","{$width, $height}",0.0,0.0)==1
+            settle(id,mut papers,jobs,news,io)
+            let ready = std.hot.box_take<Desk>(id)
+            let source: view page.Source = ready.panes[0].editor.source
+            std.sys.Stdio.eprintln("wanted $height got ${ready.panes[0].h} source ${source.height} pitch ${source.pitch}")
+            assert ((source.height-12.0)/source.pitch).to_u64()==60
+            std.hot.box_put<Desk>(id,move ready)
+            let length = papers[0].content().len()
+            Mac.mark(0)
+            for group in 0..3u32 {
+                for i in 0..40u64 {
+                    let key = if group==0 { "0 a" } else if i%2==0 { "123 " } else { "124 " }
+                    let step = if group==2 { "shift-stroke" } else { "stroke" }
+                    let before = Mac.submissions()
+                    let start = ui.WindowHost.now_ns()
+                    assert Mac.test_step(host,step,key,0.0,0.0)==1
+                    let expected = base + (if group==0 { i+1 } else { 39+i%2 })
+                    while Mac.submissions()==before || papers[0].writing[0].place.selection.head!=expected {
+                        let _ = round(id,mut papers,jobs,news,io,0)
+                        assert ui.WindowHost.now_ns()-start<500_000_000
+                    }
+                    let submit = ui.WindowHost.now_ns()-start
+                    let token = ui.WindowHost.gpu_fence(host,0)
+                    while token != 0 { token = ui.WindowHost.gpu_fence(host,token) }
+                    let end = ui.WindowHost.now_ns()-start
+                    assert Mac.submissions()>before
+                    let sel = papers[0].writing[0].place.selection
+                    assert sel.head==expected && sel.anchor==(if group==2 { base+40 } else { expected })
+                    let prepare = Mac.began()-start
+                    std.sys.Stdio.eprintln("frame $group $submit $end $prepare")
+                    Mac.until(start+16_666_667)
+                }
+                Mac.mark(group+1)
+            }
+            assert papers[0].content().len()==length+40
+            continue
+        }
+        if what == "scroll-frames" {
+            let initial = std.hot.box_take<Desk>(id)
+            let host = initial.panes[0].host
+            assert initial.panes[0].editor.client==0
+            std.hot.box_put<Desk>(id,move initial)
+            Mac.mark(4)
+            let start = ui.WindowHost.now_ns()
+            for i in 0..120u64 {
+                let target = start+i*1_000_000_000/120
+                Mac.until(target)
+                let before = Mac.submissions()
+                let desk = std.hot.box_take<Desk>(id)
+                desk.panes[0].wheel(0.0,if i%40<20 { -42.0 } else { 42.0 })
+                std.hot.box_put<Desk>(id,move desk)
+                let _ = round(id,mut papers,jobs,news,io,0)
+                let submit = ui.WindowHost.now_ns()-target
+                let token = ui.WindowHost.gpu_fence(host,0)
+                while token != 0 { token = ui.WindowHost.gpu_fence(host,token) }
+                let end = ui.WindowHost.now_ns()-target
+                assert Mac.submissions()>before
+                let prepare = Mac.began()-target
+                std.sys.Stdio.eprintln("frame 3 $submit $end $prepare")
+            }
+            Mac.mark(5)
+            for k in 0..2u32 {
+                let stop = ui.WindowHost.now_ns()+1_100_000_000
+                let wait = 0u64
+                while ui.WindowHost.now_ns()<stop {
+                    wait = round(id,mut papers,jobs,news,io,std.num.min(wait,stop.saturating_sub(ui.WindowHost.now_ns())/1_000_000+1))
+                }
+                Mac.mark(6+k)
+            }
+            continue
+        }

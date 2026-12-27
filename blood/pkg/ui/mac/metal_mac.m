@@ -7150,9 +7150,9 @@ uint64_t ui_metal_read_pixels(UiMetal *m, uint8_t *dst, uint64_t dst_cap) {
     uint32_t def_w, def_h;
     offscreen_target_dims(m, &def_w, &def_h);
     if (dst_cap == 0uLL) {
-        uint32_t pw = m->offscreen_tex ? (uint32_t)m->offscreen_tex.width : def_w;
-        uint32_t ph = m->offscreen_tex ? (uint32_t)m->offscreen_tex.height : def_h;
-        return ((uint64_t)pw << 32) | (uint64_t)ph;
+        uint32_t width = m->offscreen_tex ? (uint32_t)m->offscreen_tex.width : def_w;
+        uint32_t height = m->offscreen_tex ? (uint32_t)m->offscreen_tex.height : def_h;
+        return ((uint64_t)width << 32) | (uint64_t)height;
     }
     uint32_t exp_w = (m->offscreen_tex && atomic_load(&m->offscreen_fresh)) ? (uint32_t)m->offscreen_tex.width : def_w;
     uint32_t exp_h = (m->offscreen_tex && atomic_load(&m->offscreen_fresh)) ? (uint32_t)m->offscreen_tex.height : def_h;

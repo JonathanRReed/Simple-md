@@ -170,8 +170,8 @@ pub fn Tables.new() -> Tables { Tables { known: [] } }
 
 pub fn Tables.forget(mut t: Tables) { t.known.clear() }
 
-priv const PAD_X: f32 = 12.0
-priv const PAD_Y: f32 = 8.0
+const PAD_X: f32 = 12.0
+const PAD_Y: f32 = 8.0
 /// The most columns that are drawn, and the widest a cell wants to be.
 priv const MOST_COLUMNS: u32 = 200
 
@@ -242,6 +242,15 @@ priv fn lay_table(mut out: Laid, columns: u32, cells: [Cell], first: bool, sort:
         pics.push(out.pics.len())
         marks.push(out.marks.len())
         labels.push(out.labels.len())
+        // An empty cell has no shaped text. Keep its hit area and insertion point.
+        left = x
+        for c in 0..many {
+            if i+c<row_end && cells[i+c].source!=0xFFFF_FFFF_FFFF_FFFF {
+                let rect = Rect { x:left, y:at, w:widths[c], h:tall+2.0*PAD_Y }
+                out.cell_boxes.push(CellBox { rect, area, source:cells[i+c].source, first:firsts[c], end:firsts[c+1] })
+            }
+            left+=widths[c]
+        }
         // Cells stand in the middle of their row.
         for c in 0..many {
             let down = (tall - highs[c]) / 2.0

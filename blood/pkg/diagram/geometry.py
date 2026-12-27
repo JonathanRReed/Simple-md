@@ -68,6 +68,23 @@ class Picture:
         else:
             parts.append(points)
 
+    def check_shafts(self):
+        # Native normal heads are 8 pt long. The shaft extends half a
+        # point into the base. Join sampled segments before measuring.
+        ends = []
+        for parts in self.edges.values():
+            for part in parts:
+                length = LineString(part).length
+                ends.extend((point,length) for point in (part[0],part[-1]))
+        tree = STRtree([Point(point) for point,_ in ends])
+        for tip in self.tips:
+            lengths = [ends[i][1] for i in tree.query(tip.buffer(8))
+                       if abs(math.dist(tip.coords[0],ends[i][0])-7.5) < .05]
+            if not lengths:
+                self.faults['missing shaft'] += 1
+            elif max(lengths) < 7.99:
+                self.faults['short shaft'] += 1
+
     def membership(self, model):
         # Use the independent parser's declarations, never layout ranks or ports.
         if model.get('type') != 'flowchart':
@@ -141,7 +158,7 @@ class Picture:
                     # Git strokes run center to center under their own commit dots.
                     if not any(nodes[j].contains(end) for end in ends):
                         self.faults['edge through node'] += 1
-                elif key != self.labels[j-len(nodes)][1]:
+                else:
                     self.faults['edge through text'] += 1
         for a,b in pairs(lines):
             shared = a.intersection(b).length
@@ -236,8 +253,36 @@ def sequence(pic, n):
                 pic.faults['activation endpoint'] += 1
 
 
+def fitted_type(n, column=720, height=480):
+    """Fit the whole drawing into a 3:2 panel. The reader can also scroll."""
+    w,h = n['size']
+    scale = min(1, column / max(1, w), height / max(1, h))
+    return min((font[0] * scale for font in n['fonts']), default=math.inf)
+
+
+def right_angle(kind, x, y, c, d, u, v):
+    if kind == 0:
+        return min(abs(u-x),abs(v-y)) < .01
+    # A rounded corner is a short quadratic with axis-aligned tangents.
+    return (kind == 1 and max(abs(x-u),abs(y-v)) <= 12.01 and
+            (abs(x-c)+abs(d-v)<.01 or abs(y-d)+abs(c-u)<.01))
+
+
+def service_contacts(pic, items):
+    owners = {v:k for k,v in pic.names.items()}
+    connections = [e for e in items if e['role']=='edge']
+    for index,edge in enumerate(connections):
+        ends = {owners.get(edge['id']),owners.get(edge['target'])}
+        line = MultiLineString(pic.edges.get(index+len(pic.nodes),[]))
+        for k,node in pic.nodes.items():
+            if k not in ends and line.distance(node) <= .5:
+                pic.faults['foreign box contact'] += 1
+
+
 def native_picture(n, model=None):
     pic = Picture(rect(0,0,*n['size']))
+    if fitted_type(n) < 9 - 1e-5:
+        pic.faults['type below 9 pt'] += 1
     for i,(r,shape) in enumerate(zip(n['nodes'],n['shapes'])):
         pic.nodes[i] = outline(r,shape.split('.')[-1])
     targets = list(pic.nodes.values()) + [rect(*r) for r in n['groups']]
@@ -250,7 +295,7 @@ def native_picture(n, model=None):
             pic.faults['detached head'] += 1
     if n['kind'] in ('sequenceDiagram','timeline'):
         for i,r in enumerate(n['rects']):
-            if r[2]>10 and r[3]>12 and not (r[1]==4 and n['kind']=='sequenceDiagram'):
+            if i not in n.get('backdrops',[]) and r[2]>10 and r[3]>12 and not (r[1]==4 and n['kind']=='sequenceDiagram'):
                 pic.nodes[('box',i)] = rect(*r)
     if n['kind']=='sequenceDiagram':
         sequence(pic,n)
@@ -301,7 +346,18 @@ def native_picture(n, model=None):
             previous = (group,points) if kind==1 else None
         pic.check_bounds(LineString(points).buffer(width/2))
         if group:
+            if n['kind']=='architecture-beta' and not right_angle(kind,x,y,c,d,u,v):
+                pic.faults['slanted segment'] += 1
             pic.edge(int(group)-len(n['clusters']),points)
+    if n['kind']=='architecture-beta':
+        service_contacts(pic,n['items'])
+    if pic.tips:
+        pic.check_shafts()
+    if n['kind'].startswith('C4'):
+        for frame in pic.groups.values():
+            for parts in pic.edges.values():
+                if MultiLineString(parts).intersection(frame.boundary).length > 4:
+                    pic.faults['edge along boundary'] += 1
     if n['outside'] and not pic.faults['outside']:
         pic.faults['outside'] += n['outside']
     for group in small:

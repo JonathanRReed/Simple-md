@@ -24,6 +24,8 @@ pub struct Part {
 /// Everything outside of the parts is as before: the blocks before the first part stayed where they
 /// were, the others only moved.
 pub struct Changes {
+    /// Only the length of a word in a single plain paragraph changed.
+    pub word: bool = false
     /// In order, without overlap.
     pub parts: Vec<Part>
     /// Lists that turned loose or tight and go on outside of the parts. Each is the place in the new

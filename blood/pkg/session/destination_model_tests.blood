@@ -1,0 +1,221 @@
+namespace session
+
+// A file descriptor indexes an inode, independent of its current name.
+// The journal is read at simulated crash points, even while the writer holds its lock.
+priv struct MemoryDisk { files: Vec<store.File> = [], full: bool = false }
+
+priv fn MemoryDisk.find(d: MemoryDisk, path: str) -> Option<u64> {
+    if path != "" { for i in 0..d.files.len() { if d.files[i].path == path { return .Some(i) } } }
+    .None
+}
+
+priv fn MemoryDisk.add(mut d: MemoryDisk, path: str) -> u64 {
+    let i = d.files.len()
+    d.files.push(store.File { path:path.clone(), resolved:path.clone(), bytes:[],
+        id:store.Identity { writable:1, links:1, inode:i+1 } })
+    i
+}
+
+priv layer ModelDisk(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>): store.Disk {
+    fn track(_file: store.File) -> i32 { 0 }
+    fn locate(_fd: i32) -> str { "" }
+    fn secure(_dir: str) {}
+    fn verify_name(_fd: i32, _path: str) {}
+    fn claim(_path: str) -> i32 { 0 }
+    fn nonce() -> u64 { std.sync.Shared.with_mutex(m) { mut d => d.files.len() } }
+    fn create(path: str) -> i32 fails { store.Problem } {
+        std.sync.Shared.with_mutex(m) { mut d =>
+            if d.find(path) is .Some(_) { fail store.Problem.Occupied }
+            d.add(path).to_i32()
+        }
+    }
+    fn write(fd: i32, data: [u8]) fails { store.Problem } {
+        std.sync.Shared.with_mutex(m) { mut d =>
+            if d.full { fail store.Problem.Full }
+            d.files[fd.to_u64()].bytes.push_bytes(data)
+        }
+    }
+    fn metadata(_fd: i32, _file: store.File) -> store.Notice { store.Notice {} }
+    fn flush(_fd: i32) {}
+    fn close(_fd: i32) {}
+    fn publish(a: str, b: str, op: store.Publish) fails { store.Problem } {
+        std.sync.Shared.with_mutex(m) { mut d =>
+            let i = d.find(a) ?? { fail store.Problem.Missing }
+            if d.find(b) is .Some(j) {
+                if !(op is .Swap) { fail store.Problem.Occupied }
+                d.files[j].path = a.clone()
+            } else if op is .Swap { fail store.Problem.Missing }
+            d.files[i].path = b.clone()
+        }
+    }
+    fn remove_version(path: str, expected: store.Identity) fails { store.Problem } {
+        std.sync.Shared.with_mutex(m) { mut d =>
+            let i = d.find(path) ?? { fail store.Problem.Missing }
+            if d.files[i].id != expected { fail store.Problem.Busy }
+            d.files[i].path = ""
+        }
+    }
+    fn remove(path: str) fails { store.Problem } {
+        std.sync.Shared.with_mutex(m) { mut d =>
+            let i = d.find(path) ?? { fail store.Problem.Missing }
+            d.files[i].path = ""
+        }
+    }
+    fn sync(_dir: str) {}
+    fn read(path: str, _follow: bool, _limit: u64) -> store.File fails { store.Problem } {
+        std.sync.Shared.with_mutex(m) { mut d =>
+            let i = d.find(path) ?? { fail store.Problem.Missing }
+            let f = d.files[i].clone()
+            f.resolved = path.clone()
+            f
+        }
+    }
+}
+
+priv struct ExpectedWrite { name: str, value: str, failed: bool, copy: bool }
+priv struct Expected {
+    path: str = "/0"
+    value: str = "initial"
+    saved: str = "initial"
+    files: Vec<(str,str)> = []
+    blocked: bool = false
+    failed: bool = false
+    conflict: bool = false
+}
+
+priv fn Expected.put(mut e: Expected, path: str, value: str) {
+    for i in 0..e.files.len() {
+        if e.files[i].0 == path { e.files[i] = (path.clone(),value.clone()); return }
+    }
+    e.files.push((path.clone(),value.clone()))
+}
+
+priv fn Expected.check(e: Expected, s: Session, w: Workers) needs { store.Disk } fails { store.Problem } {
+    assert s.path == e.path && s.text().bytes(0,999) == std.bytes.of_str(e.value)
+    assert s.failed_destination() == e.blocked && (s.failure is .Some(_)) == e.failed
+    assert (s.incoming is .Some(_)) == e.conflict
+    assert s.saved() == (e.saved == e.value)
+    for f in e.files { assert store.open(f.0)?.bytes == std.bytes.of_str(f.1) }
+    assert s.rev() == w.durable()
+    let draft = store.recover(s.log)?
+    defer draft.close()?
+    assert !draft.torn && draft.path == e.path && draft.rev == s.rev()
+    assert draft.doc.text().bytes(0,999) == std.bytes.of_str(e.value)
+}
+
+priv fn checkpoint(mut s: Session, w: Workers) needs { store.Disk } fails { store.Problem } {
+    if s.pending(w) == 0 { return }
+    let pool = Pool.new()
+    defer pool.close()?
+    w.dispatch(pool,s)?
+    pool.finish()
+    pool.journal()?
+    let .Some(r) = pool.next() else { assert false; return }
+    w.accept(move r)?
+    let _ = s.journal(w,0)
+}
+
+priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, mut counts: Vec<u64>)
+    needs { store.Disk } fails { store.Problem, text.Refused } {
+    let e = Expected { files:[("/0","initial")] }
+    std.sync.Shared.with_mutex(m) { mut d =>
+        let i = d.add(e.path)
+        d.files[i].bytes = std.bytes.of_str(e.value)
+    }
+    let w = Workers.new()
+    defer w.close()?
+    let s = open("/log",.Some(store.open(e.path)?),false,w)?
+    defer s.close()
+    let pending: Option<ExpectedWrite> = .None
+    for i in 1u64..=50 {
+        rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+        let op = (rng >> 32) % 11
+        if i == 50 { op = 8 }
+        if pending is .Some(_) && op >= 3 && op != 7 { op = 8 }
+        if op <= 2 {
+            e.value = "v$i"
+            s.place.selection = text.Selection { anchor:0,head:s.text().len() }
+            let _ = s.insert(e.value,.Other,i)?
+        } else if op <= 5 {
+            let copy = op == 5
+            let named = op != 3
+            let path = if named { "/$i" } else { e.path.clone() }
+            if !named && (e.blocked || e.conflict || e.value == e.saved) { continue }
+            let failed = (rng & 3) == 1
+            assert s.request(w,i,Request { action:if copy { .Duplicate } else { .Save }, path:if named { path.clone() } else { "" } })
+            let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+            std.sync.Shared.with_mutex(m) { mut d => d.full = failed }
+            assert w.done.send(write(move job)) is .Ok(_)
+            std.sync.Shared.with_mutex(m) { mut d => d.full = false }
+            if !failed { e.put(path,e.value) }
+            e.failed = e.blocked
+            pending = .Some(ExpectedWrite { name:path, value:e.value.clone(), failed, copy })
+            if failed { counts[11] += 1 }
+        } else if op == 6 {
+            if e.conflict { let _ = s.choose(true,i)? } else { let _ = s.revert(i)? }
+            for f in e.files { if f.0 == e.path { e.value = f.1.clone() } }
+            e.saved = e.value.clone()
+            e.conflict = false
+            e.failed = false
+            e.blocked = false
+        } else if op == 7 {
+            if pending is .Some(_) || e.failed || e.conflict { assert !s.ready_to_close(w,i) }
+            else if e.saved == e.value { assert s.ready_to_close(w,i) }
+            else { continue }
+        } else if op == 8 {
+            let .Some(job) = std.mem.take(mut pending) else { continue }
+            assert s.receive(w,true)
+            if job.failed {
+                if !job.copy && job.name != e.path { e.blocked = true }
+                e.failed = true
+            } else if !job.copy {
+                if e.path != job.name { s.record_path() }
+                e.path = job.name.clone()
+                e.saved = job.value.clone()
+                e.failed = false
+                e.blocked = false
+                e.conflict = false
+            }
+        } else if op == 9 {
+            let value = "outside$i"
+            std.sync.Shared.with_mutex(m) { mut d =>
+                if d.find(e.path) is .Some(k) { d.files[k].bytes = std.bytes.of_str(value) }
+            }
+            e.put(e.path.clone(),value)
+            assert s.check_disk(w)
+            let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+            assert w.samples.send(inspect(move job)) is .Ok(_)
+            let _ = s.outside(w,i,true)?
+            e.conflict = e.value != e.saved
+            if !e.conflict {
+                e.saved = value.clone()
+                e.value = value.clone()
+                e.failed = e.blocked
+            }
+        } else {
+            if i < 30 || e.conflict || e.failed { continue }
+            w.seal_revision(s,.Some(s.rev()))?
+            assert (try store.open(s.log)) is .Err(.Missing)
+            for f in e.files { assert store.open(f.0)?.bytes == std.bytes.of_str(f.1) }
+            counts[10] += 1
+            return
+        }
+        checkpoint(mut s,w)?
+        e.check(s,w)?
+        counts[op] += 1
+    }
+}
+
+test "destination model compares files, draft, failure and editor after 200000 transitions" {
+    let seed = 45618933u64
+    let counts = Vec.filled<u64>(12,0)
+    let total = 0u64
+    while total < 200000 {
+        let m = std.sync.Shared.new_mutex(MemoryDisk {})
+        defer std.sync.Shared.release_mutex(move m)
+        provide { ModelDisk(m) } { sequence(m,mut seed,mut counts)? }
+        total = 0
+        for i in 0u64..11 { total += counts[i] }
+    }
+    for n in counts { assert n > 100 }
+}

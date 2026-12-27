@@ -123,3 +123,29 @@ fn paste_as_markdown(html: str,plain: str) -> str {
     if out.contains(page.OBJECT) { return "" }
     out
 }
+
+/// Keep an unmatched parenthesis from ending a Markdown destination early.
+fn paste_address(value: str) -> Option<str> {
+    if !value.starts_with("https://") && !value.starts_with("http://") { return .None }
+    let balance = 0i32
+    let uneven = false
+    for ch in std.bytes.of_str(value) {
+        if ch<=32 || ch==127 { return .None }
+        if ch==40 { balance+=1 }
+        if ch==41 { balance-=1; if balance<0 { uneven=true } }
+    }
+    let url = value.replace("\\","%5C")
+    if !uneven && balance==0 { return .Some(url) }
+    if url.contains("<") || url.contains(">") { return .Some(url.replace("(","\\(").replace(")","\\)")) }
+    .Some("<$url>")
+}
+
+/// Do not let a converted table absorb its neighbors as extra rows.
+fn separate_table(c: text.Content,a: u64,b: u64,value: str) -> str {
+    if !value.starts_with("|") || !value.contains("\n| --- |") { return value.clone() }
+    let before = source_string(c,c.line_span(c.point_at(a).line).from,a)
+    let after = source_string(c,b,c.line_span(c.point_at(b).line).to)
+    let left = if before!="" { "\n\n" } else if a>0 { "\n" } else { "" }
+    let right = if after!="" { "\n\n" } else if b<c.len() { "\n" } else { "" }
+    "$left$value$right"
+}

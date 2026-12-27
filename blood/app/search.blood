@@ -2,7 +2,9 @@ namespace app
 
 fn Pane.end_search(mut p: Pane) needs { Mac } {
     Mac.search(p.host,0)
+    p.editor.near.clear()
     p.editor.search = false
+    p.editor.scanning = false
     p.editor.matches.clear()
     p.page.search()
     p.page.height = p.room()
@@ -15,47 +17,67 @@ fn Pane.find_source(mut p: Pane, mut s: session.Session, tag: i32, now: u64)
     needs { Mac, ui.WindowHost, ui.MacTextHost, page.Shaper } {
     if tag == 79 { p.end_search(); return }
     if tag == FIND || tag == REPLACE {
-        Mac.search(p.host,1)
+        if !p.editor.search {
+            let sel = s.place.selection
+            p.editor.scope=text.Selection { anchor:std.num.min(sel.anchor,sel.head),head:std.num.max(sel.anchor,sel.head) }
+        }
+        Mac.search(p.host,if p.editor.scope.anchor!=p.editor.scope.head { 2 } else { 1 })
         p.editor.search = true
         p.page.height = p.room()
         p.dirty = true
         return
     }
     if !p.editor.search { return }
-    let previous = p.page.match_now
-    p.editor.search_rev = s.rev()
-    p.editor.matches.clear()
-    p.page.search()
-    p.dirty = true
-    let positions = Vec.filled<u64>(200_000,0)
-    let buf = positions.items.slice_mut(0,positions.len())
-    let n = Mac.matches(p.host,mut buf)
-    if n == 0 { return }
-    for i in 0..n {
-        let a = s.text().from_utf16(buf[2*i])
-        let b = s.text().from_utf16(buf[2*i+1])
-        if a >= b || s.text().utf16_at(a) != buf[2*i] || s.text().utf16_at(b) != buf[2*i+1] {
-            p.editor.matches.clear()
-            p.page.search()
-            return
-        }
-        p.editor.matches.push(text.Span { from: a, to: b })
-        p.page.matches.push(page.Match { from: p.page.display_place(a), to: p.page.display_place(b) })
+    if tag==76 || p.editor.search_rev!=s.rev() || Mac.search_ready(p.host)==0 {
+        let began = std.perf.now_ns()
+        p.editor.search_rev=s.rev()
+        p.editor.matches.clear()
+        p.page.search()
+        p.editor.supplied=0
+        let scope=client_range(s.text(),p.editor.scope)
+        p.editor.scanning=Mac.begin_search(p.host,scope.at,scope.len)!=0
+        p.editor.near.clear()
+        if p.editor.scanning { p.near_search(s.text()) }
+        p.editor.peak_scan=std.num.max(p.editor.peak_scan,std.perf.now_ns()-began)
+        p.dirty=true
+        return
     }
-    let index = if tag == 76 { 0u64 } else if tag == 80 || tag == NEXT { (previous+1)%n }
+    if p.editor.scanning || p.editor.matches.is_empty() { return }
+    let previous = p.page.match_now
+    let n=p.editor.matches.len()
+    let index = if tag == 80 || tag == NEXT { (previous+1)%n }
         else if tag == 81 || tag == PREVIOUS { (previous+n-1)%n } else { previous%n }
     p.page.match_now = index
     let at = p.editor.matches[index]
     if tag == 77 || tag == 78 {
         let bytes = Vec.filled<u8>(65536,0)
         let out = bytes.items.slice_mut(0,bytes.len())
-        let size = Mac.replacement(p.host,mut out)
+        let size = Mac.replacement(p.host,index,mut out)
         if size > out.len() { p.tell("Replacement is too long."); return }
         let value = std.text.from_utf8_lossy(out[0..size])
-        let data = source_string(s.text(),0,s.text().len())
         let hits: [text.Span] = p.editor.matches
         let ranges = if tag == 77 { hits[index..index+1] } else { hits }
-        let plan = session.replacements(data,s.place.selection,ranges,value)
+        let plan = session.Plan {}
+        if tag==77 || n==1 {
+            plan.changes.push(text.Change { from:at.from,to:at.to,text:value.clone() })
+            plan.matches=1
+        } else if Mac.expand(p.host)!=0 {
+            let total = 0u64
+            for j in 0..n {
+                let len = Mac.replacement(p.host,j,mut out)
+                if len>out.len() || total+len>store.LIMIT { p.tell("Replacement is too long."); return }
+                total+=len
+                let v = std.text.from_utf8_lossy(out[0..len])
+                plan.changes.push(text.Change { from:hits[j].from,to:hits[j].to,text:v })
+            }
+            plan.matches=n
+        } else {
+            if value.len()>store.LIMIT/n { p.tell("Replacement is too long."); return }
+            for hit in ranges {
+                plan.changes.push(text.Change { from:hit.from,to:hit.to,text:value.clone() })
+            }
+            plan.matches=n
+        }
         if plan.matches == 0 { p.tell("Cannot replace these ranges."); return }
         let session.Plan { changes, after, .. } = move plan
         let old = s.snapshot()
@@ -69,6 +91,71 @@ fn Pane.find_source(mut p: Pane, mut s: session.Session, tag: i32, now: u64)
         p.select(mut s,at.from,false)
         p.select(mut s,at.to,true)
     }
+}
+
+/// Early highlights are provisional. Never use them for navigation or edits.
+priv fn Pane.near_search(mut p: Pane,c: text.Content) needs { Mac } {
+    let positions: [u64;128] = [0;128]
+    let n=Mac.visible_matches(p.host,mut positions)
+    for i in 0..n {
+        let a=c.from_utf16(positions[2*i])
+        let b=c.from_utf16(positions[2*i+1])
+        if a<b {
+            p.editor.near.push(text.Span { from:a,to:b })
+            p.page.matches.push(page.Match { from:p.page.display_place(a),to:p.page.display_place(b) })
+        }
+    }
+}
+
+/// Copy a bounded part of the same revision on each turn. Never lend the
+/// worker the live editor, its tree, or AppKit's mutable text buffer.
+fn Pane.scan_part(mut p: Pane, mut s: session.Session) needs { Mac, ui.MacTextHost, ui.WindowHost } {
+    let c = s.text()
+    if p.editor.supplied!=std.u64.MAX {
+        let a = p.editor.supplied
+        let b = std.num.min(a+262144,c.len())
+        let done = b==c.len()
+        if Mac.search_chunk(p.host,c.bytes(a,b),if done { 1 } else { 0 })==0 {
+            p.editor.scanning=false
+            return
+        }
+        p.editor.supplied=if done { std.u64.MAX } else { b }
+        return
+    }
+    let positions: [u64;256] = [0;256]
+    let offset = p.editor.matches.len()
+    let count = Mac.matches(p.host,offset,mut positions)
+    if count==std.u64.MAX { return }
+    if offset==0 { p.editor.near.clear(); p.page.search() }
+    if count==0 {
+        p.editor.scanning=false
+        p.editor.matches.clear()
+        p.page.search()
+        p.dirty=true
+        return
+    }
+    let ascii = c.sum().utf16()==c.len()
+    for i in 0..std.num.min(count-offset,128u64) {
+        let x = positions[2*i]
+        let y = positions[2*i+1]
+        let a = if ascii { x } else { c.from_utf16(x) }
+        let b = if ascii { y } else { c.from_utf16(y) }
+        if a>=b || b>c.len() || (!ascii && (c.utf16_at(a)!=x || c.utf16_at(b)!=y)) {
+            p.editor.scanning=false
+            p.editor.matches.clear()
+            p.page.search()
+            return
+        }
+        p.editor.matches.push(text.Span { from:a,to:b })
+        p.page.matches.push(page.Match { from:p.page.display_place(a),to:p.page.display_place(b) })
+    }
+    if p.editor.matches.len()!=count { return }
+    p.editor.scanning=false
+    let index=0u64
+    for i in 0..count { if p.editor.matches[i].from>=p.editor.source.top { index=i; break } }
+    p.page.match_now=index
+    // A completed query owns the highlights, never the insertion point.
+    p.dirty=true
 }
 
 fn Pane.pattern_search(mut p: Pane, paper: Paper) needs { Mac } {

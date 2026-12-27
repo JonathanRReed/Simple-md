@@ -84,6 +84,13 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
             continue
         }
         if t == SETTINGS { p.items.push(Choice { title: e.label.clone(), hint: e.hint(), tag: t }); continue }
+        if t == COPY_PATH || t == RELATIVE_PATH || t == RECREATE {
+            if (t == RECREATE && state.missing) || (t != RECREATE && state.saved) {
+                p.items.push(Choice { title: e.label.clone(), hint: "", tag: t })
+            }
+            continue
+        }
+        if t == REVERT && !state.saved { continue }
         if state.locked && t >= EDIT { continue }
         if t == REOPEN_TAB && !state.closed { continue }
         if t <= 0 || t == QUIT || t == PALETTE || t == COPY || t == PASTE || t == ALL || t == CUT || e.keys & HIDDEN != 0 { continue }
@@ -91,7 +98,7 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
         if !ready && (t == PIN || t == SECTION || t == TASKS || t == RELOAD || t == REVEAL || t == SIBLINGS || t == FIND || t == FIND_SELECTED || t == TOP || t == BOTTOM || t == OUTLINE || t == COPY_SOURCE || t >= EDIT) { continue }
         if !editing && t >= EDIT && t != LIVE && t != EDIT && t != SIDE && t != SOURCE { continue }
         if editing && (t == SECTION || t == TASKS || t == OUTLINE || t == TOP || t == BOTTOM || t == RELOAD || t == FIND_SELECTED) { continue }
-        p.items.push(Choice { title: if t == PIN && state.pinned { "Unpin Tab" } else if t == LOCK && state.locked { "Unlock Review" } else { e.label.clone() }, hint: e.hint(), tag: t })
+        p.items.push(Choice { title: if t == PIN && state.pinned { "Unpin Tab" } else if t == LOCK && state.locked { "Unlock Tab" } else { e.label.clone() }, hint: e.hint(), tag: t })
     }
     if !state.github {
         p.items.push(Choice { title: "Reading Font: Charter", hint: "", setting: 10 })

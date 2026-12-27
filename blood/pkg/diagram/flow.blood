@@ -7,6 +7,7 @@ struct Flow {
     previous: Vec<u64> = []
     named: Set<str> = Set.new()
     classes: Map<str,mermaid.NodeStyle> = Map.new()
+    bold: Set<str> = Set.new()
     styles: Map<str,mermaid.NodeStyle> = Map.new()
     assigned: Map<str,str> = Map.new()
 }
@@ -15,16 +16,27 @@ fn direction(text: str) -> mermaid.Dir {
     match text { "LR"=>.Right,"RL"=>.Left,"BT"=>.Up,_=>.Down }
 }
 
+fn css_color(raw: str) -> Option<color.Rgba> {
+    let v = raw.trim().lower()
+    if color.parse_hex(v) is .Some(bits) { return .Some(color.from_rgba_u32(bits)) }
+    if color.lookup_named(v) is .Some(bits) { return .Some(color.from_rgba_u32(bits)) }
+    if color.parse_rgb(v) is .Some(bits) { return .Some(color.from_rgba_u32(bits)) }
+    if v=="transparent" { return .Some(color.from_rgba_u32(0)) }
+    .None
+}
+
 fn paint(text: str) -> mermaid.NodeStyle {
     let p = mermaid.NodeStyle {}
     for prop in text.split(",") {
         let key = before(prop,":")
-        let v = after(prop,":")
+        let v = before(after(prop,":"),";")
         if key=="stroke-width" {
             if number(before(v,"px")) is .Some(w) { p.stroke_width = .Some(std.num.clamp(w,0.25,12.0).to_f32()) }
         } else if key=="stroke-dasharray" { p.dashed = .Some(true) }
-        else if color.parse_hex(v) is .Some(bits) {
-            let c = color.from_rgba_u32(bits)
+        else if key=="border" {
+            p.stroke = css_color(after(v,"solid "))
+            if number(before(v,"px")) is .Some(w) { p.stroke_width = .Some(std.num.clamp(w,0.25,12.0).to_f32()) }
+        } else if css_color(v) is .Some(c) {
             if key=="fill" { p.fill = .Some(c) }
             if key=="stroke" { p.stroke = .Some(c) }
             if key=="color" { p.text_color = .Some(c) }
@@ -94,11 +106,12 @@ fn node_spec(mut n: mermaid.FlowNode,t: Token,src: str) -> Range {
         if !name.is_empty() { n.shape = shape(unquote(name)) }
         let v = after(t.text,"label:")
         if !v.is_empty() {
-            let q = if v.starts_with("\"") { before(v[1..v.len()],"\"") } else { before(v,",") }
+            let q = if v.starts_with("\"") { before(v[1..v.len()],"\"") }
+                else if v.starts_with("'") { before(v[1..v.len()],"'") } else { before(v,",") }
             n.label = decoded(q)
             at.start = t.inner.end-v.len()
             at.end = at.start+q.len()
-            if v.starts_with("\"") { at.end = std.num.min(t.inner.end,at.end+2) }
+            if v.starts_with("\"") || v.starts_with("'") { at.end = std.num.min(t.inner.end,at.end+2) }
         }
         match name {
             "sm-circ" | "start" | "framed-circle" | "fr-circ" | "fork" | "join" | "hourglass" | "bolt" | "f-circ" | "cross-circ" => {
@@ -245,9 +258,7 @@ fn statement(mut f: Flow,mut a: Source,mut d: Drawing,src: str,r: Row) {
     if key=="style" || key=="classDef" || key=="class" {
         let body = before(after(rest," "),";")
         for name in part(rest).split(",") {
-            if key=="class" { f.assigned.insert(name.clone(),body.clone()) }
-            else if key=="style" { f.styles.insert(name.clone(),paint(body)) }
-            else { f.classes.insert(name.clone(),paint(body)) }
+            style_rule(mut f,key,name,body)
         }
         return
     }
@@ -255,17 +266,49 @@ fn statement(mut f: Flow,mut a: Source,mut d: Drawing,src: str,r: Row) {
     if d.line==0 { chain(mut f,mut a,ts,src,mut d) }
 }
 
+fn style_rule(mut f: Flow,cmd: str,key: str,spec: str) {
+    if cmd=="class" || cmd=="cssClass" {
+        let names = f.assigned.get(key) ?? ""
+        f.assigned.insert(key.clone(),"$names ${before(spec,";")}".trim())
+        return
+    }
+    let direct = cmd=="style"
+    let body = spec.replace(" ","")
+    if body.contains("font-weight:bold") || body.contains("font-weight:700") {
+        let _ = f.bold.insert(if direct { "#$key" } else { key.clone() })
+    }
+    if direct { f.styles.insert(key.clone(),paint(spec)) }
+    else { f.classes.insert(key.clone(),paint(spec)) }
+}
+
+priv fn resolved(mut f: Flow,key: str) -> mermaid.NodeStyle {
+    let style = f.classes.get("default") ?? mermaid.NodeStyle {}
+    let names = f.assigned.get(key) ?? ""
+    let heavy = f.bold.contains("default") || f.bold.contains("#$key")
+    for name in names.split(" ") {
+        if f.classes.lookup(name) is .Some(p) { style = mermaid.NodeStyle.merge(style,p) }
+        if f.bold.contains(name) { heavy = true }
+    }
+    if heavy { let _ = f.graph.bold.insert(key.clone()) }
+    if f.styles.lookup(key) is .Some(p) { style = mermaid.NodeStyle.merge(style,p) }
+    style
+}
+
 fn resolve(mut f: Flow) {
     let kept: Vec<mermaid.FlowNode> = []
     let remap: Vec<u64> = []
+    for i in 0..f.graph.groups.len() {
+        let key = f.graph.groups[i].key.clone()
+        let style = resolved(mut f,key)
+        f.graph.groups[i].style = move style
+    }
+    for i in 0..f.graph.nodes.len() {
+        let key = f.graph.nodes[i].key.clone()
+        let style = resolved(mut f,key)
+        f.graph.nodes[i].style = move style
+    }
     for node in mut f.graph.nodes {
         let id = node.key
-        let style = f.classes.get("default") ?? mermaid.NodeStyle {}
-        if f.assigned.lookup(id) is .Some(name) {
-            if f.classes.lookup(name) is .Some(p) { style = mermaid.NodeStyle.merge(style,p) }
-        }
-        if f.styles.lookup(id) is .Some(p) { style = mermaid.NodeStyle.merge(style,p) }
-        node.style = move style
         remap.push(kept.len())
         if f.groups.contains(id) { continue }
         node.id = mermaid.NodeId.of(kept.len())

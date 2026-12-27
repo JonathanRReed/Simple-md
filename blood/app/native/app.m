@@ -41,7 +41,7 @@ static NSPasteboard *testBoard;
 static __weak NSWindow *testWindow;
 static BOOL screensAsleep;
 static NSString *panelPath;
-static BOOL panelApproved;
+static BOOL panelApproved, replacementConfirmed;
 static NSInteger popupTag;
 static void releaseBoard(void) { @autoreleasepool { [testBoard releaseGlobally]; } }
 static NSWindow *current(void) { return testBoard ? testWindow : NSApp.keyWindow; }
@@ -392,7 +392,7 @@ static NSMenuItem *find_item(NSMenu *m, int32_t tag) {
 void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
     @autoreleasepool {
         NSMenuItem *i = find_item(NSApp.mainMenu, tag);
-        if (tag == 44) i.title = on ? @"Unlock Review" : @"Lock for Review";
+        if (tag == 44) i.title = on ? @"Unlock Tab" : @"Lock for Review";
         if (tag == 39) i.title = on ? @"Unpin Tab" : @"Pin Tab";
         i.enabled = enabled != 0;
         i.state = on ? NSControlStateValueOn : NSControlStateValueOff;
@@ -490,6 +490,25 @@ static dispatch_source_t source_of(const char *path, int32_t id, unsigned long w
 void sm_unwatch(int32_t id) {
     for (dispatch_source_t source in watches[@(id)]) dispatch_source_cancel(source);
     [watches removeObjectForKey:@(id)];
+}
+
+// The old name must be gone and both the descriptor and new name must
+// refer to the exact inode the reader opened. Never follow a backup to Trash.
+uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64_t ino, uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        dispatch_source_t file = watches[@(id)].firstObject;
+        struct stat st;
+        char path[PATH_MAX];
+        if (!file || !lstat(text_of(old,n).fileSystemRepresentation,&st) || errno != ENOENT) return 0;
+        int fd = (int)dispatch_source_get_handle(file);
+        if (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+            (uint64_t)st.st_dev != dev || st.st_ino != ino || fcntl(fd,F_GETPATH,path) ||
+            lstat(path,&st) || !S_ISREG(st.st_mode) || (uint64_t)st.st_dev != dev || st.st_ino != ino) return 0;
+        size_t size = strlen(path);
+        if (size > cap || strstr(path,"/.Trash") || strstr(path,"/.Trashes") || strrchr(path,'/')[1] == '.') return 0;
+        memcpy(out,path,size);
+        return size;
+    }
 }
 
 void sm_watch(int32_t id, const uint8_t *path, size_t n) {
@@ -603,17 +622,22 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
                 !w.contentView.hidden && (sm_top(host) == 0) == hidden &&
                 (w.titleVisibility == NSWindowTitleHidden) == hidden &&
                 [w standardWindowButton:NSWindowCloseButton].hiddenOrHasHiddenAncestor == hidden;
-        } else if ([step isEqual:@"pattern"]) {
+        } else if ([step isEqual:@"find-option"]) {
+            SmSearch *bar = barFor(host);
+            NSButton *button = [value isEqual:@"words"] ? bar.words : [value isEqual:@"case"] ? bar.exact : bar.selection;
+            if (!button.enabled) return 0;
+            [button performClick:nil];
+        } else if ([step isEqual:@"pattern"] || [step isEqual:@"literal"]) {
             SmSearch *bar = barFor(host);
             if (!bar) return 0;
             bar.query.stringValue = value;
-            bar.pattern.state = NSControlStateValueOn;
+            bar.pattern.state = [step isEqual:@"pattern"];
             add(1,Preview,host,nil);
         } else if ([step isEqual:@"matches"]) {
             return [barFor(host).count.stringValue isEqual:value];
-        } else if ([step isEqual:@"replace-all"]) {
+        } else if ([step isEqual:@"replace-all"] || [step isEqual:@"replace-one"]) {
             barFor(host).replacement.stringValue = value;
-            add(1,ReplaceAll,host,nil);
+            add(1,[step isEqual:@"replace-all"] ? ReplaceAll : Replace,host,nil);
         } else if ([step isEqual:@"stroke"]) {
             NSArray *parts = [value componentsSeparatedByString:@" "];
             if (parts.count != 2) return 0;
@@ -696,9 +720,24 @@ uint32_t sm_allowed(const uint8_t *root, size_t n, const uint8_t *path, size_t m
     }
 }
 
+// A URL can be claimed after AppKit accepted it. Blood reads a snapshot
+// before asking this question and the worker compares it again at publication.
+uint32_t sm_confirm_replace(const uint8_t *path, size_t n, uint64_t bytes) {
+    @autoreleasepool {
+        if (testBoard) return replacementConfirmed;
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = [NSString stringWithFormat:@"Replace “%@”?",text_of(path,n).lastPathComponent];
+        alert.informativeText = [NSString stringWithFormat:@"The file now contains %llu bytes. This will replace its contents.",bytes];
+        [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
+        [alert addButtonWithTitle:@"Replace"];
+        return [alert runModal] == NSAlertSecondButtonReturn;
+    }
+}
+
 static uint64_t savePanel(const uint8_t *root, size_t n, NSString *name, uint8_t *out, size_t cap) {
     @autoreleasepool {
         NSString *path = nil;
+        replacementConfirmed = panelApproved;
         BOOL approved = !testBoard || panelApproved;
         panelApproved = NO;
         if (testBoard) { path = panelPath; panelPath = nil; }
@@ -706,6 +745,16 @@ static uint64_t savePanel(const uint8_t *root, size_t n, NSString *name, uint8_t
             NSSavePanel *panel = NSSavePanel.savePanel;
             if (n) panel.directoryURL = [NSURL fileURLWithPath:text_of(root,n) isDirectory:YES];
             panel.nameFieldStringValue = name;
+            if ([name.pathExtension.lowercaseString isEqual:@"md"] ||
+                [name.pathExtension.lowercaseString isEqual:@"mdx"] ||
+                [name.pathExtension.lowercaseString isEqual:@"markdown"]) {
+                NSMutableArray *types = [NSMutableArray array];
+                for (NSString *ext in @[@"md",@"markdown",@"mdx"]) {
+                    UTType *type = [UTType typeWithFilenameExtension:ext];
+                    if (type) [types addObject:type];
+                }
+                panel.allowedContentTypes = types;
+            }
             if ([panel runModal] == NSModalResponseOK) path = panel.URL.path;
         }
         NSData *data = [path dataUsingEncoding:NSUTF8StringEncoding];
@@ -717,8 +766,8 @@ static uint64_t savePanel(const uint8_t *root, size_t n, NSString *name, uint8_t
     }
 }
 
-uint64_t sm_save_panel(const uint8_t *root, size_t n, uint8_t *out, size_t cap) {
-    return savePanel(root,n,@"Untitled.md",out,cap);
+uint64_t sm_save_panel(const uint8_t *root, size_t n, const uint8_t *name, size_t m, uint8_t *out, size_t cap) {
+    @autoreleasepool { return savePanel(root,n,text_of(name,m),out,cap); }
 }
 
 uint64_t sm_export_panel(const uint8_t *root, size_t n, const uint8_t *name, size_t m, uint8_t *out, size_t cap) {

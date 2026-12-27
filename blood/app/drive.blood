@@ -29,6 +29,27 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             std.hot.box_put<Desk>(id, move d)
             continue
         }
+        if what=="cancel-search" {
+            let d = std.hot.box_take<Desk>(id)
+            let k = d.driver_pane()
+            let ok = d.office.testing && Mac.test_step(d.panes[k].host,"literal",rest,0.0,0.0)!=0
+            std.hot.box_put<Desk>(id,move d)
+            if !ok { return 1 }
+            let _ = round(id,mut papers,jobs,news,io,0)
+            let after = std.hot.box_take<Desk>(id)
+            let scanning = after.panes[k].editor.scanning && !after.panes[k].editor.near.is_empty()
+            std.hot.box_put<Desk>(id,move after)
+            if !scanning { return 1 }
+            continue
+        }
+        if what=="scan-budget" {
+            let d = std.hot.box_take<Desk>(id)
+            let elapsed = d.panes[d.driver_pane()].editor.peak_scan
+            std.hot.box_put<Desk>(id,move d)
+            std.sys.Stdio.eprintln("peak search step $elapsed ns")
+            if elapsed==0 || elapsed>4_000_000 { return 1 }
+            continue
+        }
         if what == "play-keys" {
             return play_keys(id,mut papers,jobs,news,io)
         }
@@ -66,8 +87,15 @@ fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: st
     }
 }
 
+// A reload clears the timer when it starts. The old page stays ready
+// until the worker replies, so readiness alone cannot settle a drive.
+fn Pane.waits(p: Pane) -> bool {
+    p.checking || p.copying || p.picker.loading || !p.photos.pending.is_empty() ||
+        p.check_at != 0 || p.part || (p.path != "" && !p.ready && p.words.0 == "")
+}
+
 fn Desk.waits(d: Desk) -> bool {
-    for p in d.panes { if p.picker.loading || !p.photos.pending.is_empty() || p.check_at != 0 || p.part || (p.path != "" && !p.ready && p.words.0 == "") { return true } }
+    for p in d.panes { if p.waits() { return true } }
     false
 }
 
@@ -155,6 +183,50 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
         }
         "menu" => d.command(papers, n.to_i32(), host, jobs)
+        "private-paste" => {
+            if !d.office.headless { return false }
+            d.office.copied=rest.replace("␉","\t").replace("␊","\n")
+        }
+        "vim-mode" => return d.panes[k].editor.vim.status()==rest
+        "source-drag" => {
+            let source: view page.Source=d.panes[k].editor.source
+            let row=source.row(n.to_u64()) ?? { return false }
+            let r=source.rows[row]
+            if m.to_u64()>r.to { return false }
+            let y=d.panes[k].down()+r.y+source.pitch/2.0
+            let left=r.caret(n.to_u64())
+            let right=r.caret(m.to_u64())
+            d.event(mut papers,host,event(4,1<<18,left,y),jobs)
+            d.event(mut papers,host,event(3,0,right,y),jobs)
+            d.event(mut papers,host,event(5,0,right,y),jobs)
+        }
+        "inside-image" => {
+            let p: view Pane=d.panes[k]
+            let top = -p.page.into
+            for block in p.page.blocks {
+                if block.i<p.page.first { continue }
+                for pic in block.laid.pics {
+                    at.x=p.page.left+pic.x+pic.w*0.9
+                    at.y=p.down()+top+pic.y+pic.h*0.5
+                    return pic.w>10.0 && pic.h>10.0 && at.y<p.h
+                }
+                top+=block.laid.height
+            }
+            return false
+        }
+        "carets" => {
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            if papers[i].writing.is_empty() { return false }
+            let primary=papers[i].writing[0].place.selection
+            let got="${primary.anchor},${primary.head}"
+            for s in d.panes[k].editor.others { got.push(" ${s.anchor},${s.head}") }
+            return got==rest
+        }
+        "source-bytes" => {
+            let i = paper_of(papers,d.panes[k].id) ?? { return false }
+            let c = papers[i].content()
+            return source_string(c,0,c.len()) == rest.replace("␍","\r").replace("␊","\n").replace("␠"," ")
+        }
         "folded" => return d.panes[k].editor.source.folds.len() == n.to_u64()
         "split" => {
             let p: view Pane = d.panes[k]
@@ -215,6 +287,18 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "typography" => {
             let t: view page.Theme = d.panes[k].page.theme
             return t.reading_size.to_f64() == n && std.f32.abs(t.zoom - m.to_f32()) < 0.001
+        }
+        "drag-divider" => {
+            let x=d.panes[k].source_width()
+            let y=d.panes[k].h/2.0
+            let target=n.to_f32()*d.panes[k].w/100.0
+            d.event(mut papers,host,event(4,1<<18,x,y),jobs)
+            d.event(mut papers,host,event(3,0,target,y),jobs)
+            d.event(mut papers,host,event(5,0,target,y),jobs)
+        }
+        "divider" => {
+            let p: view Pane=d.panes[k]
+            return p.editor.split && p.editor.divider==n.to_u32() && p.page.width+p.source_width()==p.w
         }
         "linked" => {
             let p: view Pane = d.panes[k]
@@ -279,7 +363,7 @@ fn Pane.place_of(mut p: Pane, papers: Vec<Paper>, word: str) -> Option<(f32, f32
     while y < p.room() {
         let x: f32 = p.theme.side
         while x < p.w {
-            let there = !(p.page.under(x, y) is .Nothing)
+            let there = !(p.page.under(x, y) is .Nothing) && (!p.editor.live || p.page.disclosure_at(x,y) is .None)
             if there && p.page.piece_at(x, y, .Word) is .Some(r) { if p.page.plain(papers[i].syntax(), now, r.0, r.1) == word { return .Some((x + 8.0, y + 4.0 + p.down())) } }
             x += 4.0
         }
@@ -297,6 +381,7 @@ fn Desk.say_state(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Stdio, Mac } 
     let k = d.driver_pane()
     if d.office.testing {
         let p: view Pane = d.panes[k]
+        std.sys.Stdio.eprintln("status [${p.editor.status}] edited ${p.editor.edited} missing ${p.missing}")
         if p.outline.open { std.sys.Stdio.eprintln("outline rows ${p.outline.rows.len()} active ${p.outline.active} query [${p.outline.query}]") }
         let r = if p.ready { p.page.reading() } else { (0u64, 0.0f32) }
         std.sys.Stdio.eprintln("dark ${d.office.dark} words [${p.words.0}] place ${r.0} ${r.1} size ${p.w} ${p.h}")

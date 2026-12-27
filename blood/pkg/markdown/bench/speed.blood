@@ -135,3 +135,19 @@ fn parse_again(file: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let source = std.sys.Fs.read(file)?
     for _ in 0u64..1000 { markdown.parse(source, markdown.Options.github()).close() }
 }
+
+/// Alternate inserting and removing text. Times include releasing the previous tree.
+fn measure_shapes() needs { std.sys.Stdio } fails { text.Refused } {
+    let size = 10_485_760u64
+    let line = "The cabin stands beside the lake.\n"
+    let prose = line.repeat(size / line.len())
+    type_at("paragraph", std.bytes.of_str(prose), 0, "a", 40)?
+    type_at("line", std.bytes.of_str("a".repeat(size)), size / 2, "a", 40)?
+    type_at("list", repeat(100_000) { _ => "- item\n" }, 350_003, "a", 40)?
+    type_at("code", std.bytes.of_str("```\n$prose```\n"), size / 2, "a", 40)?
+    type_at("table", repeat(50_001) { i => if i == 0 { "|a|b|\n|-|-|\n" } else { "|a|b|\n" } }, 150_001, "a", 40)?
+    type_at("quotes", std.bytes.of_str("${"> ".repeat(10_000)}word"), 20_002, "a", 40)?
+    type_at("brackets", std.bytes.of_str("${"[".repeat(10_000)}word${"]".repeat(10_000)}"), 10_002, "a", 40)?
+    type_at("open fence", std.bytes.of_str(prose), 0, "```\n", 40)?
+    type_at("open comment", std.bytes.of_str(prose), 0, "<!--\n", 40)?
+}

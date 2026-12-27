@@ -1,5 +1,44 @@
 namespace session
 
+/// A failed destination protects the source even if a different operation succeeds.
+/// Event                         Destination                Journal
+/// Save As started               own ticket and revision    unchanged
+/// Failed or superseded write    retain failed intent       unchanged
+/// Duplicate or disk sample      unchanged                  unchanged
+/// Save As succeeded             use returned file          queue a new generation
+/// Checkpoint reply              unchanged                  acknowledge one in FIFO order
+/// Checkpoint error              unchanged                  rebuild discarded suffix
+/// Confirmed revert              return to source           record edit
+struct Destination {
+    target: str = ""
+    revision: u64 = 0
+    ticket: u64 = 0
+    blocked: Option<store.Problem> = .None
+    sent: u64 = 0
+    confirmed: u64 = 0
+}
+
+fn Destination.pending(d: Destination) -> bool { d.sent != d.confirmed }
+
+fn Destination.acknowledge(mut d: Destination, failed: bool) {
+    if failed { d.confirmed = d.sent }
+    else if d.pending() { d.confirmed += 1 }
+}
+
+fn Destination.begin(mut d: Destination, path: str, ticket: u64, rev: u64) {
+    d.target = path.clone()
+    d.ticket = ticket
+    d.revision = rev
+}
+
+fn Destination.resolve(mut d: Destination, ticket: u64, error: Option<store.Problem>) {
+    if ticket == d.ticket && d.target != "" {
+        d.ticket = 0
+        d.blocked = error.clone()
+        if error is .None { d.target = "" }
+    }
+}
+
 @derive(Copy, Eq)
 pub enum State { Saved, Editing, Saving, Slow, Failed, Conflict }
 
@@ -12,7 +51,22 @@ pub fn Session.state(s: Session, now: u64) -> State {
 }
 
 pub fn Session.due(s: Session, now: u64) -> bool {
-    s.state(now) == .Editing && s.base is .Some(_) && s.allowed && now.saturating_sub(s.last) >= 900
+    s.deadline(now) <= now
+}
+
+priv fn Session.deadline(s: Session, now: u64) -> u64 {
+    if s.base is .None || !s.allowed || s.saved() || s.missing { return std.u64.MAX }
+    if s.state(now) == .Failed { return s.save_retry ?? std.u64.MAX }
+    if s.state(now) != .Editing { return std.u64.MAX }
+    std.num.min(s.last + 900, (s.dirty_since ?? s.last) + 5000)
+}
+
+pub fn Session.rebinding(s: Session) -> bool { s.destination.pending() && s.log_error is .None }
+
+pub fn Session.failed_destination(s: Session) -> bool { s.destination.blocked is .Some(_) }
+
+pub fn Session.guarded(s: Session) -> bool {
+    !s.allowed && !s.path.is_empty() && !s.saved()
 }
 
 @derive(Copy, Eq)
@@ -37,6 +91,7 @@ linear struct Write {
 
 struct Receipt {
     ticket: u64
+    named: bool
     duplicate: str
     source: u64
     state: u64
@@ -70,6 +125,7 @@ pub fn Session.request(mut s: Session, w: Workers, now: u64, move request: Reque
         }
         return true
     }
+    if !named && s.failed_destination() { return false }
     if !named && (s.incoming is .Some(_) || s.base is .None) { return false }
     if request.action == .Move {
         if s.incoming is .Some(_) || s.base is .None { return false }
@@ -79,7 +135,7 @@ pub fn Session.request(mut s: Session, w: Workers, now: u64, move request: Reque
             return s.save(w,now,"")
         }
     }
-    if request.action != .Duplicate { s.allowed = true }
+    if !named { s.allowed = true }
     if !named && s.saved() {
         // Undo can return to the saved text after a failed write. Compare
         // with the file, so the old error does not stay forever.
@@ -88,11 +144,14 @@ pub fn Session.request(mut s: Session, w: Workers, now: u64, move request: Reque
     s.doc.end_step()
     let Request { path, action, approved } = move request
     let base: Option<store.File> = if escape { .None } else { std.mem.replace(mut s.base,.None) }
-    let job = Write { shot: s.doc.snapshot(), base: move base, path, action, approved, ticket: s.ticket+1 }
+    let job = Write { shot: s.doc.snapshot(), base: move base, path: path.clone(), action, approved, ticket: s.ticket+1 }
     if !enqueue(mut s,w,move job) { return false }
+    if named && action == .Save { s.destination.begin(path,s.ticket+1,s.rev()) }
     if escape { s.alternate = .Some(now) }
     else { s.ticket += 1; s.started = .Some(now) }
-    s.failure = .None
+    if action == .Save { s.dirty_since = .None }
+    s.save_retry = .None
+    s.failure = s.destination.blocked.clone()
     true
 }
 
@@ -137,6 +196,7 @@ fn publish(job: Write, mut notice: store.Notice) -> store.File needs { store.Dis
 
 fn write(move job: Write) -> Receipt needs { store.Disk } {
     let notice = store.Notice {}
+    let named = !job.path.is_empty()
     let result = try publish(job, mut notice)
     let Write { shot, base, ticket, action, .. } = move job
     defer shot.close()
@@ -146,7 +206,7 @@ fn write(move job: Write) -> Receipt needs { store.Disk } {
         .Ok(file) => if action == .Duplicate { duplicate = file.path.clone() } else { base = .Some(move file) }
         .Err(e) => error = .Some(move e)
     }
-    Receipt { ticket, duplicate, source: shot.source, state: shot.state, base: move base, notice: move notice, error: move error }
+    Receipt { ticket, named, duplicate, source: shot.source, state: shot.state, base: move base, notice: move notice, error: move error }
 }
 
 pub fn Workers.save_files(w: Workers) needs { store.Disk } {
@@ -178,23 +238,33 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
     }
     if r.source != s.doc.source() { s.failure = .Some(.Sequence); return false }
     if r.ticket < s.ticket { return true }
+    s.destination.resolve(r.ticket,r.error)
     if r.ticket > s.ticket {
         s.alternate = .None
-        if r.error is .Some(e) { s.failure = .Some(e.clone()); return true }
+        if r.error is .Some(e) {
+            s.failure = .Some(e.clone())
+            if s.started is .None { queued(mut s,w,started) }
+            return true
+        }
         s.ticket = r.ticket
     }
-    let Receipt { state, base, notice, error, duplicate, .. } = move r
+    let Receipt { state, base, notice, error, duplicate, named, .. } = move r
     s.base = move base
     s.started = .None
     s.failure = move error
+    if !named && s.failure == .Some(.Missing) { s.missing = true }
     if duplicate != "" {
         s.duplicate = duplicate
     } else if s.failure is .None {
         s.doc.mark_saved(state)
+        s.missing = false
+        s.allowed = true
+        s.backoff = 2000
         s.notice = move notice
         s.incoming = .None
         if s.base is .Some(f) { s.path = f.path.clone() }
     }
+    if s.failed_destination() { s.failure = s.destination.blocked.clone() }
     if s.alternate is .None { queued(mut s, w, started) }
     true
 }
@@ -210,10 +280,15 @@ fn queued(mut s: Session, w: Workers, started: u64) {
 pub fn reason(p: store.Problem) -> str {
     match p {
         .Full => "The disk is full. Free space or save a copy on another disk."
-        .ReadOnly => "This file is read-only. Save a copy."
+        .ReadOnly => "The file or folder is read-only. Use Save As."
+        .NotRegular => "A folder or another non-text item is in the way. Choose another name."
+        .Unsupported => "This disk cannot publish the file safely. Save on another disk."
+        .CrossDevice => "Move works on the same disk. Use Save As to copy to another disk."
+        .InvalidPath => "Choose a shorter file name or another folder."
+        .Corrupt => "The recovery draft is damaged. The original draft is still on disk."
         .Missing => "The file was moved or deleted. Use Save As."
         .Occupied => "That name is taken. Choose another name."
-        .Conflict(path) => "The file changed during saving. Check $path before trying again."
+        .Conflict(_) => "The file changed during saving. Compare versions or use Save As."
         .TooLarge => "The file is too large to save. Copy your edits."
         .Encoding => "This file is not UTF-8 text. Open a UTF-8 copy."
         .Busy => "The file is busy. Try again."
@@ -258,6 +333,10 @@ pub fn Session.check_closed(s: Session, w: Workers) needs { store.Disk } fails {
 pub fn Session.poll(mut s: Session, w: Workers, now: u64, autosave: bool) -> bool {
     if w.source.load(.Acquire) != s.doc.source() { return false }
     let changed = s.receive(w, false)
+    if changed && !s.failed_destination() && (s.failure == .Some(.Full) || s.failure == .Some(.Io)) {
+        s.save_retry = .Some(now + s.backoff)
+        s.backoff = std.num.min(s.backoff * 2, 30000)
+    }
     changed = s.journal(w, now) || changed
     if autosave && s.due(now) { return s.save(w, now, "") }
     changed
@@ -266,15 +345,14 @@ pub fn Session.poll(mut s: Session, w: Workers, now: u64, autosave: bool) -> boo
 /// The host can sleep until the earlier of its cursor timer and this deadline.
 pub fn Session.wait_ms(s: Session, now: u64) -> u64 {
     let wait = 86_400_000u64
-    if s.state(now) == .Editing && s.allowed && s.base is .Some(_) {
-        wait = (s.last + 900).saturating_sub(now)
-    }
-    if s.log_error is .Some(_) && !s.restarting { wait = std.num.min(wait,s.retry_at.saturating_sub(now)) }
+    wait = std.num.min(wait,s.deadline(now).saturating_sub(now))
+    if s.log_error is .Some(_) && !s.destination.pending() { wait = std.num.min(wait,s.retry_at.saturating_sub(now)) }
     wait
 }
 
 /// Start a final eligible save without waiting for disk on the event loop.
 pub fn Session.ready_to_close(mut s: Session, w: Workers, now: u64) -> bool {
+    if s.failure is .Some(_) || s.incoming is .Some(_) || s.log_error is .Some(_) || s.destination.pending() { return false }
     if s.checking || s.started is .Some(_) || s.alternate is .Some(_) || s.rev() != w.durable() { return false }
     if !s.saved() && s.allowed && s.base is .Some(_) {
         let _ = s.save(w, now, "")

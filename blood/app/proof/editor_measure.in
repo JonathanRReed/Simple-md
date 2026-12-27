@@ -113,6 +113,7 @@ fn measure_editor(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, 
         let costs: Vec<Vec<u64>> = [[],[],[],[],[]]
         let work: Vec<u64> = []
         let waits: Vec<u64> = []
+        let tokens: Vec<u64> = []
         let prepared: Vec<u64> = []
         let n = if mode == "paste" { 1u64 } else { 100u64 }
         let before = papers[0].content().len()
@@ -132,19 +133,43 @@ fn measure_editor(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, 
             let waited = Mac.waited()
             assert waited <= elapsed
             waits.push(waited)
+            tokens.push(papers[0].writing[0].parse_ns)
             work.push(elapsed-waited)
             let frame = std.hot.box_take<Desk>(id)
             let prev = entered
             for i in 0u64..4 {
                 let tick = frame.panes[0].editor.profile[i]
-                costs[i].push(tick.saturating_sub(prev))
+                let spent = tick.saturating_sub(prev)
+                costs[i].push(if i==0 { spent.saturating_sub(papers[0].writing[0].parse_ns) } else { spent })
                 prev = tick
             }
-            costs[4].push(sent.saturating_sub(prev))
+            costs[4].push(sent.saturating_sub(prev).saturating_sub(waited))
             prepared.push(prev.saturating_sub(start))
             std.hot.box_put<Desk>(id,move frame)
         }
+        if mode=="fresh" {
+            let frame = std.hot.box_take<Desk>(id)
+            let c = ui.MacClient.take(client)
+            let doc = papers[0].content()
+            let at = 0u64
+            let src: view page.Source = frame.panes[0].editor.source
+            for row in src.rows {
+                if row.y+src.pitch<0.0 || row.y>=src.height { continue }
+                let line: view ui.MacRow = c.rows[at]
+                at+=1
+                for i in 0..line.stops.len() {
+                    let offset = doc.from_utf16(line.stops[i])
+                    let diff = std.f32.abs(row.caret(offset)-line.xs[i])
+                    if diff>0.01 { std.sys.Stdio.eprintln("row $at stop $i differs by $diff") }
+                    assert diff<=0.01
+                }
+            }
+            assert at==c.rows.len()
+            ui.MacClient.put(client,move c)
+            std.hot.box_put<Desk>(id,move frame)
+        }
         assert papers[0].content().len() == before + n*value.len()
+        samples("$mode $k tokens",mut tokens)
         samples("$mode $k mirror",mut mirror)
         let labels = ["edit","layout","geometry","draw","present"]
         for i in 0u64..5 { samples("$mode $k ${labels[i]}",mut costs[i]) }

@@ -127,7 +127,7 @@ uint64_t sm_config_target(const uint8_t *path, size_t n, uint8_t *out, size_t ca
     }
 }
 
-uint32_t sm_close_choice(const uint8_t *path, size_t n) {
+uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t revert) {
     @autoreleasepool {
         if (testBoard) {
             NSArray *answers = [panelPath componentsSeparatedByString:@" "];
@@ -137,6 +137,12 @@ uint32_t sm_close_choice(const uint8_t *path, size_t n) {
         }
         NSAlert *alert = [NSAlert new];
         NSString *name = n ? text_of(path,n).lastPathComponent : @"Untitled";
+        if (revert) {
+            alert.messageText = [NSString stringWithFormat:@"Revert “%@” to the version on disk?",name];
+            [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
+            [alert addButtonWithTitle:@"Revert"];
+            return [alert runModal] == NSAlertSecondButtonReturn ? 2 : 0;
+        }
         alert.messageText = [NSString stringWithFormat:@"Save changes to “%@”?",name];
         alert.informativeText = n ? text_of(path,n) : @"";
         [alert addButtonWithTitle:@"Save"].keyEquivalent = @"\r";
@@ -181,6 +187,46 @@ uint64_t sm_project(const uint8_t *path, size_t n, uint8_t *out, size_t cap) {
                 return data.length+1;
             }
             folder = folder.stringByDeletingLastPathComponent;
+        }
+        return 0;
+    }
+}
+
+uint32_t sm_save_problem(const uint8_t *path, size_t n, const uint8_t *reason, size_t m, uint32_t missing) {
+    @autoreleasepool {
+        if (testBoard) {
+            NSString *answer = [panelPath componentsSeparatedByString:@" "].firstObject;
+            panelPath = panelPath.length > answer.length ? [panelPath substringFromIndex:answer.length+1] : nil;
+            return [answer isEqual:@"retry"] ? 1 : [answer isEqual:@"copy"] ? 2 : [answer isEqual:@"discard"] ? 3 : 0;
+        }
+        NSAlert *alert = [NSAlert new];
+        NSString *name = n ? text_of(path,n).lastPathComponent : @"Untitled";
+        alert.messageText = [NSString stringWithFormat:@"Could not save “%@”",name];
+        alert.informativeText = text_of(reason,m);
+        [alert addButtonWithTitle:@"Save As…"];
+        [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
+        [alert addButtonWithTitle:missing ? @"Recreate File" : @"Retry"];
+        if (missing) [alert addButtonWithTitle:@"Discard Changes"];
+        NSInteger choice = [alert runModal] - NSAlertFirstButtonReturn;
+        return choice == 0 ? 2 : choice == 2 ? 1 : choice == 3 ? 3 : 0;
+    }
+}
+
+uint64_t sm_relative(const uint8_t *path, size_t n, uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        NSString *file = text_of(path,n), *dir = file.stringByDeletingLastPathComponent;
+        NSString *guard = NSProcessInfo.processInfo.environment[@"SIMPLEMD_BLOOD_EDIT_ONLY"];
+        while (dir.length > 1) {
+            struct stat st;
+            if (!lstat([dir stringByAppendingPathComponent:@".git"].fileSystemRepresentation,&st)
+                && (S_ISDIR(st.st_mode) || S_ISREG(st.st_mode))) {
+                NSData *data = [[file substringFromIndex:dir.length+1] dataUsingEncoding:NSUTF8StringEncoding];
+                if (data.length > cap) return 0;
+                [data getBytes:out length:data.length];
+                return data.length;
+            }
+            if ([dir isEqual:guard]) break;
+            dir = dir.stringByDeletingLastPathComponent;
         }
         return 0;
     }

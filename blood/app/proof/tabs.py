@@ -31,6 +31,8 @@ open {b}
 shown {b}
 tabs windows 1
 tabs ax 1
+tabs name note.md — A
+tabs name note.md — B
 menu 51
 editor-value two
 commit Bee

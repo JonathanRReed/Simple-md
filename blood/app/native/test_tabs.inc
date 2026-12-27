@@ -38,6 +38,10 @@ static BOOL tabStep(NSWindow *w, NSString *value) {
         }
         return selected==1 && names.count==bar.count && bar.selected==i;
     }
+    if ([op isEqual:@"name"]) {
+        for (SmTab *tab in bar.tabs) if ([shortName(bar,tab) isEqual:[value substringFromIndex:5]]) return YES;
+        return NO;
+    }
     if ([op isEqual:@"press"]) return i<bar.count && [bar.tabs[i] accessibilityPerformPress];
     if ([op isEqual:@"close"]) {
         if (i>=bar.count) return NO;

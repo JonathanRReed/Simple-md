@@ -1,0 +1,112 @@
+namespace app
+
+priv fn reset_note(mut p: Pane,mut s: session.Session,raw: str)
+    needs {page.Shaper,ui.WindowHost,ui.MacTextHost} {
+    p.editor.vim=page.Vim.new(false)
+    p.select(mut s,0,false)
+    let _=p.execute_plan(mut s,single_edit(0,s.text().len(),raw.clone(),0,0),0)
+}
+
+priv fn output_field(raw: str) -> str { raw.replace("\r","␍").replace("\n","␊") }
+
+fn modal_trial(mut p: Pane,mut s: session.Session,mut o: Office,args: str)
+    needs {ui.WindowHost,ui.MacTextHost,Mac,store.Disk,page.Shaper,std.sys.Stdio} {
+    let parts=args.split("␟")
+    let raw=parts[0].replace("␍","\r").replace("␊","\n")
+    reset_note(mut p,mut s,raw)
+    p.editor.vim=page.Vim.new(true)
+    for ch in parts[1].chars() {
+        let key=ch.to_u64().to_i32()
+        let ev=event(8,0,0.0,0.0)
+        ev.b=key
+        if key==0x241B || key==0x240D {
+            ev.kind=7
+            ev.a=if key==0x241B { 27 } else { 13 }
+        }
+        p.editor.input.push(ev)
+        p.input_turn(mut s,mut o,1)
+        let commands=std.mem.take(mut p.editor.commands)
+        for tag in commands { p.edit_command(mut s,mut o,tag,1) }
+    }
+    let text=output_field(source_string(s.text(),0,s.text().len()))
+    let mark=output_field(p.editor.vim.contents(""))
+    let named=output_field(p.editor.vim.contents("a"))
+    std.sys.Stdio.eprintln("result $text␟${s.place.selection.head}␟$mark␟$named")
+}
+
+priv fn pick(mut seed: u64,n: u64) -> u64 {
+    seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1)
+    (seed>>32)%n
+}
+
+priv fn point(raw: str,mut seed: u64) -> u64 {
+    let n=raw.floor_char_boundary(pick(mut seed,raw.len()+1))
+    if n>0 && n<raw.len() && raw.byte(n-1)==13 && raw.byte(n)==10 { n+=1 }
+    n
+}
+
+fn transactions(mut p: Pane,mut s: session.Session,mut o: Office,args: str)
+    needs {ui.WindowHost,ui.MacTextHost,Mac,store.Disk,page.Shaper,std.sys.Stdio} {
+    let (arg,other)=cut(args,32)
+    let seed=std.num.parse_u64(arg) ?? 1
+    let count=std.num.parse_u64(other) ?? 1
+    let commands=[62i32,63,64,65,66,67,68,69,130,131,132,133,134,135,136,137,138,139,140,141,142,143,144,145,146,148,149,150,151,152,153,154,155,156,157,158,159,160,161,99,57,12,72,162,166,-9,-13,-127,-63272,-1,-2]
+    let words: [str;9]=["cat","é","שלום","世界","👩‍🚀","é","**em**","[x](safe)","تفاح"]
+    let counts=Vec.filled(commands.len(),0u64)
+    let raw=""
+    for trial in 0..count {
+        if trial%32==0 {
+            let word=words[pick(mut seed,words.len())]
+            let nl=if pick(mut seed,2)==0 { "\r\n" } else { "\n" }
+            let extra=if pick(mut seed,2)==0 { nl.clone() } else { "" }
+            raw="# $word\n\ntext $word$nl- [ ] cat\n- dog\n\n> One\r\n\n|a|b|$nl|-|-|$nl|$word|other|\n\n```\ntext\n```\n\n$word\n\n[ref]: file$extra\n\n## Example\n\n[see](#exa"
+            reset_note(mut p,mut s,raw)
+        }
+        let index=pick(mut seed,commands.len())
+        let tag=commands[index]
+        let a=point(raw,mut seed)
+        let b=if pick(mut seed,3)==0 { a } else { point(raw,mut seed) }
+        if (tag==69 || (tag>=130 && tag<=143)) && trial%2==0 {
+            a=(raw.find("|a|b|") ?? 0)+pick(mut seed,16)
+            a=raw.floor_char_boundary(a)
+            if raw.byte(a)==10 && raw.byte(a-1)==13 { a+=1 }
+            b=a
+        }
+        if tag==166 { a=raw.len(); b=a }
+        p.select(mut s,a,false)
+        if a!=b { p.select(mut s,b,true) }
+        if trial%7==0 && (tag==62 || tag==63 || tag==57 || tag==162 || tag<0) {
+            p.select(mut s,0,false)
+            p.select(mut s,1,true)
+            let x=raw.find("text") ?? 0
+            p.editor.others.push(text.Selection { anchor:x,head:x+4 })
+        }
+        let before=s.place.selection
+        let extras=p.editor.others.clone()
+        let rev=s.rev()
+        o.copied=if tag==72 { "a\tb\nx\ty" } else { "🦊" }
+        if tag==-1 { p.commit(mut s,"Z",.Typing,trial) }
+        else if tag<0 { p.press_key(mut s,if tag == -2 { 9 } else { -tag },if tag == -2 { 2 } else { 0 },trial) }
+        else { p.edit_command(mut s,mut o,tag,trial) }
+        if s.rev()==rev { continue }
+        counts[index]+=1
+        let result=source_string(s.text(),0,s.text().len())
+        let after=s.place.selection
+        let next=p.editor.others.clone()
+        if result!=s.expected { std.sys.Stdio.eprintln("byte failure $trial $tag"); assert false }
+        p.edit_command(mut s,mut o,UNDO,trial)
+        if source_string(s.text(),0,s.text().len())!=raw || before!=s.place.selection || p.editor.others!=extras {
+            std.sys.Stdio.eprintln("undo failure $trial $tag $a $b ${s.place.selection.anchor} ${s.place.selection.head} ${p.editor.others.len()}")
+            assert false
+        }
+        p.edit_command(mut s,mut o,REDO,trial)
+        if source_string(s.text(),0,s.text().len())!=result || after!=s.place.selection || p.editor.others!=next {
+            std.sys.Stdio.eprintln("redo failure $trial $tag")
+            assert false
+        }
+        p.edit_command(mut s,mut o,UNDO,trial)
+        if trial%10000==0 { std.sys.Stdio.eprintln("step $trial") }
+    }
+    for i in 0..counts.len() { std.sys.Stdio.eprintln("tag ${commands[i]}: ${counts[i]} edits"); if count>=200000 { assert counts[i]>0 } }
+    std.sys.Stdio.eprintln("checked $count commands")
+}

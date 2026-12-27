@@ -119,6 +119,7 @@ pub struct Laid {
     pub shown: Shown
     pub rows: Vec<Row>
     pub table_rows: Vec<Band> = []
+    cell_boxes: Vec<CellBox> = []
     pub list_mark: str = ""
     pub quote: bool = false
     pub callout: str = ""
@@ -170,6 +171,7 @@ pub fn Laid.drop(l: Laid) needs { Shaper } { for id in l.texts { Shaper.drop(id)
 
 /// The document before it grew or shrank by some bytes.
 pub fn Laid.moved(mut l: Laid, by: |u64| -> u64) {
+    for box in mut l.cell_boxes { box.source = by(box.source) }
     for m in mut l.shown.map { m.from = by(m.from) }
     for a in mut l.areas { a.key = by(a.key) }
     for h in mut l.hits {

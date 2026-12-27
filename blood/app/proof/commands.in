@@ -8,7 +8,7 @@ priv fn finished(host: u64) needs { ui.WindowHost } {
 // Check the real menu against shortcuts and exact palette lookups. The
 // fixtures enable context-specific items without executing destructive actions.
 fn walk_commands() needs { Mac } {
-    let routes = Vec.filled(128,0u8)
+    let routes = Vec.filled(192,0u8)
     for editing in [false,true] {
         let picker = Picker { kind:PALETTE }
         picker.commands(true,MenuState { page:true, links:true, reader:!editing, editing, source:editing,

@@ -19,7 +19,7 @@ pub linear struct Session {
     pub path: str
     pub retry_at: u64 = 0
     priv delay: u64 = 100
-    priv restarting: bool = false
+    priv destination: Destination = Destination {}
     priv requests: Vec<Request> = []
     priv ticket: u64 = 0
     priv alternate: Option<u64> = .None
@@ -27,12 +27,20 @@ pub linear struct Session {
     pub checking: bool = false
     pub log: str
     pub place: Place = Place {}
+    // Extra selections travel in the document's existing undo records.
+    pub cursors: Vec<text.Selection> = []
+    pub join_insert: bool = false
+    pub next_cursors: Vec<text.Selection> = []
     pub log_error: Option<store.Problem> = .None
     priv base: Option<store.File>
     pub incoming: Option<store.File> = .None
     priv allowed: bool
     priv changed: u64 = 0
     priv last: u64 = 0
+    priv dirty_since: Option<u64> = .None
+    priv save_retry: Option<u64> = .None
+    priv backoff: u64 = 2000
+    pub missing: bool = false
     priv started: Option<u64> = .None
     pub failure: Option<store.Problem> = .None
     pub notice: store.Notice = store.Notice {}
@@ -41,7 +49,7 @@ pub linear struct Session {
 pub fn Session.text(s: Session) -> view text.Content from { s } { s.doc.text() }
 pub fn Session.tree(s: Session) -> view markdown.Tree from { s } { s.tree }
 pub fn Session.rev(s: Session) -> u64 { s.doc.rev() }
-pub fn Session.saved(s: Session) -> bool { s.doc.is_saved() }
+pub fn Session.saved(s: Session) -> bool { !s.missing && s.doc.is_saved() }
 pub fn Session.end_step(mut s: Session) { s.doc.end_step() }
 
 pub fn Session.close(move s: Session) {
@@ -120,7 +128,7 @@ priv fn marks(p: Place) -> Vec<text.Selection> {
 }
 
 priv fn record(mut s: Session, delta: text.Delta) {
-    if s.log_error is .Some(_) && !s.restarting { return }
+    if s.log_error is .Some(_) && !s.destination.pending() { return }
     let item = store.record(s.doc, delta) catch { e => { s.log_error = .Some(e); return } }
     match s.records.try_send(.Edit(move item)) {
         .Ok(_) => {}
@@ -161,6 +169,13 @@ fn apply_file(mut s: Session, move action: Action, now: u64, bom: Option<bool>) 
                 if c.to <= s.text().len() && c.from < c.to && c.to - c.from == c.text.len() &&
                     std.bytes.eq(s.text().bytes(c.from, c.to), c.text) { return .None }
             }
+            let bytes = s.text().len()
+            for c in changes {
+                if c.to < c.from || c.to > s.text().len() { fail .OutOfRange { at: c.to } }
+                bytes = bytes.saturating_sub(c.to-c.from) + c.text.len()
+            }
+            if (bom ?? s.text().file().bom) { bytes += 3 }
+            if bytes > store.LIMIT { fail .TooLong }
             if !s.allowed {
                 for c in changes {
                     let old = s.text().utf16_at(c.to).saturating_sub(s.text().utf16_at(c.from))
@@ -168,6 +183,7 @@ fn apply_file(mut s: Session, move action: Action, now: u64, bom: Option<bool>) 
                 }
             }
             let before = marks(s.place)
+            before.append_copy(s.cursors)
             let d = s.doc.edit(changes, before, text.Context { kind, at_ms: now, bom })?
             if d.is_empty() { return .None }
             s.place.top = d.map(s.place.top, .Before)
@@ -175,8 +191,10 @@ fn apply_file(mut s: Session, move action: Action, now: u64, bom: Option<bool>) 
             let head = stop(s.text(), next.head)
             let anchor = if next.head == next.anchor { head } else { stop(s.text(), next.anchor) }
             s.place.selection = text.Selection { head, anchor }
-            s.doc.select_after(marks(s.place))
-            if kind == .Typing {
+            let saved = marks(s.place)
+            saved.append_copy(s.next_cursors)
+            s.doc.select_after(saved)
+            if kind == .Typing && !s.join_insert {
                 for c in changes { if c.text.trim().is_empty() { s.doc.end_step(); break } }
             }
             move d
@@ -185,14 +203,17 @@ fn apply_file(mut s: Session, move action: Action, now: u64, bom: Option<bool>) 
             let replay = if other is .Undo { s.doc.undo() } else { s.doc.redo() }
             let .Some(r) = move replay else { return .None }
             let text.Replay { selections, delta } = move r
-            if selections.len() == 2 {
+            s.cursors.clear()
+            if selections.len() >= 2 {
+                for k in 2..selections.len() { s.cursors.push(selections[k]) }
                 s.place = Place { selection: selections[0], top: selections[1].anchor, down: std.f32.from_bits(selections[1].head.to_u32()) }
             } else { s.place = Place {} }
             move delta
         }
     }
     record(mut s, delta)
-    if s.doc.is_saved() { s.changed = 0 }
+    if s.dirty_since is .None { s.dirty_since = .Some(now) }
+    if s.doc.is_saved() { s.changed = 0; s.dirty_since = .None }
     else if !s.allowed {
         if s.changed > 0 && now.saturating_sub(s.last) >= 1500 { s.allowed = true }
         s.changed += cost

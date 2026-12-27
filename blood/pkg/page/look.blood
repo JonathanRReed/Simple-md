@@ -63,6 +63,7 @@ pub struct Cell {
     pub align: u8
     pub head: bool
     pub span: u32 = 1
+    pub source: u64 = 0xFFFF_FFFF_FFFF_FFFF
 }
 
 pub enum Part {

@@ -26,6 +26,8 @@ pub enum Refused {
 
 @derive(Copy)
 pub struct Options {
+    /// A recovery header can distinguish text starting with U+FEFF from an encoding signature.
+    pub literal_bom: bool = false
     /// The history gives up its oldest steps above this, but always keeps the newest.
     pub history_bytes: u64 = 33_554_432
     /// Typing after a pause this long starts a new undo step.
@@ -90,7 +92,7 @@ pub linear struct Document {
 /// NUL bytes are reported by `text().file()`.
 pub fn Document.open(move file: Vec<u8>, options: Options) -> Document fails { Refused } {
     if file.len() > MAX_BYTES { fail .TooLong }
-    let start: u64 = if std.bytes.starts_with(file, b"\xEF\xBB\xBF") { 3 } else { 0 }
+    let start: u64 = if !options.literal_bom && std.bytes.starts_with(file, b"\xEF\xBB\xBF") { 3 } else { 0 }
     let fresh: Vec<Entry> = []
     push_pieces(mut fresh, key_of(FILE_CHUNK, 0), file, start)
     let sum = Sum {}

@@ -1,0 +1,151 @@
+input	status	qualification
+open-architecture-00	credited	reviewed
+open-architecture-01	excluded	a same-side route doubles back
+open-architecture-02	excluded	unknown icon reduced to text
+open-architecture-03	excluded	inline markup and subscripts
+open-architecture-04	excluded	literal backticks and subscripts
+open-architecture-05	credited	reviewed
+open-architecture-06	excluded	iconSize, useMaxWidth
+closed-architecture-07	excluded	layout
+closed-architecture-08	excluded	mixed-script glyph fit unverified
+closed-architecture-09	excluded	randomize
+closed-architecture-10	credited	reviewed
+closed-architecture-11	excluded	layout
+closed-architecture-12	credited	reviewed
+closed-architecture-13	credited	reviewed
+closed-architecture-14	excluded	layout
+open-c4-00	excluded	some caption offsets blocked, unapplied update
+open-c4-01	credited	reviewed
+open-c4-02	excluded	sprite, icon or metadata, theme
+open-c4-03	excluded	sprite, icon or metadata
+open-c4-04	credited	reviewed
+open-c4-05	excluded	look, sprite, icon or metadata, theme
+open-c4-06	credited	reviewed
+open-c4-07	credited	reviewed
+closed-c4-08	credited	reviewed
+closed-c4-09	credited	reviewed
+closed-c4-10	excluded	directional sides and caption offsets, unapplied update
+closed-c4-11	credited	reviewed
+closed-c4-12	credited	reviewed
+closed-c4-13	excluded	sprite, icon or metadata, theme
+closed-c4-14	excluded	look, sprite, icon or metadata, theme
+open-class-00	excluded	htmlLabels
+open-class-01	excluded	multiline quoted class name split
+open-class-02	excluded	htmlLabels, layout
+open-class-03	excluded	multiline bracket label split
+open-class-04	excluded	htmlLabels, theme
+open-class-05	excluded	theme
+open-class-06	excluded	htmlLabels
+closed-class-07	excluded	htmlLabels
+closed-class-08	credited	reviewed
+closed-class-09	credited	reviewed
+closed-class-10	excluded	htmlLabels, look, theme
+closed-class-11	excluded	htmlLabels, look, theme
+closed-class-12	credited	reviewed
+closed-class-13	excluded	unresolved external CSS class
+closed-class-14	credited	reviewed
+open-er-00	excluded	layout
+open-er-01	excluded	look, theme
+open-er-02	excluded	look, theme
+open-er-03	excluded	look, theme
+open-er-04	credited	reviewed
+open-er-05	excluded	look
+open-er-06	credited	reviewed
+open-er-07	excluded	look, theme
+closed-er-08	excluded	look, theme
+closed-er-09	excluded	look, theme
+closed-er-10	excluded	look
+closed-er-11	excluded	theme
+closed-er-12	excluded	layout
+closed-er-13	excluded	look
+closed-er-14	excluded	layout
+open-flowchart-00	excluded	directive
+open-flowchart-01	excluded	extended shapes, look, theme
+open-flowchart-02	credited	reviewed
+open-flowchart-03	excluded	theme
+open-flowchart-04	excluded	fontFamily
+open-flowchart-05	excluded	divided rectangle outline
+open-flowchart-06	excluded	anchor outline, look, theme
+closed-flowchart-07	excluded	theme
+closed-flowchart-08	excluded	fontFamily, look
+closed-flowchart-09	credited	reviewed
+closed-flowchart-10	excluded	htmlLabels, layout, securityLevel
+closed-flowchart-11	excluded	layout, titleTopMargin
+closed-flowchart-12	excluded	fontFamily, look
+closed-flowchart-13	credited	reviewed
+closed-flowchart-14	excluded	fontFamily
+open-git-00	excluded	look, theme
+open-git-01	excluded	look, theme
+open-git-02	credited	reviewed
+open-git-03	credited	reviewed
+open-git-04	credited	reviewed
+open-git-05	credited	reviewed
+open-git-06	excluded	theme
+open-git-07	excluded	directive
+closed-git-08	credited	reviewed
+closed-git-09	excluded	theme
+closed-git-10	excluded	look, theme
+closed-git-11	credited	reviewed
+closed-git-12	credited	reviewed
+closed-git-13	credited	reviewed
+closed-git-14	excluded	msg attribute and empty IDs
+open-mindmap-00	credited	reviewed
+open-mindmap-01	excluded	theme
+open-mindmap-02	excluded	look, theme
+open-mindmap-03	excluded	theme
+open-mindmap-04	excluded	look, theme
+open-mindmap-05	excluded	theme
+open-mindmap-06	excluded	look, theme
+closed-mindmap-07	excluded	look, theme
+closed-mindmap-08	excluded	theme
+closed-mindmap-09	excluded	look, theme
+closed-mindmap-10	excluded	look, theme
+closed-mindmap-11	excluded	look, theme
+closed-mindmap-12	excluded	sprite, icon or metadata
+closed-mindmap-13	excluded	layout
+closed-mindmap-14	credited	reviewed
+open-requirement-00	excluded	look, theme
+open-requirement-01	excluded	layout
+open-requirement-02	excluded	look, theme
+open-requirement-03	excluded	look, theme
+open-requirement-04	excluded	look
+open-requirement-05	excluded	look, theme
+open-requirement-06	excluded	look, theme
+open-requirement-07	excluded	look, theme
+closed-requirement-08	excluded	layout
+closed-requirement-09	excluded	look, theme
+closed-requirement-10	excluded	look
+closed-requirement-11	excluded	look, theme
+closed-requirement-12	excluded	look, theme
+closed-requirement-13	excluded	look, theme
+closed-requirement-14	excluded	layout
+open-sequence-00	excluded	diagramMarginX, diagramMarginY, directive
+open-sequence-01	credited	reviewed
+open-sequence-02	credited	reviewed
+open-sequence-03	excluded	look
+open-sequence-04	excluded	look, theme
+open-sequence-05	excluded	par_over and line breaks in frame titles
+open-sequence-06	credited	reviewed
+closed-sequence-07	excluded	diagramMarginX, diagramMarginY, look
+closed-sequence-08	excluded	theme
+closed-sequence-09	excluded	central and reverse arrow variants, diagramMarginX, diagramMarginY, directive
+closed-sequence-10	excluded	look, theme
+closed-sequence-11	credited	reviewed
+closed-sequence-12	credited	reviewed
+closed-sequence-13	excluded	diagramMarginX, diagramMarginY, directive
+closed-sequence-14	credited	reviewed
+open-state-00	credited	reviewed
+open-state-01	credited	reviewed
+open-state-02	excluded	theme
+open-state-03	excluded	fontFamily
+open-state-04	excluded	look, theme
+open-state-05	excluded	look, theme
+open-state-06	excluded	look, theme
+open-state-07	excluded	fontFamily, layout
+closed-state-08	excluded	look, theme
+closed-state-09	excluded	look, theme
+closed-state-10	excluded	fontFamily
+closed-state-11	excluded	theme
+closed-state-12	excluded	fontFamily, layout
+closed-state-13	excluded	fontFamily
+closed-state-14	excluded	theme

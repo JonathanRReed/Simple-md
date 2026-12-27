@@ -101,6 +101,10 @@ fn states(mut d: Drawing,mut a: Source) -> Graph {
             continue
         }
         if cmd=="direction" {
+            if rest!="LR" && rest!="RL" && rest!="TB" && rest!="BT" && rest!="TD" {
+                problem(mut d,at.line,"expected a direction")
+                break
+            }
             if state_scope(f) is .Some(id) { f.graph.groups[id.index()].dir = .Some(direction(rest)) }
             else { f.graph.dir = direction(rest) }
             continue
@@ -108,15 +112,13 @@ fn states(mut d: Drawing,mut a: Source) -> Graph {
         if cmd=="style" || cmd=="classDef" || cmd=="class" {
             let spec = rest.replace(", ",",")
             for key in part(spec).split(",") {
-                if cmd=="class" { f.assigned.insert(key.clone(),after(spec," ")) }
-                else if cmd=="style" { f.styles.insert(key.clone(),paint(after(spec," "))) }
-                else { f.classes.insert(key.clone(),paint(after(spec," "))) }
+                style_rule(mut f,cmd,key,after(spec," "))
             }
             continue
         }
         if cmd=="note" {
             let who = before(after(rest," of "),":")
-            if who.is_empty() { problem(mut d,at.line,"expected note side and state")
+            if who.is_empty() || (!rest.starts_with("left of ") && !rest.starts_with("right of ")) { problem(mut d,at.line,"expected note side and state")
                 break }
             let body = after(rest,":")
             if !rest.contains(":") {
@@ -133,12 +135,21 @@ fn states(mut d: Drawing,mut a: Source) -> Graph {
             state_note(mut f,mut a,who,body,rest.starts_with("left"),at)
             continue
         }
+        if cmd=="mermaid" {
+            i = embedded_flow(mut f,mut a,mut d,rows,i,rest,at)
+            if d.line>0 { break }
+            continue
+        }
         if cmd=="state" {
             let decl = before(rest,"{")
             let key = if decl.contains(" as ") { part(after(decl," as ")) } else { part(decl) }
             if key.is_empty() { problem(mut d,at.line,"expected a state name")
                 break }
             let title = if decl.contains(" as ") { unquote(before(decl," as ")) } else { key.clone() }
+            if !decl.contains(" as ") && !decl.contains("<<") && !decl.contains("[[") && decl!=key {
+                problem(mut d,at.line,"expected a state name or a quoted label with an alias")
+                break
+            }
             let next = i<rows.len() && rows[i].text=="{"
             if s.ends_with("{") || next {
                 if next { i+=1 }
@@ -152,6 +163,11 @@ fn states(mut d: Drawing,mut a: Source) -> Graph {
                 let j = state_id(mut f,mut a,key,false,at)
                 f.graph.nodes[j].label = title.clone()
                 if decl.contains("<<") || decl.contains("[[") {
+                    let mark = after(decl," ")
+                    if mark!="<<choice>>" && mark!="<<fork>>" && mark!="<<join>>" && mark!="[[choice]]" && mark!="[[fork]]" && mark!="[[join]]" {
+                        problem(mut d,at.line,"expected a choice, fork or join")
+                        break
+                    }
                     f.graph.nodes[j].shape = if decl.contains("choice") { .Diamond } else { .Rect }
                     if !named || !decl.contains("choice") { f.graph.nodes[j].label = "" }
                 }
@@ -221,4 +237,55 @@ priv fn state_text(s: str) -> str {
         out.push(part)
     }
     out
+}
+
+// A flowchart nested in a state has its own node names. Only plain
+// transitions are supported here. Validate the body even when folded.
+priv fn embedded_flow(mut f: Flow,mut a: Source,mut d: Drawing,rows: Vec<Row>,start: u64,decl: str,at: Range) -> u64 {
+    let key = before(decl,"[")
+    let caption = before(after(decl,"["),"]")
+    if !alias_id(key) || caption.is_empty() || decl!="$key[$caption] {" || start>=rows.len() || f.groups.contains(key) {
+        problem(mut d,at.line,"expected a named flowchart block")
+        return start
+    }
+    let header = rows[start].text
+    let dir = after(header," ")
+    if part(header)!="flowchart" || (dir!="LR" && dir!="RL" && dir!="TD" && dir!="TB" && dir!="BT") {
+        problem(mut d,rows[start].at.line,"expected a flowchart direction")
+        return start
+    }
+    let end = start+1
+    while end<rows.len() && rows[end].text!="}" { end+=1 }
+    if end==rows.len() || end==start+1 {
+        problem(mut d,at.line,"expected flowchart steps and a closing brace")
+        return start
+    }
+    let folded = end+1<rows.len() && rows[end+1].text.replace(" ","")=="$key@{view:collapsed}"
+    if folded {
+        let v = state_id(mut f,mut a,key,false,at)
+        f.graph.nodes[v].label = unquote(caption)
+        a.node_labels.insert(key.clone(),at)
+    } else {
+        nest(mut f,key,unquote(caption),.Some(direction(dir)))
+        a.sites.insert(key.clone(),at)
+    }
+    for j in start+1..end {
+        let row = rows[j]
+        let left = before(row.text,"-->")
+        let right = after(row.text,"-->")
+        if !alias_id(left) || !alias_id(right) || f.graph.nodes.len()>598 || f.graph.edges.len()>=1500 {
+            problem(mut d,row.at.line,"expected a plain flowchart connection")
+            break
+        }
+        if folded { continue }
+        let u = vertex(mut f.graph,"$key/$left",left)
+        let v = vertex(mut f.graph,"$key/$right",right)
+        f.graph.nodes[u].subgraph = state_scope(f)
+        f.graph.nodes[v].subgraph = state_scope(f)
+        a.sites.insert("$key/$left",row.at)
+        a.sites.insert("$key/$right",row.at)
+        state_link(mut f,mut a,u,v,"-->","",row.at,row.at)
+    }
+    if !folded { let _ = f.stack.pop() ?? mermaid.SubgraphId.of(0) }
+    end+if folded { 2 } else { 1 }
 }
