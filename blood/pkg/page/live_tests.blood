@@ -80,3 +80,28 @@ test "Live strikes matched tildes, keeps code literal and hides only container p
         }
     }
 }
+
+test "Live keeps styles in a link label and reveals its Markdown at the caret" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for (label,word,style) in [("`code`","code",CODE),("**bold**","bold",BOLD)] {
+            let line="[$label](https://x.test) tail"
+            let raw="$line\n\nEnd"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            while !p.settle(tree,doc.text()) {}
+            let shown: view Shown=p.blocks[0].laid.shown
+            assert shown.plain(0,shown.here())=="$word tail"
+            assert shown.links.len()==1 && shown.links[0].url=="https://x.test"
+            assert shown.look_at(1).bits & style!=0
+            let reveal=p.focus(tree,doc.text(),4)
+            defer reveal.close()
+            assert reveal.found && reveal.shown.plain(0,reveal.shown.here())==line
+        }
+    }
+}

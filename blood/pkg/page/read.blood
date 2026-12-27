@@ -485,7 +485,7 @@ priv fn finish(mut r: Reader) {
 }
 
 /// The parts of the entry `from..to`. `leaf` is the block it is a slice of, with its kind, value and start.
-pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: markdown.Token, from: u64, to: u64, last: bool, rules: code.Rules, colors: code.Theme) -> Shown {
+pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: markdown.Token, from: u64, to: u64, last: bool, rules: code.Rules, colors: code.Theme, writing: bool = false) -> Shown {
     let src = now.bytes(from, to)
     let first = leaf.from == from
     if tree.options.mdx && leaf.kind==markdown.PARA {
@@ -493,7 +493,7 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
         if mdx_section(tree,src,facts,from,to) is .Some(out) { return out }
     }
     match leaf.kind {
-        markdown.PARA | markdown.HEADING => read_text(tree, src, facts, leaf, from, to, first)
+        markdown.PARA | markdown.HEADING => read_text(tree, src, facts, leaf, from, to, first, writing)
         markdown.CODE => read_code(tree, now, src, leaf, from, to, last, rules, colors)
         markdown.TABLE => read_table(tree, src, facts, leaf, from, to, last)
         markdown.HTML => read_html(tree, src, facts, from, to)
@@ -507,7 +507,7 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
     }
 }
 
-priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, first: bool) -> Shown {
+priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, first: bool, writing: bool) -> Shown {
     let r = new_reader(tree.options)
     if tree.options.mdx && leaf.kind==markdown.HEADING && facts.components.headings.get_view(from) is .Some(number) {
         r.out.step = number.to_owned()
@@ -540,7 +540,16 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
         if tree.options.mdx && t.kind==markdown.HARD_BREAK && (ends_open(r) || t.to==to) { return }
         let a = std.num.max(t.from, from)
         let b = std.num.min(t.to, to)
+        let start=if writing && t.kind==markdown.LINK_END && !r.open.is_empty() { r.open[r.open.len()-1].from } else { b }
         inline_token(mut r, markdown.Token { from: a, to: b, ..t }, src[a - from..b - from], facts)
+        // An empty label has no rendered caret stop. Keep its literal source in Live.
+        if writing && t.kind==markdown.LINK_END && !r.out.links.is_empty() {
+            let link: view Link=r.out.links[r.out.links.len()-1]
+            if link.at==link.to && start>=from && start<b && src[start-from..b-from].starts_with("[](") {
+                let _=r.out.links.pop() ?? { return }
+                r.out.add(src[start-from..b-from],start,b-start,Look { to:0,bits:0 })
+            }
+        }
     }
     finish(mut r)
     let level = leaf.value & 7

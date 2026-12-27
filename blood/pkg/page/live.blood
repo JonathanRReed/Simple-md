@@ -51,7 +51,7 @@ priv fn construct(tree: markdown.Tree, line: text.Span, at: u64) -> Option<Revea
         if end > 0 { open.push(Reveal { from: t.from, to: t.to, kind: t.kind, end }); return }
         if !open.is_empty() && open[open.len()-1].end == t.kind {
             let r = open.pop() ?? { return }
-            if r.from <= at && at <= t.to && picked is .None {
+            if r.from <= at && at <= t.to && (picked is .None || r.kind == markdown.LINK) {
                 picked = .Some(Reveal { to: t.to, ..r })
             }
         }

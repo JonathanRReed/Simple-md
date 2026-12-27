@@ -21,6 +21,8 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_widgets.py','LIVE-20 LIVE-27')
+works('pkg/page/live_tests.blood','LIVE-28')
 works('app/proof/daily_emphasis.py','FMT-55 FMT-57')
 works('app/proof/live_numbers.py','LIVE-04')
 works('app/proof/daily_static.py','READ-98 CFG-90')
