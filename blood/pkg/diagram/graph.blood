@@ -2,7 +2,7 @@ namespace diagram
 
 struct Graph {
     headings: Map<str,u64> = Map.new()
-    divided:Set<str> = Set.new()
+    outlines: Map<str,str> = Map.new()
     shape_columns: u64 = 0
     boundary_columns: u64 = 0
     bold: Set<str> = Set.new()

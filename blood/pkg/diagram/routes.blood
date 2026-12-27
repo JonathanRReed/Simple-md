@@ -316,6 +316,10 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
         }
         let start = anchor(b.rects[u],if u<n { g.nodes[u].shape } else { .Rect },side,sign,a)
         let end = anchor(b.rects[v],if v<n { g.nodes[v].shape } else { .Rect },side,back,z)
+        if !g.outlines.is_empty() {
+            if u<n && g.outlines.lookup(g.nodes[u].key) is .Some(form) { start = shape_port(start,b.rects[u],form,side,sign) }
+            if v<n && g.outlines.lookup(g.nodes[v].key) is .Some(form) { end = shape_port(end,b.rects[v],form,side,back) }
+        }
         let path: Vec<mermaid.Pt> = [start]
         let group = (base+i).to_u32()
         let style = g.edge_ink.get(i) ?? mermaid.NodeStyle {}

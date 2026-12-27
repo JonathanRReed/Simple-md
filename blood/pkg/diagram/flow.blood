@@ -66,8 +66,8 @@ fn paint(text: str) -> mermaid.NodeStyle {
 fn shape(name: str) -> mermaid.NodeShape {
     match name {
         "rounded" | "event" | "round" => .Rounded
-        "circle" | "sm-circ" | "start" | "f-circ" | "cross-circ" => .Circle
-        "dbl-circ" | "double-circle" | "stop" | "fr-circ" => .DoubleCircle
+        "circle" | "sm-circ" | "start" | "f-circ" | "cross-circ" | "crossed-circle" | "summary" | "junction" | "filled-circle" => .Circle
+        "dbl-circ" | "double-circle" | "stop" | "fr-circ" | "framed-circle" => .DoubleCircle
         "stadium" | "terminal" | "ellipse" => .Stadium
         "diam" | "diamond" | "decision" | "question" => .Diamond
         "hex" | "hexagon" | "prepare" => .Hexagon
@@ -120,7 +120,7 @@ fn node_spec(mut n: mermaid.FlowNode,t: Token,src: str) -> Range {
     let spec = src[t.at.start..t.at.end]
     let at = t.inner
     if spec.starts_with("@{") {
-        let name = before(after(t.text,"shape:"),",")
+        let name = unquote(before(after(t.text,"shape:"),","))
         if !name.is_empty() { n.shape = shape(unquote(name)) }
         let v = after(t.text,"label:")
         if !v.is_empty() {
@@ -132,7 +132,7 @@ fn node_spec(mut n: mermaid.FlowNode,t: Token,src: str) -> Range {
             if v.starts_with("\"") || v.starts_with("'") { at.end = std.num.min(t.inner.end,at.end+2) }
         }
         match name {
-            "sm-circ" | "start" | "framed-circle" | "fr-circ" | "fork" | "join" | "hourglass" | "bolt" | "f-circ" | "cross-circ" => {
+            "sm-circ" | "start" | "framed-circle" | "fr-circ" | "stop" | "f-circ" | "cross-circ" | "crossed-circle" | "summary" | "junction" | "filled-circle" => {
                 n.label = ""
                 if name=="framed-circle" { n.shape = .DoubleCircle }
             }
@@ -178,12 +178,32 @@ fn group(mut f: Flow,mut a: Source,ts: Vec<Token>,mut pos: u64,src: str,mut d: D
         if spec {
             if src[ts[pos].at.start..ts[pos].at.end].starts_with("@{") {
                 let name = unquote(before(after(ts[pos].text,"shape:"),","))
-                if name=="div-rect" || name=="divided-rectangle" {
-                    let _ = f.graph.divided.insert(key.clone())
-                } else if name=="image" || name=="icon" || ts[pos].text.contains("img:") || ts[pos].text.contains("icon:") {
+                if name=="image" || name=="icon" || ts[pos].text.contains("img:") || ts[pos].text.contains("icon:") {
                     problem(mut d,at.line,"embedded image and icon resources are not supported")
                     return []
                 }
+                let form = match name {
+                    "div-rect" | "divided-rectangle" | "div-proc" | "divided-process" => "divided"
+                    "lin-rect" | "lin-proc" | "lined-process" | "lined-rectangle" | "shaded-process" => "lined"
+                    "curv-trap" | "curved-trapezoid" | "display" => "display"
+                    "bow-rect" | "bow-tie-rectangle" | "stored-data" => "bow"
+                    "tag-doc" | "tagged-document" | "tagged-doc" => "tag"
+                    "doc" | "document" => "document"
+                    "lin-doc" | "lined-document" => "lined-doc"
+                    "cross-circ" | "crossed-circle" | "summary" => "cross"
+                    "start" | "sm-circ" | "f-circ" | "junction" | "filled-circle" => "dot"
+                    "stop" | "fr-circ" | "framed-circle" => "stop"
+                    "anchor" => "anchor"
+                    "rect" | "rectangle" | "proc" | "process" | "" => ""
+                    _ => {
+                        if shape(name)==.Rect {
+                            problem(mut d,at.line,"unsupported flowchart shape: $name")
+                            return []
+                        }
+                        ""
+                    }
+                }
+                f.graph.outlines.insert(key.clone(),form)
             }
             let label = node_spec(mut f.graph.nodes[id],ts[pos],src)
             a.sites.insert(key.clone(),Range { start:at.start,end:ts[pos].at.end,line:at.line })

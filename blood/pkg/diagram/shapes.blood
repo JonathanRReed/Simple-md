@@ -1,0 +1,78 @@
+namespace diagram
+
+fn paper_shape(form: str) -> bool {
+    form=="tag" || form=="document" || form=="lined-doc"
+}
+
+priv fn paper_edge(r: mermaid.Rect,t: f32) -> f32 {
+    let z = if t<0.5 { t*2.0 } else { 2.0*t-1.0 }
+    r.bottom()-6.0+(if t<0.5 { -24.0 } else { 24.0 })*z*(1.0-z)
+}
+
+fn shape_port(p: mermaid.Pt,r: mermaid.Rect,form: str,h: bool,sign: f32) -> mermaid.Pt {
+    let q = p
+    if paper_shape(form) && !h && sign>0.0 {
+        q.y = paper_edge(r,(r.right()-p.x)/r.w)
+    }
+    if form=="bow" || form=="display" {
+        if h {
+            let t = (p.y-r.y)/r.h
+            let arc = 16.0*std.f32.sqrt(4.0*t*(1.0-t))
+            if sign>0.0 { q.x = if form=="bow" { r.right()-arc } else { r.right()-16.0+arc } }
+            else { q.x = r.x+if form=="bow" { 16.0-arc } else { 32.0*std.f32.abs(t-0.5) } }
+        } else { q.x = std.num.clamp(q.x,r.x+17.0,r.right()-17.0) }
+    }
+    q
+}
+
+// Use the same sampled contour for the fill and the stroke.
+fn extended_shape(mut d: Drawing,n: mermaid.FlowNode,r: mermaid.Rect,st: mermaid.Style,form: str) {
+    let border = n.style.stroke ?? st.node_border
+    let fill = n.style.fill ?? st.node_fill
+    let x = r.x
+    let y = r.y
+    let u = r.right()
+    let v = r.bottom()
+    let p = r.center()
+    let first = d.scene.strokes.len()
+    if paper_shape(form) {
+        let vertices: Vec<(f32,f32)> = [(x,y),(u,y)]
+        for i in 0u64..33 {
+            let t = i.to_f32()/32.0
+            vertices.push((u-r.w*t,paper_edge(r,t)))
+        }
+        contour(mut d,r,vertices,fill,border)
+        if form=="tag" { rule(mut d,u-12.0,paper_edge(r,12.0/r.w),u,v-23.0,border,false) }
+        if form=="lined-doc" { rule(mut d,x,y+9.0,u,y+9.0,border,false) }
+    } else if form=="display" || form=="bow" {
+        let vertices: Vec<(f32,f32)> = [(x+16.0,y)]
+        for i in 0u64..17 {
+            let t = i.to_f32()/16.0
+            let inset = 16.0*std.f32.sqrt(4.0*t*(1.0-t))
+            vertices.push((if form=="bow" { u-inset } else { u-16.0+inset },y+t*r.h))
+        }
+        vertices.push((x+16.0,v))
+        if form=="display" { vertices.push((x,p.y)) }
+        else {
+            for i in 1u64..16 {
+                let t = i.to_f32()/16.0
+                vertices.push((x+16.0-16.0*std.f32.sqrt(4.0*t*(1.0-t)),v-t*r.h))
+            }
+        }
+        contour(mut d,r,vertices,fill,border)
+    } else if form=="dot" { box(mut d,x,y,r.w,r.h,border,r.h/2.0) }
+    else {
+        draw_shape(mut d,n,r,st)
+        if form=="divided" { rule(mut d,x,y+10.0,u,y+10.0,border,false) }
+        if form=="lined" { rule(mut d,x+10.0,y,x+10.0,v,border,false) }
+        if form=="anchor" { ring(mut d,p.x,y+8.0,4.0,border) }
+        if form=="stop" { box(mut d,x+5.0,y+5.0,r.w-10.0,r.h-10.0,border,r.h/2.0) }
+        if form=="cross" {
+            for a in [-15.55f32,15.55] { rule(mut d,p.x+a,p.y-15.55,p.x-a,p.y+15.55,border,false) }
+        }
+    }
+    for i in first..d.scene.strokes.len() {
+        d.scene.strokes[i].width = n.style.stroke_width ?? st.stroke_width
+        if n.style.dashed ?? false { d.scene.strokes[i].dash_period = 6.0 }
+    }
+}

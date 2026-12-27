@@ -115,6 +115,10 @@ fn polygon(mut d: Drawing,r: mermaid.Rect,shape: mermaid.NodeShape,fill: color.R
         .Trapezoid => [(x+a,y),(u-a,y),(u,v),(x,v)]
         _ => [(x,y),(u,y),(u-a,v),(x+a,v)]
     }
+    contour(mut d,r,vertices,fill,border)
+}
+
+fn contour(mut d: Drawing,r: mermaid.Rect,vertices: Vec<(f32,f32)>,fill: color.Rgba,border: color.Rgba) {
     let start = d.scene.tris.len().to_u32()
     for i in 0..vertices.len() {
         let (sx,sy) = vertices[i]
@@ -237,7 +241,14 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             else { r.w = if node.shape==.Diamond { 34.0 } else { 16.0 }
                 r.h = r.w }
         }
-        if g.divided.contains(node.key) { r.h+=16.0 }
+        if g.outlines.lookup(node.key) is .Some(form) {
+            if form=="divided" || form=="anchor" { r.h+=16.0 }
+            if form=="lined" { r.w+=16.0 }
+            if form=="display" || form=="bow" { r.w+=32.0 }
+            if paper_shape(form) { r.h+=22.0 }
+            if form=="cross" { r.w = 44.0
+                r.h = r.w }
+        }
         b.rects.push(r)
         text.push(move t)
     }
@@ -399,10 +410,9 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
         } else if d.kind=="architecture-beta" {
             box(mut d,r.x,r.y,r.w,r.h,st.node_border,8.0)
             box(mut d,r.x+1.0,r.y+1.0,r.w-2.0,r.h-2.0,st.node_fill,7.0)
+        } else if g.outlines.lookup(node.key) is .Some(form) {
+            extended_shape(mut d,node,r,st,form)
         } else { draw_shape(mut d,node,r,st) }
-        if g.divided.contains(node.key) {
-            rule(mut d,r.x,r.y+10.0,r.right(),r.y+10.0,node.style.stroke ?? st.node_border,false)
-        }
         let t = text[i]
         d.scene.nodes.push(mermaid.LayoutNode { id:node.id,key:node.key.clone(),shape:node.shape,rect:r,lines:t.lines.clone(),style:node.style.clone(),rank:b.ranks[i],order:i.to_u32() })
         if g.table || (g.state && t.lines.len()>1 && node.label.contains("\n") && !node.key.contains("----note-")) {
@@ -411,8 +421,13 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             properties(mut d,t,r,st,(base+i).to_u32())
         } else {
             let body = r
-            if g.divided.contains(node.key) { body.y+=10.0
-                body.h-=10.0 }
+            if g.outlines.lookup(node.key) is .Some(form) {
+                if form=="divided" || form=="anchor" || form=="lined-doc" { body.y+=12.0
+                    body.h-=12.0 }
+                if form=="lined" { body.x+=12.0
+                    body.w-=12.0 }
+                if paper_shape(form) { body.h-=12.0 }
+            }
             if dense && node.shape==.Cylinder {
                 body.y+=14.0
                 body.h-=14.0

@@ -35,3 +35,12 @@ test "diagram.sequence margins and multiline frame titles" {
     assert(wider.scene.width>d.scene.width && d.scene.labels[2].text=="Second]")
     assert(d.scene.labels[3].y>=d.scene.labels[2].y+d.scene.labels[2].h)
 }
+
+test "diagram.extended outlines use their own ports and reject unknown shapes" {
+    let d = example("flowchart TB\nA@{shape: display} --> B@{shape: tagged-document}\nB --> C@{shape: crossed-circle}")
+    assert(d.line==0 && d.scene.tris.len()>40)
+    assert(d.scene.nodes[2].shape==.Circle && d.scene.nodes[2].lines.is_empty())
+    let doc = d.scene.nodes[1].rect
+    assert(d.scene.edges[1].waypoints[0].y==doc.bottom()-6.0)
+    assert(example("flowchart LR\na@{shape: mystery} --> b").line==2)
+}
