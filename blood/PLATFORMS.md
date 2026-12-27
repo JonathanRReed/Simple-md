@@ -139,3 +139,44 @@ bitmap decoding, substitutions, positioning and rasterization. Use
 local files or fonts licensed for redistribution. Record the version,
 hash, license text, required notices and embedding rights for every
 bundled face. Do not ship system fonts or SF Symbols by assumption.
+
+## Command line export
+
+Run this once from blood on the Mac.
+
+```sh
+~/.local/bin/mac-slot run --project Simple-md-Blood --gb 4 --limit 220 -- tools/export-objects
+```
+
+The script replaces main in the app mirror for this run. It keeps the
+CLI parser for export and all three output formats. It checks the target
+triple in every IR file and compiles each with Clang. It checks for
+definitions from markdown, page, diagram and the HTML writer, then lists
+the external calls in the emitted IR. This list includes library code
+retained by the compiler. A single export can use fewer calls.
+
+On December 27 the two Linux targets each produced 115 ELF objects
+with ARM64 and x86-64 entry objects respectively. Windows produced 114
+objects with an AMD64 COFF entry object. Load averages were 5.51, 5.87,
+5.70 at entry and 4.99, 5.69, 5.64 at exit. No target link or execution
+was attempted. Ports of the adapters and a target runtime are still needed
+for a working program on each platform.
+
+The table lists the adapter calls in that run. Join each prefix to
+each name in its row. Windows omitted only `blood_ui_panel_origin`.
+The UI symbols are a shared ABI. The Mac supplies the implementation
+used by this app, including the offscreen PNG path.
+
+| Prefix | Names |
+| --- | --- |
+| `sm_` | actual advances band begin_pdf chart cwd drop_export encode_picture end_actual finish_pdf heading launch letter line local_target pdf_bytes pdf_link pdf_picture png_bytes publish_export rect sheet stage_export tick |
+| `smd_` | close create flush load metadata nonce publish reader remove remove_version sync write |
+| `smt_` | caret connect crossings drop font font_file glyph_boxes glyphs lines live math picture_pixels picture_size shape spans |
+| `blood_ui_` | capabilities close image image_release open panel_origin present_frame read_pixels screenshot set_min_size set_visible |
+
+The HTML writer asks HtmlImages for an encoded PNG. MacImages in
+`app/native.blood` supplies it. The test in `app/html_tests.blood`
+uses page.Even and an image service that declines every image.
+The production path still needs CoreText, local image decoding and a
+file adapter. The CLI adds 52 lines in `app/native/cli.inc` and one
+include in `app/native/app.m`.

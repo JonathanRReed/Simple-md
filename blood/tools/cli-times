@@ -1,0 +1,26 @@
+#!/bin/sh
+# From blood, run tools/cli-times /absolute/path/to/simplemd-blood.
+# Queue each launch only when T3 is in the background.
+set -eu
+slot="$HOME/.local/bin/mac-slot"
+mkdir -p build
+: >build/open.times
+for n in 1 2 3 4 5; do
+    tools/when-free "$slot" run --project Simple-md-Blood --gb 1 --limit 25 -- \
+        sh -ec 'uptime; WAIT=0 tools/proofs "$1" cli_start.py' open "$1"
+done
+cat build/open.times
+"$slot" run --project Simple-md-Blood --gb 1 --limit 40 -- python3 -B - "$1" <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+subprocess.run(["uptime"], check=True)
+for _ in range(9):
+    start = time.monotonic()
+    subprocess.run([sys.argv[1], "--headless-render", Path("app/proof/first.md").resolve(),
+                    Path("build/test.png").resolve()], check=True)
+    print(time.monotonic()-start)
+subprocess.run(["uptime"], check=True)
+PY

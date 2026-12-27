@@ -122,3 +122,21 @@ pub shareable extern service Bell {
     fn local_target(folder: [u8], path: [u8], mut out: [u8]) -> i64 = "sm_local_target"
     fn wake() = "sm_wake"
 }
+
+layer MacImages: HtmlImages needs { Mac } {
+    fn png(path: str, width: f32, height: f32) -> str {
+        let n = Mac.encode_picture(path,width,height)
+        if n == 0 { return "" }
+        let data = Vec.filled<u8>(n,0)
+        Mac.png_bytes(mut data)
+        std.text.from_utf8_lossy(data)
+    }
+}
+
+fn make_html(tree: markdown.Tree, now: text.Content, folder: str, imports: Vec<page.Include>) -> Vec<u8> needs { Mac, page.Shaper } {
+    provide { MacImages } { return html_document(tree,now,folder,imports) }
+}
+
+fn article_html(tree: markdown.Tree, now: text.Content, folder: str, imports: Vec<page.Include>, copy: bool) -> str needs { Mac, page.Shaper } {
+    provide { MacImages } { return html_article(tree,now,folder,imports,copy) }
+}

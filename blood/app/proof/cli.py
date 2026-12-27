@@ -1,5 +1,6 @@
 """Run the real parser and startup against generated files in an isolated profile."""
 import os
+import plistlib
 from pathlib import Path
 import subprocess
 import sys
@@ -18,6 +19,8 @@ def check(*args, code=0, data=b"", drive="", error="", cwd=None):
     assert p.returncode == code, (repr(args)[:120], p.returncode, p.stderr[:600])
     if code:
         assert not p.stdout and p.stderr and error.encode() in p.stderr, p
+    elif not drive:
+        assert p.stdout and not p.stderr, p
     return (p.stdout + p.stderr).decode()
 
 
@@ -27,8 +30,9 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
                SIMPLEMD_BLOOD_EDIT_ONLY=str(root), PWD="/")
     for a in [(), ("-h",), ("--help",), ("export", "-h"), ("export", "--help")]:
         assert check(*a).startswith("Usage: simplemd-blood")
+    release = plistlib.loads((Path(__file__).resolve().parents[1]/"Info.plist").read_bytes())
     for flag in ["--version", "-V"]:
-        assert check(flag) == "simplemd-blood 0.1.0\n"
+        assert check(flag) == f"simplemd-blood {release['CFBundleShortVersionString']}\n"
     for a in [["--unknown"], ["--stdin-name"], ["--stdin-name=a", "--stdin-name=b", "-"],
               ["--format", "html"], ["--stdin-name=x", "a"], ["-", "-"], ["a", "-"],
               [b"\xff"], ["#x"], ["a#"], ["a#x\n"], ["a#"+"é"*2049],
@@ -36,6 +40,9 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
               ["a"*32769], ["-" ,"--stdin-name="], ["-", "--stdin-name=a/b"],
               ["-", "--stdin-name=a\\b"], ["-", "--stdin-name=a\r"], ["-", "--stdin-name="+"é"*128]]:
         check(*a, code=2)
+    limit = "/x"+"🙂"*16383
+    check(limit,code=1)
+    check(limit+"x",code=2,error="32768")
     vanished = root/"vanished"
     vanished.mkdir()
     p = subprocess.run(["/bin/sh", "-c", 'cd "$1" && rmdir "$1" && exec "$2" missing', "sh", vanished, exe],
