@@ -21,6 +21,10 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+partly('app/proof/tab_strip.py','TAB-34','Line-wheel scrolling moves the strip. Competing axes, page units and Control-wheel remain unchecked.')
+partly('app/proof/tab_strip.py','TAB-63','Checks duplicate paths, the selected tab, captions and tooltips. Split file names and middle truncation at narrow widths remain open.')
+partly('app/proof/tab_strip.py','TAB-114','Duplicate names include their distinguishing folders. app/proof/daily_tabs.py checks order. Dirty state and split positions are not checked together.')
+partly('app/proof/tab_strip.py','TAB-135','Checks native selection and pin help. app/proof/daily_tabs.py checks Delete on the strip. Sidebar Delete, dirty announcements and pane position remain open.')
 partly('app/proof/daily_tabs.py','TAB-65','Group close keeps pins and surviving tabs in order. Cancellation requires the unsaved-document workflow.')
 partly('app/proof/daily_tabs.py','TAB-110','A lone document cannot split with itself. Two documents can split, but activating the second tab replaces the primary pane.')
 partly('app/proof/daily_tabs.py','TAB-113','Last Tab toggles and drops a closed target. Switching only the focused reader does not update that history.')
