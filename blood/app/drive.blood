@@ -482,6 +482,17 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "review" => return d.panes[k].locked==(n!=0.0)
         "tail-on" => return d.panes[k].following
         "in-read" => return d.panes[k].editor.client==0 && d.panes[k].ready
+        "note-exact" => return d.panes[k].note.body==rest
+        "select-note" => {
+            let bounds=d.panes[k].note.bounds
+            if d.panes[k].note.body=="" || bounds.h<=0.0 { return false }
+            let left=bounds.x+d.panes[k].left()+12.0
+            let right=left+bounds.w-24.0
+            let y=bounds.y+20.0
+            d.event(mut papers,host,event(4,1<<18,left,y),jobs)
+            d.event(mut papers,host,event(3,0,right,y),jobs)
+            d.event(mut papers,host,event(5,0,right,y),jobs)
+        }
         "note-is" => {
             let note: view NotePopup=d.panes[k].note
             if rest=="closed" { return note.number==0 && note.body=="" }

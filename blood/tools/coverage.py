@@ -21,6 +21,8 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/proof/daily_notes.py','READ-116',
+           'Selection and Copy, single math source and the 360-unit ellipsis. `blood/app/notes_tests.blood` checks the 500-unit input limit before collapsing spaces.')
 works('pkg/page/summary_tests.blood','READ-95')
 works('app/proof/daily_destinations.py','NAV-51')
 map_checks('works','app/proof/daily_pagination.py','OUT-43',

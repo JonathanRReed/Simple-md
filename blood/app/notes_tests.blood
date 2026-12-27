@@ -45,3 +45,9 @@ test "reader shortcuts separate Read, Actual Size and Zoom Out" {
     }
     assert read && actual && smaller
 }
+
+test "footnote preview takes at most 500 UTF-16 units before collapsing whitespace" {
+    assert preview_words("one\n\n two\tthree")=="one two three"
+    assert preview_words("one${" ".repeat(497)}two")=="one"
+    assert preview_words("😀${" ".repeat(498)}two")=="😀"
+}

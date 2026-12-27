@@ -5,6 +5,11 @@ const COPY_HTML: i32 = 122
 
 fn Pane.copy_reader(mut p: Pane,mut o: Office,tree: markdown.Tree,now: text.Content,tag: i32) needs { Mac,ui.WindowHost,page.Shaper } {
     if p.find.focus { p.put_away(mut o,p.find.query); return }
+    if tag==COPY && p.note.anchor!=p.note.head {
+        let a=std.num.min(p.note.anchor,p.note.head).to_u64()
+        let b=std.num.max(p.note.anchor,p.note.head).to_u64()
+        return p.put_away(mut o,p.note.body[a..b].clone())
+    }
     let selected=p.page.chosen()
     if selected is .None && tag==COPY { return }
     let range=selected ?? (0u64,p.page.index.bytes)
