@@ -170,3 +170,13 @@ test "tab style, width and collapse survive config patches independently" {
     let bad=parse_config("tab-style=tree\nsidebar-width=Infinity\nsidebar-collapsed=maybe")
     assert bad.problems==3 && bad.prefs==initial
 }
+
+test "config requires an explicit remote picture preference" {
+    let defaults = Preferences {}
+    assert !defaults.remote && !parse_config("remote-images=maybe").prefs.remote
+    let on = defaults
+    on.select(21,1)
+    let saved = patch_config("",defaults,on,true)
+    assert parse_config(saved).prefs.remote
+    assert !parse_config(patch_config(saved,on,defaults,false)).prefs.remote
+}

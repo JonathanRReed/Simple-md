@@ -3,6 +3,7 @@ namespace app
 
 @derive(Copy, Eq)
 struct Preferences {
+    remote: bool = false
     theme: u32 = 0
     light: u32 = 0
     dark: u32 = 0
@@ -59,7 +60,7 @@ priv const MODES: [str;3] = ["live","split","source"]
 priv const PAPER_SIZES: [str;3] = ["auto","a4","letter"]
 priv const FONTS: [str;5] = ["charter","system-ui","georgia","times new roman","helvetica"]
 priv const MONO: [str;5] = ["ui-monospace","menlo","monaco","courier new","courier"]
-priv const KEYS: [str;34] = ["appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
+priv const KEYS: [str;35] = ["remote-images","appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
     "reading-font-family","reading-line-height","content-width","open-in","folder-files","autosave","open-quickly-scope","preview-divider","vim","show-document-info","outline-rail","outline-rail-levels","ui-motion",
     "writing-font-family","writing-font-size","writing-line-height","writing-content-width",
     "code-font-family","code-font-size","code-line-height","code-content-width","tab-style","sidebar-width","sidebar-collapsed"]
@@ -212,9 +213,10 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             p.dark = n.to_u32()
             p.light = p.dark
         }
-        "github_style" | "wrap" | "line_numbers" | "source-wrap" | "source-line-numbers" | "spellcheck" => {
+        "github_style" | "wrap" | "line_numbers" | "source-wrap" | "source-line-numbers" | "spellcheck" | "remote-images" => {
             let on = flag(v) ?? { return "Expected true or false for $key." }
             if key == "github_style" { p.github = on }
+            else if key == "remote-images" { p.remote = on }
             else if key == "spellcheck" { p.spelling = on }
             else if key == "source-wrap" || key == "wrap" { p.wrap = on }
             else { p.numbers = on }
@@ -261,6 +263,7 @@ priv fn Preferences.value(p: Preferences, key: str) -> str {
         "folder-files" => "${p.folders}"
         "autosave" => "${p.autosave}"
         "open-quickly-scope" => if p.everywhere { "everywhere" } else { "repo" }
+        "remote-images" => "${p.remote}"
         "spellcheck" => "${p.spelling}"
         _ => ""
     }
