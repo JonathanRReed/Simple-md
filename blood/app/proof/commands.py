@@ -17,9 +17,9 @@ with candidate(cache/hashlib.sha1(str(app).encode()).hexdigest()[:12]) as stage:
     shutil.copy(app/"proof/commands.in",stage/"app/commands.blood")
     def patch(file, old, new):
         path = stage/"app"/file
-        s = path.read_text()
+        with path.open(newline="") as f: s = f.read()
         assert old in s
-        path.write_text(s.replace(old,new,1))
+        with path.open("w",newline="") as f: f.write(s.replace(old,new,1))
     patch("native.blood","fn start(", 'fn walk(routes: [u8]) = "sm_walk"\n    fn start(')
     with (stage/"app/native/app.m").open("a") as native:
         native.write('\n#include "walk.inc"\n')
