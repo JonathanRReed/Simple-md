@@ -192,6 +192,7 @@ void sm_start(uint32_t testing) {
 }
 
 uint32_t sm_increase_contrast(void) {
+    if (privateFind && getenv("SIMPLEMD_BLOOD_EDIT_ONLY") && getenv("SIMPLEMD_BLOOD_TEST_CONTRAST")) return 1;
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
 }
 

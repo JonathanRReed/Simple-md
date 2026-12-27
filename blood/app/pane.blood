@@ -251,7 +251,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
             p.stage.quad(plain(bar,all,page.solid(p.theme.link,255),0,0.0),true)
         }
     }
-    if p.ready && p.picker.kind==0 && !p.find.open && (p.editor.client==0 || p.editor.live || p.editor.split) {
+    if p.ready && (p.picker.kind==0 || p.picker.docked) && !p.find.open && (p.editor.client==0 || p.editor.live || p.editor.split) {
         for right in [false,true] {
             let title=if right { p.split.web_action.clone() } else { p.web.action.clone() }
             if title=="" { continue }

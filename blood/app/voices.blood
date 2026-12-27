@@ -82,7 +82,7 @@ struct Control { label: str, role: ui.engine.Role, at: page.Rect }
 
 fn Pane.controls(p: Pane) -> Vec<Control> {
     let out: Vec<Control> = []
-    if p.picker.kind==0 {
+    if p.picker.kind==0 || p.picker.docked {
         for b in p.buttons {
             let label = match b.act {
                 .LoadRight => p.split.web_action.clone()

@@ -1,0 +1,45 @@
+"""Check the outline rail and current folder row at both polarities."""
+from PIL import Image
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+assert os.environ["MAC_SLOT_HELD"]
+build=Path(__file__).resolve().parents[2]/"build"
+before="--before" in sys.argv
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp).resolve()
+    note=root/"Coast.md"
+    note.write_text("".join(f"## Harbor {i}\n\n- [ ] Watch the tide\n- [x] Open the gate\n\n"+"The boats are in.\n\n"*8 for i in range(20)))
+    (root/"Bay.md").write_text("Bay")
+    steps=root/"steps"
+    for mode in ["light","dark"]:
+        for style in (["contrast"] if before else ["editorial","contrast","forced"]):
+            name=("before" if before else style)+"-"+mode
+            folder=root/("."+name)
+            folder.mkdir()
+            palette="contrast" if style=="contrast" else "editorial"
+            (folder/"config").write_text(f"appearance={mode}\ntheme-{mode}={palette}-{mode}\noutline-rail=true\n")
+            env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(folder),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu")
+            if style=="forced": env["SIMPLEMD_BLOOD_TEST_CONTRAST"]="1"
+            actions=[f"open {note}","reader-idle","rail-view start",f"shot {build}/rail-{name}.png",
+                     "menu 37","choices Bay.md|Coast.md",f"shot {build}/folder-{name}.png"]
+
+            steps.write_text("\n".join(actions))
+            run=subprocess.run([sys.argv[1],"--headless-drive",steps],env=env,capture_output=True,timeout=10)
+            assert not run.returncode,(name,run.stderr[-400:])
+        if not before:
+            for part in ["rail","folder"]:
+                def pixels(key): return (build/f"{part}-{key}-{mode}.png").read_bytes()
+                assert pixels("forced")==pixels("contrast")!=pixels("editorial"),(mode,part)
+            image=Image.open(build/f"folder-forced-{mode}.png").convert("RGB")
+            scale=image.width/900
+            def point(x,y): return image.getpixel((int(x*scale),int(y*scale)))
+            active=point(60,4.5)
+            assert active==point(190,112)==point(190,143) and active!=point(190,124)
+            fill=(0,0,0) if mode=="light" else (255,255,255)
+            assert all(point(270+x/2,100)==fill for x in range(3))
+            assert point(275,100)!=fill
+    print("Light and dark rail and folder renders passed")

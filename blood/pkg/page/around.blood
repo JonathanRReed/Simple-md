@@ -338,8 +338,8 @@ priv fn draw_marker(mut out: Laid, f: Frame, list: Frame, x: f32, base: f32, sty
         let box = plain_mark(x - em * 1.4, std.f32.round(base - em * 0.33 - size / 2.0), size, size, if f.value == 2 { solid(t.link, OPAQUE) } else { solid(t.back, OPAQUE) })
         box.task = true
         box.radii = [4.0, 4.0, 4.0, 4.0]
-        box.edge = if f.value == 2 { solid(t.link, OPAQUE) } else { solid(t.muted, OPAQUE) }
-        box.line = 1.0
+        box.edge = if f.value == 2 { solid(t.link, OPAQUE) } else if t.family==3 { ink } else { solid(t.muted, OPAQUE) }
+        box.line = if t.family==3 { 2.0 } else { 1.0 }
         if f.value == 2 { out.icons.push(Icon { name: ICON_CHECK, x: box.x, y: box.y, size, rgba: solid(t.back, OPAQUE) }) }
         out.marks.push(box)
         return
