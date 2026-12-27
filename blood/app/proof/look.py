@@ -68,7 +68,7 @@ for mode in os.getenv("LOOK_MODES","light dark").split():
         env = dict(os.environ,SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_EDIT_ONLY=str(base))
         subprocess.run([sys.argv[1],"--window-drive",base/"steps"],env=env,check=True,timeout=28)
         (base/"settings").mkdir()
-        (base/"settings/config").write_text(f"appearance = {mode}\n")
+        (base/"settings/config").write_text(f"appearance = {mode}\nautosave = false\n")
         (base/"note.md").write_text("base")
         (base/"other.md").write_text("Crossings")
         (base/"steps").write_text(f"""appearance {mode}
@@ -90,17 +90,20 @@ menu 53
 cmd q
 quit?
 """)
-        env.update(SMD_COMPARE_PICTURE=str(name("conflict")))
+        conflict = base/"conflict.png"
+        env.update(SIMPLEMD_BLOOD_HOME=str(base/"settings"),SMD_COMPARE_PICTURE=str(conflict))
         with subprocess.Popen([sys.argv[1],"--window-drive",base/"steps"],env=env,text=True,
                               stderr=subprocess.STDOUT,stdout=subprocess.PIPE) as proc:
             try:
+                lines=[]
                 for line in proc.stdout:
+                    lines.append(line)
                     if line.startswith("windows "):
                         (base/"note.md").write_text("incoming")
                         break
-                log=proc.communicate(timeout=10)[0]
-                print(log,flush=True)
+                log="".join(lines)+proc.communicate(timeout=10)[0]
                 assert proc.returncode==0 and "compare Difference" in log, log
             finally:
                 if proc.poll() is None: proc.kill()
-        assert name("conflict").exists()
+        assert conflict.is_file() and (base/"note.md").read_text()=="incoming"
+        name("conflict").write_bytes(conflict.read_bytes())
