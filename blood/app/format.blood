@@ -90,10 +90,14 @@ fn unwrap_style(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: i32) -> O
 
 // A list marker can interrupt the parser's paragraph before the closing
 // display delimiter. Exclude those marks from the command in one pass.
-fn task_changes(tree: markdown.Tree,c: text.Content,first: u64,last: u64) -> session.Plan {
+fn task_changes(tree: markdown.Tree,c: text.Content,first: u64,last: u64,click: bool = false) -> session.Plan {
     let plan=session.Plan {}
+    let skip=mdx_exclusions(tree,c,click)
+    let next=0u64
     tree.tokens(c.line_start(first),c.line_span(last).to) { token =>
         if token.kind!=markdown.TASK_BOX { return }
+        while next<skip.len() && skip[next].to<=token.from { next+=1 }
+        if next<skip.len() && skip[next].from<=token.from { return }
         let at=token.from+1
         let mark=if c.bytes(at,at+1)[0]==32 { "x" } else { " " }
         plan.changes.push(text.Change { from:at,to:at+1,text:mark })
@@ -120,4 +124,38 @@ fn task_changes(tree: markdown.Tree,c: text.Content,first: u64,last: u64) -> ses
         if i>=last && !open { break }
     }
     session.Plan { changes:move keep }
+}
+
+// Allow whole inline tags and expressions inside styled prose. Reject
+// boundaries within their syntax and lines consisting only of JSX.
+fn mdx_prose(tree: markdown.Tree,span: text.Span,a: u64,b: u64) -> bool {
+    if !tree.options.mdx || a==b { return false }
+    let prose=false
+    let safe=true
+    tree.tokens(span.from,span.to) { t =>
+        if t.kind==markdown.TEXT && t.to>a && t.from<b { prose=true }
+        if t.kind==markdown.MDX_TAG || t.kind==markdown.MDX_EXPRESSION {
+            if (t.from<a && a<t.to) || (t.from<b && b<t.to) { safe=false }
+        } else if t.kind==markdown.MDX_ERROR || t.kind==markdown.MDX_ESM || t.kind==markdown.MDX_COMMENT ||
+            t.kind==markdown.RAW || protected_block(t.kind) { safe=false }
+    }
+    safe && prose
+}
+
+// MDX ranges can cross a blank line and several Markdown blocks. A task
+// in an expression or an export is source text, even if it looks like a list.
+priv fn mdx_exclusions(tree: markdown.Tree,c: text.Content,click: bool) -> Vec<text.Span> {
+    let spans: Vec<text.Span>=[]
+    if !tree.options.mdx { return spans }
+    let raw=c.bytes(0,c.len())
+    let parsed=tree.mdx_ranges(raw)
+    for r in parsed.ranges {
+        let end=if r.kind.starts_with("jsx-") { markdown.tag_end(raw,r.start) } else { r.end }
+        if end>r.start { spans.push(text.Span { from:r.start,to:end }) }
+    }
+    if parsed.problem!="" {
+        spans.push(text.Span { from:if click { 0u64 } else { parsed.offset },to:c.len() })
+        spans.sort_by_key { s => s.from }
+    }
+    move spans
 }

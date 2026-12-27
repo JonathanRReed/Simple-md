@@ -168,7 +168,7 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
     if tag==LINK && !can_wrap(s.tree(),a,b,true) { return }
     if tag==BOLD || tag==ITALIC || tag==STRIKE || tag==INLINE_CODE {
         let span=s.text().line_span(s.text().point_at(a).line)
-        if b<=span.to && protected_line(s.tree(),span) { return }
+        if b<=span.to && protected_line(s.tree(),span) && !mdx_prose(s.tree(),span,a,b) { return }
         if unwrap_style(s.tree(),s.text(),a,b,tag) is .Some(plan) {
             p.apply_style(mut s,tag,move plan,now)
             return
@@ -548,12 +548,12 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
                         continue
                     }
                     if p.page.task_at(s.tree(), s.text(), x, y - p.down()) is .Some(mark) {
-                        let old = s.snapshot()
-                        defer old.close()
-                        let change = text.Change { from: mark, to: mark + 1, text: if s.text().bytes(mark, mark + 1)[0] == 32 { "x" } else { " " } }
-                        let action = session.Action.Edit { changes: [move change], kind: .Other, after: .Some(s.place.selection) }
-                        let update = s.apply(move action, now) catch { e => { p.tell("Could not change task: $e"); continue } }
-                        if update is .Some(u) { p.changed(s, old.text(), u) }
+                        let line=s.text().point_at(mark).line
+                        let plan=task_changes(s.tree(),s.text(),line,line,true)
+                        if plan.changes.len()==1 && plan.changes[0].from==mark {
+                            plan.after=.Some(s.place.selection)
+                            let _=p.execute_plan(mut s,move plan,now)
+                        }
                         continue
                     }
                 }
@@ -851,7 +851,7 @@ priv fn footnote(c: text.Content,b: u64) -> session.Plan {
         after:.Some(text.Selection.caret(at)) }
 }
 
-priv fn protected_block(k: u32) -> bool {
+fn protected_block(k: u32) -> bool {
     k==markdown.CODE || k==markdown.FRONT || k==markdown.HTML || k==markdown.TABLE || k==markdown.DEFINITION
 }
 
@@ -888,7 +888,7 @@ priv fn format_selection(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: 
     for i in first..=last {
         let span = c.line_span(i)
         if underline(tree,span) { continue }
-        if protected_line(tree,span) {
+        if protected_line(tree,span) && !(first==last && (tag==STRIKE || tag==INLINE_CODE) && mdx_prose(tree,span,a,b)) {
             if tree.options.mdx && (tag==BOLD || tag==ITALIC || tag==STRIKE) {
                 let mixed=false
                 tree.tokens(span.from,span.to) { t => if t.kind==markdown.MDX_EXPRESSION || t.kind==markdown.MDX_TAG { mixed=true } }

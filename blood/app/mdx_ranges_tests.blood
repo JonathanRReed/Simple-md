@@ -1,0 +1,143 @@
+namespace app
+
+test "MDX editing gates the extension, preserves complete outer ranges and skips code" {
+    let sample="<>\n\n<Outer>\n\n<Inner />\n\nText <span>hi</span>.\n\n</Outer>\n\n</>"
+    for path in ["test.mdx","test.MDX","test.md","test.mdx.md"] {
+        let t=markdown.parse(sample,markdown.Options.for_path(path))
+        defer t.close()
+        let r=t.mdx_ranges(sample)
+        if path.ends_with(".md") { assert r.ranges.is_empty(); continue }
+        assert r.problem=="" && r.ranges.len()==4
+        let names: Vec<str>=[]
+        for span in r.ranges { names.push(span.name.clone()) }
+        assert names==["","Outer","Inner","span"]
+        assert r.ranges[0].start==0 && r.ranges[0].end==sample.len()
+        assert sample[r.ranges[1].start..r.ranges[1].end]=="<Outer>\n\n<Inner />\n\nText <span>hi</span>.\n\n</Outer>"
+    }
+    let raw="---\ntitle: \"<Fake /> {broken\"\n---\n\n`<Inline /> {broken`\n\n````mdx\nimport A from \"a\"\n```\n<A />\n````\n\n~~~mdx\n<Other />\n{broken\n~~~\n\n<Real />"
+    let tree=markdown.parse(raw,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let ranges=tree.mdx_ranges(raw)
+    assert ranges.problem=="" && ranges.ranges.len()==1 && ranges.ranges[0].name=="Real"
+}
+
+test "MDX names, attributes and module statements have exact byte spans" {
+    let plain="import {\n  A, B\n} from \"module\";\n\nexport const x = { value: 1 };\n\nbody"
+    let t=markdown.parse(plain,markdown.Options.for_path("a.mdx"))
+    defer t.close()
+    let ranges=t.mdx_ranges(plain)
+    assert ranges.problem=="" && ranges.ranges.len()==2
+    let spans: Vec<str>=[]
+    for r in ranges.ranges { assert r.kind=="esm"; spans.push(plain[r.start..r.end].clone()) }
+    assert spans==["import {\n  A, B\n} from \"module\";","export const x = { value: 1 };"]
+    let jsx="<UI.Card className=\"wide\" aria-label=\"x\" value={{a: \">\"}} {...props} />"
+    let tree=markdown.parse(jsx,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let names: Vec<str>=[]
+    let tags=tree.mdx_ranges(jsx)
+    for m in tags.ranges[0].syntax { names.push("${m.kind}:${jsx[m.start..m.end]}") }
+    assert names==["tag-name:UI.Card","attribute:className","attribute:aria-label","attribute:value","expression:{{a: \">\"}}","expression:{...props}"]
+}
+
+test "every truncation of a nested MDX example keeps ranges within the original bytes" {
+    let raw="import X from \"x\"\n\n<A value={{ a: 1 }}>\n\ntext <B /> and {2 + 3}\n\n</A>\n\n<!-- hi -->"
+    for n in 0..=raw.len() {
+        let prefix=raw[0..n]
+        let t=markdown.parse(prefix,markdown.Options.for_path("a.mdx"))
+        defer t.close()
+        let result=t.mdx_ranges(prefix)
+        assert t.fault(prefix).is_none() && result.offset<=n
+        for r in result.ranges {
+            assert r.start<r.end && r.end<=n
+            for m in r.syntax { assert r.start<=m.start && m.start<m.end && m.end<=r.end }
+        }
+    }
+}
+
+test "MDX token positions map through BOM mixed line breaks and astral text" {
+    for nl in ["\n","\r\n","\r"] {
+        let front="---$nl.title: <Fake>$nl---$nl"
+        for prefix in ["",front] {
+            let raw="${prefix}import X from \"x\"$nl${nl}😀 <X className=\"x\" />"
+            let d=text.Document.open(std.bytes.of_str("\u{feff}$raw"),text.Options {})?
+            defer d.close()
+            let c=d.text()
+            let t=markdown.parse(raw,markdown.Options.for_path("x.MDX"))
+            defer t.close()
+            let r=t.mdx_ranges(raw)
+            assert r.ranges.len()==2 && r.problem=="" && c.file().bom
+            let tag: view markdown.MdxRange=r.ranges[1]
+            assert r.ranges[0].start==prefix.len() && tag.start==raw.find("<X className")? && tag.end==raw.len()
+            assert c.point_at(tag.start).line==if prefix=="" { 2u64 } else { 5u64 }
+            assert c.utf16_at(tag.start)==tag.start-2 && c.from_utf16(tag.start-2)==tag.start
+        }
+    }
+}
+
+test "MDX math keeps source offsets without reading tag strings as math" {
+    for eol in ["\n","\r","\r\n"] {
+        let tag="<X value={\"$$x$$\"} />"
+        let raw="$$$$${eol}\\sum_{i=1}^{3}\\theta_i = 2\\pi${eol}$$$$${eol}$eol$tag$eol${eol}$$\\frac{1}{2}$$ {real}"
+        let t=markdown.parse(raw,markdown.Options.for_path("note.mdx"))
+        defer t.close()
+        let r=t.mdx_ranges(raw)
+        let parts: Vec<str>=[]
+        for span in r.ranges { parts.push(raw[span.start..span.end].clone()) }
+        assert parts==[tag,"{real}"]
+        let math: Vec<str>=[]
+        t.tokens(0,t.len) { tok => if tok.kind==markdown.MATH_TEXT { math.push(raw[tok.from..tok.to].trim().clone()) } }
+        assert math==["\\sum_{i=1}^{3}\\theta_i = 2\\pi","\\frac{1}{2}"]
+    }
+}
+
+test "MDX clicks wait for repairs and ignore task-shaped text in module strings" {
+    for source in ["- [ ] Actual\n\n{items.map(() => {\n- [ ] Literal","export const data = `\n\n- [ ] hidden\n\n`\n\n- [ ] Actual"] {
+        let d=text.Document.open(std.bytes.of_str(source),text.Options {})?
+        defer d.close()
+        let t=markdown.parse(source,markdown.Options.for_path("a.mdx"))
+        defer t.close()
+        let plan=task_changes(t,d.text(),0,d.text().line_count()-1,true)
+        if source.starts_with("-") { assert plan.changes.is_empty() }
+        else { assert plan.changes.len()==1 && plan.changes[0].from==source.find("[ ] Actual")?+1 }
+    }
+}
+
+test "MDX edits map syntax through insertion, replacement, deletion and undo" {
+    provide { std.sys.Host,store.Native,store.Mac,std.tasks.PoolTasks } {
+        let td=std.r#test.TempDir.with_prefix("mdx-proof")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root=std.r#test.TempDir.path(td)
+        let path="$root/note.mdx"
+        let source="text <Card className=\"x\" /> tail"
+        std.sys.write_text(path,source)?
+        let w=session.Workers.new()
+        defer w.close()?
+        let s=session.open("$root/log",.Some(store.open(path)?),true,w)?
+        defer s.close()
+        for (at,n,value,name) in [(0u64,0u64,"😀\n","Card"),(13,0,"Extra","CaExtrard"),
+            (10,0,"plain ","CaExtrard"),(43,0," more","CaExtrard"),(16,27,"",""),(0,4,"<New />","New")] {
+            let before=s.text().bytes(0,s.text().len())
+            let change=text.Change { from:at,to:at+n,text:value.clone() }
+            let _=s.apply(.Edit { changes:[move change],kind:.Other,after:.None },1)?
+            let raw=s.text().bytes(0,s.text().len())
+            let full=markdown.parse(raw,markdown.Options.for_path(path))
+            defer full.close()
+            let r=s.tree().mdx_ranges(raw)
+            assert r==full.mdx_ranges(raw) && r.problem==""
+            if name=="" { assert r.ranges.is_empty() }
+            else {
+                assert r.ranges.len()==1 && r.ranges[0].name==name
+                let m: view markdown.MdxMark=r.ranges[0].syntax[0]
+                assert source_string(s.text(),m.start,m.end)==name
+                if name=="Card" { assert s.text().utf16_at(r.ranges[0].start)==8 && s.text().point_at(m.start).line==1 }
+                if value=="plain " || value==" more" { assert r.ranges[0].start==16 && r.ranges[0].end==43 }
+            }
+            let _=s.apply(.Undo,2)?
+            assert s.text().bytes(0,s.text().len())==before
+            let _=s.apply(.Redo,3)?
+            assert s.text().bytes(0,s.text().len())==raw && s.tree().mdx_ranges(raw)==r
+        }
+        w.finish()
+        w.drain()?
+    }
+}
