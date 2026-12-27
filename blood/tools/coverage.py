@@ -98,7 +98,11 @@ map_checks('works','app/proof/nav_controls.py','NAV-49 NAV-50','The rail uses na
 map_checks('works','app/proof/side_keys.py','SIDE-03 SIDE-04 SIDE-05 SIDE-09','Both formats update in the first event loop turn without a separate preview timer.')
 works('app/proof/clipboard_parity.py','SRC-40')
 works('app/proof/daily_edges.py','SRC-32 SRC-45 PERF-85 LIVE-03 LIVE-18 MDX-16 MDX-17')
-map_checks('partly','app/proof/daily_edges.py','TAB-127','Both heading jumps pass. Recent path search needs its own check.')
+works('app/proof/daily_navigation.py','TAB-127 NAV-25 FIND-31 READ-103')
+partly('app/proof/daily_navigation.py','TAB-138',
+       'Arrows, Control+P, Control+N, Enter and Escape pass. The shortcut needs native dispatch.')
+partly('app/proof/daily_navigation.py','NAV-11 NAV-12',
+       'Hover shows a relative destination in Read. Keyboard focus and split preview need checks.')
 map_checks('partly','app/proof/daily_edges.py','VIM-04','Insert mode continues lists. Other Markdown bindings still need checks.')
 works('app/proof/native_controls.py','FMT-18 FMT-33')
 map_checks('partly','app/proof/native_controls.py','SPELL-01','Source checks prose by default and skips inline code. Live underlines remain open.')

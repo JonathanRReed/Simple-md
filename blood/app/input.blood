@@ -594,8 +594,20 @@ fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed)
             .CopyMath { at } => copy = p.page.formula_source(at)
             .Copy { at } => {
                 copy = p.page.code_at(papers[i].syntax(), now, at)
+                // The fence separator is not part of the copied example.
+                let end = copy.len()
+                if copy.ends_with("\r\n") { end -= 2 }
+                else if copy.ends_with("\n") || copy.ends_with("\r") { end -= 1 }
+                if end == 0 { return }
+                if !p.write_copy(mut o,copy[0..end].clone()) {
+                    p.page.copied(.None)
+                    p.copied_until = 0
+                    p.tell("Could not write to the clipboard.")
+                    return
+                }
                 p.page.copied(.Some(at))
                 p.copied_until = ui.WindowHost.now_ns() + SECOND * 3 / 2
+                return
             }
             .Sort { col } => {
                 p.page.cycle(col)
@@ -611,8 +623,15 @@ fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed)
 
 fn Pane.put_away(p: Pane, mut o: Office, s: str) needs { ui.WindowHost, Mac } {
     if s == "" { return }
-    if o.testing { Mac.test_copy(s) } else if !o.headless { let _ = ui.WindowHost.clipboard_write(p.host, std.bytes.of_str(s)) }
+    let _ = p.write_copy(mut o,s)
+}
+
+fn Pane.write_copy(p: Pane, mut o: Office, s: str) -> bool needs { ui.WindowHost, Mac } {
+    if o.headless && o.deny_copy { return false }
+    if o.testing { Mac.test_copy(s) }
+    else if !o.headless && ui.WindowHost.clipboard_write(p.host, std.bytes.of_str(s)) == 0 { return false }
     o.copied = s.clone()
+    true
 }
 
 fn Pane.released(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {

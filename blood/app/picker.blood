@@ -176,7 +176,7 @@ fn Picker.filter(mut p: Picker) {
         if (p.kind==QUICK || p.kind==PALETTE) && q=="" && p.scanned && scores.len()>=p.initial { break }
         let score = rank(x.title, q)
         // Loose letters would match almost any long folder path.
-        if p.kind!=PALETTE && score == 9 && !x.path.is_empty() && x.path.lower().contains(q) { score = 4 }
+        if score == 9 && !x.path.is_empty() && x.path.lower().contains(q) { score = 4 }
         scores.push(score)
     }
     for score in 0..5u64 {

@@ -516,6 +516,18 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return rest == "complete" && !p.incomplete
         }
         "clipboard-is" => return d.office.copied==rest
+        "clipboard-lines" => return d.office.copied==rest.replace("␊","\n")
+        "deny-copy" => { d.office.deny_copy=true; return d.office.headless }
+        "code-confirmed" => return (d.panes[k].page.room.copied!=0 && d.panes[k].copied_until!=0)==(n!=0.0)
+        "notice-is" => return d.panes[k].toast==rest
+        "outline-labels" => {
+            let names = ""
+            for h in d.panes[k].outline.headings {
+                if names != "" { names.push("|") }
+                names.push(h.title)
+            }
+            return d.panes[k].outline.open && names==rest
+        }
         "hover-is" => return d.panes[k].hover==rest
         "outline-is" => return d.panes[k].outline.open==(n!=0.0)
         "rail-at" => {

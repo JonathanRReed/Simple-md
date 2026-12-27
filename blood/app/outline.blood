@@ -26,6 +26,10 @@ fn Pane.column(p: Pane) -> f32 {
 fn Outline.load(mut o: Outline, paper: Paper) {
     o.reload_at = 0
     o.headings = paper.syntax().headings_in(paper.content().bytes(0, paper.syntax().len))
+    // The outline draws one row per heading, including multiline Setext titles.
+    for h in mut o.headings {
+        if h.title.contains("\n") { h.title = h.title.replace("\n"," ") }
+    }
     o.filter()
 }
 
