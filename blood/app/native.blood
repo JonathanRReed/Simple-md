@@ -17,6 +17,9 @@ pub const ORDER_REOPEN: u32 = 4
 pub const ORDER_FILE: u32 = 5
 
 pub extern service Mac {
+    fn stage_export(dir: [u8], mut out: [u8]) -> u64 = "sm_stage_export"
+    fn drop_export(stage: [u8]) = "sm_drop_export"
+    fn publish_export(input: [u8], out: [u8], stage: [u8], force: u32) -> u32 = "sm_publish_export"
     fn launch() -> u32 = "sm_launch"
     fn cwd(mut out: [u8]) -> u64 = "sm_cwd"
     fn encode_picture(path: [u8], w: f32, h: f32) -> u64 = "sm_encode_picture"

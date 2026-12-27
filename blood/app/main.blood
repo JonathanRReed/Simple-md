@@ -81,6 +81,12 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 let n = Mac.cwd(mut buf)
                 if n == 0 { return diagnostic("Cannot read working directory",1) }
                 let here = std.text.from_utf8_lossy(buf[0..n])
+                if start == 0 && first == "export" {
+                    let job = Export {}
+                    let error = parse_export(args,here,mut job)
+                    if error != "" { return diagnostic(error,2) }
+                    return export_file(job)
+                }
                 let status = parse_open(args[start..args.len()],here,mut launch)
                 if status != 0 { return status }
             }

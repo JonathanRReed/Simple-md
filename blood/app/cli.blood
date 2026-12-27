@@ -1,6 +1,6 @@
 namespace app
 
-const USAGE: str = "Usage: simplemd-blood [--] FILE[:LINE[:COLUMN]|#SLUG]...\n       simplemd-blood [--stdin-name NAME] -\n       simplemd-blood --help | --version\nExit codes: 0 success, 1 operational failure, 2 usage error.\n"
+const USAGE: str = "Usage: simplemd-blood [--] FILE[:LINE[:COLUMN]|#SLUG]...\n       simplemd-blood [--stdin-name NAME] -\n       simplemd-blood export FILE --format html|pdf|png -o OUTPUT [--force]\n       simplemd-blood --help | --version\nExit codes: 0 success, 1 operational failure, 2 usage error.\n"
 
 struct Opening {
     path: str
