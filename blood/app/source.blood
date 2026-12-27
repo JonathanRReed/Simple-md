@@ -36,6 +36,10 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
             p.editor.geometry.clear()
             c.rows = [ui.MacRow { stops: [s.text().utf16_at(s.place.selection.head)], xs: [l.caret+p.left()], y: p.down() + l.y, h: l.height }]
         } else {
+            if p.editor.entering_source {
+                p.editor.mode_place=.Some(ModePlace { revision:p.revision,source:p.editor.source.top,reading:p.page.reading() })
+                p.editor.entering_source=false
+            }
             s.place.top = p.editor.source.top
             if p.editor.split && !p.editor.preview_leads {
                 let place = p.page.display_place(s.place.top)

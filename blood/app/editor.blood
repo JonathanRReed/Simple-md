@@ -1,6 +1,16 @@
 namespace app
 
+// The same paragraph wraps differently in the two layouts. Remember both
+// row starts so repeated mode changes cannot walk backwards through it.
+struct ModePlace {
+    revision: u64
+    source: u64
+    reading: (u64,f32)
+}
+
 struct Editor {
+    mode_place: Option<ModePlace> = .None
+    entering_source: bool = false
     waiting: bool = false
     link_candidates: Vec<str> = []
     vim: page.Vim = page.Vim.new(false)
@@ -113,6 +123,26 @@ fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
     }
 }
 
+fn Pane.to_source(mut p: Pane) {
+    let reading = p.page.reading()
+    p.editor.source.top = p.page.source_of(reading.0)
+    if p.editor.mode_place is .Some(saved) {
+        if saved.revision==p.revision && saved.reading==reading { p.editor.source.top=saved.source }
+    }
+    p.editor.entering_source=true
+}
+
+fn Pane.to_reader(mut p: Pane, s: session.Session) needs { page.Shaper } {
+    let source = p.editor.source.top
+    if p.editor.mode_place is .Some(saved) {
+        if saved.revision==p.revision && saved.source==source && saved.reading==p.page.reading() { return }
+    }
+    let at = p.page.display_place(source)
+    p.page.go(s.tree(),s.text(),at,if at==0 { p.theme.top } else { 0.0 })
+    while !p.page.settle(s.tree(),s.text()) {}
+    p.editor.mode_place=.Some(ModePlace { revision:p.revision, source, reading:p.page.reading() })
+}
+
 fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacTextHost, page.Shaper, ui.WindowHost } {
     if edit && p.editor.client == 0 {
         p.close_find()
@@ -134,8 +164,7 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         p.editor.visible = true
         p.editor.blink = ui.WindowHost.now_ns() / 1_000_000 + 750
         p.editor.stop_blink = p.editor.blink + 4500
-        let (top, _) = p.page.reading()
-        p.editor.source.top = p.page.source_of(top)
+        if !p.editor.live { p.to_source() }
         if p.page.picked is .Some(sel) { s.place.selection = text.Selection { anchor: p.page.source_of(sel.0), head: p.page.source_of(sel.1) } }
         if p.editor.at is .Some(at) { s.place.selection = text.Selection.caret(at) }
         p.editor.reveal = p.editor.at is .Some(_)
@@ -154,7 +183,7 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         p.editor.preview = page.Live {}
         let sel = s.place.selection
         p.page.picked = .Some((p.page.display_place(sel.anchor),p.page.display_place(sel.head)))
-        if !p.editor.live { let place = p.page.display_place(p.editor.source.top); p.page.go(s.tree(), s.text(), place, if place==0 { p.theme.top } else { 8.0 }) }
+        if !p.editor.live { p.to_reader(s) }
     }
     p.dirty = true
 }
@@ -276,8 +305,8 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             p.editor.others.clear()
             p.editor.source.folds.clear()
             if tag != EDIT {
-                if tag == LIVE && !p.editor.live && p.editor.client != 0 { let place = p.page.display_place(p.editor.source.top); p.page.go(s.tree(), s.text(), place, if place==0 { p.theme.top } else { 8.0 }) }
-                if tag == SOURCE && p.editor.live { p.editor.source.top = p.page.source_of(p.page.reading().0) }
+                if tag == LIVE && !p.editor.live && p.editor.client != 0 { p.to_reader(s) }
+                if tag != LIVE && p.editor.live && p.editor.client!=0 { p.to_source() }
                 p.editor.live = tag == LIVE
                 p.editor.split = tag == SIDE
                 p.editor.divider = o.settings.prefs.divider

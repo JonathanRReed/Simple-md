@@ -56,6 +56,18 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             if !scanning { return 1 }
             continue
         }
+        if what=="mode-place" {
+            let d = std.hot.box_take<Desk>(id)
+            let k = d.driver_pane()
+            let p: view Pane = d.panes[k]
+            let i = paper_of(papers,p.id) ?? { return 1 }
+            let c = papers[i].content()
+            let top = if p.editor.client!=0 && !p.editor.live { p.editor.source.top } else { p.page.source_of(p.page.reading().0) }
+            let caret = papers[i].writing[0].place.selection.head
+            std.sys.Stdio.eprintln("mode-place ${c.point_at(top).line} ${c.point_at(caret).line} $top $caret")
+            std.hot.box_put<Desk>(id,move d)
+            continue
+        }
         if what=="scan-budget" {
             let d = std.hot.box_take<Desk>(id)
             let elapsed = d.panes[d.driver_pane()].editor.peak_scan
