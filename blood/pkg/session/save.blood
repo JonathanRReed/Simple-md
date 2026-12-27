@@ -279,6 +279,7 @@ fn queued(mut s: Session, w: Workers, started: u64) {
 
 pub fn reason(p: store.Problem) -> str {
     match p {
+        .DraftLimit => "Recovery is full (64 drafts or 512 MiB). Save or discard an open draft to make room."
         .Full => "The disk is full. Free space or save a copy on another disk."
         .ReadOnly => "The file or folder is read-only. Use Save As."
         .NotRegular => "A folder or another non-text item is in the way. Choose another name."

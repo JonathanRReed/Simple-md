@@ -167,6 +167,7 @@ fn save_name(guard: str, name: str) -> (str,bool) needs { Mac } {
 }
 
 fn status(s: session.Session, io: session.Workers, now: u64) -> str {
+    if s.log_error == .Some(.DraftLimit) { return session.reason(.DraftLimit) }
     if s.log_error is .Some(_) { return "Recovery failed. Save your changes now." }
     if s.missing { return "File missing. Choose Recreate Missing File or Save As in File." }
     if s.incoming is .Some(file) {
