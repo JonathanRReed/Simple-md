@@ -22,11 +22,20 @@ int main(void) {
                 fprintf(stderr,"Drive stopped: active 1\n");
                 exit(1);
             }];
+        if (getenv("SMD_MENU")) {
+            NSMenu *menu = [NSMenu new];
+            NSMenuItem *item = [menu addItemWithTitle:@"File" action:NULL keyEquivalent:@""];
+            item.submenu = [[NSMenu alloc] initWithTitle:@"File"];
+            [item.submenu addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
+            NSApp.mainMenu = menu;
+        }
         [NSApp finishLaunching];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         uint64_t ready=now();
         NSWindow *w=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,900,820)
-            styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+            styleMask:getenv("SMD_TITLE") ? NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView :
+                NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
         uint64_t window=now();
         w.level=NSNormalWindowLevel-1;
         CATextLayer *text=[CATextLayer layer];

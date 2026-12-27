@@ -24,6 +24,8 @@ struct Caption {
     extra: bool = false
     description: Option<text.Span> = .None
     field: str = ""
+    kind: str = ""
+    required: bool = false
     items: Vec<str> = []
     columns: u64 = 0
     image: str = ""
@@ -33,9 +35,14 @@ struct Caption {
 }
 
 struct Panel { at: u64, label: str }
-struct TabRow { items: Vec<str> = [], code: bool = false, panels: Vec<Panel> = [], selected: u64 = 0 }
+struct TabRow { triggers: Map<str,str> = Map.new(), items: Vec<str> = [], code: bool = false, panels: Vec<Panel> = [], selected: u64 = 0 }
 
 struct Components {
+    files: Map<str,str> = Map.new()
+    pictures: Map<str,str> = Map.new()
+    by_start: Map<u64,u64> = Map.new()
+    includes: Vec<Include> = []
+    values: Map<str,str> = Map.new()
     silent: Map<u64,bool> = Map.new()
     directives: Map<u64,u64> = Map.new()
     grids: Map<u64,Vec<CardPart>> = Map.new()
@@ -58,7 +65,7 @@ priv fn accent(name: str) -> u32 {
         "Tip" => 2
         "Warning" => 4
         "Danger" | "Caution" => 5
-        "Tabs" | "Steps" | "CodeGroup" => 3
+        "Tabs" | "CodeTabs" | "Steps" | "CodeGroup" => 3
         _ => 0
     }
 }
@@ -76,7 +83,7 @@ priv fn literal(d: [u8],a: u64,end: u64) -> Option<text.Span> {
     .Some(text.Span { from:i+1,to })
 }
 
-priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
+priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>) -> u32 {
     let color = accent(r.name)
     let key = ""
     let field = r.name=="ParamField" || r.name=="ResponseField"
@@ -87,6 +94,9 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
         if mark.kind=="expression" {
             c.extra=true
             let value = std.text.from_utf8_lossy(d[mark.start+1..mark.end-1]).trim().clone()
+            if key=="src" && (r.name=="Image" || r.name=="img" || r.name=="Frame") {
+                if pictures.get_view(value) is .Some(file) { c.image=file.to_owned() }
+            }
             if key=="items" && r.name=="Tabs" { c.items=tab_items(std.bytes.of_str(value)) }
             if key=="cols" { c.columns=column_count(value) }
             if key=="required" { required=value=="true" }
@@ -105,7 +115,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
         if key=="cols" { c.columns=column_count(value) }
         if key=="description" { c.description=.Some(span) }
         if key=="name" && (r.name=="File" || r.name=="Folder" || r.name=="FileTree.Folder" || r.name=="FileTree.File") { c.title=.Some(span) }
-        if key=="icon" { c.icon = .Some(span) }
+        if key=="icon" { c.icon = .Some(span); c.extra=true }
         else if key=="href" && (r.name=="Card" || r.name=="LinkCard") { c.href = std.text.from_utf8_lossy(d[span.from..span.to]) }
         else if key=="title" || key=="label" || key=="caption" || (key=="value" && c.tab=="") { c.title = .Some(span) }
         else { c.extra = true }
@@ -121,15 +131,15 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8]) -> u32 {
                 _ => 1
             }
         }
-        if r.name=="Image" || r.name=="Frame" {
+        if r.name=="Image" || r.name=="Frame" || r.name=="img" {
             if key=="src" { c.image = std.text.from_utf8_lossy(d[span.from..span.to]) }
             if key=="alt" { c.alt = std.text.from_utf8_lossy(d[span.from..span.to]) }
         }
     }
     if field {
         c.field=if name=="" { "Field" } else { name }
-        if kind!="" { c.field.push("  $kind") }
-        if required { c.field.push("  required") }
+        c.kind=move kind
+        c.required=required
     }
     color
 }
@@ -171,6 +181,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         out.problem = "Line ${now.point_at(spans.offset).line+1}: ${spans.problem}"
     }
     if out.nested { return out }
+    out.constants(tree,source,spans.ranges)
     if out.problem!="" {
         let line = now.line_span(now.point_at(out.at).line)
         out.cuts.push(line.from)
@@ -186,7 +197,13 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let owner = if parent>0 { out.frames[parent-1].group } else { 0u64 }
         if fence && (owner==0 || !out.rows[owner-1].code || out.frames[parent-1].panel!=0) { continue }
         let label = Caption {}
-        let color = caption(mut label,r,source)
+        let color = caption(mut label,r,source,out.pictures)
+        if out.files.get_view(r.name) is .Some(path) && source[r.end-2]=='/' && out.includes.len()<32 {
+            out.by_start.insert(r.start,out.includes.len())
+            out.includes.push(Include { at:r.start,file:path.to_owned() })
+            out.cuts.push(r.start)
+            out.cuts.push(r.end)
+        }
         if r.name=="Step" && parent>0 {
             out.frames[parent-1].steps+=1
             label.number = out.frames[parent-1].steps.to_u64()
@@ -201,7 +218,15 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.directives.insert(end,r.end)
         }
         let body = if directive { r.syntax[1].end } else if fence { r.start } else { markdown.tag_end(source,r.start) }
-        let silent=end<r.end && (r.name=="head" || r.name=="script" || r.name=="style")
+        let trigger=r.name=="TabsTrigger" && parent>0 && out.frames[parent-1].parent>0
+        if trigger && label.tab!="" && end>body && end-body<=128 {
+            let tabs=out.frames[out.frames[parent-1].parent-1].group
+            if tabs>0 {
+                let text=std.text.from_utf8_lossy(source[body..end]).trim()
+                if !text.contains("<") && !text.contains("{") { out.rows[tabs-1].triggers.insert(label.tab.clone(),text.clone()) }
+            }
+        }
+        let silent=end<r.end && ((r.name=="TabsList" && owner>0) || r.name=="head" || r.name=="script" || r.name=="style")
         if silent {
             out.silent.insert(r.start,true)
             out.cuts.push(r.start)
@@ -213,15 +238,19 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let fold = end<r.end && (r.name=="Accordion" || r.name=="Details" || r.name=="details" || r.name=="Expandable")
         let group: u64 = 0
         let panel: u64 = 0
-        if r.name=="Tabs" || r.name=="CodeGroup" {
+        if r.name=="Tabs" || r.name=="CodeTabs" || r.name=="CodeGroup" {
             out.rows.push(TabRow { items:std.mem.take(mut label.items),code:r.name=="CodeGroup" })
             group = out.rows.len()
-        } else if owner>0 && out.frames[parent-1].panel==0 && (fence || r.name=="Tab" || r.name=="Tabs.Tab" || r.name=="TabItem" || r.name=="TabPanel") {
+        } else if owner>0 && out.frames[parent-1].panel==0 && (fence || r.name=="Tab" || r.name=="Tabs.Tab" || r.name=="TabItem" || r.name=="TabPanel" || r.name=="TabsContent") {
             group = owner
             panel = out.rows[group-1].panels.len()+1
             if fence { label.tab = fence_title(source[r.start..r.end]) }
             if label.tab=="" && panel<=out.rows[group-1].items.len() {
                 label.tab=out.rows[group-1].items[panel-1].clone()
+            }
+            if out.rows[group-1].triggers.get_view(label.tab) is .Some(text) {
+                label.tab=text.to_owned()
+                label.title=.None
             }
             let title = if label.tab=="" { "Tab $panel" } else { label.tab.clone() }
             out.rows[group-1].panels.push(Panel { at:r.start,label:title })
@@ -242,6 +271,26 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         }
         out.frames.push(Component { start:r.start,end,after:r.end,body,framed,grid,card,parent,accent:if r.name=="Step" { STEP_LINE } else { color },fold,group,panel:panel.to_u32() })
         parent = out.frames.len()
+    }
+    // A grid is one selectable block. Give interactive cards their own
+    // blocks instead, so nested controls keep normal focus and hit order.
+    let stacked: Map<u64,bool> = Map.new()
+    for f in out.frames {
+        if !f.fold && f.group==0 { continue }
+        let j=f.parent
+        while j>0 {
+            let parent=out.frames[j-1]
+            if parent.card || parent.grid { stacked.insert(j,true) }
+            j=parent.parent
+        }
+    }
+    for i in 0..out.frames.len() {
+        let f=out.frames[i]
+        if !f.card || !(stacked.contains(i+1) || stacked.contains(f.parent)) { continue }
+        out.frames[i].card=false
+        out.frames[i].framed=true
+        out.cuts.push(f.body)
+        out.cuts.push(f.end)
     }
     // Some sites write a heading for each step instead of a Step tag.
     for i in 0..out.frames.len() {
@@ -333,8 +382,17 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
         while a<b && src[a]<=32 { a+=1 }
         while b>a && src[b-1]<=32 { b-=1 }
         if b>a+1 && src[a]=='[' && src[b-1]==']' { a+=1; b-=1 }
-        if a==b { a=name; b=end }
-        out.add(src[a..b],from+a,b-a,Look { to:0,bits:BOLD })
+        let title=std.text.from_utf8_lossy(src[a..b])
+        if a==b {
+            a=name
+            b=end
+            title=match std.text.from_utf8_lossy(src[a..b]) {
+                "note" => "Note", "tip" => "Tip", "danger" => "Danger", "caution" => "Caution"
+                "info" => "Info", "important" => "Important", "warning" => "Warning"
+                _ => std.text.from_utf8_lossy(src[a..b])
+            }
+        }
+        out.add(title,from+a,b-a,Look { to:0,bits:BOLD })
         out.pieces.push(Piece { part:.Text,from:0,to:out.here() })
         return .Some(move out)
     }
@@ -350,7 +408,10 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
     if !esm || !only { return .None }
     let out = Shown.new()
     let open = facts.flipped.contains(from)
-    out.add("Imports and exports",from,0,Look { to:0,bits:MUTED })
+    if src.starts_with("export default function ") {
+        let title=if info.values.get_view("description") is .Some(value) { value.to_owned() } else { "Generated content" }
+        out.add("$title  ·  Preview unavailable",from,0,Look { to:0,bits:MUTED })
+    } else { out.add("Imports and exports",from,0,Look { to:0,bits:MUTED }) }
     out.pieces.push(Piece { part:.Summary { fold:from,open },from:0,to:out.here() })
     if open {
         out.text.push_byte(10)
@@ -363,7 +424,9 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
 
 pub fn Page.restore_components(mut p: Page,tree: markdown.Tree,now: text.Content) needs { Shaper } {
     if !tree.options.mdx { return }
+    let old=p.facts.includes()
     p.facts.components = components(tree,now)
+    p.facts.fill(old)
     p.forget_all()
 }
 
@@ -388,7 +451,9 @@ pub fn Page.next_panel(mut p: Page,right: bool) -> bool needs { Shaper } {
     let i = focus-1
     let n = p.facts.components.rows[i].panels.len()
     let at = p.facts.components.rows[i].selected
-    p.facts.components.rows[i].selected = (at+if right { 1 } else { n-1 })%n
+    let selected=(at+if right { 1 } else { n-1 })%n
+    p.facts.components.rows[i].selected=selected
+    if p.control_at is .Some(_) { p.control_at=.Some(p.facts.components.rows[i].panels[selected].at) }
     p.forget_all()
     true
 }
@@ -439,4 +504,52 @@ pub fn Page.tag_names(p: Page,now: text.Content) -> Vec<str> {
         if names.len()>=128 { break }
     }
     names
+}
+
+/// Use the displayed controls in their reading order. A hidden panel never
+/// receives Return, even if it was focused before the last tab switch.
+pub fn Page.control(mut p: Page,tree: markdown.Tree,now: text.Content,key: i32,back: bool) -> bool needs { Shaper } {
+    if key!=9 && key!=25 && key!=13 && key!=32 && key!=27 { return false }
+    if key==27 {
+        if p.control_at is .None { return false }
+        p.control_at=.None
+        p.facts.components.focus=0
+        return true
+    }
+    let tab=key==9 || key==25
+    if !tab && p.control_at is .None { return false }
+    let controls: Vec<u64>=[]
+    let current=std.u64.MAX
+    let y= -p.into
+    for i in p.slot(p.first)..p.blocks.len() {
+        let l: view Laid=p.blocks[i].laid
+        if y>=p.height { break }
+        for hit in l.hits {
+            if y+hit.y>=p.height || y+hit.y+hit.h<=0.0 { continue }
+            if hit.what is .Fold { at } {
+                if p.control_at==.Some(at) { current=controls.len() }
+                controls.push(at)
+            }
+        }
+        y+=l.height
+    }
+    let n=controls.len()
+    if n==0 { return false }
+    if !tab {
+        if current>=n { return false }
+        p.fold(tree,now,controls[current])
+        return true
+    }
+    let reverse=back || key==25
+    let next=if current>=n { if reverse { n-1 } else { 0u64 } }
+        else { (current+if reverse { n-1 } else { 1 })%n }
+    let at=controls[next]
+    p.control_at=.Some(at)
+    p.facts.components.focus=0
+    let i=p.facts.components.last_start(at)
+    if i>0 {
+        let f=p.facts.components.frames[i-1]
+        if f.start==at && f.panel>0 { p.facts.components.focus=f.group }
+    }
+    true
 }

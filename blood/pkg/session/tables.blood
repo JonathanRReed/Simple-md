@@ -192,7 +192,7 @@ pub fn paste_table(html: str, plain: str) -> str {
 }
 
 /// Width in monospaced columns. Combining marks stay with their base.
-priv fn columns(s: str) -> u64 {
+pub fn columns(s: str) -> u64 {
     let n = 0u64
     let joined = false
     for cp in s.chars() {

@@ -15,6 +15,8 @@ def install(app,stage,patch):
     patch("native/app.m","testBoard ? (!testWindow", "testBoard && !cover ? (!testWindow")
     patch("native/app.m","NSApp.hidden && !testBoard", "NSApp.hidden")
     patch("native.blood","fn start(", 'fn until(deadline: u64) = "sm_until"\n    fn submissions() -> u32 = "sm_submissions"\n    fn start(')
+    patch("native.blood","fn submissions()", 'fn after_poll(stage: u32) = "sm_resize"\n    fn submissions()')
+    patch("desk.blood","        for j in 0..n { d.event", "        Mac.after_poll(0)\n        for j in 0..n { d.event")
     patch("drive.blood",'        if what == "benchmark-picker"',(app/"proof/life.in").read_text()+'        if what == "benchmark-picker"')
     patch("../pkg/ui/mac/shell_mac.m","    [NSApp finishLaunching];",'''    const char *file=getenv("SMD_LAUNCH_FILE");
     if (file) [NSApp.delegate application:NSApp openURLs:@[[NSURL fileURLWithPath:@(file)]]];
@@ -29,11 +31,16 @@ def install(app,stage,patch):
     patch("../pkg/ui/mac/paint.inc","    return IOSurfaceCreate",'''    extern bool denySurface;
     if (denySurface) { fprintf(stderr,"surface denied\\n"); return NULL; }
     return IOSurfaceCreate''')
+    patch("../pkg/ui/mac/paint.inc","static bool present_page(", "extern void sm_resize(unsigned);\nstatic bool present_page(")
+    patch("../pkg/ui/mac/paint.inc","        b=acquire_buffer(pool,stride);","        sm_resize(2); b=acquire_buffer(pool,stride); sm_resize(3);")
+    patch("../pkg/ui/mac/paint.inc","    pool->shown=b;","    sm_resize(4); pool->shown=b;")
+    patch("../pkg/ui/mac/shell_mac.m","    uint64_t mus = ui_metal_render_frame(", "    extern void sm_resize(unsigned); sm_resize(1);\n    uint64_t mus = ui_metal_render_frame(")
+    patch("../pkg/ui/mac/shell_mac.m","    if (mus) submissions++;","    sm_resize(6); if (mus) submissions++;")
     patch("../pkg/ui/mac/paint.inc","    [CATransaction flush];",'''    if (pool->upper.contents!=(__bridge id)b->surface || !count ||
         IOSurfaceGetWidth(b->surface)!=(size_t)pw || IOSurfaceGetHeight(b->surface)!=(size_t)ph ||
         pool->upper.bounds.size.width*scale!=pw || pool->upper.bounds.size.height*scale!=ph) abort();
     fprintf(stderr,"shown %d %d %.1f\\n",pw,ph,scale);
-    [CATransaction flush];''')
+    sm_resize(5); [CATransaction flush];''')
 
 
 def run():
@@ -74,7 +81,7 @@ def run():
         steps=root/"steps"
         prefix="" if name=="launch" else f"open {note}\n"
         steps.write_text(prefix+tests[name]+"\nmenu 7\nquit?\n")
-        env=dict(os.environ,SIMPLEMD_BLOOD_HOME=tmp+"/settings",SIMPLEMD_BLOOD_EDIT_ONLY=tmp,SIMPLEMD_BLOOD_DRAW="cpu")
+        env=dict(os.environ,SIMPLEMD_BLOOD_HOME=tmp+"/settings",SIMPLEMD_BLOOD_EDIT_ONLY=tmp,SIMPLEMD_BLOOD_DRAW=os.getenv("RESIZE_DRAW","cpu") if name=="resize" else "cpu")
         if name=="launch": env["SMD_LAUNCH_FILE"]=str(note)
         if name!="resize": env["SMD_CHECK_PAINT"]="1"
         p=subprocess.run([exe,"--window-drive",steps],env=env,capture_output=True,text=True,timeout=9)

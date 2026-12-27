@@ -95,7 +95,9 @@ pub fn recover(log: str) -> Draft needs { Disk } fails { Problem } {
     let file = Disk.read(log, false, CAP)?
     Disk.verify_name(lock, log)?
     let b = file.bytes.view_of()
-    if b.len() < 40 || number(b, 0) != MAGIC { fail .Corrupt }
+    if b.len() < 40 { fail .Corrupt }
+    let literal = number(b,0) == MAGIC+1
+    if !literal && number(b,0) != MAGIC { fail .Corrupt }
     let rev = number(b, 8)
     let p = number(b, 16)
     let n = number(b, 24)
@@ -105,7 +107,7 @@ pub fn recover(log: str) -> Draft needs { Disk } fails { Problem } {
     if hash != number(b, at) { fail .Corrupt }
     let path = std.text.from_utf8_slice(b[32..32 + p]) catch { _ => fail .Corrupt }
     if !valid_path(path) { fail .Corrupt }
-    let doc = text.Document.open(file.bytes.slice(32 + p, at), text.Options {}) catch { _ => fail .Corrupt }
+    let doc = text.Document.open(file.bytes.slice(32 + p, at), text.Options { literal_bom: literal }) catch { _ => fail .Corrupt }
     errdefer doc.close()
     at += 8
     while b.len() - at >= 16 {
@@ -133,19 +135,20 @@ pub fn Draft.take_document(move d: Draft) -> text.Document needs { Disk } fails 
 
 /// Keep the old lock until the successor's header and directory are durable.
 pub fn Draft.restart(move d: Draft, dir: str) -> (text.Document, Journal) needs { Disk } fails { Problem } {
-    let Draft { doc, path, lock, log, .. } = move d
+    let Draft { doc, path, lock, log, torn, .. } = move d
     errdefer doc.close()
     let shot = doc.snapshot()
     defer shot.close()
     let j = begin(dir, path, shot) catch { e => { Disk.close(lock)?; fail e } }
     errdefer { let _ = try j.close() }
-    remove_old(lock, log)?
+    remove_old(lock, log, torn)?
     (move doc, move j)
 }
 
-priv fn remove_old(lock: i32, log: str) needs { Disk } fails { Problem } {
+priv fn remove_old(lock: i32, log: str, torn: bool) needs { Disk } fails { Problem } {
     defer Disk.close(lock)?
     Disk.verify_name(lock, log)?
-    Disk.remove(log)?
+    if torn { Disk.publish(log,"$log.damaged",.Exclusive)? }
+    else { Disk.remove(log)? }
     Disk.sync(folder(log))?
 }

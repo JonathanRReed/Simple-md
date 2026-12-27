@@ -40,7 +40,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             }
         }
         if first == "--headless-render" && args.len() >= 4 && (args[3] == "--pdf" || args[3] == "--html") {
-            provide { Mac, store.Native, store.Mac } {
+            provide { Bell, Mac, store.Native, store.Mac } {
                 return render_output(args[1],args[2],args[3] == "--html")?
             }
         }
@@ -49,7 +49,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 std.sys.Stdio.eprintln("simplemd-blood --headless-render IN OUT [--width N] [--height N] [--theme light|dark] [--scroll N] [--zoom N]")
                 return 1
             }
-            return render_page(job)?
+            provide { Bell } { return render_page(job)? }
         }
         let steps: Option<str> = .None
         let window = first == "--window-drive"
@@ -91,6 +91,13 @@ fn run(files: [str], steps: Option<str>, window: bool) -> u8 needs { ui.WindowHo
             d.office.logs = "$guard/.drafts"
         } else if steps is .None && guard == "" {
             d.office.logs = d.office.settings.journal_dir()
+        }
+        if steps is .None || (window && std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_RESTORE") is .Some(_)) {
+            let folder = d.office.settings.journal_dir()
+            if folder != "" {
+                d.office.tab_file = "${folder_of(folder)}/tabs"
+                if files.is_empty() { d.restore_tabs(jobs) }
+            }
         }
         for f in files { d.open_file(f, 0, jobs) }
         let papers = Vec.new_linear<Paper>()

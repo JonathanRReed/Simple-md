@@ -42,3 +42,10 @@ test "diagram.map labels and grammar terminals" {
     drawn_words("railroad-ebnf-beta\nword = \"start\", tail;\ntail = \"done\";","word start tail done")
     assert(example("railroad-ebnf-beta\nword = head | tail;").line==2)
 }
+
+test "diagram.flat fishbone and radar rings" {
+    drawn_words("ishikawa\nSlow build\nTools\n  Cold cache\nCode\n  Large files","Slow build Tools Cold cache Code Large files")
+    let src = "radar-beta\naxis a[\"Food quality\"], b, c\ncurve r{3,2,1}\nshowLegend true\nticks 3"
+    drawn_words(src,"Food quality")
+    assert(example(src.replace("ticks 3","ticks 0")).line==5)
+}

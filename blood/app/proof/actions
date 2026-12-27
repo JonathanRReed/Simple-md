@@ -123,3 +123,40 @@ cp "$here/first.md" "$tmp/scroll.md"
 perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps"
 cmp "$here/first.md" "$tmp/scroll.md"
 echo "Side by side linked scroll passed"
+
+printf 'a1 A2 a34 ba5' > "$tmp/groups.md"
+cat > "$tmp/steps" <<STEPS
+open $tmp/groups.md
+menu 51
+key 63235 2
+key 63235 2
+key 63235 2
+key 63235 2
+key 63235 2
+menu 71
+pattern (a)([0-9]+)
+matches 4 matches
+find-option words
+matches 3 matches
+find-option selection
+matches 2 matches
+find-option case
+matches 1 matches
+find-option case
+replace-all \$2-\$1
+menu 79
+editor-value 1-a 2-A a34 ba5
+cmd z
+editor-value a1 A2 a34 ba5
+menu 71
+pattern (a)([0-9]+)
+menu 15
+replace-one \$2
+menu 79
+editor-value a1 2 a34 ba5
+cmd z
+editor-value a1 A2 a34 ba5
+close
+STEPS
+perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps"
+echo "Whole words, case, scoped captures and single replacement passed"

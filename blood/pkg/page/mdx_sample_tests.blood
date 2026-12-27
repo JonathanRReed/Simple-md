@@ -58,7 +58,12 @@ priv fn presented(c: Components,r: markdown.MdxRange,l: Laid,now: text.Content) 
         if a.title is .Some(t) {
             if !text_out.contains(std.text.from_utf8_lossy(now.bytes(t.from,t.to))) || s.look_at(s.place_of(t.from)).bits & BOLD==0 { return false }
         }
-        if a.icon is .Some(t) && s.look_at(s.place_of(t.from)).bits & CAPTION==0 { return false }
+        if a.icon is .Some(t) {
+            let expected=symbol(std.text.from_utf8_lossy(now.bytes(t.from,t.to)))
+            let found=false
+            for piece in s.pieces { if piece.symbol==expected { found=true } }
+            if !found { return false }
+        }
         if a.href!="" {
             let linked = false
             for target in l.targets { if target.url==a.href { linked = true } }

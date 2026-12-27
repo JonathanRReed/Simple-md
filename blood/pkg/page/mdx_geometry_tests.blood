@@ -186,3 +186,115 @@ test "MDX step line and indent survive code and table before a grid with local p
         assert spoken=="hillsea"
     }
 }
+
+test "MDX headings use static values and preserve the original expressions" {
+    let source="---\ncity: London\n---\nexport const year = 2026;\nexport const label = 'Hello'\nexport const bad = 'a' + 'b'\n\n# Growth in {year}\n\n{label}, {frontmatter.city}. {bad}\n\n:::note\nText\n:::\n"
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let words=p.plain(tree,doc.text(),0,tree.len)
+        assert words.contains("Growth in 2026")
+        while !p.settle(tree,doc.text()) {}
+        let hover=false
+        let y= -p.into
+        for block in p.blocks {
+            for e in block.laid.shown.expressions {
+                if e.source!="{year}" { continue }
+                for row in block.laid.rows {
+                    if e.at<row.from || e.at>=row.to { continue }
+                    let x=p.left+row.x+Shaper.caret(row.text,row.line,e.at-row.origin)+1.0
+                    if p.under(x,y+row.top+row.height*0.5) is .Hint { full } { hover=full=="{year}" }
+                }
+            }
+            y+=block.laid.height
+        }
+        assert hover
+        assert words.contains("Hello, London. {bad}")
+        assert words.contains("Note")
+        assert p.source(tree,doc.text(),0,tree.len)==source
+    }
+}
+
+test "MDX nested controls follow source order inside a card" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source="<Cards><Card title='Install'><Steps><Step title='Choose'><Tabs><Tab title='Mac'><Accordion title='More'>Extra</Accordion></Tab><Tab title='Linux'>Shell</Tab></Tabs></Step></Steps></Card><Card title='Next'>Done</Card></Cards>"
+        let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(source,markdown.Options.for_path("a.mdx"))
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.height=3000.0
+        while !p.settle(tree,doc.text()) {}
+        let controls: Vec<u64>=[]
+        for block in p.blocks {
+            for hit in block.laid.hits { if hit.what is .Fold { at } { controls.push(at) } }
+        }
+        assert controls.len()==3
+        let buttons=""
+        for voice in p.voices() { if voice.role==Role.Button { buttons.push(voice.label.trim()) } }
+        assert buttons=="MacLinuxMore"
+        assert p.control(tree,doc.text(),9,false) && p.control_at==.Some(controls[0])
+        assert p.control(tree,doc.text(),9,true) && p.control_at==.Some(controls[2])
+        assert p.control(tree,doc.text(),13,false)
+        assert p.plain(tree,doc.text(),0,tree.len).contains("Extra")
+        p.fold(tree,doc.text(),controls[1])
+        let second=p.plain(tree,doc.text(),0,tree.len)
+        assert second.contains("Shell") && !second.contains("Extra")
+        assert p.next_panel(false)
+        assert p.plain(tree,doc.text(),0,tree.len).contains("Extra")
+        assert p.source(tree,doc.text(),0,tree.len)==source
+    }
+}
+
+test "MDX card icon names stay in the disclosure" {
+    let source="<Cards><Card title='Run' icon='rocket'>Go</Card><Card title='Unknown' icon='not-an-icon'>Text</Card></Cards>"
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let seen=false
+        for block in p.blocks {
+            let s: view Shown=block.laid.shown
+            if !s.cards { continue }
+            assert s.pieces[0].symbol!="" && s.pieces[1].symbol==""
+            assert !s.plain(0,s.here()).contains("rocket")
+            assert s.details[0].source.contains("rocket")
+            seen=true
+        }
+        assert seen
+    }
+}
+
+test "MDX CodeTabs use the trigger text and keep the authored order" {
+    let source="<CodeTabs><TabsList><TabsTrigger value='cli'>Command</TabsTrigger><TabsTrigger value='edit'>Manual</TabsTrigger></TabsList><TabsContent value='cli'>Install</TabsContent><TabsContent value='edit'>Edit</TabsContent></CodeTabs>"
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.rows.len()==1 && c.rows[0].panels.len()==2
+    assert c.rows[0].panels[0].label=="Command" && c.rows[0].panels[1].label=="Manual"
+}
+
+test "MDX fence filenames do not change the code or its language" {
+    assert fence_filename("ts title=\"client setup.ts\"")=="client setup.ts"
+    assert fence_filename("json showLineNumbers {1-3} title='app.json'")=="app.json"
+    assert fence_filename("tsx [app/page.tsx]")=="app/page.tsx"
+    assert fence_filename("ts file=server.ts")=="server.ts"
+    assert fence_filename("ts title={moduleName}")==""
+}

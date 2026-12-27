@@ -4,7 +4,7 @@ Blood 0.0.23. Open files, save snapshots, journal edits, recover drafts, watch a
 
 ## Use
 
-Provide `store.Native` and `store.Mac` at the root. Grant the store dependency `allow_ffi: true`. The portable code asks for `store.Disk`. Its Mac implementation calls 169 lines of C in `native/files.c`. The kill supervisor and plain write comparison use another 51 lines of test C.
+Provide `store.Native` and `store.Mac` at the root. Grant the store dependency `allow_ffi: true`. The portable code asks for `store.Disk`. Its Mac implementation calls 247 lines of C in `native/files.c`. The kill supervisor and plain write comparison use another 51 lines of test C.
 
 This example runs on a worker. The editor sends a snapshot and the file it opened. It keeps its document and any later edits.
 
@@ -18,8 +18,8 @@ fn write_snapshot(base: store.File, move shot: text.Snapshot) -> u64
 ```
 
 - `open(path)` reads a regular file up to 64 MiB through a nonblocking descriptor. It checks the descriptor and the path again after reading. Keep the returned `File` as the baseline. It includes bytes, original and resolved names, device, inode, size, times in nanoseconds, mode, link count and writable flag. Copy its bytes into `text.Document.open`. Use read-only mode for damaged UTF-8, NUL or no write access.
-- `save(base, shot)` writes `read_file` bytes to an exclusive sibling. It copies ownership, ordinary permissions, ACL, extended attributes and creation time before F_FULLFSYNC. It rechecks the path and bytes, swaps the resolved target with renamex_np, verifies displaced bytes, syncs the directory, checks both files again and removes the old version. A link stays a link. It refuses encoded baselines. The text is saved even when something about the file can't be kept, and the returned `Notice` says what: other hard links that keep the old bytes, owner, group, mode, access list, creation date, or attributes by name. Warn once per file. Access never gets wider than before.
-- A failed exchange check tries to restore the displaced file if our bytes still occupy the target. A second replacement can leave the foreign version at the target and its predecessor under the sibling name. `Problem.Conflict(path)` identifies a retained name. Inspect both files before deciding. A volume without swap (exFAT, FAT, HFS+) is saved in steps: the old version moves to `simplemd-old-*`, is checked, the new one takes the free name, then the old one is removed. Another program's version is never overwritten. The document's name is free for a moment; a crash right there leaves both versions under their sibling names. `create(path, shot)` uses RENAME_EXCL, a hard link, or an empty placeholder it replaces, for new files and conflict copies. It never requests overwrite. Full, ReadOnly, Missing, Busy and Occupied are distinct errors.
+- `save(base, shot)` writes `read_file` bytes to an exclusive sibling. It copies ownership, ordinary permissions, ACL, extended attributes and creation time before F_FULLFSYNC. It rechecks the path and bytes, swaps the resolved target with renamex_np, verifies displaced bytes, syncs the directory, checks both files again and removes the old version. A link stays a link. It refuses encoded baselines and targets with multiple hard links. The text is saved even when something about the file can't be kept, and the returned `Notice` says what: owner, group, mode, access list, creation date, or attributes by name. Warn once per file. Access never gets wider than before.
+- A failed exchange check tries to restore the displaced file if our bytes still occupy the target. A second replacement can leave the foreign version at the target and its predecessor under the sibling name. `Problem.Conflict(path)` identifies a retained name. Inspect both files before deciding. A volume with exclusive rename but no swap saves in steps. the old version moves to `simplemd-old-*`, is checked, the new one takes the free name, then the old one is removed. Another program's version is never overwritten. The document's name is free for a moment; a crash right there leaves both versions under their sibling names. `create(path, shot)` uses RENAME_EXCL or a hard link. If neither is available, creation fails safely. It never requests overwrite. Full, ReadOnly, Missing, Busy and Occupied are distinct errors.
 - Mark only the returned snapshot state saved. Before the next save, reopen and check the new baseline against the saved snapshot. Keep the journal if anything differs or a call fails. A directory sync error after new publication can leave a complete new file.
 - `watch(move file)` keeps an open descriptor. Call `poll(monotonic_ms, dirty)` on a worker. It waits for equal observations at least 80 ms apart. It reports unchanged, reload, conflict, replacement, moved path, deletion, permission loss or invalid text. Check `sample()` for the observed bytes or error. Re-arm after accepting a change and close the old watcher. A writer can pause longer than the interval.
 - `merge(base, local, disk)` returns exact clean text or all three originals and a conflict count. It uses unique line anchors, preserves endings and handles a leading BOM separately. It accepts disjoint word substitutions with identical whitespace. Ambiguous overlaps require a choice. The combined limit for nontrivial diffs is 4,000,000 UTF-8 bytes, stricter than the old UTF-16 count.
@@ -32,7 +32,7 @@ After each nonempty edit, undo or redo, call `record(doc, delta)` while the revi
 
 For direct control use `Journal.append`, `flush`, `compact`, `retire` and `close`. Compaction writes and syncs the replacement before removing the previous file. Retire only after saving that exact revision with no pending edits. Closing alone leaves the log. A write failure stops further appends to that stream. Begin a fresh checkpoint from the live document. The 512 MiB limit applies per journal. There is no automatic eviction.
 
-On startup enumerate `drafts(dir)`. Call `recover(log)` for each. Skip Busy files. Recovery verifies a chained FNV-1a checksum over the base and each record and stops at the first incomplete or bad record. A damaged header fails. A damaged tail sets `torn`. Inspect `disk` before choosing. `take_document()` transfers the rebuilt document with undo history. Replay keeps the text of each edit, without the original grouping, selections or redo stack. `clear_saved()` rereads disk and refuses a difference or torn tail. Otherwise close the draft. Interrupted cleanup can leave duplicates.
+On startup enumerate `drafts(dir)`. Call `recover(log)` for each. Skip Busy files. Recovery verifies a chained FNV-1a checksum over the base and each record and stops at the first incomplete or bad record. A damaged header fails. A damaged tail sets `torn`. After a durable restart, the original remains beside the new log with a `.damaged` suffix. Inspect `disk` before choosing. `take_document()` transfers the rebuilt document with undo history. Replay keeps the text of each edit, without the original grouping, selections or redo stack. `clear_saved()` rereads disk and refuses a difference or torn tail. Otherwise close the draft. Interrupted cleanup can leave duplicates.
 
 ## Evidence and limits
 
@@ -41,7 +41,7 @@ See [legacy cases](CASES.md). Run these from this directory.
 ```sh
 ../../bloodw check store
 ../../bloodw lint store
-../../tools/light ../../bloodw test --engine native --release -k 'store.'
+../../bloodw test --engine native --release -k 'store.'
 ~/.local/bin/mac-slot run --project Simple-md-Blood --gb 3 --limit 145 -- "$PWD/bench/kills.sh" 5000
 ~/.local/bin/mac-slot run --project Simple-md-Blood --gb 3 --limit 95 -- "$PWD/bench/kills.sh" 0
 ```
@@ -57,11 +57,11 @@ Two finite verify models cover a single competing writer and interruption around
 - Another process writes the same file while we save, 3,200 rounds: truncate and write, replace, append, and a pause in the middle. Its text was always still there, in the document or in a copy. A program that replaces the file without reading our version first does overwrite ours. We can't stop that. So the app must take an outside version in as an edit that can be undone, never as a fresh start.
 - 240 SIGKILLs before the first append, during a burst, compaction, cleanup, and twice in a row in recovery.
 - 250,000 random three-way merges in both directions: no word lost, doubled or joined to another.
-- HFS+ and exFAT disk images, by hand with `bench/volumes.py`: saving, saving an empty file, 150 to 300 rounds against a writer, and a full disk. These ran before `smd_publish` learned to ask the volume first. That last change is tested on APFS only, and must be run again on both.
+- HFS+ and exFAT disk images, by hand with `bench/volumes.py`: saving, saving an empty file, 150 to 300 rounds against a writer, and a full disk. These ran before `smd_publish` learned to ask the volume first. These historical results do not cover the current store. Do not run disk image tests on this Mac.
 
 Known limits:
 
-- exFAT and FAT only have plain rename. If another program puts a whole new file under the name within the fraction of a millisecond in which it is free, that file is replaced. In the attack, which aims for that moment, this hit 1 to 3 of 300 rounds.
+- The earlier plain rename fallback replaced a new arrival in 1 to 3 of 300 race attempts. The store now refuses this fallback. Use Save As on a volume that supports exclusive publication.
 - FAT on macOS 27.4: the system's driver hung forever inside `renamex_np` while another process renamed in the same folder, twice in two runs. Nothing was lost, but the call never came back. We now ask the volume what it supports and don't make that call there. Whether plain rename can hang the same way is unknown. Saves run on a worker, so typing goes on; the app must say when a save takes longer than a second. **Don't test this on a Mac in use:** the hang blocked mounting for the whole system until a restart.
 
 An edit is safe once the worker has written it, usually within 0.1 ms. What sits in the channel at a kill is lost: about one keystroke in normal typing, more if the disk stalls. The app should show it when `written` falls behind.

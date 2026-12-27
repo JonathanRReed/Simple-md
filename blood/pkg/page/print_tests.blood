@@ -16,3 +16,23 @@ test "paper keeps headings, table rows and pictures whole" {
     let l = Laid.new(Shown.new())
     assert l.print_scale(200.0,100.0,tall) == 0.2
 }
+
+test "paper includes the body of collapsed Markdown details and GitHub callouts" {
+    let source="<details><summary>Options</summary>\n\nHidden text\n\n</details>\n\n> [!NOTE]\n> Save first."
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.github())
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host,Even(state) } {
+        let p=paper(tree,doc.text(),"/x",510.0,700.0)
+        let text=""
+        while p.next_block(tree,doc.text()) is .Some(l) {
+            defer l.drop()
+            text.push(l.callout)
+            text.push(l.shown.plain(0,l.shown.here()))
+        }
+        assert text.contains("Hidden text") && text.contains("Note") && text.contains("Save first.")
+    }
+}

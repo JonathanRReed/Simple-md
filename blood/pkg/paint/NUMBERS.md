@@ -4,6 +4,145 @@ Metal is the default. Set `SIMPLEMD_BLOOD_DRAW=cpu` before starting the
 ordinary app to try the CPU path. The switch applies to all its windows.
 Both paths use the same document commands and CoreText glyphs.
 
+## Posted keys and frame completion
+
+I tested c881a4e and a change to the CPU scroll estimate on the M4 Pro.
+For each sampled glyph the estimator checks the same position from both
+ends of the old command list. An exact match fixes the distance at zero.
+Other glyphs still use the column search. The renderer still compares all
+commands before it decides which pixels to keep.
+
+The probe posts a key to the inactive window, polls AppKit and serves the
+desk until the expected selection and a submission both arrive. Timing
+starts before constructing the event. It includes editing, layout, drawing
+and return from the app loop. CPU includes the Core Animation flush.
+Metal also waits for the command buffer fence. Neither includes the delay
+before the display shows the frame. The Metal wait uses a polling loop,
+which counts toward process CPU time.
+
+Each run inserts 40 letters at the start of a generated file. It then
+alternates left and right 40 times and repeats with Shift. It checks every
+selection and the saved bytes. It allows at least 16.67 ms between keys.
+No warmup samples were removed. The source view fits 60 complete lines at
+50% zoom. The wide case uses the full screen delegate callbacks and a
+1728 point width. It does not switch Spaces. Both cases use 2x and light
+appearance. I reversed renderer order between widths and file sizes.
+
+Each pair of times gives median/p95 in ms. Load gives the one minute
+average before and after the change, sampled at the end of each run.
+The last column gives median time through renderer entry after the change.
+Each file repeats a sentence with a line break and no blank lines.
+
+| Bytes | Width | Draw | Load | Type before | Type after | Move after | Shift after | Before draw |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10240 | 900 | cpu | 7.57/7.99 | 0.59/2.56 | 0.58/2.67 | 0.41/0.53 | 0.37/0.64 | 0.34 |
+| 10240 | 900 | metal | 7.13/8.15 | 1.80/7.25 | 1.92/5.33 | 1.57/3.35 | 1.69/2.33 | 0.36 |
+| 10240 | 1728 | metal | 7.13/8.15 | 2.44/9.23 | 2.58/8.60 | 2.24/4.93 | 2.08/3.67 | 0.35 |
+| 10240 | 1728 | cpu | 7.04/9.50 | 0.59/3.20 | 0.62/3.49 | 0.36/1.34 | 0.36/0.54 | 0.35 |
+| 10485760 | 900 | metal | 8.79/9.30 | 17.67/19.12 | 16.52/19.96 | 1.57/8.10 | 1.63/2.44 | 15.18 |
+| 10485760 | 900 | cpu | 8.79/8.87 | 15.98/18.59 | 15.35/20.90 | 0.35/0.50 | 0.33/0.54 | 15.13 |
+| 10485760 | 1728 | cpu | 9.05/8.80 | 16.40/18.90 | 15.34/16.18 | 0.36/1.15 | 0.37/0.72 | 15.12 |
+| 10485760 | 1728 | metal | 9.13/8.80 | 19.15/25.07 | 18.08/24.65 | 3.82/7.53 | 3.03/6.32 | 15.00 |
+
+The change gave no consistent end to end typing improvement. A separate
+C comparison of changes on 1,920 glyphs with a single insertion at the
+front took 65.66 microseconds before and 11.62 after at the median of
+five batches of 1,000 calls per version, load 7.16. That comparison
+excludes the rest of the frame.
+
+A blank line every eight lines cut median time before drawing on the
+900 point 10 MiB CPU run from 15.13 to 0.33 ms. This isolates a
+document shape effect but does not identify the function responsible.
+
+### Short paragraphs
+
+These runs use the same keys at 900 points, then switch to Read and
+scroll 42 points per step, reversing every 20 steps. The clock starts
+at the scheduled time, so a late start counts against the 8.33 ms budget.
+Each run has 120 steps. Memory is process footprint after scrolling.
+The last column gives process CPU seconds per minute for typing, scrolling
+and rest, extrapolated from the short samples. Rest uses the second of two
+1.1 second intervals. These rates include the driver and exclude WindowServer.
+The 1x callback is simulated. Resize initially reset it to the display scale.
+I discarded those runs and checked the scale on submission in the repeat.
+
+| Bytes | Scale and theme | Draw | Load | Type | Move p95 | Shift p95 | Scroll | Late | MiB | CPU s/min |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10485760 | 2x light | cpu | 7.98 | 0.55/2.54 | 1.67 | 1.75 | 1.59/3.29 | 0 | 160.1 | 4.49/7.55/0.015 |
+| 10485760 | 2x light | metal | 7.76 | 2.93/10.33 | 6.98 | 6.06 | 4.62/7.25 | 1 | 283.6 | 13.72/16.62/0.013 |
+| 10240 | 2x dark | cpu | 6.84 | 0.57/3.82 | 0.55 | 0.56 | 1.65/1.78 | 0 | 59.6 | 4.53/5.92/0.018 |
+| 10240 | 2x dark | metal | 6.87 | 2.32/8.33 | 4.27 | 4.52 | 3.81/6.23 | 0 | 181.8 | 10.09/19.06/0.022 |
+| 10240 | 2x light | cpu | 7.68 | 0.56/2.79 | 0.51 | 0.51 | 1.65/1.82 | 0 | 60.8 | 4.53/6.26/0.023 |
+| 10240 | 2x light | metal | 7.48 | 1.90/7.75 | 4.54 | 3.71 | 5.84/7.88 | 3 | 183.2 | 8.90/27.65/0.023 |
+| 10240 | 1x light | cpu | 5.42 | 0.55/2.22 | 0.44 | 0.57 | 1.41/1.53 | 0 | 35.1 | 3.54/4.11/0.127 |
+| 10240 | 1x light | metal | 5.63 | 1.30/3.92 | 1.53 | 1.78 | 2.94/3.03 | 0 | 156.9 | 5.46/8.64/0.023 |
+| 10240 | 1x dark | cpu | 5.38 | 0.52/3.59 | 0.48 | 0.41 | 1.38/1.49 | 0 | 34.0 | 3.21/3.82/0.018 |
+| 10240 | 1x dark | metal | 5.11 | 1.32/4.69 | 1.54 | 1.80 | 2.80/3.10 | 0 | 155.9 | 5.72/7.77/0.019 |
+
+Run from blood. The probe writes build/keys.txt. Groups 0 through 3
+cover typing, moving, selecting and scrolling. The three timing pairs
+give submission, completion and renderer entry. The final fields give
+CPU seconds per minute and footprint in MiB. Scroll adds misses and idle
+CPU seconds per minute.
+
+```sh
+tools/when-free true && WAIT=0 ~/.local/bin/mac-slot run --project Simple-md-Blood --gb 4 --limit 110 -- python3 -B pkg/paint/keys.py
+tools/when-free true && WAIT=0 ~/.local/bin/mac-slot run --project Simple-md-Blood --gb 4 --limit 150 -- env KEY_PARAGRAPHS=1 KEY_SCROLL=1 KEY_SCALE=1x KEY_THEME=dark python3 -B pkg/paint/keys.py
+```
+
+### Other checks
+
+In a separate 2x CPU run with KEY_DEBUG=1 and SMD_CHECK_PAINT=1,
+the first 40 keys produced 41 draws. Two painted all 3,020,400 pixels.
+The other 39 painted at most 22,707 pixels each. The second full draw
+came with a second submission during key five. The pool needs a complete
+image for a new backing buffer. This test does not measure compositor
+traffic or prove one line of damage for every key.
+
+The baseline resize proof at load 7.97 to 8.21 missed 0 of 360 deadlines
+on CPU and 209 on Metal. The worst CPU step took 6.96 ms, including
+3.54 ms in setFrame. The worst Metal step took 47.04 ms. It started
+35.15 ms late and spent 8.52 ms in the renderer and 2.15 ms after
+submission. These sweeps change dimensions every step, so they skip
+the same size motion estimate. A repeat with the change at load 6.83
+to 6.99 missed zero of 360 on both paths. CPU p95 ranged from 3.01 to
+5.28 ms and Metal from 6.25 to 7.70 ms. The worst CPU step spent 5.77
+of 8.14 ms in AppKit polling. Load differed and the change cannot explain
+the Metal result. I did not get a matched run at load 12.
+
+Ten alternating starts at load 5.09 to 5.48 gave medians of 92.84 ms
+for bare AppKit, 152.80 for CPU and 137.31 for Metal. Metal beat CPU
+nine times. The ten tab proof at load 5.30 to 5.33 used 270 switches per
+renderer. CPU took 3.05/6.32 ms and 54.30 MiB at rest. Metal took
+5.26/8.73 ms and 64.67 MiB. At 100 tabs CPU used 75.69 MiB.
+The last Metal launch had no log when the nested proof stopped. A separate
+retry gave 85.28 MiB. The commands were the tab round commands
+below with START_COUNT=10 and STARTS="floor probe metal". These runs
+used the default appearance and actual screen scale.
+
+At load 9.14 the pictures command below matched all 20,000 generated
+frames to full draws. Across 80 headless CPU and Metal pairs, the largest
+channel difference was one. Neither that check nor the scale and full
+screen callbacks establish physical display behavior. Sleep and wake on
+hardware, Spaces, mixed scale displays, display profiles, wide gamut
+images, screen recording, sharing and reduced transparency still need
+manual checks. The CPU life.py sleep and geometry cases passed with injected
+notifications and callbacks. Metal remains the default.
+
+Both paths passed the 26 default proofs plus tabs.py, commands.py and
+open_policy.py. The first Metal window proof still showed byte 804
+after the external prepend instead of 812. It passed on retry. The log
+does not show whether the watch or the reload missed the sample.
+Both paths passed atlases.py. The app links and config files passed
+9 tests, paint passed 3. UI passed 1,176 of 1,197 after the Mac shell
+retest. Five Mac probes had failed to compile with -Wshadow because
+the Metal readback locals hid the CPU dimensions. Renaming those locals
+fixed the builds and left the release executable byte identical.
+The 21 remaining failures cover missing platform sources, shader scripts,
+headers and example files. Check and lint exited successfully. UI lint
+gave 102 advisories. Tracked .m, .h and .inc files in pkg/ui/mac and
+app/native grew from 24,881 lines to 24,886.
+
 ## Incremental drawing
 
 The renderer keeps the commands that produced each buffer. It estimates
@@ -17,8 +156,8 @@ A matching frame needs no new buffer, draw or presentation.
 Each window layer owns up to three IOSurfaces. A buffer can wrap at
 any row. Two layers display the parts of the same buffer above and below
 that row. The alternate measurement moves rows in memory. Offscreen
-exports always keep the rows contiguous. A hidden tab gives up its buffers.
-The next tab can borrow a recent image for one second. A new scale or a reused
+exports always keep the rows contiguous. A hidden window gives up its buffers.
+The next window can borrow a recent image for one second. A new scale or a reused
 atlas invalidates the old commands. Releasing an image frees its slot
 and compacts the image bytes. The glyph shelves, overflow area and symbol
 cache have fixed limits. Blood paints fewer than 1.5 million changed
@@ -30,6 +169,199 @@ IOReport. Its GPU Energy channel counts the whole Mac. The parent
 also samples WindowServer CPU time with ps because proc_pid_rusage on
 WindowServer returned EPERM. Neither reading identifies this app's share.
 The process energy counter and Metal command buffer times stay separate.
+
+## Tabs in one window
+
+Each window polls one host. Its selected pane owns the frame and
+accessibility tree. Switching moves those buffers to the next pane.
+The old pane keeps its document, edits, selection and scroll position.
+Hidden readers outside the last ten selections release their shaped lines.
+An inactive editor keeps its UTF-16 mirror for incoming edits. One AppKit
+text view serves the window. It finishes composition before detaching
+the old callback.
+
+### What the proofs exercise
+
+Run `tools/proofs "$APP" tabs.py picker window zen` in the Mac queue.
+The driver sends events to its own inactive windows and checks the selected
+tab, represented URL and edited flag. It never changes system preferences.
+
+| Behavior | Proof in app/proof |
+| --- | --- |
+| Command-T and the plus button | tabs.py opens an empty tab both ways and checks the count. |
+| Command-W | tabs.py checks that the window keeps its other documents. picker checks pinned tabs. |
+| Shift-Command-T | tabs.py reopens third.md and checks its path. |
+| Control-Tab and Shift-Control-Tab | tabs.py sends both key events through the desk. |
+| Shift-Command-[ and Shift-Command-] | tabs.py posts the shifted braces through AppKit. |
+| Command-1 through Command-9 | tabs.py checks each path in twelve tabs. Command-9 chooses the last. |
+| Move Tab to New Window | tabs.py checks two windows and the moved document. |
+| Merge All Windows | tabs.py checks one window, the count and selected file. |
+| Window menu | tabs.py rebuilds the menu and selects third.md. |
+| Prefer tabs | tabs.py injects Manual and Always for Finder opens. The full screen branch needs a manual check. |
+| Restart | tabs.py launches again with the same private profile and checks the selected file. Restored files can be edited at once. |
+| Open Recent | window and tabs.py open a named recent file. |
+| Open twice | tabs.py opens the same path again and checks the count. |
+| Pointer and keyboard | tabs.py drags within a bar and between windows, tears off a tab, scrolls and closes with hover and middle click. Move Tab Left and Right are in the Window menu. |
+| Appearance | tabs.py checks the selection in eight themes. zen hides and restores the strip. The bar uses no animations. |
+| Accessibility | tabs.py checks the group role, tab subroles, distinct names, selected state, press and custom close actions. |
+| Input methods | tabs.py marks Japanese text, switches, types in the second tab and checks both buffers and saved files. |
+| Hidden disk conflict | tabs.py replaces the file while its tab is hidden. It checks both the retained draft and the outside bytes. |
+
+These checks cannot establish physical presentation, spoken VoiceOver
+output, input through a real candidate window or the feel of a drag.
+
+### One window compared with native tabs
+
+On the M4 Pro at 69e2145, each generated file began with its own heading
+followed by `spikes/page/sample.md`. The driver checked the selected ID,
+represented path and a submission with words after every open. It visited
+each of the 90 ordered pairs three times. It sampled task footprint after
+2.2 seconds at rest, then every ten switches. The 100-file run showed and
+submitted every document before the rest interval. No timing measures
+the physical display.
+
+| Renderer | Load for 10 / 100 | 10 at rest MiB | 100 at rest MiB | 10 peak sample MiB | Submit median / p95 ms | Fence p95 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| CPU | 21.16 / 20.49 | 53.77 | 76.11 | 90.77 | 3.53 / 9.10 | 9.10 |
+| Metal | 21.23 / 20.13 | 64.24 | 85.19 | 201.61 | 4.85 / 9.22 | 9.63 |
+| CPU repeat | 7.44 / 7.30 | 54.61 | 75.55 | 80.52 | 2.37 / 3.84 | 3.84 |
+| Metal repeat | 7.33 / 7.68 | 75.91 | 84.81 | 200.88 | 4.50 / 5.67 | 6.69 |
+
+Both renderers met the rest limits of 80 and 120 MiB. Only the CPU
+repeat met 4 ms at p95. Selection p95 in the repeat was 0.93 ms for
+CPU and 0.92 ms for Metal. In the first run, selection alone, including
+window metadata, took 0.89 ms
+at the median and 6.23 at p95 on CPU. On Metal it took 1.01 and 5.17.
+The [native tab comparison](#ten-native-tabs) includes the Metal fence
+and ran under a lighter load.
+
+The shell could allocate a second full-size overlay when the bar appeared. The shell now keeps the bar above the page and its
+footer without an overlay drawable. The first 100-tab test timed out
+during open 71. The driver now waits for a completed page on every open
+without waiting for prefetch to go quiet between documents.
+
+### Resize and startup with the tab bar
+
+Three sweeps per renderer requested 120 sizes each at 120 Hz, with
+60 paragraphs of generated text. Load ranged from 18.18 to 20.13.
+CPU missed 17, 30 and 9 deadlines. The p95 values were 10.39, 10.97
+and 10.04 ms. Metal missed 114, 57 and 106 through its fence. Its
+p95 values were 66.05, 15.22 and 51.52 ms. A late request counts
+the time it spent waiting for a previous request.
+
+The worst CPU step took 18.41 ms. It began 0.68 ms late and spent
+1.08 ms in the resize call. The next 15.32 ms passed before entering
+the renderer. Command preparation took 0.02 ms, buffer acquisition
+0.26, painting 0.88, layer changes 0.13 and the explicit transaction
+flush through renderer return 0.002. The pool acquires one writable
+buffer at a time.
+
+A second pass at load 12.07 separated the AppKit poll from page work.
+The CPU sweep finished all 120 steps in budget. Its p95 was 3.21 ms
+and the maximum was 3.66 ms. The poll took 0.69 ms at p95, desk
+and layout 0.034, buffer acquisition 0.23 and painting 0.98. Metal
+missed 52 deadlines with a p95 of 13.82 ms. The next nested window
+proof stopped while T3 Code was in front. No third log appeared.
+The repeat covers one sweep per renderer. It cannot isolate the cause
+of the earlier slow poll or layout steps.
+
+Ten starts per variant alternated order at load 16.79 to 18.55.
+The reader opened `spikes/page/sample.md`. The test bundles used
+private identifiers, no Finder extensions and the reader's Info.plist,
+with document types removed only in the first bundle control.
+The menus and titled variants each change one thing in the typed floor.
+The floor draws a sentence. All rows use the same inactive launch
+policy. Each cell gives a separate median in milliseconds.
+
+| Variant | Spawn through readable | Shared application | Window creation |
+| --- | ---: | ---: | ---: |
+| Bare AppKit | 121.80 | 79.36 | 23.23 |
+| With PDFKit, CoreText and ImageIO links | 121.73 | 73.01 | 25.17 |
+| Bundle without document types | 129.83 | 89.57 | 23.00 |
+| Bundle with document types | 139.74 | 96.77 | 23.06 |
+| With a File menu before launch | 171.65 | 97.64 | 29.75 |
+| With title and window controls | 168.83 | 92.04 | 47.07 |
+| CPU executable | 169.07 | 62.54 | 40.04 |
+| CPU bundle | 205.82 | 81.86 | 45.76 |
+| Metal executable | 175.33 | 67.08 | 32.81 |
+
+The CPU executable missed the 20 ms gap to bare AppKit. The CPU
+bundle also missed against the titled bundle. CPU submission took
+29.65 ms, including 12.45 in preparation, 1.29 drawing and 15.95
+from before the flush to renderer return. Menu construction already
+follows the first submission. The spread of the samples limits what
+we can attribute to the frameworks and document types.
+
+At load 7.68 to 8.69, twelve more starts per executable gave medians
+of 98.46 ms for bare AppKit, 158.19 for CPU and 160.85 for Metal.
+The existing trial that prepares Charter masks and a 2x buffer while
+AppKit starts took 158.17 ms. It won eight of twelve pairs, saving
+6.78 ms at the paired median. Even this trial missed the startup goal.
+It remains confined to the probe.
+
+### Recovery and checks
+
+At load 25.55, 25.48, 21.49, the CPU headless driver passed four
+50,000-step sequences. Each step selected its document before sending
+input. The runs included 324 disk changes and 168 closes and reopens.
+The tests also detached and rejoined tabs. The CPU kill run at load
+9.29, 9.60, 10.52 verified all three documents after each of 1,000
+process kills across 15,652 acknowledgements. It stopped 100 times
+after the old pane lost selection, 100 times just after changing the
+host and 800 times at random. These are headless transitions through
+the same desk code. They do not test power loss.
+
+Session passed 24 of 24 and the combined links and config selection
+passed 15 of 15. Neither refused a test. The slab, accessibility and
+Mac smoke selection passed 152 of 153 with zero refusals. The iOS
+link test at `pkg/ui/mac_smoke_tests.blood:133` invokes Clang on
+`pkg/ui/ios/BloodViewController.m`. The checkout at d357040 and
+the candidate both contain only surface.blood in that directory.
+The standalone shader check returned early because Xcode reported a
+missing Metal Toolchain. The native Metal smoke passed.
+
+The app, UI and paint passed check. App and paint passed lint.
+Clang with C23, ARC, Wall, Wextra and Werror first found unused
+parameters on the weak raster fallback. The changed translation
+units passed after the fix. The first window driver sent text to the
+background view. Using the shell's editor view fixed the crash and
+the editor, picker and context menu failures. Counting every AppKit
+window after merging also failed. The test now checks the live host
+for each window. Both renderers passed tabs.py and all 26 default proofs
+on the corrected build. The foreground guard deferred seven CPU proofs.
+They passed separately, as did open_policy.py and commands.py on CPU.
+The CPU and Metal queue jobs began at one-minute loads of 9.19 and
+9.63 respectively. The CPU retry began at 19.13.
+
+The changed Mac sources in app/native and pkg/ui/mac totalled 7,751
+lines at d357040 and 8,171 after the change. This includes 86 lines
+of tab driver code. The separate native floor and life probes grew
+from 110 to 123 lines. Counts use wc -l.
+
+### Reproduce the tab round
+
+Run each command in the Mac queue from `blood`. Use the release
+executable built by `app/alone` for APP. The life probe records an
+extra timestamp after the AppKit poll starting at 856a546.
+
+```sh
+READER_PAINT=prepare python3 -B app/proof/measure.py
+tools/proofs "$PWD/build/measure" tab_pairs.py
+START_COUNT=10 STARTS="floor linked bundle typed menus titled probe reader metal" tools/proofs "$PWD/build/measure" starts.py
+START_COUNT=12 STARTS="floor probe warm metal" tools/proofs "$PWD/build/measure" starts.py
+python3 -B app/proof/editor_measure.py life
+tools/proofs "$PWD/build/life" resize.py
+for mode in cpu metal; do
+    SIMPLEMD_BLOOD_DRAW=$mode tools/proofs "$APP" tabs.py
+    SIMPLEMD_BLOOD_DRAW=$mode tools/proofs "$APP"
+done
+SIMPLEMD_BLOOD_DRAW=cpu tools/proofs "$APP" open_policy.py commands.py
+SIMPLEMD_BLOOD_DRAW=cpu python3 -B app/proof/editor_measure.py mixed 50000 28013 28151 28277 29021
+SIMPLEMD_BLOOD_DRAW=cpu python3 -B app/proof/editor_measure.py kills 1000 39043
+pkg/session/alone test -k session. --engine native --release --timeout 150
+app/alone test -k links -k config --engine native --release --timeout 150
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./bloodw test pkg/ui/slab_tests.blood pkg/ui/slab_layout_tests.blood pkg/ui/slab_motion_tests.blood pkg/ui/a11y_tests.blood pkg/ui/mac_smoke_tests.blood --engine native --release --timeout 150
+```
 
 ## Third round
 

@@ -12,6 +12,8 @@ pub fn paper(tree: markdown.Tree, now: text.Content, folder: str, width: f32, he
     let p = Page.open(move read, move theme, folder, width, height, 1.0)
     p.room.printing = true
     p.facts.components.expand = true
+    p.facts.regions.shut.clear()
+    for fold in mut p.facts.regions.folds { fold.open=true }
     p.room.width = width
     p
 }

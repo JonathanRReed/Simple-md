@@ -18,6 +18,8 @@ struct Event {
     dst: u64 = 0
     op: str = ""
     number: str = ""
+    wrap: bool = false
+    tint: Option<color.Rgba> = .None
 }
 
 struct Sequence {
@@ -106,8 +108,14 @@ fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
             return }
         q.frames.push(q.events.len())
         q.depth = std.num.max(q.depth,q.frames.len())
-        let title = if cmd=="box" && body.contains(")") { after(body,")") } else { body.clone() }
-        q.events.push(Event { at,kind:cmd.clone(),text:move title,src:q.actors.len() })
+        let title = body.clone()
+        let tint: Option<color.Rgba> = .None
+        if cmd=="box" || cmd=="rect" {
+            let value = if body.contains(")") { "${before(body,")")})" } else { part(body) }
+            tint = css_color(value)
+            if tint is .Some(_) { title = after(body,value) }
+        }
+        q.events.push(Event { at,kind:cmd.clone(),text:move title,src:q.actors.len(),tint })
         return
     }
     if cmd=="else" || cmd=="and" || cmd=="option" {
@@ -121,7 +129,8 @@ fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
         return }
     if cmd=="properties" || cmd=="links" || cmd=="link" { return }
     let head = before(t,":")
-    let text = seq_text(after(t,":"))
+    let body_text = after(t,":")
+    let text = seq_text(body_text)
     if cmd=="note" || cmd=="Note" || cmd=="NOTE" {
         let mode = part(after(head," "))
         let who = if mode=="over" { after(head,"over ") } else { after(head," of ") }
@@ -144,7 +153,7 @@ fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
     let op = head[span.start..span.end].clone()
     let num = if q.numbered { decimal(std.f64.round(q.counter*1000000.0)/1000000.0) } else { "" }
     if q.numbered { q.counter+=q.step }
-    q.events.push(Event { at,kind:"message",src,dst,op:move op,text:move text,number:move num })
+    q.events.push(Event { at,kind:"message",src,dst,op:move op,text:move text,number:move num,wrap:body_text.starts_with("wrap:") })
 }
 
 fn sequence<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
@@ -164,6 +173,12 @@ fn sequence<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
         let e = q.events[k]
         if e.kind=="message" || e.kind=="note" {
             d.items.push(Item { role:if e.kind=="note" { "note" } else { "edge" },at:e.at,id:q.actors[e.src].id.clone(),target:q.actors[e.dst].id.clone(),text:e.text.clone(),group:1000+k.to_u32() })
+        }
+    }
+    for event in mut q.events {
+        if event.wrap {
+            let lines = measure(event.text,m,st.font_pt,320.0)
+            event.text = std.text.join(lines.lines,"\n")
         }
     }
     sequence_layout(mut d,mut q,st,m)

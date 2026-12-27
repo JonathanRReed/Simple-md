@@ -1,0 +1,30 @@
+# Ship a build
+
+<Cards>
+<Card title="Start a release" icon="rocket">
+Choose a platform to see the command.
+
+<Tabs>
+<Tab title="macOS">
+```sh
+swift build -c release
+```
+
+<Accordion title="Where is the binary?">
+Look inside the release folder.
+</Accordion>
+</Tab>
+<Tab title="Linux">Build in a container.</Tab>
+</Tabs>
+</Card>
+
+<Card title="Check permissions" icon="lock">
+Only the release team can publish.
+</Card>
+</Cards>
+
+:::note
+Keep the original copy until you verify the new build.
+:::
+
+<ParamField path="version" type="string" required>The version to ship.</ParamField>

@@ -19,11 +19,11 @@ fn mindmap<M: mermaid.TextMeasure>(mut d: Drawing,mut a: Source,m: M,size: f32) 
             pending.push(row.text)
             if pending.len()>4096 { problem(mut d,row.at.line,"topic label too long")
                 break }
-            if !row.text.contains("`\"") { continue }
+            if !row.text.contains("`\"") && !row.text.contains("`]") { continue }
             r.text = std.mem.take(mut pending)
             r.indent = indent
             r.at = Range { start:initial.start,end:row.at.end,line:initial.line }
-        } else if r.text.contains("\"`") && !r.text.contains("`\"") {
+        } else if (r.text.contains("\"`") && !r.text.contains("`\"")) || (r.text.contains("[`") && !r.text.contains("`]")) {
             pending = r.text.clone()
             initial = r.at
             indent = r.indent
@@ -55,10 +55,12 @@ fn mindmap<M: mermaid.TextMeasure>(mut d: Drawing,mut a: Source,m: M,size: f32) 
         }
         let key = "n${g.nodes.len()}"
         let rich = label.starts_with("\"`") && label.ends_with("`\"")
-        let display = if markdown || rich { decoded(label) } else { clean(label) }
+        let literal = label.starts_with("`") && label.ends_with("`")
+        let display = if literal { label.clone() } else if markdown || rich { decoded(label) } else { clean(label) }
         let t = measure(display.replace("\\n","\n"),m,size,188.0)
         let wrapped = std.text.join(t.lines,"\n")
         let id = vertex(mut g,key,wrapped)
+        if literal { g.nodes[id].label = wrapped.clone() }
         g.nodes[id].shape = shape
         if !form.is_empty() { g.icons.insert(key.clone(),form) }
         a.sites.insert(key.clone(),r.at)

@@ -23,8 +23,19 @@ pub fn Summary.step(mut s: Summary, tree: markdown.Tree, now: text.Content) {
     if s.done { return }
     let start = s.at
     let end = std.num.min(tree.len, start + 131072)
+    // A single text token may span the file. Cut only between UTF-8 scalars.
+    if end < tree.len {
+        let tail = now.bytes(end, std.num.min(tree.len, end+3))
+        for b in tail { if b & 192 != 128 { break }; end += 1 }
+    }
     tree.tokens(start, end) { t =>
-        if t.from < start || (t.from == end && end < tree.len) { return }
+        if t.from == end && end < tree.len { return }
+        if t.from < start {
+            if !s.code && (t.kind == markdown.TEXT || t.kind == markdown.CODE_TEXT || t.kind == markdown.MATH_TEXT || t.kind == markdown.PLAIN_CELL) {
+                now.read(start,std.num.min(end,t.to)) { part => s.count(part) }
+            }
+            return
+        }
         let k = t.kind
         if k==markdown.HTML { s.html = .Some(t.from) }
         if k==markdown.HTML_END && s.html is .Some(at) {
@@ -59,7 +70,7 @@ pub fn Summary.step(mut s: Summary, tree: markdown.Tree, now: text.Content) {
             if s.heading && s.title.len() < 1024 {
                 s.title.push(std.text.from_utf8_lossy(now.bytes(t.from, std.num.min(t.to,t.from+1024))))
             }
-            now.read(t.from,t.to) { part => s.count(part) }
+            now.read(t.from,std.num.min(end,t.to)) { part => s.count(part) }
         } else if k == markdown.ENTITY || k == markdown.ESCAPE {
             let value = markdown.decode(now.bytes(t.from,t.to), tree.options)
             if s.heading && s.title.len() < 1024 { s.title.push(value) }

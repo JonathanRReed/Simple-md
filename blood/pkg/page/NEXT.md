@@ -106,7 +106,7 @@ The final run on b6df28f passed 38 selected tests, all three reader proofs, the 
 - Opening the editor rereads the file and makes a synchronous checkpoint. Close can reread the log and file. A crash during log replacement can leave two copies. Very large marked input still builds a provisional document. The image import uses a sibling file and can pause on slow storage.
 - A user should try long typing sessions, right-to-left selection, Japanese reconversion, dictation, accents, drag behavior, real save panels, the conflict sheet, system spelling, narrow splits and VoiceOver. Source exposes visible rows. Live Preview publishes only the active caret bounds and uses Source during composition.
 - The measured work before and during submission met the typing target after subtracting only the explicit offscreen GPU wait. Four finished frame cases still exceeded 2 ms. The 20-window graphics footprint is high. Next profile Metal target retention and glyph drawing. Replace All timing excludes the preview scan and display.
-- Reader patterns operate within one displayed block. Editor regex replacement uses literal text, skips zero-length matches and declines overlong searches. Source supports folding one heading at a time. See EDITOR.md for partial cases.
+- Reader patterns operate within one displayed block. Editor regex replacements support numbered groups. The editor skips zero-length matches and declines overlong searches. Source folds headings, code blocks and frontmatter. See EDITOR.md for partial cases.
 
 ## Shared renderer and reader commands
 

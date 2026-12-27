@@ -9,6 +9,7 @@ pub enum Problem {
     Full
     Occupied
     Unsupported
+    CrossDevice
     Busy
     NotRegular
     TooLarge
@@ -55,6 +56,7 @@ pub shareable service Disk {
     fn flush(fd: i32) fails { Problem }
     fn close(fd: i32) fails { Problem }
     fn publish(a: str, b: str, operation: Publish) fails { Problem }
+    fn remove_version(path: str, expected: Identity) fails { Problem }
     fn remove(path: str) fails { Problem }
     fn sync(dir: str) fails { Problem }
     fn read(path: str, follow: bool, limit: u64) -> File fails { Problem }

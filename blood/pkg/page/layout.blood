@@ -119,7 +119,10 @@ pub struct Laid {
     pub shown: Shown
     pub rows: Vec<Row>
     pub table_rows: Vec<Band> = []
+    cell_boxes: Vec<CellBox> = []
     pub list_mark: str = ""
+    pub quote: bool = false
+    pub callout: str = ""
     pub open_frames: u32 = 0
     pub close_frames: u32 = 0
     pub labels: Vec<Label>
@@ -168,6 +171,7 @@ pub fn Laid.drop(l: Laid) needs { Shaper } { for id in l.texts { Shaper.drop(id)
 
 /// The document before it grew or shrank by some bytes.
 pub fn Laid.moved(mut l: Laid, by: |u64| -> u64) {
+    for box in mut l.cell_boxes { box.source = by(box.source) }
     for m in mut l.shown.map { m.from = by(m.from) }
     for a in mut l.areas { a.key = by(a.key) }
     for h in mut l.hits {
@@ -190,7 +194,17 @@ priv fn text_style(t: Theme, em: f32, me: Side) -> Style {
     let bits: u32 = 0
     for f in me.frames { if !t.github && f.kind == markdown.QUOTE && f.value == 0 { bits |= ITALIC } }
     let noted = em < t.size
-    Style { size: em, line: em * if t.github { 1.5 } else { 1.68 }, weight: 400, ink: solid(if noted { t.muted } else { t.ink }, OPAQUE), bits, face: if t.github { 1 } else { 0 }, tabular: false, track: 0.0 }
+    Style { size: em, line: em * if t.github { 1.5 } else if t.line == t.size * 1.68 { 1.68 } else { t.line / t.size }, weight: 400, ink: solid(if noted { t.muted } else { t.ink }, OPAQUE), bits, face: if t.github { 1 } else { t.reading_face }, tabular: false, track: 0.0 }
+}
+
+pub fn reading_name(face: u32) -> str {
+    match face {
+        1 => "sans"
+        3 => "Georgia"
+        4 => "Times New Roman"
+        5 => "Helvetica"
+        _ => READING
+    }
 }
 
 priv fn face_of(s: Style, bits: u32) -> Font needs { Shaper } {
@@ -198,7 +212,7 @@ priv fn face_of(s: Style, bits: u32) -> Font needs { Shaper } {
     let weight = if all & BOLD != 0 { 700 } else { s.weight }
     let flags = (if all & ITALIC != 0 { ITALIC_FONT } else { 0 }) | (if s.tabular { TABULAR_FONT } else { 0 })
     if s.face == 2 { return Shaper.font("mono", s.size, weight, flags | CODE_FONT) }
-    Shaper.font(if s.face == 1 { "sans" } else { READING }, s.size, weight, flags)
+    Shaper.font(reading_name(s.face), s.size, weight, flags)
 }
 
 /// How far a line of plain text reaches above and below its baseline.

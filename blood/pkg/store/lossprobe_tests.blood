@@ -1,0 +1,140 @@
+namespace store
+
+test "lossprobe literalBOM" {
+    provide { std.sys.Host, Native, Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let d = text.Document.open(std.bytes.of_str("abcdef"),text.Options {})?
+        defer d.close()
+        let _ = d.replace(0,0,"﻿")?
+        let shot = d.snapshot()
+        defer shot.close()
+        let j = begin("$root/log","$root/copy",shot)?
+        let path = j.path.clone()
+        scope {
+            defer j.close()?
+            let change = d.replace(3,4,"X")?
+            j.append([record(d,change)?])?
+            assert j.flush()? == d.rev()
+        }
+        let draft = recover(path)?
+        defer draft.close()?
+        let raw: Vec<u8> = []
+        draft.doc.text().read_file() { part => raw.push_bytes(part) }
+        assert !draft.torn
+        assert std.text.from_utf8(raw)? == "﻿Xbcdef"
+    }
+}
+
+// Interleave a second writer at the last possible moment, then call the real Mac operation.
+priv layer Interleave(which: u64): Disk needs { Native, std.sys.Process } {
+    fn track(_file: File) -> i32 { 0 }
+    fn locate(_fd: i32) -> str { "" }
+    fn secure(_dir: str) {}
+    fn verify_name(_fd: i32, _path: str) {}
+    fn claim(_path: str) -> i32 { 0 }
+    fn nonce() -> u64 { 42 }
+    fn create(path: str) -> i32 fails { Problem } { provide { Mac } { Disk.create(path)? } }
+    fn write(fd: i32, data: [u8]) fails { Problem } { provide { Mac } { Disk.write(fd,data)? } }
+    fn metadata(fd: i32, file: File) -> Notice fails { Problem } { provide { Mac } { Disk.metadata(fd,file)? } }
+    fn flush(fd: i32) fails { Problem } { provide { Mac } { Disk.flush(fd)? } }
+    fn close(fd: i32) fails { Problem } { provide { Mac } { Disk.close(fd)? } }
+    fn publish(a: str, b: str, operation: Publish) fails { Problem } {
+        provide { Mac } {
+            if which == 4 && operation is .Swap {
+                run("chmod",["600",b.clone()]) catch { _ => fail .Io }
+            }
+            if which == 2 && operation is .Swap && (try Disk.read("$b.other",false,LIMIT)) is .Ok(_) {
+                Disk.publish(b,"$b.previous",.Exclusive)?
+                Disk.publish("$b.other",b,.Exclusive)?
+            }
+            if which == 3 && operation is .Exclusive {
+                Disk.publish(a,"$a.previous",.Exclusive)?
+                Disk.publish("$b.other",a,.Exclusive)?
+            }
+            Disk.publish(a,b,operation)?
+        }
+    }
+    fn remove_version(path: str, expected: Identity) fails { Problem } {
+        provide { Mac } {
+            if which == 1 {
+                Disk.publish(path,"$path.previous",.Exclusive)?
+                Disk.publish("$path.other",path,.Exclusive)?
+            }
+            Disk.remove_version(path,expected)?
+        }
+    }
+    fn remove(path: str) fails { Problem } { provide { Mac } { Disk.remove(path)? } }
+    fn sync(dir: str) fails { Problem } { provide { Mac } { Disk.sync(dir)? } }
+    fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } {
+        provide { Mac } { Disk.read(path,follow,limit)? }
+    }
+}
+
+test "lossprobe unlinkRace" {
+    provide { std.sys.Host, Native, Interleave(1) } {
+        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc"
+        std.sys.write_text(path,"before")?
+        let tmp = "$root/simplemd-conflict-42"
+        std.sys.write_text("$tmp.other","foreign")?
+        let d = text.Document.open([98],text.Options {})?
+        defer d.close()
+        let shot = d.snapshot()
+        defer shot.close()
+        let _ = try save(open(path)?,shot)
+        assert std.sys.Fs.read_text("$tmp.previous")? == "before"
+        assert (try open(tmp)) is .Ok(_)
+        assert std.sys.Fs.read_text(tmp)? == "foreign"
+    }
+}
+
+test "lossprobe emptyRace" {
+    provide { std.sys.Host, Native, Interleave(2) } {
+        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc"
+        std.sys.write_text(path,"")?
+        std.sys.write_text("$path.other","")?
+        run("xattr",["-w","com.simplemd.test","unique","$path.other"])?
+        let other = open("$path.other")?
+        assert other.id.inode != open(path)?.id.inode
+        let d = text.Document.open([98],text.Options {})?
+        defer d.close()
+        let shot = d.snapshot()
+        defer shot.close()
+        let _ = try save(open(path)?,shot)
+        assert (try open("$root/simplemd-conflict-42")) is .Ok(_) || open(path)?.id.inode == other.id.inode
+    }
+}
+
+test "lossprobe stageRace" {
+    provide { std.sys.Host, Native, Interleave(3) } {
+        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path = "${std.r#test.TempDir.path(td)}/doc"
+        std.sys.write_text("$path.other","foreign")?
+        let result = try create_bytes(path,b"mine")
+        if result is .Ok(_) { assert std.sys.Fs.read_text(path)? == "mine" }
+    }
+}
+
+test "lossprobe modeRace" {
+    provide { std.sys.Host, Native, Interleave(4) } {
+        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path = "${std.r#test.TempDir.path(td)}/doc"
+        std.sys.write_text(path,"before")?
+        run("chmod",["644",path.clone()])?
+        let d = text.Document.open([98],text.Options {})?
+        defer d.close()
+        let shot = d.snapshot()
+        defer shot.close()
+        let _ = save(open(path)?,shot) catch { _ => return }
+        assert open(path)?.id.mode == 384
+    }
+}

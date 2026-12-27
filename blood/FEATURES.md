@@ -41,6 +41,250 @@ Paths start at the repository root. Each evidence cell gives implementation file
 
 The baseline includes `README.md`, `app/README.md`, `ROADMAP.md`, `docs/PLAN.md`, `docs/cli.md`, `docs/config.example`, `docs/config.md`, `docs/release.md`, `docs/reports/gpu-memory.md`, `docs/reports/m1-security-benchmarks.json`, `docs/reports/m1-security.md`, `docs/reports/m3-memory-tray.json`, `docs/reports/m3-memory-tray.md`, `docs/reports/m5-window-chrome.md`, `docs/reports/m6-cold-launch-verification.md`, `docs/reports/m6-workflow-verification.md`, `docs/specs/change-highlights.md`, `docs/specs/cli-ipc.md`, `docs/specs/perf-harness.md`, `docs/specs/quick-look.md`, `docs/specs/sanitizer.md`, `docs/specs/tab-design.md`, `docs/specs/windows-preview.md`. Release requirements and benchmark targets are not pass results.
 
+## Where to continue
+
+The original tables keep the baseline. The grouped table below answers each previously unmapped check once. Start with rows marked missing or partly. A partial row names its tested behavior. Compare the remaining IDs with the original descriptions before writing a test. Keep the works and not wanted groups out of the backlog unless their evidence changes.
+
+1. Start with SAVE and LOCK. Exercise failed writes during close, Save As on an untitled file, stale replies and recovery after a second interruption. Preserve the journal until the exact revision is safe or explicitly discarded.
+2. Finish TAB, OPEN, WATCH and NAV. Check the active file near the end of a large folder, then pin restoration, sidebar navigation, split focus, external replacements and return to the same passage.
+3. Finish CFG, FIND, LINK, SPELL and A11Y. Check changes during composition, installed fonts, keyboard focus, VoiceOver, fragment collisions, stale link results and the difference between open projects and a full machine search.
+4. Use READ, GH, MDX, SRC, SIDE, LIVE, FMT and CLIP for reader and editor gaps. Start with table editing, pasted content, selection mapping and keyboard access. Recheck the separate Vim rows in the baseline.
+5. Check SEC alongside every change to opening, rendering or export. Then cover CLI, OUT, QL, APP and PERF with their own fixtures. A window proof cannot establish command line behavior, signed installation or a performance target.
+
+Run `python3 blood/app/proof/groups.py` and `python3 blood/tools/check-features.py` from the repository root after changing the table.
+
+## Groups for the 1,510 checks without a previous proof
+
+Each number uses the prefix in its row. Ranges include both ends. The full checks and the original mapping follow below. This table records later evidence separately so the original inventory can be regenerated with `blood/tools/coverage.py`.
+
+A working group has evidence for every check. A partial group names what the proof covers. Count its other promises as open. Missing means there is no mapped proof here. The counts below include all the checks in each group, including those still open.
+
+| Result | Groups | Old checks |
+| --- | ---: | ---: |
+| works | 37 | 102 |
+| partly | 97 | 901 |
+| missing | 75 | 480 |
+| not wanted | 7 | 27 |
+
+| Feature | Old checks | Count | Result | Evidence or reason |
+| --- | --- | ---: | --- | --- |
+| Copy diagram and formula source | READ 7-8, 47-48 | 4 | missing |  |
+| Missing and local images | READ 9-10, 54, 75-76, 78, 118, 121 | 8 | partly | `blood/app/proof/hostile.py` checks blocked inputs. |
+| Network images | READ 77 | 1 | not wanted | The reader never fetches a document resource. |
+| Sort and scroll tables | READ 12, 14-21 | 9 | partly | `blood/app/proof/tables` checks text and integer order. |
+| Copy complex cells as TSV | READ 23-24 | 2 | missing |  |
+| View and zoom pictures | READ 26-31, 104, 106, 117 | 9 | partly | `blood/app/proof/viewer` advances and dismisses in two modes. |
+| Inspect a diagram | READ 32-35 | 4 | missing |  |
+| Preview and follow footnotes | READ 36-40, 82, 90, 116 | 8 | partly | `blood/pkg/page/select_tests.blood` checks return links. |
+| Count prose and selections | READ 42-44, 46, 50, 92-98, 105 | 13 | partly | `blood/pkg/page/summary_tests.blood` checks visible prose. |
+| Expand metadata | READ 52-53, 86-89, 91 | 7 | partly | `blood/pkg/markdown/extras_tests.blood` checks frontmatter boundaries. |
+| Read commands and protected click targets | READ 56, 101, 119 | 3 | missing |  |
+| Zoom shortcuts | READ 58-59 | 2 | works | `blood/app/proof/preferences.py` invokes Zoom Out and Actual Size. |
+| Derive a safe title | READ 64-65 | 2 | partly | `blood/pkg/page/summary_tests.blood` checks title precedence. |
+| Render tasks and alerts | READ 66-67 | 2 | partly | `blood/app/proof/controls` checks both task states. |
+| Highlight and copy code | READ 68-70, 74, 85, 103, 108-114 | 13 | partly | `blood/app/proof/controls` checks fence contents. |
+| Limit formula rendering | READ 73, 120 | 2 | missing |  |
+| Refresh anchors and references | READ 79-81 | 3 | partly | `blood/pkg/markdown/extras_tests.blood` checks heading slugs. |
+| Show reading progress | READ 115 | 1 | missing |  |
+| Choose picture sources | GH 5-7, 12, 26 | 5 | missing |  |
+| Compare GitHub articles | GH 8-11, 32 | 5 | missing |  |
+| Autolinks and inline syntax | GH 14, 25, 27-28 | 4 | partly | `blood/pkg/markdown/extras_tests.blood` checks address parsing. |
+| Recognize GitHub math | GH 19, 22-24, 31, 33 | 6 | partly | `blood/pkg/markdown/extras_tests.blood` checks math delimiters. |
+| Disambiguate footnote targets | GH 29-30 | 2 | missing |  |
+| Preserve MDX tab views | MDX 13, 16-17 | 3 | missing |  |
+| Edit prose around components | MDX 18-19, 47, 50, 52-54 | 7 | partly | `blood/pkg/markdown/mdx_tests.blood` checks inert ranges. |
+| Render MDX text and math | MDX 20-21, 30-33, 39 | 7 | partly | `blood/app/proof/mdx_pages.py` checks text in exported pages. |
+| Ignore active and unfinished markup | MDX 27-28, 43 | 3 | partly | `blood/app/proof/mdx_output.py` checks inert output. |
+| Bound pattern matching and report errors | FIND 4-7, 36 | 5 | partly | `blood/app/proof/patterns` rejects invalid syntax. |
+| Find across rendered blocks | FIND 9, 11, 20-22, 26, 30-32, 39 | 10 | partly | `blood/pkg/page/select_tests.blood` checks visible matches. |
+| Replace the current match | FIND 16 | 1 | works | `blood/app/proof/actions` advances to the second match, replaces it with capture group 2 and checks undo. |
+| Find field focus and match counts | FIND 13, 18-19, 33-35 | 6 | partly | `blood/app/proof/large_find.py` cancels two queries, checks counts and saves two capture replacements in 10 MiB. Field undo and dense results remain open. |
+| Focus and repeat Find | FIND 23-25, 27-29, 37-38, 40 | 9 | partly | `blood/app/proof/patterns` resumes after Escape. |
+| Browse the outline and position rail | NAV 2-5, 7, 17-18, 25-30, 47-51, 53-56 | 22 | partly | `blood/app/proof/controls` counts outline rows. |
+| Copy and follow local destinations | NAV 8, 10-14, 23-24, 57 | 9 | partly | `blood/app/proof/navigation` checks history. |
+| Browse tasks | NAV 20-22 | 3 | partly | `blood/app/proof/picker` selects the second task. |
+| Return to a passage after a rewrite | NAV 31, 58 | 2 | missing |  |
+| Rank outline matches | NAV 32-38 | 7 | missing |  |
+| Recognize heading levels and ranges | NAV 39-46 | 8 | missing |  |
+| Display tab titles and overflow | TAB 1-9, 34-37, 39, 63, 101-108 | 23 | missing |  |
+| Resize and hide the tab sidebar | TAB 10-12, 114, 116-117, 134 | 7 | missing |  |
+| Reveal Zen controls | TAB 13, 38, 131 | 3 | partly | `blood/app/proof/zen` toggles chrome. |
+| Drag tabs | TAB 14-15, 140 | 3 | missing |  |
+| Reuse documents on open | TAB 16-17, 66-68, 79, 90-92, 109 | 10 | partly | `blood/app/proof/picker` refocuses an existing file. |
+| Restore and protect pins | TAB 18-19, 43, 77, 93-100, 137 | 13 | partly | `blood/app/proof/review` checks pin persistence and close refusal. |
+| Close and reopen tabs | TAB 20-21, 65, 83, 111, 122, 128-129, 132 | 9 | partly | `blood/app/proof/picker` reopens a closed file. |
+| Keep tab state during moves and reloads | TAB 23-24, 74-75, 84, 112, 130 | 7 | missing |  |
+| Split the window | TAB 26-30, 110, 118-120, 133, 139 | 11 | partly | `blood/app/proof/split` checks focus in two panes. |
+| Search commands and tabs | TAB 32-33, 125-127, 138 | 6 | partly | `blood/app/proof/picker` invokes a filtered command. |
+| Navigate tabs by keyboard | TAB 44-45, 113, 115, 123-124, 135-136 | 8 | missing |  |
+| Copy and quit by keyboard | TAB 49, 51 | 2 | works | `blood/app/proof/window` checks clipboard text and quit. |
+| Create files and edit by keyboard | TAB 50, 52-53, 141 | 4 | partly | `blood/app/proof/editor` selects all before formatting. |
+| Application and window menus | TAB 54-58, 60-62, 87-89 | 11 | missing |  |
+| Open developer tools | TAB 59 | 1 | not wanted | There is no Electron renderer. |
+| Bind command line batches to tabs | TAB 69-73 | 5 | missing |  |
+| Reload and protect the config | CFG 13-14, 68-69, 71, 92, 95 | 7 | partly | `blood/app/proof/settings.py` checks atomic replacement. |
+| Edit a linked config | CFG 70, 74 | 2 | works | `blood/app/proof/preferences.py` verifies the link and target bytes. |
+| Reject oversized files and FIFOs | CFG 80-81 | 2 | works | `blood/app/proof/config-files.py` checks startup and unchanged file identity. |
+| Set editor and code typography | CFG 18, 36-39, 42-45, 126-129, 145 | 14 | missing |  |
+| Theme spacing, color and zoom | CFG 19-20, 109-110, 114, 123, 140-144 | 11 | partly | `blood/pkg/page/theme_tests.blood` checks GitHub metrics. |
+| Navigate Settings and diagnose errors | CFG 23, 65, 105-106, 132-133, 137, 139, 149-151 | 11 | partly | `blood/app/proof/settings.py` checks the line number. |
+| Choose an image folder | CFG 24, 35 | 2 | missing |  |
+| Change reading typography | CFG 29, 31-32 | 3 | works | `blood/app/proof/preferences.py` checks defaults, both readers and restart. |
+| Set reading presets in the palette | CFG 116-117 | 2 | works | `blood/app/proof/preferences.py` checks both faces and all three widths. |
+| Browse installed fonts and fallback choices | CFG 87, 119, 124-125, 130-131 | 6 | missing |  |
+| Choose outline depth | CFG 33-34 | 2 | missing |  |
+| Set search scope and folder collapse | CFG 48, 54 | 2 | partly | `blood/app/proof/project-links` checks both scopes. |
+| Show or hide the folder list | CFG 53 | 1 | works | `blood/app/proof/preferences.py` hides the command and restores the setting. |
+| Open ordinary files in tabs or windows | CFG 49 | 1 | works | `blood/app/proof/project-links` compares native tab counts before and after the switch. |
+| Choose and resize the tab sidebar | CFG 50-52, 62 | 4 | missing |  |
+| Choose motion and reset Zen | CFG 55, 82 | 2 | missing |  |
+| Toggle autosave | CFG 56 | 1 | works | `blood/app/proof/config-files.py` checks a default idle save and preferences.py checks it off. |
+| Enable Vim | CFG 57 | 1 | missing |  |
+| Fetch remote images | CFG 59, 103 | 2 | not wanted | The app stays offline. |
+| Install updates automatically | CFG 60 | 1 | not wanted | No updater ships with this build. |
+| Register login launch | CFG 61, 91, 93-94 | 4 | missing |  |
+| Migrate settings and window state | CFG 73, 75-79, 96-102, 104, 107, 136, 146 | 17 | partly | `blood/app/config_tests.blood` checks preserved lines and new defaults. |
+| Page and Finder preview defaults | CFG 86, 112 | 2 | missing |  |
+| Resolve picker paths, links and math | CFG 88-90 | 3 | missing |  |
+| Wrap selections and match delimiters | SRC 1, 3, 18, 48-49 | 5 | partly | `blood/pkg/session/commands_tests.blood` checks emphasis. |
+| Continue and indent lists | SRC 5, 17, 26-32 | 9 | partly | `blood/pkg/session/commands_tests.blood` checks nested lists. |
+| Unfold the current region | SRC 12 | 1 | works | `blood/app/proof/fold` checks the fold count before and after. |
+| Fold code and frontmatter | SRC 10-11, 44 | 3 | works | `blood/app/proof/writing.py` folds from the body, unfolds and compares the source. |
+| Fold and reveal regions | SRC 13-16, 43, 45-47 | 8 | missing |  |
+| Switch into Live widgets | SRC 19-23, 25 | 6 | partly | `blood/pkg/page/source_tests.blood` checks caret placement. |
+| Multiple cursors and selection commands | SRC 35, 50-51, 54-55 | 5 | partly | `blood/app/proof/editor_cursors.py` checks motion, deletion, paste and undo at 1, 2 and 200 cursors. Independent selection history remains open. |
+| Restore history and selections | SRC 36-39, 41-42 | 6 | partly | `blood/app/proof/mixed.py` checks undo and redo. `blood/app/proof/transactions.in` compares declared ranges and selections. |
+| Highlight and wrap source | SRC 52, 56-60 | 6 | partly | `blood/pkg/page/source_tests.blood` checks wrapping. |
+| Scroll from preview to source | SIDE 2 | 1 | works | `blood/app/proof/writing.py` checks both directions at three widths and compares the anchor block while scrolling past a tall image and diagram. |
+| Link source and preview scrolling | SIDE 10-12 | 3 | missing |  |
+| Refresh split previews | SIDE 3-5, 8-9, 16 | 6 | missing |  |
+| Remember and reset the divider | SIDE 13-15 | 3 | works | `blood/app/proof/writing.py` checks 20 and 80 percent limits. `blood/app/proof/side-editor` reopens at 33 percent and double clicks to restore half width. |
+| Adjust the divider by keyboard | SIDE 6-7 | 2 | missing |  |
+| Switch to plain editing for large files | LIVE 2-4, 11, 37 | 5 | missing |  |
+| Open images, links and code in Live | LIVE 5-9, 34 | 6 | partly | `blood/app/proof/writing.py` checks keyboard edits in an image, formula, fence, diagram and disclosure. Clicks reach the expected line in fences and disclosure labels. Image gestures remain open. |
+| Click a Live table cell | LIVE 10, 19 | 2 | works | `blood/pkg/page/grid_tests.blood` clicks both headers and a blank and a filled body cell. The row stays visible. |
+| Edit live tables | LIVE 17-18, 20 | 3 | partly | `blood/app/proof/writing.py` edits a quoted table in Live Preview. References and read-only Tab need separate checks. |
+| Refresh Live after edits | LIVE 14-16, 21-22, 25-26, 35, 38 | 9 | partly | `blood/pkg/page/source_tests.blood` checks a stable caret. |
+| Style inline widgets and references | LIVE 24, 27-33, 36 | 9 | missing |  |
+| Strikethrough and inline code | FMT 4, 16-17, 53 | 4 | works | `blood/app/proof/writing.py` toggles twice, including code with embedded backticks, and checks undo. |
+| Apply or remove inline formatting | FMT 2-3, 5, 48-52, 54-61 | 16 | partly | `blood/app/proof/writing.py` checks nested formatting, separate occurrences and two toggles in mixed Markdown. Equivalence for every markup combination remains open. |
+| Insert a footnote | FMT 6, 32, 93, 101 | 4 | works | `blood/app/proof/writing.py` keeps the selected phrase, skips an existing number and preserves the last newline with LF, CRLF and CR. |
+| Footnote labels and checkboxes | FMT 87, 96 | 2 | missing |  |
+| Navigate table cells | FMT 8-9, 11-13, 66, 73-74 | 8 | works | `blood/app/proof/writing.py` checks Tab, Shift-Tab, Enter, Shift-Enter and append in Source and Live Preview. It covers quoted and pipe-less tables. |
+| Start on the delimiter | FMT 75 | 1 | works | `blood/app/proof/writing.py` checks Tab and Shift-Tab from the delimiter with all three line endings. |
+| Toggle selected task markers | FMT 92 | 1 | works | `blood/app/proof/writing.py` checks only the marker bytes change with LF, CRLF and CR. |
+| Toggle the intended task | FMT 10, 81-85, 88-89, 100 | 9 | partly | `blood/app/proof/writing.py` checks a real task below a fenced example. Nested quoted tasks and MDX still need checks. |
+| Apply headings, body, lists, quotes and rules | FMT 20-29, 31, 90 | 12 | works | `blood/app/proof/writing.py` checks each command and undo with LF, CRLF and CR. |
+| Preserve list and fence structure | FMT 91, 94-95, 102-103, 107-108, 113-114, 116-117 | 11 | partly | `blood/pkg/session/commands_tests.blood` checks list structure and fences. Setext conversion is open. |
+| Add, delete, move and align table cells | FMT 34-45, 67-68 | 14 | works | `blood/app/proof/writing.py` checks every command, header promotion, moving rows across the divider and undo. |
+| Preserve table boundary and column | FMT 65, 69-70, 76 | 4 | works | `blood/app/proof/writing.py` checks deletion of the last row or column, empty outer cells and typing after adding a column or deleting a row. |
+| Insert a table between paragraphs | FMT 64, 115 | 2 | partly | `blood/app/proof/writing.py` checks separation from adjacent prose. Replacing selected text needs a separate check. |
+| Preserve table cell bytes | FMT 62, 72, 78 | 3 | works | `blood/app/proof/writing.py` checks escaped pipes, a following list, and unchanged cells with LF, CRLF and CR. |
+| Keep table containers | FMT 71 | 1 | works | `blood/app/proof/writing.py` formats ragged rows under list and quote prefixes and checks undo. |
+| Parse and pad Markdown tables | FMT 63, 77, 79, 119 | 4 | partly | `blood/pkg/page/grid_tests.blood` compares 2,000 rows with the parser. `blood/app/proof/writing_bytes.py` checks backticks and alignment. The reader treats a pipe following two backslashes as cell text. |
+| Protect source and undo commands | FMT 97-99, 104-106, 109, 118, 120 | 9 | partly | `blood/app/proof/editor` undoes emphasis. |
+| Discover writing commands | FMT 110-112, 121-124 | 7 | missing |  |
+| Paste URLs over selections | CLIP 2, 42-46 | 6 | partly | `blood/app/proof/writing.py` checks an unmatched parenthesis, plain paste and undo. More protected ranges need checks. |
+| Paste spreadsheet rows | CLIP 4-6 | 3 | works | `blood/app/proof/writing.py` inserts TSV with an empty cell between two words, checks CRLF and undoes. |
+| Plain and fallback paste | CLIP 7, 35 | 2 | partly | `blood/app/proof/writing.py` checks plain text over a selection. |
+| Copy selections in other formats | CLIP 8-11, 24-25, 47 | 7 | partly | `blood/app/proof/navigation` checks Markdown copies. |
+| Insert and store images | CLIP 12-14, 16-18, 37-41, 50-51 | 13 | partly | `blood/app/proof/actions` checks a copied file and caret. |
+| Clipboard context actions | CLIP 19-22, 48, 52 | 6 | missing |  |
+| Convert HTML to Markdown | CLIP 26-34, 36, 49 | 11 | partly | `blood/app/copying_tests.blood` checks styles, links, lists, scripts and tables. Mixed HTML and size limits remain open. |
+| Open large, protected or binary files | SAVE 2-3, 5-6, 120-121, 177-180 | 10 | partly | `blood/pkg/store/save_tests.blood` rejects oversized reads and checks permissions. `blood/pkg/session/protection_tests.blood` checks the 64 MiB edit limit including the BOM. NUL input is refused. Read counts and coarse timestamps remain untested. |
+| Preserve original line endings through edits | SAVE 9-11, 57-59 | 6 | works | `blood/pkg/session/protection_tests.blood` checks paste, deletion, undo, simultaneous changes, trailing spaces and a missing final newline. `blood/pkg/text/cases_tests.blood` checks every tie. |
+| First autosave thresholds | SAVE 12-13 | 2 | works | `blood/pkg/session/session_tests.blood` checks twelve characters and edits 1500 ms apart. |
+| Guard the first small edit | SAVE 15, 81-82, 125-128 | 7 | partly | `blood/pkg/session/session_tests.blood` checks first edits and undo. `blood/pkg/session/protection_tests.blood` checks the five-second deadline. Immediate close and the guard after every reading action still need tests. |
+| Choose a Save As destination | SAVE 17, 48, 83, 158-159, 229, 238-239 | 8 | partly | `blood/app/proof/actions` checks new destinations. `blood/app/proof/saving.py` saves a read-only copy. Folder suggestions and maximum name lengths still need panel tests. |
+| Publish a complete file exclusively | SAVE 18-20, 25-26, 67, 105, 108, 110-111, 189-190 | 12 | partly | `blood/pkg/store/names_tests.blood` checks exclusive rename, hard links and refusal when neither is available. Directory sync errors still fail the save. Concurrent publication needs more than a simulated disk. |
+| Preserve Finder tags, extended attributes and ACLs | SAVE 27-28 | 2 | works | `blood/pkg/store/save_tests.blood` checks three exchanges with metadata. |
+| Report metadata and permission failures | SAVE 30, 162, 193-194 | 4 | partly | `blood/pkg/store/disk_tests.blood` checks the metadata warning. `blood/pkg/store/save_tests.blood` checks lost write access and a folder in place of a note. The window proof does not inject a metadata warning. |
+| Move, rename or duplicate | SAVE 33-38, 94, 96-104, 106-107, 153-154, 218, 225 | 22 | partly | `blood/pkg/store/save_tests.blood` checks case-only rename and occupied names. `blood/app/proof/actions` checks moves and duplicates. `blood/app/proof/saving.py` renames and undoes. Cross-volume moves, sharing and CLI errors remain unverified. |
+| Protect and limit draft storage | SAVE 39-40, 49-51, 147, 160, 187 | 8 | partly | `blood/pkg/store/journal_tests.blood` checks private locks and corrupt records. Each journal has a size limit. There is no total limit or 64-draft cap. |
+| Resolve or merge competing edits | SAVE 43-45, 65, 77-78, 144, 156, 163-164, 205-206 | 12 | partly | `blood/app/proof/watch_save.py` checks both choices after a hidden edit. `blood/pkg/session/protection_tests.blood` rejects an outdated choice after deletion or replacement. The tests do not cover all combinations of locked conflicts and change marks. |
+| Wait for operations on quit | SAVE 46-47, 174-176, 183, 241 | 7 | missing | No test freezes every window while exports, incoming opens and stdin compete with quit. |
+| Copy file paths | SAVE 52-53, 93 | 3 | works | `blood/app/proof/paths.py` checks absolute and repository-relative paths and refusal outside a repository. |
+| Recheck the original before a save | SAVE 54, 61-62, 64, 116, 118, 123-124, 192, 214-215 | 11 | partly | `blood/pkg/store/save_tests.blood` checks deletion, retargeted links, multiple hard links and revoked permissions. |
+| Isolate tabs and stale replies | SAVE 68-69, 72-75, 79-80, 89-92 | 12 | partly | `blood/app/proof/mixed.py` checks three documents. No test covers the Git or stdin cases. |
+| Save during typing or a stalled write | SAVE 84-86, 136-143, 148, 216-217, 221, 226-227 | 17 | partly | `blood/pkg/session/protection_tests.blood` checks retry intervals and a failed Save As. `blood/pkg/session/actions_tests.blood` checks late replies. There is no deadline that stops an already running system write. |
+| Recover after interruption | SAVE 87, 181-182, 184-186, 219-220 | 8 | partly | `blood/app/proof/recovered.py` kills the editor again during recovery and checks same-named notes and damaged logs. `blood/pkg/session/protection_tests.blood` checks the new recovery path. The editor recovers automatically. The tests do not force a crash during every cleanup step. |
+| Compare against Git | SAVE 88 | 1 | missing | The editor has no Git HEAD watcher. |
+| Confirm changes at close | SAVE 129-130, 145-146, 149-152, 155, 157, 222-224 | 13 | partly | `blood/app/proof/saving.py` checks failed saves at close and quit, recovery and cancel. `blood/app/proof/preferences.py` checks quit choices. The tests do not change the draft while a discard prompt is open. |
+| Recover from a failed replacement | SAVE 161, 195-204 | 11 | partly | `blood/pkg/store/disk_tests.blood` injects disk-full errors during write, flush and close and checks a successful retry. The tests do not cover every rollback race or helper failure. |
+| Detect missing files and offer recreation | SAVE 165-173, 230-231, 236-237 | 13 | partly | `blood/app/proof/watch_save.py` checks recreation without losing the moved file, a folder blocking a save and permission loss. Cross-device errors and loss of access during publication still need tests. |
+| Compare two versions | SAVE 233-235 | 3 | partly | `blood/app/proof/saving.py` checks the difference count and narrow view. `blood/app/saving_tests.blood` checks Unicode and line endings. Scroll synchronization, navigation and high contrast still need interaction tests. |
+| Mark changes seen and jump between them | WATCH 4-5, 80-82, 90-93 | 9 | partly | `blood/app/proof/review` checks two changes. |
+| Follow the end of a file | WATCH 7-8, 73, 83, 95 | 5 | partly | `blood/app/proof/follow_save.py` checks scrolling away, returning, jumping to the end and stopping. `blood/app/proof/writer.py` checks updates. |
+| Bound fine change highlights | WATCH 9-15, 33, 96-97 | 10 | missing |  |
+| Inspect and restore deletions | WATCH 16-18, 94 | 4 | missing |  |
+| Compare with Git HEAD | WATCH 19-23, 48-58, 62, 100 | 18 | missing |  |
+| Watch replacements and hidden documents | WATCH 24, 60-61, 63-72, 75-79, 98-99 | 20 | partly | `blood/app/proof/watch_save.py` changes an inactive note while autosave is enabled. `blood/app/proof/writer.py` checks repeated replacements. |
+| Match rewritten paragraphs | WATCH 25-32, 34-35, 38-47 | 20 | partly | `blood/pkg/page/change_tests.blood` checks insertion and deletion. |
+| Update after a rename or conflict | WATCH 37, 84-89 | 7 | partly | `blood/app/proof/returned.py` checks that restoring the original clears a hidden conflict and keeps local edits. External renames still appear as a missing file. |
+| Unlock from the menu | LOCK 9 | 1 | works | `blood/app/proof/config-files.py` toggles the lock twice before editing. |
+| Lock and unlock review | LOCK 5-8, 10-11, 14, 17 | 8 | partly | `blood/app/proof/paths.py` checks blocked commands. `blood/app/proof/follow_save.py` unlocks from the footer. The tests do not cover CLI jumps, folding or every macOS service. |
+| Recover or relay a locked document | LOCK 12-13, 15-16 | 4 | partly | `blood/app/proof/paths.py` checks that opening a locked note again preserves its lock. `blood/app/proof/saving.py` saves a copy and recreates a missing locked note. Palette actions and pending image warnings need tests. |
+| Enable neighboring files by default | OPEN 41 | 1 | works | `blood/app/proof/config-files.py` checks the default and preferences.py checks disabling. |
+| List neighboring files | OPEN 2-8, 27, 33-35, 37-40, 42-43, 74, 79 | 19 | partly | `blood/app/proof/picker` checks file order and filtering. |
+| Navigate neighboring files | OPEN 9-13, 32, 36, 68 | 8 | partly | `blood/app/proof/picker` selects a sibling. |
+| Manage recent files | OPEN 15, 44-47, 63, 65-66, 75-77 | 11 | missing |  |
+| Walk the project on demand | OPEN 16-19, 50-51, 58 | 7 | partly | `blood/app/proof/nearby` checks a depth boundary. |
+| Skip hidden folders, dependencies and app bundles | OPEN 69 | 1 | works | `blood/app/proof/nearby` excludes all three. |
+| Rank files in Open Quickly | OPEN 20, 29-31, 48, 56, 59-60, 67 | 9 | partly | `blood/app/proof/picker` checks fuzzy filtering. |
+| Search outside this project | OPEN 21-22, 52-53, 57, 78 | 6 | partly | `blood/app/proof/project-links` checks open folders only. |
+| Focus an existing tab | OPEN 25 | 1 | works | `blood/app/proof/picker` selects an open file by fuzzy name. |
+| Open Quickly keeps results in tabs | OPEN 23 | 1 | works | `blood/app/proof/project-links` checks the new tab even in window mode. |
+| Open a search result in a chosen pane | OPEN 24, 26, 28, 55, 61, 71, 73 | 7 | missing |  |
+| Accept file URLs | OPEN 70 | 1 | missing |  |
+| Bound link checking | LINK 6, 9-11 | 4 | missing |  |
+| Resolve static Astro pages and collections | LINK 13 | 1 | works | `blood/app/proof/project-links` checks two source trees and fragments. |
+| Explain ambiguous or incomplete checks | LINK 17-18 | 2 | missing |  |
+| Print help, version and errors | CLI 1-8, 90, 130, 135, 145-146 | 13 | missing |  |
+| Open paths and batches | CLI 9-18, 77, 112, 132-134 | 15 | missing |  |
+| Navigate to a line or fragment | CLI 19-22, 78-79, 91 | 7 | missing |  |
+| Read standard input | CLI 23-26, 80, 131, 148 | 7 | missing |  |
+| Wait for a document to close | CLI 27-33, 100, 102, 120 | 10 | missing |  |
+| Follow a stream | CLI 34-43, 85-88, 114-115, 121 | 17 | missing |  |
+| Export without a window | CLI 44-50, 129 | 8 | missing |  |
+| Authenticate local clients | CLI 51-55, 57-62, 74, 81, 97, 99, 101, 104-109, 111, 113 | 24 | missing |  |
+| Open application URLs | CLI 63-66, 82-83, 98, 136-138 | 10 | missing |  |
+| Install the command line tools and launchers | CLI 67-70, 89, 139-141, 144 | 9 | missing |  |
+| Start and drain the command server | CLI 92-93, 95-96, 116, 118-119, 123, 143, 147 | 10 | missing |  |
+| Export a self-contained HTML file | OUT 2-10, 23, 25, 31-35, 37-40, 54 | 21 | partly | `blood/app/proof/html_export.py` checks embedded content. |
+| Print and paginate | OUT 13-14, 24, 30, 43-46, 49-51, 55-56 | 13 | partly | `blood/app/proof/output` extracts PDF text. |
+| Drag an export | OUT 15-22, 52 | 9 | missing |  |
+| Choose an export destination | OUT 26-29, 47-48, 53, 57 | 8 | partly | `blood/app/proof/output` refuses an occupied PDF. |
+| Show a bounded Finder preview | QL 1-3, 5-8, 18-24, 26-28 | 17 | partly | `blood/app/proof/preview` calls the provider directly. |
+| Embed Finder images | QL 9-13 | 5 | missing |  |
+| Draw Finder thumbnails | QL 14-16, 29-31 | 6 | missing |  |
+| Decide what to spellcheck | SPELL 3, 6, 16, 19 | 4 | partly | `blood/pkg/session/commands_tests.blood` checks prose exclusions. |
+| Undo a correction separately | SPELL 9 | 1 | works | `blood/app/proof/corrections` supplies a correction on a private board and undoes it separately from the space. Fenced code stays untouched. |
+| Validate corrections | SPELL 7-8, 15, 20 | 4 | missing |  |
+| Show spelling suggestions and add words | SPELL 10-12, 14 | 4 | missing |  |
+| Check, stage and install updates | APP 1-7, 46-53, 55-56, 68-70 | 20 | not wanted | No updater ships with this build. |
+| Offer to become the default editor | APP 8, 33-35, 38-39, 74, 77-78 | 9 | missing |  |
+| Launch at login and stay resident | APP 10-12, 27, 40, 71 | 6 | missing |  |
+| Application and status menus | APP 13-14, 21-26, 28-30, 32, 60-62, 72, 81 | 17 | partly | `blood/app/proof/window` checks opening and quitting. |
+| Show and clear recent paths | APP 15-16, 42, 45, 59 | 5 | partly | `blood/app/proof/window` checks recent files. |
+| Save and locate settings | APP 17-20 | 4 | missing |  |
+| Welcome, About and notices | APP 58, 66-67, 73, 75-76 | 6 | missing |  |
+| Register document types and previews | APP 63-65, 79 | 4 | missing |  |
+| Reload a crashed renderer | APP 80 | 1 | not wanted | No Electron renderer runs. |
+| Read task, table and navigation states | A11Y 2, 4, 7-10, 12-14, 22-23 | 11 | partly | `blood/app/proof/controls` checks accessibility roles and values. |
+| Reduce motion | A11Y 5-6, 16-19, 27 | 7 | missing |  |
+| Keyboard focus and announcements | A11Y 11, 20-21, 24-26 | 6 | partly | `blood/app/proof/picker` checks typing over an editor. |
+| Restrict author markup | SEC 1-10, 45-51, 56-57 | 19 | partly | `blood/app/proof/hostile.py` checks copied text and no connection. |
+| Block active and remote content | SEC 11-14, 18-22, 26, 29, 41-42, 61-64, 68 | 18 | partly | `blood/app/proof/hostile.py` listens for unexpected requests. |
+| Contain local resources | SEC 15-17, 27, 30-34, 43, 52-55, 58-60, 65-67, 69 | 21 | partly | `blood/app/proof/links` checks symlinks and special files. |
+| Validate command requests | SEC 23-25, 37-40, 71-72 | 9 | missing |  |
+| Restrict webContents | SEC 44 | 1 | not wanted | There is no web view. |
+| Harden the signed build | SEC 70 | 1 | missing |  |
+| Keep editing and counting responsive | PERF 5-6, 35, 82-85, 107, 109-110 | 10 | partly | `blood/app/proof/mixed.py` compares layouts after edits. |
+| Render long files progressively | PERF 11, 13-15, 19, 25-28, 40, 86, 89-91, 94, 99-100, 104, 106 | 19 | partly | `blood/app/proof/large` opens a generated note. |
+| Validate benchmark samples | PERF 44, 46-50, 53-54, 56 | 9 | missing |  |
+| Invalidate resource caches | PERF 58, 80 | 2 | missing |  |
+| Bound MDX rendering | PERF 69-72, 102 | 5 | partly | `blood/app/proof/mdx_pages.py` checks example pages. |
+
 ## Reading and rendering
 
 | ID | Feature | Old code and old tests | Planned check and Blood evidence | State |
@@ -50,7 +294,7 @@ The baseline includes `README.md`, `app/README.md`, `ROADMAP.md`, `docs/PLAN.md`
 | READ-03 | Copy a fence without its delimiters. | `app/src/shared/render-core.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` `app/test/render-ux.test.ts` | Clipboard comparison<br>Blood: `blood/pkg/page/READER.md` | works |
 | READ-04 | Render inline math with KaTeX. | `app/src/shared/github-math.ts` `app/src/main/markdown.ts`<br>`app/test/markdown.test.ts` `app/test/render-ux.test.ts` | Headless picture<br>Blood: `blood/pkg/page/READER.md` | works |
 | READ-05 | Render display math with KaTeX. | `app/src/shared/github-math.ts` `app/src/main/markdown.ts`<br>`app/test/markdown.test.ts` `app/test/render-ux.test.ts` | Headless picture<br>Blood: `blood/pkg/page/READER.md` | works |
-| READ-06 | Render supported Mermaid diagrams with Pele. | `app/src/renderer/diagrams.ts` `app/src/shared/render-core.ts`<br>`app/test/markdown.test.ts` `app/test/render-ux.test.ts` | Headless picture<br>Blood: `blood/pkg/page/READER.md` | partly |
+| READ-06 | Render supported Mermaid diagrams with Pele. | `app/src/renderer/diagrams.ts` `app/src/shared/render-core.ts`<br>`app/test/markdown.test.ts` `app/test/render-ux.test.ts` | Headless picture<br>Blood: `blood/pkg/page/READER.md`, `blood/pkg/diagram/families_tests.blood`, `blood/pkg/diagram/solver_tests.blood` | partly |
 | READ-07 | Offer Copy Source when math fails. | `app/src/renderer/diagrams.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` `app/test/render-ux.test.ts` | Clipboard comparison<br>Blood: No mapped proof | missing |
 | READ-08 | Offer Copy Source when diagrams fail. | `app/src/renderer/diagrams.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` `app/test/render-ux.test.ts` | Clipboard comparison<br>Blood: No mapped proof | missing |
 | READ-09 | Show alt text for missing images. | `app/src/shared/render-core.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` `app/test/render-ux.test.ts` | Headless picture<br>Blood: No mapped proof | missing |
@@ -1728,32 +1972,32 @@ The baseline includes `README.md`, `app/README.md`, `ROADMAP.md`, `docs/PLAN.md`
 
 | ID | Feature | Old code and old tests | Planned check and Blood evidence | State |
 | --- | --- | --- | --- | --- |
-| VIM-01 | Leave Vim off by default. | `app/src/shared/config-schema.ts` `app/src/renderer/editor.ts`<br>`app/test/editing-dom.test.ts` `app/test/engine-upgrades-dom.test.ts` | By hand<br>Blood: No Vim command interpreter | missing |
-| VIM-02 | Enable modal keys in all three editing modes. | `app/src/renderer/editor.ts`<br>`app/test/editing-dom.test.ts` `app/test/engine-upgrades-dom.test.ts` | By hand<br>Blood: `blood/pkg/page/EDITOR.md` | missing |
-| VIM-03 | Give normal mode priority over editing keys. | `app/src/renderer/editor.ts`<br>`app/test/editing-dom.test.ts` `app/test/engine-upgrades-dom.test.ts` | By hand<br>Blood: No Vim command interpreter | missing |
-| VIM-04 | Preserve Markdown bindings in insert mode. | `app/src/renderer/editor.ts`<br>`app/test/editing-dom.test.ts` `app/test/engine-upgrades-dom.test.ts` | By hand<br>Blood: No Vim command interpreter | missing |
-| VIM-05 | Consume Vim Escape before leaving Zen. | `app/src/renderer/editor.ts`<br>`app/test/editing-dom.test.ts` `app/test/engine-upgrades-dom.test.ts` | By hand<br>Blood: No Vim command interpreter | missing |
-| VIM-06 | Reflect mode changes in editor state. | `app/src/renderer/editor.ts`<br>`app/test/editing-dom.test.ts` `app/test/engine-upgrades-dom.test.ts` | By hand<br>Blood: No Vim command interpreter | missing |
-| VIM-07 | Ignore a late Vim load after disabling it. | `app/src/renderer/editor.ts`<br>`app/test/editing-dom.test.ts` `app/test/engine-upgrades-dom.test.ts` | By hand<br>Blood: No Vim command interpreter | missing |
-| VIM-08 | Allow Vim editing commands in normal mode. Prevent unhandled normal-mode keys from triggering ordinary editor edits. Keep Markdown bindings in insert mode. | `app/src/renderer/editor.ts` `app/src/renderer/editor-bindings.ts`<br>`app/test/editing-dom.test.ts` | By hand<br>Blood: No Vim command interpreter | missing |
-| VIM-09 | Outside insert mode, prevent unused Enter, Backspace, Delete, Tab and Mac Control-character keys from reaching normal editing bindings. Exempt Command, Option and composition events. | `app/src/renderer/editor.ts` | Interaction test<br>Blood: No Vim command interpreter | missing |
-| VIM-10 | Enter insert mode with i, I, a, A, gi or gI. Open a line with o or O. Escape returns to normal mode. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
-| VIM-11 | Use v for character selection, V for lines and Control+V or Control+Q for a block. Switch ends with o or O and restore the last selection with gv. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
-| VIM-12 | Move by character or line with h, j, k and l, or by wrapped line with gj and gk. Honor numeric counts. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
-| VIM-13 | Move by word with w, e, b and ge or by whitespace-delimited word with W, E, B and gE. Use braces for paragraphs and parentheses for sentences. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
-| VIM-14 | Reach line boundaries with 0, ^ and $. Use g0, g^ and g$ for display lines. Use gg and G for document jumps and % for a matching symbol. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
-| VIM-15 | Move within the screen with H, M and L. Page with Control+F or Control+B, half-page with Control+D or Control+U, and position the cursor row with zt, zz or zb. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
-| VIM-16 | Find or stop before a character with f, F, t and T. Repeat forward with semicolon and backward with comma. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
-| VIM-17 | Combine d, y and c with motions or inner and outer text objects. Support dd, yy and cc on whole lines. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
-| VIM-18 | Paste before or after with P or p. Replace a character with r, enter replace mode with R, delete with x or X and join with J or gJ. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
-| VIM-19 | Indent with > and <, reindent with =, toggle comments with gc, change case with gu, gU or g~ and wrap with gq or gw. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
-| VIM-20 | Undo with u, redo with Control+R and repeat the last edit with a period. Increment and decrement numbers with Control+A and Control+X. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
-| VIM-21 | Set marks with m, jump to marks by line or position, and walk the jump list with Control+O and Control+I. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
-| VIM-22 | Select named registers, record macros with q and replay them with @. Insert register contents with Control+R in insert mode. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
-| VIM-23 | Search with / and ?, repeat with n or N, search the current word with * or # and select matches with gn or gN. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
-| VIM-24 | Use the colon prompt for substitute, global, vglobal, sort, delete, join, normal, undo, redo, yank, put, startinsert and nohlsearch. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
-| VIM-25 | Inspect marks and registers, delete marks, set options and define, remove or clear mode-specific mappings in the Vim command prompt. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
-| VIM-26 | Keep Command+S as the app save command. The bundled Vim :write has no SimpleMD save callback. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No Vim command interpreter | missing |
+| VIM-01 | Leave Vim off by default. | `app/src/shared/config-schema.ts` `app/src/renderer/editor.ts`<br>`app/test/editing-dom.test.ts` `app/test/engine-upgrades-dom.test.ts` | By hand<br>Blood: `blood/app/proof/vim-window` | works |
+| VIM-02 | Enable modal keys in all three editing modes. | `app/src/renderer/editor.ts`<br>`app/test/editing-dom.test.ts` `app/test/engine-upgrades-dom.test.ts` | By hand<br>Blood: `blood/app/proof/vim.py` and `blood/app/proof/vim.tsv` | works |
+| VIM-03 | Give normal mode priority over editing keys. | `app/src/renderer/editor.ts`<br>`app/test/editing-dom.test.ts` `app/test/engine-upgrades-dom.test.ts` | By hand<br>Blood: `blood/app/proof/vim-window` | works |
+| VIM-04 | Preserve Markdown bindings in insert mode. | `app/src/renderer/editor.ts`<br>`app/test/editing-dom.test.ts` `app/test/engine-upgrades-dom.test.ts` | By hand<br>Blood: No mapped key sequence | missing |
+| VIM-05 | Consume Vim Escape before leaving Zen. | `app/src/renderer/editor.ts`<br>`app/test/editing-dom.test.ts` `app/test/engine-upgrades-dom.test.ts` | By hand<br>Blood: No mapped key sequence | missing |
+| VIM-06 | Reflect mode changes in editor state. | `app/src/renderer/editor.ts`<br>`app/test/editing-dom.test.ts` `app/test/engine-upgrades-dom.test.ts` | By hand<br>Blood: `blood/app/proof/vim-window` | works |
+| VIM-07 | Ignore a late Vim load after disabling it. | `app/src/renderer/editor.ts`<br>`app/test/editing-dom.test.ts` `app/test/engine-upgrades-dom.test.ts` | By hand<br>Blood: `blood/app/proof/vim-window` | works |
+| VIM-08 | Allow Vim editing commands in normal mode. Prevent unhandled normal-mode keys from triggering ordinary editor edits. Keep Markdown bindings in insert mode. | `app/src/renderer/editor.ts` `app/src/renderer/editor-bindings.ts`<br>`app/test/editing-dom.test.ts` | By hand<br>Blood: `blood/app/proof/vim-window` | partly |
+| VIM-09 | Outside insert mode, prevent unused Enter, Backspace, Delete, Tab and Mac Control-character keys from reaching normal editing bindings. Exempt Command, Option and composition events. | `app/src/renderer/editor.ts` | Interaction test<br>Blood: `blood/app/proof/vim-window` | partly |
+| VIM-10 | Enter insert mode with i, I, a, A, gi or gI. Open a line with o or O. Escape returns to normal mode. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: `blood/app/proof/vim.py` and `blood/app/proof/vim.tsv` | partly |
+| VIM-11 | Use v for character selection, V for lines and Control+V or Control+Q for a block. Switch ends with o or O and restore the last selection with gv. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: `blood/app/proof/vim.py` and `blood/app/proof/vim.tsv` | partly |
+| VIM-12 | Move by character or line with h, j, k and l, or by wrapped line with gj and gk. Honor numeric counts. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: `blood/app/proof/vim.py` and `blood/app/proof/vim.tsv` | partly |
+| VIM-13 | Move by word with w, e, b and ge or by whitespace-delimited word with W, E, B and gE. Use braces for paragraphs and parentheses for sentences. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: `blood/app/proof/vim.py` and `blood/app/proof/vim.tsv` | partly |
+| VIM-14 | Reach line boundaries with 0, ^ and $. Use g0, g^ and g$ for display lines. Use gg and G for document jumps and % for a matching symbol. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: `blood/app/proof/vim.py` and `blood/app/proof/vim.tsv` | partly |
+| VIM-15 | Move within the screen with H, M and L. Page with Control+F or Control+B, half-page with Control+D or Control+U, and position the cursor row with zt, zz or zb. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No mapped key sequence | missing |
+| VIM-16 | Find or stop before a character with f, F, t and T. Repeat forward with semicolon and backward with comma. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No mapped key sequence | missing |
+| VIM-17 | Combine d, y and c with motions or inner and outer text objects. Support dd, yy and cc on whole lines. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: `blood/app/proof/vim.py` and `blood/app/proof/vim.tsv` | partly |
+| VIM-18 | Paste before or after with P or p. Replace a character with r, enter replace mode with R, delete with x or X and join with J or gJ. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: `blood/app/proof/vim.py` and `blood/app/proof/vim.tsv` | partly |
+| VIM-19 | Indent with > and <, reindent with =, toggle comments with gc, change case with gu, gU or g~ and wrap with gq or gw. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No mapped key sequence | missing |
+| VIM-20 | Undo with u, redo with Control+R and repeat the last edit with a period. Increment and decrement numbers with Control+A and Control+X. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: `blood/app/proof/vim.py` and `blood/app/proof/vim.tsv` | partly |
+| VIM-21 | Set marks with m, jump to marks by line or position, and walk the jump list with Control+O and Control+I. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: `blood/app/proof/vim.py` and `blood/app/proof/vim.tsv` | partly |
+| VIM-22 | Select named registers, record macros with q and replay them with @. Insert register contents with Control+R in insert mode. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: `blood/app/proof/vim.py` and `blood/app/proof/vim.tsv` | partly |
+| VIM-23 | Search with / and ?, repeat with n or N, search the current word with * or # and select matches with gn or gN. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: `blood/app/proof/vim.py` and `blood/app/proof/vim.tsv` | partly |
+| VIM-24 | Use the colon prompt for substitute, global, vglobal, sort, delete, join, normal, undo, redo, yank, put, startinsert and nohlsearch. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No mapped key sequence | missing |
+| VIM-25 | Inspect marks and registers, delete marks, set options and define, remove or clear mode-specific mappings in the Vim command prompt. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: No mapped key sequence | missing |
+| VIM-26 | Keep Command+S as the app save command. The bundled Vim :write has no SimpleMD save callback. | `app/src/renderer/editor.ts` `app/bun.lock` | Editor key sequence test<br>Blood: `blood/app/proof/vim-window` | works |
 
 ## Spelling
 
@@ -2925,3 +3169,52 @@ Count each literal fixture once, before expanding loops over line endings or pla
 | `app/test/url-resolver.test.ts` | 7 | Forbidden URL strings to null in both URL contexts |
 | `app/test/corpus/manifest.json` | 41 | Pinned Markdown and GitHub article HTML pairs listed in the manifest |
 | Total | 216 | Static examples |
+
+## Differences worth keeping
+
+The old default in `docs/config.md` permits remote images. Opening a document can then disclose the reader's address to an image host. Blood makes no such request.
+
+The old root search in `app/src/main/document-urls.ts` lists ancestor directories up to the filesystem root. Blood checks fixed marker names, stops at the home and volume boundaries, and leaves an unmarked document in its own folder. A site configuration supplies a name only. The link checker never evaluates it.
+
+## Local checks on December 26
+
+The application code ended at 0cc332d. One release build passed all 26 default names in `tools/proofs` plus preferences.py. The project-links and config-files.py proofs also passed with that executable. The native session wrapper ran 24 tests with zero refusals. The app wrapper refused 15 session tests because it lacked the native service wiring. Use `pkg/session/alone test --engine native --release --timeout 120 -k session.` for this package. The final `./app/alone test -k config` and `./app/alone test -k links` selected 7 and 13 tests with zero refusals.
+
+The default `--headless-render` of `blood/app/proof/live.md` at 760 by 760 in light mode matched the pre-layout-change PNG byte for byte. The preferences.py proof checks the actual font, line and column metrics in two open readers and after restart. VoiceOver still needs a person.
+
+### What failed with a disabled command
+
+In the Mac queue, `python3 -B app/proof/disabled.py` builds a private copy. Have the ordinary release executable at `build/simplemd-blood` and compile read_pdf first. For this run, T3 Code stayed in front during the first window attempt. The retry reused the private executable. Starting load was 6.90, 9.16, 10.86. Each trial suppressed one command in Desk.command. These 40 trials failed their proofs. They test the command path only.
+
+| Proof | Disabled commands that caused a failure |
+| --- | --- |
+| editor | Edit, Undo, Redo, Bold, Italic, Insert Image |
+| actions | Move, Save As, Duplicate, Replace, Line Numbers, Wrap |
+| navigation | Back, Forward, Copy as Markdown |
+| picker | Open Quickly, command palette, folder files, copy section, reopen |
+| review | Lock, Pin, Next Change |
+| tables | Copy TSV, Sort |
+| viewer | View Picture |
+| patterns | Regular Expressions, Find Next |
+| links | Check Local Links |
+| output | PDF, HTML |
+| split | Split, Focus Other Pane |
+| typography | GitHub style, zoom in, actual size, increase reading size |
+| outline-zen | Zen, Outline |
+| settings.py | Settings |
+
+One more trial stayed green. The navigation proof presses Control+G. `blood/app/typing.blood` puts Go to Line directly on the editor queue, bypassing Desk.command. That proof cannot establish menu dispatch.
+
+### Recovery
+
+The discard.py proof killed the guarded process before unlink, after unlink and after directory sync. It recovered both complete drafts before removal and only the other draft afterward. Neither source file changed. The three-document quit proof saved one file, discarded another and kept the third open on Cancel.
+
+One instrumented run of `blood/app/proof/editor_measure.py` used mixed with 50,000 steps per seed. Seeds 266092 and 266098 used autosave on. Seeds 266093 and 266107 used it off. All 200,000 steps passed at starting load 36.20, 28.02, 23.87. For both stress drivers, disposable copies wrote the autosave flag into each private config before launch, on for even seeds or interruption indexes and off for odd ones.
+
+With kills 1000 926612 at starting load 19.55, 25.13, 23.32, two processes exceeded the three-second journal deadline at line 215 of `blood/app/proof/mixed.in`. The supervisor reported index 927509 after five acknowledgements. A replay with the same seeds and deadline added full sync timing and timeout state to the disposable build. It checked the last acknowledged or in-flight version in each tab across 1,000 kills with 17,524 acknowledgements at starting load 9.20, 11.34, 14.94. The initial delay remains unexplained. Reproduce it before drawing conclusions about disk or scheduler latency.
+
+## Reproduction notes for other owners
+
+- In the tab strip, open two Markdown files, then set tab-style to sidebar. The native strip stays across the top. CFG-50 remains open.
+- In a folder of 301 numbered notes, open the last one and choose Files in This Folder. The native picker sends the first 300 names regardless of the active file. OPEN-03 calls for a neighborhood around that file.
+- In Read, open a document with an HTML id of `one` followed by a Markdown heading named One. Compare the destinations for #one and #one-1 with Check Local Links. The checker stores anchors in a set and cannot distinguish this collision. LINK-17 remains open.

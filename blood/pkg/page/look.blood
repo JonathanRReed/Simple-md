@@ -63,12 +63,13 @@ pub struct Cell {
     pub align: u8
     pub head: bool
     pub span: u32 = 1
+    pub source: u64 = 0xFFFF_FFFF_FFFF_FFFF
 }
 
 pub enum Part {
     Text
     Heading { level: u32 }
-    Code { language: str, first: bool, last: bool }
+    Code { language: str, first: bool, last: bool, filename: str }
     Table { columns: u32, cells: Vec<Cell>, first: bool, last: bool }
     Rule
     /// The `<summary>` of a `<details>`.
@@ -81,6 +82,8 @@ pub enum Part {
 
 /// A stretch of the text that is laid out in one way.
 pub struct Piece {
+    imported: bool = false
+    pub symbol: str = ""
     pub card: u64 = 0
     key: u64 = 0
     pub part: Part
@@ -93,7 +96,9 @@ pub struct Piece {
 }
 
 struct Detail { at: u32, source: str }
+struct Expression { at: u32, to: u32, source: str }
 pub struct Shown {
+    expressions: Vec<Expression> = []
     details: Vec<Detail> = []
     group: u64 = 0
     step: u64 = 0

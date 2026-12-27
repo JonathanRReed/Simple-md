@@ -85,9 +85,15 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     }
     let comparison = match move result {
         .Ok(c) => move c
-        .Err(e) => { s.failure = .Some(e.clone()); queued(mut s, w, now); fail e }
+        .Err(e) => {
+            if e == .Missing { s.missing = true }
+            if !s.failed_destination() { s.failure = .Some(e.clone()); s.save_retry = .None }
+            queued(mut s, w, now)
+            fail e
+        }
     }
     let Comparison { file, saved, change, conflict, bom } = move comparison
+    s.missing = false
     if conflict {
         s.incoming = .Some(move file)
         queued(mut s, w, now)
@@ -101,22 +107,48 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
         update = apply_file(mut s, move action, now, bom) catch { _ => fail .Encoding }
         s.allowed = was_allowed
         s.changed = if saved { 0 } else { changed }
-        if !saved { s.doc.mark_saved(std.u64.MAX) }
     }
-    if saved { s.doc.mark_saved(s.doc.state()) }
+    if saved { s.doc.mark_saved(s.doc.state()); s.dirty_since = .None }
+    // A merge can advance the baseline without changing the editor at all.
+    // Undo must not call the previous baseline saved.
+    else if s.base is .Some(old) { if old.bytes != file.bytes { s.doc.mark_saved(std.u64.MAX) } }
+    let restored = if s.base is .Some(old) { old.id.writable == 0 && file.id.writable != 0 } else { false }
     s.base = .Some(move file)
     s.incoming = .None
-    s.failure = .None
+    // An unrelated directory notification cannot acknowledge a failed publication.
+    if !s.failed_destination() && (s.saved() || restored || s.failure == .Some(.Busy) || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular)) {
+        s.failure = .None
+        s.save_retry = .None
+    }
     queued(mut s, w, now)
     move update
 }
 
 /// The user's choice always refers to the bytes actually offered. store.save
 /// compares that baseline again before replacing anything.
-pub fn Session.choose(mut s: Session, disk: bool, now: u64) -> Option<Update> fails { store.Problem } {
+pub fn Session.choose(mut s: Session, disk: bool, now: u64) -> Option<Update> needs { store.Disk } fails { store.Problem } {
     if s.checking || s.started is .Some(_) || s.alternate is .Some(_) { fail .Busy }
     let .Some(f) = s.incoming else { fail .Sequence }
     let update: Option<Update> = .None
+    {
+        // The comparison sheet can stay open while a writer replaces or deletes the file.
+        let latest = store.open(f.path) catch { e => {
+            if e == .Missing {
+                s.incoming = .None
+                s.missing = true
+                s.failure = .Some(.Missing)
+            }
+            fail e
+        } }
+        if latest != f {
+            if latest.resolved == f.resolved && latest.id.links == 1 && !latest.bytes.contains(0) && std.bytes.is_valid_utf8(latest.bytes) {
+                let path = f.path.clone()
+                s.incoming = .Some(move latest)
+                fail .Conflict(path)
+            }
+            fail .ReadOnly
+        }
+    }
     if disk {
         if f.bytes.contains(0) { fail .Encoding }
         let raw = std.text.from_utf8(f.bytes) catch { _ => fail .Encoding }
@@ -128,6 +160,44 @@ pub fn Session.choose(mut s: Session, disk: bool, now: u64) -> Option<Update> fa
         s.doc.mark_saved(s.doc.state())
     } else { s.doc.mark_saved(std.u64.MAX) }
     s.failure = .None
+    s.missing = false
+    s.destination.blocked = .None
+    s.destination.target = ""
     s.base = std.mem.replace(mut s.incoming, .None)
     move update
+}
+
+pub fn Session.alias(s: Session, target: store.File) -> bool {
+    if s.incoming is .Some(f) { if f.resolved == target.resolved { return true } }
+    if s.base is .Some(f) { return f.resolved == target.resolved }
+    s.path != "" && s.incoming is .None
+}
+
+pub fn Session.revert(mut s: Session, now: u64) -> Option<Update> needs { store.Disk } fails { store.Problem } {
+    if s.checking || s.started is .Some(_) || s.alternate is .Some(_) || s.incoming is .Some(_) { fail .Busy }
+    let .Some(base) = s.base else { fail .Missing }
+    let f = store.open(s.path)?
+    if f.resolved != base.resolved || f.id.links != 1 { fail .ReadOnly }
+    if f.bytes.contains(0) || !std.bytes.is_valid_utf8(f.bytes) { fail .Encoding }
+    s.incoming = .Some(move f)
+    s.choose(true,now)?
+}
+
+/// Only direct, singly linked files can follow an external rename.
+pub fn Session.tracked(s: Session) -> Option<store.Identity> {
+    let .Some(f) = s.base else { return .None }
+    if f.path != f.resolved || f.id.links != 1 { return .None }
+    .Some(f.id.clone())
+}
+
+pub fn Session.follow(mut s: Session, path: str) {
+    if s.tracked() is .None { return }
+    let previous = std.mem.replace(mut s.base,.None)
+    if move previous is .Some(f) {
+        f.path = path.clone()
+        f.resolved = path.clone()
+        s.base = .Some(move f)
+        s.path = path.clone()
+        s.incoming = .None
+    }
 }

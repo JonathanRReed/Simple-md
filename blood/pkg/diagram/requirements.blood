@@ -41,9 +41,10 @@ fn requirements(mut d: Drawing,mut a: Source) -> Graph {
             d.items.push(Item { role:"property",at:r.at,id:current.clone(),target:move key,text:move value })
             continue
         }
-        if s.ends_with("{") {
+        let empty = s.ends_with("}") && s.contains("{") && after(s,"{")=="}"
+        if s.ends_with("{") || empty {
             let kind = part(s)
-            let body = after(s[0..s.len()-1].trim()," ")
+            let body = after(before(s,"{")," ")
             let name = unquote(before(body,":::"))
             if body.contains(":::") {
                 let style = after(body,":::")
@@ -57,7 +58,7 @@ fn requirements(mut d: Drawing,mut a: Source) -> Graph {
                 break
             }
             element = typ=="element"
-            current = name.clone()
+            if !empty { current = name.clone() }
             let _ = vertex(mut g,name,"«$kind»\n$name")
             a.sites.insert(name.clone(),r.at)
             continue
@@ -75,10 +76,13 @@ fn requirements(mut d: Drawing,mut a: Source) -> Graph {
             if name.is_empty() || body.is_empty() { problem(mut d,line,"expected a style")
                 break }
             for id in name.split(",") {
-                if part(s)=="class" { f.assigned.insert(id.clone(),body.clone()) }
-                else if part(s)=="style" { f.styles.insert(id.clone(),paint(body)) }
-                else { f.classes.insert(id.clone(),paint(body)) }
+                style_rule(mut f,part(s),id,body)
             }
+        } else if s.contains(":::") && !s.contains("->") && !s.contains("<-") {
+            let key = unquote(before(s,":::"))
+            if !g.ids.contains(key) || !block_id(after(s,":::")) { problem(mut d,line,"expected a declared element and a style")
+                break }
+            style_rule(mut f,"class",key,after(s,":::"))
         } else { pending.push(r.clone()) }
     }
     for r in pending {
@@ -107,27 +111,17 @@ fn requirements(mut d: Drawing,mut a: Source) -> Graph {
 // Keep the field and its value separate even when the value wraps.
 fn property_text<M: mermaid.TextMeasure>(label: str,m: M,pt: f32) -> Text {
     let rows = label.split("\n")
-    let t = measure("${rows[0]}\n${rows[1]}",m,pt,240.0)
+    let t = measure("${rows[0]}\n${rows[1]}",m,pt,270.0)
+    t.pitch = pt*1.21
     t.heading_lines = t.lines.len()
     let values: f32 = 0.0
     for i in 2..rows.len() {
         let key = before(rows[i],":")
         let body = if rows[i].contains(":") { after(rows[i],":") } else { rows[i].clone() }
         if !rows[i].contains(":") { key = "" }
-        let value = measure(body,m,pt,222.0)
+        let value = measure(body,m,pt,268.0)
         values = std.num.max(values,value.w)
-        // The fixed probe measures every character as Latin. Reserve
-        // a full em for wide fallback glyphs in mixed-script values.
-        for line in value.lines {
-            let em: f32 = 0.0
-            for j in 0..line.len() {
-                let b = line.byte(j)
-                if b>=224 { em+=1.0 }
-                else if b<128 || b>=192 { em+=0.6 }
-            }
-            values = std.num.max(values,em*pt)
-        }
-        t.column = std.num.max(t.column,seq_width(key,m,pt*0.86)+16.0)
+        t.column = std.num.max(t.column,seq_width(key,m,pt)+16.0)
         t.fields.push(key.clone())
         if value.lines.is_empty() { t.lines.push("") }
         for k in 0..value.lines.len() {
@@ -152,13 +146,13 @@ fn properties(mut d: Drawing,t: Text,r: mermaid.Rect,st: mermaid.Style,group: u3
             let key = t.fields[i-t.heading_lines]
             if !key.is_empty() {
                 d.scene.labels.push(mermaid.Label { key:d.scene.labels.len(),text:key.clone(),x:r.x+14.0,y,w:t.column-6.0,h:t.pitch,
-                    font:mermaid.FontSpec { size_pt:st.font_pt*0.86 },align:.Left,color:st.muted,group })
+                    font:mermaid.FontSpec { size_pt:st.font_pt },align:.Left,color:st.muted,group })
             }
         }
         let inset = if header { 0.0 } else { t.column }
         if !t.lines[i].is_empty() {
             d.scene.labels.push(mermaid.Label { key:d.scene.labels.len(),text:t.lines[i].clone(),x:r.x+14.0+inset,y,w:r.w-28.0-inset,h:t.pitch,
-                font:mermaid.FontSpec { size_pt:if i==0 { st.font_pt*0.8 } else { st.font_pt },weight:if header && i>0 { 600 } else { 400 } },
+                font:mermaid.FontSpec { size_pt:if i==0 { st.font_pt } else { st.font_pt },weight:if header && i>0 { 600 } else { 400 } },
                 align:if header { .Center } else { .Left },color:if i==0 { st.muted } else { st.text },group })
         }
         y+=t.pitch

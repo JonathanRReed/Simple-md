@@ -47,7 +47,7 @@ writer=$!
 perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps" >"$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
 wait "$writer"
 cat "$tmp/out"
-grep -Fq 'Open a saved file in Read first.' "$tmp/out"
+grep -Fq 'Save your changes before locking this tab.' "$tmp/out"
 grep -Fq 'review locked true' "$tmp/out"
 test "$(grep -Fc 'Change 1 of 2' "$tmp/out")" = 2
 grep -Fq 'Change 2 of 2' "$tmp/out"

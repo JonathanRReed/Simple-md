@@ -10,23 +10,26 @@ fn outline_chart<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.St
     let depths: Vec<u64> = []
     let title = ""
     let pt = st.font_pt
+    // Mermaid also allows the effect and the causes at the same indent.
+    let flat = !tree && a.rows.len()>2 && a.rows[1].indent==a.rows[2].indent
     for i in 1..a.rows.len() {
         let row = a.rows[i]
-        let text = row.text
+        let indent = row.indent+if flat && i>1 { 1 } else { 0 }
+        let text = if tree { unquote(row.text) } else { row.text.clone() }
         if tree && i==1 && text.starts_with("title ") {
             title = after(text," ")
             continue
         }
-        if text.contains("::") || text.contains("└") || text.contains("├") || text.contains("│") || text.contains("\\") ||
+        if text.is_empty() || text.contains("::") || text.contains("└") || text.contains("├") || text.contains("│") || text.contains("\\") ||
             text.contains("@{") || text.contains("\"") || text.contains("`") || d.items.len()>=300 || seq_width(text,m,pt)>360.0 {
             problem(mut d,row.at.line,"expected a short plain name")
             return
         }
-        while !indents.is_empty() && indents[indents.len()-1]>row.indent {
+        while !indents.is_empty() && indents[indents.len()-1]>indent {
             let _ = indents.pop() ?? 0
             let _ = stack.pop() ?? 0
         }
-        if !indents.is_empty() && indents[indents.len()-1]==row.indent {
+        if !indents.is_empty() && indents[indents.len()-1]==indent {
             let _ = indents.pop() ?? 0
             let _ = stack.pop() ?? 0
         }
@@ -39,7 +42,7 @@ fn outline_chart<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.St
         let parent = if level>0 { stack[level-1] } else { d.items.len() }
         let index = d.items.len()
         stack.push(index)
-        indents.push(row.indent)
+        indents.push(indent)
         parents.push(parent)
         depths.push(level)
         d.items.push(Item { role:if tree { "file" } else { "cause" },at:row.at,text:text.clone(),id:"$index",target:"$parent" })

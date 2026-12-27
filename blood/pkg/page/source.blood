@@ -3,6 +3,7 @@ namespace page
 /// A visual row owns no text. Its paragraph stays alive until the next layout.
 @derive(Copy)
 pub struct SourceRow {
+    pub advance: f32 = 0.0
     pub generation: u64
     pub id: u32
     pub line: u32
@@ -87,7 +88,9 @@ priv fn source_runs(tree: markdown.Tree, c: text.Content, t: Theme, span: text.S
             end = std.num.min(token.to, span.to)
             if token.kind == markdown.CODE_TEXT { has_code = true }
             let rgba = solid(source_color(t, token.kind), 255)
-            runs.push(Run { to: (end - span.from).to_u32(), font, rgba })
+            if !runs.is_empty() && runs[runs.len()-1].rgba == rgba {
+                runs[runs.len()-1].to = (end - span.from).to_u32()
+            } else { runs.push(Run { to: (end - span.from).to_u32(), font, rgba }) }
         }
     }
     if end < span.to { runs.push(Run { to: (span.to - span.from).to_u32(), font, rgba: solid(t.ink, 255) }) }
@@ -139,11 +142,22 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
     let start = 0u64
     while line < c.line_count() {
         let span = c.line_span(line)
+        // Keep wrapped ASCII lines in a window around the first visible
+        // row. Include a block on either side for vertical movement.
+        if s.wrap && span.to - span.from > 8192 && c.sum().utf16() == c.len() && c.file().damaged_at is .None {
+            let columns = std.num.max(1u64, (room / font.zero).to_u64())
+            let block = columns * std.num.max(capacity + 2, 1024 / columns)
+            let offset = std.num.clamp(s.top, span.from, span.to) - span.from
+            let before = (offset / block).saturating_sub(1) * block
+            span.from += before
+            span.to = std.num.min(span.to, span.from + 3 * block)
+        }
         let raw = c.bytes(span.from, span.to)
         let lines: Vec<Line> = []
         let runs = source_runs(tree, c, t, span, font.id, mut s.rules)
         let id = 0u32
         let generation = 0u64
+        let plain = for b in raw { if b < 32 || b > 126 { break false } } else { true }
         if !raw.is_empty() {
             for item in mut old {
                 if item.id != 0 && item.room == room && item.wrap == s.wrap && item.raw == raw && item.runs == runs {
@@ -167,7 +181,7 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
         for i in 0..lines.len() {
             let a = span.from + lines[i].from.to_u64()
             if line == at && a <= s.top { start = s.rows.len() }
-            s.rows.push(SourceRow { generation, id, line: i.to_u32(), number: line, origin: span.from, from: a,
+            s.rows.push(SourceRow { generation, advance:if plain { font.zero } else { 0.0 }, id, line: i.to_u32(), number: line, origin: span.from, from: a,
                 to: span.from + lines[i].to.to_u64(), x: left + lines[i].x, y: 0.0 })
         }
         if line >= at && s.rows.len() > start + capacity + 1 { break }

@@ -73,15 +73,17 @@ fn group_padding(b: Placement,id: u64) -> f32 {
     std.num.max(18.0,b.exits[id].to_f32()*7.0+7.0)
 }
 
-priv fn pack_nodes(mut b: Placement,id: u64,pad: f32) {
+priv fn pack_nodes(mut b: Placement,id: u64,pad: f32,columns: u64) {
     let heading = b.rects[id]
     let x = pad
     let y = pad+heading.h
     let bottom = y
     let width = heading.w+2.0*pad
+    let col: u64 = 0
     for child in b.children[id] {
         let r = b.rects[child]
-        if x>pad && x+r.w+pad>700.0 {
+        if x>pad && (if columns==0 { x+r.w+pad>700.0 } else { col>=columns }) {
+            col = 0
             x = pad
             y = bottom+24.0
         }
@@ -90,16 +92,19 @@ priv fn pack_nodes(mut b: Placement,id: u64,pad: f32) {
         width = std.num.max(width,x+r.w+pad)
         bottom = std.num.max(bottom,y+r.h)
         x+=r.w+24.0
+        col+=1
     }
     b.rects[id] = mermaid.Rect.new(0.0,0.0,width,bottom+pad)
 }
 
 fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool {
-    if !g.ports.is_empty() { return service_group(mut b,id,g,st) }
+    if !g.ports.is_empty() || !g.alignments.is_empty() { return service_group(mut b,id,g,st) }
     let n = g.nodes.len()
     let root = n+g.groups.len()
-    if g.flexible && id==root && g.groups.is_empty() && g.edges.is_empty() && n>4 {
-        pack_nodes(mut b,id,st.padding)
+    let frames = for child in b.children[id] { if child>=n { break true } } else { false }
+    let cols = if frames { g.boundary_columns } else { g.shape_columns }
+    if b.local[id].is_empty() && (cols>0 || (g.flexible && id==root && g.groups.is_empty() && n>4)) {
+        pack_nodes(mut b,id,st.padding,cols)
         return true
     }
     let inner = id!=root
@@ -108,6 +113,16 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
     let plane = Plane { horizontal:h,flipped:dir==.Left || dir==.Up }
     for child in b.children[id] {
         if child>=n { plane.compound = true }
+        else if g.state && g.nodes[child].label.is_empty() {
+            // A declaration can precede the start arrow. Enter cycles
+            // through that arrow, independently of declaration order.
+            if g.nodes[child].shape==.Circle { plane.entry = .Some(plane.nodes.len()) }
+            if g.nodes[child].shape==.Rect {
+                let span = std.num.max(b.rects[child].w,b.rects[child].h)
+                b.rects[child].w = if h { 7.0 } else { span }
+                b.rects[child].h = if h { span } else { 7.0 }
+            }
+        }
         plane.nodes.push(vertex_size(b.rects[child],h))
     }
     plane.edges = std.mem.take(mut b.local[id])
@@ -129,10 +144,11 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
         if e.from!=e.to { continue }
         let v = e.from
         let host = b.children[id][v]
-        let small = !h && !g.table && host<n && counts[v]<=2 && pitch[v]<=32.0 &&
+        let small = !h && !g.table && host<n && counts[v]<=2 && (pitch[v]<=32.0 || counts[v]==1) &&
             (g.nodes[host].shape==.Rounded || g.nodes[host].shape==.Rect) && plane.nodes[v].along>=34.0
         b.tracks[e.id].compact = small
         if small {
+            plane.nodes[v].along = std.num.max(plane.nodes[v].along,pitch[v]*counts[v].to_f32())
             plane.nodes[v].apron = widest[v]+20.0+10.0*counts[v].to_f32()
         } else {
             let text = b.tracks[e.id].label
@@ -140,18 +156,19 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
         }
     }
     if !split_edges(mut plane,b.tracks,mut b.budget) { return false }
-    let space: f32 = if g.table { 42.0 } else if g.state { 21.0 } else { 28.0 }
+    let space: f32 = if g.table { 36.0 } else { 19.0 }
     // Fan-in needs enough depth for adjacent curves to meet their ports
     // at distinct angles even when captions are much wider than the node.
     if g.state {
         for v in plane.nodes {
             let degree = std.num.max(v.up.len(),v.down.len())
-            if degree>=3 { space = std.num.max(space,16.0*std.num.min(degree,6u64).to_f32()) }
+            if degree>=3 { space = std.num.max(space,11.0*std.num.min(degree,6u64).to_f32()) }
         }
     }
-    let size = arrange(mut plane,std.num.max(28.0,st.node_spacing),std.num.max(space,st.rank_spacing/2.0))
+    let tight = !g.icons.is_empty() && g.edges.len()>=8 && !g.groups.is_empty()
+    let size = arrange(mut plane,if tight { 16.0 } else { std.num.max(20.0,st.node_spacing) },if tight { 17.0 } else { std.num.max(space,st.rank_spacing/2.0) })
     let anonymous = inner && (g.groups[id-n].key.starts_with("note-group-") || g.groups[id-n].key.starts_with("divider-id-"))
-    let pad: f32 = if anonymous { 3.0 } else if inner { group_padding(b,id) } else { st.padding }
+    let pad: f32 = if anonymous { 3.0 } else if tight && inner { if b.exits[id]>5 { 26.0 } else { 18.0 } } else if inner { group_padding(b,id) } else { st.padding }
     let title = b.rects[id]
     let dx = pad+std.num.max(0.0,(title.w-size.x)/2.0)
     let dy = pad+title.h
@@ -278,5 +295,51 @@ fn place(mut b: Placement,g: Graph,st: mermaid.Style) -> bool {
         t.label.x+=r.x
         t.label.y+=r.y
     }
+    if g.state && !g.groups.is_empty() && g.title is .None {
+        trim_note_space(mut b,g,st.padding)
+    }
     true
+}
+
+// The extra half of a balanced note group only matters to the rank
+// solver. Discard any unpainted margin at the edge of the page.
+priv fn trim_note_space(mut b: Placement,g: Graph,pad: f32) {
+    let n = g.nodes.len()
+    let root = n+g.groups.len()
+    let left = b.rects[root].w
+    let right: f32 = 0.0
+    let notes = false
+    for i in 0..root {
+        if i>=n && g.groups[i-n].key.starts_with("note-group-") {
+            notes = true
+            continue
+        }
+        left = std.num.min(left,b.rects[i].x)
+        right = std.num.max(right,b.rects[i].right())
+    }
+    if !notes { return }
+    for t in b.tracks {
+        for p in t.points {
+            left = std.num.min(left,p.x)
+            right = std.num.max(right,p.x)
+        }
+        if t.label.w>0.0 {
+            left = std.num.min(left,t.label.x)
+            right = std.num.max(right,t.label.right())
+        }
+    }
+    let dx = pad-left
+    for i in 0..root {
+        if i>=n && g.groups[i-n].key.starts_with("note-group-") {
+            let r = b.rects[i]
+            b.rects[i].x = std.num.max(left,r.x)
+            b.rects[i].w = std.num.min(right,r.right())-b.rects[i].x
+        }
+        b.rects[i].x+=dx
+    }
+    for t in mut b.tracks {
+        for p in mut t.points { p.x+=dx }
+        t.label.x+=dx
+    }
+    b.rects[root].w = right+dx+pad
 }

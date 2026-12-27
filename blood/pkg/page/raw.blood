@@ -41,8 +41,15 @@ priv fn read_html(tree: markdown.Tree, src: [u8], facts: Facts, from: u64, to: u
             d.push_bytes(src[a - from..b - from])
         }
     }
-    let w = Raw { r: new_reader(tree.options), pieces: [], from: 0, part: RAW_TEXT, align: [], indent: 0, lists: [], mark: "", base_align: facts.regions.align_at(from), cells: [], columns: 0, row: 0, in_table: 0, in_cell: false, cell_head: false, cell_align: 0, cell_span: 1, fold: 0, fold_open: false }
-    let raw = d.view_of()
+    raw_pieces(d.view_of(),places,tree.options,facts,from)
+}
+
+pub fn clipboard_html(html: str) -> Shown {
+    raw_pieces(std.bytes.of_str(html),[(0,0)],markdown.Options.github(),Facts.new(),0)
+}
+
+priv fn raw_pieces(raw: [u8],places: Vec<(u64,u64)>,options: markdown.Options,facts: Facts,from: u64) -> Shown {
+    let w = Raw { r: new_reader(options), pieces: [], from: 0, part: RAW_TEXT, align: [], indent: 0, lists: [], mark: "", base_align: facts.regions.align_at(from), cells: [], columns: 0, row: 0, in_table: 0, in_cell: false, cell_head: false, cell_align: 0, cell_span: 1, fold: 0, fold_open: false }
     let i: u64 = 0
     let p: u64 = 0
     while i < raw.len() {
@@ -122,7 +129,7 @@ priv fn end_piece(mut w: Raw) {
     while to > from && is_gap(d[to.to_u64() - 1]) && w.part != RAW_CODE { to -= 1 }
     while from < to && d[from.to_u64()] == '\n' && w.part != RAW_CODE { from += 1 }
     if to > from {
-        let part = if w.part == RAW_TEXT { Part.Text } else if w.part <= 6 { Part.Heading { level: w.part } } else if w.part == RAW_SUMMARY { Part.Summary { fold: w.fold, open: w.fold_open } } else { Part.Code { language: "", first: true, last: true } }
+        let part = if w.part == RAW_TEXT { Part.Text } else if w.part <= 6 { Part.Heading { level: w.part } } else if w.part == RAW_SUMMARY { Part.Summary { fold: w.fold, open: w.fold_open } } else { Part.Code { language: "", filename:"", first: true, last: true } }
         let align = align_here(w)
         w.pieces.push(Piece { part, from, to, align, indent: w.indent, mark: std.mem.take(mut w.mark) })
         w.r.out.text.push_byte('\n')

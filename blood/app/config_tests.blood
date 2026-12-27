@@ -8,7 +8,7 @@ test "config keeps invalid lines, quoted hashes, both line endings and duplicate
     let next = c.prefs
     next.theme = 0
     next.numbers = true
-    assert patch_config(source,c.prefs,next,false) == "# read\r\nunknown = \"#\"\r\nappearance=system # first\n  appearance = system\r\nappearance = system\nwrong\nsource-wrap = No\r\nsource-line-numbers = true\r\n"
+    assert patch_config(source,c.prefs,next,false) == "# read\r\nunknown = \"#\"\r\nappearance=system # first\n  appearance = system\r\nappearance = bad\nwrong\nsource-wrap = No\r\nsource-line-numbers = true\r\n"
 }
 
 test "config accepts separate palettes and ignores bad settings" {
@@ -17,4 +17,34 @@ test "config accepts separate palettes and ignores bad settings" {
     assert c.prefs.numbers && !c.prefs.wrap && c.prefs.spelling
     assert c.prefs.reading_size == 30 && c.problems == 2
     assert c.prefs.mode == 1 && c.prefs.paper == 1
+}
+
+test "config preserves custom reading metrics and file preferences across patches" {
+    let first = parse_config("reading-font-family=\"Times New Roman\"\nreading-line-height=1.09\ncontent-width=160\nopen-in=window\nfolder-files=no\nautosave=off\nopen-quickly-scope=everywhere")
+    let p = first.prefs
+    assert first.problems == 0 && p.face == 3 && p.height == 109 && p.width == 160
+    assert p.window && !p.folders && !p.autosave && p.everywhere
+    let source = "future = \"#opaque\"\r\n# owned by the reader\r\n"
+    let saved = patch_config(source,Preferences {},p,false)
+    assert saved.starts_with(source) && saved.contains("reading-line-height = 1.09\r\n")
+    assert parse_config(saved).prefs == p
+    assert parse_config(patch_config("",Preferences {},p,true)).prefs == p
+}
+
+test "config ignores malformed values without resetting good ones" {
+    let c = parse_config("reading-line-height=2.50\nreading-line-height=nan\ncontent-width=39\nreading-font-family=missing\nautosave=false\nautosave=maybe\nopen-in=other\nfolder-files=3\nopen-quickly-scope=network")
+    assert c.problems == 7
+    assert c.prefs.height == 250 && c.prefs.width == 58 && c.prefs.face == 0
+    assert !c.prefs.autosave && c.prefs.folders && !c.prefs.window && !c.prefs.everywhere
+}
+
+test "config keeps unknown future values and a leading byte order mark" {
+    let source = "\u{feff}reading-font-size=\"21\"\nreading-font-family=FutureFont\n"
+    let original = parse_config(source)
+    assert original.prefs.reading_size == 21 && original.problems == 1
+    let new = original.prefs
+    new.face = 1
+    let patched = patch_config(source,original.prefs,new,false)
+    assert patched == "${source}reading-font-family = system-ui\n"
+    assert parse_config(patched).prefs == new
 }

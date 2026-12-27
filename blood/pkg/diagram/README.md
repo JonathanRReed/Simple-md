@@ -18,16 +18,20 @@ and paths into page coordinates.
 longest paths and a reverse pass that moves sources closer to their neighbors.
 Odd ranks reserve space for labels. Long routes also occupy slots through
 intermediate node ranks. Four median and adjacent-swap passes reorder the ranks.
-Six alternating passes align vertices to neighbor medians and pool overlapping
-blocks. This is a local compaction heuristic inspired by [Brandes and Köpf](https://d-nb.info/1104942232/34)
+A final swap pass counts crossings on both faces. Six alternating passes
+align vertices to neighbor medians and pool overlapping blocks.
+Return slots affect rank cost and ordering. Forward neighbors take priority
+during alignment. A chain with one vertex per rank skips both sweeps. This is a local compaction heuristic inspired by [Brandes and Köpf](https://d-nb.info/1104942232/34)
 and the [directed graph drawing paper](https://emden.github.io/_pages/Documentation/TSE93.pdf).
 It does not implement the full four-way Brandes and Köpf procedure.
 [Routing](routes.blood) draws quadratic bends between ranks, reserves intermediate slots for return
 edges and leaves a gap for measured edge text when a label cannot sit beside a
 single straight connection. Self-loops reserve space on the far side of
-the node. The rank alignment still uses the center of the box.
+the node. The rank alignment uses the center of the box. The solver tests a direct
+line across continuous runs in flowcharts and C4 before accepting bends.
+It preserves ports and label gaps.
 The renderer can try both directions for graphs without a specified
-direction and keep the alternate if it fits within 700 points. It also
+direction. It compares the footprint in a 3:2 panel when a drawing gets wide or tall. It also
 packs loose boxes into rows.
 
 [The route solver](solver.blood) indexes the occupied rectangles and strokes
@@ -38,8 +42,11 @@ The reader then shows the source. The search has a budget of 400,000 strip
 entries and comparisons. The input and intermediate layout caps still apply.
 These bounds do not constitute a wall clock deadline.
 
-Git places commits in time order on branch rows. Mind maps balance
-subtrees on both sides of the root. Block grids preserve authored cells.
+Git places commits in time order on branch rows or columns. It keeps
+multiple tags and permits the same commit label on different branches.
+A cherry-pick needs an unambiguous source. Mind maps assign the tallest
+remaining subtree to the shorter side, then draw siblings in source order.
+Strokes get thinner with depth. Block grids preserve authored cells.
 The rank passes can reorder siblings, which would violate time and grid
 order. A single rank direction also loses the two sides of the mind map.
 These three layouts still use the same collision solver. Architecture
@@ -102,11 +109,13 @@ earlier labels and have quadratic worst cases within the caps.
 Journey accepts plain steps, optional people, section headings and integer
 scores from 1 to 5. Block requires an explicit column count and one square
 block per statement. A stack can contain a single column of square blocks.
-C4 accepts context, container and component headers, named boundaries,
-Node, dotted aliases, Rel, Rel_Back and BiRel. It records recognized
-style and layout hints as metadata. The reader controls color and spacing.
-Architecture supports junctions, mixed axes and local symbols. An external
-icon name appears as text. The renderer never loads an icon pack.
+C4 accepts context, container, component, deployment and dynamic headers.
+It supports named boundaries, deployment nodes, dotted aliases, forward
+references, Rel, Rel_Back, BiRel, RelIndex and directional Rel suffixes. These suffixes preserve the relationship
+direction. They do not force a specific side of a box. The [style inventory](#author-styling-and-layout) lists supported updates.
+Architecture supports junctions, mixed axes, captions between dashes,
+group endpoints, row and column hints within one group and local symbols.
+Unknown icon names appear as text. The renderer never loads an icon pack.
 Requirements support forward references, directions, class styles and
 properties. Radar accepts three to eight axes, up to four curves in axis
 order and a positive maximum. Treemap accepts quoted positive leaves
@@ -133,6 +142,74 @@ the source. A family count alone says little about document coverage.
 | railroad-ebnf-beta | Named sequences of literals and references |
 
 The page adapter and accessibility tree are outside this package.
+
+## Author styling and layout
+
+I checked the [syntax pages at the fixture revision](https://github.com/mermaid-js/mermaid/tree/ef22d26f0e006097633e95145c004f625708b6da/packages/docs/syntax)
+and the [generated grammars](https://github.com/mermaid-js/mermaid/tree/ef22d26f0e006097633e95145c004f625708b6da/v13/docs/syntax).
+The tables describe the 33 families this package recognizes. They group
+related settings by what they change. They do not certify every property,
+combination of settings or version of Mermaid.
+
+“Honored” means the native scene uses the value for the stated subset.
+“Not honored” includes values that produce a source fallback and values
+the parser keeps without applying. “Not wanted” records deliberate reader
+choices. A source that requests an omitted visual effect loses credit in
+the [fixture audit](fidelity.tsv), even when the omission is intentional.
+
+| Statement or option | Status | Scope and reason |
+| --- | --- | --- |
+| `style`, `classDef`, `class`, `:::`, class diagram `cssClass` | Honored in part | Flowchart, class, ER, state and requirement nodes accept fills, strokes, widths, text color and bold weight. Direct paint takes priority. Groups accept a subset of the same colors. Selectors, inheritance, combined classes and inline typography are incomplete. |
+| `fill`, `stroke`, `color`, `border`, `stroke-width`, `font-weight`, `stroke-dasharray` | Honored in part | Named and hex colors, simple solid borders, numeric widths, bold and a fixed dash pattern on box outlines. CSS functions containing commas in property lists, arbitrary dash patterns and custom shape outlines are incomplete. |
+| `linkStyle` with zero-based indexes or `default` | Honored in part | Graph lines, normal arrowheads and captions use stroke, width, dash and text colors. Curve interpolation, edge classes and CSS cascades are incomplete. |
+| `themeVariables` | Honored in part | Simple hex and named values for primaryColor, mainBkg, primaryBorderColor, nodeBorder, primaryTextColor, textColor, lineColor, clusterBkg and clusterBorder affect elements using those palette entries. Nested groups use a separate tint. Secondary, tertiary, background, chart series and type-specific palettes are incomplete. |
+| `fontSize`, `nodeSpacing`, `rankSpacing` | Honored in part | Bounded numeric inputs with optional px suffix. Minimum gaps, dense layouts and family-specific measurements can override them. |
+| `theme`, `look`, `handDrawnSeed`, `fontFamily`, `themeCSS`, `htmlLabels: true` | Not wanted | The page sets the appearance and font. The painter draws text and paths. It cannot apply a browser stylesheet, load a font or host HTML. |
+| `layout`, `defaultRenderer`, ELK, Dagre, grid placements, gaps, stacking, line hops, alignment, corner radius and layout seeds | Not honored | The engine has its own placement algorithms. Explicit directions work where listed below. The engine does not reproduce other layout engines. |
+| `useMaxWidth`, viewport height and responsive scaling | Not wanted | The reader owns zoom and horizontal scrolling. The fit test measures a separate 720 by 480 point panel. |
+| `click`, callbacks, links, HTML, remote images, icon packs, external CSS classes, animations, `securityLevel` | Not wanted | Document content cannot execute or load resources. Some link targets produce underlines. Static export does not play animations. |
+| `title`, `accTitle`, `accDescr`, frontmatter, `%%{init}%%` | Honored in part | Titles depend on the family. Accessibility fields are metadata. The parser recognizes selected keys, without a general YAML, JSON or CSS interpreter. |
+
+The renderer chooses contrasting text for automatic graph labels. An
+explicit text color can override the choice. A color identical to its
+background still gets a fallback. Diagram colors, alpha blending, font
+substitution and display scale need separate checks in the reader.
+
+| Family | Honored | Not honored or limited |
+| --- | --- | --- |
+| Flowchart | Direction, subgraph direction, common shapes, edge labels, lengths and line styles, classes and links as above | Most named shapes, icon and image nodes, edge IDs, per-edge curves, markdown emphasis, title margins, collapsed views and step animation |
+| State | Direction, nested states and regions, left and right notes, forks, choices, joins, classes, plain embedded flow connections and collapsed blocks | Arbitrary embedded diagrams, curve selection, region-specific colors and configurable wrappingWidth |
+| Class | Direction, namespaces, regular class and member compartments, simple CSS classes, relation markers and multiplicities | hideEmptyMembersBox, fully nested namespace layout, multiline names, external selectors, notes and marker variants |
+| ER | Direction, subgraph direction, aliases, relationship labels, entity classes and styles, column layout | Custom cell typography, markdown and all cardinality spellings |
+| Requirement | Direction, default class, inline and separate class assignments, style, property columns | Per-property CSS, multiple style cascades and configurable dimensions |
+| C4 | UpdateElementStyle bgColor, borderColor and fontColor. UpdateRelStyle lineColor and textColor. External nodes have dashed outlines. UpdateLayoutConfig c4ShapeInRow and c4BoundaryInRow set limits for loose rows. | Connected graphs use ranks instead of fixed row counts. Rel direction suffixes do not choose ports. offsetX and offsetY apply only if the new label clears the drawing. A refused move adds an unapplied item. Sprites, tags and links stay inert. |
+| Architecture | Local symbols, text icons, side ports, group endpoints, sibling row and column alignment, junctions, edge captions and orthogonal bends | Cross-group alignment depends on compatible links. Force parameters randomize, seed, edgeElasticity, idealEdgeLengthMultiplier, nodeSeparation, numIter, iconSize and padding are not implemented. |
+| Git | LR, TB and BT, branch order, mainBranchName, showBranches, showCommitLabel, parallelCommits, IDs, multiple tags, highlights, reverse marks and cherry picks | rotateCommitLabel, mainBranchOrder, arbitrary commit messages, nodeRadius, legacy spacing and branch palette variables. Labels remain horizontal. |
+| Sequence | Aliases, participant types, autonumber, activations, loops, notes, rect highlights, box tints, messageAlign, noteAlign and inline wrap | Theme-specific actor, note and signal settings, diagramMarginX/Y, participant spacing, mirror placement, global wrapping, par_over, advanced arrows and some frame labels |
+| Mind map | Indentation, common topic outlines and quoted markup | Icon packs, topic CSS classes, depth palettes, tidy-tree layout and padding |
+| Block | Explicit columns and square cells, simple vertical stacks | Spans, spaces, arbitrary shapes, connections, class styles and nested grid placement |
+| Gantt | Date and duration inputs, sections, milestones, dependencies, exclusions and vertical markers | Custom CSS, compact display mode, tick intervals, calendar and axis formatting, marker styling and theme controls |
+| Journey | Section order, scores and people | Actor colors, custom dimensions, margins and task text placement |
+| Timeline | Sections, periods and event order | Direction, custom colors, per-period color rotation and padding |
+| Pie | Title and showData | legendPosition, donutHole, highlightSlice, textPosition and custom slice colors |
+| XY | Horizontal orientation, chartOrientation, width hint, ranges, showTitle, showLabel and showDataLabel subsets | Per-series colors, plot area, legend and axis style, tick size, rotation, individual data labels and explicit heights |
+| Quadrant | Axis and quadrant names, point coordinates | Point classes, radius, color, label offset, border and canvas configuration |
+| Radar | Axes, curves, maximum, ticks, circular graticule and visible legend | Other graticules, scale factors, curve tension, strokes, opacity, fonts, legend placement and margins |
+| Treemap | One level of groups, proportional areas and totals | Custom hierarchy, classDef, format strings, padding and theme variables |
+| Sankey | Weighted flows to adjacent stages and totals | linkColor, nodeAlignment, labelStyle, node colors, dimensions, value format and spacing |
+| Packet | Contiguous 32-bit rows and field labels | Configurable bit order, row length, numbering, block colors and font settings |
+| Kanban | Source column and card order | Card metadata, priority styling, ticket links and section width |
+| Tree view | Indentation and title | Highlight classes, icon maps, icon overrides, line and label settings |
+| Ishikawa | Effect, causes and one level of details | Deeper hierarchies, custom spacing and colors |
+| Info | Local renderer identification | Upstream runtime information does not describe this app. |
+| Use case | Actors, named cases and basic associations | Per-element colors, edge IDs, styles, animation and length |
+| Agent flow | Simple steps, labels and directed connections | Specialized shapes, layout algorithms, curves, theme keys, connector metadata and animation |
+| Swimlane | Named groups and plain steps | Full lane positioning, handoff decorations and styling |
+| Event modeling | Numbered frames and entity labels | Swimlane layout and custom frame styles |
+| Venn | Two equal sets and a labeled intersection | Custom set sizes, regions, styles and more sets |
+| Cynefin | Named domains and quoted items | Domain fills, dimensions, descriptions, boundary and arrow styling, seed and typography |
+| Wardley | Anchors, component positions and dependencies | Stage widths, dual labels, label offsets, evolution and custom canvas size |
+| Railroad | Named EBNF sequences | PEG, ABNF, grouped choices, custom symbol styles and theme configuration |
 
 ## Reproducing the checks
 
@@ -162,6 +239,13 @@ with `uv run --python 3.12 --with shapely --with svg.path --with pillow python g
 The gallery writes both sizes of each sheet in `.run`. The gallery IDs above
 800 refer to generated examples in [cases.py](cases.py).
 
+The probe also accepts `--damage` followed by paths to the input files.
+Run it in the Mac queue. It alternates 150,000 random byte cuts with
+150,000 swaps and cycles through all seeds. The geometry checker measures
+the continuous shaft at each normal graph arrow against its eight-point
+head. It matches nearby stroke ends by distance. Dense bundles can hide a
+short shaft if another line ends at the same distance.
+
 The comparison uses Bun only to call installed Pele 1.8.0. The headless sheet
 builder uses resvg-py and Pillow through uv. See [results](RESULT.md).
 
@@ -185,3 +269,66 @@ The anonymous sheet command needs probe and oracle results for work, real
 and trial in the same directory. Run it with `second` for the next batch.
 The committed choices refer to the original keys. A new shuffle needs a
 new set of choices.
+
+
+## Third public trial
+
+The [trial](third.tsv) and [additional families](sample.tsv) use Mermaid
+fixtures at the revision in [sources.py](sources.py). Each row records the
+family, upstream path and digest. Prepare the offline inputs in this
+directory before running the probe. The test scripts alone use the network.
+
+```sh
+mkdir -p .run/pub
+rev=$(python3 -B -c 'import sources; print(sources.rev)')
+curl -fsSL "https://codeload.github.com/mermaid-js/mermaid/tar.gz/$rev" -o .run/m.tgz
+tar -xzf .run/m.tgz -C .run/pub --strip-components 1 --include '*.mmd'
+python3 -B public.py sample
+```
+
+The selection used files outside [sources.txt](sources.txt). It excluded
+hashes in the repository splits and whitespace-normalized duplicates in
+work, held, real, trial and round. Run the following commands inside the
+Mac queue with the release probe and earlier development results available.
+
+```sh
+py="$HOME/.local/bin/python3.12"
+.run/native .run/sample-*.mmd
+bun oracle.mjs .run/sample-*.mmd
+uv run --python "$py" judge.py sample
+uv run --python "$py" blind.py third .run/native
+bash trial.sh .run/native third
+uv run --python "$py" beauty.py third
+python3 -B words.py third sample
+```
+
+The anonymous sheets use nine development files per family. Record each
+choice and reason before opening the new key. The trial guard checks the
+local score file. Reusing the published manifests gives a replay.
+
+## Replay the 150 public fixtures offline
+
+The shared cache is `~/.t3/projects/simple-md-blood/oracle/mermaid/`.
+It contains the extracted public diagrams and `version.txt` with the
+revision and SHA-256 digests of both manifests. The [results](RESULT.md)
+give the revision and the hash of the original set. To restore the cache,
+extract only the `.mmd` files as in the third trial, replacing `.run/pub`
+with the shared folder.
+
+Run the following in the Mac queue from this directory. The probe uses
+the app's 16-point text size with fixed character widths. Use only the
+open part during development. Run the closed part after freezing the
+renderer. A repeat is a replay.
+
+```sh
+set -e
+mkdir -p .run
+../../bloodw build probe.main --release -o .run/native
+for part in open closed; do
+    python3 -B replay.py "$part"
+    .run/native .run/"$part"-*.mmd
+    bun oracle.mjs .run/"$part"-*.mmd
+done
+uv run --offline --python "$HOME/.local/bin/python3.12" --with shapely --with svg.path --with pillow python -B replay.py score open closed
+.run/native --damage .run/open-*.mmd .run/closed-*.mmd
+```

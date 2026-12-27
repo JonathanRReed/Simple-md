@@ -91,7 +91,7 @@ fn Session.journal(mut s: Session, w: Workers, now: u64) -> bool {
     let changed = false
     while w.errors.try_recv() is .Ok(msg) {
         changed = true
-        s.restarting = false
+        s.destination.acknowledge(msg is .Err(_))
         match msg {
             .Err(e) => {
                 s.log_error = .Some(e)
@@ -106,9 +106,9 @@ fn Session.journal(mut s: Session, w: Workers, now: u64) -> bool {
             }
         }
     }
-    if s.log_error is .Some(_) && !s.restarting && now >= s.retry_at {
+    if s.log_error is .Some(_) && !s.destination.pending() && now >= s.retry_at {
         match s.records.try_send(.Checkpoint { shot: s.doc.snapshot(), path: s.path.clone() }) {
-            .Ok(_) => s.restarting = true
+            .Ok(_) => s.destination.sent += 1
             .Err(back) => { reject(move back); s.retry_at = now + s.delay }
         }
         changed = true
@@ -120,7 +120,20 @@ pub fn Workers.written(w: Workers) -> u64 { w.written.load(.Acquire) }
 pub fn Workers.durable(w: Workers) -> u64 { w.durable.load(.Acquire) }
 
 /// Read the counters on the UI thread. A queued record alone has no crash guarantee.
-pub fn Session.pending(s: Session, w: Workers) -> u64 { s.rev().saturating_sub(w.written()) }
+pub fn Session.pending(s: Session, w: Workers) -> u64 {
+    if s.destination.pending() { return 1 }
+    s.rev().saturating_sub(w.written())
+}
+
+/// The pooled editor waits for a durable checkpoint at the new name, even
+/// when a move or Save As did not change the revision number.
+pub fn Session.record_path(mut s: Session) {
+    if s.log_error is .Some(_) { return }
+    match s.records.try_send(.Checkpoint { shot: s.doc.snapshot(), path: s.path.clone() }) {
+        .Ok(_) => s.destination.sent += 1
+        .Err(back) => { reject(move back); s.log_error = .Some(.Io) }
+    }
+}
 
 pub fn Workers.available(w: Workers) -> bool { w.source.load(.Acquire) == 0 }
 

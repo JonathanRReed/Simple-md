@@ -9,6 +9,7 @@
 ///   speed FILE...                     one core, all cores, first screen, size of the tree
 ///   md FILE...                        Blood's own `md` on the same files
 ///   again FILE                        parses a file 1,000 times, for a profiler
+///   shapes                            time edits in large blocks
 ///   typing FOLDER                     one typed character in every kind of block
 ///   outline FILE                      the anchors of all headings, one in a line
 ///   noise SEED COUNT                  random bytes
@@ -20,6 +21,7 @@ namespace mdbench
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, text.Refused } {
     provide { std.sys.Host } {
         let args = std.os.args()
+        if args.len() == 1 && args[0] == "shapes" { measure_shapes()?; return 0 }
         if args.len() < 2 { return 2 }
         if args[0] == "examples" { return run_examples(args[1], args[2], args.len() > 3)? }
         if args[0] == "edits" { return prove_edits(std.num.parse_u64(args[1]) ?? 0, std.num.parse_u64(args[2]) ?? 1)? }

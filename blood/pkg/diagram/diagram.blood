@@ -15,6 +15,9 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
             problem(mut d,1,"cannot separate diagram lines and labels")
         }
     }
+    if d.error.is_empty() && d.scene.fills.is_empty() && d.scene.strokes.is_empty() && d.scene.labels.is_empty() {
+        problem(mut d,1,"expected diagram content")
+    }
     d
 }
 
@@ -33,12 +36,15 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
     st.font_pt = std.num.max(11.0,st.font_pt)
     st.edge_font_pt = st.font_pt
     d.font_pt = st.font_pt
+    if st.padding==20.0 { st.padding = 14.0 }
+    if st.node_spacing==36.0 { st.node_spacing = 24.0 }
+    if st.rank_spacing==44.0 { st.rank_spacing = 36.0 }
     configure(mut st,d)
     st.limits.max_nodes = 600
     st.limits.max_edges = 1500
     let regions_chart = d.kind=="wardley-beta" || d.kind=="railroad-ebnf-beta" || d.kind=="venn-beta" || d.kind=="cynefin-beta"
     if regions_chart || d.kind=="treeView-beta" || d.kind=="ishikawa" || d.kind=="ishikawa-beta" || d.kind=="info" {
-        if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text!=d.kind {
+        if !d.items.is_empty() || !a.styles.is_empty() || (a.rows[0].text!=d.kind && a.rows[0].text!="info showInfo") {
             problem(mut d,a.header,"unsupported configuration or link")
         } else if d.kind=="wardley-beta" { wardley(mut d,a,st,m) }
         else if d.kind=="railroad-ebnf-beta" { railroad(mut d,a,st,m) }
@@ -67,13 +73,19 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
         graph_layout(move g,mut d,a,st,m,src)
         return d
     }
-    let context = d.kind=="C4Context" || d.kind=="C4Container" || d.kind=="C4Component"
+    let context = d.kind=="C4Context" || d.kind=="C4Container" || d.kind=="C4Component" || d.kind=="C4Deployment" || d.kind=="C4Dynamic"
     if context || d.kind=="requirementDiagram" || d.kind=="architecture-beta" {
-        if !d.items.is_empty() || !a.styles.is_empty() {
-            problem(mut d,a.header,"unsupported diagram configuration or link")
-            return d
+        for item in d.items {
+            if item.role=="link" { problem(mut d,item.at.line,"links are not supported here") }
         }
+        if !a.styles.is_empty() { problem(mut d,a.styles[0].at.line,"unexpected line style") }
+        if d.line>0 { return d }
         let g = if context { c4(mut d,mut a) } else if d.kind=="architecture-beta" { architecture(mut d,mut a) } else { requirements(mut d,mut a) }
+        if g.title is .None {
+            for item in d.items {
+                if item.role=="config" && item.text.starts_with("title:") { g.title = .Some(unquote(after(item.text,":"))) }
+            }
+        }
         if d.line==0 { graph_layout(move g,mut d,a,st,m,src) }
         return d
     }
@@ -94,7 +106,7 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
         return d
     }
     if d.kind=="treemap-beta" || d.kind=="radar-beta" {
-        if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text!=d.kind {
+        if !d.items.is_empty() || !a.styles.is_empty() || (a.rows[0].text!=d.kind && a.rows[0].text!="treemap") {
             problem(mut d,a.header,"unsupported chart configuration or link")
         } else if d.kind=="treemap-beta" { treemap(mut d,a,st,m) }
         else { radar(mut d,a,st,m) }
@@ -149,10 +161,10 @@ fn ink(fg: color.Rgba, bg: color.Rgba) -> color.Rgba {
     let f = luminance(opaque)+0.05
     let b = luminance(bg)+0.05
     if f>=4.5*b || b>=4.5*f { return opaque }
-    if b>0.229 { color.from_rgba_u32(0x000000ff) } else { color.from_rgba_u32(0xffffffff) }
+    if b>=0.225 { color.from_rgba_u32(0x000000ff) } else { color.from_rgba_u32(0xffffffff) }
 }
 
-fn annotate(mut d: Drawing,a: Source,st: mermaid.Style,src: str) {
+fn annotate(mut d: Drawing,a: Source,st: mermaid.Style,src: str,graph: Graph) {
     let s = std.mem.replace(mut d.scene, mermaid.Scene {})
     for n in s.nodes {
         d.items.push(Item { at:location(a,n.key),role:"node",id:n.key.clone(),text:std.text.join(n.lines,"\n") })
@@ -163,27 +175,48 @@ fn annotate(mut d: Drawing,a: Source,st: mermaid.Style,src: str) {
         d.items.push(Item { at:edge_at(a,e.id.index()),role:"edge",id:move from,target:move to,text:std.text.join(e.label_lines,"\n") })
     }
     let base = s.subgraphs.len()
-    links(mut s,a)
+    let linked: Set<str> = Set.new()
+    for item in d.items {
+        if item.role!="link" { continue }
+        let rest = after(item.text," ")
+        let target = after(rest," ")
+        if target.starts_with("\"") || target.starts_with("href \"") {
+            let _ = linked.insert(unquote(part(rest)))
+        }
+    }
 
     for l in mut s.labels {
         let g = l.group.to_u64()
         let at = a.rows[0].at
         let bg = st.surface
+        let explicit: Option<color.Rgba> = .None
         if l.x+l.w>s.width { s.width = l.x+l.w+st.padding }
         if l.y+l.h>s.height { s.height = l.y+l.h+st.padding }
         if l.group==std.u32.MAX {
             l.group = std.u32.MAX
         } else if l.is_edge_label && g>=base+s.nodes.len() { let i = g-base-s.nodes.len()
+            if graph.edge_ink.lookup(i) is .Some(style) { explicit = style.text_color }
             at = if i<a.edge_labels.len() { a.edge_labels[i] } else { edge_at(a,i) } }
         else if g>=base && g<base+s.nodes.len() && s.kind!=mermaid.DiagramKind.Sequence {
             let node = s.nodes[g-base]
             at = a.node_labels.get(node.key) ?? location(a,node.key)
             if a.members.len()>0 { at = a.members.get("${node.key}\n${l.text}") ?? at }
             bg = node.style.fill ?? st.node_fill
+            explicit = node.style.text_color
+            if graph.bold.contains(node.key) { l.font.weight = 700 }
+            // Link affordance only. No URL or callback reaches the painter.
+            if linked.contains(node.key) {
+                l.color = if luminance(bg)<0.25 { color.from_rgba_u32(0x9ad1ffff) } else { color.from_rgba_u32(0x0758adff) }
+                l.font.weight = 600
+                let y = l.y+l.h-1.0
+                s.strokes.push(mermaid.Stroke { kind:.Line,p0:mermaid.Pt.new(l.x,y),p1:mermaid.Pt.new(l.x+l.w,y),color:ink(l.color,bg),width:1.0,layer:3 })
+            }
         }
         if g<base { at = location(a,s.subgraphs[g].key)
-            bg = st.cluster_fill }
+            bg = graph.groups[g].style.fill ?? st.cluster_fill
+            explicit = graph.groups[g].style.text_color }
         if s.kind!=mermaid.DiagramKind.Pie || !l.text.ends_with("%") { l.color = ink(l.color,bg) }
+        if explicit is .Some(c) && c!=bg { l.color = c }
         if !l.text.is_empty() && (src[at.start..at.end].contains("**${l.text}**") || src[at.start..at.end].contains("<strong>${l.text}</strong>")) { l.font.weight = 700 }
         if !l.text.is_empty() && src[at.start..at.end].contains("\"*${l.text}*") && l.font.weight!=700 { l.font.italic = true }
         d.labels.push(at)

@@ -1,0 +1,178 @@
+namespace page
+
+/// Only accept a single scalar. In particular a quote at either end of
+/// an expression does not make a concatenation a string literal.
+priv fn scalar(s: str,front: bool) -> str {
+    if s=="" || s.len()>1024 { return "" }
+    let d=std.bytes.of_str(s)
+    if d[0]==34 || d[0]==39 {
+        if d.len()<2 || d[d.len()-1]!=d[0] { return "" }
+        for b in d[1..d.len()-1] { if b==d[0] || b==92 { return "" } }
+        return s[1..s.len()-1].clone()
+    }
+    if front {
+        if s.contains("#") || s.contains(": ") || s.starts_with("[") || s.starts_with("{") || s.starts_with("|") || s.starts_with(">") || s.starts_with("&") || s.starts_with("*") || s.starts_with("!") { return "" }
+        return s.clone()
+    }
+    let dot=false
+    for i in 0..d.len() {
+        if i==0 && d[i]=='-' && d.len()>1 { continue }
+        if d[i]=='.' && !dot && i>0 && i+1<d.len() && d[i-1]!='-' { dot=true; continue }
+        if d[i]<'0' || d[i]>'9' { return "" }
+    }
+    s.clone()
+}
+
+priv fn binding(mut c: Components,line: str,front: bool) {
+    let d=std.bytes.of_str(line)
+    let end=std.bytes.find_byte(d,0,d.len(),if front { 58u8 } else { 61u8 })
+    if end==0 || end>=d.len() || end>128 { return }
+    let key=line[0..end].trim()
+    for b in std.bytes.of_str(key) {
+        if b!='_' && (b<'A' || b>'Z') && (b<'a' || b>'z') && (b<'0' || b>'9') { return }
+    }
+    let value=line[end+1..line.len()].trim()
+    if !front && value.ends_with(";") { value=value[0..value.len()-1].trim() }
+    let raw=scalar(value,front)
+    if key=="" || raw=="" { return }
+    if front { c.values.insert("frontmatter.$key",raw.clone()) }
+    c.values.insert(key.clone(),move raw)
+}
+
+fn Components.constants(mut c: Components,tree: markdown.Tree,source: [u8],ranges: Vec<markdown.MdxRange>) {
+    if source.starts_with("---") {
+        tree.tokens(0,std.num.min(65536u64,source.len())) { t =>
+            if t.kind!=markdown.FRONT_END || t.from>65536 { return }
+            for line in std.text.from_utf8_lossy(source[0..t.from]).lines() {
+                if !line.starts_with(" ") { binding(mut c,line,true) }
+            }
+        }
+    }
+    for r in ranges {
+        if r.kind!="esm" || r.end-r.start>65536 { continue }
+        for line in std.text.from_utf8_lossy(source[r.start..r.end]).lines() {
+            if line.starts_with("import ") { local_import(mut c,line) }
+            if line.starts_with("export const ") { binding(mut c,line[13..line.len()],false) }
+        }
+    }
+}
+
+/// Constrain even the names passed to the host. The host also checks every
+/// directory and the final file through descriptors rooted at the document.
+priv fn local_import(mut c: Components,line: str) {
+    let i=std.bytes.find(std.bytes.of_str(line),7,line.len()," from ")
+    if i<=7 || i+6>=line.len() { return }
+    let name=line[7..i].trim()
+    if name=="" || name.contains(" ") || name.contains("{") { return }
+    let tail=line[i+6..line.len()].trim()
+    if tail.ends_with(";") { tail=tail[0..tail.len()-1].trim() }
+    let path=scalar(tail,false)
+    if !path.starts_with("./") || path.contains(":") || path.contains("%") || path.contains("?") || path.contains("#") || path.contains("/.") || path.contains("//") { return }
+    let file=path[2..path.len()]
+    let ext=file.lower()
+    if ext.ends_with(".mdx") || ext.ends_with(".md") {
+        c.files.insert(name.clone(),file.clone())
+    } else if ext.ends_with(".png") || ext.ends_with(".jpg") || ext.ends_with(".jpeg") || ext.ends_with(".gif") || ext.ends_with(".webp") {
+        c.pictures.insert(name.clone(),file.clone())
+    }
+}
+
+pub struct Include { pub at: u64, pub file: str, pub preview: Option<Shown> = .None }
+
+/// Imported text is a projection. No imported byte becomes a document offset.
+pub fn Facts.includes(f: Facts) -> Vec<Include> { f.components.includes.clone() }
+
+pub fn Facts.fill(mut f: Facts,items: Vec<Include>) {
+    for item in items {
+        if f.components.by_start.get_view(item.at) is .Some(i) && f.components.includes[i].file==item.file {
+            f.components.includes[i].preview=item.preview.clone()
+        }
+    }
+}
+
+pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,file: str) -> Shown {
+    read.facts.components.expand=true
+    let rules=code.rules()
+    let colors=code.light()
+    let out=Shown.new()
+    out.add("From $file",0,0,Look { to:0,bits:CAPTION | MUTED })
+    out.pieces.push(Piece { part:.Text,from:0,to:out.here() })
+    let folder=file.len()
+    while folder>0 && file.byte(folder-1)!=47 { folder-=1 }
+    let prefix=file[0..folder]
+    for i in 0..read.index.count {
+        let f=read.index.at(i)
+        let end=f.from+f.entry.len
+        if end>tree.len || f.entry.kind==START || f.entry.kind.to_u32()==markdown.FRONT { continue }
+        if read.facts.components.hidden_by(f.from,[]) is .Some(_) { continue }
+        let raw: [u8]=now.bytes(f.from,end)
+        if tree.options.mdx && (raw.starts_with("import ") || raw.starts_with("export ")) {
+            let esm=false
+            tree.tokens(f.from,end) { t => if t.kind==markdown.MDX_ESM && t.from==f.from { esm=true } }
+            if esm { continue }
+        }
+        let kind=f.entry.kind.to_u32()
+        let leaf=markdown.Token { kind,value:0,from:f.from,to:end }
+        for node in tree.open_at(f.from+1) { if node.kind==kind { leaf=node } }
+        let s=read_block(tree,now,read.facts,leaf,f.from,end,true,rules,colors)
+        if s.pieces.is_empty() { continue }
+        // No commands, note destinations or fold offsets in a foreign document.
+        for piece in mut s.pieces {
+            piece.imported=true
+            if piece.part is .Summary { .. } || piece.part is .Diagram { .. } { piece.part=.Text }
+        }
+        for link in mut s.links {
+            link.note=0
+            if !link.url.starts_with("https://") && !link.url.starts_with("http://") { link.url="" }
+        }
+        for item in mut s.items {
+            if item.thing is .Picture { address,alt,width,height,part,.. } {
+                let path=if address.starts_with("/") || address.contains(":") || address.contains("..") || address.contains("%") { "" } else { "$prefix$address" }
+                item.thing=.Picture { address:path,night:"",alt:alt.clone(),width,height,part }
+            }
+        }
+        s.tags.clear()
+        s.details.clear()
+        out.append_leaf(move s,0,0,0,0,"")
+        if out.here()>131072 || out.pieces.len()>2048 { return Shown.new() }
+    }
+    out.map.clear()
+    out
+}
+
+fn included(facts: Facts,at: u64) -> Option<Shown> {
+    let i=facts.components.by_start.get_view(at) ?? { return .None }
+    if facts.components.includes[i].preview is .None { return .None }
+    let frame=facts.components.frames[facts.components.last_start(at)-1]
+    let out=facts.components.includes[i].preview.clone() ?? { return .None }
+    out.map.push(Stretch { at:0,from:at,len:(frame.after-at).to_u32(),same:false })
+    .Some(move out)
+}
+
+/// Site generators put the filename in a fence's info string.
+fn fence_filename(info: str) -> str {
+    let d=std.bytes.of_str(info)
+    let i: u64=0
+    while i<d.len() && d[i]>32 { i+=1 }
+    while i<d.len() {
+        while i<d.len() && d[i]<=32 { i+=1 }
+        if i>=d.len() { break }
+        if d[i..d.len()].starts_with("title=") { i+=6 }
+        else if d[i..d.len()].starts_with("file=") { i+=5 }
+        else if d[i]!='[' {
+            while i<d.len() && d[i]>32 { i+=1 }
+            continue
+        }
+        if i>=d.len() { return "" }
+        let b=d[i]
+        if b=='[' || b==34 || b==39 {
+            let end=std.bytes.find_byte(d,i+1,d.len(),if b=='[' { 93u8 } else { b })
+            if end==d.len() { return "" }
+            return std.text.from_utf8_lossy(d[i+1..end])
+        }
+        let a=i
+        while i<d.len() && d[i]>32 { i+=1 }
+        if b!='{' { return std.text.from_utf8_lossy(d[a..i]) }
+    }
+    ""
+}

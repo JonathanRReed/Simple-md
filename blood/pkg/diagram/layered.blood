@@ -4,6 +4,7 @@ namespace diagram
 // of travel. Real vertices occupy even ranks. Odd ranks reserve edge text.
 struct Vertex {
     across: f32
+    returning: bool = false
     apron: f32 = 0.0
     along: f32
     rank: u64 = 0
@@ -41,6 +42,7 @@ struct Plane {
     horizontal: bool
     flipped: bool
     compound: bool = false
+    entry: Option<u64> = .None
 }
 
 // Iterative DFS removes only edges to ancestors. Reverse postorder is a
@@ -56,6 +58,7 @@ fn ranks(mut p: Plane) -> u64 {
     // Root children list individual nodes before groups. In a cycle, start
     // with the first connection in source order so the closing edge returns.
     let roots: Vec<u64> = []
+    if p.entry is .Some(id) { roots.push(id) }
     if p.compound { for e in p.edges { roots.push(e.from) } }
     for i in 0..n { roots.push(i) }
     for root in roots {
@@ -94,8 +97,15 @@ fn ranks(mut p: Plane) -> u64 {
             last = std.num.max(last,next)
         }
     }
-    // Move a source toward its earliest successor when this shortens its
-    // outgoing edges without lengthening more incoming edges.
+    // A return edge also costs one slot per crossed rank. Count it in
+    // layout order. Its forward path already enforces the minimum span.
+    let returns = Vec.filled(n,0u64)
+    for e in p.edges {
+        if e.reverse && e.from!=e.to {
+            returns[e.to]+=1
+            incoming[e.from]+=1
+        }
+    }
     for u in order {
         let hi = last
         let count: u64 = 0
@@ -105,7 +115,7 @@ fn ranks(mut p: Plane) -> u64 {
             hi = std.num.min(hi,p.nodes[e.to].rank-2*e.length)
             count+=1
         }
-        if count>incoming[u] { p.nodes[u].rank = hi }
+        if count>0 && count+returns[u]>incoming[u] { p.nodes[u].rank = hi }
     }
     last
 }
@@ -136,6 +146,7 @@ fn split_edges(mut p: Plane,tracks: Vec<Track>,mut budget: u64) -> bool {
             let r = if j==middle { tracks[p.edges[k].id].label } else { mermaid.Rect {} }
             let dummy = vertex_size(r,p.horizontal)
             dummy.rank = j
+            dummy.returning = back
             dummy.up.push(prior)
             let id = p.nodes.len()
             p.nodes[prior].down.push(id)
@@ -158,10 +169,17 @@ fn median(mut values: Vec<f32>) -> f32 {
     (values[(n-1)/2]+values[n/2])/2.0
 }
 
-fn target(nodes: Vec<Vertex>,id: u64,down: bool) -> f32 {
+priv fn target(nodes: Vec<Vertex>,id: u64,down: bool,align: bool) -> f32 {
     let points: Vec<f32> = []
-    if down { for n in nodes[id].up { points.push(nodes[n].x) } }
-    else { for n in nodes[id].down { points.push(nodes[n].x) } }
+    let neighbors: view Vec<u64> = if down { nodes[id].up } else { nodes[id].down }
+    if neighbors.len()==1 { return nodes[neighbors[0]].x }
+    // Return slots participate in ordering, but should not pull a chain
+    // away from its forward path when we choose actual coordinates.
+    for i in 0..neighbors.len() {
+        let n = neighbors[i]
+        if !align || !nodes[n].returning { points.push(nodes[n].x) }
+    }
+    if points.is_empty() && align { for i in 0..neighbors.len() { points.push(nodes[neighbors[i]].x) } }
     if points.is_empty() { return nodes[id].x }
     median(mut points)
 }
@@ -183,16 +201,21 @@ fn reorder(nodes: Vec<Vertex>,mut layer: Vec<u64>,down: bool) {
     let keys: Vec<(u64,u64,u64)> = []
     for i in 0..layer.len() {
         let id = layer[i]
-        keys.push(((target(nodes,id,down)*2.0).to_u64(),i,id))
+        keys.push(((target(nodes,id,down,false)*2.0).to_u64(),i,id))
     }
     keys.sort()
     for i in 0..keys.len() {
         let (_,_,id) = keys[i]
         layer[i] = id
     }
+    transpose(nodes,mut layer)
+}
+
+priv fn transpose(nodes: Vec<Vertex>,mut layer: Vec<u64>) {
     for i in 1..layer.len() {
         let a = layer[i-1]
         let b = layer[i]
+        if nodes[a].up.len()*nodes[b].up.len()>256 || nodes[a].down.len()*nodes[b].down.len()>256 { continue }
         let delta = inversions(nodes,nodes[a].up,nodes[b].up)+inversions(nodes,nodes[a].down,nodes[b].down)
         if delta>0 { layer[i-1] = b
             layer[i] = a }
@@ -221,7 +244,7 @@ fn compact(mut nodes: Vec<Vertex>,layer: Vec<u64>,down: bool,gap: f32) {
         }
         offsets.push(x)
         let weight: f32 = if nodes[id].up.len()==1 && nodes[id].down.len()==1 { 4.0 } else { 1.0 }
-        let b = Block { start:i,weight,sum:weight*(target(nodes,id,down)-x) }
+        let b = Block { start:i,weight,sum:weight*(target(nodes,id,down,true)-x) }
         while !blocks.is_empty() {
             let prior = blocks[blocks.len()-1]
             if prior.sum*b.weight<=b.sum*prior.weight { break }
@@ -247,12 +270,22 @@ fn arrange(mut p: Plane,gap: f32,rank_gap: f32) -> mermaid.Pt {
     for layer in p.layers {
         for j in 0..layer.len() { p.nodes[layer[j]].x = j.to_f32() }
     }
-    for pass in 0u64..4 {
+    let wide = for layer in p.layers { if layer.len()!=1 { break true } } else { false }
+    for pass in 0u64..(if wide { 4 } else { 0 }) {
         let down = pass%2==0
         for j in 0..height {
             let r = if down { j } else { height-1-j }
             reorder(p.nodes,mut p.layers[r],down)
             let layer = p.layers[r]
+            for i in 0..layer.len() { p.nodes[layer[i]].x = i.to_f32() }
+        }
+    }
+    // The final median sweep can undo an improvement on the opposite
+    // face. Accept only swaps that lower the two-sided crossing count.
+    if wide {
+        for layer in mut p.layers {
+            if layer.len()<2 { continue }
+            transpose(p.nodes,mut layer)
             for i in 0..layer.len() { p.nodes[layer[i]].x = i.to_f32() }
         }
     }
@@ -263,7 +296,7 @@ fn arrange(mut p: Plane,gap: f32,rank_gap: f32) -> mermaid.Pt {
             width+=p.nodes[i].across+p.nodes[i].apron+gap
             size = std.num.max(size,p.nodes[i].along)
         }
-        let cursor = (gap-width)/2.0
+        let cursor = if wide { (gap-width)/2.0 } else { -p.nodes[layer[0]].across/2.0 }
         for i in layer {
             let w = p.nodes[i].across
             p.nodes[i].x = cursor+w/2.0
@@ -273,7 +306,7 @@ fn arrange(mut p: Plane,gap: f32,rank_gap: f32) -> mermaid.Pt {
         along_size+=size+rank_gap
     }
     along_size-=rank_gap
-    for pass in 0u64..6 {
+    for pass in 0u64..(if wide { 6 } else { 0 }) {
         let down = pass%2==0
         for i in 0..height { compact(mut p.nodes,p.layers[if down { i } else { height-1-i }],down,gap) }
     }
@@ -282,12 +315,17 @@ fn arrange(mut p: Plane,gap: f32,rank_gap: f32) -> mermaid.Pt {
     let shift: f32 = 0.0
     for layer in p.layers {
         let run: f32 = 0.0
+        let turn: f32 = 0.0
         for i in layer {
             for j in p.nodes[i].up {
-                run = std.num.max(run,std.f32.abs(p.nodes[i].x-p.nodes[j].x))
+                let dx = std.f32.abs(p.nodes[i].x-p.nodes[j].x)
+                run = std.num.max(run,dx)
+                if p.nodes[i].returning && !p.nodes[j].returning { turn = std.num.max(turn,dx) }
             }
         }
-        if layer.len()>4 { shift+=std.num.max(0.0,run/6.0-rank_gap) }
+        let room = std.num.min(46.0,turn*0.5)
+        if layer.len()>4 { room = std.num.max(room,run/6.0) }
+        shift+=std.num.max(0.0,room-rank_gap)
         for i in layer { p.nodes[i].y+=shift }
     }
     along_size+=shift

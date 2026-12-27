@@ -1,0 +1,53 @@
+namespace markdown
+
+/// Each line has just one text token. Reject indentation, trailing
+/// spaces before a break, and periods that could be part of a URL.
+/// Check adjacent bytes in parallel, as in the inline scanner.
+@overflow(wrap)
+priv fn plain_lines(d: [u8]) -> bool {
+    if !is_alpha(d[0]) { return false }
+    let i: u64 = 0
+    while i+16 < d.len() {
+        let v = std.simd.u8x16.load(d,i)
+        let next = std.simd.u8x16.load(d,i+1)
+        let letters = ((v | std.simd.u8x16.splat(32)) - std.simd.u8x16.splat('a')) < std.simd.u8x16.splat(26)
+        let space = std.simd.u8x16.splat(' ')
+        let lf = std.simd.u8x16.splat(10)
+        let dot = std.simd.u8x16.splat('.')
+        let allowed = letters | (v == space) | (v == lf) | ((v == dot) & (next == lf))
+        let bad = ((v == space) & (next == lf)) | ((v == lf) & (next == space)) | ((v == std.simd.u8x16.splat('w')) & (next == dot))
+        if allowed.bitmask() != 65535 || bad.bitmask() != 0 { return false }
+        i += 16
+    }
+    while i < d.len() {
+        let b = d[i]
+        if b == '.' {
+            if d[i-1] == 'w' || (i+1 < d.len() && d[i+1] != 10) { return false }
+        } else if b == ' ' {
+            if d[i-1] == 10 || (i+1 < d.len() && d[i+1] == 10) { return false }
+        } else if b != 10 && !is_alpha(b) { return false }
+        i += 1
+    }
+    true
+}
+
+priv fn grow_word(page: Page, now: text.Content, edit: text.Splice) -> Option<Segment> {
+    let list: [Shared<Segment>] = page.list.view_linear()
+    if list.len() != 1 || edit.gone + edit.added != 1 || now.len() > 0xFF_FFFF { return .None }
+    Shared.with(list[0]) { s =>
+        if !s.plain || s.len > 0xFF_FFFF { return .None }
+        let point = now.point_at(edit.at)
+        let i = 1 + point.line * 2
+        if i >= s.tape.len() || kind_of(s.tape[i]) != TEXT { return .None }
+        let length = bytes_of(s.tape[i])
+        if point.column + edit.gone > length || length <= edit.gone { return .None }
+        let d = now.bytes(edit.at.saturating_sub(1), edit.at + edit.added + 1)
+        let at: u64 = if edit.at == 0 { 0 } else { 1 }
+        if edit.added > 0 && !is_alpha(d[at]) { return .None }
+        if point.column > 0 && !is_alpha(d[0]) { return .None }
+        if point.column + edit.gone < length && !is_alpha(d[at + edit.added]) { return .None }
+        let tape = s.tape.clone()
+        tape[i] = token_of(TEXT, (length + edit.added - edit.gone).to_u32())
+        .Some(Segment { len: now.len(), tape, start: new_state(), kept: 0, loose: [], wanted: [], defs: [], heads: [], leaves: 1, plain: true })
+    }
+}

@@ -18,9 +18,13 @@ pub struct Office {
     /// The last thing that was copied or opened outside, for tests.
     pub copied: str
     pub quitting: bool
+    other_files: Vec<str> = []
     closed: Vec<str> = []
     guard: str = ""
     logs: str = ""
+    tab_file: str = ""
+    recorded: bool = false
+    switches: u64 = 0
 }
 
 priv const IDLE: u64 = 86_400_000
@@ -33,7 +37,7 @@ pub fn live(host: u64, ev: ui.engine.HostEvent, box_id: u64) -> u64 needs { ui.W
     let done: u64 = 0
     provide { mactext.CoreText } {
         for p in mut d.panes {
-            if p.host != host || p.suspended { continue }
+            if !p.selected || p.host != host || p.suspended { continue }
             p.w = ev.a.to_f32() / 16.0
             p.h = ev.b.to_f32() / 16.0
             let room = p.room()
@@ -54,7 +58,11 @@ pub fn new_desk(settings: Settings, headless: bool) -> Desk needs { Mac } {
     Desk { panes: [], office: Office { settings: settings.clone(), dark, next: 1, menu: MenuState {}, asked: (0, "", "", 0.0, 0.0), headless, copied: "", quitting: false } }
 }
 
-fn Desk.theme(d: Desk) -> page.Theme needs { page.Shaper } { page.Theme.styled(d.office.dark, d.office.settings.zoom, page.Appearance { family: d.office.settings.prefs.family(d.office.dark), github: d.office.settings.prefs.github, reading_size: d.office.settings.prefs.reading_size }) }
+fn Desk.theme(d: Desk) -> page.Theme needs { page.Shaper } {
+    let p = d.office.settings.prefs
+    p.reading(page.Theme.styled(d.office.dark,d.office.settings.zoom,page.Appearance {
+        family: p.family(d.office.dark), github: p.github, reading_size: p.reading_size }))
+}
 
 /// Opens a window, beside the tabs of another one if `beside` isn't 0. It gives its number.
 pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, Mac, page.Shaper } {
@@ -65,10 +73,18 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
     let id = d.office.next
     d.office.next += 1
     let theme = d.theme()
+    if d.pane_of(0,beside) is .Some(i) {
+        let p = new_pane(id,d.panes[i].sh,d.panes[i].w,d.panes[i].h,move theme)
+        p.selected = false
+        p.words = ("Read something", "Open a Markdown file or drop one here.")
+        d.panes.push(p)
+        d.select_tab(d.panes.len()-1)
+        return id
+    }
     let sh = ui.Window.open(w, h, "SimpleMD Blood", if d.office.dark { .Dark } else { .Light }, mode)
     let p = new_pane(id, sh, w, h, move theme)
     if !p.sh.is_open() { return 0 }
-    Mac.attach(p.host, beside)
+    Mac.attach(p.host)
     if known && beside == 0 && !d.office.headless {
         // The next window doesn't hide the one before.
         let step = d.panes.len().to_f32() * 24.0
@@ -89,14 +105,18 @@ fn Desk.list_recent(d: Desk) needs { Mac } {
 
 /// Which window has a number or a host.
 pub fn Desk.pane_of(d: Desk, id: u64, host: u64) -> Option<u64> {
-    for i in 0..d.panes.len() { if (id != 0 && d.panes[i].id == id) || (host != 0 && d.panes[i].host == host) { return .Some(i) } }
+    for i in 0..d.panes.len() { if (id != 0 && d.panes[i].id == id) || (host != 0 && d.panes[i].host == host && d.panes[i].selected) { return .Some(i) } }
     .None
 }
 
 /// Opens a file: in the window that asked if it is empty, else as a tab beside it.
 pub fn Desk.open_file(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    d.open_in(path,host,jobs,d.office.settings.prefs.window)
+}
+
+fn Desk.open_in(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>, window: bool) needs { ui.WindowHost, Mac, page.Shaper } {
     for i in 0..d.panes.len() {
-        if d.panes[i].path == path && d.panes[i].ready {
+        if d.panes[i].path == path && (d.panes[i].ready || d.panes[i].checking) {
             if !d.panes[i].editor.authorized {
                 d.panes[i].editor.authorized = true
                 d.panes[i].toast = ""
@@ -105,7 +125,7 @@ pub fn Desk.open_file(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<
                 if d.panes[i].editor.status == "Read only. Use Open to edit this file." { d.panes[i].editor.status = "" }
                 d.panes[i].dirty = true
             }
-            Mac.front(d.panes[i].host)
+            d.select_tab(i)
             return
         }
     }
@@ -129,7 +149,8 @@ pub fn Desk.open_file(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<
         return
     }
     if d.panes[k].path != "" || d.panes[k].editor.active {
-        let beside = d.panes[k].host
+        let apart = window || (host == 0 && !d.office.headless && Mac.prefer(d.panes[k].host) == 0)
+        let beside = if apart { 0u64 } else { d.panes[k].host }
         let id = d.open_window(beside)
         k = d.pane_of(id, 0) ?? { return }
     }
@@ -140,18 +161,21 @@ pub fn Desk.open_file(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<
 /// Sends a worker for a file and shows it in window `k` when it comes.
 pub fn Pane.read(mut p: Pane, settings: Settings, path: str, jobs: std.sync.Channel<Job>) needs { Mac } {
     p.begin_read(settings, path)
-    ask(p, jobs)
     Mac.watch(p.id.to_i32(), path)
+    ask(p, jobs)
 }
 
 fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) {
     let goal = settings.place_in(path)
     p.changes = page.ChangesOnDisk {}
+    p.missing = false
     p.locked = false
+    p.paused_tail = false
     p.following = false
     p.checking = true
     p.turn += 1
     p.pinned = settings.pins.contains(path)
+    p.tab_changed = true
     p.path = path.clone()
     p.identity = .None
     p.part = false
@@ -161,14 +185,32 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) {
 
 priv fn ask(p: Pane, jobs: std.sync.Channel<Job>) {
     let m = p.theme.measures(std.num.max(p.w - p.theme.side * 2.0, 80.0))
-    let _ = jobs.send(.Read { pane: p.id, turn: p.turn, path: p.path.clone(), measures: m, know: p.identity.clone() })
+    let _ = jobs.send(.Read { pane: p.id, turn: p.turn, path: p.path.clone(), measures: m, know: if p.missing || p.reread { .None } else { p.identity.clone() } })
 }
 
 /// Takes what a worker brings. True when there is a new document.
 pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: News) -> bool needs { ui.WindowHost, Mac, page.Shaper } {
+    if n.copied {
+        p.copying = false
+        if n.error is .Some(e) { p.tell(session.reason(e)) }
+        else if n.turn == p.turn && n.path == p.path { p.check_at = 1 }
+        else { p.tell("Saved ${name_of(n.path)}.") }
+        n.close()
+        return false
+    }
     if n.report is .Some(report) {
-        if o.headless || Mac.key() == p.host { p.link_results(papers,n.turn,report) }
+        if p.selected && (o.headless || Mac.key() == p.host) { p.link_results(papers,n.turn,report) }
         else if p.picker.kind == CHECK_LINKS { p.dismiss_picker() }
+        n.close()
+        return false
+    }
+    if n.imports is .Some(items) {
+        if n.turn==p.turn && n.path==p.path && p.ready && !p.part {
+            p.page.facts.fill(items)
+            p.page.forget_all()
+            p.revision+=1
+            p.dirty=true
+        }
         n.close()
         return false
     }
@@ -188,7 +230,17 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 p.part = false
                 p.dirty = true
             }
-            if why == .Same {} else if why == .Busy { p.check_at = ui.WindowHost.now_ns() + 150_000_000 } else if p.ready { p.tell(words_for(why, p.path).0) } else {
+            if p.ready && why == .Missing {
+                p.missing = true
+                p.editor.status = "File missing. Choose Recreate Missing File or Save As in File."
+                p.dirty = true
+            }
+            if why == .Same {
+                if paper_of(papers, p.id) is .Some(i) && !same_file(papers[i].doc.text(), n.compared) {
+                    p.reread = true
+                    p.check_at = 1
+                }
+            } else if why == .Busy { p.check_at = ui.WindowHost.now_ns() + 150_000_000 } else if p.ready { p.tell(words_for(why, p.path).0) } else {
                 p.words = words_for(why, p.path)
                 p.identity = .None
                 p.dirty = true
@@ -229,13 +281,14 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                             else if !p.editor.authorized { "Read only. Use Open to edit this file." }
                             else { "" }
                     }
+                    p.missing = false
                     p.identity = .Some(id)
                     if !part { p.goal = .None }
                     recent = !part
                 }
             }
             if recent {
-                Mac.title(p.host, p.summary.title_of(name_of(p.path)), p.path)
+                if p.selected { Mac.title(p.host, p.summary.title_of(name_of(p.path)), p.path) }
                 o.settings.seen(p.path, .None)
             }
             return recent
@@ -259,7 +312,7 @@ pub fn Paper.close(move p: Paper) needs { store.Disk } fails { store.Problem } {
 }
 
 /// Where a place of the old text is in the new one, by what both start and end with.
-priv fn moved_place(old: text.Content, new: text.Content, at: u64) -> u64 {
+fn moved_place(old: text.Content, new: text.Content, at: u64) -> u64 {
     let least = std.num.min(old.len(), new.len())
     let head: u64 = 0
     while head < least {
@@ -288,7 +341,8 @@ pub fn Desk.restyle(mut d: Desk, papers: Vec<Paper>) needs { ui.WindowHost, Mac,
     d.office.dark = if d.office.settings.prefs.theme == 0 { Mac.dark() != 0 } else { d.office.settings.prefs.theme == 2 }
     let theme = d.theme()
     for p in mut d.panes {
-        let _ = ui.WindowHost.set_theme(p.host, if d.office.dark { 0 } else { 1 })
+        p.tab_changed = true
+        if p.selected { let _ = ui.WindowHost.set_theme(p.host, if d.office.dark { 0 } else { 1 }) }
         p.theme = theme.clone()
         p.fit(papers)
     }
@@ -299,9 +353,22 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
     let any = false
     for p in d.panes { if p.closing { any = true } }
     if !any { return }
+    for i in 0..d.panes.len() {
+        if !d.panes[i].closing || !d.panes[i].selected { continue }
+        let target: Option<u64> = .None
+        for j in 0..d.panes.len() {
+            if d.panes[j].host == d.panes[i].host && !d.panes[j].closing {
+                target = .Some(j)
+                if j > i { break }
+            }
+        }
+        if target is .Some(k) { d.select_tab(k) }
+    }
+    let windows: Vec<ui.Window> = []
     let old = std.mem.take(mut d.panes)
     for p in move old {
         if !p.closing {
+            p.tab_changed = true
             d.panes.push(p)
             continue
         }
@@ -313,8 +380,16 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
         }
         p.editor.source.clear()
         p.editor.preview.close()
-        if p.editor.client != 0 { ui.MacClient.close(p.host, p.editor.client) }
-        if p.editor.paused != 0 { ui.MacClient.close(p.host, p.editor.paused) }
+        let box = p.editor.client | p.editor.paused
+        if box != 0 {
+            if p.selected { ui.MacClient.close(p.host, box) }
+            else {
+                let c = ui.MacClient.take(box)
+                Mac.resume(0,c.host,0)
+                ui.MacClient.put(box,move c)
+                std.hot.box_drop<ui.MacClient>(box)
+            }
+        }
         p.page.forget_all()
         let f: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
         Mac.frame(p.host, mut f)
@@ -324,12 +399,14 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
         p.stage.tidy()
         p.split.clear()
         p.photos.close(p.host)
-        p.sh.close()
+        if p.selected { windows.push(p.sh) }
         if paper_of(papers, p.id) is .Some(i) {
             papers.swap(i, papers.len() - 1)
             if move (try papers.pop_linear()) is .Ok(o) { if (try o.close()) is .Err(_) { d.office.quitting = false } }
         }
     }
+    for sh in mut windows { sh.close() }
+    if d.office.testing && !d.panes.is_empty() && d.pane_of(0,Mac.key()) is .None { Mac.front(d.panes[d.panes.len()-1].host) }
     d.office.settings.save()
 }
 
@@ -338,7 +415,7 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
     let evs: [ui.engine.HostEvent; 64] = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 64]
     let hosts: Vec<u64> = []
     let peek = std.hot.box_take<Desk>(box_id)
-    for p in peek.panes { hosts.push(p.host) }
+    for p in peek.panes { if p.selected { hosts.push(p.host) } }
     std.hot.box_put<Desk>(box_id, move peek)
     if hosts.is_empty() { Mac.pump(wait.to_f64() / 1000.0) }
     for i in 0..hosts.len() {
@@ -349,8 +426,10 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
     }
     let d = std.hot.box_take<Desk>(box_id)
     d.take_orders(mut papers, jobs)
+    d.remember_tabs()
     d.apply_settings(papers)
     d.receive(mut papers, news)
+    d.update_tabs(papers)
     let editing = if d.office.logs != "" {
         d.editors(mut papers, io, jobs)
     } else { IDLE }
@@ -380,13 +459,13 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
         match o.kind {
             ORDER_MENU => d.command(papers, o.tag, o.host, jobs)
             ORDER_OPEN => d.open_file(path, o.host, jobs)
-            6 => if d.pane_of(0, o.host) is .Some(k) {
+            6 => if d.pane_of(o.host,0) is .Some(k) {
                 if d.panes[k].picker.kind == SIBLINGS && d.panes[k].choice == o.tag {
                     if path != "" { d.panes[k].picker.file(path, 0) }
                     else { d.panes[k].picker.loading = false; d.panes[k].picker.filter(); d.panes[k].dirty = true }
                 }
             }
-            7 => if d.pane_of(0,o.host) is .Some(k) {
+            7 => if d.pane_of(o.host,0) is .Some(k) {
                 if d.panes[k].picker.kind==QUICK && d.panes[k].choice==o.tag {
                     if path!="" {
                         for file in path.lines() { d.panes[k].picker.file(file,0) }
@@ -409,6 +488,11 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 }
             }
             9 => d.office.settings.prefs.select(o.tag,o.host)
+            10 | 11 | 12 => if d.pane_of(o.tag.to_u64(),0) is .Some(k) {
+                if o.kind==10 { d.select_tab(k) }
+                else if o.kind==11 { d.close_tab(k) }
+                else { d.move_tab(k,o.host,std.num.parse_u64(path) ?? 0) }
+            }
             ORDER_COLORS => d.restyle(papers)
             ORDER_REOPEN => { if d.panes.is_empty() { let _ = d.open_window(0) } }
             ORDER_FILE => if o.tag == -1 { d.office.settings.reload = true } else if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
@@ -424,6 +508,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
 /// Timers, searching, drawing. It returns how many milliseconds there is nothing to do.
 fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) -> u64 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost, store.Disk } {
     d.sweep(mut papers)
+    d.update_tabs(papers)
     d.sync_splits(papers)
     let wait = if d.office.settings.retry == 0 { IDLE } else { d.office.settings.retry.saturating_sub(ui.WindowHost.now_ns()/1_000_000) }
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
@@ -433,8 +518,18 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         if !p.editor.active && !p.checking && !p.part && p.check_at != 0 && now >= p.check_at {
             p.check_at = 0
             p.checking = true
+            if p.identity is .Some(id) {
+                let path = p.moved_to(d.office,id)
+                if path != "" {
+                    if p.pinned { d.office.settings.pin(p.path,false); d.office.settings.pin(path,true) }
+                    p.path = path
+                    p.tab_changed = true
+                    if p.selected { Mac.title(p.host,name_of(p.path),p.path) }
+                }
+            }
             Mac.watch(p.id.to_i32(), p.path)
             ask(p, jobs)
+            p.reread = false
         }
         if p.picker.kind == CHECK_LINKS {
             if p.picker.revision != p.revision || (!d.office.headless && Mac.key() != p.host) {
@@ -450,8 +545,9 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             p.dirty = true
         }
         let at = paper_of(papers, p.id)
-        let busy = if at is .Some(i) { p.work(papers[i], papers, now) } else { false }
-        let visible = d.office.headless || Mac.visible(p.host) != 0
+        let busy = false
+        if p.selected { if at is .Some(i) { busy = p.work(papers[i], papers, now) } }
+        let visible = p.selected && (d.office.headless || Mac.visible(p.host) != 0)
         let returning = visible && p.suspended
         p.suspended = !visible
         if visible && (returning || p.dirty || p.glide is .Some(_)) {
@@ -470,7 +566,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         }
         if busy { wait = 0 }
         let check = if p.checking || p.part { 0u64 } else { p.check_at }
-        for t in [check, p.toast_until, p.copied_until, p.picker.deadline] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
+        for t in [check, p.toast_until, if p.selected { p.copied_until } else { 0 }, p.picker.deadline] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
     }
     wait
 }
@@ -498,7 +594,9 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     out.forward = !d.panes[k].ahead.is_empty()
     if d.panes[k].ready {
         out.page = true
+        out.folders = d.office.settings.prefs.folders && d.panes[k].editor.authorized && d.panes[k].path != ""
         out.links = !d.panes[k].part && !d.panes[k].split.focused && !d.panes[k].damaged
+        out.missing = d.panes[k].missing
         out.locked = d.panes[k].locked
         out.following = d.panes[k].following
         out.changed = d.panes[k].page.changed is .Some(_)
@@ -530,4 +628,44 @@ fn Office.remember_closed(mut o: Office, path: str) {
         if (try o.closed.remove(0)) is .Err(_) { assert false }
     }
     o.closed.push(path.clone())
+}
+
+fn Desk.file_command(mut d: Desk, k: u64, tag: i32) -> bool needs { ui.WindowHost, Mac } {
+    if tag == COPY_PATH || tag == RELATIVE_PATH {
+        let path = d.panes[k].path.clone()
+        if path == "" { return true }
+        if tag == COPY_PATH { d.panes[k].put_away(mut d.office,path) }
+        else {
+            let bytes = Vec.filled<u8>(4096,0)
+            let n = Mac.relative(path,mut bytes)
+            if n == 0 { d.panes[k].tell("This file is outside a Git repository.") }
+            else { d.panes[k].put_away(mut d.office,std.text.from_utf8_lossy(bytes.view_of()[0..n])) }
+        }
+        return true
+    }
+    if d.office.logs == "" { return false }
+    if d.panes[k].locked && !(d.panes[k].missing && (tag == RECREATE || tag == SAVE_AS)) {
+        if (tag >= EDIT && tag <= MOVE) || tag == REVERT || tag == SIDE || tag == RECREATE || tag == COMMENT {
+            d.panes[k].tell("Unlock review to edit this file.")
+            return true
+        }
+    }
+    if tag == LOCK && !d.panes[k].locked {
+        if d.panes[k].missing { d.panes[k].tell("Save the missing file before locking it."); return true }
+        if d.panes[k].editor.commands.contains(INSERT_IMAGE) { d.panes[k].tell("Finish inserting the image first."); return true }
+        if d.panes[k].editor.edited { d.panes[k].tell("Save your changes before locking this tab."); return true }
+        if d.panes[k].checking || d.panes[k].part { d.panes[k].tell("Wait for the file to finish loading."); return true }
+    }
+    if tag == MOVE {
+        d.office.other_files.clear()
+        for i in 0..d.panes.len() {
+            if i != k && d.panes[i].path != "" { d.office.other_files.push(d.panes[i].path.clone()) }
+        }
+    }
+    if !d.panes[k].editor.active && d.panes[k].ready && !d.panes[k].part && d.panes[k].path != "" &&
+        (tag == SAVE_AS || tag == DUPLICATE || tag == MOVE || tag == RECREATE) {
+        d.panes[k].editor.commands.push(tag)
+        return true
+    }
+    false
 }

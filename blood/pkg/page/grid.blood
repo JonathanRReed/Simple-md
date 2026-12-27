@@ -1,0 +1,103 @@
+/// Source cells retain padding. The parser decides which lines belong to a table
+/// and where list or quote prefixes stop. Only unescaped pipes split cells.
+namespace page
+
+pub struct GridRow {
+    pub prefix: str
+    pub start: u64
+    pub left: bool
+    pub right: bool
+    pub tail: str = ""
+    pub cells: Vec<str> = []
+}
+
+pub struct Grid {
+    pub rows: Vec<GridRow> = []
+    pub row: u64 = 0
+    pub col: u64 = 0
+    pub width: u64
+}
+
+priv fn grid_row(c: text.Content, start: u64) -> GridRow {
+    let line = c.line_span(c.point_at(start).line)
+    let prefix = std.text.from_utf8_lossy(c.bytes(line.from,start))
+    let raw = std.text.from_utf8_lossy(c.bytes(start,line.to))
+    let row = GridRow { start, prefix, left: raw.starts_with("|"), right: false }
+    let a = if row.left { 1u64 } else { 0u64 }
+    while a<raw.len() {
+        let i=markdown.cell_stop(std.bytes.of_str(raw),a,raw.len())
+        if i==raw.len() { break }
+        row.cells.push(raw[a..i].clone())
+        a = i+1
+    }
+    row.right = raw[a..raw.len()].trim()==""
+    if row.right && a<raw.len() {
+        // Keep whitespace after the last pipe outside the editable cells.
+        row.tail = raw[a..raw.len()].clone()
+    }
+    if !row.right { row.cells.push(raw[a..raw.len()].clone()) }
+    move row
+}
+
+pub fn GridRow.stop(r: GridRow, col: u64) -> u64 {
+    let a = r.start
+    if r.left { a+=1 }
+    for j in 0..col { a+=r.cells[j].len()+1 }
+    let value = r.cells[col]
+    let i = 0u64
+    while i<value.len() && (value.byte(i)==32 || value.byte(i)==9) { i+=1 }
+    a + if i==value.len() { i/2 } else { i }
+}
+
+pub fn grid_at(tree: markdown.Tree, c: text.Content, at: u64) -> Option<Grid> {
+    let line = c.line_span(c.point_at(at).line)
+    let in_row = false
+    tree.tokens(line.from,line.to) { token =>
+        if token.kind==markdown.ROW || token.kind==markdown.TABLE_LINE { in_row=true }
+    }
+    if !in_row { return .None }
+    let table = for node in tree.nodes_around(line.to) {
+        if node.kind==markdown.TABLE && node.to>line.from { break node }
+    } else { return .None }
+    let g = Grid { width: table.value.to_u64() }
+    let starts: Vec<u64> = []
+    tree.tokens(table.from,table.to) { token =>
+        if token.from<table.to && (token.kind==markdown.ROW || token.kind==markdown.TABLE_LINE) {
+            starts.push(token.from)
+        }
+    }
+    if starts.len()<2 || g.width==0 { return .None }
+    for start in starts {
+        let row = grid_row(c,start)
+        g.width=std.num.max(g.width,row.cells.len())
+        if start>=line.from && start<=line.to {
+            g.row = g.rows.len()
+            let pos = start
+            if row.left { pos+=1 }
+            for j in 0..row.cells.len() {
+                if pos<=at { g.col=j }
+                pos+=row.cells[j].len()+1
+            }
+        }
+        g.rows.push(move row)
+    }
+    .Some(move g)
+}
+
+pub fn GridRow.crosses_code(r: GridRow) -> bool {
+    let open: Map<u64,u64> = Map.new()
+    for j in 0..r.cells.len() {
+        let value=r.cells[j]
+        let i=0u64
+        while i<value.len() {
+            if value.byte(i)!=96 { i+=1; continue }
+            let start=i
+            while i<value.len() && value.byte(i)==96 { i+=1 }
+            let width=i-start
+            let earlier=if open.get_view(width) is .Some(k) { k.to_owned() } else { 0u64 }
+            if earlier!=0 && earlier!=j+1 { return true }
+            open.insert(width,if earlier==0 { j+1 } else { 0 })
+        }
+    }
+    false
+}

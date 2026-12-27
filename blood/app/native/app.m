@@ -13,6 +13,7 @@ extern void blood_ui_prepare_documents(bool);
 extern void blood_ui_document_menus(void);
 extern void blood_ui_suspend_document(uint64_t, bool);
 extern void blood_ui_capture_document(uint64_t);
+extern NSView *blood_ui_editor_view(uint64_t host);
 extern void *blood_mac_nswindow(uint64_t host);
 
 typedef struct {
@@ -27,7 +28,7 @@ typedef struct {
 @implementation SmItem
 @end
 
-@interface SmTarget : NSObject
+@interface SmTarget : NSObject <NSMenuDelegate>
 @end
 
 static char HostKey;
@@ -40,7 +41,7 @@ static NSPasteboard *testBoard;
 static __weak NSWindow *testWindow;
 static BOOL screensAsleep;
 static NSString *panelPath;
-static BOOL panelApproved;
+static BOOL panelApproved, replacementConfirmed;
 static NSInteger popupTag;
 static void releaseBoard(void) { @autoreleasepool { [testBoard releaseGlobally]; } }
 static NSWindow *current(void) { return testBoard ? testWindow : NSApp.keyWindow; }
@@ -95,7 +96,9 @@ uint32_t sm_take(SmOrder *out, uint8_t *text, size_t cap) {
 static NSWindow *window_of(uint64_t host) { return host ? (__bridge NSWindow *)blood_mac_nswindow(host) : nil; }
 
 static uint64_t host_of(NSWindow *w) {
-    return [objc_getAssociatedObject(w, &HostKey) unsignedLongLongValue];
+    // A closed window can remain in NSApp.windows until its autorelease
+    // pool drains. The shell clears its delegate before closing it.
+    return w.delegate ? [objc_getAssociatedObject(w, &HostKey) unsignedLongLongValue] : 0;
 }
 
 static NSString *text_of(const uint8_t *s, size_t n) {
@@ -107,7 +110,8 @@ static NSString *text_of(const uint8_t *s, size_t n) {
     if (host_of(note.object)) sm_wake();
 }
 - (void)closeTab:(NSMenuItem *)sender {
-    [current() performClose:sender];
+    (void)sender;
+    add(1,101,host_of(current()),nil);
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if (item.action != @selector(closeTab:)) return item.enabled;
@@ -190,14 +194,14 @@ uint32_t sm_dark(void) {
 }
 
 // A window that the shell opened: it takes drops, shows its title, and can become a tab of another.
-void sm_attach(uint64_t host, uint64_t beside) {
+void sm_attach(uint64_t host) {
     atomic_store(&attached, true);
     @autoreleasepool {
         NSWindow *w = window_of(host);
         if (!w) return;
         objc_setAssociatedObject(w, &HostKey, @(host), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         static BOOL once;
-        NSView *v = w.contentView.subviews.lastObject;
+        NSView *v = blood_ui_editor_view(host);
         if (!once) {
             once = YES;
             [NSNotificationCenter.defaultCenter addObserver:target selector:@selector(visibility:)
@@ -221,10 +225,8 @@ void sm_attach(uint64_t host, uint64_t beside) {
         }
         [v registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
         w.titleVisibility = NSWindowTitleVisible;
-        w.tabbingMode = NSWindowTabbingModePreferred;
-        w.tabbingIdentifier = @"page";
-        NSWindow *b = window_of(beside);
-        if (b) [b addTabbedWindow:w ordered:NSWindowAbove];
+        w.tabbingMode = NSWindowTabbingModeDisallowed;
+        w.excludedFromWindowsMenu = YES;
     }
 }
 
@@ -279,19 +281,26 @@ static NSView *titleStrip(NSWindow *w) {
     return strip;
 }
 
+#include "tabs.inc"
+
 void sm_zen(uint64_t host, uint32_t enabled) {
     NSWindow *w = window_of(host);
     if (!w) return;
     w.titleVisibility = enabled ? NSWindowTitleHidden : NSWindowTitleVisible;
     titleStrip(w).hidden = enabled;
+    tabsFor(w).hidden = enabled || tabsFor(w).count<2;
 }
 
 // Height of the title bar and the tabs, which the page starts below.
 float sm_top(uint64_t host) {
     NSWindow *w = window_of(host);
     if (!w || titleStrip(w).hidden) return 0;
-    CGFloat h = w.contentView.bounds.size.height - NSMaxY(w.contentLayoutRect);
-    return (float)(h > 0 ? h : 0);
+    SmTabs *bar = tabsFor(w);
+    CGFloat top = titleHeight(w);
+    if (bar.count<2) return top;
+    CGFloat y = NSHeight(w.contentView.bounds)-top-28;
+    if (NSMinY(bar.frame)!=y) [bar setFrameOrigin:NSMakePoint(0,y)];
+    return top+28;
 }
 
 void sm_frame(uint64_t host, float *f, size_t n) {
@@ -340,6 +349,7 @@ void sm_menu_again(const uint8_t *title, size_t n) {
         NSString *t = text_of(title, n);
         for (NSMenuItem *i in NSApp.mainMenu.itemArray) if ([i.submenu.title isEqualToString:t]) menu = i.submenu;
         if (menu == NSApp.windowsMenu) {
+            menu.delegate = target;
             for (NSMenuItem *item in menu.itemArray) {
                 if (item.action != @selector(performClose:) || ![item.keyEquivalent isEqual:@"w"]) continue;
                 item.title = @"Close Tab";
@@ -355,8 +365,7 @@ void sm_menu_again(const uint8_t *title, size_t n) {
 void sm_item(int32_t tag, const uint8_t *title, size_t n, const uint8_t *key, size_t m, uint32_t keys) {
     @autoreleasepool {
         if (!n) { [menu addItem:NSMenuItem.separatorItem]; return; }
-        SEL own = tag == -1 ? @selector(orderFrontStandardAboutPanel:) : tag == -2 ? @selector(selectNextTab:) :
-            tag == -3 ? @selector(selectPreviousTab:) : tag == -4 ? @selector(toggleFullScreen:) : @selector(pick:);
+        SEL own = tag == -1 ? @selector(orderFrontStandardAboutPanel:) : tag == -4 ? @selector(toggleFullScreen:) : @selector(pick:);
         NSMenuItem *i = [[NSMenuItem alloc] initWithTitle:text_of(title, n) action:own keyEquivalent:text_of(key, m)];
         i.keyEquivalentModifierMask = (keys & 1 ? NSEventModifierFlagCommand : 0) | (keys & 2 ? NSEventModifierFlagShift : 0) |
             (keys & 4 ? NSEventModifierFlagOption : 0) | (keys & 8 ? NSEventModifierFlagControl : 0);
@@ -383,7 +392,7 @@ static NSMenuItem *find_item(NSMenu *m, int32_t tag) {
 void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
     @autoreleasepool {
         NSMenuItem *i = find_item(NSApp.mainMenu, tag);
-        if (tag == 44) i.title = on ? @"Unlock Review" : @"Lock for Review";
+        if (tag == 44) i.title = on ? @"Unlock Tab" : @"Lock for Review";
         if (tag == 39) i.title = on ? @"Unpin Tab" : @"Pin Tab";
         i.enabled = enabled != 0;
         i.state = on ? NSControlStateValueOn : NSControlStateValueOff;
@@ -420,7 +429,7 @@ void sm_popup(void) {
 
 void sm_popup_show(uint64_t host, float x, float y) {
     @autoreleasepool {
-        NSView *v = window_of(host).contentView.subviews.lastObject;
+        NSView *v = blood_ui_editor_view(host);
         if (testBoard) {
             NSInteger index = [menu indexOfItemWithTag:popupTag];
             if (index >= 0) [menu performActionForItemAtIndex:index];
@@ -462,7 +471,7 @@ void sm_reveal(const uint8_t *path, size_t n) {
 
 void sm_look_up(uint64_t host, const uint8_t *word, size_t n, float x, float y) {
     @autoreleasepool {
-        NSView *v = window_of(host).contentView.subviews.lastObject;
+        NSView *v = blood_ui_editor_view(host);
         NSAttributedString *s = [[NSAttributedString alloc] initWithString:text_of(word, n) attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:17]}];
         [v showDefinitionForAttributedString:s atPoint:NSMakePoint(x, v.flipped ? y : v.bounds.size.height - y)];
     }
@@ -481,6 +490,25 @@ static dispatch_source_t source_of(const char *path, int32_t id, unsigned long w
 void sm_unwatch(int32_t id) {
     for (dispatch_source_t source in watches[@(id)]) dispatch_source_cancel(source);
     [watches removeObjectForKey:@(id)];
+}
+
+// The old name must be gone and both the descriptor and new name must
+// refer to the exact inode the reader opened. Never follow a backup to Trash.
+uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64_t ino, uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        dispatch_source_t file = watches[@(id)].firstObject;
+        struct stat st;
+        char path[PATH_MAX];
+        if (!file || !lstat(text_of(old,n).fileSystemRepresentation,&st) || errno != ENOENT) return 0;
+        int fd = (int)dispatch_source_get_handle(file);
+        if (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+            (uint64_t)st.st_dev != dev || st.st_ino != ino || fcntl(fd,F_GETPATH,path) ||
+            lstat(path,&st) || !S_ISREG(st.st_mode) || (uint64_t)st.st_dev != dev || st.st_ino != ino) return 0;
+        size_t size = strlen(path);
+        if (size > cap || strstr(path,"/.Trash") || strstr(path,"/.Trashes") || strrchr(path,'/')[1] == '.') return 0;
+        memcpy(out,path,size);
+        return size;
+    }
 }
 
 void sm_watch(int32_t id, const uint8_t *path, size_t n) {
@@ -546,7 +574,9 @@ void sm_test_copy(const uint8_t *s, size_t n) {
     }
 }
 
+#include "rich.inc"
 #include "find.inc"
+#include "test_tabs.inc"
 #include "picker.inc"
 #include "settings.inc"
 
@@ -557,8 +587,16 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             fprintf(stderr, "Drive stopped: board %d, active %d, key %d, front %d, policy %ld\n", testBoard != nil, NSApp.active, w.isKeyWindow, NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == getpid(), (long)NSApp.activationPolicy);
             return 0;
         }
-        NSView *v = w.contentView.subviews.lastObject;
+        NSView *v = blood_ui_editor_view(host);
         NSString *step = text_of(a, n), *value = text_of(b, m);
+        if ([step isEqual:@"tabs"]) return tabStep(w,value);
+        if ([step isEqual:@"shown"]) {
+            SmTabs *bar = tabsFor(w);
+            SmTab *tab = bar.accessibilityValue;
+            return w==current() && tab && tab.accessibilitySelected && [tab.path isEqual:value] &&
+                (value.length ? [w.representedURL.path isEqual:value] : !w.representedURL) &&
+                w.documentEdited==tab.edited && (bar.hidden==(bar.count<2 || titleStrip(w).hidden));
+        }
         if ([step isEqual:@"nearby-roots"]) {
             NSString *home = @"/Users/Proof";
             for (NSString *name in @[@"/",@"/Users",home,@"/Users/Proof/Library",@"/users/proof/library/Notes"])
@@ -579,22 +617,27 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             NSView *strip = titleStrip(w);
             BOOL hidden = value.boolValue;
             fprintf(stderr, "chrome height %.1f top %.1f tabs %lu hidden %d\n",
-                strip.frame.size.height,sm_top(host),w.tabbedWindows.count,strip.hidden);
-            return strip && strip.hidden == hidden && w.tabbedWindows.count == 2 &&
+                strip.frame.size.height,sm_top(host),tabsFor(w).count,strip.hidden);
+            return strip && strip.hidden == hidden && tabsFor(w).count == 2 &&
                 !w.contentView.hidden && (sm_top(host) == 0) == hidden &&
                 (w.titleVisibility == NSWindowTitleHidden) == hidden &&
                 [w standardWindowButton:NSWindowCloseButton].hiddenOrHasHiddenAncestor == hidden;
-        } else if ([step isEqual:@"pattern"]) {
+        } else if ([step isEqual:@"find-option"]) {
+            SmSearch *bar = barFor(host);
+            NSButton *button = [value isEqual:@"words"] ? bar.words : [value isEqual:@"case"] ? bar.exact : bar.selection;
+            if (!button.enabled) return 0;
+            [button performClick:nil];
+        } else if ([step isEqual:@"pattern"] || [step isEqual:@"literal"]) {
             SmSearch *bar = barFor(host);
             if (!bar) return 0;
             bar.query.stringValue = value;
-            bar.pattern.state = NSControlStateValueOn;
+            bar.pattern.state = [step isEqual:@"pattern"];
             add(1,Preview,host,nil);
         } else if ([step isEqual:@"matches"]) {
             return [barFor(host).count.stringValue isEqual:value];
-        } else if ([step isEqual:@"replace-all"]) {
+        } else if ([step isEqual:@"replace-all"] || [step isEqual:@"replace-one"]) {
             barFor(host).replacement.stringValue = value;
-            add(1,ReplaceAll,host,nil);
+            add(1,[step isEqual:@"replace-all"] ? ReplaceAll : Replace,host,nil);
         } else if ([step isEqual:@"stroke"]) {
             NSArray *parts = [value componentsSeparatedByString:@" "];
             if (parts.count != 2) return 0;
@@ -609,7 +652,7 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         } else if ([step isEqual:@"editor-value"]) {
             return [[v accessibilityValue] isEqual:value];
         } else if ([step isEqual:@"cmd"]) {
-            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | ([value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : ([value isEqual:@"P"] || [value isEqual:@"J"]) ? NSEventModifierFlagShift : 0)
+            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | ([value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : ([value isEqual:@"P"] || [value isEqual:@"J"] || [value isEqual:@"T"] || [value isEqual:@"{"] || [value isEqual:@"}"]) ? NSEventModifierFlagShift : 0)
                 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
                 characters:value charactersIgnoringModifiers:value isARepeat:NO keyCode:0];
             if (!w) return [NSApp.mainMenu performKeyEquivalent:e];
@@ -657,7 +700,7 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             read_tree(v.accessibilityChildren);
         } else if ([step isEqual:@"state"]) {
             fprintf(stderr, "frame %s tabs %lu visible %d\n", NSStringFromRect(w.frame).UTF8String,
-                (unsigned long)w.tabbedWindows.count, w.visible);
+                (unsigned long)tabsFor(w).count, w.visible);
         } else return 0;
         return 1;
     }
@@ -677,9 +720,24 @@ uint32_t sm_allowed(const uint8_t *root, size_t n, const uint8_t *path, size_t m
     }
 }
 
+// A URL can be claimed after AppKit accepted it. Blood reads a snapshot
+// before asking this question and the worker compares it again at publication.
+uint32_t sm_confirm_replace(const uint8_t *path, size_t n, uint64_t bytes) {
+    @autoreleasepool {
+        if (testBoard) return replacementConfirmed;
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = [NSString stringWithFormat:@"Replace “%@”?",text_of(path,n).lastPathComponent];
+        alert.informativeText = [NSString stringWithFormat:@"The file now contains %llu bytes. This will replace its contents.",bytes];
+        [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
+        [alert addButtonWithTitle:@"Replace"];
+        return [alert runModal] == NSAlertSecondButtonReturn;
+    }
+}
+
 static uint64_t savePanel(const uint8_t *root, size_t n, NSString *name, uint8_t *out, size_t cap) {
     @autoreleasepool {
         NSString *path = nil;
+        replacementConfirmed = panelApproved;
         BOOL approved = !testBoard || panelApproved;
         panelApproved = NO;
         if (testBoard) { path = panelPath; panelPath = nil; }
@@ -687,6 +745,16 @@ static uint64_t savePanel(const uint8_t *root, size_t n, NSString *name, uint8_t
             NSSavePanel *panel = NSSavePanel.savePanel;
             if (n) panel.directoryURL = [NSURL fileURLWithPath:text_of(root,n) isDirectory:YES];
             panel.nameFieldStringValue = name;
+            if ([name.pathExtension.lowercaseString isEqual:@"md"] ||
+                [name.pathExtension.lowercaseString isEqual:@"mdx"] ||
+                [name.pathExtension.lowercaseString isEqual:@"markdown"]) {
+                NSMutableArray *types = [NSMutableArray array];
+                for (NSString *ext in @[@"md",@"markdown",@"mdx"]) {
+                    UTType *type = [UTType typeWithFilenameExtension:ext];
+                    if (type) [types addObject:type];
+                }
+                panel.allowedContentTypes = types;
+            }
             if ([panel runModal] == NSModalResponseOK) path = panel.URL.path;
         }
         NSData *data = [path dataUsingEncoding:NSUTF8StringEncoding];
@@ -698,8 +766,8 @@ static uint64_t savePanel(const uint8_t *root, size_t n, NSString *name, uint8_t
     }
 }
 
-uint64_t sm_save_panel(const uint8_t *root, size_t n, uint8_t *out, size_t cap) {
-    return savePanel(root,n,@"Untitled.md",out,cap);
+uint64_t sm_save_panel(const uint8_t *root, size_t n, const uint8_t *name, size_t m, uint8_t *out, size_t cap) {
+    @autoreleasepool { return savePanel(root,n,text_of(name,m),out,cap); }
 }
 
 uint64_t sm_export_panel(const uint8_t *root, size_t n, const uint8_t *name, size_t m, uint8_t *out, size_t cap) {
@@ -763,3 +831,8 @@ uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap
 #include "review.inc"
 #include "paper.inc"
 #include "links.inc"
+
+extern uint64_t blood_ui_editor_park(uint64_t);
+extern void blood_ui_editor_resume(uint64_t,uint64_t,uint64_t);
+uint64_t sm_park(uint64_t host) { return blood_ui_editor_park(host); }
+void sm_resume(uint64_t host,uint64_t key,uint64_t box) { blood_ui_editor_resume(host,key,box); }

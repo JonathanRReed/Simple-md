@@ -240,6 +240,17 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 return
             }
             if kind==markdown.MDX_TAG && d.len()>2 {
+                if facts.components.by_start.get_view(t.from) is .Some(i) {
+                    let item: view Include=facts.components.includes[i]
+                    if item.preview is .Some(child) {
+                        r.out.add(child.plain(0,child.here()),t.from,d.len(),Look { to:0,bits:0 })
+                    } else { r.out.add("Missing ${item.file}",t.from,d.len(),Look { to:0,bits:CAPTION | MUTED }) }
+                    return
+                }
+                if facts.components.captions.get_view(t.from) is .Some(label) && label.image!="" && d.starts_with("<img ") {
+                    put_item(mut r,Thing.Picture { address:label.image.clone(),night:"",alt:label.alt.clone(),width:0.0,height:0.0,part:0.0 },t.from,d.len())
+                    return
+                }
                 let at: u64 = if d[1]=='/' { 2 } else { 1 }
                 if d[at]>='a' && d[at]<='z' {
                     let (tag,_) = read_tag(d)
@@ -263,6 +274,18 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
             }
             if kind==markdown.MDX_TAG && (d.starts_with("</") || d==std.bytes.of_str("<>")) { return }
             fill_gap(mut r,"x")
+            if kind==markdown.MDX_EXPRESSION && d.len()>2 && d.len()<=160 {
+                let key=std.text.from_utf8_lossy(d[1..d.len()-1]).trim()
+                if facts.components.values.get_view(key) is .Some(value) {
+                    let at=r.out.here()
+                    let look=look_now(r)
+                    r.out.map.push(Stretch { at,from:t.from,len:d.len().to_u32(),same:false })
+                    r.out.text.push_str(value)
+                    r.out.dress(look)
+                    if facts.components.compact { r.out.expressions.push(Expression { at,to:r.out.here(),source:std.text.from_utf8_lossy(d) }) }
+                    return
+                }
+            }
             if kind==markdown.MDX_TAG && d.len()>2 && d[0]=='<' && d[d.len()-1]=='>' && !d.starts_with("</") {
                 let end = if d[d.len()-2]=='/' { d.len()-2 } else { d.len()-1 }
                 let n: u64 = 1
@@ -271,6 +294,7 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 if n>1 {
                     let at=r.out.here()
                     r.out.add(d[1..n],t.from+1,n-1,Look { to:0,bits:CAPTION | MUTED })
+                    if end==d.len()-2 && (facts.components.compact || facts.components.expand) { r.out.add(" unavailable",t.from+n,0,Look { to:0,bits:CAPTION | MUTED }) }
                     if n<end {
                         if facts.components.compact { r.out.details.push(Detail { at,source:std.text.from_utf8_lossy(d) }) }
                         else { r.out.tags.push(std.text.from_utf8_lossy(d)) }
@@ -472,6 +496,7 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
     let src = now.bytes(from, to)
     let first = leaf.from == from
     if tree.options.mdx && leaf.kind==markdown.PARA {
+        if included(facts,from) is .Some(child) { return child }
         if mdx_section(tree,src,facts,from,to) is .Some(out) { return out }
     }
     match leaf.kind {
@@ -530,6 +555,11 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
     if tree.options.mdx && to_here==0 && r.out.group==0 && r.out.details.is_empty() { return Shown.new() }
     let formula = is_formula(r.out, 0, to_here)
     r.out.pieces.push(Piece { part: if leaf.kind == markdown.HEADING { Part.Heading { level } } else { Part.Text }, from: 0, to: to_here, align: if formula { CENTER } else { facts.regions.align_at(from) } })
+    if tree.options.mdx && facts.components.captions.get_view(from) is .Some(label) {
+        if label.icon is .Some(icon) && icon.from>=from && icon.to<=to {
+            r.out.pieces[0].symbol=symbol(std.text.from_utf8_lossy(src[icon.from-from..icon.to-from]))
+        }
+    }
     if tree.options.mdx && facts.components.summary(from) {
         r.out.pieces[0].part = .Summary { fold:from,open:facts.flipped.contains(from) }
     }
@@ -578,7 +608,7 @@ priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markd
         map.add(OBJECT, from, to - from, Look { to: 0, bits: 0 })
         map.pieces.push(Piece { part: .Text, from: 0, to: 3, align: CENTER })
         return map
-    } else { out.pieces.push(Piece { part: .Code { language: if diagram { "Diagram exceeds the size limit" } else { language.clone() }, first: leaf.from == from, last }, from: 0, to: here }) }
+    } else { out.pieces.push(Piece { part: .Code { filename:if tree.options.mdx { fence_filename(info) } else { "" },language: if diagram { "Diagram exceeds the size limit" } else { language.clone() }, first: leaf.from == from, last }, from: 0, to: here }) }
     out
 }
 
@@ -650,6 +680,7 @@ priv fn read_table(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.
     let head = false
     let row_start: u64 = 0
     let cell_from: u32 = 0
+    let source = 0u64
     let in_cell = false
     let align: u8 = 0
     let done = false
@@ -666,10 +697,11 @@ priv fn read_table(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.
             in_cell = true
             align = t.value.to_u8()
             cell_from = r.out.here()
+            source = t.from
         } else if t.kind == markdown.CELL_END {
             finish(mut r)
             r.gap_len = 0
-            cells.push(Cell { from: cell_from, to: r.out.here(), align, head })
+            cells.push(Cell { from: cell_from, to: r.out.here(), align, head, source })
             in_cell = false
             r.out.text.push_byte('\t')
         } else if t.kind == markdown.PLAIN_CELL {
@@ -677,7 +709,7 @@ priv fn read_table(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.
             let a = r.out.here()
             let at = t.from + c.pipe + c.lead
             show(mut r, src[at - from..at - from + c.text], at, c.text)
-            cells.push(Cell { from: a, to: r.out.here(), align: 0, head })
+            cells.push(Cell { from: a, to: r.out.here(), align: 0, head, source:at })
             r.out.text.push_byte('\t')
         } else if t.kind == markdown.ROW_END {
             while (cells.len() - row_start).to_u32() < columns { cells.push(Cell { from: r.out.here(), to: r.out.here(), align: 0, head }) }
@@ -777,7 +809,9 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     if !c.compact { r.out.tags.push(std.text.from_utf8_lossy(d)) }
     if label.extra && c.compact && !f.grid { r.out.details.push(Detail { at,source:std.text.from_utf8_lossy(d) }) }
     if label.field!="" {
-        r.out.add(label.field,t.from,d.len(),Look { to:0,bits:BOLD })
+        r.out.add(label.field,t.from,d.len(),Look { to:0,bits:CODE })
+        if label.kind!="" { r.out.add("  ${label.kind}",t.to,0,Look { to:0,bits:MUTED }) }
+        if label.required { r.out.add("  required",t.to,0,Look { to:0,bits:CAPTION }) }
         if f.body<f.end { break_line(mut r,t.to,0) }
         return true
     }
@@ -805,7 +839,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     }
     let spans: Vec<text.Span> = []
     if label.title is .Some(title) && (f.panel==0 || c.expand || !c.compact) { spans.push(title) }
-    if label.icon is .Some(icon) { spans.push(icon) }
+
     if label.description is .Some(value) { spans.push(value) }
     let order: Vec<u64> = []
     for span in spans { order.push(span.from) }
@@ -814,7 +848,6 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
         let bits = CODE
         let stop = start
         if label.title is .Some(title) && title.from==start { bits = if pill { KBD } else { BOLD }; stop = title.to }
-        else if label.icon is .Some(icon) && icon.from==start { bits = CAPTION | MUTED; stop = icon.to }
         else if label.description is .Some(value) { bits=0; stop=value.to }
         if start>=stop || stop>t.to { continue }
         if r.out.here()>at && !ends_open(r) {

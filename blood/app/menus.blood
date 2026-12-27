@@ -1,11 +1,23 @@
 /// The menu bar and its commands. AppKit handles the keys and calls back with a number.
 namespace app
 
+const COPY_PATH: i32 = 117
+const RELATIVE_PATH: i32 = 118
+const RECREATE: i32 = 119
+const REVERT: i32 = 120
 pub const COMMENT: i32 = 99
 pub const SETTINGS: i32 = 97
 pub const QUIT: i32 = 7
 pub const OPEN: i32 = 1
 pub const NEW_WINDOW: i32 = 2
+const CLOSE_TAB: i32 = 101
+const NEXT_TAB: i32 = 102
+const PREV_TAB: i32 = 103
+const DETACH: i32 = 104
+const MERGE: i32 = 105
+const MOVE_LEFT: i32 = 106
+const MOVE_RIGHT: i32 = 107
+const NUMBER_TAB: i32 = 108
 pub const NEW_TAB: i32 = 3
 pub const RELOAD: i32 = 4
 pub const REVEAL: i32 = 5
@@ -73,6 +85,38 @@ pub const CODE: i32 = 66
 pub const TASK: i32 = 67
 pub const TABLE: i32 = 68
 pub const FORMAT_TABLE: i32 = 69
+const STRIKE: i32 = 144
+const INLINE_CODE: i32 = 145
+const BODY: i32 = 146
+const BULLETS: i32 = 153
+const NUMBERS: i32 = 154
+const TASK_LIST: i32 = 155
+const QUOTE: i32 = 156
+const RULE: i32 = 157
+const FOOTNOTE: i32 = 158
+const LINE_UP: i32 = 159
+const LINE_DOWN: i32 = 160
+const DUPLICATE_LINE: i32 = 161
+const VIM_KEYS: i32 = 167
+const COMPLETE_LINK: i32 = 166
+const ADD_NEXT: i32 = 163
+const ADD_ALL: i32 = 164
+const COLUMN_BELOW: i32 = 165
+const PLAIN_PASTE: i32 = 162
+const ROW_ABOVE: i32 = 130
+const ROW_BELOW: i32 = 131
+const COLUMN_LEFT: i32 = 132
+const COLUMN_RIGHT: i32 = 133
+const DELETE_ROW: i32 = 134
+const DELETE_COLUMN: i32 = 135
+const ROW_UP: i32 = 136
+const ROW_DOWN: i32 = 137
+const MOVE_COLUMN_LEFT: i32 = 138
+const MOVE_COLUMN_RIGHT: i32 = 139
+const ALIGN_LEFT: i32 = 140
+const ALIGN_CENTER: i32 = 141
+const ALIGN_RIGHT: i32 = 142
+const ALIGN_NONE: i32 = 143
 pub const GOTO: i32 = 70
 pub const REPLACE: i32 = 71
 pub const PASTE_MARKDOWN: i32 = 72
@@ -144,6 +188,8 @@ fn menu_book(editable: bool) -> MenuBook {
         book.item(SAVE_AS, "Save As…", "S", CMD | SHIFT)
         book.item(DUPLICATE, "Duplicate…", "", 0)
         book.item(MOVE, "Move or Rename…", "", 0)
+        book.item(RECREATE, "Recreate Missing File", "", 0)
+        book.item(REVERT, "Revert to Saved…", "", 0)
         book.item(COMPARE, "Compare Versions…", "", 0)
         book.item(KEEP, "Save My Version", "", 0)
         book.item(ACCEPT, "Use Disk Version", "", 0)
@@ -154,6 +200,8 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(PRINT, "Print…", "p", CMD)
     book.item(0, "", "", 0)
     book.item(RELOAD, "Reload", "r", CMD)
+    book.item(COPY_PATH, "Copy Path", "", 0)
+    book.item(RELATIVE_PATH, "Copy Relative Path", "", 0)
     book.item(REVEAL, "Show in Finder", "", 0)
     book.menu("Edit", 2, 0)
     if editable {
@@ -162,22 +210,61 @@ fn menu_book(editable: bool) -> MenuBook {
         book.item(0, "", "", 0)
         book.item(CUT, "Cut", "x", CMD)
         book.item(COMMENT, "Toggle Comment", "/", CMD)
+        book.item(PLAIN_PASTE, "Paste as Plain Text", "V", CMD | SHIFT)
+        book.item(ADD_NEXT, "Select Next Occurrence", "d", CMD)
+        book.item(ADD_ALL, "Select All Occurrences", "L", CMD | SHIFT)
+        book.item(COLUMN_BELOW, "Add Selection Below", "", 0)
+        book.item(LINE_UP, "Move Line Up", "", 0)
+        book.item(LINE_DOWN, "Move Line Down", "", 0)
+        book.item(DUPLICATE_LINE, "Duplicate Line", "", 0)
+        book.menu("Format", -1, 1)
         book.item(BOLD, "Bold", "b", CMD)
         book.item(ITALIC, "Italic", "i", CMD)
+        book.item(STRIKE, "Strikethrough", "X", CMD | SHIFT)
+        book.item(INLINE_CODE, "Inline Code", "", 0)
         book.item(LINK, "Link", "k", CMD)
+        book.item(COMPLETE_LINK, "Complete Link", "", 0)
         book.item(HEADING, "Heading 1", "1", CMD | 8)
+        for level in 2..=6 { book.item(BODY+level.to_i32(), "Heading $level", "$level", CMD | 8) }
+        book.item(BODY, "Body", "0", CMD | 8)
+        book.item(BULLETS, "Bulleted List", "", 0)
+        book.item(NUMBERS, "Numbered List", "", 0)
+        book.item(TASK_LIST, "Task List", "", 0)
+        book.item(QUOTE, "Block Quote", "", 0)
+        book.item(RULE, "Horizontal Rule", "", 0)
+        book.item(FOOTNOTE, "Insert Footnote", "", 0)
         book.item(CODE, "Code Block", "", 0)
         book.item(TASK, "Toggle Task", "l", CMD)
-        book.item(TABLE, "Insert Table", "", 0)
+        book.menu_again("Edit")
         book.item(INSERT_IMAGE, "Insert Image…", "", 0)
         book.item(PASTE_MARKDOWN, "Paste as Markdown", "v", CMD | ALT | SHIFT)
+        book.menu("Table", -1, 1)
+        book.item(TABLE, "Insert Table", "", 0)
         book.item(FORMAT_TABLE, "Format Table", "", 0)
+        book.item(ROW_ABOVE, "Add Row Above", "", 0)
+        book.item(ROW_BELOW, "Add Row Below", "", 0)
+        book.item(COLUMN_LEFT, "Add Column Left", "", 0)
+        book.item(COLUMN_RIGHT, "Add Column Right", "", 0)
+        book.item(DELETE_ROW, "Delete Row", "", 0)
+        book.item(DELETE_COLUMN, "Delete Column", "", 0)
+        book.item(ROW_UP, "Move Row Up", "", 0)
+        book.item(ROW_DOWN, "Move Row Down", "", 0)
+        book.item(MOVE_COLUMN_LEFT, "Move Column Left", "", 0)
+        book.item(MOVE_COLUMN_RIGHT, "Move Column Right", "", 0)
+        book.item(ALIGN_LEFT, "Align Left", "", 0)
+        book.item(ALIGN_CENTER, "Align Center", "", 0)
+        book.item(ALIGN_RIGHT, "Align Right", "", 0)
+        book.item(ALIGN_NONE, "No Alignment", "", 0)
+        book.menu_again("Edit")
         book.item(REPLACE, "Find and Replace…", "f", CMD | ALT)
         book.item(GOTO, "Go to Line…", "g", 8)
+        book.item(VIM_KEYS, "Vim Mode", "", 0)
         book.item(SPELL, "Check Spelling", "", 0)
     }
     book.item(COPY, "Copy", "c", CMD)
     book.item(COPY_SOURCE, "Copy as Markdown", "c", CMD | ALT)
+    book.item(COPY_RICH,"Copy as rich text","",0)
+    book.item(COPY_HTML,"Copy as HTML","",0)
     book.item(PASTE, "Paste", "v", CMD)
     book.item(ALL, "Select All", "a", CMD)
     book.item(0, "", "", 0)
@@ -245,17 +332,24 @@ fn menu_book(editable: bool) -> MenuBook {
     book.menu_again("Window")
     book.item(0, "", "", 0)
     book.item(PIN, "Pin Tab", "", 0)
-    book.item(-3, "Show Previous Tab", "{", CMD | SHIFT)
-    book.item(-2, "Show Next Tab", "}", CMD | SHIFT)
+    book.item(PREV_TAB, "Show Previous Tab", "{", CMD | SHIFT)
+    book.item(NEXT_TAB, "Show Next Tab", "}", CMD | SHIFT)
+    book.item(MOVE_LEFT,"Move Tab Left","",0)
+    book.item(MOVE_RIGHT,"Move Tab Right","",0)
+    book.item(DETACH,"Move Tab to New Window","",0)
+    book.item(MERGE,"Merge All Windows","",0)
+    for i in 0..9 { book.item(NUMBER_TAB+i.to_i32(),"Select Tab","${i+1}",CMD | HIDDEN) }
     book
 }
 
 /// What the menus show as possible and chosen. Only changes go to AppKit.
 @derive(Copy, Eq)
 pub struct MenuState {
+    folders: bool = false
     links: bool = false
     editing: bool = false
     watch: bool = false
+    missing: bool = false
     locked: bool = false
     following: bool = false
     changed: bool = false
@@ -286,9 +380,14 @@ pub struct MenuState {
 pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if was == now { return }
     let first = was.theme == 9
-    if first || was.page != now.page { for t in [RELOAD, REVEAL, ALL, FIND, OUTLINE, TOP, BOTTOM, SIBLINGS] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
-    if first || was.picked != now.picked { for t in [COPY, COPY_SOURCE, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
+    if first || was.folders != now.folders { Mac.state(SIBLINGS,if now.folders { 1 } else { 0 },0) }
+    if first || was.page != now.page { for t in [RELOAD, REVEAL, ALL, FIND, OUTLINE, TOP, BOTTOM] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
+    if first || was.picked != now.picked { for t in [COPY, COPY_SOURCE, COPY_RICH, COPY_HTML, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
+    for tag in ROW_ABOVE..=PLAIN_PASTE { Mac.state(tag,if now.editing { 1 } else { 0 },0) }
+    for tag in ADD_NEXT..=COLUMN_BELOW { Mac.state(tag,if now.source { 1 } else { 0 },0) }
+    Mac.state(COMPLETE_LINK,if now.editing { 1 } else { 0 },0)
+    Mac.state(VIM_KEYS,if now.editing { 1 } else { 0 },0)
     Mac.state(COMMENT,if now.editing { 1 } else { 0 },0)
     Mac.state(CHECK_LINKS,if now.links { 1 } else { 0 },0)
     Mac.state(WRAP_CODE,if now.fence { 1 } else { 0 },if now.wrapped { 1 } else { 0 })
@@ -302,6 +401,15 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     for t in [FOLD,UNFOLD] { Mac.state(t,if now.source { 1 } else { 0 },0) }
     Mac.state(PICTURE,if now.reader || now.preview { 1 } else { 0 },0)
     Mac.state(REOPEN_TAB, if now.closed { 1 } else { 0 }, 0)
+    for tag in [COPY_PATH,RELATIVE_PATH] { Mac.state(tag,if now.saved { 1 } else { 0 },0) }
+    Mac.state(RECREATE,if now.missing { 1 } else { 0 },0)
+    Mac.state(REVERT,if now.saved && !now.locked && !now.missing { 1 } else { 0 },0)
+    if first || was.locked != now.locked {
+        for tag in [EDIT,SOURCE,LIVE,SIDE,SAVE,DUPLICATE,MOVE,KEEP,ACCEPT,UNDO,REDO,CUT,BOLD,ITALIC,LINK,HEADING,CODE,TASK,TABLE,FORMAT_TABLE,INSERT_IMAGE,PASTE_MARKDOWN,REPLACE,PASTE] {
+            Mac.state(tag,if now.locked { 0 } else { 1 },0)
+        }
+    }
+    Mac.state(SAVE_AS,if !now.locked || now.missing { 1 } else { 0 },0)
     Mac.state(LOCK, if now.watch { 1 } else { 0 }, if now.locked { 1 } else { 0 })
     for t in [NEXT_CHANGE,PREV_CHANGE] { Mac.state(t,if now.changed && now.reader { 1 } else { 0 },0) }
     Mac.state(MARK_SEEN, if now.changed { 1 } else { 0 }, 0)

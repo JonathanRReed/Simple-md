@@ -30,7 +30,14 @@ priv fn lay_range(mut out: Laid,mut pieces: [Piece],x: f32,y: f32,width: f32,sty
         } }
         at += above
         let left = x + std.num.min(p.indent.to_f32() * em * 1.5, width * 0.6)
+        if p.symbol!="" && width>em*3.0 {
+            draw_symbol(mut out,p.symbol,left,at+(style.line-em)*0.5,em*0.1,solid(t.link,OPAQUE))
+            left+=em*1.4
+        }
         let room_here = x + width - left
+        if p.card>0 && i==0 && p.part is .Text {
+            for detail in out.shown.details { if detail.at==p.from { room_here=std.num.max(em,room_here-em*1.5) } }
+        }
         let bottom = at
         waiting = em * 0.9
         match p.part {
@@ -62,7 +69,10 @@ priv fn lay_range(mut out: Laid,mut pieces: [Piece],x: f32,y: f32,width: f32,sty
                 out.hits.push(Hit { x: left, y: at, w: room_here, h: bottom - at, what: .Fold { at: fold }, area: 0 })
                 if i + 1 == pieces.len() && !open { waiting = em * 0.9 }
             }
-            .Code { language, first, last } => bottom = lay_code(mut out, p, language, first, last, left, at, room_here, key, room, t, mut maths)
+            .Code { language, first, last, filename } => {
+                let label=if filename!="" { filename.clone() } else { language.clone() }
+                bottom=lay_code(mut out,p,label,first,last,left,at,room_here,key,room,t,mut maths)
+            }
             .Diagram { .. } => bottom = lay_chart(mut out, p, left, at, room_here, key, room, t, mut maths)
             .Table { columns, cells, first, last } => {
                 let sort = first && (last || out.shown.join_table) && !room.printing && me.leaf.kind == markdown.TABLE && cells.len() >= 3*columns.to_u64() && columns <= MOST_COLUMNS
@@ -85,13 +95,13 @@ priv fn lay_range(mut out: Laid,mut pieces: [Piece],x: f32,y: f32,width: f32,sty
 
 /// A block of code, or a slice of a long one. The box around it goes on through all slices.
 priv fn lay_code(mut out: Laid, p: Piece, language: str, first: bool, last: bool, x: f32, y: f32, width: f32, key: u64, room: Room, t: Theme, mut maths: Maths) -> f32 needs { Shaper } {
-    let w = std.num.min(width, t.code_measure + 34.0)
+    let w = if p.card>0 { width } else { std.num.min(width, t.code_measure + 34.0) }
     let z = t.zoom
     let at = y
     let cut: u8 = (if first { 0u8 } else { 1u8 }) | (if last { 0u8 } else { 2u8 })
     let headed = language.len() > 0
     let edge = solid(mix(t.ink, t.code_back, 12), OPAQUE)
-    let wraps = room.printing || room.wrapped.contains(key)
+    let wraps = room.printing || p.imported || room.wrapped.contains(key)
     let style = Style { size: t.code_size, line: t.code_line, weight: 400, ink: solid(t.ink, OPAQUE), bits: 0, face: 2, tabular: false, track: 0.0 }
     let small = Style { size: 11.0 * z, line: 16.0 * z, weight: 500, ink: solid(t.muted, OPAQUE), ..style }
     let head: f32 = if headed { std.f32.round(29.0 * z) } else { 0.0 }
@@ -122,7 +132,7 @@ priv fn lay_code(mut out: Laid, p: Piece, language: str, first: bool, last: bool
     box.radii = [8.0, 8.0, 8.0, 8.0]
     box.cut = cut
     put_below(mut out, place, box)
-    if first && !room.printing {
+    if first && !room.printing && !p.imported {
         let sans = Style { face: 1, ..small }
         let done = room.copied == key + 1
         let right = x + w - if headed { 5.0 } else { 9.0 }
@@ -160,14 +170,14 @@ pub fn Tables.new() -> Tables { Tables { known: [] } }
 
 pub fn Tables.forget(mut t: Tables) { t.known.clear() }
 
-priv const PAD_X: f32 = 12.0
-priv const PAD_Y: f32 = 8.0
+const PAD_X: f32 = 12.0
+const PAD_Y: f32 = 8.0
 /// The most columns that are drawn, and the widest a cell wants to be.
 priv const MOST_COLUMNS: u32 = 200
 
 priv fn table_style(s: Style, t: Theme) -> Style {
     if t.github { return s }
-    Style { size: s.size * 0.9, line: s.size * 0.9 * 1.5, tabular: true, ..s }
+    Style { size: s.size * 0.9, line: s.size * 0.9 * 1.5, face: 0, tabular: true, ..s }
 }
 
 priv fn lay_table(mut out: Laid, columns: u32, cells: [Cell], first: bool, sort: bool, x: f32, y: f32, width: f32, s: Style, key: u64, room: Room, t: Theme, mut tables: Tables, mut maths: Maths) -> f32 needs { Shaper } {
@@ -232,6 +242,15 @@ priv fn lay_table(mut out: Laid, columns: u32, cells: [Cell], first: bool, sort:
         pics.push(out.pics.len())
         marks.push(out.marks.len())
         labels.push(out.labels.len())
+        // An empty cell has no shaped text. Keep its hit area and insertion point.
+        left = x
+        for c in 0..many {
+            if i+c<row_end && cells[i+c].source!=0xFFFF_FFFF_FFFF_FFFF {
+                let rect = Rect { x:left, y:at, w:widths[c], h:tall+2.0*PAD_Y }
+                out.cell_boxes.push(CellBox { rect, area, source:cells[i+c].source, first:firsts[c], end:firsts[c+1] })
+            }
+            left+=widths[c]
+        }
         // Cells stand in the middle of their row.
         for c in 0..many {
             let down = (tall - highs[c]) / 2.0
@@ -477,7 +496,7 @@ priv fn lay_cards(mut out: Laid,x: f32,y: f32,width: f32,s: Style,me: Side,room:
                     inset+=s.size*1.5
                 }
             }
-            bottom = std.num.max(bottom,lay_range(mut out,mut pieces[starts[i]..starts[i+1]],left+gap,top+gap,std.num.max(1.0,w-gap-inset),s,me,room,t,mut tables,mut maths)+gap)
+            bottom = std.num.max(bottom,lay_range(mut out,mut pieces[starts[i]..starts[i+1]],left+gap,top+gap,std.num.max(1.0,w-gap-gap),s,me,room,t,mut tables,mut maths)+gap)
         }
         for i in first..last {
             let box = plain_mark(x+(i-first).to_f32()*(w+gap),top,w,bottom-top,0)

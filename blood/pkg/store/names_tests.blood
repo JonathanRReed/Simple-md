@@ -8,6 +8,7 @@ priv struct Volume {
     kinds: u64
     at: u64 = 0
     fault: u64 = 0
+    fail_unlink: bool = false
     step: u64 = 0
     next: u64 = 100
     files: Vec<Named> = []
@@ -62,7 +63,7 @@ priv layer Names(m: Shared<std.sync.Mutex<Volume>>): Disk {
     fn publish(a: str, b: str, operation: Publish) fails { Problem } {
         Shared.with_mutex(m) { mut v =>
             v.tick()?
-            let able = match operation { .Swap => false, .Exclusive => v.kinds == 2, .Link => v.kinds >= 1, .Claim => true, .Free => true }
+            let able = match operation { .Swap => false, .Exclusive => v.kinds == 2, .Link => v.kinds >= 1 }
             if !able { fail Problem.Unsupported }
             if v.find(b) is .Some(_) { fail Problem.Occupied }
             let .Some(i) = v.find(a) else { fail Problem.Missing }
@@ -71,8 +72,17 @@ priv layer Names(m: Shared<std.sync.Mutex<Volume>>): Disk {
             } else { v.files[i].name = b.clone() }
         }
     }
+    fn remove_version(path: str, expected: Identity) fails { Problem } {
+        Shared.with_mutex(m) { mut v =>
+            v.tick()?
+            let .Some(i) = v.find(path) else { fail Problem.Missing }
+            if v.files[i].inode != expected.inode { fail Problem.Busy }
+            let _ = try v.files.remove(i)
+        }
+    }
     fn remove(path: str) fails { Problem } {
         Shared.with_mutex(m) { mut v =>
+            if v.fail_unlink { v.fail_unlink = false; fail Problem.Io }
             v.tick()?
             let .Some(i) = v.find(path) else { fail Problem.Missing }
             let _ = try v.files.remove(i)
@@ -107,7 +117,8 @@ test "a volume without exchange saves, and loses nothing to a fault or a writer 
                     let result = try save(base, shot)
                     Shared.with_mutex(m) { mut v =>
                         let struck = at > 0 && v.step >= at
-                        if !struck {
+                        if !struck && kinds < 2 { assert result is .Err(.Unsupported) }
+                        if !struck && kinds == 2 {
                             assert result is .Ok(_)
                             assert v.files.len() == 1 && v.files[0].name == "/doc" && v.files[0].bytes == [98]
                         }
@@ -131,9 +142,27 @@ test "new files on a volume without exchange never replace one" {
         let m = Shared.new_mutex(Volume { kinds })
         defer Shared.release_mutex(move m)
         provide { Names(m) } {
+            if kinds == 0 {
+                assert (try create("/doc",shot)) is .Err(.Unsupported)
+                Shared.with_mutex(m) { mut v => assert v.files.is_empty() }
+                continue
+            }
             create("/doc", shot)?
             assert (try create("/doc", shot)) is .Err(.Occupied)
             Shared.with_mutex(m) { mut v => assert v.files.len() == 1 && v.files[0].bytes == [98] }
+        }
+    }
+}
+
+test "a failed unlink after link publication keeps both names and never retries the removal" {
+    let m = Shared.new_mutex(Volume { kinds: 1, fail_unlink: true })
+    defer Shared.release_mutex(move m)
+    provide { Names(m) } {
+        assert (try create_bytes("/doc",b"mine")) is .Err(.Io)
+        Shared.with_mutex(m) { mut v =>
+            assert !v.fail_unlink && v.files.len() == 2
+            assert v.files[0].inode == v.files[1].inode
+            assert v.files[1].name == "/doc" && v.files[1].bytes == std.bytes.of_str("mine")
         }
     }
 }

@@ -223,3 +223,205 @@ The app, markdown, page, diagram, session and store passed check and
 lint in their documented mirrors. Page lint still advises renaming the
 existing Theme.make constructor. See BLOOD-PROBLEMS.md for the service
 wiring diagnostic when checking session in the app mirror.
+
+## Writing commands on the December 26 checkout
+
+The comparison uses c881a4e and the writing changes in
+`t3/blood-writing-tables-find-and-paste-as`. Run these commands in the
+Mac queue from the Blood directory. The first takes an absolute path
+to the release executable.
+
+```sh
+python3 -B app/proof/writing.py "$bin"
+python3 -B app/proof/editor_measure.py writing
+python3 -B app/proof/editor_measure.py kills 1000 613800
+```
+
+The timing run inserts 100 letters at each of the start, middle and end
+of a generated note in Source. The table gives milliseconds. Each run
+contributes its highest p95 among the three positions. Work subtracts the
+explicit Metal wait for each letter. Finished includes the wait through
+the offscreen fence. Neither measures the display.
+
+| Note | Work before | Work after | Finished before | Finished after |
+| --- | ---: | ---: | ---: | ---: |
+| 10,000 bytes | 0.667 | 0.627 | 5.767 | 6.103 |
+| 10,485,760 bytes | 0.662 | 0.663 | 5.988 | 5.967 |
+
+These are medians over three runs per build in the same queue slot.
+The order was before, after, after, before, before, after. The one minute
+load average ranged from 12.62 to 13.36 on 14 cores. Both builds missed
+the 2 ms finished frame target. The results do not establish a speedup.
+
+The first separate runs gave 0.626 and 0.660 ms of work before the
+changes at loads 8.69 and 8.39. They gave 0.945 and 0.938 ms after at
+load 13.06. The load difference prompted the paired comparison.
+
+The interruption run passed 1,000 kills and 15,774 acknowledgements
+at starting load 14.62. The window suite passed all 26 names with
+Metal and CPU. The first slot skipped the windows because T3 Code had
+focus. The Metal export proof needed the read_pdf helper built before
+it could check the exported document. See NUMBERS.md for that command.
+
+The final mixed run passed 200,000 steps, including 12,386 marked text
+commits, at starting load 12.37. Each process verified 50,000 steps.
+
+```sh
+python3 -B app/proof/editor_measure.py mixed 50000 511310 511315 511321 511326
+app/alone test -k page. -k markdown. -k app. -k links -k config -k copying -k mdx --engine native --release --timeout 120
+pkg/session/alone test -k session. --engine native --release --timeout 120
+```
+
+The app selection passed 153 tests. Session passed 24. Both reported
+zero failures and zero refusals. The separate focused selection included
+the clipboard HTML and Live cell tests by title and passed 63 tests.
+
+## Second writing pass
+
+I saved the first writing pass locally before editing. Both builds use
+the same probe. The old draw timer was attached to the picture viewer.
+The corrected timer runs before the editor submits its frame. A timer
+in the temporary session copy separates Markdown token updates from edits.
+
+I ran `python3 -B app/proof/editor_measure.py writing` with the two
+instrumented release builds in one Mac queue slot. The order was before,
+after, after, before, before, after. Load ranged from 6.28 to 6.42 on
+14 cores. The input was generated ASCII prose with 1,000 byte paragraphs.
+Each position received 100 letters. The entries are medians of three
+runs in milliseconds, taking the largest p95 at the start, middle or end
+for each metric. The percentiles are independent and cannot be added.
+
+| Stage | 10 KB before | 10 KB after | 10 MiB before | 10 MiB after |
+| --- | ---: | ---: | ---: | ---: |
+| Text client | 0.0055 | 0.0044 | 0.0052 | 0.0059 |
+| Edit and input handling | 0.0266 | 0.0247 | 0.0282 | 0.0325 |
+| Incremental Markdown | 0.0139 | 0.0105 | 0.0191 | 0.0191 |
+| Layout | 0.1349 | 0.1168 | 0.1433 | 0.1417 |
+| Caret positions | 0.2717 | 0.0042 | 0.2578 | 0.0056 |
+| Draw commands | 0.0121 | 0.0337 | 0.0112 | 0.0509 |
+| Submission excluding GPU wait | 0.2754 | 0.1648 | 0.2529 | 0.2938 |
+| Offscreen GPU wait | 3.8405 | 3.0727 | 3.6824 | 5.6022 |
+| App work | 0.6796 | 0.3244 | 0.6430 | 0.5425 |
+| Finished frame | 5.0803 | 3.4128 | 4.8373 | 5.9113 |
+
+Replacing vector writes alone did not help. Asking CoreText for even the
+last stop on each changed line accounted for most of the caret cost.
+Printable ASCII in a fixed width paragraph now uses the font advance.
+Other paragraphs keep CoreText positions. After each timed series the
+probe checks every visible stop against CoreText to 0.01 point.
+
+Both sizes missed the 2 ms finished frame target. The 10 MiB GPU wait
+rose despite less app work. The probe measures an offscreen fence.
+It cannot measure display latency or prove performance for other scripts.
+
+The mixed run on seeds 631421, 631422, 631429 and 631436 passed 200,000
+steps at starting load 9.89. The interrupt run at offset 820031 passed
+1,000 kills and 15,526 acknowledgements at load 9.56. The later change
+to the clickable part of a disclosure was checked separately in
+`app/proof/writing.py`. The mixed and interruption runs do not click
+disclosures.
+
+Run `tools/proofs "$bin" large_find.py` once per renderer in the queue.
+The test canceled two literal queries after visible hits appeared,
+searched the 10 MiB file again and replaced two regular expression
+matches with captures. It compared the saved file with the expected
+bytes. The largest measured main thread search or replacement step
+was 2.647 ms on Metal at load 6.85 and 1.527 ms on CPU at load 16.20.
+This times query setup, slices and the edit command. It excludes frame
+presentation and does not establish a 4 ms bound for dense Replace All,
+other patterns or other machine loads.
+
+The final release selection passed 153 tests, and the session selection
+passed 24. Both reported zero failures and zero refusals. The 26 default
+window proofs and four additions passed with both Metal and CPU.
+The additional proofs were `large_find.py`, `corrections`, `side-editor`
+and `vim-window`. The correction test supplies its own replacement.
+It verifies that a fenced code example stays unchanged and that one undo
+restores the original spelling. Actual dictionary results, smart quotes
+and custom replacements still need a person.
+
+## Writing regression pass
+
+The initial byte probe failed 23 cases, including the two disputed table
+expectations described in EDITOR.md. The edge probe passed before edits.
+The window reproduced the Find fault with both typing and an input method
+commit. A separate probe confirmed the corrupted result, `Y barX`. The
+Vim Normal mode probe reproduced an unwanted Japanese commit.
+
+The final transaction run used `transactions.py 882771 300000` after its
+private build. Of 300,000 commands, 216,494 changed the document. Every
+command kind made edits. All edits matched the declared byte ranges and
+restored the text, primary selection and extra cursors through undo and
+redo. The test bypasses journal output in its copy. It cannot tell whether
+an otherwise valid declared range was the one the writer intended.
+
+The initial 236 Vim comparisons found 51 differences. After repairs the
+original batch form had one difference. A downward motion on the last
+line stopped the rest of Vim's batch, including a later paste. Running the
+paste as a separate command matched the editor. All 236 checks with that
+distinction passed. Three seeds covering 7,700 generated sequences also
+matched the text, caret and two registers. The generated cases include
+multibyte text and exclude joined emoji. They sample supported commands,
+not every Vim key.
+
+The original Live Preview proofs passed even without the image hit
+handler. The new test clicked inside the image and failed at the expected
+source offset when that handler was removed. A separate omission build
+disabled one behavior at a time. Each focused check passed with the
+behavior enabled and failed when disabled.
+
+| Area | Omissions caught |
+| --- | --- |
+| Writing | Cell navigation, row editing, mixed styles, second toggle, multiple cursors, restored cursors, list renumbering, URL paste, plain paste, table paste, completion, divider, Vim dispatch, folding, formatting and task changes |
+| Page | Inline caret anchoring and table caret mapping |
+| Window | Whole words, selection scope, capture groups, early visible matches and private spelling correction |
+
+These checks cover behavior groups. They do not prove every individual
+line is necessary. The delayed search and correction builds also passed
+the supplied race cases. Native input tests use the inactive window and
+a private board. Physical keyboard and candidate window behavior still
+need manual testing.
+
+### Regression timings
+
+I compared three release binaries in the Mac queue using
+`app/proof/editor_measure.py writing`. The control used the second
+writing pass with only the caret-position loop restored from c881a4e.
+The other two were the second pass as received and the repaired editor.
+The first attempt at staging the control included an unrelated benchmark
+package missing from the app lock. I then copied only the files present
+in the app mirror. I ran each order of the three binaries once. The
+second experiment reused the binaries for 12 rounds at 10 MiB with
+rotating order. Load ranged from 7.66 to 8.92 in the first experiment
+and 6.98 to 8.81 in the second.
+
+The entries are milliseconds. Each run contributed the largest p95
+of 100 inserted letters at the start, middle and end of the note. Each
+cell gives the median of those values. Work excludes the GPU fence wait.
+
+| Note and runs | Metric | Old caret loop | Second pass | Repaired editor |
+| --- | --- | ---: | ---: | ---: |
+| 10 KB, six | Work | 0.506 | 0.293 | 0.283 |
+| 10 KB, six | Finished | 2.846 | 2.543 | 2.440 |
+| 10 MiB, six | Work | 0.488 | 0.345 | 0.306 |
+| 10 MiB, six | GPU wait | 2.078 | 3.125 | 2.394 |
+| 10 MiB, six | Finished | 2.613 | 3.550 | 2.722 |
+| 10 MiB, twelve | Work | 0.961 | 0.472 | 0.512 |
+| 10 MiB, twelve | GPU wait | 4.335 | 4.009 | 3.109 |
+| 10 MiB, twelve | Finished | 4.817 | 4.289 | 3.539 |
+
+At 10 MiB the old loop finished sooner than the second pass in four of
+six pairs, then one of twelve. The repaired build ranged from 3.039 to
+15.544 ms in the repeat, with GPU waits between 2.800 and 12.903 ms.
+I found no consistent finished-frame regression attributable to the
+caret change. I kept the fixed-width calculation. The 2 ms target is
+still open. These timings cannot establish the instant of display.
+
+The final editor passed 155 selected app and package tests and 24
+session tests without failures or refusals. All 31 window checks passed
+in each renderer. The 10 MiB search and replacement proof measured
+0.710 ms on Metal and 0.700 ms on CPU for its longest timed step.
+The mixed run with seeds 930272 through 930275 passed 200,000 steps,
+including 12,557 marked commits, at starting load 6.57. The kill run at
+offset 950550 passed 1,000 interruptions with 15,634 acknowledgements
+at starting load 7.04. Page lint still advises renaming Theme.make.

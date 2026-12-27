@@ -4,12 +4,13 @@ fn alias_id(s: str) -> bool {
     block_id(s.replace(".","_").replace("-","_"))
 }
 
-// Keep style hints as inert metadata. The page palette and route solver
-// own contrast and offsets, even when a source specifies pixel positions.
-fn c4_hint(op: str,body: str,g: Graph) -> bool {
+// Apply updates after declarations and relationships, including forward references.
+fn c4_hint(op: str,body: str,mut g: Graph) -> bool {
     let fields = body.replace("\" $","\", $").split(",")
     let count: u64 = if op=="UpdateElementStyle" { 1 } else if op=="UpdateRelStyle" { 2 } else { 0 }
     if fields.len()<=count { return false }
+    let style = mermaid.NodeStyle {}
+    let offset = mermaid.Pt {}
     for i in 0..fields.len() {
         let arg = fields[i].trim()
         if i<count {
@@ -21,12 +22,39 @@ fn c4_hint(op: str,body: str,g: Graph) -> bool {
         let value = unquote(raw)
         if value.is_empty() || value.contains("\"") || !raw.starts_with("\"") || !raw.ends_with("\"") { return false }
         if count==0 {
-            if (key!="$$c4ShapeInRow" && key!="$$c4BoundaryInRow") || (std.num.parse_u64(value) ?? 0)==0 { return false }
-        } else if count==1 {
-            if key!="$$bgColor" && key!="$$fontColor" && key!="$$borderColor" { return false }
-        } else if key=="$$offsetX" || key=="$$offsetY" {
-            if number(value) is .None { return false }
-        } else if key!="$$lineColor" && key!="$$textColor" { return false }
+            let cols = std.num.parse_u64(value) ?? 0
+            if cols==0 { return false }
+            if key=="$$c4ShapeInRow" { g.shape_columns = cols }
+            else if key=="$$c4BoundaryInRow" { g.boundary_columns = cols }
+            else { return false }
+        } else if count==2 && (key=="$$offsetX" || key=="$$offsetY") {
+            let .Some(n) = number(value) else { return false }
+            if key=="$$offsetX" { offset.x = n.to_f32() } else { offset.y = n.to_f32() }
+        } else {
+            let .Some(c) = css_color(value) else { return false }
+            if count==1 && key=="$$bgColor" { style.fill = .Some(c) }
+            else if (count==1 && key=="$$fontColor") || (count==2 && key=="$$textColor") { style.text_color = .Some(c) }
+            else if (count==1 && key=="$$borderColor") || (count==2 && key=="$$lineColor") { style.stroke = .Some(c) }
+            else { return false }
+        }
+    }
+    if count==1 {
+        let id = g.ids.get(fields[0].trim()) ?? { return false }
+        let merged = mermaid.NodeStyle.merge(g.nodes[id].style,style)
+        g.nodes[id].style = move merged
+    } else if count==2 {
+        let u = g.ids.get(fields[0].trim()) ?? { return false }
+        let v = g.ids.get(fields[1].trim()) ?? { return false }
+        let found = false
+        for e in g.edges {
+            if e.from.index()!=u || e.to.index()!=v { continue }
+            let i = e.id.index()
+            let prior = g.edge_ink.get(i) ?? mermaid.NodeStyle {}
+            g.edge_ink.insert(i,mermaid.NodeStyle.merge(prior,style))
+            if offset.x!=0.0 || offset.y!=0.0 { g.offsets.insert(i,offset) }
+            found = true
+        }
+        return found
     }
     true
 }
@@ -45,9 +73,21 @@ fn arguments(body: str) -> Vec<str> {
             if quoted || ch!=44 { continue }
         }
         let field = body[begin..i].trim()
-        let value = if field.starts_with("$$tags=\"") && field.ends_with("\"") { unquote(after(field,"=")) } else { unquote(field) }
-        if quoted || field.is_empty() || value.contains("\"") || value.contains("`") || out.len()>=5 { return [] }
-        if !field.starts_with("\"") && !alias_id(field) && !field.starts_with("$$tags=\"") { return [] }
+        if quoted { return [] }
+        let attr = before(field,"=")
+        if field.starts_with("$$") {
+            let raw = after(field,"=")
+            if !raw.starts_with("\"") || !raw.ends_with("\"") || raw.len()<2 || unquote(raw).contains("\"") { return [] }
+            if attr=="$$sprite" || attr=="$$tags" || attr=="$$link" {
+                begin = i+1
+                continue
+            }
+            if attr!="$$descr" && attr!="$$techn" && attr!="$$type" { return [] }
+            field = raw
+        }
+        let value = unquote(field)
+        if value.contains("\"") || value.contains("`") || out.len()>=5 { return [] }
+        if !field.is_empty() && !field.starts_with("\"") && !alias_id(field) && number(field) is .None { return [] }
         out.push(move value)
         begin = i+1
     }
@@ -59,8 +99,22 @@ fn c4(mut d: Drawing,mut a: Source) -> Graph {
     let stack: Vec<mermaid.SubgraphId> = []
     let keys: Set<str> = Set.new()
     let types: Vec<str> = ["Person","System","SystemDb","SystemQueue","Container","ContainerDb","ContainerQueue","Component","ComponentDb","ComponentQueue"]
-    let frames: Vec<str> = ["Node","Boundary","Enterprise_Boundary","System_Boundary","Container_Boundary"]
-    for r in a.rows {
+    let frames: Vec<str> = ["Node","Node_L","Node_R","Deployment_Node","Boundary","Enterprise_Boundary","System_Boundary","Container_Boundary"]
+    // Collect definitions before relationships so a referenced service
+    // can be declared later, keeping source order within each pass.
+    let rows: Vec<u64> = []
+    let later: Vec<u64> = []
+    let updates: Vec<u64> = []
+    for i in 0..a.rows.len() {
+        let op = before(a.rows[i].text,"(")
+        if op.starts_with("Update") { updates.push(i) }
+        else if op.starts_with("Rel") || op=="BiRel" { later.push(i) }
+        else { rows.push(i) }
+    }
+    for i in later { rows.push(i) }
+    for i in updates { rows.push(i) }
+    for index in rows {
+        let r = a.rows[index]
         let s = r.text
         let line = r.at.line
         if line==a.header && s==d.kind { continue }
@@ -82,34 +136,46 @@ fn c4(mut d: Drawing,mut a: Source) -> Graph {
             break }
         let body = rest[0..rest.len()-1]
         if op=="UpdateLayoutConfig" || op=="UpdateElementStyle" || op=="UpdateRelStyle" {
-            if !c4_hint(op,body,g) { problem(mut d,line,"unsupported C4 style")
+            if !c4_hint(op,body,mut g) { problem(mut d,line,"unsupported C4 style")
                 break }
             d.items.push(Item { at:r.at,role:"config",text:s.clone() })
             continue
         }
         let fields = arguments(body)
-        if fields.len()<2 || fields[1].is_empty() || !alias_id(fields[0]) {
+        if body.contains("$$") { d.items.push(Item { at:r.at,role:"config",text:s.clone() }) }
+        let index_label = ""
+        if op=="RelIndex" {
+            if fields.len()<4 || fields[0].is_empty() { problem(mut d,line,"expected an index and a relationship")
+                break }
+            index_label = "${fields[0]}: "
+            let args: Vec<str> = []
+            for j in 1..fields.len() { args.push(fields[j].clone()) }
+            fields = move args
+        }
+        if fields.len()<2 || (!frame && fields[1].is_empty()) || !alias_id(fields[0]) {
             problem(mut d,line,"expected a C4 alias and label")
             break
         }
         let key = fields[0]
-        if op=="Rel" || op=="BiRel" || op=="Rel_Back" {
+        let directed = op=="Rel_Up" || op=="Rel_Down" || op=="Rel_Left" || op=="Rel_Right" || op=="Rel_U" || op=="Rel_D" || op=="Rel_L" || op=="Rel_R"
+        if op=="Rel" || op=="RelIndex" || op=="BiRel" || op=="Rel_Back" || directed {
             if fields.len()<3 || fields.len()>4 || !g.ids.contains(key) || !g.ids.contains(fields[1]) || g.edges.len()>=1500 {
                 problem(mut d,line,"expected two declared C4 endpoints and a label")
                 break
             }
-            let label = fields[2].clone()
+            if d.kind=="C4Dynamic" && index_label.is_empty() { index_label = "${g.edges.len()+1}: " }
+            let label = "$index_label${fields[2]}"
             if fields.len()==4 && !fields[3].is_empty() { label.push("\n[${fields[3]}]") }
             let u = g.ids.get(key) ?? 0
             let v = g.ids.get(fields[1]) ?? 0
-            connect(mut g,u,v,if op=="Rel" { "-->" } else if op=="Rel_Back" { "<--" } else { "<-->" },label)
+            connect(mut g,u,v,if directed || op=="Rel" || op=="RelIndex" { "-->" } else if op=="Rel_Back" { "<--" } else { "<-->" },label)
             a.edges.push(r.at)
             a.edge_labels.push(r.at)
             continue
         }
         let kind = if op.ends_with("_Ext") { op[0..op.len()-4].clone() } else { op.clone() }
-        let max_fields: u64 = if frame || kind=="Person" { 3 } else { 4 }
-        if !keys.insert(key.clone()) || fields.len()>max_fields || (!frame && !types.contains(kind)) {
+        let max_fields: u64 = if (frame && !op.contains("Node")) || kind=="Person" { 3 } else { 4 }
+        if (frame && !keys.insert(key.clone())) || fields.len()>max_fields || (!frame && !types.contains(kind)) {
             problem(mut d,line,"unsupported or duplicate C4 declaration")
             break
         }
@@ -119,24 +185,128 @@ fn c4(mut d: Drawing,mut a: Source) -> Graph {
         for i in 2..fields.len() {
             if !fields[i].is_empty() { text.push("\n${fields[i]}") }
         }
-        a.sites.insert(key.clone(),r.at)
+        let name = if frame { "frame:$key" } else { key.clone() }
+        a.sites.insert(name.clone(),r.at)
         if frame {
             if stack.len()>=8 || g.groups.len()>=200 { problem(mut d,line,"boundary limit exceeded")
                 break }
             let id = mermaid.SubgraphId.of(g.groups.len())
-            g.groups.push(mermaid.Subgraph { id,key:key.clone(),title:clean(text),parent:owner })
+            g.groups.push(mermaid.Subgraph { id,key:name,title:clean(text),parent:owner })
             stack.push(id)
         } else {
             if g.nodes.len()>=600 { problem(mut d,line,"node limit exceeded")
                 break }
             let icon = if kind=="Person" { "person" } else if kind.ends_with("Db") { "database" } else { "server" }
             g.icons.insert(key.clone(),icon)
+            let duplicate = g.ids.contains(key)
             let id = vertex(mut g,key,text)
-            g.nodes[id].subgraph = owner
+            if duplicate {
+                let prior = after(after(g.nodes[id].label,"\n"),"\n")
+                if fields.len()==2 && !prior.is_empty() { text.push("\n$prior") }
+                g.nodes[id].label = clean(text)
+                g.nodes[id].shape = .Rect
+                g.nodes[id].style.dashed = .None
+            } else { g.nodes[id].subgraph = owner }
+            if op.ends_with("_Ext") { g.nodes[id].style.dashed = .Some(true) }
             if kind=="Person" { g.nodes[id].shape = .Rounded }
             if kind.ends_with("Db") { g.nodes[id].shape = .Cylinder }
         }
     }
     if !stack.is_empty() { problem(mut d,a.header,"expected the end of a boundary") }
     g
+}
+
+// Offsets use the author's coordinate system in points. If a requested
+// position would cover another item, retain the reserved slot and report it.
+fn move_captions(mut d: Drawing,g: Graph) {
+    let base = g.nodes.len()+g.groups.len()
+    for i in 0..d.scene.edges.len() {
+        let .Some(by) = g.offsets.lookup(i) else { continue }
+        let .Some(r) = d.scene.edges[i].label_rect else { continue }
+        let rect = mermaid.Rect.new(r.x+by.x,r.y+by.y,r.w,r.h)
+        let group = (base+i).to_u32()
+        let clear = rect.x>=0.0 && rect.y>=0.0 && rect.right()<=d.scene.width && rect.bottom()<=d.scene.height
+        for node in d.scene.nodes { if node.rect.overlaps(rect,0.0) { clear = false
+            break } }
+        for label in d.scene.labels {
+            if label.group!=group && rect.overlaps(mermaid.Rect.new(label.x,label.y,label.w,label.h),0.0) { clear = false
+                break }
+        }
+        for s in d.scene.strokes {
+            if s.kind==.Arc { continue }
+            let c = if s.kind==.Line { middle(s.p0,s.p1) } else { s.ctrl }
+            if hits(s.p0,s.p1,c,rect,6) { clear = false
+                break }
+        }
+        if !clear {
+            d.items.push(Item { role:"unapplied",at:Range {},text:"C4 label offset",group })
+            continue
+        }
+        d.scene.edges[i].label_rect = .Some(rect)
+        for label in mut d.scene.labels {
+            if label.group==group { label.x+=by.x
+                label.y+=by.y }
+        }
+    }
+}
+
+// A feedback edge can stretch the entire outer rank beyond its boundary.
+// Stack peers inside the boundary's vertical span, leaving one lane below
+// the frame for each through connection.
+fn compact_peers(mut b: Placement,g: Graph,pad: f32) {
+    let n = g.nodes.len()
+    let frame = b.rects[n]
+    let root = n+1
+    if b.rects[root].h<=frame.bottom()+pad+20.0 { return }
+    let peers: Vec<Vec<u64>> = [[],[]]
+    for i in b.children[root] {
+        if i==n { continue }
+        let r = b.rects[i]
+        if r.right()<=frame.x { peers[0].push(i) }
+        else if r.x>=frame.right() { peers[1].push(i) }
+        else { return }
+    }
+    let y = Vec.filled(n,0.0f32)
+    for side in peers {
+        if side.is_empty() { continue }
+        let height: f32 = 0.0
+        for i in side { height+=b.rects[i].h+20.0 }
+        if height>frame.h { return }
+        let right = b.rects[side[0]].x>=frame.right()
+        let cursor = if right { frame.bottom()-height+10.0 } else { frame.y+(frame.h-height)/2.0+10.0 }
+        for i in side {
+            y[i] = cursor
+            cursor+=b.rects[i].h+20.0
+        }
+    }
+    let bottom = frame.bottom()
+    let offsets = Vec.filled(n,0.0f32)
+    for edge in g.edges {
+        let k = edge.id.index()
+        if b.tracks[k].container!=root { continue }
+        let u = if g.nodes[edge.from.index()].subgraph is .Some(_) { n } else { edge.from.index() }
+        let v = if g.nodes[edge.to.index()].subgraph is .Some(_) { n } else { edge.to.index() }
+        if u==n && v==n { continue }
+        let t = std.mem.replace(mut b.tracks[k],Track {})
+        let center: f32 = 0.0
+        if u!=n && v!=n {
+            bottom+=12.0
+            center = bottom
+        } else {
+            let i = if u==n { v } else { u }
+            center = y[i]+offsets[i]+if peers[1].contains(i) { b.rects[i].h/2.0 } else { t.label.h/2.0 }
+            offsets[i]+=t.label.h+12.0
+            bottom = std.num.max(bottom,center+t.label.h/2.0)
+        }
+        for p in mut t.points { p.y = center }
+        if u!=n && v!=n && !t.points.is_empty() {
+            let slot = ((t.points.len()+1)/4)*2
+            if slot<t.points.len() { center-=t.label.h/2.0-12.0
+                t.points[slot].y = center }
+        }
+        t.label.y = center-t.label.h/2.0
+        b.tracks[k] = move t
+    }
+    for side in peers { for i in side { b.rects[i].y = y[i] } }
+    b.rects[root].h = bottom+pad
 }

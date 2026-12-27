@@ -60,8 +60,8 @@ test "symlinks, hard links, xattrs, ACLs, FIFO and an exclusive conflict copy" {
         let _ = doc.replace(0, 2, "Our")?
         let revised = doc.snapshot()
         defer revised.close()
-        assert save(open(alias)?, revised)?.other_links == 1
-        assert open(path)?.bytes == std.bytes.of_str("﻿Our edits\r\nUntouched\rTail\n")
+        assert (try save(open(alias)?, revised)) is .Err(.ReadOnly)
+        assert open(path)?.bytes == open(copy)?.bytes
         assert open("$root/link")?.bytes == open(copy)?.bytes
     }
 }
@@ -218,5 +218,50 @@ test "binary export refuses an occupied name" {
         create_bytes(path, bytes)?
         assert (try create_bytes(path, [1u8])) is .Err(.Occupied)
         assert std.sys.Fs.read(path)? == bytes
+    }
+}
+
+test "losing write access or replacing a note with a folder does not publish a sibling" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-permission")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"before")?
+        let doc = text.Document.open([98],text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        let first = open(path)?
+        run("chmod",["444",path.clone()])?
+        assert (try save(first,shot)) is .Err(.ReadOnly)
+        assert open(path)?.bytes == first.bytes && std.sys.Fs.list(root)?.len() == 1
+        run("chmod",["600",path.clone()])?
+        let second = open(path)?
+        run("chmod",["500",root.clone()])?
+        let blocked = try save(second,shot)
+        let writable = open(path)?.id.writable
+        run("chmod",["700",root.clone()])?
+        assert blocked is .Err(.ReadOnly) && writable == 0 && open(path)?.bytes == first.bytes
+        Disk.remove(path)?
+        run("mkdir",[path.clone()])?
+        assert (try save(second,shot)) is .Err(.NotRegular)
+        assert std.sys.Fs.list(root)?.len() == 1
+        run("rmdir",[path.clone()])?
+        assert (try create("$root/doc.md/lost",shot)) is .Err(.Missing)
+    }
+}
+
+test "changing only capitalization preserves the inode and bytes" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-case")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/before.md"
+        std.sys.write_text(path,"﻿a\r\nlast")?
+        let base = open(open(path)?.resolved)?
+        let moved = relocate(base,"$root/Before.md")?
+        assert moved.bytes == base.bytes && moved.id.inode == base.id.inode
+        assert moved.resolved.ends_with("/Before.md")
     }
 }

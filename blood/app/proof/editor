@@ -98,3 +98,31 @@ grep -q 'read-only' "$tmp/refusal"
 test "$(cat "$tmp/elsewhere/other.md")" = outside
 test -z "$(find "$tmp/allowed" -name '*.smd' -print)"
 echo "Guard refused an outside symlink"
+
+printf 'cat cat' >"$tmp/repeat.md"
+cat >"$tmp/steps" <<STEPS
+open $tmp/repeat.md
+menu 51
+key 63235 2
+key 63235 2
+key 63235 2
+menu 164
+commit *
+editor-value *cat* *cat*
+cmd z
+editor-value cat cat
+key 63232 1
+key 63235 2
+key 63235 2
+key 63235 2
+menu 164
+mark に
+mark 日本
+commit 日本
+editor-value 日本 cat
+cmd z
+editor-value cat cat
+close
+STEPS
+SIMPLEMD_BLOOD_EDIT_ONLY="$tmp" SIMPLEMD_BLOOD_HOME="$tmp/ime-home" perl -e 'alarm 6; exec @ARGV' "$1" --window-drive "$tmp/steps"
+echo "Occurrence edits and marked text passed"

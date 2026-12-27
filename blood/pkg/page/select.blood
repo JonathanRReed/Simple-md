@@ -155,6 +155,9 @@ pub fn Page.under(p: Page, x: f32, y: f32) -> Under needs { Shaper } {
     let at = byte_in(b, s)
     if at > r.from && Shaper.caret(r.text, r.line, at - r.origin) > s.x { at -= 1 }
     if at >= r.to && at > r.from { at = r.to - 1 }
+    for expression in b.laid.shown.expressions {
+        if at>=expression.at && at<expression.to { return .Hint { full:expression.source.clone() } }
+    }
     if link_at(b, at) is .Some(l) { return .Link { url: l.url.clone(), title: l.title.clone(), note: l.note } }
     .Text
 }

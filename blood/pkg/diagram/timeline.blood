@@ -53,7 +53,7 @@ fn timeline<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
         if need>available { periods[begin].width+=need-available }
     }
     let x: f32 = 14.0
-    let y: f32 = if sections.len()>1 { 90.0 } else { 46.0 }
+    let y: f32 = if sections.len()>1 { 68.0+size*1.35 } else { 46.0 }
     let start = x
     let height = size*1.35+18.0
     let dark = luminance(st.surface)<0.3

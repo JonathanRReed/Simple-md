@@ -11,6 +11,7 @@ pub shareable extern service Native {
     fn metadata(fd: i32, path: [u8], id: Identity, mut names: [u8]) -> i32 = "smd_metadata"
     fn flush(fd: i32) -> i32 = "smd_flush"
     fn publish(a: [u8], b: [u8], op: i32) -> i32 = "smd_publish"
+    fn remove_version(path: [u8], expected: Identity) -> i32 = "smd_remove_version"
     fn remove(path: [u8]) -> i32 = "smd_remove"
     fn sync(dir: [u8]) -> i32 = "smd_sync"
     fn reader(path: [u8], follow: i32, mut id: Identity, mut target: [u8]) -> i32 = "smd_reader"
@@ -29,6 +30,7 @@ priv fn checked(n: i32) -> i32 fails { Problem } {
         6 => fail .Busy
         7 => fail .NotRegular
         8 => fail .InvalidPath
+        10 => fail .CrossDevice
         _ => fail .Io
     }
 }
@@ -81,8 +83,11 @@ pub layer Mac: Disk needs { Native } {
     fn flush(fd: i32) fails { Problem } { let _ = checked(Native.flush(fd))? }
     fn close(fd: i32) fails { Problem } { let _ = checked(Native.finish(fd))? }
     fn publish(a: str, b: str, operation: Publish) fails { Problem } {
-        let op: i32 = match operation { .Swap => 1, .Exclusive => 0, .Link => 2, .Claim => 3, .Free => 4 }
+        let op: i32 = match operation { .Swap => 1, .Exclusive => 0, .Link => 2 }
         let _ = checked(Native.publish(std.bytes.of_str(a), std.bytes.of_str(b), op))?
+    }
+    fn remove_version(path: str, expected: Identity) fails { Problem } {
+        let _ = checked(Native.remove_version(std.bytes.of_str(path),expected))?
     }
     fn remove(path: str) fails { Problem } { let _ = checked(Native.remove(std.bytes.of_str(path)))? }
     fn sync(dir: str) fails { Problem } { let _ = checked(Native.sync(std.bytes.of_str(dir)))? }

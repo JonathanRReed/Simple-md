@@ -68,15 +68,25 @@ static BOOL nearbyRoot(NSString *path, NSString *home) {
     return ![base hasPrefix:folder] && ![folder hasPrefix:[base stringByAppendingString:@"library/"]];
 }
 
+uint64_t sm_project(const uint8_t *, size_t, uint8_t *, size_t);
+
 void sm_nearby(uint64_t host, int32_t turn, const uint8_t *path, size_t n) {
     @autoreleasepool {
-        NSString *folder = text_of(path,n);
+        NSArray *folders = [text_of(path,n) componentsSeparatedByString:@"\n"];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
             @autoreleasepool {
                 unsigned left = 20000;
                 NSMutableArray *paths = [NSMutableArray array];
                 NSString *home = NSHomeDirectory();
-                if (nearbyRoot(folder.stringByStandardizingPath,home)) {
+                NSMutableSet *indexed = [NSMutableSet set];
+                for (NSString *base in folders) {
+                    if (!left || indexed.count >= 32) break;
+                    if (!nearbyRoot(base.stringByStandardizingPath,home)) continue;
+                    uint8_t project[PATH_MAX+1];
+                    size_t size = sm_project((const uint8_t *)base.UTF8String,strlen(base.UTF8String),project,sizeof project);
+                    NSString *folder = size ? text_of(project+1,size-1) : base;
+                    if ([indexed containsObject:folder]) continue;
+                    [indexed addObject:folder];
                     int fd = open(folder.fileSystemRepresentation,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
                     char physical[PATH_MAX];
                     if (fd >= 0) {

@@ -1,0 +1,100 @@
+namespace page
+
+/// Each pair is x,y on a ten point grid. Spaces lift the pen.
+fn symbol(name: str) -> str {
+    let key=name.lower()
+    if key.starts_with("fa-") { key=key[3..key.len()].clone() }
+    if key.starts_with("lucide-") { key=key[7..key.len()].clone() }
+    match key {
+        "rocket" => "2551709092754725 25220525 47774947 2718 6363"
+        "lock" | "lock-keyhole" => "1484881814 24216164 4556"
+        "unlock" => "1484881814 242161 4556"
+        "book" | "book-open" => "018141490901 41818949"
+        "code" | "code-xml" => "320537 729567 6039"
+        "terminal" | "square-terminal" => "114517 4787"
+        "file" | "file-text" | "file-lines" => "105083891910 505383 3565 3767"
+        "folder" | "folder-open" => "11315292881811"
+        "database" => "12207182732812 121828788782 15267685"
+        "cloud" => "170514233140717385967817"
+        "bolt" | "zap" => "60155539845460"
+        "star" => "5063937679471936034350"
+        "heart" => "490412314361829449"
+        "check" | "check-circle" | "circle-check" => "153892"
+        "x" | "xmark" => "1188 8118"
+        "plus" => "5059 0595"
+        "minus" => "0595"
+        "arrow-right" => "0595 519559"
+        "arrow-left" => "9505 410549"
+        "arrow-up" => "5950 055095"
+        "arrow-down" | "download" => "5057 245784 1999"
+        "upload" => "5750 235083 1999"
+        "link" | "link-2" => "2460909366 7539090633 3663"
+        "external-link" | "arrow-up-right-from-square" => "418101098986 3681 518184"
+        "search" | "magnifying-glass" => "03205063652303 5599"
+        "settings" | "gear" | "sliders" => "0292 0595 0898 2123 6466 3739"
+        "house" | "home" => "055095 1419393656597974"
+        "user" => "315173553431 18276688"
+        "users" => "1131331311 18256688 61818363"
+        "shield" | "shield-check" => "12509286491912 354663"
+        "key" => "30606336332030 3609 1728"
+        "globe" | "earth" => "033060939669390603 503659 506659 0595"
+        "mail" | "envelope" => "1191981811 114591"
+        "message-circle" | "message-square" | "comment" => "11919747191711"
+        "info" | "circle-info" => "033060939669390603 5252 5457"
+        "circle-help" | "question" | "help-circle" => "2363735546 4848"
+        "triangle-alert" | "alert-triangle" | "warning" => "50099950 5356 5858"
+        "lightbulb" | "light-bulb" => "374603307094776737 3959"
+        "clock" => "033060939669390603 525565"
+        "calendar" => "1282881812 1484 2023 7073"
+        "image" => "1191981811 1725366377 3333"
+        "video" => "1161681811 63919766"
+        "play" => "21952921"
+        "pause" => "2128 7178"
+        "circle" => "033060939669390603"
+        "square" => "1181881811"
+        "box" | "package" | "cube" => "03509397490703 034593 4549"
+        "layers" | "layer-group" => "0350934503 064896"
+        "grid" | "grid-2x2" | "table" => "1191991911 1595 5159"
+        "list" => "3292 3595 3898 1212 1515 1818"
+        "menu" | "bars" => "1292 1595 1898"
+        "laptop" | "monitor" => "1181871711 0999"
+        "smartphone" | "mobile" => "2070792920 4757"
+        "cpu" | "microchip" => "2272772722 3032 6062 3739 6769 0323 7393 0626 7696"
+        "chart-bar" | "bar-chart" | "chart-column" => "101999 3638 5258 7578"
+        "git-branch" | "code-branch" => "2029 268380"
+        "share" | "share-2" => "810589 638185"
+        "copy" => "3373793933 15511116"
+        "pen" | "pencil" | "edit" => "177192391917 6284"
+        "trash" | "trash-2" => "1292 22297972 4060 4447 6467"
+        "eye" => "05317395793905 3454635634"
+        "flag" => "19117093844314"
+        "map-pin" | "location-dot" => "49142361748449 4444"
+        "sparkles" | "sparkle" => "405484564934043440 7073 5292"
+        "sun" => "344363654634 4041 4849 0414 8494 1122 6677 7162 1726"
+        "moon" => "40141747966939061340"
+        _ => ""
+    }
+}
+
+fn draw_symbol(mut out: Laid,path: str,x: f32,y: f32,unit: f32,ink: u32) {
+    let i: u64=0
+    let a: f32=0.0
+    let b: f32=0.0
+    while i+1<path.len() {
+        if path.byte(i)==32 { i+=1; continue }
+        let u=(path.byte(i)-48).to_f32()
+        let v=(path.byte(i+1)-48).to_f32()
+        if i>0 && path.byte(i-1)!=32 {
+            let steps=std.num.max(1u64,std.num.max(std.f32.abs(u-a),std.f32.abs(v-b)).to_u64()*2)
+            for k in 0..steps+1 {
+                let t=k.to_f32()/steps.to_f32()
+                let dot=plain_mark(x+(a+(u-a)*t)*unit,y+(b+(v-b)*t)*unit,unit,unit,ink)
+                dot.radii=[unit,unit,unit,unit]
+                out.marks.push(dot)
+            }
+        }
+        a=u
+        b=v
+        i+=2
+    }
+}

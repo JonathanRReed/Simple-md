@@ -35,11 +35,15 @@ with candidate(mirror) as stage:
             continue
         }
         let ok = d.play''')
+    patch("../pkg/session/session.blood","pub linear struct Session {",
+          "pub linear struct Session {\n    pub parse_ns: u64 = 0")
+    patch("../pkg/session/session.blood","    let (next, changes) = s.tree.edited(s.doc.text(), delta)",
+          "    let parse_start = std.perf.now_ns()\n    let (next, changes) = s.tree.edited(s.doc.text(), delta)\n    s.parse_ns = std.perf.now_ns()-parse_start")
     patch("editor.blood","struct Editor {","struct Editor {\n    profile: [u64; 4] = [0; 4]")
     patch("editor.blood","    let commands =", "    p.editor.profile[0] = std.perf.now_ns()\n    let commands =")
     patch("source.blood","    p.editor.reveal = false", "    p.editor.profile[1] = std.perf.now_ns()\n    p.editor.reveal = false")
     patch("source.blood","    ui.MacClient.put(id, move c)\n    let _", "    p.editor.profile[2] = std.perf.now_ns()\n    ui.MacClient.put(id, move c)\n    let _")
-    patch("pane.blood","    let _ = p.stage.show", "    p.editor.profile[3] = std.perf.now_ns()\n    let _ = p.stage.show")
+    patch("pane.blood","    let _ = p.stage.show(p.host, flags)", "    p.editor.profile[3] = std.perf.now_ns()\n    let _ = p.stage.show(p.host, flags)")
     patch("native.blood","fn start(", 'fn waited() -> u64 = "sm_waited"\n    fn start(')
     metal = stage/"pkg/ui/mac/metal_mac.m"
     text = metal.read_text()
@@ -49,6 +53,25 @@ with candidate(mirror) as stage:
     mix = len(sys.argv)>1 and sys.argv[1] in ("mixed","kills")
     if mix:
         if sys.argv[1] == "kills":
+            # Stop at a known boundary inside the real transition. The parent
+            # checks all three journals against the same durable acknowledgements.
+            patch("native.blood","fn start(", 'fn boundary(phase: u32) = "sm_boundary"\n    fn start(')
+            with (stage/"app/native/app.m").open("a") as f:
+                f.write(r"""
+#include <unistd.h>
+void sm_boundary(uint32_t phase) {
+    static int armed;
+    if (!phase) {
+        const char *point = getenv("SMD_STOP_PHASE");
+        armed = point ? atoi(point) : 0;
+    } else if ((int)phase == armed) {
+        if (write(STDOUT_FILENO,"boundary\n",9)!=9) abort();
+        for (;;) pause();
+    }
+}
+""")
+            patch("tabs.blood","    p.selected = false","    p.selected = false\n    Mac.boundary(1)")
+            patch("tabs.blood","        d.panes[k].host = d.panes[j].host","        d.panes[k].host = d.panes[j].host\n        Mac.boundary(2)")
             patch("journal_probe.blood","        if logs.len() != 1 { return 3 }",'''        for name in logs {
             let .Ok(item) = try store.recover(name) else { continue }
             defer item.close()?
@@ -70,6 +93,8 @@ void sm_compose(uint64_t host) {
 }
 ''')
         shutil.copy(app/"proof/mixed.in",stage/"app/mixed.blood")
+        if sys.argv[1]=="kills":
+            patch("mixed.blood","            d.move_tab(k,0,0)", "            Mac.boundary(0)\n            d.move_tab(k,0,0)")
         patch("editor_measure.blood", '    if mode == "documents"', '''    if mode.starts_with("mixed ") {
             mixed(id,mut papers,jobs,news,io,mode[6..mode.len()])
             return
@@ -125,7 +150,8 @@ void sm_compose(uint64_t host) {
             subprocess.run([exe,"--headless-drive",path/"steps"],check=True,
                 env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(path/"settings"),SIMPLEMD_BLOOD_EDIT_ONLY=str(path)))
         sys.exit(0)
-    if len(sys.argv) > 1:
+    writing = sys.argv[1:2] == ["writing"]
+    if len(sys.argv) > 1 and not writing:
         for seed in (list(map(int,sys.argv[2:])) or [17,51,227,1229]):
             path = stage/str(seed)
             path.mkdir()
@@ -134,15 +160,18 @@ void sm_compose(uint64_t host) {
             subprocess.run([exe,"--headless-drive",path/"steps"],check=True,
                 env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(path/"settings"),SIMPLEMD_BLOOD_EDIT_ONLY=str(path)))
         sys.exit(0)
-    for size in [5,50,4]:
+    for size in ([10_000,10_485_760] if writing else [5,50,4]):
         path = stage/str(size)
         path.mkdir()
         para = (b"needle " + b"The cabin stood at the far side of the lake. "*30)[:998]+b"\n\n"
-        (path/"note.md").write_bytes(para * (size*1000))
+        length = size if writing else size*1_000_000
+        (path/"note.md").write_bytes((para * ((length+999)//1000))[:length])
         steps = ["open "+str(path/"note.md"),"menu 51","measure fresh","measure switch"]
         if size == 5:
             steps.append("measure idle")
         steps += ["measure age","measure edited","measure paste"]
+        if writing:
+            steps = steps[:3]
         if size == 4:
             (path/"note.md").write_bytes(b"needle in a line.\n\n"*50_000)
             steps = [steps[0], steps[1], "measure replace"]

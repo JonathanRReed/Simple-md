@@ -33,7 +33,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
 
 /// Another size or theme of the window.
 pub fn Pane.fit(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
-    let (w, h, theme) = (p.column(), p.room(), p.theme.clone())
+    let (w, h, theme) = (p.preview_width(), p.room(), p.theme.clone())
     if paper_of(papers, p.id) is .Some(i) { if p.ready { p.page.change(papers[i].syntax(), papers[i].content(), move theme, w, h) } }
     p.dirty = true
 }
@@ -129,6 +129,7 @@ pub fn Pane.frame(mut p: Pane, papers: Vec<Paper>, at: Option<u64>, now: u64) ->
         while !p.page.settle(papers[i].syntax(), text) {}
         // The first pass replaces height estimates near the end. Re-anchor
         // against those measured rows before publishing the frame.
+        p.resume_tail()
         if p.following && p.page.most() - p.page.offset() > 0.25 {
             p.page.scroll_to(p.page.most())
             while !p.page.settle(papers[i].syntax(), text) {}
@@ -152,6 +153,9 @@ fn Pane.glide_by(mut p: Pane, by: f32) needs { ui.WindowHost } {
 
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
+    if ev.kind==7 && ev.a==9 && ev.mods & 8!=0 {
+        return d.tab_order(k,if ev.mods & 2!=0 { PREV_TAB } else { NEXT_TAB })
+    }
     if d.panes[k].picker.kind != 0 && ev.kind >= 3 && ev.kind <= 8 {
         if d.panes[k].picker.kind == PICTURE { return d.panes[k].picture_event(ev) }
         d.pick_event(k, papers, ev, jobs)
@@ -175,6 +179,8 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         }
     }
     if ev.kind == 4 && (!d.panes[k].zen || d.panes[k].revealed) && d.panes[k].ready && d.panes[k].editor.client == 0 && y >= d.panes[k].h-FOOTER {
+        let review = d.panes[k].review_button(x)
+        if review != 0 && (ev.mods >> 16) & 3 == 0 { return d.command(papers,review,host,jobs) }
         if d.panes[k].outline_button(x,y) && (ev.mods >> 16) & 3 == 0 {
             return d.panes[k].toggle_outline(papers)
         }
@@ -220,12 +226,12 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             if ev.mods & 1 != 0 {
                 d.office.quitting = true
                 for p in mut d.panes { p.closing = true }
-            } else if d.panes[k].pinned {
-                d.panes[k].tell("Unpin this tab to close it.")
-                for p in d.panes {
-                    if p.host != host && !p.closing { Mac.front(p.host); break }
+            } else {
+                for i in 0..d.panes.len() {
+                    if d.panes[i].host==host && d.panes[i].pinned { return d.close_tab(i) }
                 }
-            } else { d.panes[k].closing = true }
+                for p in mut d.panes { if p.host==host { p.closing = true } }
+            }
         }
         12 | 13 => {
             d.panes[k].top = Mac.top(host)
@@ -254,7 +260,6 @@ fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.
 
 fn Pane.wheel(mut p: Pane, x: f32, y: f32) {
     p.glide = .None
-    if !p.split.routing { p.following = false }
     // What was under the mouse has moved away.
     p.hover = ""
     if !p.ready { return }
@@ -267,7 +272,7 @@ fn Pane.wheel(mut p: Pane, x: f32, y: f32) {
         p.dirty = true
         return
     }
-    if std.f32.abs(x) > std.f32.abs(y) { if p.page.area_at(p.mouse.0, p.mouse.1 - p.down()) is .Some(a) { let _ = p.page.slide(a, -x) } } else { p.page.scroll_by(-y) }
+    if std.f32.abs(x) > std.f32.abs(y) { if p.page.area_at(p.mouse.0, p.mouse.1 - p.down()) is .Some(a) { let _ = p.page.slide(a, -x) } } else { if !p.split.routing { p.pause_tail() }; p.page.scroll_by(-y) }
     p.dirty = true
 }
 
@@ -567,6 +572,8 @@ fn Pane.ask_menu(mut p: Pane, mut o: Office, x: f32, y: f32) needs { ui.WindowHo
     Mac.popup()
     Mac.item(COPY, "Copy", "", 0)
     Mac.item(COPY_SOURCE, "Copy as Markdown", "", 0)
+    Mac.item(COPY_RICH,"Copy as rich text","",0)
+    Mac.item(COPY_HTML,"Copy as HTML","",0)
     if link != "" { Mac.item(COPY_LINK, "Copy Link", "", 0) }
     o.asked = (p.id, link, "", x, y)
     Mac.popup_show(p.host, if p.split.routing { x+p.column() } else { x }, y)
@@ -587,7 +594,7 @@ fn Pane.close_find(mut p: Pane) {
 
 fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.WindowHost, Mac, page.Shaper } {
     if mods & 1 != 0 { return }
-    if !p.split.routing && (key == 63232 || key == 63276 || key == 63273) { p.following = false }
+    if !p.split.routing && (key == 63232 || key == 63276 || key == 63273) { p.pause_tail() }
     if p.outline.focus {
         if key == 27 { return p.toggle_outline(papers) }
         if key == 13 { return p.outline_click(papers, 43.0) }
@@ -600,6 +607,9 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
             p.dirty = true
         }
         return
+    }
+    if p.ready && !p.find.focus && !p.find.open && (mods==0 || mods==2) && paper_of(papers,p.reader_id()) is .Some(i) {
+        if p.page.control(papers[i].syntax(),papers[i].content(),key,mods==2) { p.dirty=true; return }
     }
     if key == 27 { return p.close_find() }
     if p.find.focus {
@@ -635,7 +645,7 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
 }
 
 fn Pane.jump(mut p: Pane, end: bool) {
-    if !p.split.routing && !end { p.following = false }
+    if !p.split.routing && !end { p.pause_tail() }
     p.glide = .None
     if p.ready { p.page.scroll_to(if end { p.page.most() } else { 0.0 }) }
     p.dirty = true
@@ -655,6 +665,8 @@ fn Pane.step(mut p: Pane, papers: Vec<Paper>, next: bool) needs { page.Shaper } 
 /// A command of a menu, for the window `host`.
 pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     if d.pane_of(0, host) is .Some(k) {
+        if d.file_command(k,tag) { return }
+        if tag>=CLOSE_TAB && tag<=NUMBER_TAB+8 { return d.tab_order(k,tag) }
         if d.panes[k].picker.kind == PICTURE && (tag == LARGER || tag == SMALLER || tag == ACTUAL) {
             d.panes[k].picker.magnify(tag)
             d.panes[k].dirty = true
@@ -675,6 +687,9 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             d.panes[k].top = Mac.top(host)
             if d.panes[k].zen { d.panes[k].outline = Outline {} }
             return d.panes[k].fit(papers)
+        }
+        if tag==COMPLETE_LINK && d.panes[k].editor.client!=0 {
+            d.panes[k].editor.link_candidates=d.link_options(papers,k)
         }
         if tag == SORT_TABLE && d.panes[k].editor.client == 0 { return d.pick(k,tag,papers) }
         if tag == PICTURE { return d.panes[k].view_picture() }
@@ -820,6 +835,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
             return p.tell("Open a saved file in Read first.")
         }
         if tag == FOLLOW {
+            p.paused_tail = false
             p.following = !p.following
             if p.following { p.jump(true) }
         } else {
@@ -834,9 +850,14 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         if p.ready && !p.part && p.path != "" {
             p.pinned = !p.pinned
             o.settings.pin(p.path,p.pinned)
+            p.tab_changed = true
             p.tell(if p.pinned { "Tab pinned" } else { "Tab unpinned" })
         }
         return
+    }
+    if (tag==COPY_RICH || tag==COPY_HTML) && p.editor.client==0 && p.ready {
+        let i=paper_of(papers,p.reader_id()) ?? { return }
+        return p.copy_reader(mut o,papers[i].syntax(),papers[i].content(),tag)
     }
     if o.logs != "" && (tag == SOURCE || tag == EDIT || tag == LIVE || tag == SIDE || (p.editor.active && tag >= EDIT) || (p.editor.client != 0 && (tag == FIND || tag == NEXT || tag == PREVIOUS || tag == ALL || tag == PASTE || tag == COPY || tag == COPY_SOURCE))) {
         p.editor.commands.push(tag)
@@ -863,7 +884,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
     p.dirty = true
     let copy = ""
     match tag {
-        COPY | COPY_SOURCE => { if p.find.focus { copy = p.find.query.clone() } else if p.page.chosen() is .Some(r) { copy = if tag == COPY && !papers[i].syntax().options.mdx { p.page.plain(papers[i].syntax(), now, r.0, r.1) } else { p.page.source(papers[i].syntax(), now, r.0, r.1) } } }
+        COPY | COPY_SOURCE => return p.copy_reader(mut o,papers[i].syntax(),now,tag)
         COPY_LINK => copy = o.asked.1.clone()
         ALL => { if !p.part { p.page.pick_all() } }
         PASTE => {
@@ -915,4 +936,33 @@ fn Pane.has_task_button(p: Pane, x: f32, y: f32) -> bool {
     p.ready && p.summary.done && !p.summary.tasks.is_empty() && p.editor.client == 0 &&
         p.editor.status == "" && !p.outline.open && p.toast == "" && p.hover == "" &&
         box(p.w-126.0,p.h-32.0,116.0,24.0).holds(x,y)
+}
+
+fn link_name(name: str) -> str {
+    name.replace("%","%25").replace("#","%23").replace(" ","%20").replace("(","%28").replace(")","%29")
+}
+
+// Offer headings from open sibling buffers, including unsaved edits. Never
+// read the destination named by a document.
+priv fn Desk.link_options(d: Desk,papers: Vec<Paper>,index: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let p: view Pane = d.panes[index]
+    if p.path=="" { return out }
+    let k=paper_of(papers,p.id) ?? { return out }
+    let current=papers[k].content()
+    let at=std.num.min(current.len(),p.editor.last.head)
+    let line=source_string(current,current.line_start(current.point_at(at).line),at)
+    for pane in d.panes {
+        if pane.id==p.id || pane.path=="" || folder_of(pane.path)!=folder_of(p.path) { continue }
+        let name=link_name(name_of(pane.path))
+        out.push(name.clone())
+        if !line.contains("]($name#") { continue }
+        let peer=paper_of(papers,pane.id) ?? { continue }
+        let paper: view Paper = papers[peer]
+        let c=paper.content()
+        for h in paper.syntax().headings_in(c.bytes(0,c.len())) {
+            out.push("$name#${h.anchor}")
+        }
+    }
+    move out
 }

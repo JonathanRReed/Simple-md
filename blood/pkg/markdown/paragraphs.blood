@@ -49,6 +49,7 @@ priv fn finish_paragraph(mut p: Parser, d: [u8], known: [u64]) {
     if p.joined {
         let from = p.lines[0].from
         let to = p.lines[p.lines.len() - 1].to
+        if from == 0 && to >= 16384 && plain_lines(d[from..to]) { p.plain = to }
         write_paragraph(mut p, d[from..to], known, blank)
     } else {
         let text = std.mem.take(mut p.text)
