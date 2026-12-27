@@ -8,7 +8,8 @@ from urllib.parse import unquote
 
 assert os.environ["MAC_SLOT_HELD"]
 binary=sys.argv[1]
-png=(Path(__file__).resolve().parents[2]/"spikes/page/moon.png").read_bytes()
+build_root=Path(__file__).resolve().parents[2]
+png=(build_root/"spikes/page/moon.png").read_bytes()
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp).resolve()
     home=root/"profile"
@@ -56,13 +57,17 @@ with tempfile.TemporaryDirectory() as tmp:
     run(["source-bytes ![Moon](/moon.png)", "reader-idle","menu 49","picture moon.png","key 27 0","web-output loaded"])
     note.write_text('<picture><source srcset="/moon.png 1x, /moon.png 2x"><img alt="Moon" src="/missing.png"></picture>')
     run(["web-output loaded"])
+    responsive=note.read_text()
+    (public/"wave.svg").write_bytes((build_root/"spikes/page/wave.svg").read_bytes())
+    note.write_text("![Wave](/wave.svg)")
+    run(["web-output loaded"])
+    note.write_text(responsive)
     marker.unlink()
     run(["web-output missing"])
     marker.touch()
     public.rename(root/"elsewhere")
     public.symlink_to(root/"elsewhere")
     run(["web-output missing"])
-    note.write_text("Keep")
     note=notes/"Project.md"
     marker.unlink()
     note.write_text("![Moon](../../../art/Sea%20%281%29.png)")

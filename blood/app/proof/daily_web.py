@@ -46,6 +46,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             data=b"junk" if self.path=="/bad" else png
+            if self.path=="/exact":
+                data=png+bytes(20_000_000-len(png))
+            if self.path=="/inert":
+                data=f'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><script>fetch("{base}/forbidden")</script><image href="{base}/forbidden" width="16" height="16"/></svg>'.encode()
             if self.path.startswith("/pool"):
                 data=png+bytes((17<<20)-len(png))
             if self.path=="/svg":
@@ -56,8 +60,8 @@ class Handler(BaseHTTPRequestHandler):
                 for _ in range(21): self.wfile.write(bytes(1<<20))
                 return
             self.send_response(200)
-            self.send_header("Content-Length",str(21<<20 if self.path=="/big" else len(data)))
-            self.send_header("Content-Type","image/svg+xml" if self.path=="/svg" else "image/png")
+            self.send_header("Content-Length",str(20_000_001 if self.path=="/big" else len(data)))
+            self.send_header("Content-Type","image/svg+xml" if self.path in ("/svg","/inert") else "image/png")
             self.send_header("Set-Cookie","marker=secret")
             self.end_headers()
             self.wfile.write(data)
@@ -93,6 +97,43 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not result.returncode,(name,result.stderr[-800:],requests[-2:])
         print(name,flush=True)
 
+    if "--boundary" in sys.argv:
+        # Fabricate a globally addressed interface. No socket or DNS call is needed.
+        probe=root/"peers.m"
+        probe.write_text(r"""
+#import <Foundation/Foundation.h>
+static NSString *text_of(const uint8_t *s,size_t n) { return @""; }
+#include "web.inc"
+int main(void) {
+    struct sockaddr_in me={.sin_len=sizeof me,.sin_family=AF_INET},mask=me,peer=me;
+    struct ifaddrs iface={.ifa_addr=(struct sockaddr *)&me,.ifa_netmask=(struct sockaddr *)&mask};
+    inet_pton(AF_INET,"203.0.113.1",&me.sin_addr);
+    inet_pton(AF_INET,"255.255.255.0",&mask.sin_addr);
+    assert(onLink((struct sockaddr *)&me,&iface));
+    inet_pton(AF_INET,"203.0.113.44",&peer.sin_addr);
+    assert(onLink((struct sockaddr *)&peer,&iface));
+    inet_pton(AF_INET,"203.0.114.44",&peer.sin_addr);
+    assert(!onLink((struct sockaddr *)&peer,&iface));
+    struct sockaddr_in6 a={.sin6_len=sizeof a,.sin6_family=AF_INET6},m=a,b=a;
+    iface.ifa_addr=(struct sockaddr *)&a;
+    iface.ifa_netmask=(struct sockaddr *)&m;
+    inet_pton(AF_INET6,"2001:db8:1::1",&a.sin6_addr);
+    inet_pton(AF_INET6,"ffff:ffff:ffff:ffff::",&m.sin6_addr);
+    inet_pton(AF_INET6,"2001:db8:1::5",&b.sin6_addr);
+    assert(onLink((struct sockaddr *)&b,&iface));
+    inet_pton(AF_INET6,"2001:db8:2::5",&b.sin6_addr);
+    assert(!onLink((struct sockaddr *)&b,&iface));
+}
+""")
+        subprocess.run(["clang","-fobjc-arc","-I",build.parent/"app/native",probe,"-framework","Foundation",
+                        "-framework","ImageIO","-framework","Security","-o",root/"peers"],check=True)
+        subprocess.run([root/"peers"],check=True)
+        run("exact",["/exact","/big","/inert"],"menu 295\nweb-idle\nweb-states 141\nreader-idle\nweb-output loaded")
+        run("svg_only",["/inert"],"menu 295\nweb-idle\nreader-idle\nweb-image\nweb-output loaded")
+        run("ipv6",["https://[fc00::2]/x","https://[fe80::1]/x","https://[::ffff:127.0.0.1]/x","https://100.64.0.1/x","https://localhost/x","https://printer.local/x"],"menu 295\nweb-idle\nweb-states 222222")
+        run("upper",[base.upper()+"/capital"],"menu 295\nweb-idle\nweb-states 1")
+        assert sorted(p for p,_ in requests)==["/big","/capital","/exact","/inert","/inert"],requests
+        sys.exit()
     if "--media" in sys.argv:
         run("unguarded",["/denied"],"menu 295\nweb-idle\nweb-states 2",guard=False)
         run("preview",["/preview"],"scroll 32\nmenu 84\nreader-idle\nno-image\nmenu 59\nreader-idle\nno-image\nmenu 187\nweb-output missing")

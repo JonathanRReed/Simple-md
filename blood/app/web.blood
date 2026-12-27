@@ -116,7 +116,10 @@ fn WebNote.update(mut note: WebNote, mut pics: Vec<page.WebPicture>) -> bool nee
         }
         if pic.token!=0 && pic.state==0 {
             pic.state=PictureRequests.state(pic.token)
-            if pic.state==1 && page.Shaper.picture("web:${pic.token}").w<=0.0 { pic.state=7 }
+            if pic.state==1 && page.Shaper.picture("web:${pic.token}").w<=0.0 {
+                PictureRequests.cancel(pic.token)
+                pic.state=7
+            }
             if pic.state!=0 { changed=true }
         }
         if pic.state==0 { note.pending=true }

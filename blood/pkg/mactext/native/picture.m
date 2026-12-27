@@ -91,6 +91,19 @@ uint32_t smt_picture_size(const uint8_t *path, uint64_t len, float *out) {
     }
 }
 
+// Share the same static AppKit rasterizer with PDF and HTML export.
+bool smt_draw_svg(NSData *data, CGContextRef c, uint32_t w, uint32_t h) {
+    if (!data.length || data.length>=MOST_SVG_BYTES) return false;
+    NSImage *image = [[NSImage alloc] initWithData:data];
+    if (!image || !(image.size.width>0 && image.size.height>0) ||
+        image.size.width*image.size.height>MOST_PIXELS) return false;
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:NO];
+    [image drawInRect:NSMakeRect(0, 0, w, h)];
+    [NSGraphicsContext restoreGraphicsState];
+    return true;
+}
+
 // Fills `out` with w x h pixels, RGBA, not premultiplied when `straight` is set.
 uint32_t smt_picture_pixels(const uint8_t *path, uint64_t len, uint32_t w, uint32_t h, uint8_t *out, uint64_t cap) {
     if (!w || !h || (uint64_t)w * h * 4 > cap) return 0;
@@ -107,14 +120,7 @@ uint32_t smt_picture_pixels(const uint8_t *path, uint64_t len, uint32_t w, uint3
         CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
         bool done = false;
         if (svg) {
-            NSImage *image = [[NSImage alloc] initWithData:data];
-            if (image) {
-                [NSGraphicsContext saveGraphicsState];
-                NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:NO];
-                [image drawInRect:NSMakeRect(0, 0, w, h)];
-                [NSGraphicsContext restoreGraphicsState];
-                done = true;
-            }
+            done = smt_draw_svg(data,c,w,h);
         } else {
             CGImageSourceRef s = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
             NSDictionary *how = @{(id)kCGImageSourceCreateThumbnailFromImageAlways: @YES, (id)kCGImageSourceCreateThumbnailWithTransform: @YES,

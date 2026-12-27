@@ -4,7 +4,7 @@
 #import <ifaddrs.h>
 #import <netdb.h>
 #import <Security/Security.h>
-#define SM_PICTURE_MAX (20u*1024*1024)
+#define SM_PICTURE_MAX 20000000u
 #define SM_PICTURE_POOL (64u*1024*1024)
 
 @interface SmDownload : NSObject
@@ -45,26 +45,36 @@ static NSString *numericHost(const struct sockaddr *sa) {
     if (getnameinfo(sa,sa->sa_len,host,sizeof host,NULL,0,NI_NUMERICHOST)) return nil;
     return @(host);
 }
-static NSString *destination(NSString *host) {
-    if ([host hasSuffix:@".local"] || [host hasSuffix:@".local."] || [host isEqual:@"localhost"]) return nil;
-    struct ifaddrs *interfaces;
-    if (getifaddrs(&interfaces)) return nil;
-    NSMutableSet *local=[NSMutableSet set];
-    for (struct ifaddrs *i=interfaces;i;i=i->ifa_next) {
-        if (i->ifa_addr && publicAddress(i->ifa_addr)) {
-            NSString *address=numericHost(i->ifa_addr);
-            if (address) [local addObject:address];
-        }
+// Public addresses can also belong to the Mac or another host on its subnet.
+static BOOL onLink(const struct sockaddr *peer,const struct ifaddrs *list) {
+    size_t offset=peer->sa_family==AF_INET ? offsetof(struct sockaddr_in,sin_addr) : offsetof(struct sockaddr_in6,sin6_addr);
+    size_t length=peer->sa_family==AF_INET ? 4 : 16;
+    for (const struct ifaddrs *i=list;i;i=i->ifa_next) {
+        if (!i->ifa_addr || i->ifa_addr->sa_family!=peer->sa_family) continue;
+        const uint8_t *a=(const uint8_t *)peer+offset,*b=(const uint8_t *)i->ifa_addr+offset;
+        if (!memcmp(a,b,length)) return YES;
+        if (!i->ifa_netmask || i->ifa_netmask->sa_len<offset+length) continue;
+        const uint8_t *mask=(const uint8_t *)i->ifa_netmask+offset;
+        unsigned diff=0,bits=0;
+        for (size_t j=0;j<length;j++) { diff|=(a[j]^b[j])&mask[j]; bits|=mask[j]; }
+        if (!diff && bits) return YES;
     }
-    freeifaddrs(interfaces);
+    return NO;
+}
+static NSString *destination(NSString *host) {
+    if ([host hasSuffix:@".local"] || [host hasSuffix:@".local."] || [host isEqual:@"localhost"] ||
+        (![host containsString:@"."] && ![host containsString:@":"])) return nil;
     struct addrinfo hints={.ai_socktype=SOCK_STREAM}, *list;
     if (getaddrinfo(host.UTF8String,NULL,&hints,&list)) return nil;
+    struct ifaddrs *interfaces;
+    if (getifaddrs(&interfaces)) { freeaddrinfo(list); return nil; }
     NSString *result=nil;
     for (struct addrinfo *i=list;i;i=i->ai_next) {
         NSString *ip=numericHost(i->ai_addr);
-        if (!ip || !publicAddress(i->ai_addr) || [local containsObject:ip]) { result=nil; break; }
+        if (!ip || !publicAddress(i->ai_addr) || onLink(i->ai_addr,interfaces)) { result=nil; break; }
         if (!result || i->ai_family==AF_INET) result=ip;
     }
+    freeifaddrs(interfaces);
     freeaddrinfo(list);
     return result;
 }
@@ -85,7 +95,7 @@ static void requestPicture(SmDownload *d) {
         url.absoluteString.length>8192 || [host containsString:@"%"]) return finishPicture(d,2);
     const char *port=getenv("SIMPLEMD_BLOOD_TEST_PICTURE_PORT");
     const char *root=getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
-    d.test=root && *root && port && [host isEqual:@"127.0.0.1"] && [url.port.stringValue isEqual:@(port)];
+    d.test=root && root[0]=='/' && root[1] && port && [host isEqual:@"127.0.0.1"] && [url.port.stringValue isEqual:@(port)];
     BOOL test=d.test;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
         NSString *ip=test ? host : destination(host);

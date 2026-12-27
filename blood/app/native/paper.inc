@@ -210,7 +210,7 @@ static CGImageRef raster(const uint8_t *path, size_t n, float w, float h) {
     NSString *file = text_of(path,n);
     NSData *data;
     id identity;
-    BOOL svg=NO;
+    BOOL svg=[file.pathExtension.lowercaseString isEqual:@"svg"];
     if ([file hasPrefix:@"web:"]) {
         data=sm_picture_data(file,&svg);
         if (!data) return NULL;
@@ -239,9 +239,16 @@ static CGImageRef raster(const uint8_t *path, size_t n, float w, float h) {
         if (exceeded) return NULL;
     }
     if (svg) {
-        NSImage *image=[[NSImage alloc] initWithData:data];
-        NSRect rect=NSMakeRect(0,0,w,h);
-        return CGImageRetain([image CGImageForProposedRect:&rect context:nil hints:nil]);
+        extern bool smt_draw_svg(NSData *,CGContextRef,uint32_t,uint32_t);
+        CGFloat scale=MIN(2.,2048./MAX(w,h));
+        uint32_t pw=MAX(1.,ceil(w*scale)),ph=MAX(1.,ceil(h*scale));
+        CGColorSpaceRef rgb=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef ctx=CGBitmapContextCreate(NULL,pw,ph,8,pw*4,rgb,(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(rgb);
+        if (!ctx) return NULL;
+        CGImageRef result=smt_draw_svg(data,ctx,pw,ph) ? CGBitmapContextCreateImage(ctx) : NULL;
+        CGContextRelease(ctx);
+        return result;
     }
     CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);
     if (!src) return NULL;

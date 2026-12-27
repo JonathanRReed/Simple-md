@@ -224,11 +224,13 @@ pub fn hidden_picture(address: str, dark: bool) -> bool {
 }
 
 pub fn web_address(url: str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://")
+    if url.len()<7 || (url.byte(0)!=104 && url.byte(0)!=72) { return false }
+    let lower=url.lower()
+    lower.starts_with("https://") || lower.starts_with("http://")
 }
 
 priv fn web_label(url: str, state: u32, token: u64) -> str {
-    let start: u64 = if url.starts_with("https://") { 8 } else { 7 }
+    let start: u64 = if url.byte(5)==58 { 8 } else { 7 }
     let end=start
     while end<url.len() && url.byte(end)!=47 && url.byte(end)!=63 && url.byte(end)!=35 {
         if url.byte(end)==64 { start=end+1 }
@@ -243,7 +245,7 @@ priv fn web_label(url: str, state: u32, token: u64) -> str {
         6 => "Timed out"
         7 => "Unsupported picture"
         8 => "Picture limit"
-        _ => if token!=0 { "Loading…" } else if url.starts_with("http://") { "Requires HTTPS" } else { "" }
+        _ => if token!=0 { "Loading…" } else if url.byte(4)==58 { "Requires HTTPS" } else { "" }
     }
     if reason=="" { host } else { "$host · $reason" }
 }
