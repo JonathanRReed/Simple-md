@@ -15,12 +15,46 @@ static CGPDFStructureElementRef pdfDocument API_AVAILABLE(macos(27.0));
 #endif
 static const CGFloat margin = 43.2;
 
-uint32_t sm_letter(void) {
-    NSString *region = NSLocale.currentLocale.regionCode;
-    return [[@"BZ CA CL CO CR GT MX NI PA PH PR SV US VE" componentsSeparatedByString:@" "] containsObject:region];
+uint64_t sm_language(const uint8_t *raw, size_t n, uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        if (!n || n > 64) return 0;
+        NSString *tag = text_of(raw,n);
+        NSString *pattern = @"^[a-zA-Z]{2,3}(-[a-zA-Z]{4})?(-([a-zA-Z]{2}|[0-9]{3}))?(-([a-zA-Z0-9]{5,8}|[0-9][a-zA-Z0-9]{3}))*(-[a-zA-Z0-9](-[a-zA-Z0-9]{2,8})+)*$";
+        if ([tag rangeOfString:pattern options:NSRegularExpressionSearch].length != n) return 0;
+        NSArray *parts = [tag.lowercaseString componentsSeparatedByString:@"-"];
+        if (![NSLocale.ISOLanguageCodes containsObject:parts.firstObject]) return 0;
+        NSMutableArray *base = [NSMutableArray new];
+        for (NSString *part in parts) {
+            if (part.length == 1) break;
+            [base addObject:!base.count ? part : part.length==2 ? part.uppercaseString :
+                part.length==4 ? part.capitalizedString : part];
+        }
+        NSData *value = [[base componentsJoinedByString:@"-"] dataUsingEncoding:NSUTF8StringEncoding];
+        if (value.length > cap) return 0;
+        memcpy(out,value.bytes,value.length);
+        return value.length;
+    }
 }
 
-uint32_t sm_begin_pdf(float width, float height) {
+// One budget per output. Count aliases of the same open file once.
+static NSMutableSet *seenImages;
+static uint64_t uniqueBytes, encodedBytes;
+static BOOL exceeded;
+uint32_t sm_image_budget(uint32_t reset) {
+    seenImages = reset ? [NSMutableSet new] : nil;
+    uniqueBytes = encodedBytes = 0;
+    if (reset) exceeded = NO;
+    return !exceeded;
+}
+
+uint64_t sm_region(uint8_t *out, size_t cap) {
+    NSData *region = [NSLocale.currentLocale.regionCode dataUsingEncoding:NSASCIIStringEncoding];
+    if (region.length != 2 || cap < 2) return 0;
+    memcpy(out,region.bytes,2);
+    return 2;
+}
+
+uint32_t sm_begin_pdf(float width, float height, const uint8_t *title, size_t n) {
     if (pdf) return 0;
     pdfData = [NSMutableData new];
     pdfOutline = [NSMutableArray new];
@@ -28,7 +62,7 @@ uint32_t sm_begin_pdf(float width, float height) {
     pageNumber = 0;
     CGDataConsumerRef sink = CGDataConsumerCreateWithCFData((__bridge CFMutableDataRef)pdfData);
     if (!sink) return 0;
-    pdf = CGPDFContextCreate(sink, &sheet, NULL);
+    pdf = CGPDFContextCreate(sink, &sheet, (__bridge CFDictionaryRef)@{(id)kCGPDFContextTitle:text_of(title,n)});
     CGDataConsumerRelease(sink);
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
     if (@available(macOS 27.0, *)) {
@@ -181,6 +215,15 @@ static CGImageRef raster(const uint8_t *path, size_t n, float w, float h) {
         close(fd);
         return NULL;
     }
+    if (seenImages) {
+        NSArray *key = @[@(info.st_dev),@(info.st_ino)];
+        if (![seenImages containsObject:key]) {
+            [seenImages addObject:key];
+            uniqueBytes += info.st_size;
+        }
+        if (uniqueBytes > 64ull*1024*1024) exceeded = YES;
+        if (exceeded) { close(fd); return NULL; }
+    }
     NSFileHandle *handle = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
     NSData *data = [handle readDataUpToLength:(NSUInteger)info.st_size error:nil];
     [handle closeAndReturnError:nil];
@@ -245,6 +288,10 @@ uint64_t sm_encode_picture(const uint8_t *path, size_t n, float w, float h) {
         NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
         CGImageRelease(image);
         NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        if (seenImages && (encodedBytes += 4*((png.length+2)/3)) > 128ull*1024*1024) {
+            exceeded = YES;
+            return 0;
+        }
         encodedPNG = [png base64EncodedDataWithOptions:0];
         return encodedPNG.length;
     }

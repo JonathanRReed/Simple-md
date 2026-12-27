@@ -27,8 +27,45 @@ static BOOL textFamily(NSString *name) {
         ![exclude firstMatchInString:name options:0 range:NSMakeRange(0,name.length)];
 }
 
+@interface SmSettingsWindow : NSWindow
+@end
+@implementation SmSettingsWindow
+- (void)cancelOperation:(id)sender { [self performClose:sender]; }
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if ((event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask)==NSEventModifierFlagCommand &&
+        [event.charactersIgnoringModifiers isEqual:@"w"]) {
+        [self performClose:nil];
+        return YES;
+    }
+    return [super performKeyEquivalent:event];
+}
+@end
+
+@interface SmSections : NSSegmentedControl
+@end
+@implementation SmSections
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)keyDown:(NSEvent *)event {
+    NSInteger selected = self.selectedSegment;
+    switch (event.keyCode) {
+        case 123: selected=(selected+3)%4; break;
+        case 124: selected=(selected+1)%4; break;
+        case 115: selected=0; break;
+        case 119: selected=3; break;
+        case 53: [self.window cancelOperation:self]; return;
+        default: [super keyDown:event]; return;
+    }
+    self.selectedSegment = selected;
+    [self sendAction:self.action to:self.target];
+}
+@end
+
 @interface SmPreferences : NSObject
 @property NSWindow *window;
+@property SmSections *sections;
+@property NSArray<NSStackView *> *groups;
+@property NSTextField *config;
+@property NSButton *openConfig, *revealConfig;
 @property NSArray<NSControl *> *fields;
 @property NSTextField *notice, *sample;
 @property NSView *more;
@@ -38,6 +75,41 @@ static BOOL textFamily(NSString *name) {
 static SmPreferences *preferences;
 
 @implementation SmPreferences
+- (void)selectSection:(NSSegmentedControl *)sender {
+    for (NSUInteger i=0;i<_groups.count;i++) _groups[i].hidden = i!=(NSUInteger)sender.selectedSegment;
+    [self fitControls];
+    [((NSScrollView *)_window.contentView.subviews.firstObject).contentView scrollToPoint:NSZeroPoint];
+    add(9,20,(uint64_t)sender.selectedSegment,nil);
+}
+- (void)configAction:(NSButton *)sender {
+    NSString *path = _config.stringValue;
+    if (testBoard) {
+        fprintf(stderr,"config action %ld %s\n",(long)sender.tag,path.UTF8String);
+        return;
+    }
+    NSURL *file = [NSURL fileURLWithPath:path];
+    if (sender.tag==1 && [NSFileManager.defaultManager fileExistsAtPath:path]) {
+        [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[file]];
+        return;
+    }
+    NSURL *editor = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.apple.TextEdit"];
+    if (sender.tag==0 && editor) {
+        [NSWorkspace.sharedWorkspace openURLs:@[file] withApplicationAtURL:editor configuration:NSWorkspaceOpenConfiguration.configuration
+            completionHandler:^(NSRunningApplication *app, NSError *error) {
+                (void)app;
+                if (!error) return;
+                dispatch_async(dispatch_get_main_queue(),^{
+                    self.notice.stringValue = @"Could not open the config file.";
+                    self.notice.hidden = NO;
+                    [self fitControls];
+                });
+            }];
+        return;
+    }
+    _notice.stringValue = @"Could not open the config file.";
+    _notice.hidden = NO;
+    [self fitControls];
+}
 - (void)change:(NSControl *)sender {
     NSString *name=nil;
     if (sender.tag==10 || sender.tag==18 || sender.tag==19) {
@@ -62,19 +134,20 @@ static SmPreferences *preferences;
 }
 - (void)expand:(NSButton *)sender {
     _more.hidden = sender.state==NSControlStateValueOff;
-    sender.title = _more.hidden ? @"More" : @"Less";
+    sender.accessibilityExpanded = !_more.hidden;
+    sender.title = _more.hidden ? @"Show Config File" : @"Hide Config File";
     [self fitControls];
     if (!_more.hidden) [_more scrollRectToVisible:_more.bounds];
     else [((NSScrollView *)_window.contentView.subviews.firstObject).contentView scrollToPoint:NSZeroPoint];
 }
 - (instancetype)init {
     if (!(self = [super init])) return nil;
-    _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,540,720)
+    _window = [[SmSettingsWindow alloc] initWithContentRect:NSMakeRect(0,0,540,720)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     _window.title = @"Settings";
     _window.releasedWhenClosed = NO;
-    _window.contentMinSize = NSMakeSize(540,450);
+    _window.contentMinSize = NSMakeSize(540,230);
     _window.collectionBehavior = NSWindowCollectionBehaviorFullScreenNone;
     _window.tabbingMode = NSWindowTabbingModeDisallowed;
     [_window standardWindowButton:NSWindowZoomButton].enabled = NO;
@@ -114,31 +187,33 @@ static SmPreferences *preferences;
     [body.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor].active = YES;
     [body.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor].active = YES;
     [body.centerXAnchor constraintEqualToAnchor:scroll.contentView.centerXAnchor].active = YES;
-    NSStackView *group = body;
+    _sections = [[SmSections alloc] initWithFrame:NSZeroRect];
+    _sections.segmentCount = 4;
+    _sections.trackingMode = NSSegmentSwitchTrackingSelectOne;
+    _sections.target = self;
+    _sections.action = @selector(selectSection:);
+    NSMutableArray *groups = [NSMutableArray new];
+    for (NSString *name in @[@"General",@"Appearance",@"Text",@"Editing"]) {
+        [_sections setLabel:name forSegment:groups.count];
+        [_sections setWidth:110 forSegment:groups.count];
+        NSStackView *group = [NSStackView stackViewWithViews:@[]];
+        group.orientation = NSUserInterfaceLayoutOrientationVertical;
+        group.spacing = 6;
+        group.hidden = groups.count!=0;
+        [groups addObject:group];
+    }
+    _sections.selectedSegment = 0;
+    [body addArrangedSubview:_sections];
+    [body setCustomSpacing:16 afterView:_sections];
     _notice = [NSTextField wrappingLabelWithString:@""];
     [_notice.widthAnchor constraintEqualToConstant:472].active = YES;
     [body addArrangedSubview:_notice];
+    _groups = groups;
+    for (NSStackView *group in _groups) [body addArrangedSubview:group];
+    const int section[] = {1,1,1,1,2,3,3,3,3,0,2,2,2,0,0,3,0,0,2,2};
     for (NSNumber *key in @[@0,@1,@2,@3,@10,@4,@11,@12,@8,@15,@5,@18,@19,@6,@7,@17,@13,@14,@16,@9]) {
         NSInteger i=key.integerValue;
-        if (i==5) {
-            NSButton *more = [NSButton buttonWithTitle:@"More" target:self action:@selector(expand:)];
-            _disclosure = more;
-            [more setButtonType:NSButtonTypePushOnPushOff];
-            [body addArrangedSubview:more];
-            group = [NSStackView stackViewWithViews:@[]];
-            group.orientation = NSUserInterfaceLayoutOrientationVertical;
-            group.spacing = 6;
-            [body addArrangedSubview:group];
-            _more = group;
-            _more.hidden = YES;
-        }
-        if (i==3 || i==8) {
-            NSTextField *title = [NSTextField labelWithString:i==3 ? @"Reading" : @"Editing"];
-            title.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
-            [title.widthAnchor constraintEqualToConstant:472].active = YES;
-            [body setCustomSpacing:18 afterView:body.arrangedSubviews.lastObject];
-            [body addArrangedSubview:title];
-        }
+        NSStackView *group = _groups[section[i]];
         NSControl *field;
         NSTextField *label = [NSTextField labelWithString:labels[i]];
         NSStackView *row = [NSStackView stackViewWithViews:@[label,[NSView new]]];
@@ -151,6 +226,7 @@ static SmPreferences *preferences;
         } else if (i==4 || i==11 || i==12) {
             NSStepper *step = [NSStepper new];
             step.maxValue = i==4 ? 30 : i==11 ? 150 : 120;
+            step.increment = i==11 ? 5 : 1;
             step.valueWraps = NO;
             field = step;
             _values[key] = [NSTextField labelWithString:@""];
@@ -171,11 +247,30 @@ static SmPreferences *preferences;
         if (i==12) {
             _sample = [NSTextField wrappingLabelWithString:@""];
             [_sample.heightAnchor constraintEqualToConstant:76].active=YES;
-            [body addArrangedSubview:_sample];
+            [group addArrangedSubview:_sample];
         }
     }
     _fields=[fields sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"tag" ascending:YES]]];
-    _window.initialFirstResponder=_fields[0];
+    _disclosure = [NSButton buttonWithTitle:@"Show Config File" target:self action:@selector(expand:)];
+    [_disclosure setButtonType:NSButtonTypePushOnPushOff];
+    _disclosure.accessibilityLabel = @"Config file";
+    _disclosure.accessibilityExpanded = NO;
+    [_groups[0] addArrangedSubview:_disclosure];
+    _config = [NSTextField wrappingLabelWithString:@""];
+    _config.selectable = YES;
+    _config.lineBreakMode = NSLineBreakByCharWrapping;
+    [_config.widthAnchor constraintEqualToConstant:472].active = YES;
+    _openConfig = [NSButton buttonWithTitle:@"Open Config File" target:self action:@selector(configAction:)];
+    _revealConfig = [NSButton buttonWithTitle:@"Reveal in Finder" target:self action:@selector(configAction:)];
+    _openConfig.tag = 0;
+    _revealConfig.tag = 1;
+    NSStackView *buttons = [NSStackView stackViewWithViews:@[_openConfig,_revealConfig]];
+    NSStackView *extra = [NSStackView stackViewWithViews:@[_config,buttons]];
+    extra.orientation = NSUserInterfaceLayoutOrientationVertical;
+    _more = extra;
+    extra.hidden = YES;
+    [_groups[0] addArrangedSubview:extra];
+    _window.initialFirstResponder=_sections;
     return self;
 }
 @end
@@ -192,11 +287,17 @@ static NSImage *swatch(const uint32_t *colors) {
 }
 
 void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32_t *colors, size_t length,
-                    const uint8_t *issue, size_t n, const uint8_t *names, size_t sizeNames) {
+                    const uint8_t *issue, size_t n, const uint8_t *names, size_t sizeNames, const uint8_t *config, size_t pathLen, uint32_t section) {
     @autoreleasepool {
         if (open && !preferences) preferences = [SmPreferences new];
         SmPreferences *p=preferences;
         if (!p || count!=p.fields.count || length!=24) return;
+        if (open) {
+            p.config.stringValue = text_of(config,pathLen);
+            p.sections.selectedSegment = section;
+            [p selectSection:p.sections];
+            [p.window makeFirstResponder:p.sections];
+        }
         for (NSUInteger i=0;i<count;i++) setSetting(p.fields[i],v[i]);
         NSArray *custom=[text_of(names,sizeNames) componentsSeparatedByString:@"\n"];
         for (NSUInteger i=0;i<MIN(3,custom.count);i++) {

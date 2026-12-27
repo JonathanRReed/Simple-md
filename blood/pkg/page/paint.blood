@@ -132,6 +132,23 @@ fn Page.paint_block(p: Page, b: Block, y: f32, view_: Rect, mut out: Picture) ne
         }
         out.quads.push(Quad { at: r, clip, fill: m.fill, edge: m.edge, line: m.line, radii: m.radii })
     }
+    if p.table_focus is .Some(target) {
+        if target.column==std.u64.MAX {
+            for a in l.areas {
+                if a.key!=target.at { continue }
+                let rect=Rect { x:x+a.x,y:y+a.y,w:a.w,h:a.h }
+                out.quads.push(Quad { at:rect,clip:view_,fill:0,edge:solid(p.theme.link,OPAQUE),line:1.5,radii:[4.0;4] })
+            }
+        } else {
+            for hit in l.hits {
+                if hit.what is .Sort { col } && col.at==target.at && col.index==target.column {
+                    let i=hit.area.to_u64()
+                    let rect=Rect { x:shifts[i]+hit.x,y:y+hit.y,w:hit.w,h:hit.h }
+                    out.quads.push(Quad { at:rect,clip:clips[i],fill:0,edge:solid(p.theme.link,OPAQUE),line:1.5,radii:[4.0;4] })
+                }
+            }
+        }
+    }
     if p.control_at is .Some(focused) {
         for hit in l.hits {
             if hit.what is .Fold { at } && at==focused {

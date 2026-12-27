@@ -47,11 +47,24 @@ priv fn draw_band(anchors: Map<str,bool>, l: page.Laid, y: f32, top: f32, bottom
     }
 }
 
-fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32,imports: Vec<page.Include>) -> Vec<u8> needs { Mac, page.Shaper } {
-    let letter = size == 2 || (size == 0 && Mac.letter() != 0)
+fn uses_letter(size: u32, country: str) -> bool {
+    if size != 0 { return size == 2 }
+    match country {
+        "BZ" | "CA" | "CL" | "CO" | "CR" | "GT" | "MX" | "NI" | "PA" | "PH" | "PR" | "SV" | "US" | "VE" => true
+        _ => false
+    }
+}
+
+fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32, name: str, imports: Vec<page.Include>) -> Vec<u8> needs { Mac, page.Shaper } {
+    let country: [u8;2] = [0;2]
+    let n_region = Mac.country(mut country)
+    let letter = uses_letter(size,std.text.from_utf8_lossy(country[0..n_region]))
     let w: f32 = if letter { 612.0 } else { 595.28 }
     let h: f32 = if letter { 792.0 } else { 841.89 }
-    if Mac.begin_pdf(w,h) == 0 { return [] }
+    let title = page.Summary.new()
+    while !title.done { title.step(tree,now) }
+    let _ = Mac.image_budget(1)
+    if Mac.begin_pdf(w,h,title.title_of(name)) == 0 { return [] }
     Mac.sheet()
     let width = w - 86.4
     let height = h - 86.4
@@ -69,6 +82,10 @@ fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32,impor
     let head_scale: f32 = 1.0
     let next = p.next_print_block(tree,now,has_h1)
     while std.mem.take(mut next) is .Some(l) {
+        if Mac.progress(0) != 0 {
+            l.drop()
+            break
+        }
         next = p.next_print_block(tree,now,has_h1)
         let bands = l.bands()
         let room = if !bands[0].head && !l.table_rows.is_empty() { height - head_height*head_scale } else { height }
@@ -104,41 +121,59 @@ fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32,impor
     let n = Mac.finish_pdf()
     let bytes = Vec.filled<u8>(n,0)
     Mac.pdf_bytes(mut bytes)
+    if Mac.image_budget(0) == 0 { return [] }
     bytes
 }
 
 fn Pane.output(mut p: Pane, o: Office, paper: Paper, tag: i32) needs { Mac, page.Shaper, ui.WindowHost, store.Disk } {
     if p.part || p.editor.client != 0 || o.headless { return }
     if tag == PRINT && o.testing { return }
-    let path = ""
-    if tag != PRINT {
-        let buf = Vec.filled<u8>(4096,0)
-        let n = Mac.export_panel(o.guard,if tag == HTML { "Document.html" } else { "Document.pdf" },mut buf)
-        if n == 0 { return }
-        path = std.text.from_utf8_lossy(buf.view_of()[0..n])
-        if !allowed(o,path) { return p.tell("Choose a file in the editing folder.") }
+    loop {
+        let error = p.export_once(o,paper,tag)
+        if error == "" { return }
+        p.tell(error)
+        if Mac.retry_export(error) == 0 { return }
     }
+}
+
+priv fn Pane.export_once(mut p: Pane, o: Office, paper: Paper, tag: i32) -> str needs { Mac, page.Shaper, ui.WindowHost, store.Disk } {
+    let _ = Mac.progress(if tag==PRINT { 2 } else { 1 })
     let bytes = if tag == HTML { make_html(paper.syntax(),paper.content(),folder_of(p.path),p.page.facts.includes()) }
-        else { make_pdf(paper.syntax(),paper.content(),folder_of(p.path),o.settings.prefs.paper,p.page.facts.includes()) }
-    if bytes.is_empty() { return p.tell("Could not prepare the document.") }
+        else { make_pdf(paper.syntax(),paper.content(),folder_of(p.path),o.settings.prefs.paper,name_of(p.path),p.page.facts.includes()) }
+    if Mac.progress(3) != 0 { return "Preparing the document took longer than 15 seconds." }
+    if bytes.is_empty() { return "Could not prepare the document. Check the size of its pictures." }
     if tag == PRINT {
         if Mac.print_pdf(bytes) == 0 { p.tell("Printing cancelled.") }
-        return
+        return ""
     }
+    let buf = Vec.filled<u8>(4096,0)
+    let len = Mac.prepare_drag(p.summary.title_of(name_of(p.path)),if tag==HTML { 1 } else { 0 },mut buf)
+    if len==0 { return "Could not prepare an export file." }
+    let drag = std.text.from_utf8_lossy(buf.view_of()[0..len])
+    store.create_bytes(drag,bytes) catch {
+        e => { Mac.drop_export(drag); return session.reason(e) }
+    }
+    let dir = if p.path=="" { o.guard.clone() } else { folder_of(p.path) }
+    let n = Mac.export_panel(dir,drag,mut buf)
+    if n == 0 { return "" }
+    let path = std.text.from_utf8_lossy(buf.view_of()[0..n])
+    if !allowed(o,path) { return "Choose a file in the editing folder." }
     store.create_bytes(path,bytes) catch {
-        store.Problem.Occupied => return p.tell("File already exists. Choose a new name.")
-        e => return p.tell(session.reason(e))
+        store.Problem.Occupied => return "File already exists. Choose a new name."
+        e => return session.reason(e)
     }
+    if !o.testing { Mac.reveal(path) }
     p.tell("Exported")
+    ""
 }
 
 /// Proof mode prints the reader's copy text for independent PDF readback.
-fn render_output(file: str, out: str, html: bool) -> u8 needs { Bell, Mac, page.Shaper, store.Disk, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+fn render_output(file: str, out: str, html: bool) -> u8 needs { std.sys.Env, Bell, Mac, page.Shaper, store.Disk, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
     let bytes = std.sys.Fs.read(file)?
     output_bytes(file,out,html,true,move bytes)?
 }
 
-fn output_bytes(file: str, out: str, html: bool, plain: bool, move bytes: Vec<u8>) -> u8 needs { Bell, Mac, page.Shaper, store.Disk, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+fn output_bytes(file: str, out: str, html: bool, plain: bool, move bytes: Vec<u8>) -> u8 needs { std.sys.Env, Bell, Mac, page.Shaper, store.Disk, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
     let doc = text.Document.open(move bytes,text.Options {}) catch { _ => { std.sys.Stdio.eprintln("Could not open $file."); return 2 } }
     defer doc.close()
     let tree = markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.for_path(file))
@@ -147,7 +182,7 @@ fn output_bytes(file: str, out: str, html: bool, plain: bool, move bytes: Vec<u8
     resolve_imports(mut p)
     let data = if html { make_html(tree,doc.text(),folder_of(file),p.facts.includes()) } else {
         if plain { std.sys.Stdio.write_out(p.plain(tree,doc.text(),0,p.index.bytes))? }
-        make_pdf(tree,doc.text(),folder_of(file),0,p.facts.includes())
+        make_pdf(tree,doc.text(),folder_of(file),export_size(),name_of(file),p.facts.includes())
     }
     if data.is_empty() { return 3 }
     store.create_bytes(out,data) catch { e => { std.sys.Stdio.eprintln(session.reason(e)); return 4 } }

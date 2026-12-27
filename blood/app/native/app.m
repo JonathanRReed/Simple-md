@@ -196,6 +196,13 @@ uint32_t sm_reduce_motion(void) { return NSWorkspace.sharedWorkspace.accessibili
 
 uint64_t sm_seconds(void) { return (uint64_t)time(NULL); }
 
+uint32_t sm_accent(void) {
+    NSColor *c = [NSColor.controlAccentColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if (!c) return 0x007aff;
+    return (uint32_t)round(c.redComponent*255)<<16 | (uint32_t)round(c.greenComponent*255)<<8 |
+           (uint32_t)round(c.blueComponent*255);
+}
+
 uint32_t sm_dark(void) {
     @autoreleasepool {
         if (!NSApp) return [[NSUserDefaults.standardUserDefaults stringForKey:@"AppleInterfaceStyle"] isEqualToString:@"Dark"];
@@ -619,6 +626,7 @@ void sm_test_copy(const uint8_t *s, size_t n) {
 #include "sheet.inc"
 #include "settings.inc"
 
+static BOOL checkLease(void);
 uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *b, size_t m, float x, float y) {
     @autoreleasepool {
         NSWindow *w = window_of(host);
@@ -628,10 +636,46 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         }
         NSView *v = blood_ui_editor_view(host);
         NSString *step = text_of(a, n), *value = text_of(b, m);
+        if ([step isEqual:@"expire-copy"]) return checkLease();
         if ([step isEqual:@"frame-picture"]) return framePicture(w,value,YES);
+        if ([step isEqual:@"swatches"]) {
+            for (NSInteger i=1;i<=2;i++) {
+                NSSegmentedControl *control = (NSSegmentedControl *)preferences.fields[i];
+                if (control.segmentCount!=4) return NO;
+                NSArray *names = @[@"Editorial",@"GitHub",@"Solarized",@"Contrast"];
+                for (NSInteger j=0;j<4;j++) {
+                    if (![[control labelForSegment:j] isEqual:names[j]] || ![control imageForSegment:j]) return NO;
+                }
+            }
+            return YES;
+        }
+        if ([step isEqual:@"settings-key"]) {
+            NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0
+                windowNumber:preferences.window.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@""
+                isARepeat:NO keyCode:value.intValue];
+            [preferences.sections keyDown:event];
+            return preferences!=nil;
+        }
+        if ([step isEqual:@"section"]) {
+            NSInteger index=preferences.sections.selectedSegment;
+            return preferences && [[preferences.sections labelForSegment:index] isEqual:value] &&
+                !preferences.groups[index].hidden && preferences.window.firstResponder==preferences.sections;
+        }
+        if ([step isEqual:@"config-actions"]) {
+            if (!preferences.disclosure.isAccessibilityExpanded || preferences.more.hidden ||
+                ![preferences.config.stringValue isEqual:value]) return NO;
+            [preferences.openConfig performClick:nil];
+            [preferences.revealConfig performClick:nil];
+            return YES;
+        }
+        if ([step isEqual:@"settings-step"]) {
+            NSStepper *field=(NSStepper *)preferences.fields[value.integerValue];
+            field.doubleValue+=field.increment;
+            return [field sendAction:field.action to:field.target];
+        }
         if ([step isEqual:@"settings-toggle"]) {
             [preferences.disclosure performClick:nil];
-            return [preferences.disclosure.title isEqual:value];
+            return preferences.more.hidden == [value isEqual:@"More"];
         }
         if ([step isEqual:@"settings-fit"]) {
             NSWindow *panel = preferences.window;
@@ -856,9 +900,7 @@ uint64_t sm_save_panel(const uint8_t *root, size_t n, const uint8_t *name, size_
     @autoreleasepool { return savePanel(root,n,text_of(name,m),out,cap); }
 }
 
-uint64_t sm_export_panel(const uint8_t *root, size_t n, const uint8_t *name, size_t m, uint8_t *out, size_t cap) {
-    @autoreleasepool { return savePanel(root,n,text_of(name,m),out,cap) % cap; }
-}
+#include "export.inc"
 
 // Values return to Blood, which owns the edit and the undo step.
 uint64_t sm_edit_prompt(uint32_t kind, uint8_t *out, size_t cap) {

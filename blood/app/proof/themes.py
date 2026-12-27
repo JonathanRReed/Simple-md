@@ -42,6 +42,10 @@ def theme(name,mode):
              mix(colors["ink"],colors["back"],4),mix(colors["ink"],colors["back"],5)]
     fills += [mix(colors[key],back,8) for key in keys[8:]]
     fills += [mix((255,150,0),back,12),mix((255,213,0),back,8)]
+    # Any system accent lies between the black and white extremes in
+    # every sRGB channel. Test both bounds of the 12 percent selection.
+    fills += [mix(accent,back,12) for accent in [(0,0,0),(255,255,255)]]
+    fills += [mix(colors['ink'],back,3)]
     for key in ['ink','muted','link',*keys[8:]]:
         original = colors[key]
         target = (255,255,255) if mode == 'dark' else (0,0,0)
@@ -52,6 +56,14 @@ def theme(name,mode):
                 break
         for bg in fills:
             assert contrast(colors[key],bg) >= 4.5, (name,mode,key,bg)
+    # Check again against the actual adjusted alert backgrounds, since
+    # these depend on the final syntax inks.
+    fills += [mix(colors[key],back,8) for key in keys[8:]]
+    for key in ['ink','muted','link',*keys[8:]]:
+        for bg in fills:
+            assert contrast(colors[key],bg)>=4.5,(name,mode,key,bg)
+    for key in keys[8:]:
+        assert contrast(mix(colors["ink"],colors[key],35),mix(colors[key],back,8))>=4.5
     assert contrast(mix(colors["muted"],back,76),back)>=3
     for key in ['muted','link','ink']:
         assert contrast(colors[key],back) >= 3

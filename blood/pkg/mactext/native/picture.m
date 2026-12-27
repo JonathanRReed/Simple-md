@@ -4,49 +4,66 @@
 #import <AppKit/AppKit.h>
 #import <ImageIO/ImageIO.h>
 #include <stdint.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 // More pixels than this are not decoded: a small file can claim billions.
 #define MOST_PIXELS 150e6
 #define MOST_SVG_BYTES (8u << 20)
 
-static NSURL *url_of(const uint8_t *path, uint64_t len) {
-    NSString *s = [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding];
-    NSURL *url = s.length ? [NSURL fileURLWithPath:s isDirectory:NO] : nil;
-    // Only real files: a pipe or a device would never end.
-    NSDictionary *d = [url resourceValuesForKeys:@[NSURLIsRegularFileKey] error:nil] ?: @{};
-    return [d[NSURLIsRegularFileKey] boolValue] ? url : nil;
+// Keep the checked descriptor for the read. A rename cannot redirect it
+// into a different folder. Negative width tells the reader access was denied.
+static NSData *pictureData(const uint8_t *path, uint64_t len, float *out, BOOL *svg) {
+    NSString *file = [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding];
+    if (!file.length || memchr(path,0,len)) return nil;
+    *svg = [file.pathExtension.lowercaseString isEqual:@"svg"];
+    int fd = open(file.fileSystemRepresentation,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW_ANY|O_NOCTTY);
+    if (fd < 0) {
+        if (errno!=ENOENT && errno!=ENOTDIR) out[0] = -1;
+        return nil;
+    }
+    struct stat st;
+    if (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_size<=0 || st.st_size>25*1024*1024 ||
+        (*svg && st.st_size>=MOST_SVG_BYTES)) {
+        close(fd);
+        out[0] = -1;
+        return nil;
+    }
+    NSFileHandle *handle = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
+    NSData *data = [handle readDataUpToLength:(NSUInteger)st.st_size error:nil];
+    [handle closeAndReturnError:nil];
+    return data.length==(NSUInteger)st.st_size ? data : nil;
 }
 
-static NSImage *svg_of(NSURL *url) {
-    NSData *d = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil];
-    return d.length && d.length < MOST_SVG_BYTES ? [[NSImage alloc] initWithData:d] : nil;
+static bool dimensions(NSData *data, BOOL svg, float *out) {
+    if (!data) return false;
+    float w = 0, h = 0;
+    if (svg) {
+        NSSize s = [[NSImage alloc] initWithData:data].size;
+        w = (float)s.width;
+        h = (float)s.height;
+    } else {
+        CGImageSourceRef s = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+        if (!s) return 0;
+        NSDictionary *d = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(s, 0, NULL));
+        CFRelease(s);
+        w = [d[(id)kCGImagePropertyPixelWidth] floatValue];
+        h = [d[(id)kCGImagePropertyPixelHeight] floatValue];
+        if ([d[(id)kCGImagePropertyOrientation] intValue] >= 5) { float t = w; w = h; h = t; }
+    }
+    if (!(w > 0) || !(h > 0) || (double)w * h > MOST_PIXELS) return 0;
+    out[0] = w;
+    out[1] = h;
+    return true;
 }
-
-static bool is_svg(NSURL *url) { return [url.pathExtension.lowercaseString isEqualToString:@"svg"]; }
 
 uint32_t smt_picture_size(const uint8_t *path, uint64_t len, float *out) {
     @autoreleasepool {
+        BOOL svg = NO;
         out[0] = out[1] = 0;
-        NSURL *url = url_of(path, len);
-        if (!url) return 0;
-        float w = 0, h = 0;
-        if (is_svg(url)) {
-            NSSize s = svg_of(url).size;
-            w = (float)s.width;
-            h = (float)s.height;
-        } else {
-            CGImageSourceRef s = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
-            if (!s) return 0;
-            NSDictionary *d = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(s, 0, NULL));
-            CFRelease(s);
-            w = [d[(id)kCGImagePropertyPixelWidth] floatValue];
-            h = [d[(id)kCGImagePropertyPixelHeight] floatValue];
-            if ([d[(id)kCGImagePropertyOrientation] intValue] >= 5) { float t = w; w = h; h = t; }
-        }
-        if (!(w > 0) || !(h > 0) || (double)w * h > MOST_PIXELS) return 0;
-        out[0] = w;
-        out[1] = h;
-        return 1;
+        NSData *data = pictureData(path,len,out,&svg);
+        return dimensions(data,svg,out);
     }
 }
 
@@ -54,9 +71,10 @@ uint32_t smt_picture_size(const uint8_t *path, uint64_t len, float *out) {
 uint32_t smt_picture_pixels(const uint8_t *path, uint64_t len, uint32_t w, uint32_t h, uint8_t *out, uint64_t cap) {
     if (!w || !h || (uint64_t)w * h * 4 > cap) return 0;
     float size[2];
-    if (!smt_picture_size(path, len, size)) return 0;
     @autoreleasepool {
-        NSURL *url = url_of(path, len);
+        BOOL svg = NO;
+        NSData *data = pictureData(path,len,size,&svg);
+        if (!dimensions(data,svg,size)) return 0;
         memset(out, 0, (size_t)w * h * 4);
         CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         CGContextRef c = CGBitmapContextCreate(out, w, h, 8, (size_t)w * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
@@ -64,8 +82,8 @@ uint32_t smt_picture_pixels(const uint8_t *path, uint64_t len, uint32_t w, uint3
         if (!c) return 0;
         CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
         bool done = false;
-        if (is_svg(url)) {
-            NSImage *image = svg_of(url);
+        if (svg) {
+            NSImage *image = [[NSImage alloc] initWithData:data];
             if (image) {
                 [NSGraphicsContext saveGraphicsState];
                 NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:NO];
@@ -74,7 +92,7 @@ uint32_t smt_picture_pixels(const uint8_t *path, uint64_t len, uint32_t w, uint3
                 done = true;
             }
         } else {
-            CGImageSourceRef s = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+            CGImageSourceRef s = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
             NSDictionary *how = @{(id)kCGImageSourceCreateThumbnailFromImageAlways: @YES, (id)kCGImageSourceCreateThumbnailWithTransform: @YES,
                                   (id)kCGImageSourceThumbnailMaxPixelSize: @(MAX(w, h)), (id)kCGImageSourceShouldCache: @NO};
             CGImageRef image = s ? CGImageSourceCreateThumbnailAtIndex(s, 0, (__bridge CFDictionaryRef)how) : NULL;

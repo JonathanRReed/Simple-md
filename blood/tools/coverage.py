@@ -17,8 +17,8 @@ def map_checks(state, source, ids, note=''):
 def works(source, ids):
     map_checks('works',source,ids)
 
-def partly(source, ids):
-    map_checks('partly',source,ids)
+def partly(source, ids, note=''):
+    map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
 map_checks('partly','pkg/page/READER.md','READ-06',', `blood/pkg/diagram/families_tests.blood`, `blood/pkg/diagram/solver_tests.blood`')
@@ -114,9 +114,9 @@ for book in ['READER','EDITOR']:
 
 works('app/config_tests.blood','CFG-04 CFG-05 CFG-06 CFG-07 CFG-08 CFG-09 CFG-11 CFG-12 CFG-25 CFG-26 CFG-27 CFG-64 CFG-72')
 works('app/proof/settings.py','CFG-10 CFG-15 CFG-21 CFG-22 CFG-28 CFG-30 CFG-58 CFG-63')
-partly('app/proof/settings.py','CFG-01 CFG-03 CFG-17 CFG-46 CFG-47 CFG-67 CFG-83 CFG-120 CFG-121 CFG-134 CFG-135 CFG-138 CFG-147 CFG-148')
+partly('app/proof/settings.py','CFG-01 CFG-03 CFG-17 CFG-46 CFG-47 CFG-135 CFG-138 CFG-147 CFG-148')
 partly('app/proof/typography','CFG-115')
-partly('app/proof/themes.py','CFG-108 CFG-111')
+partly('app/proof/themes.py','CFG-108')
 works('app/proof/links','LINK-02 LINK-03 LINK-04')
 works('app/links_tests.blood','LINK-07')
 partly('app/links_tests.blood','LINK-05 LINK-08 LINK-16')
@@ -186,6 +186,57 @@ works('pkg/page/live_tests.blood','LIVE-24 LIVE-29 LIVE-30 LIVE-31 LIVE-33 LIVE-
 works('app/live_tests.blood','LIVE-13 LIVE-15 LIVE-23')
 map_checks('partly','app/live_tests.blood','LIVE-14','Fresh layout matches after letter edits. Rescan cost is unmeasured.')
 map_checks('works','app/live_tests.blood','LIVE-02 LIVE-11','Live keeps rendering visible blocks above the old cutoff. The first and last rows reveal source through 500,000 UTF-16 units.')
+works('app/config_tests.blood','OUT-14 CFG-86')
+works('app/proof/export_details.py','OUT-02 OUT-05 OUT-24 OUT-27 OUT-28')
+partly('app/proof/export_details.py','OUT-35',
+       'Counts aliases once. Repeated occurrences still encode separately.')
+works('app/proof/cli_export.py','OUT-25')
+works('app/proof/finished_file.py','READ-64 OUT-52 OUT-19 OUT-21')
+partly('app/proof/finished_file.py','OUT-15 OUT-16 OUT-17 OUT-20 OUT-22 OUT-53',
+       'Each modal export prepares a fresh file. The private pasteboard test stops before a Finder drop.')
+partly('app/proof/finished_file.py','OUT-48',
+       'Checks both error buttons. The test cancels without a live retry.')
+partly('app/proof/finished_file.py','OUT-57',
+       'Checks the suggested name and source folder. Finder and the live save panel remain untested.')
+works('app/proof/picture_choices.py','READ-09 READ-10 READ-121 OUT-50')
+works('pkg/page/pictures_tests.blood','SEC-64')
+partly('app/proof/picture_choices.py','OUT-03 OUT-34',
+       'Embeds the chosen local raster. The exported page has no live source list.')
+partly('app/proof/picture_choices.py','SEC-15 SEC-16 SEC-42',
+       'Checks picture containment in the document folder. Project roots and link navigation need separate checks.')
+works('app/config_tests.blood','CFG-94 CFG-136 CFG-149 CFG-150')
+works('app/proof/watch_profile.py','CFG-14 CFG-68 CFG-83')
+works('app/proof/settings.py','CFG-67')
+partly('app/proof/profile_files.py','CFG-107',
+       'Rejects a config of one million bytes. No legacy migration.')
+partly('app/proof/watch_profile.py','CFG-69',
+       'Tests a live atomic replacement. No forced edit during watch setup.')
+partly('app/proof/themes.py','CFG-20',
+       'Checks both extremes of the system selection tint. The reader focus color still comes from the theme.')
+partly('app/proof/themes.py','CFG-111',
+       'All eight palettes pass on page, code, table, button, selection, alert and search fills. Native control states remain unchecked.')
+works('app/proof/image_budget.py','OUT-06')
+works('app/proof/launch_limits.py','CLI-144 SEC-54')
+partly('app/proof/launch_limits.py','CLI-36',
+       'Rejects the pair. Neither option runs alone.')
+works('pkg/page/table_tests.blood','A11Y-09 A11Y-14')
+works('app/proof/table_keys.py','A11Y-10')
+works('app/proof/settings_keys.py','CFG-23 CFG-120 CFG-121 CFG-151')
+partly('app/proof/settings_keys.py','CFG-132',
+       'Arrow keys, Home and End cycle the sections. A long error can scroll away.')
+partly('app/proof/settings_keys.py','CFG-133',
+       'Checks size, width and line height steps. Width and size round to integers. Depth has no stepper.')
+partly('app/proof/settings_keys.py','CFG-137',
+       'Invokes both config actions on a private board. No external launch or registration.')
+partly('app/proof/settings_keys.py','CFG-119',
+       'Escape returns from the native Settings window. No outside click test.')
+works('app/proof/window_state.py','SEC-40')
+partly('app/proof/window_state.py','APP-66',
+       'Restores valid dimensions. Starts at 900 by 820. Off-screen placement needs a native check.')
+partly('app/proof/window_state.py','CFG-134',
+       'Checks saved zoom, geometry and section isolation. No default-app dismissal.')
+partly('app/proof/launch_window.py','APP-12',
+       'The drive accepts Quit after closing the last window. Background residency needs a normal launch.')
 
 counts = Counter()
 missing = Counter()
@@ -202,6 +253,10 @@ for i,line in enumerate(lines):
     plan,_,prior = plan.partition('<br>Blood: ')
     if description.startswith('later: other platform'):
         state,why = 'does not apply','Other platform'
+    elif state!='missing' and '`blood/' in prior:
+        why = prior  # The row's own evidence wins over the map.
+        for name in re.findall(r'`blood/([^`]+)`',why):
+            assert (root/name).exists(), (key,name)
     elif key in proofs:
         state,why = proofs[key]
     elif key.startswith('VIM-') and not prior:

@@ -10,7 +10,7 @@ exe = Path(sys.argv[1]).resolve()
 
 def export(*args, code=0):
     p = subprocess.run([exe, "export", *args], cwd=root, env=env, timeout=8,
-                       input=b"", capture_output=True)
+                       input=b"", capture_output=True, umask=0o077)
     assert p.returncode == code and not p.stdout, (args, p)
     assert bool(p.stderr) == bool(code), p.stderr
     assert not list(root.glob(".simplemd.*"))
@@ -28,6 +28,7 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         target = root/("new file."+fmt)
         export(name,"--format",fmt,"-o",target.name)
         assert target.read_bytes().startswith(magic)
+        assert target.stat().st_mode & 0o777 == 0o600
         if fmt == "html":
             assert b"Sea turtle" in target.read_bytes() and b"<script>" not in target.read_bytes()
         target.write_bytes(b"original")

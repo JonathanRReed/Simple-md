@@ -39,7 +39,10 @@ fn parse_export(args: [str], here: str, mut job: Export) -> str {
     ""
 }
 
-fn export_file(job: Export) -> u8 needs { Bell, Mac, store.Disk, ui.WindowHost, mactext.Native, ChartInk, mactext.Pixels, page.Shaper, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+fn export_file(job: Export) -> u8 needs { std.sys.Env, Bell, Mac, store.Disk, ui.WindowHost, mactext.Native, ChartInk, mactext.Pixels, page.Shaper, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    if !job.force && Mac.existing_export(job.out) != 0 {
+        return diagnostic("${job.out} already exists. Use --force to replace it.",1)
+    }
     let file = store.open(job.file) catch { e => return diagnostic(file_error(job.file,e),1) }
     if file.bytes.contains(0) || !std.bytes.is_valid_utf8(file.bytes) { return diagnostic("Binary or invalid UTF-8 input",1) }
     let buf: [u8;4096] = [0;4096]

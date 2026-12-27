@@ -41,7 +41,7 @@ test "config ignores malformed values without resetting good ones" {
 test "config keeps unknown future values and a leading byte order mark" {
     let source = "\u{feff}reading-font-size=\"21\"\nreading-font-family=FutureFont\n"
     let original = parse_config(source)
-    assert original.prefs.reading_size == 21 && original.problems == 1
+    assert original.prefs.reading_size == 19 && original.problems == 2
     let new = original.prefs
     new.face = 1
     let patched = patch_config(source,original.prefs,new,false)
@@ -114,5 +114,44 @@ test "profile defaults and explicit editor, paper and palette choices round trip
     for (bad,why) in [("broken","key = value"),("vim=maybe","true or false"),("reading-font-size=999","10 and 40"),("mode=read","live, split or source")] {
         let c=parse_config("# Note\n$bad\ninvalid")
         assert c.problems==2 && c.first.starts_with("Line 2:") && c.first.contains(why)
+    }
+}
+
+test "automatic paper follows country and explicit paper wins" {
+    let defaults = parse_config("paper-size=auto").prefs
+    for country in "BZ CA CL CO CR GT MX NI PA PH PR SV US VE".split_whitespace() {
+        assert uses_letter(defaults.paper,country)
+        assert !uses_letter(parse_config("paper-size=a4").prefs.paper,country)
+    }
+    for country in ["", "U", "USA", "GB", "DE", "JP"] {
+        assert !uses_letter(defaults.paper,country)
+        assert uses_letter(parse_config("paper-size=letter").prefs.paper,country)
+    }
+}
+
+test "config suggests keys without rewriting the source" {
+    for (typed,key) in [("theme","appearance"),("live-preview","mode"),("Theme_Dark","theme-dark"),
+                        ("font-size","reading-font-size"),("apearanc","appearance")] {
+        let source = "# comment\n$typed=dark"
+        let c = parse_config(source)
+        assert c.problems==1 && c.first.starts_with("Line 2:") && c.first.contains(key)
+        assert patch_config(source,c.prefs,c.prefs,false)==source
+    }
+    assert !parse_config("mo=split").first.contains("Did you mean")
+}
+
+test "numeric settings use plain decimals and reject quoted and exponent forms" {
+    assert decimal("-.5")==.Some(-0.5) && decimal("+1.")==.Some(1.0)
+    for bad in [".","1.2.3","1e0","\"1.5\"","nan","--1",""] { assert decimal(bad) is .None }
+    let c=parse_config("reading-line-height=+1.\ncontent-width=+60.\nwriting-font-size=+18\noutline-rail-levels=3.0")
+    assert c.problems==0 && c.prefs.height==100 && c.prefs.width==60 && c.prefs.writing_size==18
+    assert parse_config("reading-line-height=1e0\nreading-font-size=\"21\"\noutline-rail-levels=3.5\npreview-divider=\"45\"").problems==4
+}
+
+test "window dimensions must be finite and fit the supported range" {
+    assert saved_frame("-200 34 420 320")[0]==-200.0
+    assert saved_frame("42 0 20000 20000")[2]==20000.0
+    for value in ["0 0 419 320","0 0 420 319","0 0 20001 700","0 0 900 20001","1 2 3","nan 0 900 800","0 0 900 700 x"] {
+        assert saved_frame(value)[2]==0.0
     }
 }

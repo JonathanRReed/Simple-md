@@ -52,12 +52,11 @@ priv struct Reader {
     gap_len: u64
     keep: bool
     picture: bool = false
-    day: str
-    night: str
+    sources: Vec<PictureSource>
 }
 
 priv fn new_reader(o: markdown.Options) -> Reader {
-    Reader { out: Shown.new(), o, em: 0, strong: 0, strike: 0, code: false, worn: [], link: 0, open: [], math: std.bytes.Bytes.new(), math_from: 0, math_block: false, gap_from: 0, gap_len: 0, keep: false, day: "", night: "" }
+    Reader { out: Shown.new(), o, em: 0, strong: 0, strike: 0, code: false, worn: [], link: 0, open: [], math: std.bytes.Bytes.new(), math_from: 0, math_block: false, gap_from: 0, gap_len: 0, keep: false, sources: [] }
 }
 
 priv fn look_now(r: Reader) -> Look {
@@ -213,7 +212,7 @@ priv fn close_open(mut r: Reader, value: u32, to: u64, facts: Facts) {
             show(mut r, alt, o.from, to - o.from)
             return
         }
-        put_item(mut r, Thing.Picture { address: url, night: "", alt, width: 0.0, height: 0.0, part: 0.0 }, o.from, to - o.from)
+        put_item(mut r, Thing.Picture { address: url, sources: [], alt, width: 0.0, height: 0.0, part: 0.0 }, o.from, to - o.from)
     } else {
         end_link(mut r, o.link, url, title)
         r.link = 0
@@ -249,7 +248,7 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                     return
                 }
                 if facts.components.captions.get_view(t.from) is .Some(label) && label.image!="" && d.starts_with("<img ") {
-                    put_item(mut r,Thing.Picture { address:label.image.clone(),night:"",alt:label.alt.clone(),width:0.0,height:0.0,part:0.0 },t.from,d.len())
+                    put_item(mut r,Thing.Picture { address:label.image.clone(),sources:[],alt:label.alt.clone(),width:0.0,height:0.0,part:0.0 },t.from,d.len())
                     return
                 }
                 let at: u64 = if d[1]=='/' { 2 } else { 1 }
@@ -418,18 +417,11 @@ priv fn number_in(s: str) -> f32 {
 }
 
 /// A picture as raw HTML gives it: `width` and `height` in points, `part` of the column for `50%`.
-priv fn picture_of(t: Tag, day: str, night: str) -> Thing {
+priv fn picture_of(t: Tag, move sources: Vec<PictureSource>) -> Thing {
     let width = t.get("width")
     let part = if width.trim().ends_with("%") { number_in(width) / 100.0 } else { 0.0 }
-    let address = if day.len() > 0 { day.clone() } else { t.get("src") }
-    Thing.Picture { address, night: if night == "" && day != "" { t.get("src") } else { night.clone() }, alt: t.get("alt"), width: if part > 0.0 { 0.0 } else { number_in(width) }, height: number_in(t.get("height")), part }
-}
-
-priv fn first_source(set: str) -> str {
-    let s: str = set.trim()
-    let to: u64 = 0
-    while to < s.len() && !is_gap(s.byte(to)) && s.byte(to) != ',' { to += 1 }
-    s[0..to].clone()
+    if t.has("srcset") { sources.push(PictureSource { media:"", candidates:t.get("srcset") }) }
+    Thing.Picture { address:t.get("src"), sources, alt: t.get("alt"), width: if part > 0.0 { 0.0 } else { number_in(width) }, height: number_in(t.get("height")), part }
 }
 
 /// Tags that are allowed inside text. Says whether it was one of them.
@@ -440,22 +432,19 @@ priv fn inline_tag(mut r: Reader, t: Tag, from: u64, len: u64) -> bool {
     }
     if t.name == "img" {
         if alt_open(r) { return true }
-        let thing = picture_of(t, r.day, r.night)
+        let thing = picture_of(t, std.mem.take(mut r.sources))
         put_item(mut r, thing, from, len)
         return true
     }
     if t.name == "picture" {
         r.picture = !t.close
-        r.day = ""
-        r.night = ""
+        r.sources.clear()
         return true
     }
     if t.name == "source" {
         if !r.picture || t.close { return true }
         let media = t.get("media").lower().replace(" ","").replace("\t","")
-        let address = first_source(t.get("srcset"))
-        if r.night == "" && (media == "" || media.contains("(prefers-color-scheme:dark)")) { r.night = address.clone() }
-        if r.day == "" && (media == "" || media.contains("(prefers-color-scheme:light)")) { r.day = address }
+        if r.sources.len()<64 { r.sources.push(PictureSource { media, candidates:t.get("srcset") }) }
         return true
     }
     if t.name == "q" {
@@ -867,7 +856,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     }
     if label.image!="" {
         if !ends_open(r) { break_line(mut r,t.to-1,0) }
-        put_item(mut r,Thing.Picture { address:label.image.clone(),night:"",alt:label.alt.clone(),width:0.0,height:0.0,part:0.0 },t.to-1,1)
+        put_item(mut r,Thing.Picture { address:label.image.clone(),sources:[],alt:label.alt.clone(),width:0.0,height:0.0,part:0.0 },t.to-1,1)
         return true
     }
     if r.out.here()>at && !pill && !f.fold && !f.grid && (f.group==0 || f.panel>0) {

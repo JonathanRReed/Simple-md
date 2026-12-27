@@ -278,7 +278,8 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let c=papers[i].content()
             let sel=papers[i].writing[0].place.selection
             let got="${sel.anchor},${sel.head},${c.file().bom}"
-            let raw=source_string(c,0,c.len()).replace("","␍").replace("
+            let raw=source_string(c,0,c.len()).replace("
+","␍").replace("
 ","␊").replace(" ","␠").replace("	","␉")
             if a!=got || b!=raw { std.sys.Stdio.eprintln("got $got $raw"); return false }
             return true
@@ -480,6 +481,23 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             let r=point ?? { return false }
             d.event(mut papers,host,event(4,1<<18,r.x+r.w/2.0,r.y+r.h/2.0),jobs)
+        }
+        "window-size" => return d.panes[k].w==n.to_f32() && d.panes[k].h==m.to_f32()
+        "config-watch" => {
+            let retry=d.office.settings.retry
+            let now=ui.WindowHost.now_ns()/1_000_000
+            if rest=="healthy" { return retry==0 }
+            return rest=="retry" && retry>now && retry<=now+2000
+        }
+        "welcome-action" => {
+            for button in d.panes[k].buttons {
+                if (rest=="open" && button.act is .Panel) || (rest=="new" && button.act is .New) {
+                    at.x=button.at.x+button.at.w*0.5
+                    at.y=button.at.y+button.at.h*0.5
+                    return true
+                }
+            }
+            return false
         }
         "welcome" => {
             let rows = ""

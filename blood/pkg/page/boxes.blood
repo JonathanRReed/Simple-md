@@ -73,9 +73,11 @@ priv fn boxes_in(mut out: Laid, from: u32, to: u32, width: f32, s: Style, room: 
     for i in items {
         if i.at < from || i.at >= to { continue }
         match i.thing {
-            .Picture { address, night, alt, width: own_w, height: own_h, part } => {
+            .Picture { address, sources, alt, width: own_w, height: own_h, part } => {
                 let alone = to - from == 3
-                boxes.push(picture_box(mut out, i.at, if t.dark && night.len() > 0 { night } else { address }, alt, own_w, own_h, part, width, alone, s, room, t))
+                let slot = if part>0.0 { part*width } else if own_w>0.0 { own_w } else { width }
+                let selected = picture_choice(sources,address,t.dark,width,slot)
+                boxes.push(picture_box(mut out, i.at, selected, alt, own_w, own_h, part, width, alone, s, room, t))
             }
             .Formula { source, display } => {
                 let size = s.size * if display { 1.22 } else { 1.06 }
@@ -96,10 +98,14 @@ priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, 
     if hidden_picture(address,t.dark) {
         return Boxed { at, w: 0.0, up: 0.0, down: 0.0, pic: .None, chip: 0, chip_w: 0.0, formula: .None }
     }
-    if !is_far(address) && address.len() > 0 {
-        let path = path_of(room.folder, address)
+    let blocked = is_far(address) || !picture_limit(address)
+    if !blocked && address.len() > 0 {
+        let relative = if address.starts_with("/") { address[1..address.len()].clone() } else { address.clone() }
+        let path = path_of(room.folder, relative)
         let inside = room.folder.starts_with("/") && room.folder != "/" && path.starts_with("${room.folder}/")
-        let size = if room.printing && !inside { Size { w: 0.0, h: 0.0 } } else { Shaper.picture(path) }
+        blocked = !inside || path.contains("\u{0}") || is_far(relative)
+        let size = if blocked { Size {} } else { Shaper.picture(path) }
+        if size.w<0.0 { blocked=true }
         if size.w > 0.0 && size.h > 0.0 {
             let w = if part > 0.0 { width * part } else if own_w > 0.0 { own_w * z } else if own_h > 0.0 { own_h * z * size.w / size.h } else { size.w * z }
             let h = if own_h > 0.0 && own_w > 0.0 { own_h * z } else { w * size.h / size.w }
@@ -119,7 +125,9 @@ priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, 
     // A quiet chip with the words that stand for the picture, or where it is.
     let small = Style { size: 12.0 * z, line: 16.0 * z, weight: 400, ink: solid(t.muted, OPAQUE), bits: 0, face: 1, tabular: false, track: 0.0 }
     let said = alt.trim()
-    let words = if said.len() == 0 { short(address, 64) } else if alone && address.len() > 0 { "${short(said, 60)}  ·  ${short(address, 60)}" } else { short(said, 48) }
+    let reason = if blocked { "Blocked picture" } else { "Missing picture" }
+    let caption = if said=="" { "" } else { short(said,if alone { 60 } else { 36 }) }
+    let words = if caption=="" { reason } else { "$reason · $caption" }
     let before = out.labels.len()
     let w = put_label(mut out, words, small, 0.0, 0.0, 0, false)
     let chip: u32 = if out.labels.len() > before { before.to_u32() + 1 } else { 0 }
