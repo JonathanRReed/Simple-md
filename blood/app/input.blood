@@ -291,7 +291,11 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         if d.panes[k].keep_info { return }
     }
     if ev.kind>=3 && ev.kind<=8 {
-        if d.panes[k].split.id!=0 && d.panes[k].reader_divider(papers,ev,x,y) { return }
+        if d.panes[k].split.id!=0 && d.panes[k].reader_divider(papers,ev,x,y) {
+            d.office.settings.across=d.panes[k].split.ratio
+            d.office.settings.stacked=d.panes[k].split.vertical
+            return
+        }
         let right = d.panes[k].right_event(ev,x,y)
         let edge = d.panes[k].second_x()
         let pointer = ev.kind>=3 && ev.kind<=5
@@ -738,8 +742,11 @@ fn Pane.ask_menu(mut p: Pane, mut o: Office, x: f32, y: f32) needs { ui.WindowHo
     Mac.item(COPY_SOURCE, "Copy as Markdown", "", 0)
     Mac.item(COPY_RICH,"Copy as rich text","",0)
     Mac.item(COPY_HTML,"Copy as HTML","",0)
-    if link != "" { Mac.item(COPY_LINK, "Copy Link", "", 0) }
-    o.asked = (p.id, link, "", x, y)
+    if link != "" {
+        Mac.item(COPY_LINK, "Copy Link", "", 0)
+        if p.stdin_name=="" && local_note(link) is .Some(_) { Mac.item(OPEN_LINK_TAB,"Open in New Tab","",0) }
+    }
+    o.asked = (p.reader_id(), link, "", x, y)
     Mac.popup_show(p.host, if p.split.routing { x+p.second_x() } else { x+p.left() }, y)
 }
 
@@ -874,6 +881,27 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             }
             return
         }
+        if tag==OPEN_LINK_TAB {
+            let id=d.office.asked.0
+            if id!=d.panes[k].id && id!=d.panes[k].split.id { return }
+            let j=d.pane_of(id,0) ?? { return }
+            if d.panes[j].stdin_name!="" { return }
+            let (file,anchor)=local_note(d.office.asked.1) ?? { return }
+            let path=joined(folder_of(d.panes[j].path),file)
+            for existing in 0..d.panes.len() {
+                if d.panes[existing].path==path {
+                    d.panes[existing].anchor=anchor
+                    return d.select_tab(existing)
+                }
+            }
+            let number=d.open_window(host)
+            if number==0 { return }
+            let other=d.pane_of(number,0) ?? { return }
+            d.panes[other].editor.authorized=false
+            d.panes[other].read(d.office.settings,path,jobs)
+            d.panes[other].anchor=anchor
+            return
+        }
         if tag == HEADING_LINK || tag==PROJECT_HEADING {
             let o: view Outline = d.panes[k].outline
             let index = if o.focus && o.cursor < o.rows.len() { o.rows[o.cursor] } else { o.active }
@@ -918,7 +946,13 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             return d.panes[k].browse(file,if tag == NEXT_FILE { 1 } else { -1 })
         }
         if tag == CHECK_LINKS { return d.panes[k].start_links(papers,jobs) }
-        if tag == SPLIT_READ || tag == STACK_READ { return d.split_reader(k,papers,tag==STACK_READ) }
+        if tag == SPLIT_READ || tag == STACK_READ {
+            if d.panes[k].split.id==0 {
+                d.panes[k].split.ratio=d.office.settings.across
+                d.panes[k].split.vertical=d.office.settings.stacked
+            }
+            return d.split_reader(k,papers,tag==STACK_READ)
+        }
         if tag == FOCUS_OTHER && d.panes[k].split.id != 0 {
             let right = !d.panes[k].split.focused
             d.panes[k].focus_reader(right)
