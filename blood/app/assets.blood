@@ -61,6 +61,9 @@ fn Pane.import_asset(mut p: Pane, mut s: session.Session, o: Office, path: str, 
     if s.tracked() is .Some(id) && (id.writable==0 || id.links!=1) { return p.tell("This file is read only.") }
     let dir=page.Shaper.real_folder(folder_of(s.path))
     if dir=="" || dir=="/" || !allowed(o,"$dir/image") { return p.tell("Could not open the image folder.") }
+    let site=page.Shaper.astro_root(dir)
+    let folder=o.settings.prefs.assets.path()
+    let use_public=site!="" && (folder=="public" || folder.starts_with("public/"))
     let bytes: Vec<u8>=[]
     let ext="png"
     if paste!=0 {
@@ -79,6 +82,11 @@ fn Pane.import_asset(mut p: Pane, mut s: session.Session, o: Office, path: str, 
         let supported=for kind in ["png","jpg","jpeg","gif","webp","svg","avif","heic","tiff"] { if kind==ext { break true } } else { false }
         if !supported { return p.tell("Unsupported image type.") }
         if file.bytes.len()>IMAGE_BYTES { return p.tell("Images must be 25 MiB or smaller.") }
+        if site!="" && file.resolved.starts_with("$site/public/") {
+            let url=asset_url(file.resolved[site.len()+7..file.resolved.len()].clone())
+            let _=p.planned(mut s,.Image(url),now)
+            return
+        }
         if file.resolved.starts_with("$dir/") {
             let url=asset_url(file.resolved[dir.len()+1..file.resolved.len()].clone())
             let _=p.planned(mut s,.Image(url),now)
@@ -87,9 +95,11 @@ fn Pane.import_asset(mut p: Pane, mut s: session.Session, o: Office, path: str, 
         bytes=file.bytes.clone()
     }
     let name=asset_name(s.path,store.Disk.nonce(),ext)
-    let relative="${o.settings.prefs.assets.path()}/$name"
-    if Mac.asset(dir,relative,bytes)==0 { return p.tell("Could not import $relative.") }
+    let relative="$folder/$name"
+    let base=if use_public { site.clone() } else { dir.clone() }
+    if !allowed(o,"$base/image") || Mac.asset(base,relative,bytes)==0 { return p.tell("Could not import $relative.") }
     let before=p.revision
-    let _=p.planned(mut s,.Image(asset_url(relative)),now)
+    let link=if use_public { relative[6..relative.len()].clone() } else { relative.clone() }
+    let _=p.planned(mut s,.Image(asset_url(link)),now)
     if p.revision==before { p.tell("Image saved without a link: $relative") }
 }

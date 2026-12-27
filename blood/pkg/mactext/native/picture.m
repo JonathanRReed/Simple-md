@@ -9,9 +9,19 @@
 #include <unistd.h>
 
 // More pixels than this are not decoded: a small file can claim billions.
-extern NSData *sm_picture_data(NSString *,BOOL *) __attribute__((weak_import));
+static NSData *(*webData)(NSString *,BOOL *);
+static uint64_t (*projectRoot)(const uint8_t *,size_t,uint8_t *,size_t);
+void smt_image_sources(NSData *(*read)(NSString *,BOOL *),
+                       uint64_t (*project)(const uint8_t *,size_t,uint8_t *,size_t)) {
+    webData=read;
+    projectRoot=project;
+}
 #define MOST_PIXELS 150e6
 #define MOST_SVG_BYTES (8u << 20)
+
+uint64_t smt_astro_root(const uint8_t *folder,uint64_t n,uint8_t *out,uint64_t cap) {
+    return projectRoot ? projectRoot(folder,n,out,cap) : 0;
+}
 
 // The user may have opened a note through a linked folder. That link is theirs. A link below
 // the folder is the document's, and pictureData refuses it.
@@ -30,7 +40,7 @@ uint64_t smt_real_folder(const uint8_t *folder, uint64_t len, uint8_t *out, uint
 static NSData *pictureData(const uint8_t *path, uint64_t len, float *out, BOOL *svg) {
     NSString *file = [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding];
     if (!file.length || memchr(path,0,len)) return nil;
-    if ([file hasPrefix:@"web:"]) return sm_picture_data ? sm_picture_data(file,svg) : nil;
+    if ([file hasPrefix:@"web:"]) return webData ? webData(file,svg) : nil;
     *svg = [file.pathExtension.lowercaseString isEqual:@"svg"];
     int fd = open(file.fileSystemRepresentation,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW_ANY|O_NOCTTY);
     if (fd < 0) {

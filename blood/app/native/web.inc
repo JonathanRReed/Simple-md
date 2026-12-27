@@ -233,6 +233,7 @@ uint32_t sm_picture_state(uint64_t token,uint32_t remove) {
     return state;
 }
 NSData *sm_picture_data(NSString *key,BOOL *svg) {
+    if (!pictures) return nil;
     __block NSData *data;
     dispatch_sync(pictures,^{
         SmDownload *d=downloads[@([key substringFromIndex:4].longLongValue)];

@@ -1,0 +1,17 @@
+namespace mactext
+
+test "picture handles require an app provider and local files retain size limits" {
+    provide { std.sys.Host,Native,CoreText,ui.WindowHost } {
+        let _=ui.WindowHost.now_ns()
+        assert page.Shaper.picture("web:1").w==0.0
+        let dir=std.r#test.TempDir.with_prefix("picture")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root=std.r#test.TempDir.path(dir)
+        let svg="$root/moon.svg"
+        std.sys.write_text(svg,"<svg xmlns='http://www.w3.org/2000/svg' width='32' height='18'><rect width='32' height='18'/></svg>")?
+        let size=page.Shaper.picture(svg)
+        assert size.w==32.0 && size.h==18.0
+        std.sys.write_text(svg,"<svg xmlns='http://www.w3.org/2000/svg' width='20000' height='20000'></svg>")?
+        assert page.Shaper.picture(svg).w==0.0
+    }
+}

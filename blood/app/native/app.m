@@ -1044,6 +1044,13 @@ uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap
 
 #include "review.inc"
 #include "web.inc"
+
+// Install the app's read-only providers before CLI, headless and window startup.
+extern void smt_image_sources(NSData *(*)(NSString *,BOOL *),
+                              uint64_t (*)(const uint8_t *,size_t,uint8_t *,size_t));
+__attribute__((constructor)) static void installImageSources(void) {
+    smt_image_sources(sm_picture_data,sm_project);
+}
 #include "paper.inc"
 #include "links.inc"
 

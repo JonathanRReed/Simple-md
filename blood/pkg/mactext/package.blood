@@ -2,6 +2,7 @@ Package {
     name: "mactext"
     caps: []
     test_caps: [.Env, .Fs, .Stdio]
+    test_deps: [Dep { name: "ui", source: .Path { path: "../ui" }, allow_ffi: true }]
     deps: [Dep { name: "page", source: .Path { path: "../page" } }]
     ffi: Ffi {
         symbols: ["smt_*"]
