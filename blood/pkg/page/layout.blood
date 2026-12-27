@@ -195,10 +195,14 @@ pub fn plain_mark(x: f32, y: f32, w: f32, h: f32, fill: u32) -> Mark {
     Mark { x, y, w, h, fill, edge: 0, line: 0.0, radii: [0.0, 0.0, 0.0, 0.0], area: 0, cut: 0, quiet: false }
 }
 
-priv fn text_style(t: Theme, em: f32, me: Side) -> Style {
+fn text_style(t: Theme, em: f32, me: Side) -> Style {
     let bits: u32 = 0
-    for f in me.frames { if !t.github && f.kind == markdown.QUOTE && f.value == 0 { bits |= ITALIC } }
     let noted = em < t.size
+    for f in me.frames {
+        if f.kind==markdown.QUOTE && f.value==0 {
+            if t.github { noted=true } else { bits|=ITALIC }
+        }
+    }
     Style { size: em, line: em * if t.github { 1.5 } else if t.line == t.size * 1.68 { 1.68 } else { t.line / t.size }, weight: 400, ink: solid(if noted { t.muted } else { t.ink }, OPAQUE), bits, face: if t.github { 1 } else { t.reading_face }, tabular: false, track: 0.0 }
 }
 

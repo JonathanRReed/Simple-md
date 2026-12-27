@@ -21,6 +21,7 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('pkg/page/theme_tests.blood','CFG-140 CFG-141 CFG-142 CFG-143 CFG-144')
 works('app/proof/daily_operators.py','VIM-17 VIM-18 VIM-20')
 works('app/proof/daily_motions.py','VIM-13')
 works('app/proof/daily_gallery.py','READ-117')

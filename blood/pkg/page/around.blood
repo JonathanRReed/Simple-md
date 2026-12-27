@@ -70,12 +70,12 @@ priv fn side_space(f: Frame,em: f32) -> f32 {
 }
 
 /// How far a block's content is from the edges of the column.
-priv fn inset(frames: [Frame], size: f32) -> (f32, f32) {
+priv fn inset(frames: [Frame], size: f32, list_width: f32) -> (f32, f32) {
     let em = size * size_in(frames)
     let left: f32 = 0.0
     let right: f32 = 0.0
     for f in frames {
-        if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { left += em * 1.5 } else if is_alert(f) {
+        if f.kind == markdown.LIST { left+=list_width } else if f.kind == markdown.FOOTNOTE { left += em * 1.5 } else if is_alert(f) {
             left += em + 3.0
             right += em
         } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG {
@@ -129,7 +129,8 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         waiting = 0.0
         adds = false
     }
-    let (left, right) = inset(me.frames, t.size)
+    let list_width=em*if t.github { 2.0 } else { 1.5 }
+    let (left, right) = inset(me.frames, t.size, list_width)
     let note_width=em*1.5
     let note_index=std.u64.MAX
     let separate=false
@@ -157,7 +158,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         let f = me.frames[i]
         let at = std.num.min(edge, most_left)
         let r = Reach { from: 0.0, to: 0.0, x: at, w: room.width - at - far, cut: if i < shared { 1 } else { 0 } }
-        if f.kind == markdown.FOOTNOTE { edge+=note_width } else if f.kind == markdown.LIST { edge += em * 1.5 } else if is_alert(f) {
+        if f.kind == markdown.FOOTNOTE { edge+=note_width } else if f.kind == markdown.LIST { edge += list_width } else if is_alert(f) {
             edge += em + 3.0
             far += em
         } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG {
@@ -270,7 +271,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     let place: f32 = 0.0
     for i in 0..me.frames.len() {
         let f = me.frames[i]
-        if f.kind == markdown.FOOTNOTE { place+=note_width } else if f.kind == markdown.LIST { place += em * 1.5 } else if is_alert(f) { place += em + 3.0 } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG { place += side_space(f,em) }
+        if f.kind == markdown.FOOTNOTE { place+=note_width } else if f.kind == markdown.LIST { place += list_width } else if is_alert(f) { place += em + 3.0 } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG { place += side_space(f,em) }
         if i >= numbered && (f.kind == markdown.ITEM || f.kind == markdown.FOOTNOTE) {
             let list = if i > 0 { me.frames[i - 1] } else { f }
             if f.kind==markdown.FOOTNOTE && out.shown.note_marker!="" && note_index<out.labels.len() {
