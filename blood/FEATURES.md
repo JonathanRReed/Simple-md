@@ -45,7 +45,7 @@ The baseline includes `README.md`, `app/README.md`, `ROADMAP.md`, `docs/PLAN.md`
 
 The original tables keep the baseline. The grouped table below answers each previously unmapped check once. Start with rows marked missing or partly. A partial row names its tested behavior. Compare the remaining IDs with the original descriptions before writing a test. Keep the works and not wanted groups out of the backlog unless their evidence changes.
 
-1. Start with SAVE and LOCK. Exercise failed writes during close, Save As on an untitled file, stale replies and recovery after a second interruption. Preserve the journal until the exact revision is safe or explicitly discarded.
+1. Use the [per-ID evidence](#save-review-lock-and-file-watching-by-id) for SAVE-01 through SAVE-40, LOCK and WATCH. Check the open rows first. Preserve the journal until the exact revision is safe or explicitly discarded.
 2. Finish TAB, OPEN, WATCH and NAV. Check the active file near the end of a large folder, then pin restoration, sidebar navigation, split focus, external replacements and return to the same passage.
 3. Finish CFG, FIND, LINK, SPELL and A11Y. Check changes during composition, installed fonts, keyboard focus, VoiceOver, fragment collisions, stale link results and the difference between open projects and a full machine search.
 4. Use READ, GH, MDX, SRC, SIDE, LIVE, FMT and CLIP for reader and editor gaps. Start with table editing, pasted content, selection mapping and keyboard access. Recheck the separate Vim rows in the baseline.
@@ -198,18 +198,18 @@ A working group has evidence for every check. A partial group names what the pro
 | Choose a Save As destination | SAVE 17, 48, 83, 158-159, 229, 238-239 | 8 | partly | `blood/app/proof/actions` checks new destinations. `blood/app/proof/saving.py` saves a read-only copy. Folder suggestions and maximum name lengths still need panel tests. |
 | Publish a complete file exclusively | SAVE 18-20, 25-26, 67, 105, 108, 110-111, 189-190 | 12 | partly | `blood/pkg/store/names_tests.blood` checks exclusive rename, hard links and refusal when neither is available. Directory sync errors still fail the save. Concurrent publication needs more than a simulated disk. |
 | Preserve Finder tags, extended attributes and ACLs | SAVE 27-28 | 2 | works | `blood/pkg/store/save_tests.blood` checks three exchanges with metadata. |
-| Report metadata and permission failures | SAVE 30, 162, 193-194 | 4 | partly | `blood/pkg/store/disk_tests.blood` checks the metadata warning. `blood/pkg/store/save_tests.blood` checks lost write access and a folder in place of a note. The window proof does not inject a metadata warning. |
+| Report metadata and permission failures | SAVE 30, 162, 193-194 | 4 | partly | `blood/pkg/store/disk_tests.blood` checks the metadata warning. `blood/pkg/store/save_tests.blood` checks lost write access and a folder in place of a note. `blood/app/proof/save_races.py` verifies the status message after a simulated attribute failure. |
 | Move, rename or duplicate | SAVE 33-38, 94, 96-104, 106-107, 153-154, 218, 225 | 22 | partly | `blood/pkg/store/save_tests.blood` checks case-only rename and occupied names. `blood/app/proof/actions` checks moves and duplicates. `blood/app/proof/saving.py` renames and undoes. Cross-volume moves, sharing and CLI errors remain unverified. |
-| Protect and limit draft storage | SAVE 39-40, 49-51, 147, 160, 187 | 8 | partly | `blood/pkg/store/journal_tests.blood` checks private locks and corrupt records. Each journal has a size limit. There is no total limit or 64-draft cap. |
+| Protect and limit draft storage | SAVE 39-40, 49-51, 147, 160, 187 | 8 | partly | `blood/pkg/store/journal_tests.blood` checks private locks and corrupt records. `blood/app/proof/draft_limit.py` checks both limits and the oldest draft. |
 | Resolve or merge competing edits | SAVE 43-45, 65, 77-78, 144, 156, 163-164, 205-206 | 12 | partly | `blood/app/proof/watch_save.py` checks both choices after a hidden edit. `blood/pkg/session/protection_tests.blood` rejects an outdated choice after deletion or replacement. The tests do not cover all combinations of locked conflicts and change marks. |
 | Wait for operations on quit | SAVE 46-47, 174-176, 183, 241 | 7 | missing | No test freezes every window while exports, incoming opens and stdin compete with quit. |
 | Copy file paths | SAVE 52-53, 93 | 3 | works | `blood/app/proof/paths.py` checks absolute and repository-relative paths and refusal outside a repository. |
 | Recheck the original before a save | SAVE 54, 61-62, 64, 116, 118, 123-124, 192, 214-215 | 11 | partly | `blood/pkg/store/save_tests.blood` checks deletion, retargeted links, multiple hard links and revoked permissions. |
 | Isolate tabs and stale replies | SAVE 68-69, 72-75, 79-80, 89-92 | 12 | partly | `blood/app/proof/mixed.py` checks three documents. No test covers the Git or stdin cases. |
-| Save during typing or a stalled write | SAVE 84-86, 136-143, 148, 216-217, 221, 226-227 | 17 | partly | `blood/pkg/session/protection_tests.blood` checks retry intervals and a failed Save As. `blood/pkg/session/actions_tests.blood` checks late replies. There is no deadline that stops an already running system write. |
+| Save during typing or a stalled write | SAVE 84-86, 136-143, 148, 216-217, 221, 226-227 | 17 | partly | `blood/pkg/session/protection_tests.blood` checks retry intervals and a failed Save As. `blood/pkg/session/actions_tests.blood` checks late replies. `blood/app/proof/stalled_save.py` stops a staged save. A kernel call in progress must return first. |
 | Recover after interruption | SAVE 87, 181-182, 184-186, 219-220 | 8 | partly | `blood/app/proof/recovered.py` kills the editor again during recovery and checks same-named notes and damaged logs. `blood/pkg/session/protection_tests.blood` checks the new recovery path. The editor recovers automatically. The tests do not force a crash during every cleanup step. |
 | Compare against Git | SAVE 88 | 1 | missing | The editor has no Git HEAD watcher. |
-| Confirm changes at close | SAVE 129-130, 145-146, 149-152, 155, 157, 222-224 | 13 | partly | `blood/app/proof/saving.py` checks failed saves at close and quit, recovery and cancel. `blood/app/proof/preferences.py` checks quit choices. The tests do not change the draft while a discard prompt is open. |
+| Confirm changes at close | SAVE 129-130, 145-146, 149-152, 155, 157, 222-224 | 13 | partly | `blood/app/proof/saving.py` checks failed saves at close and quit, recovery and cancel. `blood/app/proof/preferences.py` checks quit choices. `blood/app/proof/quit_saves.py` checks two same-named windows and permission loss. Discard during input remains untested. |
 | Recover from a failed replacement | SAVE 161, 195-204 | 11 | partly | `blood/pkg/store/disk_tests.blood` injects disk-full errors during write, flush and close and checks a successful retry. The tests do not cover every rollback race or helper failure. |
 | Detect missing files and offer recreation | SAVE 165-173, 230-231, 236-237 | 13 | partly | `blood/app/proof/watch_save.py` checks recreation without losing the moved file, a folder blocking a save and permission loss. Cross-device errors and loss of access during publication still need tests. |
 | Compare two versions | SAVE 233-235 | 3 | partly | `blood/app/proof/saving.py` checks the difference count and narrow view. `blood/app/saving_tests.blood` checks Unicode and line endings. Scroll synchronization, navigation and high contrast still need interaction tests. |
@@ -220,10 +220,10 @@ A working group has evidence for every check. A partial group names what the pro
 | Compare with Git HEAD | WATCH 19-23, 48-58, 62, 100 | 18 | missing |  |
 | Watch replacements and hidden documents | WATCH 24, 60-61, 63-72, 75-79, 98-99 | 20 | partly | `blood/app/proof/watch_save.py` changes an inactive note while autosave is enabled. `blood/app/proof/writer.py` checks repeated replacements. |
 | Match rewritten paragraphs | WATCH 25-32, 34-35, 38-47 | 20 | partly | `blood/pkg/page/change_tests.blood` checks insertion and deletion. |
-| Update after a rename or conflict | WATCH 37, 84-89 | 7 | partly | `blood/app/proof/returned.py` checks that restoring the original clears a hidden conflict and keeps local edits. External renames still appear as a missing file. |
+| Update after a rename or conflict | WATCH 37, 84-89 | 7 | partly | `blood/app/proof/returned.py` checks that restoring the original clears a hidden conflict and keeps local edits. `blood/app/proof/rename_watch.py` checks external renames, moves and backup names. |
 | Unlock from the menu | LOCK 9 | 1 | works | `blood/app/proof/config-files.py` toggles the lock twice before editing. |
 | Lock and unlock review | LOCK 5-8, 10-11, 14, 17 | 8 | partly | `blood/app/proof/paths.py` checks blocked commands. `blood/app/proof/follow_save.py` unlocks from the footer. The tests do not cover CLI jumps, folding or every macOS service. |
-| Recover or relay a locked document | LOCK 12-13, 15-16 | 4 | partly | `blood/app/proof/paths.py` checks that opening a locked note again preserves its lock. `blood/app/proof/saving.py` saves a copy and recreates a missing locked note. Palette actions and pending image warnings need tests. |
+| Recover or relay a locked document | LOCK 12-13, 15-16 | 4 | partly | `blood/app/proof/paths.py` checks that opening a locked note again preserves its lock. `blood/app/proof/saving.py` saves a copy and recreates a missing locked note. `blood/app/proof/locked.py` checks input refusal. Pending image warnings still need tests. |
 | Enable neighboring files by default | OPEN 41 | 1 | works | `blood/app/proof/config-files.py` checks the default and preferences.py checks disabling. |
 | List neighboring files | OPEN 2-8, 27, 33-35, 37-40, 42-43, 74, 79 | 19 | partly | `blood/app/proof/picker` checks file order and filtering. |
 | Navigate neighboring files | OPEN 9-13, 32, 36, 68 | 8 | partly | `blood/app/proof/picker` selects a sibling. |
@@ -1233,6 +1233,182 @@ A working group has evidence for every check. A partial group names what the pro
 | CLIP-50 | Report a cancelled first save before inserting an image. Distinguish partial import failures and list files saved without a link. | `app/src/renderer/pane.ts` | Interaction test<br>Blood: No mapped proof | missing |
 | CLIP-51 | Filter Insert Image to png, jpg, jpeg, gif, webp, svg and avif. | `app/src/main/main.ts` `app/src/main/image-store.ts` | Native interaction test<br>Blood: No mapped proof | missing |
 | CLIP-52 | Show a success or failure notice for code, source, heading, section, table, deletion and SVG copies. Reset temporary button feedback after 1.4 seconds. | `app/src/renderer/pane.ts` | Timed clipboard test<br>Blood: No mapped proof | missing |
+
+## Save, review lock and file watching by ID
+
+These results cover individual promises. The original inventory below keeps its historical labels. Proven means a named automatic check covers the promise. Open includes partial implementations and missing tests.
+
+SAVE has 39 proven and 1 open.
+
+| ID | Result | Evidence or gap |
+| --- | --- | --- |
+| `SAVE-01` | Proven | `blood/pkg/store/save_tests.blood` rejects a FIFO without waiting for a writer. |
+| `SAVE-02` | Proven | `blood/pkg/store/save_tests.blood` rejects a sparse file one byte above the limit. |
+| `SAVE-03` | Proven | `blood/pkg/session/protection_tests.blood` rejects an edit that exceeds the limit by one byte including the BOM. |
+| `SAVE-04` | Proven | `blood/app/proof/saving.py` opens malformed UTF-8, checks the warning and verifies the original bytes. |
+| `SAVE-05` | Open | The reader refuses NUL input instead of displaying it. |
+| `SAVE-06` | Proven | `blood/app/proof/saving.py` refuses editing and writes a separate read-only file copy. |
+| `SAVE-07` | Proven | `blood/pkg/store/save_tests.blood` checks the BOM in the resulting bytes. |
+| `SAVE-08` | Proven | `blood/pkg/store/save_tests.blood` compares mixed LF, CR and CRLF bytes after editing. |
+| `SAVE-09` | Proven | `blood/pkg/session/protection_tests.blood` compares the last line without a newline. |
+| `SAVE-10` | Proven | `blood/pkg/text/cases_tests.blood` checks the dominant ending, every tie and empty text. |
+| `SAVE-11` | Proven | `blood/pkg/session/protection_tests.blood` compares trailing spaces after paste, replace and undo. |
+| `SAVE-12` | Proven | `blood/pkg/session/session_tests.blood` checks cumulative UTF-16 edit cost. |
+| `SAVE-13` | Proven | `blood/pkg/session/session_tests.blood` checks two edits 1,500 ms apart. |
+| `SAVE-14` | Proven | `blood/pkg/session/session_tests.blood` checks the 899 and 900 ms boundaries. |
+| `SAVE-15` | Proven | `blood/pkg/session/protection_tests.blood` checks the deadline during continuous input. |
+| `SAVE-16` | Proven | `blood/app/proof/watch_save.py` holds a hidden conflict past the autosave deadline. |
+| `SAVE-17` | Proven | `blood/pkg/session/session_tests.blood` keeps untitled text in recovery until an exclusive creation succeeds. |
+| `SAVE-18` | Proven | `blood/pkg/store/publication_tests.blood` occupies the exact sibling staging name before creation. |
+| `SAVE-19` | Proven | `blood/pkg/store/disk_tests.blood` fails the file flush and checks that the previous version survives. |
+| `SAVE-20` | Proven | `blood/app/proof/save_boundaries.py` records the parent sync after the swap. |
+| `SAVE-21` | Proven | `blood/pkg/store/disk_tests.blood` injects a second writer during exchange. |
+| `SAVE-22` | Proven | `blood/pkg/store/disk_tests.blood` checks rollback under a competing write. |
+| `SAVE-23` | Proven | `blood/pkg/store/disk_tests.blood` retains the displaced bytes after a second writer wins. |
+| `SAVE-24` | Proven | `blood/pkg/store/save_tests.blood` refuses occupied names, including links. |
+| `SAVE-25` | Proven | `blood/pkg/store/names_tests.blood` publishes with a hard link on a simulated volume. |
+| `SAVE-26` | Proven | `blood/pkg/store/names_tests.blood` rejects creation without exclusive rename or links. |
+| `SAVE-27` | Proven | `blood/pkg/store/save_tests.blood` compares ACLs across three exchanges. |
+| `SAVE-28` | Proven | `blood/pkg/store/save_tests.blood` compares Finder tags and other extended attributes. |
+| `SAVE-29` | Proven | `blood/pkg/store/publication_tests.blood` rejects a symlink both as metadata source and as the exclusive staging destination. |
+| `SAVE-30` | Proven | `blood/app/proof/save_races.py` injects an attribute warning and checks the saved bytes and status message. |
+| `SAVE-31` | Proven | `blood/app/proof/actions` compares the duplicate bytes and checks the new tab. |
+| `SAVE-32` | Proven | `blood/app/proof/actions` edits before moving and compares the moved file. |
+| `SAVE-33` | Proven | `blood/pkg/store/publication_tests.blood` injects a cross-device refusal and verifies both paths. `blood/pkg/store/save_tests.blood` checks an occupied target on disk. |
+| `SAVE-34` | Proven | `blood/pkg/store/save_tests.blood` checks capitalization, bytes and inode. |
+| `SAVE-35` | Proven | `blood/app/proof/saving.py` undoes after a capitalization-only rename. |
+| `SAVE-36` | Proven | `blood/app/proof/saving.py` checks the persisted pin after moving across folders. |
+| `SAVE-37` | Proven | `blood/app/proof/saving.py` compares the passage and vertical offset before and after moving. |
+| `SAVE-38` | Proven | `blood/app/proof/saving.py` checks the folder warning and the unchanged relative link. |
+| `SAVE-39` | Proven | `blood/pkg/store/journal_tests.blood` refuses a 65th draft and preserves the oldest. |
+| `SAVE-40` | Proven | `blood/pkg/store/journal_tests.blood` refuses growth beyond the aggregate limit and resumes once space is available. |
+
+LOCK has 12 proven and 5 open.
+
+| ID | Result | Evidence or gap |
+| --- | --- | --- |
+| `LOCK-01` | Proven | `blood/app/proof/review` refuses the dirty note and locks it after saving. |
+| `LOCK-02` | Proven | `blood/app/proof/locked.py` checks suspended input, composition, paste, drag and the service request. |
+| `LOCK-03` | Open | Creation and blocked saves are covered. Saving a separate copy of a locked conflict needs a test. |
+| `LOCK-04` | Proven | `blood/app/proof/paths.py` sends Toggle Task and verifies the unchanged checkbox bytes. |
+| `LOCK-05` | Open | Source folding is tested separately. Folding with the lock engaged needs a proof. |
+| `LOCK-06` | Proven | `blood/app/proof/writer.py` checks the final length while locked. |
+| `LOCK-07` | Open | There is no CLI jump proof for a locked note. |
+| `LOCK-08` | Proven | `blood/app/proof/follow_save.py` clicks Unlock Tab and checks the lock clears. |
+| `LOCK-09` | Proven | `blood/app/proof/config-files.py` toggles twice before editing. |
+| `LOCK-10` | Proven | `blood/app/proof/locked.py` closes the locked note, opens it again and enters the editor. |
+| `LOCK-11` | Proven | `blood/app/proof/review` checks dirty refusal, external change marks and edit refusal. `blood/app/proof/paths.py` checks forced saves. |
+| `LOCK-12` | Proven | `blood/app/proof/saving.py` copies then recreates a missing locked note. |
+| `LOCK-13` | Proven | `blood/app/proof/paths.py` reopens the locked path and checks its mode. |
+| `LOCK-14` | Proven | `blood/app/proof/review` replaces the file atomically while locked, then attempts to edit. |
+| `LOCK-15` | Open | The locked palette still needs a complete review-command inventory. |
+| `LOCK-16` | Open | The dirty and blocked edit messages are tested. Image and loading messages need separate assertions. |
+| `LOCK-17` | Proven | `blood/app/proof/locked.py` checks disabled native menu entries and the unlock title. |
+
+WATCH has 15 proven and 85 open.
+
+| ID | Result | Evidence or gap |
+| --- | --- | --- |
+| `WATCH-01` | Proven | `blood/pkg/page/change_tests.blood` compares the first version with two rewrites. |
+| `WATCH-02` | Proven | `blood/pkg/page/change_tests.blood` checks the combined span after a second rewrite. |
+| `WATCH-03` | Proven | `blood/app/proof/writer.py` checks that Mark Seen clears an active mark. |
+| `WATCH-04` | Open | The one-second focus rule is untested. |
+| `WATCH-05` | Open | No test counts unread changes received while away. |
+| `WATCH-06` | Proven | `blood/app/proof/writer.py` checks that the final append leaves the reader at the end. |
+| `WATCH-07` | Proven | `blood/app/proof/follow_save.py` scrolls away from the end and checks that following pauses. |
+| `WATCH-08` | Proven | `blood/app/proof/follow_save.py` returns to the bottom and checks that following resumes. |
+| `WATCH-09` | Open | No 2 MiB cutoff test. |
+| `WATCH-10` | Open | The line matcher has a work budget. No word comparison budget is proven. |
+| `WATCH-11` | Open | The word comparison input bound is untested. |
+| `WATCH-12` | Open | The fine edit count is untested. |
+| `WATCH-13` | Open | No rendering proof checks mapped underlines. |
+| `WATCH-14` | Open | No rendering proof checks the gutter fallback. |
+| `WATCH-15` | Open | Inline deletion excerpts are unavailable. |
+| `WATCH-16` | Open | The deletion popup is unavailable. |
+| `WATCH-17` | Open | There is no per-deletion restore action. |
+| `WATCH-18` | Open | There is no deletion popup to dismiss. |
+| `WATCH-19` | Open | Git HEAD comparison is deferred. |
+| `WATCH-20` | Open | Git HEAD comparison is deferred. |
+| `WATCH-21` | Open | Git HEAD comparison is deferred. |
+| `WATCH-22` | Open | Git HEAD comparison is deferred. |
+| `WATCH-23` | Open | Git HEAD comparison is deferred. |
+| `WATCH-24` | Open | Dirty hidden notes are tested. Clean hidden quit after a rewrite still needs coverage. |
+| `WATCH-25` | Proven | `blood/pkg/page/change_tests.blood` checks unchanged anchors after a long insertion. |
+| `WATCH-26` | Proven | `blood/pkg/page/change_tests.blood` checks the deletion boundary and empty document. |
+| `WATCH-27` | Open | Moving a block needs paired insertion and deletion assertions. |
+| `WATCH-28` | Open | No test isolates a change within one long multiline paragraph. |
+| `WATCH-29` | Open | The matcher compares source bytes. Equivalent BOM and CRLF fingerprints are unproven. |
+| `WATCH-30` | Open | There is no ordered identity test for duplicate blocks. |
+| `WATCH-31` | Open | The line matcher is bounded. Many-block memory growth has not been measured. |
+| `WATCH-32` | Open | There is no reference dependency proof. |
+| `WATCH-33` | Open | No quiet status is proven above the highlight limit. |
+| `WATCH-34` | Open | Nested list item changes have no dedicated test. |
+| `WATCH-35` | Open | Reference-only changes to lists have no dedicated test. |
+| `WATCH-36` | Open | No parse counter proves reuse of the rendered text. |
+| `WATCH-37` | Proven | `blood/app/saving_tests.blood` checks ranges around unchanged lines, Unicode and CRLF. |
+| `WATCH-38` | Open | The line matcher does not supply this word-level comparison. |
+| `WATCH-39` | Open | The line matcher does not supply this word-level comparison. |
+| `WATCH-40` | Open | The line matcher does not supply this word-level comparison. |
+| `WATCH-41` | Open | The line matcher does not supply this word-level comparison. |
+| `WATCH-42` | Open | The line matcher does not supply this word-level comparison. |
+| `WATCH-43` | Open | The line matcher does not supply this word-level comparison. |
+| `WATCH-44` | Open | The line matcher does not supply this word-level comparison. |
+| `WATCH-45` | Open | The line matcher does not supply this word-level comparison. |
+| `WATCH-46` | Open | The line matcher does not supply this word-level comparison. |
+| `WATCH-47` | Open | The line matcher does not supply this word-level comparison. |
+| `WATCH-48` | Open | Git HEAD comparison is deferred. |
+| `WATCH-49` | Open | Git HEAD comparison is deferred. |
+| `WATCH-50` | Open | Git HEAD comparison is deferred. |
+| `WATCH-51` | Open | Git HEAD comparison is deferred. |
+| `WATCH-52` | Open | Git HEAD comparison is deferred. |
+| `WATCH-53` | Open | Git HEAD comparison is deferred. |
+| `WATCH-54` | Open | Git HEAD comparison is deferred. |
+| `WATCH-55` | Open | Git HEAD comparison is deferred. |
+| `WATCH-56` | Open | Git HEAD comparison is deferred. |
+| `WATCH-57` | Open | Git HEAD comparison is deferred. |
+| `WATCH-58` | Open | Git HEAD comparison is deferred. |
+| `WATCH-59` | Open | Git HEAD comparison is deferred. |
+| `WATCH-60` | Open | Git HEAD comparison is deferred. |
+| `WATCH-61` | Open | Git HEAD comparison is deferred. |
+| `WATCH-62` | Open | Git HEAD comparison is deferred. |
+| `WATCH-63` | Open | Case-only rename has a store test. Unicode normalization variants are untested. |
+| `WATCH-64` | Open | No proof covers an unavailable sibling followed by a later rename. |
+| `WATCH-65` | Open | The initial watch precedes the read. Network polling after first paint is unverified. |
+| `WATCH-66` | Open | No timed empty-file transition test. |
+| `WATCH-67` | Open | One notification per write is unverified. |
+| `WATCH-68` | Open | There is no quiet-time test for a recently modified file. |
+| `WATCH-69` | Open | No test covers both empty and partial UTF-8 writes. |
+| `WATCH-70` | Open | Invalid input is refused. A newer invalid revision during acceptance remains untested. |
+| `WATCH-71` | Open | The final rewrite is tested. Intermediate versions have not all been checked. |
+| `WATCH-72` | Open | Hidden and visible streaming behavior have not been compared together. |
+| `WATCH-73` | Proven | `blood/app/proof/writer.py` repeatedly replaces the followed file and checks its final bytes and tail offset. |
+| `WATCH-74` | Open | No 50-note stat and read count test. |
+| `WATCH-75` | Open | Watcher failure and fallback polling are untested. |
+| `WATCH-76` | Open | Directory notifications are not filtered by filename. |
+| `WATCH-77` | Open | Exact notification counts are unverified. |
+| `WATCH-78` | Open | No hidden-tab assertion spans a 50 ms truncate pause. |
+| `WATCH-79` | Open | Recreation under a hidden tab lacks a timing proof. |
+| `WATCH-80` | Open | Restoration before acceptance needs a notification test. |
+| `WATCH-81` | Proven | `blood/pkg/session/protection_tests.blood` rejects a stale disk choice and supplies the newer version. |
+| `WATCH-82` | Open | The delayed sync case needs an explicit watch-mark test. |
+| `WATCH-83` | Open | No test replaces the new inode immediately after an acknowledged save. |
+| `WATCH-84` | Proven | `blood/app/proof/rename_watch.py` checks the new name and unchanged locked reader bytes. |
+| `WATCH-85` | Open | Retargeting a symlink does not establish a new folder watch in the tests. |
+| `WATCH-86` | Open | No concurrent auto-reload coalescing proof. |
+| `WATCH-87` | Proven | `blood/app/proof/rename_watch.py` rejects backup and hidden names. |
+| `WATCH-88` | Proven | `blood/app/proof/returned.py` restores the baseline while another tab is selected. |
+| `WATCH-89` | Open | Move resets marks. Git status is deferred. |
+| `WATCH-90` | Open | Change counts are tested. The Git explanation is unavailable. |
+| `WATCH-91` | Open | There is no 180 ms mark refresh proof. |
+| `WATCH-92` | Open | The menu actions wrap. Physical shortcut dispatch is unverified. |
+| `WATCH-93` | Open | Viewport change counts and jumps are unavailable. |
+| `WATCH-94` | Open | Inline deletion display is unavailable. |
+| `WATCH-95` | Proven | `blood/app/proof/follow_save.py` starts at the bottom, pauses, jumps and stops from the footer. |
+| `WATCH-96` | Open | No bounded deletion excerpt collection. |
+| `WATCH-97` | Open | The word-mark work budget is unavailable. |
+| `WATCH-98` | Open | The app uses an 80 ms check. The other timing stages are unverified. |
+| `WATCH-99` | Open | No exponential watch retry and network polling proof. |
+| `WATCH-100` | Open | Git HEAD comparison is deferred. |
 
 ## Saving and data safety
 
