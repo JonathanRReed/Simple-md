@@ -597,6 +597,7 @@ void sm_test_copy(const uint8_t *s, size_t n) {
 #include "find.inc"
 #include "test_tabs.inc"
 #include "picker.inc"
+#include "sheet.inc"
 #include "settings.inc"
 
 uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *b, size_t m, float x, float y) {
@@ -772,7 +773,7 @@ uint32_t sm_confirm_replace(const uint8_t *path, size_t n, uint64_t bytes) {
         alert.informativeText = [NSString stringWithFormat:@"The file now contains %llu bytes. This will replace its contents.",bytes];
         [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
         [alert addButtonWithTitle:@"Replace"];
-        return [alert runModal] == NSAlertSecondButtonReturn;
+        return showSheet(alert,current(),nil) == NSAlertSecondButtonReturn;
     }
 }
 
@@ -831,7 +832,7 @@ uint64_t sm_edit_prompt(uint32_t kind, uint8_t *out, size_t cap) {
             [alert addButtonWithTitle:@"Go"];
             [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
             alert.window.initialFirstResponder = field;
-            if ([alert runModal] == NSAlertFirstButtonReturn) value = field.stringValue;
+            if (showSheet(alert,current(),nil) == NSAlertFirstButtonReturn) value = field.stringValue;
         }
         NSData *data = [value dataUsingEncoding:NSUTF8StringEncoding];
         if (!data.length || data.length > cap) return 0;

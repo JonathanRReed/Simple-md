@@ -18,6 +18,7 @@ uint64_t sm_spelling(const uint8_t *raw, size_t n, uint64_t *ranges, size_t cap)
 
 @interface SmVersions : NSView
 @property NSTextField *position;
+@property NSColor *paper, *ink;
 @property NSArray<NSTextView *> *views;
 @property NSArray<NSArray<NSValue *> *> *marks;
 @property NSInteger index, count;
@@ -46,7 +47,7 @@ uint64_t sm_spelling(const uint8_t *raw, size_t n, uint64_t *ranges, size_t cap)
     for (NSUInteger i = 0; i < _views.count; i++) {
         if ((NSUInteger)_index >= _marks[i].count) continue;
         NSRange range = _marks[i][_index].rangeValue;
-        [_views[i] setSelectedRange:range];
+        [_views[i] setSelectedRange:NSMakeRange(range.location,0)];
         [_views[i] scrollRangeToVisible:range];
     }
     _scrolling = NO;
@@ -56,6 +57,8 @@ uint64_t sm_spelling(const uint8_t *raw, size_t n, uint64_t *ranges, size_t cap)
 static NSTextView *version(SmVersions *pair, NSRect frame, NSString *name, NSString *value,
                            const uint64_t *ranges, size_t n, NSMutableArray *marks) {
     NSTextField *label = [NSTextField labelWithString:name];
+    label.textColor=pair.ink;
+    label.font=[NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
     label.frame = NSMakeRect(frame.origin.x,NSMaxY(frame),frame.size.width,24);
     [pair addSubview:label];
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:frame];
@@ -66,11 +69,20 @@ static NSTextView *version(SmVersions *pair, NSRect frame, NSString *name, NSStr
     text.font = [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
     text.textContainerInset = NSMakeSize(8,8);
     text.string = value;
+    text.accessibilityLabel=name;
+    text.textColor=pair.ink;
+    text.backgroundColor=[pair.paper blendedColorWithFraction:.04 ofColor:pair.ink];
+    scroll.backgroundColor=text.backgroundColor;
+    scroll.wantsLayer=YES;
+    scroll.layer.cornerRadius=8;
+    NSColor *mark=[pair.paper blendedColorWithFraction:.18 ofColor:pair.ink];
+    text.selectedTextAttributes=@{NSForegroundColorAttributeName:pair.ink,NSBackgroundColorAttributeName:mark};
+    [text.textStorage addAttribute:NSForegroundColorAttributeName value:pair.ink range:NSMakeRange(0,value.length)];
     for (size_t i=0; i+1<n; i+=2) {
         if (ranges[i+1] > value.length) break;
         NSRange range = NSMakeRange(ranges[i],ranges[i+1]-ranges[i]);
         [marks addObject:[NSValue valueWithRange:range]];
-        [text.textStorage addAttribute:NSBackgroundColorAttributeName value:NSColor.selectedTextBackgroundColor range:range];
+        [text.textStorage addAttribute:NSBackgroundColorAttributeName value:mark range:range];
         if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast)
             [text.textStorage addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleDouble) range:range];
     }
@@ -93,19 +105,41 @@ int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t 
         if (!window || window.attachedSheet) return 0;
         NSAlert *alert = [NSAlert new];
         NSString *a = text_of(draft,n), *b = text_of(file,m);
-        alert.messageText = @"The file changed on disk";
+        alert.messageText = @"The file changed on disk while you were editing.";
         if ([a isEqual:b]) alert.messageText = @"The two versions are identical";
         else if ([normalized(a) isEqual:normalized(b)]) alert.messageText = @"Only the line endings differ";
         BOOL narrow = window.frame.size.width <= 600;
         SmVersions *pair = [[SmVersions alloc] initWithFrame:NSMakeRect(0,0,narrow ? 400 : 676,372)];
+        pair.paper=tabsFor(window).paper ?: NSColor.textBackgroundColor;
+        pair.ink=tabsFor(window).ink ?: NSColor.textColor;
         NSMutableArray *mine = [NSMutableArray array], *theirs = [NSMutableArray array];
         NSRect first = narrow ? NSMakeRect(0,204,400,144) : NSMakeRect(0,32,332,316);
         NSRect second = narrow ? NSMakeRect(0,32,400,144) : NSMakeRect(344,32,332,316);
         pair.views = @[version(pair,first,@"Your version",a,left,l,mine),
                        version(pair,second,@"On disk",b,right,r,theirs)];
         pair.marks = @[mine,theirs];
+        // Trim common words from each changed group without splitting a composed character.
+        for (NSUInteger i=0;i<MIN(mine.count,theirs.count);i++) {
+            NSRange ma=[mine[i] rangeValue], mb=[theirs[i] rangeValue];
+            if (!ma.length || !mb.length || ma.length+mb.length>65536) continue;
+            NSString *x=[a substringWithRange:ma], *y=[b substringWithRange:mb];
+            NSUInteger start=[x commonPrefixWithString:y options:NSLiteralSearch].length;
+            NSCharacterSet *word=NSCharacterSet.alphanumericCharacterSet;
+            while (start && [word characterIsMember:[x characterAtIndex:start-1]]) start--;
+            NSUInteger tail=0;
+            while (tail+start<MIN(x.length,y.length) && [x characterAtIndex:x.length-1-tail]==[y characterAtIndex:y.length-1-tail]) tail++;
+            while (tail && [word characterIsMember:[x characterAtIndex:x.length-tail]]) tail--;
+            for (NSTextView *text in pair.views) {
+                NSRange group=text==pair.views.firstObject ? ma : mb;
+                if (group.length<=start+tail) continue;
+                NSRange inner=[text.string rangeOfComposedCharacterSequencesForRange:NSMakeRange(group.location+start,group.length-start-tail)];
+                [text.textStorage removeAttribute:NSBackgroundColorAttributeName range:group];
+                [text.textStorage addAttribute:NSBackgroundColorAttributeName value:text.selectedTextAttributes[NSBackgroundColorAttributeName] range:inner];
+            }
+        }
         pair.count = MAX(mine.count,theirs.count);
         pair.position = [NSTextField labelWithString:@""];
+        pair.position.textColor=pair.ink;
         pair.position.frame = NSMakeRect(0,4,192,22);
         [pair addSubview:pair.position];
         for (NSInteger i=0; pair.count && i<2; i++) {
@@ -125,13 +159,11 @@ int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t 
             fprintf(stderr,"compare %s stacked %d\n",pair.position.stringValue.UTF8String,narrow);
             const char *path = getenv("SMD_COMPARE_PICTURE");
             if (path) {
-                [alert layout];
-                alert.window.appearance = window.appearance;
-                framePicture(alert.window,@(path),NO);
+                showSheet(alert,window,@(path));
             }
             return 0;
         }
-        NSInteger choice = [alert runModal] - NSAlertFirstButtonReturn;
+        NSInteger choice = showSheet(alert,window,nil) - NSAlertFirstButtonReturn;
         return choice == 0 ? 53 : choice == 2 ? 61 : choice == 3 ? 60 : 0;
     }
 }

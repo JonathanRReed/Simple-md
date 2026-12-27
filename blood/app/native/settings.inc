@@ -221,14 +221,14 @@ uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t revert) {
             alert.messageText = [NSString stringWithFormat:@"Revert “%@” to the version on disk?",name];
             [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
             [alert addButtonWithTitle:@"Revert"];
-            return [alert runModal] == NSAlertSecondButtonReturn ? 2 : 0;
+            return showSheet(alert,current(),nil) == NSAlertSecondButtonReturn ? 2 : 0;
         }
         alert.messageText = [NSString stringWithFormat:@"Save changes to “%@”?",name];
         alert.informativeText = n ? text_of(path,n) : @"";
         [alert addButtonWithTitle:@"Save"].keyEquivalent = @"\r";
         [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
         [alert addButtonWithTitle:@"Don't Save"].keyEquivalent = @"";
-        NSModalResponse choice = [alert runModal];
+        NSModalResponse choice = showSheet(alert,current(),nil);
         return choice == NSAlertFirstButtonReturn ? 1 : choice == NSAlertThirdButtonReturn ? 2 : 0;
     }
 }
@@ -287,7 +287,7 @@ uint32_t sm_save_problem(const uint8_t *path, size_t n, const uint8_t *reason, s
         [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
         [alert addButtonWithTitle:missing ? @"Recreate File" : @"Retry"];
         if (missing) [alert addButtonWithTitle:@"Discard Changes"];
-        NSInteger choice = [alert runModal] - NSAlertFirstButtonReturn;
+        NSInteger choice = showSheet(alert,current(),nil) - NSAlertFirstButtonReturn;
         return choice == 0 ? 2 : choice == 2 ? 1 : choice == 3 ? 3 : 0;
     }
 }
