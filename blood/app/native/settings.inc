@@ -23,6 +23,7 @@ static void setSetting(NSControl *c, NSInteger value) {
 @property NSArray<NSControl *> *fields;
 @property NSTextField *notice, *sample;
 @property NSView *more;
+@property NSButton *disclosure;
 @property NSMutableDictionary<NSNumber *,NSTextField *> *values;
 @end
 static SmPreferences *preferences;
@@ -31,9 +32,24 @@ static SmPreferences *preferences;
 - (void)change:(NSControl *)sender {
     add(9,(int32_t)sender.tag,(uint64_t)settingValue(sender),nil);
 }
+- (void)fitControls {
+    NSScrollView *scroll = _window.contentView.subviews.firstObject;
+    [_window.contentView layoutSubtreeIfNeeded];
+    CGFloat height = ceil([scroll.documentView fittingSize].height);
+    NSScreen *screen = _window.screen ?: NSScreen.mainScreen;
+    NSRect frame = _window.frame;
+    CGFloat top = NSMaxY(frame);
+    CGFloat chrome = NSHeight(frame) - NSHeight(_window.contentView.bounds);
+    _window.contentMaxSize = NSMakeSize(CGFLOAT_MAX,height);
+    frame.size.height = MIN(height + chrome, NSHeight(screen.visibleFrame));
+    frame.origin.y = MAX(NSMinY(screen.visibleFrame), top - NSHeight(frame));
+    [_window setFrame:[_window constrainFrameRect:frame toScreen:screen] display:YES];
+    [_window.contentView layoutSubtreeIfNeeded];
+}
 - (void)expand:(NSButton *)sender {
     _more.hidden = sender.state==NSControlStateValueOff;
     sender.title = _more.hidden ? @"More" : @"Less";
+    [self fitControls];
     if (!_more.hidden) [_more scrollRectToVisible:_more.bounds];
     else [((NSScrollView *)_window.contentView.subviews.firstObject).contentView scrollToPoint:NSZeroPoint];
 }
@@ -84,6 +100,7 @@ static SmPreferences *preferences;
         NSInteger i=key.integerValue;
         if (i==5) {
             NSButton *more = [NSButton buttonWithTitle:@"More" target:self action:@selector(expand:)];
+            _disclosure = more;
             [more setButtonType:NSButtonTypePushOnPushOff];
             [body addArrangedSubview:more];
             group = [NSStackView stackViewWithViews:@[]];
@@ -181,6 +198,7 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
         p.sample.preferredMaxLayoutWidth=v[3] ? 472 : MIN(472, (40+v[12])*size*.36);
         p.sample.attributedStringValue=[[NSAttributedString alloc] initWithString:@"We crossed the footbridge at dawn. Across the lake, the first ferry pulled away from the pier."
             attributes:@{NSFontAttributeName:font,NSForegroundColorAttributeName:tabColor(theme[1]),NSParagraphStyleAttributeName:style}];
+        [p fitControls];
         if (open && !testBoard) [p.window makeKeyAndOrderFront:nil];
     }
 }

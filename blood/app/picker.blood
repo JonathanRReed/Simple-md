@@ -255,9 +255,11 @@ fn Picker.frame(p: Picker, w: f32, h: f32, top: f32) -> page.Rect {
         return box(0.0,top,width,h-top)
     }
     let width = std.num.min(568.0, w - 32.0)
-    let count = std.num.clamp(((h - top - 100.0) / 32.0).to_u64(), 1, 9)
-    let height = SEARCH_HEAD+INSET + std.num.max(1, std.num.min(count, p.rows.len())).to_f32() * 32.0
-    box((w-width)*0.5, std.num.clamp(std.f32.floor(h*0.2),top+INSET,std.num.max(top+INSET,h-height-INSET)), width, height)
+    let y = std.num.max(top+INSET,std.f32.floor(h*0.135))
+    let room = std.num.max(ROW,h-y-SEARCH_HEAD-2.0*INSET)
+    let count = std.num.min((room/ROW).to_u64(),9)
+    let height = SEARCH_HEAD+INSET + std.num.max(1, std.num.min(count, p.rows.len())).to_f32()*ROW
+    box((w-width)*0.5,y,width,height)
 }
 
 fn Picker.head(p: Picker) -> f32 { if p.docked { SIDE_HEAD } else { SEARCH_HEAD } }

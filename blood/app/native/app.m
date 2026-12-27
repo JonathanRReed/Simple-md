@@ -613,6 +613,16 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         NSView *v = blood_ui_editor_view(host);
         NSString *step = text_of(a, n), *value = text_of(b, m);
         if ([step isEqual:@"frame-picture"]) return framePicture(w,value,YES);
+        if ([step isEqual:@"settings-toggle"]) {
+            [preferences.disclosure performClick:nil];
+            return [preferences.disclosure.title isEqual:value];
+        }
+        if ([step isEqual:@"settings-fit"]) {
+            NSWindow *panel = preferences.window;
+            NSScrollView *scroll = panel.contentView.subviews.firstObject;
+            CGFloat gap = NSHeight(scroll.contentView.bounds)-NSHeight([scroll.documentView bounds]);
+            return panel && gap<=1 && (gap>=-1 || NSHeight(panel.frame)>=NSHeight((panel.screen ?: NSScreen.mainScreen).visibleFrame)-1);
+        }
         if ([step isEqual:@"settings-picture"]) return framePicture(preferences.window,value,NO);
         if ([step isEqual:@"locked-routes"]) {
             if (![find_item(NSApp.mainMenu,44).title isEqual:@"Unlock Tab"]) return 0;
