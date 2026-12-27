@@ -101,6 +101,7 @@ struct Expression { at: u32, to: u32, source: str }
 pub struct Shown {
     new_run: bool = false
     note_marker: str = ""
+    definitions: Vec<u64> = []
     expressions: Vec<Expression> = []
     details: Vec<Detail> = []
     group: u64 = 0

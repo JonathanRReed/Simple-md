@@ -203,6 +203,7 @@ priv fn close_open(mut r: Reader, value: u32, to: u64, facts: Facts) {
             let skip: u64 = if o.picture { 2 } else { 1 }
             if cut > skip { key = markdown.label_key(o.raw.view_of()[skip..cut], r.o.modern) }
         }
+        r.out.definitions.push(key)
         if facts.links.get_view(key) is .Some(found) {
             url = found.0.clone()
             title = found.1.clone()

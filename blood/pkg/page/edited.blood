@@ -95,10 +95,23 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
     for x in mut p.facts.flipped { x = delta.map(x, .After) }
     p.tables.forget()
     p.numbers = Numbers.new()
-    let all = far
     if !changes.labels.is_empty() {
-        read_links(mut p.facts, tree, now)
-        all = true
+        let previous=std.mem.take(mut p.facts.links)
+        read_links(mut p.facts,tree,now)
+        if !far {
+            // A definition can be far from its uses. Keep shaped rows
+            // whose resolved destinations and titles are still current.
+            let blocks=std.mem.take(mut p.blocks)
+            for block in move blocks {
+                let changed=false
+                for key in block.laid.shown.definitions {
+                    let old=previous.get_view(key) ?? { changed=true; break }
+                    let current=p.facts.links.get_view(key) ?? { changed=true; break }
+                    if old.0!=current.0 || old.1!=current.1 { changed=true; break }
+                }
+                if changed { block.laid.drop() } else { p.blocks.push(block) }
+            }
+        }
     }
     if far {
         // Rare in what people write, and still quick: one walk over the tree.
@@ -111,7 +124,7 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
         order_notes(mut p.facts)
         add_notes(mut p.index, mut p.moved, p.facts, p.len, tree, now, m)
     }
-    if all { p.forget_all() } else { p.check_neighbors(tree, now) }
+    if far { p.forget_all() } else { p.check_neighbors(tree, now) }
     if !visible || p.index.count == 0 { return }
     p.go(tree, now, if noted { p.len } else { delta.map(place, .After) }, down)
 }

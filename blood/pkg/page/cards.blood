@@ -52,6 +52,7 @@ fn Shown.append_leaf(mut out: Shown,move child: Shown,at: u64,key: u64,card: u64
     out.text.push_bytes(child.text.view_of())
     for m in child.map { out.map.push(Stretch { at:m.at+base,..m }) }
     for l in child.looks { out.looks.push(Look { to:l.to+base,link:if l.link>0 { links+l.link } else { 0 },..l }) }
+    out.definitions.append_copy(child.definitions)
     for l in move child.links { l.at+=base; l.to+=base; out.links.push(move l) }
     for item in move child.items { item.at+=base; out.items.push(move item) }
     for e in move child.expressions { e.at+=base; e.to+=base; out.expressions.push(move e) }

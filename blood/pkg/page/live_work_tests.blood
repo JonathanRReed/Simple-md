@@ -78,3 +78,30 @@ test "Live preserves footnotes before and after the edited paragraph and rebases
         assert p.source_of(p.note_at(2) ?? { assert false; return })==raw.find("[^b]:")?+1
     }
 }
+
+test "editing a reference definition replaces its picture but reuses unrelated picture and table layouts" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="![One][one]\n\n![Two][two]\n\n| Link |\n| --- |\n| [Site][site] |\n\n${"filler\n\n".repeat(20)}[one]: ./one.png\n[two]: ./two.png\n[site]: https://site.test\n\nEnd"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+        while !p.settle(tree,doc.text()) {}
+        let before=p.made
+        let at=raw.find("./one.png")?
+        let delta=doc.replace(at,at+9,"./new.png")?
+        let (next,changes)=tree.edited(doc.text(),delta)
+        defer next.close()
+        p.edited(next,doc.text(),delta,changes)
+        while !p.settle(next,doc.text()) {}
+        assert p.blocks[0].laid.shown.items[0].thing is .Picture { address:"./new.png",.. }
+        assert p.blocks[1].laid.shown.items[0].thing is .Picture { address:"./two.png",.. }
+        assert p.blocks[2].laid.shown.links[0].url=="https://site.test"
+        assert p.made-before==1
+    }
+}
