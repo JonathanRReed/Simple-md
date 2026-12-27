@@ -120,5 +120,11 @@ $\\href{{{url}}}{{math}}$
             assert all(word in words for word in ["Harbor","Landing","☑ Checked"]), words[-200:]
         assert parsed.links == ([url,"mailto:reader@example.invalid"] if click else []), parsed.links
         assert parsed.images == (["Allowed"] if name=="paths.md" else []), parsed.images
+        pdf = root/(name+".pdf")
+        run("--headless-render",note,pdf,"--pdf")
+        paper = subprocess.check_output(["pdftotext","-raw",pdf,"-"],text=True,timeout=5)
+        assert "Ferry" in paper and "Return" in paper and "writeFileSync" not in paper, name
+        images = subprocess.check_output(["pdfimages","-list",pdf],text=True,timeout=5)
+        assert sum(row.split()[2]=="image" for row in images.splitlines()[2:])==len(parsed.images), (name,images)
         assert note.read_bytes()==original
         print(name,"passed")
