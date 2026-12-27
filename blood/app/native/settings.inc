@@ -12,6 +12,12 @@ static void setSetting(NSControl *c, NSInteger value) {
     else c.integerValue=value;
 }
 
+@interface SmTopClip : NSClipView
+@end
+@implementation SmTopClip
+- (BOOL)isFlipped { return YES; }
+@end
+
 @interface SmPreferences : NSObject
 @property NSWindow *window;
 @property NSArray<NSControl *> *fields;
@@ -29,7 +35,7 @@ static SmPreferences *preferences;
     _more.hidden = sender.state==NSControlStateValueOff;
     sender.title = _more.hidden ? @"More" : @"Less";
     if (!_more.hidden) [_more scrollRectToVisible:_more.bounds];
-    else [_window.contentView.subviews.firstObject scrollPoint:NSZeroPoint];
+    else [((NSScrollView *)_window.contentView.subviews.firstObject).contentView scrollToPoint:NSZeroPoint];
 }
 - (instancetype)init {
     if (!(self = [super init])) return nil;
@@ -60,6 +66,7 @@ static SmPreferences *preferences;
     body.spacing = 6;
     body.edgeInsets = NSEdgeInsetsMake(18,0,20,0);
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:_window.contentView.bounds];
+    scroll.contentView=[SmTopClip new];
     scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     scroll.hasVerticalScroller = YES;
     scroll.drawsBackground = NO;
@@ -68,6 +75,7 @@ static SmPreferences *preferences;
     body.translatesAutoresizingMaskIntoConstraints = NO;
     [body.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor].active = YES;
     [body.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor].active = YES;
+    [body.centerXAnchor constraintEqualToAnchor:scroll.contentView.centerXAnchor].active = YES;
     NSStackView *group = body;
     _notice = [NSTextField wrappingLabelWithString:@""];
     [_notice.widthAnchor constraintEqualToConstant:472].active = YES;

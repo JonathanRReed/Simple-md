@@ -109,12 +109,13 @@ int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t 
         if ([a isEqual:b]) alert.messageText = @"The two versions are identical";
         else if ([normalized(a) isEqual:normalized(b)]) alert.messageText = @"Only the line endings differ";
         BOOL narrow = window.frame.size.width <= 600;
-        SmVersions *pair = [[SmVersions alloc] initWithFrame:NSMakeRect(0,0,narrow ? 400 : 676,372)];
+        CGFloat height=!narrow && MAX(a.length,b.length)<300 ? 152 : 316;
+        SmVersions *pair = [[SmVersions alloc] initWithFrame:NSMakeRect(0,0,narrow ? 400 : 676,narrow ? 372 : height+56)];
         pair.paper=tabsFor(window).paper ?: NSColor.textBackgroundColor;
         pair.ink=tabsFor(window).ink ?: NSColor.textColor;
         NSMutableArray *mine = [NSMutableArray array], *theirs = [NSMutableArray array];
-        NSRect first = narrow ? NSMakeRect(0,204,400,144) : NSMakeRect(0,32,332,316);
-        NSRect second = narrow ? NSMakeRect(0,32,400,144) : NSMakeRect(344,32,332,316);
+        NSRect first = narrow ? NSMakeRect(0,204,400,144) : NSMakeRect(0,32,332,height);
+        NSRect second = narrow ? NSMakeRect(0,32,400,144) : NSMakeRect(344,32,332,height);
         pair.views = @[version(pair,first,@"Your version",a,left,l,mine),
                        version(pair,second,@"On disk",b,right,r,theirs)];
         pair.marks = @[mine,theirs];
