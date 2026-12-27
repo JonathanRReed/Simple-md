@@ -85,15 +85,18 @@ the physical display.
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | CPU | 21.16 / 20.49 | 53.77 | 76.11 | 90.77 | 3.53 / 9.10 | 9.10 |
 | Metal | 21.23 / 20.13 | 64.24 | 85.19 | 201.61 | 4.85 / 9.22 | 9.63 |
+| CPU repeat | 7.44 / 7.30 | 54.61 | 75.55 | 80.52 | 2.37 / 3.84 | 3.84 |
+| Metal repeat | 7.33 / 7.68 | 75.91 | 84.81 | 200.88 | 4.50 / 5.67 | 6.69 |
 
-Both renderers met the rest limits of 80 and 120 MiB. Neither met
-4 ms at p95. Selection alone, including window metadata, took 0.89 ms
+Both renderers met the rest limits of 80 and 120 MiB. Only the CPU
+repeat met 4 ms at p95. Selection p95 in the repeat was 0.93 ms for
+CPU and 0.92 ms for Metal. In the first run, selection alone, including
+window metadata, took 0.89 ms
 at the median and 6.23 at p95 on CPU. On Metal it took 1.01 and 5.17.
 The [native tab comparison](#ten-native-tabs) includes the Metal fence
 and ran under a lighter load.
 
-The first instrumented build allocated a second full-size overlay when
-the bar appeared. The shell now keeps the bar above the page and its
+The shell could allocate a second full-size overlay when the bar appeared. The shell now keeps the bar above the page and its
 footer without an overlay drawable. The first 100-tab test timed out
 during open 71. The driver now waits for a completed page on every open
 without waiting for prefetch to go quiet between documents.
@@ -113,6 +116,15 @@ the renderer. Command preparation took 0.02 ms, buffer acquisition
 0.26, painting 0.88, layer changes 0.13 and the explicit transaction
 flush through renderer return 0.002. The pool acquires one writable
 buffer at a time.
+
+A second pass at load 12.07 separated the AppKit poll from page work.
+The CPU sweep finished all 120 steps in budget. Its p95 was 3.21 ms
+and the maximum was 3.66 ms. The poll took 0.69 ms at p95, desk
+and layout 0.034, buffer acquisition 0.23 and painting 0.98. Metal
+missed 52 deadlines with a p95 of 13.82 ms. The next nested window
+proof stopped while T3 Code was in front. No third log appeared.
+The repeat covers one sweep per renderer. It cannot isolate the cause
+of the earlier slow poll or layout steps.
 
 Ten starts per variant alternated order at load 16.79 to 18.55.
 The reader opened `spikes/page/sample.md`. The test bundles used
@@ -140,6 +152,13 @@ bundle also missed against the titled bundle. CPU submission took
 from before the flush to renderer return. Menu construction already
 follows the first submission. The spread of the samples limits what
 we can attribute to the frameworks and document types.
+
+At load 7.68 to 8.69, twelve more starts per executable gave medians
+of 98.46 ms for bare AppKit, 158.19 for CPU and 160.85 for Metal.
+The existing trial that prepares Charter masks and a 2x buffer while
+AppKit starts took 158.17 ms. It won eight of twelve pairs, saving
+6.78 ms at the paired median. Even this trial missed the startup goal.
+It remains confined to the probe.
 
 ### Recovery and checks
 
@@ -169,7 +188,11 @@ units passed after the fix. The first window driver sent text to the
 background view. Using the shell's editor view fixed the crash and
 the editor, picker and context menu failures. Counting every AppKit
 window after merging also failed. The test now checks the live host
-for each window. Both renderers passed tabs.py on the corrected build.
+for each window. Both renderers passed tabs.py and all 26 default proofs
+on the corrected build. The foreground guard deferred seven CPU proofs.
+They passed separately, as did open_policy.py and commands.py on CPU.
+The CPU and Metal queue jobs began at one-minute loads of 9.19 and
+9.63 respectively. The CPU retry began at 19.13.
 
 The changed Mac sources in app/native and pkg/ui/mac totalled 7,751
 lines at d357040 and 8,171 after the change. This includes 86 lines
@@ -186,12 +209,14 @@ extra timestamp after the AppKit poll starting at 856a546.
 READER_PAINT=prepare python3 -B app/proof/measure.py
 tools/proofs "$PWD/build/measure" tab_pairs.py
 START_COUNT=10 STARTS="floor linked bundle typed menus titled probe reader metal" tools/proofs "$PWD/build/measure" starts.py
+START_COUNT=12 STARTS="floor probe warm metal" tools/proofs "$PWD/build/measure" starts.py
 python3 -B app/proof/editor_measure.py life
 tools/proofs "$PWD/build/life" resize.py
 for mode in cpu metal; do
     SIMPLEMD_BLOOD_DRAW=$mode tools/proofs "$APP" tabs.py
     SIMPLEMD_BLOOD_DRAW=$mode tools/proofs "$APP"
 done
+SIMPLEMD_BLOOD_DRAW=cpu tools/proofs "$APP" open_policy.py commands.py
 SIMPLEMD_BLOOD_DRAW=cpu python3 -B app/proof/editor_measure.py mixed 50000 28013 28151 28277 29021
 SIMPLEMD_BLOOD_DRAW=cpu python3 -B app/proof/editor_measure.py kills 1000 39043
 pkg/session/alone test -k session. --engine native --release --timeout 150
