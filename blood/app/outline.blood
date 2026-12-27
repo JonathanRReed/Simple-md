@@ -6,6 +6,7 @@ struct Outline {
     query: str = ""
     headings: Vec<markdown.Heading> = []
     rows: Vec<u64> = []
+    cursor: u64 = 0
     first: u64 = 0
     wheel: f32 = 0.0
     context: Option<(u64,u64)> = .None
@@ -23,11 +24,47 @@ fn Outline.load(mut o: Outline, paper: Paper) {
     o.filter()
 }
 
+// Keep source order for ties. Prefer a word start, then a compact match.
+fn heading_rank(title: str, query: str) -> u64 {
+    if query == "" { return 0 }
+    let lower = title.lower()
+    if lower == query { return 0 }
+    if lower.starts_with(query) { return 1 }
+    if lower.contains(query) {
+        for i in 1..lower.len() {
+            if !lower.is_char_boundary(i) || !lower[i..lower.len()].starts_with(query) { continue }
+            let prev = lower.byte(i-1)
+            if prev == ' ' || prev == '-' || prev == '_' || prev == '/' { return 2 }
+            if lower.len() == title.len() && title.byte(i) >= 'A' && title.byte(i) <= 'Z' && prev >= 'a' && prev <= 'z' { return 2 }
+        }
+        return 3
+    }
+    let at = 0u64
+    let first = 0u64
+    for i in 0..lower.len() {
+        if lower.byte(i) != query.byte(at) { continue }
+        if at == 0 { first = i }
+        at += 1
+        if at == query.len() { return 4+i-first }
+    }
+    std.u64.MAX
+}
+
 fn Outline.filter(mut o: Outline) {
     o.rows.clear()
-    let query = o.query.lower()
+    let query = o.query.trim().lower()
+    o.cursor = 0
+    let scores: Vec<u64> = []
     for i in 0..o.headings.len() {
-        if query == "" || o.headings[i].title.lower().contains(query) { o.rows.push(i) }
+        if query == "" { o.rows.push(i); continue }
+        let score = heading_rank(o.headings[i].title,query)
+        scores.push(score)
+        if score != std.u64.MAX { o.rows.push(i) }
+    }
+    if query != "" {
+        o.rows.sort_by { a,b =>
+            if scores[a] == scores[b] { a.cmp(b) } else { scores[a].cmp(scores[b]) }
+        }
     }
     o.first = 0
     o.active = std.u64.MAX
@@ -75,6 +112,7 @@ fn Outline.follow(mut o: Outline, at: u64, count: u64) {
     let active = lo.saturating_sub(1)
     if o.active == active { return }
     o.active = active
+    if o.query == "" && o.focus { o.cursor = active }
     if o.query == "" && (active < o.first || active >= o.first + count) { o.first = active.saturating_sub(count / 2) }
 }
 
@@ -102,7 +140,7 @@ fn Pane.draw_outline(mut p: Pane) needs { page.Shaper } {
         let h: view markdown.Heading = p.outline.headings[k]
         let row = box(x + 6.0, top, width - 12.0, 26.0)
         let on = k == p.outline.active
-        if on || row.holds(p.mouse.0, p.mouse.1) { p.stage.quad(plain(row, all, page.solid(p.theme.select,255), 0, 5.0), false) }
+        if (p.outline.focus && i == p.outline.cursor) || row.holds(p.mouse.0, p.mouse.1) { p.stage.quad(plain(row, all, page.solid(p.theme.select,255), 0, 5.0), false) }
         let _ = p.stage.say(h.title, x + 13.0 + h.level.saturating_sub(1).to_f32() * 10.0, top + 17.0, 13.0, if on { 600 } else { 400 }, if on { link } else { ink }, row, false)
         top += 26.0
     }

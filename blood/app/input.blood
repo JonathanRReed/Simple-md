@@ -597,7 +597,20 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
     if !p.split.routing && (key == 63232 || key == 63276 || key == 63273) { p.pause_tail() }
     if p.outline.focus {
         if key == 27 { return p.toggle_outline(papers) }
-        if key == 13 { return p.outline_click(papers, 43.0) }
+        if key == 13 {
+            let y = 43.0 + p.outline.cursor.saturating_sub(p.outline.first).to_f32()*26.0
+            return p.outline_click(papers,y)
+        }
+        if key == 63232 || key == 63233 || key == 63273 || key == 63275 {
+            let count = std.num.max(1,p.outline_count())
+            let end = p.outline.rows.len().saturating_sub(1)
+            let row = p.outline.cursor
+            p.outline.cursor = if key == 63273 { 0 } else if key == 63275 { end }
+                else if key == 63232 { row.saturating_sub(1) } else { std.num.min(end,row+1) }
+            p.outline.first = std.num.clamp(p.outline.first,(p.outline.cursor+1).saturating_sub(count),p.outline.cursor)
+            p.dirty = true
+            return
+        }
         if key == 127 {
             let q = p.outline.query.clone()
             let at = q.len().saturating_sub(1)
