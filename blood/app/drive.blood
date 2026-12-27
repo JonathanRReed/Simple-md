@@ -688,6 +688,10 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "deny-copy" => { d.office.deny_copy=true; return d.office.headless }
         "code-confirmed" => return (d.panes[k].page.room.copied!=0 && d.panes[k].copied_until!=0)==(n!=0.0)
         "notice-is" => return d.panes[k].toast==rest
+        "stale-tasks" => {
+            if !d.office.headless || d.panes[k].picker.kind!=TASKS { return false }
+            d.panes[k].picker.revision=d.panes[k].revision+1
+        }
         "outline-labels" => {
             let names = ""
             for h in d.panes[k].outline.headings {

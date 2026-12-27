@@ -1347,7 +1347,7 @@ fn Pane.travel(mut p: Pane, mut o: Office, papers: Vec<Paper>, back: bool, jobs:
     let here = p.stop()
     let to: Option<Stop> = .None
     if back { if (try p.back.pop()) is .Ok(s) { to = .Some(s) } } else { if (try p.ahead.pop()) is .Ok(s) { to = .Some(s) } }
-    let s = to ?? { return }
+    let s = to ?? { return p.tell(if back { "Nothing to go back to." } else { "Nothing to go forward to." }) }
     if here is .Some(h) { if back { p.ahead.push(h) } else { p.back.push(h) } }
     p.go_to(mut o, papers, s.path, .Some((s.place, s.down)), jobs)
     if p.path == s.path { p.editor.authorized = s.authorized }

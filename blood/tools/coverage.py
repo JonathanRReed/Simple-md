@@ -21,6 +21,7 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_destinations.py','NAV-51')
 map_checks('works','app/proof/daily_pagination.py','OUT-43',
            'Measures link underlines on the PDF and excludes hidden metadata. `blood/app/proof/daily_paper.py` checks the sheet without screen controls.')
 map_checks('works','app/proof/daily_pagination.py','OUT-44',
