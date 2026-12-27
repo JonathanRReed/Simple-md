@@ -217,34 +217,49 @@ pub fn prove_edits(seed: u64, size: u64, count: u64, mut made: u64) -> str {
     let dice = new_dice(seed)
     let options = if dice.next(3) == 0 { Options.gfm() } else { Options.github() }
     let source = random_document(mut dice,size)
-    if size >= 20000 && seed % 8 == 0 {
-        source = match (seed / 8) % 6 {
+    let shape = if size >= 20000 && seed % 8 == 0 { (seed / 8) % 16 } else { 16 }
+    if shape < 16 {
+        source = match shape {
             0 => "A long paragraph.\n".repeat(1300)
             1 => "a".repeat(size)
             2 => "> ".repeat(10000)
             3 => "${"[".repeat(10000)}x${"]".repeat(10000)}"
             4 => "```\n${"code\n".repeat(4000)}"
-            _ => "<!--\n${"text\n".repeat(4000)}"
+            5 => "<!--\n${"text\n".repeat(4000)}"
+            6 => "<details>\n${"text\n\n".repeat(3000)}"
+            7 => "$$\n${"a + b\n".repeat(3000)}"
+            8 => "---\n${"title: x\n".repeat(2000)}"
+            9 => "|a|b|\n|-|-|\n${"|cell|b|\n".repeat(2200)}"
+            10 => "- first item\n".repeat(1600)
+            11 => "[a]: /url\n\n${"a link [here][a].\n\n".repeat(1000)}"
+            12 => "[".repeat(20000)
+            13 => "Some *words* and [a link](/url) with `code`. ".repeat(500)
+            14 => "\n${"A paragraph with *words*.\n\n".repeat(800)}"
+            _ => {
+                let notes = ""
+                for i in 0u64..5000 { notes.push("[^$i]: note\n") }
+                notes
+            }
         }
     }
-    edits_with(move dice,source,options,size,count,mut made)
+    edits_with(move dice, source, options, if shape == 15 { source.len() } else { size }, count, shape == 14, mut made)
 }
 
 fn prove_mdx(seed: u64,count: u64,mut made: u64) -> str {
     let dice = new_dice(seed)
     let source = "import A from 'file'\n\n<Note>\n**bold** {name}\n</Note>\n\n<Chart data={[1]} />\n"
     source.push(random_document(mut dice,5000))
-    edits_with(move dice,source,Options.for_path("proof.mdx"),5000,count,mut made)
+    edits_with(move dice,source,Options.for_path("proof.mdx"),5000,count,false,mut made)
 }
 
-priv fn edits_with(move dice: Dice,source: str,options: Options,size: u64,count: u64,mut made: u64) -> str {
+priv fn edits_with(move dice: Dice,source: str,options: Options,size: u64,count: u64,open_first: bool,mut made: u64) -> str {
     let doc = text.Document.open(std.bytes.of_str(source), text.Options {}) ?? { return "refused" }
     let was = doc.text().bytes(0, doc.text().len())
     let tree = parse(was, options)
     let seen = check_same(tree, was)
     let spot: u64 = 0
     let wrong = ""
-    for _ in 0..count {
+    for step in 0..count {
         // Most edits are near the one before, as when somebody types.
         if dice.next(4) == 0 { spot = dice.next(was.len() + 1) }
         let changes: Vec<text.Change> = []
@@ -257,6 +272,10 @@ priv fn edits_with(move dice: Dice,source: str,options: Options,size: u64,count:
             from = c.to + 1
             changes.push(c)
             if from >= was.len() { break }
+        }
+        if step == 0 && open_first {
+            let marks = ["```", "~~~", "<!--", "---"]
+            changes = [text.Change { from: 0, to: 0, text: marks[dice.next(marks.len())].clone() }]
         }
         let delta = doc.edit(changes, [], text.Context { kind: .Other, at_ms: 0 }) ?? { continue }
         made += 1

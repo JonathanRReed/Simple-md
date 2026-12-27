@@ -19,3 +19,68 @@ test "portable HTML uses the supplied shaper and image service" {
         assert html.contains("href=\"https://example.com/?a=1\"")
     }
 }
+
+priv fn article_for(source: str) -> str fails { text.Refused } {
+    let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree = markdown.parse(source,markdown.Options.github())
+    defer tree.close()
+    let state = std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state), NoImages } {
+        html_article(tree,doc.text(),"/example",[],false)
+    }
+}
+
+test "HTML keeps list nesting and multi-block items" {
+    let html = article_for("3. first\n   - inner\n\n   still first\n4. next")?
+    assert html == "<article><ol start=\"3\"><li><p>first</p><ul><li><p>inner</p></li></ul><p>still first</p></li><li><p>next</p></li></ol></article>"
+}
+
+test "HTML tasks remain items with their state" {
+    let html = article_for("- [x] done\n- [ ] todo")?
+    assert html.contains("<ul><li class=\"task\">☑ <p>done</p></li><li class=\"task\">☐ <p>todo</p></li></ul>")
+}
+
+test "HTML keeps one link across styles and pictures" {
+    let html = article_for("[a **b** ![c](x)](https://example.org) [bad](javascript:alert)")?
+    assert html.contains("href=\"https://example.org\">a <strong>b</strong> <span role=\"img\"")
+    assert html.contains("</span></a> bad") && !html.contains("javascript")
+}
+
+test "HTML syntax colors share one code element and preserve newlines" {
+    let html = article_for("```js\nlet x = 1\nx++\n```")?
+    assert html.contains("<pre><code") && html.contains("</code></pre>")
+    assert !html.contains("<code>") && !html.contains("<br")
+}
+
+test "HTML keeps empty rows and authored cells without layout padding" {
+    let html = article_for("<table><tr><td>a</td><td></td></tr><tr></tr><tr><td>b</td></tr></table>")?
+    assert html.contains("<table><tr><td>a</td><td></td></tr><tr></tr><tr><td>b</td></tr></table>")
+}
+
+test "HTML footnotes link both ways for repeated references" {
+    let html = article_for("A[^x] B[^x] C[^y]\n\n[^x]: First\n[^y]: Second")?
+    assert html.contains("id=\"ref:1\" href=\"#note:1\"><sup>1</sup></a>")
+    assert html.contains("id=\"note:1\"><p>First</p>") && html.contains("href=\"#ref:1\"") && html.contains("href=\"#ref:7\"")
+    assert html.contains("</li><li id=\"note:2\"><p>Second</p>")
+}
+
+test "HTML distinguishes unavailable image labels and literal math from prose and code" {
+    let html = article_for("![](x) ![Picture unavailable](y) $$x$$ `x`")?
+    assert html.contains("aria-label=\"Picture unavailable\" data-empty-alt")
+    assert html.contains("aria-label=\"Picture unavailable\" style")
+    assert html.contains("<code class=\"math-inline\">x</code> <code>x</code>")
+}
+
+test "HTML pre ignores only the first line ending" {
+    let html = article_for("<pre>\r\n\n  word\n</pre>")?
+    assert html.contains(">\n  word\n</code></pre>")
+    assert !html.contains(">\n\n  word")
+}
+
+test "HTML keeps adjacent raw bullets together without merging distinct Markdown lists" {
+    let html = article_for("<ul><li>a</li><li>b</li></ul>\n\n- one\n\n* two")?
+    assert html.contains("<ul><li>a</li><li>b</li></ul>")
+    assert html.contains("<ul><li><p>one</p></li></ul><ul><li><p>two</p></li></ul>")
+}

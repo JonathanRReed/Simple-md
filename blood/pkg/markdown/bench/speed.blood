@@ -79,18 +79,22 @@ fn type_at(name: str, move source: Vec<u8>, at: u64, letter: str, count: u64) ne
     let first = doc.text().bytes(0, doc.text().len())
     let tree = markdown.parse(first, markdown.Options.github())
     let times: Vec<u64> = []
+    let deletes: Vec<u64> = []
     for i in 0..count {
         let change = if i % 2 == 0 { text.Change { from: at, to: at, text: letter.clone() } } else { text.Change { from: at, to: at + letter.len(), text: "" } }
-        let delta = doc.edit([change], [], text.Context { kind: .Other, at_ms: 0 }) ?? { continue }
+        let delta = doc.edit([change], [], text.Context { kind: .Other, at_ms: 0 }) ?? { break }
         let start = std.perf.now_ns()
         let (next, told) = tree.edited(doc.text(), delta)
         std.mem.replace(mut tree, move next).close()
-        times.push(std.perf.now_ns() - start)
+        let elapsed = std.perf.now_ns() - start
+        if i % 2 == 0 { times.push(elapsed) } else { deletes.push(elapsed) }
         std.u64.black_box(told.parts.len())
     }
     tree.close()
     doc.close()
-    report(name, mut times)
+    assert times.len() + deletes.len() == count
+    report("$name insert", mut times)
+    report("$name delete", mut deletes)
 }
 
 fn repeat(count: u64, line: |u64| -> str) -> Vec<u8> {
@@ -150,4 +154,32 @@ fn measure_shapes() needs { std.sys.Stdio } fails { text.Refused } {
     type_at("brackets", std.bytes.of_str("${"[".repeat(10_000)}word${"]".repeat(10_000)}"), 10_002, "a", 40)?
     type_at("open fence", std.bytes.of_str(prose), 0, "```\n", 40)?
     type_at("open comment", std.bytes.of_str(prose), 0, "<!--\n", 40)?
+}
+
+/// Complete each opening delimiter with one keystroke. The prose has blank lines,
+/// so a details tag ends its Markdown HTML block before the end of the file.
+fn measure_worst(folder: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.Malformed, std.sys.IoError, text.Refused } {
+    let prose = std.sys.Fs.read_text("$folder/prose.md")?
+    let runs = 80u64
+    type_at("prose", std.bytes.of_str(prose), 2500000, "x", runs)?
+    type_at("fence", std.bytes.of_str("``\n$prose"), 2, "`", runs)?
+    type_at("comment", std.bytes.of_str("<!-\n$prose"), 3, "-", runs)?
+    type_at("details", std.bytes.of_str("<details\n$prose"), 8, ">", runs)?
+    type_at("math", std.bytes.of_str("$\n$prose"), 1, "$", runs)?
+    type_at("front", std.bytes.of_str("--\n$prose"), 2, "-", runs)?
+    type_at("line", std.sys.Fs.read("$folder/line.md")?, 2500000, "x", runs)?
+    type_at("plain", std.bytes.of_str("a".repeat(5000000)), 2500000, "x", runs)?
+    let left = "[".repeat(10000)
+    let right = "]".repeat(10000)
+    type_at("nested", std.bytes.of_str("${left}word$right\n\n$prose"), 10002, "x", runs)?
+    type_at("unmatched", std.bytes.of_str("${left}word\n\n$prose"), 10002, "x", runs)?
+    let refs = "[link][ref] here.\n\n".repeat(1000)
+    type_at("label", std.bytes.of_str("[ref]: /url\n\n$refs$prose"), 2, "x", runs)?
+    let row = "| alpha | beta | gamma |\n"
+    type_at("table", std.bytes.of_str("${row}|---|---|---|\n${row.repeat(5000000 / row.len())}"), 3, "x", runs)?
+    let item = "- item with several words\n"
+    type_at("indent", std.bytes.of_str(item.repeat(5000000 / item.len())), 0, " ", runs)?
+    let notes = ""
+    for i in 0u64..5000 { notes.push("[^$i]: note $i\n\n") }
+    type_at("footnotes", std.bytes.of_str("$notes$prose"), 2, "x", runs)?
 }

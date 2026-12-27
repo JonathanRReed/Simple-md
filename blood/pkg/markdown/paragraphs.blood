@@ -51,6 +51,8 @@ priv fn finish_paragraph(mut p: Parser, d: [u8], known: [u64]) {
         let to = p.lines[p.lines.len() - 1].to
         if from == 0 && to >= 16384 && plain_lines(d[from..to]) { p.plain = to }
         write_paragraph(mut p, d[from..to], known, blank)
+        if from == 0 && to >= 16384 && p.plain == 0 && p.lines.len() == 1 && !p.o.mdx &&
+            p.x.wanted.is_empty() && simple_inline(p.tape, d[from..to]) { p.styled = to }
     } else {
         let text = std.mem.take(mut p.text)
         write_paragraph(mut p, text.view_of(), known, blank)

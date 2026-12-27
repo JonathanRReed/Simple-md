@@ -15,6 +15,7 @@ priv struct Raw {
     cells: Vec<Cell>
     columns: u32
     row: u32
+    row_open: bool = false
     in_table: u32
     in_cell: bool
     cell_head: bool
@@ -70,6 +71,11 @@ priv fn raw_pieces(raw: [u8],places: Vec<(u64,u64)>,options: markdown.Options,fa
                     let hidden = facts.regions.hides(at)
                     if !hidden { block_tag(mut w, tag, at, len, facts) }
                     i = end
+                    // HTML consumes one line ending immediately after <pre>.
+                    if !hidden && tag.name == "pre" && !tag.close {
+                        if i < raw.len() && raw[i] == '\r' { i += 1 }
+                        if i < raw.len() && raw[i] == '\n' { i += 1 }
+                    }
                     continue
                 }
                 if len == 0 {
@@ -165,7 +171,8 @@ priv fn end_cell(mut w: Raw) {
 /// Rows of raw tables can be uneven: each is filled up to the widest one at the end.
 priv fn end_row(mut w: Raw) {
     end_cell(mut w)
-    if w.row == 0 { return }
+    if w.row == 0 && !w.row_open { return }
+    w.row_open = false
     w.columns = std.num.max(w.columns, w.row)
     // A row's end is marked by a cell of span 0.
     w.cells.push(Cell { from: w.from, to: w.from, align: 0, head: false, span: 0 })
@@ -184,8 +191,11 @@ priv fn end_table(mut w: Raw) {
     let row: u32 = 0
     for c in w.cells {
         if c.span == 0 {
+            // Bound the extra padding for empty rows in very wide tables.
+            if row == 0 && w.cells.len() * columns.to_u64() > 524_288 { continue }
+            // A layout slot in a short row is not an authored empty cell.
             while row < columns {
-                cells.push(Cell { from: c.from, to: c.from, align: 0, head: false })
+                cells.push(Cell { from: c.from, to: c.from, align: 0, head: false, span: 0 })
                 row += 1
             }
             row = 0
@@ -226,6 +236,7 @@ priv fn block_tag(mut w: Raw, t: Tag, at: u64, len: u64, facts: Facts) {
         if w.in_table == 1 && (name == "tr" || name == "thead" || name == "tbody" || name == "tfoot") {
             end_row(mut w)
             if name!="tr" { w.occupied.clear() }
+            w.row_open = name == "tr" && !t.close && w.cells.len() < 20_000
             return
         }
         if w.in_table == 1 && (name == "td" || name == "th") {

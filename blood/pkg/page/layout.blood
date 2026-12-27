@@ -121,11 +121,8 @@ pub struct Laid {
     pub rows: Vec<Row>
     pub table_rows: Vec<Band> = []
     cell_boxes: Vec<CellBox> = []
-    pub list_mark: str = ""
-    pub quote: bool = false
+    pub print_frames: Vec<Frame> = []
     pub callout: str = ""
-    pub open_frames: u32 = 0
-    pub close_frames: u32 = 0
     pub labels: Vec<Label>
     pub marks: Vec<Mark>
     pub icons: Vec<Icon>

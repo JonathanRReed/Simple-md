@@ -42,10 +42,28 @@ pub fn Tree.edited(t: Tree, now: text.Content, delta: text.Delta) -> (Tree, Chan
         let changed = Shared.with(pages[0]) { page => grow_word(page, now, delta.splice(0)) }
         if move changed is .Some(segment) {
             let list = Vec.new_linear<Shared<Segment>>()
+            let word = segment.plain
             list.push_linear(Shared.new(move segment))
             let tree = Tree { pages: make_pages(move list), options: t.options, len: now.len(), known: Shared.share(t.known), front: t.front }
             let part = Part { old: Span { to: t.len }, now: Span { to: now.len() }, old_block: 0, block: 0, old_blocks: 1, blocks: 1 }
-            return (move tree, Changes { parts: [part], labels: [], lists: [], word: true })
+            return (move tree, Changes { parts: [part], labels: [], lists: [], word })
+        }
+    }
+    let uncover = false
+    if t.len >= 16384 && delta.len() == 1 {
+        let s = delta.splice(0)
+        if s.at + s.gone <= PREFIX_EDIT && s.at + s.added <= PREFIX_EDIT {
+            if t.under.len_linear() > 0 {
+                // If the block is still open, its own segments are the
+                // better starting point (for example, typing a language).
+                if opening(t, now, s).is_none() {
+                    pages = t.under.view_linear()
+                    uncover = true
+                }
+            } else if cover(t, now, s) is .Some(tree) {
+                let changes = replaced_all(t, tree)
+                return (move tree, move changes)
+            }
         }
     }
     let g = new_grow()
@@ -57,7 +75,7 @@ pub fn Tree.edited(t: Tree, now: text.Content, delta: text.Delta) -> (Tree, Chan
     if !delta.is_empty() && front == OPEN_FRONT && closes_front(now, delta) { front = HAS_FRONT }
     while next < delta.len() {
         if front != t.front && next == 0 { let _ = reach(mut c, pages, 0) } else { find_start(mut c, pages, mut g, now, delta.splice(next), shift) }
-        regions.push_linear(read_region(t, now, delta, mut next, mut shift, mut c, pages, mut g, mut front))
+        regions.push_linear(read_region(t, now, delta, mut next, mut shift, mut c, pages, mut g, mut front, uncover))
     }
     copy_rest(mut c, pages, mut g)
     release_cursor(move c)
@@ -70,7 +88,7 @@ pub fn Tree.edited(t: Tree, now: text.Content, delta: text.Delta) -> (Tree, Chan
         let table = label_table(tree_labels(tree))
         tree = relink(move tree, now, table, mut relinked)
     }
-    let changes = tell_changes(t, tree, regions.view_linear(), relinked.view_linear())
+    let changes = if uncover { replaced_all(t, tree) } else { tell_changes(t, tree, regions.view_linear(), relinked.view_linear()) }
     Vec.drain_with(move regions) { move r =>
         let Region { gone, made, .. } = move r
         release_segments(move gone)
@@ -136,7 +154,7 @@ priv fn shift_after(shift: u64, s: text.Splice) -> u64 { shift + s.added - s.gon
 
 /// Reads from the segment the cursor stands on until the old tree is right again. Takes all the
 /// edits on the way.
-priv fn read_region(t: Tree, now: text.Content, delta: text.Delta, mut next: u64, mut shift: u64, mut c: Cursor, pages: [Shared<Page>], mut g: Grow, mut front: u8) -> Region {
+priv fn read_region(t: Tree, now: text.Content, delta: text.Delta, mut next: u64, mut shift: u64, mut c: Cursor, pages: [Shared<Page>], mut g: Grow, mut front: u8, uncover: bool) -> Region {
     let from = moved(c.at, shift)
     let edit = delta.splice(next)
     let r = Region { old_from: c.at, old_to: 0, from, to: 0, old_leaves: c.leaves, leaves: g.leaves, edit_from: edit.at, edit_to: 0, open: 0, gone: Vec.new_linear<Shared<Segment>>(), made: Vec.new_linear<Shared<Segment>>() }
@@ -150,9 +168,19 @@ priv fn read_region(t: Tree, now: text.Content, delta: text.Delta, mut next: u64
     let p = new_parser(t.options, move state, 0)
     let w = Window { from, text: [] }
     let out = Vec.new_linear<Shared<Segment>>()
+    if uncover {
+        // The saved tree predates both edits. Consume their combined
+        // effect as a replacement of the prefix, then resume as usual.
+        let len: u64 = 0
+        for i in 0..pages.len() { Shared.with(pages[i]) { page => len += page.len } }
+        shift = less(now.len(), len)
+        next = 1
+        r.edit_from = 0
+        r.edit_to = 2 * PREFIX_EDIT
+    }
     take_edit(mut r, mut c, pages, delta, mut next, mut shift, 0)
     // Without an edit in the first line, only a new closing line can make frontmatter where there was none.
-    let known_front = front == t.front && front != HAS_FRONT && t.len > 0 && edit.at > now.line_span(0).to + 1
+    let known_front = !uncover && front == t.front && front != HAS_FRONT && t.len > 0 && edit.at > now.line_span(0).to + 1
     if from == 0 && t.options.frontmatter && !known_front { front = read_front_from(mut p, mut w, now, mut out) }
     loop {
         let more = reach(mut c, pages, 0)
@@ -235,6 +263,7 @@ priv fn read_front_from(mut p: Parser, mut w: Window, now: text.Content, mut out
         let line = line_stop(w.text, 0, w.text.len())
         if whole || line + 1 < w.text.len() {
             if front_line(w.text, 0) == 0 { return NO_FRONT }
+            if !whole && w.text.len() == LOOK_AHEAD && !has_pair(now, front_line(w.text, 0), '-') { return OPEN_FRONT }
             let close = find_front_end(w.text, front_line(w.text, 0))
             if close > 0 && (whole || line_stop(w.text, close, w.text.len()) + 1 < w.text.len()) {
                 let _ = read_front(mut p, w.text)

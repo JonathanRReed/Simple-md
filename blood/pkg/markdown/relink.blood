@@ -34,7 +34,8 @@ priv fn add_labels(mut out: Vec<u64>, list: [Shared<Segment>]) {
 /// Gives the tree another table of labels, and reads every segment again that asked for a label and
 /// got another answer than now.
 priv fn relink(move t: Tree, now: text.Content, table: [u64], mut out: Vec<Relinked>) -> Tree {
-    let Tree { pages, options, len, known, front } = move t
+    let Tree { pages, options, len, known, front, under } = move t
+    release_pages(move under)
     let old = copy_u64(known)
     Shared.release(move known)
     let flipped: Vec<u64> = []

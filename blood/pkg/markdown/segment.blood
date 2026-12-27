@@ -94,6 +94,7 @@ priv struct Def {
 
 priv struct Segment {
     plain: bool = false
+    styled: bool = false
     /// Bytes of source.
     len: u64
     tape: Vec<u32>
