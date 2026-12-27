@@ -98,3 +98,18 @@ test "clipboard HTML keeps spaces outside styled runs" {
         assert rendered_paste(html)==expected
     }
 }
+
+test "repository heading paths escape delimiters and UTF-8 whitespace exactly once" {
+    assert heading_path_bytes("A %?#\tB\\North\u{00a0}C\u{2003}猫.md")=="A%20%25%3F%23%09B/North%C2%A0C%E2%80%83猫.md"
+}
+
+test "plain and formatted clipboard payloads count UTF-16 units independently" {
+    let plain="x".repeat(50_000_000)
+    assert fits_clipboard(plain)
+    plain.push("x")
+    assert !fits_clipboard(plain)
+    let article="<p>${"😀".repeat(24_999_996)}字</p>"
+    assert fits_clipboard(article)
+    article.push("x")
+    assert !fits_clipboard(article)
+}

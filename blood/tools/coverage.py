@@ -21,6 +21,9 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/proof/daily_fragments.py','NAV-57',
+           '`blood/app/copying_tests.blood` checks path escaping. `blood/app/proof/native_controls.py` copies a repository heading through AppKit.')
+works('app/copying_tests.blood','CLIP-49')
 works('app/proof/daily_copy.py','CLIP-09 CLIP-10 CLIP-25')
 works('app/copying_tests.blood','CLIP-27 CLIP-29 CLIP-30')
 works('app/proof/daily_paste.py','FMT-124')
@@ -160,7 +163,6 @@ map_checks('partly','app/proof/tab_daily.py','TAB-129','The native menu targets 
 works('app/proof/native_controls.py','TAB-119 FIND-13 FIND-34 NAV-14 NAV-23 NAV-24')
 works('app/proof/native_controls.py','TAB-139 TAB-104 APP-29 APP-30 APP-75 APP-14')
 map_checks('works','app/proof/native_controls.py','NAV-13','The outline menu and shortcut copy the chosen heading without adding buttons to the page.')
-map_checks('partly','app/proof/native_controls.py','NAV-57','Repository paths escape spaces, %, # and ?. The fragment length limit needs a separate check.')
 works('app/proof/find_board.py','FIND-37 FIND-38 FIND-39')
 map_checks('works','app/proof/selection_keys.py','SRC-35 SRC-55','and `blood/app/proof/native_controls.py` check mixed cursors, shortcut dispatch and both histories.')
 map_checks('works','app/proof/selection_keys.py','LOCK-05','Review mode folds and unfolds sections without opening a writable editor.')

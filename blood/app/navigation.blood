@@ -107,8 +107,29 @@ fn project_heading(path: str,fragment: str) -> str needs { Mac } {
     let size=Mac.relative(path,mut buf)
     if size==0 || size>buf.len() { return "" }
     let name=std.text.from_utf8_lossy(buf.view_of()[0..size])
-    let escaped=name.replace("%","%25").replace("#","%23").replace("?","%3F").replace(" ","%20").replace("\t","%09").replace("\n","%0A").replace("\r","%0D")
-    "$escaped$fragment"
+    "${heading_path_bytes(name)}$fragment"
+}
+
+fn heading_path_bytes(name: str) -> str {
+    let hex="0123456789ABCDEF"
+    let escaped=""
+    for c in name.chars() {
+        let n=c.to_u64()
+        if n==92 { escaped.push("/"); continue }
+        if n==37 || n==35 || n==63 || n==32 || (n>=9 && n<=13) || n==160 || n==0x1680 ||
+            (n>=0x2000 && n<=0x200a) || n==0x2028 || n==0x2029 || n==0x202f || n==0x205f || n==0x3000 || n==0xfeff {
+            let scalar=""
+            scalar.push_char(c)
+            for b in std.bytes.of_str(scalar) {
+                let high=b.to_u64()/16
+                let low=b.to_u64()%16
+                escaped.push("%")
+                escaped.push(hex[high..high+1])
+                escaped.push(hex[low..low+1])
+            }
+        } else { escaped.push_char(c) }
+    }
+    escaped
 }
 
 fn local_note(link: str) -> Option<(str,str)> {

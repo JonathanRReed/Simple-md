@@ -48,7 +48,7 @@ priv fn selected_article(mut p: page.Page,tree: markdown.Tree,now: text.Content,
     let out="<article>"
     provide { MacImages } {
         p.selected_runs(tree,now,a,b) { shown,start,stop =>
-            if out.len()>33554432 { return }
+            if out.len()>150_000_000 { return }
             out.push("<p>")
             inline_range(mut out,shown,[],start,stop,false)
             out.push("</p>")
@@ -73,8 +73,15 @@ fn fragment(source: str,options: markdown.Options,folder: str,rich: bool) -> (st
     (article_html(tree,doc.text(),folder,[],true),plain)
 }
 
+// ASCII fits without a scan. Other UTF-8 payloads can take three bytes
+// per UTF-16 unit, or four for a pair.
+fn fits_clipboard(value: str) -> bool {
+    if value.len()<=50_000_000 { return true }
+    value.len()<=150_000_000 && ui.edit_utf16(value,0,value.len(),value.len())<=50_000_000
+}
+
 fn Pane.publish_copy(mut p: Pane,mut o: Office,tag: i32,plain: str,article: str) needs { Mac,ui.WindowHost } {
-    if article=="" || article.len()>33554432 {
+    if article=="" || !fits_clipboard(plain) || !fits_clipboard(article) {
         if tag==COPY { p.put_away(mut o,plain) }
         p.tell("Selection too large for formatted copy.")
         return

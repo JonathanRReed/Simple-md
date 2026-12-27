@@ -668,7 +668,7 @@ fn Pane.put_away(p: Pane, mut o: Office, s: str) needs { ui.WindowHost, Mac } {
 }
 
 fn Pane.write_copy(p: Pane, mut o: Office, s: str) -> bool needs { ui.WindowHost, Mac } {
-    if o.headless && o.deny_copy { return false }
+    if (o.headless && o.deny_copy) || !fits_clipboard(s) { return false }
     if o.testing { Mac.test_copy(s) }
     else if !o.headless && ui.WindowHost.clipboard_write(p.host, std.bytes.of_str(s)) == 0 { return false }
     o.copied = s.clone()
