@@ -1,7 +1,7 @@
 /// Decoded pictures on the graphics card, by file and size.
 namespace app
 
-priv struct Photo { path: str, w: u32, h: u32, id: u32, used: u64 }
+priv struct Photo { path: str, w: u32, h: u32, id: u32, used: u64, failed: Option<(u32,u32)> = .None }
 
 pub struct Photos {
     priv list: Vec<Photo>
@@ -25,7 +25,7 @@ pub fn Photos.find(mut p: Photos, path: str, w: f32, h: f32) -> Option<u32> {
         if x.path != path { continue }
         x.used = p.turn
         best = .Some(x.id)
-        if page.is_chart(path) || (x.w == pw && x.h == ph) { return if x.id == 0 { .None } else { best } }
+        if page.is_chart(path) || x.failed==.Some((pw,ph)) || (x.w == pw && x.h == ph) { return if x.id == 0 { .None } else { best } }
     }
     if page.is_chart(path) {
         if p.pending.contains(path) { return .None }
@@ -51,6 +51,12 @@ pub fn Photos.put(mut p: Photos, host: u64, path: str, w: u32, h: u32, pixels: [
     for i in 0..p.list.len() { if p.list[i].path == path { k = i } }
     let new = Photo { path: path.clone(), w, h, id, used: p.turn }
     if k < p.list.len() {
+        // A failed zoom decode must not release the last usable texture.
+        // Remember that size so drawing the fallback cannot queue a retry loop.
+        if id==0 && p.list[k].id!=0 && !page.is_chart(path) {
+            p.list[k].failed=.Some((w,h))
+            return
+        }
         if p.list[k].id != 0 { let _ = ui.WindowHost.release_image(host, p.list[k].id.to_u64()) }
         p.list[k] = new
     } else { p.list.push(new) }
@@ -77,6 +83,13 @@ pub fn pixels_of(path: str, w: u32, h: u32) -> Vec<u8> needs { mactext.Pixels } 
     let out: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
     if mactext.Pixels.picture_pixels(path, w, h, mut out) == 0 { out.clear() }
     out
+}
+
+fn Photos.decoded_size(p: Photos,path: str) -> page.Size {
+    for item in p.list {
+        if item.path==path && item.id!=0 { return page.Size { w:item.w.to_f32(),h:item.h.to_f32() } }
+    }
+    page.Size {}
 }
 
 fn Photos.loaded(p: Photos, path: str) -> bool {

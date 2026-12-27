@@ -73,6 +73,7 @@ fn Picker.picture(mut g: Picker, mut s: Stage, mut photos: Photos, t: page.Theme
     let n = g.items.len()
     let diagram = page.is_chart(item.path)
     let size = if diagram { item.diagram_size } else { page.Shaper.picture(item.path) }
+    if !diagram && (size.w<=0.0 || size.h<=0.0) { size=photos.decoded_size(item.path) }
     let title = if n > 1 { "${g.selected+1} / $n    " } else { "" }
     if !diagram { title.push("${size.w.to_u32()} × ${size.h.to_u32()}    ") }
     title.push(if item.hint == "" { item.title } else { item.hint })

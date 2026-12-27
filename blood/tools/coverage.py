@@ -21,6 +21,9 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_gallery.py','READ-117')
+map_checks('works','app/proof/daily_gallery.py','READ-118',
+           'Failed decode keeps the texture. app/notes_tests.blood checks the pixel cap and retry policy.')
 map_checks('works','app/proof/daily_menu.py','FMT-121 FMT-123',
            'AppKit menu labels and command state in Read, review lock and all three editor layouts. The updater is outside this build.')
 map_checks('works','app/proof/daily_palette.py','A11Y-01 A11Y-15',

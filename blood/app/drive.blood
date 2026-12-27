@@ -479,6 +479,20 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if rest=="closed" { return note.number==0 && note.body=="" }
             return note.bounds.h>0.0 && note.body.contains(rest)
         }
+        "decode-failed" => {
+            if !d.office.headless || d.panes[k].picker.kind!=PICTURE || d.panes[k].stage.seen.shots.len()!=1 { return false }
+            let shot=d.panes[k].stage.seen.shots[0].clone()
+            let scale=d.panes[k].scale
+            let w=std.num.clamp(std.f32.round(shot.at.w*scale),1.0,4096.0).to_u32()
+            let h=std.num.clamp(std.f32.round(shot.at.h*scale),1.0,4096.0).to_u32()
+            d.panes[k].photos.put(host,shot.path,w,h,[])
+            d.panes[k].dirty=true
+        }
+        "viewer-controls" => {
+            let p: view Pane=d.panes[k]
+            return p.picker.kind==PICTURE && p.picker.items.len()==n.to_u64() &&
+                p.stage.images.len()==1 && p.stage.icons.len()==m.to_u64()
+        }
         "picture-zoom" => return d.panes[k].picker.kind == PICTURE && (d.panes[k].picker.zoom*100.0).to_u64() == n.to_u64()
         "picture" => {
             let g: view Picker = d.panes[k].picker
