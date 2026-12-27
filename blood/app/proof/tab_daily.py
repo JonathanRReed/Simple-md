@@ -41,6 +41,9 @@ with tempfile.TemporaryDirectory() as folder:
          "cmd \\", "split 0 0", "cmd-option \uf703", "key 63233 0", "split 0 1",
          "cmd-option \uf703", "key 63233 0", "split 1 1", "menu 92", "split closed",
          "cmd J", "zen 1", "cmd P", "key 27 0", "zen 1"])
+    run([f"open {a}", f"open {b}", "tabs context 117 0", f"shown {a}", f"table-board {a}",
+         "cmd 2", "tabs context 39 0", "tabs pin", "cmd 2", "tabs context 192 0",
+         "tabs count 1", f"shown {b}", "cmd t", "tabs context 117 1"])
     run([f"panel {c}", "cmd o", f"shown {c}", "zen 0", "menu 51", "source-drag 0 5", "cmd x", "table-board Note2",
          "carets 0,0", "cmd v", "carets 5,5", "cmd a", f"carets 0,{len(c.read_bytes())}",
          "cmd c", "table-board "+c.read_text().replace("\n",";"), "cmd z", "cmd z",

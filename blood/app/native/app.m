@@ -297,6 +297,7 @@ static NSView *titleStrip(NSWindow *w) {
     return strip;
 }
 
+static NSMenuItem *find_item(NSMenu *m, int32_t tag);
 #include "tabs.inc"
 
 void sm_zen(uint64_t host, uint32_t enabled) {
@@ -403,6 +404,7 @@ static NSMenuItem *find_item(NSMenu *m, int32_t tag) {
 void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
     @autoreleasepool {
         NSMenuItem *i = find_item(NSApp.mainMenu, tag);
+        if (tag == 194) i.title = on ? @"Hide Tab Sidebar" : @"Show Tab Sidebar";
         if (tag == 44) i.title = on ? @"Unlock Tab" : @"Lock for Review";
         if (tag == 39) i.title = on ? @"Unpin Tab" : @"Pin Tab";
         i.enabled = enabled != 0;

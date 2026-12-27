@@ -11,6 +11,7 @@ pub const SETTINGS: i32 = 97
 pub const QUIT: i32 = 7
 pub const OPEN: i32 = 1
 pub const NEW_WINDOW: i32 = 2
+const TAB_LIST: i32 = 194
 const STACK_READ: i32 = 193
 const CLOSE_PIN: i32 = 192
 const CLOSE_TAB: i32 = 101
@@ -320,6 +321,7 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(SORT_TABLE, "Sort Table by Column…", "", 0)
     book.item(COPY_TSV, "Copy Table as TSV", "", 0)
     book.item(SPLIT_READ, "Left and Right Panes", "\\", CMD)
+    book.item(TAB_LIST, "Show Tab Sidebar", "s", CMD | 8)
     book.item(STACK_READ, "Top and Bottom Panes", "|", CMD | SHIFT)
     book.item(FOCUS_OTHER, "Focus Other Pane", "\u{F703}", CMD | ALT)
     book.item(ZEN, "Zen Mode", "J", CMD | SHIFT)
@@ -392,6 +394,7 @@ pub struct MenuState {
     pattern: bool = false
     sortable: bool = false
     zen: bool = false
+    tab_list: bool = false
     stacked: bool = false
     split: bool = false
     source: bool = false
@@ -427,6 +430,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(SORT_TABLE,if now.sortable { 1 } else { 0 },0)
     Mac.state(COPY_TSV,if now.table { 1 } else { 0 },0)
     Mac.state(SPLIT_READ,if now.reader { 1 } else { 0 },if now.split && !now.stacked { 1 } else { 0 })
+    Mac.state(TAB_LIST,if now.page && !now.split { 1 } else { 0 },if now.tab_list { 1 } else { 0 })
     Mac.state(STACK_READ,if now.reader { 1 } else { 0 },if now.stacked { 1 } else { 0 })
     Mac.state(FOCUS_OTHER,if now.split { 1 } else { 0 },0)
     Mac.state(ZEN,if now.reader { 1 } else { 0 },if now.zen { 1 } else { 0 })

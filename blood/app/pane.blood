@@ -23,6 +23,7 @@ pub struct Pane {
     split: Split = Split {}
     divider_focus: bool = false
     zen: bool = false
+    reveal_at: u64 = 0
     revealed: bool = false
     damaged: bool = false
     revision: u64 = 0

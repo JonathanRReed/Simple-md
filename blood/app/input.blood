@@ -195,6 +195,12 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             return
         }
         if ev.kind==4 && y>=top && std.f32.abs(x-edge)<=STEP {
+            if ev.mods>>18>=2 {
+                d.panes[k].sidebar=DEFAULT_SIDE
+                d.panes[k].picker.width=DEFAULT_SIDE
+                d.office.settings.sidebar=DEFAULT_SIDE
+                return d.panes[k].fit(papers)
+            }
             d.panes[k].resizing_side = true
             return
         }
@@ -210,6 +216,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             return
         }
         if ev.kind==4 && x<edge && y>=top && y<top+40.0 {
+            if d.panes[k].picker.kind==TAB_LIST { return }
             let files = x < edge*0.5
             if files && d.panes[k].outline.open { return d.command(papers,SIBLINGS,host,jobs) }
             if !files && d.panes[k].picker.docked { return d.command(papers,OUTLINE,host,jobs) }
@@ -265,11 +272,9 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
     if ev.kind==3 && d.panes[k].zen && d.panes[k].drag is .Nothing {
         let reveal = if d.panes[k].revealed { y<d.panes[k].top+24.0 || y>=d.panes[k].h-FOOTER } else { y<=6.0 || y>=d.panes[k].h-6.0 }
-        if reveal!=d.panes[k].revealed {
-            d.panes[k].revealed = reveal
-            Mac.zen(host,if reveal { 0 } else { 1 })
-            d.panes[k].top = Mac.top(host)
-            d.panes[k].fit(papers)
+        if !reveal { d.panes[k].reveal_zen(papers,false) }
+        else if !d.panes[k].revealed && d.panes[k].reveal_at==0 {
+            d.panes[k].reveal_at=ui.WindowHost.now_ns()+80_000_000
         }
     }
     if ev.kind == 4 && (!d.panes[k].zen || d.panes[k].revealed) && d.panes[k].ready && d.panes[k].editor.client == 0 && y >= d.panes[k].h-FOOTER {
@@ -813,6 +818,12 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             d.panes[k].tab_focus=0
             Mac.tab_focus(host,0)
         }
+        if tag==TAB_LIST {
+            if d.panes[k].picker.kind==TAB_LIST { d.panes[k].dismiss_picker() }
+            else { d.pick(k,tag,papers) }
+            return d.panes[k].fit(papers)
+        }
+        if tag==FOCUS_TABS && d.panes[k].zen { d.panes[k].reveal_zen(papers,true) }
         if tag==FOCUS_TABS || tag==LAST_TAB || tag==NEXT_TAB || tag==PREV_TAB {
             if d.panes[k].editor.marked.at!=ui.MAC_NONE { return }
             if d.panes[k].picker.kind!=0 && !d.panes[k].picker.docked { d.panes[k].dismiss_picker() }
@@ -883,7 +894,15 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             d.panes[k].zen = !d.panes[k].zen
             Mac.zen(host,if d.panes[k].zen { 1 } else { 0 })
             d.panes[k].top = Mac.top(host)
-            if d.panes[k].zen { d.panes[k].outline = Outline {} }
+            d.panes[k].reveal_at=0
+            if d.panes[k].zen {
+                d.panes[k].outline = Outline {}
+                d.panes[k].tell("Press Esc to exit Zen")
+                d.panes[k].toast_until=ui.WindowHost.now_ns()+4*SECOND
+            } else if d.panes[k].toast=="Press Esc to exit Zen" {
+                d.panes[k].toast=""
+                d.panes[k].toast_until=0
+            }
             return d.panes[k].fit(papers)
         }
         if tag==COMPLETE_LINK && d.panes[k].editor.client!=0 {
