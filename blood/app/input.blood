@@ -298,6 +298,8 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         if ev.kind==7 { return }
     }
     if d.panes[k].editor.client != 0 && ev.kind >= 3 && ev.kind <= 8 {
+        if d.panes[k].editor.split && d.panes[k].editor.marked.at==ui.MAC_NONE && !d.panes[k].editor.search &&
+            d.panes[k].preview_image_key(ev) { return }
         if ev.kind==3 {
             let visible = d.panes[k].info_visible()
             let over = d.panes[k].over_counts()
@@ -1047,6 +1049,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         }
         if tag == SIBLINGS && d.panes[k].picker.kind == SIBLINGS { return d.panes[k].dismiss_picker() }
         d.panes[k].divider_focus=false
+        d.panes[k].preview_image=.None
         d.panes[k].split.adjust=false
         if (tag==EDIT || tag==SOURCE || tag==LIVE || tag==SIDE) && !d.panes[k].locked && !d.panes[k].page.collapsed.is_empty() {
             d.panes[k].page.collapsed.clear()

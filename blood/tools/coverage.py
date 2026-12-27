@@ -21,6 +21,7 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_images.py','READ-25')
 works('app/proof/daily_config.py','CFG-92 CFG-148')
 map_checks('works','pkg/page/mdx_tests.blood','MDX-33',
            'Checks source offsets after the math expression. app/proof/mdx_writing.py verifies rendered math and inert expressions.')
@@ -156,7 +157,6 @@ works('pkg/page/live_tests.blood','LIVE-22')
 works('app/proof/daily_labels.py','CLIP-44')
 works('app/proof/daily_clicks.py','LIVE-06 LIVE-07 SRC-19 SRC-25')
 works('app/proof/daily_images.py','LIVE-08')
-partly('app/proof/daily_images.py','READ-25','Enter opens a picture in Read. In split view, View Picture opens it and Enter remains with the editor.')
 works('app/mdx_ranges_tests.blood','MDX-34 MDX-40')
 works('app/proof/daily_mdx.py','MDX-23 MDX-26')
 works('app/proof/clipboard_parity.py','CLIP-45')

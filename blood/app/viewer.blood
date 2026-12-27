@@ -191,3 +191,46 @@ fn Pane.picture_link(p: Pane) -> Option<str> needs { page.Shaper } {
     }
     first
 }
+
+/// Tab from the divider moves into the loaded preview images. Let the
+/// source keep its usual Enter and Tab bindings when it has focus.
+fn Pane.preview_image_key(mut p: Pane,ev: ui.engine.HostEvent) -> bool needs { Mac,ui.WindowHost } {
+    if ev.kind!=7 {
+        if ev.kind==4 || ev.kind==6 || ev.kind==8 { p.preview_image=.None }
+        return false
+    }
+    if !p.divider_focus && p.preview_image is .None { return false }
+    let n=p.stage.seen.shots.len()
+    let active=std.mem.take(mut p.preview_image)
+    p.dirty=true
+    if (ev.a==9 || ev.a==25) && ev.mods&13==0 {
+        let back=ev.a==25 || ev.mods&2!=0
+        let index=if active is .Some((i,_)) { i+if back { 0u64 } else { 1u64 } } else if back { n } else { 0u64 }
+        p.divider_focus=false
+        while (back && index>0) || (!back && index<n) {
+            if back { index-=1 }
+            if index>=n { break }
+            let shot: view page.Shot=p.stage.seen.shots[index]
+            if !page.is_chart(shot.path) && p.photos.loaded(shot.path) {
+                p.preview_image=.Some((index,shot.path.clone()))
+                return true
+            }
+            if !back { index+=1 }
+        }
+        p.divider_focus=back && active is .Some(_)
+        return true
+    }
+    if active is .Some((i,path)) {
+        if ev.mods==0 && ev.a==13 {
+            if i<n && p.stage.seen.shots[i].path==path && p.photos.loaded(path) {
+                let rect=p.stage.seen.shots[i].at
+                p.mouse=(rect.x+rect.w/2.0-p.left(),rect.y+rect.h/2.0)
+                p.preview_image=.Some((i,path.clone()))
+                p.view_picture()
+            }
+            return true
+        }
+        if ev.a==27 { return true }
+    }
+    false
+}

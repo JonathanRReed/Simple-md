@@ -25,6 +25,7 @@ pub struct Pane {
     output_tag: i32 = 0
     split: Split = Split {}
     divider_focus: bool = false
+    preview_image: Option<(u64,str)> = .None
     zen: bool = false
     previous_ranges: Vec<Vec<text.Selection>> = []
     later_ranges: Vec<Vec<text.Selection>> = []
@@ -205,6 +206,12 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
             p.page.paint(mut p.stage.seen)
             p.stage.shift(split)
             p.stage.page(mut p.photos,p.scale,down)
+            if p.preview_image is .Some((i,path)) && i<p.stage.seen.shots.len() && p.stage.seen.shots[i].path==path {
+                let r=p.stage.seen.shots[i].at
+                let ring=plain(box(r.x-3.0,r.y-3.0,r.w+6.0,r.h+6.0),all,0,page.solid(p.theme.link,255),8.0)
+                ring.line=2.0
+                p.stage.quad(ring,true)
+            }
             p.stage.quad(plain(box(split,down,if p.divider_focus { 2.0 } else { 1.0/p.scale },p.room()),all,page.solid(if p.divider_focus { p.theme.link } else { p.theme.rule },255),0,0.0),true)
         }
     } else if p.ready {
