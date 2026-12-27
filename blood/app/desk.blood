@@ -247,7 +247,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 p.dirty = true
             }
         } else {
-            let News { doc, tree, read, summary, part, id, .. } = move n
+            let News { doc, tree, read, summary, part, id, damaged, .. } = move n
             let kept: Option<(u64, f32)> = p.goal
             let same = p.part && p.identity == .Some(id.clone())
             if part { kept = .None } else if p.ready && (!p.part || p.goal is .None) { kept = .Some(p.page.reading()) }
@@ -270,6 +270,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 if paper_of(papers, p.id) is .Some(i) {
                     if p.picker.kind == SORT_TABLE || p.picker.kind == PICTURE || p.picker.kind == TASKS || p.picker.kind == SIBLINGS { p.dismiss_picker() }
                     p.show(papers[i], move r, kept, same)
+                    p.damaged = damaged
                     p.summary = summary
                     p.page.changed = p.changes.span
                     p.page.marks = std.mem.take(mut p.changes.marks)
@@ -277,7 +278,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     p.part = part
                     if o.logs != "" {
                         p.editor.status = if part { "Read only while loading" }
-                            else if papers[i].content().file().damaged_at is .Some(_) { "Read only. This file is not UTF-8." }
+                            else if p.damaged { "Read only. This file is not UTF-8." }
                             else if id.writable == 0 || id.links != 1 { "Read only. Check write access and links." }
                             else if !p.editor.authorized { "Read only. Use Open to edit this file." }
                             else { "" }

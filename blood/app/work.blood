@@ -13,6 +13,7 @@ pub enum Job {
 /// A document, or a part of one, as it comes from a worker.
 pub linear struct News {
     compared: Vec<u8> = []
+    damaged: bool = false
     copied: bool = false
     error: Option<store.Problem> = .None
     pub pane: u64
@@ -115,7 +116,7 @@ priv fn preview(pane: u64, turn: u64, path: str, measures: page.Measures, out: s
         .Ok(d) => move d
         .Err(_) => return
     }
-    if doc.text().file().nul_at is .Some(_) {
+    if doc.text().file().nul_at is .Some(_) || doc.text().file().damaged_at is .Some(_) {
         doc.close()
         return
     }
@@ -138,15 +139,14 @@ priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know
         n.compared = move bytes
         return tell(move n, out)
     }
+    // CoreText needs valid scalars. This copy is for display only. The editor
+    // always opens the original bytes, which the session rejects if damaged.
+    if bytes.contains(0) { return failed(pane, turn, path, .Binary, out) }
+    let damaged = !std.bytes.is_valid_utf8(bytes)
+    if damaged { bytes = std.bytes.of_str(std.text.from_utf8_lossy(bytes)) }
     let doc = match try text.Document.open(move bytes, text.Options {}) {
         .Ok(d) => move d
         .Err(_) => return failed(pane, turn, path, .Huge, out)
-    }
-    let facts = doc.text().file()
-    // A stray damaged byte is shown as such. A zero byte says that this is no text at all.
-    if facts.nul_at is .Some(_) {
-        doc.close()
-        return failed(pane, turn, path, .Binary, out)
     }
     let options = markdown.Options.for_path(path)
     let shot = doc.snapshot()
@@ -162,7 +162,7 @@ priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know
         if t.len <= 65536 { summary.step(t, shot.text()) }
     }
     let includes=if read is .Some(r) { r.facts.includes() } else { [] }
-    tell(News { pane, turn, path: path.clone(), doc: .Some(move doc), tree: move tree, read, summary, part: false, id, problem: .None, photo: .None }, out)
+    tell(News { pane, turn, path: path.clone(), doc: .Some(move doc), tree: move tree, read, summary, damaged, part: false, id, problem: .None, photo: .None }, out)
     if !includes.is_empty() {
         let budget=ImportBudget {}
         fill_imports(mut includes,folder_of(path),"",mut budget)
