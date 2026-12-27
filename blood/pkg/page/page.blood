@@ -287,14 +287,22 @@ pub fn Page.settle(mut p: Page, tree: markdown.Tree, now: text.Content) -> bool 
     }
     if p.into < 0.0 && p.shown_from(f.i, true) is .None { p.into = std.num.max(p.into, -p.theme.top) }
     p.into = p.snap(p.into)
-    p.forget_far(g.i)
+    // Keep the original header shaped even after jumping to a later slice.
+    let keep = std.u64.MAX
+    if f.entry.kind.to_u32()==markdown.TABLE && f.entry.flags & COUNTS==0 && f.from<p.len {
+        let start = p.blocks[p.slot(f.i)].around.me.leaf.from
+        let header = p.index.holding(start)
+        keep = header.i
+        let _ = p.ensure(tree,now,header)
+    }
+    p.forget_far(g.i,keep)
     p.made - from <= 600
 }
 
 fn Page.snap(p: Page, x: f32) -> f32 { std.f32.round(x * p.scale) / p.scale }
 
 /// Keeps the blocks near the view.
-fn Page.forget_far(mut p: Page, last: u64) needs { Shaper } {
+fn Page.forget_far(mut p: Page, last: u64, keep: u64) needs { Shaper } {
     if p.blocks.len() < BEYOND * 3 { return }
     let a = p.slot(p.first).saturating_sub(BEYOND)
     let b = std.num.min(p.slot(last) + BEYOND + 1, p.blocks.len())
@@ -302,7 +310,7 @@ fn Page.forget_far(mut p: Page, last: u64) needs { Shaper } {
     let old = std.mem.take(mut p.blocks)
     let k: u64 = 0
     for x in move old {
-        if k >= a && k < b { p.blocks.push(x) } else { x.laid.drop() }
+        if (k >= a && k < b) || x.i==keep { p.blocks.push(x) } else { x.laid.drop() }
         k += 1
     }
 }

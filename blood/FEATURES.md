@@ -61,9 +61,9 @@ A working group has evidence for every check. A partial group names what the pro
 
 | Result | Groups | Old checks |
 | --- | ---: | ---: |
-| works | 60 | 156 |
+| works | 62 | 161 |
 | partly | 96 | 859 |
-| missing | 77 | 468 |
+| missing | 75 | 463 |
 | not wanted | 7 | 27 |
 
 | Feature | Old checks | Count | Result | Evidence or reason |
@@ -71,9 +71,9 @@ A working group has evidence for every check. A partial group names what the pro
 | Copy diagram and formula source | READ 7-8, 47-48 | 4 | missing |  |
 | Missing and local images | READ 9-10, 54, 75-76, 78, 118, 121 | 8 | partly | `blood/app/proof/hostile.py` checks blocked inputs. |
 | Network images | READ 77 | 1 | not wanted | The reader never fetches a document resource. |
-| Sort values and put blank cells last | READ 16-21 | 6 | works | `blood/pkg/page/table_tests.blood` checks thousands, percentages, time, byte units, mixed case and numbered labels in both directions. |
-| Sort and scroll tables | READ 12, 14-15 | 3 | missing |  |
-| Copy complex cells as TSV | READ 23-24 | 2 | missing |  |
+| Sort values and put blank cells last | READ 16-21 | 6 | works | `blood/pkg/page/table_tests.blood` runs "table sorts text, percentages, durations and byte sizes with blanks last" in both directions, including thousands, mixed case and numbered labels. |
+| Sort and scroll tables | READ 12, 14-15 | 3 | works | `blood/pkg/page/table_tests.blood` checks "table header follows a jump across slices and gives links priority" and "table with one body row offers no sort hit or column command". |
+| Copy complex cells as TSV | READ 23-24 | 2 | works | `blood/pkg/page/table_tests.blood` checks "table TSV flattens breaks and fills spans within each row group". |
 | Cycle and zoom images | READ 27-30 | 4 | works | `blood/app/proof/viewer` checks both directions, actual size, all nine zoom steps and reset to fit. |
 | View and zoom pictures | READ 26, 31, 104, 106, 117 | 5 | partly | `blood/app/proof/viewer` advances and dismisses in two modes. |
 | Inspect a diagram | READ 32-35 | 4 | missing |  |

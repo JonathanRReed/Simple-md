@@ -24,7 +24,14 @@ fn Page.spot(p: Page, x: f32, y: f32) -> Option<Spot> {
     let best: Option<Spot> = .None
     let far: f32 = 1.0e9
     let top = -p.into
-    for k in p.slot(p.first)..p.blocks.len() {
+    let first = p.slot(p.first)
+    let end = p.blocks.len()
+    if p.pinned_header() is .Some(header) && y<header.height {
+        first = header.slot
+        end = first+1
+        top = header.top
+    }
+    for k in first..end {
         let b: view Block = p.blocks[k]
         if top > p.height { break }
         for i in 0..b.laid.rows.len() {
@@ -124,7 +131,14 @@ pub fn Page.chosen(p: Page) -> Option<(u64, u64)> {
 /// What is under a point: a button, a link, a picture or text.
 pub fn Page.under(p: Page, x: f32, y: f32) -> Under needs { Shaper } {
     let top = -p.into
-    for k in p.slot(p.first)..p.blocks.len() {
+    let first = p.slot(p.first)
+    let end = p.blocks.len()
+    if p.pinned_header() is .Some(header) && y<header.height {
+        first = header.slot
+        end = first+1
+        top = header.top
+    }
+    for k in first..end {
         let b: view Block = p.blocks[k]
         if top > y { break }
         if y < top + b.laid.height {
@@ -136,7 +150,18 @@ pub fn Page.under(p: Page, x: f32, y: f32) -> Under needs { Shaper } {
             }
             for h in b.laid.hits {
                 let left = p.left + h.x - p.shift_of(b, h.area)
-                if x >= left && x < left + h.w && y >= top + h.y && y < top + h.y + h.h { return .Press { what: h.what } }
+                if x < left || x >= left+h.w || y < top+h.y || y >= top+h.y+h.h { continue }
+                if h.what is .Sort { .. } {
+                    if h.area!=0 {
+                        let a = b.laid.areas[h.area.to_u64()-1]
+                        if x<p.left+a.x || x>=p.left+a.x+a.w { continue }
+                    }
+                    if !b.laid.shown.links.is_empty() {
+                        let text = p.text_under(x,y)
+                        if text is .Link { .. } { return text }
+                    }
+                }
+                return .Press { what:h.what }
             }
             for q in b.laid.pics {
                 let left = p.left + q.x - p.shift_of(b, q.area)
@@ -147,6 +172,10 @@ pub fn Page.under(p: Page, x: f32, y: f32) -> Under needs { Shaper } {
         }
         top += b.laid.height
     }
+    p.text_under(x,y)
+}
+
+priv fn Page.text_under(p: Page,x: f32,y: f32) -> Under needs { Shaper } {
     let .Some(s) = p.spot(x, y) else { return .Nothing }
     let b: view Block = p.blocks[s.block]
     let r = b.laid.rows[s.row]
