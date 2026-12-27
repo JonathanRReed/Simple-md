@@ -71,8 +71,17 @@ priv fn word_kind(c: text.Content,i: u64,big: bool) -> u8 {
 }
 
 priv fn word_motion(c: text.Content,start: u64,key: str,step: |u64,bool| -> u64) -> u64 {
-    let big=key=="W" || key=="B" || key=="E"
+    let big=key=="W" || key=="B" || key=="E" || key=="gE"
     let i=start
+    if key=="ge" || key=="gE" {
+        let current=word_kind(c,i,big)
+        while i>0 && word_kind(c,step(i,false),big)==current { i=step(i,false) }
+        while i>0 {
+            i=step(i,false)
+            if word_kind(c,i,big)!=0 { break }
+        }
+        return i
+    }
     if key=="b" || key=="B" {
         if i==0 { return 0 }
         i=step(i,false)
@@ -170,6 +179,56 @@ priv fn character_motion(c: text.Content,at: u64,cmd: str,reverse: bool,again: b
     .None
 }
 
+priv fn paragraph(c: text.Content,start: u64,forward: bool) -> u64 {
+    let row=c.point_at(start).line
+    let end=last_line(c)
+    let prev=c.line_span(row)
+    while (forward && row<end) || (!forward && row>0) {
+        row=if forward { row+1 } else { row-1 }
+        let next=c.line_span(row)
+        if prev.from!=prev.to && next.from==next.to { return next.from }
+        prev=next
+    }
+    if forward { prev.to } else { 0 }
+}
+
+// Scan a line at a time. Stepping through each grapheme would copy the
+// entire source line for every character between sentence breaks.
+priv fn sentence(c: text.Content,start: u64,forward: bool) -> u64 {
+    let row=c.point_at(start).line
+    let end=last_line(c)
+    let first=true
+    let stop=false
+    let found: Option<u64> = .None
+    let skip_empty=false
+    loop {
+        let line=c.line_span(row)
+        if first { skip_empty=line.from==line.to; stop=skip_empty }
+        else if line.from==line.to && !skip_empty { return if forward { line.from } else { found ?? line.from } }
+        let raw=c.bytes(line.from,line.to)
+        let at=if first { start-line.from } else if forward { 0u64 } else { raw.len() }
+        if forward && first && at<raw.len() { at+=1 }
+        while (forward && at<raw.len()) || (!forward && at>0) {
+            if !forward { at-=1 }
+            let b=raw[at]
+            if b>32 && (b&192)!=128 {
+                skip_empty=false
+                let point=line.from+at
+                if forward && stop { return point }
+                if (b==46 || b==33 || b==63) && (at+1==raw.len() || raw[at+1]<=32) {
+                    if !forward && found is .Some(value) { return value }
+                    stop=forward
+                } else if !forward { stop=false }
+                found=.Some(point)
+            }
+            if forward { at+=1 }
+        }
+        if (forward && row>=end) || (!forward && row==0) { return found ?? line.from }
+        row=if forward { row+1 } else { row-1 }
+        first=false
+    }
+}
+
 priv fn motion(c: text.Content,start: u64,key: str,count: u64,step: |u64,bool| -> u64) -> Option<u64> {
     let pt=c.point_at(start)
     let line=c.line_span(pt.line)
@@ -196,7 +255,9 @@ priv fn motion(c: text.Content,start: u64,key: str,count: u64,step: |u64,bool| -
         let old=i
         if key=="l" { i=std.num.min(line.to,step(i,true)) }
         else if key=="h" { i=std.num.max(line.from,step(i,false)) }
-        else if key=="w" || key=="e" || key=="b" || key=="W" || key=="E" || key=="B" {
+        else if key=="{" || key=="}" { i=paragraph(c,i,key=="}") }
+        else if key=="(" || key==")" { i=sentence(c,i,key==")") }
+        else if key=="ge" || key=="gE" || key=="w" || key=="e" || key=="b" || key=="W" || key=="E" || key=="B" {
             i=word_motion(c,i,key,step)
         } else { return .None }
         if i==old { break }
@@ -452,7 +513,7 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
         }
         a=std.num.min(at,pos)
         b=std.num.max(at,pos)
-        if target=="e" || target=="E" || ((finding || again) && pos>=at &&
+        if target=="e" || target=="E" || target=="ge" || target=="gE" || ((finding || again) && pos>=at &&
             ((v.find_char.starts_with("f") || v.find_char.starts_with("t"))!=(target==","))) { b=step(b,true) }
         if (target=="b" || target=="B") && b==line.from && a<b { b=c.line_span(c.point_at(b).line-1).to }
     }

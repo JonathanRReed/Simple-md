@@ -21,6 +21,7 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_motions.py','VIM-13')
 works('app/proof/daily_gallery.py','READ-117')
 map_checks('works','app/proof/daily_gallery.py','READ-118',
            'Failed decode keeps the texture. app/notes_tests.blood checks the pixel cap and retry policy.')
@@ -184,7 +185,7 @@ partly('app/proof/cli.py','CLI-79 CLI-145')
 map_checks('works','app/proof/cli.py','CLI-129 CLI-130 CLI-131 CLI-134','and `blood/app/proof/cli_export.py`')
 works('app/proof/vim-window','VIM-01 VIM-03 VIM-06 VIM-07 VIM-26')
 map_checks('works','app/proof/vim.py','VIM-02','and `blood/app/proof/vim.tsv`')
-map_checks('partly','app/proof/vim.py','VIM-11 VIM-12 VIM-13 VIM-14 VIM-17 VIM-18 VIM-20 VIM-21 VIM-22 VIM-23','and `blood/app/proof/vim.tsv`')
+map_checks('partly','app/proof/vim.py','VIM-11 VIM-12 VIM-14 VIM-17 VIM-18 VIM-20 VIM-21 VIM-22 VIM-23','and `blood/app/proof/vim.tsv`')
 
 map_checks('partly','app/proof/side_keys.py','SIDE-10','checks deep scrolling. Geometry reads remain uncounted.')
 map_checks('missing','app/proof/mode_place.py','SIDE-12','checks mode changes. Back after late layout remains open.')
