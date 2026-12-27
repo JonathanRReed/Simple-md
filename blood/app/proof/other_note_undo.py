@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
     note.write_text("Title\nEast\n")
     env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"home"), SIMPLEMD_BLOOD_EDIT_ONLY=str(root))
     (root/"steps").write_text(f"open {note}\nmenu 51\ntype written-in-the-east-\nmenu 52\nsay\nwait-for-writer\nsay\n"
-                              f"source-bytes Title␊West␊\nmenu UNDO\n".replace("UNDO", sys.argv[2]) + "reader-idle\n"*6 + "say\n")
+                              f"source-bytes Title␊West␊\nmenu UNDO\n".replace("UNDO", "54") + "reader-idle\n"*6 + "say\n")
     with subprocess.Popen([exe, "--headless-drive", root/"steps"], env=env, stderr=subprocess.PIPE, text=True) as child:
         out = []
         for line in child.stderr:
