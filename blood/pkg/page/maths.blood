@@ -10,7 +10,12 @@ pub struct Maths {
 }
 
 /// A math font with exact boxes.
-priv struct Tight { font: math.tex.MathFont, boxes: Vec<f32> }
+priv struct Tight {
+    font: math.tex.MathFont
+    boxes: Vec<Option<(f32,f32)>>
+    id: u32
+    missing: u64 = 0
+}
 
 pub fn Maths.new() -> Maths { Maths { asked: false, font: .None } }
 
@@ -22,13 +27,19 @@ impl math.tex.MathMetrics for Tight {
     }
     fn glyph_metrics_by_id(m: Tight, glyph_id: u16, fallback_cp: u32) -> math.tex.GlyphMetrics {
         let g = m.font.glyph_metrics_by_id(glyph_id, fallback_cp)
-        let i = glyph_id.to_u64() * 4
-        if glyph_id == 0 || i + 3 >= m.boxes.len() { return g }
+        let i = glyph_id.to_u64()
+        if glyph_id == 0 || i >= m.boxes.len() { return g }
+        let .Some((up,down)) = m.boxes[i] else {
+            let ids = std.hot.box_take<Vec<u16>>(m.missing)
+            ids.push(glyph_id)
+            std.hot.box_put<Vec<u16>>(m.missing, move ids)
+            return g
+        }
         // The integral's advance already includes the slant. TeX adds it to the upper limit.
         if fallback_cp >= 0x222B && fallback_cp <= 0x2233 {
             g.advance = std.num.max(g.advance - g.italic_correction, g.advance * 0.4)
         }
-        math.tex.GlyphMetrics { ascent: std.num.max(m.boxes[i + 3], 0.0), descent: std.num.max(-m.boxes[i + 1], 0.0), has_exact_extents: true, ..g }
+        math.tex.GlyphMetrics { ascent: up, descent: down, has_exact_extents: true, ..g }
     }
     fn text_metrics(m: Tight, text: str) -> math.tex.TextMetrics { m.font.text_metrics(text) }
     fn min_connector_overlap(m: Tight) -> f32 { m.font.min_connector_overlap() }
@@ -51,29 +62,60 @@ priv fn slant(c: u32) -> u32 {
     }
 }
 
-priv fn load_font() -> Option<Tight> needs { Shaper } {
+priv fn Maths.load_font(mut m: Maths) needs { Shaper } {
+    m.asked = true
     let id = Shaper.math(16.0)
-    if id == 0 { return .None }
+    if id == 0 { return }
     let file = Shaper.font_file(id)
-    if file.is_empty() { return .None }
-    let font = math.tex.parse_font(file) catch { math.tex.FontError => return .None }
-    let boxes = Shaper.glyph_boxes(id, 0, font.num_glyphs.to_u32())
-    .Some(Tight { font, boxes })
+    if file.is_empty() { return }
+    let font = math.tex.parse_font(file) catch { math.tex.FontError => return }
+    let boxes: Vec<Option<(f32,f32)>> = Vec.filled(font.num_glyphs.to_u64(), .None)
+    m.font = .Some(Tight { font, boxes, id })
+}
+
+// MathMetrics cannot call Shaper. Collect the glyphs it asks for, measure
+// each once, then lay out again with exact bounds. A new size can select
+// another delimiter variant. Bound retries by filling the full table.
+priv fn Tight.layout(mut t: Tight, source: str, display: bool, size: f32, ink: u32) -> Option<Typeset> needs { Shaper } {
+    let options = if display { math.tex.LayoutOptions.display(size) } else { math.tex.LayoutOptions.inline(size) }
+    for pass in 0..4 {
+        t.missing = std.hot.box_new<Vec<u16>>([])
+        let result = try math.tex.typeset_with(source, options, t)
+        let pending = std.hot.box_into_inner<Vec<u16>>(t.missing)
+        t.missing = 0
+        if pending.is_empty() {
+            if move result is .Ok(box) {
+                let out = place_items(box, t, size, ink)
+                if out.w > 0.0 { return .Some(move out) }
+                for text in out.texts { Shaper.drop(text) }
+            }
+            return .None
+        }
+        if pass == 2 {
+            let all = Shaper.glyph_boxes(t.id, 0, t.boxes.len().to_u32())
+            for i in 0..t.boxes.len() {
+                t.boxes[i] = .Some((std.num.max(all[i*4+3], 0.0), std.num.max(-all[i*4+1], 0.0)))
+            }
+        } else {
+            for glyph in pending {
+                let i = glyph.to_u64()
+                if t.boxes[i] is .Some(_) { continue }
+                let box = Shaper.glyph_boxes(t.id, glyph.to_u32(), 1)
+                t.boxes[i] = .Some((std.num.max(box[3], 0.0), std.num.max(-box[1], 0.0)))
+            }
+        }
+    }
+    .None
 }
 
 /// Sets a formula. One that can't be read shows its source.
 pub fn Maths.typeset(mut m: Maths, source: str, display: bool, size: f32, ink: u32) -> Typeset needs { Shaper } {
-    if !m.asked {
-        m.asked = true
-        m.font = load_font()
-    }
-    if m.font is .Some(font) {
-        let options = if display { math.tex.LayoutOptions.display(size) } else { math.tex.LayoutOptions.inline(size) }
-        if (try math.tex.typeset_with(source, options, font)) is .Ok(box) {
-            let out = place_items(box, font, size, ink)
-            if out.w > 0.0 { return out }
-            for id in out.texts { Shaper.drop(id) }
-        }
+    if !m.asked { m.load_font() }
+    let loaded = std.mem.replace(mut m.font, .None)
+    if move loaded is .Some(font) {
+        let result = font.layout(source, display, size, ink)
+        m.font = .Some(move font)
+        if move result is .Some(out) { return out }
     }
     let font = Shaper.font("mono", size * 0.7, 400, CODE_FONT)
     let lines: Vec<Line> = []
