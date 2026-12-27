@@ -61,8 +61,8 @@ A working group has evidence for every check. A partial group names what the pro
 
 | Result | Groups | Old checks |
 | --- | ---: | ---: |
-| works | 85 | 234 |
-| partly | 111 | 889 |
+| works | 88 | 247 |
+| partly | 110 | 887 |
 | missing | 60 | 349 |
 | not wanted | 7 | 27 |
 
@@ -110,16 +110,18 @@ A working group has evidence for every check. A partial group names what the pro
 | Focus and Match Case | FIND 23-24, 29 | 3 | works | `blood/app/proof/find_read.py` checks input focus while typing, Escape and the case setting after reopening. |
 | Search rendered text without editing it | FIND 9, 11, 20-22, 30 | 6 | works | `blood/app/proof/find_read.py` restores a middle hit, opens a disclosure and checks spacing across emphasis and code against the original bytes. |
 | Bound pattern length and count dense results | FIND 4, 7 | 2 | works | `blood/app/proof/find_read.py` accepts 512 UTF-16 units, rejects 513 and displays the exact count for 5,001 hits. |
-| Bound pattern matching and report errors | FIND 5-6, 36 | 0 | partly | `blood/app/proof/patterns` rejects invalid syntax. The native timeout covers one chunk. The total budget and distinct errors remain open. |
-| Find across rendered blocks | FIND 26, 31-32, 39 | 0 | partly | `blood/pkg/page/select_tests.blood` checks visible matches. |
+| Bound pattern matching and report errors | FIND 5-6, 36 | 3 | partly | `blood/app/proof/patterns` rejects invalid syntax. The native timeout covers one chunk. The total budget and distinct errors remain open. |
+| Find across rendered blocks | FIND 26, 31-32, 39 | 4 | partly | `blood/pkg/page/select_tests.blood` checks visible matches. |
 | Replace the current match | FIND 16 | 1 | works | `blood/app/proof/actions` advances to the second match, replaces it with capture group 2 and checks undo. |
 | Find field focus and match counts | FIND 13, 18-19, 33-35 | 6 | partly | `blood/app/proof/large_find.py` cancels two queries, checks counts and saves two capture replacements in 10 MiB. Field undo and dense results remain open. |
-| Focus and repeat Find | FIND 25, 28, 37-38 | 0 | partly | `blood/app/proof/patterns` resumes after Escape. |
+| Focus and repeat Find | FIND 25, 28, 37-38 | 4 | partly | `blood/app/proof/patterns` resumes after Escape. |
+| Browse tasks in Read and Source | NAV 20-22 | 3 | works | `blood/app/proof/nav_read.py` checks hints, truncation, fence exclusion and the destination in each mode. |
+| Navigate headings and plain notes | NAV 7, 10, 17, 29 | 4 | works | `blood/app/proof/nav_read.py` checks arrow and boundary keys in the keyboard outline, hidden headings and sampled blocks. |
+| Sample headings and follow the current position | NAV 2-4, 18, 27-28 | 6 | works | `blood/app/outline_tests.blood` checks depth, fallback, duplicate positions and the cap. `blood/app/proof/outline_levels.py` clicks the rail. |
 | Open Outline and travel by shortcut | NAV 53 | 1 | works | `blood/app/proof/routes.py` checks Command+Option+Shift+O and both history keys. |
-| Browse the outline and position rail | NAV 2-5, 7, 17-18, 25-30, 47-51, 54-56 | 21 | partly | `blood/app/proof/controls` counts outline rows. |
+| Browse the outline and position rail | NAV 5, 25-26, 30, 47-51, 54-56 | 12 | partly | `blood/app/proof/controls` counts outline rows. |
 | Copy a heading link | NAV 8 | 1 | works | `blood/app/proof/routes.py` checks Command+Shift+C against several selected headings and a filtered result. |
-| Copy and follow local destinations | NAV 10-14, 23-24, 57 | 8 | partly | `blood/app/proof/navigation` checks history across files. |
-| Browse tasks | NAV 20-22 | 3 | partly | `blood/app/proof/picker` selects the second task. |
+| Copy and follow local destinations | NAV 11-14, 23-24, 57 | 7 | partly | `blood/app/proof/navigation` checks history across files. |
 | Return to a passage after a rewrite | NAV 31, 58 | 2 | missing |  |
 | Prefer word starts and compact heading matches | NAV 32-33, 37 | 3 | works | `blood/app/picker_tests.blood` compares word, camel case, substring and subsequence matches. |
 | Rank outline matches | NAV 34-36, 38 | 4 | works | "outline ranks tokens" and "outline limits ranked results" in `blood/app/outline_tests.blood` check byte highlights, token order, one edit, ties and zero results. `blood/app/proof/outline_levels.py` jumps with a transposed query. |
