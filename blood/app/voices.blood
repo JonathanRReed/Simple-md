@@ -128,6 +128,10 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 out.push(Control { label,role:.Button,at:box(INSET,top,w*2.0,ROW) })
                 top+=ROW
             }
+            for row in g.folder_rows(r) {
+                let label=if row.path=="" { if g.section.closed { "Expand ${row.title}" } else { "Collapse ${row.title}" } } else { row.title.clone() }
+                out.push(Control { label,role:.Button,at:row.at })
+            }
         }
         if p.outline.open {
             let top = y+SIDE_HEAD

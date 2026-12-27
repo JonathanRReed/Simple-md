@@ -188,8 +188,8 @@ fn Settings.journal_dir(s: Settings) -> str needs { std.sys.Fs } {
     "${s.dir}/drafts"
 }
 
-/// A pin carries no permission to open a path. Restore its state only
-/// when the user opens the file again.
+/// Store the order of explicitly pinned paths. Startup probes them before
+/// offering lazy tabs, and selection opens the file.
 fn Settings.pin(mut s: Settings, path: str, on: bool) {
     if !path.starts_with("/") || path.contains("\n") || path.contains("\r") || path.trim() != path { return }
     for i in 0..s.pins.len() {
@@ -282,7 +282,11 @@ fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac,
     if d.office.settings.retry == 1 { d.office.settings.retry = now+2000 }
     if !d.panes.is_empty() && d.office.settings.reported != d.office.settings.issue {
         d.office.settings.reported = d.office.settings.issue.clone()
-        if d.office.settings.issue != "" { d.panes[0].tell(d.office.settings.issue) }
+        if d.office.settings.issue!="" {
+            let host=if d.office.headless { d.panes[d.panes.len()-1].host } else { Mac.key() }
+            let selected=d.pane_of(0,host) ?? (d.pane_of(0,d.panes[0].host) ?? 0)
+            d.panes[selected].tell(d.office.settings.issue)
+        }
     }
     let prefs = d.office.settings.prefs
     if before != prefs {

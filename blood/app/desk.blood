@@ -521,7 +521,11 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 if path!="" && !d.office.quitting { d.add_pin(o.host,path) }
             }
             15 => if d.pane_of(o.host,0) is .Some(k) {
-                if d.panes[k].picker.kind==SIBLINGS && d.panes[k].choice==o.tag {
+                if d.panes[k].choice!=o.tag { continue }
+                if d.panes[k].picker.kind==TAB_LIST {
+                    d.panes[k].picker.loading=false
+                    d.panes[k].tell(path)
+                } else if d.panes[k].picker.kind==SIBLINGS {
                     d.panes[k].dismiss_picker()
                     d.panes[k].tell(path)
                 }
@@ -534,7 +538,11 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 }
             }
             6 => if d.pane_of(o.host,0) is .Some(k) {
-                if d.panes[k].picker.kind == SIBLINGS && d.panes[k].choice == o.tag {
+                if d.panes[k].choice!=o.tag { continue }
+                if d.panes[k].picker.kind==TAB_LIST {
+                    if path!="" { d.panes[k].picker.section.entries.push(path.clone()) }
+                    else { d.panes[k].picker.loading=false; d.panes[k].dirty=true }
+                } else if d.panes[k].picker.kind==SIBLINGS {
                     if path != "" { d.panes[k].picker.file(path, 0) }
                     else {
                         let p = std.mem.replace(mut d.panes[k].picker,Picker {})
@@ -623,6 +631,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
     let recent = d.office.settings.recent.clone()
     for p in mut d.panes {
+        p.refresh_section(d.office.settings.prefs)
         if p.selected && p.sleeping_pin {
             p.sleeping_pin=false
             let path=p.path.clone()

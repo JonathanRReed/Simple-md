@@ -14,6 +14,7 @@ struct Choice {
 }
 
 struct Picker {
+    section: FolderSection = FolderSection {}
     pan_x:f32 = 0.0
     pan_y:f32 = 0.0
     chart_request:u64 = 0
@@ -405,6 +406,19 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
     } else if ev.kind==4 || (ev.kind==3 && picker.kind==QUICK) {
         let r = picker.frame(d.panes[k].w, d.panes[k].h, d.panes[k].top)
         let y = ev.b.to_f32()/16.0
+        if ev.kind==4 && picker.kind==TAB_LIST {
+            for row in picker.folder_rows(r) {
+                if !row.at.holds(ev.a.to_f32()/16.0,y) { continue }
+                if row.path=="" {
+                    d.office.settings.prefs.folder_closed=!picker.section.closed
+                    d.panes[k].picker=move picker
+                    return
+                }
+                d.panes[k].dismiss_picker()
+                if row.path=="?" { return d.pick(k,QUICK,papers) }
+                return d.neighbor(k,row.path,ev.mods & 9 != 0 || (ev.mods >> 16) & 3 != 0,papers,jobs)
+            }
+        }
         if ev.kind==4 && !r.holds(ev.a.to_f32()/16.0, y) { return d.panes[k].dismiss_picker() }
         if r.holds(ev.a.to_f32()/16.0,y) && y >= r.y + picker.head() && y < r.y + r.h - 8.0 {
             let row = picker.first(r) + ((y - r.y - picker.head())/ROW).to_u64()
@@ -548,6 +562,7 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         let _ = s.say(detail,right-std.num.min(hint,width),y+21.0,12.0,400,muted,box(right-hint,y,hint,32.0),true)
         y += 32.0
     }
+    if p.kind==TAB_LIST { p.draw_folder(mut s,t,r,current) }
 }
 
 // Shape the full title in one pass so spaces and text direction survive

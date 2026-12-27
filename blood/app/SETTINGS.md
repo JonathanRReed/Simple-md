@@ -29,6 +29,7 @@ Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private abs
 | sidebar-collapsed | true or false, default false |
 | paper-size | auto, a4, letter |
 | open-in | tab or window |
+| folder-files-collapsed | Defaults to false. Collapse or expand the folder beneath sidebar tabs. |
 | folder-files, autosave | true or false, yes or no, on or off |
 | open-quickly-scope | `repo` searches the project. `everywhere` adds open folders and Spotlight. The picker remembers changes for the window. |
 
@@ -66,7 +67,7 @@ A config symlink must resolve to an existing regular file with one link and fewe
 
 The worker uses the current buffer. Filter results by target and press Return to jump. Only a directly opened file supplies a base. A .git entry, package.json or a supported site config can extend the base to the project. The walk stops at home and volume boundaries. Without a marker, links stay inside the document folder. No document or site code runs.
 
-Astro paths try Markdown and MDX collections, pages and index files. Public images use the public directory. Dynamic routes remain incomplete. Symlinks and mount crossings are refused. The limits are 256 KiB of source, 200 targets, 8192 bytes per address and 16 fragment files. The worker checks a 1.5 second budget between targets. The picker stops waiting after 2.5 seconds. Unicode can reach the byte limits earlier. HTML and Markdown anchors can still collide.
+Astro paths try Markdown and MDX collections, pages and index files. Public images use the public directory. Dynamic routes remain incomplete. Symlinks and mount crossings are refused. The limits are 262,144 UTF-16 units of source, 200 targets, 8,192 UTF-16 units per address and 16 fragment files. The worker checks a 1.5 second budget between targets. The picker stops waiting after 2.5 seconds. Unicode can reach the byte limits earlier. HTML and Markdown anchors can still collide.
 
 ## Checks and limits
 

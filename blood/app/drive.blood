@@ -990,6 +990,25 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return names==rest
         }
+        "folder-section" | "folder-choice" => {
+            let p: view Picker=d.panes[k].picker
+            if p.kind!=TAB_LIST { return false }
+            let rows=p.folder_rows(p.frame(d.panes[k].w,d.panes[k].h,d.panes[k].top))
+            if rest=="none" { return rows.is_empty() }
+            if rows.is_empty() { return false }
+            let names=""
+            for row in rows {
+                if row.path=="" || (what=="folder-choice" && row.title==rest) {
+                    at.x=row.at.x+12.0
+                    at.y=row.at.y+14.0
+                    if row.path!="" { return true }
+                } else {
+                    if names!="" { names.push("|") }
+                    names.push(row.title)
+                }
+            }
+            return what=="folder-section" && (if p.section.closed { rest=="closed" } else { rest==names })
+        }
         "picker-row" => {
             let p: view Picker=d.panes[k].picker
             let r=p.frame(d.panes[k].w,d.panes[k].h,d.panes[k].top)
