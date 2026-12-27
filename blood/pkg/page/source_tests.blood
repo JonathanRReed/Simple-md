@@ -221,3 +221,28 @@ test "a Git message uses only normal ink even with heading and link syntax" {
         assert s.cache[0].runs.len()==1 && s.cache[0].runs[0].rgba==solid(theme.ink,255)
     }
 }
+
+test "Source search leaves room above and below a distant match without moving ordinary clicks" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="Line of text\n".repeat(240)
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let source=Source.new()
+        defer source.clear()
+        let theme=Theme.make(false,1.0)
+        for line in [150u64,40,42,70] {
+            let at=doc.text().line_start(line)
+            source.layout(tree,doc.text(),theme,600.0,480.0,at,true,64.0)
+            let index=source.row(at) ?? { assert false; return }
+            let y=source.rows[index].y
+            assert y>=64.0 && y+source.pitch<=480.0-64.0
+            let top=source.top
+            source.layout(tree,doc.text(),theme,600.0,480.0,at,true)
+            assert source.top==top
+        }
+    }
+}

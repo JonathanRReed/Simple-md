@@ -21,6 +21,8 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/proof/daily_margin.py','SRC-50',
+           'The native Find bar is at the top with 64 points of clearance in both directions. `blood/app/proof/selection_keys.py` checks multiple selections.')
 map_checks('works','app/proof/daily_fragments.py','NAV-57',
            '`blood/app/copying_tests.blood` checks path escaping. `blood/app/proof/native_controls.py` copies a repository heading through AppKit.')
 works('app/copying_tests.blood','CLIP-49')

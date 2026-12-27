@@ -451,6 +451,16 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return false
         }
         "match" => return d.panes[k].page.matches.len() == n.to_u64() && d.panes[k].page.match_now == m.to_u64()
+        "search-margin" => {
+            let p: view Pane=d.panes[k]
+            if !p.editor.search || p.editor.client==0 || p.bar_height()!=p.top+64.0 { return false }
+            let sel=p.editor.last
+            let source: view page.Source=p.editor.source
+            let i=source.row(sel.head) ?? { return false }
+            let row=source.rows[i]
+            std.sys.Stdio.eprintln("match line ${row.number}, y ${row.y} of ${source.height}")
+            return row.number==n.to_u64() && row.y>=64.0 && row.y+source.pitch<=source.height-64.0
+        }
         "find-focus" => return d.panes[k].find.focus == (n!=0.0) && d.panes[k].find.open == (n!=0.0)
         "find-case" => {
             for b in d.panes[k].buttons {

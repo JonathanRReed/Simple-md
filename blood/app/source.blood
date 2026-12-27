@@ -34,8 +34,9 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
             while !p.page.settle(s.tree(), s.text()) {}
             p.editor.preview.close()
             p.editor.preview = p.page.focus(s.tree(), s.text(), head)
-            if p.editor.reveal && (!p.editor.preview.found || p.editor.preview.y < 0.0 ||
-                p.editor.preview.y + p.editor.preview.height > p.room() - 24.0) {
+            let margin: f32=if p.editor.search && sel.anchor!=head { 64.0 } else { 0.0 }
+            if p.editor.reveal && (!p.editor.preview.found || p.editor.preview.y < margin ||
+                p.editor.preview.y + p.editor.preview.height > p.room() - 24.0 - margin) {
                 let display = p.page.display_place(head)
                 p.page.go(s.tree(), s.text(), display, p.room() * 0.45)
                 while !p.page.settle(s.tree(), s.text()) {}
@@ -83,7 +84,8 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
     let down = p.down()
     let height = p.room() - 24.0
     if sel.anchor != sel.head { p.editor.source.reveal_selection(now,sel) }
-    p.editor.source.layout(tree, now, p.theme, p.source_width(), height, sel.head, p.editor.reveal)
+    let margin: f32=if p.editor.search && p.editor.reveal && sel.anchor!=sel.head { 64.0 } else { 0.0 }
+    p.editor.source.layout(tree, now, p.theme, p.source_width(), height, sel.head, p.editor.reveal,margin)
     p.editor.reveal = false
     p.editor.last = sel
     let old = std.mem.take(mut c.rows)
