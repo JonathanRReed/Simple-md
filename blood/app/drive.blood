@@ -6,7 +6,7 @@
 namespace app
 
 @derive(Copy)
-struct Driver { x: f32 = 0.0, y: f32 = 0.0 }
+struct Driver { x: f32 = 0.0, y: f32 = 0.0, below: f32 = -1.0 }
 
 fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool) -> u8 needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs, std.sys.Stdio } {
     let at = Driver {}
@@ -28,6 +28,21 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
                 std.sys.Stdio.eprintln("Outline refresh was not scheduled 180 ms after the edit")
                 return 1
             }
+            continue
+        }
+        if what=="pending-image" {
+            let (letter,path)=cut(rest,' ')
+            let d=std.hot.box_take<Desk>(id)
+            let ok=d.play(mut at,mut papers,"type",letter,jobs)
+            std.hot.box_put<Desk>(id,move d)
+            if !ok { return 1 }
+            let _=round(id,mut papers,jobs,news,io,0)
+            let after=std.hot.box_take<Desk>(id)
+            let p: view Pane=after.panes[after.driver_pane()]
+            let shots: view Vec<page.Shot>=p.stage.seen.shots
+            let kept=shots.len()==1 && name_of(shots[0].path)==path && p.photos.loaded(shots[0].path) && p.stage.images.len()==1
+            std.hot.box_put<Desk>(id,move after)
+            if !kept { std.sys.Stdio.eprintln("The pending image left the first frame"); return 1 }
             continue
         }
         if what=="first-live" {
@@ -315,6 +330,21 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return what=="task-count" && count==n.to_u64()
         }
+        "steady-image" => {
+            let p: view Pane=d.panes[k]
+            if !p.editor.live || p.stage.seen.shots.len()!=1 || p.stage.images.len()!=1 { return false }
+            let shot: view page.Shot=p.stage.seen.shots[0]
+            if name_of(shot.path)!=a || !p.photos.loaded(shot.path) || p.page.caption(shot)!=b { return false }
+            let xy=d.panes[k].place_of(papers,"After") ?? { return false }
+            if at.below<0.0 { at.below=xy.1 }
+            return std.f32.abs(xy.1-at.below)<=2.0
+        }
+        "image-source" => {
+            let live: view page.Live=d.panes[k].editor.preview
+            let raw=live.shown.plain(0,live.shown.here())
+            return raw==rest
+        }
+        "no-image" => return d.panes[k].stage.seen.shots.is_empty() && d.panes[k].stage.images.is_empty()
         "inside-image" => {
             let p: view Pane=d.panes[k]
             let top = -p.page.into

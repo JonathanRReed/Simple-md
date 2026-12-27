@@ -126,6 +126,11 @@ priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, 
             return Boxed { at, w: std.num.max(w, 1.0), up: std.num.max(h, 1.0), down: 0.0, pic: .Some(Pic { path, alt: alt.clone(), x: 0.0, y: 0.0, w, h, area: 0, at }), chip: 0, chip_w: 0.0, formula: .None }
         }
     }
+    if t.writing && !room.printing && !blocked && room.editing is .Some(old) &&
+        out.shown.source_of(at,false)==old.start {
+        let pic=Pic { path:old.path.clone(),alt:alt.clone(),x:0.0,y:0.0,w:old.w,h:old.h,area:0,at }
+        return Boxed { at,w:old.w,up:old.h,down:0.0,pic:.Some(move pic),chip:0,chip_w:0.0,formula:.None }
+    }
     // A quiet chip with the words that stand for the picture, or where it is.
     let small = Style { size: 12.0 * z, line: 16.0 * z, weight: 400, ink: solid(t.muted, OPAQUE), bits: 0, face: 1, tabular: false, track: 0.0 }
     let said = alt.trim()

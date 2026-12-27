@@ -83,3 +83,20 @@ fn Photos.loaded(p: Photos, path: str) -> bool {
     for item in p.list { if item.path == path && item.id != 0 { return true } }
     false
 }
+
+// Use the last decoded image for the same source span until its replacement
+// is ready. The normal page layout still decides which paths may be loaded.
+fn Pane.hold_image(mut p: Pane) {
+    let head=p.editor.last.head
+    for shot in mut p.stage.seen.shots {
+        if page.is_chart(shot.path) { continue }
+        let span=p.page.image_span(shot) ?? { continue }
+        if head<span.from || head>span.to { continue }
+        if p.photos.loaded(shot.path) {
+            p.page.room.editing=.Some(page.HeldImage { path:shot.path.clone(),start:span.from,stop:span.to,w:shot.at.w,h:shot.at.h })
+        } else if p.page.room.editing is .Some(old) && old.start==span.from && p.photos.loaded(old.path) {
+            let _=p.photos.find(shot.path,shot.at.w*p.scale,shot.at.h*p.scale)
+            shot.path=old.path.clone()
+        }
+    }
+}

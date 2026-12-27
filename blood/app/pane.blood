@@ -191,6 +191,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     }
     if p.editor.client != 0 && p.editor.live && p.editor.marked.at == ui.MAC_NONE {
         p.page.paint_live(p.editor.preview, p.editor.visible && p.editor.last.head == p.editor.last.anchor, mut p.stage.seen)
+        p.hold_image()
         if p.left()>0.0 { p.stage.shift(p.left()) }
         p.stage.page(mut p.photos, p.scale, down)
     } else if p.editor.client != 0 {

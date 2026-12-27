@@ -134,8 +134,12 @@ pub struct Laid {
     pub texts: Vec<u32>
 }
 
+/// Only a decoded, visible local picture can be kept while its URL is edited.
+pub struct HeldImage { pub path: str, pub start: u64, pub stop: u64, pub w: f32, pub h: f32 }
+
 /// What a layout depends on besides the document and the theme.
 pub struct Room {
+    pub editing: Option<HeldImage> = .None
     /// The column of text.
     pub width: f32
     /// Where relative addresses of pictures start.

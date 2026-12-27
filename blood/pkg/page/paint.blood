@@ -37,6 +37,13 @@ pub struct Shot {
 }
 
 /// Copy the caption only when the viewer opens, never on each scroll frame.
+pub fn Page.image_span(p: Page,shot: Shot) -> Option<text.Span> {
+    let k=p.slot(shot.block)
+    if k>=p.blocks.len() || p.blocks[k].i!=shot.block { return .None }
+    let shown: view Shown=p.blocks[k].laid.shown
+    .Some(text.Span { from:shown.source_of(shot.offset,false),to:shown.source_of(shot.offset+3,true) })
+}
+
 pub fn Page.caption(p: Page, shot: Shot) -> str {
     let k=p.slot(shot.block)
     if k<p.blocks.len() && p.blocks[k].i==shot.block {

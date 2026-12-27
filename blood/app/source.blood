@@ -28,6 +28,7 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
         if p.editor.live {
             let sel = s.place.selection
             let head = sel.head
+            p.page.leave_image(s.tree(),s.text(),head)
             p.page.picked = .Some((p.page.display_place(sel.anchor), p.page.display_place(head)))
             while !p.page.settle(s.tree(), s.text()) {}
             p.editor.preview.close()
