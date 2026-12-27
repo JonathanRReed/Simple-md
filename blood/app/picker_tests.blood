@@ -119,3 +119,21 @@ test "palette entries match visible menu labels and key equivalents for Read, So
         assert visible.contains(SIBLINGS)==state.folders
     }
 }
+
+test "picker history retains one hundred latest distinct paths and known times" {
+    let s=Settings { dir:"", zoom:1.0, frame:[0.0;4], recent:[], state_was:"" }
+    for i in 1..102u64 { s.seen("/notes/$i.md",.None,i) }
+    s.seen("/notes/2.md",.None,102)
+    assert s.recent.len()==100
+    assert s.recent[0].path=="/notes/2.md" && s.recent[0].opened==102
+    for i in 1..100u64 {
+        assert s.recent[i].opened==102-i && s.recent[i].path=="/notes/${102-i}.md"
+    }
+    assert opened_ago(0,300)==""
+    assert opened_ago(1,60)=="Just now"
+    assert opened_ago(1,61)=="1 min ago"
+    assert opened_ago(1,3600)=="59 min ago"
+    assert opened_ago(1,3601)=="1 hr ago"
+    assert opened_ago(1,86401)=="1 day ago"
+    assert opened_ago(1,172801)=="2 days ago"
+}

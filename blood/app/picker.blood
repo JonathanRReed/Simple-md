@@ -331,6 +331,13 @@ fn Picker.first(p: Picker, rect: page.Rect) -> u64 {
     (p.selected + 1).saturating_sub(((rect.h - p.head() - INSET) / ROW).to_u64())
 }
 
+fn Picker.accepts(p: Picker, code: u32) -> bool {
+    if p.kind!=QUICK && p.kind!=PALETTE { return p.query.len()<256 }
+    let units:u64=if code>65535 { 2 } else { 1 }
+    for c in p.query.chars() { units+=if c.to_u64()>65535 { 2 } else { 1 } }
+    units<=256
+}
+
 fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let host = d.panes[k].host
     let picker = std.mem.replace(mut d.panes[k].picker, Picker {})
@@ -341,7 +348,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         picker.wheel -= lines*32.0
         picker.selected = std.num.clamp(picker.selected.to_f32()+lines,0.0,picker.rows.len().saturating_sub(1).to_f32()).to_u64()
     } else if ev.kind == 8 {
-        if ev.b >= 32 && ev.b != 127 && ev.mods & 9 == 0 && picker.query.len() < 256 {
+        if ev.b >= 32 && ev.b != 127 && ev.mods & 9 == 0 && picker.accepts(ev.b.to_u32()) {
             picker.query.push_char(std.text.Char(ev.b.to_u32()))
             picker.filter()
         }
@@ -491,11 +498,12 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
     }
     let y = r.y+p.head()
     if p.rows.is_empty() { let _ = s.say(if p.kind == CHECK_LINKS && p.loading { "Checking local links…" }
+        else if p.loading && (p.kind==QUICK || p.kind==PALETTE) { "Searching…" }
         else if p.loading { "Reading folder…" }
         else if p.kind == CHECK_LINKS && p.incomplete { "Some targets were outside the project, unreadable or over the limit." }
         else if p.kind==TASKS && p.items.is_empty() { "No tasks in this file." }
         else if p.kind == CHECK_LINKS && p.items.is_empty() { "No broken local links" }
-        else if p.kind==PALETTE || p.kind==QUICK { "No matches. Try fewer letters." } else { "No matches" },r.x+18.0,y+21.0,14.0,400,muted,r,true) }
+        else if p.kind==QUICK { "No matching files" } else if p.kind==PALETTE { "No matching commands or files" } else { "No matches" },r.x+18.0,y+21.0,14.0,400,muted,r,true) }
     let grouped = p.kind==PALETTE && r.w>=440.0
     let previous = ""
     for i in p.first(r)..p.rows.len() {

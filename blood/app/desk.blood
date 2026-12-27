@@ -493,6 +493,12 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
             }
             ORDER_MENU => d.command(papers, o.tag, o.host, jobs)
             ORDER_OPEN => d.open_file(path, o.host, jobs)
+            15 => if d.pane_of(o.host,0) is .Some(k) {
+                if d.panes[k].picker.kind==SIBLINGS && d.panes[k].choice==o.tag {
+                    d.panes[k].dismiss_picker()
+                    d.panes[k].tell(path)
+                }
+            }
             13 => if d.pane_of(o.host,0) is .Some(k) {
                 if d.panes[k].picker.kind == SIBLINGS && d.panes[k].choice == o.tag {
                     d.panes[k].dismiss_picker()

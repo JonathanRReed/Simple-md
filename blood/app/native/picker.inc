@@ -10,62 +10,123 @@ static dispatch_queue_t folderQueue(void) {
     return queue;
 }
 
+// Serialize bookkeeping only. An unreachable volume must not hold the other
+// reader, keep a picker waiting forever, or get a second worker on a retry.
+typedef void (^FolderReply)(NSArray<NSString *> *,NSString *);
+static dispatch_queue_t folderReplies(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue=dispatch_queue_create("SimpleMD.siblings",DISPATCH_QUEUE_SERIAL); });
+    return queue;
+}
+
+static NSArray *readFolder(NSString *folder, BOOL noFollow, NSString **failure) {
+    int fd=open(folder.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_CLOEXEC|(noFollow ? O_NOFOLLOW : 0));
+    if (fd<0) {
+        if (errno!=ENOENT && errno!=ENOTDIR) *failure=@"Could not read this folder.";
+        return @[];
+    }
+    DIR *dir=fdopendir(fd);
+    if (!dir) { close(fd); *failure=@"Could not read this folder."; return @[]; }
+    NSMutableArray *names=[NSMutableArray array];
+    unsigned count=0;
+    for (;;) {
+        errno=0;
+        struct dirent *entry=readdir(dir);
+        if (!entry) {
+            if (errno) *failure=@"Could not read this folder.";
+            break;
+        }
+        if (!strcmp(entry->d_name,".") || !strcmp(entry->d_name,"..")) continue;
+        if (++count>20000) { *failure=@"This folder has more than 20,000 entries."; break; }
+        if (entry->d_name[0]=='.') continue;
+        NSString *name=[NSString stringWithUTF8String:entry->d_name];
+        if (!name) continue;
+        NSString *ext=name.pathExtension.lowercaseString;
+        if (entry->d_type==DT_DIR) {
+            if (![ext isEqual:@"app"] && ![name isEqual:@"node_modules"])
+                [names addObject:[name stringByAppendingString:@"/"]];
+        } else if ((entry->d_type==DT_REG || entry->d_type==DT_LNK) &&
+                   [@[@"md",@"mdx",@"markdown",@"mdown",@"mkd"] containsObject:ext]) {
+            [names addObject:name];
+        }
+    }
+    closedir(dir);
+    if (*failure) return @[];
+    [names sortUsingSelector:@selector(localizedStandardCompare:)];
+    return names;
+}
+
+static void listFolder(NSString *folder,BOOL noFollow,FolderReply reply) {
+    static NSMutableDictionary *pending;
+    dispatch_async(folderReplies(),^{
+        if (!pending) pending=[NSMutableDictionary new];
+        NSArray *key=@[folder,@(noFollow)];
+        NSMutableArray *listeners=pending[key];
+        if (listeners) {
+            if (listeners.count) [listeners addObject:reply];
+            else reply(@[],@"This folder took too long to open.");
+            return;
+        }
+        if (pending.count>=2) { reply(@[],@"Two folders are still loading."); return; }
+        listeners=[NSMutableArray arrayWithObject:reply];
+        pending[key]=listeners;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),folderReplies(),^{
+            if (pending[key]!=listeners) return;
+            for (FolderReply send in listeners) send(@[],@"This folder took too long to open.");
+            [listeners removeAllObjects];
+        });
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+            @autoreleasepool {
+                NSString *failure=nil;
+                NSArray *names=readFolder(folder,noFollow,&failure);
+                dispatch_async(folderReplies(),^{
+                    [pending removeObjectForKey:key];
+                    for (FolderReply send in listeners) send(names,failure);
+                });
+            }
+        });
+    });
+}
+
 void sm_siblings(uint64_t host, int32_t turn, int32_t direction, const uint8_t *path, size_t n) {
     @autoreleasepool {
-        NSString *file = text_of(path, n);
-        NSString *folder = (direction == 2 || direction == 3) ? file : file.stringByDeletingLastPathComponent;
-        NSString *currentName = (direction == 2 || direction == 3) ? @"" : file.lastPathComponent;
-        dispatch_async(folderQueue(), ^{
-            @autoreleasepool {
-                int fd = open(folder.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_CLOEXEC|(direction==3 ? O_NOFOLLOW : 0));
-                DIR *dir = fd<0 ? NULL : fdopendir(fd);
-                if (!dir && fd>=0) close(fd);
-                NSMutableArray<NSString *> *names = [NSMutableArray array];
-                if (dir) {
-                    struct dirent *entry;
-                    unsigned count = 0;
-                    while ((entry = readdir(dir))) {
-                        if (++count > 20002) { [names removeAllObjects]; break; }
-                        if (entry->d_name[0] == '.') continue;
-                        if ((direction==0 || direction==3) && entry->d_type==DT_DIR) {
-                            NSString *name = [NSString stringWithUTF8String:entry->d_name];
-                            if (name && ![name.pathExtension.lowercaseString isEqual:@"app"] && ![name isEqual:@"node_modules"])
-                                [names addObject:[name stringByAppendingString:@"/"]];
-                            continue;
-                        }
-                        if (entry->d_type != DT_REG && entry->d_type != DT_LNK) continue;
-                        NSString *name = [NSString stringWithUTF8String:entry->d_name];
-                        if (name && [@[@"md",@"mdx",@"markdown",@"mdown",@"mkd"] containsObject:name.pathExtension.lowercaseString])
-                            [names addObject:name];
-                    }
-                    closedir(dir);
-                }
-                [names sortUsingSelector:@selector(localizedStandardCompare:)];
-                NSUInteger count = names.count;
-                NSUInteger index = [names indexOfObject:currentName];
-                BOOL listed = index != NSNotFound;
-                if (!listed) {
-                    index = 0;
-                    while (index < count && [names[index] localizedStandardCompare:currentName] == NSOrderedAscending) index++;
-                }
-                if (direction == 1 || direction == -1) {
-                    NSString *next = nil;
-                    if (count > (NSUInteger)listed) {
-                        NSUInteger i = direction < 0 ? index + count - 1 : index + listed;
-                        next = [folder stringByAppendingPathComponent:names[i % count]];
-                    }
-                    add(13, turn, host, next);
-                    return;
-                }
-                NSUInteger start = count > 300 && index > 150 ? MIN(index-150,count-300) : 0;
-                for (NSUInteger i=start; i<MIN(count,start+300); i++) {
-                    NSString *path=[folder stringByAppendingPathComponent:names[i]];
-                    // AppKit normalizes away the trailing directory separator.
-                    if ([names[i] hasSuffix:@"/"] && ![path hasSuffix:@"/"]) path=[path stringByAppendingString:@"/"];
-                    add(6,turn,host,path);
-                }
-                add(6, turn, host, nil);
+        NSString *file=text_of(path,n);
+        BOOL direct=direction==2 || direction==3;
+        NSString *folder=direct ? file : file.stringByDeletingLastPathComponent;
+        NSString *currentName=direct ? @"" : file.lastPathComponent;
+        listFolder(folder,direction==3,^(NSArray *names,NSString *failure){
+            if (failure) { add(15,turn,host,failure); return; }
+            if (direction!=0 && direction!=3) {
+                names=[names filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *name,NSDictionary *values){
+                    (void)values;
+                    return ![name hasSuffix:@"/"];
+                }]];
             }
+            NSUInteger count = names.count;
+            NSUInteger index = [names indexOfObject:currentName];
+            BOOL listed = index != NSNotFound;
+            if (!listed) {
+                index = 0;
+                while (index < count && [names[index] localizedStandardCompare:currentName] == NSOrderedAscending) index++;
+            }
+            if (direction == 1 || direction == -1) {
+                NSString *next = nil;
+                if (count > (NSUInteger)listed) {
+                    NSUInteger i = direction < 0 ? index + count - 1 : index + listed;
+                    next = [folder stringByAppendingPathComponent:names[i % count]];
+                }
+                add(13, turn, host, next);
+                return;
+            }
+            NSUInteger start = count > 300 && index > 150 ? MIN(index-150,count-300) : 0;
+            for (NSUInteger i=start; i<MIN(count,start+300); i++) {
+                NSString *path=[folder stringByAppendingPathComponent:names[i]];
+                // AppKit normalizes away the trailing directory separator.
+                if ([names[i] hasSuffix:@"/"] && ![path hasSuffix:@"/"]) path=[path stringByAppendingString:@"/"];
+                add(6,turn,host,path);
+            }
+            add(6, turn, host, nil);
         });
     }
 }
