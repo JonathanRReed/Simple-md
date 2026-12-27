@@ -391,6 +391,9 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
             continue
         }
         if p.ready && !p.part {
+            // Forget a pin only after the tab has actually closed. A cancelled
+            // close never reaches this point and quitting keeps every pin.
+            if p.pinned && !d.office.quitting { d.office.settings.pin(p.path,false) }
             d.office.settings.left(p.path, p.page.reading())
             if !d.office.quitting && p.path != "" && p.editor.authorized {
                 d.office.remember_closed(p.path)

@@ -87,6 +87,10 @@ static BOOL tabStep(NSWindow *w, NSString *value) {
             eventNumber:1 clickCount:1 pressure:1];
     };
     if ([op isEqual:@"middle"]) {
+        if (args.count>1) {
+            if (i>=bar.count) return NO;
+            start.x=NSMidX([bar visibleTab:i]);
+        }
         CGEventRef event = mouse(NSEventTypeOtherMouseDown,start).CGEvent;
         CGEventSetIntegerValueField(event,kCGMouseEventButtonNumber,2);
         [bar otherMouseDown:[NSEvent eventWithCGEvent:event]];

@@ -67,6 +67,12 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
     let editing = state.editing
     for e in menu_book(editable).entries {
         let t = e.tag
+        if t==CLOSE_PIN || (t==TASK && !editing) {
+            if (t==CLOSE_PIN && state.pinned) || (t==TASK && state.reader && state.writable) {
+                p.items.push(Choice { title:e.label.clone(),hint:e.hint(),tag:t })
+            }
+            continue
+        }
         if t == CLOSE_OTHERS || t == CLOSE_RIGHT || (t == HEADING_LINK && state.reader) {
             p.items.push(Choice { title: e.label.clone(), hint: e.hint(), tag: t })
             continue
@@ -214,7 +220,9 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
             if r.path != d.panes[k].path { picker.file(r.path,0) }
         }
         for pane in d.panes { if pane.id != d.panes[k].id { picker.file(pane.path,pane.id) } }
-        picker.commands(d.office.logs != "", d.menu_for(k))
+        let state=d.menu_for(k)
+        state.writable = !d.panes[k].split.focused && d.panes[k].can_edit_reading(d.office)
+        picker.commands(d.office.logs != "",state)
     } else if kind == SORT_TABLE {
         let table = d.panes[k].page.table_choice() ?? { return }
         if table.labels.is_empty() { return }

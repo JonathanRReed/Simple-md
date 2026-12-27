@@ -350,8 +350,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let t: view page.Theme = d.panes[k].page.theme
             return t.reading_size.to_f64() == n && std.f32.abs(t.zoom - m.to_f32()) < 0.001
         }
-        "drag-divider" => {
-            let x=d.panes[k].source_width()
+        "ratio" => {
+            let p: view Pane=d.panes[k]
+            return !p.split.right.is_empty() && p.page.width==std.f32.floor(p.w*n.to_f32()/100.0) &&
+                p.page.width+p.split.right[0].width==p.w
+        }
+        "drag-divider" | "move-split" => {
+            let x=if what=="move-split" { d.panes[k].column() } else { d.panes[k].source_width() }
             let y=d.panes[k].h/2.0
             let target=n.to_f32()*d.panes[k].w/100.0
             d.event(mut papers,host,event(4,1<<18,x,y),jobs)

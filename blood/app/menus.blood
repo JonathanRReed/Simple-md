@@ -11,6 +11,7 @@ pub const SETTINGS: i32 = 97
 pub const QUIT: i32 = 7
 pub const OPEN: i32 = 1
 pub const NEW_WINDOW: i32 = 2
+const CLOSE_PIN: i32 = 192
 const CLOSE_TAB: i32 = 101
 const NEXT_TAB: i32 = 102
 const PREV_TAB: i32 = 103
@@ -352,6 +353,7 @@ fn menu_book(editable: bool) -> MenuBook {
     book.menu_again("Window")
     book.item(0, "", "", 0)
     book.item(PIN, "Pin Tab", "", 0)
+    book.item(CLOSE_PIN, "Close Pinned Tab", "", 0)
     book.item(CLOSE_OTHERS, "Close Other Tabs", "", 0)
     book.item(CLOSE_RIGHT, "Close Tabs to the Right", "", 0)
     book.item(PREV_TAB, "Show Previous Tab", "{", CMD | SHIFT)
@@ -380,6 +382,7 @@ pub struct MenuState {
     changed: bool = false
     closed: bool = false
     pinned: bool = false
+    writable: bool = false
     saved: bool = false
     table: bool = false
     fence: bool = false
@@ -440,6 +443,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     for t in [NEXT_CHANGE,PREV_CHANGE] { Mac.state(t,if now.changed && now.reader { 1 } else { 0 },0) }
     Mac.state(MARK_SEEN, if now.changed { 1 } else { 0 }, 0)
     Mac.state(FOLLOW, if now.watch { 1 } else { 0 }, if now.following { 1 } else { 0 })
+    Mac.state(CLOSE_PIN,if now.pinned { 1 } else { 0 },0)
     Mac.state(PIN, if now.saved { 1 } else { 0 }, if now.pinned { 1 } else { 0 })
     Mac.state(TASKS,if now.reader || now.editing { 1 } else { 0 },0)
     for tag in [SECTION, PDF, HTML, PRINT] { Mac.state(tag, if now.reader { 1 } else { 0 }, 0) }

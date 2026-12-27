@@ -64,6 +64,7 @@ key 13 0
 open $tmp/note 10.md
 menu 39
 cmd w
+front-file chapter.md
 state
 open $tmp/note 10.md
 menu 39
@@ -79,5 +80,6 @@ perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps" >"$tmp/log" 2>&1 
 cat "$tmp/log"
 grep -Fq 'copied [# First' "$tmp/log"
 grep -Fq -- '- [ ] two] hover' "$tmp/log"
-test "$(grep -c 'windows 2 file note 10.md' "$tmp/log")" = 2
+grep -q 'windows 2 file chapter.md' "$tmp/log"
+grep -q 'windows 2 file note 10.md' "$tmp/log"
 grep -q 'windows 1 file chapter.md' "$tmp/log"

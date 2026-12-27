@@ -279,6 +279,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         if d.panes[k].keep_info { return }
     }
     if ev.kind>=3 && ev.kind<=8 {
+        if d.panes[k].split.id!=0 && d.panes[k].reader_divider(papers,ev,x,y) { return }
         let right = d.panes[k].right_event(ev,x,y)
         let edge = d.panes[k].column()
         let pointer = ev.kind>=3 && ev.kind<=5
@@ -468,7 +469,7 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
     p.hover = hover
 }
 
-priv fn Pane.can_edit_reading(p: Pane,o: Office) -> bool {
+fn Pane.can_edit_reading(p: Pane,o: Office) -> bool {
     if p.stdin_name!="" || !p.ready || p.part || p.locked || p.damaged || p.missing || p.checking || p.split.routing { return false }
     if !p.editor.commands.is_empty() || o.logs=="" || !p.editor.authorized { return false }
     if p.identity is .Some(id) { return id.writable!=0 && id.links==1 }
@@ -822,6 +823,10 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             return
         }
         if d.panes[k].note.number!=0 { d.panes[k].note=NotePopup {}; d.panes[k].dirty=true }
+        if tag==CLOSE_PIN {
+            if d.panes[k].pinned { d.panes[k].closing=true }
+            return
+        }
         if tag == CLOSE_OTHERS || tag == CLOSE_RIGHT {
             for i in 0..d.panes.len() {
                 if i == k || (tag == CLOSE_RIGHT && i < k) { continue }
@@ -850,6 +855,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         }
         if tag == SIBLINGS && d.panes[k].picker.kind == SIBLINGS { return d.panes[k].dismiss_picker() }
         d.panes[k].divider_focus=false
+        d.panes[k].split.adjust=false
         let mode = tag==SOURCE || tag==LIVE || tag==SIDE || tag==EDIT
         if mode && (d.panes[k].picker.docked || d.panes[k].outline.open) {
             d.panes[k].picker.focus = false

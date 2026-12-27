@@ -87,6 +87,8 @@ cmd 1
 front-file Brook.md
 cmd w
 tabs count 2
+front-file Dunes.md
+cmd 1
 invoke 39
 cmd w
 tabs count 1

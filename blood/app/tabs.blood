@@ -13,6 +13,9 @@ fn Pane.park(mut p: Pane) needs { Mac, ui.WindowHost } {
         ui.MacClient.put(box, move c)
     }
     p.tab_focus=0
+    p.divider_focus=false
+    p.split.adjust=false
+    p.split.dragging=false
     p.selected = false
     p.suspended = true
     p.drag = .Nothing
@@ -105,7 +108,10 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
 
 fn Desk.close_tab(mut d: Desk, k: u64) needs { Mac, ui.WindowHost, page.Shaper } {
     if d.panes[k].pinned {
-        d.select_tab(k)
+        if !d.panes[k].selected { return }
+        for j in d.tab_indices(d.panes[k].host) {
+            if j!=k && !d.panes[j].closing { return d.select_tab(j) }
+        }
         d.panes[k].tell("Unpin this tab to close it.")
     } else { d.panes[k].closing = true }
 }

@@ -191,7 +191,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         if p.left()>0.0 { p.stage.shift(p.left()) }
         p.stage.page(mut p.photos, p.scale, down)
         p.stage.quad(plain(box(0.0, 0.0, p.w, down), all, page.solid(p.theme.back, 255), 0, 0.0), true)
-        for r in p.split.right { p.stage.right_page(r,mut p.photos,p.scale,down,p.page.width,all,p.split.focused) }
+        for r in p.split.right { p.stage.right_page(r,mut p.photos,p.scale,down,p.page.width,all,p.split.focused || p.split.adjust) }
         if p.page.offset() > 8.0 { p.stage.quad(plain(box(0.0, down - 0.5, p.w, 0.5), all, page.solid(p.theme.rule, 255), 0, 0.0), true) }
     } else { p.draw_words(recent, all) }
     if p.top > 0.0 {

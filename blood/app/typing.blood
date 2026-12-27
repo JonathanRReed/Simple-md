@@ -12,6 +12,7 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
     p.editor.correction=.None
     p.editor.others.clear()
     p.editor.vim.changed(u.delta)
+    p.divider_focus=false
     p.editor.source.folds.clear()
     // Rebuild once typing pauses, never on the key-to-frame path.
     if p.outline.open { p.outline.reload_at = 1 }
