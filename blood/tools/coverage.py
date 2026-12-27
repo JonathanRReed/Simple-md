@@ -21,6 +21,7 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_frames.py','SRC-20 SRC-22 LIVE-09 LIVE-34 LIVE-35 LIVE-38')
 map_checks('works','app/proof/daily_search_limits.py','FIND-05',
            '`blood/app/search_tests.blood` checks the budget in UTF-16 units plus 16 per rendered block, text run and object.')
 partly('app/search_tests.blood','FIND-06','The 750 ms deadline spans slices and native matching. No timed fixture forces expiry while building highlights.')
@@ -173,8 +174,6 @@ works('app/proof/mdx','MDX-09 MDX-10 MDX-14')
 works('app/proof/mdx_output.py','MDX-02 MDX-03 MDX-04 MDX-05')
 partly('app/proof/mdx_output.py','MDX-51')
 works('app/proof/daily_commands.py','NAV-30 READ-89 MDX-08 MDX-21 SRC-23 FMT-51 FMT-60 FMT-61 VIM-05 VIM-16')
-partly('app/proof/daily_commands.py','SRC-20 LIVE-34',
-       'Clicking a JavaScript token in Live lands on its source byte. Scroll stability and container prefixes remain open.')
 partly('pkg/markdown/mdx_tests.blood','MDX-42')
 works('pkg/markdown/mdx_compare','MDX-11')
 works('pkg/page/change_tests.blood','WATCH-02')
