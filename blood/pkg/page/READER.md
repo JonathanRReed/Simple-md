@@ -6,7 +6,7 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 |---|---|---|
 | TAB-47 | partly | Window Cmd-O reached the panel handler with a supplied result. The actual panel needs a person. |
 | OPEN-72 | partly | The panel accepts several files in app.m. The delegate opened successive good and bad files in the window test. |
-| OPEN-64 | partly | drop checks a private pasteboard with an image, a directory named chapter.md, a zip file, text, an extensionless file and mkd. The directory and zip each produced a reason. A real multi-file drop over an editor remains untested. |
+| OPEN-64 | partly | drop checks a private pasteboard with an image, a directory named chapter.md, a zip file, text, an extensionless file and mkd. The directory opens a file list. The zip produces a reason. A real multi-file drop over an editor remains untested. |
 | APP-31 | works | The welcome page filters Markdown extensions, shows the parent name beside each file and stops after five. drop checks the five button paths against a mixed history. |
 | READ-01 | works | The window opened first.md in Read. |
 | READ-63 | partly | The page title test covers quoted, numeric and folded titles, H1 with inline formatting, a filename stem and Untitled. The metadata reader supports a subset of YAML and reads at most 64 KiB. |
@@ -23,14 +23,14 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | READ-06 | partly | Two diagram kinds and a fallback in charts.md. The package supports parts of seventeen families. See pkg/diagram/RESULT.md for activation, routing and multiplicity checks. |
 | READ-25 | partly | app/proof/viewer opens with Return in Read, cycles visible pictures and opens View Picture with Return in the Side by Side palette. It checks the original bytes. Split editing keeps plain Return for newlines. Individual pictures lack keyboard focus. See pictures/viewer. |
 | READ-11 | partly | Pane.wheel routes horizontal deltas to area_at and slide. No trackpad check. |
-| READ-13 | partly | long-table clicks a header and uses the keyboard picker on 150 rows. The 250-row page test checks both directions, source order, index restoration and unchanged bytes. Multi-block sorting is bounded. Unit conversion and locale sorting remain open. |
+| READ-13 | partly | long-table clicks a header and uses the keyboard picker on 150 rows. The 250-row page test checks both directions, source order, index restoration and unchanged bytes. Multi-block sorting is bounded. table_tests.blood compares durations, byte sizes and numbered labels. Locale sorting remains open. |
 | READ-22 | partly | tables and long-table compare the private clipboard after sorting. The page test checks 250 rows across slices. Raw HTML tables still lack this action. |
 | FIND-01 | works | The drive finds 59 matches for needle. |
 | FIND-02 | works | The case test in select_tests and the Exact button in Pane.pressed cover both modes. |
 | FIND-03 | works | patterns toggles regular expressions through the palette, tests a query after Unicode text and rejects an invalid pattern. The reader searches shown text one block at a time, skips empty matches and limits long searches. |
 | FIND-10 | works | patterns closes Find, sends Command+G and checks the next result, then repeats backward. |
 | NAV-01 | works | controls clicks the footer icon and verifies the outline row. The window proof covers the shortcut. |
-| NAV-06 | partly | The window test filters and clicks Section 42. Enter selects the first result. Space types in the filter. |
+| NAV-06 | partly | The window test filters and clicks Section 42. routes.py uses the arrow keys, Home, End and Enter to navigate results. Space types in the filter. |
 | NAV-19 | partly | The footer opens Tasks. The picker proof checks two task labels and selects the second by keyboard. The list follows source order, including footnotes. |
 | READ-41 | partly | The reader counts prose between frames. The page test covers links, Unicode, metadata, code and task markers. The prose tests also check HTML blocks, scripts and JSX children. Raw HTML over 512 KiB and incomplete JSX can differ. See pictures/reader/changes-light.png. |
 | NAV-09 | works | The drive opens second.md at its middle anchor. |
@@ -40,11 +40,11 @@ This covers the Reader list in FEATURES.md. Works means the listed action exists
 | TAB-48 | works | Window Cmd-T added a native tab. |
 | TAB-41 | works | zen sends Command+W through the Window menu. The active second tab closes and the first remains. The action calls performClose so pin and save checks still run. |
 | TAB-22 | works | The picker proof closes a saved file and reopens it in the session. Cmd-Shift-T uses up to 40 recent direct opens. A missing file shows the open error. |
-| TAB-46 | partly | Pin Tab protects a tab against ordinary close. Pinned tabs come first in Open Quickly. The picker proof unpins and closes. review restores the pin when the user reopens that path after restart. Pins do not open files on launch. Native tab order still differs. |
+| TAB-46 | partly | Pin Tab protects a tab against ordinary close. Pinned tabs come first in Open Quickly. The picker proof unpins and closes. review restores the pin when the user reopens that path after restart. routes.py invokes the native Pin Tab menu item and checks protection after restoring the tab list. Native tab order still differs. |
 | TAB-25 | partly | split checks scrolling, focus and resize. right checks selection, Copy, Find Next, an anchor, a recorded web link and a local link that opens read only in a separate tab. The right reader borrows the previous document. Editing or Outline ends the split. The by-hand session remains open. |
 | TAB-31 | partly | Cmd-Shift-P filters the menu list with shortcut hints. The picker proof runs Outline by typing otln. Native window commands and some editor availability rules remain open. |
 | OPEN-14 | works | picker checks immediate tab results and keyboard switching. nearby finds an unopened file below the current folder after typing. Git and machine scopes remain open. |
-| OPEN-01 | partly | Files in This Folder lists visible Markdown siblings on request. The picker proof checks Finder order, mixed extensions, a hidden file and a subfolder. Large folders show the first 300 or no rows beyond 20,000 entries. |
+| OPEN-01 | partly | Files in This Folder lists visible Markdown siblings on request. The picker proof checks Finder order, mixed extensions, a hidden file and a subfolder. folders.py checks the last file of 10,000. The list centers up to 300 names on the current file and clears above 20,000 entries. |
 | TAB-42 | works | zen sends Command+Shift+J, checks that the native title strip is hidden and the top inset is zero after resize, then restores both tabs. Escape also restores the strip. outline-zen moves to the top edge and away, then checks the title strip both times. |
 | CFG-122 | partly | The window followed both app appearance changes. settings.py checks separate palettes across two editors. System switching needs a person. |
 | CFG-118 | works | typography clicks the reader toolbar, exercises 10 and 40 px, switches to fixed 16 px, restores 21 px and checks restart. |
