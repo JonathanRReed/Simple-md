@@ -21,6 +21,8 @@ with tempfile.TemporaryDirectory() as tmp:
         actions += ["cmd z", "editor-value a word b"]
     actions += ["cmd-shift Z", "editor-value a x b", "cmd z", "cmd a", "cmd /",
                 "editor-value <!-- a word b -->", "cmd z", "editor-value a word b"]
+    actions += ["key 63235 0", "menu 71", "literal a", "matches 1 matches",
+                "replace-one some", "menu 79", "editor-value some word b", "cmd z", "editor-value a word b"]
     folded = root/"Sections.md"
     folded.write_text("---\ntitle: Ignore\n---\n\n# First\n\nFind this\n\n# Last\n\nEnd")
     actions += [f"open {folded}", "menu 51", "menu 190", "folded 3", "menu 14",
