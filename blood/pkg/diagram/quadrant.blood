@@ -23,6 +23,13 @@ fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
     }
     segment(mut d,350.0,70.0,350.0,430.0,st.line)
     segment(mut d,120.0,250.0,580.0,250.0,st.line)
+    let classes: Map<str,str> = Map.new()
+    for row in a.rows {
+        if row.text.starts_with("classDef ") {
+            let body = after(row.text," ")
+            classes.insert(part(body),before(after(body," "),";"))
+        }
+    }
     let points: u64 = 0
     let occupied: Vec<mermaid.Rect> = []
     let axes: Map<str,u64> = Map.new()
@@ -61,10 +68,29 @@ fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
             let x = project(xs,vs[0])
             let y = project(ys,vs[1])
             let name = unquote(before(t,":"))
-            let radius = std.num.clamp(number(part(after(t,"radius:"))) ?? 4.0,2.0,22.0).to_f32()
-            let code = before(after(t,"color:"),",")
-            let col = if color.parse_hex(code) is .Some(bits) { color.from_rgba_u32(bits) } else { series_color(0,luminance(st.surface)<0.3) }
+            let class_name = before(after(t,":::"),":")
+            let radius: f32 = 4.0
+            let col = series_color(0,luminance(st.surface)<0.3)
+            let stroke: Option<color.Rgba> = .None
+            let width: f32 = 1.0
+            for props in [classes.get(class_name) ?? "",after(t,"]")] {
+                for prop in declarations(props) {
+                    let value = before(after(prop,":"),"px")
+                    match before(prop,":") {
+                        "radius" => radius = std.num.clamp(number(value) ?? radius.to_f64(),2.0,32.0).to_f32()
+                        "color" => col = css_color(value) ?? col
+                        "stroke-color" => stroke = css_color(value)
+                        "stroke-width" => width = std.num.clamp(number(value) ?? 1.0,0.0,12.0).to_f32()
+                        _ => {}
+                    }
+                }
+            }
+            if stroke is .Some(border) {
+                let outer = radius+width
+                box(mut d,x-outer,y-outer,2.0*outer,2.0*outer,border,outer)
+            } else { width = 0.0 }
             box(mut d,x-radius,y-radius,2.0*radius,2.0*radius,col,radius)
+            radius+=width
             occupied.push(mermaid.Rect.new(x-radius,y-radius,2.0*radius,2.0*radius))
             let size = m.measure_line(name,mermaid.FontSpec { size_pt:st.font_pt })
             if points==0 {

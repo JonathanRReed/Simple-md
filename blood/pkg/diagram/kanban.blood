@@ -1,9 +1,8 @@
 namespace diagram
 
-// A board has two indentation levels. Reject decorations and nested cards
-// before drawing a column so no part of a task can disappear.
+// Keep card metadata on a second line. Ticket IDs are plain text.
 fn kanban<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
-    if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text!="kanban" || a.rows.len()<2 {
+    if a.rows[0].text!="kanban" || a.rows.len()<2 {
         problem(mut d,a.header,"expected a plain board and columns")
         return
     }
@@ -12,10 +11,11 @@ fn kanban<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
     let column: u64 = 0
     let widths: Vec<f32> = []
     let count: Vec<u64> = []
+    let extra: f32 = 0.0
     let size = st.font_pt
     for i in 1..a.rows.len() {
         let row = a.rows[i]
-        let t = row.text
+        let t = before(row.text,"@{")
         let header = row.indent==margin
         if row.indent<margin || (!header && depth!=0 && row.indent!=depth) || i>600 {
             problem(mut d,row.at.line,"expected columns and one level of cards")
@@ -29,6 +29,23 @@ fn kanban<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
            t.contains("\"") || t.contains("`") || t.contains("\\") || t.contains("%%") {
             problem(mut d,row.at.line,"expected a plain card or id[label]")
             return
+        }
+        if row.text.contains("@{") {
+            if header || !row.text.ends_with("}") { problem(mut d,row.at.line,"expected metadata after a card")
+                return }
+            let fields: Vec<str> = []
+            for pair in before(after(row.text,"@{"),"}").split(",") {
+                let key = before(pair,":")
+                let value = unquote(after(pair,":"))
+                if value.len()>=2 && value.starts_with("'") && value.ends_with("'") { value = value[1..value.len()-1].clone() }
+                if key=="assigned" { fields.push("@$value") }
+                else if key=="priority" || key=="ticket" { fields.push(move value) }
+                else { problem(mut d,row.at.line,"expected assigned, ticket or priority")
+                    return }
+            }
+            label.push("\n")
+            label.push(std.text.join(fields,"  ·  "))
+            extra = size*1.35
         }
         if header {
             column = widths.len()
@@ -47,10 +64,11 @@ fn kanban<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
             widths[k] = std.num.max(widths[k],seq_width("${item.text}  ${count[k]}",m,size)+40.0)
         }
     }
-    let step = size*2.1+12.0
+    let step = size*2.1+12.0+extra
     let x: f32 = 10.0
     let y: f32 = 0.0
     for item in d.items {
+        if item.role!="card" && item.role!="column" { continue }
         let k = item.group.to_u64()
         let w = widths[k]
         if item.role=="column" {
@@ -65,7 +83,7 @@ fn kanban<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
             box(mut d,x+8.0,y,w-16.0,step-8.0,st.surface,5.0)
         }
         let text = if item.role=="column" { "${item.text}  ${count[k]}" } else { item.text.clone() }
-        let _ = multiline(mut d,m,item.at,text,x+w/2.0,y+(step-size*1.35)/2.0-3.0,st.text,size,0)
+        let _ = multiline(mut d,m,item.at,text,x+w/2.0,y+(step-size*1.35*text.split("\n").len().to_f32())/2.0-3.0,st.text,size,0)
         y+=step
     }
 }

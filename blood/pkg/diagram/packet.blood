@@ -3,7 +3,7 @@ namespace diagram
 // Bit numbers are inclusive. A field crossing a word boundary repeats its
 // label on the next row, with that row's own first and last bit.
 fn packet<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
-    if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text!=d.kind {
+    if a.rows[0].text!=d.kind {
         problem(mut d,a.header,"expected a plain packet header")
         return
     }
@@ -54,7 +54,7 @@ fn packet<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
             next = last+1
         }
     }
-    if fields.is_empty() || unit>124.0 { problem(mut d,a.header,"expected fields that fit a packet row")
+    if fields.is_empty() || unit>30000.0 { problem(mut d,a.header,"expected fields that fit a packet row")
         return }
     let size = st.font_pt
     let width = unit*32.0

@@ -416,13 +416,13 @@ test "diagram.packet splits fields at bit 32 and declines gaps" {
     }
 }
 
-test "diagram.kanban keeps card order and refuses decorations" {
+test "diagram.kanban keeps card order and rejects malformed metadata" {
     let d = example("kanban\n  todo[To do]\n    a[Read]\n    Write\n  Done\n    Send")
     assert(d.error.is_empty() && d.items.len()==5 && d.scene.labels.len()==5)
     assert(d.scene.labels[0].text=="To do  2" && d.scene.labels[3].text=="Done  1")
     assert(d.items[1].id=="a" && d.items[1].text=="Read" && d.items[2].group==0)
     assert(d.items[4].group==1 && d.scene.labels[4].x>d.scene.labels[1].x)
-    for bad in ["A\n  B\n    C","A\n  B@{priority: High}","A[bad","A\n  :::color"] {
+    for bad in ["A\n  B\n    C","A\n  B@{priority: High","A[bad","A\n  :::color"] {
         assert(example("kanban\n$bad").line>0)
     }
 }

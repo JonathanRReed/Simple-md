@@ -31,3 +31,25 @@ test "diagram.compact Gantt shares rows only inside a section" {
     let f = example("gantt\nweekend friday\nexcludes weekends\nWork :2025-01-02, 1d")
     assert(f.items[0].values[1]==(date("2025-01-05") ?? 0.0))
 }
+
+test "diagram.timeline header card metadata and sequence link captions" {
+    let t = example("timeline TD\nFirst : Start\nLast : Finish")
+    assert(t.error=="" && t.scene.labels[2].y>t.scene.labels[0].y)
+    drawn_words("kanban\nTodo\n  task[Read]@{assigned:'Sam', ticket: TX-1, priority:'High'}","Read Sam TX-1 High")
+    drawn_words("sequenceDiagram\nparticipant A\nlink A: Docs @ https://example.org\nA->>B: hello","Docs hello")
+}
+
+test "diagram.treemap group totals and named XY series" {
+    let d = example("treemap\n\"A\"\n  \"B\"\n    \"C\": 4\n  \"D\": 3")
+    assert(d.error=="" && d.scene.labels[1].text=="7" && d.scene.labels[3].text=="4")
+    drawn_words("xychart\nbar North [3,4]\nbar South [4,6]\nline Target [4,5]","North South Target")
+}
+
+test "diagram.quadrant class and point override" {
+    let d = example("quadrantChart\nA:::hot: [0.3,0.6] radius: 9, stroke-width: 2px\nclassDef hot radius: 5, color: #00ff00, stroke-color: #ff0000")
+    let .Rect { w:outer,.. } = d.scene.fills[4] else { assert(false)
+        return }
+    let .Rect { w:inner,color:c,.. } = d.scene.fills[5] else { assert(false)
+        return }
+    assert(outer==22.0 && inner==18.0 && c.g==1.0)
+}

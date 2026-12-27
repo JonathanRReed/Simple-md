@@ -193,4 +193,15 @@ fn sequence<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
         }
     }
     sequence_layout(mut d,mut q,st,m)
+    // A caption below the final lifelines cannot activate or load a URL.
+    let refs = d.items.filter { item => item.role=="link" && item.text.starts_with("link") }
+    for item in refs {
+        let text = after(item.text," ")
+        let w = seq_width(text,m,st.font_pt)+20.0
+        let y = d.scene.height+4.0
+        box(mut d,8.0,y,w,st.font_pt*1.35+12.0,st.node_fill,3.0)
+        let _ = multiline(mut d,m,item.at,text,8.0+w/2.0,y+6.0,st.text,st.font_pt,2900)
+        d.scene.height = y+st.font_pt*1.35+22.0
+        d.scene.width = std.num.max(d.scene.width,w+16.0)
+    }
 }
