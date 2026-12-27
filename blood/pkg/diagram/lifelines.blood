@@ -358,7 +358,22 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
         if e.kind=="box" && e.src<e.dst && e.dst<=n {
             let left = xs[e.src]-widths[e.src]/2.0-10.0
             let right = xs[e.dst-1]+widths[e.dst-1]/2.0+10.0
-            outline(mut d,left,4.0,right-left,y+height+4.0,st.node_border)
+            let bottom = y+height+8.0
+            rule(mut d,left,4.0,right,4.0,st.node_border,false)
+            rule(mut d,left,bottom,right,bottom,st.node_border,false)
+            // A frame can straddle the participant box. Interrupt the
+            // vertical border wherever it would run through event text.
+            for x in [left,right] {
+                let cursor: f32 = 4.0
+                let spans: Vec<(f32,f32)> = []
+                for label in d.scene.labels {
+                    if x<label.x-4.0 || x>label.x+label.w+4.0 { continue }
+                    if label.y>cursor+4.0 { spans.push((cursor,label.y-4.0)) }
+                    cursor = std.num.max(cursor,label.y+label.h+4.0)
+                }
+                if cursor<bottom { spans.push((cursor,bottom)) }
+                for (start,stop) in spans { rule(mut d,x,start,x,stop,st.node_border,false) }
+            }
         }
     }
     for f in mut d.scene.fills {
