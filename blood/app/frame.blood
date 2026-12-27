@@ -35,7 +35,9 @@ fn Pane.draw_info(mut p: Pane) needs { page.Shaper } {
             label="$n ${if n==1 { "word" } else { "words" }} · $c ${if c==1 { "character" } else { "characters" }} selected / $label"
         }
     }
-    let tasks = if p.summary.tasks.is_empty() { "" } else { "${p.summary.checked}/${p.summary.tasks.len()} tasks" }
+    let n=p.summary.tasks.len()
+    let tasks = if n==0 || (p.editor.client!=0 && p.summary.limited) { "" }
+        else { "${p.summary.checked}/$n tasks · ${(p.summary.checked*100+n/2)/n}%" }
     if label=="" && tasks=="" { return }
     let ink = page.solid(p.theme.muted,p.info_opacity)
     let link = page.solid(p.theme.link,p.info_opacity)

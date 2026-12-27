@@ -1,0 +1,17 @@
+"""Check the displayed heading path, rail targets and task progress."""
+from drive_cases import prove, source
+
+gap = "Water.\n\n"*60
+note = "# North\n\n"+gap+"## East\n\n"+gap+"### South\n\n"+gap
+tasks = "- [x] A\n- [ ] B\n- [ ] C\n"
+prove([
+    ("rail", [note], ["size 900 640", "rail-at 1", "hover-is H2 · East", "to 200 200", "hover-is",
+                      "rail-at 1", "click", "at East", "scroll -120", "info-has North › East",
+                      "rail-at 2", "click", "scroll -120", "info-has East › South", "path-click", "outline-is 1"]),
+    ("scrub", [note], ["size 900 640", "rail-drag 20 70", "progress 63 78", "rail-drag 70 0",
+                       "progress 0 1", "to 10 300", "click", "progress 40 56", "scroll -400", "progress 47 65",
+                       "rail-drag 10 100", "progress 95 101", source(note)]),
+    ("long", ["# "+"😀"*91+"\n\n"+gap], ["rail-at 0", "hover-is H1 · "+"😀"*90+"…"]),
+    ("progress", [tasks], ["menu 186", "info-has 1/3 tasks · 33%", "to 740 584"]),
+    ("heading", [note], ["menu 34", "key 63275 0", "menu 183", "clipboard-is #south", source(note)]),
+])

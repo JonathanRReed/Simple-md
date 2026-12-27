@@ -158,6 +158,7 @@ pub const QUICK: i32 = 35
 pub const PALETTE: i32 = 36
 const CLOSE_OTHERS: i32 = 184
 const CLOSE_RIGHT: i32 = 185
+const PROJECT_HEADING: i32 = 197
 const HEADING_LINK: i32 = 183
 const NEXT_FILE: i32 = 181
 const PREV_FILE: i32 = 182
@@ -330,6 +331,7 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(FOCUS_OTHER, "Focus Other Pane", "\u{F703}", CMD | ALT)
     book.item(ZEN, "Zen Mode", "J", CMD | SHIFT)
     book.item(PICTURE, "View Picture", "", 0)
+    book.item(PROJECT_HEADING, "Copy Repository Heading Link", "", 0)
     book.item(HEADING_LINK, "Copy Heading Link", "C", CMD | SHIFT)
     book.item(OUTLINE, "Outline", "O", CMD | ALT | SHIFT)
     book.item(0, "", "", 0)

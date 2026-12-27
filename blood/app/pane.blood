@@ -126,7 +126,7 @@ pub struct Finder {
 pub struct Stop { authorized: bool, pub path: str, pub place: u64, pub down: f32 }
 
 @derive(Copy)
-pub enum Drag { Nothing, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
+pub enum Drag { Nothing, RailDrag { start: f32, moved: bool }, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
 
 pub enum Act { New, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern }
 
@@ -221,6 +221,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     }
     if p.ready && p.editor.client==0 {
         p.draw_rail(all)
+        p.draw_path(all)
         if reading_bar(p.page.offset(),p.page.most(),p.left(),down,p.page.width) is .Some(bar) {
             p.stage.quad(plain(bar,all,page.solid(p.theme.link,255),0,0.0),true)
         }

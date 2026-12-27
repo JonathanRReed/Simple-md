@@ -1,0 +1,105 @@
+namespace app
+
+// Read only a heading's inline tokens. Looking up a rail label must not
+// build the outline or copy the entire document on every pointer move.
+fn heading_label(paper: Paper,at: u64) -> str {
+    let c=paper.content()
+    let tree=paper.syntax()
+    let end=std.num.min(at+2048,c.len())
+    let label=""
+    let done=false
+    tree.tokens(at,end) { t =>
+        if done || t.from<at { return }
+        if t.kind==markdown.HEADING_END { done=true }
+        if t.kind==markdown.TEXT || t.kind==markdown.CODE_TEXT || t.kind==markdown.MATH_TEXT {
+            label.push(std.text.from_utf8_lossy(c.bytes(t.from,std.num.min(end,t.to))))
+        } else if t.kind==markdown.ENTITY || t.kind==markdown.ESCAPE {
+            label.push(markdown.decode(c.bytes(t.from,t.to),tree.options))
+        }
+    }
+    let short=""
+    let units=0u64
+    for ch in label.chars() {
+        units+=if ch.to_u64()>65535 { 2 } else { 1 }
+        if units>180 { short.push("…"); break }
+        short.push_char(ch)
+    }
+    short
+}
+
+fn Pane.heading_path(mut p: Pane,paper: Paper) {
+    if p.zen || p.split.id!=0 || !p.summary.done || p.page.offset()<=48.0 || p.summary.headings.is_empty() {
+        p.rail.path=""
+        p.rail.heading=std.u64.MAX
+        return
+    }
+    let headings=p.summary.headings.view_of()
+    let here=p.page.source_of(p.page.reading().0)
+    let lo=0u64
+    let hi=headings.len()
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if headings[mid].0<=here { lo=mid+1 } else { hi=mid }
+    }
+    if lo==0 { p.rail.path=""; p.rail.heading=std.u64.MAX; return }
+    let (at,level)=headings[lo-1]
+    if p.rail.heading==at && p.rail.version==p.revision { return }
+    p.rail.heading=at
+    p.rail.version=p.revision
+    let label=heading_label(paper,at)
+    while lo>1 && level>1 {
+        lo-=1
+        if headings[lo-1].1<level {
+            label="${heading_label(paper,headings[lo-1].0)} › $label"
+            break
+        }
+    }
+    p.rail.path=label
+}
+
+fn Pane.draw_path(mut p: Pane,all: page.Rect) needs { page.Shaper } {
+    if p.rail.path=="" || p.find.open || p.outline.open { return }
+    let x=p.left()+p.page.left
+    let max_width=std.num.max(1.0,p.column()-2.0*p.page.left)
+    let ink=page.solid(p.theme.muted,255)
+    let label=p.stage.fitted(p.rail.path,max_width,CAPTION,400,ink)
+    let r=box(x-4.0,p.down()+2.0,p.stage.measure_hint(label,ink)+8.0,22.0)
+    p.rail.button=r
+    p.stage.quad(plain(r,all,page.solid(p.theme.back,245),0,4.0),true)
+    let _=p.stage.say(label,x,r.y+15.0,CAPTION,400,ink,r,true)
+}
+
+fn Pane.rail_hover(mut p: Pane,papers: Vec<Paper>,x: f32,y: f32) {
+    if x<0.0 || x>=22.0 || p.split.routing || !p.has_rail() { return }
+    let target=p.rail_hit(y-p.down()) ?? { return }
+    let i=paper_of(papers,p.id) ?? { return }
+    for (at,level) in p.rail.marks {
+        if at==target && level>0 {
+            p.hover="H$level · ${heading_label(papers[i],at)}"
+            p.dirty=true
+            return
+        }
+    }
+}
+
+fn Pane.scrub(mut p: Pane,y: f32) {
+    let part=std.num.clamp((y-12.0)/std.num.max(1.0,p.room()-24.0),0.0,1.0)
+    p.pause_tail()
+    p.page.scroll_to(part.to_f64()*p.page.most())
+    p.dirty=true
+}
+
+fn heading_fragment(anchor: str) -> str {
+    let link="#${anchor.replace("%","%25").replace("#","%23").replace(" ","%20")}"
+    if anchor=="" || ui.edit_utf16(link,0,link.len(),link.len())>8192 { "" } else { link }
+}
+
+fn project_heading(path: str,fragment: str) -> str needs { Mac } {
+    if path=="" || fragment=="" { return "" }
+    let buf=Vec.filled<u8>(8192,0)
+    let size=Mac.relative(path,mut buf)
+    if size==0 || size>buf.len() { return "" }
+    let name=std.text.from_utf8_lossy(buf.view_of()[0..size])
+    let escaped=name.replace("%","%25").replace("#","%23").replace("?","%3F").replace(" ","%20").replace("\t","%09").replace("\n","%0A").replace("\r","%0D")
+    "$escaped$fragment"
+}
