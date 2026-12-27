@@ -27,7 +27,7 @@ wrapped 1
 tree
 control Copy Code
 click
-table-board let name = "kite";
+table-board let name = "kite"
 state
 cmd P
 type Wrap Code
