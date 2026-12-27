@@ -918,6 +918,33 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return rows==rest
         }
+        "link-worker" => {
+            // Hold one actual submission until the selected tab or text changes.
+            if !d.office.headless || d.office.guard=="" { return false }
+            let held:std.sync.Channel<Job>=std.sync.Channel.new(1)
+            if rest=="closed" { std.sync.Channel.close(held) }
+            d.panes[k].start_links(papers,held)
+            if rest=="closed" {
+                std.sync.Channel.release(move held)
+                return d.panes[k].picker.kind==0
+            }
+            let work=held.try_recv()
+            std.sync.Channel.close(held)
+            std.sync.Channel.release(move held)
+            let .Ok(.Links { pane,turn,.. })=work else { return false }
+            if rest=="switch" {
+                if d.panes.len()<2 || k==0 { return false }
+                d.select_tab(0)
+            } else if rest=="edit" {
+                let i=paper_of(papers,pane) ?? { return false }
+                if d.panes[k].editor.client==0 || papers[i].writing.is_empty() { return false }
+                let _=d.panes[k].planned(mut papers[i].writing[0],.Bold,ui.WindowHost.now_ns()/1_000_000)
+            }
+            let reply=news(pane,turn,"")
+            reply.report=.Some(Report { items:[Choice { title:"old.md",hint:"File" }] })
+            let _=d.panes[k].take(mut d.office,mut papers,move reply)
+            return d.panes[k].picker.kind==0 && d.panes[0].picker.kind==0
+        }
         "link-state" => {
             let p: view Picker = d.panes[k].picker
             if rest == "disabled" { return !d.menu_for(k).links }
