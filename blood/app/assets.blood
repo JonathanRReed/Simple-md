@@ -61,7 +61,8 @@ fn Pane.import_asset(mut p: Pane, mut s: session.Session, o: Office, path: str, 
     if s.tracked() is .Some(id) && (id.writable==0 || id.links!=1) { return p.tell("This file is read only.") }
     let dir=page.Shaper.real_folder(folder_of(s.path))
     if dir=="" || dir=="/" || !allowed(o,"$dir/image") { return p.tell("Could not open the image folder.") }
-    let site=page.Shaper.astro_root(dir)
+    let (project,astro)=page.Shaper.picture_root(dir)
+    let site=if astro { project.clone() } else { "" }
     let folder=o.settings.prefs.assets.path()
     let use_public=site!="" && (folder=="public" || folder.starts_with("public/"))
     let bytes: Vec<u8>=[]
@@ -91,6 +92,13 @@ fn Pane.import_asset(mut p: Pane, mut s: session.Session, o: Office, path: str, 
             let url=asset_url(file.resolved[dir.len()+1..file.resolved.len()].clone())
             let _=p.planned(mut s,.Image(url),now)
             return
+        }
+        if project!="" && file.resolved.starts_with("$project/") {
+            let relative=destination(dir,asset_url(file.resolved))
+            if relative!="" {
+                let _=p.planned(mut s,.Image(asset_url(relative)),now)
+                return
+            }
         }
         bytes=file.bytes.clone()
     }

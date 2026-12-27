@@ -38,6 +38,18 @@ with tempfile.TemporaryDirectory() as tmp:
         file=public/unquote(url[1:])
         assert file.read_bytes()==png and not (notes/"public").exists()
         run(["menu 51",f"image-panel {file}","menu 73",f"source-bytes ![]({url})Keep","menu 54","source-bytes Keep"])
+    other=site/"art"/"Sea (1).png"
+    other.parent.mkdir()
+    other.write_bytes(png)
+    run(["menu 51",f"image-panel {other}","menu 73","source-bytes ![](../../../art/Sea%20%281%29.png)Keep","menu 54"])
+    external=root/"external"
+    external.mkdir()
+    (external/"cloud.png").write_bytes(png)
+    (public/"alias").symlink_to(external)
+    copies=set((public/"photos").iterdir())
+    run(["menu 51",f"image-panel {public}/alias/cloud.png","menu 73","image-link /photos/Sea-","menu 54"])
+    assert len(set((public/"photos").iterdir())-copies)==1
+    assert (external/"cloud.png").read_bytes()==png
     (public/"moon.png").write_bytes(png)
     note=notes/"Display.md"
     note.write_text("![Moon](/moon.png)")
@@ -51,6 +63,15 @@ with tempfile.TemporaryDirectory() as tmp:
     public.symlink_to(root/"elsewhere")
     run(["web-output missing"])
     note.write_text("Keep")
+    note=notes/"Project.md"
+    marker.unlink()
+    note.write_text("![Moon](../../../art/Sea%20%281%29.png)")
+    run(["web-output missing"])
+    (site/".git").mkdir()
+    run(["web-output loaded"])
+    note.write_text("![Moon](../../../../outside.png)")
+    run(["web-output missing"])
+    marker.touch()
     note=notes/"Blocked.md"
     note.write_text("Keep")
     before=set((root/"elsewhere").rglob("*"))

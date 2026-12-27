@@ -46,7 +46,15 @@ Command+Shift+P opens the command palette. Start typing to search commands, file
 
 Ordinary opens use tabs by default. Command+Shift+B toggles Files in This Folder. In Read, drag the left edge of the sidebar to resize it. Select Outline to browse headings. Files shows up to 300 Markdown files around the current file and refreshes when the folder changes. Command+Option+[ and Command+Option+] step through the folder. An editor or pinned tab stays open. Drop a folder to choose a file in it.
 
-Command+Shift+O opens Open Quickly. Return opens a tab or focuses an existing one. In Read, Command+Return puts the result beside the current file. Open Quickly builds an in-memory list on the first query. The repo setting searches the nearest marked project or the document folder. Everywhere adds other open documents' projects, up to 32 roots. The walk shares a budget of 20,000 directory entries, goes six levels deep and skips hidden entries, symlinks, app bundles and node_modules. It does not query Spotlight or honor Git ignore files.
+Command+Shift+O opens Open Quickly. Return opens a tab or focuses an existing one. In Read, Command+Return puts the result beside the current file. Tab moves focus to the scope button. Return switches between Project and Everywhere for this window.
+
+Project searches the nearest marked project or document folder. When Git and a local index are available, the results include tracked files and untracked files outside the ignore rules. The fallback visits up to 20,000 entries, goes six levels deep and skips hidden entries, links, app bundles and node_modules. Everywhere also checks projects in other tabs and asks Spotlight for Markdown files under your home folder.
+
+## Pictures
+
+Load pictures allows HTTPS requests for the current note until its tab closes. The setting enables them for all notes. Print and export can use pictures already loaded in the tab. Closing the tab or turning off the setting clears the downloaded data.
+
+Pasting a PNG or inserting an outside picture creates a file in the image folder beside the note. A picture already in the note folder or its Git or Astro project keeps its place. For Astro, set the folder to `public` or a folder beneath it for root-relative links.
 
 ## Editing config
 

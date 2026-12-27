@@ -110,10 +110,12 @@ priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, 
     let blocked = (is_far(address) && state!=1) || !address_limit(address)
     if !blocked && address.len() > 0 {
         let relative = if address.starts_with("/") { address[1..address.len()].clone() } else { address.clone() }
-        let project = if address.starts_with("/") { Shaper.astro_root(room.folder) } else { "" }
-        let root = if project=="" { room.folder.clone() } else { "$project/public" }
-        let path = path_of(root, relative)
-        let inside = root.starts_with("/") && root != "/" && path.starts_with("$root/")
+        let rooted=address.starts_with("/")
+        let (project,astro)=if rooted || relative.starts_with("../") { Shaper.picture_root(room.folder) } else { ("",false) }
+        let root=if rooted && astro { "$project/public" } else { room.folder.clone() }
+        let path=path_of(root,relative)
+        let grant=if !rooted && project!="" { project.clone() } else { root.clone() }
+        let inside=grant.starts_with("/") && grant!="/" && path.starts_with("$grant/")
         blocked = !inside || path.contains("\u{0}") || is_far(relative)
         // Never canonicalize the document-controlled public directory through a link.
         if !blocked && project=="" {

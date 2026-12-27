@@ -19,7 +19,7 @@ void smt_image_sources(NSData *(*read)(NSString *,BOOL *),
 #define MOST_PIXELS 150e6
 #define MOST_SVG_BYTES (8u << 20)
 
-uint64_t smt_astro_root(const uint8_t *folder,uint64_t n,uint8_t *out,uint64_t cap) {
+uint64_t smt_picture_root(const uint8_t *folder,uint64_t n,uint8_t *out,uint64_t cap) {
     return projectRoot ? projectRoot(folder,n,out,cap) : 0;
 }
 

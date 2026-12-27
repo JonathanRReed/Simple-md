@@ -1049,8 +1049,20 @@ uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap
 // Install the app's read-only providers before CLI, headless and window startup.
 extern void smt_image_sources(NSData *(*)(NSString *,BOOL *),
                               uint64_t (*)(const uint8_t *,size_t,uint8_t *,size_t));
+static uint64_t pictureRoot(const uint8_t *folder,size_t len,uint8_t *out,size_t cap) {
+    uint64_t n=sm_project(folder,len,out,cap);
+    if (n>1 && !out[0]) {
+        // A package manifest alone is not a grant to embed sibling files.
+        @autoreleasepool {
+            NSString *git=[text_of(out+1,n-1) stringByAppendingPathComponent:@".git"];
+            struct stat info;
+            if (lstat(git.fileSystemRepresentation,&info) || !(S_ISDIR(info.st_mode) || S_ISREG(info.st_mode))) return 0;
+        }
+    }
+    return n;
+}
 __attribute__((constructor)) static void installImageSources(void) {
-    smt_image_sources(sm_picture_data,sm_project);
+    smt_image_sources(sm_picture_data,pictureRoot);
 }
 #include "paper.inc"
 #include "links.inc"
