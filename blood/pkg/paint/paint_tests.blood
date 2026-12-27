@@ -41,3 +41,16 @@ test "paint interpolates straight color in linear light and scales symbol covera
     assert pixels[0]==188 && pixels[3]==255
     assert pixels[6]==188 && pixels[7]==128
 }
+
+test "an aligned picture and symbol use just the matching pixel" {
+    let items = [
+        Item { kind: PICTURE, x: 0.0, y: 0.0, w: 2.0, h: 1.0, r: 1.0, g: 1.0, b: 1.0, pitch: 8, cx: 2.0, cy: 1.0 }
+        Item { kind: MASK, x: 2.0, y: 0.0, w: 2.0, h: 1.0, r: 1.0, pitch: 2, cx: 2.0, cy: 1.0, offset: 8 }
+    ]
+    let pixels = [0u8; 16]
+    provide { std.tasks.PoolTasks } {
+        draw(mut pixels,16,4,0,items,[0u8,0,255,255,255,0,0,255,0,255])
+    }
+    assert pixels[0]==0 && pixels[2]==255 && pixels[4]==255 && pixels[6]==0
+    assert pixels[11]==0 && pixels[14]==255 && pixels[15]==255
+}

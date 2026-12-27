@@ -110,6 +110,17 @@ priv fn sample(q: Item, px: f32, py: f32, bank: [u8], linear: [f32]) -> [f32; 4]
     let dx = x-ix.to_f32()
     let dy = y-iy.to_f32()
     let bytes = if q.kind==MASK { 1u64 } else { 4u64 }
+    // A pixel aligned with a texel has only one nonzero weight.
+    if dx==0.0 && dy==0.0 {
+        let at = q.offset.to_u64()+iy*q.pitch.to_u64()+ix*bytes
+        if at+bytes<=bank.len() {
+            color[3] = bank[at+bytes-1].to_f32()/255.0
+            if bytes==4 {
+                for k in 0u64..3 { color[k] = linear[bank[at+k].to_u64()] }
+            }
+        }
+        return color
+    }
     for j in 0u64..2 {
         let row = std.num.min(iy+j,q.cy.to_u64()-1)
         for i in 0u64..2 {
