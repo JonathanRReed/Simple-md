@@ -605,7 +605,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         p.suspended = !visible
         if visible && (returning || p.dirty) {
             let _ = p.frame(papers, at)
-            if p.ready {
+            if p.ready && (p.editor.client==0 || p.editor.live || p.editor.split) {
                 let offset = p.page.offset()
                 if offset!=p.scroll_at {
                     p.scroll_until = now+650_000_000

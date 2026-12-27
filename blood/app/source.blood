@@ -74,9 +74,10 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
     let old = std.mem.take(mut c.rows)
     let keys = std.mem.take(mut p.editor.geometry)
     let ascii = now.sum().utf16()==now.len()
+    let inset = p.left()
     for r in p.editor.source.rows {
         if r.y + p.editor.source.pitch < 0.0 || r.y >= height { continue }
-        let key = (r.generation, r.line, r.x+p.left())
+        let key = (r.generation, r.line, r.x+inset)
         p.editor.geometry.push(key)
         let pos = if ascii { r.from } else { now.utf16_at(r.from) }
         let reused = for i in 0..keys.len() {
@@ -91,12 +92,12 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
         let size = r.to-r.from
         // Only printable ASCII in the fixed-width source font uses arithmetic stops.
         if r.advance>0.0 && size>2 {
-            let last = p.left()+r.x+r.advance*size.to_f32()
+            let last = inset+r.x+r.advance*size.to_f32()
             let stops = Vec.filled(size+1,pos+size)
             let xs = Vec.filled(size+1,last)
             let offsets = stops.items.slice_mut(0,size)
             let positions = xs.items.slice_mut(0,size)
-            for i in 0..size { offsets[i]=pos+i; positions[i]=p.left()+r.x+r.advance*i.to_f32() }
+            for i in 0..size { offsets[i]=pos+i; positions[i]=inset+r.x+r.advance*i.to_f32() }
             c.rows.push(ui.MacRow { stops:move stops, xs:move xs, y:down+r.y, h:p.editor.source.pitch })
             continue
         }
@@ -106,7 +107,7 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
         let at = 0u64
         loop {
             stops.push(pos)
-            xs.push(p.left()+r.caret(r.from + at))
+            xs.push(inset+r.caret(r.from + at))
             if at == raw.len() { break }
             let (cp, size) = ui.utf8_scalar(raw, at, raw.len())
             pos += if cp > 65535 { 2 } else { 1 }
