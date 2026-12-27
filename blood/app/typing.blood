@@ -119,6 +119,12 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         return
     }
     if p.editor.toggle==tag && tag!=0 && p.editor.styled==sel {
+        if (tag==BOLD || tag==ITALIC || tag==STRIKE) && s.text().point_at(a).line!=s.text().point_at(b).line {
+            if unwrap_paragraphs(s.tree(),s.text(),a,b,tag) is .Some(plan) {
+                let _ = p.execute_plan(mut s,move plan,now)
+                return
+            }
+        }
         let reverse=std.mem.replace(mut p.editor.reverse,session.Plan {})
         let _ = p.execute_plan(mut s,move reverse,now)
         return
@@ -925,6 +931,11 @@ priv fn format_selection(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: 
     for i in first..=last {
         let span = c.line_span(i)
         if underline(tree,span) { continue }
+        if tag==BOLD || tag==ITALIC || tag==STRIKE || tag==INLINE_CODE {
+            let rule=false
+            tree.tokens(span.from,span.to) { t => if t.kind==markdown.RULE && t.from<span.to { rule=true } }
+            if rule { continue }
+        }
         if protected_line(tree,span) && !(first==last && (tag==STRIKE || tag==INLINE_CODE) && mdx_prose(tree,span,a,b)) {
             if tree.options.mdx && (tag==BOLD || tag==ITALIC || tag==STRIKE) {
                 let mixed=false
@@ -1268,6 +1279,35 @@ priv fn Pane.apply_style(mut p: Pane,mut s: session.Session,tag: i32,move plan: 
         p.editor.styled=s.place.selection
         p.editor.reverse=move reverse
     }
+}
+
+// A second toggle across fully styled paragraphs removes their outer marks,
+// even when a whole paragraph already had that style before the first toggle.
+priv fn unwrap_paragraphs(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: i32) -> Option<session.Plan> {
+    let opener=if tag==BOLD { markdown.STRONG_OPEN } else if tag==ITALIC { markdown.EM_OPEN } else { markdown.STRIKE_OPEN }
+    let plan=session.Plan {}
+    let depth=0u64
+    let end=a
+    let valid=true
+    tree.tokens(a,b) { t =>
+        if !valid || t.from<a || t.to>b { return }
+        if t.kind==opener {
+            if depth==0 {
+                if t.from!=c.line_start(c.point_at(t.from).line) || source_string(c,end,t.from).trim()!="" { valid=false; return }
+                plan.changes.push(text.Change { from:t.from,to:t.to,text:"" })
+            }
+            depth+=1
+        } else if t.kind==opener+1 && depth>0 {
+            depth-=1
+            if depth==0 {
+                end=t.to
+                if end!=c.line_span(c.point_at(end).line).to { valid=false; return }
+                plan.changes.push(text.Change { from:t.from,to:end,text:"" })
+            }
+        }
+    }
+    if !valid || depth!=0 || plan.changes.len()<4 || source_string(c,end,b).trim()!="" { return .None }
+    .Some(move plan)
 }
 
 // Apply a missing style to prose while leaving existing nested spans alone.

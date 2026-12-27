@@ -21,6 +21,7 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_tasks.py','FMT-82 FMT-84 FMT-85 FMT-88 FMT-89')
 map_checks('partly','pkg/page/READER.md','READ-06',', `blood/pkg/diagram/families_tests.blood`, `blood/pkg/diagram/solver_tests.blood`')
 map_checks('works','pkg/page/summary_tests.blood','READ-45','checks "reader statistics count visible characters" and "prose counts static HTML and MDX children"')
 works('app/proof/github.py','GH-05 GH-06 GH-07 GH-26 GH-32')
@@ -68,7 +69,7 @@ map_checks('works','app/proof/vim.py','VIM-02','and `blood/app/proof/vim.tsv`')
 partly('app/proof/vim-window','VIM-08 VIM-09')
 map_checks('partly','app/proof/vim.py','VIM-10 VIM-11 VIM-12 VIM-13 VIM-14 VIM-17 VIM-18 VIM-20 VIM-21 VIM-22 VIM-23','and `blood/app/proof/vim.tsv`')
 
-map_checks('missing','app/proof/side_keys.py','SIDE-10','checks deep scrolling. Geometry reads remain uncounted.')
+map_checks('partly','app/proof/side_keys.py','SIDE-10','checks deep scrolling. Geometry reads remain uncounted.')
 map_checks('missing','app/proof/mode_place.py','SIDE-12','checks mode changes. Back after late layout remains open.')
 works('app/proof/tab_panes.py','TAB-26')
 works('app/proof/tab_layout.py','TAB-10 TAB-117')
@@ -128,7 +129,9 @@ partly('app/proof/links','LINK-14 LINK-15 LINK-19')
 works('app/proof/mdx','MDX-09 MDX-10 MDX-14')
 works('app/proof/mdx_output.py','MDX-02 MDX-03 MDX-04 MDX-05')
 partly('app/proof/mdx_output.py','MDX-51')
-partly('app/proof/mdx','MDX-08')
+works('app/proof/daily_commands.py','NAV-30 READ-89 MDX-08 MDX-21 SRC-23 FMT-51 FMT-60 FMT-61 VIM-05 VIM-16')
+partly('app/proof/daily_commands.py','SRC-20 LIVE-34',
+       'Clicking a JavaScript token in Live lands on its source byte. Scroll stability and container prefixes remain open.')
 partly('pkg/markdown/mdx_tests.blood','MDX-23 MDX-26 MDX-42')
 works('pkg/markdown/mdx_compare','MDX-11')
 partly('pkg/markdown/mdx_compare','MDX-34 MDX-40')
@@ -159,7 +162,7 @@ works('pkg/page/NUMBERS.md','PERF-04 PERF-07')
 partly('pkg/page/NUMBERS.md','PERF-01 PERF-02 PERF-03 PERF-08')
 
 works('app/proof/writing_parity.py','FMT-02 FMT-03 FMT-04 FMT-05 FMT-06 FMT-08 FMT-09 FMT-11 FMT-12 FMT-13 FMT-16 FMT-17 FMT-20 FMT-21 FMT-22 FMT-23 FMT-24 FMT-25 FMT-26 FMT-27 FMT-28 FMT-29 FMT-31 FMT-32 FMT-34 FMT-35 FMT-36 FMT-37 FMT-38 FMT-39 FMT-40 FMT-41 FMT-42 FMT-43 FMT-44 FMT-45 FMT-48 FMT-49 FMT-50 FMT-52 FMT-53 FMT-54 FMT-56 FMT-59 FMT-62 FMT-63 FMT-64 FMT-65 FMT-66 FMT-67 FMT-68 FMT-69 FMT-70 FMT-71 FMT-72 FMT-73 FMT-74 FMT-75 FMT-76 FMT-78 FMT-86 FMT-90 FMT-91 FMT-92 FMT-93 FMT-94 FMT-95 FMT-96 FMT-97 FMT-100 FMT-101 FMT-102 FMT-104 FMT-105 FMT-106 FMT-114 FMT-115 FMT-117 FMT-119 FMT-120')
-partly('app/proof/writing_parity.py','FMT-55 FMT-58 FMT-77 FMT-82 FMT-84 FMT-85 FMT-88 FMT-89 FMT-113 FMT-116')
+partly('app/proof/writing_parity.py','FMT-55 FMT-58 FMT-77 FMT-113 FMT-116')
 
 works('app/proof/clipboard_parity.py','CLIP-02 CLIP-06 CLIP-07 CLIP-08 CLIP-11 CLIP-21 CLIP-24 CLIP-42 CLIP-46')
 works('app/copying_tests.blood','CLIP-04 CLIP-05 CLIP-26 CLIP-28 CLIP-31 CLIP-32 CLIP-33 CLIP-34 CLIP-35 CLIP-36')

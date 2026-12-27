@@ -256,10 +256,10 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
         let i = paper_of(papers,p.id) ?? { return }
         let now = papers[i].content()
         picker.revision=p.revision
-        // The idle summary can lag behind typing. Use the current syntax tree.
-        papers[i].syntax().tokens(0,now.len()) { t =>
-            if t.kind!=markdown.TASK_BOX { return }
-            let at=t.from
+        // Use the same markers as Toggle Task, including math and MDX exclusions.
+        let tasks=task_changes(papers[i].syntax(),now,0,now.line_count()-1)
+        for change in tasks.changes {
+            let at=change.from-1
             let line = now.point_at(at).line
             let to = std.num.min(now.line_span(line).to,at+512)
             let label = std.text.from_utf8_lossy(now.bytes(at+3,to)).trim().clone()
