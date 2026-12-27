@@ -3,7 +3,7 @@
 namespace app
 
 fn gallery(shots: [page.Shot], photos: Photos, x: f32, y: f32) -> Picker {
-    let g = Picker { kind: PICTURE }
+    let g = Picker { kind: PICTURE, zoom: 0.0 }
     for shot in shots {
         if page.is_chart(shot.path) || !photos.loaded(shot.path) { continue }
         if shot.at.holds(x,y) && shot.clip.holds(x,y) { g.selected = g.items.len() }
@@ -27,7 +27,8 @@ fn Pane.picture_event(mut p: Pane, ev: ui.engine.HostEvent) needs { Mac } {
     if ev.kind == 7 {
         if ev.a == 27 || ev.a == 13 { return p.dismiss_picker() }
         if ev.a == 43 || ev.a == 61 { p.picker.magnify(LARGER) }
-        if ev.a == 45 { p.picker.magnify(SMALLER) }
+        if ev.a == 49 { p.picker.zoom = 1.0 }
+        if ev.a == 45 || ev.a == 95 { p.picker.magnify(SMALLER) }
         if ev.a == 48 { p.picker.magnify(ACTUAL) }
         if ev.a == 63234 { p.picker.selected = (p.picker.selected+n-1)%n }
         if ev.a == 63235 { p.picker.selected = (p.picker.selected+1)%n }
@@ -36,12 +37,14 @@ fn Pane.picture_event(mut p: Pane, ev: ui.engine.HostEvent) needs { Mac } {
         let y = ev.b.to_f32()/16.0
         if n > 1 && x < 48.0 { p.picker.selected = (p.picker.selected+n-1)%n }
         else if n > 1 && x >= p.w-48.0 && y > p.top+42.0 { p.picker.selected = (p.picker.selected+1)%n }
-        else { return p.dismiss_picker() }
+        else if !p.stage.seen.shots.is_empty() && p.stage.seen.shots[0].at.holds(x,y) && y > p.top+42.0 {
+            p.picker.zoom = if p.picker.zoom == 0.0 { 1.0 } else { 0.0 }
+        } else { return p.dismiss_picker() }
     } else { return }
     p.dirty = true
 }
 
-fn Picker.picture(g: Picker, mut s: Stage, mut photos: Photos, t: page.Theme, all: page.Rect, top: f32, scale: f32) needs { page.Shaper } {
+fn Picker.picture(mut g: Picker, mut s: Stage, mut photos: Photos, t: page.Theme, all: page.Rect, top: f32, scale: f32) needs { page.Shaper } {
     let item: view Choice = g.items[g.selected]
     let ink = page.solid(t.ink,255)
     let n = g.items.len()
@@ -57,13 +60,20 @@ fn Picker.picture(g: Picker, mut s: Stage, mut photos: Photos, t: page.Theme, al
     let w = std.num.max(all.w - if n > 1 { 96.0 } else { 40.0 },1.0)
     let h = std.num.max(all.h-top-62.0,1.0)
     let fit = std.num.min(w/size.w,h/size.h)
-    let by = std.num.min(fit,std.num.min(2.0,fit)*g.zoom)
+    g.fit_zoom = fit*scale
+    let by = if g.zoom == 0.0 { fit } else { g.zoom/scale }
     let at = box((all.w-size.w*by)/2.0,top+42.0+(h-size.h*by)/2.0,size.w*by,size.h*by)
     s.seen.clear()
-    s.seen.shots.push(page.Shot { path: item.path.clone(), at, clip: all })
+    s.seen.shots.push(page.Shot { path: item.path.clone(), at, clip: box(0.0,top+42.0,all.w,h) })
     s.page(mut photos,scale,0.0)
 }
 
 fn Picker.magnify(mut g: Picker, tag: i32) {
-    g.zoom = if tag == ACTUAL { 1.0 } else { page.zoom_step(g.zoom,tag == LARGER) }
+    if tag == ACTUAL { g.zoom = 0.0; return }
+    let steps: [f32;9] = [0.25,0.5,0.75,1.0,1.25,1.5,2.0,3.0,4.0]
+    let current = if g.zoom == 0.0 { g.fit_zoom } else { g.zoom }
+    for i in 0..steps.len() {
+        if tag == LARGER && steps[i] > current { g.zoom = steps[i]; return }
+        if tag == SMALLER && steps[8-i] < current { g.zoom = steps[8-i]; return }
+    }
 }

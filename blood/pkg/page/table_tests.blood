@@ -83,3 +83,26 @@ test "sort the complete table across slices and restore its index" {
         assert doc.text().bytes(0,doc.text().len())==std.bytes.of_str(raw)
     }
 }
+
+test "table sorts text, percentages, durations and byte sizes with blanks last" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for (a,b) in [("File 2","file 10"),("999","1,001"),("7%","11%"),("950 ns","1 µs"),("900 us","1 ms"),("999 ms","1 s"),("59 s","1 min"),("58 min","1 h"),("23 h","1 d"),("1 MB","980 KiB"),("1 GB","999 MiB")] {
+            let raw = "| Key |\n| --- |\n| $b |\n| |\n| $a |\n"
+            let doc = text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree = markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p = new_page(tree,doc.text())
+            defer p.forget_all()
+            assert p.settle(tree,doc.text())
+            let choice = p.table_choice() ?? { assert false; return }
+            for want in ["Key\n$a\n$b\n","Key\n$b\n$a\n","Key\n$b\n\n$a"] {
+                p.cycle(Column { at: choice.at,index: 0 })
+                assert p.settle(tree,doc.text())
+                assert p.table_tsv(tree,doc.text()) == want
+            }
+        }
+    }
+}

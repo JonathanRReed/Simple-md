@@ -1,0 +1,53 @@
+namespace app
+
+test "picker ranks all filenames before paths and keeps the best two hundred" {
+    let p = Picker { kind: QUICK, query: "ridge" }
+    p.file("/ridge/other.md",0)
+    p.file("/notes/River Gorge East.md",0)
+    for i in 0..100000u64 { p.file("/notes/Stone ridge $i.md",0) }
+    p.file("/notes/Ridge.md",0)
+    p.filter()
+    assert p.rows.len() == 200
+    assert p.items[p.rows[0]].title == "Ridge.md"
+    assert p.items[p.rows[199]].title == "Stone ridge 198.md"
+    p.query = "rdgmd"
+    p.filter()
+    assert p.rows.len() == 200
+    p.query = "99999"
+    p.filter()
+    assert p.rows.len() == 1 && p.items[p.rows[0]].title == "Stone ridge 99999.md"
+}
+
+test "picker keeps open and recent paths ahead of other equal matches across keystrokes" {
+    let p = Picker { kind: QUICK }
+    p.file("/notes/Waterfall.md",17)
+    p.file("/old/Waterline.md",0)
+    p.file("/notes/Waterfall.md",0)
+    p.file("/walks/Water.md",0)
+    p.file("/water/notes.md",0)
+    for word in ["w","wa","wat","wate","water"] {
+        p.query = word.clone()
+        p.filter()
+        assert p.rows.len() == 4
+        assert p.items[p.rows[0]].host == 17
+        assert p.items[p.rows[1]].title == "Waterline.md"
+        assert p.items[p.rows[3]].title == "notes.md"
+    }
+    p.query = "wtrln"
+    p.filter()
+    assert p.rows.len() == 1 && p.items[p.rows[0]].title == "Waterline.md"
+}
+
+test "picker reports at least one minute and rounds up at 230 words" {
+    assert reading_minutes(0) == 1
+    assert reading_minutes(230) == 1
+    assert reading_minutes(231) == 2
+    assert reading_minutes(460) == 2
+}
+
+test "picker ranks outline boundaries and compact matches first" {
+    assert heading_rank("Old trail","trail") < heading_rank("Contrail","trail")
+    assert heading_rank("oldTrail","trail") < heading_rank("Contrail","trail")
+    assert heading_rank("Trail","trl") < heading_rank("The river level","trl")
+    assert heading_rank("Tide","trl") == std.u64.MAX
+}

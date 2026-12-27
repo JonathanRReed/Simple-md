@@ -96,7 +96,7 @@ pub struct Finder {
     pub fresh: bool
 }
 
-pub struct Stop { pub path: str, pub place: u64, pub down: f32 }
+pub struct Stop { authorized: bool, pub path: str, pub place: u64, pub down: f32 }
 
 @derive(Copy)
 pub enum Drag { Nothing, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
@@ -195,7 +195,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     }
     if p.ready && p.editor.client == 0 && (p.locked || p.following || p.paused_tail || p.page.changed is .Some(_)) {
         if chip == "" && p.editor.status == "" {
-            let clip = box(44.0,p.h-FOOTER,std.num.max(p.w-390.0,0.0),FOOTER)
+            let clip = box(44.0,p.h-FOOTER,std.num.max(p.w-462.0,0.0),FOOTER)
             let link = page.solid(p.theme.link,255)
             if p.locked { let _ = p.stage.say("Unlock Tab",46.0,p.h-11.0,12.0,500,link,clip,true) }
             let x = p.follow_left()
@@ -299,6 +299,8 @@ pub fn words_for(t: Trouble, path: str) -> (str, str) {
     }
 }
 
+fn reading_minutes(words: u64) -> u64 { std.num.max(1,(words+229)/230) }
+
 fn footer(mut s: Stage, info: page.Summary, t: page.Theme, w: f32, h: f32) needs { page.Shaper } {
     let label = if info.words == 1 { "1 word" } else { "${info.words} words" }
     let width: f32 = if info.tasks.is_empty() { 118.0 } else { 222.0 }
@@ -308,6 +310,10 @@ fn footer(mut s: Stage, info: page.Summary, t: page.Theme, w: f32, h: f32) needs
     let at = box(w-width-10.0,h-27.0,width,24.0)
     s.symbol("list.bullet",16.0,h-22.0,14.0,page.solid(t.link,255),bar,5,true)
     let left = at.x - 100.0
+    if left > 350.0 {
+        let minutes = reading_minutes(info.words)
+        let _ = s.say("$minutes min",left-80.0,at.y+16.0,12.0,400,page.solid(t.muted,255),box(left-80.0,at.y,78.0,24.0),true)
+    }
     if left >= 44.0 {
         let link = page.solid(t.link,255)
         let ink = page.solid(t.muted,255)

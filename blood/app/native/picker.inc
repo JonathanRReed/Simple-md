@@ -3,10 +3,19 @@ extern void blood_ui_document_picker(uint64_t, bool);
 void sm_picker(uint64_t host, uint32_t open) { blood_ui_document_picker(host, open != 0); }
 
 #include <dirent.h>
-void sm_siblings(uint64_t host, int32_t turn, const uint8_t *path, size_t n) {
+static dispatch_queue_t folderQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("SimpleMD.folder", DISPATCH_QUEUE_SERIAL); });
+    return queue;
+}
+
+void sm_siblings(uint64_t host, int32_t turn, int32_t direction, const uint8_t *path, size_t n) {
     @autoreleasepool {
-        NSString *folder = text_of(path, n);
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *file = text_of(path, n);
+        NSString *folder = direction == 2 ? file : file.stringByDeletingLastPathComponent;
+        NSString *currentName = direction == 2 ? @"" : file.lastPathComponent;
+        dispatch_async(folderQueue(), ^{
             @autoreleasepool {
                 DIR *dir = opendir(folder.fileSystemRepresentation);
                 NSMutableArray<NSString *> *names = [NSMutableArray array];
@@ -23,11 +32,25 @@ void sm_siblings(uint64_t host, int32_t turn, const uint8_t *path, size_t n) {
                     closedir(dir);
                 }
                 [names sortUsingSelector:@selector(localizedStandardCompare:)];
-                NSUInteger sent = 0;
-                for (NSString *name in names) {
-                    add(6, turn, host, [folder stringByAppendingPathComponent:name]);
-                    if (++sent == 300) break;
+                NSUInteger count = names.count;
+                NSUInteger index = [names indexOfObject:currentName];
+                BOOL listed = index != NSNotFound;
+                if (!listed) {
+                    index = 0;
+                    while (index < count && [names[index] localizedStandardCompare:currentName] == NSOrderedAscending) index++;
                 }
+                if (direction == 1 || direction == -1) {
+                    NSString *next = nil;
+                    if (count > (NSUInteger)listed) {
+                        NSUInteger i = direction < 0 ? index + count - 1 : index + listed;
+                        next = [folder stringByAppendingPathComponent:names[i % count]];
+                    }
+                    add(13, turn, host, next);
+                    return;
+                }
+                NSUInteger start = count > 300 && index > 150 ? MIN(index-150,count-300) : 0;
+                for (NSUInteger i=start; i<MIN(count,start+300); i++)
+                    add(6, turn, host, [folder stringByAppendingPathComponent:names[i]]);
                 add(6, turn, host, nil);
             }
         });
@@ -73,7 +96,7 @@ uint64_t sm_project(const uint8_t *, size_t, uint8_t *, size_t);
 void sm_nearby(uint64_t host, int32_t turn, const uint8_t *path, size_t n) {
     @autoreleasepool {
         NSArray *folders = [text_of(path,n) componentsSeparatedByString:@"\n"];
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
+        dispatch_async(folderQueue(), ^{
             @autoreleasepool {
                 unsigned left = 20000;
                 NSMutableArray *paths = [NSMutableArray array];

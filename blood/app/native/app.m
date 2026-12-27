@@ -153,7 +153,7 @@ static BOOL drop(NSView *me, SEL what, id<NSDraggingInfo> info) {
     NSArray<NSURL *> *urls = dropped(info);
     for (NSURL *u in urls) {
         if (u.hasDirectoryPath) {
-            add(8,1,host_of(me.window),nil);
+            add(8,1,host_of(me.window),u.path);
             continue;
         }
         NSString *ext = u.pathExtension;
@@ -183,6 +183,10 @@ void sm_start(uint32_t testing) {
         class_addMethod(c, @selector(application:openURLs:), (IMP)open_urls, "v@:@@");
         class_replaceMethod(c, @selector(applicationShouldHandleReopen:hasVisibleWindows:), (IMP)reopen, "c@:@c");
     }
+}
+
+uint32_t sm_reduce_motion(void) {
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
 
 uint32_t sm_dark(void) {
@@ -652,7 +656,9 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         } else if ([step isEqual:@"editor-value"]) {
             return [[v accessibilityValue] isEqual:value];
         } else if ([step isEqual:@"cmd"]) {
-            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | ([value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : ([value isEqual:@"P"] || [value isEqual:@"J"] || [value isEqual:@"T"] || [value isEqual:@"{"] || [value isEqual:@"}"]) ? NSEventModifierFlagShift : 0)
+            BOOL quick = [value isEqual:@"quick"];
+            if (quick) value = @"O";
+            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | (quick ? NSEventModifierFlagShift : [value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : ([value isEqual:@"P"] || [value isEqual:@"B"] || [value isEqual:@"C"] || [value isEqual:@"J"] || [value isEqual:@"T"] || [value isEqual:@"{"] || [value isEqual:@"}"]) ? NSEventModifierFlagShift : 0)
                 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
                 characters:value charactersIgnoringModifiers:value isARepeat:NO keyCode:0];
             if (!w) return [NSApp.mainMenu performKeyEquivalent:e];
@@ -684,6 +690,14 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             [testBoard writeObjects:@[[NSURL fileURLWithPath:value]]];
             id info = [SmDrop new];
             return [v draggingEntered:info] == NSDragOperationCopy && [v performDragOperation:info];
+        } else if ([step isEqual:@"invoke"]) {
+            NSMenuItem *item = find_item(NSApp.mainMenu,value.integerValue);
+            if (!item.enabled || item.target != target) return 0;
+            [item.menu performActionForItemAtIndex:[item.menu indexOfItem:item]];
+        } else if ([step isEqual:@"recent-count"]) {
+            NSInteger count = 0;
+            for (NSMenuItem *row in recent.itemArray) if (row.representedObject) count++;
+            return count == value.integerValue;
         } else if ([step isEqual:@"recent"]) {
             NSInteger index = [recent indexOfItemWithTitle:value];
             if (index < 0) return 0;

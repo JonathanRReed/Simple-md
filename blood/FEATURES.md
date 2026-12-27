@@ -61,9 +61,9 @@ A working group has evidence for every check. A partial group names what the pro
 
 | Result | Groups | Old checks |
 | --- | ---: | ---: |
-| works | 37 | 102 |
-| partly | 97 | 901 |
-| missing | 75 | 480 |
+| works | 60 | 156 |
+| partly | 96 | 859 |
+| missing | 77 | 468 |
 | not wanted | 7 | 27 |
 
 | Feature | Old checks | Count | Result | Evidence or reason |
@@ -71,17 +71,22 @@ A working group has evidence for every check. A partial group names what the pro
 | Copy diagram and formula source | READ 7-8, 47-48 | 4 | missing |  |
 | Missing and local images | READ 9-10, 54, 75-76, 78, 118, 121 | 8 | partly | `blood/app/proof/hostile.py` checks blocked inputs. |
 | Network images | READ 77 | 1 | not wanted | The reader never fetches a document resource. |
-| Sort and scroll tables | READ 12, 14-21 | 9 | partly | `blood/app/proof/tables` checks text and integer order. |
+| Sort values and put blank cells last | READ 16-21 | 6 | works | `blood/pkg/page/table_tests.blood` checks thousands, percentages, time, byte units, mixed case and numbered labels in both directions. |
+| Sort and scroll tables | READ 12, 14-15 | 3 | missing |  |
 | Copy complex cells as TSV | READ 23-24 | 2 | missing |  |
-| View and zoom pictures | READ 26-31, 104, 106, 117 | 9 | partly | `blood/app/proof/viewer` advances and dismisses in two modes. |
+| Cycle and zoom images | READ 27-30 | 4 | works | `blood/app/proof/viewer` checks both directions, actual size, all nine zoom steps and reset to fit. |
+| View and zoom pictures | READ 26, 31, 104, 106, 117 | 5 | partly | `blood/app/proof/viewer` advances and dismisses in two modes. |
 | Inspect a diagram | READ 32-35 | 4 | missing |  |
 | Preview and follow footnotes | READ 36-40, 82, 90, 116 | 8 | partly | `blood/pkg/page/select_tests.blood` checks return links. |
-| Count prose and selections | READ 42-44, 46, 50, 92-98, 105 | 13 | partly | `blood/pkg/page/summary_tests.blood` checks visible prose. |
-| Expand metadata | READ 52-53, 86-89, 91 | 7 | partly | `blood/pkg/markdown/extras_tests.blood` checks frontmatter boundaries. |
+| Estimate reading time | READ 50 | 1 | works | `blood/app/picker_tests.blood` checks zero words and both sides of the 230 word boundary. |
+| Count prose and selections | READ 42-44, 46, 92-98, 105 | 12 | partly | `blood/pkg/page/summary_tests.blood` checks visible prose. |
+| Require a closing metadata fence | READ 87 | 1 | works | `blood/pkg/markdown/extras_tests.blood` checks a closed block and an unfinished one. |
+| Expand metadata | READ 52-53, 86, 88-89, 91 | 6 | partly | `blood/pkg/markdown/extras_tests.blood` checks the metadata parser. Clicks remain open. |
 | Read commands and protected click targets | READ 56, 101, 119 | 3 | missing |  |
 | Zoom shortcuts | READ 58-59 | 2 | works | `blood/app/proof/preferences.py` invokes Zoom Out and Actual Size. |
 | Derive a safe title | READ 64-65 | 2 | partly | `blood/pkg/page/summary_tests.blood` checks title precedence. |
-| Render tasks and alerts | READ 66-67 | 2 | partly | `blood/app/proof/controls` checks both task states. |
+| Render a labeled alert | READ 67 | 1 | works | `blood/pkg/markdown/extras_tests.blood` checks the alert title and ordinary quote output. |
+| Render tasks | READ 66 | 1 | partly | `blood/app/proof/controls` checks both task states. |
 | Highlight and copy code | READ 68-70, 74, 85, 103, 108-114 | 13 | partly | `blood/app/proof/controls` checks fence contents. |
 | Limit formula rendering | READ 73, 120 | 2 | missing |  |
 | Refresh anchors and references | READ 79-81 | 3 | partly | `blood/pkg/markdown/extras_tests.blood` checks heading slugs. |
@@ -100,23 +105,33 @@ A working group has evidence for every check. A partial group names what the pro
 | Replace the current match | FIND 16 | 1 | works | `blood/app/proof/actions` advances to the second match, replaces it with capture group 2 and checks undo. |
 | Find field focus and match counts | FIND 13, 18-19, 33-35 | 6 | partly | `blood/app/proof/large_find.py` cancels two queries, checks counts and saves two capture replacements in 10 MiB. Field undo and dense results remain open. |
 | Focus and repeat Find | FIND 23-25, 27-29, 37-38, 40 | 9 | partly | `blood/app/proof/patterns` resumes after Escape. |
-| Browse the outline and position rail | NAV 2-5, 7, 17-18, 25-30, 47-51, 53-56 | 22 | partly | `blood/app/proof/controls` counts outline rows. |
-| Copy and follow local destinations | NAV 8, 10-14, 23-24, 57 | 9 | partly | `blood/app/proof/navigation` checks history. |
+| Open Outline and travel by shortcut | NAV 53 | 1 | works | `blood/app/proof/routes.py` checks Command+Option+Shift+O and both history keys. |
+| Browse the outline and position rail | NAV 2-5, 7, 17-18, 25-30, 47-51, 54-56 | 21 | partly | `blood/app/proof/controls` counts outline rows. |
+| Copy a heading link | NAV 8 | 1 | works | `blood/app/proof/routes.py` checks Command+Shift+C against several selected headings and a filtered result. |
+| Copy and follow local destinations | NAV 10-14, 23-24, 57 | 8 | partly | `blood/app/proof/navigation` checks history across files. |
 | Browse tasks | NAV 20-22 | 3 | partly | `blood/app/proof/picker` selects the second task. |
 | Return to a passage after a rewrite | NAV 31, 58 | 2 | missing |  |
-| Rank outline matches | NAV 32-38 | 7 | missing |  |
-| Recognize heading levels and ranges | NAV 39-46 | 8 | missing |  |
+| Prefer word starts and compact heading matches | NAV 32-33, 37 | 3 | works | `blood/app/picker_tests.blood` compares word, camel case, substring and subsequence matches. |
+| Rank outline matches | NAV 34-36, 38 | 4 | missing |  |
+| Select sections by heading range | NAV 39-42, 44, 46 | 6 | works | `blood/pkg/page/summary_tests.blood` checks six levels, both fence types, Setext, thematic breaks, empty sections, final headings and offsets after metadata. |
+| Recognize heading levels and ranges | NAV 43, 45 | 2 | missing |  |
 | Display tab titles and overflow | TAB 1-9, 34-37, 39, 63, 101-108 | 23 | missing |  |
 | Resize and hide the tab sidebar | TAB 10-12, 114, 116-117, 134 | 7 | missing |  |
 | Reveal Zen controls | TAB 13, 38, 131 | 3 | partly | `blood/app/proof/zen` toggles chrome. |
-| Drag tabs | TAB 14-15, 140 | 3 | missing |  |
-| Reuse documents on open | TAB 16-17, 66-68, 79, 90-92, 109 | 10 | partly | `blood/app/proof/picker` refocuses an existing file. |
-| Restore and protect pins | TAB 18-19, 43, 77, 93-100, 137 | 13 | partly | `blood/app/proof/review` checks pin persistence and close refusal. |
-| Close and reopen tabs | TAB 20-21, 65, 83, 111, 122, 128-129, 132 | 9 | partly | `blood/app/proof/picker` reopens a closed file. |
-| Keep tab state during moves and reloads | TAB 23-24, 74-75, 84, 112, 130 | 7 | missing |  |
+| Reorder tabs by dragging | TAB 14 | 1 | works | `blood/app/proof/tabs.py` drags the first tab and reads its new position through accessibility. |
+| Drag tabs | TAB 15, 140 | 2 | missing |  |
+| Focus the same file without changing tab order | TAB 109 | 1 | works | `blood/app/proof/routes.py` reopens Creek, checks the count and closes only tabs to its right. |
+| Reuse documents on open | TAB 16-17, 66-68, 79, 90-92 | 9 | partly | `blood/app/proof/picker` refocuses an existing file. |
+| Protect pins during bulk close | TAB 19 | 1 | works | `blood/app/proof/routes.py` closes other tabs and checks the surviving pin after restart. |
+| Restore and protect pins | TAB 18, 43, 77, 93-100, 137 | 12 | partly | `blood/app/proof/review` checks pin persistence and close refusal. |
+| Close other tabs or tabs to the right | TAB 20-21, 128 | 3 | works | `blood/app/proof/routes.py` invokes both native menu items and checks the resulting tab counts and paths. |
+| Close and reopen tabs | TAB 65, 83, 111, 122, 129, 132 | 6 | partly | `blood/app/proof/picker` reopens a closed file. |
+| Detach a tab | TAB 24 | 1 | works | `blood/app/proof/tabs.py` detaches and merges windows and checks the active document. |
+| Keep tab state during moves and reloads | TAB 23, 74-75, 84, 112, 130 | 6 | missing |  |
 | Split the window | TAB 26-30, 110, 118-120, 133, 139 | 11 | partly | `blood/app/proof/split` checks focus in two panes. |
 | Search commands and tabs | TAB 32-33, 125-127, 138 | 6 | partly | `blood/app/proof/picker` invokes a filtered command. |
-| Navigate tabs by keyboard | TAB 44-45, 113, 115, 123-124, 135-136 | 8 | missing |  |
+| Switch by bracket and number shortcuts | TAB 44-45, 123 | 3 | works | `blood/app/proof/tabs.py` checks both shifted brackets, the first eight tabs and the last of twelve. |
+| Navigate tabs by keyboard | TAB 113, 115, 124, 135-136 | 5 | missing |  |
 | Copy and quit by keyboard | TAB 49, 51 | 2 | works | `blood/app/proof/window` checks clipboard text and quit. |
 | Create files and edit by keyboard | TAB 50, 52-53, 141 | 4 | partly | `blood/app/proof/editor` selects all before formatting. |
 | Application and window menus | TAB 54-58, 60-62, 87-89 | 11 | missing |  |
@@ -225,16 +240,23 @@ A working group has evidence for every check. A partial group names what the pro
 | Lock and unlock review | LOCK 5-8, 10-11, 14, 17 | 8 | partly | `blood/app/proof/paths.py` checks blocked commands. `blood/app/proof/follow_save.py` unlocks from the footer. The tests do not cover CLI jumps, folding or every macOS service. |
 | Recover or relay a locked document | LOCK 12-13, 15-16 | 4 | partly | `blood/app/proof/paths.py` checks that opening a locked note again preserves its lock. `blood/app/proof/saving.py` saves a copy and recreates a missing locked note. Palette actions and pending image warnings need tests. |
 | Enable neighboring files by default | OPEN 41 | 1 | works | `blood/app/proof/config-files.py` checks the default and preferences.py checks disabling. |
-| List neighboring files | OPEN 2-8, 27, 33-35, 37-40, 42-43, 74, 79 | 19 | partly | `blood/app/proof/picker` checks file order and filtering. |
-| Navigate neighboring files | OPEN 9-13, 32, 36, 68 | 8 | partly | `blood/app/proof/picker` selects a sibling. |
-| Manage recent files | OPEN 15, 44-47, 63, 65-66, 75-77 | 11 | missing |  |
+| List visible Markdown files and track changes | OPEN 33-34, 40 | 3 | works | `blood/app/proof/picker` checks Finder order and exclusions. `blood/app/proof/folders.py` checks a named link, removal, addition and a hidden file. |
+| Center the file list on the current document | OPEN 3 | 1 | works | `blood/app/proof/folders.py` compares all 300 names at the end of a folder with 10,000 files. |
+| Handle large and missing folders | OPEN 35 | 1 | partly | `blood/app/proof/folders.py` finds the last of 10,000 files. A deleted folder remains untested. |
+| List neighboring files | OPEN 2, 4-8, 27, 37-39, 42-43, 74, 79 | 14 | partly | `blood/app/proof/picker` checks file order and filtering. |
+| Navigate with pins, history and wraparound | OPEN 10, 12, 36 | 3 | works | `blood/app/proof/routes.py` keeps the pin and returns through Back. `blood/app/proof/folders.py` wraps both ways and starts from an unlisted text file. |
+| Navigate neighboring files | OPEN 9, 11, 13, 32, 68 | 5 | partly | `blood/app/proof/routes.py` switches in place from Read. Edited tabs stay open. |
+| Refresh the index on reopening | OPEN 63 | 1 | works | `blood/app/proof/folders.py` adds a match between two searches. |
+| Manage recent files | OPEN 15, 44-47, 65-66, 75-77 | 10 | missing |  |
 | Walk the project on demand | OPEN 16-19, 50-51, 58 | 7 | partly | `blood/app/proof/nearby` checks a depth boundary. |
 | Skip hidden folders, dependencies and app bundles | OPEN 69 | 1 | works | `blood/app/proof/nearby` excludes all three. |
-| Rank files in Open Quickly | OPEN 20, 29-31, 48, 56, 59-60, 67 | 9 | partly | `blood/app/proof/picker` checks fuzzy filtering. |
+| Rank the full candidate list before limiting results | OPEN 20, 29-31, 56, 59 | 6 | works | `blood/app/picker_tests.blood` checks 100,000 paths, a late best match, filename priority, open and recent order and subsequences. |
+| Rank files in Open Quickly | OPEN 48, 60, 67 | 3 | missing |  |
 | Search outside this project | OPEN 21-22, 52-53, 57, 78 | 6 | partly | `blood/app/proof/project-links` checks open folders only. |
 | Focus an existing tab | OPEN 25 | 1 | works | `blood/app/proof/picker` selects an open file by fuzzy name. |
 | Open Quickly keeps results in tabs | OPEN 23 | 1 | works | `blood/app/proof/project-links` checks the new tab even in window mode. |
-| Open a search result in a chosen pane | OPEN 24, 26, 28, 55, 61, 71, 73 | 7 | missing |  |
+| Open Quickly by keyboard and open beside the current file | OPEN 24, 61, 73 | 3 | works | `blood/app/proof/routes.py` sends Command+Shift+O and Command+Return, keeps the first document and checks the split. `blood/app/proof/picker` focuses an existing tab. |
+| Open a search result in a chosen pane | OPEN 26, 28, 55, 71 | 4 | missing |  |
 | Accept file URLs | OPEN 70 | 1 | missing |  |
 | Bound link checking | LINK 6, 9-11 | 4 | missing |  |
 | Resolve static Astro pages and collections | LINK 13 | 1 | works | `blood/app/proof/project-links` checks two source trees and fragments. |
@@ -265,12 +287,14 @@ A working group has evidence for every check. A partial group names what the pro
 | Offer to become the default editor | APP 8, 33-35, 38-39, 74, 77-78 | 9 | missing |  |
 | Launch at login and stay resident | APP 10-12, 27, 40, 71 | 6 | missing |  |
 | Application and status menus | APP 13-14, 21-26, 28-30, 32, 60-62, 72, 81 | 17 | partly | `blood/app/proof/window` checks opening and quitting. |
-| Show and clear recent paths | APP 15-16, 42, 45, 59 | 5 | partly | `blood/app/proof/window` checks recent files. |
+| Limit the recent menu and clear search history | APP 15-16 | 2 | works | `blood/app/proof/routes.py` starts with fifteen entries, checks the menu limit and checks Open Quickly after clearing. |
+| Manage individual recent paths | APP 42, 45, 59 | 3 | partly | `blood/app/proof/window` checks recent files. |
 | Save and locate settings | APP 17-20 | 4 | missing |  |
 | Welcome, About and notices | APP 58, 66-67, 73, 75-76 | 6 | missing |  |
 | Register document types and previews | APP 63-65, 79 | 4 | missing |  |
 | Reload a crashed renderer | APP 80 | 1 | not wanted | No Electron renderer runs. |
-| Read task, table and navigation states | A11Y 2, 4, 7-10, 12-14, 22-23 | 11 | partly | `blood/app/proof/controls` checks accessibility roles and values. |
+| Expose the selected picker option | A11Y 2 | 1 | works | `blood/app/proof/routes.py` moves to Brook and reads its row through the native accessibility tree. |
+| Read task, table and navigation states | A11Y 4, 7-10, 12-14, 22-23 | 10 | partly | `blood/app/proof/controls` checks accessibility roles and values. |
 | Reduce motion | A11Y 5-6, 16-19, 27 | 7 | missing |  |
 | Keyboard focus and announcements | A11Y 11, 20-21, 24-26 | 6 | partly | `blood/app/proof/picker` checks typing over an editor. |
 | Restrict author markup | SEC 1-10, 45-51, 56-57 | 19 | partly | `blood/app/proof/hostile.py` checks copied text and no connection. |

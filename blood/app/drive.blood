@@ -258,6 +258,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "match" => return d.panes[k].page.matches.len() == n.to_u64() && d.panes[k].page.match_now == m.to_u64()
         "find-error" => return d.panes[k].find.problem == rest
+        "picture-zoom" => return d.panes[k].picker.kind == PICTURE && (d.panes[k].picker.zoom*100.0).to_u64() == n.to_u64()
         "picture" => {
             let g: view Picker = d.panes[k].picker
             if g.kind != PICTURE { return rest == "closed" }

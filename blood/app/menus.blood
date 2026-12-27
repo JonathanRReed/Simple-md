@@ -144,6 +144,11 @@ pub const SECTION: i32 = 40
 pub const TASKS: i32 = 41
 pub const QUICK: i32 = 35
 pub const PALETTE: i32 = 36
+const CLOSE_OTHERS: i32 = 184
+const CLOSE_RIGHT: i32 = 185
+const HEADING_LINK: i32 = 183
+const NEXT_FILE: i32 = 181
+const PREV_FILE: i32 = 182
 pub const SIBLINGS: i32 = 37
 
 struct MenuEntry { position: i32 = 0, tag: i32, label: str, key: str, keys: u32 }
@@ -178,7 +183,9 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(NEW_TAB, "New Tab", "t", CMD)
     book.item(REOPEN_TAB, "Reopen Closed Tab", "T", CMD | SHIFT)
     book.item(QUICK, "Open Quickly…", "O", CMD | SHIFT)
-    book.item(SIBLINGS, "Files in This Folder…", "", 0)
+    book.item(SIBLINGS, "Files in This Folder…", "B", CMD | SHIFT)
+    book.item(NEXT_FILE, "Next File in Folder", "]", CMD | ALT)
+    book.item(PREV_FILE, "Previous File in Folder", "[", CMD | ALT)
     book.item(OPEN, "Open…", "o", CMD)
     book.menu("Open Recent", -1, 2)
     book.menu_again("File")
@@ -302,6 +309,7 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(FOCUS_OTHER, "Focus Other Pane", "\u{F703}", CMD | ALT)
     book.item(ZEN, "Zen Mode", "J", CMD | SHIFT)
     book.item(PICTURE, "View Picture", "", 0)
+    book.item(HEADING_LINK, "Copy Heading Link", "C", CMD | SHIFT)
     book.item(OUTLINE, "Outline", "O", CMD | ALT | SHIFT)
     book.item(0, "", "", 0)
     book.item(LARGER, "Zoom In", "+", CMD)
@@ -332,6 +340,8 @@ fn menu_book(editable: bool) -> MenuBook {
     book.menu_again("Window")
     book.item(0, "", "", 0)
     book.item(PIN, "Pin Tab", "", 0)
+    book.item(CLOSE_OTHERS, "Close Other Tabs", "", 0)
+    book.item(CLOSE_RIGHT, "Close Tabs to the Right", "", 0)
     book.item(PREV_TAB, "Show Previous Tab", "{", CMD | SHIFT)
     book.item(NEXT_TAB, "Show Next Tab", "}", CMD | SHIFT)
     book.item(MOVE_LEFT,"Move Tab Left","",0)
@@ -380,7 +390,7 @@ pub struct MenuState {
 pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if was == now { return }
     let first = was.theme == 9
-    if first || was.folders != now.folders { Mac.state(SIBLINGS,if now.folders { 1 } else { 0 },0) }
+    if first || was.folders != now.folders { for t in [SIBLINGS,NEXT_FILE,PREV_FILE] { Mac.state(t,if now.folders { 1 } else { 0 },0) } }
     if first || was.page != now.page { for t in [RELOAD, REVEAL, ALL, FIND, OUTLINE, TOP, BOTTOM] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
     if first || was.picked != now.picked { for t in [COPY, COPY_SOURCE, COPY_RICH, COPY_HTML, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }

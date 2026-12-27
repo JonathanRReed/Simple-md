@@ -22,7 +22,9 @@ Editorial starts with Charter at 19 px, a line height of 1.68 and a width of 58 
 
 Source is the default editor. The mode preference applies when editing begins. Autosave starts on. Turning it off stops new idle saves. It leaves the recovery journal running. Explicit saves and writes already underway can still finish. Closing a changed file asks whether to save, discard or cancel. A conflict or write failure keeps the file open.
 
-Ordinary opens use tabs by default. Open Quickly always opens a tab or focuses an existing one. Files in This Folder can be turned off. Open Quickly builds an in-memory list on the first query. The repo setting searches the nearest marked project or the document folder. Everywhere adds other open documents' projects, up to 32 roots. The walk shares a budget of 20,000 directory entries, goes six levels deep and skips hidden entries, symlinks, app bundles and node_modules. It does not query Spotlight or honor Git ignore files.
+Ordinary opens use tabs by default. Command+Shift+B toggles Files in This Folder. It shows up to 300 Markdown files around the current file and refreshes when the folder changes. Command+Option+[ and Command+Option+] step through the folder. An editor or pinned tab stays open. Drop a folder to choose a file in it.
+
+Command+Shift+O opens Open Quickly. Return opens a tab or focuses an existing one. In Read, Command+Return puts the result beside the current file. Open Quickly builds an in-memory list on the first query. The repo setting searches the nearest marked project or the document folder. Everywhere adds other open documents' projects, up to 32 roots. The walk shares a budget of 20,000 directory entries, goes six levels deep and skips hidden entries, symlinks, app bundles and node_modules. It does not query Spotlight or honor Git ignore files.
 
 ## Editing config
 

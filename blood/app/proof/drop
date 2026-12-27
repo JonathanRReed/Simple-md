@@ -4,6 +4,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export SIMPLEMD_BLOOD_HOME="$tmp/home"
 mkdir "$tmp/home" "$tmp/chapter.md"
+echo story >"$tmp/chapter.md/Story.md"
 for name in a.md b.txt c.MDX d.markdown e.mkd f.mdown g.md; do
     echo "recent = 0 0 $tmp/$name" >>"$tmp/home/state"
     echo "plain text" >"$tmp/$name"
@@ -15,6 +16,8 @@ welcome a.md|c.MDX|d.markdown|e.mkd|f.mdown
 drop $tmp/loose.png
 state
 drop $tmp/chapter.md
+choices Story.md
+key 27 0
 state
 drop $tmp/source.zip
 state
@@ -30,6 +33,5 @@ quit?
 STEPS
 "$1" --window-drive "$tmp/steps" >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit 1; }
 cat "$tmp/log"
-grep -Fq 'Drop individual files here instead of a folder.' "$tmp/log"
 grep -Fq 'Cannot open .zip files.' "$tmp/log"
 grep -Fq 'windows 3 file e.mkd' "$tmp/log"

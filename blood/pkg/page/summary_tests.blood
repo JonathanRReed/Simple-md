@@ -53,3 +53,31 @@ test "prose counts static HTML and MDX children but skips scripts and expression
 test "summary counts a word across the step boundary once" {
     assert summarize("${"x".repeat(131071)}éword last").words == 2
 }
+
+test "outline sections use the original heading ranges, including empty sections" {
+    for marks in ["#","##","###","####","#####","######"] {
+        let first = "$marks First\n\n````\n# Example\n```\n````\n\n~~~\n# Skip\n~~~\n\n---"
+        let source = "---\ntitle: Notes\n---\n$first\n\n$marks Empty\n\n# End"
+        let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source,markdown.Options.github())
+        defer tree.close()
+        let headings = tree.headings_in(std.bytes.of_str(source))
+        assert headings.len() == 3
+        assert section(tree,doc.text(),headings[0].from) == first
+        assert section(tree,doc.text(),headings[1].from) == "$marks Empty"
+        assert section(tree,doc.text(),headings[2].from) == "# End"
+    }
+}
+
+test "setext sections include deeper headings and stop at a peer" {
+    let source = "One\n===\n\nTwo\n---\n\n### Three\n\nLast\n===\n"
+    let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree = markdown.parse(source,markdown.Options.github())
+    defer tree.close()
+    let headings = tree.headings_in(std.bytes.of_str(source))
+    assert headings.len() == 4
+    assert section(tree,doc.text(),headings[0].from) == "One\n===\n\nTwo\n---\n\n### Three"
+    assert section(tree,doc.text(),headings[1].from) == "Two\n---\n\n### Three"
+}

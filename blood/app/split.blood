@@ -3,6 +3,7 @@
 namespace app
 
 struct Split {
+    pending: u64 = 0
     id: u64 = 0
     revision: u64 = 0
     right: Vec<page.Page> = []
@@ -15,6 +16,7 @@ fn Split.clear(mut s: Split) needs { page.Shaper } {
     for r in mut s.right { r.forget_all() }
     s.right.clear()
     s.id = 0
+    s.pending = 0
     s.focused = false
 }
 
@@ -39,6 +41,19 @@ fn Desk.split_reader(mut d: Desk, k: u64, papers: Vec<Paper>) needs { ui.WindowH
 
 fn Desk.sync_splits(mut d: Desk, papers: Vec<Paper>) needs { page.Shaper } {
     for k in 0..d.panes.len() {
+        let pending = d.panes[k].split.pending
+        if pending != 0 {
+            if d.pane_of(pending,0) is .Some(j) {
+                if d.panes[j].checking || d.panes[j].part { continue }
+                if d.panes[j].ready && d.panes[k].selected && d.panes[k].editor.client == 0 {
+                    d.panes[k].split.clear()
+                    d.panes[k].split.id = pending
+                    d.panes[k].outline = Outline {}
+                    d.panes[k].fit(papers)
+                }
+            }
+            d.panes[k].split.pending = 0
+        }
         let id = d.panes[k].split.id
         if id == 0 { continue }
         let other = d.pane_of(id,0) ?? d.panes.len()

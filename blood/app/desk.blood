@@ -99,7 +99,7 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
 
 fn Desk.list_recent(d: Desk) needs { Mac } {
     let paths = ""
-    for r in d.office.settings.recent { paths.push("${r.path}\n") }
+    for i in 0..std.num.min(12,d.office.settings.recent.len()) { paths.push("${d.office.settings.recent[i].path}\n") }
     if !d.office.headless && d.office.menu.theme != 9 { Mac.recent(paths, CLEAR_RECENT) }
 }
 
@@ -459,10 +459,26 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
         match o.kind {
             ORDER_MENU => d.command(papers, o.tag, o.host, jobs)
             ORDER_OPEN => d.open_file(path, o.host, jobs)
+            13 => if d.pane_of(o.host,0) is .Some(k) {
+                if d.panes[k].picker.kind == SIBLINGS && d.panes[k].choice == o.tag {
+                    d.panes[k].dismiss_picker()
+                    if path == "" { d.panes[k].tell("No other Markdown files in this folder.") }
+                    else { d.neighbor(k,path,false,papers,jobs) }
+                }
+            }
             6 => if d.pane_of(o.host,0) is .Some(k) {
                 if d.panes[k].picker.kind == SIBLINGS && d.panes[k].choice == o.tag {
                     if path != "" { d.panes[k].picker.file(path, 0) }
-                    else { d.panes[k].picker.loading = false; d.panes[k].picker.filter(); d.panes[k].dirty = true }
+                    else {
+                        let p = std.mem.replace(mut d.panes[k].picker,Picker {})
+                        p.loading = false
+                        p.filter()
+                        if p.rows.len() == 300 {
+                            for i in 0..p.rows.len() { if p.items[p.rows[i]].path == d.panes[k].path { p.selected = i } }
+                        }
+                        d.panes[k].picker = move p
+                        d.panes[k].dirty = true
+                    }
                 }
             }
             7 => if d.pane_of(o.host,0) is .Some(k) {
@@ -477,7 +493,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 }
             }
             8 => if d.pane_of(0,o.host) is .Some(k) {
-                if o.tag==1 { d.panes[k].tell("Drop individual files here instead of a folder.") }
+                if o.tag==1 && path!="" { d.panes[k].browse(path,2) }
                 else if path!="" {
                     let name = name_of(path)
                     let dot: u64 = 0
@@ -496,6 +512,9 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
             ORDER_COLORS => d.restyle(papers)
             ORDER_REOPEN => { if d.panes.is_empty() { let _ = d.open_window(0) } }
             ORDER_FILE => if o.tag == -1 { d.office.settings.reload = true } else if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
+                if d.panes[k].picker.kind == SIBLINGS && d.panes[k].picker.direction == 0 && d.panes[k].picker.deadline == 0 {
+                    d.panes[k].picker.deadline = ui.WindowHost.now_ns() + 300_000_000
+                }
                 if d.panes[k].editor.active || d.panes[k].check_at == 0 {
                     d.panes[k].check_at = ui.WindowHost.now_ns() + 80_000_000
                 }
@@ -530,6 +549,12 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             Mac.watch(p.id.to_i32(), p.path)
             ask(p, jobs)
             p.reread = false
+        }
+        if p.picker.kind == SIBLINGS && p.picker.deadline != 0 && now >= p.picker.deadline {
+            let query = p.picker.query.clone()
+            let file = p.path.clone()
+            p.browse(file,0)
+            p.picker.query = query
         }
         if p.picker.kind == CHECK_LINKS {
             if p.picker.revision != p.revision || (!d.office.headless && Mac.key() != p.host) {
