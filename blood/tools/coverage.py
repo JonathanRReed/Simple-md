@@ -109,6 +109,7 @@ for key in 'CFG-20'.split():
 partly('app/proof/themes.py','CFG-111')
 for key in 'CFG-111'.split():
     proofs[key] = proofs[key][0], proofs[key][1] + ' All eight palettes pass on page, code, table, button, selection, alert and search fills. Native control states remain unchecked.'
+works('app/proof/image_budget.py','OUT-06')
 counts = Counter()
 missing = Counter()
 unmapped = []
