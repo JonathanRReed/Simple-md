@@ -31,6 +31,8 @@ struct Sequence {
     step: f64 = 1.0
     numbered: bool = false
     depth: u64 = 0
+    margin_x: f32 = 24.0
+    margin_y: f32 = 14.0
 }
 
 fn actor(mut q: Sequence,id: str,at: Range) -> u64 {
@@ -115,13 +117,13 @@ fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
             tint = css_color(value)
             if tint is .Some(_) { title = after(body,value) }
         }
-        q.events.push(Event { at,kind:cmd.clone(),text:move title,src:q.actors.len(),tint })
+        q.events.push(Event { at,kind:cmd.clone(),text:seq_text(title),src:q.actors.len(),tint })
         return
     }
     if cmd=="else" || cmd=="and" || cmd=="option" {
         if q.frames.is_empty() { problem(mut d,at.line,"expected an open block")
             return }
-        q.events.push(Event { at,kind:"divider",text:body.clone() })
+        q.events.push(Event { at,kind:"divider",text:seq_text(body) })
         return
     }
     if cmd=="title" || cmd=="title:" { d.title = body.clone()
@@ -158,6 +160,15 @@ fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
 
 fn sequence<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let q = Sequence {}
+    for key in ["diagramMarginX","diagramMarginY"] {
+        let .Some(value) = a.options.lookup(key) else { continue }
+        let .Some(n) = number(value) else { problem(mut d,a.header,"expected a numeric sequence margin")
+            return }
+        if n<0.0 || n>512.0 { problem(mut d,a.header,"sequence margin outside 0 to 512")
+            return }
+        if key=="diagramMarginX" { q.margin_x = n.to_f32() }
+        else { q.margin_y = n.to_f32() }
+    }
     for r in a.rows {
         if r.at.line==a.header { continue }
         seq_row(mut q,mut d,r)

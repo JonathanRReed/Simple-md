@@ -1,0 +1,37 @@
+namespace diagram
+
+test "diagram.multiline titles stay in the class heading" {
+    let d = example("classDiagram\nclass `Storage\nNode` {\n+read()\n}\n<<Interface>> `Storage\nNode`")
+    assert(d.line==0 && d.scene.nodes.len()==1)
+    assert(d.scene.labels.len()==4 && d.scene.labels[0].text=="«Interface»")
+    assert(d.scene.labels[2].text=="Node" && d.scene.labels[2].font.weight==600)
+    assert(d.scene.labels[3].font.weight==400)
+    let other = example("classDiagram\nclass A[\"Top\nBottom\"]\nA : +open()")
+    assert(other.scene.nodes.len()==1 && other.scene.labels[1].text=="Bottom")
+    assert(example("classDiagram\nclass A[\"Bad\nTitle").line==2)
+}
+
+test "diagram.git messages keep empty ids distinct" {
+    let d = example("gitGraph\ncommit id:\"\"\ncommit id:\"\" msg:\"fix id: field\"")
+    assert(d.line==0 && d.scene.nodes.len()==2)
+    assert(d.scene.nodes[0].key!=d.scene.nodes[1].key)
+    assert(d.scene.nodes[1].lines[1].contains("fix id: field"))
+}
+
+test "diagram.reverse half arrows and circles attach to opposite loop ends" {
+    let d = example("sequenceDiagram\nA()/|-()A: start\nA()-->>()B: finish")
+    assert(d.line==0 && d.scene.tris.len()==2)
+    let circles: Vec<mermaid.Pt> = []
+    for s in d.scene.strokes { if s.kind==.Arc { circles.push(s.p0) } }
+    assert(circles.len()==4 && circles[0].y<circles[1].y && circles[0].x==circles[1].x)
+    assert(d.scene.tris[0].a.y==circles[0].y && d.scene.tris[0].a.x==circles[0].x+4.0)
+    assert(d.scene.tris[1].a.x==circles[3].x-4.0)
+}
+
+test "diagram.sequence margins and multiline frame titles" {
+    let src = "sequenceDiagram\npar_over First<br>Second\nA->>B: Hello\nend"
+    let d = example(src)
+    let wider = example("%%{init: {'sequence':{'diagramMarginX':90}}}%%\n$src")
+    assert(wider.scene.width>d.scene.width && d.scene.labels[2].text=="Second]")
+    assert(d.scene.labels[3].y>=d.scene.labels[2].y+d.scene.labels[2].h)
+}

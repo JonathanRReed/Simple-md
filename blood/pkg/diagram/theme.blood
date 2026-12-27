@@ -16,7 +16,7 @@ fn settings(mut a: Source,t: str) -> bool {
             "mainBkg" | "nodeBorder" | "nodeTextColor" | "edgeLabelBackground" | "actorBkg" |
             "actorBorder" | "actorTextColor" | "signalColor" | "signalTextColor" | "noteBkgColor" |
             "noteBorderColor" | "noteTextColor" | "fontSize" | "strokeWidth" | "nodeSpacing" |
-            "rankSpacing" => a.options.insert(key,v)
+            "diagramMarginX" | "diagramMarginY" | "rankSpacing" => a.options.insert(key,v)
             _ => common = false
         }
     }

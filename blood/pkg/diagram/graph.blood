@@ -1,6 +1,7 @@
 namespace diagram
 
 struct Graph {
+    headings: Map<str,u64> = Map.new()
     divided:Set<str> = Set.new()
     shape_columns: u64 = 0
     boundary_columns: u64 = 0
@@ -101,11 +102,29 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
     let start_note = Range {}
     let ns: Vec<mermaid.SubgraphId> = []
     let block: Option<u64> = .None
+    let quoted = ""
+    let opening = Range {}
     let rows = std.mem.take(mut a.rows)
     for row in rows {
         if row.at.line==a.header { continue }
         let at = statement_range(row)
         let s = row.text.replace("\t"," ")
+        if !er && block is .None && pending.is_empty() {
+            if !quoted.is_empty() {
+                quoted.push("\n")
+                quoted.push(s)
+                if quoted.len()>4096 { problem(mut d,opening.line,"class title exceeds 4096 bytes")
+                    break }
+                s = std.mem.take(mut quoted)
+                at = Range { start:opening.start,end:at.end,line:opening.line }
+            }
+            let tick = s.starts_with("class `") || s.starts_with("<<") && s.contains(">> `")
+            if (tick && s.split("`").len()==2) || (s.starts_with("class ") && s.contains("[\"") && !s.contains("\"]")) {
+                opening = at
+                quoted = move s
+                continue
+            }
+        }
         if s.starts_with("note ") || !pending.is_empty() {
             if pending.is_empty() { start_note = at }
             else { pending.push("\n") }
@@ -227,7 +246,7 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
             if !er && (words[k].ends_with("|>") || words[k].ends_with("o")) { g.edges[last].head_to = .None }
             d.items.push(Item { at:row.at,role:"relation",text:words[k].clone(),id:if k==2 { unquote(words[1]) } else { "" },target:if j>k+1 { unquote(words[k+1]) } else { "" } })
         } else if s.starts_with("<<") && words.len()>1 {
-            let i = entity(mut g,words[1])
+            let i = entity(mut g,after(s,">>"))
             member(mut g,i,words[0])
         } else {
             let name = if s.starts_with("class ") { after(s," ") } else { s.clone() }
@@ -236,6 +255,7 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
                 break }
             let i = entity(mut g,before(key," <<"))
             let ident = g.nodes[i].key.clone()
+            if !er && key.contains("\n") { g.headings.insert(ident.clone(),g.nodes[i].label.split("\n").len()) }
             if name.contains(":::") { styles.assigned.insert(ident.clone(),before(after(name,":::"),"{")) }
             if !a.sites.contains(ident) || name.contains("{") || s.starts_with("class ") { a.sites.insert(ident.clone(),at) }
             if name.contains(":") { a.members.insert("$ident\n${signature(after(name,":"))}",at) }
@@ -248,6 +268,7 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
         }
         if g.nodes.len()>600 || g.edges.len()>1500 { break }
     }
+    if !quoted.is_empty() { problem(mut d,opening.line,"expected closing class title delimiter") }
     a.rows = move rows
     if er || !styles.classes.is_empty() || !styles.styles.is_empty() {
         styles.graph = move g
@@ -256,7 +277,7 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
         g = move styles.graph
     }
     if !er { for node in mut g.nodes {
-        if !node.key.starts_with("note") { node.label = class_order(node.label) }
+        if !node.key.starts_with("note") { node.label = class_order(node.label,g.headings.get(node.key) ?? 1) }
     } }
     if block is .Some(_) { problem(mut d,a.rows[a.rows.len()-1].at.line,"expected }") }
     g

@@ -37,20 +37,20 @@ fn catalog<M: mermaid.TextMeasure>(mut d: Drawing,q: Sequence,st: mermaid.Style,
     if split==0 || std.num.max(split,n-split)*5>n*3 { return false }
     width = std.num.max(width+limit,header)
     d.scene.kind = .Sequence
-    d.scene.width = 2.0*width+size*0.4
-    d.scene.height = pitch*std.num.max(split,n-split).to_f32()+size*3.0
+    d.scene.width = 2.0*(width+q.margin_x)+size*0.4
+    d.scene.height = pitch*std.num.max(split,n-split).to_f32()+size*3.0+2.0*q.margin_y
     for column in 0u64..2 {
-        let x = column.to_f32()*(width+size*0.4)
+        let x = q.margin_x+column.to_f32()*(width+size*0.4)
         let start = if column==0 { 0 } else { split }
         let stop = if column==0 { split } else { n }
         let left = x+inset
         for i in 0..q.actors.len() {
             let p = q.actors[i]
             let cx = left+step*i.to_f32()
-            let _ = multiline(mut d,m,p.at,p.name,cx,6.0,st.text,size,i.to_u32())
+            let _ = multiline(mut d,m,p.at,p.name,cx,q.margin_y,st.text,size,i.to_u32())
         }
         for k in start..stop {
-            let y = size*2.25+(k-start).to_f32()*pitch
+            let y = q.margin_y+size*2.25+(k-start).to_f32()*pitch
             let e = q.events[k]
             let group = 1000+k.to_u32()
             if e.kind=="note" {

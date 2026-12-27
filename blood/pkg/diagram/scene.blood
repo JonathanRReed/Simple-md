@@ -208,6 +208,16 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
                 r.w = std.num.max(r.w,84.0)
             } else { r.h+=26.0 }
         }
+        if g.table && !er {
+            let count = g.headings.get(node.key) ?? 1
+            let title: Vec<str> = []
+            for line in node.label.split("\n") {
+                if line.starts_with("«") { count+=1 }
+                if title.len()>=count { break }
+                title.push(line.clone())
+            }
+            t.heading_lines = measure(std.text.join(title,"\n"),m,st.font_pt,limit).lines.len()
+        }
         if g.table || (g.state && t.lines.len()>1 && node.label.contains("\n") && !node.key.contains("----note-")) {
             r.h = t.h+16.0
             for k in 1..t.lines.len() { if break_before(t,k,er,g.state) { r.h+=12.0 } }
@@ -438,8 +448,7 @@ priv fn break_before(t: Text,i: u64,er: bool,state: bool) -> bool {
     if i==0 { return false }
     if er || state { return i==t.heading_lines }
     let lines = t.lines
-    if lines[i-1].starts_with("«") { return false }
-    if i==1 || (i>1 && lines[i-2].starts_with("«")) { return true }
+    if i<=t.heading_lines { return i==t.heading_lines }
     lines[i].contains("(") && !lines[i-1].contains("(")
 }
 

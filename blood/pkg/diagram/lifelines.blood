@@ -59,6 +59,11 @@ fn message_tip(mut d: Drawing,x: f32,y: f32,sign: f32,op: str,st: mermaid.Style)
     if op.contains("x") {
         segment(mut d,x-5.0,y-5.0,x+5.0,y+5.0,st.line)
         segment(mut d,x-5.0,y+5.0,x+5.0,y-5.0,st.line)
+    } else if op.contains("|") {
+        let index = d.scene.tris.len().to_u32()
+        let dy: f32 = if op.contains("/") { -5.0 } else { 5.0 }
+        d.scene.tris.push(mermaid.SceneTri { a:mermaid.Pt.new(x,y),b:mermaid.Pt.new(u,y),c:mermaid.Pt.new(u,y+dy) })
+        d.scene.fills.push(.Tris { from:index,len:1,color:st.line,layer:1 })
     } else if op.contains(">>") || op.contains("<<") {
         let _ = arrow(mut d.scene,mermaid.Pt.new(x,y),true,-sign,st.line)
     } else {
@@ -78,27 +83,34 @@ fn message(mut d: Drawing,e: Event,x: f32,u: f32,y: f32,st: mermaid.Style) -> f3
 }
 
 fn message_run(mut d: Drawing,e: Event,x: f32,u: f32,y: f32,st: mermaid.Style,loop_h: f32) -> f32 {
-    let op = e.op
-    let sign: f32 = if x<=u { 1.0 } else { -1.0 }
-    let end = y
-    let start = x
-    if e.src==e.dst {
-        rule(mut d,x,y,x+loop_h*1.75,y,st.line,false)
-        rule(mut d,x+loop_h*1.75,y,x+loop_h*1.75,y+loop_h,st.line,false)
-        end+=loop_h
-        start+=loop_h*1.75
-        sign = -1.0
-    }
-    rule(mut d,start,end,u,end,st.line,op.contains("--"))
+    let op = e.op.replace("()","")
     let reverse = op.starts_with("/") || op.starts_with("\\") || op.starts_with("|")
-    if reverse || op.contains("<<") { message_tip(mut d,x,y,if e.src==e.dst { -1.0 } else { -sign },op,st) }
-    if !reverse { message_tip(mut d,u,end,sign,op,st) }
-    for side in [true,false] {
-        if (side && op.starts_with("()")) || (!side && op.ends_with("()")) {
-            let cx = if side { x+sign*6.0 } else { u-sign*12.0 }
-            d.scene.strokes.push(mermaid.Stroke { kind:.Arc,p0:mermaid.Pt.new(cx,end),p1:mermaid.Pt.new(4.0,0.0),ctrl:mermaid.Pt.new(0.0,std.f32.TAU),color:st.line,width:1.0 })
-        }
+    let looped = e.src==e.dst
+    let out: f32 = if looped || x<=u { 1.0 } else { -1.0 }
+    let incoming = if looped { -1.0 } else { out }
+    let end = if looped { y+loop_h } else { y }
+    let dashed = op.contains("--")
+    let start = x
+    let stop = u
+    // The circle sits between the lifeline and the tip. On a self-call
+    // the two circles belong to different rows of the loop.
+    if e.op.starts_with("()") {
+        ring(mut d,x+out*4.0,y,4.0,st.line)
+        start+=out*8.0
     }
+    if after(e.op,"-").contains("()") {
+        ring(mut d,u-incoming*4.0,end,4.0,st.line)
+        stop-=incoming*8.0
+    }
+    if reverse || op.contains("<<") { message_tip(mut d,start,y,-out,op,st) }
+    if !reverse { message_tip(mut d,stop,end,incoming,op,st) }
+    if looped {
+        let turn = x+loop_h*1.75
+        rule(mut d,start,y,turn,y,st.line,dashed)
+        rule(mut d,turn,y,turn,end,st.line,dashed)
+        start = turn
+    }
+    rule(mut d,start,end,stop,end,st.line,dashed)
     end
 }
 
@@ -145,8 +157,8 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
         height = std.num.max(height,extra+size*1.35*p.name.split("\n").len().to_f32())
         if i>0 { gaps[i] = std.num.max(gaps[i],(widths[i-1]+w)/2.0+26.0) }
     }
-    gaps[0] = widths[0]/2.0+24.0
-    gaps[n] = widths[n-1]/2.0+24.0
+    gaps[0] = widths[0]/2.0+q.margin_x
+    gaps[n] = widths[n-1]/2.0+q.margin_x
     let next_created: Option<u64> = .None
     for e in q.events {
         if e.kind=="create" { next_created = .Some(e.src) }
@@ -172,7 +184,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
         xs.push(width) }
     width = std.num.max(width+gaps[n]+q.depth.to_f32()*10.0,widest+q.depth.to_f32()*20.0)
     d.scene.width = width
-    let top = 14.0+band
+    let top = q.margin_y+band
     let y = top+height+if compact { 8.0 } else { 22.0 }
     let frames: Vec<FrameSpan> = []
     let badges: Vec<mermaid.Fill> = []
@@ -228,7 +240,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             if e.op.ends_with("+") { q.actors[e.dst].active.push(y) }
             for j in first..d.scene.strokes.len() { d.scene.strokes[j].group = g }
             if created { y+=if icon { height-18.0 } else { height/2.0 } }
-            if e.op.ends_with("-") && !e.op.ends_with("--") && !e.op.contains("/") { close_bar(mut d,mut q.actors[e.src],x,y,st,blocked[e.src]) }
+            if e.op.ends_with("-") && !e.op.ends_with("--") && !e.op.contains("/") && !e.op.contains("\\") { close_bar(mut d,mut q.actors[e.src],x,y,st,blocked[e.src]) }
             if pending is .Some(id) { q.actors[id].died = y+13.0
                 pending = .None }
             y+=if compact { 9.0 } else { 26.0 }
@@ -259,9 +271,15 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             outline(mut d,frame.left,frame.top,frame.right-frame.left,y-frame.top,st.node_border)
             y+=if compact { 6.0 } else { 14.0 }
         } else {
-            let w = seq_width(e.kind,m,size)+20.0
+            let kind = if e.kind=="par_over" { "par" } else { e.kind.clone() }
+            let line_height = size*1.35*e.text.split("\n").len().to_f32()
+            let w = seq_width(kind,m,size)+20.0
             let span = seq_width(e.text,m,size)+w+45.0
             let frame = frame_span(q.events,k,xs,width,span,frames.len())
+            if e.kind=="par_over" {
+                frame.left = 6.0
+                frame.right = width-6.0
+            }
             if !frames.is_empty() && e.kind!="divider" {
                 let parent = frames[frames.len()-1]
                 frame.left = std.num.max(frame.left,parent.left+10.0)
@@ -294,24 +312,24 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
                 if e.kind=="rect" { y+=10.0
                     continue }
                 box(mut d,x,y,w,size*1.35+10.0,st.node_fill,2.0)
-                let _ = multiline(mut d,m,e.at,e.kind,x+w/2.0,y+5.0,st.text,size,g)
+                let _ = multiline(mut d,m,e.at,kind,x+w/2.0,y+5.0,st.text,size,g)
                 tx+=w
             }
             let right = if e.kind=="divider" { tx-5.0 } else { x+w }
             if !e.text.is_empty() {
                 let label = "[${e.text}]"
                 right = tx+seq_width(label,m,size)+5.0
-                box(mut d,tx-5.0,y+2.0,right-tx+5.0,size*1.35+6.0,st.surface,2.0)
+                box(mut d,tx-5.0,y+2.0,right-tx+5.0,line_height+6.0,st.surface,2.0)
                 d.scene.width = std.num.max(d.scene.width,right+6.0)
                 let _ = multiline(mut d,m,e.at,label,tx+seq_width(label,m,size)/2.0,y+5.0,st.text,size,g)
             }
             let left = if e.kind=="divider" { tx-5.0 } else { x }
             for j in 0..n {
                 if xs[j]+5.0+q.actors[j].active.len().to_f32()*4.0>=left && xs[j]-5.0<=right {
-                    blocked[j].push(mermaid.Rect.new(left,y,right-left,size*1.35+10.0))
+                    blocked[j].push(mermaid.Rect.new(left,y,right-left,line_height+10.0))
                 }
             }
-            y+=size*1.35+if compact { 12.0 } else { 21.0 }
+            y+=line_height+if compact { 12.0 } else { 21.0 }
         }
     }
     for e in q.events {
@@ -346,7 +364,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
     }
     for p in body { d.scene.strokes.push(p) }
     for badge in badges { d.scene.fills.push(badge) }
-    d.scene.height = y+height+20.0
+    d.scene.height = y+height+q.margin_y
 }
 
 fn actor_symbol(mut d: Drawing,x: f32,y: f32,kind: str,c: color.Rgba) {

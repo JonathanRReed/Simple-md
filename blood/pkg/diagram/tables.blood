@@ -143,16 +143,17 @@ fn free_label(d: Drawing,x: f32,y: f32,w: f32,h: f32) -> mermaid.Pt {
     mermaid.Pt.new(x,y)
 }
 
-fn class_order(text: str) -> str {
+fn class_order(text: str,heading: u64) -> str {
     let data = text.split("\n")
     if data.len()<2 { return text.clone() }
     let out: Vec<str> = []
     for v in data { if v.starts_with("«") { out.push(v.clone()) } }
-    out.push(data[0].clone())
-    for i in 1..data.len() {
+    let start = std.num.min(heading,data.len())
+    for i in 0..start { out.push(data[i].clone()) }
+    for i in start..data.len() {
         if !data[i].starts_with("«") && !data[i].contains("(") { out.push(data[i].clone()) }
     }
-    for i in 1..data.len() {
+    for i in start..data.len() {
         if !data[i].starts_with("«") && data[i].contains("(") { out.push(data[i].clone()) }
     }
     std.text.join(out,"\n")
