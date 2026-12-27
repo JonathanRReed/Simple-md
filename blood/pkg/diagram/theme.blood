@@ -10,7 +10,7 @@ fn settings(mut a: Source,t: str) -> bool {
         let v = after(pair,":").replace("'","").replace("\"","")
         if key=="init" || key=="initialize" || key=="config" || key=="themeVariables" { continue }
         match key {
-            "theme" | "look" | "background" | "primaryColor" | "primaryTextColor" | "primaryBorderColor" |
+            "theme" | "look" | "handDrawnSeed" | "background" | "primaryColor" | "primaryTextColor" | "primaryBorderColor" |
             "secondaryColor" | "secondaryTextColor" | "secondaryBorderColor" | "tertiaryColor" |
             "tertiaryBorderColor" | "textColor" | "lineColor" | "clusterBkg" | "clusterBorder" |
             "mainBkg" | "nodeBorder" | "nodeTextColor" | "edgeLabelBackground" | "actorBkg" |
@@ -38,6 +38,9 @@ priv fn palette(mut st: mermaid.Style,colors: [u32]) {
 
 fn configure(mut st: mermaid.Style,mut d: Drawing,a: Source) {
     if a.options.is_empty() { return }
+    if a.options.lookup("look")==.Some("handDrawn") {
+        d.sketch_seed = .Some(std.num.parse_u64(a.options.get("handDrawnSeed") ?? "") ?? 1583)
+    }
     let name = a.options.get("theme") ?? ""
     d.color_groups = name.ends_with("-color")
     d.edge_background = d.color_groups || a.options.contains("edgeLabelBackground")

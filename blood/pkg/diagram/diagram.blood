@@ -15,6 +15,7 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
             problem(mut d,1,"cannot separate diagram lines and labels")
         }
     }
+    if d.error.is_empty() && d.sketch_seed is .Some(seed) { sketch(mut d.scene,seed) }
     if d.background is .Some(bg) && !d.scene.fills.is_empty() {
         d.scene.fills[0] = .Rect { x:0.0,y:0.0,w:d.scene.width,h:d.scene.height,color:bg,radius:0.0,corners:.Rounded,layer:0 }
     }

@@ -19,6 +19,7 @@ pub struct Item {
 }
 
 pub struct Drawing {
+    sketch_seed: Option<u64> = .None
     color_groups: bool = false
     edge_background: bool = false
     background: Option<color.Rgba> = .None

@@ -31,3 +31,14 @@ test "diagram.style properties cascade independently" {
     }
     assert(seen)
 }
+
+test "diagram.hand drawn strokes are stable and keep the same anchors" {
+    let src = "---\nconfig:\n  look: handDrawn\n  handDrawnSeed: 10\n---\nflowchart LR\nA --> B"
+    let a = example(src)
+    let b = example(src)
+    let c = example(src.replace("10","12"))
+    let plain = example("flowchart LR\nA --> B")
+    assert(a.error.is_empty() && a.scene.strokes.len()>plain.scene.strokes.len())
+    assert(a.scene.strokes==b.scene.strokes && a.scene.strokes!=c.scene.strokes)
+    assert(a.scene.edges[0].waypoints==plain.scene.edges[0].waypoints)
+}
