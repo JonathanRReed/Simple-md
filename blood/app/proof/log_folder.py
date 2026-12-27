@@ -39,9 +39,17 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         run(f"open {note}\nmenu 51\ntype unsaved\nsay\n", kill=True)
         assert len(list(logs.glob("*.smd"))) == 1
         logs.chmod(0o755)
-        out = run("say\n")
+        out = run("say\nsource-bytes unsavedbase␊\n")
         print(out)
-        assert "toast []" not in out, "an unsaved draft exists and the app says nothing"
+        assert "FAILED" not in out, "the draft did not come back"
+        assert logs.stat().st_mode & 0o777 == 0o700
+        logs.chmod(0)
+        try:
+            out = run("say\n")
+        finally:
+            logs.chmod(0o700)
+        print(out)
+        assert "recovery folder" in out, "the drafts can't be read and the app says nothing"
     else:
         def deny():
             for log in logs.glob("*.smd"):

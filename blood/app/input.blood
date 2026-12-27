@@ -528,7 +528,12 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
     for b in p.buttons { if b.at.holds(x, y) { act = .Some(b.act.clone()) } }
     if act is .Some(a) {
         match a {
-            .Open { path } => { p.editor.authorized = true; p.read(o.settings, path, jobs) }
+            .Open { path } => {
+                // This tab belongs to a draft that has not opened yet.
+                if p.editor.draft != "" { p.editor.commands.push(SOURCE); return }
+                p.editor.authorized = true
+                p.read(o.settings, path, jobs)
+            }
             .New => p.editor.commands.push(SOURCE)
             .Panel => Mac.open_panel()
             .Next => p.step(papers, true)

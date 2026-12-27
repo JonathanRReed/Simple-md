@@ -75,3 +75,115 @@ test "review: a disk check that never answers is shown as slow and Save As still
         assert slow && sent
     }
 }
+
+fn answer(mut s: Session, w: Workers, now: u64) needs { store.Disk } fails { store.Problem } {
+    let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+    let _ = w.samples.send(inspect(move job))
+    let _ = s.outside(w,now,true)?
+}
+
+test "undo past another document's arrival asks before anything is saved" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for choice in 0u32..3 {
+            let td = std.r#test.TempDir.with_prefix("review-undo")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            std.sys.write_text(path,"East\n")?
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let _ = s.insert("mine ",.Typing,1)?
+            assert s.save(w,2,"") && s.receive_now(w)
+            store.Disk.publish(path,"$root/note.bak.md",.Exclusive)?
+            std.sys.write_text(path,"West\n")?
+            assert s.check_disk(w)
+            answer(mut s,w,3)?
+            assert s.incoming is .None && s.saved() && s.text().bytes(0,99) == b"West\n"
+            let _ = s.apply(.Undo,4)?
+            assert s.text().bytes(0,99) == b"mine East\n" && s.state(5) == .Conflict
+            // Neither a new disk check, more typing nor Save may lift the question.
+            assert s.check_disk(w)
+            answer(mut s,w,6)?
+            let _ = s.insert("a longer piece of text ",.Typing,7)?
+            let _ = s.insert("and more",.Typing,3000)?
+            assert !s.due(90_000) && !s.save(w,90_000,"") && s.state(90_000) == .Conflict
+            assert std.sys.Fs.read_text(path)? == "West\n"
+            if choice == 0 {
+                let _ = s.choose(true,90_001)?
+                assert s.saved() && s.text().bytes(0,99) == b"West\n"
+            } else if choice == 1 {
+                let _ = s.choose(false,90_001)?
+                assert s.save(w,90_002,"") && s.receive_now(w) && s.saved()
+                assert std.sys.Fs.read_text(path)? != "West\n"
+            } else {
+                let _ = s.apply(.Undo,90_001)?
+                while s.apply(.Redo,90_002)? is .Some(_) {}
+                assert s.state(90_003) == .Conflict
+            }
+        }
+    }
+}
+
+test "redo to the document that came in saves by itself again" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("review-redo")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path,"East\n")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        store.Disk.publish(path,"$root/note.bak.md",.Exclusive)?
+        std.sys.write_text(path,"West\n")?
+        assert s.check_disk(w)
+        answer(mut s,w,3)?
+        let _ = s.apply(.Undo,4)?
+        assert s.state(5) == .Conflict
+        let _ = s.apply(.Redo,6)?
+        assert s.saved() && s.incoming is .None && s.text().bytes(0,99) == b"West\n"
+        let _ = s.insert("Now ",.Typing,7)?
+        assert s.due(9000) && s.save(w,9000,"") && s.receive_now(w)
+        assert std.sys.Fs.read_text(path)? == "Now West\n"
+    }
+}
+
+test "a disk check that answers after Save As cannot bring the old file back" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("review-late")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"base")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let _ = s.insert("mine ",.Typing,1)?
+        assert s.check_disk(w)
+        let .Ok(stuck) = w.jobs.try_recv() else { assert false; return }
+        let _ = s.save(w,100,"")
+        assert s.state(60_000) == .Slow && s.stop_waiting(w)
+        assert s.save(w,60_000,"$root/copy.md") && s.receive_now(w)
+        assert s.saved() && s.path == "$root/copy.md" && !s.checking
+        // The old disk answers now, while a check of the new file is on its way.
+        let _ = w.samples.send(inspect(move stuck))
+        assert s.check_disk(w)
+        let _ = s.outside(w,60_001,false)?
+        answer(mut s,w,60_002)?
+        assert !s.checking && s.path == "$root/copy.md"
+        let _ = s.insert("still ",.Typing,60_003)?
+        assert s.save(w,60_004,"") && s.receive_now(w) && s.saved()
+        assert std.sys.Fs.read_text(path)? == "base"
+        assert std.sys.Fs.read_text("$root/copy.md")? == "mine still base"
+    }
+}
+
+fn Session.receive_now(mut s: Session, w: Workers) -> bool needs { store.Disk } {
+    let .Ok(job) = w.jobs.try_recv() else { return false }
+    let _ = w.done.send(write(move job))
+    s.receive(w,true)
+}

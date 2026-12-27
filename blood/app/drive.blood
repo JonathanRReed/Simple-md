@@ -233,6 +233,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if !d.office.headless { return false }
             d.office.copied=rest.replace("␉","\t").replace("␊","\n").replace("␀","\0")
         }
+        "client-insert" => {
+            // Text as the Mac's own text system hands it over.
+            if !d.office.headless || d.panes[k].editor.client==0 { return false }
+            let c=ui.MacClient.take(d.panes[k].editor.client)
+            let _=c.paste(rest.replace("␀","\0"))
+            ui.MacClient.put(d.panes[k].editor.client,move c)
+        }
         "vim-mode" => return d.panes[k].editor.vim.status()==rest
         "source-drag" => {
             let source: view page.Source=d.panes[k].editor.source

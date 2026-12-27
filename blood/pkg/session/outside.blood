@@ -18,6 +18,7 @@ fn difference(old: str, next: str) -> text.Change {
 }
 
 struct Sample {
+    ticket: u64
     rev: u64
     base: Option<store.File>
     result: Result<Comparison, store.Problem>
@@ -27,6 +28,7 @@ struct Comparison {
     file: store.File
     conflict: bool = false
     saved: bool = false
+    other: bool = false
     change: Option<text.Change> = .None
     bom: Option<bool> = .None
 }
@@ -34,20 +36,41 @@ struct Comparison {
 /// The UI sends only a snapshot and ownership of the old baseline.
 pub fn Session.check_disk(mut s: Session, w: Workers) -> bool {
     if w.source.load(.Acquire) != s.doc.source() || s.base is .None || s.checking || s.started is .Some(_) || s.alternate is .Some(_) { return false }
-    let job = Write { stop:w.stop_for(0),compare: true, shot: s.doc.snapshot(), base: std.mem.replace(mut s.base, .None), path: s.path.clone() }
+    s.issued += 1
+    let job = Write { stop:w.stop_for(0),compare: true, ticket: s.issued, held: s.held, shot: s.doc.snapshot(), base: std.mem.replace(mut s.base, .None), path: s.path.clone() }
     s.checking = enqueue(mut s, w, move job)
+    if s.checking { s.check = s.issued }
+    s.check_since = .None
     s.checking
 }
 
-fn inspect(move job: Write) -> Sample needs { store.Disk } {
-    let Write { shot, base, stop, .. } = move job
-    stop.close()
-    defer shot.close()
-    let result: Result<Comparison, store.Problem> = if base is .Some(f) { try compare_disk(shot, f) } else { .Err(.InvalidPath) }
-    Sample { rev: shot.rev, base: move base, result: move result }
+/// Undo must not quietly write one document over another. Once it crosses the
+/// moment a different document came in, only the user's choice saves again.
+fn Session.hold(mut s: Session) {
+    let .Some(state) = s.taken else { return }
+    if s.doc.state() < state { s.held = true }
+    else if s.held && s.doc.state() == state { s.held = false; s.incoming = .None }
+    s.offer()
 }
 
-fn compare_disk(shot: text.Snapshot, base: store.File) -> Comparison needs { store.Disk } fails { store.Problem } {
+fn Session.offer(mut s: Session) {
+    if s.held && s.incoming is .None { if s.base is .Some(f) { s.incoming = .Some(f.clone()) } }
+}
+
+fn Session.settled(mut s: Session) {
+    s.taken = .None
+    s.held = false
+}
+
+fn inspect(move job: Write) -> Sample needs { store.Disk } {
+    let Write { shot, base, stop, ticket, held, .. } = move job
+    stop.close()
+    defer shot.close()
+    let result: Result<Comparison, store.Problem> = if base is .Some(f) { try compare_disk(shot, f, held) } else { .Err(.InvalidPath) }
+    Sample { ticket, rev: shot.rev, base: move base, result: move result }
+}
+
+fn compare_disk(shot: text.Snapshot, base: store.File, held: bool) -> Comparison needs { store.Disk } fails { store.Problem } {
     let file = store.open(base.path)?
     let same = file.id.inode == base.id.inode && file.id.device == base.id.device
     if file.resolved != base.resolved {
@@ -65,9 +88,9 @@ fn compare_disk(shot: text.Snapshot, base: store.File) -> Comparison needs { sto
     let local = bytes.to_str() catch { _ => fail .Encoding }
     // Another program may replace a file by saving it. But if the edited file
     // lives on under a new name, this one is a different document. Never mix them.
-    if !same && local != before && local != disk && store.Disk.elsewhere(base) {
-        return Comparison { file: move file, conflict: true }
-    }
+    // Saved text can make way for it, but Undo may not write it over this one.
+    let other = !same && local != disk && store.Disk.elsewhere(base)
+    if held || (other && local != before) { return Comparison { file: move file, conflict: true } }
     let .Clean(next) = store.merge(before, local, disk) else { return Comparison { file: move file, conflict: true } }
     let saved = next == disk
     if next == local { return Comparison { file: move file, saved } }
@@ -75,7 +98,7 @@ fn compare_disk(shot: text.Snapshot, base: store.File) -> Comparison needs { sto
     let bom = next.starts_with("﻿")
     let start: u64 = if bom { 3 } else { 0 }
     let c = difference(local[old..local.len()], next[start..next.len()])
-    Comparison { file: move file, saved, change: .Some(move c), bom: .Some(bom) }
+    Comparison { file: move file, saved, other, change: .Some(move c), bom: .Some(bom) }
 }
 
 /// A keystroke during the comparison invalidates the whole result. Retry on
@@ -88,10 +111,13 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
         let .Ok(found) = w.samples.try_recv() else { return .None }
         move found
     }
-    let Sample { rev, base, result } = move sample
+    // A Save As went past this check and gave the document another file.
+    if sample.ticket != s.check { return .None }
+    let Sample { rev, base, result, .. } = move sample
     s.checking = false
     s.base = move base
     if rev != s.rev() {
+        if s.alternate is .Some(_) { return .None }
         if !s.check_disk(w) { fail .Io }
         return .None
     }
@@ -104,7 +130,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
             fail e
         }
     }
-    let Comparison { file, saved, change, conflict, bom } = move comparison
+    let Comparison { file, saved, change, conflict, other, bom } = move comparison
     s.missing = false
     if file.path.lower() == s.path.lower() { s.path = file.path.clone() }
     if conflict {
@@ -118,6 +144,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
         let changed = s.changed
         let action = Action.Edit { changes: [move c], kind: .Other, after: .None }
         update = apply_file(mut s, move action, now, bom) catch { _ => fail .Encoding }
+        if other { s.taken = .Some(s.doc.state()) }
         s.allowed = was_allowed
         s.changed = if saved { 0 } else { changed }
     }
@@ -128,6 +155,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     let restored = if s.base is .Some(old) { old.id.writable == 0 && file.id.writable != 0 } else { false }
     s.base = .Some(move file)
     s.incoming = .None
+    s.offer()
     // An unrelated directory notification cannot acknowledge a failed publication.
     if !s.failed_destination() && (s.saved() || restored || s.failure == .Some(.Busy) || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular)) {
         s.failure = .None
@@ -172,6 +200,7 @@ pub fn Session.choose(mut s: Session, disk: bool, now: u64) -> Option<Update> ne
         update = apply_file(mut s, move action, now, .Some(bom)) catch { _ => fail .Encoding }
         s.doc.mark_saved(s.doc.state())
     } else { s.doc.mark_saved(std.u64.MAX) }
+    s.settled()
     s.failure = .None
     s.missing = false
     s.destination.blocked = .None
@@ -212,5 +241,6 @@ pub fn Session.follow(mut s: Session, path: str) {
         s.base = .Some(move f)
         s.path = path.clone()
         s.incoming = .None
+        s.offer()
     }
 }

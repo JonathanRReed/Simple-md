@@ -451,7 +451,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     let words = if p.editor.client == 0 && p.editor.clean && s.notice == (store.Notice {}) { "" } else { status(s, io, now) }
     if words != p.editor.status { p.editor.status = words; p.dirty = true }
     if p.closing || p.editor.closing {
-        if p.editor.waiting {
+        if p.editor.waiting && !s.only_checking(now) {
             o.quitting = false
             p.closing = false
             p.editor.closing = false
@@ -463,7 +463,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             p.editor.closing = true
             return 5
         }
-        if s.failure is .Some(_) || s.incoming is .Some(_) || s.log_error is .Some(_) || p.editor.marked.at != ui.MAC_NONE || !p.editor.recovery.is_empty() {
+        if s.failure is .Some(_) || s.incoming is .Some(_) || (s.log_error is .Some(_) && !s.safe_without_log()) || p.editor.marked.at != ui.MAC_NONE || !p.editor.recovery.is_empty() {
             p.closing = false
             let quitting = o.quitting
             o.quitting = false
@@ -571,7 +571,16 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
 fn Desk.reopen_draft(mut d: Desk) needs { store.Disk, std.sys.Fs, Mac, ui.WindowHost, page.Shaper } {
     let dir = d.office.logs.clone()
     let logs: Option<Vec<str>> = try store.drafts(dir)
-    let .Some(paths) = logs else { return }
+    let .Some(paths) = logs else {
+        if dir != "" {
+            let id = d.open_window(0)
+            if d.pane_of(id,0) is .Some(i) {
+                d.panes[i].words = ("Could not open the recovery folder. Unsaved drafts may be in it.",dir.clone())
+                d.panes[i].tell("Could not open the recovery folder: $dir")
+            }
+        }
+        return
+    }
     for path in paths {
         let draft = store.recover(path) catch { e => {
             if e != .Busy {

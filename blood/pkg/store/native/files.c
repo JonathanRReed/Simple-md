@@ -219,6 +219,14 @@ int smd_private(const char *s, size_t n) {
     if (!path(p,s,n) || p[0] != '/') return -8;
     if (mkdir(p,0700) && errno != EEXIST) return error();
     if (lstat(p,&st)) return error();
+    // A restore or copy can open our own folder to others. Close it again.
+    if (S_ISDIR(st.st_mode) && st.st_uid == geteuid() && st.st_mode & 077) {
+        int fd = open(p,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        if (fd < 0) return error();
+        int bad = fchmod(fd,0700) || fstat(fd,&st);
+        close(fd);
+        if (bad) return error();
+    }
     return S_ISDIR(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 077) ? 0 : -2;
 }
 int smd_claim(const char *s, size_t n) {

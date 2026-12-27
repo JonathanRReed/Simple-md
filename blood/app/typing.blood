@@ -455,6 +455,14 @@ fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now:
     } else { p.select(mut s, at, shift) }
 }
 
+/// What the text client holds more or less than the document after a refusal, in UTF-16.
+struct Extra { more: u64 = 0, less: u64 = 0 }
+
+fn Extra.drop(mut e: Extra, value: str, gone: u64) {
+    e.more += ui.edit_utf16(value,0,value.len(),value.len()).to_u64()
+    e.less += gone
+}
+
 fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
     needs { ui.WindowHost, ui.MacTextHost, Mac, page.Shaper } {
     let id = p.editor.client
@@ -469,6 +477,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
         }
         let selection=client_range(s.text(),s.place.selection)
         assert c.external(ui.MacRange { at:0,len:units },source_string(s.text(),0,s.text().len()),selection,0)
+        p.tell("Vim is in Normal mode. Press i, then insert the text again.")
         p.dirty=true
     }
     let provisional = if c.mark.at == ui.MAC_NONE { "" } else { ui.mac_slice(c.host, c.mark) }
@@ -497,8 +506,11 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
     p.editor.marked = c.mark
     let pending = std.mem.take(mut c.pending)
     let failed = false
+    let extra = Extra {}
+    let kept = p.editor.recovery.len()
     for change in pending {
         if failed || change.refused {
+            if !change.refused { extra.drop(change.value,change.range.len) }
             p.editor.recovery.push(change.value.clone())
             continue
         }
@@ -506,6 +518,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
         let b = s.text().from_utf16(change.range.at + change.range.len)
         if client_range(s.text(), text.Selection { anchor: a, head: b }) != change.range {
             failed = true
+            extra.drop(change.value,change.range.len)
             p.editor.recovery.push(change.value.clone())
             continue
         }
@@ -549,10 +562,15 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
         let update = s.apply(move action, now) catch { e => {
             p.tell("Input refused: $e")
             failed = true
+            extra.drop(change.value,change.range.len)
             p.editor.recovery.push(change.value.clone())
             continue
         } }
         if update is .Some(u) { p.updated(s, u) }
+    }
+    if failed && c.mark.at == ui.MAC_NONE {
+        // Give the client the document's text again, so the next words land where the caret is.
+        assert c.external(ui.MacRange { at:0,len:s.text().sum().utf16()+extra.more-extra.less },source_string(s.text(),0,s.text().len()),client_range(s.text(),s.place.selection),0)
     }
     if c.mark.at == ui.MAC_NONE && c.selection != client_range(s.text(), s.place.selection) {
         p.editor.others.clear()
@@ -563,7 +581,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
     ui.MacClient.put(id, move c)
     if check && !failed && !o.headless { p.check_word(s) }
     if assist { p.offer_tags(s) }
-    if !p.editor.recovery.is_empty() { p.tell("Input retained. Press Command-Shift-V to insert it.") }
+    if p.editor.recovery.len() > kept { p.tell("Input retained. Press Command-Shift-V to insert it.") }
     let events = std.mem.take(mut p.editor.input)
     if p.editor.marked.at == ui.MAC_NONE {
         for ev in events {

@@ -45,6 +45,7 @@ pub enum State { Saved, Editing, Saving, Slow, Failed, Conflict }
 pub fn Session.state(s: Session, now: u64) -> State {
     if s.alternate is .Some(t) { return if now.saturating_sub(t) > 1000 { .Slow } else { .Saving } }
     if s.started is .Some(t) { return if now.saturating_sub(t) > 1000 { .Slow } else { .Saving } }
+    if s.check_since is .Some(t) { if s.checking && now.saturating_sub(t) > 1000 { return .Slow } }
     if s.incoming is .Some(_) { return .Conflict }
     if s.failure is .Some(_) { return .Failed }
     if s.saved() { .Saved } else { .Editing }
@@ -55,7 +56,7 @@ pub fn Session.due(s: Session, now: u64) -> bool {
 }
 
 priv fn Session.deadline(s: Session, now: u64) -> u64 {
-    if s.base is .None || !s.allowed || s.saved() || s.missing { return std.u64.MAX }
+    if s.base is .None || !s.allowed || s.saved() || s.missing || s.held { return std.u64.MAX }
     if s.state(now) == .Failed { return s.save_retry ?? std.u64.MAX }
     if s.state(now) != .Editing { return std.u64.MAX }
     std.num.min(s.last + 900, (s.dirty_since ?? s.last) + 5000)
@@ -85,6 +86,7 @@ linear struct Write {
     approved: Option<store.File> = .None
     ticket: u64 = 0
     compare: bool = false
+    held: bool = false
     shot: text.Snapshot
     base: Option<store.File>
     path: str
@@ -114,7 +116,7 @@ fn Workers.stop_for(w: Workers,ticket: u64) -> store.Stop {
 }
 
 pub fn Session.stop_waiting(mut s: Session,w: Workers) -> bool {
-    if w.key() != s.doc.source() || (s.started is .None && s.alternate is .None) { return false }
+    if w.key() != s.doc.source() || (s.started is .None && s.alternate is .None && !s.checking) { return false }
     std.sync.Shared.with_mutex(w.stop) { mut last => last = s.issued }
     s.requests.clear()
     true
@@ -130,6 +132,7 @@ pub fn Session.request(mut s: Session, w: Workers, now: u64, move request: Reque
         if f.path != request.path || f.id.links != 1 || request.action != .Save { return false }
     }
     let named = !request.path.is_empty()
+    s.notice_check(now)
     if !named && request.action != .Save { return false }
     // A stranded write keeps its own snapshot and baseline. The alternate
     // uses a second file worker. Only success retires the original ticket.
@@ -141,7 +144,7 @@ pub fn Session.request(mut s: Session, w: Workers, now: u64, move request: Reque
         return true
     }
     if !named && s.failed_destination() { return false }
-    if !named && (s.incoming is .Some(_) || s.base is .None) { return false }
+    if !named && (s.incoming is .Some(_) || s.held || s.base is .None) { return false }
     if request.action == .Move {
         if s.incoming is .Some(_) || s.base is .None { return false }
         if !s.saved() {
@@ -169,6 +172,21 @@ pub fn Session.request(mut s: Session, w: Workers, now: u64, move request: Reque
     s.save_retry = .None
     s.failure = s.destination.blocked.clone()
     true
+}
+
+/// The time a disk check has been seen waiting. A network disk may never answer.
+fn Session.notice_check(mut s: Session, now: u64) {
+    if s.checking && s.check_since is .None { s.check_since = .Some(now) }
+}
+
+/// The text is in its file and only a disk check still waits.
+pub fn Session.only_checking(s: Session, now: u64) -> bool {
+    s.saved() && s.checking && s.started is .None && s.alternate is .None && s.state(now) == .Slow
+}
+
+/// Recovery is broken, but the text is in its file. Closing compares that file once more.
+pub fn Session.safe_without_log(s: Session) -> bool {
+    s.log_error is .Some(_) && s.saved() && s.base is .Some(_)
 }
 
 fn enqueue(mut s: Session, w: Workers, move job: Write) -> bool {
@@ -281,6 +299,9 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
             return true
         }
         s.ticket = r.ticket
+        // A check still waiting on the old disk no longer speaks for this document.
+        s.checking = false
+        s.check = 0
     }
     let Receipt { state, base, notice, error, duplicate, named, .. } = move r
     s.base = move base
@@ -296,8 +317,10 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
         s.backoff = 2000
         s.notice = move notice
         s.incoming = .None
+        if named { s.settled() }
         if s.base is .Some(f) { s.path = f.path.clone() }
     }
+    s.offer()
     if s.failed_destination() { s.failure = s.destination.blocked.clone() }
     if s.alternate is .None { queued(mut s, w, started) }
     true
@@ -350,7 +373,10 @@ pub fn Session.flush(mut s: Session, w: Workers, now: u64) fails { store.Problem
 
 /// Only call after both workers joined successfully.
 pub fn Session.check_closed(s: Session, w: Workers) needs { store.Disk } fails { store.Problem } {
-    if w.source.load(.Acquire) != s.doc.source() || s.rev() != w.durable() || s.started is .Some(_) { fail .Sequence }
+    if w.source.load(.Acquire) != s.doc.source() || s.started is .Some(_) { fail .Sequence }
+    // A disk that does not answer can't confirm the text either. The draft stays.
+    if s.safe_without_log() || s.checking { return }
+    if s.rev() != w.durable() { fail .Sequence }
     if !s.saved() { return }
     let draft = store.recover(s.log)?
     if s.base is .Some(f) {
@@ -368,6 +394,7 @@ pub fn Session.check_closed(s: Session, w: Workers) needs { store.Disk } fails {
 /// requests but must leave a failed save available for an explicit retry.
 pub fn Session.poll(mut s: Session, w: Workers, now: u64, autosave: bool) -> bool {
     if w.source.load(.Acquire) != s.doc.source() { return false }
+    s.notice_check(now)
     let changed = s.receive(w, false)
     if changed && !s.failed_destination() && (s.failure == .Some(.Full) || s.failure == .Some(.Io)) {
         s.save_retry = .Some(now + s.backoff)
@@ -388,8 +415,9 @@ pub fn Session.wait_ms(s: Session, now: u64) -> u64 {
 
 /// Start a final eligible save without waiting for disk on the event loop.
 pub fn Session.ready_to_close(mut s: Session, w: Workers, now: u64) -> bool {
-    if s.failure is .Some(_) || s.incoming is .Some(_) || s.log_error is .Some(_) || s.destination.pending() { return false }
-    if s.checking || s.started is .Some(_) || s.alternate is .Some(_) || s.rev() != w.durable() { return false }
+    let safe = s.safe_without_log()
+    if s.failure is .Some(_) || s.incoming is .Some(_) || (s.log_error is .Some(_) && !safe) || s.destination.pending() { return false }
+    if (s.checking && !s.only_checking(now)) || s.started is .Some(_) || s.alternate is .Some(_) || (s.rev() != w.durable() && !safe) { return false }
     if !s.saved() && s.allowed && s.base is .Some(_) {
         let _ = s.save(w, now, "")
         return false

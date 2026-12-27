@@ -66,6 +66,8 @@ Known limits:
 
 An edit is safe once the worker has written it, usually within 0.1 ms. What sits in the channel at a kill is lost: about one keystroke in normal typing, more if the disk stalls. The app should show it when `written` falls behind.
 
+If another program empties a file and waits a second or longer before it writes the rest, an edit typed in that pause is saved first and the rest goes to the replaced file. Programs that write in one go or replace the file are not affected.
+
 ## Draft write frequency
 
 The editor used to dispatch all pending journal entries as soon as its worker returned. Slower event loops give a flush time to finish between edits, so the same edit sequence can cause more writes. The first edit still goes straight to the worker. The session groups subsequent edits for at most a 20 ms scheduling interval or 16 queued revisions. Save, close, recovery retries and path changes bypass that interval. The durable revision still advances only after the file flush and name check.
