@@ -259,9 +259,11 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
             if title=="" { continue }
             let edge=if right || p.split.right.is_empty() || p.stacked() { p.w } else { p.column() }
             let y=down+if right { p.second_y() } else { 0.0 }
-            let r=box(edge-132.0,y+8.0,116.0,28.0)
+            let link=page.solid(p.theme.link,255)
+            let wide=p.stage.measure(title,13.0,500,link)+24.0
+            let r=box(edge-16.0-wide,y+8.0,wide,28.0)
             p.stage.quad(plain(r,all,page.solid(p.theme.code_back,255),page.solid(p.theme.rule,255),7.0),true)
-            let _=p.stage.say(title,r.x+12.0,r.y+18.0,13.0,500,page.solid(p.theme.link,255),r,true)
+            let _=p.stage.say(title,r.x+12.0,r.y+18.0,13.0,500,link,r,true)
             p.buttons.push(Press { at:r,act:if right { .LoadRight } else { .LoadPictures } })
         }
     }

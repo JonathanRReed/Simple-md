@@ -28,7 +28,8 @@ static NSMutableDictionary<NSNumber *,SmDownload *> *downloads;
 static NSUInteger heldBytes;
 static uint64_t sequence;
 
-// Use a numeric destination so a second DNS answer cannot change the peer.
+// Only public addresses. The request goes out by name, because many hosts refuse a TLS handshake without one.
+// If a second DNS answer names a private device, that device has no valid certificate for the host and gets no request.
 static BOOL publicAddress(const struct sockaddr *sa) {
     if (sa->sa_family==AF_INET) {
         uint32_t a=ntohl(((const struct sockaddr_in *)sa)->sin_addr.s_addr);
@@ -39,11 +40,6 @@ static BOOL publicAddress(const struct sockaddr *sa) {
     if (sa->sa_family!=AF_INET6) return NO;
     const uint8_t *a=((const struct sockaddr_in6 *)sa)->sin6_addr.s6_addr;
     return (a[0]&0xe0)==0x20 && !(a[0]==0x20 && (a[1]==2 || (a[1]==1 && !a[2])));
-}
-static NSString *numericHost(const struct sockaddr *sa) {
-    char host[NI_MAXHOST];
-    if (getnameinfo(sa,sa->sa_len,host,sizeof host,NULL,0,NI_NUMERICHOST)) return nil;
-    return @(host);
 }
 // Public addresses can also belong to the Mac or another host on its subnet.
 static BOOL onLink(const struct sockaddr *peer,const struct ifaddrs *list) {
@@ -61,19 +57,16 @@ static BOOL onLink(const struct sockaddr *peer,const struct ifaddrs *list) {
     }
     return NO;
 }
-static NSString *destination(NSString *host) {
+static BOOL publicHost(NSString *host) {
     if ([host hasSuffix:@".local"] || [host hasSuffix:@".local."] || [host isEqual:@"localhost"] ||
-        (![host containsString:@"."] && ![host containsString:@":"])) return nil;
+        (![host containsString:@"."] && ![host containsString:@":"])) return NO;
     struct addrinfo hints={.ai_socktype=SOCK_STREAM}, *list;
-    if (getaddrinfo(host.UTF8String,NULL,&hints,&list)) return nil;
+    if (getaddrinfo(host.UTF8String,NULL,&hints,&list)) return NO;
     struct ifaddrs *interfaces;
-    if (getifaddrs(&interfaces)) { freeaddrinfo(list); return nil; }
-    NSString *result=nil;
-    for (struct addrinfo *i=list;i;i=i->ai_next) {
-        NSString *ip=numericHost(i->ai_addr);
-        if (!ip || !publicAddress(i->ai_addr) || onLink(i->ai_addr,interfaces)) { result=nil; break; }
-        if (!result || i->ai_family==AF_INET) result=ip;
-    }
+    if (getifaddrs(&interfaces)) { freeaddrinfo(list); return NO; }
+    BOOL result=list!=NULL;
+    for (struct addrinfo *i=list;i && result;i=i->ai_next)
+        result=publicAddress(i->ai_addr) && !onLink(i->ai_addr,interfaces);
     freeifaddrs(interfaces);
     freeaddrinfo(list);
     return result;
@@ -98,18 +91,14 @@ static void requestPicture(SmDownload *d) {
     d.test=root && root[0]=='/' && root[1] && port && [host isEqual:@"127.0.0.1"] && [url.port.stringValue isEqual:@(port)];
     BOOL test=d.test;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
-        NSString *ip=test ? host : destination(host);
+        BOOL allowed=test || publicHost(host);
         dispatch_async(pictures,^{
             if (d.state) return;
-            if (!ip) return finishPicture(d,2);
+            if (!allowed) return finishPicture(d,2);
             NSURLComponents *parts=[NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:YES];
-            parts.host=[ip containsString:@":"] ? [NSString stringWithFormat:@"[%@]",ip] : ip;
             parts.fragment=nil;
             if (!parts.URL) return finishPicture(d,2);
             NSMutableURLRequest *r=[NSMutableURLRequest requestWithURL:parts.URL];
-            NSString *authority=[host containsString:@":"] ? [NSString stringWithFormat:@"[%@]",host] : host;
-            if (url.port) authority=[authority stringByAppendingFormat:@":%@",url.port];
-            [r setValue:authority forHTTPHeaderField:@"Host"];
             [r setValue:@"ImageReader/1" forHTTPHeaderField:@"User-Agent"];
             [r setValue:@"*" forHTTPHeaderField:@"Accept-Language"];
             [r setValue:@"close" forHTTPHeaderField:@"Connection"];

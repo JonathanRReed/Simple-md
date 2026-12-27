@@ -156,7 +156,7 @@ int main(void) {
         other.write_text(f"![Other]({base}/other)")
         run("scope",["/tab"],f"menu 295\nweb-idle\nweb-states 1\nopen {other}\nweb-states 0\nmenu 103\nweb-states 1\nmenu 101\nmenu 38\nweb-states 0")
         assert [p for p,_ in requests]==["/large","/tab"],requests
-        run("split",["/right"],f"open {other}\nmenu 92\nweb-button Load pictures\nweb-right Load pictures\nclick\nreader-idle\nreader-idle\nweb-right loaded\nweb-states 0\nshot {build}/web-split.png")
+        run("split",["/right"],f"open {other}\nmenu 92\nweb-button Load pictures\nweb-right Load pictures\nclick\nweb-idle\nreader-idle\nweb-right loaded\nweb-states 0\nshot {build}/web-split.png")
         assert [p for p,_ in requests]==["/large","/tab","/right"],requests
         run("pool",[f"/pool{i}" for i in range(4)],"menu 295\nweb-idle\nweb-button Try Again")
         assert len(requests)==7
@@ -167,13 +167,13 @@ int main(void) {
         assert 14<time.monotonic()-start<19
         sys.exit()
     run("default",["/a"],"reader-idle\nweb-button Load pictures\nno-image\nweb-states 0\nweb-output missing")
-    run("blocked",["/a"],"menu 295\nreader-idle\nweb-states 2",allow=False)
+    run("blocked",["/a"],"menu 295\nweb-idle\nreader-idle\nweb-states 2",allow=False)
     assert not requests
-    run("click",["/a?size=2%2F3#section"],f"web-button Load pictures\nshot {build}/web-off.png\nclick\nreader-idle\nweb-states 1\nreader-idle\nweb-image\nshot {build}/web-on.png\nweb-image\ncopy-web-address\nclipboard-is {base}/a?size=2%2F3#section\nweb-output loaded")
-    run("always",["/b"],f"reader-idle\nweb-states 1\nreader-idle\nweb-image\nshot {root}/auto.png\nweb-image\nweb-off\nweb-states 0\nweb-output missing",True)
+    run("click",["/a?size=2%2F3#section"],f"web-button Load pictures\nshot {build}/web-off.png\nclick\nweb-idle\nweb-states 1\nreader-idle\nweb-image\nshot {build}/web-on.png\nweb-image\ncopy-web-address\nclipboard-is {base}/a?size=2%2F3#section\nweb-output loaded")
+    run("always",["/b"],f"web-idle\nweb-states 1\nreader-idle\nweb-image\nshot {root}/auto.png\nweb-image\nweb-off\nweb-states 0\nweb-output missing",True)
     assert [p for p,_ in requests]==["/a?size=2%2F3","/b"]
-    run("redirect",["/hop5","/hop6","/http","/private","/bad","/big"],"menu 295\nreader-idle\nweb-states 132274\nweb-button Try Again")
-    run("refuse",["http://127.0.0.1/x","https://[::1]/x","https://169.254.1.1/x","https://192.168.1.1/x","https://172.16.0.1/x",base.replace("//","//user:password@")+"/x"],"menu 295\nreader-idle\nweb-states 222222")
+    run("redirect",["/hop5","/hop6","/http","/private","/bad","/big"],"menu 295\nweb-idle\nreader-idle\nweb-states 132274\nweb-button Try Again")
+    run("refuse",["http://127.0.0.1/x","https://[::1]/x","https://169.254.1.1/x","https://192.168.1.1/x","https://172.16.0.1/x",base.replace("//","//user:password@")+"/x"],"menu 295\nweb-idle\nreader-idle\nweb-states 222222")
     run("formats",["/svg","/stream"],"menu 295\nweb-idle\nweb-states 14")
     run("palette",["/retry"],"menu 36\ntype Load pictures\nchoices Load pictures\nkey 13 0\nweb-idle\nweb-states 5\nweb-button Try Again\nclick\nweb-idle\nweb-states 1")
     peak=0

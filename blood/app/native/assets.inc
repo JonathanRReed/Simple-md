@@ -49,8 +49,7 @@ uint32_t sm_asset(const uint8_t *root,size_t n,const uint8_t *relative,size_t le
         }
         const char *name=[parts.lastObject fileSystemRepresentation];
         int fd=openat(dir,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
-        close(dir);
-        if (fd<0) return 0;
+        if (fd<0) { close(dir); return 0; }
         size_t at=0;
         while (at<size) {
             ssize_t wrote=write(fd,bytes+at,size-at);
@@ -58,6 +57,10 @@ uint32_t sm_asset(const uint8_t *root,size_t n,const uint8_t *relative,size_t le
             if (wrote<=0) break;
             at+=wrote;
         }
-        return close(fd)==0 && at==size;
+        BOOL whole=close(fd)==0 && at==size;
+        // The file is ours: O_EXCL made it above.
+        if (!whole) unlinkat(dir,name,0);
+        close(dir);
+        return whole;
     }
 }
