@@ -9,7 +9,7 @@ import time
 assert os.environ["MAC_SLOT_HELD"]
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
-    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"home"))
+    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/".home"))
     folder = root/"notes"
     folder.mkdir()
     for n in range(1,10001):
@@ -54,13 +54,13 @@ quit?
     ready = root/"ready.png"
     steps.write_text(f"""open {a}
 menu 37
-choices A.md|B.md
+choices A.md|B.md|notes
 shot {ready}
 pause
 pause
 pause
-choices A.md|C.md
-to 728 160
+choices A.md|C.md|notes
+to 92 160
 click
 front-file C.md
 cmd q

@@ -58,8 +58,12 @@ void sm_siblings(uint64_t host, int32_t turn, int32_t direction, const uint8_t *
                     return;
                 }
                 NSUInteger start = count > 300 && index > 150 ? MIN(index-150,count-300) : 0;
-                for (NSUInteger i=start; i<MIN(count,start+300); i++)
-                    add(6, turn, host, [folder stringByAppendingPathComponent:names[i]]);
+                for (NSUInteger i=start; i<MIN(count,start+300); i++) {
+                    NSString *path=[folder stringByAppendingPathComponent:names[i]];
+                    // AppKit normalizes away the trailing directory separator.
+                    if ([names[i] hasSuffix:@"/"] && ![path hasSuffix:@"/"]) path=[path stringByAppendingString:@"/"];
+                    add(6,turn,host,path);
+                }
                 add(6, turn, host, nil);
             }
         });

@@ -103,7 +103,11 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
         for other in recent {
             if other.path!=item.path && name_of(other.path)==name_of(item.path) { duplicate=true; break }
         }
-        let folder = if duplicate { p.stage.fitted(dir,clip.w,CAPTION,400,muted) } else { name_of(dir) }
+        let folder = name_of(dir)
+        if duplicate {
+            let parent = folder_of(dir)
+            folder = p.stage.fitted("${name_of(parent)}/$folder",clip.w,CAPTION,400,muted)
+        }
         let _ = p.stage.say(folder,x,top+34.0,CAPTION,400,muted,clip,false)
         let _ = p.stage.say(age,x+w-width,top+26.0,CAPTION,400,muted,row,false)
         p.buttons.push(Press { at:row, act:.Open { path:item.path.clone() } })
