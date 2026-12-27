@@ -18,5 +18,9 @@ prove([
                           "find-error Pattern too long", "key 127 0", "match 1 0", "menu 87"]),
     ("dense", ["cat " * 5001], ["menu 14", "menu 87", "type ca.", "match 5001 0",
                                 "info-has 1 of 5001", "type [", "find-error Invalid pattern", "menu 87"]),
+    *[(f"fault{fault}",["North North"],["menu 14","menu 87","type Nor.h","match 2 0",
+        "pattern-fault "+fault,"match 0 0","find-error "+message,"info-has "+message,
+        "menu 87","find-error","menu 87","match 2 0","menu 87",source("North North")])
+        for fault,message in [("2","Search timed out"),("3","Search timed out"),("4","Search timed out"),("internal","Search failed")]],
     ("disclosure", [details], ["menu 14", "type Harbor", "match 1 0", "at Harbor", source(details)]),
 ])

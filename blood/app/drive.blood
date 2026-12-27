@@ -503,6 +503,22 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "find-query" => return d.panes[k].find.query==rest
         "find-board" => return find_seed("")==rest
+        "pattern-fault" => {
+            if !d.office.headless || !d.panes[k].find.pattern || d.panes[k].page.matches.is_empty() { return false }
+            if rest=="internal" {
+                if d.panes[k].pattern_result(std.u32.MAX.to_u64()-2,32768) { return false }
+            } else {
+                let i=paper_of(papers,d.panes[k].id) ?? { return false }
+                d.panes[k].look_for()
+                let call=0u64
+                d.panes[k].pattern_slice(papers[i]) { _ =>
+                    call+=1
+                    if call>=n.to_u64() { 1_750_000_000u64 } else { 1_000_000_000u64 }
+                }
+                if call!=n.to_u64() { return false }
+            }
+            d.panes[k].dirty=true
+        }
         "find-error" => return d.panes[k].find.problem == rest
         "info-has" | "info-lacks" => {
             for line in d.panes[k].stage.said { if line.text.contains(rest) { return what=="info-has" } }

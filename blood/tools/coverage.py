@@ -21,6 +21,8 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/proof/find_read.py','FIND-06 FIND-36',
+           'Injects deadline expiry after collection, matching and highlight creation, and the native failure code. app/search_tests.blood checks time and text limits.')
 works('app/proof/daily_display.py','VIM-12 VIM-14')
 map_checks('works','app/spelling_tests.blood','SPELL-17',
            'Tests the old spelling scope fixtures, including raw HTML children, frontmatter, labels and MDX. app/proof/daily_spelling.py checks native ranges.')
@@ -136,9 +138,7 @@ map_checks('works','app/proof/daily_git.py','SRC-52',
 works('app/proof/daily_frames.py','SRC-20 SRC-22 LIVE-09 LIVE-34 LIVE-35 LIVE-38')
 map_checks('works','app/proof/daily_search_limits.py','FIND-05',
            '`blood/app/search_tests.blood` checks the budget in UTF-16 units plus 16 per rendered block, text run and object.')
-partly('app/search_tests.blood','FIND-06','The 750 ms deadline spans slices and native matching. No timed fixture forces expiry while building highlights.')
 partly('app/search_tests.blood','FIND-35','Searching starts at 150 ms of pending Read regex work. Editor recount timing remains open.')
-partly('app/search_tests.blood','FIND-36','Timeout and internal failure codes have separate messages. `blood/app/proof/find_read.py` checks syntax and size. Native internal failure has not been forced.')
 works('app/proof/daily_patterns.py','FIND-25')
 works('app/proof/daily_zoom.py','CFG-19 CFG-114')
 works('app/proof/daily_counts.py','READ-105 NAV-55')
