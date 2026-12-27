@@ -21,6 +21,7 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_modal.py','VIM-10')
 works('pkg/page/summary_tests.blood','READ-93')
 works('pkg/page/live_tests.blood','LIVE-22')
 partly('pkg/page/live_tests.blood','LIVE-17 LIVE-21','Table links retain destinations and multiline titles in quotes and lists. Images retain addresses but drop titles.')
@@ -98,7 +99,7 @@ map_checks('works','app/proof/cli.py','CLI-129 CLI-130 CLI-131 CLI-134','and `bl
 works('app/proof/vim-window','VIM-01 VIM-03 VIM-06 VIM-07 VIM-26')
 map_checks('works','app/proof/vim.py','VIM-02','and `blood/app/proof/vim.tsv`')
 partly('app/proof/vim-window','VIM-08 VIM-09')
-map_checks('partly','app/proof/vim.py','VIM-10 VIM-11 VIM-12 VIM-13 VIM-14 VIM-17 VIM-18 VIM-20 VIM-21 VIM-22 VIM-23','and `blood/app/proof/vim.tsv`')
+map_checks('partly','app/proof/vim.py','VIM-11 VIM-12 VIM-13 VIM-14 VIM-17 VIM-18 VIM-20 VIM-21 VIM-22 VIM-23','and `blood/app/proof/vim.tsv`')
 
 map_checks('partly','app/proof/side_keys.py','SIDE-10','checks deep scrolling. Geometry reads remain uncounted.')
 map_checks('missing','app/proof/mode_place.py','SIDE-12','checks mode changes. Back after late layout remains open.')

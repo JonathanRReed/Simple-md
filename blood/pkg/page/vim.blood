@@ -23,6 +23,7 @@ pub struct Vim {
     priv last: str = ""
     priv inserted: str = ""
     priv insertion: u64 = 0
+    priv last_edit: u64 = 0
     priv insert_key: str = ""
 }
 
@@ -44,6 +45,10 @@ pub fn Vim.status(v: Vim) -> str {
 }
 
 pub fn Vim.changed(mut v: Vim,d: text.Delta) {
+    if d.len()!=0 {
+        let last=d.splice(d.len()-1)
+        v.last_edit=last.now+last.added
+    }
     if !v.enabled { return }
     for i in 0..26u64 {
         if v.marks[i]!=std.u64.MAX { v.marks[i]=d.map(v.marks[i],.Before) }
@@ -363,8 +368,8 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
         v.last=cmd.clone()
         return v.put(c,at,k=="p",n,step)
     }
-    if !visual && (k=="i" || k=="I" || k=="a" || k=="A" || k=="o" || k=="O" || k=="gI") {
-        let pos=if k=="I" { first_nonblank(c,line) } else if k=="a" && at<line.to { step(at,true) }
+    if !visual && (k=="i" || k=="I" || k=="a" || k=="A" || k=="o" || k=="O" || k=="gI" || k=="gi") {
+        let pos=if k=="gi" { std.num.min(v.last_edit,c.len()) } else if k=="I" { first_nonblank(c,line) } else if k=="a" && at<line.to { step(at,true) }
             else if k=="A" || k=="o" { line.to } else if k=="O" || k=="gI" { line.from } else { at }
         let nl=if k=="o" || k=="O" { c.file().ending().text() } else { "" }
         let start=if k=="o" { pos+nl.len() } else { pos }
