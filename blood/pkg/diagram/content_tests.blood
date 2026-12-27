@@ -53,3 +53,13 @@ test "diagram.quadrant class and point override" {
         return }
     assert(outer==22.0 && inner==18.0 && c.g==1.0)
 }
+
+test "diagram.flow edge IDs and emphasis survive inert decorations" {
+    let d = example("flowchart LR\nA[\"`**Review** *now*`\"] e1@--> B@{icon: \"missing:pack\", label: \"Inbox\"}\ne1@{ animate: true }")
+    assert(d.line==0 && d.scene.edges.len()==1 && d.scene.nodes.len()==2)
+    assert(d.items[0].role=="edge-id" && d.items[0].id=="e1")
+    assert(d.scene.labels[0].font.weight==700 && d.scene.labels[2].font.italic)
+    for name in ["fr-circ","start","cross-circ","f-circ","fork","notch-pent","docs","delay","tri","flip-tri","person","manual-input","st-rect","window-pane","lin-cyl","h-cyl","bang","brace-r","tag-proc","browser","console"] {
+        drawn_words("flowchart LR\nx@{ shape: $name, label: \"Visible\" } --> y","Visible")
+    }
+}

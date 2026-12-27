@@ -247,7 +247,12 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
                 r.h = r.w }
         }
         if !g.outlines.is_empty() && g.outlines.lookup(node.key) is .Some(form) {
-            if form=="divided" || form=="anchor" { r.h+=16.0 }
+            if form=="triangle" || form=="inverted" {
+                r.w = 2.0*(t.w+22.0)
+                r.h = 2.0*(t.h+22.0)
+            }
+            if form=="window" || form=="braces" { r.w+=18.0 }
+            if form=="divided" || form=="anchor" || form=="bar" || form=="window" || form=="lined-cylinder" { r.h+=16.0 }
             if form=="queue" { r.w+=18.0 }
             if form=="lined" { r.w+=16.0 }
             if form=="display" || form=="bow" { r.w+=32.0 }
@@ -428,7 +433,9 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
         } else {
             let body = r
             if !g.outlines.is_empty() && g.outlines.lookup(node.key) is .Some(form) {
-                if form=="divided" || form=="anchor" || form=="lined-doc" { body.y+=12.0
+                if form=="triangle" { body.y+=r.h*0.25 }
+                if form=="inverted" { body.y-=r.h*0.25 }
+                if form=="divided" || form=="anchor" || form=="lined-doc" || form=="documents" || form=="bar" || form=="window" || form=="lined-cylinder" { body.y+=12.0
                     body.h-=12.0 }
                 if form=="lined" || form=="queue" { body.x+=12.0
                     body.w-=12.0 }

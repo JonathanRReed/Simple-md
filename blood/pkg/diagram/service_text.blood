@@ -34,6 +34,10 @@ fn service_title(s: str,markdown: bool) -> ServiceTitle {
         } else if rich || markdown {
             if starts(body,i,"**") { token = "**"
                 kind = "b" }
+            else if rich && starts(body,i,"__") { token = "__"
+                kind = "b" }
+            else if rich && c==42 { token = "*"
+                kind = "i" }
             else if (i==0 || whitespace(body.byte(i-1))) && c==95 { token = "_"
                 kind = "i" }
             end = token.clone()
@@ -61,16 +65,18 @@ fn service_runs<M: mermaid.TextMeasure>(mut d: Drawing,src: str,m: M) {
     }
     let lines = std.mem.take(mut d.scene.labels)
     let ranges = std.mem.take(mut d.labels)
-    let last: u64 = 0
+    let last: u64 = std.u64.MAX
     let cursor: u64 = 0
     let t = ServiceTitle {}
     for i in 0..lines.len() {
         let l = lines[i]
         let at = ranges[i]
-        if last!=at.line {
+        if last!=at.start {
             let row = src[at.start..at.end]
-            t = service_title(before(after(row,"["),"]"),markdown)
-            last = at.line
+            if d.kind=="architecture-beta" { t = service_title(before(after(row,"["),"]"),markdown) }
+            else if row.contains("`") { t = service_title(row,true) }
+            else { t = ServiceTitle {} }
+            last = at.start
             cursor = 0
         }
         let pos = t.plain.find_from(l.text,cursor) ?? std.u64.MAX

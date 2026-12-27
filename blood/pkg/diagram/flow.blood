@@ -66,23 +66,30 @@ fn paint(text: str) -> mermaid.NodeStyle {
 fn shape(name: str) -> mermaid.NodeShape {
     match name {
         "rounded" | "event" | "round" => .Rounded
-        "circle" | "sm-circ" | "start" | "f-circ" | "cross-circ" | "crossed-circle" | "summary" | "junction" | "filled-circle" => .Circle
-        "dbl-circ" | "double-circle" | "stop" | "fr-circ" | "framed-circle" => .DoubleCircle
-        "stadium" | "terminal" | "ellipse" => .Stadium
-        "diam" | "diamond" | "decision" | "question" => .Diamond
+        "circle" | "small-circle" | "sm-circ" | "start" | "f-circ" | "cross-circ" | "crossed-circle" | "summary" | "junction" | "filled-circle" => .Circle
+        "dbl-circ" | "doublecircle" | "double-circle" | "stop" | "fr-circ" | "framed-circle" => .DoubleCircle
+        "stadium" | "pill" | "terminal" | "ellipse" => .Stadium
+        "diam" | "choice" | "diamond" | "decision" | "question" => .Diamond
         "hex" | "hexagon" | "prepare" => .Hexagon
-        "cyl" | "cylinder" | "database" | "db" | "disk" => .Cylinder
-        "subproc" | "subroutine" | "fr-rect" | "procs" | "processes" => .Subroutine
+        "cyl" | "lin-cyl" | "lined-cylinder" | "das" | "cylinder" | "database" | "db" | "disk" => .Cylinder
+        "subproc" | "subprocess" | "framed-rectangle" | "st-rect" | "stacked-rectangle" | "data-store" | "datastore" | "subroutine" | "fr-rect" | "procs" | "processes" => .Subroutine
         "trap-b" | "trapezoid-bottom" | "priority" | "trapezoid" => .Trapezoid
         "trap-t" | "manual" | "trapezoid-top" => .TrapezoidAlt
-        "lean-r" | "in-out" => .Parallelogram
-        "lean-l" | "out-in" => .ParallelogramAlt
-        "odd" => .Asymmetric
+        "lean-r" | "lean-right" | "in-out" => .Parallelogram
+        "lean-l" | "lean-left" | "out-in" => .ParallelogramAlt
+        "odd" | "flag" | "paper-tape" | "sl-rect" | "sloped-rectangle" | "manual-input" => .Asymmetric
+        "cloud" | "bang" => .Stadium
+        "bolt" | "com-link" | "lightning-bolt" => .Diamond
+        "notch-pent" | "notched-pentagon" | "loop-limit" => .Hexagon
+        "hourglass" | "collate" => .TrapezoidAlt
+        "delay" | "half-rounded-rectangle" | "person" => .Rounded
         _ => .Rect
     }
 }
 
 fn decoded(text: str) -> str {
+    if text.is_empty() { return "" }
+    if text.starts_with("\"`") && text.ends_with("`\"") { return clean(service_title(text,true).plain) }
     let s = clean(unquote(text)).replace("**","").replace("#quot;","\"").replace("#amp;","&").replace("#colon;",":").replace("#semi;",";").replace("&quot;","\"")
     if s.starts_with("<strong>") && s.ends_with("</strong>") && s.len()>17 { s = s[8..s.len()-9].clone() }
     if s.starts_with("fa:fa-") || s.starts_with("fab:fa-") || s.starts_with("fas:fa-") { s = after(s," ") }
@@ -131,8 +138,9 @@ fn node_spec(mut n: mermaid.FlowNode,t: Token,src: str) -> Range {
             at.end = at.start+q.len()
             if v.starts_with("\"") || v.starts_with("'") { at.end = std.num.min(t.inner.end,at.end+2) }
         }
+        if !v.is_empty() { return at }
         match name {
-            "sm-circ" | "start" | "framed-circle" | "fr-circ" | "stop" | "f-circ" | "cross-circ" | "crossed-circle" | "summary" | "junction" | "filled-circle" => {
+            "small-circle" | "sm-circ" | "start" | "framed-circle" | "fr-circ" | "stop" | "f-circ" | "cross-circ" | "crossed-circle" | "summary" | "junction" | "filled-circle" => {
                 n.label = ""
                 if name=="framed-circle" { n.shape = .DoubleCircle }
             }
@@ -178,11 +186,25 @@ fn group(mut f: Flow,mut a: Source,ts: Vec<Token>,mut pos: u64,src: str,mut d: D
         if spec {
             if src[ts[pos].at.start..ts[pos].at.end].starts_with("@{") {
                 let name = unquote(before(after(ts[pos].text,"shape:"),","))
-                if name=="image" || name=="icon" || ts[pos].text.contains("img:") || ts[pos].text.contains("icon:") {
-                    problem(mut d,at.line,"embedded image and icon resources are not supported")
+                if (name=="image" || ts[pos].text.contains("img:")) && !ts[pos].text.contains("label:") {
+                    problem(mut d,at.line,"an offline image needs a text label")
                     return []
                 }
                 let form = match name {
+                    "person" => { f.graph.icons.insert(key.clone(),"person")
+                        "" }
+                    "tri" | "triangle" | "extract" => "triangle"
+                    "flip-tri" | "flipped-triangle" | "manual-file" => "inverted"
+                    "h-cyl" | "horizontal-cylinder" => "queue"
+                    "lin-cyl" | "lined-cylinder" => "lined-cylinder"
+                    "docs" | "documents" | "st-doc" | "stacked-document" => "documents"
+                    "notch-rect" | "notched-rectangle" | "card" => "notch"
+                    "tag-rect" | "tagged-rectangle" | "tag-proc" | "tagged-process" => "tagged"
+                    "brace" | "brace-l" | "comment" | "brace-r" | "braces" => "braces"
+                    "win-pane" | "window-pane" | "internal-storage" => "window"
+                    "console" | "browser" | "folder" | "directory" => "divided"
+                    "fork" | "join" => "bar"
+                    "text" | "note" | "icon" | "image" | "bucket" => ""
                     "div-rect" | "divided-rectangle" | "div-proc" | "divided-process" => "divided"
                     "lin-rect" | "lin-proc" | "lined-process" | "lined-rectangle" | "shaded-process" => "lined"
                     "curv-trap" | "curved-trapezoid" | "display" => "display"
@@ -191,7 +213,7 @@ fn group(mut f: Flow,mut a: Source,ts: Vec<Token>,mut pos: u64,src: str,mut d: D
                     "doc" | "document" => "document"
                     "lin-doc" | "lined-document" => "lined-doc"
                     "cross-circ" | "crossed-circle" | "summary" => "cross"
-                    "start" | "sm-circ" | "f-circ" | "junction" | "filled-circle" => "dot"
+                    "start" | "small-circle" | "sm-circ" | "f-circ" | "junction" | "filled-circle" => "dot"
                     "stop" | "fr-circ" | "framed-circle" => "stop"
                     "anchor" => "anchor"
                     "rect" | "rectangle" | "proc" | "process" | "" => ""
@@ -202,6 +224,9 @@ fn group(mut f: Flow,mut a: Source,ts: Vec<Token>,mut pos: u64,src: str,mut d: D
                         }
                         ""
                     }
+                }
+                if ts[pos].text.contains("label:") && (form=="dot" || form=="cross" || form=="stop") {
+                    form = "marked"
                 }
                 f.graph.outlines.insert(key.clone(),form)
             }
@@ -233,7 +258,9 @@ fn chain(mut f: Flow,mut a: Source,ts: Vec<Token>,src: str,mut d: Drawing) {
             return }
         while i<ts.len() && (ts[i].kind==.Arrow || ts[i].kind==.EdgeId) {
             let at = ts[i].at
-            if ts[i].kind==.EdgeId { let _ = f.named.insert(ts[i].text.clone())
+            if ts[i].kind==.EdgeId {
+                let _ = f.named.insert(ts[i].text.clone())
+                d.items.push(Item { role:"edge-id",id:ts[i].text.clone(),at,text:"",group:f.graph.edges.len().to_u32() })
                 i+=1 }
             if i>=ts.len() || ts[i].kind!=.Arrow { problem(mut d,at.line,"expected an arrow")
                 return }

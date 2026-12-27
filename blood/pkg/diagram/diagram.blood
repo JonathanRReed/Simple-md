@@ -54,7 +54,7 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
     }
     let regions_chart = d.kind=="wardley-beta" || d.kind=="railroad-ebnf-beta" || d.kind=="venn-beta" || d.kind=="cynefin-beta"
     if regions_chart || d.kind=="treeView-beta" || d.kind=="ishikawa" || d.kind=="ishikawa-beta" || d.kind=="info" {
-        if !d.items.is_empty() || !a.styles.is_empty() || (a.rows[0].text!=d.kind && a.rows[0].text!="info showInfo") {
+        if (d.items.filter { item => item.role=="link" }).len()>0 || (a.rows[0].text!=d.kind && a.rows[0].text!="info showInfo") {
             problem(mut d,a.header,"unsupported configuration or link")
         } else if d.kind=="wardley-beta" { wardley(mut d,a,st,m) }
         else if d.kind=="railroad-ebnf-beta" { railroad(mut d,a,st,m) }
@@ -69,7 +69,7 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
         return d
     }
     if d.kind=="usecase-beta" || d.kind=="swimlane-beta" || d.kind=="agentflow-beta" || d.kind=="eventmodeling" {
-        if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text.contains(";") ||
+        if (d.items.filter { item => item.role=="link" }).len()>0 || a.rows[0].text.contains(";") ||
             (d.kind=="eventmodeling" && a.rows[0].text!=d.kind) {
             problem(mut d,a.header,"unsupported configuration or link")
             return d
@@ -79,14 +79,9 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
         return d
     }
     if d.kind=="flowchart" || d.kind=="graph" {
-        for item in d.items {
-            if item.role=="config" && item.text.replace(" ","")=="layout:grid" {
-                problem(mut d,item.at.line,"grid placement is not supported")
-                return d
-            }
-        }
         let g = flow(mut d,mut a,src)
         graph_layout(move g,mut d,a,st,m,src)
+        if d.line==0 && src.contains("`") { service_runs(mut d,src,m) }
         return d
     }
     let context = d.kind=="C4Context" || d.kind=="C4Container" || d.kind=="C4Component" || d.kind=="C4Deployment" || d.kind=="C4Dynamic"
@@ -94,7 +89,6 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
         for item in d.items {
             if item.role=="link" { problem(mut d,item.at.line,"links are not supported here") }
         }
-        if !a.styles.is_empty() { problem(mut d,a.styles[0].at.line,"unexpected line style") }
         if d.line>0 { return d }
         let g = if context { c4(mut d,mut a) } else if d.kind=="architecture-beta" { architecture(mut d,mut a) } else { requirements(mut d,mut a) }
         if g.title is .None {
@@ -122,7 +116,7 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
         return d
     }
     if d.kind=="treemap-beta" || d.kind=="radar-beta" {
-        if !d.items.is_empty() || !a.styles.is_empty() || (a.rows[0].text!=d.kind && a.rows[0].text!="treemap") {
+        if (d.items.filter { item => item.role=="link" }).len()>0 || (a.rows[0].text!=d.kind && a.rows[0].text!="treemap") {
             problem(mut d,a.header,"unsupported chart configuration or link")
         } else if d.kind=="treemap-beta" { treemap(mut d,a,st,m) }
         else { radar(mut d,a,st,m) }

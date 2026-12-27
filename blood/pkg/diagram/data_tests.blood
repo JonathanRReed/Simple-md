@@ -14,7 +14,7 @@ test "diagram.unsupported diagrams and resources name the source line" {
         let d = example("%% comment\n$header\nA")
         assert(d.line==2 && d.error.contains("unsupported diagram"))
     }
-    assert(example("---\nconfig:\n  layout: grid\n---\nflowchart LR\nA --> B").line==3)
+    assert(example("---\nconfig:\n  layout: grid\n---\nflowchart LR\nA --> B").line==0)
     assert(example("flowchart LR\nA@{ img: \"file:///tmp/private.png\" }").line==2)
     drawn_words("flowchart LR\nA --> B@{shape: div-rect, label: \"Two parts\"}","A Two parts")
 }

@@ -1,7 +1,7 @@
 namespace diagram
 
 fn paper_shape(form: str) -> bool {
-    form=="tag" || form=="document" || form=="lined-doc"
+    form=="documents" || form=="tag" || form=="document" || form=="lined-doc"
 }
 
 priv fn paper_edge(r: mermaid.Rect,t: f32) -> f32 {
@@ -11,6 +11,10 @@ priv fn paper_edge(r: mermaid.Rect,t: f32) -> f32 {
 
 fn shape_port(p: mermaid.Pt,r: mermaid.Rect,form: str,h: bool,sign: f32) -> mermaid.Pt {
     let q = p
+    if (form=="triangle" || form=="inverted") && h {
+        let t = (p.y-r.y)/r.h
+        q.x = r.center().x+sign*r.w*0.5*if form=="triangle" { t } else { 1.0-t }
+    }
     if paper_shape(form) && !h && sign>0.0 {
         q.y = paper_edge(r,(r.right()-p.x)/r.w)
     }
@@ -35,13 +39,24 @@ fn extended_shape(mut d: Drawing,n: mermaid.FlowNode,r: mermaid.Rect,st: mermaid
     let v = r.bottom()
     let p = r.center()
     let first = d.scene.strokes.len()
-    if paper_shape(form) {
+    if form=="triangle" || form=="inverted" {
+        let base = if form=="triangle" { v } else { y }
+        let tip = if form=="triangle" { y } else { v }
+        contour(mut d,r,[(x,base),(p.x,tip),(u,base)],fill,border)
+    } else if form=="notch" {
+        contour(mut d,r,[(x,y+12.0),(x+12.0,y),(u,y),(u,v),(x,v)],fill,border)
+    } else if form=="tagged" {
+        contour(mut d,r,[(x,y),(u,y),(u,v-12.0),(u-12.0,v),(x,v)],fill,border)
+    } else if paper_shape(form) {
         let vertices: Vec<(f32,f32)> = [(x,y),(u,y)]
         for i in 0u64..33 {
             let t = i.to_f32()/32.0
             vertices.push((u-r.w*t,paper_edge(r,t)))
         }
         contour(mut d,r,vertices,fill,border)
+        if form=="documents" {
+            for offset in [4.0f32,8.0] { rule(mut d,x,y+offset,u,y+offset,border,false) }
+        }
         if form=="tag" { rule(mut d,u-12.0,paper_edge(r,12.0/r.w),u,v-23.0,border,false) }
         if form=="lined-doc" { rule(mut d,x,y+9.0,u,y+9.0,border,false) }
     } else if form=="display" || form=="bow" {
@@ -69,7 +84,16 @@ fn extended_shape(mut d: Drawing,n: mermaid.FlowNode,r: mermaid.Rect,st: mermaid
                     ctrl:mermaid.Pt.new(x+6.0+dx,p.y),p1:mermaid.Pt.new(x+6.0,v),color:border })
             }
         }
-        if form=="divided" { rule(mut d,x,y+10.0,u,y+10.0,border,false) }
+        if form=="lined-cylinder" { rule(mut d,x,y+18.0,u,y+18.0,border,false) }
+        if form=="window" { rule(mut d,x+10.0,y,x+10.0,v,border,false) }
+        if form=="bar" { box(mut d,x+4.0,y+4.0,r.w-8.0,5.0,border,1.0) }
+        if form=="braces" {
+            for side in [x+6.0,u-6.0] {
+                rule(mut d,side,y+4.0,side,v-4.0,border,false)
+                rule(mut d,side,p.y,if side<p.x { x } else { u },p.y,border,false)
+            }
+        }
+        if form=="divided" || form=="window" { rule(mut d,x,y+10.0,u,y+10.0,border,false) }
         if form=="lined" { rule(mut d,x+10.0,y,x+10.0,v,border,false) }
         if form=="anchor" { ring(mut d,p.x,y+8.0,4.0,border) }
         if form=="stop" { box(mut d,x+5.0,y+5.0,r.w-10.0,r.h-10.0,border,r.h/2.0) }
