@@ -42,10 +42,11 @@ pub fn Tree.edited(t: Tree, now: text.Content, delta: text.Delta) -> (Tree, Chan
         let changed = Shared.with(pages[0]) { page => grow_word(page, now, delta.splice(0)) }
         if move changed is .Some(segment) {
             let list = Vec.new_linear<Shared<Segment>>()
+            let word = segment.plain
             list.push_linear(Shared.new(move segment))
             let tree = Tree { pages: make_pages(move list), options: t.options, len: now.len(), known: Shared.share(t.known), front: t.front }
             let part = Part { old: Span { to: t.len }, now: Span { to: now.len() }, old_block: 0, block: 0, old_blocks: 1, blocks: 1 }
-            return (move tree, Changes { parts: [part], labels: [], lists: [], word: true })
+            return (move tree, Changes { parts: [part], labels: [], lists: [], word })
         }
     }
     let g = new_grow()

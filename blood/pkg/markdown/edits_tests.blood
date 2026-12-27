@@ -71,3 +71,20 @@ test "the first line can hide and reveal the whole document" {
         }
     }
 }
+
+test "letters in a styled line preserve markers, but a new bare link reparses" {
+    let source = "Some words ww.example.org *word* [link](/url) and `code`. ".repeat(600)
+    let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+    defer doc.close()
+    let tree = parse(std.bytes.of_str(source), Options.github())
+    defer tree.close()
+    for at in [7u64, 7, 12, 12] {
+        let cut = doc.text().len() > source.len()
+        let change = text.Change { from: at, to: if cut { at+1 } else { at }, text: if cut { "" } else { "w" } }
+        let delta = doc.edit([change], [], text.Context { kind: .Other, at_ms: 0 })?
+        let (next, changes) = tree.edited(doc.text(), delta)
+        assert !changes.word
+        assert check_same(next, doc.text().bytes(0, doc.text().len())).wrong == ""
+        std.mem.replace(mut tree, move next).close()
+    }
+}

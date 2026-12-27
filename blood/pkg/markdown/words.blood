@@ -35,7 +35,9 @@ priv fn grow_word(page: Page, now: text.Content, edit: text.Splice) -> Option<Se
     let list: [Shared<Segment>] = page.list.view_linear()
     if list.len() != 1 || edit.gone + edit.added != 1 || now.len() > 0xFF_FFFF { return .None }
     Shared.with(list[0]) { s =>
-        if !s.plain || s.len > 0xFF_FFFF { return .None }
+        if s.len > 0xFF_FFFF { return .None }
+        if s.styled { return grow_inline(s, now, edit) }
+        if !s.plain { return .None }
         let point = now.point_at(edit.at)
         let i = 1 + point.line * 2
         if i >= s.tape.len() || kind_of(s.tape[i]) != TEXT { return .None }
@@ -50,4 +52,48 @@ priv fn grow_word(page: Page, now: text.Content, edit: text.Splice) -> Option<Se
         tape[i] = token_of(TEXT, (length + edit.added - edit.gone).to_u32())
         .Some(Segment { len: now.len(), tape, start: new_state(), kept: 0, loose: [], wanted: [], defs: [], heads: [], leaves: 1, plain: true })
     }
+}
+
+/// A single paragraph with all punctuation accounted for. No unmatched
+/// delimiters, implicit links, references or mail addresses can reach into
+/// the middle of a word. A splice does not include the deleted byte, so
+/// establish this on the original text, while it is still available.
+priv fn simple_inline(tape: [u32], d: [u8]) -> bool {
+    if tape.is_empty() || kind_of(tape[0]) != PARA || !is_alpha(d[0]) { return false }
+    let at: u64 = 0
+    for token in tape {
+        let kind = kind_of(token)
+        let end = at + bytes_of(token)
+        if kind == TEXT {
+            for i in at..end {
+                if is_alpha(d[i]) || d[i] == ' ' { continue }
+                if d[i] != '.' || (i >= 3 && std.bytes.eq(d[i-3..i], "www")) { return false }
+            }
+        } else if kind != PARA && kind != PARA_END && kind != LINK && kind != LINK_END &&
+            kind != MARK && kind != TARGET && kind != SPACE && kind != LINE_END &&
+            kind != CODE_OPEN && kind != CODE_CLOSE && kind != CODE_TEXT &&
+            (kind < EM_OPEN || kind > STRONG_CLOSE) { return false }
+        at = end
+    }
+    true
+}
+
+/// Only the size of a text token changes. The neighboring letters preserve
+/// delimiter flanking, and the edit must not create a www. prefix.
+priv fn grow_inline(s: Segment, now: text.Content, edit: text.Splice) -> Option<Segment> {
+    let from: u64 = 0
+    for i in 0..s.tape.len() {
+        let size = bytes_of(s.tape[i])
+        let end = from + size
+        if end <= edit.at { from = end; continue }
+        if kind_of(s.tape[i]) != TEXT || edit.at <= from || edit.at + edit.gone >= end { return .None }
+        let start = edit.at.saturating_sub(3)
+        let d = now.bytes(start, edit.at + edit.added + 4)
+        let at = edit.at - start
+        if !is_alpha(d[at-1]) || !is_alpha(d[at]) || !is_alpha(d[at + edit.added]) || holds(d, "www.") { return .None }
+        let tape = s.tape.clone()
+        tape[i] = token_of(TEXT, (size + edit.added - edit.gone).to_u32())
+        return .Some(Segment { len: now.len(), tape, start: new_state(), kept: 0, loose: [], wanted: [], defs: [], heads: [], leaves: 1, styled: true })
+    }
+    .None
 }
