@@ -567,3 +567,74 @@ VoiceOver.
 | Heading values | [Light](examples/static-a-light.jpg) | [Dark](examples/static-a-dark.jpg) |
 | Code and fields | [Light](examples/static-d-light.jpg) | [Dark](examples/static-d-dark.jpg) |
 | Nested controls | [Light](examples/static-nested-light.jpg) | [Dark](examples/static-nested-dark.jpg) |
+
+### Final checks and cost
+
+The code at e00369d passed all 144 selected release tests, with no
+refusals. I ran the commands below once in mac-slot. Starting load
+was 12.68, 13.10, 12.61. The separate links and config filter on the
+earlier build passed 16 tests without refusals. Check passed. Lint
+reported no warnings. Page still has advice to rename Theme.make.
+
+```sh
+app/alone check app
+app/alone test -k page. -k markdown. -k app. -k links -k config --engine native --release --timeout 120
+for p in page markdown app; do app/alone lint "$p"; done
+for proof in pkg/page/local_imports.py app/proof/mdx_pages.py app/proof/mdx_output.py app/proof/hostile.py app/proof/html_export.py; do
+    python3 -B "$proof" "$bin"
+done
+tools/proofs "$bin"
+tools/proofs "$bin" ../../pkg/page/proof/clipboard start open_policy.py
+```
+
+All five headless scripts passed. An earlier run showed two faults.
+Ordinary Copy exposed a hidden script as text, and syntax spans split
+a command across HTML tags. I restored the visible text rule for raw
+HTML and added an accessible name to short highlighted snippets.
+One early test lacked a shaper and the compiler refused to run it.
+I added the test shaper and checked the refusal count. I verified all
+fence filenames on development rows 16, 17, 24, 32 and 48 after the
+repair. I kept the original score and did not reopen the held set.
+
+The window run started at load 13.28, 14.31, 13.25. The focus guard
+skipped window, editor and actions. I ran those names once more with
+tools/proofs after the guard cleared. All 26 defaults and all three
+additional names passed. The clipboard driver used the test board.
+The separate rich.m readback used the earlier converter with the same
+native code. No test used the general pasteboard.
+
+One run of the final mixed command at load 8.92, 11.38, 12.22
+verified 50,000 steps on each of four seeds. The first recovery job
+at load 14.47, 15.51, 18.48 hit its 430 second batch limit after
+900 verified kills and 16,353 acknowledgements. I resumed at the
+next seed offset at load 14.64, 14.60, 13.33. The final 100 verified
+another 1,799 acknowledgements. Both instrumented recovery builds
+included the filename repair.
+
+```sh
+python3 -B app/proof/editor_measure.py mixed 50000 96001 96013 96017 96043
+python3 -B app/proof/editor_measure.py kills 1000 95123
+python3 -B app/proof/editor_measure.py kills 100 96023
+```
+
+I compared d357040 and e00369d on this Mac. For reading I alternated
+the release executables for 12 pairs, reversed the order each pair
+and dropped the first two pairs. Starting load was 8.74, 10.72, 11.87.
+The file was 4,500 repetitions of the paragraph below, 283,500 bytes.
+Median parse, survey and layout time summed per render went from
+6.547 to 6.453 ms. Median process time including PNG drawing and
+writing went from 117.23 to 117.94 ms.
+
+```sh
+python3 -c 'from pathlib import Path; Path("build/perf.md").write_text("# Heading\n\nSome *plain* body **text** and a [link](#heading).\n\n"*4500)'
+"$bin" --headless-render build/perf.md build/pair.png --width 760 --height 920 --theme light
+pkg/markdown/mdx_compare typing
+```
+
+The typing probe alternates 200 pairs on 5 MB of prose after 20 warmups.
+The first Markdown p95 was 9,792 ns at load 32.13, 15.13, 10.59.
+The final build gave 12,000 ns at load 19.01, 15.09, 13.40. Five
+repeats on the final probe after the paired renders ranged from
+8,375 to 10,209 ns with a median p95 of 8,916 ns. This probe covers
+replacement and incremental parsing. The parser source did not change.
+These runs cannot establish zero overhead in the editor or reader.
