@@ -21,6 +21,8 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/spelling_tests.blood','SPELL-17',
+           'Tests the old spelling scope fixtures, including raw HTML children, frontmatter, labels and MDX. app/proof/daily_spelling.py checks native ranges.')
 works('app/proof/daily_jumps.py','VIM-21')
 works('app/proof/daily_vim_search.py','VIM-23')
 works('app/proof/type_roles.py','CFG-127 CFG-145')
@@ -300,7 +302,6 @@ works('app/proof/clipboard_parity.py','CLIP-02 CLIP-06 CLIP-07 CLIP-08 CLIP-11 C
 works('app/copying_tests.blood','CLIP-04 CLIP-05 CLIP-26 CLIP-28 CLIP-31 CLIP-32 CLIP-33 CLIP-34 CLIP-35 CLIP-36')
 
 works('app/spelling_tests.blood','SPELL-03 SPELL-06 SPELL-08 SPELL-09 SPELL-15 SPELL-18')
-partly('app/spelling_tests.blood','SPELL-17')
 
 works('app/proof/github_writing.py','GH-14 GH-15 GH-16 GH-17 GH-19 GH-22 GH-24 GH-25 GH-27 GH-28 GH-29')
 map_checks('partly','app/proof/github_writing.py','GH-13','External addresses pass. Export drops local hrefs.')

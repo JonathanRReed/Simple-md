@@ -16,7 +16,7 @@ fn Pane.check_spelling(mut p: Pane, s: session.Session, now: u64) -> u64 needs {
     p.editor.spell_at = 0
     if top >= end || end-top > 32768 { return 86_400_000 }
     let positions = Vec.filled<u64>(512,0)
-    for r in session.prose(s.tree(),top,end) {
+    for r in spelling_ranges(s.tree(),s.text(),top,end) {
         let buf = positions.items.slice_mut(0,positions.len())
         let n = Mac.spelling(s.text().bytes(r.from,r.to),mut buf)
         let base = s.text().utf16_at(r.from)
@@ -98,4 +98,37 @@ fn Pane.apply_guess(mut p: Pane,mut s: session.Session,tag: i32,now: u64) needs 
     let value=choice.choices[index].clone()
     let end=a+value.len()
     let _=p.execute_plan(mut s,single_edit(a,b,move value,end,end),now)
+}
+
+/// The viewport can start in a multi-line HTML element. Read only the
+/// nearby opening tag and visible bytes, never the rest of the document.
+fn spelling_ranges(tree: markdown.Tree,c: text.Content,from: u64,to: u64) -> Vec<text.Span> {
+    let spans=session.prose(tree,from,to)
+    let start: Option<u64> = .None
+    for token in tree.open_at(from) { if token.kind==markdown.HTML { start=.Some(token.from) } }
+    let blocks: Vec<text.Span>=[]
+    tree.tokens(from,to) { token =>
+        if token.kind==markdown.HTML { start=.Some(token.from) }
+        if token.kind==markdown.HTML_END && start is .Some(a) {
+            blocks.push(text.Span { from:a,to:token.from })
+            start=.None
+        }
+    }
+    if start is .Some(a) { blocks.push(text.Span { from:a,to }) }
+    for block in blocks {
+        if block.to<=block.from || block.to-block.from>32768 { continue }
+        let nodes=markdown.html_fragment(c.bytes(block.from,block.to),block.from)
+        let hidden: Vec<bool>=[]
+        for node in nodes {
+            let skip=(node.parent<hidden.len() && hidden[node.parent]) || node.name=="code" ||
+                node.name=="pre" || node.name=="script" || node.name=="style"
+            hidden.push(skip)
+            if skip || node.kind!=markdown.HTML_TEXT { continue }
+            let a=std.num.max(from,node.at.from)
+            let b=std.num.min(to,node.at.to)
+            if a<b { spans.push(text.Span { from:a,to:b }) }
+        }
+    }
+    if !blocks.is_empty() { spans.sort_by_key { r => r.from } }
+    move spans
 }

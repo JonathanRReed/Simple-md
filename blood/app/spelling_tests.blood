@@ -4,7 +4,9 @@ priv fn checked_words(raw: str,path: str,start: u64,end: u64) -> str {
     let t=markdown.parse(raw,markdown.Options.for_path(path))
     defer t.close()
     let words=""
-    for span in session.prose(t,start,end) {
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {}) catch { _ => { assert false; return "" } }
+    defer doc.close()
+    for span in spelling_ranges(t,doc.text(),start,end) {
         assert span.from>=start && span.to<=end && span.from<span.to
         words.push(raw[span.from..span.to])
     }
@@ -65,5 +67,22 @@ test "spelling refuses stale and multiline replies and undo preserves the origin
         assert before==std.bytes.of_str(raw) && s.saved() && s.place.selection==text.Selection.caret(13)
         workers.finish()
         workers.drain()?
+    }
+}
+
+test "spelling checks indented HTML children, link labels, titles and alt text but never addresses" {
+    for (raw,include,exclude) in [
+        ("Plain prose with a mispeling.","mispeling","hidden"),
+        ("Bare https://exampel.test/pth and <https://autolnk.test> and me@exampel.test.","Bare","exampel autolnk https"),
+        ("![alt txt](./imge.png)","alt txt","imge png"),
+        ("[ref]: https://exampel.test \"Titel\"","Titel","exampel https"),
+        ("Para\n\n    indnted code\n\nAfter.","Para After","indnted code"),
+        ("<div algn=\"center\">\n  Helo wrld\n</div>\n\nAfter.","Helo wrld After","div algn center"),
+        ("<div><code>badcode</code>right<script>hide</script></div>","right","badcode hide div"),
+        ("# Hedding\n\n- lst item\n\n> quoet","Hedding lst item quoet","hidden")
+    ] {
+        let words=checked_words(raw,"note.md",0,raw.len())
+        for word in include.split(" ") { assert words.contains(word) }
+        for word in exclude.split(" ") { assert !words.contains(word) }
     }
 }

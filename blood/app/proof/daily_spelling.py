@@ -34,4 +34,8 @@ with tempfile.TemporaryDirectory() as tmp:
             else:
                 assert result.returncode==0, (mode,result.stderr)
             assert note.read_text()==body
+    html=root/"html.md"
+    html.write_text(f'<div algn="center">\n  {word}\n</div>\n\nAfter.')
+    steps.write_text(f"open {html}\nmenu 51\nreader-idle\nreader-idle\nspelling-range 22 32\ncmd q\nquit?\n")
+    subprocess.run([sys.argv[1],"--window-drive",steps],env=env,check=True,timeout=18)
 print("Source and Live identified only the misspelling in prose")
