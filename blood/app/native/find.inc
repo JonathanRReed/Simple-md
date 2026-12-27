@@ -36,7 +36,9 @@ static void scanText(SmScan *scan) {
             usingBlock:^(NSTextCheckingResult *hit, NSMatchingFlags flags, BOOL *stop) {
                 if (scan.cancelled) { *stop = YES; return; }
                 if ((flags & NSMatchingInternalError) || NSProcessInfo.processInfo.systemUptime > end || hits.count>=100000) {
-                    scan.problem = @"Narrow search"; *stop = YES; return;
+                    scan.problem = flags & NSMatchingInternalError ? @"Search failed" :
+                        hits.count>=100000 ? @"Too many matches" : @"Search timed out";
+                    *stop = YES; return;
                 }
                 if (hit.range.length) [hits addObject:hit];
             }];
@@ -96,6 +98,57 @@ static void scanText(SmScan *scan) {
 @end
 static char FindKey;
 static SmSearch *barFor(uint64_t host) { return objc_getAssociatedObject(window_of(host),&FindKey); }
+
+static NSPasteboard *findBoard(void) {
+    if (!privateFind) return [NSPasteboard pasteboardWithName:NSPasteboardNameFind];
+    if (!testFindBoard) testFindBoard = [NSPasteboard pasteboardWithUniqueName];
+    return testFindBoard;
+}
+
+uint32_t sm_find_write(const uint8_t *data, size_t n) {
+    @autoreleasepool {
+        if (!n || n>3*65536) return 0;
+        NSString *value = text_of(data,n);
+        if (!value.length || value.length>65536) return 0;
+        NSPasteboard *board = findBoard();
+        [board clearContents];
+        return [board setString:value forType:NSPasteboardTypeString];
+    }
+}
+
+uint64_t sm_find_read(uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        NSString *value = [findBoard() stringForType:NSPasteboardTypeString];
+        if (!value.length || value.length>65536) return 0;
+        NSData *data = [value dataUsingEncoding:NSUTF8StringEncoding];
+        if (data.length>cap) return 0;
+        memcpy(out,data.bytes,data.length);
+        return data.length;
+    }
+}
+
+void sm_find_seed(uint64_t host, const uint8_t *data, size_t n) {
+    SmSearch *bar = barFor(host);
+    if (!n || !bar) return;
+    bar.query.stringValue = text_of(data,n);
+    [bar.query selectText:nil];
+    [bar preview];
+}
+
+void sm_find_count(uint64_t host, uint64_t at, uint64_t len) {
+    SmSearch *bar = barFor(host);
+    SmScan *scan = bar.scan;
+    if (!scan.ready || scan.problem) return;
+    NSUInteger count = scan.hits.count, lo=0, hi=count;
+    NSString *total = count>1000 ? @"1000+" : @(count).stringValue;
+    while (lo<hi) {
+        NSUInteger mid=(lo+hi)/2;
+        if (scan.hits[mid].range.location<at) lo=mid+1; else hi=mid;
+    }
+    bar.count.stringValue = lo<count && NSEqualRanges(scan.hits[lo].range,NSMakeRange(at,len))
+        ? [NSString stringWithFormat:@"%lu of %@",lo+1,total]
+        : [NSString stringWithFormat:@"%@ matches",total];
+}
 
 void sm_search(uint64_t host, uint32_t open) {
     @autoreleasepool {
@@ -165,7 +218,7 @@ uint32_t sm_begin_search(uint64_t host, uint64_t at, uint64_t len) {
     [bar invalidateScan];
     NSString *pattern = bar.query.stringValue;
     if (!pattern.length) { bar.count.stringValue = @""; return 0; }
-    if (pattern.length>2048) { bar.count.stringValue = @"Narrow search"; return 0; }
+    if (pattern.length>2048) { bar.count.stringValue = @"Pattern too long"; return 0; }
     if (!bar.pattern.state) pattern = [NSRegularExpression escapedPatternForString:pattern];
     if (bar.words.state) pattern = [NSString stringWithFormat:@"(?<!\\w)(?:%@)(?!\\w)",pattern];
     SmScan *scan = [SmScan new];

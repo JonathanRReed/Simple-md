@@ -35,7 +35,9 @@ fn Pane.draw_info(mut p: Pane) needs { page.Shaper } {
             label="$n ${if n==1 { "word" } else { "words" }} · $c ${if c==1 { "character" } else { "characters" }} selected / $label"
         }
     }
-    let tasks = if p.summary.tasks.is_empty() { "" } else { "${p.summary.checked}/${p.summary.tasks.len()} tasks" }
+    let n=p.summary.tasks.len()
+    let tasks = if n==0 || (p.editor.client!=0 && p.summary.limited) { "" }
+        else { "${p.summary.checked}/$n tasks · ${(p.summary.checked*100+n/2)/n}%" }
     if label=="" && tasks=="" { return }
     let ink = page.solid(p.theme.muted,p.info_opacity)
     let link = page.solid(p.theme.link,p.info_opacity)
@@ -137,14 +139,16 @@ fn Stage.side_head(mut s: Stage, t: page.Theme, r: page.Rect, kind: i32, focus: 
     let files = kind==SIBLINGS
     let width = (r.w-INSET*2.0)*0.5
     s.quad(plain(r,r,page.solid(frame_color(t),255),0,0.0),true)
-    for i in 0..2u64 {
+    if kind==TAB_LIST {
+        let _ = s.say("Open Tabs",r.x+16.0,r.y+25.0,LABEL,500,ink,r,true)
+    } else { for i in 0..2u64 {
         let option = box(r.x+INSET+i.to_f32()*width,r.y+STEP,width,ROW)
         let on = files == (i==0)
         if on { s.quad(plain(option,r,page.solid(t.back,255),0,CORNER),true) }
         let label = if i==0 { "Files" } else { "Outline" }
         let x = option.x+std.f32.floor((width-s.measure_hint(label,ink))*0.5)
         let _ = s.say(label,x,option.y+21.0,CAPTION,400,if on { ink } else { muted },option,true)
-    }
+    } }
     let field = box(r.x+INSET,r.y+40.0,r.w-16.0,ROW)
     s.quad(plain(field,r,page.solid(t.back,255),if focus { page.solid(t.link,255) } else { 0 },CORNER),true)
     s.symbol("magnifyingglass",field.x+INSET,field.y+10.0,CAPTION,muted,field,ICON,true)

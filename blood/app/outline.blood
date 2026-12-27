@@ -19,7 +19,7 @@ fn Pane.left(p: Pane) -> f32 {
 }
 
 fn Pane.column(p: Pane) -> f32 {
-    if p.split.id != 0 && p.editor.client == 0 { return std.f32.floor(p.w*p.split.ratio.to_f32()/100.0) }
+    if p.split.id != 0 && !p.split.stacked && p.editor.client == 0 { return std.f32.floor(p.w*p.split.ratio.to_f32()/100.0) }
     p.w - p.left()
 }
 
@@ -218,6 +218,11 @@ fn rail_y(at: u64,length: u64,room: f32) -> f32 {
 }
 
 struct Rail {
+    heading: u64 = std.u64.MAX
+    version: u64 = 0
+    path: str = ""
+    button: page.Rect = box(0.0,0.0,0.0,0.0)
+    viewport: page.Rect = box(0.0,0.0,0.0,0.0)
     revision: u64 = 0
     depth: u32 = 0
     capacity: u64 = 0
@@ -280,6 +285,10 @@ fn Pane.draw_rail(mut p: Pane,all: page.Rect) {
             let f=p.page.index.at(k)
             if f.entry.kind!=page.START && f.entry.flags & page.COUNTS!=0 { p.rail.marks.push((f.from,0)) }
         }
+    }
+    if p.page.knob() is .Some(knob) {
+        p.rail.viewport=box(left+3.0,down+knob.y,2.0,knob.h)
+        p.stage.quad(plain(p.rail.viewport,all,page.solid(p.theme.link,190),0,1.0),true)
     }
     let marks=p.rail.marks.view_of()
     if marks.is_empty() { return }

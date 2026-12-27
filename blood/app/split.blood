@@ -8,6 +8,8 @@ struct Split {
     revision: u64 = 0
     right: Vec<page.Page> = []
     focused: bool = false
+    stacked: bool = false
+    vertical: u32 = 50
     ratio: u32 = 50
     adjust: bool = false
     dragging: bool = false
@@ -25,8 +27,12 @@ fn Split.clear(mut s: Split) needs { page.Shaper } {
     s.dragging=false
 }
 
-fn Desk.split_reader(mut d: Desk, k: u64, papers: Vec<Paper>) needs { ui.WindowHost, page.Shaper } {
+fn Desk.split_reader(mut d: Desk, k: u64, papers: Vec<Paper>, stacked: bool) needs { ui.WindowHost, page.Shaper } {
     if d.panes[k].split.id != 0 {
+        if d.panes[k].split.stacked != stacked {
+            d.panes[k].split.stacked = stacked
+            return d.panes[k].fit(papers)
+        }
         d.panes[k].focus_reader(false)
         d.panes[k].split.clear()
         return d.panes[k].fit(papers)
@@ -37,6 +43,7 @@ fn Desk.split_reader(mut d: Desk, k: u64, papers: Vec<Paper>) needs { ui.WindowH
         if !d.panes[other].ready || d.panes[other].part || d.panes[other].closing { continue }
         let id = d.panes[other].id
         d.panes[k].outline = Outline {}
+        d.panes[k].split.stacked = stacked
         d.panes[k].split.id = id
         d.panes[k].fit(papers)
         return
@@ -82,9 +89,9 @@ fn Desk.sync_splits(mut d: Desk, papers: Vec<Paper>) needs { page.Shaper } {
 }
 
 fn Pane.second_page(mut p: Pane, other: Paper, path: str, revision: u64, at: (u64,f32),imports: Vec<page.Include>) needs { page.Shaper } {
-    let w = p.w-p.column()
+    let w = p.w-p.second_x()
     let read = page.read_document(other.syntax(),other.content(),p.theme.measures(w))
-    let r = page.Page.open(move read,p.theme.clone(),folder_of(path),w,p.room(),p.scale)
+    let r = page.Page.open(move read,p.theme.clone(),folder_of(path),w,p.second_height(),p.scale)
     r.facts.fill(imports)
     r.go(other.syntax(),other.content(),std.num.min(at.0,other.content().len()),at.1)
     for old in mut p.split.right { old.forget_all() }
@@ -103,11 +110,11 @@ fn Pane.second_page(mut p: Pane, other: Paper, path: str, revision: u64, at: (u6
 fn Pane.right_frame(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
     if p.split.right.is_empty() { return }
     let i = paper_of(papers,p.split.id) ?? { return }
-    let w = p.w-p.column()
-    let h = p.room()
+    let w = p.w-p.second_x()
+    let h = p.second_height()
     let pull = p.split.focused && p.pulls()
-    let y = p.mouse.1-p.down()
-    let x = p.mouse.0-p.column()
+    let y = p.mouse.1-p.down()-p.second_y()
+    let x = p.mouse.0-p.second_x()
     for r in mut p.split.right {
         if r.width != w || r.height != h || r.theme.size != p.theme.size || r.theme.zoom != p.theme.zoom ||
             r.theme.dark != p.theme.dark || r.theme.family != p.theme.family || r.theme.github != p.theme.github {
@@ -145,36 +152,41 @@ fn Pane.focus_reader(mut p: Pane,right: bool) {
 fn Pane.right_command(p: Pane,tag: i32) -> bool {
     p.split.focused && (tag==COPY || tag==COPY_SOURCE || tag==COPY_RICH || tag==COPY_HTML || tag==COPY_LINK || tag==ALL ||
         tag==FIND || tag==FIND_SELECTED || tag==REGEX || tag==NEXT || tag==PREVIOUS ||
-        tag==PASTE || tag==TOP || tag==BOTTOM || tag==SECTION)
+        tag==FOLD || tag==FOLD_ALL || tag==UNFOLD || tag==UNFOLD_ALL || tag==PASTE || tag==TOP || tag==BOTTOM || tag==SECTION)
 }
 
 fn Pane.right_event(mut p: Pane,ev: ui.engine.HostEvent,x: f32,y: f32) -> bool {
     if p.split.right.is_empty() { return false }
-    if ev.kind==6 { return p.mouse.0>=p.column() }
+    if ev.kind==6 { return if p.split.stacked { p.mouse.1>=p.down()+p.room() } else { p.mouse.0>=p.column() } }
     // Keep the same reader throughout a drag, even across the divider.
-    if ev.kind>=3 && ev.kind<=5 && p.drag is .Nothing && y>=p.down() && y<p.down()+p.room() {
-        let right = x>=p.column()
+    if ev.kind>=3 && ev.kind<=5 && p.drag is .Nothing && y>=p.down() && y<p.down()+p.total_room() {
+        let right = if p.split.stacked { y>=p.down()+p.room() } else { x>=p.column() }
         if ev.kind==4 { p.focus_reader(right) }
         return right
     }
     p.split.focused
 }
 
-fn Stage.right_page(mut s: Stage, r: page.Page, mut photos: Photos, scale: f32, down: f32, split: f32, all: page.Rect, focused: bool) needs { page.Shaper } {
+fn Stage.right_page(mut s: Stage, r: page.Page, mut photos: Photos, scale: f32, down: f32, split: f32, all: page.Rect, focused: bool, stacked: bool) needs { page.Shaper } {
     let left = std.mem.replace(mut s.seen,page.Picture.new())
     r.paint(mut s.seen)
     s.shift(split)
     s.page(mut photos,scale,down)
     s.seen = move left
     let edge = if focused { r.theme.link } else { r.theme.rule }
-    s.quad(plain(box(split,down,1.0,r.height),all,page.solid(edge,255),0,0.0),true)
+    let rule = if stacked { box(0.0,down,r.width,1.0) } else { box(split,down,1.0,r.height) }
+    s.quad(plain(rule,all,page.solid(edge,255),0,0.0),true)
 }
 
 fn Pane.reader_divider(mut p: Pane, papers: Vec<Paper>, ev: ui.engine.HostEvent, x: f32, y: f32) -> bool needs { page.Shaper } {
     if p.split.right.is_empty() { return false }
-    let ratio=p.split.ratio
+    let stack=p.split.stacked
+    let ratio=if stack { p.split.vertical } else { p.split.ratio }
+    let pos=if stack { y-p.down() } else { x }
+    let edge=if stack { p.room() } else { p.column() }
+    let length=if stack { p.total_room() } else { p.w }
     if ev.kind==4 {
-        p.split.adjust = std.f32.abs(x-p.column())<=4.0 && y>=p.down() && (ev.mods>>16)&3==0
+        p.split.adjust = std.f32.abs(pos-edge)<=4.0 && y>=p.down() && (ev.mods>>16)&3==0
         if !p.split.adjust { return false }
         p.split.dragging=true
         if ev.mods>>18>=2 { ratio=50 }
@@ -182,14 +194,16 @@ fn Pane.reader_divider(mut p: Pane, papers: Vec<Paper>, ev: ui.engine.HostEvent,
         p.split.dragging=false
         return true
     } else if ev.kind==3 && p.split.dragging {
-        ratio=std.num.clamp(x*100.0/std.num.max(1.0,p.w)+0.5,20.0,80.0).to_u32()
+        ratio=std.num.clamp(pos*100.0/std.num.max(1.0,length)+0.5,20.0,80.0).to_u32()
     } else if ev.kind==7 && p.split.adjust && ev.mods==0 {
         if ev.a==63273 { ratio=50 }
-        else if ev.a==63234 { ratio=std.num.max(20,ratio-4) }
-        else if ev.a==63235 { ratio=std.num.min(80,ratio+4) }
+        else if ev.a==(if stack { 63232 } else { 63234 }) { ratio=std.num.max(20,ratio-4) }
+        else if ev.a==(if stack { 63233 } else { 63235 }) { ratio=std.num.min(80,ratio+4) }
         else { p.split.adjust=false; p.dirty=true; return ev.a==27 }
     } else { return false }
     p.dirty=true
-    if p.split.ratio!=ratio { p.split.ratio=ratio; p.fit(papers) }
+    if stack {
+        if p.split.vertical!=ratio { p.split.vertical=ratio; p.fit(papers) }
+    } else if p.split.ratio!=ratio { p.split.ratio=ratio; p.fit(papers) }
     true
 }

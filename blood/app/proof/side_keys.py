@@ -4,6 +4,8 @@ from drive_cases import prove, source
 text = "Before\n\n"+"A paragraph.\n\n"*1000
 refresh = ["menu 84", "type New", "at NewBefore", "menu 54", "at Before", source("Before")]
 prove([
+    ("first", ["Before"], ["menu 84","first-preview XBefore","menu 54",source("Before")]),
+    ("first-mdx", ["Before"], ["menu 84","first-preview XBefore","menu 54",source("Before")]),
     ("preview", ["Before"], refresh),
     ("preview-mdx", ["Before"], refresh),
     ("keys", [text], ["size 900 640", "menu 84", "to 450 300", "click", "divider 50",

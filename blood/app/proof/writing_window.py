@@ -40,9 +40,9 @@ with tempfile.TemporaryDirectory() as tmp:
         if case=='race_disk':
             steps+=['say']*14+['matches 1 matches','replace-all ok',check('ok new'),U,check('foo new')]
         if case=='race_edit':
-            steps+=['type X','matches 2100 matches','replace-all apple',check('X'+raw.replace('foo','apple')),U,check('X'+raw)]
+            steps+=['type X','matches 1000+ matches','replace-all apple',check('X'+raw.replace('foo','apple')),U,check('X'+raw)]
         if case=='race_undo':
-            steps=['type X',*steps,U,'matches 2100 matches','replace-all apple',check(raw.replace('foo','apple')),U,check(raw)]
+            steps=['type X',*steps,U,'matches 1000+ matches','replace-all apple',check(raw.replace('foo','apple')),U,check(raw)]
         if case=='race_tab':
             steps+=[f'open {peer}','menu 51','menu 78',check('peer'),'cmd {',check(raw)]
         if case=='race_close':steps+=['cmd w',check('peer'),'say',check('peer')]

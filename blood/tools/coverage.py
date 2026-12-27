@@ -12,12 +12,7 @@ def map_checks(state, source, ids, note=''):
     assert (root/source).is_file(), source
     for key in ids.split():
         assert key not in proofs, key
-        proofs[key] = state, f'`blood/{source}`' + (' '+note if note else '')
-
-for book in ['READER','EDITOR']:
-    doc = f'pkg/page/{book}.md'
-    for key,state in re.findall(r'^\| ([A-Z0-9]+-\d+) \| (works|partly|missing) \|', (root/doc).read_text(),re.M):
-        map_checks(state,doc,key)
+        proofs[key] = state, f'`blood/{source}`' + (note if note.startswith((',', '.')) else ' '+note if note else '')
 
 def works(source, ids):
     map_checks('works',source,ids)
@@ -25,7 +20,99 @@ def works(source, ids):
 def partly(source, ids):
     map_checks('partly',source,ids)
 
-works('app/config_tests.blood','CFG-04 CFG-05 CFG-06 CFG-07 CFG-08 CFG-09 CFG-11 CFG-12 CFG-25 CFG-26 CFG-27 CFG-40 CFG-41 CFG-64 CFG-72')
+# These checks supersede or supplement the original core tables.
+map_checks('partly','pkg/page/READER.md','READ-06',', `blood/pkg/diagram/families_tests.blood`, `blood/pkg/diagram/solver_tests.blood`')
+map_checks('works','pkg/page/summary_tests.blood','READ-45','checks "reader statistics count visible characters" and "prose counts static HTML and MDX children"')
+works('app/proof/github.py','GH-05 GH-06 GH-07 GH-26 GH-32')
+works('app/proof/github_articles.py','GH-08 GH-10 GH-11')
+partly('app/proof/github.py','GH-09 GH-12')
+map_checks('partly','app/proof/mdx_output.py','MDX-24 MDX-29',', `blood/pkg/page/mdx_tests.blood`')
+works('app/proof/find_read.py','FIND-04 FIND-07 FIND-09 FIND-11 FIND-20 FIND-21 FIND-22 FIND-23 FIND-24 FIND-29 FIND-30')
+works('app/proof/patterns','FIND-12 FIND-14 FIND-27 FIND-40')
+map_checks('works','app/proof/source_native.py','FIND-16','replaces the current match and checks undo.')
+map_checks('works','app/outline_tests.blood','NAV-02 NAV-03 NAV-04 NAV-18 NAV-27 NAV-28 NAV-34 NAV-35 NAV-36 NAV-38','and `blood/app/proof/outline_levels.py`')
+map_checks('works','app/proof/nav_read.py','NAV-06 NAV-07 NAV-10 NAV-17 NAV-19 NAV-20 NAV-21 NAV-22 NAV-29','uses the keyboard outline beside the rail, footer task counts, editor lines and closed disclosures.')
+works('app/proof/routes.py','NAV-08 NAV-53')
+works('app/picker_tests.blood','NAV-32 NAV-33 NAV-37')
+works('pkg/page/summary_tests.blood','NAV-39 NAV-40 NAV-41 NAV-42 NAV-43 NAV-44 NAV-45 NAV-46')
+map_checks('partly','pkg/page/READER.md','NAV-52','. Clipboard failure and unavailable source need separate checks.')
+map_checks('works','app/proof/tab_daily.py','TAB-01 TAB-02 TAB-03 TAB-04 TAB-14 TAB-24 TAB-25 TAB-27 TAB-28 TAB-35 TAB-36 TAB-37 TAB-38 TAB-43 TAB-44 TAB-45 TAB-46 TAB-47 TAB-49 TAB-50 TAB-51 TAB-52 TAB-53 TAB-101 TAB-105 TAB-106 TAB-122 TAB-123','checks the native strip, menu actions, actual shortcut dispatch and the private clipboard.')
+map_checks('works','app/proof/routes.py','TAB-19 TAB-20 TAB-21 TAB-109 TAB-128','checks order, surviving paths and pin protection. The horizontal strip offers Close Tabs to the Right.')
+map_checks('works','app/proof/tab_panes.py','TAB-29 TAB-30 TAB-32 TAB-33 TAB-118 TAB-120','checks both readers, divider geometry and Toggle Task in Read.')
+map_checks('partly','pkg/page/READER.md','TAB-31','. The complete palette and shortcut inventory remains open.')
+map_checks('works','app/proof/cli.py','TAB-91','checks Source for COMMIT_EDITMSG and line targets.')
+map_checks('works','app/proof/tab_daily.py','TAB-99','leaves a pin for the next tab and keeps the last pin.')
+works('app/tabs_tests.blood','TAB-108')
+map_checks('works','app/proof/pin_paths.py','TAB-137','checks 100 distinct absolute paths through Open Quickly.')
+map_checks('works','app/config_tests.blood','CFG-40 CFG-41','and `blood/app/proof/type_roles.py` in Source and Side by Side')
+works('app/proof/source_native.py','SRC-01 SRC-02 SRC-03 SRC-15 SRC-18 SRC-33 SRC-48 SRC-53')
+works('app/proof/source_keys.py','SRC-05 SRC-10 SRC-11 SRC-12 SRC-13 SRC-14 SRC-16 SRC-17 SRC-26 SRC-27 SRC-28 SRC-29 SRC-30 SRC-31 SRC-38 SRC-39 SRC-43 SRC-44 SRC-51')
+map_checks('partly','pkg/session/commands_tests.blood','SRC-34','. Protected metadata and JSX need native typing checks.')
+works('app/proof/mode_place.py','SRC-41')
+works('pkg/page/fold_tests.blood','SRC-47')
+map_checks('works','app/proof/side_keys.py','SIDE-02 SIDE-06 SIDE-07 SIDE-13','checks both directions, four-point keyboard steps, Home, limits and focus release.')
+map_checks('works','app/proof/side-editor','SIDE-14 SIDE-15','checks restart and double-click.')
+map_checks('partly','app/proof/review','LOCK-03','. Conflict Save As needs a save proof.')
+map_checks('works','app/proof/review_keys.py','LOCK-04 LOCK-13 LOCK-15','and `blood/app/proof/paths.py` check relayed opens, task refusal, Follow Tail and Tasks.')
+map_checks('works','app/proof/follow_save.py','LOCK-08','clicks Unlock Tab in the footer.')
+map_checks('works','app/proof/locked.py','LOCK-09 LOCK-10 LOCK-17','invokes the native menu, checks disabled commands and reopens after close.')
+works('app/proof/link_limits.py','LINK-06 LINK-09 LINK-17')
+works('app/links_tests.blood','LINK-10 LINK-11')
+partly('app/proof/link_limits.py','LINK-18')
+works('app/proof/cli.py','CLI-01 CLI-02 CLI-03 CLI-04 CLI-05 CLI-06 CLI-07 CLI-08 CLI-09 CLI-10 CLI-11 CLI-12 CLI-13 CLI-14 CLI-15 CLI-16 CLI-18 CLI-19 CLI-20 CLI-21 CLI-22 CLI-23 CLI-24 CLI-25 CLI-77 CLI-78 CLI-80 CLI-90 CLI-91 CLI-112 CLI-132 CLI-133 CLI-135')
+works('app/proof/cli_export.py','CLI-44 CLI-45 CLI-46 CLI-47 CLI-48 CLI-49 CLI-50')
+partly('app/proof/cli.py','CLI-79 CLI-145')
+map_checks('works','app/proof/cli.py','CLI-129 CLI-130 CLI-131 CLI-134','and `blood/app/proof/cli_export.py`')
+works('app/proof/vim-window','VIM-01 VIM-03 VIM-06 VIM-07 VIM-26')
+map_checks('works','app/proof/vim.py','VIM-02','and `blood/app/proof/vim.tsv`')
+partly('app/proof/vim-window','VIM-08 VIM-09')
+map_checks('partly','app/proof/vim.py','VIM-10 VIM-11 VIM-12 VIM-13 VIM-14 VIM-17 VIM-18 VIM-20 VIM-21 VIM-22 VIM-23','and `blood/app/proof/vim.tsv`')
+
+map_checks('missing','app/proof/side_keys.py','SIDE-10','checks deep scrolling. Geometry reads remain uncounted.')
+map_checks('missing','app/proof/mode_place.py','SIDE-12','checks mode changes. Back after late layout remains open.')
+works('app/proof/tab_panes.py','TAB-26')
+works('app/proof/tab_layout.py','TAB-10 TAB-117')
+map_checks('works','app/proof/tab_layout.py','TAB-11 TAB-12','The sidebar shares the Files and Outline width limits and resets to their default on double click.')
+map_checks('works','app/proof/tab_layout.py','TAB-115 TAB-136','and `blood/app/proof/tab_keys.py` check both orientations.')
+map_checks('partly','app/proof/tab_layout.py','TAB-116','View toggles a searchable list beside the strip. Collapse does not persist.')
+map_checks('partly','app/proof/tab_layout.py','TAB-13 TAB-131','and `blood/app/proof/outline-zen` check pointer and keyboard reveal and Escape. Exact timing needs a clock check.')
+map_checks('partly','app/proof/tab_daily.py','TAB-129','The native menu targets an inactive tab and disables Copy Path on untitled tabs. Move and Duplicate need file tests.')
+works('app/proof/native_controls.py','TAB-119 FIND-13 FIND-34 NAV-14 NAV-23 NAV-24')
+works('app/proof/native_controls.py','TAB-139 TAB-104 APP-29 APP-30 APP-75 APP-14')
+map_checks('works','app/proof/native_controls.py','NAV-13','The outline menu and shortcut copy the chosen heading without adding buttons to the page.')
+map_checks('partly','app/proof/native_controls.py','NAV-57','Repository paths escape spaces, %, # and ?. The fragment length limit needs a separate check.')
+map_checks('partly','app/proof/native_controls.py','FIND-36','Invalid and oversized patterns have distinct messages. Timeout and internal failure need checks.')
+works('app/proof/find_board.py','FIND-37 FIND-38 FIND-39')
+map_checks('works','app/proof/selection_keys.py','SRC-35 SRC-55','and `blood/app/proof/native_controls.py` check mixed cursors, shortcut dispatch and both histories.')
+map_checks('works','app/proof/selection_keys.py','LOCK-05','Review mode folds and unfolds sections without opening a writable editor.')
+map_checks('works','app/proof/selection_keys.py','FIND-28','and `blood/app/proof/source_native.py` reveal the match in Read and Source.')
+map_checks('partly','app/proof/selection_keys.py','SRC-46','Review mode folds in Read. The source editor remains unavailable under lock.')
+works('app/proof/nav_controls.py','NAV-48 NAV-54 NAV-56')
+map_checks('partly','app/proof/nav_controls.py','NAV-55','Rounded progress passes. Empty and large editor cases need checks.')
+works('pkg/page/fence_languages_tests.blood','SRC-56 SRC-57 SRC-58 SRC-60')
+map_checks('partly','pkg/page/fence_languages_tests.blood','SRC-59','All aliases color tokens. F# uses the OCaml lexer and needs a dedicated syntax check.')
+map_checks('works','app/proof/commands.py','TAB-54 TAB-55 TAB-56 TAB-57 TAB-58 TAB-60 TAB-61 TAB-62','checks the AppKit selector and shortcut without changing other windows.')
+map_checks('partly','app/proof/commands.py','FMT-122','Both items are in View. Their default values need a separate test.')
+works('app/proof/nav_controls.py','NAV-05')
+map_checks('works','app/proof/nav_controls.py','NAV-49 NAV-50','The rail uses native wheel deltas and supports proportional jumps, scrubbing and Escape to cancel.')
+map_checks('works','app/proof/side_keys.py','SIDE-03 SIDE-04 SIDE-05 SIDE-09','Both formats update in the first event loop turn without a separate preview timer.')
+works('app/proof/clipboard_parity.py','SRC-40')
+works('app/proof/daily_edges.py','SRC-32 SRC-45 PERF-85 LIVE-03 LIVE-18 MDX-16 MDX-17')
+map_checks('partly','app/proof/daily_edges.py','TAB-127','Both heading jumps pass. Recent path search needs its own check.')
+map_checks('partly','app/proof/daily_edges.py','VIM-04','Insert mode continues lists. Other Markdown bindings still need checks.')
+works('app/proof/native_controls.py','FMT-18 FMT-33')
+map_checks('partly','app/proof/native_controls.py','SPELL-01','Source checks prose by default and skips inline code. Live underlines remain open.')
+works('app/proof/routes.py','APP-15 APP-16')
+map_checks('partly','app/proof/themes.py','NAV-26 NAV-47 MDX-13','Eight palettes pass contrast checks. Rendered labels and forced colors need verification.')
+works('app/proof/native_controls.py','FIND-33')
+map_checks('works','app/live_tests.blood','PERF-35','compares the incremental token stream against a fresh parse after seeded edits and undo.')
+for book in ['READER','EDITOR']:
+    doc = f'pkg/page/{book}.md'
+    for key,state in re.findall(r'^\| ([A-Z0-9]+-\d+) \| (works|partly|missing) \|', (root/doc).read_text(),re.M):
+        if key not in proofs:
+            map_checks(state,doc,key)
+
+works('app/config_tests.blood','CFG-04 CFG-05 CFG-06 CFG-07 CFG-08 CFG-09 CFG-11 CFG-12 CFG-25 CFG-26 CFG-27 CFG-64 CFG-72')
 works('app/proof/settings.py','CFG-10 CFG-15 CFG-21 CFG-22 CFG-28 CFG-30 CFG-58 CFG-63')
 partly('app/proof/settings.py','CFG-01 CFG-03 CFG-17 CFG-46 CFG-47 CFG-67 CFG-83 CFG-120 CFG-121 CFG-134 CFG-135 CFG-138 CFG-147 CFG-148')
 partly('app/proof/typography','CFG-115')
@@ -36,25 +123,25 @@ partly('app/links_tests.blood','LINK-05 LINK-08 LINK-16')
 partly('app/proof/links','LINK-14 LINK-15 LINK-19')
 works('app/proof/mdx','MDX-09 MDX-10 MDX-14')
 works('app/proof/mdx_output.py','MDX-02 MDX-03 MDX-04 MDX-05')
-partly('app/proof/mdx_output.py','MDX-24 MDX-29 MDX-51')
+partly('app/proof/mdx_output.py','MDX-51')
 partly('app/proof/mdx','MDX-08')
 partly('pkg/markdown/mdx_tests.blood','MDX-23 MDX-26 MDX-42')
 works('pkg/markdown/mdx_compare','MDX-11')
 partly('pkg/markdown/mdx_compare','MDX-34 MDX-40')
 works('pkg/page/change_tests.blood','WATCH-02')
 works('app/proof/review','LOCK-02')
-partly('app/proof/review','LOCK-03 LOCK-04')
+
 partly('app/proof/picker','A11Y-01 A11Y-03 A11Y-15')
-partly('app/proof/patterns','FIND-12 FIND-14')
+
 partly('app/proof/hostile.py','READ-71 READ-72')
 works('pkg/page/summary_tests.blood','READ-49')
-partly('pkg/page/summary_tests.blood','READ-45')
+
 partly('pkg/diagram/diagram_tests.blood','READ-107')
 partly('pkg/markdown/extras_tests.blood','GH-18 GH-21 CFG-84 CFG-85')
 works('pkg/markdown/extras_tests.blood','GH-02')
-partly('pkg/session/commands_tests.blood','FMT-01 SRC-33 SRC-34 SRC-40')
+partly('pkg/session/commands_tests.blood','FMT-01')
 works('pkg/session/commands_tests.blood','SPELL-02 SPELL-04 SPELL-05')
-partly('app/proof/editor','SRC-53')
+
 partly('pkg/store/open_tests.blood','SAVE-04')
 partly('pkg/store/save_tests.blood','SAVE-01 SAVE-29 SAVE-63 SAVE-95 SAVE-115 SAVE-122 SAVE-191')
 works('pkg/store/save_tests.blood','SAVE-114')
@@ -117,7 +204,7 @@ for i,line in enumerate(lines):
         state,why = 'does not apply','Other platform'
     elif key in proofs:
         state,why = proofs[key]
-    elif key.startswith('VIM-'):
+    elif key.startswith('VIM-') and not prior:
         state,why = 'missing','No Vim command interpreter'
     else:
         # Retain explicit reasons for open rows without promoting them to evidence.

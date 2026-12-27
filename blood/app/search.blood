@@ -1,5 +1,13 @@
 namespace app
 
+fn find_seed(selected: str) -> str needs { Mac } {
+    if selected!="" && !selected.contains("\n") && !selected.contains("\r") &&
+        ui.edit_utf16(selected,0,selected.len(),selected.len())<=200 { return selected.clone() }
+    let buf=Vec.filled<u8>(196608,0)
+    let n=Mac.find_read(mut buf)
+    std.text.from_utf8_lossy(buf.view_of()[0..n])
+}
+
 fn Pane.end_search(mut p: Pane) needs { Mac } {
     Mac.search(p.host,0)
     p.editor.near.clear()
@@ -17,11 +25,17 @@ fn Pane.find_source(mut p: Pane, mut s: session.Session, tag: i32, now: u64)
     needs { Mac, ui.WindowHost, ui.MacTextHost, page.Shaper } {
     if tag == 79 { p.end_search(); return }
     if tag == FIND || tag == REPLACE {
-        if !p.editor.search {
+        let opening= !p.editor.search
+        if opening {
             let sel = s.place.selection
             p.editor.scope=text.Selection { anchor:std.num.min(sel.anchor,sel.head),head:std.num.max(sel.anchor,sel.head) }
         }
         Mac.search(p.host,if p.editor.scope.anchor!=p.editor.scope.head { 2 } else { 1 })
+        if opening {
+            let range=p.editor.scope
+            let value=if range.head-range.anchor<=600 { source_string(s.text(),range.anchor,range.head) } else { "" }
+            Mac.find_seed(p.host,find_seed(value))
+        }
         p.editor.search = true
         p.page.height = p.room()
         p.dirty = true
@@ -90,6 +104,8 @@ fn Pane.find_source(mut p: Pane, mut s: session.Session, tag: i32, now: u64)
     } else {
         p.select(mut s,at.from,false)
         p.select(mut s,at.to,true)
+        let r=client_range(s.text(),s.place.selection)
+        Mac.find_count(p.host,r.at,r.len)
     }
 }
 
@@ -154,6 +170,8 @@ fn Pane.scan_part(mut p: Pane, mut s: session.Session) needs { Mac, ui.MacTextHo
     let index=0u64
     for i in 0..count { if p.editor.matches[i].from>=p.editor.source.top { index=i; break } }
     p.page.match_now=index
+    let selection=client_range(c,s.place.selection)
+    Mac.find_count(p.host,selection.at,selection.len)
     // A completed query owns the highlights, never the insertion point.
     p.dirty=true
 }

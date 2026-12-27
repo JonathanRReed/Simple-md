@@ -86,6 +86,17 @@ static BOOL tabStep(NSWindow *w, NSString *value) {
             timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
             eventNumber:1 clickCount:1 pressure:1];
     };
+    if ([op isEqual:@"context"]) {
+        if (args.count!=3 || i>=bar.count) return NO;
+        start.x=NSMidX([bar visibleTab:i]);
+        NSMenu *m=[bar menuForEvent:mouse(NSEventTypeRightMouseDown,start)];
+        NSMenuItem *item=[m itemWithTag:args[1].integerValue];
+        if (!item || m.numberOfItems!=10) return NO;
+        if (!bar.tabs[i].path.isAbsolutePath) return !item.enabled;
+        if (!item.enabled) return NO;
+        [m performActionForItemAtIndex:[m indexOfItem:item]];
+        return YES;
+    }
     if ([op isEqual:@"middle"]) {
         if (args.count>1) {
             if (i>=bar.count) return NO;

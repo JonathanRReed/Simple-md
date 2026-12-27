@@ -14,6 +14,20 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
     for line in steps.lines() {
         if line.trim() == "" { continue }
         let (what, rest) = cut(line.trim(), ' ')
+        if what=="first-preview" {
+            let d=std.hot.box_take<Desk>(id)
+            let ok=d.play(mut at,mut papers,"type","X",jobs)
+            std.hot.box_put<Desk>(id,move d)
+            if !ok { return 1 }
+            // No pump or settling between the edit and the first frame.
+            let _=round(id,mut papers,jobs,news,io,0)
+            let after=std.hot.box_take<Desk>(id)
+            let k=after.driver_pane()
+            let shown=after.panes[k].editor.split && after.panes[k].place_of(papers,rest) is .Some(_)
+            std.hot.box_put<Desk>(id,move after)
+            if !shown { std.sys.Stdio.eprintln("Preview missed the first frame"); return 1 }
+            continue
+        }
         if what=="reader-idle" {
             let until=ui.WindowHost.now_ns()+380_000_000
             while ui.WindowHost.now_ns()<until { Mac.pump(0.01) }
@@ -177,7 +191,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.panes[k].swap_reader()
             let pos = hit ?? { return false }
             if what=="drag-right" { d.event(mut papers,host,event(4,1 << 18,at.x,at.y),jobs) }
-            at.x = pos.0+d.panes[k].column()
+            at.x = pos.0+d.panes[k].second_x()
             at.y = pos.1
             d.event(mut papers,host,event(3,0,at.x,at.y),jobs)
             if what=="drag-right" { d.event(mut papers,host,event(5,0,at.x,at.y),jobs) }
@@ -282,6 +296,8 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let c = papers[i].content()
             return source_string(c,0,c.len()) == rest.replace("␍","\r").replace("␊","\n").replace("␠"," ")
         }
+        "collapsed" => return d.panes[k].page.collapsed.len()==n.to_u64()
+        "off-page" => return d.panes[k].place_of(papers,rest) is .None
         "folded" => return d.panes[k].editor.source.folds.len() == n.to_u64()
         "split" => {
             let p: view Pane = d.panes[k]
@@ -289,6 +305,15 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if p.split.right.is_empty() || p.page.width != p.column() { return false }
             return (p.page.offset() > 0.1) == (n != 0.0) && (p.split.right[0].offset() > 0.1) == (m != 0.0)
         }
+        "resize-tabs" => {
+            let x=d.panes[k].left()
+            if d.panes[k].picker.kind!=TAB_LIST { return false }
+            d.event(mut papers,host,event(4,1<<18,x,240.0),jobs)
+            d.event(mut papers,host,event(3,0,n.to_f32(),240.0),jobs)
+            d.event(mut papers,host,event(5,0,n.to_f32(),240.0),jobs)
+        }
+        "sidebar" => return d.panes[k].left()==n.to_f32() && (d.panes[k].picker.kind==TAB_LIST)==(n>0.0)
+        "reveal" => return d.panes[k].revealed==(n!=0.0)
         "zen" => return d.panes[k].zen == (n != 0.0)
         "control" => {
             let p: view Pane = d.panes[k]
@@ -323,6 +348,8 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return false
         }
+        "find-query" => return d.panes[k].find.query==rest
+        "find-board" => return find_seed("")==rest
         "find-error" => return d.panes[k].find.problem == rest
         "info-has" => {
             for line in d.panes[k].stage.said { if line.text.contains(rest) { return true } }
@@ -373,6 +400,19 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let t: view page.Theme = d.panes[k].page.theme
             return t.reading_size.to_f64() == n && std.f32.abs(t.zoom - m.to_f32()) < 0.001
         }
+        "stack" => {
+            let p: view Pane=d.panes[k]
+            return p.stacked() && !p.split.right.is_empty() && p.page.width==p.w && p.split.right[0].width==p.w &&
+                p.page.height==std.f32.floor(p.total_room()*n.to_f32()/100.0) && p.page.height+p.split.right[0].height==p.total_room()
+        }
+        "move-stack" => {
+            let x=d.panes[k].w/2.0
+            let y=d.panes[k].down()+d.panes[k].room()
+            let target=d.panes[k].down()+n.to_f32()*d.panes[k].total_room()/100.0
+            d.event(mut papers,host,event(4,1<<18,x,y),jobs)
+            d.event(mut papers,host,event(3,0,x,target),jobs)
+            d.event(mut papers,host,event(5,0,x,target),jobs)
+        }
         "ratio" => {
             let p: view Pane=d.panes[k]
             return !p.split.right.is_empty() && p.page.width==std.f32.floor(p.w*n.to_f32()/100.0) &&
@@ -390,12 +430,56 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let p: view Pane=d.panes[k]
             return p.editor.split && p.editor.divider==n.to_u32() && p.page.width+p.source_width()==p.w
         }
+        "spelling-range" => {
+            let e: view Editor=d.panes[k].editor
+            return e.spelling && e.errors.len()==1 && e.errors[0].from==n.to_u64() && e.errors[0].to==m.to_u64()
+        }
+        "mdx-range" => {
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            let data=papers[i].content()
+            let ranges=papers[i].syntax().mdx_ranges(data.bytes(0,data.len()))
+            return ranges.problem=="" && ranges.ranges.len()==1 && ranges.ranges[0].start==n.to_u64() && ranges.ranges[0].end==m.to_u64()
+        }
+        "live-wrapped" => {
+            let p: view Pane=d.panes[k]
+            if !p.editor.live || p.editor.client==0 || !p.page.theme.writing { return false }
+            for b in p.page.blocks {
+                if b.laid.rows.len()>1 {
+                    for row in b.laid.rows { if row.width>p.page.width { return false } }
+                    return true
+                }
+            }
+            return false
+        }
+        "rail-control" => d.event(mut papers,host,event(6,8,0.0,n.to_f32()),jobs)
+        "rail-cancel" => {
+            d.event(mut papers,host,event(4,1<<18,10.0,150.0),jobs)
+            d.event(mut papers,host,event(3,0,10.0,300.0),jobs)
+            let key=event(7,0,0.0,0.0)
+            key.a=27
+            d.event(mut papers,host,key,jobs)
+            d.event(mut papers,host,event(3,0,10.0,600.0),jobs)
+        }
+        "rail-view" => {
+            let p: view Pane=d.panes[k]
+            let knob=p.page.knob() ?? { return false }
+            let r=p.rail.viewport
+            return r.x==p.left()+3.0 && r.w==2.0 && std.f32.abs(r.y-p.down()-knob.y)<4.0 && std.f32.abs(r.h-knob.h)<4.0
+        }
         "linked" => {
             let p: view Pane = d.panes[k]
             if !p.editor.split || p.editor.source.top == 0 { return false }
             let anchor = p.page.source_of(p.page.reading().0)
             let expected = p.editor.source.top
             return p.page.index.holding(anchor).i == p.page.index.holding(expected).i
+        }
+        "start-click" => {
+            let point: Option<page.Rect> = .None
+            for button in d.panes[k].buttons {
+                if (button.act is .New && rest=="new") || (button.act is .Panel && rest=="open") { point=.Some(button.at) }
+            }
+            let r=point ?? { return false }
+            d.event(mut papers,host,event(4,1<<18,r.x+r.w/2.0,r.y+r.h/2.0),jobs)
         }
         "welcome" => {
             let rows = ""
@@ -413,6 +497,33 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if p.kind != CHECK_LINKS || p.loading { return false }
             if rest == "incomplete" { return p.incomplete }
             return rest == "complete" && !p.incomplete
+        }
+        "clipboard-is" => return d.office.copied==rest
+        "hover-is" => return d.panes[k].hover==rest
+        "outline-is" => return d.panes[k].outline.open==(n!=0.0)
+        "rail-at" => {
+            let p: view Pane=d.panes[k]
+            let i=n.to_u64()
+            if i>=p.rail.marks.len() { return false }
+            at.x=p.left()+10.0
+            at.y=p.down()+rail_y(p.rail.marks[i].0,p.page.len,p.room())
+            d.event(mut papers,host,event(3,0,at.x,at.y),jobs)
+        }
+        "path-click" => {
+            let r=d.panes[k].rail.button
+            d.event(mut papers,host,event(4,1<<18,r.x+3.0,r.y+3.0),jobs)
+        }
+        "rail-drag" => {
+            let top=d.panes[k].down()
+            let room=d.panes[k].room()
+            d.event(mut papers,host,event(4,1<<18,10.0,top+room*n.to_f32()/100.0),jobs)
+            d.event(mut papers,host,event(3,0,10.0,top+room*m.to_f32()/100.0),jobs)
+            d.event(mut papers,host,event(5,0,10.0,top+room*m.to_f32()/100.0),jobs)
+        }
+        "progress" => {
+            let p: view Pane=d.panes[k]
+            let value=p.page.offset()*100.0/std.num.max(1.0,p.page.most())
+            return value>=n && value<=m
         }
         "rail-blocks" => {
             let p: view Pane=d.panes[k]

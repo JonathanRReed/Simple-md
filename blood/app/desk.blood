@@ -43,7 +43,8 @@ pub fn live(host: u64, ev: ui.engine.HostEvent, box_id: u64) -> u64 needs { ui.W
             let room = p.room()
             let w = p.column()
             if p.ready { p.page.stretch(w, room) }
-            for r in mut p.split.right { r.stretch(p.w-w,room) }
+            let second=(p.w-p.second_x(),p.second_height())
+            for r in mut p.split.right { r.stretch(second.0,second.1) }
             p.draw(d.office.settings.recent, ui.PRESENT_SYNC_TX | 6)
             p.dirty = true
             done = 1
@@ -478,6 +479,13 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
     while Mac.take(mut o, mut text) != 0 {
         let path = std.text.from_utf8_lossy(text.view_of()[0..std.num.min(o.len, 8192)])
         match o.kind {
+            14 => if d.pane_of(o.host,0) is .Some(k) {
+                let host=d.panes[k].host
+                if !d.panes[k].closing {
+                    d.select_tab(k)
+                    d.command(papers,o.tag,host,jobs)
+                }
+            }
             ORDER_MENU => d.command(papers, o.tag, o.host, jobs)
             ORDER_OPEN => d.open_file(path, o.host, jobs)
             13 => if d.pane_of(o.host,0) is .Some(k) {
@@ -566,6 +574,10 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         }
         if p.selected && p.ready && p.page.width!=p.preview_width() { p.fit(papers) }
         let now = ui.WindowHost.now_ns()
+        if p.selected && p.reveal_at!=0 {
+            if now>=p.reveal_at { p.reveal_zen(papers,true) }
+            else { wait=std.num.min(wait,1+(p.reveal_at-now)/1_000_000) }
+        }
         if p.selected && p.outline.open && p.outline.reload_at!=0 {
             if p.outline.reload_at==1 { p.outline.reload_at=now+180_000_000 }
             else if now>=p.outline.reload_at {
@@ -676,6 +688,8 @@ fn Desk.state(d: Desk) -> MenuState needs { Mac } {
 fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     let out = MenuState { theme: d.office.settings.prefs.theme, family: d.office.settings.prefs.family(d.office.dark), github: d.office.settings.prefs.github, size: d.office.settings.prefs.reading_size, closed: !d.office.closed.is_empty() }
     out.zen = d.panes[k].zen
+    out.tab_list = d.panes[k].picker.kind==TAB_LIST
+    out.stacked = d.panes[k].stacked()
     out.split = d.panes[k].split.id != 0
     out.back = !d.panes[k].back.is_empty()
     out.forward = !d.panes[k].ahead.is_empty()

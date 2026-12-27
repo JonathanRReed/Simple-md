@@ -12,6 +12,7 @@ fn Pane.park(mut p: Pane) needs { Mac, ui.WindowHost } {
         c.host = key
         ui.MacClient.put(box, move c)
     }
+    p.reveal_at=0
     p.tab_focus=0
     p.divider_focus=false
     p.split.adjust=false
@@ -292,4 +293,13 @@ fn Desk.tab_key(mut d: Desk,k: u64,ev: ui.engine.HostEvent) -> bool needs { ui.W
     d.panes[k].tab_focus=0
     Mac.tab_focus(host,0)
     ev.kind==7 && ev.a==27
+}
+
+fn Pane.reveal_zen(mut p: Pane,papers: Vec<Paper>,show: bool) needs { Mac,page.Shaper } {
+    p.reveal_at=0
+    if p.revealed==show || !p.zen { return }
+    p.revealed=show
+    Mac.zen(p.host,if show { 0 } else { 1 })
+    p.top=Mac.top(p.host)
+    p.fit(papers)
 }

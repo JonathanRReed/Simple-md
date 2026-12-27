@@ -123,6 +123,29 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
     self.toolTip=nil;
     self.needsDisplay = YES;
 }
+// Keep the target document stable while AppKit tracks the menu.
+- (void)tabAction:(NSMenuItem *)item {
+    add(14,(int32_t)item.tag,[item.representedObject unsignedLongLongValue],nil);
+}
+- (NSMenu *)menuForEvent:(NSEvent *)event {
+    NSUInteger index = [self index:[self convertPoint:event.locationInWindow fromView:nil]];
+    if (index>=self.tabs.count) return nil;
+    SmTab *tab = self.tabs[index];
+    NSMenu *menu = [NSMenu new];
+    menu.autoenablesItems = NO;
+    for (NSNumber *number in @[@117,@118,@5,@74,@75,@39,@104,@184,@185,tab.pinned ? @192 : @101]) {
+        NSInteger tag = number.integerValue;
+        NSMenuItem *base = find_item(NSApp.mainMenu,(int32_t)tag);
+        if (!base && tag!=101) continue;
+        NSString *label = tag==39 ? (tab.pinned ? @"Unpin Tab" : @"Pin Tab") : tag==101 ? @"Close Tab" : base.title;
+        NSMenuItem *item = [menu addItemWithTitle:label action:@selector(tabAction:) keyEquivalent:@""];
+        item.tag = tag;
+        item.target = self;
+        item.representedObject = @(tab.number);
+        item.enabled = tag==104 || tag==184 || tag==185 || tag==101 || tag==192 || tab.path.isAbsolutePath;
+    }
+    return menu;
+}
 - (void)otherMouseDown:(NSEvent *)e {
     NSUInteger i = [self index:[self convertPoint:e.locationInWindow fromView:nil]];
     if (e.buttonNumber==2 && i<self.count) add(11,(int32_t)self.tabs[i].number,0,nil);

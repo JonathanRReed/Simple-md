@@ -139,9 +139,13 @@ priv fn sample(q: Item, px: f32, py: f32, bank: [u8], linear: [f32]) -> [f32; 4]
 
 priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], bank: [u8], linear: [f32], gamma: [u8]) {
     let last = first+dst.len()/stride
-    let weights = [0.0f32; 256]
-    let prev: f32 = -1.0
-    let mode = 0u32
+    // Prose, links and the heading path alternate inks within one band.
+    // Reuse the exact transfer tables without sharing state across workers.
+    let weights = [0.0f32; 1024]
+    let inks = [-1.0f32; 4]
+    let modes = [0u32; 4]
+    let current = 0u64
+    let next = 0u64
     for q in items {
         if q.a<=0.0 && q.ea<=0.0 { continue }
         let x = q.x
@@ -184,10 +188,17 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
         }
         if q.kind==MASK {
             let ink = unit((q.r*0.2126+q.g*0.7152+q.b*0.0722)/q.a)
-            if ink!=prev || mode!=q.polarity {
-                for n in 0..256 { weights[n] = coverage(n.to_f32()/255.0,ink,q.polarity) }
-                prev = ink
-                mode = q.polarity
+            if ink!=inks[current] || modes[current]!=q.polarity {
+                let slot=0u64
+                while slot<4 && (inks[slot]!=ink || modes[slot]!=q.polarity) { slot+=1 }
+                if slot==4 {
+                    slot=next
+                    next=(next+1)%4
+                    for n in 0..256 { weights[slot*256+n] = coverage(n.to_f32()/255.0,ink,q.polarity) }
+                    inks[slot]=ink
+                    modes[slot]=q.polarity
+                }
+                current=slot
             }
         }
         for row in top..stop {
@@ -226,7 +237,7 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
                     let at = q.offset.to_u64()+iy*q.pitch.to_u64()+ix
                     if ix+size>q.pitch.to_u64() || at+size>bank.len() { continue }
                     if q.kind==MASK {
-                        a = weights[bank[at].to_u64()]
+                        a = weights[current*256+bank[at].to_u64()]
                     } else {
                         if q.radius>0.0 { a = unit(rounded(q,px,py)) }
                         alpha = bank[at+3].to_f32()/255.0

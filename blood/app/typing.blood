@@ -10,6 +10,8 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
     }
     if p.editor.toggle!=0 { p.editor.toggle=0; p.editor.reverse=session.Plan {} }
     p.editor.correction=.None
+    p.previous_ranges.clear()
+    p.later_ranges.clear()
     p.editor.others.clear()
     p.editor.vim.changed(u.delta)
     p.divider_focus=false
@@ -95,6 +97,10 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
     let sel = s.place.selection
     let a = std.num.min(sel.anchor, sel.head)
     let b = std.num.max(sel.anchor, sel.head)
+    if tag==FIND_SELECTED {
+        if a<b && (b-a>196608 || Mac.find_write(source_string(s.text(),a,b))==0) { p.tell("Could not copy the selection to Find.") }
+        return
+    }
     if tag==VIM_KEYS {
         o.settings.prefs.vim=!o.settings.prefs.vim
         Mac.state(VIM_KEYS,1,if o.settings.prefs.vim { 1 } else { 0 })
@@ -125,8 +131,28 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         let _ = p.execute_plan(mut s,move plan,now)
         return
     }
+    if tag==UNDO_SELECTION || tag==REDO_SELECTION {
+        if p.editor.live { return }
+        let current=p.ranges(sel)
+        let ranges=if tag==UNDO_SELECTION { p.previous_ranges.pop() ?? { return } } else { p.later_ranges.pop() ?? { return } }
+        if !ranges.is_empty() {
+            if tag==UNDO_SELECTION { p.later_ranges.push(move current) } else { p.previous_ranges.push(move current) }
+            p.select(mut s,ranges[0].anchor,false)
+            p.select(mut s,ranges[0].head,true)
+            for i in 1..ranges.len() { p.editor.others.push(ranges[i]) }
+        }
+        return
+    }
     if tag==ADD_NEXT || tag==ADD_ALL || tag==COLUMN_BELOW {
-        if !p.editor.live { p.more_selections(mut s,tag,a,b) }
+        if !p.editor.live {
+            let before=p.ranges(sel)
+            p.more_selections(mut s,tag,a,b)
+            if before.len()!=1+p.editor.others.len() || s.place.selection!=sel {
+                p.later_ranges.clear()
+                if p.previous_ranges.len()>=64 || before.len()>4096 { p.previous_ranges.clear() }
+                if before.len()<=4096 { p.previous_ranges.push(move before) }
+            }
+        }
         return
     }
     if !p.editor.others.is_empty() && (tag==BOLD || tag==ITALIC || tag==LINK || tag==INLINE_CODE || tag==STRIKE) {
@@ -1037,6 +1063,12 @@ priv fn can_wrap(tree: markdown.Tree,a: u64,b: u64,allow_code: bool = false) -> 
     ok
 }
 
+priv fn Pane.ranges(p: Pane,first: text.Selection) -> Vec<text.Selection> {
+    let ranges: Vec<text.Selection>=[first]
+    ranges.append_copy(p.editor.others)
+    move ranges
+}
+
 priv fn Pane.more_selections(mut p: Pane,mut s: session.Session,tag: i32,a: u64,b: u64) needs { ui.MacTextHost,page.Shaper } {
     let c = s.text()
     let from = a
@@ -1053,9 +1085,17 @@ priv fn Pane.more_selections(mut p: Pane,mut s: session.Session,tag: i32,a: u64,
         if std.num.min(x,y)<=last { return }
         p.editor.others.push(text.Selection { anchor:std.num.min(x,y),head:std.num.max(x,y) })
     } else {
-        if a==b { return }
-        let value = source_string(c,a,b)
-        let data = source_string(c,0,c.len())
+        if a==b {
+            let end=adjacent(c,a,true,true)
+            from=adjacent(c,end,false,true)
+            if end<=from { return }
+            p.select(mut s,from,false)
+            p.select(mut s,end,true)
+            last=end
+            if tag==ADD_NEXT { return }
+        }
+        let value = source_string(s.text(),from,std.num.max(s.place.selection.anchor,s.place.selection.head))
+        let data = source_string(s.text(),0,s.text().len())
         if tag==ADD_ALL {
             from = data.find(value) ?? { return }
             last=from+value.len()
@@ -1079,6 +1119,13 @@ priv fn Pane.edit_many(mut p: Pane,mut s: session.Session,tag: i32,value: str,no
     let removed = 0u64
     let added = 0u64
     let end = 0u64
+    let wrap=tag==0 && value.len()==1 && "`*_~$$[(".contains(value)
+    if wrap {
+        for i in 0..=p.editor.others.len() {
+            let sel=if i==0 { s.place.selection } else { p.editor.others[i-1] }
+            if sel.anchor!=sel.head && !can_wrap(s.tree(),std.num.min(sel.anchor,sel.head),std.num.max(sel.anchor,sel.head)) { wrap=false; break }
+        }
+    }
     let rows=if tag==PLAIN_PASTE { value.replace("\r\n","\n").replace("\r","\n").split("\n") } else { [] }
     for i in 0..=p.editor.others.len() {
         let sel = if i==0 { s.place.selection } else { p.editor.others[i-1] }
@@ -1092,7 +1139,7 @@ priv fn Pane.edit_many(mut p: Pane,mut s: session.Session,tag: i32,value: str,no
             let item: view str=if rows.len()==p.editor.others.len()+1 { rows[i] } else { value }
             single_edit(a,b,item.to_owned(),a+item.len(),a+item.len())
         } else if tag!=0 { format_selection(s.tree(),s.text(),a,b,tag) }
-        else if a<b && value.len()==1 && "`*_~$$[(".contains(value) && can_wrap(s.tree(),a,b) {
+        else if a<b && wrap {
             session.plan(s.text(),sel,.Wrap(value.clone()))
         } else { single_edit(a,b,value.clone(),a+value.len(),a+value.len()) }
         if part.changes.len()!=1 || part.changes[0].from<end { return p.tell("Selections overlap or cannot be formatted.") }

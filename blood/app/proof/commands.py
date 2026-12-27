@@ -49,6 +49,23 @@ with candidate(cache/hashlib.sha1(str(app).encode()).hexdigest()[:12]) as stage:
             times[key].append((int(submit)/1e6,int(gpu)/1e6))
         if line.startswith("command "):
             routes[line.split()[1]]+=1
+    bindings = set()
+    labels = {}
+    for line in result.stderr.splitlines():
+        if line.startswith("binding "):
+            _,tag,action,key,mods = line.split()
+            bindings.add((action,key,int(mods)))
+        if line.startswith("command "):
+            _,route,tag,label = line.split(" ",3)
+            labels[int(tag)] = label
+    cmd, option, control = 1<<20, 1<<19, 1<<18
+    for action,key,mods in [("hide:","h",cmd), ("hideOtherApplications:","h",cmd|option),
+                            ("toggleFullScreen:","f",cmd|control), ("performMiniaturize:","m",cmd)]:
+        assert (action,key,mods) in bindings, action
+    for action in ("unhideAllApplications:", "orderFrontStandardAboutPanel:", "performZoom:", "arrangeInFront:"):
+        assert any(a==action for a,_,_ in bindings), action
+    assert labels[56]=="Line Numbers" and labels[58]=="Wrap Lines"
+    assert labels[193]=="Top and Bottom Panes" and labels[194]=="Show Tab Sidebar"
     print("menu",routes)
     assert routes["shortcut"] and routes["palette"] and not routes["missing"]
     for key,n in [("tab",20),("literal",3),("pattern",3)]:
