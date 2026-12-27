@@ -31,6 +31,8 @@ struct Sequence {
     step: f64 = 1.0
     numbered: bool = false
     depth: u64 = 0
+    margin_x: f32 = 24.0
+    margin_y: f32 = 14.0
 }
 
 fn actor(mut q: Sequence,id: str,at: Range) -> u64 {
@@ -115,13 +117,13 @@ fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
             tint = css_color(value)
             if tint is .Some(_) { title = after(body,value) }
         }
-        q.events.push(Event { at,kind:cmd.clone(),text:move title,src:q.actors.len(),tint })
+        q.events.push(Event { at,kind:cmd.clone(),text:seq_text(title),src:q.actors.len(),tint })
         return
     }
     if cmd=="else" || cmd=="and" || cmd=="option" {
         if q.frames.is_empty() { problem(mut d,at.line,"expected an open block")
             return }
-        q.events.push(Event { at,kind:"divider",text:body.clone() })
+        q.events.push(Event { at,kind:"divider",text:seq_text(body) })
         return
     }
     if cmd=="title" || cmd=="title:" { d.title = body.clone()
@@ -158,6 +160,13 @@ fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
 
 fn sequence<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let q = Sequence {}
+    for key in ["diagramMarginX","diagramMarginY"] {
+        let .Some(value) = a.options.lookup(key) else { continue }
+        let .Some(n) = number(value) else { continue }
+        if n<12.0 || n>512.0 { continue }
+        if key=="diagramMarginX" { q.margin_x = n.to_f32() }
+        else { q.margin_y = n.to_f32() }
+    }
     for r in a.rows {
         if r.at.line==a.header { continue }
         seq_row(mut q,mut d,r)
@@ -182,4 +191,15 @@ fn sequence<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
         }
     }
     sequence_layout(mut d,mut q,st,m)
+    // A caption below the final lifelines cannot activate or load a URL.
+    let refs = d.items.filter { item => item.role=="link" && item.text.starts_with("link") }
+    for item in refs {
+        let text = after(item.text," ")
+        let w = seq_width(text,m,st.font_pt)+20.0
+        let y = d.scene.height+4.0
+        box(mut d,8.0,y,w,st.font_pt*1.35+12.0,st.node_fill,3.0)
+        let _ = multiline(mut d,m,item.at,text,8.0+w/2.0,y+6.0,st.text,st.font_pt,2900)
+        d.scene.height = y+st.font_pt*1.35+22.0
+        d.scene.width = std.num.max(d.scene.width,w+16.0)
+    }
 }

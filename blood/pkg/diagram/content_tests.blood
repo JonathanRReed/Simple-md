@@ -1,0 +1,80 @@
+namespace diagram
+
+test "diagram.block spans gaps nested columns and labeled connections" {
+    let d = example("block-beta\ncolumns 4\na[Wide]:2 space b[(Disk)]\nblock:g:4\ncolumns auto\nX Y\nend\na -- \"sends\" --> b")
+    assert(d.line==0 && d.scene.nodes.len()==4 && d.scene.edges.len()==1)
+    assert(d.scene.nodes[0].rect.w>2.0*d.scene.nodes[1].rect.w)
+    assert(d.scene.nodes[2].rect.y==d.scene.nodes[3].rect.y)
+    assert(d.items[4].text=="sends" && d.scene.edges[0].head_to==.Normal)
+    assert(example("block\ncolumns 1\nA:2").line>0)
+}
+
+test "diagram.ER aliases retain both ends and identifying line" {
+    for (words,op) in [("one or zero to one or more","|o--|{"),("many(0) optionally to only one","}o..||"),("1+ to 0+","}|--o{"),("many(1) to zero or many","}|--o{"),("1--1","||--||"),("one or many to zero or one","}|--o|"),("one to many","||--o{")] {
+        let d = example("erDiagram\nA $words B : owns")
+        assert(d.error=="" && d.items[0].text==op && d.scene.edges.len()==1)
+    }
+    assert(example("erDiagram\nA||..o{B : owns").items[0].text=="||..o{")
+}
+
+test "diagram.class notes and interfaces in nested namespaces" {
+    let d = example("classDiagram\nnamespace Outer {\nnamespace Inner {\nclass Book\nnote for Book \"Read\"\n}\n}\nBook --() API")
+    assert(d.error=="" && d.scene.subgraphs.len()==2 && d.scene.edges.len()==2)
+    assert(d.scene.subgraphs[1].parent==.Some(mermaid.SubgraphId.of(0)))
+    assert(example("classDiagram\nclass Dog\nnote \"Open").line==3)
+}
+
+test "diagram.compact Gantt shares rows only inside a section" {
+    let d = example("---\ndisplayMode: compact\n---\ngantt\ntickInterval 1month\naxisFormat %B\nsection Build\nPlan :2025-01-01, 10d\nShip :2025-02-01, 9d\nTest :2025-02-02, 4d")
+    assert(d.line==0 && d.items[2].group==d.items[3].group && d.items[4].group==1)
+    assert(d.scene.labels[2].text=="February")
+    let f = example("gantt\nweekend friday\nexcludes weekends\nWork :2025-01-02, 1d")
+    assert(f.items[0].values[1]==(date("2025-01-05") ?? 0.0))
+}
+
+test "diagram.timeline header card metadata and sequence link captions" {
+    let t = example("timeline TD\nFirst : Start\nLast : Finish")
+    assert(t.error=="" && t.scene.labels[2].y>t.scene.labels[0].y)
+    drawn_words("kanban\nTodo\n  task[Read]@{assigned:'Sam', ticket: TX-1, priority:'High'}","Read Sam TX-1 High")
+    drawn_words("sequenceDiagram\nparticipant A\nlink A: Docs @ https://example.org\nA->>B: hello","Docs hello")
+}
+
+test "diagram.treemap group totals and named XY series" {
+    let d = example("treemap\n\"A\"\n  \"B\"\n    \"C\": 4\n  \"D\": 3")
+    assert(d.error=="" && d.scene.labels[1].text=="7" && d.scene.labels[3].text=="4")
+    drawn_words("xychart\nbar North [3,4]\nbar South [4,6]\nline Target [4,5]","North South Target")
+}
+
+test "diagram.quadrant class and point override" {
+    let d = example("quadrantChart\nA:::hot: [0.3,0.6] radius: 9, stroke-width: 2px\nclassDef hot radius: 5, color: #00ff00, stroke-color: #ff0000")
+    let .Rect { w:outer,.. } = d.scene.fills[4] else { assert(false)
+        return }
+    let .Rect { w:inner,color:c,.. } = d.scene.fills[5] else { assert(false)
+        return }
+    assert(outer==22.0 && inner==18.0 && c.g==1.0)
+}
+
+test "diagram.flow edge IDs and emphasis survive inert decorations" {
+    let d = example("flowchart LR\nA[\"`**Review** *now*`\"] e1@--> B@{icon: \"missing:pack\", label: \"Inbox\"}\ne1@{ animate: true }")
+    assert(d.line==0 && d.scene.edges.len()==1 && d.scene.nodes.len()==2)
+    assert(d.items[0].role=="edge-id" && d.items[0].id=="e1")
+    assert(d.scene.labels[0].font.weight==700 && d.scene.labels[2].font.italic)
+    for name in ["fr-circ","start","cross-circ","f-circ","fork","notch-pent","docs","delay","tri","flip-tri","person","manual-input","st-rect","window-pane","lin-cyl","h-cyl","bang","brace-r","tag-proc","browser","console"] {
+        drawn_words("flowchart LR\nx@{ shape: $name, label: \"Visible\" } --> y","Visible")
+    }
+}
+
+test "diagram.composite block endpoints titles and implicit targets" {
+    let d = example("block\ncolumns 3\nblock:g[\"Team\"]:2\nA B\nend\ng --> Inbox")
+    assert(d.error=="" && d.scene.nodes.len()==3 && d.scene.subgraphs[0].title=="Team")
+    assert(d.scene.edges[0].from_subgraph==.Some(mermaid.SubgraphId.of(0)))
+    drawn_words("block\nA --> B --> C","A B C")
+    drawn_words("kanban\nTodo\n  [Buy milk]@{icon: missing}\n  :::external","Buy milk")
+}
+
+test "diagram.compact class relations and adjacent sequence headings" {
+    let d = example("classDiagram\nBase<|--Child\nChild..>Service : uses\nService--()API")
+    assert(d.error=="" && d.scene.edges.len()==3 && d.scene.nodes.len()==4)
+    assert(example("classDiagram\nFoo-->Bar").scene.nodes[0].key=="Foo")
+    drawn_words("sequenceDiagram\nbox First participant group\nparticipant A\nend\nbox Second participant group\nparticipant B\nend\nA->>B: Hi","First Second Hi")
+}

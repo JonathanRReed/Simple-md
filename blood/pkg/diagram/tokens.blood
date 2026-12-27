@@ -56,6 +56,7 @@ fn bracket(s: str,i: u64) -> (str,str) {
 
 fn scan(s: str,base: u64,line: u64,mut d: Drawing) -> Vec<Token> {
     let out: Vec<Token> = []
+    let blocks = d.kind=="block" || d.kind=="block-beta"
     let i: u64 = 0
     let n = s.len()
     while i<n {
@@ -86,6 +87,11 @@ fn scan(s: str,base: u64,line: u64,mut d: Drawing) -> Vec<Token> {
                 out.push(move edge)
             } else { out.push(token(s,base,line,.Arrow,start,i,i,i))
                 out[out.len()-1].text = s[start..i].clone() }
+        } else if blocks && starts(s,i,"<[") {
+            let close = s.find_from("]>",i+2) ?? { problem(mut d,line,"expected ]>")
+                break }
+            out.push(token(s,base,line,.Shape,i,close+2,i+2,close))
+            i = close+2
         } else if c==91 || c==40 || c==123 || c==62 || c==124 || starts(s,i,"@{") {
             let (left,right) = bracket(s,i)
             i+=left.len()
@@ -93,7 +99,7 @@ fn scan(s: str,base: u64,line: u64,mut d: Drawing) -> Vec<Token> {
             let quoted = false
             while i<n {
                 if !quoted && starts(s,i,right) { break }
-                if s.byte(i)==34 && (i==a || s.byte(i-1)!=92) { quoted = !quoted }
+                if s.byte(i)==34 && (i==a || s.byte(i-1)!=92 || (blocks && i==a+1)) { quoted = !quoted }
                 i+=1
             }
             if i==n { problem(mut d,line,"expected $right")
@@ -107,7 +113,7 @@ fn scan(s: str,base: u64,line: u64,mut d: Drawing) -> Vec<Token> {
             let a = i
             while i<n {
                 let b = s.byte(i)
-                if whitespace(b) || b==59 || b==38 || b==91 || b==40 || b==123 || b==62 || b==124 || b==64 || starts(s,i,":::") || arrow_start(s,i) { break }
+                if whitespace(b) || b==59 || b==38 || b==91 || b==40 || b==123 || b==62 || b==124 || b==64 || starts(s,i,":::") || arrow_start(s,i) || (blocks && starts(s,i,"<[")) { break }
                 i+=1
             }
             if a==i { problem(mut d,line,"expected an identifier")

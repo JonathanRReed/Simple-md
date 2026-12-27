@@ -1,0 +1,30 @@
+North South|block-beta\ncolumns auto\nn[North] space s[South]
+Header Menu Body|block-beta\ncolumns 3\nh[Header]:3\nm[Menu] b[Body]:2
+Server Client fetch|block-beta\ncolumns 3\nc(Client) space s[(Server)]\nc -- "fetch" --> s
+CPU RAM Disk|block-beta\ncolumns 2\nblock:host\ncolumns 2\na[CPU] b[RAM]\nend\nd[(Disk)]
+Read Write|block-beta\ncolumns 1\nr[Read]\nspace\nw[Write]\nr --> w
+Send Accept|block-beta\nx[Send] flow<[" "]>(right) y[Accept]
+Route OK|block-beta\ncolumns 2\nr{Route} s([OK])\nr --> s
+Library Book Books|classDiagram\nnamespace Library {\nclass Book\n}\nnote for Book "Books"
+Company Staff Analyst|classDiagram\nnamespace Company {\nnamespace Staff {\nclass Analyst\n}\n}
+Wheel Car Engine|classDiagram\nWheel --* Car\nCar o-- Engine
+Service Client|classDiagram\nService ()-- Client
+CUSTOMER ORDER places|erDiagram\nCUSTOMER exactly one to one or more ORDER : places
+SCHOOL STUDENT enrolls|erDiagram\nSCHOOL ||..|{ STUDENT : enrolls
+SHOP PRODUCT stocks|erDiagram\nSHOP 1 to 1+ PRODUCT : stocks
+Review Feb|gantt\naxisFormat %d %b\ntickInterval 1week\nReview :2026-02-01, 14d
+Test Deploy|gantt\nexcludes weekends\nweekend saturday\nTest :t1, 2025-02-07, 2d\nDeploy :after t1, 1d
+Spring Start Summer Finish|timeline\ndirection TB\nSpring : Start\nSummer : Finish
+Doing Test Mira High TX-4|kanban\n  Doing\n    t[Test]@{ assigned: "Mira", priority: "High", ticket: "TX-4" }
+Flags Length Payload|packet-beta\n+4: "Flags"\n+12: "Length"\n+16: "Payload"
+App Worker Start Done|sequenceDiagram\nparticipant App\ncreate participant Worker\nApp->>Worker: Start\ndestroy Worker\nWorker-->>App: Done
+Backend DB API Query|sequenceDiagram\nbox Blue Backend\nparticipant API\nparticipant DB\nend\nAPI->>DB: Query
+User Store Docs|sequenceDiagram\nparticipant User\nparticipant Store\nlink Store: Docs @ https://example.org/store\nUser->>Store: Visit
+A B Fast Slow|sequenceDiagram\nalt Fast\nA->>B: go\nelse Slow\nB->>A: wait\nend
+North South Goal|xychart-beta\nx-axis [Q1,Q2,Q3]\nbar "North" [4,6,7]\nbar "South" [2,5,3]\nline "Goal" [6,6,6]
+Budget House Bills Gas Power|treemap-beta\n"Budget"\n  "House"\n    "Bills"\n      "Gas": 3\n      "Power": 5
+Item|quadrantChart\nItem: [0.35,0.6] radius: 8, color: #ffaa00, stroke-color: #111111
+Open Done|flowchart TD\na[Open] edge@--> b[Done]\nedge@{ animate: true }
+Submit Form|flowchart LR\nx["`**Submit** Form`"]
+Delay|flowchart TD\na@{ shape: delay, label: "Delay" }
+Cache Hit|flowchart LR\na@{ shape: cyl, label: "Cache" } --> b@{ shape: diam, label: "Hit" }

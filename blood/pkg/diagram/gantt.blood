@@ -18,6 +18,7 @@ fn date(s: str) -> Option<f64> {
 
 fn finish(s: str,start: f64) -> Option<f64> {
     if date(s) is .Some(v) { return .Some(v) }
+    if s.ends_with("ms") { if number(before(s,"ms")) is .Some(v) { return .Some(start+v/86400000.0) } }
     if s.ends_with("s") { if number(s[0..s.len()-1]) is .Some(v) { return .Some(start+v/86400.0) } }
     if s=="0" { return .Some(start) }
     if s.is_empty() || (!s.ends_with("d") && !s.ends_with("w") && !s.ends_with("h") && !s.ends_with("m")) { return .None }
@@ -29,7 +30,6 @@ fn finish(s: str,start: f64) -> Option<f64> {
 fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let cal = calendar(a,d)
     let starts: Map<str,f64> = Map.new()
-    let rows: u64 = 0
     for r in a.rows {
         let fields = after(r.text,":").split(",")
         if fields.len()>=3 {
@@ -73,7 +73,6 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
                 return }
             if n==3 { id = fields[0].trim() }
         }
-        if !after(t,":").contains("vert,") { rows+=1 }
         indices.push(tasks.len())
         dependencies.push(move deps)
         durations.push(fields[n-1].trim())
@@ -147,7 +146,35 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
         if needed<limit.to_f64() { span = std.num.max(span,needed.to_f32()+0.25) }
     }
     let axis = Scale { lo,hi,origin:gutter,span }
-    let bottom = 50.0+rows.to_f32()*40.0
+    // Reuse lanes within each section. Include outside labels in the
+    // reserved interval so even short tasks can share a row safely.
+    let lanes: Vec<f32> = []
+    let base: u64 = 0
+    let ti: u64 = 0
+    for task in mut tasks {
+        if task.role=="section" {
+            base = lanes.len()
+            task.group = base.to_u32()
+            continue
+        }
+        let x = project(axis,task.values[0])
+        let end = project(axis,visible[ti])
+        ti+=1
+        if task.target.contains("vert,") { continue }
+        let tw = seq_width(task.text,m,st.font_pt)
+        let pad = if task.target.contains("milestone") || end-x<tw+8.0 { tw+18.0 } else { 0.0 }
+        let row = lanes.len()
+        if cal.compact {
+            for i in base..lanes.len() {
+                if lanes[i]<=x-pad { row = i
+                    break }
+            }
+        }
+        if row==lanes.len() { lanes.push(0.0) }
+        lanes[row] = end+pad
+        task.group = row.to_u32()
+    }
+    let bottom = 50.0+lanes.len().to_f32()*40.0
     d.scene.width = gutter+span+80.0
     d.scene.height = bottom+50.0
     heading(mut d,a,st,m)
@@ -158,13 +185,13 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
         if tasks[i].role!="section" { continue }
         let j = i+1
         while j<tasks.len() && tasks[j].role!="section" { j+=1 }
-        let h: f32 = 0.0
-        for k in i+1..j { if !tasks[k].target.contains("vert,") { h+=40.0 } }
+        let last = if j==tasks.len() { lanes.len() } else { tasks[j].group.to_u64() }
+        y = 50.0+tasks[i].group.to_f32()*40.0
+        let h = (last-tasks[i].group.to_u64()).to_f32()*40.0
         if h>0.0 {
             if section%2==0 { box(mut d,6.0,y,gutter+span+64.0,h,st.node_fill,0.0) }
             caption(mut d,m,tasks[i].at,tasks[i].text,gutter/2.0,y+h/2.0-st.font_pt*0.67,st.text,true)
         }
-        y+=h
         section+=1
     }
     grid(mut d,cal,axis,bottom,a.rows[0].at,st,m)
@@ -190,6 +217,7 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
                 d.items.push(task.clone())
                 continue
             }
+            y = 50.0+task.group.to_f32()*40.0
             let w = std.num.max(3.0,project(axis,end)-x)
             let crit = task.target.contains("crit")
             let done = task.target.contains("done")
@@ -212,7 +240,6 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
             let inside = !milestone && tw+8.0<=w
             let label = if inside { x+w/2.0 } else if x+w+tw+16.0<d.scene.width { x+w+12.0+tw/2.0 } else if x>gutter+tw+12.0 { x-tw/2.0-12.0 } else { x+w+12.0+tw/2.0 }
             caption(mut d,m,task.at,task.text,label,y+20.0-st.font_pt*0.675,if inside { ink(st.text,col) } else { st.text },false)
-            y+=40.0
         }
         d.items.push(task.clone())
     }

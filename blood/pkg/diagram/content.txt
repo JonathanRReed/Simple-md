@@ -1,0 +1,60 @@
+A B C|block-beta\ncolumns 3\nA B C
+Left Right|block\ncolumns 3\na[Left] space b[Right]
+Start End|block-beta\ncolumns 4\na[Start] space:2 b[End]
+Wide Narrow|block-beta\ncolumns 3\na[Wide]:2 b[Narrow]
+A B C|block-beta\ncolumns auto\nA B C
+Input Output|block-beta\na(Input) b([Output])
+Store Queue|block-beta\ndb[(Store)] q[[Queue]]
+Test Stop|block-beta\na{Test} b((Stop))
+Check Cache|block-beta\na{{Check}} b(((Cache)))
+A B|block-beta\ncolumns 2\nA B\nA --> B
+Web API sends|block-beta\na[Web] space b[API]\na-- "sends" -->b
+One Two|block-beta\ncolumns 1\na[One]\nb[Two]\na --> b
+Begin next Done|block-beta\na[Begin] arrow<["next"]>(right) b[Done]
+Up Down Both|block-beta\ncolumns 1\na[Up]\nb<["Both"]>(up,down)\nc[Down]
+A B C|block-beta\ncolumns 3\nblock:group:2\ncolumns 2\nA B\nend\nC
+A B C D|block-beta\nblock:outer\ncolumns 2\nblock:inner\ncolumns 1\nA B\nend\nC\nend\nD
+First Second|block-beta\ncolumns 2\na[First]\nb[Second]
+Foo Bar|block-beta\ncolumns 2\nblock\ncolumns auto\na[Foo] b[Bar]\nend
+Cat Pets|classDiagram\nclass Cat\nnote "Pets"
+Dog Loyal|classDiagram\nclass Dog\nnote for Dog "Loyal"
+Outer Inner Leaf|classDiagram\nnamespace Outer {\nnamespace Inner {\nclass Leaf\n}\n}
+Animal Dog|classDiagram\nAnimal <|-- Dog
+Book Page|classDiagram\nBook *-- Page
+Team User|classDiagram\nTeam o-- User
+Foo Bar|classDiagram\nFoo ()-- Bar
+Port Host|classDiagram\nHost --() Port
+A B C|classDiagram\nA ..|> B\nC ..> B
+A B C|classDiagram\nA <|--|> B\nB <--> C
+USER CAR owns|erDiagram\nUSER ||--o{ CAR : owns
+USER CAR owns|erDiagram\nUSER one to many CAR : owns
+USER CAR owns|erDiagram\nUSER exactly one to zero or more CAR : owns
+USER CAR owns|erDiagram\nUSER only one to one or more CAR : owns
+USER CAR owns|erDiagram\nUSER 1 to 0+ CAR : owns
+USER CAR owns|erDiagram\nUSER zero or one to one or many CAR : owns
+Build Jan|gantt\naxisFormat %b %d\ntickInterval 2day\nBuild :2025-01-01, 6d
+Test 2025|gantt\naxisFormat %Y\ntickInterval 1year\nTest :2025-01-01, 400d
+Work|gantt\nweekend friday\nexcludes weekends\nWork :2025-01-02, 3d
+Plan Ship|gantt\ndisplayMode compact\nPlan :2025-01-01, 2d\nShip :2025-01-05, 2d
+Start End|timeline\ndirection TB\n2020 : Start\n2021 : End
+Build Ship|timeline\ndirection LR\nsection Tasks\nMon : Build\nTue : Ship
+Ready Review Alice|kanban\n  Ready\n    task[Review]@{ assigned: 'Alice' }
+Todo Fix BUG-7 High|kanban\n  Todo\n    card[Fix]@{ ticket: 'BUG-7', priority: 'High' }
+Size Data|packet-beta\n+8: "Size"\n+24: "Data"
+Header Body|packet\n+16: "Header"\n+48: "Body"
+Clients Alice Bob Hello|sequenceDiagram\nbox Aqua Clients\nparticipant Alice\nparticipant Bob\nend\nAlice->>Bob: Hello
+Alice Bob Hi|sequenceDiagram\nparticipant Alice\ncreate participant Bob\nAlice->>Bob: Hi
+Alice Bob Bye|sequenceDiagram\nparticipant Alice\nparticipant Bob\ndestroy Bob\nAlice->>Bob: Bye
+A B Home|sequenceDiagram\nparticipant A\nlink A: Home @ https://example.org\nA->>B: Open
+A B Read Write|sequenceDiagram\npar Read\nA->>B: ask\nand Write\nB->>A: reply\nend
+A B Lock Busy|sequenceDiagram\ncritical Lock\nA->>B: try\noption Busy\nB->>A: wait\nend
+East West|xychart-beta\nx-axis [Jan, Feb]\nbar "East" [5, 7]\nbar "West" [2, 4]
+Actual Plan|xychart\nline "Actual" [3,4,5]\nline "Plan" [2,3,4]
+Total Target|xychart-beta\nbar "Total" [2,5]\nline "Target" [4,4]
+Home Food Bread Milk|treemap-beta\n"Home"\n  "Food"\n    "Bread": 4\n    "Milk": 3
+World West East Town City|treemap-beta\n"World"\n  "West"\n    "Town": 5\n  "East"\n    "City": 7
+Alpha|quadrantChart\nAlpha: [0.3,0.7] radius: 10, color: #ff0000
+Beta|quadrantChart\nBeta:::hot: [0.5,0.5]\nclassDef hot color: #008800, radius: 9
+A B|flowchart LR\nA e1@--> B
+Strong|flowchart TD\nA["`**Strong**`"]
+Report|flowchart LR\na@{ shape: doc, label: "Report" }

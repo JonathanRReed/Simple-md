@@ -1,0 +1,252 @@
+flowchart LR
+  Draft --> Review{Approved?}
+  Review -->|yes| Publish
+  Review -->|no| Draft
+%% next
+flowchart TB
+  subgraph Intake
+    Form --> Validate
+  end
+  Validate --> Save[(Orders)]
+  classDef ready fill:#cdeacc,stroke:#266442
+  class Save ready
+%% next
+flowchart RL
+  A([Wake]) -.-> B[[Check mail]]
+  B ==> C((Done))
+%% next
+flowchart TD
+  a@{ shape: doc, label: "Invoice" } --> b@{ shape: diam, label: "Paid?" }
+  b -->|Yes| c@{ shape: stadium, label: "File" }
+%% next
+sequenceDiagram
+  actor Dev
+  participant CI as Build server
+  Dev->>+CI: Run tests
+  CI-->>-Dev: Done
+%% next
+sequenceDiagram
+  autonumber
+  loop Every hour
+    Agent->>Store: Check
+    alt empty
+      Store-->>Agent: Wait
+    else ready
+      Store-->>Agent: Work
+    end
+  end
+%% next
+sequenceDiagram
+  par Email
+    Worker->>Mail: Send
+  and Log
+    Worker->>Audit: Record
+  end
+  Note over Worker,Audit: All done
+%% next
+sequenceDiagram
+  participant A as Client
+  participant B as Cache
+  A->>B: Fetch
+  B->>B: Verify checksum
+  B-->>A: Contents
+%% next
+classDiagram
+  Vehicle <|-- Bike
+  Vehicle : +int wheels
+  Bike : +pedal()
+%% next
+classDiagram
+  class Invoice {
+    +String id
+    +total() Money
+  }
+  Invoice "1" *-- "1..*" Line : contains
+%% next
+classDiagram
+  direction LR
+  class Service["Order service"]
+  Service ..> Logger : writes
+%% next
+stateDiagram-v2
+  [*] --> Sleeping
+  Sleeping --> Awake : alarm
+  Awake --> [*]
+%% next
+stateDiagram-v2
+  state Active {
+    [*] --> Reading
+    Reading --> Writing
+  }
+  Active --> Idle
+%% next
+stateDiagram-v2
+  state route <<choice>>
+  Ready --> route
+  route --> Retry : busy
+  route --> Done : available
+%% next
+erDiagram
+  AUTHOR ||--o{ ARTICLE : writes
+  ARTICLE }o--o{ TAG : carries
+%% next
+erDiagram
+  TEAM {
+    int id PK
+    string name
+  }
+  TEAM ||--|{ PLAYER : fields
+%% next
+erDiagram
+  direction LR
+  LIBRARY ||--o{ BOOK : holds
+  BOOK ||--o{ LOAN : records
+%% next
+gitGraph
+  commit id: "root"
+  branch fix
+  commit id: "patch"
+  checkout main
+  merge fix tag: "v1"
+%% next
+gitGraph TB:
+  commit id: "one"
+  commit id: "two" type: HIGHLIGHT
+  commit id: "three" type: REVERSE
+%% next
+mindmap
+  root((Kitchen))
+    Pantry
+      Rice
+      Beans
+    Fridge
+      Eggs
+%% next
+mindmap
+  root[Weekend]
+    a(Outside)
+      Walk
+    b{{Inside}}
+      Read
+%% next
+C4Context
+  Person(reader, "Reader", "Borrows books")
+  System(library, "Library")
+  Rel(reader, library, "Visits")
+%% next
+C4Container
+  Container_Boundary(shop, "Shop") {
+    Container(api, "Orders", "Go")
+    ContainerDb(db, "Orders store", "SQL")
+  }
+  Rel(api, db, "Writes", "SQL")
+%% next
+architecture-beta
+  group store(cloud)[Store]
+  service web(server)[Web] in store
+  service data(database)[Data] in store
+  web:R --> L:data
+%% next
+architecture-beta
+  service cache(disk)[Cache]
+  service api(server)[API]
+  service client(internet)[Client]
+  client:R --> L:api
+  api:B --> T:cache
+%% next
+requirementDiagram
+  requirement offline {
+    id: 1
+    text: Notes open offline
+    risk: medium
+    verifymethod: test
+  }
+  element reader {
+    type: software
+  }
+  reader - satisfies -> offline
+%% next
+pie showData
+  title Garden
+  "Herbs" : 8
+  "Fruit" : 4
+  "Flowers" : 5
+%% next
+gantt
+  title Build
+  dateFormat YYYY-MM-DD
+  section Release
+  Compile :a, 2026-03-01, 2d
+  Test :after a, 3d
+%% next
+journey
+  title Picking up a book
+  section Visit
+    Browse: 5: Ada
+    Wait: 2: Ada
+    Checkout: 4: Ada, Lin
+%% next
+timeline
+  title Local club
+  2019 : Founded
+  2021 : First show : New members
+  2024 : New hall
+%% next
+xychart-beta
+  title "Requests"
+  x-axis [Mon, Tue, Wed]
+  y-axis "Count" 0 --> 20
+  bar [5, 15, 12]
+  line [6, 10, 16]
+%% next
+quadrantChart
+  title Backlog
+  x-axis Low effort --> High effort
+  y-axis Low value --> High value
+  Export: [0.3, 0.8]
+  Archive: [0.7, 0.4]
+%% next
+sankey-beta
+Wind,Grid,12
+Solar,Grid,7
+Grid,Homes,19
+%% next
+packet-beta
+  0-7: "Version"
+  8-15: "Flags"
+  16-31: "Size"
+%% next
+block-beta
+  columns 2
+  a["In"]
+  b["Out"]
+  c["Left"]
+  d["Right"]
+%% next
+block-beta
+  columns 3
+  a["Client"] space b["Host"]
+  a --> b
+%% next
+kanban
+  todo[To do]
+    a[Design]
+    b[Review]
+  done[Done]
+    c[Research]
+%% next
+radar-beta
+  axis speed["Speed"], cost["Cost"], ease["Ease"]
+  curve alpha["Alpha"]{4, 2, 3}
+  max 5
+%% next
+treemap-beta
+  "Books"
+    "Stories": 9
+    "Essays": 3
+  "Music"
+    "Jazz": 6
+%% next
+pie
+  "Tea" : 7
+  "Coffee" : 13

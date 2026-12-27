@@ -106,7 +106,7 @@ which do not establish complexity for dense or adversarial graphs.
 The tests cover the diagram families in [RESULT.md](RESULT.md).
 The package does not meet the replacement criteria. Remaining work includes
 the full set of extended shape outlines, compound styles, inline font changes,
-routing across container boundaries, some arrow variants, nested namespaces
+routing across container boundaries, some arrow variants
 and calendar conventions. Gantt handles ISO dates, years, clock times,
 durations, exclusions, inclusions, dependency dates, milestones and vertical
 markers. Its calendar
@@ -114,19 +114,19 @@ loop has a 50000-day work budget. Some point and relation label searches scan
 earlier labels and have quadratic worst cases within the caps.
 
 Journey accepts plain steps, optional people, section headings and integer
-scores from 1 to 5. Block requires an explicit column count and one square
-block per statement. A stack can contain a single column of square blocks.
+scores from 1 to 5. Block grids default to automatic columns. Each nested grid
+can set its own column count. Spaces and spans occupy grid slots.
 C4 accepts context, container, component, deployment and dynamic headers.
 It supports named boundaries, deployment nodes, dotted aliases, forward
 references, Rel, Rel_Back, BiRel, RelIndex and directional Rel suffixes. These suffixes preserve the relationship
 direction. They do not force a specific side of a box. The [style inventory](#author-styling-and-layout) lists supported updates.
 Architecture supports junctions, mixed axes, captions between dashes,
 group endpoints, row and column hints within one group and local symbols.
-Unknown icon names appear as text. The renderer never loads an icon pack.
+Unknown architecture icons get a local placeholder and their name. The renderer never loads an icon pack. Layered and Dagre architecture requests rank services by graph depth and retain the declared ports.
 Requirements support forward references, directions, class styles and
 properties. Radar accepts three to eight axes, up to four curves in axis
 order and a positive maximum. Treemap accepts quoted positive leaves
-with at most one level of named groups.
+with up to eight levels of named groups.
 
 ### Additional syntax
 
@@ -151,7 +151,7 @@ the source. A family count alone says little about document coverage.
 | railroad-ebnf-beta | Named sequences of literals and references |
 
 The [mapping tests](data_tests.blood) also cover unsupported headers and
-resource syntax. ZenUML, c4-beta, grid layout and non-EBNF railroad
+resource syntax. ZenUML, c4-beta and non-EBNF railroad
 grammars return an error with the source line.
 
 The page adapter and accessibility tree are outside this package.
@@ -177,8 +177,8 @@ the [fixture audit](fidelity.tsv), even when the omission is intentional.
 | `linkStyle` with zero-based indexes or `default` | Honored in part | Graph lines, normal arrowheads and captions use stroke, width, dash and text colors. Curve interpolation, edge classes and CSS cascades are incomplete. |
 | `themeVariables` | Honored in part | Simple hex and named values for primaryColor, mainBkg, primaryBorderColor, nodeBorder, primaryTextColor, textColor, lineColor, clusterBkg and clusterBorder affect elements using those palette entries. Nested groups use a separate tint. The background and edge label background accept overrides. Sequence notes use secondary colors. Groups use tertiary colors. Series and family-specific variables remain incomplete. |
 | `fontSize`, `nodeSpacing`, `rankSpacing` | Honored in part | Bounded numeric inputs with optional px suffix. Minimum gaps, dense layouts and family-specific measurements can override them. |
-| `theme`, `look`, `handDrawnSeed` | Honored in part | Front matter and init directives select default, dark, neutral, forest or base. Without a theme the reader supplies its own colors. Neo and Redux use approximate palettes. Hand-drawn strokes keep their endpoints and use a repeatable seed. |
-| `fontFamily`, `themeCSS`, `htmlLabels: true` | Not wanted | The page sets the appearance and font. The painter draws text and paths. It cannot apply a browser stylesheet, load a font or host HTML. |
+| `theme`, `look`, `handDrawnSeed` | Honored in part | Front matter and init directives select default, dark, neutral, forest or base. Without a theme the reader supplies its own colors. Neo, Redux and the colored variants have separate approximate palettes. Hand-drawn strokes keep their endpoints and use a repeatable seed. |
+| `fontFamily`, `themeCSS`, `htmlLabels: true` | Not wanted | Ignored, and the diagram still draws. The page sets the appearance and font. The painter draws text and paths. It cannot apply a browser stylesheet, load a font or host HTML. |
 | `layout`, `defaultRenderer`, ELK, Dagre, grid placements, gaps, stacking, line hops, alignment, corner radius and layout seeds | Not honored | The engine has its own placement algorithms. Explicit directions work where listed below. The engine does not reproduce other layout engines. |
 | `useMaxWidth`, viewport height and responsive scaling | Not wanted | The reader owns zoom and horizontal scrolling. The fit test measures a separate 720 by 480 point panel. |
 | `click`, callbacks, links, HTML, remote images, icon packs, external CSS classes, animations, `securityLevel` | Not wanted | Document content cannot execute or load resources. Some link targets produce underlines. Static export does not play animations. |
@@ -191,28 +191,28 @@ substitution and display scale need separate checks in the reader.
 
 | Family | Honored | Not honored or limited |
 | --- | --- | --- |
-| Flowchart | Direction, subgraph direction, common shapes, edge labels, lengths and line styles, classes and links as above | Most named shapes, icon and image nodes, edge IDs, per-edge curves, markdown emphasis, title margins, collapsed views and step animation |
+| Flowchart | Direction, subgraphs, common shapes, named shape approximations, edge IDs, labels, lengths, line styles, classes, links and bold or italic spans in quoted Markdown | Some outlines use simpler geometry. Icons and labeled images keep text only. Unknown shapes and unlabeled images return a line error. Per-edge curves, collapsed views and animation are absent. |
 | State | Direction, nested states and regions, left and right notes, forks, choices, joins, classes, plain embedded flow connections and collapsed blocks | Arbitrary embedded diagrams, curve selection, region-specific colors and configurable wrappingWidth |
-| Class | Direction, namespaces, regular class and member compartments, simple CSS classes, relation markers and multiplicities | hideEmptyMembersBox, fully nested namespace layout, multiline names, external selectors, notes and marker variants |
-| ER | Direction, subgraph direction, aliases, relationship labels, entity classes and styles, column layout | Custom cell typography, markdown and all cardinality spellings |
+| Class | Nested namespaces, notes and attached notes, multiline names, members, direction, local CSS classes, multiplicities, solid and dotted relations, inheritance, diamonds, arrows and lollipops | External selectors, hideEmptyMembersBox and some overlapping self-relations |
+| ER | Direction, subgraphs, aliases, relationship labels, entity classes, style and column layout. Both ends accept symbolic marks, numbers and word aliases. The optional connector uses a dotted line. | Custom cell typography and Markdown |
 | Requirement | Direction, default class, inline and separate class assignments, style, property columns | Per-property CSS, multiple style cascades and configurable dimensions |
-| C4 | UpdateElementStyle bgColor, borderColor and fontColor. UpdateRelStyle lineColor and textColor. External nodes have dashed outlines. UpdateLayoutConfig c4ShapeInRow and c4BoundaryInRow set limits for loose rows. | Connected graphs use ranks instead of fixed row counts. Rel direction suffixes do not choose ports. offsetX and offsetY apply only if the new label clears the drawing. A refused move adds an unapplied item. Sprites, tags and links stay inert. |
-| Architecture | Local symbols, text icons, side ports, group endpoints, sibling row and column alignment, junctions, edge captions and orthogonal bends | Cross-group alignment depends on compatible links. Force parameters randomize, seed, edgeElasticity, idealEdgeLengthMultiplier, nodeSeparation, numIter, iconSize and padding are not implemented. |
-| Git | LR, TB and BT, branch order, mainBranchName, showBranches, showCommitLabel, parallelCommits, IDs, multiple tags, highlights, reverse marks and cherry picks | rotateCommitLabel, mainBranchOrder, arbitrary commit messages, nodeRadius, legacy spacing and branch palette variables. Labels remain horizontal. |
-| Sequence | Aliases, participant types, autonumber, activations, loops, notes, rect highlights, box tints, messageAlign, noteAlign, actor and note colors, signal ink and inline wrap | diagramMarginX/Y, participant spacing, mirror placement, global wrapping, par_over, advanced arrows and some frame labels |
-| Mind map | Indentation, common topic outlines and quoted markup | Icon packs, topic CSS classes, depth palettes, tidy-tree layout and padding |
-| Block | Explicit columns, styled square cells and simple vertical stacks | Spans, spaces, arbitrary shapes, connections and nested grid placement |
-| Gantt | Date and duration inputs, sections, milestones, dependencies, exclusions and vertical markers | Custom CSS, compact display mode, tick intervals, calendar and axis formatting, marker styling and theme controls |
+| C4 | UpdateElementStyle bgColor, borderColor and fontColor. UpdateRelStyle lineColor and textColor. External nodes have dashed outlines. UpdateLayoutConfig c4ShapeInRow and c4BoundaryInRow set limits for loose rows. | Connected graphs use ranks instead of fixed row counts. Rel direction suffixes do not choose ports. The route moves its gap with the label. A limited offset records the actual displacement on an unapplied item. Local sprites include user, browser, terminal and component. Tags and links stay inert. |
+| Architecture | Local symbols, text icons, side ports, group endpoints, sibling row and column alignment, junctions, edge captions, service icon size, group padding and orthogonal bends | Cross-group alignment depends on compatible links. Force parameters randomize, seed, edgeElasticity, idealEdgeLengthMultiplier, nodeSeparation and numIter are not implemented. |
+| Git | LR, TB and BT, branch order, mainBranchName, showBranches, showCommitLabel, parallelCommits, IDs, msg captions, multiple tags, highlights, reverse marks and cherry picks | rotateCommitLabel, mainBranchOrder, nodeRadius, legacy spacing and branch palette variables. Labels remain horizontal. |
+| Sequence | Participant boxes, aliases, types, creation and destruction, frame and divider labels, par_over, loops, notes, activations, autonumber, highlights, colors, alignment, inline wrap, margins, half arrows and connection rings. Link statements appear as inert text below the participants. | Spacing, mirror placement, global wrapping and interactive menus |
+| Mind map | Indentation, common topic outlines, quoted markup, one-sided tidy trees and selected local symbols | Icon packs, topic CSS classes, depth palettes and padding |
+| Block | Automatic and numbered columns, multiple cells per line, spaces, spans, nested and titled grids, common shapes, styles, directional block arrows and labeled connections | Repeated declarations, self-links, oversized spans and routes that cannot clear other cells |
+| Gantt | Dates, durations, sections, milestones, dependencies, inclusions, exclusions, weekend selection, compact rows, tick intervals, common axis format codes and vertical markers | Some calendar formats, locale rules, custom CSS, marker styling and theme controls |
 | Journey | Section order, scores and people | Actor colors, custom dimensions, margins and task text placement |
-| Timeline | Sections, periods and event order | Direction, custom colors, per-period color rotation and padding |
+| Timeline | Horizontal LR and vertical TD or TB, sections, periods and event order | Custom colors, per-period color rotation and padding |
 | Pie | Title and showData | legendPosition, donutHole, highlightSlice, textPosition and custom slice colors |
-| XY | Horizontal orientation, chartOrientation, width hint, ranges, showTitle, showLabel and showDataLabel subsets | Per-series colors, plot area, legend and axis style, tick size, rotation, individual data labels and explicit heights |
-| Quadrant | Axis and quadrant names, point coordinates | Point classes, radius, color, label offset, border and canvas configuration |
+| XY | Multiple named bars and lines, legends, horizontal orientation, chartOrientation, width hint, ranges, showTitle, showLabel and showDataLabel subsets | Custom series colors, plot area, legend and axis style, tick size, rotation, individual data labels and explicit heights |
+| Quadrant | Axis and quadrant names, coordinates, point classes, inline radius, color, stroke width and stroke color | Label offsets and canvas configuration |
 | Radar | Axes, curves, maximum, ticks, circular graticule and visible legend | Other graticules, scale factors, curve tension, strokes, opacity, fonts, legend placement and margins |
-| Treemap | One level of groups, proportional areas and totals | Custom hierarchy, classDef, format strings, padding and theme variables |
+| Treemap | Nested group headings, totals and proportional areas. The canvas grows to fit small labels. | Extreme weight ratios, custom class colors, format strings and padding |
 | Sankey | Weighted flows to adjacent stages and totals | linkColor, nodeAlignment, labelStyle, node colors, dimensions, value format and spacing |
-| Packet | Contiguous 32-bit rows and field labels | Configurable bit order, row length, numbering, block colors and font settings |
-| Kanban | Source column and card order | Card metadata, priority styling, ticket links and section width |
+| Packet | Contiguous 32-bit rows, inclusive ranges, relative +N lengths and multiline field labels | Configurable bit order, row length, numbering, block colors and font settings |
+| Kanban | Column and card order, assigned names, tickets and priorities on cards | Priority colors, active ticket links, alternate card shapes and column width |
 | Tree view | Indentation and title | Highlight classes, icon maps, icon overrides, line and label settings |
 | Ishikawa | Effect, causes and one level of details | Deeper hierarchies, custom spacing and colors |
 | Info | Local renderer identification | Upstream runtime information does not describe this app. |
@@ -224,6 +224,19 @@ substitution and display scale need separate checks in the reader.
 | Cynefin | Named domains and quoted items | Domain fills, dimensions, descriptions, boundary and arrow styling, seed and typography |
 | Wardley | Anchors, component positions and dependencies | Stage widths, dual labels, label offsets, evolution and custom canvas size |
 | Railroad | Named EBNF sequences | PEG, ABNF, grouped choices, custom symbol styles and theme configuration |
+
+## Content checks
+
+[The development set](content.txt) has 60 sources. Each line lists required
+words before the first pipe. The rest of the line is Mermaid with escaped
+newlines. [The checker](content.py) tests those words and the geometry
+of each drawing. It also checks six ER relations, compact Gantt rows,
+timeline directives and point diameters. These checks cannot prove that
+every shape or label matches the source. [The second set](withheld.txt)
+has 30 different sources. Run either set inside the Mac queue with the
+release probe and the Python environment from the offline replay below.
+Use `python -B content.py content .run/native` or replace `content`
+with `withheld`. A repeat is a replay.
 
 ## Reproducing the checks
 

@@ -1,5 +1,68 @@
 # Native diagram results
 
+## Source fidelity, round nine
+
+**Changed after this round.** Settings that only change looks no longer
+replace a drawing by an error: `fontFamily`, `themeCSS`, `htmlLabels`,
+`rotateCommitLabel`, `randomize`, unknown `layout` names, unknown icons,
+sprites and classes, and an unclosed directive are ignored. All 150 draw
+again and 149 are clean. `open-state-07` has type below 9 points. The 23
+sources below that returned errors earn no credit, so 75 stays 75.
+
+The renderer at `728d63f5` earned **75 of 150** in my manual review.
+I carried forward the 40 original credits and the 15 additions below.
+The [review of all 95 misses](fidelity-9.tsv) groups each source by its
+first problem. Twenty now pass. A source stays excluded if any other
+problem remains. For example, the new shape outlines still use approximate
+Redux colors. The original review and fixture manifests are unchanged.
+
+The baseline drew 150. This version drew 127. All 127 passed geometry
+and panel fit. Of these, Pele drew 126 and the word check flagged none.
+The other 23 sources now return line errors for nine font requests,
+eight HTML label requests, two TALA layouts, random placement, label
+rotation, an undefined class and an incomplete directive. The existing
+page adapter shows source on error. This was a headless test.
+
+The deployment example applies all five caption offsets, including the
+three previously blocked. The component example limits five of eight
+moves to avoid collisions. The renderer moves the gap in the line with
+the caption and records partial moves as unapplied. Direction suffixes
+still do not pick C4 ports.
+
+The sequence geometry check previously rejected a tip eight points
+from a lifeline even when a four-point-radius circle joined them. The
+[new probe](geometry_tests.py) requires the same shaft to touch the
+circle and checks the other side. Moving the tip or the lifeline by
+one point or changing the shaft group still fails.
+
+I froze [40 more sources](unseen.mmd.txt) in `f44715c1`. Split them
+at lines containing only `%% next`. I ran them once after freezing the
+renderer. I checked the saved labels and connections. All 39 drawings
+passed geometry, fit and word comparison. Number 36 failed at line 3
+on a block row with a space. Pele drew all 40. I made no repairs after
+this run.
+
+| Offline set | Available | Drawn | Clean with fit | Compared words | Flagged |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Work | 372/720 | 327 | 297 | 325 | 3 |
+| Held | 140/144 | 121 | 110 | 121 | 1 |
+| Sample | 179/179 | 74 | 65 | 74 | 3 |
+
+Small fitted text accounted for 30 work, ten held and nine sample
+flags. Held also had four kinks and a detached head. The baseline had
+the same kink and head counts. The offline cache lacked the external
+repository sets and the other work and held sources.
+
+Blood check and lint passed. The test command reported 132 passes,
+including two cached results. Both mutation runs finished 300,000
+inputs without a crash. I alternated the order of the
+two release probes across 24 pairs, taking the median of 31 warm
+layouts per chain and then the median across pairs. Fifty nodes took
+61.33 and 60.56 microseconds before and after. Five hundred took
+651.73 and 626.29. Median movement stayed at 5.04 points for 200
+renames and 10.14 for 200 insertions. The 90th percentiles stayed at
+28.80 and 57.60 points respectively.
+
 ## Themes, fit and reader exports, December 27
 
 I replayed [the same 150 sources](third.tsv) against fc96ddd4 and the

@@ -316,6 +316,10 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
         }
         let start = anchor(b.rects[u],if u<n { g.nodes[u].shape } else { .Rect },side,sign,a)
         let end = anchor(b.rects[v],if v<n { g.nodes[v].shape } else { .Rect },side,back,z)
+        if !g.outlines.is_empty() {
+            if u<n && g.outlines.lookup(g.nodes[u].key) is .Some(form) { start = shape_port(start,b.rects[u],form,side,sign) }
+            if v<n && g.outlines.lookup(g.nodes[v].key) is .Some(form) { end = shape_port(end,b.rects[v],form,side,back) }
+        }
         let path: Vec<mermaid.Pt> = [start]
         let group = (base+i).to_u32()
         let style = g.edge_ink.get(i) ?? mermaid.NodeStyle {}
@@ -403,6 +407,19 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
                     } else if !h && current.x+r.w+3.0<=frame.right() {
                         r.x = current.x+3.0
                         beside = true
+                    }
+                }
+                if has && !g.offsets.is_empty() && g.offsets.lookup(i) is .Some(by) {
+                    let slot = ((t.points.len()+1)/4)*2
+                    let moved = caption_position(d,b,i,r,by,beside)
+                    if moved.x!=r.x+by.x || moved.y!=r.y+by.y {
+                        d.items.push(Item { role:"unapplied",at:Range {},text:"C4 label offset",group,values:[(moved.x-r.x).to_f64(),(moved.y-r.y).to_f64()] })
+                    }
+                    r = moved
+                    if !beside && slot<t.points.len() {
+                        t.points[slot] = r.center()
+                        t.clearance[slot] = 0.0
+                        shallow = false
                     }
                 }
                 let direct_state = g.state && !has && t.points.len()==1

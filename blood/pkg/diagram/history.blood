@@ -1,7 +1,15 @@
 namespace diagram
 
 fn field(t: str,key: str) -> str {
-    let v = after(t,key)
+    let quoted = false
+    let v = ""
+    for i in 0..t.len() {
+        if t.byte(i)==34 { quoted = !quoted }
+        if !quoted && (key==" " || i==0 || t.byte(i-1)==32) && starts(t,i,key) {
+            v = t[i+key.len()..t.len()].trim()
+            break
+        }
+    }
     if v.starts_with("\"") { before(v[1..v.len()],"\"") } else { part(v) }
 }
 
@@ -136,6 +144,8 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
             let branch = field(s,"parent:")
             display = if branch.is_empty() { "cherry-pick:$raw" } else { "cherry-pick:$raw|parent:$branch" }
         }
+        let message = field(s,"msg:")
+        if !message.is_empty() { display.push(if display.is_empty() { message.clone() } else { " · $message" }) }
         let label = current.clone()
         if g.show_commits && !display.is_empty() { label.push("\n$display") }
         let id = vertex(mut g,key,label)

@@ -1,0 +1,113 @@
+namespace diagram
+
+test "diagram.multiline titles stay in the class heading" {
+    let d = example("classDiagram\nclass `Storage\nNode` {\n+read()\n}\n<<Interface>> `Storage\nNode`")
+    assert(d.line==0 && d.scene.nodes.len()==1)
+    assert(d.scene.labels.len()==4 && d.scene.labels[0].text=="«Interface»")
+    assert(d.scene.labels[2].text=="Node" && d.scene.labels[2].font.weight==600)
+    assert(d.scene.labels[3].font.weight==400)
+    let other = example("classDiagram\nclass A[\"Top\nBottom\"]\nA : +open()")
+    assert(other.scene.nodes.len()==1 && other.scene.labels[1].text=="Bottom")
+    assert(example("classDiagram\nclass A[\"Bad\nTitle").line==2)
+}
+
+test "diagram.git messages keep empty ids distinct" {
+    let d = example("gitGraph\ncommit id:\"\"\ncommit id:\"\" msg:\"fix id: field\"")
+    assert(d.line==0 && d.scene.nodes.len()==2)
+    assert(d.scene.nodes[0].key!=d.scene.nodes[1].key)
+    assert(d.scene.nodes[1].lines[1].contains("fix id: field"))
+}
+
+test "diagram.reverse half arrows and circles attach to opposite loop ends" {
+    let d = example("sequenceDiagram\nA()/|-()A: start\nA()-->>()B: finish")
+    assert(d.line==0 && d.scene.tris.len()==2)
+    let circles: Vec<mermaid.Pt> = []
+    for s in d.scene.strokes { if s.kind==.Arc { circles.push(s.p0) } }
+    assert(circles.len()==4 && circles[0].y<circles[1].y && circles[0].x==circles[1].x)
+    assert(d.scene.tris[0].a.y==circles[0].y && d.scene.tris[0].a.x==circles[0].x+4.0)
+    assert(d.scene.tris[1].a.x==circles[3].x-4.0)
+}
+
+test "diagram.sequence margins and multiline frame titles" {
+    let src = "sequenceDiagram\npar_over First<br>Second\nA->>B: Hello\nend"
+    let d = example(src)
+    let wider = example("%%{init: {'sequence':{'diagramMarginX':90}}}%%\n$src")
+    assert(wider.scene.width>d.scene.width && d.scene.labels[2].text=="Second]")
+    assert(d.scene.labels[3].y>=d.scene.labels[2].y+d.scene.labels[2].h)
+}
+
+test "diagram.extended outlines use their own ports and reject unknown shapes" {
+    let d = example("flowchart TB\nA@{shape: display} --> B@{shape: tagged-document}\nB --> C@{shape: crossed-circle}")
+    assert(d.line==0 && d.scene.tris.len()>40)
+    assert(d.scene.nodes[2].shape==.Circle && d.scene.nodes[2].lines.is_empty())
+    let doc = d.scene.nodes[1].rect
+    assert(d.scene.edges[1].waypoints[0].y==doc.bottom()-6.0)
+    assert(example("flowchart LR\na@{shape: mystery} --> b").line==2)
+}
+
+test "diagram.service emphasis subscripts and literal ticks" {
+    let d = example("architecture-beta\nservice a(server)[H<sub>2</sub>O]\nservice b(database)[`data`]\na:R -[**save** _now_]-> L:b")
+    assert(d.line==0 && d.scene.labels.len()==d.labels.len())
+    let bold = false
+    let italic = false
+    let lowered = false
+    for l in d.scene.labels {
+        if l.text.trim()=="save" { bold = l.font.weight==700 }
+        if l.text.trim()=="now" { italic = l.font.italic }
+        if l.text=="2" { lowered = l.font.size_pt<d.font_pt }
+    }
+    assert(bold && italic && lowered && d.scene.nodes[1].lines[0]=="`data`")
+}
+
+test "diagram.layered services separate placement from port side" {
+    let d = example("---\nconfig:\n  layout: layered\n---\narchitecture-beta\nservice a(server)[API]\nservice b(database)[Data]\na:R --> L:b")
+    assert(d.line==0 && d.scene.nodes[0].rect.bottom()<d.scene.nodes[1].rect.y)
+}
+
+test "diagram.unknown looks keep the drawing" {
+    assert(example("flowchart TB\nA --> B\n%%{init: dark").scene.nodes.len()==2)
+    assert(example("mindmap\n  Tree\n  ::icon(pack:missing)").scene.nodes.len()==1)
+    assert(example("classDiagram\nclass A:::external").scene.nodes.len()==1)
+    assert(example("C4Container\nContainer(a, \"API\", $$sprite=\"missing\")").scene.nodes.len()==1)
+}
+
+test "diagram.local symbols work without an icon pack" {
+    let d = example("mindmap\n  Tree\n  ::ICON(mdi:fire)")
+    assert(d.line==0 && d.scene.strokes.len()>=5)
+    let c = example("C4Container\nContainer(a, \"API\", $$sprite=\"component\")")
+    assert(c.line==0 && c.scene.nodes[0].shape==.Subroutine)
+}
+
+test "diagram.settings we do not apply keep the drawing" {
+    for option in ["fontFamily: Remote","themeCSS: body","htmlLabels: true","layout: missing","randomize: true","rotateCommitLabel: true"] {
+        let d = example("---\nconfig:\n  $option\n---\nflowchart LR\nA --> B")
+        assert(d.line==0 && d.scene.nodes.len()==2 && d.scene.edges.len()==1)
+    }
+}
+
+test "diagram.C4 blocked moves stay with their own connection" {
+    let src = "C4Context\nPerson(a, \"User\")\nSystem(b, \"Site\")\nRel(a, b, \"Opens\")"
+    let d = example("$src\nUpdateRelStyle(a, b, $$offsetX=\"5000\")")
+    assert(d.line==0 && d.scene.edges.len()==1)
+    let r = d.scene.edges[0].label_rect ?? mermaid.Rect {}
+    assert(r.w>0.0 && r.right()<d.scene.width)
+    for n in d.scene.nodes { assert(!n.rect.overlaps(r,0.0)) }
+}
+
+test "diagram.service icons resize without changing arc angles" {
+    let src = "---\nconfig:\n  architecture:\n    iconSize: 50\n    padding: 18\n---\narchitecture-beta\nservice a(internet)[Network]"
+    let d = example(src)
+    assert(d.line==0 && d.scene.nodes[0].rect.h>90.0)
+    let found = false
+    for s in d.scene.strokes { if s.kind==.Arc && s.p1.x==22.5 && s.ctrl.y==std.f32.TAU { found = true } }
+    assert(found && example(src.replace("50","900")).line==4)
+}
+
+test "diagram.open sequence lines have no tip and asynchronous arrows have both wings" {
+    let d = example("sequenceDiagram\nA->B: line\nB-->A: dashed\nA-)B: async\nB--)A: reply")
+    let counts = Vec.filled(4,0u64)
+    for s in d.scene.strokes {
+        if s.group>=1000 && s.group<1004 { counts[s.group.to_u64()-1000]+=1 }
+    }
+    assert(d.line==0 && counts==[1u64,1,3,3])
+}

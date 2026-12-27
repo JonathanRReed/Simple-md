@@ -9,6 +9,7 @@ struct Period {
 }
 
 fn timeline<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    let orientation = after(a.rows[0].text," ")
     let periods: Vec<Period> = []
     let sections: Vec<str> = [""]
     let section_at: Vec<Range> = [a.rows[0].at]
@@ -16,6 +17,8 @@ fn timeline<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
     let count: u64 = 0
     for r in a.rows {
         if r.at.line==a.header || r.text.starts_with("title ") { continue }
+        if r.text.starts_with("direction ") { orientation = after(r.text," ")
+            continue }
         if r.text.starts_with("section ") {
             sections.push(after(r.text," "))
             section_at.push(r.at)
@@ -41,6 +44,12 @@ fn timeline<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
         }
     }
     if periods.is_empty() { problem(mut d,a.header,"expected a time period")
+        return }
+    if orientation=="TD" || orientation=="TB" {
+        vertical_timeline(mut d,a,periods,sections,section_at,st,m)
+        return
+    }
+    if orientation!="" && orientation!="LR" { problem(mut d,a.header,"expected timeline LR or TD")
         return }
     let k: u64 = 0
     while k<periods.len() {
@@ -87,5 +96,47 @@ fn timeline<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
     d.scene.width = std.num.max(d.scene.width,x+8.0)
     rule(mut d,10.0,y+height+16.0,x,y+height+16.0,st.line,false)
     let _ = arrow(mut d.scene,mermaid.Pt.new(x,y+height+16.0),true,-1.0,st.line)
+    heading(mut d,a,st,m)
+}
+
+priv fn vertical_timeline<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,periods: Vec<Period>,sections: Vec<str>,sites: Vec<Range>,st: mermaid.Style,m: M) {
+    let size = st.font_pt
+    let h = size*1.35+18.0
+    let axis: f32 = 140.0
+    for p in periods { axis = std.num.max(axis,seq_width(p.text,m,size)+56.0) }
+    let y: f32 = 44.0
+    let last: u64 = 0
+    let dark = luminance(st.surface)<0.3
+    for i in 0..periods.len() {
+        let p = periods[i]
+        let col = series_color(if p.section==0 { i } else { p.section-1 },dark)
+        if p.section!=last {
+            last = p.section
+            let w = seq_width(sections[last],m,size)+30.0
+            box(mut d,12.0,y,w,h,col,3.0)
+            caption(mut d,m,sites[last],sections[last],12.0+w/2.0,y+8.0,ink(st.text,col),true)
+            y+=h+10.0
+        }
+        box(mut d,12.0,y,axis-28.0,h,col,3.0)
+        caption(mut d,m,p.at,p.text,axis/2.0-2.0,y+8.0,ink(st.text,col),true)
+        d.items.push(Item { role:"period",text:p.text.clone(),at:p.at })
+        let bottom = y+h+12.0
+        let x = axis+16.0
+        for event in p.events {
+            let height = event.text.split("\n").len().to_f32()*size*1.35+16.0
+            let w = seq_width(event.text,m,size)+28.0
+            box(mut d,x,y,w,height,st.node_fill,3.0)
+            rule(mut d,x-14.0,y+h/2.0,x,y+h/2.0,col,true)
+            let _ = multiline(mut d,m,event.at,event.text,x+w/2.0,y+8.0,st.text,size,i.to_u32())
+            d.items.push(event.clone())
+            x+=w+16.0
+            bottom = std.num.max(bottom,y+height+12.0)
+        }
+        d.scene.width = std.num.max(d.scene.width,x)
+        y = bottom
+    }
+    rule(mut d,axis,44.0,axis,y,st.line,false)
+    let _ = arrow(mut d.scene,mermaid.Pt.new(axis,y),false,-1.0,st.line)
+    d.scene.height = y+12.0
     heading(mut d,a,st,m)
 }

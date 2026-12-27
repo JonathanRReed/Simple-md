@@ -6,6 +6,15 @@ fn symbol(mut d: Drawing,kind: str,x: f32,y: f32,c: color.Rgba) {
         ring(mut d,x,y-5.0,4.0,c)
         arch(mut d,x-9.0,y+9.0,x,y-7.0,x+9.0,y+9.0,c)
         segment(mut d,x-9.0,y+9.0,x+9.0,y+9.0,c)
+    } else if kind=="fire" {
+        arch(mut d,x-1.0,y-10.0,x+15.0,y+5.0,x,y+10.0,c)
+        arch(mut d,x,y+10.0,x-11.0,y+9.0,x-7.0,y-3.0,c)
+        arch(mut d,x-7.0,y-3.0,x-2.0,y+4.0,x-1.0,y-10.0,c)
+        arch(mut d,x,y+10.0,x-6.0,y+6.0,x+1.0,y+1.0,c)
+        arch(mut d,x+1.0,y+1.0,x+5.0,y+8.0,x,y+10.0,c)
+    } else if kind=="placeholder" {
+        outline(mut d,x-9.0,y-9.0,18.0,18.0,c)
+        segment(mut d,x-6.0,y+6.0,x+6.0,y-6.0,c)
     } else if kind=="internet" {
         ring(mut d,x,y,9.0,c)
         segment(mut d,x-9.0,y,x+9.0,y,c)
@@ -24,6 +33,16 @@ fn symbol(mut d: Drawing,kind: str,x: f32,y: f32,c: color.Rgba) {
         ring(mut d,x,y,6.0,c)
         ring(mut d,x,y,1.5,c)
         segment(mut d,x+8.0,y+8.0,x+3.0,y+3.0,c)
+    } else if kind=="browser" || kind=="terminal" {
+        outline(mut d,x-10.0,y-8.0,20.0,16.0,c)
+        if kind=="browser" {
+            segment(mut d,x-10.0,y-3.0,x+10.0,y-3.0,c)
+            segment(mut d,x-8.0,y-5.5,x-5.0,y-5.5,c)
+        } else {
+            segment(mut d,x-6.0,y-4.0,x-2.0,y,c)
+            segment(mut d,x-6.0,y+4.0,x-2.0,y,c)
+            segment(mut d,x,y+4.0,x+6.0,y+4.0,c)
+        }
     } else if kind=="server" {
         for dy in [-8.0f32,1.0] {
             outline(mut d,x-9.0,y+dy,18.0,7.0,c)
@@ -34,4 +53,23 @@ fn symbol(mut d: Drawing,kind: str,x: f32,y: f32,c: color.Rgba) {
 
 priv fn arch(mut d: Drawing,x: f32,y: f32,u: f32,v: f32,a: f32,b: f32,c: color.Rgba) {
     d.scene.strokes.push(mermaid.Stroke { kind:.QuadBezier,p0:mermaid.Pt.new(x,y),ctrl:mermaid.Pt.new(u,v),p1:mermaid.Pt.new(a,b),color:c,width:1.5 })
+}
+
+// Scale only the symbol. Arc radii are stored in p1 and angles in ctrl.
+fn sized_symbol(mut d: Drawing,kind: str,x: f32,y: f32,c: color.Rgba,size: f32) {
+    let start = d.scene.strokes.len()
+    symbol(mut d,kind,x,y,c)
+    if size==20.0 { return }
+    let scale = size/20.0
+    for i in start..d.scene.strokes.len() {
+        let s = d.scene.strokes[i]
+        s.p0 = mermaid.Pt.new(x+(s.p0.x-x)*scale,y+(s.p0.y-y)*scale)
+        if s.kind==.Arc { s.p1.x*=scale }
+        else {
+            s.p1 = mermaid.Pt.new(x+(s.p1.x-x)*scale,y+(s.p1.y-y)*scale)
+            if s.kind==.QuadBezier { s.ctrl = mermaid.Pt.new(x+(s.ctrl.x-x)*scale,y+(s.ctrl.y-y)*scale) }
+        }
+        s.width*=std.f32.sqrt(scale)
+        d.scene.strokes[i] = s
+    }
 }

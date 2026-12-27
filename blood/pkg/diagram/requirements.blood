@@ -59,7 +59,15 @@ fn requirements(mut d: Drawing,mut a: Source) -> Graph {
             }
             element = typ=="element"
             if !empty { current = name.clone() }
-            let _ = vertex(mut g,name,"«$kind»\n$name")
+            let heading = match typ {
+                "functionalrequirement" => "Functional Requirement"
+                "interfacerequirement" => "Interface Requirement"
+                "performancerequirement" => "Performance Requirement"
+                "physicalrequirement" => "Physical Requirement"
+                "designconstraint" => "Design Constraint"
+                _ => kind.clone()
+            }
+            let _ = vertex(mut g,name,"«$heading»\n$name")
             a.sites.insert(name.clone(),r.at)
             continue
         }
