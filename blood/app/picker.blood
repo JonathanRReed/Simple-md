@@ -33,6 +33,7 @@ struct Picker {
     fit_zoom: f32 = 1.0
     kind: i32 = 0
     loading: bool = false
+    incoming_files: Vec<str> = []
     scanned: bool = false
     everywhere: bool = false
     scope_focus: bool = false
@@ -233,6 +234,10 @@ fn Desk.neighbor(mut d: Desk, k: u64, path: str, separate: bool, papers: Vec<Pap
 
 fn Pane.browse(mut p: Pane, file: str, direction: i32) needs { Mac } {
     p.choice += 1
+    if direction==0 && p.picker.kind==SIBLINGS && p.picker.direction==0 && folder_of(file)==folder_of(p.path) {
+        p.picker.begin_folder_refresh()
+        return Mac.siblings(p.id,p.choice,direction,file)
+    }
     let docked = (direction==0 || direction==3) && p.split.id==0
     if docked { p.outline = Outline {}; p.close_find() }
     p.picker = Picker { kind: SIBLINGS, loading: true, direction, docked, width:p.sidebar }
@@ -454,6 +459,9 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         }
         if picker.docked {
             let path = item.path.clone()
+            if path==d.panes[k].path && ev.mods & 9==0 && (ev.mods>>16)&3==0 {
+                return d.panes[k].dismiss_picker()
+            }
             if item.folder { return d.panes[k].browse(path,3) }
             Mac.picker(host,0)
             picker.focus = false
@@ -688,4 +696,41 @@ fn quick_terms(title:str, query:str) -> (str,str) {
         if rank(title,word)<9 { name.push("$word ") } else { folder.push("$word ") }
     }
     (name.trim().clone(),folder.trim().clone())
+}
+
+/// Native results carry the scan generation, including the end-of-list signal.
+/// A stale end must not make a new scan appear complete.
+fn Picker.receive_files(mut p: Picker, current: i32, turn: i32, paths: str) -> bool {
+    if (p.kind!=QUICK && p.kind!=PALETTE) || current!=turn || !p.loading { return false }
+    if paths=="" {
+        p.loading=false
+        p.filter()
+        return true
+    }
+    for file in paths.lines() {
+        if p.items.len()>=20000 { break }
+        p.file(file,0)
+    }
+    false
+}
+
+// Keep the visible list until the whole replacement arrives. A timeout or
+// failure must not erase the user's selection or leave a partial listing.
+fn Picker.begin_folder_refresh(mut p: Picker) {
+    p.deadline=0
+    p.loading=true
+    p.incoming_files.clear()
+}
+
+fn Picker.finish_folder(mut p: Picker, ok: bool) -> bool {
+    p.loading=false
+    let files=std.mem.take(mut p.incoming_files)
+    if !ok { return p.direction==0 && !p.items.is_empty() }
+    if p.direction==0 {
+        p.items.clear()
+        p.known=Map.new()
+    }
+    for file in files { p.file(file,0) }
+    p.filter()
+    true
 }

@@ -28,6 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
     choices="choices Note2.md|Note5.md|Note7.mdown|Note8.markdown|Note9.mkd|Note10.MDX"
     run("Note2.md","at Note2","menu 37",choices,"type Note8","choices Note8.markdown","key 13 0",
         "source-bytes Note8.markdown","menu 37","menu 30","source-bytes Note2.md","menu 194","choices Note2.md")
+    run("Note2.md","menu 37","picker-row Note2.md","click","choices","pane-id 1","source-bytes Note2.md")
     run("Note2.md","menu 182","source-bytes Note10.MDX","menu 181","source-bytes Note2.md")
     run("Note3.txt","menu 182","source-bytes Note2.md","menu 30","menu 181","source-bytes Note2.md")
     run("Note2.md","menu 39","menu 37","type Note9","key 13 0","source-bytes Note9.mkd","menu 194","choices Note2.md|Note9.mkd")

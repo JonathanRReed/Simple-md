@@ -550,7 +550,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                     d.panes[k].picker.loading=false
                     d.panes[k].tell(path)
                 } else if d.panes[k].picker.kind==SIBLINGS {
-                    d.panes[k].dismiss_picker()
+                    if !d.panes[k].picker.finish_folder(false) { d.panes[k].dismiss_picker() }
                     d.panes[k].tell(path)
                 }
             }
@@ -567,11 +567,10 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                     if path!="" { d.panes[k].picker.section.entries.push(path.clone()) }
                     else { d.panes[k].picker.loading=false; d.panes[k].dirty=true }
                 } else if d.panes[k].picker.kind==SIBLINGS {
-                    if path != "" { d.panes[k].picker.file(path, 0) }
+                    if path != "" { d.panes[k].picker.incoming_files.push(path.clone()) }
                     else {
                         let p = std.mem.replace(mut d.panes[k].picker,Picker {})
-                        p.loading = false
-                        p.filter()
+                        let _=p.finish_folder(true)
                         if p.docked || p.rows.len() == 300 {
                             for i in 0..p.rows.len() { if p.items[p.rows[i]].path == d.panes[k].path { p.selected = i } }
                         }
@@ -596,18 +595,8 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 }
             }
             7 => if d.pane_of(o.host,0) is .Some(k) {
-                if (d.panes[k].picker.kind==QUICK || d.panes[k].picker.kind==PALETTE) && d.panes[k].choice==o.tag {
-                    if path!="" {
-                        for file in path.lines() {
-                            if d.panes[k].picker.items.len()>=20000 { break }
-                            d.panes[k].picker.file(file,0)
-                        }
-                    } else {
-                        d.panes[k].picker.loading = false
-                        d.panes[k].picker.filter()
-                        d.panes[k].dirty = true
-                    }
-                }
+                let choice=d.panes[k].choice
+                if d.panes[k].picker.receive_files(choice,o.tag,path) { d.panes[k].dirty=true }
             }
             8 => if d.pane_of(0,o.host) is .Some(k) {
                 if o.tag==2 { d.panes[k].drop_image(path) }

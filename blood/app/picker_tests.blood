@@ -176,3 +176,32 @@ test "picker reports a slow document after fifteen seconds" {
     assert opening_wait(20,15000000020)==0
     assert opening_wait(20,19000000000)==0
 }
+
+test "picker ignores superseded batches and bounds combined results before ranking" {
+    let p=Picker { kind:QUICK,loading:true,query:"last" }
+    p.file("/tabs/one.md",3)
+    p.file("/recent/two.md",0)
+    assert !p.receive_files(4,3,"/old/last.md")
+    assert !p.receive_files(4,3,"")
+    assert p.loading && p.items.len()==2
+    for i in 0..19997u64 { let _=p.receive_files(4,4,"/notes/$i.md") }
+    let _=p.receive_files(4,4,"/tabs/one.md\n/new/last.md\n/extra/last.md")
+    assert p.items.len()==20000 && p.receive_files(4,4,"")
+    assert !p.loading && p.rows.len()==1 && p.items[p.rows[0]].path=="/new/last.md"
+    assert !p.receive_files(4,4,"/late/last.md")
+}
+
+test "picker only replaces folder results after a complete refresh" {
+    let p=Picker { kind:SIBLINGS,docked:true,query:"md" }
+    p.file("/notes/A.md",0)
+    p.file("/notes/B.md",0)
+    p.filter()
+    p.selected=1
+    p.begin_folder_refresh()
+    p.incoming_files.push("/notes/C.md")
+    assert p.finish_folder(false)
+    assert !p.loading && p.rows.len()==2 && p.items[p.rows[p.selected]].title=="B.md"
+    p.begin_folder_refresh()
+    p.incoming_files.push("/notes/C.md")
+    assert p.finish_folder(true) && p.rows.len()==1 && p.items[p.rows[0]].title=="C.md"
+}

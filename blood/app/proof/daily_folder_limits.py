@@ -21,6 +21,7 @@ with tempfile.TemporaryDirectory() as tmp:
 static atomic_int calls;
 static dispatch_semaphore_t gate;
 static int delayed(const char *file,int flags) {
+    if (!strcmp(file,"denied")) { errno=EACCES; return -1; }
     if (strstr(file,"stall")) {
         atomic_fetch_add(&calls,1);
         dispatch_semaphore_wait(gate,DISPATCH_TIME_FOREVER);
@@ -59,6 +60,8 @@ int main(void) {
         dispatch_semaphore_signal(gate);
         dispatch_semaphore_signal(gate);
         NSString *error=nil;
+        assert(!readFolder(@"denied",NO,&error).count && [error containsString:@"Could not read"]);
+        error=nil;
         assert(!readFolder(@"absent",NO,&error).count && !error);
         assert(readFolder(@"notes",NO,&error).count==20000 && !error);
         assert(!link("notes/0.md","notes/extra.md"));
