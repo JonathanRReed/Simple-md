@@ -21,6 +21,16 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/proof/daily_pagination.py','OUT-43',
+           'Measures link underlines on the PDF and excludes hidden metadata. `blood/app/proof/daily_paper.py` checks the sheet without screen controls.')
+map_checks('works','app/proof/daily_pagination.py','OUT-44',
+           'Checks the final two code lines together. `blood/pkg/page/print_tests.blood` checks heading and paragraph break decisions.')
+map_checks('works','app/proof/daily_pagination.py','OUT-45',
+           'Wrapped cells and code stay within the printable area. `blood/app/proof/output_words.py` checks multipage text and repeated headers.')
+map_checks('works','app/proof/daily_pagination.py','OUT-46',
+           'Each table row and picture fits one sheet. `blood/app/proof/daily_paper.py` checks a diagram on both paper sizes.')
+map_checks('works','app/proof/daily_pagination.py','OUT-56',
+           'Measures both image dimensions in Letter and A4 PDFs. `blood/app/config_tests.blood` checks invalid locale fallback.')
 works('app/proof/daily_paper.py','READ-48')
 partly('app/proof/daily_mac_keys.py','SRC-54 FMT-111',
        'Checks Mac letter bindings, grapheme deletion, selections and Option line edits. Control-arrow syntax jumps and every app shortcut collision remain open.')

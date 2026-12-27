@@ -125,13 +125,15 @@ fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32, name
         if heading!="" && preview is .Some(pic) { keep=pic.top+pic.height }
         else if heading != "" && next is .Some(after) {
             let following = after.bands()
-            keep = following[if following[0].head && following.len() > 1 { 1u64 } else { 0u64 }].bottom * after.print_scale(width,height,following)
+            let lines=if after.keep_lines() { page.leading_lines(following.len()) }
+                else if following[0].head && following.len()>1 { 2u64 } else { 1u64 }
+            keep = following[lines-1].bottom * after.print_scale(width,height,following)
         }
         if bands[0].head || l.table_rows.is_empty() {
             if std.mem.take(mut header) is .Some(old) { old.drop() }
             head_height = 0.0
         }
-        let slices = page.paginate(bands,scale,used,height,keep,head_height*head_scale)
+        let slices = page.paginate(bands,scale,used,height,keep,head_height*head_scale,l.keep_lines())
         for s in slices {
             if s.next { Mac.sheet() }
             if s.repeat_head {

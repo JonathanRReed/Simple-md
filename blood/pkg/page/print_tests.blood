@@ -36,3 +36,15 @@ test "paper includes the body of collapsed Markdown details and GitHub callouts"
         assert text.contains("Hidden text") && text.contains("Note") && text.contains("Save first.")
     }
 }
+
+test "paragraph breaks keep two lines together before and after a break where possible" {
+    let rows: Vec<Band>=[]
+    for i in 0..6u64 { rows.push(Band { top:i.to_f32()*10.0,bottom:(i+1).to_f32()*10.0 }) }
+    let tail=paginate(rows,1.0,0.0,50.0,0.0,0.0,true)
+    assert tail.len()==2 && tail[0].bottom==40.0 && tail[1].next && tail[1].top==40.0
+    let first=paginate(rows,1.0,40.0,50.0,0.0,0.0,true)
+    assert first.len()==2 && first[0].next && first[0].bottom==40.0
+    let small=paginate(rows[0..3],1.0,30.0,50.0,0.0,0.0,true)
+    assert small.len()==1 && small[0].next
+    assert paginate(rows,1.0,0.0,10.0,0.0,0.0,true).len()==6
+}
