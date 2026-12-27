@@ -21,6 +21,8 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/proof/daily_changes.py','SRC-42',
+           'Both editor-text fixtures run 600 seeded choices each, in batches of 50. Edits use complete Unicode scalars and line endings.')
 works('app/proof/daily_image_edit.py','LIVE-05 SRC-21')
 works('pkg/page/live_tests.blood','LIVE-32 READ-90')
 partly('pkg/page/live_work_tests.blood','LIVE-14',
