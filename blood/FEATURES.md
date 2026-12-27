@@ -61,9 +61,9 @@ A working group has evidence for every check. A partial group names what the pro
 
 | Result | Groups | Old checks |
 | --- | ---: | ---: |
-| works | 62 | 161 |
-| partly | 96 | 859 |
-| missing | 75 | 463 |
+| works | 70 | 177 |
+| partly | 97 | 849 |
+| missing | 72 | 457 |
 | not wanted | 7 | 27 |
 
 | Feature | Old checks | Count | Result | Evidence or reason |
@@ -74,28 +74,34 @@ A working group has evidence for every check. A partial group names what the pro
 | Sort values and put blank cells last | READ 16-21 | 6 | works | `blood/pkg/page/table_tests.blood` runs "table sorts text, percentages, durations and byte sizes with blanks last" in both directions, including thousands, mixed case and numbered labels. |
 | Sort and scroll tables | READ 12, 14-15 | 3 | works | `blood/pkg/page/table_tests.blood` checks "table header follows a jump across slices and gives links priority" and "table with one body row offers no sort hit or column command". |
 | Copy complex cells as TSV | READ 23-24 | 2 | works | `blood/pkg/page/table_tests.blood` checks "table TSV flattens breaks and fills spans within each row group". |
-| Cycle and zoom images | READ 27-30 | 4 | works | `blood/app/proof/viewer` checks both directions, actual size, all nine zoom steps and reset to fit. |
-| View and zoom pictures | READ 26, 31, 104, 106, 117 | 5 | partly | `blood/app/proof/viewer` advances and dismisses in two modes. |
+| Cycle and zoom images | READ 27-30 | 4 | works | `blood/app/proof/reader_keys.py` and `blood/app/proof/viewer` check both directions, actual size, all nine zoom steps and reset to fit. |
+| Linked pictures and focus | READ 26, 31 | 2 | works | `blood/app/proof/reader_keys.py` checks that Option+Enter opens the picture and Enter jumps to its local heading. Escape restores reader key handling at the original scroll offset. |
+| Other viewer controls | READ 104, 106, 117 | 3 | partly | `blood/app/proof/reader_keys.py` checks the scroll position and keyboard routing after Escape. `blood/app/proof/viewer` covers two modes. |
 | Inspect a diagram | READ 32-35 | 4 | missing |  |
-| Preview and follow footnotes | READ 36-40, 82, 90, 116 | 8 | partly | `blood/pkg/page/select_tests.blood` checks return links. |
-| Estimate reading time | READ 50 | 1 | works | `blood/app/picker_tests.blood` checks zero words and both sides of the 230 word boundary. |
-| Count prose and selections | READ 42-44, 46, 92-98, 105 | 12 | partly | `blood/pkg/page/summary_tests.blood` checks visible prose. |
+| Preview and follow footnotes | READ 36-40 | 5 | works | "footnote hover waits 100 ms and leaves 180 ms to reach the popup" in `blood/app/notes_tests.blood` checks both deadlines. `blood/app/proof/reader_keys.py` checks Tab, Shift+Tab, Escape and Enter. |
+| More footnote interactions | READ 82, 90, 116 | 3 | partly | `blood/pkg/page/select_tests.blood` checks return links to repeated mentions. |
+| Estimate reading time | READ 50 | 1 | works | `blood/app/picker_tests.blood` runs "picker reports at least one minute and rounds up at 230 words". |
+| Count characters and selections | READ 42, 44, 46 | 3 | works | The "reader statistics" cases in `blood/pkg/page/summary_tests.blood` check Unicode, markup, separate counts and the two million unit limit. `blood/app/proof/reader_keys.py` checks both footer labels. |
+| Wait for idle | READ 43 | 1 | works | "reader counts restart after 350 ms idle" in `blood/app/notes_tests.blood` checks the deadline and a second edit. |
+| Other prose counts | READ 92-98, 105 | 8 | partly | `blood/pkg/page/summary_tests.blood` checks visible prose. |
 | Require a closing metadata fence | READ 87 | 1 | works | `blood/pkg/markdown/extras_tests.blood` checks a closed block and an unfinished one. |
 | Expand metadata | READ 52-53, 86, 88-89, 91 | 6 | partly | `blood/pkg/markdown/extras_tests.blood` checks the metadata parser. Clicks remain open. |
-| Read commands and protected click targets | READ 56, 101, 119 | 3 | missing |  |
-| Zoom shortcuts | READ 58-59 | 2 | works | `blood/app/proof/preferences.py` invokes Zoom Out and Actual Size. |
+| Read shortcut | READ 56 | 1 | works | "reader shortcuts separate Read, Actual Size and Zoom Out" in `blood/app/notes_tests.blood` checks the modifiers. `blood/app/proof/reader_keys.py` switches to Read twice. |
+| Protected click targets | READ 101 | 1 | partly | "reader double click starts only in prose" in `blood/pkg/page/select_tests.blood` checks links and code. `blood/app/proof/reader_keys.py` checks a read-only file. |
+| Toggle the first selected task | READ 119 | 1 | works | "reader task selection excludes parents" in `blood/pkg/page/summary_tests.blood` checks nested lists. `blood/app/proof/reader_keys.py` checks successive toggles in Read against exact source bytes. |
+| Zoom shortcuts | READ 58-59 | 2 | works | `blood/app/proof/preferences.py` invokes Zoom Out and Actual Size. The "reader shortcuts" test in `blood/app/notes_tests.blood` checks the modifiers. |
 | Derive a safe title | READ 64-65 | 2 | partly | `blood/pkg/page/summary_tests.blood` checks title precedence. |
 | Render a labeled alert | READ 67 | 1 | works | `blood/pkg/markdown/extras_tests.blood` checks the alert title and ordinary quote output. |
 | Render tasks | READ 66 | 1 | partly | `blood/app/proof/controls` checks both task states. |
 | Highlight and copy code | READ 68-70, 74, 85, 103, 108-114 | 13 | partly | `blood/app/proof/controls` checks fence contents. |
 | Limit formula rendering | READ 73, 120 | 2 | missing |  |
 | Refresh anchors and references | READ 79-81 | 3 | partly | `blood/pkg/markdown/extras_tests.blood` checks heading slugs. |
-| Show reading progress | READ 115 | 1 | missing |  |
+| Show reading progress | READ 115 | 1 | works | "reader progress starts past 24 points of travel and clamps at the end" in `blood/app/notes_tests.blood` checks the bar geometry and threshold. |
 | Choose picture sources | GH 5-7, 12, 26 | 5 | missing |  |
 | Compare GitHub articles | GH 8-11, 32 | 5 | missing |  |
 | Autolinks and inline syntax | GH 14, 25, 27-28 | 4 | partly | `blood/pkg/markdown/extras_tests.blood` checks address parsing. |
 | Recognize GitHub math | GH 19, 22-24, 31, 33 | 6 | partly | `blood/pkg/markdown/extras_tests.blood` checks math delimiters. |
-| Disambiguate footnote targets | GH 29-30 | 2 | missing |  |
+| Disambiguate footnote targets | GH 29-30 | 2 | works | "footnote targets use each document's label" in `blood/pkg/page/select_tests.blood` checks two documents and heading collisions. `blood/app/proof/reader_keys.py` jumps to the note. |
 | Preserve MDX tab views | MDX 13, 16-17 | 3 | missing |  |
 | Edit prose around components | MDX 18-19, 47, 50, 52-54 | 7 | partly | `blood/pkg/markdown/mdx_tests.blood` checks inert ranges. |
 | Render MDX text and math | MDX 20-21, 30-33, 39 | 7 | partly | `blood/app/proof/mdx_pages.py` checks text in exported pages. |
@@ -162,7 +168,7 @@ A working group has evidence for every check. A partial group names what the pro
 | Page and Finder preview defaults | CFG 86, 112 | 2 | missing |  |
 | Resolve picker paths, links and math | CFG 88-90 | 3 | missing |  |
 | Wrap selections and match delimiters | SRC 1, 3, 18, 48-49 | 5 | partly | `blood/pkg/session/commands_tests.blood` checks emphasis. |
-| Continue and indent lists | SRC 5, 17, 26-32 | 9 | partly | `blood/pkg/session/commands_tests.blood` checks nested lists. |
+| Continue and indent lists | SRC 5, 17, 26-32 | 9 | partly | `blood/pkg/session/commands_tests.blood` checks nested lists. `blood/app/proof/reader_keys.py` checks successive toggles in Read against exact source bytes. |
 | Unfold the current region | SRC 12 | 1 | works | `blood/app/proof/fold` checks the fold count before and after. |
 | Fold code and frontmatter | SRC 10-11, 44 | 3 | works | `blood/app/proof/writing.py` folds from the body, unfolds and compares the source. |
 | Fold and reveal regions | SRC 13-16, 43, 45-47 | 8 | missing |  |
@@ -357,7 +363,7 @@ A working group has evidence for every check. A partial group names what the pro
 | READ-42 | Show prose character count. | `app/src/shared/prose-count.ts` `app/src/renderer/prose-counter.ts` `app/src/renderer/pane.ts`<br>`app/test/prose-count.test.ts` | Headless picture<br>Blood: No mapped proof | missing |
 | READ-43 | Recompute reading statistics after 350 ms of idle time. | `app/src/shared/prose-count.ts` `app/src/renderer/prose-counter.ts` `app/src/renderer/pane.ts`<br>`app/test/prose-count.test.ts` | Timed interaction test<br>Blood: No mapped proof | missing |
 | READ-44 | Count the selection separately. | `app/src/shared/prose-count.ts` `app/src/renderer/prose-counter.ts` `app/src/renderer/pane.ts`<br>`app/test/prose-count.test.ts` | Interaction test<br>Blood: No mapped proof | missing |
-| READ-45 | Exclude frontmatter, fenced and indented code, import lines, markup and link destinations. | `app/src/shared/prose-count.ts` `app/src/renderer/prose-counter.ts` `app/src/renderer/pane.ts`<br>`app/test/prose-count.test.ts` | Fixture test<br>Blood: `blood/pkg/page/summary_tests.blood` | partly |
+| READ-45 | Exclude frontmatter, fenced and indented code, import lines, markup and link destinations. | `app/src/shared/prose-count.ts` `app/src/renderer/prose-counter.ts` `app/src/renderer/pane.ts`<br>`app/test/prose-count.test.ts` | Fixture test<br>Blood: `blood/pkg/page/summary_tests.blood` checks "reader statistics count visible characters" and "prose counts static HTML and MDX children" | works |
 | READ-46 | Stop full prose counts above 2,000,000 characters. | `app/src/shared/prose-count.ts` `app/src/renderer/prose-counter.ts` `app/src/renderer/pane.ts`<br>`app/test/prose-count.test.ts` | Fixture test<br>Blood: No mapped proof | missing |
 | READ-47 | Copy a diagram as SVG with its namespace and viewBox. | `app/src/renderer/diagrams.ts` `app/src/renderer/read-image-view.ts`<br>`app/test/reader-superpowers-dom.test.ts` | Clipboard comparison<br>Blood: No mapped proof | missing |
 | READ-48 | Omit diagram controls from printed output. | `app/src/renderer/diagrams.ts` `app/src/renderer/style.css`<br>`app/test/reader-superpowers-dom.test.ts` | Inspect printed PDF<br>Blood: No mapped proof | missing |

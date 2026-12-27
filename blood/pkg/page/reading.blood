@@ -99,3 +99,37 @@ pub fn Page.mention_of(p: Page, number: u64) -> Option<u64> {
 
 /// Nothing to read.
 pub fn Reading.none() -> Reading { Reading { facts: Facts.new(), index: Index.of([]), moved: [], len: 0 } }
+
+/// References keep their source positions even when two point to the same note.
+@derive(Copy)
+pub struct Reference { pub at: u64, pub number: u64, pub x: f32, pub y: f32 }
+
+pub fn Page.references_in_view(p: Page) -> Vec<Reference> needs { Shaper } {
+    let out: Vec<Reference> = []
+    let top = -p.into
+    for k in p.slot(p.first)..p.blocks.len() {
+        if top>=p.height { break }
+        let b: view Block = p.blocks[k]
+        for l in b.laid.shown.links {
+            if l.note==0 { continue }
+            for row in b.laid.rows {
+                if l.at<row.from || l.at>=row.to { continue }
+                let x = p.left+row.x-p.shift_of(b,row.area)+Shaper.caret(row.text,row.line,l.at-row.origin)
+                let y = top+row.top+row.height/2.0
+                if x>=0.0 && x<p.width && y>=0.0 && y<p.height {
+                    out.push(Reference { at:b.place_at(l.at,false),number:l.note,x,y })
+                }
+                break
+            }
+        }
+        top+=b.laid.height
+    }
+    out
+}
+
+pub fn Page.note_text(mut p: Page,tree: markdown.Tree,now: text.Content,number: u64) -> str {
+    let start = p.note_at(number) ?? { return "" }
+    let end = std.num.min(p.index.bytes,start+4096)
+    for n in p.facts.notes { if n.key==p.facts.order[number-1] { end=std.num.min(end,start+n.to-n.from); break } }
+    p.plain(tree,now,start,end).trim().clone()
+}

@@ -17,6 +17,8 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
     if p.outline.open { p.outline.reload_at = 1 }
     p.revision += 1
     p.summary = page.Summary.new()
+    p.count_due=1
+    p.count_range=(0,0)
     p.page.matches.clear()
     p.page.picked = .None
     p.editor.preview_leads=false

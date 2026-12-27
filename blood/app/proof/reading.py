@@ -13,12 +13,27 @@ with tempfile.TemporaryDirectory() as folder:
     note = base/"Crossings.md"
     note.write_text("# Crossing times\n\n| Pier | Minutes |\n| --- | ---: |\n" +
                     "".join(f"| North {i} | {100-i} |\n" for i in range(100)))
+    refs = base/"Harbor.md"
+    refs.write_text("# Harbor\n\nThe ferry leaves from the north pier[^pier] at sunrise.\n\n"+
+                    "The crossing takes fifteen minutes.\n\n"+
+                    "[^pier]: The north pier is beside the old boathouse. Follow the path along the water.")
     steps = base/"steps"
     steps.write_text(f"""open {note}
 resize {{720, 420}}
 menu 36
 shot {out}/search.png.page.png
 frame-picture {out}/search.png
+key 27 0
+resize {{780, 600}}
+scroll -1700
+at-column 1
+shot {out}/table.png.page.png
+frame-picture {out}/table.png
+open {refs}
+key 9 0
+note-is The north pier
+shot {out}/note.png.page.png
+frame-picture {out}/note.png
 key 27 0
 cmd ,
 settings-fit

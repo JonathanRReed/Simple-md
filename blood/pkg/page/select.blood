@@ -316,10 +316,15 @@ pub fn Page.code_at(p: Page, tree: markdown.Tree, now: text.Content, at: u64) ->
 }
 
 /// The beginning of the block includes Markdown hidden by Read.
-pub fn Page.edit_start(p: Page, x: f32, y: f32) -> Option<u64> {
+pub fn Page.edit_start(p: Page, x: f32, y: f32) -> Option<u64> needs { Shaper } {
+    if !(p.under(x,y) is .Text) { return .None }
     let .Some(spot) = p.spot(x,y) else { return .None }
     let b: view Block = p.blocks[spot.block]
+    if b.around.me.leaf.kind==markdown.CODE { return .None }
     let r = b.laid.rows[spot.row]
+    for piece in b.laid.shown.pieces {
+        if piece.part is .Code { .. } && r.from>=piece.from && r.from<piece.to { return .None }
+    }
     if spot.y > 0.0 || spot.x < 0.0 || spot.x > r.width + 1.0 { return .None }
     .Some(b.from)
 }

@@ -628,7 +628,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         }
         if busy { wait = 0 }
         let check = if p.checking || p.part { 0u64 } else { p.check_at }
-        for t in [check, p.scroll_until, p.toast_until, if p.selected { p.copied_until } else { 0 }, p.picker.deadline] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
+        for t in [check, if p.selected { p.count_due } else { 0 }, if p.selected { p.note.due } else { 0 }, p.scroll_until, p.toast_until, if p.selected { p.copied_until } else { 0 }, p.picker.deadline] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
     }
     wait
 }

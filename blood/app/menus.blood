@@ -66,6 +66,7 @@ const INFO: i32 = 186
 pub const TOP: i32 = 32
 pub const BOTTOM: i32 = 33
 
+const READ_MODE: i32 = 187
 pub const EDIT: i32 = 50
 pub const SOURCE: i32 = 51
 pub const SAVE: i32 = 52
@@ -288,6 +289,7 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(PALETTE, "Command Palette…", "P", CMD | SHIFT)
     if editable {
         book.item(EDIT, "Read or Edit", "e", CMD)
+        book.item(READ_MODE, "Read", "0", CMD | ALT)
         book.item(LIVE, "Live Preview", "1", CMD | ALT)
         book.item(SIDE, "Side by Side", "2", CMD | ALT)
         book.item(SOURCE, "Source", "3", CMD | ALT)

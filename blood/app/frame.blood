@@ -26,10 +26,25 @@ fn Pane.info_visible(p: Pane) -> bool {
 fn Pane.draw_info(mut p: Pane) needs { page.Shaper } {
     let label = if p.summary.words == 1 { "1 word" } else { "${p.summary.words} words" }
     let time = "${reading_minutes(p.summary.words)} min"
+    if p.summary.limited { label=""; time="" }
+    else {
+        label.push(" · ${p.summary.characters} ${if p.summary.characters==1 { "character" } else { "characters" }}")
+        if p.count_range.0!=p.count_range.1 && p.selected_count.done {
+            let n=p.selected_count.words
+            let c=p.selected_count.characters
+            label="$n ${if n==1 { "word" } else { "words" }} · $c ${if c==1 { "character" } else { "characters" }} selected / $label"
+        }
+    }
     let tasks = if p.summary.tasks.is_empty() { "" } else { "${p.summary.checked}/${p.summary.tasks.len()} tasks" }
+    if label=="" && tasks=="" { return }
     let ink = page.solid(p.theme.muted,p.info_opacity)
     let link = page.solid(p.theme.link,p.info_opacity)
-    let width = p.stage.measure_hint(label,ink)+p.stage.measure_hint(time,ink)+p.stage.measure_hint(tasks,link)
+    let other=p.stage.measure_hint(time,ink)+p.stage.measure_hint(tasks,link)
+    let room=std.num.max(60.0,p.w-other-72.0)
+    if p.stage.measure_hint(label,ink)>room && p.count_range.0!=p.count_range.1 && p.selected_count.done {
+        label="${p.selected_count.words} words · ${p.selected_count.characters} characters selected"
+    }
+    let width = p.stage.measure_hint(label,ink)+other
     let edge = p.w
     let w = std.num.min(edge-INSET*2.0,width+if tasks=="" { 40.0 } else { 56.0 })
     let r = box(edge-w-INSET,p.h-FOOTER,w,ROW-STEP)
@@ -144,4 +159,40 @@ fn Stage.side_head(mut s: Stage, t: page.Theme, r: page.Rect, kind: i32, focus: 
     s.symbol("magnifyingglass",field.x+INSET,field.y+10.0,CAPTION,muted,field,ICON,true)
     let prompt = if files { "Filter files" } else { "Filter headings" }
     let _ = s.say(if query=="" { prompt } else { query.clone() },field.x+28.0,field.y+21.0,CAPTION,400,if query=="" { muted } else { ink },field,true)
+}
+
+fn reading_bar(offset: f64,most: f64,x: f32,y: f32,width: f32) -> Option<page.Rect> {
+    if most<=24.0 || offset<=0.0 { return .None }
+    .Some(box(x,y,width*std.num.min(offset/most,1.0).to_f32(),1.5))
+}
+
+fn count_deadline(due: u64,now: u64) -> u64 {
+    if due==1 { now+350_000_000 } else if due>now { due } else { 0 }
+}
+
+fn Pane.count_work(mut p: Pane,paper: Paper,now: u64) -> bool {
+    let range=(0u64,0u64)
+    if !p.summary.limited {
+        if p.editor.client!=0 {
+            let s=p.editor.last
+            if s.head!=s.anchor { range=(std.num.min(s.head,s.anchor),std.num.max(s.head,s.anchor)) }
+        } else if p.page.chosen() is .Some(pair) {
+            range=(p.page.source_of(pair.0),if pair.1>=p.page.len && pair.0<p.page.len { p.page.len } else { p.page.source_of(pair.1) })
+        }
+    }
+    if range!=p.count_range {
+        p.count_range=range
+        p.selected_count=page.Summary.new()
+        if range.0<range.1 { p.count_due=1 }
+        p.dirty=true
+    }
+    let starting=p.count_due!=0
+    p.count_due=count_deadline(p.count_due,now)
+    if p.count_due!=0 || range.0>=range.1 || p.selected_count.done || !p.summary.done { return false }
+    if starting || !p.selected_count.started() {
+        p.selected_count=page.Summary.selection(paper.syntax(),range.0,range.1)
+    }
+    p.selected_count.step(paper.syntax(),paper.content())
+    p.dirty=p.dirty || p.selected_count.done
+    !p.selected_count.done
 }

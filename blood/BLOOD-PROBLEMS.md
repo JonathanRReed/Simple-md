@@ -131,3 +131,9 @@ already declares allow_ffi. Running `./alone check session` and
 `./alone lint session` from pkg/session succeeded on the same source.
 Use the session mirror for its tests and the app mirror for the app.
 The difference between the two workspace layouts remains unexplained.
+
+## Tuple field defaults
+
+The release build rejects a tuple default such as
+`struct Range { ends: (u64,u64) = (0,0) }` when constructing `Range {}`.
+The compiler reports `field_default`. Pass `ends:(0,0)` to the constructor instead.

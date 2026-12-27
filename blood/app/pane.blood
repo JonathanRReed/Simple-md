@@ -69,6 +69,7 @@ pub struct Pane {
     pub drag: Drag
     pub mouse: (f32, f32)
     pub over: u64
+    note: NotePopup = NotePopup {}
     pub hover: str
     pub toast: str
     pub toast_until: u64
@@ -78,6 +79,9 @@ pub struct Pane {
     pub buttons: Vec<Press>
     pub back: Vec<Stop>
     pub ahead: Vec<Stop>
+    count_due: u64 = 0
+    count_range: (u64,u64)
+    selected_count: page.Summary = page.Summary.new()
     summary: page.Summary = page.Summary.new()
     changes: page.ChangesOnDisk = page.ChangesOnDisk {}
     following: bool = false
@@ -124,7 +128,7 @@ pub fn new_pane(id: u64, sh: ui.Window, w: f32, h: f32, move theme: page.Theme) 
         stage: Stage.new(), photos: Photos.new()
         find: Finder { open: false, focus: false, query: "", search: page.Search.new("", false), fresh: false }
         drag: .Nothing, mouse: (-1.0, -1.0), over: 0, hover: "", toast: "", toast_until: 0, copied_until: 0, check_at: 0
-        buttons: [], back: [], ahead: [], dirty: true, closing: false
+        count_range:(0,0), buttons: [], back: [], ahead: [], dirty: true, closing: false
     }
 }
 
@@ -190,6 +194,12 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
             let _ = p.stage.say(title,x,std.f32.floor(p.top*0.5)+4.0,CAPTION,400,ink,box(x,0.0,p.w-x-84.0,p.top),true)
         }
     }
+    if p.ready && p.editor.client==0 {
+        if reading_bar(p.page.offset(),p.page.most(),p.left(),down,p.page.width) is .Some(bar) {
+            p.stage.quad(plain(bar,all,page.solid(p.theme.link,255),0,0.0),true)
+        }
+    }
+    if p.ready && p.editor.client==0 && p.note.body!="" { p.draw_note(all) }
     if p.ready && p.outline.open { p.draw_outline() }
     if p.find.open { p.draw_find(all, ink, muted) }
     let chip = if p.toast != "" { p.toast.clone() } else { p.hover.clone() }
