@@ -110,6 +110,17 @@ partly('app/proof/themes.py','CFG-111')
 for key in 'CFG-111'.split():
     proofs[key] = proofs[key][0], proofs[key][1] + ' All eight palettes pass on page, code, table, button, selection, alert and search fills. Native control states remain unchecked.'
 works('app/proof/image_budget.py','OUT-06')
+works('app/proof/launch_limits.py','CLI-144 SEC-54')
+partly('app/proof/launch_limits.py','CLI-36')
+for key in 'CLI-36'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Rejects the pair. Neither option runs alone.'
+partly('app/proof/launch_limits.py','CLI-79')
+for key in 'CLI-79'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Checks the 4096-byte CLI limit. There is no scheme handler.'
+partly('app/proof/launch_limits.py','CLI-145')
+for key in 'CLI-145'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Tries all inputs and returns the first error. No waiters yet.'
+works('app/proof/welcome.py','APP-29 APP-75')
 counts = Counter()
 missing = Counter()
 unmapped = []
