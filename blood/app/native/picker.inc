@@ -13,18 +13,27 @@ static dispatch_queue_t folderQueue(void) {
 void sm_siblings(uint64_t host, int32_t turn, int32_t direction, const uint8_t *path, size_t n) {
     @autoreleasepool {
         NSString *file = text_of(path, n);
-        NSString *folder = direction == 2 ? file : file.stringByDeletingLastPathComponent;
-        NSString *currentName = direction == 2 ? @"" : file.lastPathComponent;
+        NSString *folder = (direction == 2 || direction == 3) ? file : file.stringByDeletingLastPathComponent;
+        NSString *currentName = (direction == 2 || direction == 3) ? @"" : file.lastPathComponent;
         dispatch_async(folderQueue(), ^{
             @autoreleasepool {
-                DIR *dir = opendir(folder.fileSystemRepresentation);
+                int fd = open(folder.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_CLOEXEC|(direction==3 ? O_NOFOLLOW : 0));
+                DIR *dir = fd<0 ? NULL : fdopendir(fd);
+                if (!dir && fd>=0) close(fd);
                 NSMutableArray<NSString *> *names = [NSMutableArray array];
                 if (dir) {
                     struct dirent *entry;
                     unsigned count = 0;
                     while ((entry = readdir(dir))) {
                         if (++count > 20002) { [names removeAllObjects]; break; }
-                        if (entry->d_name[0] == '.' || (entry->d_type != DT_REG && entry->d_type != DT_LNK)) continue;
+                        if (entry->d_name[0] == '.') continue;
+                        if ((direction==0 || direction==3) && entry->d_type==DT_DIR) {
+                            NSString *name = [NSString stringWithUTF8String:entry->d_name];
+                            if (name && ![name.pathExtension.lowercaseString isEqual:@"app"] && ![name isEqual:@"node_modules"])
+                                [names addObject:[name stringByAppendingString:@"/"]];
+                            continue;
+                        }
+                        if (entry->d_type != DT_REG && entry->d_type != DT_LNK) continue;
                         NSString *name = [NSString stringWithUTF8String:entry->d_name];
                         if (name && [@[@"md",@"mdx",@"markdown",@"mdown",@"mkd"] containsObject:name.pathExtension.lowercaseString])
                             [names addObject:name];

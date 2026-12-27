@@ -21,7 +21,7 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
     let bytes = std.bytes.Bytes.new()
     let ids: Vec<u64> = []
     let removed: Vec<u64> = []
-    let voices = if p.ready { p.page.voices() } else { [] }
+    let voices = if p.ready && p.editor.client==0 { p.page.voices() } else { [] }
     let origin: Map<u64, page.Rect> = Map.new()
     for v in voices {
         let x = v.at.x
@@ -29,7 +29,7 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
         if origin.get_view(v.parent) is .Some(parent) {
             x -= parent.x
             y = v.at.y - parent.y
-        }
+        } else { x+=p.left() }
         origin.insert(v.id, v.at)
         ids.push(v.id)
         let role = if v.pressed is .Some(_) { ui.engine.Role.Switch } else { role_of(v.role) }
@@ -98,13 +98,25 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
         if p.find.open { out.push(Control { label:"Find ${p.find.query}", role:.TextField, at:box(PANEL,p.top+6.0,p.w-272.0,28.0) }) }
     }
     if p.picker.docked || (p.outline.open && p.picker.kind==0) {
-        let x = p.column()
-        let w = (p.w-x-INSET*2.0)*0.5
+        let x = 0.0
+        let w = (p.left()-INSET*2.0)*0.5
         let y = p.down()
         out.push(Control { label:"Files",role:.Button,at:box(x+INSET,y+STEP,w,ROW) })
         out.push(Control { label:"Outline",role:.Button,at:box(x+INSET+w,y+STEP,w,ROW) })
         let filter = if p.picker.docked { "Filter files ${p.picker.query}" } else { "Filter headings ${p.outline.query}" }
         out.push(Control { label:filter,role:.TextField,at:box(x+INSET,y+40.0,w*2.0,ROW) })
+        if p.picker.docked {
+            let g: view Picker = p.picker
+            let r = g.frame(p.w,p.h,p.top)
+            let top = r.y+SIDE_HEAD
+            for i in g.first(r)..g.rows.len() {
+                if top+ROW>p.h-INSET { break }
+                let item: view Choice = g.items[g.rows[i]]
+                let label = if item.folder { "Folder ${item.title}" } else { item.title.clone() }
+                out.push(Control { label,role:.Button,at:box(INSET,top,w*2.0,ROW) })
+                top+=ROW
+            }
+        }
         if p.outline.open {
             let top = y+SIDE_HEAD
             for i in p.outline.first..std.num.min(p.outline.first+p.outline_count(),p.outline.rows.len()) {

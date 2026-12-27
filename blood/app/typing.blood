@@ -13,6 +13,8 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
     p.editor.others.clear()
     p.editor.vim.changed(u.delta)
     p.editor.source.folds.clear()
+    // Rebuild once typing pauses, never on the key-to-frame path.
+    if p.outline.open { p.outline.reload_at = 1 }
     p.revision += 1
     p.summary = page.Summary.new()
     p.page.matches.clear()
@@ -497,7 +499,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
     let events = std.mem.take(mut p.editor.input)
     if p.editor.marked.at == ui.MAC_NONE {
         for ev in events {
-            let x = ev.a.to_f32()/16.0
+            let x = ev.a.to_f32()/16.0 - if ev.kind<=5 { p.left() } else { 0.0 }
             let y = ev.b.to_f32()/16.0
             if p.editor.vim.enabled && p.vim_event(mut s,ev,now) { activity=true; continue }
             if p.editor.split && p.divider_event(s,mut o,ev,x,y) { continue }
@@ -1221,7 +1223,7 @@ priv fn Pane.divider_event(mut p: Pane,s: session.Session,mut o: Office,ev: ui.e
     }
     if ev.kind!=3 && ev.kind!=4 { return false }
     let ratio=if ev.kind==4 && ev.mods>>18>=2 { 50u32 }
-        else { std.num.clamp(x*100.0/std.num.max(1.0,p.w)+0.5,20.0,80.0).to_u32() }
+        else { std.num.clamp(x*100.0/std.num.max(1.0,p.column())+0.5,20.0,80.0).to_u32() }
     if ratio!=p.editor.divider {
         p.editor.divider=ratio
         p.page.change(s.tree(),s.text(),p.theme.clone(),p.preview_width(),p.room())

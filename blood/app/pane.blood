@@ -156,11 +156,12 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     }
     if p.editor.client != 0 && p.editor.live && p.editor.marked.at == ui.MAC_NONE {
         p.page.paint_live(p.editor.preview, p.editor.visible && p.editor.last.head == p.editor.last.anchor, mut p.stage.seen)
+        if p.left()>0.0 { p.stage.shift(p.left()) }
         p.stage.page(mut p.photos, p.scale, down)
     } else if p.editor.client != 0 {
         p.draw_source(all)
         if p.editor.split {
-            let split = p.source_width()
+            let split = p.left()+p.source_width()
             p.page.paint(mut p.stage.seen)
             p.stage.shift(split)
             p.stage.page(mut p.photos,p.scale,down)
@@ -168,6 +169,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         }
     } else if p.ready {
         p.page.paint(mut p.stage.seen)
+        if p.left()>0.0 { p.stage.shift(p.left()) }
         p.stage.page(mut p.photos, p.scale, down)
         p.stage.quad(plain(box(0.0, 0.0, p.w, down), all, page.solid(p.theme.back, 255), 0, 0.0), true)
         for r in p.split.right { p.stage.right_page(r,mut p.photos,p.scale,down,p.page.width,all,p.split.focused) }
@@ -218,7 +220,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
             if p.page.changed is .Some(_) { let _ = p.stage.say("Changed",x,p.h-11.0,12.0,500,link,clip,true) }
         }
     }
-    if p.picker.kind != 0 { p.picker.draw(mut p.stage, p.theme, p.w, p.h, p.top) }
+    if p.picker.kind != 0 { p.picker.draw(mut p.stage, p.theme, p.w, p.h, p.top, p.path) }
     let _ = p.stage.show(p.host, flags)
     p.stage.tidy()
     p.dirty = false

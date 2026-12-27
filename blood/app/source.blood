@@ -1,11 +1,11 @@
 namespace app
 
 fn Pane.source_width(p: Pane) -> f32 {
-    if p.editor.split && p.editor.client!=0 { std.f32.floor(p.w*p.editor.divider.to_f32()/100.0) } else { p.column() }
+    if p.editor.split && p.editor.client!=0 { std.f32.floor(p.column()*p.editor.divider.to_f32()/100.0) } else { p.column() }
 }
 
 fn Pane.preview_width(p: Pane) -> f32 {
-    if p.editor.split && p.editor.client!=0 { p.w-p.source_width() } else { p.column() }
+    if p.editor.split && p.editor.client!=0 { p.column()-p.source_width() } else { p.column() }
 }
 
 fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper, ui.MacTextHost } {
@@ -34,7 +34,7 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
             s.place.top = p.page.source_of(p.page.reading().0)
             let l: view page.Live = p.editor.preview
             p.editor.geometry.clear()
-            c.rows = [ui.MacRow { stops: [s.text().utf16_at(s.place.selection.head)], xs: [l.caret], y: p.down() + l.y, h: l.height }]
+            c.rows = [ui.MacRow { stops: [s.text().utf16_at(s.place.selection.head)], xs: [l.caret+p.left()], y: p.down() + l.y, h: l.height }]
         } else {
             s.place.top = p.editor.source.top
             if p.editor.split && !p.editor.preview_leads {
@@ -72,7 +72,7 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
     let ascii = now.sum().utf16()==now.len()
     for r in p.editor.source.rows {
         if r.y + p.editor.source.pitch < 0.0 || r.y >= height { continue }
-        let key = (r.generation, r.line, r.x)
+        let key = (r.generation, r.line, r.x+p.left())
         p.editor.geometry.push(key)
         let pos = if ascii { r.from } else { now.utf16_at(r.from) }
         let reused = for i in 0..keys.len() {
@@ -87,12 +87,12 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
         let size = r.to-r.from
         // Only printable ASCII in the fixed-width source font uses arithmetic stops.
         if r.advance>0.0 && size>2 {
-            let last = r.x+r.advance*size.to_f32()
+            let last = p.left()+r.x+r.advance*size.to_f32()
             let stops = Vec.filled(size+1,pos+size)
             let xs = Vec.filled(size+1,last)
             let offsets = stops.items.slice_mut(0,size)
             let positions = xs.items.slice_mut(0,size)
-            for i in 0..size { offsets[i]=pos+i; positions[i]=r.x+r.advance*i.to_f32() }
+            for i in 0..size { offsets[i]=pos+i; positions[i]=p.left()+r.x+r.advance*i.to_f32() }
             c.rows.push(ui.MacRow { stops:move stops, xs:move xs, y:down+r.y, h:p.editor.source.pitch })
             continue
         }
@@ -102,7 +102,7 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
         let at = 0u64
         loop {
             stops.push(pos)
-            xs.push(r.caret(r.from + at))
+            xs.push(p.left()+r.caret(r.from + at))
             if at == raw.len() { break }
             let (cp, size) = ui.utf8_scalar(raw, at, raw.len())
             pos += if cp > 65535 { 2 } else { 1 }
@@ -114,7 +114,8 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
 
 fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
     let down = p.down()
-    let clip = box(0.0, down, p.source_width(), p.h - down - 24.0)
+    let left = p.left()
+    let clip = box(left, down, p.source_width(), p.h - down - 24.0)
     let pitch = p.editor.source.pitch
     let sel = p.editor.last
     let lo = std.num.min(sel.anchor, sel.head)
@@ -128,10 +129,10 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
         if y + pitch < down || y > p.h { continue }
         let base = y + pitch * 0.74
         if r.line == 0 && p.editor.source.folded(r.number) {
-            p.stage.symbol("chevron.right",3.0,y+6.0,11.0,page.solid(p.theme.link,255),clip,5,false)
+            p.stage.symbol("chevron.right",left+3.0,y+6.0,11.0,page.solid(p.theme.link,255),clip,5,false)
         }
         if p.editor.source.numbers && r.line == 0 {
-            let _ = p.stage.say("${r.number + 1}", 15.0, base, 12.0, 400, page.solid(p.theme.muted, 255), clip, false)
+            let _ = p.stage.say("${r.number + 1}", left+15.0, base, 12.0, 400, page.solid(p.theme.muted, 255), clip, false)
         }
         if r.id != 0 {
             while match_index < matches.len() && matches[match_index].to <= r.from { match_index += 1 }
@@ -140,14 +141,14 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
                 if hit.from >= r.to { break }
                 let a = r.caret(hit.from)
                 let b = r.caret(hit.to)
-                p.stage.quad(plain(box(std.num.min(a,b),y,std.f32.abs(b-a),pitch),clip,page.solid(page.mix(0xff9600,p.theme.back,12),255),0,2.0),false)
+                p.stage.quad(plain(box(left+std.num.min(a,b),y,std.f32.abs(b-a),pitch),clip,page.solid(page.mix(0xff9600,p.theme.back,12),255),0,2.0),false)
             }
             for miss in p.editor.errors {
                 if miss.to <= r.from || miss.from >= r.to { continue }
                 let a = r.caret(miss.from)
                 let b = r.caret(miss.to)
-                let x = std.num.min(a,b)
-                while x < std.num.max(a,b) {
+                let x = left+std.num.min(a,b)
+                while x < left+std.num.max(a,b) {
                     p.stage.quad(plain(box(x,base+3.0,2.0,1.5),clip,0xd34b43dc,0,0.0),false)
                     x += 4.0
                 }
@@ -158,10 +159,10 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
                     (std.num.min(hi, r.to) - r.origin).to_u32(), mut spans)
                 for k in 0..(spans.len()/2) {
                     let x = spans[k*2]
-                    p.stage.quad(plain(box(r.x + x, y, spans[k*2+1]-x, pitch), clip, page.solid(p.theme.select, 255), 0, 0.0), false)
+                    p.stage.quad(plain(box(left+r.x + x, y, spans[k*2+1]-x, pitch), clip, page.solid(p.theme.select, 255), 0, 0.0), false)
                 }
             }
-            p.stage.words(page.Words { text: r.id, line: r.line, x: r.x, base, clip }, false)
+            p.stage.words(page.Words { text: r.id, line: r.line, x: left+r.x, base, clip }, false)
         }
         for extra in p.editor.others {
             let left=std.num.min(extra.anchor,extra.head)
@@ -171,10 +172,10 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
             let a = r.caret(std.num.max(left,r.from))
             let b = r.caret(std.num.min(right,r.to))
             let color = if extra.anchor==extra.head { p.theme.link } else { p.theme.select }
-            p.stage.quad(plain(box(std.num.min(a,b),y,std.num.max(1.0,std.f32.abs(b-a)),pitch),clip,page.solid(color,255),0,0.0),false)
+            p.stage.quad(plain(box(p.left()+std.num.min(a,b),y,std.num.max(1.0,std.f32.abs(b-a)),pitch),clip,page.solid(color,255),0,0.0),false)
         }
         if caret == .Some(i) && lo == hi && p.editor.visible {
-            let x = std.f32.round(r.caret(sel.head) * p.scale) / p.scale
+            let x = left+std.f32.round(r.caret(sel.head) * p.scale) / p.scale
             p.stage.quad(plain(box(x, y + 1.0, 2.0/p.scale, pitch - 2.0), clip, page.solid(p.theme.link, 255), 0, 0.0), true)
         }
     }

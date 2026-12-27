@@ -3,6 +3,7 @@ namespace app
 struct Choice {
     title: str
     hint: str
+    folder: bool = false
     heading: bool = false
     tag: i32 = 0
     setting: i32 = 0
@@ -12,6 +13,7 @@ struct Choice {
 }
 
 struct Picker {
+    folder: str = ""
     docked: bool = false
     focus: bool = true
     width: f32 = DEFAULT_SIDE
@@ -37,6 +39,11 @@ fn Picker.file(mut p: Picker, path: str, host: u64) {
     if path == "" { return }
     if p.known.contains(path) { return }
     p.known.insert(path.clone(),true)
+    if p.docked && path.ends_with("/") {
+        let dir = path[0..path.len()-1].clone()
+        p.items.push(Choice { title:name_of(dir),hint:"",folder:true,path:dir })
+        return
+    }
     p.items.push(Choice { title: name_of(path), hint: name_of(folder_of(path)), host, path: path.clone() })
 }
 
@@ -112,7 +119,7 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
         if (t == BACK && !state.back) || (t == FORWARD && !state.forward) || ((t == NEXT || t == PREVIOUS) && !state.found) { continue }
         if !ready && (t == PIN || t == SECTION || t == TASKS || t == RELOAD || t == REVEAL || t == SIBLINGS || t == FIND || t == FIND_SELECTED || t == TOP || t == BOTTOM || t == OUTLINE || t == COPY_SOURCE || t >= EDIT) { continue }
         if !editing && t >= EDIT && t != LIVE && t != EDIT && t != SIDE && t != SOURCE { continue }
-        if editing && (t == SECTION || t == TASKS || t == OUTLINE || t == TOP || t == BOTTOM || t == RELOAD || t == FIND_SELECTED) { continue }
+        if editing && (t == SECTION || t == TASKS || t == TOP || t == BOTTOM || t == RELOAD || t == FIND_SELECTED) { continue }
         p.items.push(Choice { title: if t == PIN && state.pinned { "Unpin Tab" } else if t == LOCK && state.locked { "Unlock Tab" } else { e.label.clone() }, hint: e.hint(), tag: t })
     }
     if !state.github {
@@ -180,9 +187,15 @@ fn Desk.neighbor(mut d: Desk, k: u64, path: str, separate: bool, papers: Vec<Pap
 
 fn Pane.browse(mut p: Pane, file: str, direction: i32) needs { Mac } {
     p.choice += 1
-    let docked = direction==0 && p.editor.client==0 && p.split.id==0
+    let docked = (direction==0 || direction==3) && p.split.id==0
     if docked { p.outline = Outline {}; p.close_find() }
     p.picker = Picker { kind: SIBLINGS, loading: true, direction, docked, width:p.sidebar }
+    if direction==3 {
+        p.picker.folder = file.clone()
+        if file!=folder_of(p.path) {
+            p.picker.items.push(Choice { title:"Back to ${name_of(folder_of(file))}",hint:"",folder:true,path:folder_of(file) })
+        }
+    }
     p.dirty = true
     Mac.picker(p.host, 1)
     Mac.siblings(p.id, p.choice, direction, file)
@@ -239,7 +252,7 @@ fn Pane.dismiss_picker(mut p: Pane) needs { Mac } {
 fn Picker.frame(p: Picker, w: f32, h: f32, top: f32) -> page.Rect {
     if p.docked {
         let width = side_width(w,p.width)
-        return box(w-width,top,width,h-top)
+        return box(0.0,top,width,h-top)
     }
     let width = std.num.min(568.0, w - 32.0)
     let count = std.num.clamp(((h - top - 100.0) / 32.0).to_u64(), 1, 9)
@@ -293,6 +306,8 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         let item: view Choice = picker.items[picker.rows[picker.selected]]
         if picker.docked {
             let path = item.path.clone()
+            if item.folder { return d.panes[k].browse(path,3) }
+            Mac.picker(host,0)
             picker.focus = false
             d.panes[k].picker = move picker
             d.panes[k].dirty = true
@@ -372,7 +387,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
     if ev.kind == 6 || ev.kind == 7 || ev.kind == 8 { d.panes[k].dirty = true }
 }
 
-fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32) needs { page.Shaper } {
+fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32, current: str) needs { page.Shaper } {
     let r = p.frame(w,h,top)
     let all = box(0.0,top,w,h-top)
     let ink = page.solid(t.ink,255)
@@ -401,10 +416,10 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32)
         if y+ROW > r.y+r.h-INSET { break }
         let item: view Choice = p.items[p.rows[i]]
         let row = box(r.x+INSET,y,r.w-16.0,ROW)
-        if i == p.selected { s.quad(plain(row,r,page.solid(t.select,255),0,CORNER),true) }
+        if (p.docked && current==item.path) || (i == p.selected && p.focus) { s.quad(plain(row,r,page.solid(t.select,255),0,CORNER),true) }
         let right = r.x+r.w-18.0
         let hint = if p.kind == SIBLINGS || item.hint=="" { 0.0 } else { std.num.min(135.0,r.w*0.33) }
-        let icon = if item.heading { "number" } else if item.path!="" { "doc.text" } else { "command" }
+        let icon = if item.folder { "folder" } else if item.heading { "number" } else if item.path!="" { "doc.text" } else { "command" }
         let marked = p.kind==PALETTE || p.kind==QUICK || p.kind==SIBLINGS
         let first = i==p.first(r) || p.items[p.rows[i-1]].path!="" || p.items[p.rows[i-1]].heading
         if marked && (icon!="command" || first) { s.symbol(icon,r.x+18.0,y+9.0,LABEL,muted,row,ICON,true) }

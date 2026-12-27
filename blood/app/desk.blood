@@ -178,7 +178,7 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) {
     p.turn += 1
     p.pinned = settings.pins.contains(path)
     p.tab_changed = true
-    if p.picker.docked && folder_of(p.path)!=folder_of(path) { p.picker = Picker {} }
+    if p.picker.docked && folder_of(p.path)!=folder_of(path) && p.picker.folder!=folder_of(path) { p.picker = Picker {} }
     p.path = path.clone()
     p.identity = .None
     p.part = false
@@ -542,8 +542,15 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             p.sidebar = d.office.settings.sidebar
             if p.picker.docked { p.picker.width = p.sidebar }
         }
-        if p.selected && p.ready && p.editor.client==0 && p.page.width!=p.column() { p.fit(papers) }
+        if p.selected && p.ready && p.page.width!=p.preview_width() { p.fit(papers) }
         let now = ui.WindowHost.now_ns()
+        if p.selected && p.outline.open && p.outline.reload_at!=0 {
+            if p.outline.reload_at==1 { p.outline.reload_at=now+180_000_000 }
+            else if now>=p.outline.reload_at {
+                if paper_of(papers,p.id) is .Some(i) { p.outline.load(papers[i]); p.dirty=true }
+            }
+            if p.outline.reload_at>now { wait=std.num.min(wait,1+(p.outline.reload_at-now)/1_000_000) }
+        }
         if !p.editor.active && !p.checking && !p.part && p.check_at != 0 && now >= p.check_at {
             p.check_at = 0
             p.checking = true
@@ -591,7 +598,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             let sync = if returning { ui.PRESENT_SYNC_TX } else { 0u64 }
             if !p.ready { p.now = Mac.seconds() }
             p.draw(recent, if moving { 7 } else { 6 } | off | sync)
-            if !d.office.headless && p.editor.client == 0 { p.publish_voices() }
+            if !d.office.headless && (p.editor.client == 0 || p.left()>0.0 || !p.voices.is_empty()) { p.publish_voices() }
             let wanted = std.mem.take(mut p.photos.wanted)
             for w in wanted {
                 if page.is_chart(w.path) {

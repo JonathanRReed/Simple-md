@@ -70,6 +70,6 @@ test "picker ranks commands, files and headings together and restores recent fil
 test "picker sidebar fits a narrow window without changing its preferred width" {
     let p = Picker { kind:SIBLINGS, docked:true, width:320.0 }
     let narrow = p.frame(600.0,660.0,32.0)
-    assert narrow.w==264.0 && narrow.x==336.0
+    assert narrow.w==264.0 && narrow.x==0.0
     assert p.frame(1600.0,840.0,32.0).w==320.0
 }

@@ -141,7 +141,7 @@ pub fn render_page(job: RenderJob) -> u8 needs { Bell, ui.WindowHost, mactext.Na
             for path in job.tabs { picker.file(path, 0) }
         }
         picker.filter()
-        picker.draw(mut s, p.theme, job.width, job.height, 0.0)
+        picker.draw(mut s, p.theme, job.width, job.height, 0.0, "")
     }
     let _ = s.show(host, ui.PRESENT_OFFSCREEN | 6)
     let t4 = std.sys.Clock.now()

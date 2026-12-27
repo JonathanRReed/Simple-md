@@ -17,7 +17,7 @@ fn frame_color(t: page.Theme) -> u32 { page.mix(t.ink,t.back,5) }
 
 fn Pane.info_visible(p: Pane) -> bool {
     if p.zen && !p.revealed { return false }
-    if p.keep_info || p.info || (p.mouse.0 >= p.w-300.0 && p.mouse.1 >= p.h-FOOTER) { return true }
+    if p.keep_info || p.info || (p.mouse.0 >= p.w-p.left()-300.0 && p.mouse.1 >= p.h-FOOTER) { return true }
     if p.editor.client!=0 { return p.editor.last.anchor!=p.editor.last.head }
     if p.page.picked is .Some(sel) { return sel.0 != sel.1 }
     false
@@ -30,7 +30,7 @@ fn Pane.draw_info(mut p: Pane) needs { page.Shaper } {
     let ink = page.solid(p.theme.muted,255)
     let link = page.solid(p.theme.link,255)
     let width = p.stage.measure_hint(label,ink)+p.stage.measure_hint(time,ink)+p.stage.measure_hint(tasks,link)
-    let edge = if p.outline.open || p.picker.docked { p.column() } else { p.w }
+    let edge = p.w
     let w = std.num.min(edge-INSET*2.0,width+if tasks=="" { 40.0 } else { 56.0 })
     let r = box(edge-w-INSET,p.h-FOOTER,w,ROW-STEP)
     let bar = if p.keep_info { box(0.0,p.h-FOOTER,p.w,FOOTER) } else { r }

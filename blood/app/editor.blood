@@ -116,7 +116,7 @@ fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
 fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacTextHost, page.Shaper, ui.WindowHost } {
     if edit && p.editor.client == 0 {
         p.close_find()
-        p.outline.open = false
+        p.outline.focus = false
         let id = if p.editor.paused != 0 {
             if ui.MacTextHost.activate(p.host, p.editor.paused) == 0 { return }
             let previous = p.editor.paused
@@ -506,7 +506,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             if !p.editor.vim.enabled { Mac.picker(p.host,0) }
             p.dirty=true
         }
-        if p.editor.vim.enabled && p.picker.kind==0 {
+        if p.editor.vim.enabled && !p.outline.focus && (p.picker.kind==0 || (p.picker.docked && !p.picker.focus)) {
             Mac.picker(p.host,if p.editor.vim.mode!=.Insert && !p.editor.search { 1 } else { 0 })
             Mac.state(VIM_KEYS,1,1)
         }

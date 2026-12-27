@@ -3,8 +3,9 @@
 set -eu
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export SIMPLEMD_BLOOD_HOME="$tmp/home" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
+export SIMPLEMD_BLOOD_HOME="$tmp/.home" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
 mkdir "$tmp/inner.md"
+printf "# Trail" > "$tmp/inner.md/Trail.md"
 for f in "note 2.md" "note 10.md" "Zebra.MDX" "apple.markdown" ".hidden.md" "plain.txt"; do
   printf '# %s' "$f" >"$tmp/$f"
 done
@@ -28,7 +29,12 @@ key 13 0
 state
 menu 34
 menu 37
-choices apple.markdown|note 2.md|note 10.md|Zebra.MDX
+choices apple.markdown|inner.md|note 2.md|note 10.md|Zebra.MDX
+type inner
+key 13 0
+choices Back to ${tmp##*/}|Trail.md
+key 13 0
+choices apple.markdown|inner.md|note 2.md|note 10.md|Zebra.MDX
 key 63232 0
 key 13 0
 front-file note 2.md

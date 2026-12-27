@@ -1,6 +1,7 @@
 namespace app
 
 struct Outline {
+    reload_at: u64 = 0
     open: bool = false
     focus: bool = false
     query: str = ""
@@ -13,13 +14,17 @@ struct Outline {
     active: u64 = std.u64.MAX
 }
 
+fn Pane.left(p: Pane) -> f32 {
+    if p.outline.open || p.picker.docked { side_width(p.w,p.sidebar) } else { 0.0 }
+}
+
 fn Pane.column(p: Pane) -> f32 {
     if p.split.id != 0 && p.editor.client == 0 { return std.f32.floor(p.w/2.0) }
-    if p.editor.split && p.editor.client != 0 { return std.f32.floor(p.w/2.0) }
-    if p.outline.open || p.picker.docked { p.w - side_width(p.w,p.sidebar) } else { p.w }
+    p.w - p.left()
 }
 
 fn Outline.load(mut o: Outline, paper: Paper) {
+    o.reload_at = 0
     o.headings = paper.syntax().headings_in(paper.content().bytes(0, paper.syntax().len))
     o.filter()
 }
@@ -96,9 +101,11 @@ fn Pane.outline_click(mut p: Pane, papers: Vec<Paper>, y: f32) needs { page.Shap
     p.outline.focus = y < SIDE_HEAD
     p.dirty = true
     if y < SIDE_HEAD { return }
+    if p.outline.reload_at!=0 { return }
     let at = p.outline_row(y) ?? { return }
     let i = paper_of(papers, p.id) ?? { return }
-    p.page.go(papers[i].syntax(), papers[i].content(), at, 8.0)
+    if p.editor.client!=0 { p.editor.jump = .Some((at,p.revision)); return }
+    p.page.go(papers[i].syntax(), papers[i].content(), p.page.display_place(at), 8.0)
 }
 
 fn Outline.follow(mut o: Outline, at: u64, count: u64) {
@@ -116,11 +123,11 @@ fn Outline.follow(mut o: Outline, at: u64, count: u64) {
 }
 
 fn Pane.draw_outline(mut p: Pane) needs { page.Shaper } {
-    let x = p.column()
+    let x = 0.0
     let y = p.down()
-    let width = p.w - x
+    let width = p.left()
     let count = p.outline_count()
-    p.outline.follow(p.page.reading().0, count)
+    p.outline.follow(if p.editor.client!=0 { p.editor.last.head } else { p.page.source_of(p.page.reading().0) }, count)
     let all = box(x, y, width, p.room())
     let ink = page.solid(p.theme.ink, 255)
     let link = page.solid(p.theme.link, 255)
@@ -136,7 +143,7 @@ fn Pane.draw_outline(mut p: Pane) needs { page.Shaper } {
         let h: view markdown.Heading = p.outline.headings[k]
         let row = box(x + INSET, top, width - 16.0, ROW)
         let on = k == p.outline.active
-        if (p.outline.focus && i == p.outline.cursor) || row.holds(p.mouse.0, p.mouse.1) { p.stage.quad(plain(row, all, page.solid(p.theme.select,255), 0, CORNER), true) }
+        if on || (p.outline.focus && i == p.outline.cursor) || row.holds(p.mouse.0+p.left(), p.mouse.1) { p.stage.quad(plain(row, all, page.solid(p.theme.select,255), 0, CORNER), true) }
         let _ = p.stage.say(h.title, x + 13.0 + h.level.saturating_sub(1).to_f32() * 10.0, top + 21.0, LABEL, if on { 600 } else { 400 }, if on { link } else { ink }, row, true)
         top += ROW
     }
