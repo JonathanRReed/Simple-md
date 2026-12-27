@@ -201,6 +201,27 @@ def outline(r, shape):
     return rect(*r)
 
 
+def central_contact(n, actors, x, y):
+    """A central arrow ends at a ring tangent to its lifeline or number badge."""
+    for g,kind,cx,cy,start,stop,r,_,_ in n['strokes']:
+        if not g or kind != 2 or abs(stop-start-math.tau)>.01 or abs(r-4)>.01:
+            continue
+        if abs(y-cy)>.05 or abs(abs(cx-x)-r)>.05:
+            continue
+        opposite = 2*cx-x
+        if not any(group==g and k==0 and abs(t-y)<.05 and abs(v-y)<.05
+                   and min(abs(l-x),abs(u-x))<.05
+                   for group,k,l,t,_,_,u,v,_ in n['strokes']):
+            continue
+        if any(abs(a-opposite)<.5 for a in actors):
+            return True
+        if any(abs(t+h/2-y)<.05 and min(abs(l-opposite),abs(l+w-opposite))<.05
+               and any(abs(l+w/2-a)<.5 for a in actors)
+               for l,t,w,h in n['rects']):
+            return True
+    return False
+
+
 def sequence(pic, n):
     ids = [i['id'] for i in n['items'] if i['role']=='node']
     actors = {ids[int(g)]: x+w/2 for x,y,w,h,g in n['boxes'] if 0<=g<len(ids)}
@@ -306,7 +327,7 @@ def native_picture(n, model=None):
                     for g,k,l,t,_,_,u,v,_ in n['strokes']) and not any(
                     w==10 and y>=t-.5 and y<=t+h+.5 and min(abs(x-l),abs(x-l-w))<.5
                     for l,t,w,h in n['rects']) and not any(
-                    r.boundary.distance(Point(x,y))<=.5 for r in pic.nodes.values()):
+                    r.boundary.distance(Point(x,y))<=.5 for r in pic.nodes.values()) and not central_contact(n, actors, x, y):
                 pic.faults['detached head'] += 1
     for text,(x,y,w,h,key),(size,weight,align,turn) in zip(n['labels'],n['boxes'],n['fonts']):
         label = text_box(text,x+w*align,y+h/2,size,align,weight>=600)

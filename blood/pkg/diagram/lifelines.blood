@@ -82,6 +82,14 @@ fn message(mut d: Drawing,e: Event,x: f32,u: f32,y: f32,st: mermaid.Style) -> f3
     message_run(mut d,e,x,u,y,st,24.0)
 }
 
+// Start at the bottom of the ring so its path stays separate from
+// the horizontal shaft, even when they share a tangent point.
+priv fn connection(mut d: Drawing,x: f32,y: f32,c: color.Rgba) {
+    let phase = std.f32.TAU/4.0
+    d.scene.strokes.push(mermaid.Stroke { kind:.Arc,p0:mermaid.Pt.new(x,y),p1:mermaid.Pt.new(4.0,0.0),
+        ctrl:mermaid.Pt.new(phase,phase+std.f32.TAU),color:c,width:1.0 })
+}
+
 fn message_run(mut d: Drawing,e: Event,x: f32,u: f32,y: f32,st: mermaid.Style,loop_h: f32) -> f32 {
     let op = e.op.replace("()","")
     let reverse = op.starts_with("/") || op.starts_with("\\") || op.starts_with("|")
@@ -94,16 +102,9 @@ fn message_run(mut d: Drawing,e: Event,x: f32,u: f32,y: f32,st: mermaid.Style,lo
     let stop = u
     // The circle sits between the lifeline and the tip. On a self-call
     // the two circles belong to different rows of the loop.
-    if e.op.starts_with("()") {
-        ring(mut d,x+out*4.0,y,4.0,st.line)
-        start+=out*8.0
-    }
-    if after(e.op,"-").contains("()") {
-        ring(mut d,u-incoming*4.0,end,4.0,st.line)
-        stop-=incoming*8.0
-    }
-    if reverse || op.contains("<<") { message_tip(mut d,start,y,-out,op,st) }
-    if !reverse { message_tip(mut d,stop,end,incoming,op,st) }
+    if e.op.starts_with("()") { start+=out*8.0 }
+    if after(e.op,"-").contains("()") { stop-=incoming*8.0 }
+    let origin = start
     if looped {
         let turn = x+loop_h*1.75
         rule(mut d,start,y,turn,y,st.line,dashed)
@@ -111,6 +112,10 @@ fn message_run(mut d: Drawing,e: Event,x: f32,u: f32,y: f32,st: mermaid.Style,lo
         start = turn
     }
     rule(mut d,start,end,stop,end,st.line,dashed)
+    if origin!=x { connection(mut d,x+out*4.0,y,st.line) }
+    if stop!=u { connection(mut d,u-incoming*4.0,end,st.line) }
+    if reverse || op.contains("<<") { message_tip(mut d,origin,y,-out,op,st) }
+    if !reverse { message_tip(mut d,stop,end,incoming,op,st) }
     end
 }
 

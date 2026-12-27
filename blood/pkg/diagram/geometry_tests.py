@@ -3,6 +3,18 @@ from xml.etree import ElementTree as ET
 from geometry import right_angle, service_contacts, fitted_type, Picture, Point, rect, kink, pele
 
 
+def test_central_contact():
+    from geometry import central_contact
+    ring = [1000,2,96,42,0,6.283185,4,0,1]
+    shaft = [1000,0,20,42,0,0,92,42,1]
+    n = dict(strokes=[ring,shaft],rects=[])
+    assert central_contact(n,[20,100],92,42)
+    assert not central_contact(n,[20,101],92,42)
+    assert not central_contact(n,[20,100],91,42)
+    shaft[0] = 1001
+    assert not central_contact(n,[20,100],92,42)
+
+
 def test_crossings():
     p = Picture(rect(0,0,150,100))
     p.nodes[0] = rect(40,30,30,40)
@@ -69,6 +81,7 @@ def test_metrics():
 
 
 if __name__ == '__main__':
+    test_central_contact()
     test_architecture()
     assert fitted_type({'size':[942,1707],'fonts':[[14.4]]})<9
     assert fitted_type({'size':[1209,1446],'fonts':[[16]]})<9

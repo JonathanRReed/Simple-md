@@ -6,20 +6,21 @@ fn catalog<M: mermaid.TextMeasure>(mut d: Drawing,q: Sequence,st: mermaid.Style,
     let n = q.events.len()
     if n<40 || n>96 || q.actors.len()>5 || q.actors.len()<2 { return false }
     let size = st.font_pt
-    let pitch = size*1.5
-    let step = size*3.5
+    let pitch = size*1.47
+    let positions: Vec<f32> = []
+    let span:f32 = 0.0
     let prev: f32 = 0.0
     let first_width = seq_width(q.actors[0].name,m,size)
     for p in q.actors {
         if p.kind!="participant" || p.name.contains("\n") { return false }
         let w = seq_width(p.name,m,size)
-        step = std.num.max(step,(prev+w)/2.0+3.0)
+        if !positions.is_empty() { span+=std.num.max(size*2.5,(prev+w)/2.0+4.0) }
+        positions.push(span)
         prev = w
     }
-    let inset = std.num.max(step/2.0,first_width/2.0+4.0)
-    let span = (q.actors.len()-1).to_f32()*step
+    let inset = first_width/2.0+2.0
     let split: u64 = 0
-    let width = span+inset+size*1.95
+    let indent = span+inset+size*1.55
     let header: f32 = 0.0
     let limit = size*1.5
     for i in 0..n {
@@ -31,22 +32,29 @@ fn catalog<M: mermaid.TextMeasure>(mut d: Drawing,q: Sequence,st: mermaid.Style,
             header = std.num.max(header,w+size)
         } else if e.kind=="message" && !e.number.is_empty() && !e.op.ends_with("+") && !e.op.ends_with(">-") {
             limit = std.num.max(limit,seq_width(e.number,m,size)+6.0)
-            width = std.num.max(width,span+inset+size*1.95+w)
+
         } else { return false }
     }
     if split==0 || std.num.max(split,n-split)*5>n*3 { return false }
-    width = std.num.max(width+limit,header)
+    let widths = [header,header]
+    for i in 0..n {
+        if q.events[i].kind!="message" { continue }
+        let column: u64 = if i<split { 0 } else { 1 }
+        let w = std.num.max(widths[column],indent+limit+seq_width(q.events[i].text,m,size)+4.0)
+        widths[column] = w
+    }
     d.scene.kind = .Sequence
-    d.scene.width = 2.0*(width+q.margin_x)+size*0.4
+    d.scene.width = widths[0]+widths[1]+2.0*q.margin_x+size*0.4
     d.scene.height = pitch*std.num.max(split,n-split).to_f32()+size*3.0+2.0*q.margin_y
     for column in 0u64..2 {
-        let x = q.margin_x+column.to_f32()*(width+size*0.4)
+        let width = widths[column]
+        let x = q.margin_x+column.to_f32()*(widths[0]+size*0.4)
         let start = if column==0 { 0 } else { split }
         let stop = if column==0 { split } else { n }
         let left = x+inset
         for i in 0..q.actors.len() {
             let p = q.actors[i]
-            let cx = left+step*i.to_f32()
+            let cx = left+positions[i]
             let _ = multiline(mut d,m,p.at,p.name,cx,q.margin_y,st.text,size,i.to_u32())
         }
         for k in start..stop {
@@ -59,15 +67,15 @@ fn catalog<M: mermaid.TextMeasure>(mut d: Drawing,q: Sequence,st: mermaid.Style,
                 continue
             }
             for i in 0..q.actors.len() {
-                let cx = left+step*i.to_f32()
+                let cx = left+positions[i]
                 rule(mut d,cx,y,cx,y+pitch,st.node_border,true)
             }
             let first = d.scene.strokes.len()
-            let a = left+step*e.src.to_f32()
-            let b = left+step*e.dst.to_f32()
+            let a = left+positions[e.src]
+            let b = left+positions[e.dst]
             let _ = message_run(mut d,e,a,b,y+if a==b { pitch*0.25 } else { pitch/2.0 },st,pitch/2.0)
             for j in first..d.scene.strokes.len() { d.scene.strokes[j].group = group }
-            let tx = left+span+size*1.65
+            let tx = x+indent
             let _ = multiline(mut d,m,e.at,e.number,tx+limit/2.0,y+1.0,st.muted,size,3000+k.to_u32())
             let _ = multiline(mut d,m,e.at,e.text,tx+limit+seq_width(e.text,m,size)/2.0,y+1.0,st.text,size,group)
         }
