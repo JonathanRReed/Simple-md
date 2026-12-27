@@ -139,7 +139,24 @@ fn paste_address(value: str) -> Option<str> {
         if ch==40 { balance+=1 }
         if ch==41 { balance-=1; if balance<0 { uneven=true } }
     }
-    let url = value.replace("\\","%5C")
+    // A pasted address is already literal. Markdown must not decode it a second time.
+    let url = ""
+    let start=0u64
+    for i in 0..value.len() {
+        let ch=value.byte(i)
+        if ch!=92 && ch!=38 { continue }
+        if ch==38 {
+            let end=i+1
+            while end<value.len() && end-i<=32 && value.byte(end)!=59 { end+=1 }
+            if end==value.len() || value.byte(end)!=59 { continue }
+            let entity=value[i..end+1]
+            if markdown.decode(entity,markdown.Options.github())==entity { continue }
+        }
+        url.push(value[start..i])
+        url.push(if ch==38 { "&amp;" } else { "\\\\" })
+        start=i+1
+    }
+    url.push(value[start..value.len()])
     if !uneven && balance==0 { return .Some(url) }
     if url.contains("<") || url.contains(">") { return .Some(url.replace("(","\\(").replace(")","\\)")) }
     .Some("<$url>")

@@ -208,9 +208,9 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.event(mut papers, host, event(3, 0, at.x, at.y), jobs)
             if what == "drag" { d.event(mut papers, host, event(5, 0, at.x, at.y), jobs) }
         }
-        "click" | "shift-click" => {
+        "click" | "shift-click" | "command-click" | "option-click" => {
             let times = std.num.max(n.to_u32(), 1)
-            let keys: u32 = if what == "click" { 0 } else { 2 }
+            let keys: u32 = match what { "command-click" => 1, "shift-click" => 2, "option-click" => 4, _ => 0 }
             for i in 1..times + 1 {
                 d.event(mut papers, host, event(4, keys | (i << 18), at.x, at.y), jobs)
                 d.event(mut papers, host, event(5, keys, at.x, at.y), jobs)
@@ -245,6 +245,25 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.event(mut papers,host,event(4,1<<18,left,y),jobs)
             d.event(mut papers,host,event(3,0,right,y),jobs)
             d.event(mut papers,host,event(5,0,right,y),jobs)
+        }
+        "note-target" => {
+            let p: view Pane=d.panes[k]
+            let y=1.0
+            while y<p.room() {
+                let x=p.theme.side
+                while x<p.w {
+                    let hit=p.page.under(x,y)
+                    let found=match hit {
+                        .Link { note,.. } => note!=0 && rest=="reference"
+                        .Press { what: .Back { .. } } => rest=="return"
+                        _ => false
+                    }
+                    if found { at.x=x+p.left(); at.y=y+p.down(); return true }
+                    x+=3.0
+                }
+                y+=3.0
+            }
+            return false
         }
         "inside-image" => {
             let p: view Pane=d.panes[k]

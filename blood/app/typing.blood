@@ -580,6 +580,23 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
                 p.dirty = true
             } else if ev.kind == 4 || (ev.kind == 3 && p.editor.drag) {
                 if p.editor.live && ev.kind == 4 {
+                    if ev.mods & 9!=0 && (ev.mods>>16)&3==0 {
+                        let target: Option<u64>=match p.page.under(x,y-p.down()) {
+                            .Link { note,.. } => if p.page.note_at(note) is .Some(at) { .Some(p.page.source_of(at)) } else { .None }
+                            .Press { what: .Back { at } } => .Some(at)
+                            _ => .None
+                        }
+                        if target is .Some(start) {
+                            let span=s.text().line_span(s.text().point_at(start).line)
+                            let end=start
+                            s.tree().tokens(start,span.to) { t =>
+                                if end==start && t.kind==markdown.FOOT_MARK { end=t.to-1 }
+                                if end==start && t.kind==markdown.FOOT_REF { end=t.to }
+                            }
+                            p.select(mut s,end,false)
+                            continue
+                        }
+                    }
                     if p.page.disclosure_at(x,y-p.down()) is .Some(fold) {
                         p.page.fold(s.tree(),s.text(),fold)
                         p.editor.reveal=false

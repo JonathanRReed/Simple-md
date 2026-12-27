@@ -20,8 +20,8 @@ fn gallery(shots: [page.Shot], photos: Photos, article: page.Page, x: f32, y: f3
     g
 }
 
-fn Pane.view_picture(mut p: Pane) needs { Mac, ui.WindowHost } {
-    if !p.ready || p.part || (p.editor.client != 0 && !p.editor.split) || p.editor.search || p.editor.marked.at != ui.MAC_NONE { return }
+fn Pane.view_picture(mut p: Pane, live_click: bool = false) needs { Mac, ui.WindowHost } {
+    if !p.ready || p.part || (p.editor.client != 0 && !p.editor.split && !live_click) || p.editor.search || p.editor.marked.at != ui.MAC_NONE { return }
     let g = gallery(p.stage.seen.shots,p.photos,p.page,p.mouse.0+p.left(),p.mouse.1)
     if g.items.is_empty() { return p.tell("No loaded picture in view.") }
     p.picker = move g

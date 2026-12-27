@@ -21,6 +21,10 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_clicks.py','LIVE-06 LIVE-07 SRC-19 SRC-25')
+works('app/proof/daily_images.py','LIVE-08')
+partly('app/proof/daily_images.py','READ-25','Enter opens a picture in Read. In split view, View Picture opens it and Enter remains with the editor.')
+partly('app/proof/daily_clicks.py','CLIP-44','All 18 destinations reach the headless handler unchanged. The full label and destination matrix remains open.')
 works('app/mdx_ranges_tests.blood','MDX-34 MDX-40')
 works('app/proof/daily_mdx.py','MDX-23 MDX-26')
 partly('app/proof/daily_mdx.py','MDX-24','Nested labels, emphasis and escaped text render. The outer Card omits the title expression.')
@@ -191,7 +195,6 @@ partly('app/proof/writing_parity.py','FMT-77')
 works('app/proof/clipboard_parity.py','CLIP-02 CLIP-06 CLIP-07 CLIP-08 CLIP-11 CLIP-21 CLIP-24 CLIP-42 CLIP-46')
 works('app/copying_tests.blood','CLIP-04 CLIP-05 CLIP-26 CLIP-28 CLIP-31 CLIP-32 CLIP-33 CLIP-34 CLIP-35 CLIP-36')
 map_checks('partly','app/copying_tests.blood','CLIP-27','Plain cells pass. Inline code needs a rendering check.')
-map_checks('partly','app/proof/clipboard_parity.py','CLIP-44','Parentheses and unmatched brackets pass. Entity spellings remain open.')
 
 works('app/spelling_tests.blood','SPELL-03 SPELL-06 SPELL-08 SPELL-09 SPELL-15 SPELL-18')
 map_checks('partly','app/spelling_tests.blood','SPELL-07','A moved caret rejects the reply. A delayed AppKit reply still needs a window check.')
