@@ -3,6 +3,13 @@ namespace app
 
 const CHECK_LINKS: i32 = 98
 const LINK_LIMIT: u64 = 262_144
+const LINK_WORK_NS: u64 = 1_500_000_000
+const LINK_WAIT_NS: u64 = 2_500_000_000
+
+fn Picker.link_expired(p: Picker, now: u64) -> bool {
+    p.kind == CHECK_LINKS && p.loading && now >= p.deadline
+}
+
 struct Target { url: str, at: u64, picture: bool = false, foot: bool = false }
 struct Report { items: Vec<Choice> = [], incomplete: bool = false }
 struct Inventory {
@@ -25,7 +32,7 @@ fn inventory(source: str, collect: bool) -> Inventory {
     let tree = markdown.parse(bytes,options)
     defer tree.close()
     let list = Inventory {}
-    for h in tree.headings_in(bytes) { list.anchors.insert(h.anchor.clone(),true) }
+    for f in tree.fragments(bytes) { list.anchors.insert(f.name.clone(),true) }
     if collect {
         for link in tree.links(bytes) { list.add(link.url,link.at.from,link.image,false) }
         let notes: Map<u64,bool> = Map.new()
@@ -39,12 +46,9 @@ fn inventory(source: str, collect: bool) -> Inventory {
             }
         }
     }
+    if !collect { return list }
     for node in tree.html_nodes(bytes) {
         for attr in node.attributes {
-            if attr.name == "id" || (node.name == "a" && attr.name == "name") {
-                list.anchors.insert(attr.value.clone(),true)
-            }
-            if !collect { continue }
             if (node.name == "a" && attr.name == "href") || (node.name == "img" && attr.name == "src") {
                 list.add(attr.value,node.at.from,node.name == "img",false)
             }
@@ -124,6 +128,7 @@ priv fn Project.resolve(p: Project, raw: str, picture: bool) -> Option<str> need
 
 priv struct Targets {
     files: Map<str,u64> = Map.new()
+    skipped: Map<str,bool> = Map.new()
     pages: Vec<Inventory> = []
     buffer: Vec<u8> = []
 }
@@ -147,13 +152,13 @@ priv fn Targets.check(mut cache: Targets, project: Project, here: Inventory, tar
     }
     if !markdown_path(file) { return "Incomplete" }
     if !cache.files.contains(file) {
-        if cache.pages.len() >= 16 { return "Incomplete" }
+        if cache.skipped.contains(file) || cache.pages.len()+cache.skipped.len() >= 16 { return "Incomplete" }
         if cache.buffer.is_empty() { cache.buffer = Vec.filled<u8>(LINK_LIMIT+1,0) }
         let n = Bell.local_target(project.root,file,mut cache.buffer)
         if n == -1 { return "File" }
-        if n < 0 { return "Incomplete" }
+        if n < 0 { cache.skipped.insert(file.clone(),true); return "Incomplete" }
         let raw: Option<str> = try std.text.from_utf8(cache.buffer.view_of()[0..n.to_u64()].to_vec())
-        let source = raw ?? { return "Incomplete" }
+        let source = raw ?? { cache.skipped.insert(file.clone(),true); return "Incomplete" }
         cache.files.insert(file.clone(),cache.pages.len())
         cache.pages.push(inventory(source,false))
     }
@@ -162,10 +167,15 @@ priv fn Targets.check(mut cache: Targets, project: Project, here: Inventory, tar
 }
 
 fn check_links(source: str, folder: str) -> Report needs { Bell } {
-    let deadline = std.perf.now_ns()+1_500_000_000
+    check_until(source,folder,std.perf.now_ns()+LINK_WORK_NS)
+}
+
+fn check_until(source: str, folder: str, deadline: u64) -> Report needs { Bell } {
+    if std.perf.now_ns() >= deadline { return Report { incomplete: true } }
     let list = inventory(source,true)
     let report = Report { incomplete: list.incomplete }
     let cache = Targets {}
+    if std.perf.now_ns() >= deadline { return Report { incomplete: true } }
     let project = project_for(folder)
     for target in list.targets {
         if std.perf.now_ns() >= deadline { report.incomplete = true; break }
@@ -173,6 +183,7 @@ fn check_links(source: str, folder: str) -> Report needs { Bell } {
         if issue == "Incomplete" { report.incomplete = true }
         else if issue != "" { report.items.push(Choice { title: target.url.clone(), hint: issue, at: target.at }) }
     }
+    if std.perf.now_ns() >= deadline { report.incomplete = true }
     report
 }
 
@@ -180,18 +191,26 @@ fn Pane.start_links(mut p: Pane, papers: Vec<Paper>, jobs: std.sync.Channel<Job>
     if !p.ready || p.part || p.split.focused || p.editor.marked.at != ui.MAC_NONE { return }
     let i = paper_of(papers,p.id) ?? { return }
     let content = papers[i].content()
-    if content.file().damaged_at is .Some(_) { return p.tell("Link checking needs UTF-8 text.") }
-    if content.len() > LINK_LIMIT { return p.tell("Link check incomplete. File exceeds 256 KiB.") }
+    if p.damaged || p.stdin_name != "" || content.file().damaged_at is .Some(_) { return p.tell("Link checking needs UTF-8 text.") }
+    if content.utf16_at(content.len()) > LINK_LIMIT { return p.tell("Link check incomplete. Over 262,144 characters.") }
     p.choice += 1
     let folder = if p.editor.authorized && p.path != "" { folder_of(p.path) } else { "" }
-    p.picker = Picker { kind: CHECK_LINKS, loading: true, revision: p.revision, deadline: ui.WindowHost.now_ns()+2_500_000_000 }
+    p.picker = Picker { kind: CHECK_LINKS, loading: true, revision: p.revision, deadline: ui.WindowHost.now_ns()+LINK_WAIT_NS }
     p.dirty = true
     Mac.picker(p.host,1)
-    let _ = jobs.send(.Links { pane: p.id, turn: p.choice.to_u64(), folder, source: source_string(content,0,content.len()) })
+    let sent = jobs.send(.Links { pane: p.id, turn: p.choice.to_u64(), folder, source: source_string(content,0,content.len()) })
+    if sent is .Err(_) {
+        p.dismiss_picker()
+        p.tell("Link check failed. The worker is unavailable.")
+    }
 }
 
 fn Pane.link_results(mut p: Pane, papers: Vec<Paper>, turn: u64, report: Report) needs { Mac,ui.WindowHost } {
     if p.picker.kind != CHECK_LINKS || p.choice.to_u64() != turn || !p.picker.loading { return }
+    if p.picker.link_expired(ui.WindowHost.now_ns()) {
+        p.dismiss_picker()
+        return p.tell("Link check timed out.")
+    }
     if p.picker.revision != p.revision || !p.ready { return p.dismiss_picker() }
     let i = paper_of(papers,p.id) ?? { return p.dismiss_picker() }
     p.picker.loading = false

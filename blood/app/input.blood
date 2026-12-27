@@ -99,10 +99,8 @@ pub fn Pane.work(mut p: Pane, paper: Paper, papers: Vec<Paper>, now: u64) -> boo
 priv fn anchor_in(paper: Paper, name: str) -> Option<u64> {
     let source = paper.content().bytes(0, paper.content().len())
     let want = name.lower()
-    for h in paper.syntax().headings_in(source) { if h.anchor == want { return .Some(h.from) } }
-    for form in ["id=\"$name\"", "name=\"$name\""] {
-        let i = std.bytes.find(source, 0, source.len(), std.bytes.of_str(form))
-        if i < source.len() { return .Some(i) }
+    for f in paper.syntax().fragments(source) {
+        if f.name == name || (f.heading && f.name == want) { return .Some(f.at) }
     }
     .None
 }

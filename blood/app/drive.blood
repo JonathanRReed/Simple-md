@@ -344,6 +344,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return rows==rest
         }
+        "link-state" => {
+            let p: view Picker = d.panes[k].picker
+            if rest == "disabled" { return !d.menu_for(k).links }
+            if p.kind != CHECK_LINKS || p.loading { return false }
+            if rest == "incomplete" { return p.incomplete }
+            return rest == "complete" && !p.incomplete
+        }
         "choices" => {
             let p: view Picker = d.panes[k].picker
             let names = ""

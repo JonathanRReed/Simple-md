@@ -107,8 +107,8 @@ priv fn inspect_target(mut target: Opening) -> str needs { store.Disk } {
         let tree = markdown.parse(file.bytes,markdown.Options.for_path(path))
         defer tree.close()
         let want = target.slug.lower()
-        for h in tree.headings_in(file.bytes) {
-            if h.anchor == want { target.at = h.from; return "" }
+        for h in tree.fragments(file.bytes) {
+            if h.heading && h.name == want { target.at = h.at; return "" }
         }
         return "$path: Unknown heading #${target.slug}"
     }

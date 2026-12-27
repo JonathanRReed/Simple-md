@@ -38,3 +38,30 @@ test "links prefer Astro collections then pages and never include scripts" {
     assert route_files("")[0] == "src/pages/index.md"
     assert route_files("logo.png").is_empty()
 }
+
+test "links allocate author fragments before conflicting heading slugs" {
+    let source = "<a id=\"foo-1\"></a><a id=\"foo\"></a>\n\n# Foo\n\n# Foo\n\n[broken](#foo-3)"
+    let list = inventory(source,true)
+    assert list.anchors.contains("foo") && list.anchors.contains("foo-1")
+    assert list.anchors.contains("foo-2") && list.anchors.contains("foo-1-1")
+    assert !list.anchors.contains("foo-3")
+    let bytes = std.bytes.of_str(source)
+    let tree = markdown.parse(bytes,markdown.Options.github())
+    defer tree.close()
+    let all = tree.fragments(bytes)
+    assert all.len()==4 && all[2].heading && all[2].name=="foo-2"
+    assert all[3].name=="foo-1-1" && all[3].at>all[2].at
+}
+
+test "links stop work at 1500 ms and reject late replies at 2500 ms" {
+    assert LINK_WORK_NS == 1500000000 && LINK_WAIT_NS == 2500000000
+    provide { Bell } {
+        let report = check_until("[missing](#no)","",0)
+        assert report.incomplete && report.items.is_empty()
+    }
+    let picker = Picker { kind: CHECK_LINKS, loading: true, deadline: 40+LINK_WAIT_NS }
+    assert !picker.link_expired(2500000039)
+    assert picker.link_expired(2500000040)
+    picker.loading = false
+    assert !picker.link_expired(2500000041)
+}

@@ -589,7 +589,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         if p.picker.kind == CHECK_LINKS {
             if p.picker.revision != p.revision || (!d.office.headless && Mac.key() != p.host) {
                 p.dismiss_picker()
-            } else if p.picker.loading && now >= p.picker.deadline {
+            } else if p.picker.link_expired(now) {
                 p.dismiss_picker()
                 p.tell("Link check timed out.")
             }
@@ -670,7 +670,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     if d.panes[k].ready {
         out.page = true
         out.folders = d.office.settings.prefs.folders && d.panes[k].editor.authorized && d.panes[k].path != ""
-        out.links = !d.panes[k].part && !d.panes[k].split.focused && !d.panes[k].damaged
+        out.links = d.panes[k].stdin_name == "" && !d.panes[k].part && !d.panes[k].split.focused && !d.panes[k].damaged
         out.waiting = d.panes[k].editor.waiting
         out.missing = d.panes[k].missing
         out.locked = d.panes[k].locked
