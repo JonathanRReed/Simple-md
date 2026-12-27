@@ -1,0 +1,43 @@
+#!/bin/sh
+# The new controls use real menu dispatch and a private test window.
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/profile" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
+cp app/proof/first.md "$tmp/Notes.md"
+printf '# Ferry schedule\n' > "$tmp/Ferry.md"
+cat > "$tmp/steps" <<STEPS
+tree
+open $tmp/Notes.md
+invoke 186
+tree
+key 27 0
+menu 37
+tree
+to 840 51
+click
+type Section 42
+state
+menu 34
+cmd P
+type Section 42
+choices Section 42
+key 13 0
+state
+cmd P
+type Ferry.md
+choices Ferry.md
+key 13 0
+front-file Ferry.md
+cmd ,
+setting 17 1
+setting-is 17 1
+cmd q
+quit?
+STEPS
+perl -e 'alarm 10; exec @ARGV' "$1" --window-drive "$tmp/steps" >"$tmp/log" 2>&1 || { tail -20 "$tmp/log"; exit 1; }
+for line in "AXButton 0 New" "AXButton 0 Open" "AXButton 0 Files" "AXButton 0 Outline" "minutes," "outline rows 1" "query [Section 42]"; do
+    grep -Fq "$line" "$tmp/log" || { echo "Missing $line"; tail -8 "$tmp/log"; exit 1; }
+done
+grep -q '^show-document-info = true' "$tmp/profile/config"
+cmp app/proof/first.md "$tmp/Notes.md"

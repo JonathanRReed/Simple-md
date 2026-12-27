@@ -124,7 +124,11 @@ int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t 
         if (testBoard) {
             fprintf(stderr,"compare %s stacked %d\n",pair.position.stringValue.UTF8String,narrow);
             const char *path = getenv("SMD_COMPARE_PICTURE");
-            if (path) { [alert layout]; framePicture(alert.window,@(path),NO); }
+            if (path) {
+                [alert layout];
+                alert.window.appearance = window.appearance;
+                framePicture(alert.window,@(path),NO);
+            }
             return 0;
         }
         NSInteger choice = [alert runModal] - NSAlertFirstButtonReturn;

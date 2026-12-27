@@ -41,8 +41,22 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
         })
         bytes.push_str(v.label)
     }
+    let controls = p.controls()
+    for i in 0..controls.len() {
+        let c: view Control = controls[i]
+        let id = FIRST_CONTROL+i
+        let r = c.at
+        nodes.push(ui.engine.A11yNode {
+            id, parent:0, x:r.x, y:r.y, w:r.w, h:r.h
+            label_at:bytes.len().to_u32(), label_len:c.label.len().to_u32(), value_at:0, value_len:0
+            pos_in_set:0, set_size:0, role:c.role.raw(), flags:0, reserved:0, pad:0
+        })
+        bytes.push_str(c.label)
+        origin.insert(id,r)
+        ids.push(id)
+    }
     let focus = 0u64
-    if p.picker.selected < p.picker.rows.len() {
+    if p.picker.focus && p.picker.selected < p.picker.rows.len() {
         let g: view Picker = p.picker
         let r = g.frame(p.w,p.h,p.top)
         let item: view Choice = g.items[g.rows[g.selected]]
@@ -59,4 +73,54 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
     }
     for id in p.voices { if origin.get_view(id) is .None { removed.push(id) } }
     if ui.WindowHost.a11y_update(p.host, nodes, removed, bytes.view_of(), focus, if focus != 0 || p.voices.contains(std.u64.MAX-1) { 1 } else { 0 }) != 0 { p.voices = ids }
+}
+
+/// Use the same rectangles as pointer input. Keep the document's IDs separate.
+const FIRST_CONTROL: u64 = 0xFFFF_FFFF_0000_0000
+struct Control { label: str, role: ui.engine.Role, at: page.Rect }
+
+fn Pane.controls(p: Pane) -> Vec<Control> {
+    let out: Vec<Control> = []
+    if p.picker.kind==0 {
+        for b in p.buttons {
+            let label = match b.act {
+                .New => "New"
+                .Panel => "Open"
+                .Open { path } => path.clone()
+                .Previous => "Find Previous"
+                .Next => "Find Next"
+                .Close => "Close Find"
+                .Pattern => "Regular Expression"
+                .Exact => "Match Case"
+            }
+            out.push(Control { label, role:.Button, at:b.at })
+        }
+        if p.find.open { out.push(Control { label:"Find ${p.find.query}", role:.TextField, at:box(PANEL,p.top+6.0,p.w-272.0,28.0) }) }
+    }
+    if p.picker.docked || (p.outline.open && p.picker.kind==0) {
+        let x = p.column()
+        let w = (p.w-x-INSET*2.0)*0.5
+        let y = p.down()
+        out.push(Control { label:"Files",role:.Button,at:box(x+INSET,y+STEP,w,ROW) })
+        out.push(Control { label:"Outline",role:.Button,at:box(x+INSET+w,y+STEP,w,ROW) })
+        let filter = if p.picker.docked { "Filter files ${p.picker.query}" } else { "Filter headings ${p.outline.query}" }
+        out.push(Control { label:filter,role:.TextField,at:box(x+INSET,y+40.0,w*2.0,ROW) })
+        if p.outline.open {
+            let top = y+SIDE_HEAD
+            for i in p.outline.first..std.num.min(p.outline.first+p.outline_count(),p.outline.rows.len()) {
+                let h: view markdown.Heading = p.outline.headings[p.outline.rows[i]]
+                out.push(Control { label:h.title.clone(),role:.Button,at:box(x+INSET,top,w*2.0,ROW) })
+                top+=ROW
+            }
+        }
+    } else if p.picker.kind!=0 && p.picker.kind!=PICTURE {
+        let r = p.picker.frame(p.w,p.h,p.top)
+        let label = if p.picker.kind==PALETTE { "Command Palette" } else { "Filter" }
+        out.push(Control { label:"$label ${p.picker.query}",role:.TextField,at:box(r.x,r.y,r.w,SEARCH_HEAD) })
+    }
+    if p.info_visible() && p.ready && p.summary.done && p.picker.kind==0 {
+        let stats = "${p.summary.words} words, ${reading_minutes(p.summary.words)} minutes, ${p.summary.checked} of ${p.summary.tasks.len()} tasks"
+        out.push(Control { label:stats,role:.Label,at:box(0.0,p.h-ROW,p.w,ROW) })
+    }
+    out
 }

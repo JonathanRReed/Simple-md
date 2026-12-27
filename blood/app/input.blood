@@ -145,6 +145,21 @@ fn Pane.scroll_by(mut p: Pane, by: f32) {
 
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
+    if ev.kind==ui.engine.EV_A11Y_ACTION && ev.mods==ui.engine.A11Y_ACT_PRESS {
+        let id = (ev.b.to_u32().to_u64()<<32) | ev.a.to_u32().to_u64()
+        if !d.panes[k].voices.contains(id) { return }
+        if id==std.u64.MAX-1 {
+            return d.pick_event(k,papers,ui.engine.HostEvent { kind:7,mods:0,a:13,b:0,t_ns:ev.t_ns },jobs)
+        }
+        if id>=FIRST_CONTROL {
+            let controls = d.panes[k].controls()
+            let i = id-FIRST_CONTROL
+            if i>=controls.len() || controls[i].role is .Label { return }
+            let r = controls[i].at
+            return d.event(mut papers,host,event(4,0,r.x+r.w*0.5,r.y+r.h*0.5),jobs)
+        }
+        return
+    }
     if ev.kind==7 && ev.a==9 && ev.mods & 8!=0 {
         return d.tab_order(k,if ev.mods & 2!=0 { PREV_TAB } else { NEXT_TAB })
     }
@@ -627,7 +642,7 @@ fn Pane.close_find(mut p: Pane) {
     if p.ready {
         p.page.search()
         p.page.height += FIND_BAR
-        p.page.scroll_by(-FIND_BAR)
+        if p.page.offset()>0.0 { p.page.scroll_by(-FIND_BAR) }
     }
     p.dirty = true
 }
@@ -943,7 +958,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
             p.find.open = true
             p.find.focus = true
             p.page.height -= FIND_BAR
-            p.page.scroll_by(FIND_BAR)
+            if p.page.offset()>0.0 { p.page.scroll_by(FIND_BAR) }
             p.look_for()
             p.find.fresh = false
             p.find.resume = if tag == NEXT { 1 } else { -1 }
@@ -976,7 +991,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
             if !p.find.open {
                 // The text stays where it is; the bar comes over it.
                 p.page.height -= FIND_BAR
-                p.page.scroll_by(FIND_BAR)
+                if p.page.offset()>0.0 { p.page.scroll_by(FIND_BAR) }
             }
             p.find.open = true
             p.find.focus = tag == FIND

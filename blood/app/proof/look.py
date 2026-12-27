@@ -71,7 +71,8 @@ for mode in os.getenv("LOOK_MODES","light dark").split():
         (base/"settings/config").write_text(f"appearance = {mode}\n")
         (base/"note.md").write_text("base")
         (base/"other.md").write_text("Crossings")
-        (base/"steps").write_text(f"""open {base}/note.md
+        (base/"steps").write_text(f"""appearance {mode}
+open {base}/note.md
 menu 51
 commit edited
 open {base}/other.md

@@ -1,6 +1,6 @@
 # Settings and local links
 
-Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private absolute directory. Otherwise Blood uses `~/.config/simplemd-blood/config`. The separate state file stores zoom, window position, pins and recent files.
+Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private absolute directory. Otherwise Blood uses `~/.config/simplemd-blood/config`. The separate state file stores zoom, window position, sidebar width, pins and recent files with their last open times.
 
 | Key | Values |
 | --- | --- |
@@ -10,6 +10,7 @@ Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private abs
 | reading-font-family | Charter, system-ui, Georgia, Times New Roman, Helvetica |
 | reading-font-size | 10 to 40 whole pixels |
 | reading-line-height | 1 to 2.5, rounded to hundredths |
+| show-document-info | true or false. The default is false. |
 | content-width | 40 to 160 characters |
 | source-wrap, source-line-numbers, spellcheck | true or false, yes or no, on or off |
 | mode | live, split, source |
@@ -22,7 +23,11 @@ Editorial starts with Charter at 19 px, a line height of 1.68 and a width of 58 
 
 Source is the default editor. The mode preference applies when editing begins. Autosave starts on. Turning it off stops new idle saves. It leaves the recovery journal running. Explicit saves and writes already underway can still finish. Closing a changed file asks whether to save, discard or cancel. A conflict or write failure keeps the file open.
 
-Ordinary opens use tabs by default. Command+Shift+B toggles Files in This Folder. It shows up to 300 Markdown files around the current file and refreshes when the folder changes. Command+Option+[ and Command+Option+] step through the folder. An editor or pinned tab stays open. Drop a folder to choose a file in it.
+Command+Shift+I toggles Document Info. Select text or move the pointer to the lower right to see the counts. Command+Option+= and Command+Option+- change the reading size.
+
+Command+Shift+P opens the command palette. Start typing to search commands, files and headings. Return chooses the first match. Escape closes the palette.
+
+Ordinary opens use tabs by default. Command+Shift+B toggles Files in This Folder. In Read, drag the left edge of the sidebar to resize it. Select Outline to browse headings. Files shows up to 300 Markdown files around the current file and refreshes when the folder changes. Command+Option+[ and Command+Option+] step through the folder. An editor or pinned tab stays open. Drop a folder to choose a file in it.
 
 Command+Shift+O opens Open Quickly. Return opens a tab or focuses an existing one. In Read, Command+Return puts the result beside the current file. Open Quickly builds an in-memory list on the first query. The repo setting searches the nearest marked project or the document folder. Everywhere adds other open documents' projects, up to 32 roots. The walk shares a budget of 20,000 directory entries, goes six levels deep and skips hidden entries, symlinks, app bundles and node_modules. It does not query Spotlight or honor Git ignore files.
 
@@ -40,6 +45,6 @@ Astro paths try Markdown and MDX collections, pages and index files. Public imag
 
 ## Checks and limits
 
-Run config and links with app/alone test -k. Run window proofs with tools/proofs APP preferences.py project-links settings.py links nearby picker typography in the Mac queue. Native settings.inc has 187 lines and picker.inc has 113.
+Run config and links with app/alone test -k. Run window proofs with tools/proofs APP preferences.py project-links settings.py links nearby picker typography in the Mac queue. The frame proof checks the palette, sidebar, accessibility labels and Document Info.
 
-The reader offers five families. Installed font enumeration, fractional font sizes, editor typography, outline depth, image destinations, sidebar controls, Vim and login launch remain open. Blood deliberately skips the old app's default remote image fetch and updater.
+The reader offers five families. Installed font enumeration, fractional font sizes, editor typography, outline depth, image destinations, Vim and login launch remain open. Blood deliberately skips the old app's default remote image fetch and updater.

@@ -52,6 +52,7 @@ def theme(name,mode):
                 break
         for bg in fills:
             assert contrast(colors[key],bg) >= 4.5, (name,mode,key,bg)
+    assert contrast(mix(colors["muted"],back,76),back)>=3
     for key in ['muted','link','ink']:
         assert contrast(colors[key],back) >= 3
     print(name,mode,"minimum",round(min(contrast(colors[k],bg)
