@@ -99,7 +99,7 @@ fn scan(s: str,base: u64,line: u64,mut d: Drawing) -> Vec<Token> {
             let quoted = false
             while i<n {
                 if !quoted && starts(s,i,right) { break }
-                if s.byte(i)==34 && (i==a || s.byte(i-1)!=92) { quoted = !quoted }
+                if s.byte(i)==34 && (i==a || s.byte(i-1)!=92 || (blocks && i==a+1)) { quoted = !quoted }
                 i+=1
             }
             if i==n { problem(mut d,line,"expected $right")

@@ -63,3 +63,11 @@ test "diagram.flow edge IDs and emphasis survive inert decorations" {
         drawn_words("flowchart LR\nx@{ shape: $name, label: \"Visible\" } --> y","Visible")
     }
 }
+
+test "diagram.composite block endpoints titles and implicit targets" {
+    let d = example("block\ncolumns 3\nblock:g[\"Team\"]:2\nA B\nend\ng --> Inbox")
+    assert(d.error=="" && d.scene.nodes.len()==3 && d.scene.subgraphs[0].title=="Team")
+    assert(d.scene.edges[0].from_subgraph==.Some(mermaid.SubgraphId.of(0)))
+    drawn_words("block\nA --> B --> C","A B C")
+    drawn_words("kanban\nTodo\n  [Buy milk]@{icon: missing}\n  :::external","Buy milk")
+}

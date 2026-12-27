@@ -12,6 +12,9 @@ struct Cell {
     span: u64 = 1
     node: u64 = 0
     arrows: str = ""
+    title: str = ""
+    band: f32 = 0.0
+    group: Option<mermaid.SubgraphId> = .None
     rect: mermaid.Rect = mermaid.Rect.new(0.0,0.0,96.0,48.0)
 }
 
@@ -30,14 +33,14 @@ priv fn grid_size(mut cells: Vec<Cell>,index: u64,gap: f32) -> bool {
     if ids.is_empty() { return false }
     let columns = cells[index].columns
     if columns==0 { for id in ids { columns+=cells[id].span } }
-    let width: f32 = 86.0
+    let width: f32 = std.num.max(86.0,(cells[index].rect.w+gap)/columns.to_f32()-gap)
     for id in ids {
         let c = cells[id]
         if c.span>columns { return false }
         width = std.num.max(width,(c.rect.w+gap)/c.span.to_f32()-gap)
     }
     let x: u64 = 0
-    let y: f32 = 12.0
+    let y: f32 = 12.0+cells[index].band
     let h: f32 = 0.0
     let start: u64 = 0
     for k in 0..ids.len() {
@@ -73,7 +76,45 @@ priv fn block_arrow(mut d: Drawing,c: Cell,fill: color.Rgba,line: color.Rgba) {
     let u = r.right()-if c.arrows.contains("right") { 16.0 } else { 0.0 }
     let v = r.bottom()-if c.arrows.contains("down") { 16.0 } else { 0.0 }
     let p = r.center()
-    let pts: Vec<(f32,f32)> = [(x,y)]
+    // Inset the shaft on single-axis arrows to leave distinct shoulders.
+    let pts: Vec<(f32,f32)> = []
+    if y==r.y && v==r.bottom() {
+        pts.push((x,y+9.0))
+        pts.push((u,y+9.0))
+        if u<r.right() {
+            pts.push((u,y))
+            pts.push((r.right(),p.y))
+            pts.push((u,v))
+        }
+        pts.push((u,v-9.0))
+        pts.push((x,v-9.0))
+        if x>r.x {
+            pts.push((x,v))
+            pts.push((r.x,p.y))
+            pts.push((x,y))
+        }
+        contour(mut d,r,pts,fill,line)
+        return
+    }
+    if x==r.x && u==r.right() {
+        pts.push((x+9.0,y))
+        if y>r.y {
+            pts.push((x,y))
+            pts.push((p.x,r.y))
+            pts.push((u,y))
+        }
+        pts.push((u-9.0,y))
+        pts.push((u-9.0,v))
+        if v<r.bottom() {
+            pts.push((u,v))
+            pts.push((p.x,r.bottom()))
+            pts.push((x,v))
+        }
+        pts.push((x+9.0,v))
+        contour(mut d,r,pts,fill,line)
+        return
+    }
+    pts.push((x,y))
     if y>r.y { pts.push((p.x,r.y)) }
     pts.push((u,y))
     if u<r.right() { pts.push((r.right(),p.y)) }
@@ -85,15 +126,30 @@ priv fn block_arrow(mut d: Drawing,c: Cell,fill: color.Rgba,line: color.Rgba) {
 }
 
 priv fn block_link<M: mermaid.TextMeasure>(mut d: Drawing,e: mermaid.FlowEdge,at: Range,st: mermaid.Style,m: M) {
-    let a = d.scene.nodes[e.from.index()]
-    let b = d.scene.nodes[e.to.index()]
+    let a = d.scene.nodes[e.from.index()].clone()
+    let b = d.scene.nodes[e.to.index()].clone()
+    if e.from_subgraph is .Some(id) {
+        let sub = d.scene.subgraphs[id.index()]
+        a.key = sub.key.clone()
+        a.shape = .Rect
+        a.rect = sub.rect
+    }
+    if e.to_subgraph is .Some(id) {
+        let sub = d.scene.subgraphs[id.index()]
+        b.key = sub.key.clone()
+        b.shape = .Rect
+        b.rect = sub.rect
+    }
     let h = a.rect.right()<b.rect.x || b.rect.right()<a.rect.x
     let sign: f32 = if along(a.rect.center(),h)<along(b.rect.center(),h) { 1.0 } else { -1.0 }
     let p = anchor(a.rect,a.shape,h,sign,0.0)
     let q = anchor(b.rect,b.shape,h,-sign,0.0)
+    if a.shape==.Rect && std.f32.abs(along(p,!h)-along(q,!h))<=8.0 {
+        p = anchor(a.rect,a.shape,h,sign,along(q,!h)-along(p,!h))
+    }
     let start = cap(mut d,e.head_from,p,h,sign,st.line,0.0)
     let end = cap(mut d,e.head_to,q,h,-sign,st.line,0.0)
-    let group = (d.scene.nodes.len()+d.scene.edges.len()).to_u32()
+    let group = (d.scene.subgraphs.len()+d.scene.nodes.len()+d.scene.edges.len()).to_u32()
     let pen = mermaid.Stroke { kind:.Line,p0:start,p1:end,group,color:st.line,dash_period:if e.line==.Dotted { 6.0 } else { 0.0 } }
     let mid = middle(start,end)
     let title = e.label ?? ""
@@ -105,7 +161,7 @@ priv fn block_link<M: mermaid.TextMeasure>(mut d: Drawing,e: mermaid.FlowEdge,at
         bend(mut d.scene,h,along(start,h),along(start,!h),along(mid,h)-sign*delta,along(mid,!h),group,pen)
         bend(mut d.scene,h,along(mid,h)+sign*delta,along(mid,!h),along(end,h),along(end,!h),group,pen)
     } else { bend(mut d.scene,h,along(start,h),along(start,!h),along(end,h),along(end,!h),group,pen) }
-    d.scene.edges.push(mermaid.LayoutEdge { id:e.id,from:e.from,to:e.to,line:e.line,head_from:e.head_from,head_to:e.head_to,reversed:false,self_loop:false,waypoints:[p,q] })
+    d.scene.edges.push(mermaid.LayoutEdge { id:e.id,from:e.from,to:e.to,from_subgraph:e.from_subgraph,to_subgraph:e.to_subgraph,line:e.line,head_from:e.head_from,head_to:e.head_to,reversed:false,self_loop:false,waypoints:[p,q] })
     d.items.push(Item { role:"edge",at,id:a.key.clone(),target:b.key.clone(),text:title.clone() })
 }
 
@@ -115,6 +171,8 @@ fn blocks<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
     let cells: Vec<Cell> = [Cell { key:"",at:a.rows[0].at,grid:true }]
     let parent: u64 = 0
     let depth: u64 = 0
+    let groups: Map<str,u64> = Map.new()
+    let group_count: u64 = 0
     let edges: Vec<(Item,str)> = []
     let gap: f32 = 18.0
     for r in a.rows {
@@ -164,19 +222,33 @@ fn blocks<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
                 let title = clean(label)
                 gap = std.num.max(gap,std.num.max(seq_width(title,m,st.font_pt),title.split("\n").len().to_f32()*st.font_pt*1.35)+40.0)
                 edges.push((Item { role:"edge",id:word.clone(),target:tokens[k].text.clone(),text:title,at },op.text.clone()))
-                k+=1
+                if k+1>=tokens.len() || tokens[k+1].kind!=.Arrow { k+=1 }
                 continue
             }
             let grid = word=="block" || word.starts_with("block:")
             let spec = if grid { after(word,":") } else { word.clone() }
             let key = before(spec,":")
             let count = after(spec,":")
-            let index = cells.len()
             let c = Cell { key:key.clone(),parent,grid,at }
-            if index>600 || (!grid && !block_id(key)) || (grid && depth>=8) { problem(mut d,at.line,"expected a block within grid limits")
+            if cells.len()>600 || (!grid && !block_id("_${key.replace(".","_")}")) || (!grid && key.is_empty()) || (grid && depth>=8) { problem(mut d,at.line,"expected a block within grid limits")
                 return }
+            if grid {
+                c.group = .Some(mermaid.SubgraphId.of(group_count))
+                if !key.is_empty() {
+                    if groups.contains(key) || g.ids.contains(key) { problem(mut d,at.line,"duplicate block group")
+                        return }
+                    groups.insert(key.clone(),group_count)
+                }
+                group_count+=1
+                if k<tokens.len() && tokens[k].kind==.Shape {
+                    c.title = decoded(tokens[k].text).replace("\\n","\n")
+                    c.band = st.font_pt*1.35*c.title.split("\n").len().to_f32()+8.0
+                    c.rect.w = seq_width(c.title,m,st.font_pt)+24.0
+                    k+=1
+                }
+            }
             if !grid && key!="space" {
-                if g.ids.contains(key) { problem(mut d,at.line,"duplicate block")
+                if g.ids.contains(key) || groups.contains(key) { problem(mut d,at.line,"duplicate block")
                     return }
                 let id = vertex(mut g,key,key)
                 c.node = id
@@ -213,21 +285,48 @@ fn blocks<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
             if !count.is_empty() { c.span = std.num.parse_u64(count) ?? 0 }
             if c.span==0 || c.span>64 { problem(mut d,at.line,"expected a span from 1 to 64")
                 return }
+            if key=="space" {
+                while c.span>1 {
+                    if cells.len()>=600 { problem(mut d,at.line,"too many empty cells")
+                        return }
+                    cells[parent].children.push(cells.len())
+                    cells.push(Cell { key:"space",parent,at })
+                    c.span-=1
+                }
+            }
+            let index = cells.len()
             cells[parent].children.push(index)
             cells.push(move c)
             if grid { parent = index
                 depth+=1 }
         }
     }
-    if parent!=0 || g.nodes.is_empty() { problem(mut d,cells[parent].at.line,"expected a complete block grid")
+    if parent!=0 || (g.nodes.is_empty() && edges.is_empty()) { problem(mut d,cells[parent].at.line,"expected a complete block grid")
         return }
     for (edge,op) in edges {
-        let i = g.ids.get(edge.id) ?? 600
-        let j = g.ids.get(edge.target) ?? 600
-        if i==600 || j==600 || i==j { problem(mut d,edge.at.line,"expected two declared blocks")
+        if edge.id==edge.target { problem(mut d,edge.at.line,"block self-connection cannot be routed")
             return }
+        for key in [edge.id.clone(),edge.target.clone()] {
+            if g.ids.contains(key) || groups.contains(key) { continue }
+            if cells.len()>600 || !block_id(key) { problem(mut d,edge.at.line,"expected a block endpoint")
+                return }
+            let node = vertex(mut g,key,key)
+            let rect = dimensions(g.nodes[node],measure(key,m,st.font_pt,100000.0),st)
+            let index = cells.len()
+            cells[0].children.push(index)
+            cells.push(Cell { key:key.clone(),node,rect,at:edge.at })
+        }
+        let i = g.ids.get(edge.id) ?? 0
+        let j = g.ids.get(edge.target) ?? 0
+        let k = g.edges.len()
         connect(mut g,i,j,op,edge.text)
+        if groups.lookup(edge.id) is .Some(id) { g.edges[k].from_subgraph = .Some(mermaid.SubgraphId.of(id)) }
+        if groups.lookup(edge.target) is .Some(id) { g.edges[k].to_subgraph = .Some(mermaid.SubgraphId.of(id)) }
+        if op.ends_with("x") { g.edges[k].head_to = .Cross }
+        if op.starts_with("x") { g.edges[k].head_from = .Cross }
     }
+    if g.nodes.is_empty() { problem(mut d,a.header,"expected block content")
+        return }
     for k in 0..cells.len() {
         let i = cells.len()-1-k
         if cells[i].grid && !grid_size(mut cells,i,gap) { problem(mut d,cells[i].at.line,"empty or oversized block grid")
@@ -242,9 +341,13 @@ fn blocks<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
         let c = cells[i]
         let base = cells[c.parent]
         let r = c.rect
-        if c.grid {
-            box(mut d,r.x,r.y,r.w,r.h,st.cluster_fill,6.0)
-            outline(mut d,r.x,r.y,r.w,r.h,st.cluster_border)
+        if c.group is .Some(id) {
+            let style = resolved(mut styles,c.key)
+            let fill = style.fill ?? st.cluster_fill
+            box(mut d,r.x,r.y,r.w,r.h,fill,6.0)
+            outline(mut d,r.x,r.y,r.w,r.h,style.stroke ?? st.cluster_border)
+            let _ = multiline(mut d,m,c.at,c.title,r.center().x,r.y+8.0,style.text_color ?? ink(st.text,fill),st.font_pt,id.index().to_u32())
+            d.scene.subgraphs.push(mermaid.LayoutSubgraph { id,key:c.key.clone(),title:c.title.clone(),parent:base.group,rect:r,title_rect:mermaid.Rect.new(r.x,r.y,r.w,c.band),style })
             continue
         }
         if c.key=="space" { continue }
@@ -255,7 +358,7 @@ fn blocks<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
         else { block_arrow(mut d,c,fill,n.style.stroke ?? st.node_border) }
         let lines = n.label.split("\n")
         let start = d.scene.labels.len()
-        let _ = multiline(mut d,m,c.at,n.label,r.center().x,r.center().y-lines.len().to_f32()*st.font_pt*0.675,n.style.text_color ?? ink(st.text,fill),st.font_pt,c.node.to_u32())
+        let _ = multiline(mut d,m,c.at,n.label,r.center().x,r.center().y-lines.len().to_f32()*st.font_pt*0.675,n.style.text_color ?? ink(st.text,fill),st.font_pt,(group_count+c.node).to_u32())
         if styles.graph.bold.contains(c.key) {
             for j in start..d.scene.labels.len() { d.scene.labels[j].font.weight = 700 }
         }

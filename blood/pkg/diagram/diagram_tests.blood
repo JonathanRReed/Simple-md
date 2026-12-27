@@ -352,7 +352,7 @@ test "diagram.block grid and fallback" {
         assert(d.items[1].target=="one" && d.items[2].target=="")
         assert(d.scene.nodes[1].rect.y>d.scene.nodes[0].rect.y && d.scene.nodes[2].rect.x>d.scene.nodes[1].rect.x)
     }
-    for bad in ["columns 0\nA[One]", "columns 1\nA[One]\nA --> B", "columns 1\nblock:open\ncolumns 1\nA[One]", "columns 1\nA[One]\nA[Two]"] {
+    for bad in ["columns 0\nA[One]", "columns 1\nA[One]\nA -->", "columns 1\nblock:open\ncolumns 1\nA[One]", "columns 1\nA[One]\nA[Two]"] {
         let d = example("block-beta\n$bad")
         assert(d.line>0 && d.scene.nodes.is_empty())
     }
@@ -422,7 +422,7 @@ test "diagram.kanban keeps card order and rejects malformed metadata" {
     assert(d.scene.labels[0].text=="To do  2" && d.scene.labels[3].text=="Done  1")
     assert(d.items[1].id=="a" && d.items[1].text=="Read" && d.items[2].group==0)
     assert(d.items[4].group==1 && d.scene.labels[4].x>d.scene.labels[1].x)
-    for bad in ["A\n  B\n    C","A\n  B@{priority: High","A[bad","A\n  :::color"] {
+    for bad in ["A\n  B@{priority: High","A[bad","A\n  []"] {
         assert(example("kanban\n$bad").line>0)
     }
 }
