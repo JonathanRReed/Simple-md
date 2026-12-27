@@ -41,6 +41,22 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
         })
         bytes.push_str(v.label)
     }
+    let focus = 0u64
+    if p.picker.selected < p.picker.rows.len() {
+        let g: view Picker = p.picker
+        let r = g.frame(p.w,p.h,p.top)
+        let item: view Choice = g.items[g.rows[g.selected]]
+        let y = r.y+50.0+(g.selected-g.first(r)).to_f32()*32.0
+        focus = std.u64.MAX-1
+        nodes.push(ui.engine.A11yNode {
+            id: focus, parent: 0, x: r.x+7.0, y, w: r.w-14.0, h: 32.0
+            label_at: bytes.len().to_u32(), label_len: item.title.len().to_u32(), value_at: 0, value_len: 0
+            pos_in_set: (g.selected+1).to_u32(), set_size: g.rows.len().to_u32(), role: ui.engine.Role.ListItem.raw(), flags: ui.SELECTED, reserved: 0, pad: 0
+        })
+        bytes.push_str(item.title)
+        origin.insert(focus,r)
+        ids.push(focus)
+    }
     for id in p.voices { if origin.get_view(id) is .None { removed.push(id) } }
-    if ui.WindowHost.a11y_update(p.host, nodes, removed, bytes.view_of(), 0, 0) != 0 { p.voices = ids }
+    if ui.WindowHost.a11y_update(p.host, nodes, removed, bytes.view_of(), focus, if focus != 0 || p.voices.contains(std.u64.MAX-1) { 1 } else { 0 }) != 0 { p.voices = ids }
 }
