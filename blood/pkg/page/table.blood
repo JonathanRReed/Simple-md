@@ -59,6 +59,58 @@ fn Page.restore_table(mut p: Page) {
     p.first = p.index.holding(from).i
 }
 
+// Compare runs of decimal digits without parsing unbounded integers.
+priv fn natural(a: str, b: str) -> std.Ordering {
+    let i = 0u64
+    let j = 0u64
+    while i < a.len() && j < b.len() {
+        if (a.byte(i) >= '0' && a.byte(i) <= '9') && (b.byte(j) >= '0' && b.byte(j) <= '9') {
+            while i < a.len() && a.byte(i) == '0' { i += 1 }
+            while j < b.len() && b.byte(j) == '0' { j += 1 }
+            let left = i
+            let right = j
+            while i < a.len() && (a.byte(i) >= '0' && a.byte(i) <= '9') { i += 1 }
+            while j < b.len() && (b.byte(j) >= '0' && b.byte(j) <= '9') { j += 1 }
+            if i-left != j-right { return (i-left).cmp(j-right) }
+            for n in 0..i-left {
+                if a.byte(left+n) != b.byte(right+n) { return a.byte(left+n).cmp(b.byte(right+n)) }
+            }
+        } else {
+            if a.byte(i) != b.byte(j) { return a.byte(i).cmp(b.byte(j)) }
+            i += 1
+            j += 1
+        }
+    }
+    (a.len()-i).cmp(b.len()-j)
+}
+
+priv fn quantity(words: str) -> Option<f64> {
+    let end = words.len()
+    while end > 0 && ((words.byte(end-1) >= 'a' && words.byte(end-1) <= 'z') || words.byte(end-1) == '%') { end -= 1 }
+    if end >= 2 && words.byte(end-2) == 0xc2 && words.byte(end-1) == 0xb5 { end -= 2 }
+    let unit = words[end..words.len()]
+    let factor: f64 = match unit {
+        "" | "%" | "s" | "b" => 1.0
+        "ns" => 0.000000001
+        "us" | "µs" => 0.000001
+        "ms" => 0.001
+        "m" | "min" => 60.0
+        "h" => 3600.0
+        "d" => 86400.0
+        "kb" => 1000.0
+        "mb" => 1000000.0
+        "gb" => 1000000000.0
+        "tb" => 1000000000000.0
+        "kib" => 1024.0
+        "mib" => 1048576.0
+        "gib" => 1073741824.0
+        "tib" => 1099511627776.0
+        _ => return .None
+    }
+    let value = std.num.parse_f64(words[0..end].trim().replace(",","")) ?? { return .None }
+    .Some(value*factor)
+}
+
 priv struct Key { row: u64, words: str, number: Option<f64> }
 
 fn ordered_cells(s: Shown, cells: [Cell], count: u64, col: Column) -> Vec<Cell> {
@@ -68,13 +120,13 @@ fn ordered_cells(s: Shown, cells: [Cell], count: u64, col: Column) -> Vec<Cell> 
     for i in 1..cells.len()/count {
         let c = cells[i*count+col.index]
         let words = s.plain(c.from,c.to).trim().lower()
-        let number: Option<f64> = try std.num.parse_f64(words.replace(",","").replace("%",""))
+        let number: Option<f64> = quantity(words)
         if !words.is_empty() && number is .None { numeric = false }
         keys.push(Key { row: i, words, number })
     }
     keys.sort_by { a,b =>
         if a.words.is_empty() != b.words.is_empty() { return if a.words.is_empty() { .Greater } else { .Less } }
-        let order = a.words.cmp(b.words)
+        let order = natural(a.words,b.words)
         if numeric && a.number is .Some(x) && b.number is .Some(y) {
             order = if x < y { .Less } else if y < x { .Greater } else { .Equal }
         }
