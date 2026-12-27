@@ -12,6 +12,11 @@ prove([
                               "move-split 90", "ratio 80", "to 720 300", "click 2", "ratio 50",
                               "menu 93", "menu 33", "split 0 1", "menu 93", "menu 33",
                               "split 1 1", "menu 92", "split closed", source(left)]),
+    ("stack", [right, left], ["open {1}", "size 900 640", "menu 92", "move-split 64", "ratio 64",
+                             "menu 193", "stack 50", "at Home", "at-right Across", "click",
+                             "menu 33", "split 0 1", "move-stack 32", "stack 32", "key 63233 0",
+                             "stack 36", "menu 92", "ratio 64", "menu 193", "stack 36",
+                             "menu 193", "split closed", source(left)]),
     ("tasks", [task], ["at Walk", "drag Walk", "menu 36", "type Toggle Task", "choices Toggle Task",
                        "key 13 0", source("- [x] Walk"), "menu 36", "type Bold", "choices"]),
 ])

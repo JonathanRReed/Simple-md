@@ -124,7 +124,7 @@ pub fn render_bytes(job: RenderJob, move bytes: Vec<u8>) -> u8 needs { Bell, ui.
         showing = !g.items.is_empty()
         if showing { g.picture(mut s,mut photos,p.theme,back.clip,0.0,scale) }
         else { s.page(mut photos, scale, 0.0) }
-        for r in split.right { s.right_page(r,mut photos,scale,0.0,width,back.clip,false) }
+        for r in split.right { s.right_page(r,mut photos,scale,0.0,width,back.clip,false,false) }
         let wanted = std.mem.take(mut photos.wanted)
         if wanted.is_empty() { break }
         for w in wanted {

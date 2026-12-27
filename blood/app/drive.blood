@@ -177,7 +177,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.panes[k].swap_reader()
             let pos = hit ?? { return false }
             if what=="drag-right" { d.event(mut papers,host,event(4,1 << 18,at.x,at.y),jobs) }
-            at.x = pos.0+d.panes[k].column()
+            at.x = pos.0+d.panes[k].second_x()
             at.y = pos.1
             d.event(mut papers,host,event(3,0,at.x,at.y),jobs)
             if what=="drag-right" { d.event(mut papers,host,event(5,0,at.x,at.y),jobs) }
@@ -264,7 +264,8 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let c=papers[i].content()
             let sel=papers[i].writing[0].place.selection
             let got="${sel.anchor},${sel.head},${c.file().bom}"
-            let raw=source_string(c,0,c.len()).replace("","␍").replace("
+            let raw=source_string(c,0,c.len()).replace("
+","␍").replace("
 ","␊").replace(" ","␠").replace("	","␉")
             if a!=got || b!=raw { std.sys.Stdio.eprintln("got $got $raw"); return false }
             return true
@@ -372,6 +373,19 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "typography" => {
             let t: view page.Theme = d.panes[k].page.theme
             return t.reading_size.to_f64() == n && std.f32.abs(t.zoom - m.to_f32()) < 0.001
+        }
+        "stack" => {
+            let p: view Pane=d.panes[k]
+            return p.stacked() && !p.split.right.is_empty() && p.page.width==p.w && p.split.right[0].width==p.w &&
+                p.page.height==std.f32.floor(p.total_room()*n.to_f32()/100.0) && p.page.height+p.split.right[0].height==p.total_room()
+        }
+        "move-stack" => {
+            let x=d.panes[k].w/2.0
+            let y=d.panes[k].down()+d.panes[k].room()
+            let target=d.panes[k].down()+n.to_f32()*d.panes[k].total_room()/100.0
+            d.event(mut papers,host,event(4,1<<18,x,y),jobs)
+            d.event(mut papers,host,event(3,0,x,target),jobs)
+            d.event(mut papers,host,event(5,0,x,target),jobs)
         }
         "ratio" => {
             let p: view Pane=d.panes[k]

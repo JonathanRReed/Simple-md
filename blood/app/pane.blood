@@ -143,12 +143,24 @@ pub fn new_pane(id: u64, sh: ui.Window, w: f32, h: f32, move theme: page.Theme) 
 }
 
 /// Where the page starts below the edge of the window.
-pub fn Pane.down(p: Pane) -> f32 { p.top + if p.editor.search { 64.0 } else if p.find.open { FIND_BAR } else { 0.0 } }
+pub fn Pane.bar_height(p: Pane) -> f32 { p.top + if p.editor.search { 64.0 } else if p.find.open { FIND_BAR } else { 0.0 } }
 
 
+fn Pane.stacked(p: Pane) -> bool { p.split.id!=0 && p.split.stacked && p.editor.client==0 }
+
+fn Pane.second_x(p: Pane) -> f32 { if p.stacked() { 0.0 } else { p.column() } }
+fn Pane.second_y(p: Pane) -> f32 {
+    if p.stacked() { std.f32.floor(p.total_room()*p.split.vertical.to_f32()/100.0) } else { 0.0 }
+}
+fn Pane.second_height(p: Pane) -> f32 { p.total_room()-p.second_y() }
+pub fn Pane.down(p: Pane) -> f32 { p.bar_height()+if p.split.routing { p.second_y() } else { 0.0 } }
 pub fn Pane.room(p: Pane) -> f32 {
+    if !p.stacked() { p.total_room() } else if p.split.routing { p.second_height() } else { p.second_y() }
+}
+
+fn Pane.total_room(p: Pane) -> f32 {
     let footer = if !p.zen && p.keep_info && p.editor.client == 0 { FOOTER } else { 0.0 }
-    std.num.max(p.h - p.down() - footer, 40.0)
+    std.num.max(p.h - p.bar_height() - footer, 40.0)
 }
 
 priv fn box(x: f32, y: f32, w: f32, h: f32) -> page.Rect { page.Rect { x, y, w, h } }
@@ -191,7 +203,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         if p.left()>0.0 { p.stage.shift(p.left()) }
         p.stage.page(mut p.photos, p.scale, down)
         p.stage.quad(plain(box(0.0, 0.0, p.w, down), all, page.solid(p.theme.back, 255), 0, 0.0), true)
-        for r in p.split.right { p.stage.right_page(r,mut p.photos,p.scale,down,p.page.width,all,p.split.focused || p.split.adjust) }
+        for r in p.split.right { p.stage.right_page(r,mut p.photos,p.scale,down+p.second_y(),p.second_x(),all,p.split.focused || p.split.adjust,p.stacked()) }
         if p.page.offset() > 8.0 { p.stage.quad(plain(box(0.0, down - 0.5, p.w, 0.5), all, page.solid(p.theme.rule, 255), 0, 0.0), true) }
     } else { p.draw_words(recent, all) }
     if p.top > 0.0 {

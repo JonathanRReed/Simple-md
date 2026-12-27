@@ -43,7 +43,8 @@ pub fn live(host: u64, ev: ui.engine.HostEvent, box_id: u64) -> u64 needs { ui.W
             let room = p.room()
             let w = p.column()
             if p.ready { p.page.stretch(w, room) }
-            for r in mut p.split.right { r.stretch(p.w-w,room) }
+            let second=(p.w-p.second_x(),p.second_height())
+            for r in mut p.split.right { r.stretch(second.0,second.1) }
             p.draw(d.office.settings.recent, ui.PRESENT_SYNC_TX | 6)
             p.dirty = true
             done = 1
@@ -676,6 +677,7 @@ fn Desk.state(d: Desk) -> MenuState needs { Mac } {
 fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     let out = MenuState { theme: d.office.settings.prefs.theme, family: d.office.settings.prefs.family(d.office.dark), github: d.office.settings.prefs.github, size: d.office.settings.prefs.reading_size, closed: !d.office.closed.is_empty() }
     out.zen = d.panes[k].zen
+    out.stacked = d.panes[k].stacked()
     out.split = d.panes[k].split.id != 0
     out.back = !d.panes[k].back.is_empty()
     out.forward = !d.panes[k].ahead.is_empty()
