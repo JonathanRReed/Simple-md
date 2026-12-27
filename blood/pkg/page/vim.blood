@@ -20,6 +20,8 @@ pub struct Vim {
     priv cursor: u64 = 0
     priv register: str = ""
     priv registers: Map<str,Register> = Map.new()
+    priv jumps: Vec<u64> = []
+    priv jump_index: u64 = 0
     priv marks: [u64;26] = [std.u64.MAX;26]
     priv last: str = ""
     priv inserted: str = ""
@@ -52,9 +54,22 @@ pub fn Vim.changed(mut v: Vim,d: text.Delta) {
         v.last_edit=last.now+last.added
     }
     if !v.enabled { return }
+    for pos in mut v.jumps { pos=d.map(pos,.Before) }
     for i in 0..26u64 {
         if v.marks[i]!=std.u64.MAX { v.marks[i]=d.map(v.marks[i],.Before) }
     }
+}
+
+// Keep both ends of a jump. A new jump after Control-O discards the
+// forward branch. The list is bounded independently of document size.
+priv fn Vim.jump(mut v: Vim,from: u64,to: u64) -> VimStep {
+    if from==to { return go_to(to) }
+    v.jumps.truncate(std.num.min(v.jumps.len(),v.jump_index+1))
+    if v.jumps.is_empty() || v.jumps[v.jump_index]!=from { v.jumps.push(from) }
+    v.jumps.push(to)
+    while v.jumps.len()>100 { v.jumps.remove(0) catch { NotFound => assert false } }
+    v.jump_index=v.jumps.len()-1
+    go_to(to)
 }
 
 priv fn go_to(at: u64) -> VimStep { VimStep { selection:.Some(text.Selection.caret(at)) } }
@@ -380,7 +395,7 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
             v.backwards=v.seeking.starts_with("?")
             if v.seeking.len()>1 { v.whole=false; v.query=v.seeking[1..v.seeking.len()].clone() }
             v.seeking=""
-            return go_to(v.match_at(c,at,v.backwards,false) ?? at)
+            let to=v.match_at(c,at,v.backwards,false) ?? at; return v.jump(at,to)
         }
         if key=="Backspace" {
             v.seeking=v.seeking[0..v.seeking.floor_char_boundary(v.seeking.len()-1)].clone()
@@ -406,9 +421,9 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
         v.query=vim_text(c,word.from,word.to)
         v.whole=word_kind(c,start,false)==1
         v.backwards=cmd=="#"
-        return go_to(v.match_at(c,word.from,v.backwards,false) ?? at)
+        let to=v.match_at(c,word.from,v.backwards,false) ?? at; return v.jump(at,to)
     }
-    if cmd=="n" || cmd=="N" { return go_to(v.match_at(c,at,v.backwards!=(cmd=="N"),false) ?? at) }
+    if cmd=="n" || cmd=="N" { let to=v.match_at(c,at,v.backwards!=(cmd=="N"),false) ?? at; return v.jump(at,to) }
     if cmd=="gn" || cmd=="gN" {
         let pos=v.match_at(c,at,v.backwards!=(cmd=="gN"),!visual) ?? { return VimStep {} }
         if !visual { v.anchor=pos }
@@ -435,7 +450,7 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
         if cmd.byte(0)==39 || cmd.byte(0)==96 {
             let place=v.marks[index]
             if place==std.u64.MAX { return VimStep {} }
-            return go_to(if cmd.byte(0)==39 { first_nonblank(c,c.line_span(c.point_at(place).line)) } else { place })
+            return v.jump(at,if cmd.byte(0)==39 { first_nonblank(c,c.line_span(c.point_at(place).line)) } else { place })
         }
     }
     let i=0u64
@@ -444,6 +459,13 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
     let count=std.num.min(10000u64,std.num.parse_u64(cmd[0..i]) ?? 0)
     let n=std.num.max(1u64,count)
     let k=cmd[i..cmd.len()]
+    if k=="Older" || k=="Newer" {
+        if visual || v.jumps.is_empty() { return VimStep {} }
+        let index=if k=="Older" { v.jump_index.saturating_sub(n) } else { std.num.min(v.jumps.len()-1,v.jump_index+n) }
+        if index==v.jump_index { return VimStep {} }
+        v.jump_index=index
+        return go_to(v.jumps[index])
+    }
     if k=="Increment" || k=="Decrement" {
         let change=number_edit(c,at,k=="Increment",n)
         if change.edit is .Some(_) { v.last=cmd.clone() }
@@ -563,6 +585,7 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
             let dest=c.line_span(c.point_at(pos).line)
             if pos==dest.to && pos>dest.from && !(visual && target=="l") { pos=step(pos,false) }
             if visual { return v.visual(c,pos,step) }
+            if target=="gg" || target=="G" || target=="{" || target=="}" { return v.jump(at,pos) }
             return go_to(pos)
         }
         a=std.num.min(at,pos)

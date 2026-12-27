@@ -21,6 +21,7 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_jumps.py','VIM-21')
 works('app/proof/daily_vim_search.py','VIM-23')
 works('app/proof/type_roles.py','CFG-127 CFG-145')
 works('app/proof/daily_menu.py','CFG-147')
@@ -214,7 +215,7 @@ partly('app/proof/cli.py','CLI-79 CLI-145')
 map_checks('works','app/proof/cli.py','CLI-129 CLI-130 CLI-131 CLI-134','and `blood/app/proof/cli_export.py`')
 works('app/proof/vim-window','VIM-01 VIM-03 VIM-06 VIM-07 VIM-26')
 map_checks('works','app/proof/vim.py','VIM-02','and `blood/app/proof/vim.tsv`')
-map_checks('partly','app/proof/vim.py','VIM-11 VIM-12 VIM-14 VIM-21 VIM-22','and `blood/app/proof/vim.tsv`')
+map_checks('partly','app/proof/vim.py','VIM-11 VIM-12 VIM-14 VIM-22','and `blood/app/proof/vim.tsv`')
 
 map_checks('missing','app/proof/mode_place.py','SIDE-12','checks mode changes. Back after late layout remains open.')
 works('app/proof/tab_panes.py','TAB-26')

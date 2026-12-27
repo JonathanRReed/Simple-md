@@ -1523,7 +1523,8 @@ priv fn Pane.vim_event(mut p: Pane,mut s: session.Session,ev: ui.engine.HostEven
         value
     } else if ev.mods&8!=0 {
         if ev.a==114 { "Redo" } else if ev.a==97 { "Increment" }
-        else if ev.a==120 { "Decrement" } else { return true }
+        else if ev.a==120 { "Decrement" } else if ev.a==111 { "Older" }
+        else if ev.a==105 || ev.a==9 { "Newer" } else { return true }
     } else {
         match ev.a {
             27 => "Escape"
