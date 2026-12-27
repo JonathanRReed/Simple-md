@@ -21,6 +21,7 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_find_focus.py','FIND-18 FIND-19')
 works('app/proof/daily_alias.py','TAB-17')
 works('app/proof/daily_tabs.py','TAB-98')
 map_checks('works','app/format_tests.blood','FMT-110','Mac menu IDs and shortcuts are unique apart from the two key equivalents of Zoom In.')

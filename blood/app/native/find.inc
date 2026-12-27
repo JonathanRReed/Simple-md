@@ -127,6 +127,16 @@ uint64_t sm_find_read(uint8_t *out, size_t cap) {
     }
 }
 
+// Find and Replace use AppKit's field editor and its own undo stack.
+uint32_t sm_field_action(uint64_t host, int32_t action) {
+    SmSearch *bar = barFor(host);
+    NSTextView *field = (NSTextView *)(bar.query.currentEditor ?: bar.replacement.currentEditor);
+    if (!field || field != window_of(host).firstResponder) return 0;
+    if (action < 0 && field.undoManager.canUndo) [field.undoManager undo];
+    if (action > 0 && field.undoManager.canRedo) [field.undoManager redo];
+    return 1;
+}
+
 void sm_find_seed(uint64_t host, const uint8_t *data, size_t n) {
     SmSearch *bar = barFor(host);
     if (!n || !bar) return;

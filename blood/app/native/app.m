@@ -752,6 +752,11 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             bar.pattern.state = [step isEqual:@"pattern"];
             add(1,Preview,host,nil);
         } else if ([step isEqual:@"matches"]) {
+        } else if ([step isEqual:@"field-value"] || [step isEqual:@"field-insert"]) {
+            NSTextView *field = (NSTextView *)barFor(host).query.currentEditor;
+            if (!field || field!=w.firstResponder) return 0;
+            if ([step isEqual:@"field-value"]) return [field.string isEqual:value];
+            [field insertText:value replacementRange:NSMakeRange(NSNotFound,0)];
             return [barFor(host).count.stringValue isEqual:value];
         } else if ([step isEqual:@"replace-all"] || [step isEqual:@"replace-one"]) {
             barFor(host).replacement.stringValue = value;

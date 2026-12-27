@@ -913,6 +913,11 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
     if d.pane_of(0, host) is .Some(k) {
         if d.panes[k].tab_focus!=0 {
             d.panes[k].tab_focus=0
+        if d.panes[k].editor.search && (tag==UNDO || tag==REDO || (tag>=BOLD && tag<=FORMAT_TABLE) ||
+            (tag>=ROW_ABOVE && tag<=DUPLICATE_LINE) || tag==COMMENT || tag==COMPLETE_LINK) {
+            let action=if tag==UNDO { -1i32 } else if tag==REDO { 1i32 } else { 0i32 }
+            if Mac.field_action(host,action)!=0 { return }
+        }
             Mac.tab_focus(host,0)
         }
         if tag==TAB_LIST {
