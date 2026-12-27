@@ -9,8 +9,9 @@ pub enum Problem {
     Full
     Occupied
     Unsupported
-    DraftLimit
     CrossDevice
+    Cancelled
+    DraftLimit
     Busy
     NotRegular
     TooLarge

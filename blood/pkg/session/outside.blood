@@ -34,13 +34,14 @@ struct Comparison {
 /// The UI sends only a snapshot and ownership of the old baseline.
 pub fn Session.check_disk(mut s: Session, w: Workers) -> bool {
     if w.source.load(.Acquire) != s.doc.source() || s.base is .None || s.checking || s.started is .Some(_) || s.alternate is .Some(_) { return false }
-    let job = Write { compare: true, shot: s.doc.snapshot(), base: std.mem.replace(mut s.base, .None), path: s.path.clone() }
+    let job = Write { stop:w.stop_for(0),compare: true, shot: s.doc.snapshot(), base: std.mem.replace(mut s.base, .None), path: s.path.clone() }
     s.checking = enqueue(mut s, w, move job)
     s.checking
 }
 
 fn inspect(move job: Write) -> Sample needs { store.Disk } {
-    let Write { shot, base, .. } = move job
+    let Write { shot, base, stop, .. } = move job
+    stop.close()
     defer shot.close()
     let result: Result<Comparison, store.Problem> = if base is .Some(f) { try compare_disk(shot, f) } else { .Err(.InvalidPath) }
     Sample { rev: shot.rev, base: move base, result: move result }

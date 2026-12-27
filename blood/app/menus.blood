@@ -5,6 +5,7 @@ const COPY_PATH: i32 = 117
 const RELATIVE_PATH: i32 = 118
 const RECREATE: i32 = 119
 const REVERT: i32 = 120
+const STOP_WAIT: i32 = 123
 pub const COMMENT: i32 = 99
 pub const SETTINGS: i32 = 97
 pub const QUIT: i32 = 7
@@ -185,6 +186,7 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(0, "", "", 0)
     if editable {
         book.item(SAVE, "Save", "s", CMD)
+        book.item(STOP_WAIT, "Stop Waiting", "", 0)
         book.item(SAVE_AS, "Save As…", "S", CMD | SHIFT)
         book.item(DUPLICATE, "Duplicate…", "", 0)
         book.item(MOVE, "Move or Rename…", "", 0)
@@ -349,6 +351,7 @@ pub struct MenuState {
     links: bool = false
     editing: bool = false
     watch: bool = false
+    waiting: bool = false
     missing: bool = false
     locked: bool = false
     following: bool = false
@@ -409,6 +412,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
             Mac.state(tag,if now.locked { 0 } else { 1 },0)
         }
     }
+    Mac.state(STOP_WAIT,if now.waiting { 1 } else { 0 },0)
     Mac.state(SAVE_AS,if !now.locked || now.missing { 1 } else { 0 },0)
     Mac.state(LOCK, if now.watch { 1 } else { 0 }, if now.locked { 1 } else { 0 })
     for t in [NEXT_CHANGE,PREV_CHANGE] { Mac.state(t,if now.changed && now.reader { 1 } else { 0 },0) }

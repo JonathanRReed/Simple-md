@@ -1,5 +1,29 @@
 namespace store
 
+/// Cancellation is cooperative. Never abandon a partially completed exchange.
+pub linear struct Stop {
+    pub through: std.sync.Shared<std.sync.Mutex<u64>>
+    pub ticket: u64
+}
+
+pub fn Stop.new(through: std.sync.Shared<std.sync.Mutex<u64>>, ticket: u64) -> Stop {
+    Stop { through:std.sync.Shared.share(through), ticket }
+}
+
+pub fn Stop.close(move s: Stop) {
+    let Stop { through, .. } = move s
+    std.sync.Shared.release_mutex(move through)
+}
+
+pub fn Stop.requested(s: Stop) -> bool {
+    std.sync.Shared.with_mutex(s.through) { mut last => s.ticket <= last }
+}
+
+priv fn cancelled(stop: Option<view Stop>) -> bool {
+    if stop is .Some(s) { return s.requested() }
+    false
+}
+
 @derive(Copy)
 pub enum Publish { Swap, Exclusive, Link }
 
@@ -42,16 +66,25 @@ priv fn stage(tmp: str, data: [u8], base: Option<view File>) -> Notice needs { D
 
 /// New documents and conflict copies share the same exclusive publication path.
 pub fn create(path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
-    create_bytes(path,encoded(shot)?)?
+    create_snapshot(path,shot,.None)?
+}
+
+pub fn create_snapshot(path: str, shot: text.Snapshot, stop: Option<view Stop>) needs { Disk } fails { Problem } {
+    create_unless_stopped(path,encoded(shot)?,stop)?
 }
 
 /// Publish binary exports under an unused name, just like a new document.
 pub fn create_bytes(path: str, data: [u8]) needs { Disk } fails { Problem } {
+    create_unless_stopped(path,data,.None)?
+}
+
+pub fn create_unless_stopped(path: str, data: [u8], stop: Option<view Stop>) needs { Disk } fails { Problem } {
     let dir = folder(path)
     let tmp = "$dir/.simplemd-${Disk.nonce()}"
     let _ = stage(tmp, data, .None)?
     let staged = Disk.read(tmp,false,data.len())?
     if staged.bytes != data || staged.id.links != 1 { fail .Conflict(tmp) }
+    if cancelled(stop) { Disk.remove_version(tmp,staged.id)?; fail .Cancelled }
     let linked = arrive(tmp,path) catch { e => { Disk.remove(tmp)?; fail e } }
     // Once published the staging name can belong to somebody else. Never retry an unlink.
     if linked { Disk.remove(tmp)? }
@@ -118,6 +151,10 @@ priv fn rollback(tmp: str, target: str, data: Vec<u8>, staged: Identity) needs {
 
 /// Call on a worker with a snapshot and the exact version previously opened.
 pub fn save(base: File, shot: text.Snapshot) -> Notice needs { Disk } fails { Problem } {
+    save_unless_stopped(base,shot,.None)?
+}
+
+pub fn save_unless_stopped(base: File, shot: text.Snapshot, stop: Option<view Stop>) -> Notice needs { Disk } fails { Problem } {
     if base.id.writable == 0 || base.id.links != 1 { fail .ReadOnly }
     if !std.bytes.is_valid_utf8(base.bytes) || base.bytes.contains(0) { fail .Encoding }
     let dir = folder(base.resolved)
@@ -128,6 +165,7 @@ pub fn save(base: File, shot: text.Snapshot) -> Notice needs { Disk } fails { Pr
     if staged.bytes != data || staged.id.links != 1 { fail .Conflict(tmp) }
     let current = open(base.path) catch { e => { Disk.remove(tmp)?; fail e } }
     if !unchanged(current, base) { fail .Conflict(tmp) }
+    if cancelled(stop) { Disk.remove_version(tmp,staged.id)?; fail .Cancelled }
     Disk.publish(tmp, base.resolved, .Swap) catch {
         Problem.Unsupported => {
             step_in(tmp, base, data, staged.id)?
@@ -152,9 +190,14 @@ pub fn save(base: File, shot: text.Snapshot) -> Notice needs { Disk } fails { Pr
 /// An exclusive rename only. Never delete the source as a fallback if
 /// another writer raced, or if the target is on a different volume.
 pub fn relocate(base: File, target: str) -> File needs { Disk } fails { Problem } {
+    move_unless_stopped(base,target,.None)?
+}
+
+pub fn move_unless_stopped(base: File, target: str, stop: Option<view Stop>) -> File needs { Disk } fails { Problem } {
     if base.id.links != 1 || base.id.writable == 0 { fail .ReadOnly }
     if !unchanged(open(base.path)?, base) { fail .Conflict(base.path.clone()) }
     if base.path != base.resolved { fail .Unsupported }
+    if cancelled(stop) { fail .Cancelled }
     Disk.publish(base.path, target, .Exclusive)?
     Disk.sync(folder(target)) catch { _ => fail .Conflict(target.clone()) }
     if folder(target) != folder(base.path) {

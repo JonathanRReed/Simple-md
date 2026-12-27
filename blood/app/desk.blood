@@ -597,6 +597,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
         out.page = true
         out.folders = d.office.settings.prefs.folders && d.panes[k].editor.authorized && d.panes[k].path != ""
         out.links = !d.panes[k].part && !d.panes[k].split.focused && !d.panes[k].damaged
+        out.waiting = d.panes[k].editor.waiting
         out.missing = d.panes[k].missing
         out.locked = d.panes[k].locked
         out.following = d.panes[k].following
