@@ -8,3 +8,18 @@ test "diagram.block spans gaps nested columns and labeled connections" {
     assert(d.items[4].text=="sends" && d.scene.edges[0].head_to==.Normal)
     assert(example("block\ncolumns 1\nA:2").line>0)
 }
+
+test "diagram.ER aliases retain both ends and identifying line" {
+    for (words,op) in [("one or zero to one or more","|o--|{"),("many(0) optionally to only one","}o..||"),("1+ to 0+","}|--o{"),("many(1) to zero or many","}|--o{"),("1--1","||--||"),("one or many to zero or one","}|--o|"),("one to many","||--o{")] {
+        let d = example("erDiagram\nA $words B : owns")
+        assert(d.error=="" && d.items[0].text==op && d.scene.edges.len()==1)
+    }
+    assert(example("erDiagram\nA||..o{B : owns").items[0].text=="||..o{")
+}
+
+test "diagram.class notes and interfaces in nested namespaces" {
+    let d = example("classDiagram\nnamespace Outer {\nnamespace Inner {\nclass Book\nnote for Book \"Read\"\n}\n}\nBook --() API")
+    assert(d.error=="" && d.scene.subgraphs.len()==2 && d.scene.edges.len()==2)
+    assert(d.scene.subgraphs[1].parent==.Some(mermaid.SubgraphId.of(0)))
+    assert(example("classDiagram\nclass Dog\nnote \"Open").line==3)
+}

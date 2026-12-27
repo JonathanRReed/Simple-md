@@ -158,3 +158,54 @@ fn class_order(text: str,heading: u64) -> str {
     }
     std.text.join(out,"\n")
 }
+
+// Canonical endpoint marks keep the parser, route clearance and painter
+// in agreement for both word aliases and the compact notation.
+priv fn cardinality(raw: str,left: bool) -> str {
+    match raw.trim().lower() {
+        "1" | "||" | "one" | "only one" | "exactly one" => "||"
+        "o|" | "|o" | "zero or one" | "one or zero" | "0..1" => if left { "|o" } else { "o|" }
+        "o{" | "}o" | "many" | "many(0)" | "zero or more" | "zero or many" | "0+" => if left { "}o" } else { "o{" }
+        "|{" | "}|" | "many(1)" | "one or more" | "one or many" | "1+" => if left { "}|" } else { "|{" }
+        "u" => "u"
+        _ => ""
+    }
+}
+
+fn er_relation(s: str) -> Vec<str> {
+    let line = before(s.replace(":::","@"),":")
+    let sep = if line.contains(" optionally to ") { " optionally to " } else if line.contains(" to ") { " to " }
+        else if line.contains("--") { "--" } else if line.contains("..") { ".." } else { return [] }
+    let lhs = before(line,sep)
+    let rhs = after(line,sep)
+    let left = if lhs.starts_with("\"") { before(after(lhs,"\""),"\"") } else { part(lhs) }
+    let right = if rhs.ends_with("\"") { before(after(rhs,"\""),"\"") } else {
+        let pieces = rhs.split(" ")
+        pieces[pieces.len()-1].clone()
+    }
+    let a = if lhs.starts_with("\"") { after(lhs,"\"$left\"") } else { after(lhs," ") }
+    let b = if rhs.ends_with("\"") { before(rhs,"\"") } else { rhs[0..rhs.len()-right.len()].trim() }
+    if a.is_empty() {
+        for mark in ["||","|o","}o","}|","1","u"] {
+            if lhs.len()>mark.len() && lhs.ends_with(mark) {
+                left = lhs[0..lhs.len()-mark.len()].trim()
+                a = mark.clone()
+                break
+            }
+        }
+    }
+    if b.is_empty() {
+        for mark in ["||","o|","o{","|{","1","u"] {
+            if rhs.len()>mark.len() && rhs.starts_with(mark) {
+                right = rhs[mark.len()..rhs.len()].trim()
+                b = mark.clone()
+                break
+            }
+        }
+    }
+    let l = cardinality(std.text.join(a.split(" ").filter { v => !v.is_empty() }," "),true)
+    let r = cardinality(std.text.join(b.split(" ").filter { v => !v.is_empty() }," "),false)
+    if l.is_empty() || r.is_empty() || left.is_empty() || right.is_empty() { return [] }
+    let op = if sep==".." || sep==" optionally to " { ".." } else { "--" }
+    [left.replace("@",":::"),"$l$op$r",right.replace("@",":::")]
+}

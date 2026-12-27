@@ -141,9 +141,10 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
             let body = after(pending,"\"")
             if body.is_empty() { problem(mut d,at.line,"expected note text")
                 break }
-            let key = "note$notes"
+            let key = "note-$notes-"
             notes+=1
-            let note = vertex(mut g,key,unquote(after(pending,if pending.starts_with("note for ") { part(after(pending,"note for ")) } else { "note" })).replace("\\n","\n"))
+            let note = vertex(mut g,key,unquote(pending[pending.find("\"") ?? pending.len()..pending.len()]).replace("\\n","\n"))
+            if !ns.is_empty() { g.nodes[note].subgraph = .Some(ns[ns.len()-1]) }
             a.sites.insert(key.clone(),Range { start:start_note.start,end:at.end,line:start_note.line })
             if pending.starts_with("note for ") {
                 let host = part(after(pending,"note for "))
@@ -205,20 +206,13 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
             continue
         }
         let words = s.replace("..>","..> ").split(" ").filter { v => !v.is_empty() }
-        if er && s.starts_with("\"") && s.contains("\" ") {
-            let key = before(after(s,"\""),"\"")
-            let body = after(s,"\" ")
-            let op = part(body)
-            if op.contains("--") || op.contains("..") {
-                words = [key,op,unquote(before(after(body," "),":"))]
+        if er {
+            let spec = before(s.replace(":::","@"),":")
+            if spec.contains(" to ") || spec.contains("--") || spec.contains("..") {
+                words = er_relation(s)
+                if words.is_empty() { problem(mut d,at.line,"expected ER cardinalities and two entities")
+                    break }
             }
-        } else if er && s.contains("||--o{") && !s.contains(" ||--o{") {
-            words = [before(s,"||--o{"),"||--o{",before(after(s,"||--o{"),":")]
-        } else if er && s.contains(" to ") && s.contains(":") {
-            let lhs = before(s,":").split(" ")
-            if lhs.len()>2 { words = [lhs[0].clone(),"||--o{",lhs[lhs.len()-1].clone()] }
-        } else if er && words.len()>0 && words[0].contains("||--||") {
-            words = [before(s,"||--||"),"||--||",before(after(s,"||--||"),":")]
         }
         if words.is_empty() { continue }
         let rel = words.len()>=3 && (words[1].contains("-") || words[1].contains("..") || (words.len()>=4 && words[1].starts_with("\"")))
@@ -250,8 +244,8 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
             a.edge_labels.push(if s.ends_with(label) { token_range(at,s.len()-label.len(),s.len()) } else { at })
             connect(mut g,from,to,words[k],label)
             let last = g.edges.len()-1
-            if !er && (words[k].starts_with("<|") || words[k].starts_with("o")) { g.edges[last].head_from = .None }
-            if !er && (words[k].ends_with("|>") || words[k].ends_with("o")) { g.edges[last].head_to = .None }
+            if er || (words[k].starts_with("<|") || words[k].starts_with("o")) { g.edges[last].head_from = .None }
+            if er || (words[k].ends_with("|>") || words[k].ends_with("o")) { g.edges[last].head_to = .None }
             d.items.push(Item { at:row.at,role:"relation",text:words[k].clone(),id:if k==2 { unquote(words[1]) } else { "" },target:if j>k+1 { unquote(words[k+1]) } else { "" } })
         } else if s.starts_with("<<") && words.len()>1 {
             let i = entity(mut g,after(s,">>"))
@@ -276,6 +270,8 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
         }
         if g.nodes.len()>600 || g.edges.len()>1500 { break }
     }
+    if !pending.is_empty() { problem(mut d,start_note.line,"expected closing quote for note") }
+    if !ns.is_empty() { problem(mut d,rows[rows.len()-1].at.line,"expected end of namespace") }
     if !quoted.is_empty() { problem(mut d,opening.line,"expected closing class title delimiter") }
     a.rows = move rows
     if er || !styles.classes.is_empty() || !styles.styles.is_empty() {
@@ -296,6 +292,7 @@ fn marker(mut d: Drawing,p: mermaid.Pt,q: mermaid.Pt,token: str,c: color.Rgba) {
     if len<1.0 { return }
     let u = (q.x-p.x)/len
     let v = (q.y-p.y)/len
+    if token=="u" { return }
     let many = token.contains("{") || token.contains("}")
     let x = p.x+u*8.0
     let y = p.y+v*8.0
