@@ -15,6 +15,8 @@ def install(app,stage,patch):
     patch("native/app.m","testBoard ? (!testWindow", "testBoard && !cover ? (!testWindow")
     patch("native/app.m","NSApp.hidden && !testBoard", "NSApp.hidden")
     patch("native.blood","fn start(", 'fn until(deadline: u64) = "sm_until"\n    fn submissions() -> u32 = "sm_submissions"\n    fn start(')
+    patch("native.blood","fn submissions()", 'fn after_poll(stage: u32) = "sm_resize"\n    fn submissions()')
+    patch("desk.blood","        for j in 0..n { d.event", "        Mac.after_poll(0)\n        for j in 0..n { d.event")
     patch("drive.blood",'        if what == "benchmark-picker"',(app/"proof/life.in").read_text()+'        if what == "benchmark-picker"')
     patch("../pkg/ui/mac/shell_mac.m","    [NSApp finishLaunching];",'''    const char *file=getenv("SMD_LAUNCH_FILE");
     if (file) [NSApp.delegate application:NSApp openURLs:@[[NSURL fileURLWithPath:@(file)]]];
