@@ -10,19 +10,72 @@ pub fn Source.fold_heading(mut s: Source, tree: markdown.Tree, c: text.Content, 
         if last<=first || c.point_at(head).line>last { continue }
         return s.fold_lines(c,first,last+1)
     }
-    let headings = tree.headings_in(c.bytes(0,c.len()))
-    let i = headings.len()
-    while i > 0 && headings[i-1].from > head { i -= 1 }
-    if i == 0 { return .None }
-    let h: view markdown.Heading = headings[i-1]
-    let line = c.point_at(h.to.saturating_sub(1)).line
-    let end = c.line_count()
-    while i < headings.len() {
-        if headings[i].level <= h.level { end = c.point_at(headings[i].from).line; break }
-        i += 1
+    let line=c.point_at(head).line
+    let ranges=sections(tree,c)
+    let i=ranges.len()
+    while i>0 {
+        i-=1
+        let r=ranges[i]
+        if line>=r.from && line<r.to {
+            if r.to<=r.from+1 { return .None }
+            return s.fold_lines(c,r.from,r.to)
+        }
     }
-    if end <= line+1 { return .None }
-    s.fold_lines(c,line,end)
+    .None
+}
+
+// Heading ranges in source order, including the title line. A peer ends
+// the previous section only inside the same quote.
+priv fn sections(tree: markdown.Tree,c: text.Content) -> Vec<text.Span> {
+    let out: Vec<text.Span> = []
+    let stack: Vec<(u64,u32,u64)> = []
+    let depth=0u64
+    tree.tokens(0,c.len()) { t =>
+        if t.kind==markdown.QUOTE { depth+=1; return }
+        if t.kind==markdown.FRONT_END {
+            out.push(text.Span { from:0,to:c.point_at(t.from.saturating_sub(1)).line+1 })
+            return
+        }
+        if t.kind==markdown.HEADING_END && !stack.is_empty() {
+            out[out.len()-1].from=c.point_at(t.from.saturating_sub(1)).line
+            return
+        }
+        if t.kind!=markdown.QUOTE_END && t.kind!=markdown.HEADING { return }
+        let level=t.value & 7
+        let end=if t.kind==markdown.QUOTE_END { c.point_at(t.from.saturating_sub(1)).line+1 } else { c.point_at(t.from).line }
+        while !stack.is_empty() {
+            let (i,l,d)=stack[stack.len()-1]
+            if d!=depth || (t.kind==markdown.HEADING && l<level) { break }
+            out[i].to=end
+            let _=try stack.pop()
+        }
+        if t.kind==markdown.QUOTE_END { depth=depth.saturating_sub(1); return }
+        stack.push((out.len(),level,depth))
+        out.push(text.Span { from:end,to:c.line_count() })
+    }
+    out
+}
+
+pub fn Source.fold_all(mut s: Source,tree: markdown.Tree,c: text.Content,head: u64) -> u64 {
+    s.folds.clear()
+    let covered=0u64
+    let line=c.point_at(head).line
+    let caret=head
+    for r in sections(tree,c) {
+        if r.from<covered || r.to<=r.from+1 { continue }
+        s.folds.push(text.Span { from:r.from+1,to:r.to })
+        covered=r.to
+        if line>r.from && line<r.to { caret=c.line_span(r.from).to }
+    }
+    caret
+}
+
+pub fn Source.reveal_selection(mut s: Source,c: text.Content,sel: text.Selection) {
+    if s.folds.is_empty() { return }
+    let a=c.point_at(std.num.min(sel.anchor,sel.head)).line
+    let b=c.point_at(std.num.max(sel.anchor,sel.head)).line
+    let old=std.mem.take(mut s.folds)
+    for r in old { if r.to<=a || r.from>b { s.folds.push(r) } }
 }
 
 priv fn Source.fold_lines(mut s: Source,c: text.Content,line: u64,end: u64) -> Option<u64> {

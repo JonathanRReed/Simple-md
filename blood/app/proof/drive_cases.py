@@ -15,6 +15,8 @@ def prove(cases):
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve() / "session-proof"
         root.mkdir()
+        (root/"profile").mkdir()
+        (root/"profile/config").write_text("autosave = false\n")
         env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"profile"),
                    SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
         steps = root/"steps"

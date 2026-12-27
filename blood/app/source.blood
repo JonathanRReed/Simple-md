@@ -71,7 +71,7 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
     needs { page.Shaper } {
     let down = p.down()
     let height = p.room() - 24.0
-    if sel.anchor != sel.head { p.editor.source.folds.clear() }
+    if sel.anchor != sel.head { p.editor.source.reveal_selection(now,sel) }
     p.editor.source.layout(tree, now, p.theme, p.source_width(), height, sel.head, p.editor.reveal)
     p.editor.reveal = false
     p.editor.last = sel

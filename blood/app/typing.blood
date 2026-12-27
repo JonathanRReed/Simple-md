@@ -141,9 +141,15 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         }
         return
     }
-    if tag == FOLD || tag == UNFOLD {
+    if tag == FOLD || tag == UNFOLD || tag == FOLD_ALL || tag == UNFOLD_ALL {
         if p.editor.live { return p.tell("Switch to Source to fold a heading.") }
-        if tag == UNFOLD {
+        if tag==FOLD_ALL {
+            let at=p.editor.source.fold_all(s.tree(),s.text(),sel.head)
+            p.select(mut s,at,false)
+        } else if tag==UNFOLD_ALL {
+            p.editor.source.folds.clear()
+            p.dirty=true
+        } else if tag == UNFOLD {
             p.editor.source.unfold_heading(s.text(),sel.head)
             p.dirty = true
         } else if p.editor.source.fold_heading(s.tree(),s.text(),sel.head) is .Some(at) {
@@ -302,7 +308,11 @@ fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now:
     let del = key == 127 || key == 0xF728
     let row = p.editor.source.row(head)
     if key != 0xF700 && key != 0xF701 { p.editor.column = .None }
-    if key==27 && (!p.editor.others.is_empty() || head!=sel.anchor) { p.select(mut s,head,false); return }
+    if key==27 {
+        if !p.editor.others.is_empty() || head!=sel.anchor { p.select(mut s,head,false) }
+        else if !p.editor.search { p.editor.commands.push(EDIT) }
+        return
+    }
     if !p.editor.others.is_empty() {
         if del || (key>=0xF700 && key<=0xF703) || key==0xF729 || key==0xF72B || key==0xF72C || key==0xF72D {
             return p.move_many(mut s,key,mods,now)

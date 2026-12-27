@@ -53,6 +53,8 @@ pub const PREV_CHANGE: i32 = 91
 pub const SPLIT_READ: i32 = 92
 pub const FOCUS_OTHER: i32 = 93
 pub const ZEN: i32 = 94
+pub const FOLD_ALL: i32 = 190
+pub const UNFOLD_ALL: i32 = 191
 pub const FOLD: i32 = 95
 pub const UNFOLD: i32 = 96
 pub const REGEX: i32 = 87
@@ -298,6 +300,8 @@ fn menu_book(editable: bool) -> MenuBook {
         book.item(LINE_NUMBERS, "Line Numbers", "", 0)
         book.item(FOLD, "Fold", "", 0)
         book.item(UNFOLD, "Unfold", "", 0)
+        book.item(FOLD_ALL, "Fold All Sections", "", 0)
+        book.item(UNFOLD_ALL, "Unfold All", "", 0)
         book.item(WRAP, "Wrap Lines", "", 0)
         book.item(0, "", "", 0)
     }
@@ -419,7 +423,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(SPLIT_READ,if now.reader { 1 } else { 0 },if now.split { 1 } else { 0 })
     Mac.state(FOCUS_OTHER,if now.split { 1 } else { 0 },0)
     Mac.state(ZEN,if now.reader { 1 } else { 0 },if now.zen { 1 } else { 0 })
-    for t in [FOLD,UNFOLD] { Mac.state(t,if now.source { 1 } else { 0 },0) }
+    for t in [FOLD,UNFOLD,FOLD_ALL,UNFOLD_ALL] { Mac.state(t,if now.source { 1 } else { 0 },0) }
     Mac.state(PICTURE,if now.reader || now.preview { 1 } else { 0 },0)
     Mac.state(REOPEN_TAB, if now.closed { 1 } else { 0 }, 0)
     for tag in [COPY_PATH,RELATIVE_PATH] { Mac.state(tag,if now.saved { 1 } else { 0 },0) }

@@ -22,3 +22,25 @@ test "Source folds a heading through children and restores hidden caret rows" {
         assert c.bytes(0,c.len()) == std.bytes.of_str(raw)
     }
 }
+
+test "a quote ends its own section and Fold All skips children" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="> ## Quoted\n> inside\n\nOutside\n\n# First\n\n## Sub\n\nBody\n\n# Last\n\nEnd"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let s=Source.new()
+        defer s.clear()
+        let c=doc.text()
+        assert s.fold_heading(tree,c,c.line_start(3)) is .None
+        assert s.fold_heading(tree,c,c.line_start(1)) is .Some(_)
+        assert s.folds[0].to==2
+        let _=s.fold_all(tree,c,0)
+        assert s.folds.len()==3
+        s.reveal_selection(c,text.Selection { anchor:c.line_start(9),head:c.line_start(9)+4 })
+        assert s.folds.len()==2 && s.folded(0) && s.folded(11)
+    }
+}
