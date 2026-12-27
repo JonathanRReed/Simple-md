@@ -1,0 +1,111 @@
+namespace app
+
+priv fn live_page(t: markdown.Tree,c: text.Content) -> page.Page needs { page.Shaper } {
+    let theme=page.Theme.make(false,1.0).for_writing()
+    let read=page.read_document(t,c,theme.measures(520.0))
+    let p=page.Page.open(move read,move theme,".",600.0,1100.0,1.0)
+    while !p.settle(t,c) {}
+    move p
+}
+
+priv fn compare_live(s: session.Session,p: page.Page) needs { page.Shaper } {
+    let c=s.text()
+    let bytes=c.bytes(0,c.len())
+    let full=markdown.parse(bytes,s.tree().options)
+    defer full.close()
+    let seen: Vec<markdown.Token>=[]
+    let expected: Vec<markdown.Token>=[]
+    s.tree().tokens(0,c.len()) { t => seen.push(t) }
+    full.tokens(0,c.len()) { t => expected.push(t) }
+    assert seen==expected
+    let fresh=live_page(full,c)
+    defer fresh.forget_all()
+    assert p.blocks.len()==fresh.blocks.len()
+    for i in 0..p.blocks.len() {
+        let a: view page.Shown=p.blocks[i].laid.shown
+        let b: view page.Shown=fresh.blocks[i].laid.shown
+        assert p.blocks[i].place==fresh.blocks[i].place
+        assert a.text.view_of()==b.text.view_of() && a.looks==b.looks && a.map==b.map
+        assert a.links.len()==b.links.len() && a.items.len()==b.items.len()
+        for j in 0..a.links.len() {
+            assert a.links[j].url==b.links[j].url && a.links[j].title==b.links[j].title
+        }
+    }
+    for at in [0u64,s.place.selection.head,c.len()] {
+        let a=p.focus(s.tree(),c,at)
+        defer a.close()
+        let b=fresh.focus(full,c,at)
+        defer b.close()
+        assert a.found==b.found && a.shown.text.view_of()==b.shown.text.view_of()
+        assert a.caret==b.caret && a.height==b.height && a.shown.looks==b.shown.looks
+    }
+}
+
+test "Live equals a fresh parse and layout after seeded edits and each undo" {
+    let state=std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host,store.Native,store.Mac,std.tasks.PoolTasks,page.Even(state) } {
+        let td=std.r#test.TempDir.with_prefix("live-proof")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root=std.r#test.TempDir.path(td)
+        let path="$root/note.md"
+        let raw="---\ntitle: Map\n---\n\n## Trail\n\nSome *emphasis* and [link][ref].\n\n- [ ] task\n\n> Quote\n\n[ref]: https://example.test \"Title\"\n"
+        std.sys.write_text(path,raw)?
+        let w=session.Workers.new()
+        defer w.close()?
+        let s=session.open("$root/log",.Some(store.open(path)?),true,w)?
+        defer s.close()
+        let p=live_page(s.tree(),s.text())
+        defer p.forget_all()
+        compare_live(s,p)
+        let seed=4242u64
+        let choices=["x","\n","\n\n","**","```\n","<div>","</div>","> ","- ","---\n","    "]
+        for n in 0..100u64 {
+            seed=seed.wrapping_mul(1664525).wrapping_add(1013904223)
+            let at=match n { 0 => 0u64, 1 => 15u64, 2 => 20u64, 3 => 39u64, _ => seed%raw.len() }
+            let change=text.Change { from:at,to:at,text:choices[n%choices.len()].clone() }
+            let update=s.apply(.Edit { changes:[move change],kind:.Other,after:.Some(text.Selection.caret(at)) },n*2+1)? ?? { assert false; return }
+            p.edited(s.tree(),s.text(),update.delta,update.changes)
+            while !p.settle(s.tree(),s.text()) {}
+            compare_live(s,p)
+            let undo=s.apply(.Undo,n*2+2)? ?? { assert false; return }
+            p.edited(s.tree(),s.text(),undo.delta,undo.changes)
+            while !p.settle(s.tree(),s.text()) {}
+            assert s.text().bytes(0,s.text().len())==std.bytes.of_str(raw)
+            compare_live(s,p)
+        }
+        w.finish()
+        w.drain()?
+    }
+}
+
+test "Live keeps source disclosure on both sides of the old size cutoff" {
+    let state=std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state) } {
+        for n in [249999u64,250000,250001,500000] {
+            let tail="\n\nFinal **words** here."
+            let start="First **words** here.\n\n"
+            let pad=n-start.len()-tail.len()
+            let raw=start.clone()
+            raw.push("abcdefgh\n\n".repeat(pad/10))
+            raw.push("x".repeat(pad%10))
+            raw.push(tail)
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let t=markdown.parse(raw,markdown.Options.github())
+            defer t.close()
+            let p=live_page(t,doc.text())
+            defer p.forget_all()
+            assert doc.text().sum().utf16()==n
+            for at in [9u64,n-10] {
+                p.go(t,doc.text(),at,100.0)
+                while !p.settle(t,doc.text()) {}
+                let live=p.focus(t,doc.text(),at)
+                defer live.close()
+                assert live.found && live.shown.plain(0,live.shown.here()).contains("**words**")
+                assert p.blocks.len()<200
+            }
+        }
+    }
+}
