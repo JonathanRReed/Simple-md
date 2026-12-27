@@ -162,10 +162,8 @@ fn sequence<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
     let q = Sequence {}
     for key in ["diagramMarginX","diagramMarginY"] {
         let .Some(value) = a.options.lookup(key) else { continue }
-        let .Some(n) = number(value) else { problem(mut d,a.header,"expected a numeric sequence margin")
-            return }
-        if n<0.0 || n>512.0 { problem(mut d,a.header,"sequence margin outside 0 to 512")
-            return }
+        let .Some(n) = number(value) else { continue }
+        if n<12.0 || n>512.0 { continue }
         if key=="diagramMarginX" { q.margin_x = n.to_f32() }
         else { q.margin_y = n.to_f32() }
     }

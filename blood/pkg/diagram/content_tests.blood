@@ -71,3 +71,10 @@ test "diagram.composite block endpoints titles and implicit targets" {
     drawn_words("block\nA --> B --> C","A B C")
     drawn_words("kanban\nTodo\n  [Buy milk]@{icon: missing}\n  :::external","Buy milk")
 }
+
+test "diagram.compact class relations and adjacent sequence headings" {
+    let d = example("classDiagram\nBase<|--Child\nChild..>Service : uses\nService--()API")
+    assert(d.error=="" && d.scene.edges.len()==3 && d.scene.nodes.len()==4)
+    assert(example("classDiagram\nFoo-->Bar").scene.nodes[0].key=="Foo")
+    drawn_words("sequenceDiagram\nbox First participant group\nparticipant A\nend\nbox Second participant group\nparticipant B\nend\nA->>B: Hi","First Second Hi")
+}

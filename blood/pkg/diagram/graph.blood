@@ -206,6 +206,17 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
             continue
         }
         let words = s.replace("..>","..> ").split(" ").filter { v => !v.is_empty() }
+        if !er && (words.len()<3 || (!words[1].contains("--") && !words[1].contains(".."))) && !s.starts_with("class ") && !s.contains("\"") && !s.contains("`") {
+            let pair = before(s,":")
+            for op in ["<|--|>","<|..|>","<-->","<..>","*--o","o--*","o--o","*--*","()--","--()","<|--","--|>","<|..","..|>","*-->","<--*","*--","--*","<--","-->","o--","--o","<..","..>","--",".."] {
+                if !pair.contains(op) { continue }
+                let left = before(pair,op)
+                let right = after(pair,op)
+                if left.is_empty() || right.is_empty() || left.contains(" ") || right.contains(" ") { continue }
+                words = [left,op.clone(),right]
+                break
+            }
+        }
         if er {
             let spec = before(s.replace(":::","@"),":")
             if spec.contains(" to ") || spec.contains("--") || spec.contains("..") {
