@@ -222,6 +222,7 @@ struct Rail {
     version: u64 = 0
     path: str = ""
     button: page.Rect = box(0.0,0.0,0.0,0.0)
+    viewport: page.Rect = box(0.0,0.0,0.0,0.0)
     revision: u64 = 0
     depth: u32 = 0
     capacity: u64 = 0
@@ -286,8 +287,8 @@ fn Pane.draw_rail(mut p: Pane,all: page.Rect) {
         }
     }
     if p.page.knob() is .Some(knob) {
-        let viewport=box(left+3.0,down+knob.y,2.0,knob.h)
-        p.stage.quad(plain(viewport,all,page.solid(p.theme.link,190),0,1.0),true)
+        p.rail.viewport=box(left+3.0,down+knob.y,2.0,knob.h)
+        p.stage.quad(plain(p.rail.viewport,all,page.solid(p.theme.link,190),0,1.0),true)
     }
     let marks=p.rail.marks.view_of()
     if marks.is_empty() { return }

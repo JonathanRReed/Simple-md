@@ -29,11 +29,21 @@ with tempfile.TemporaryDirectory() as temp:
         if result.returncode:
             print(name,result.stderr[-350:])
             if "active 1" in result.stderr: sys.exit(1)
-            failed.append(name)
+            failed.append(name+" "+result.stderr[-250:].strip())
 
     play("welcome", ["info-has Drop a Markdown file", "info-has ⌘O", "info-has ⌘N",
                      f"panel {note}", "start-click open", "at First"])
     play("new", ["start-click new", "editor-value", "carets 0,0"])
+    tasks = root/"tasks.md"
+    tasks.write_text("- [ ] North\n- [ ] South")
+    play("format", [f"open {tasks}", "menu 51", "cmd a", "cmd l", "source-bytes -␠[x]␠North␊-␠[x]␠South",
+                    "cmd z", "source-bytes -␠[␠]␠North␊-␠[␠]␠South", "source-drag 6 11",
+                    "cmd k", "source-bytes -␠[␠]␠[North](url)␊-␠[␠]␠South", "cmd k",
+                    "source-bytes -␠[␠]␠North␊-␠[␠]␠South", "cmd z", "cmd z",
+                    "source-bytes -␠[␠]␠North␊-␠[␠]␠South", "tabs edited 0"])
+    prose = root/"prose.md"
+    prose.write_text("The qzxvvqzxvv bird. `qzxvvqzxvv`")
+    play("spelling", [f"open {prose}", "menu 51", "reader-idle", "reader-idle", "spelling-range 4 14"])
     play("links", [f"open {note}", "at Local", "right 18", "table-board peer.txt", "menu 34",
                    "key 63275 0", "cmd C", "table-board #harbor", "invoke 197",
                    "table-board A%20%25%3F%23.md#harbor", "menu 34", "at Local", "right 198",
@@ -51,5 +61,5 @@ with tempfile.TemporaryDirectory() as temp:
     play("ratios", [f"open {note}", f"open {peer}", "cmd \\", "move-split 38", "ratio 38",
                     "cmd-shift |", "move-stack 62", "stack 62"])
     play("restore", [f"open {note}", f"open {peer}", "menu 92", "ratio 38", "menu 193", "stack 62"])
-    assert not failed, failed
+    if failed: sys.exit("\n".join(failed))
     assert peer.read_text()=="one one one" and many.read_text()=="foo "*1002

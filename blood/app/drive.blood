@@ -14,6 +14,20 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
     for line in steps.lines() {
         if line.trim() == "" { continue }
         let (what, rest) = cut(line.trim(), ' ')
+        if what=="first-preview" {
+            let d=std.hot.box_take<Desk>(id)
+            let ok=d.play(mut at,mut papers,"type","X",jobs)
+            std.hot.box_put<Desk>(id,move d)
+            if !ok { return 1 }
+            // No pump or settling between the edit and the first frame.
+            let _=round(id,mut papers,jobs,news,io,0)
+            let after=std.hot.box_take<Desk>(id)
+            let k=after.driver_pane()
+            let shown=after.panes[k].editor.split && after.panes[k].place_of(papers,rest) is .Some(_)
+            std.hot.box_put<Desk>(id,move after)
+            if !shown { std.sys.Stdio.eprintln("Preview missed the first frame"); return 1 }
+            continue
+        }
         if what=="reader-idle" {
             let until=ui.WindowHost.now_ns()+380_000_000
             while ui.WindowHost.now_ns()<until { Mac.pump(0.01) }
@@ -415,6 +429,42 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "divider" => {
             let p: view Pane=d.panes[k]
             return p.editor.split && p.editor.divider==n.to_u32() && p.page.width+p.source_width()==p.w
+        }
+        "spelling-range" => {
+            let e: view Editor=d.panes[k].editor
+            return e.spelling && e.errors.len()==1 && e.errors[0].from==n.to_u64() && e.errors[0].to==m.to_u64()
+        }
+        "mdx-range" => {
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            let data=papers[i].content()
+            let ranges=papers[i].syntax().mdx_ranges(data.bytes(0,data.len()))
+            return ranges.problem=="" && ranges.ranges.len()==1 && ranges.ranges[0].start==n.to_u64() && ranges.ranges[0].end==m.to_u64()
+        }
+        "live-wrapped" => {
+            let p: view Pane=d.panes[k]
+            if !p.editor.live || p.editor.client==0 || !p.page.theme.writing { return false }
+            for b in p.page.blocks {
+                if b.laid.rows.len()>1 {
+                    for row in b.laid.rows { if row.width>p.page.width { return false } }
+                    return true
+                }
+            }
+            return false
+        }
+        "rail-control" => d.event(mut papers,host,event(6,8,0.0,n.to_f32()),jobs)
+        "rail-cancel" => {
+            d.event(mut papers,host,event(4,1<<18,10.0,150.0),jobs)
+            d.event(mut papers,host,event(3,0,10.0,300.0),jobs)
+            let key=event(7,0,0.0,0.0)
+            key.a=27
+            d.event(mut papers,host,key,jobs)
+            d.event(mut papers,host,event(3,0,10.0,600.0),jobs)
+        }
+        "rail-view" => {
+            let p: view Pane=d.panes[k]
+            let knob=p.page.knob() ?? { return false }
+            let r=p.rail.viewport
+            return r.x==p.left()+3.0 && r.w==2.0 && std.f32.abs(r.y-p.down()-knob.y)<4.0 && std.f32.abs(r.h-knob.h)<4.0
         }
         "linked" => {
             let p: view Pane = d.panes[k]
