@@ -15,6 +15,7 @@ fn Paper.syntax(p: Paper) -> view markdown.Tree from { p } {
 }
 
 pub struct Pane {
+    spell_menu: Option<SpellingMenu> = .None
     launch_line: u64 = 0
     stdin_name: str = ""
     missing: bool = false

@@ -111,6 +111,7 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         Mac.state(VIM_KEYS,1,if o.settings.prefs.vim { 1 } else { 0 })
         return
     }
+    if tag>=LEARN_WORD && tag<=LAST_GUESS { return p.apply_guess(mut s,tag,now) }
     if tag==168 {
         if !p.editor.spelling || p.editor.search || !p.editor.others.is_empty() { return }
         let range=std.mem.take(mut p.editor.correction) ?? { return }
@@ -733,7 +734,7 @@ priv fn Pane.planned(mut p: Pane, mut s: session.Session, command: session.Comma
     p.execute_plan(mut s,move plan,now)
 }
 
-priv fn Pane.execute_plan(mut p: Pane, mut s: session.Session, move plan: session.Plan, now: u64) -> bool
+fn Pane.execute_plan(mut p: Pane, mut s: session.Session, move plan: session.Plan, now: u64) -> bool
     needs { ui.MacTextHost, ui.WindowHost, page.Shaper } {
     let session.Plan { changes, after, consumed, .. } = move plan
     if changes.is_empty() {

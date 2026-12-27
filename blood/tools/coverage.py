@@ -21,6 +21,13 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_context.py','CLIP-19 CLIP-47 CLIP-48')
+partly('app/proof/daily_context.py','CLIP-20','The private board records the reveal request. Finder is not opened.')
+partly('app/proof/daily_context.py','CLIP-22','The private board records the selection. The system definition panel is not opened.')
+works('app/proof/daily_suggestions.py','SPELL-07 SPELL-10 SPELL-11')
+partly('app/proof/daily_suggestions.py','SPELL-12','The menu exposes Add to Dictionary. Learning is disabled in test sessions.')
+map_checks('works','app/proof/daily_suggestions.py','SPELL-14',
+           'Checks spelling actions. app/proof/daily_context.py checks native link, image and editing actions.')
 works('app/proof/daily_panes.py','SIDE-08')
 map_checks('works','pkg/page/page_tests.blood','SIDE-10',
            'Line 18000 returns to the same offset with at most 16 mounted blocks. app/proof/side_keys.py checks both scroll directions.')
@@ -283,7 +290,6 @@ works('app/proof/clipboard_parity.py','CLIP-02 CLIP-06 CLIP-07 CLIP-08 CLIP-11 C
 works('app/copying_tests.blood','CLIP-04 CLIP-05 CLIP-26 CLIP-28 CLIP-31 CLIP-32 CLIP-33 CLIP-34 CLIP-35 CLIP-36')
 
 works('app/spelling_tests.blood','SPELL-03 SPELL-06 SPELL-08 SPELL-09 SPELL-15 SPELL-18')
-map_checks('partly','app/spelling_tests.blood','SPELL-07','A moved caret rejects the reply. A delayed AppKit reply still needs a window check.')
 partly('app/spelling_tests.blood','SPELL-17')
 
 works('app/proof/github_writing.py','GH-14 GH-15 GH-16 GH-17 GH-19 GH-22 GH-24 GH-25 GH-27 GH-28 GH-29')

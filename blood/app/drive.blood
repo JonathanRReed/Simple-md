@@ -262,13 +262,14 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.office.copied=rest.replace("␉","\t").replace("␊","\n").replace("␀","\0")
         }
         "vim-mode" => return d.panes[k].editor.vim.status()==rest
-        "source-drag" => {
+        "source-drag" | "source-at" => {
             let source: view page.Source=d.panes[k].editor.source
             let row=source.row(n.to_u64()) ?? { return false }
             let r=source.rows[row]
             if m.to_u64()>r.to { return false }
             let y=d.panes[k].down()+r.y+source.pitch/2.0
             let left=r.caret(n.to_u64())
+            if what=="source-at" { at.x=left+d.panes[k].left(); at.y=y; return true }
             let right=r.caret(m.to_u64())
             d.event(mut papers,host,event(4,1<<18,left,y),jobs)
             d.event(mut papers,host,event(3,0,right,y),jobs)

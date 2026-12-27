@@ -1,0 +1,62 @@
+/// The native menu acts on the pane that supplied its selection.
+namespace app
+
+const FOLLOW_LINK: i32 = 199
+const IMAGE_ADDRESS: i32 = 200
+const REVEAL_IMAGE: i32 = 201
+const VIEW_IMAGE: i32 = 202
+
+fn selection_items(editing: bool,picked: bool) needs { Mac } {
+    let state=if picked { 0u32 } else { 32u32 }
+    if editing { Mac.item(CUT,"Cut","",state) }
+    Mac.item(COPY,"Copy","",state)
+    if editing {
+        Mac.item(PASTE,"Paste","",0)
+        Mac.item(PLAIN_PASTE,"Paste as Plain Text","",0)
+    }
+    Mac.item(ALL,"Select All","",0)
+    if picked { Mac.item(LOOK_UP,"Look Up","",0) }
+}
+
+fn Pane.editor_menu(mut p: Pane,mut o: Office,papers: Vec<Paper>,x: f32,y: f32) needs { Mac,page.Shaper } {
+    let i=paper_of(papers,p.id) ?? { return }
+    if papers[i].writing.is_empty() || p.editor.marked.at!=ui.MAC_NONE || p.editor.search { return }
+    let sel=papers[i].writing[0].place.selection
+    Mac.popup()
+    p.spelling_items(papers[i].writing[0],x,y)
+    selection_items(!p.locked,sel.head!=sel.anchor)
+    o.asked=(p.id,"","",x,y)
+    Mac.popup_show(p.host,x,y)
+}
+
+fn Pane.context_action(mut p: Pane,mut o: Office,papers: Vec<Paper>,tag: i32,jobs: std.sync.Channel<Job>)
+    needs { ui.WindowHost,Mac,page.Shaper } {
+    let (id,link,path,x,y)=o.asked
+    if id!=p.reader_id() || !p.ready { return }
+    if tag==FOLLOW_LINK && link!="" { return p.follow(mut o,papers,link,0,jobs) }
+    if tag==LOOK_UP {
+        let i=paper_of(papers,id) ?? { return }
+        let word=""
+        if p.editor.client!=0 && !papers[i].writing.is_empty() {
+            let sel=papers[i].writing[0].place.selection
+            word=source_string(papers[i].content(),std.num.min(sel.head,sel.anchor),std.num.max(sel.head,sel.anchor))
+        } else if p.page.chosen() is .Some(range) {
+            word=p.page.plain(papers[i].syntax(),papers[i].content(),range.0,range.1)
+        }
+        if word=="" { return }
+        if o.testing || o.headless { o.copied="lookup $word" }
+        else { Mac.look_up(p.host,word,x,y) }
+        return
+    }
+    if path=="" || !p.photos.loaded(path) { return }
+    if tag==VIEW_IMAGE { p.mouse=(x-p.left(),y); return p.view_picture() }
+    if !path.starts_with("/") { return }
+    if tag==REVEAL_IMAGE {
+        if o.testing || o.headless { o.copied="reveal $path" }
+        else { Mac.reveal(path) }
+    } else if tag==IMAGE_ADDRESS {
+        let buf=Vec.filled<u8>(16384,0)
+        let n=Mac.file_url(path,mut buf)
+        if n!=0 { p.put_away(mut o,std.text.from_utf8_lossy(buf.view_of()[0..n])) }
+    }
+}
