@@ -21,6 +21,13 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/proof/daily_palette.py','A11Y-01 A11Y-15',
+           'Palette and Open Quickly render on the first frame and retain typing after Tab and Shift-Tab. `blood/app/proof/daily_shortcuts.py` checks the palette shortcut.')
+works('app/proof/native_controls.py','TAB-89')
+map_checks('works','app/proof/daily_palette.py','TAB-31 TAB-125',
+           'Checks table eligibility and shortcuts in all three editors. `blood/app/picker_tests.blood` compares labels and key equivalents with the menu book and excludes native roles.')
+partly('app/proof/daily_palette.py','TAB-126',
+       'Open tabs precede recents and commands. Banner actions are not represented in the palette.')
 map_checks('works','pkg/page/live_work_tests.blood','LIVE-26',
            'One changed destination rebuilds one layout. The unrelated picture and table retain their destinations.')
 map_checks('works','app/proof/daily_notes.py','READ-116',
@@ -148,7 +155,6 @@ works('app/proof/daily_navigation.py','NAV-52 TAB-100 TAB-112')
 map_checks('works','app/proof/tab_daily.py','TAB-01 TAB-02 TAB-03 TAB-04 TAB-14 TAB-24 TAB-25 TAB-27 TAB-28 TAB-35 TAB-36 TAB-37 TAB-38 TAB-43 TAB-44 TAB-45 TAB-46 TAB-47 TAB-49 TAB-50 TAB-51 TAB-52 TAB-53 TAB-101 TAB-105 TAB-106 TAB-122 TAB-123','checks the native strip, menu actions, actual shortcut dispatch and the private clipboard.')
 map_checks('works','app/proof/routes.py','TAB-19 TAB-20 TAB-21 TAB-109 TAB-128','checks order, surviving paths and pin protection. The horizontal strip offers Close Tabs to the Right.')
 map_checks('works','app/proof/tab_panes.py','TAB-29 TAB-30 TAB-32 TAB-33 TAB-118 TAB-120','checks both readers, divider geometry and Toggle Task in Read.')
-map_checks('partly','pkg/page/READER.md','TAB-31','. The complete palette and shortcut inventory remains open.')
 map_checks('works','app/proof/cli.py','TAB-91','checks Source for COMMIT_EDITMSG and line targets.')
 map_checks('works','app/proof/tab_daily.py','TAB-99','leaves a pin for the next tab and keeps the last pin.')
 works('app/tabs_tests.blood','TAB-108')
@@ -236,7 +242,7 @@ works('pkg/markdown/mdx_compare','MDX-11')
 works('pkg/page/change_tests.blood','WATCH-02')
 works('app/proof/review','LOCK-02')
 
-partly('app/proof/picker','A11Y-01 A11Y-03 A11Y-15')
+partly('app/proof/picker','A11Y-03')
 
 partly('app/proof/hostile.py','READ-71 READ-72')
 works('pkg/page/summary_tests.blood','READ-49')

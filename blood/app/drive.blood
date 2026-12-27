@@ -14,62 +14,43 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
     for line in steps.lines() {
         if line.trim() == "" { continue }
         let (what, rest) = cut(line.trim(), ' ')
-        if what=="outline-edit" {
+        if what=="outline-edit" || what=="pending-image" || what=="first-live" || what=="first-preview" || what=="first-picker" {
+            let (arg,expected)=cut(rest,' ')
             let d=std.hot.box_take<Desk>(id)
             let before=ui.WindowHost.now_ns()
-            let ok=d.play(mut at,mut papers,"type",rest,jobs)
-            std.hot.box_put<Desk>(id,move d)
-            if !ok { return 1 }
-            let _=round(id,mut papers,jobs,news,io,0)
-            let after=std.hot.box_take<Desk>(id)
-            let due=after.panes[after.driver_pane()].outline.reload_at
-            std.hot.box_put<Desk>(id,move after)
-            if due<before+180_000_000 || due>ui.WindowHost.now_ns()+180_000_000 {
-                std.sys.Stdio.eprintln("Outline refresh was not scheduled 180 ms after the edit")
-                return 1
+            let ok=match what {
+                "first-live" | "first-picker" => d.play(mut at,mut papers,"menu",arg,jobs)
+                "first-preview" => d.play(mut at,mut papers,"type","X",jobs)
+                "pending-image" => d.play(mut at,mut papers,"type",arg,jobs)
+                _ => d.play(mut at,mut papers,"type",rest,jobs)
             }
-            continue
-        }
-        if what=="pending-image" {
-            let (letter,path)=cut(rest,' ')
-            let d=std.hot.box_take<Desk>(id)
-            let ok=d.play(mut at,mut papers,"type",letter,jobs)
             std.hot.box_put<Desk>(id,move d)
             if !ok { return 1 }
-            let _=round(id,mut papers,jobs,news,io,0)
-            let after=std.hot.box_take<Desk>(id)
-            let p: view Pane=after.panes[after.driver_pane()]
-            let shots: view Vec<page.Shot>=p.stage.seen.shots
-            let kept=shots.len()==1 && name_of(shots[0].path)==path && p.photos.loaded(shots[0].path) && p.stage.images.len()==1
-            std.hot.box_put<Desk>(id,move after)
-            if !kept { std.sys.Stdio.eprintln("The pending image left the first frame"); return 1 }
-            continue
-        }
-        if what=="first-live" {
-            let d=std.hot.box_take<Desk>(id)
-            let (tag,word)=cut(rest,' ')
-            let ok=d.play(mut at,mut papers,"menu",tag,jobs)
-            std.hot.box_put<Desk>(id,move d)
-            if !ok { return 1 }
-            let _=round(id,mut papers,jobs,news,io,0)
-            let after=std.hot.box_take<Desk>(id)
-            let shown=after.panes[after.driver_pane()].first_live(word)
-            std.hot.box_put<Desk>(id,move after)
-            if !shown { std.sys.Stdio.eprintln("First Live frame missed $word"); return 1 }
-            continue
-        }
-        if what=="first-preview" {
-            let d=std.hot.box_take<Desk>(id)
-            let ok=d.play(mut at,mut papers,"type","X",jobs)
-            std.hot.box_put<Desk>(id,move d)
-            if !ok { return 1 }
-            // No pump or settling between the edit and the first frame.
+            // Check the first submitted frame without pumping events or settling.
             let _=round(id,mut papers,jobs,news,io,0)
             let after=std.hot.box_take<Desk>(id)
             let k=after.driver_pane()
-            let shown=after.panes[k].editor.split && after.panes[k].place_of(papers,rest) is .Some(_)
+            let shown=match what {
+                "first-live" => after.panes[k].first_live(expected)
+                "first-preview" => after.panes[k].editor.split && after.panes[k].place_of(papers,rest) is .Some(_)
+                "first-picker" => {
+                    let p: view Pane=after.panes[k]
+                    let found=false
+                    for row in p.stage.said { if row.text==expected { found=true } }
+                    p.picker.kind!=0 && p.picker.focus && found
+                }
+                "pending-image" => {
+                    let p: view Pane=after.panes[k]
+                    let shots: view Vec<page.Shot>=p.stage.seen.shots
+                    shots.len()==1 && name_of(shots[0].path)==expected && p.photos.loaded(shots[0].path) && p.stage.images.len()==1
+                }
+                _ => {
+                    let due=after.panes[k].outline.reload_at
+                    due>=before+180_000_000 && due<=ui.WindowHost.now_ns()+180_000_000
+                }
+            }
             std.hot.box_put<Desk>(id,move after)
-            if !shown { std.sys.Stdio.eprintln("Preview missed the first frame"); return 1 }
+            if !shown { std.sys.Stdio.eprintln("First frame failed $line"); return 1 }
             continue
         }
         if what=="reader-idle" {

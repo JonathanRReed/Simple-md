@@ -67,6 +67,8 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
     let editing = state.editing
     for e in menu_book(editable).entries {
         let t = e.tag
+        if (t==FORMAT_TABLE || (t>=ROW_ABOVE && t<=ALIGN_NONE)) && (!editing || !state.table) { continue }
+        if !state.source && (t==UNDO_SELECTION || t==REDO_SELECTION || (t>=ADD_NEXT && t<=COLUMN_BELOW)) { continue }
         if t==CLOSE_PIN || (t==TASK && !editing) {
             if (t==CLOSE_PIN && state.pinned) || (t==TASK && state.reader && state.writable) {
                 p.items.push(Choice { title:e.label.clone(),hint:e.hint(),tag:t })
@@ -109,7 +111,7 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
             continue
         }
         if t == SORT_TABLE || t == COPY_TSV {
-            if (t == SORT_TABLE && state.sortable) || (t == COPY_TSV && state.table) {
+            if (t == SORT_TABLE && state.sortable) || (t == COPY_TSV && state.reader && state.table) {
                 p.items.push(Choice { title: e.label.clone(), hint: "", tag: t })
             }
             continue
@@ -238,11 +240,21 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
         }
     } else if kind == PALETTE {
         picker.revision = d.panes[k].revision
-        for r in d.office.settings.recent {
-            if r.path != d.panes[k].path { picker.file(r.path,0) }
+        for j in d.tab_indices(d.panes[k].host) {
+            let tab: view Pane=d.panes[j]
+            if tab.path=="" { picker.items.push(Choice { title:"Untitled",hint:"Tab",host:tab.id }) }
+            else { picker.file(tab.path,tab.id) }
         }
-        for pane in d.panes { if pane.id != d.panes[k].id { picker.file(pane.path,pane.id) } }
+        for pane in d.panes { if pane.host!=d.panes[k].host { picker.file(pane.path,pane.id) } }
+        for r in d.office.settings.recent { picker.file(r.path,0) }
         let state=d.menu_for(k)
+        if state.editing && paper_of(papers,d.panes[k].id) is .Some(i) {
+            let at=d.panes[k].editor.last.head
+            let line=papers[i].content().line_span(papers[i].content().point_at(at).line)
+            papers[i].syntax().tokens(line.from,line.to) { token =>
+                if token.kind==markdown.ROW || token.kind==markdown.TABLE_LINE { state.table=true }
+            }
+        }
         state.writable = !d.panes[k].split.focused && d.panes[k].can_edit_reading(d.office)
         picker.commands(d.office.logs != "",state)
     } else if kind == SORT_TABLE {
@@ -492,7 +504,7 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         let hint = if p.kind == SIBLINGS || item.hint=="" { 0.0 } else { std.num.min(135.0,r.w*0.33) }
         let icon = if item.folder { "folder" } else if item.heading { "number" } else if item.path!="" { "doc.text" } else { "command" }
         let marked = p.kind==PALETTE || p.kind==QUICK || p.kind==SIBLINGS
-        let group = if item.heading { "Headings" } else if item.path=="" { "Commands" }
+        let group = if item.heading { "Headings" } else if p.kind==PALETTE && item.host!=0 { "Open Tabs" } else if item.path=="" { "Commands" }
             else if p.kind==PALETTE && p.query=="" { "Recent" } else { "Files" }
         if grouped && group!=previous {
             let _ = s.say(group,r.x+18.0,y+21.0,CAPTION,500,muted,row,true)
