@@ -247,6 +247,103 @@ priv fn sentence(c: text.Content,start: u64,forward: bool) -> u64 {
     }
 }
 
+/// Find the first paired delimiter on the current line, then track
+/// nesting of that pair across lines without copying the document.
+priv fn matching_symbol(c: text.Content,at: u64) -> Option<u64> {
+    let row=c.point_at(at).line
+    let line=c.line_span(row)
+    let raw=c.bytes(line.from,line.to)
+    let i=at-line.from
+    let pairs=std.bytes.of_str("()[]{}")
+    let pair=6u64
+    while i<raw.len() {
+        pair=std.bytes.find_byte(pairs,0,6,raw[i])
+        if pair<6 { break }
+        i+=1
+    }
+    if pair>=6 { return .None }
+    let forward=pair%2==0
+    let depth=1u64
+    if forward { i+=1 }
+    loop {
+        while (forward && i<raw.len()) || (!forward && i>0) {
+            if !forward { i-=1 }
+            if raw[i]==pairs[pair] { depth+=1 }
+            else if raw[i]==pairs[pair^1] {
+                depth-=1
+                if depth==0 { return .Some(line.from+i) }
+            }
+            if forward { i+=1 }
+        }
+        if (forward && row+1>=c.line_count()) || (!forward && row==0) { return .None }
+        row=if forward { row+1 } else { row-1 }
+        line=c.line_span(row)
+        raw=c.bytes(line.from,line.to)
+        i=if forward { 0 } else { raw.len() }
+    }
+}
+
+/// Live wraps the rendered text, not the monospace source. Use the
+/// mounted rows and their source map, including relocated footnotes.
+priv fn Page.display_motion(p: Page,at: u64,key: str,n: u64) -> Option<u64> needs { Shaper } {
+    let entry=p.index.holding(p.display_place(at))
+    let k=p.slot(entry.i)
+    if k>=p.blocks.len() || p.blocks[k].i!=entry.i || p.blocks[k].laid.rows.is_empty() { return .None }
+    let b: view Block=p.blocks[k]
+    let pos=b.laid.shown.place_of(at)
+    let index=0u64
+    for i in 0..b.laid.rows.len() { if b.laid.rows[i].from<=pos { index=i } }
+    let row=b.laid.rows[index]
+    let x=row.x+Shaper.caret(row.text,row.line,std.num.clamp(pos,row.from,row.to)-row.origin)
+    let steps=if key=="gj" || key=="gk" { n } else if key=="g$$" { n-1 } else { 0u64 }
+    while steps>0 {
+        if key=="gk" {
+            while index==0 {
+                if k==0 { return .None }
+                k-=1
+                index=p.blocks[k].laid.rows.len()
+            }
+            index-=1
+        } else {
+            index+=1
+            while index>=p.blocks[k].laid.rows.len() {
+                k+=1
+                if k>=p.blocks.len() { return .None }
+                index=0
+            }
+        }
+        steps-=1
+    }
+    let target: view Block=p.blocks[k]
+    let next=target.laid.rows[index]
+    let point=if key=="g0" || key=="g^" { next.from } else if key=="g$$" { next.to }
+        else { std.num.clamp(next.origin+Shaper.at(next.text,next.line,x-next.x),next.from,next.to) }
+    if key=="g^" {
+        let text=target.laid.shown.text.view_of()
+        while point<next.to && (text[point.to_u64()]==32 || text[point.to_u64()]==9) { point+=1 }
+    }
+    if point==next.to && point>next.from {
+        let text=target.laid.shown.text.view_of()
+        point-=1
+        while point>next.from && (text[point.to_u64()]&192)==128 { point-=1 }
+    }
+    .Some(p.source_of(target.place_at(point,false)))
+}
+
+priv fn display_motion(s: Source,c: text.Content,at: u64,key: str,n: u64,step: |u64,bool| -> u64)
+    -> Option<u64> needs { Shaper } {
+    let i=s.row(at) ?? { return .None }
+    let row=s.rows[i]
+    let target=if key=="gk" { i.saturating_sub(n) } else if key=="gj" { i+n }
+        else if key=="g$$" { i+n-1 } else { i }
+    let next=s.rows[std.num.min(target,s.rows.len()-1)]
+    if key=="g0" { return .Some(next.from) }
+    if key=="g^" { return .Some(first_nonblank(c,text.Span { from:next.from,to:next.to })) }
+    let hit=if key=="g$$" { next.to } else { next.hit(row.caret(at)) }
+    if hit==next.to && hit>next.from { hit=step(hit,false) }
+    .Some(hit)
+}
+
 priv fn motion(c: text.Content,start: u64,key: str,count: u64,step: |u64,bool| -> u64) -> Option<u64> {
     let pt=c.point_at(start)
     let line=c.line_span(pt.line)
@@ -360,7 +457,7 @@ priv fn Vim.put(mut v: Vim,c: text.Content,at: u64,after: bool,n: u64,step: |u64
 }
 
 /// Named keys use Escape, Enter and Backspace. Printable keys retain case.
-pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u64,bool| -> u64) -> VimStep {
+pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,source: Source,preview: Page,step: |u64,bool| -> u64) -> VimStep needs { Shaper } {
     let visual=v.mode==.Visual || v.mode==.Lines
     let at=if visual { std.num.min(v.cursor,c.len()) } else { sel.head }
     let line=c.line_span(c.point_at(at).line)
@@ -562,8 +659,12 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
         b=span.to
     } else {
         if finding { v.find_char=target.clone() }
-        let dest_motion=if finding || again {
+        let dest_motion: Option<u64> = if finding || again {
             character_motion(c,at,v.find_char,target==",",again,n,step)
+        } else if target=="%" { matching_symbol(c,at) }
+        else if target=="g0" || target=="g^" || target=="g$$" || target=="gj" || target=="gk" {
+            if preview.theme.writing && preview.display_motion(at,target,n) is .Some(hit) { .Some(hit) }
+            else { display_motion(source,c,at,target,n,step) }
         } else { motion(c,at,target,count,step) }
         let pos=dest_motion ?? {
             if visual { v.mode=.Normal; return go_to(at) }
@@ -585,12 +686,12 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
             let dest=c.line_span(c.point_at(pos).line)
             if pos==dest.to && pos>dest.from && !(visual && target=="l") { pos=step(pos,false) }
             if visual { return v.visual(c,pos,step) }
-            if target=="gg" || target=="G" || target=="{" || target=="}" { return v.jump(at,pos) }
+            if target=="%" || target=="gg" || target=="G" || target=="{" || target=="}" { return v.jump(at,pos) }
             return go_to(pos)
         }
         a=std.num.min(at,pos)
         b=std.num.max(at,pos)
-        if target=="e" || target=="E" || target=="ge" || target=="gE" || ((finding || again) && pos>=at &&
+        if target=="%" || target=="g$$" || target=="e" || target=="E" || target=="ge" || target=="gE" || ((finding || again) && pos>=at &&
             ((v.find_char.starts_with("f") || v.find_char.starts_with("t"))!=(target==","))) { b=step(b,true) }
         if (target=="b" || target=="B") && b==line.from && a<b { b=c.line_span(c.point_at(b).line-1).to }
     }

@@ -1538,7 +1538,7 @@ priv fn Pane.vim_event(mut p: Pane,mut s: session.Session,ev: ui.engine.HostEven
             _ => return true
         }
     }
-    let result=p.editor.vim.key(s.text(),s.place.selection,key) { at,right => adjacent(s.text(),at,right,false) }
+    let result=p.editor.vim.key(s.text(),s.place.selection,key,p.editor.source,p.page) { at,right => adjacent(s.text(),at,right,false) }
     if result.history!=0 { p.editor.commands.push(if result.history<0 { UNDO } else { REDO }); return true }
     if result.edit is .Some(edit) {
         let plan=session.Plan { changes:[edit.clone()],after:result.selection }

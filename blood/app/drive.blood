@@ -261,6 +261,21 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if !d.office.headless { return false }
             d.office.copied=rest.replace("␉","\t").replace("␊","\n").replace("␀","\0")
         }
+        "visual-row" => {
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            let head=papers[i].writing[0].place.selection.head
+            if d.panes[k].editor.live {
+                let block: view page.Block=d.panes[k].page.blocks[0]
+                if n.to_u64()>=block.laid.rows.len() { return false }
+                let row=block.laid.rows[n.to_u64()]
+                let pos=block.laid.shown.place_of(head)
+                return pos==if b=="end" { row.to-1 } else { row.from+m.to_u32() }
+            }
+            let s: view page.Source=d.panes[k].editor.source
+            let index=s.row(head) ?? { return false }
+            let row=s.rows[index]
+            return row.line==n.to_u32() && head==if b=="end" { row.to-1 } else { row.from+m.to_u64() }
+        }
         "vim-mode" => return d.panes[k].editor.vim.status()==rest
         "source-drag" | "source-at" => {
             let source: view page.Source=d.panes[k].editor.source
