@@ -35,7 +35,7 @@ cmd quick
 choices Atlas.md
 key 27 0
 cmd B
-choices Atlas.md|Brook.md|Creek.md|Dunes.md
+choices Atlas.md|Brook.md|Creek.md|Dunes.md|profile
 key 63233 0
 tree
 key 13 0

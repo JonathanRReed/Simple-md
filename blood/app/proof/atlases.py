@@ -24,6 +24,9 @@ with tempfile.TemporaryDirectory() as tmp:
     (root/"steps").write_text("\n".join(steps))
     subprocess.run([sys.argv[1], "--headless-drive", root/"steps"], env=env, check=True)
     for i in range(len(notes)):
-        subprocess.run(["magick", "compare", "-metric", "AE", root/f"fresh{i}.png",
-                        root/f"shared{i}.png", "null:"], check=True)
+        # A window starts its page 16 points below the headless render.
+        fresh, shared = root/f"fresh{i}-page.png", root/f"shared{i}-page.png"
+        subprocess.run(["magick", root/f"fresh{i}.png", "-gravity", "south", "-chop", "0x32", "+repage", fresh], check=True)
+        subprocess.run(["magick", root/f"shared{i}.png", "-gravity", "north", "-chop", "0x32", "+repage", shared], check=True)
+        subprocess.run(["magick", "compare", "-metric", "AE", fresh, shared, "null:"], check=True)
     print("Shared atlas frames match four fresh renders")
