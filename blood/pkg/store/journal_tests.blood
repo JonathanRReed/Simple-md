@@ -264,3 +264,40 @@ test "a BOM change replays along with undo and redo" {
         assert !draft.torn && draft.rev == 3 && draft.doc.text().file().bom
     }
 }
+
+test "draft count and byte limits keep older work and allow a replacement at capacity" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-quota")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = "${std.r#test.TempDir.path(td)}/private"
+        let d = text.Document.open([97],text.Options {})?
+        defer d.close()
+        let shot = d.snapshot()
+        defer shot.close()
+        let oldest = begin(dir,"",shot)?
+        defer oldest.close()?
+        let original = std.sys.Fs.read(oldest.path)?
+        for i in 1u64..64 { begin(dir,"/$i",shot)?.close()? }
+        match try begin(dir,"/extra",shot) {
+            .Ok(j) => { j.close()?; assert false }
+            .Err(e) => assert e == .DraftLimit
+        }
+        assert drafts(dir)?.len() == 64 && std.sys.Fs.read(oldest.path)? == original
+        oldest.compact("",shot)?
+        assert drafts(dir)?.len() == 64 && std.sys.Fs.read(oldest.path)? == original
+        let delta = d.replace(0,0,"another")?
+        let entry = record(d,delta)?
+        for path in drafts(dir)? { if path != oldest.path { Disk.remove(path)? } }
+        let sparse = "$dir/draft-large.smd"
+        let cmd = std.sys.command("mkfile")
+        for arg in ["-n","536870912",sparse.clone()] { std.sys.arg(mut cmd,arg) }
+        let _ = std.sys.Process.run(cmd)?
+        assert (try oldest.append([entry.clone()])) is .Err(.DraftLimit)
+        assert std.sys.Fs.read(oldest.path)? == original
+        Disk.remove(sparse)?
+        let newer = d.snapshot()
+        defer newer.close()
+        oldest.restart("",newer)?
+        assert oldest.revision() == d.rev() && drafts(dir)?.len() == 1
+    }
+}

@@ -42,6 +42,7 @@ priv layer Names(m: Shared<std.sync.Mutex<Volume>>): Disk {
     fn track(_file: File) -> i32 { 1 }
     fn locate(_fd: i32) -> str { "/doc" }
     fn nonce() -> u64 { Shared.with_mutex(m) { mut v => v.next += 1; v.next } }
+    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
     fn secure(_dir: str) {}
     fn verify_name(_fd: i32, _path: str) {}
     fn claim(_path: str) -> i32 { 2 }

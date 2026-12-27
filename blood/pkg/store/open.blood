@@ -10,6 +10,8 @@ pub enum Problem {
     Occupied
     Unsupported
     CrossDevice
+    Cancelled
+    DraftLimit
     Busy
     NotRegular
     TooLarge
@@ -46,6 +48,7 @@ pub struct File {
 pub shareable service Disk {
     fn track(file: File) -> i32 fails { Problem }
     fn locate(fd: i32) -> str fails { Problem }
+    fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { Problem }
     fn secure(dir: str) fails { Problem }
     fn verify_name(fd: i32, path: str) fails { Problem }
     fn claim(path: str) -> i32 fails { Problem }

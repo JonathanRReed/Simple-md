@@ -22,6 +22,7 @@ pub linear struct Session {
     priv destination: Destination = Destination {}
     priv requests: Vec<Request> = []
     priv ticket: u64 = 0
+    priv issued: u64 = 0
     priv alternate: Option<u64> = .None
     pub duplicate: str = ""
     pub checking: bool = false

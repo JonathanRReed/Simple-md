@@ -1,6 +1,7 @@
 namespace app
 
 struct Editor {
+    waiting: bool = false
     link_candidates: Vec<str> = []
     vim: page.Vim = page.Vim.new(false)
     jump: Option<(u64,u64)> = .None
@@ -166,6 +167,7 @@ fn save_name(guard: str, name: str) -> (str,bool) needs { Mac } {
 }
 
 fn status(s: session.Session, io: session.Workers, now: u64) -> str {
+    if s.log_error == .Some(.DraftLimit) { return session.reason(.DraftLimit) }
     if s.log_error is .Some(_) { return "Recovery failed. Save your changes now." }
     if s.missing { return "File missing. Choose Recreate Missing File or Save As in File." }
     if s.incoming is .Some(file) {
@@ -177,7 +179,7 @@ fn status(s: session.Session, io: session.Workers, now: u64) -> str {
     if s.notice != (store.Notice {}) { return "Saved, but some permissions, tags or file details could not be copied." }
     if s.pending(io) > 0 { return "Writing recovery draft…" }
     match s.state(now) {
-        .Slow => "Still saving. Use Save As to write elsewhere."
+        .Slow => "Still saving. Choose Stop Waiting or Save As in File."
         .Saving => "Saving…"
         .Editing => "Editing"
         _ => if s.path.is_empty() { "Untitled" } else { "Saved" }
@@ -199,6 +201,7 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
     let wait = 86_400_000u64
     let now = ui.WindowHost.now_ns() / 1_000_000
     let copies: Vec<(u64,str)> = []
+    let attention: u64 = 0
     for p in mut d.panes {
         if p.output_tag != 0 {
             let tag = p.output_tag
@@ -219,17 +222,23 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
         if p.editor.client != 0 { p.paused_tail = false }
         let i = paper_of(papers, p.id) ?? { continue }
         let .Ok(s) = try papers[i].writing.pop_linear() else { continue }
+        let closing = p.closing || p.editor.closing
         let before = p.editor.edited
         wait = std.num.min(wait, p.edit_turn(mut s, papers[i].io, mut d.office, now))
+        if closing && !p.closing && !p.editor.closing && attention == 0 { attention = p.id }
         p.editor.edited = !s.saved() || p.editor.marked.at!=ui.MAC_NONE || !p.editor.recovery.is_empty() || s.incoming is .Some(_)
         if before != p.editor.edited { p.tab_changed = true }
         if s.duplicate != "" { copies.push((p.host, std.mem.take(mut s.duplicate))) }
         papers[i].writing.push_linear(move s)
         if !p.closing && !papers[i].io.stopped() {
-            papers[i].io.dispatch(pool, papers[i].writing[0]) catch { e => { p.tell(session.reason(e)); d.office.quitting = false } }
+            papers[i].io.dispatch_at(pool,papers[i].writing[0],now,p.editor.closing) catch { e => { p.tell(session.reason(e)); d.office.quitting = false } }
         }
     }
     for copy in copies { d.open_file(copy.1,copy.0,jobs) }
+    if attention != 0 && d.pane_of(attention,0) is .Some(k) {
+        d.select_tab(k)
+        if !d.office.headless { Mac.front(d.panes[k].host) }
+    }
     wait
 }
 
@@ -248,6 +257,15 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     for command in commands {
         let tag = if command == EDIT && p.editor.client == 0 { o.settings.prefs.edit_mode() } else { command }
         // Resolve this modal answer against the offered bytes before polling any new sample.
+        if tag == STOP_WAIT {
+            if s.stop_waiting(io) {
+                o.quitting = false
+                p.editor.closing = false
+                p.closing = false
+                p.tell("Stopped waiting. Your edits are still here.")
+            }
+            continue
+        }
         if tag == COMPARE {
             if s.checking { p.tell("Checking the file. Compare again in a moment."); continue }
             let .Some(f) = s.incoming else { continue }
@@ -390,15 +408,26 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 }
             }
         }
-        if !s.checking && s.path != "" { Mac.watch(p.id.to_i32(), s.path) }
+        if !s.checking && s.path != "" {
+            if s.missing && s.tracked() is .Some(id) && p.moved_to(o,id) != "" { p.check_at = 1 }
+            Mac.watch(p.id.to_i32(), s.path)
+        }
     }
     p.missing = s.missing
     if p.editor.search && p.editor.search_rev != s.rev() && p.editor.marked.at == ui.MAC_NONE { p.find_source(mut s,76,now) }
+    p.editor.waiting = s.state(now) == .Slow
     p.editor.clean = s.state(now) == .Saved && s.path != "" && s.log_error is .None && s.pending(io) == 0 &&
         !s.checking && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty()
     let words = if p.editor.client == 0 && p.editor.clean && s.notice == (store.Notice {}) { "" } else { status(s, io, now) }
     if words != p.editor.status { p.editor.status = words; p.dirty = true }
     if p.closing || p.editor.closing {
+        if p.editor.waiting {
+            o.quitting = false
+            p.closing = false
+            p.editor.closing = false
+            p.tell("Still saving. Choose Stop Waiting or Save As in File.")
+            return 50
+        }
         if !p.editor.commands.is_empty() || s.rebinding() {
             p.closing = false
             p.editor.closing = true
@@ -421,6 +450,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                         o.quitting = quitting
                         return 0
                     }
+                    if choice == 1 && e == .ReadOnly && !s.failed_destination() { let _ = s.check_disk(io) }
                     if choice == 1 { p.editor.commands.push(if s.missing { RECREATE } else if s.failed_destination() { SAVE_AS } else { SAVE }) }
                     if choice == 2 { p.editor.commands.push(SAVE_AS) }
                 }

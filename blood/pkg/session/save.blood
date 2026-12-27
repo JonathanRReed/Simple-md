@@ -80,6 +80,7 @@ pub struct Request {
 }
 
 linear struct Write {
+    stop: store.Stop
     action: FileAction = .Save
     approved: Option<store.File> = .None
     ticket: u64 = 0
@@ -101,8 +102,20 @@ struct Receipt {
 }
 
 fn Write.close(move job: Write) {
-    let Write { shot, .. } = move job
+    let Write { shot, stop, .. } = move job
+    stop.close()
     shot.close()
+}
+
+fn Workers.stop_for(w: Workers,ticket: u64) -> store.Stop {
+    store.Stop.new(w.stop,ticket)
+}
+
+pub fn Session.stop_waiting(mut s: Session,w: Workers) -> bool {
+    if w.key() != s.doc.source() || (s.started is .None && s.alternate is .None) { return false }
+    std.sync.Shared.with_mutex(w.stop) { mut last => last = s.issued }
+    s.requests.clear()
+    true
 }
 
 pub fn Session.save(mut s: Session, w: Workers, now: u64, path: str) -> bool {
@@ -144,11 +157,12 @@ pub fn Session.request(mut s: Session, w: Workers, now: u64, move request: Reque
     s.doc.end_step()
     let Request { path, action, approved } = move request
     let base: Option<store.File> = if escape { .None } else { std.mem.replace(mut s.base,.None) }
-    let job = Write { shot: s.doc.snapshot(), base: move base, path: path.clone(), action, approved, ticket: s.ticket+1 }
+    s.issued += 1
+    let job = Write { stop:w.stop_for(s.issued), shot: s.doc.snapshot(), base: move base, path: path.clone(), action, approved, ticket: s.issued }
     if !enqueue(mut s,w,move job) { return false }
-    if named && action == .Save { s.destination.begin(path,s.ticket+1,s.rev()) }
+    if named && action == .Save { s.destination.begin(path,s.issued,s.rev()) }
     if escape { s.alternate = .Some(now) }
-    else { s.ticket += 1; s.started = .Some(now) }
+    else { s.ticket = s.issued; s.started = .Some(now) }
     if action == .Save { s.dirty_since = .None }
     s.save_retry = .None
     s.failure = s.destination.blocked.clone()
@@ -160,7 +174,8 @@ fn enqueue(mut s: Session, w: Workers, move job: Write) -> bool {
         .Ok(_) => true
         .Err(back) => {
             let returned = match move back { .Full { item } => move item, .Closed { item } => move item }
-            let Write { shot, base, .. } = move returned
+            let Write { shot, base, stop, .. } = move returned
+            stop.close()
             shot.close()
             s.base = move base
             s.failure = .Some(.Io)
@@ -170,18 +185,19 @@ fn enqueue(mut s: Session, w: Workers, move job: Write) -> bool {
 }
 
 fn publish(job: Write, mut notice: store.Notice) -> store.File needs { store.Disk } fails { store.Problem } {
+    if job.stop.requested() { fail .Cancelled }
     let path = job.path.clone()
     if job.action == .Move {
         let .Some(base) = job.base else { fail .InvalidPath }
-        return store.relocate(base,path)?
+        return store.move_unless_stopped(base,path,.Some(job.stop))?
     }
     if job.approved is .Some(target) {
-        notice = store.save(target,job.shot)?
+        notice = store.save_unless_stopped(target,job.shot,.Some(job.stop))?
     } else if path.is_empty() {
         let .Some(base) = job.base else { fail .InvalidPath }
-        notice = store.save(base, job.shot)?
+        notice = store.save_unless_stopped(base,job.shot,.Some(job.stop))?
         path = base.path.clone()
-    } else { store.create(path, job.shot)? }
+    } else { store.create_snapshot(path,job.shot,.Some(job.stop))? }
     let file = store.open(path)?
     let at = 0u64
     let same = true
@@ -198,7 +214,8 @@ fn write(move job: Write) -> Receipt needs { store.Disk } {
     let notice = store.Notice {}
     let named = !job.path.is_empty()
     let result = try publish(job, mut notice)
-    let Write { shot, base, ticket, action, .. } = move job
+    let Write { shot, base, ticket, action, stop, .. } = move job
+    stop.close()
     defer shot.close()
     let duplicate = ""
     let error: Option<store.Problem> = .None
@@ -238,6 +255,10 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
     }
     if r.source != s.doc.source() { s.failure = .Some(.Sequence); return false }
     if r.ticket < s.ticket { return true }
+    if (std.sync.Shared.with_mutex(w.stop) { mut last => r.ticket <= last }) {
+        r.error = .Some(.Cancelled)
+        r.duplicate = ""
+    }
     s.destination.resolve(r.ticket,r.error)
     if r.ticket > s.ticket {
         s.alternate = .None
@@ -279,10 +300,12 @@ fn queued(mut s: Session, w: Workers, started: u64) {
 
 pub fn reason(p: store.Problem) -> str {
     match p {
+        .DraftLimit => "Recovery is full (64 drafts or 512 MiB). Save or discard an open draft to make room."
         .Full => "The disk is full. Free space or save a copy on another disk."
         .ReadOnly => "The file or folder is read-only. Use Save As."
         .NotRegular => "A folder or another non-text item is in the way. Choose another name."
         .Unsupported => "This disk cannot publish the file safely. Save on another disk."
+        .Cancelled => "Stopped waiting. Check the file before saving again."
         .CrossDevice => "Move works on the same disk. Use Save As to copy to another disk."
         .InvalidPath => "Choose a shorter file name or another folder."
         .Corrupt => "The recovery draft is damaged. The original draft is still on disk."

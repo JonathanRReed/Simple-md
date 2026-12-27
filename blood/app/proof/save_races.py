@@ -1,4 +1,6 @@
-"""Run with tools/proofs APP lossprobe.py. Pass PANEL_PROBE=1 only to the instrumented copy."""
+"""Use tools/proofs APP save_races.py. In mac-slot, run this file with build,
+then PANEL_PROBE=1 tools/proofs "$PWD/build/panel-race" save_races.py.
+"""
 import os
 from pathlib import Path
 import subprocess
@@ -8,6 +10,10 @@ import tempfile
 
 def install(stage):
     """Stub the panel in a private build. A foreign file appears as the free URL is returned."""
+    disk = stage/"pkg/store/native/files.c"
+    code = disk.read_text()
+    end = code.index("    return rc;",code.index("int smd_metadata("))
+    disk.write_text(code[:end]+"    if (rc >= 0 && getenv(\"WARN_TAGS\")) return rc | ATTR_LIST;\n"+code[end:])
     source = stage / 'app/native/app.m'
     code = source.read_text()
     start = code.index('static uint64_t savePanel(')
@@ -64,6 +70,13 @@ state
     assert content == b'foreign', content
 
 
+def metadata(root):
+    os.environ["WARN_TAGS"]="1"
+    log=drive(root,"open @/original.md\nmenu 51\ncommit new\ncmd s\nstate\ncmd q\nquit?\n")
+    assert "tags or file details could not be copied" in log,log
+    assert (root/"original.md").read_bytes()==b"neworiginal"
+
+
 def duplicate(root):
     (root/'occupied.md').write_text('other')
     log = drive(root, '''open @/original.md
@@ -84,8 +97,7 @@ pause
 pause
 state
 ''')
-    if not os.getenv("BASELINE"):
-        assert "name is taken" in log, log
+    assert "name is taken" in log, log
     assert (root/'occupied.md').read_bytes() == b'other'
     assert (root/'duplicate.md').read_bytes() == b'twelvelettersoriginal'
     content = (root/'original.md').read_bytes()
@@ -94,5 +106,22 @@ state
 
 if __name__ == '__main__':
     assert os.environ['MAC_SLOT_HELD']
+    if sys.argv[1]=="build":
+        import hashlib
+        from instrument import candidate
+        app = Path(__file__).resolve().parents[1]
+        cache = Path(os.environ.get("SIMPLEMD_BLOOD_ROOT",Path.home()/".t3/projects/simple-md-blood"))/"cache/alone"
+        subprocess.run([app/"alone","check","app"],check=True)
+        with candidate(cache/hashlib.sha1(str(app).encode()).hexdigest()[:12]) as stage:
+            install(stage)
+            subprocess.run([app.parent/"bloodw","build","app.main","--release","-o",app.parent/"build/panel-race"],
+                           cwd=stage,check=True)
+        sys.exit(0)
     with tempfile.TemporaryDirectory(dir=Path(sys.argv[1]).resolve().parent) as tmp:
-        (panel_race if os.getenv('PANEL_PROBE') else duplicate)(Path(tmp))
+        if os.getenv('PANEL_PROBE'):
+            panel_race(Path(tmp))
+            other = Path(tmp)/"metadata"
+            other.mkdir()
+            metadata(other)
+        else:
+            duplicate(Path(tmp))

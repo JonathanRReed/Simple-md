@@ -1,8 +1,8 @@
 namespace session
 
-test "lossprobe queuedSave" {
+test "a queued save cannot fall back to the source after Save As fails" {
     provide { std.sys.Host, store.Native, store.Mac } {
-        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        let td = std.r#test.TempDir.with_prefix("destination")?
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
         let path = "$root/doc.md"
@@ -26,9 +26,9 @@ test "lossprobe queuedSave" {
     }
 }
 
-test "lossprobe lateOriginal" {
+test "an older receipt cannot release a failed Save As" {
     provide { std.sys.Host, store.Native, store.Mac } {
-        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        let td = std.r#test.TempDir.with_prefix("destination")?
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
         let path = "$root/doc.md"
@@ -56,9 +56,9 @@ test "lossprobe lateOriginal" {
     }
 }
 
-test "lossprobe mergeUndo" {
+test "undo stays dirty when the disk changed but the merged text did not" {
     provide { std.sys.Host, store.Native, store.Mac } {
-        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        let td = std.r#test.TempDir.with_prefix("destination")?
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
         let path = "$root/doc.md"
@@ -80,9 +80,9 @@ test "lossprobe mergeUndo" {
     }
 }
 
-test "lossprobe cleanFailure" {
+test "a watch sample cannot acknowledge a failed clean Save As" {
     provide { std.sys.Host, store.Native, store.Mac } {
-        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        let td = std.r#test.TempDir.with_prefix("destination")?
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
         let path = "$root/doc.md"
@@ -106,9 +106,9 @@ test "lossprobe cleanFailure" {
     }
 }
 
-test "lossprobe discardFailure" {
+test "typing after failed discard reaches a new durable journal" {
     provide { std.sys.Host, store.Native, store.Mac } {
-        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        let td = std.r#test.TempDir.with_prefix("destination")?
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
         let path = "$root/doc.md"
@@ -128,20 +128,35 @@ test "lossprobe discardFailure" {
         assert w.durable() == s.rev()
         store.Disk.publish(s.log,"$root/displaced",.Exclusive)?
         assert (try w.seal_revision(s,.Some(s.rev()))) is .Err(.Missing)
-        let _ = s.insert("later",.Other,2)?
-        let next = Pool.new()
-        defer next.close()?
-        w.dispatch(next,s)?
-        next.finish()
-        next.journal()?
-        if move next.next() is .Some(reply) { reply.close()?; return }
+        let _ = s.poll(w,2,false)
         assert s.log_error is .Some(_)
+        let _ = s.insert("later",.Other,3)?
+        // Retiring the displaced name can itself fail after writing the
+        // replacement. The second retry must still contain the later edit.
+        for now in [200u64,800] {
+            let _ = s.poll(w,now,false)
+            let next = Pool.new()
+            defer next.close()?
+            w.dispatch(next,s)?
+            next.finish()
+            next.journal()?
+            let .Some(reply) = next.next() else { assert false; return }
+            w.accept(move reply)?
+            let _ = s.poll(w,now+1,false)
+            if s.log_error is .None { break }
+        }
+        assert s.log_error is .None && w.durable() == s.rev()
+        w.seal(s)?
+        let recovered = store.recover(s.log)?
+        defer recovered.close()?
+        assert recovered.doc.text().bytes(0,99) == std.bytes.of_str("firstlaterbefore")
+        assert std.sys.Fs.read_text(path)? == "before"
     }
 }
 
-test "lossprobe doubleBind" {
+test "close waits for the last of two path changes at one revision" {
     provide { std.sys.Host, store.Native, store.Mac } {
-        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        let td = std.r#test.TempDir.with_prefix("destination")?
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
         let path = "$root/doc.md"
@@ -165,11 +180,19 @@ test "lossprobe doubleBind" {
         let .Some(r) = pool.next() else { assert false; return }
         w.accept(move r)?
         let _ = s.poll(w,5,false)
-        if s.ready_to_close(w,6) {
-            w.seal(s)?
-            let draft = store.recover(s.log)?
-            defer draft.close()?
-            assert draft.path == "$root/B"
-        }
+        assert !s.ready_to_close(w,6)
+        let next = Pool.new()
+        defer next.close()?
+        w.dispatch(next,s)?
+        next.finish()
+        next.journal()?
+        let .Some(reply) = next.next() else { assert false; return }
+        w.accept(move reply)?
+        let _ = s.poll(w,7,false)
+        assert s.ready_to_close(w,8)
+        w.seal(s)?
+        let draft = store.recover(s.log)?
+        defer draft.close()?
+        assert draft.path == "$root/B"
     }
 }
