@@ -413,6 +413,9 @@ fn Desk.say_state(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Stdio, Mac } 
         let r = if p.ready { p.page.reading() } else { (0u64, 0.0f32) }
         std.sys.Stdio.eprintln("dark ${d.office.dark} words [${p.words.0}] place ${r.0} ${r.1} size ${p.w} ${p.h}")
     }
+    if d.panes[k].stdin_name != "" && paper_of(papers,d.panes[k].id) is .Some(i) {
+        std.sys.Stdio.eprintln("stdin [${d.panes[k].stdin_name}] mdx ${papers[i].syntax().options.mdx} editor ${d.panes[k].editor.client}")
+    }
     if d.panes[k].locked || d.panes[k].following || d.panes[k].page.changed is .Some(_) {
         let p: view Pane = d.panes[k]
         let tail = p.page.most() - p.page.offset()

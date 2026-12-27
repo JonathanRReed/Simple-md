@@ -150,7 +150,7 @@ fn Desk.open_in(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>, 
         d.panes[0].begin_read(d.office.settings, path)
         return
     }
-    if d.panes[k].path != "" || d.panes[k].editor.active {
+    if d.panes[k].path != "" || d.panes[k].stdin_name != "" || d.panes[k].editor.active {
         let apart = window || (host == 0 && !d.office.headless && Mac.prefer(d.panes[k].host) == 0)
         let beside = if apart { 0u64 } else { d.panes[k].host }
         let id = d.open_window(beside)
@@ -172,6 +172,8 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) {
     p.changes = page.ChangesOnDisk {}
     p.missing = false
     p.locked = false
+    p.launch_line = 0
+    p.stdin_name = ""
     p.paused_tail = false
     p.following = false
     p.checking = true
@@ -294,6 +296,12 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     p.missing = false
                     p.identity = .Some(id)
                     if !part { p.goal = .None }
+                    if !part && p.launch_line != 0 {
+                        let c = papers[i].content()
+                        p.editor.at = .Some(c.line_start(std.num.min(p.launch_line,c.line_count())-1))
+                        p.editor.commands.push(SOURCE)
+                        p.launch_line = 0
+                    }
                     recent = !part
                 }
             }

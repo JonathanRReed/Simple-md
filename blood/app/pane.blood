@@ -15,6 +15,8 @@ fn Paper.syntax(p: Paper) -> view markdown.Tree from { p } {
 }
 
 pub struct Pane {
+    launch_line: u64 = 0
+    stdin_name: str = ""
     missing: bool = false
     copying: bool = false
     output_tag: i32 = 0
@@ -215,7 +217,8 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         if chip == "" && p.editor.status == "" {
             let clip = box(44.0,p.h-FOOTER,std.num.max(p.w-462.0,0.0),FOOTER)
             let link = page.solid(p.theme.link,255)
-            if p.locked { let _ = p.stage.say("Unlock Tab",46.0,p.h-11.0,12.0,500,link,clip,true) }
+            if p.stdin_name != "" { let _ = p.stage.say("Read only",46.0,p.h-11.0,12.0,500,link,clip,true) }
+            else if p.locked { let _ = p.stage.say("Unlock Tab",46.0,p.h-11.0,12.0,500,link,clip,true) }
             let x = p.follow_left()
             if p.following || p.paused_tail {
                 let label = if p.following { "Following" } else { "Jump to latest" }

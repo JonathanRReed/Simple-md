@@ -446,7 +446,7 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
 }
 
 fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, shift: bool, clicks: u32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
-    if x>=0.0 && !p.split.routing && clicks == 2 && p.ready && !p.part && o.logs != "" && y >= p.down() {
+    if p.stdin_name == "" && x>=0.0 && !p.split.routing && clicks == 2 && p.ready && !p.part && o.logs != "" && y >= p.down() {
         if p.page.edit_start(x,y - p.down()) is .Some(at) {
             p.editor.at = .Some(at)
             let tag = o.settings.prefs.edit_mode()
@@ -582,6 +582,7 @@ fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u
         p.dirty = true
         return
     }
+    if p.stdin_name != "" { return p.tell("Standard input has no folder.") }
     // Any other scheme is never opened: `javascript:`, `file:` and the like.
     let d_ = std.bytes.of_str(url)
     let colon = std.bytes.find_byte(d_, 0, d_.len(), ':')

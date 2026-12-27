@@ -1,0 +1,196 @@
+namespace app
+
+const USAGE: str = "Usage: simplemd-blood [--] FILE[:LINE[:COLUMN]|#SLUG]...\n       simplemd-blood [--stdin-name NAME] -\n       simplemd-blood --help | --version\nExit codes: 0 success, 1 operational failure, 2 usage error.\n"
+
+struct Opening {
+    path: str
+    line: u64 = 0
+    slug: str = ""
+    at: u64 = 0
+}
+
+struct Launch {
+    files: Vec<Opening> = []
+    stdin_name: str = ""
+    content: str = ""
+    failed: bool = false
+}
+
+fn diagnostic(message: str, code: u8) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("simplemd-blood: $message")
+    code
+}
+
+priv fn last_separator(s: str, separator: u8) -> u64 {
+    let b = std.bytes.of_str(s)
+    let i = b.len()
+    while i > 0 && b[i-1] != separator { i -= 1 }
+    i
+}
+
+priv fn numbered(s: str) -> u64 {
+    let start = last_separator(s,':')
+    if start == 0 || start == s.len() { return 0 }
+    let bytes = std.bytes.of_str(s)
+    for i in start..bytes.len() { if bytes[i] < '0' || bytes[i] > '9' { return 0 } }
+    start
+}
+
+priv fn position(s: str, start: u64) -> u64 {
+    let n = std.num.parse_u64(s[start..s.len()]) ?? 0
+    if n > 4294967295 { 0 } else { n }
+}
+
+priv fn clean_name(s: str) -> bool {
+    s != "" && !s.contains("\r") && !s.contains("\n") && !std.bytes.of_str(s).contains(0)
+}
+
+fn absolute_path(here: str, name: str) -> str {
+    if name.starts_with("/") { name.clone() } else if here == "/" { "/$name" } else { "$here/$name" }
+}
+
+fn path_fits(path: str) -> bool {
+    if path.len() <= 32768 { return true }
+    let units: u64 = 0
+    for b in std.bytes.of_str(path) {
+        if b < 128 || b >= 192 { units += 1 }
+        if b >= 240 { units += 1 }
+    }
+    units <= 32768
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) catch { _ => false }
+}
+
+priv fn location(here: str, name: str, mut target: Opening) -> str needs { std.sys.Fs } {
+    if name == "" { return "Empty file name" }
+    if exists(target.path) { return "" }
+    let hash = last_separator(name,'#')
+    if hash != 0 {
+        let slug = name[hash..name.len()].clone()
+        if hash == 1 || !clean_name(slug) || slug.len() > 4096 { return "Invalid heading slug" }
+        target.slug = slug
+        target.path = absolute_path(here,name[0..hash-1].clone())
+        return ""
+    }
+    let end = numbered(name)
+    if end == 0 { return "" }
+    if end == 1 { return "Empty file name" }
+    let head = name[0..end-1].clone()
+    target.path = absolute_path(here,head)
+    target.line = position(name,end)
+    let start = numbered(head)
+    if start != 0 && !exists(target.path) {
+        if start == 1 { return "Empty file name" }
+        if target.line == 0 { return "Invalid column number" }
+        target.line = position(head,start)
+        target.path = absolute_path(here,head[0..start-1].clone())
+    }
+    if target.line == 0 { "Invalid line number" } else { "" }
+}
+
+fn file_error(path: str, problem: store.Problem) -> str {
+    match problem {
+        .Missing => "$path: File or parent folder not found"
+        .ReadOnly => "$path: Permission denied"
+        .NotRegular => "$path: Directory or non-regular file"
+        _ => "$path: ${session.reason(problem)}"
+    }
+}
+
+priv fn inspect_target(mut target: Opening) -> str needs { store.Disk } {
+    let path = target.path.clone()
+    let file = store.open(path) catch { e => return file_error(path,e) }
+    if file.bytes.contains(0) || !std.bytes.is_valid_utf8(file.bytes) { return "$path: Binary or invalid UTF-8 file" }
+    if target.slug != "" {
+        let tree = markdown.parse(file.bytes,markdown.Options.for_path(path))
+        defer tree.close()
+        let want = target.slug.lower()
+        for h in tree.headings_in(file.bytes) {
+            if h.anchor == want { target.at = h.from; return "" }
+        }
+        return "$path: Unknown heading #${target.slug}"
+    }
+    ""
+}
+
+fn parse_open(args: [str], here: str, mut launch: Launch) -> u8 needs { store.Disk, std.sys.Fs, std.sys.Stdio } {
+    let literal = false
+    let stdin = false
+    let named = false
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if !literal && arg == "--" { literal = true; continue }
+        if !literal && arg == "-" {
+            if stdin { return diagnostic("Stdin requires a single input",2) }
+            stdin = true
+            continue
+        }
+        if !literal && (arg == "--stdin-name" || arg.starts_with("--stdin-name=")) {
+            if named { return diagnostic("Repeated --stdin-name",2) }
+            named = true
+            if arg == "--stdin-name" {
+                if i == args.len() { return diagnostic("Missing stdin name",2) }
+                launch.stdin_name = args[i].clone()
+                i += 1
+            } else { launch.stdin_name = arg[13..arg.len()].clone() }
+            let name = launch.stdin_name.clone()
+            if !clean_name(name) || name.len() > 255 || name.contains("/") || name.contains("\\") { return diagnostic("Invalid stdin name",2) }
+            continue
+        }
+        if !literal && arg.starts_with("-") { return diagnostic("Unknown option: $arg",2) }
+        let target = Opening { path: absolute_path(here,arg) }
+        let error = location(here,arg,mut target)
+        if error != "" { return diagnostic(error,2) }
+        if !path_fits(target.path) { return diagnostic("Path exceeds 32768 UTF-16 units",2) }
+        launch.files.push(target)
+    }
+    if stdin {
+        if !launch.files.is_empty() { return diagnostic("Stdin requires a single input",2) }
+        if !named { launch.stdin_name = "stdin.md" }
+        let bytes = std.sys.Stdio.read_all_bytes(10485761) catch { _ => return diagnostic("Cannot read stdin within 10 MiB",1) }
+        if bytes.len() > 10485760 { return diagnostic("Stdin exceeds 10 MiB",1) }
+        launch.content = bytes.to_str() catch { _ => return diagnostic("Stdin must be UTF-8",1) }
+        return 0
+    }
+    if named || launch.files.is_empty() { return diagnostic("Expected a file or stdin (-)",2) }
+    let files = std.mem.take(mut launch.files)
+    for file in files {
+        let target = file.clone()
+        let error = inspect_target(mut target)
+        if error == "" { launch.files.push(target) }
+        else {
+            if !launch.failed { let _ = diagnostic(error,1) }
+            launch.failed = true
+        }
+    }
+    if launch.files.is_empty() { 1 } else { 0 }
+}
+
+fn Desk.launch_file(mut d: Desk, file: Opening, jobs: std.sync.Channel<Job>) needs { Mac, ui.WindowHost, page.Shaper } {
+    d.open_file(file.path,0,jobs)
+    for p in mut d.panes {
+        if p.path != file.path { continue }
+        p.launch_line = if file.line != 0 || file.slug != "" || markdown_path(file.path) { file.line } else { 1 }
+        if file.slug != "" { p.goal = .Some((file.at,12.0)) }
+        return
+    }
+}
+
+fn Desk.stdin_page(mut d: Desk, launch: Launch, mut papers: Vec<Paper>) needs { Mac, ui.WindowHost, page.Shaper } {
+    let id = d.open_window(0)
+    let k = d.pane_of(id,0) ?? { return }
+    let doc = text.Document.open(std.bytes.of_str(launch.content),text.Options {}) catch { _ => return }
+    let tree = markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.for_path(launch.stdin_name))
+    let measures = d.panes[k].theme.measures(d.panes[k].column())
+    let read = page.read_document(tree,doc.text(),measures)
+    let i = papers.len()
+    papers.push_linear(Paper { id, doc: move doc, tree: move tree })
+    d.panes[k].stdin_name = launch.stdin_name.clone()
+    d.panes[k].locked = true
+    d.panes[k].show(papers[i],move read,.None,false)
+    Mac.title(d.panes[k].host,launch.stdin_name,"")
+}

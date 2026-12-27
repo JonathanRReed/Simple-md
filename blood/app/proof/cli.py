@@ -1,0 +1,73 @@
+"""Run the real parser and startup against generated files in an isolated profile."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+exe = Path(sys.argv[1]).resolve()
+
+
+def check(*args, code=0, data=b"", drive="", error="", cwd=None):
+    prefix = []
+    if drive:
+        (root/"steps").write_text(drive)
+        prefix = ["--headless-drive", str(root/"steps")]
+    p = subprocess.run([exe, *prefix, *args], cwd=cwd or root, env=env,
+                       input=data, capture_output=True, timeout=8)
+    assert p.returncode == code, (repr(args)[:120], p.returncode, p.stderr[:600])
+    if code:
+        assert not p.stdout and p.stderr and error.encode() in p.stderr, p
+    return (p.stdout + p.stderr).decode()
+
+
+with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+    root = Path(tmp).resolve()
+    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"home"),
+               SIMPLEMD_BLOOD_EDIT_ONLY=str(root), PWD="/")
+    for a in [(), ("-h",), ("--help",), ("export", "-h"), ("export", "--help")]:
+        assert check(*a).startswith("Usage: simplemd-blood")
+    for flag in ["--version", "-V"]:
+        assert check(flag) == "simplemd-blood 0.1.0\n"
+    for a in [["--unknown"], ["--stdin-name"], ["--stdin-name=a", "--stdin-name=b", "-"],
+              ["--format", "html"], ["--stdin-name=x", "a"], ["-", "-"], ["a", "-"],
+              [b"\xff"], ["#x"], ["a#"], ["a#x\n"], ["a#"+"é"*2049],
+              ["a:0"], ["a:4294967296"], ["a:0:1"], ["a:1:0"], ["a:1:4294967296"],
+              ["a"*32769], ["-" ,"--stdin-name="], ["-", "--stdin-name=a/b"],
+              ["-", "--stdin-name=a\\b"], ["-", "--stdin-name=a\r"], ["-", "--stdin-name="+"é"*128]]:
+        check(*a, code=2)
+    vanished = root/"vanished"
+    vanished.mkdir()
+    p = subprocess.run(["/bin/sh", "-c", 'cd "$1" && rmdir "$1" && exec "$2" missing', "sh", vanished, exe],
+                       env=env, capture_output=True)
+    assert p.returncode == 1 and b"working directory" in p.stderr, p
+    check("-", code=1, data=b"\xff", error="UTF-8")
+    check("-", code=1, data=b"x"*10485761, error="10 MiB")
+    (root/"binary").write_bytes(b"a\0b")
+    (root/"locked").touch(mode=0)
+    for name, reason in [("binary","Binary"), ("locked","Permission"), (".","Directory"),
+                         ("missing/file","not found"), ("none","not found")]:
+        check(name, code=1, error=reason)
+    print("Help, version, argument limits and diagnostics passed", flush=True)
+    for name in ["first.md", "last.md", "-", "--flag", "a#b", "a:2", "COMMIT_EDITMSG", "a.xyz"]:
+        (root/name).write_text("# One\n\né🙂\n\n" + "body\n\n"*100 + "# One\n\n" + "end\n\n"*50)
+    for name in ["-", "--flag", "COMMIT_EDITMSG", "a.xyz", "a#b", "a:2"]:
+        log = check("--", name, drive="say\nmode-place")
+        assert f"file {name} ready true" in log and "mode-place" in log, log
+    for name in ["first.md:3", "first.md:3:9", "a:2:3"]:
+        log = check("--", name, drive="say\nmode-place")
+        assert " 2 0 7" in log or " 2 7 7" in log, log
+    assert "mode-place" in check("first.md:4294967295",drive="mode-place")
+    for name in ["first.md#one-1","a#b#one-1"]:
+        log = check("--", name, drive="say")
+        assert "ready true" in log and "offset 0.0 " not in log, log
+    check("first.md#bad",code=1,error="Unknown heading")
+    log = check("first.md","binary","last.md","missing",drive="say",code=1,error="Binary")
+    assert "windows 2 file last.md ready true" in log and "missing:" not in log, log
+    log = check("--", "first.md","-",drive="say")
+    assert "windows 2 file - ready true" in log, log
+    for args, name in [([], "stdin.md"), (["--stdin-name", "doc.mdx"], "doc.mdx"),
+                       (["--stdin-name=doc.mdx"], "doc.mdx")]:
+        log = check("-",*args, data=b"# Test\n\n<X />", drive="menu 51\nsay")
+        assert f"stdin [{name}] mdx {str(name.endswith('.mdx')).lower()} editor 0" in log and "locked true" in log and "ready true" in log, log
+    print("CLI startup, locations, batches and read-only stdin passed")
