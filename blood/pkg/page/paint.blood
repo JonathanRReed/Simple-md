@@ -29,10 +29,22 @@ pub struct Words {
 pub struct Drawn { pub icon: Icon, pub clip: Rect }
 
 pub struct Shot {
-    pub alt: str = ""
+    block: u64 = 0
+    offset: u32 = 0
     pub path: str
     pub at: Rect
     pub clip: Rect
+}
+
+/// Copy the caption only when the viewer opens, never on each scroll frame.
+pub fn Page.caption(p: Page, shot: Shot) -> str {
+    let k=p.slot(shot.block)
+    if k<p.blocks.len() && p.blocks[k].i==shot.block {
+        for pic in p.blocks[k].laid.pics {
+            if pic.at==shot.offset && pic.path==shot.path { return pic.alt.clone() }
+        }
+    }
+    ""
 }
 
 pub struct Picture {
@@ -132,7 +144,7 @@ fn Page.paint_block(p: Page, b: Block, y: f32, view_: Rect, mut out: Picture) ne
     for q in l.pics {
         let i = q.area.to_u64()
         let r = Rect { x: p.snap(shifts[i] + q.x), y: p.snap(y + q.y), w: q.w, h: q.h }
-        if r.y+r.h >= view_.y && r.y <= view_.y+view_.h { out.shots.push(Shot { path: q.path.clone(), alt: q.alt.clone(), at: r, clip: clips[i] }) }
+        if r.y+r.h >= view_.y && r.y <= view_.y+view_.h { out.shots.push(Shot { path: q.path.clone(), block: b.i, offset: q.at, at: r, clip: clips[i] }) }
     }
     for i in l.icons { out.icons.push(Drawn { icon: Icon { x: x + i.x, y: p.snap(y + i.y), ..i }, clip: view_ }) }
     for r in l.rows {
