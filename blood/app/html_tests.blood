@@ -78,3 +78,9 @@ test "HTML pre ignores only the first line ending" {
     assert html.contains(">\n  word\n</code></pre>")
     assert !html.contains(">\n\n  word")
 }
+
+test "HTML keeps adjacent raw bullets together without merging distinct Markdown lists" {
+    let html = article_for("<ul><li>a</li><li>b</li></ul>\n\n- one\n\n* two")?
+    assert html.contains("<ul><li>a</li><li>b</li></ul>")
+    assert html.contains("<ul><li><p>one</p></li></ul><ul><li><p>two</p></li></ul>")
+}

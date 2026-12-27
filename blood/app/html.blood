@@ -210,7 +210,12 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
         if l.callout!="" { out.push("<strong>${escaped(l.callout)}</strong><br/>") }
         if l.shown.cards { out.push("<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14em),1fr));gap:1em\">") }
         let card: u64 = 0
+        let bullets = false
         for piece in l.shown.pieces {
+            if bullets && (piece.mark!="•" || piece.card!=card || !(piece.part is .Text)) {
+                out.push("</ul>")
+                bullets = false
+            }
             if piece.card!=card {
                 if card>0 { out.push("</div>") }
                 out.push("<div style=\"border:1px solid #dedee2;border-radius:8px;padding:1em;min-width:0;overflow:auto\">")
@@ -248,7 +253,11 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
                 _ => {
                     let mark=piece.mark.clone()
                     let close="</p>"
-                    if mark=="•" { out.push("<ul><li>"); close="</li></ul>" }
+                    if mark=="•" {
+                        if !bullets { out.push("<ul>"); bullets = true }
+                        out.push("<li>")
+                        close="</li>"
+                    }
                     else if mark.ends_with(".") {
                         out.push("<ol start=\"${escaped(mark.replace(".",""))}\"><li>")
                         close="</li></ol>"
@@ -263,6 +272,7 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
             }
             if out.len() > 134217728 { return "" }
         }
+        if bullets { out.push("</ul>") }
         if card>0 { out.push("</div>") }
         if l.shown.cards { out.push("</div>") }
         if copy { continue }
