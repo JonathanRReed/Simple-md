@@ -158,3 +158,14 @@ test "picker Open Quickly has the shifted Command O shortcut" {
     }
     assert count==1
 }
+
+test "picker shortens project parents at scalar boundaries and separates highlight terms" {
+    let start="abcdefghijklmnopqrstuvwxyz1234"
+    let end="ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"
+    assert quick_parent("/repo/$start$end/file.md",["/repo/"])=="$start$end"
+    assert quick_parent("/repo/${start}long$end/file.md",["/repo/"])=="${start}…$end"
+    assert quick_parent("/repo/${start}🌙$end/file.md",["/repo/"])=="${start}…$end"
+    assert quick_terms("West pier.md","west pier")==("west pier","")
+    assert quick_terms("West pier.md","East pier")==("pier","east")
+    assert quick_terms("West pier.md","Trips/East/pier")==("pier","trips east")
+}

@@ -565,6 +565,10 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
             17 => if d.pane_of(o.host,0) is .Some(k) {
                 if d.panes[k].picker.kind==QUICK && d.panes[k].choice==o.tag {
                     d.panes[k].picker.roots.push("$path/")
+                    let roots=d.panes[k].picker.roots.clone()
+                    for item in mut d.panes[k].picker.items {
+                        if item.path.starts_with("$path/") { item.hint=quick_parent(item.path,roots) }
+                    }
                 }
             }
             7 => if d.pane_of(o.host,0) is .Some(k) {

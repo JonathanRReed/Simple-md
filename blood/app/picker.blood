@@ -52,7 +52,8 @@ fn Picker.file(mut p: Picker, path: str, host: u64) {
         p.items.push(Choice { title:name_of(dir),hint:"",folder:true,path:dir })
         return
     }
-    p.items.push(Choice { title: name_of(path), hint: name_of(folder_of(path)), host, path: path.clone() })
+    let hint=if p.kind==QUICK { quick_parent(path,p.roots) } else { name_of(folder_of(path)) }
+    p.items.push(Choice { title:name_of(path),hint,host,path:path.clone() })
 }
 
 fn MenuEntry.hint(e: MenuEntry) -> str {
@@ -181,6 +182,7 @@ fn Picker.filter(mut p: Picker) {
     p.selected = 0
     p.rows.clear()
     let q = p.query.trim().lower()
+    let tokens=q.split(" ")
     let scores: Vec<u64> = []
     for x in p.items {
         if (p.kind==QUICK || p.kind==PALETTE) && q=="" && p.scanned && scores.len()>=p.initial { break }
@@ -191,7 +193,16 @@ fn Picker.filter(mut p: Picker) {
             if p.kind==QUICK {
                 for root in p.roots { if x.path.starts_with(root) { from=root.len(); break } }
             }
-            if x.path[from..x.path.len()].lower().contains(q) { score=4 }
+            let path=x.path[from..x.path.len()].lower()
+            if path.contains(q) { score=4 }
+            else if p.kind==QUICK && tokens.len()>1 {
+                score=3
+                for token in tokens {
+                    if token=="" || rank(x.title,token)<9 { continue }
+                    if !path.contains(token) { score=9; break }
+                    score=4
+                }
+            }
         }
         scores.push(score)
     }
@@ -555,11 +566,12 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         let x = r.x+if grouped { 102.0 } else if marked { 42.0 } else { 18.0 }
         let weight = if i==p.selected { 500u32 } else { 400u32 }
         let title = if item.path=="" { item.title.clone() } else { s.fitted(item.title,right-x-hint,LABEL,weight,ink) }
-        s.result_title(title,p.query,weight,ink,box(x,y,right-x-hint,ROW))
+        let (name_query,parent_query)=if p.kind==QUICK { quick_terms(item.title,p.query) } else { (p.query.clone(),"") }
+        s.result_title(title,name_query,weight,ink,box(x,y,right-x-hint,ROW))
         if hint == 0.0 { y += 32.0; continue }
-        let detail=if p.kind==TAB_LIST { s.fitted(item.hint,hint,CAPTION,400,muted) } else { item.hint.clone() }
+        let detail=if p.kind==TAB_LIST || p.kind==QUICK { s.fitted(item.hint,hint,CAPTION,400,muted) } else { item.hint.clone() }
         let width = s.measure_hint(detail,muted)
-        let _ = s.say(detail,right-std.num.min(hint,width),y+21.0,12.0,400,muted,box(right-hint,y,hint,32.0),true)
+        s.result_title(detail,parent_query,400,muted,box(right-std.num.min(hint,width),y,hint,ROW),12.0)
         y += 32.0
     }
     if p.kind==TAB_LIST { p.draw_folder(mut s,t,r,current) }
@@ -567,23 +579,23 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
 
 // Shape the full title in one pass so spaces and text direction survive
 // a change in weight. Match contiguous text before trying loose letters.
-fn Stage.result_title(mut s: Stage, title: str, query: str, weight: u32, ink: u32, row: page.Rect) needs { page.Shaper } {
+fn Stage.result_title(mut s: Stage, title: str, query: str, weight: u32, ink: u32, row: page.Rect, size: f32=LABEL) needs { page.Shaper } {
     let q = query.trim().lower()
     if q=="" || q.len()>64 {
-        let _ = s.say(title,row.x,row.y+21.0,LABEL,weight,ink,row,true)
+        let _ = s.say(title,row.x,row.y+21.0,size,weight,ink,row,true)
         return
     }
     let id = 0u32
     for word in mut s.said {
-        if word.query==q && word.text==title && word.weight==weight && word.rgba==ink {
+        if word.size==size && word.query==q && word.text==title && word.weight==weight && word.rgba==ink {
             word.used=true
             id=word.id
             break
         }
     }
     if id==0 {
-        let normal=page.Shaper.font("sans",LABEL,weight,0).id
-        let strong=page.Shaper.font("sans",LABEL,600,0).id
+        let normal=page.Shaper.font("sans",size,weight,0).id
+        let strong=page.Shaper.font("sans",size,600,0).id
         let runs: Vec<page.Run> = []
         let lower=title.lower()
         let start=0u64
@@ -601,7 +613,7 @@ fn Stage.result_title(mut s: Stage, title: str, query: str, weight: u32, ink: u3
         let lines: Vec<page.Line> = []
         id=page.Shaper.shape(std.bytes.of_str(title),runs,100_000.0,0.0,page.KEEP_LINES,mut lines)
         if id==0 { return }
-        s.said.push(Said { query:q,text:title.clone(),size:LABEL,weight,rgba:ink,id,width:0.0,used:true })
+        s.said.push(Said { query:q,text:title.clone(),size,weight,rgba:ink,id,width:0.0,used:true })
     }
     s.words(page.Words { text:id,line:0,x:row.x,base:row.y+21.0,clip:row },true)
 }
@@ -634,4 +646,45 @@ fn Desk.scan_picker(mut d: Desk,k: u64,papers: Vec<Paper>,mut picker: Picker) ne
         for root in roots { folders.push("$root\n") }
         Mac.nearby(d.panes[k].id,d.panes[k].choice,if picker.kind==QUICK && picker.everywhere { 1 } else { 0 },folders)
     }
+}
+
+// Until the index supplies a project root, show just the immediate folder.
+fn quick_parent(path: str, roots:[str]) -> str {
+    let folder=folder_of(path)
+    for root in roots {
+        if !folder.starts_with(root) { continue }
+        let label=folder[root.len()..folder.len()]
+        let units=0u64
+        let prefix=""
+        for ch in label.chars() {
+            units+=if ch.to_u64()>65535 { 2 } else { 1 }
+            if units<=30 { prefix.push_char(ch) }
+        }
+        if units<=66 { return label.clone() }
+        let end=label.len()
+        let left=36u64
+        while end>0 && left!=0 {
+            let at=end-1
+            while at>0 && !label.is_char_boundary(at) { at-=1 }
+            let size=if end-at==4 { 2u64 } else { 1u64 }
+            if left<size { break }
+            end=at
+            left-=size
+        }
+        return "${prefix}…${label[end..label.len()]}"
+    }
+    name_of(folder)
+}
+
+// A name match wins. Only send the remaining terms to the parent highlighter.
+fn quick_terms(title:str, query:str) -> (str,str) {
+    let q=query.trim().lower()
+    if rank(title,q)<9 { return (q,"") }
+    let name=""
+    let folder=""
+    for word in q.replace("/"," ").split(" ") {
+        if word=="" { continue }
+        if rank(title,word)<9 { name.push("$word ") } else { folder.push("$word ") }
+    }
+    (name.trim().clone(),folder.trim().clone())
 }
