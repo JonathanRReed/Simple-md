@@ -1,0 +1,16 @@
+namespace app
+
+test "writing shortcuts dispatch the formatting menu tags" {
+    let book=menu_book(true)
+    for (tag,key,mask) in [(62i32,"b",1u32),(63,"i",1),(64,"k",1),(67,"l",1),(144,"X",3),
+        (146,"0",9),(65,"1",9),(148,"2",9),(149,"3",9),(150,"4",9),(151,"5",9),(152,"6",9)] {
+        let matches=0u64
+        for entry in book.entries {
+            if entry.key==key && entry.keys==mask {
+                assert entry.tag==tag
+                matches+=1
+            }
+        }
+        assert matches==1
+    }
+}

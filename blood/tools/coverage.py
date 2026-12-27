@@ -54,7 +54,7 @@ partly('pkg/markdown/extras_tests.blood','GH-13 GH-16 GH-17 GH-18 GH-21 CFG-84 C
 works('pkg/markdown/extras_tests.blood','GH-02')
 partly('pkg/markdown/ranges_tests.blood','GH-15 GH-20')
 partly('pkg/page/source_tests.blood','LIVE-01 LIVE-13 LIVE-23')
-partly('pkg/session/commands_tests.blood','FMT-01 FMT-86 SRC-33 SRC-34 SRC-40')
+partly('pkg/session/commands_tests.blood','FMT-01 SRC-33 SRC-34 SRC-40')
 works('pkg/session/commands_tests.blood','SPELL-02 SPELL-04 SPELL-05')
 partly('pkg/session/commands_tests.blood','SPELL-13 SPELL-17 SPELL-18')
 partly('app/proof/editor','SRC-53')
@@ -69,6 +69,9 @@ partly('app/proof/actions','SAVE-76')
 partly('app/proof/writer.py','SAVE-119')
 works('pkg/page/NUMBERS.md','PERF-04 PERF-07')
 partly('pkg/page/NUMBERS.md','PERF-01 PERF-02 PERF-03 PERF-08')
+
+works('app/proof/writing_parity.py','FMT-02 FMT-03 FMT-04 FMT-05 FMT-06 FMT-08 FMT-09 FMT-11 FMT-12 FMT-13 FMT-16 FMT-17 FMT-20 FMT-21 FMT-22 FMT-23 FMT-24 FMT-25 FMT-26 FMT-27 FMT-28 FMT-29 FMT-31 FMT-32 FMT-34 FMT-35 FMT-36 FMT-37 FMT-38 FMT-39 FMT-40 FMT-41 FMT-42 FMT-43 FMT-44 FMT-45 FMT-48 FMT-49 FMT-50 FMT-52 FMT-53 FMT-54 FMT-56 FMT-59 FMT-62 FMT-63 FMT-64 FMT-65 FMT-66 FMT-67 FMT-68 FMT-69 FMT-70 FMT-71 FMT-72 FMT-73 FMT-74 FMT-75 FMT-76 FMT-78 FMT-86 FMT-90 FMT-91 FMT-92 FMT-93 FMT-94 FMT-95 FMT-96 FMT-97 FMT-100 FMT-101 FMT-102 FMT-104 FMT-105 FMT-106 FMT-114 FMT-115 FMT-117 FMT-119 FMT-120')
+partly('app/proof/writing_parity.py','FMT-55 FMT-58 FMT-77 FMT-82 FMT-84 FMT-85 FMT-88 FMT-89 FMT-113 FMT-116')
 
 counts = Counter()
 missing = Counter()

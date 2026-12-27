@@ -20,13 +20,13 @@ Normal launches open documents in Read. Users can edit files they opened directl
 | SRC-02 | partly | app/proof/writing.py wraps matching selections in Source. Real input methods and all protected contexts still need checks. |
 | FMT-14 | works | The window used Cmd-B and undo. Session tests cover nested stars and final newlines. |
 | FMT-15 | works | The window used Cmd-I inside bold and undid it. Session tests distinguish single and double stars. |
-| FMT-18 | partly | The session inserted escaped links and removed a link from its label or URL. Removal across several lines needs work. |
-| FMT-19 | partly | The session preserves a quote prefix. The mixed loop toggles headings. Metadata exclusions need work. |
+| FMT-18 | partly | `blood/app/proof/writing_parity.py` Link labels and URL selections pass. Multiline removal remains open. |
+| FMT-19 | works | `blood/app/proof/writing_parity.py` All six levels preserve quotes and line endings. The shortcut check is in format_tests.blood. |
 | FMT-30 | works | Tests choose a fence longer than embedded runs and remove backtick or tilde fences from the inside. |
-| FMT-33 | partly | Tests change only task markers in a mixed selection. MDX exclusions are incomplete. |
+| FMT-33 | partly | `blood/app/proof/writing_parity.py` Selection and MDX checks pass. Display math can still show a checkbox. |
 | FMT-47 | works | The session inserts the old two-column example between paragraphs. |
-| FMT-07 | partly | app/proof/writing.py navigates rectangular and ragged tables in Source and Live Preview. Missing cells appear when entered. Formatting widens the header to preserve extra cells. An uneven table still needs a manual check in Live Preview. |
-| FMT-46 | partly | Tests cover alignment, escaped pipes, code spans, CJK, combining marks and CRLF quotes. Padding uses estimated monospaced columns. |
+| FMT-07 | works | `blood/app/proof/writing_parity.py` Tab changes only the caret and skips the delimiter row. |
+| FMT-46 | works | `blood/app/proof/writing_parity.py` The quoted table keeps the escaped pipe and the caret. |
 | CLIP-01 | partly | app/proof/writing.py pastes a URL with an unmatched parenthesis over a selection and checks undo. The proof uses a private clipboard. |
 | CLIP-03 | partly | A rectangular HTML table wins over TSV. Empty cells and pipes survived. Mixed content needs work. |
 | CLIP-15 | works | A supplied panel result imported an outside PNG beside the note. Its bytes matched. The next key went inside the description. |
