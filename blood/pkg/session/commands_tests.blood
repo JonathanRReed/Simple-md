@@ -117,3 +117,23 @@ test "dense replacement preserves untouched separators, selection and one undo" 
     assert d.undo() is .Some(_) && d.is_saved()
     assert replacements(raw,sel,[text.Span { from: 1, to: 2 }],"").matches == 0
 }
+
+test "Go to Line skips a byte order mark and counts each line ending once" {
+    for nl in ["\n","\r\n","\r"] {
+        for prefix in ["","\u{feff}"] {
+            let body=""
+            let starts: Vec<u64>=[]
+            for n in 1..101u64 {
+                if n>1 { body.push(nl) }
+                starts.push(body.len())
+                body.push("Line $n")
+            }
+            let d=text.Document.open(std.bytes.of_str("$prefix$body"),text.Options {})?
+            defer d.close()
+            assert d.text().file().bom==(prefix!="")
+            for i in 0..starts.len() {
+                assert plan(d.text(),text.Selection {},.Line(i+1)).after==.Some(text.Selection.caret(starts[i]))
+            }
+        }
+    }
+}

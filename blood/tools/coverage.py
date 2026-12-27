@@ -21,6 +21,9 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('pkg/session/commands_tests.blood','FMT-109')
+map_checks('works','app/proof/daily_history.py','SRC-36 SRC-37',
+           'Tab switches retain the BOM, mixed endings and undo/redo. The newest edits survive 80 separate 25,000-byte pastes.')
 works('app/proof/daily_widgets.py','LIVE-20 LIVE-27')
 works('pkg/page/live_tests.blood','LIVE-28')
 works('app/proof/daily_emphasis.py','FMT-55 FMT-57')
