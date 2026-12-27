@@ -233,7 +233,9 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     if p.ready && p.editor.client==0 && p.note.body!="" { p.draw_note(all) }
     if p.ready && p.outline.open { p.draw_outline() }
     if p.find.open { p.draw_find(all, ink, muted) }
-    let chip = if p.toast != "" { p.toast.clone() } else { p.hover.clone() }
+    let chip = if p.toast!="" { p.toast.clone() } else if p.hover!="" { p.hover.clone() }
+        else if p.editor.client==0 { destination(p.page.room.folder,p.note.url) }
+        else if p.editor.live { destination(p.page.room.folder,p.editor.preview.destination) } else { "" }
     if chip != "" {
         let y = p.h - if p.editor.status == "" { 34.0 } else { 56.0 }
         let base = p.stage.quads.len()

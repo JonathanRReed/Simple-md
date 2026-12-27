@@ -191,7 +191,7 @@ priv fn Page.text_under(p: Page,x: f32,y: f32) -> Under needs { Shaper } {
     .Text
 }
 
-priv fn link_at(b: Block, at: u32) -> Option<Link> {
+fn link_at(b: Block, at: u32) -> Option<Link> {
     let n = b.laid.shown.look_at(at).link
     if n == 0 || n.to_u64() > b.laid.shown.links.len() { .None } else {
         let l: view Link = b.laid.shown.links[n.to_u64() - 1]

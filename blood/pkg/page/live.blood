@@ -3,6 +3,7 @@ namespace page
 /// The reader keeps the break points and the block heights. Only the row
 /// containing the caret gets a different shaped line.
 pub struct Live {
+    pub destination: str = ""
     pub id: u32 = 0
     pub line: u32 = 0
     pub extra: Vec<Words> = []
@@ -298,6 +299,10 @@ pub fn Page.focus(p: Page, tree: markdown.Tree, c: text.Content, at: u64) -> Liv
             for i in 0..b.laid.rows.len() { if b.laid.rows[i].from <= pos { candidate = i } }
             if !b.laid.rows.is_empty() {
                 let result = p.live_row(b, b.laid.rows[candidate], y, tree, c, at)
+                if !b.laid.shown.links.is_empty() && link_at(b,pos) is .Some(link) && link.note==0 &&
+                    at>=b.laid.shown.source_of(link.at,false) && at<=b.laid.shown.source_of(link.to,true) {
+                    result.destination=link.url.clone()
+                }
                 if result.id != 0 && !result.prefix && b.laid.shown.items.is_empty() && b.laid.rows.len() > 1 {
                     if construct(tree, c.line_span(c.point_at(at).line), at) is .Some(f) {
                         let a = b.laid.shown.place_of(f.from)

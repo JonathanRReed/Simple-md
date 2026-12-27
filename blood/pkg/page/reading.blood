@@ -104,23 +104,22 @@ pub fn Page.mention_of(p: Page, number: u64) -> Option<u64> {
 pub fn Reading.none() -> Reading { Reading { facts: Facts.new(), index: Index.of([]), moved: [], len: 0 } }
 
 /// References keep their source positions even when two point to the same note.
-@derive(Copy)
-pub struct Reference { pub at: u64, pub number: u64, pub x: f32, pub y: f32 }
+pub struct Reference { pub at: u64, pub number: u64, pub x: f32, pub y: f32, pub url: str = "" }
 
-pub fn Page.references_in_view(p: Page) -> Vec<Reference> needs { Shaper } {
+pub fn Page.references_in_view(p: Page, links: bool = false) -> Vec<Reference> needs { Shaper } {
     let out: Vec<Reference> = []
     let top = -p.into
     for k in p.slot(p.first)..p.blocks.len() {
         if top>=p.height { break }
         let b: view Block = p.blocks[k]
         for l in b.laid.shown.links {
-            if l.note==0 { continue }
+            if l.note==0 && (!links || l.url=="") { continue }
             for row in b.laid.rows {
                 if l.at<row.from || l.at>=row.to { continue }
                 let x = p.left+row.x-p.shift_of(b,row.area)+Shaper.caret(row.text,row.line,l.at-row.origin)
                 let y = top+row.top+row.height/2.0
                 if x>=0.0 && x<p.width && y>=0.0 && y<p.height {
-                    out.push(Reference { at:b.place_at(l.at,false),number:l.note,x,y })
+                    out.push(Reference { at:b.place_at(l.at,false),number:l.note,x,y,url:if l.note==0 { l.url.clone() } else { "" } })
                 }
                 break
             }

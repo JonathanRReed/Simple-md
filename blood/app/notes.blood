@@ -1,6 +1,7 @@
 namespace app
 
 struct NotePopup {
+    url: str = ""
     number: u64 = 0
     focus: Option<u64> = .None
     x: f32 = 0.0
@@ -77,7 +78,7 @@ fn Pane.note_step(mut p: Pane,paper: Paper,now: u64) {
 }
 
 fn Pane.focus_note(mut p: Pane,back: bool) -> bool needs { page.Shaper } {
-    let refs=p.page.references_in_view()
+    let refs=p.page.references_in_view(true)
     if refs.is_empty() { return false }
     let index=if back { refs.len()-1 } else { 0u64 }
     for i in 0..refs.len() {
@@ -92,7 +93,7 @@ fn Pane.focus_note(mut p: Pane,back: bool) -> bool needs { page.Shaper } {
         }
     }
     let r=refs[index]
-    p.note=NotePopup { number:r.number,focus:.Some(r.at),x:r.x,y:r.y+p.down(),due:1 }
+    p.note=NotePopup { number:r.number,url:r.url.clone(),focus:.Some(r.at),x:r.x,y:r.y+p.down(),due:if r.number==0 { 0 } else { 1 } }
     p.dirty=true
     true
 }

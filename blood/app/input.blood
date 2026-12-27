@@ -300,6 +300,14 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             let visible = d.panes[k].info_visible()
             let over = d.panes[k].over_counts()
             d.panes[k].mouse = (ev.a.to_f32()/16.0-d.panes[k].left(),ev.b.to_f32()/16.0)
+            let hover=""
+            let x=d.panes[k].mouse.0-if d.panes[k].editor.split { d.panes[k].source_width() } else { 0.0 }
+            let y=d.panes[k].mouse.1-d.panes[k].down()
+            if (d.panes[k].editor.split || d.panes[k].editor.live) && x>=0.0 && y>=0.0 &&
+                d.panes[k].page.under(x,y) is .Link { url,note,.. } && note==0 {
+                hover=destination(d.panes[k].page.room.folder,url)
+            }
+            if hover!=d.panes[k].hover { d.panes[k].hover=hover; d.panes[k].dirty=true }
             if visible!=d.panes[k].info_visible() || over!=d.panes[k].over_counts() { d.panes[k].dirty = true }
         }
         if ev.kind==4 && (ev.mods>>16)&3==1 {
@@ -323,6 +331,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
                 }
             }
         }
+        if ev.kind==6 || ev.kind==7 || ev.kind==8 { d.panes[k].hover="" }
         d.panes[k].editor.input.push(ev)
         return
     }
@@ -394,6 +403,13 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
 
 fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.HostEvent,x: f32,y: f32,jobs: std.sync.Channel<Job>)
     needs { ui.WindowHost, Mac, page.Shaper } {
+    if p.note.url!="" && (ev.kind==4 || ev.kind==6 || (ev.kind==7 && ev.a!=9 && ev.a!=25)) {
+        let url=p.note.url.clone()
+        p.note=NotePopup {}
+        p.dirty=true
+        if ev.kind==7 && ev.a==13 { return p.follow(mut o,papers,url,0,jobs) }
+        if ev.kind==7 && ev.a==27 { return }
+    }
     if p.note.number!=0 && p.note_drag(ev.kind,x,y) { return }
     if p.note.number!=0 && (ev.kind==4 || ev.kind==6 || (ev.kind==7 && ev.a!=9 && ev.a!=25)) {
         let note=p.note.number
@@ -512,7 +528,7 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
                 match p.page.under(x, y - down) {
                     .Link { url, note, .. } => {
                         shape = 1
-                        if note == 0 { hover = url.clone() } else { reference=note }
+                        if note == 0 { hover = destination(p.page.room.folder,url) } else { reference=note }
                     }
                     .Press { .. } => shape = 1
                     .Hint { full } => { hover = full.clone(); shape = 2 }
@@ -1035,6 +1051,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             d.panes[k].page.forget_all()
         }
         let mode = tag==SOURCE || tag==LIVE || tag==SIDE || tag==EDIT
+        if mode { d.panes[k].hover=""; d.panes[k].note=NotePopup {} }
         if mode && (d.panes[k].picker.docked || d.panes[k].outline.open) {
             d.panes[k].picker.focus = false
             d.panes[k].outline.focus = false

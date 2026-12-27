@@ -140,3 +140,27 @@ fn local_note(link: str) -> Option<(str,str)> {
     if !markdown_path(lower) && !lower.ends_with(".txt") { return .None }
     .Some((path,unescaped(fragment)))
 }
+
+/// Display a local target relative to this document, without changing
+/// its encoded query or fragment. Never resolve it on disk for hover.
+fn destination(folder: str,url: str) -> str {
+    if url=="" || external_link(url) { return url.clone() }
+    let raw=if url.starts_with("file:///") { url[7..url.len()].clone() } else { url.clone() }
+    if raw.starts_with("//") { return "" }
+    let end=0u64
+    while end<raw.len() && raw.byte(end)!=35 && raw.byte(end)!=63 { end+=1 }
+    if raw[0..end].contains(":") { return "" }
+    let path=joined(folder,unescaped(raw[0..end].clone()))
+    let from=folder.split("/")
+    let to=path.split("/")
+    let common=0u64
+    while common<from.len() && common<to.len() && from[common]==to[common] { common+=1 }
+    let label=""
+    for i in common..from.len() { if from[i]!="" { label.push("../") } }
+    for i in common..to.len() {
+        if i>common { label.push("/") }
+        label.push(to[i])
+    }
+    label.push(raw[end..raw.len()])
+    label
+}
