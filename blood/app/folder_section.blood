@@ -1,0 +1,58 @@
+namespace app
+
+// Folder results stay separate from tab order, keyboard indices and filtering.
+struct FolderSection {
+    path: str = ""
+    closed: bool = false
+    entries: Vec<str> = []
+}
+
+struct FolderRow { title: str, path: str, at: page.Rect }
+
+fn Pane.refresh_section(mut p: Pane,prefs: Preferences) needs { Mac } {
+    if !p.selected || p.picker.kind!=TAB_LIST { return }
+    let show=prefs.folders && p.ready && !p.part && p.editor.authorized && p.path!="" && p.stdin_name==""
+    let path=if show { folder_of(p.path) } else { "" }
+    if path==p.picker.section.path && prefs.folder_closed==p.picker.section.closed { return }
+    p.choice+=1
+    p.picker.section=FolderSection { path,closed:prefs.folder_closed }
+    p.picker.loading=show && !prefs.folder_closed
+    if p.picker.loading { Mac.siblings(p.id,p.choice,4,p.path) }
+    p.dirty=true
+}
+
+fn Picker.folder_rows(p: Picker, r: page.Rect) -> Vec<FolderRow> {
+    let rows:Vec<FolderRow>=[]
+    if p.kind!=TAB_LIST || p.section.path=="" || p.query!="" { return rows }
+    let y=r.y+SIDE_HEAD+p.rows.len().to_f32()*ROW+INSET
+    if y+ROW>r.y+r.h-INSET { return rows }
+    rows.push(FolderRow { title:name_of(p.section.path),path:"",at:box(r.x+INSET,y,r.w-2.0*INSET,ROW) })
+    if p.section.closed { return rows }
+    for i in 0..p.section.entries.len() {
+        y+=ROW
+        if y+ROW>r.y+r.h-INSET { break }
+        let more=i+1<p.section.entries.len() && y+2.0*ROW>r.y+r.h-INSET
+        let file=p.section.entries[i].clone()
+        rows.push(FolderRow { title:if more { "Open Quickly…" } else { name_of(file) },path:if more { "?" } else { file },at:box(r.x+INSET,y,r.w-2.0*INSET,ROW) })
+    }
+    rows
+}
+
+fn Picker.draw_folder(p: Picker, mut s: Stage,t: page.Theme,r: page.Rect,current:str) needs { page.Shaper } {
+    let ink=page.solid(t.ink,255)
+    let muted=page.solid(t.muted,255)
+    for row in p.folder_rows(r) {
+        let header=row.path==""
+        let active=row.path==current
+        let icon=if header { if p.section.closed { "chevron.right" } else { "chevron.down" } }
+            else if row.path=="?" { "magnifyingglass" } else { "doc.text" }
+        let at=row.at
+        if active { s.quad(plain(at,r,page.solid(t.select,255),if t.family==3 { page.solid(t.link,255) } else { 0 },CORNER),true) }
+        s.symbol(icon,at.x+8.0,at.y+10.0,CAPTION,muted,r,ICON,true)
+        let color=if header { muted } else if row.path=="?" { page.solid(t.link,255) } else { ink }
+        let size=if header { CAPTION } else { LABEL }
+        let weight=if header || active { 500u32 } else { 400u32 }
+        let title=s.fitted(row.title,at.w-36.0,size,weight,color)
+        let _=s.say(title,at.x+28.0,at.y+21.0,size,weight,color,at,true)
+    }
+}

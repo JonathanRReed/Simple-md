@@ -47,3 +47,23 @@ done:
     close(fd);
     return result;
 }
+
+// Menu actions name an existing regular file or a directory. Keep the same
+// link and device rules as local link checks. Only directories need a second pass.
+uint32_t sm_context_target(const uint8_t *root,size_t n,const uint8_t *relative,size_t m) {
+    if (!n || !m || n>=PATH_MAX || m>=PATH_MAX || root[0]!='/' || relative[0]=='/' ||
+        memchr(root,0,n) || memchr(relative,0,m)) return 0;
+    if (sm_local_target(root,n,relative,m,NULL,0)==0) return 1;
+    NSString *name=text_of(relative,m);
+    if (!name.length || [name.pathComponents containsObject:@".."]) return 0;
+    int base=open(text_of(root,n).fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_NOFOLLOW_ANY|O_CLOEXEC);
+    if (base<0) return 0;
+    int dir=openat(base,name.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_NOFOLLOW_ANY|O_CLOEXEC);
+    struct stat a,b;
+    struct statfs fs;
+    BOOL ok=dir>=0 && !fstatfs(dir,&fs) && (fs.f_flags&MNT_LOCAL) &&
+        !fstat(base,&a) && !fstat(dir,&b) && a.st_dev==b.st_dev;
+    if (dir>=0) close(dir);
+    close(base);
+    return ok ? 2 : 0;
+}

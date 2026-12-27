@@ -49,14 +49,17 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
         nodes.push(ui.engine.A11yNode {
             id, parent:0, x:r.x, y:r.y, w:r.w, h:r.h
             label_at:bytes.len().to_u32(), label_len:c.label.len().to_u32(), value_at:0, value_len:0
-            pos_in_set:0, set_size:0, role:c.role.raw(), flags:0, reserved:0, pad:0
+            pos_in_set:0, set_size:0, role:c.role.raw(), flags:if c.selected { ui.SELECTED } else { 0 }, reserved:0, pad:0
         })
         bytes.push_str(c.label)
         origin.insert(id,r)
         ids.push(id)
     }
-    let focus = 0u64
-    if p.picker.focus && p.picker.selected < p.picker.rows.len() {
+    let focus = if ids.contains(p.task_focus) { p.task_focus } else { 0u64 }
+    if p.editor.client==0 && focus==0 { p.task_focus=0 }
+    if p.picker.kind==QUICK && p.picker.scope_focus {
+        focus=FIRST_CONTROL+controls.len()-1
+    } else if p.picker.focus && p.picker.selected < p.picker.rows.len() {
         let g: view Picker = p.picker
         let r = g.frame(p.w,p.h,p.top)
         let item: view Choice = g.items[g.rows[g.selected]]
@@ -77,16 +80,19 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
 
 /// Use the same rectangles as pointer input. Keep the document's IDs separate.
 const FIRST_CONTROL: u64 = 0xFFFF_FFFF_0000_0000
-struct Control { label: str, role: ui.engine.Role, at: page.Rect }
+struct Control { label: str, role: ui.engine.Role, at: page.Rect, selected:bool = false }
 
 fn Pane.controls(p: Pane) -> Vec<Control> {
     let out: Vec<Control> = []
-    if p.picker.kind==0 {
+    if p.picker.kind==0 || p.picker.docked {
         for b in p.buttons {
             let label = match b.act {
+                .OpenProblem { forget } => if forget { "Remove from Recents" } else { "OK" }
+                .LoadRight => p.split.web_action.clone()
+                .LoadPictures => p.web.action.clone()
                 .New => "New"
                 .Panel => "Open"
-                .Open { path } => path.clone()
+                .Open { path } => if p.pinned && p.open_problem is .Some(_) && b.at.h==40.0 { "Retry" } else { path.clone() }
                 .Previous => "Find Previous"
                 .Next => "Find Next"
                 .Close => "Close Find"
@@ -120,8 +126,14 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 if top+ROW>p.h-INSET { break }
                 let item: view Choice = g.items[g.rows[i]]
                 let label = if item.folder { "Folder ${item.title}" } else { item.title.clone() }
-                out.push(Control { label,role:.Button,at:box(INSET,top,w*2.0,ROW) })
+                if tabs && item.pinned { label.push(", Pinned") }
+                if tabs && item.edited { label.push(", Edited") }
+                out.push(Control { label,role:.Button,at:box(INSET,top,w*2.0,ROW),selected:tabs && p.id==item.host })
                 top+=ROW
+            }
+            for row in g.folder_rows(r) {
+                let label=if row.path=="" { if g.section.closed { "Expand ${row.title}" } else { "Collapse ${row.title}" } } else { row.title.clone() }
+                out.push(Control { label,role:.Button,at:row.at })
             }
         }
         if p.outline.open {
@@ -135,7 +147,12 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
     } else if p.picker.kind!=0 && p.picker.kind!=PICTURE {
         let r = p.picker.frame(p.w,p.h,p.top)
         let label = if p.picker.kind==PALETTE { "Command Palette" } else { "Filter" }
-        out.push(Control { label:"$label ${p.picker.query}",role:.TextField,at:box(r.x,r.y,r.w,SEARCH_HEAD) })
+        let scope=p.picker.scope_button(r)
+        let width=if p.picker.kind==QUICK { scope.x-r.x } else { r.w }
+        out.push(Control { label:"$label ${p.picker.query}",role:.TextField,at:box(r.x,r.y,width,SEARCH_HEAD) })
+        if p.picker.kind==QUICK {
+            out.push(Control { label:if p.picker.everywhere { "Search everywhere" } else { "Search project" },role:.Button,at:scope })
+        }
     }
     if p.info_visible() && p.ready && p.summary.done && p.picker.kind==0 {
         let stats = "${p.summary.words} words, ${reading_minutes(p.summary.words)} minutes, ${p.summary.checked} of ${p.summary.tasks.len()} tasks"

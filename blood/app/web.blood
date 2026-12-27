@@ -1,0 +1,134 @@
+namespace app
+
+// Handles identify immutable picture bytes to Shaper and Pixels. Neither can start a request.
+service PictureRequests {
+    fn start(url: str) -> u64
+    fn state(token: u64) -> u32
+    fn cancel(token: u64)
+}
+
+layer WebRequests: PictureRequests needs { Mac } {
+    fn start(url: str) -> u64 { Mac.picture_start(url) }
+    fn state(token: u64) -> u32 { Mac.picture_state(token,0) }
+    fn cancel(token: u64) { let _=Mac.picture_state(token,1) }
+}
+
+struct WebNote {
+    revision: Option<u64> = .None
+    width: f32 = 0.0
+    dark: bool = false
+    allowed: bool = false
+    automatic: bool = false
+    action: str = ""
+    retry: bool = false
+    pending: bool = false
+}
+
+fn Pane.drop_pictures(mut p: Pane) needs { Mac } {
+    if p.picker.kind==PICTURE {
+        for item in p.picker.items { if item.path.starts_with("web:") { p.dismiss_picker(); break } }
+    }
+    for pic in p.page.room.web {
+        if pic.token!=0 { let _=Mac.picture_state(pic.token,1) }
+    }
+    p.page.room.web.clear()
+    p.page.room.editing=.None
+    p.web=WebNote {}
+}
+
+fn Pane.allow_pictures(mut p: Pane) {
+    if p.web.action=="" { return }
+    p.web.allowed=true
+    p.web.retry=true
+    p.dirty=true
+}
+
+priv fn add_picture(mut urls: Vec<str>, url: str) {
+    if urls.len()<200 && page.address_limit(url) && page.web_address(url) && !urls.contains(url) { urls.push(url.clone()) }
+}
+
+priv fn picture_urls(paper: Paper, article:page.Page, dark: bool, width: f32) -> Vec<str> {
+    let urls: Vec<str>=[]
+    let now=paper.content()
+    let pictures=false
+    paper.syntax().tokens(0,now.len()) { t =>
+        if t.kind==markdown.IMAGE || t.kind==markdown.HTML || t.kind==markdown.TAG_OPEN { pictures=true }
+        if t.kind==markdown.MDX_TAG {
+            let url=article.mdx_picture(t.from)
+            if !page.hidden_picture(url,dark) { add_picture(mut urls,url) }
+        }
+    }
+    if !pictures { return urls }
+    let bytes=now.bytes(0,now.len())
+    if !bytes.contains(58) { return urls }
+    for link in paper.syntax().links(bytes) {
+        if link.image && !page.hidden_picture(link.url,dark) { add_picture(mut urls,link.url) }
+    }
+    for url in page.html_picture_urls(paper.syntax().html_nodes(bytes),dark,width) {
+        if !page.hidden_picture(url,dark) { add_picture(mut urls,url) }
+    }
+    urls
+}
+
+fn Pane.web_step(mut p: Pane, paper: Paper, automatic: bool) -> bool needs { Mac,page.Shaper } {
+    let scan=p.web.revision!=.Some(p.revision) || p.web.dark!=p.theme.dark || p.web.width!=p.page.room.width
+    // Let a burst of edits settle before scanning a whole note. Active transfers
+    // still check the new addresses immediately so removals cancel promptly.
+    if scan && p.selected && p.editor.client!=0 && p.count_due!=0 && !p.web.pending && !p.web.retry && p.web.revision is .Some(_) {
+        return true
+    }
+    if !scan && p.web.automatic==automatic && !p.web.retry && !p.web.pending { return false }
+    p.web.automatic=automatic
+    if scan {
+        p.web.width=p.page.room.width
+        p.web.dark=p.theme.dark
+        let urls=picture_urls(paper,p.page,p.web.dark,p.web.width)
+        let next: Vec<page.WebPicture>=[]
+        for old in p.page.room.web {
+            if old.token!=0 && !urls.contains(old.url) { let _=Mac.picture_state(old.token,1) }
+        }
+        for url in urls {
+            let pic=page.WebPicture { url:url.clone() }
+            for old in p.page.room.web { if old.url==url { pic=old.clone(); break } }
+            next.push(move pic)
+        }
+        p.page.room.web=next
+        p.web.revision=.Some(p.revision)
+    }
+    let changed=provide { WebRequests } { p.web.update(mut p.page.room.web) }
+    if changed { p.page.forget_all(); p.dirty=true }
+    p.web.pending || changed
+}
+
+fn WebNote.update(mut note: WebNote, mut pics: Vec<page.WebPicture>) -> bool needs { PictureRequests,page.Shaper } {
+    let old=note.action.clone()
+    note.action=""
+    note.pending=false
+    let changed=false
+    let full=false
+    for pic in mut pics {
+        if !note.allowed && !note.automatic { note.action="Load pictures"; break }
+        if note.retry && pic.state>1 {
+            if pic.token!=0 { PictureRequests.cancel(pic.token) }
+            pic.token=0
+            pic.state=0
+        }
+        if pic.token==0 && !full {
+            pic.token=PictureRequests.start(pic.url)
+            full=pic.token==0
+            if !full { changed=true }
+        }
+        if pic.token!=0 && pic.state==0 {
+            pic.state=PictureRequests.state(pic.token)
+            if pic.state==1 && page.Shaper.picture("web:${pic.token}").w<=0.0 {
+                PictureRequests.cancel(pic.token)
+                pic.state=7
+            }
+            if pic.state!=0 { changed=true }
+        }
+        if pic.state==0 { note.pending=true }
+        if pic.state>1 { note.action="Try Again" }
+    }
+    note.retry=false
+    changed || note.action!=old
+}

@@ -17,6 +17,10 @@ pub const ORDER_REOPEN: u32 = 4
 pub const ORDER_FILE: u32 = 5
 
 pub extern service Mac {
+    fn context_target(root:[u8],relative:[u8]) -> u32 = "sm_context_target"
+    fn probe_pin(host:u64,index:i32,path:[u8]) = "sm_probe_pin"
+    fn picture_start(url: [u8]) -> u64 = "sm_picture_start"
+    fn picture_state(token: u64, remove: u32) -> u32 = "sm_picture_state"
     fn stage_export(dir: [u8], mut out: [u8]) -> u64 = "sm_stage_export"
     fn drop_export(stage: [u8]) = "sm_drop_export"
     fn publish_export(input: [u8], out: [u8], stage: [u8], force: u32) -> u32 = "sm_publish_export"
@@ -71,6 +75,9 @@ pub extern service Mac {
     fn expand(host: u64) -> u32 = "sm_expand"
     fn replacement(host: u64, index: u64, mut bytes: [u8]) -> u64 = "sm_replacement"
     fn table_html(mut out: [u8]) -> u64 = "sm_table_html"
+    fn asset(folder:[u8],relative:[u8],data:[u8]) -> u32 = "sm_asset"
+    fn board_image(mut out:[u8]) -> u64 = "sm_board_image"
+    fn test_image(path:[u8],panel:u32) -> u32 = "sm_test_image"
     fn image_path(folder: [u8], mut out: [u8]) -> u64 = "sm_image_path"
     fn edit_prompt(kind: u32, mut out: [u8]) -> u64 = "sm_edit_prompt"
     fn allowed(root: [u8], path: [u8]) -> u32 = "sm_allowed"
@@ -99,7 +106,9 @@ pub extern service Mac {
     fn tab(host: u64, id: u64, path: [u8], flags: u32, label: [u8]) = "sm_tab"
     fn prefer(host: u64) -> u32 = "sm_prefer"
     fn picker(host: u64, open: u32) = "sm_picker"
-    fn nearby(host: u64, turn: i32, folder: [u8]) = "sm_nearby"
+    fn stdin_chunk(mut bytes:[u8]) -> i32 = "sm_stdin_chunk"
+    fn cancel_nearby(pane:u64) = "sm_cancel_nearby"
+    fn nearby(host: u64, turn: i32, everywhere:u32, folder: [u8]) = "sm_nearby"
     fn siblings(host: u64, turn: i32, direction: i32, file: [u8]) = "sm_siblings"
     fn visible(host: u64) -> u32 = "sm_visible"
     fn capture(host: u64) = "sm_capture"
@@ -160,9 +169,9 @@ layer MacImages: HtmlImages needs { Mac } {
     }
 }
 
-fn make_html(tree: markdown.Tree, now: text.Content, folder: str, imports: Vec<page.Include>) -> Vec<u8> needs { Mac, page.Shaper } {
+fn make_html(tree: markdown.Tree, now: text.Content, folder: str, imports: Vec<page.Include>, web: Vec<page.WebPicture> = []) -> Vec<u8> needs { Mac, page.Shaper } {
     let _ = Mac.image_budget(1)
-    let result = provide { MacImages } { html_document(tree,now,folder,imports) }
+    let result = provide { MacImages } { html_document(tree,now,folder,imports,web) }
     if Mac.image_budget(0) == 0 { return [] }
     result
 }

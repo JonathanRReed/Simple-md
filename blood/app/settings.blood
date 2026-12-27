@@ -46,8 +46,13 @@ pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
     let s = Settings { dir, zoom: 1.0, frame: [0.0, 0.0, 0.0, 0.0], recent: [], state_was: "" }
     s.refresh(true)
     s.state_was = file_text("${s.dir}/state")
+    let pending: Option<Recent> = .None
     for l in s.state_was.clone().lines() {
         let (key, value) = pair(l)
+        if std.mem.take(mut pending) is .Some(last) {
+            if key=="opened" { last.opened=std.num.parse_u64(value) ?? 0 }
+            s.restore_recent(move last)
+        }
         if key=="find-pattern" { s.find_pattern=value=="true" }
         if key == "zoom" { s.zoom = std.num.clamp(std.num.parse_f64(value) ?? 1.0,0.7,1.8).to_f32() }
         if key=="across" || key=="stacked" {
@@ -58,19 +63,37 @@ pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
         if key=="section" { s.section=std.num.min(3u64,std.num.parse_u64(value) ?? 0).to_u32() }
         if key == "window" { s.frame=saved_frame(value) }
         if key == "pin" && s.pins.len() < 100 && value.starts_with("/") && !value.contains("\u{0}") && !s.pins.contains(value) { s.pins.push(value.clone()) }
-        if key == "opened" && !s.recent.is_empty() {
-            let last = s.recent.len()-1
-            s.recent[last].opened = std.num.parse_u64(value) ?? 0
-        }
-        if key == "recent" && s.recent.len() < MOST_RECENT {
-            let (place, rest) = cut(value, ' ')
-            let (down, path) = cut(rest, ' ')
-            if !path.starts_with("/") || path.contains("\u{0}") { continue }
-            let known = for r in s.recent { if r.path == path { break true } } else { false }
-            if !known { s.recent.push(Recent { path, place: std.num.parse_u64(place) ?? 0, down: (std.num.parse_f64(down) ?? 0.0).to_f32() }) }
+        if key=="recent" {
+            let (offset,rest)=cut(value,' ')
+            let (line,path)=cut(rest,' ')
+            if !path.starts_with("/") || path.contains("\u{0}") || path.contains("\r") || !path_fits(path) { continue }
+            let place=std.num.parse_u64(offset) ?? { continue }
+            let down=std.num.parse_f64(line) ?? { continue }
+            if !(down>= -1000000.0 && down<=1000000.0) { continue }
+            pending=.Some(Recent { path,place,down:down.to_f32() })
         }
     }
+    if move pending is .Some(last) { s.restore_recent(move last) }
     s
+}
+
+// Pair the optional time with its own path before sorting or deduplication.
+// Older state files have no times. Their order stays unchanged.
+fn Settings.restore_recent(mut s: Settings,move item: Recent) {
+    for i in 0..s.recent.len() {
+        if s.recent[i].path==item.path {
+            if s.recent[i].opened>=item.opened { return }
+            if (try s.recent.remove(i)) is .Err(_) { return }
+            break
+        }
+    }
+    let i=s.recent.len()
+    s.recent.push(move item)
+    while i>0 && s.recent[i].opened>s.recent[i-1].opened {
+        s.recent.swap(i,i-1)
+        i-=1
+    }
+    if s.recent.len()>MOST_RECENT { s.recent.truncate(MOST_RECENT) }
 }
 
 fn saved_frame(value: str) -> [f32;4] {
@@ -165,8 +188,8 @@ fn Settings.journal_dir(s: Settings) -> str needs { std.sys.Fs } {
     "${s.dir}/drafts"
 }
 
-/// A pin carries no permission to open a path. Restore its state only
-/// when the user opens the file again.
+/// Store the order of explicitly pinned paths. Startup probes them before
+/// offering lazy tabs, and selection opens the file.
 fn Settings.pin(mut s: Settings, path: str, on: bool) {
     if !path.starts_with("/") || path.contains("\n") || path.contains("\r") || path.trim() != path { return }
     for i in 0..s.pins.len() {
@@ -259,11 +282,21 @@ fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac,
     if d.office.settings.retry == 1 { d.office.settings.retry = now+2000 }
     if !d.panes.is_empty() && d.office.settings.reported != d.office.settings.issue {
         d.office.settings.reported = d.office.settings.issue.clone()
-        if d.office.settings.issue != "" { d.panes[0].tell(d.office.settings.issue) }
+        if d.office.settings.issue!="" {
+            let host=if d.office.headless { d.panes[d.panes.len()-1].host } else { Mac.key() }
+            let selected=d.pane_of(0,host) ?? (d.pane_of(0,d.panes[0].host) ?? 0)
+            d.panes[selected].tell(d.office.settings.issue)
+        }
     }
     let prefs = d.office.settings.prefs
     if before != prefs {
+        if before.everywhere!=prefs.everywhere { d.office.scopes=Map.new() }
         for p in mut d.panes {
+            if before.remote && !prefs.remote {
+                p.drop_pictures()
+                p.page.forget_all()
+                p.dirty=true
+            }
             if (!prefs.folders && p.picker.kind == SIBLINGS) ||
                 (prefs.everywhere != before.everywhere && p.picker.kind == QUICK) { p.dismiss_picker() }
             if before.tab_side!=prefs.tab_side { p.tab_changed=true }
@@ -288,7 +321,7 @@ fn Settings.show(s: Settings, open: bool) needs { Mac } {
     let names="${p.reading_font.name()}\n${p.writing_font.name()}\n${p.code_font.name()}"
     Mac.preferences(toggle(open),[p.theme,p.light,p.dark,toggle(p.github),p.reading_size-10,
         toggle(p.wrap),toggle(p.numbers),toggle(p.spelling),p.mode,p.paper,
-        p.face,p.height-100,p.width-40,toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere),toggle(p.keep_info),p.writing_face,p.code_face],page.swatches(),s.issue,names,"${s.dir}/config",s.section)
+        p.face,p.height-100,p.width-40,toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere),toggle(p.keep_info),p.writing_face,p.code_face,toggle(p.remote)],page.swatches(),s.issue,names,"${s.dir}/config",s.section)
 }
 
 fn Preferences.select(mut p: Preferences, field: i32, option: u64) {
@@ -311,6 +344,7 @@ fn Preferences.select(mut p: Preferences, field: i32, option: u64) {
         14 => p.folders = n == 1
         15 => p.autosave = n == 1
         17 => p.keep_info = n == 1
+        21 => p.remote = n == 1
         16 => p.everywhere = n == 1
         _ => ()
     }

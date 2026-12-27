@@ -19,6 +19,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
     }
     let x = page.Page.open(move read, p.theme.clone(), folder_of(p.path), p.column(), p.room(), p.scale)
     x.picked = picked
+    x.room.web = std.mem.take(mut p.page.room.web)
     x.room.charts = std.mem.take(mut p.page.room.charts)
     if place is .Some(at) && at.0 != 0 { x.go(paper.syntax(), paper.content(), at.0, at.1) }
     if p.outline.open { p.outline.load(paper) }
@@ -167,6 +168,14 @@ priv fn Desk.open_link_tab(mut d: Desk,k: u64,host: u64,jobs: std.sync.Channel<J
 
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
+    if ev.kind==4 || ev.kind==7 { d.panes[k].task_focus=0 }
+    if ev.kind==4 && (d.panes[k].web.action!="" || d.panes[k].split.web_action!="") {
+        for button in d.panes[k].buttons {
+            if !button.at.holds(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) { continue }
+            if button.act is .LoadPictures { return d.panes[k].allow_pictures() }
+            if button.act is .LoadRight && d.pane_of(d.panes[k].split.id,0) is .Some(j) { return d.panes[j].allow_pictures() }
+        }
+    }
     if ev.kind==4 && d.panes[k].reader_focus { d.panes[k].reader_focus=false; d.panes[k].dirty=true }
     if ev.kind==7 && ev.a==27 && d.panes[k].drag is .RailDrag { .. } {
         d.panes[k].drag=.Nothing
@@ -182,6 +191,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         if id<FIRST_CONTROL && d.panes[k].picker.kind==0 && d.panes[k].editor.client==0 {
             for v in d.panes[k].page.voices() {
                 if v.id==id && v.task is .Some(start) {
+                    d.panes[k].task_focus=id
                     return d.panes[k].toggle_read_task(d.office,papers,start,start)
                 }
             }
@@ -599,7 +609,21 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
                 p.editor.authorized = true
                 p.read(o.settings, path, jobs)
             }
+            .OpenProblem { forget } => {
+                if p.ready || p.editor.active { return }
+                if forget && p.open_problem==.Some(.Missing) {
+                    for i in 0..o.settings.recent.len() {
+                        if o.settings.recent[i].path!=p.path { continue }
+                        let _=try o.settings.recent.remove(i)
+                        o.list_recent()
+                        break
+                    }
+                }
+                p.closing=true
+            }
             .New => p.editor.commands.push(SOURCE)
+            .LoadRight => ()
+            .LoadPictures => p.allow_pictures()
             .Panel => Mac.open_panel()
             .Next => p.step(papers, true)
             .Previous => p.step(papers, false)
@@ -841,10 +865,17 @@ fn Pane.ask_menu(mut p: Pane, mut o: Office, x: f32, y: f32) needs { ui.WindowHo
     Mac.item(COPY_SOURCE, "Copy as Markdown", "", 0)
     Mac.item(COPY_RICH,"Copy as rich text","",0)
     Mac.item(COPY_HTML,"Copy as HTML","",0)
-    if link != "" && (external_link(link) || !link.contains(":")) {
-        Mac.item(FOLLOW_LINK,"Open Link","",0)
-        Mac.item(COPY_LINK, "Copy Link", "", 0)
-        if p.stdin_name=="" && local_note(link) is .Some(_) { Mac.item(OPEN_LINK_TAB,"Open in New Tab","",0) }
+    match menu_target(p.page.room.folder,link) {
+        .Blocked => link=""
+        .Follow => {
+            Mac.item(FOLLOW_LINK,"Open Link","",0)
+            Mac.item(COPY_LINK,"Copy Link","",0)
+            if p.stdin_name=="" && local_note(link) is .Some(_) { Mac.item(OPEN_LINK_TAB,"Open in New Tab","",0) }
+        }
+        .Reveal(_) => {
+            Mac.item(SHOW_LINK_FILE,"Reveal in Finder","",0)
+            Mac.item(COPY_LINK,"Copy Link","",0)
+        }
     }
     let path=""
     // A linked image has both actions. Only expose a path already
@@ -854,10 +885,8 @@ fn Pane.ask_menu(mut p: Pane, mut o: Office, x: f32, y: f32) needs { ui.WindowHo
         if !shot.at.holds(screen_x,y) || !shot.clip.holds(screen_x,y) || page.is_chart(shot.path) || !p.photos.loaded(shot.path) { continue }
         path=shot.path.clone()
         Mac.item(VIEW_IMAGE,"View Image","",0)
-        if path.starts_with("/") {
-            Mac.item(IMAGE_ADDRESS,"Copy Image Address","",0)
-            Mac.item(REVEAL_IMAGE,"Reveal in Finder","",0)
-        }
+        if path.starts_with("/") || path.starts_with("web:") { Mac.item(IMAGE_ADDRESS,"Copy Image Address","",0) }
+        if path.starts_with("/") { Mac.item(REVEAL_IMAGE,"Reveal in Finder","",0) }
         break
     }
     o.asked = (p.reader_id(),link,path,screen_x,y)
@@ -982,6 +1011,11 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             else { d.pick(k,tag,papers) }
             return d.panes[k].fit(papers)
         }
+        if tag==FOCUS_TABS && d.panes[k].picker.kind==TAB_LIST {
+            d.panes[k].picker.focus=true
+            d.panes[k].dirty=true
+            return Mac.picker(host,1)
+        }
         if tag==FOCUS_TABS && d.panes[k].zen { d.panes[k].reveal_zen(papers,true) }
         if tag==FOCUS_TABS || tag==LAST_TAB || tag==NEXT_TAB || tag==PREV_TAB {
             if d.panes[k].editor.marked.at!=ui.MAC_NONE { return }
@@ -1015,6 +1049,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             if id!=d.panes[k].id && id!=d.panes[k].split.id { return }
             let j=d.pane_of(id,0) ?? { return }
             if d.panes[j].stdin_name!="" { return }
+            if !(menu_target(folder_of(d.panes[j].path),d.office.asked.1) is .Follow) { return }
             let (file,anchor)=local_note(d.office.asked.1) ?? { return }
             let path=joined(folder_of(d.panes[j].path),file)
             for existing in 0..d.panes.len() {
@@ -1051,6 +1086,11 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             d.panes[k].picker.magnify(tag)
             d.panes[k].dirty = true
             return
+        }
+        if tag==QUICK && d.panes[k].picker.docked {
+            let query=d.panes[k].picker.query.clone()
+            d.panes[k].dismiss_picker()
+            return d.pick(k,QUICK,papers,query)
         }
         if tag == SIBLINGS && d.panes[k].picker.kind == SIBLINGS { return d.panes[k].dismiss_picker() }
         d.panes[k].divider_focus=false
@@ -1115,6 +1155,13 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         }
         if tag == SORT_TABLE && d.panes[k].editor.client == 0 { return d.pick(k,tag,papers) }
         if tag == PICTURE { return d.panes[k].view_picture() }
+        if tag == LOAD_PICTURES {
+            if d.panes[k].split.focused {
+                if d.pane_of(d.panes[k].split.id,0) is .Some(j) { d.panes[j].allow_pictures() }
+                return
+            }
+            return d.panes[k].allow_pictures()
+        }
         if tag == PALETTE || tag == QUICK || tag == SIBLINGS || tag == TASKS { return d.pick(k, tag, papers) }
     }
     match tag {
@@ -1154,7 +1201,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
                     p.dirty=true
                 }
             }
-            return d.list_recent()
+            return d.office.list_recent()
         }
         EDITORIAL | GITHUB | SOLARIZED | CONTRAST => {
             let family = (tag - EDITORIAL).to_u32()
@@ -1214,7 +1261,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         p.dirty=true
         return
     }
-    if tag==LOOK_UP || (tag>=FOLLOW_LINK && tag<=VIEW_IMAGE) {
+    if tag==LOOK_UP || tag==SHOW_LINK_FILE || (tag>=FOLLOW_LINK && tag<=VIEW_IMAGE) {
         return p.context_action(mut o,papers,tag,jobs)
     }
     if tag==TASK && p.editor.client==0 {

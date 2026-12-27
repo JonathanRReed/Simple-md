@@ -119,3 +119,89 @@ test "palette entries match visible menu labels and key equivalents for Read, So
         assert visible.contains(SIBLINGS)==state.folders
     }
 }
+
+test "picker history retains one hundred latest distinct paths and known times" {
+    let s=Settings { dir:"", zoom:1.0, frame:[0.0;4], recent:[], state_was:"" }
+    for i in 1..102u64 { s.seen("/notes/$i.md",.None,i) }
+    s.seen("/notes/2.md",.None,102)
+    assert s.recent.len()==100
+    assert s.recent[0].path=="/notes/2.md" && s.recent[0].opened==102
+    for i in 1..100u64 {
+        assert s.recent[i].opened==102-i && s.recent[i].path=="/notes/${102-i}.md"
+    }
+    assert opened_ago(0,300)==""
+    assert opened_ago(1,60)=="Just now"
+    assert opened_ago(1,61)=="1 min ago"
+    assert opened_ago(1,3600)=="59 min ago"
+    assert opened_ago(1,3601)=="1 hr ago"
+    assert opened_ago(1,86401)=="1 day ago"
+    assert opened_ago(1,172801)=="2 days ago"
+}
+
+test "picker merges unordered history and keeps legacy entries in original order" {
+    let s=Settings { dir:"", zoom:1.0, frame:[0.0;4], recent:[], state_was:"" }
+    for (path,time) in [("/legacy.md",0u64),("/first.md",10),("/second.md",20),("/first.md",30),("/last.md",0)] {
+        s.restore_recent(Recent { path:path.clone(),place:time,down:0.0,opened:time })
+    }
+    assert s.recent.len()==4 && s.recent[0].place==30 && s.recent[1].place==20
+    assert s.recent[2].path=="/legacy.md" && s.recent[2].opened==0
+    assert s.recent[3].path=="/last.md" && s.recent[3].opened==0
+    for i in 1..110u64 { s.restore_recent(Recent { path:"/$i.md",place:0,down:0.0,opened:i+40 }) }
+    assert s.recent.len()==100 && s.recent[0].opened==149 && s.recent[99].opened==50
+}
+
+test "picker Open Quickly has the shifted Command O shortcut" {
+    let book=menu_book(true)
+    let count=0u64
+    for e in book.entries {
+        if e.tag==QUICK { count+=1; assert e.key=="O" && e.keys==CMD | SHIFT }
+    }
+    assert count==1
+}
+
+test "picker shortens project parents at scalar boundaries and separates highlight terms" {
+    let start="abcdefghijklmnopqrstuvwxyz1234"
+    let end="ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"
+    assert quick_parent("/repo/$start$end/file.md",["/repo/"])=="$start$end"
+    assert quick_parent("/repo/${start}long$end/file.md",["/repo/"])=="${start}…$end"
+    assert quick_parent("/repo/${start}🌙$end/file.md",["/repo/"])=="${start}…$end"
+    assert quick_terms("West pier.md","west pier")==("west pier","")
+    assert quick_terms("West pier.md","East pier")==("pier","east")
+    assert quick_terms("West pier.md","Trips/East/pier")==("pier","trips east")
+}
+
+test "picker reports a slow document after fifteen seconds" {
+    assert opening_wait(20,20)==15000
+    assert opening_wait(20,15000000019)==1
+    assert opening_wait(20,15000000020)==0
+    assert opening_wait(20,19000000000)==0
+}
+
+test "picker ignores superseded batches and bounds combined results before ranking" {
+    let p=Picker { kind:QUICK,loading:true,query:"last" }
+    p.file("/tabs/one.md",3)
+    p.file("/recent/two.md",0)
+    assert !p.receive_files(4,3,"/old/last.md")
+    assert !p.receive_files(4,3,"")
+    assert p.loading && p.items.len()==2
+    for i in 0..19997u64 { let _=p.receive_files(4,4,"/notes/$i.md") }
+    let _=p.receive_files(4,4,"/tabs/one.md\n/new/last.md\n/extra/last.md")
+    assert p.items.len()==20000 && p.receive_files(4,4,"")
+    assert !p.loading && p.rows.len()==1 && p.items[p.rows[0]].path=="/new/last.md"
+    assert !p.receive_files(4,4,"/late/last.md")
+}
+
+test "picker only replaces folder results after a complete refresh" {
+    let p=Picker { kind:SIBLINGS,docked:true,query:"md" }
+    p.file("/notes/A.md",0)
+    p.file("/notes/B.md",0)
+    p.filter()
+    p.selected=1
+    p.begin_folder_refresh()
+    p.incoming_files.push("/notes/C.md")
+    assert p.finish_folder(false)
+    assert !p.loading && p.rows.len()==2 && p.items[p.rows[p.selected]].title=="B.md"
+    p.begin_folder_refresh()
+    p.incoming_files.push("/notes/C.md")
+    assert p.finish_folder(true) && p.rows.len()==1 && p.items[p.rows[0]].title=="C.md"
+}

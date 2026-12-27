@@ -26,6 +26,12 @@ pub struct Office {
     tab_file: str = ""
     recorded: bool = false
     switches: u64 = 0
+    feed: Feed = Feed {}
+    wait_batch: bool = false
+    exit_on_close: bool = false
+    scopes: Map<u64,bool> = Map.new()
+    pin_probes: u64 = 0
+    pin_home: u64 = 0
 }
 
 priv const IDLE: u64 = 86_400_000
@@ -103,10 +109,10 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
     id
 }
 
-fn Desk.list_recent(d: Desk) needs { Mac } {
+fn Office.list_recent(o: Office) needs { Mac } {
     let paths = ""
-    for i in 0..std.num.min(12,d.office.settings.recent.len()) { paths.push("${d.office.settings.recent[i].path}\n") }
-    if !d.office.headless && d.office.menu.theme != 9 { Mac.recent(paths, CLEAR_RECENT) }
+    for i in 0..std.num.min(12,o.settings.recent.len()) { paths.push("${o.settings.recent[i].path}\n") }
+    if !o.headless && o.menu.theme != 9 { Mac.recent(paths, CLEAR_RECENT) }
 }
 
 /// Which window has a number or a host.
@@ -122,7 +128,7 @@ pub fn Desk.open_file(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<
 
 fn Desk.open_in(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>, window: bool) needs { ui.WindowHost, Mac, page.Shaper } {
     for i in 0..d.panes.len() {
-        if d.panes[i].path == path && (d.panes[i].ready || d.panes[i].checking) {
+        if d.panes[i].path == path && (d.panes[i].ready || d.panes[i].checking || d.panes[i].sleeping_pin) {
             if !d.panes[i].editor.authorized {
                 d.panes[i].editor.authorized = true
                 d.panes[i].toast = ""
@@ -171,7 +177,8 @@ pub fn Pane.read(mut p: Pane, settings: Settings, path: str, jobs: std.sync.Chan
     ask(p, jobs)
 }
 
-fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) {
+fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
+    if p.path!=path { p.drop_pictures() }
     let goal = settings.place_in(path)
     p.changes = page.ChangesOnDisk {}
     p.missing = false
@@ -189,6 +196,8 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) {
     p.identity = .None
     p.part = false
     p.goal = goal
+    p.open_problem=.None
+    p.opening_since=0
     p.words = ("", "")
 }
 
@@ -233,6 +242,17 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
         }
         if x.chart is .Some(c) { p.page.received(x.path, c) }
         p.photos.put(p.host, x.path, x.w, x.h, x.pixels)
+        if x.path.starts_with("web:") && !p.photos.loaded(x.path) {
+            // A valid header does not guarantee that the pixel stream decoded.
+            for item in mut p.page.room.web {
+                if item.state==1 && "web:${item.token}"==x.path {
+                    let _=Mac.picture_state(item.token,1)
+                    item.state=7
+                    p.web.action="Try Again"
+                }
+            }
+            p.page.forget_all()
+        }
         p.dirty = true
     } else if n.turn == p.turn {
         p.checking = n.part
@@ -256,6 +276,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     p.check_at = 1
                 }
             } else if why == .Busy { p.check_at = ui.WindowHost.now_ns() + 150_000_000 } else if p.ready { p.tell(words_for(why, p.path).0) } else {
+                p.open_problem=.Some(why)
                 p.words = words_for(why, p.path)
                 p.identity = .None
                 p.dirty = true
@@ -299,6 +320,10 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     }
                     p.missing = false
                     p.identity = .Some(id)
+                    if !part && p.wait_tab && p.launch_line==0 && p.goal is .Some(target) {
+                        p.editor.at=.Some(target.0)
+                        p.editor.commands.push(SOURCE)
+                    }
                     if !part { p.goal = .None }
                     if !part && p.launch_line != 0 {
                         let c = papers[i].content()
@@ -423,6 +448,8 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
         p.stage.tidy()
         p.stage.tidy()
         p.split.clear()
+        Mac.cancel_nearby(p.id)
+        p.drop_pictures()
         p.photos.close(p.host)
         if p.selected { windows.push(p.sh) }
         if paper_of(papers, p.id) is .Some(i) {
@@ -431,6 +458,7 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
         }
     }
     for sh in mut windows { sh.close() }
+    if d.panes.is_empty() && d.office.exit_on_close { d.office.quitting=true }
     if d.office.testing && !d.panes.is_empty() && d.pane_of(0,Mac.key()) is .None { Mac.front(d.panes[d.panes.len()-1].host) }
     d.office.settings.save()
 }
@@ -455,10 +483,18 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
     d.apply_settings(papers)
     d.receive(mut papers, news)
     d.update_tabs(papers)
+    // Both Live and Side by Side settle their layouts inside editors().
+    // Invalidate changed picture sizes before that pass, never after it.
+    let picture_wait=IDLE
+    for pane in mut d.panes {
+        if pane.ready && !pane.part && !pane.checking && !pane.closing && !pane.editor.closing && paper_of(papers,pane.id) is .Some(i) {
+            if pane.web_step(papers[i],d.office.settings.prefs.remote) { picture_wait=40 }
+        }
+    }
     let editing = if d.office.logs != "" {
         d.editors(mut papers, io, jobs)
     } else { IDLE }
-    let next = std.num.min(editing, d.serve(mut papers, jobs))
+    let next = std.num.min(picture_wait,std.num.min(editing, d.serve(mut papers, jobs)))
     d.update_menus()
     std.hot.box_put<Desk>(box_id, move d)
     next
@@ -468,7 +504,19 @@ fn Desk.receive(mut d: Desk, mut papers: Vec<Paper>, news: std.sync.Channel<News
     loop {
         match move news.try_recv() {
             .Ok(n) => {
-                if d.pane_of(n.pane, 0) is .Some(k) { if d.panes[k].take(mut d.office, mut papers, move n) { d.list_recent() } } else { n.close() }
+                if d.pane_of(n.pane, 0) is .Some(k) {
+                    if d.panes[k].closing { n.close(); continue }
+                    if n.id.inode!=0 && n.turn==1 && d.panes[k].turn==1 && !d.panes[k].ready &&
+                        !d.panes[k].editor.active && d.panes[k].editor.authorized && n.path==d.panes[k].path {
+                        if d.same_document(k,n.id) is .Some(j) {
+                            if d.panes[k].selected { d.select_tab(j) }
+                            d.panes[k].closing=true
+                            n.close()
+                            continue
+                        }
+                    }
+                    if d.panes[k].take(mut d.office, mut papers, move n) { d.office.list_recent() }
+                } else { n.close() }
             }
             .Err(_) => break
         }
@@ -491,6 +539,21 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
             }
             ORDER_MENU => d.command(papers, o.tag, o.host, jobs)
             ORDER_OPEN => d.open_file(path, o.host, jobs)
+            16 => {
+                d.office.pin_probes=d.office.pin_probes.saturating_sub(1)
+                if path!="" && !d.office.quitting { d.add_pin(o.host,path) }
+                if d.office.pin_probes==0 && d.office.pin_home!=0 { d.finish_pin_launch() }
+            }
+            15 => if d.pane_of(o.host,0) is .Some(k) {
+                if d.panes[k].choice!=o.tag { continue }
+                if d.panes[k].picker.kind==TAB_LIST {
+                    d.panes[k].picker.loading=false
+                    d.panes[k].tell(path)
+                } else if d.panes[k].picker.kind==SIBLINGS {
+                    if !d.panes[k].picker.finish_folder(false) { d.panes[k].dismiss_picker() }
+                    d.panes[k].tell(path)
+                }
+            }
             13 => if d.pane_of(o.host,0) is .Some(k) {
                 if d.panes[k].picker.kind == SIBLINGS && d.panes[k].choice == o.tag {
                     d.panes[k].dismiss_picker()
@@ -498,14 +561,17 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                     else { d.neighbor(k,path,false,papers,jobs) }
                 }
             }
-            6 => if d.pane_of(o.host,0) is .Some(k) {
-                if d.panes[k].picker.kind == SIBLINGS && d.panes[k].choice == o.tag {
-                    if path != "" { d.panes[k].picker.file(path, 0) }
+            6 | 19 => if d.pane_of(o.host,0) is .Some(k) {
+                if d.panes[k].choice!=o.tag { continue }
+                if d.panes[k].picker.kind==TAB_LIST {
+                    if path!="" { d.panes[k].picker.section.entries.push(path.clone()) }
+                    else { d.panes[k].picker.loading=false; d.panes[k].dirty=true }
+                } else if d.panes[k].picker.kind==SIBLINGS {
+                    if path != "" { d.panes[k].picker.incoming_files.push(path.clone()) }
                     else {
                         let p = std.mem.replace(mut d.panes[k].picker,Picker {})
-                        p.loading = false
-                        p.filter()
-                        if p.docked || p.rows.len() == 300 {
+                        let _=p.finish_folder(true,o.kind==19)
+                        if p.docked || o.kind==19 {
                             for i in 0..p.rows.len() { if p.items[p.rows[i]].path == d.panes[k].path { p.selected = i } }
                         }
                         d.panes[k].picker = move p
@@ -513,19 +579,28 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                     }
                 }
             }
-            7 => if d.pane_of(o.host,0) is .Some(k) {
-                if (d.panes[k].picker.kind==QUICK || d.panes[k].picker.kind==PALETTE) && d.panes[k].choice==o.tag {
-                    if path!="" {
-                        for file in path.lines() { d.panes[k].picker.file(file,0) }
-                    } else {
-                        d.panes[k].picker.loading = false
-                        d.panes[k].picker.filter()
-                        d.panes[k].dirty = true
+            18 => if d.pane_of(o.host,0) is .Some(k) {
+                if d.panes[k].picker.kind==QUICK && d.panes[k].choice==o.tag {
+                    d.panes[k].picker.filter()
+                    d.panes[k].dirty=true
+                }
+            }
+            17 => if d.pane_of(o.host,0) is .Some(k) {
+                if d.panes[k].picker.kind==QUICK && d.panes[k].choice==o.tag {
+                    d.panes[k].picker.roots.push("$path/")
+                    let roots=d.panes[k].picker.roots.clone()
+                    for item in mut d.panes[k].picker.items {
+                        if item.path.starts_with("$path/") { item.hint=quick_parent(item.path,roots) }
                     }
                 }
             }
+            7 => if d.pane_of(o.host,0) is .Some(k) {
+                let choice=d.panes[k].choice
+                if d.panes[k].picker.receive_files(choice,o.tag,path) { d.panes[k].dirty=true }
+            }
             8 => if d.pane_of(0,o.host) is .Some(k) {
-                if o.tag==1 && path!="" { d.panes[k].browse(path,2) }
+                if o.tag==2 { d.panes[k].drop_image(path) }
+                else if o.tag==1 && path!="" { d.panes[k].browse(path,2) }
                 else if path!="" {
                     let name = name_of(path)
                     let dot: u64 = 0
@@ -564,13 +639,32 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
 /// Timers, searching, drawing. It returns how many milliseconds there is nothing to do.
 fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) -> u64 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost, store.Disk } {
     d.sweep(mut papers)
+    d.poll_feed(mut papers)
     d.update_tabs(papers)
     d.sync_splits(papers)
     d.restore_sidebar(papers)
     let wait = if d.office.settings.retry == 0 { IDLE } else { d.office.settings.retry.saturating_sub(ui.WindowHost.now_ns()/1_000_000) }
+    if d.office.feed.pane!=0 { wait=std.num.min(wait,25) }
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
     let recent = d.office.settings.recent.clone()
     for p in mut d.panes {
+        if p.checking && !p.ready && p.path!="" && p.open_problem is .None {
+            let now=ui.WindowHost.now_ns()
+            if p.opening_since==0 { p.opening_since=now }
+            let left=opening_wait(p.opening_since,now)
+            if left==0 {
+                p.open_problem=.Some(.Busy)
+                p.words=("${name_of(p.path)} is taking a while","The file is still opening.")
+                p.dirty=true
+            } else { wait=std.num.min(wait,left) }
+        }
+        p.refresh_section(d.office.settings.prefs)
+        if p.selected && p.sleeping_pin {
+            p.sleeping_pin=false
+            p.editor.authorized=true
+            let path=p.path.clone()
+            p.read(d.office.settings,path,jobs)
+        }
         let depth=if d.office.settings.prefs.rail { d.office.settings.prefs.levels } else { 0u32 }
         if depth!=p.rail_depth { p.rail_depth=depth; p.dirty=true }
         if p.selected && !p.resizing_side {
@@ -641,6 +735,9 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         }
         let at = paper_of(papers, p.id)
         let busy = false
+        if p.ready && !p.part && !p.checking && !p.closing && p.web.revision!=.Some(p.revision) {
+            wait=std.num.min(wait,if p.web.pending { 1 } else { 40 })
+        }
         if p.selected { if at is .Some(i) { busy = p.work(papers[i], papers, now) } }
         let visible = p.selected && (d.office.headless || Mac.visible(p.host) != 0)
         let returning = visible && p.suspended
@@ -684,7 +781,7 @@ fn Desk.update_menus(mut d: Desk) needs { Mac } {
     if first { build_menus(d.office.logs != "") }
     if !d.office.headless && !d.panes.is_empty() { show_state(d.office.menu, state) }
     d.office.menu = state
-    if first { d.list_recent() }
+    if first { d.office.list_recent() }
 }
 
 fn Desk.state(d: Desk) -> MenuState needs { Mac } {
@@ -695,6 +792,7 @@ fn Desk.state(d: Desk) -> MenuState needs { Mac } {
 
 fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     let out = MenuState { theme: d.office.settings.prefs.theme, family: d.office.settings.prefs.family(d.office.dark), github: d.office.settings.prefs.github, size: d.office.settings.prefs.reading_size, closed: !d.office.closed.is_empty() }
+    out.web = if d.panes[k].split.focused { d.panes[k].split.web_action!="" } else { d.panes[k].web.action!="" }
     out.zen = d.panes[k].zen
     out.wrap = d.office.settings.prefs.wrap
     out.numbers = d.office.settings.prefs.numbers
@@ -784,4 +882,9 @@ fn Desk.file_command(mut d: Desk, k: u64, tag: i32) -> bool needs { ui.WindowHos
         return true
     }
     false
+}
+
+// Milliseconds until the reader should offer to dismiss a slow open.
+fn opening_wait(start: u64, now: u64) -> u64 {
+    (15000000000u64.saturating_sub(now.saturating_sub(start))+999999)/1000000
 }

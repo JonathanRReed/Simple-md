@@ -3,6 +3,8 @@ namespace app
 
 @derive(Copy, Eq)
 struct Preferences {
+    assets: AssetFolder = AssetFolder {}
+    remote: bool = false
     theme: u32 = 0
     light: u32 = 0
     dark: u32 = 0
@@ -28,6 +30,7 @@ struct Preferences {
     levels: u32 = 3
     motion: bool = true
     folders: bool = true
+    folder_closed: bool = false
     tab_side: bool = false
     tab_width: u32 = 180
     tab_collapsed: bool = false
@@ -59,7 +62,7 @@ priv const MODES: [str;3] = ["live","split","source"]
 priv const PAPER_SIZES: [str;3] = ["auto","a4","letter"]
 priv const FONTS: [str;5] = ["charter","system-ui","georgia","times new roman","helvetica"]
 priv const MONO: [str;5] = ["ui-monospace","menlo","monaco","courier new","courier"]
-priv const KEYS: [str;34] = ["appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
+priv const KEYS: [str;37] = ["folder-files-collapsed","image-folder","remote-images","appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
     "reading-font-family","reading-line-height","content-width","open-in","folder-files","autosave","open-quickly-scope","preview-divider","vim","show-document-info","outline-rail","outline-rail-levels","ui-motion",
     "writing-font-family","writing-font-size","writing-line-height","writing-content-width",
     "code-font-family","code-font-size","code-line-height","code-content-width","tab-style","sidebar-width","sidebar-collapsed"]
@@ -142,6 +145,7 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             let divider = decimal(raw) ?? { return "Expected a percentage." }
             p.divider=(std.num.clamp(divider,20.0,80.0)+0.5).to_u32()
         }
+        "image-folder" => p.assets=asset_folder(value) ?? { return "Choose a relative image folder." }
         "mode" => p.mode = choice(v,MODES) ?? { return "Expected live, split or source." }
         "paper-size" => p.paper = choice(v,PAPER_SIZES) ?? { return "Expected auto, a4 or letter." }
         "reading-style" => {
@@ -204,6 +208,7 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             p.tab_width=(std.num.clamp(width,140.0,420.0)+0.5).to_u32()
         }
         "sidebar-collapsed" => p.tab_collapsed=flag(v) ?? { return "Expected true or false for $key." }
+        "folder-files-collapsed" => p.folder_closed=flag(v) ?? { return "Expected true or false for $key." }
         "folder-files" => p.folders = flag(v) ?? { return "Expected true or false for $key." }
         "autosave" => p.autosave = flag(v) ?? { return "Expected true or false for $key." }
         "palette" => {
@@ -212,9 +217,10 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             p.dark = n.to_u32()
             p.light = p.dark
         }
-        "github_style" | "wrap" | "line_numbers" | "source-wrap" | "source-line-numbers" | "spellcheck" => {
+        "github_style" | "wrap" | "line_numbers" | "source-wrap" | "source-line-numbers" | "spellcheck" | "remote-images" => {
             let on = flag(v) ?? { return "Expected true or false for $key." }
             if key == "github_style" { p.github = on }
+            else if key == "remote-images" { p.remote = on }
             else if key == "spellcheck" { p.spelling = on }
             else if key == "source-wrap" || key == "wrap" { p.wrap = on }
             else { p.numbers = on }
@@ -232,6 +238,7 @@ priv fn Preferences.value(p: Preferences, key: str) -> str {
         "theme-dark" => DARK_NAMES[p.dark.to_u64()].clone()
         "vim" => "${p.vim}"
         "preview-divider" => "${p.divider}"
+        "image-folder" => "\"${p.assets.path()}\""
         "mode" => MODES[p.mode.to_u64()].clone()
         "paper-size" => PAPER_SIZES[p.paper.to_u64()].clone()
         "reading-style" => if p.github { "github" } else { "editorial" }
@@ -258,9 +265,11 @@ priv fn Preferences.value(p: Preferences, key: str) -> str {
         "tab-style" => if p.tab_side { "sidebar" } else { "top" }
         "sidebar-width" => "${p.tab_width}"
         "sidebar-collapsed" => "${p.tab_collapsed}"
+        "folder-files-collapsed" => "${p.folder_closed}"
         "folder-files" => "${p.folders}"
         "autosave" => "${p.autosave}"
         "open-quickly-scope" => if p.everywhere { "everywhere" } else { "repo" }
+        "remote-images" => "${p.remote}"
         "spellcheck" => "${p.spelling}"
         _ => ""
     }

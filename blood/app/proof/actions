@@ -89,11 +89,11 @@ close
 STEPS
 perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps"
 echo "Regex preview, Replace All and single undo passed"
-mkdir "$tmp/elsewhere"
+mkdir "$tmp/elsewhere" "$tmp/notes"
 cp "$here/../../spikes/page/moon.png" "$tmp/elsewhere/photo.png"
-printf 'trail' > "$tmp/photos.md"
+printf 'trail' > "$tmp/notes/photos.md"
 cat > "$tmp/steps" <<STEPS
-open $tmp/photos.md
+open $tmp/notes/photos.md
 menu 51
 menu 56
 menu 58
@@ -104,8 +104,8 @@ cmd s
 close
 STEPS
 perl -e 'alarm 8; exec @ARGV' "$1" --window-drive "$tmp/steps"
-grep -Eq '^!\[a\]\(image-[0-9]+\.png\)trail$' "$tmp/photos.md"
-cmp "$tmp/elsewhere/photo.png" "$tmp"/image-*.png
+grep -Eq '^!\[a\]\(assets/photos-[0-9]+\.png\)trail$' "$tmp/notes/photos.md"
+cmp "$tmp/elsewhere/photo.png" "$tmp"/notes/assets/photos-*.png
 grep -q 'wrap = false' "$SIMPLEMD_BLOOD_HOME/config"
 grep -q 'line_numbers = true' "$SIMPLEMD_BLOOD_HOME/config"
 echo "Copied image, description caret and settings passed"

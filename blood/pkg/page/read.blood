@@ -906,3 +906,26 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     }
     true
 }
+
+/// Resolve a responsive image with the same density, width and media rules as layout.
+pub fn html_picture_urls(nodes: [markdown.HtmlNode], dark: bool, width: f32) -> Vec<str> {
+    let urls: Vec<str>=[]
+    let sources: Vec<PictureSource>=[]
+    let parent=markdown.NO_PARENT
+    for node in nodes {
+        if node.kind!=markdown.HTML_ELEMENT || (node.name!="source" && node.name!="img") { continue }
+        if parent!=node.parent { sources.clear(); parent=node.parent }
+        let tag=Tag { name:node.name.clone(),close:false,attributes:[] }
+        for attr in node.attributes { tag.attributes.push((attr.name.clone(),attr.value.clone())) }
+        if node.name=="source" {
+            if parent<nodes.len() && nodes[parent].name=="picture" && sources.len()<64 {
+                let media=tag.get("media").lower().replace(" ","").replace("\t","")
+                sources.push(PictureSource { media,candidates:tag.get("srcset") })
+            }
+        } else if picture_of(tag,std.mem.take(mut sources)) is .Picture { address,sources:options,width:w,part,.. } {
+            let slot=if part>0.0 { part*width } else if w>0.0 { w } else { width }
+            urls.push(picture_choice(options,address,dark,width,slot))
+        }
+    }
+    urls
+}

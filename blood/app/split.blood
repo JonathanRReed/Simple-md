@@ -3,6 +3,7 @@
 namespace app
 
 struct Split {
+    web_action: str = ""
     pending: u64 = 0
     id: u64 = 0
     revision: u64 = 0
@@ -20,6 +21,7 @@ struct Split {
 fn Split.clear(mut s: Split) needs { page.Shaper } {
     for r in mut s.right { r.forget_all() }
     s.right.clear()
+    s.web_action=""
     s.id = 0
     s.pending = 0
     s.focused = false
@@ -84,6 +86,16 @@ fn Desk.sync_splits(mut d: Desk, papers: Vec<Paper>) needs { page.Shaper } {
                 else { d.panes[k].split.right[0].reading() }
             let imports=d.panes[other].page.facts.includes()
             d.panes[k].second_page(papers[i],path,rev,at,imports)
+        }
+        // The owner grants and cancels downloads. A split only borrows handles.
+        if d.panes[k].split.web_action!=d.panes[other].web.action ||
+            d.panes[k].split.right[0].room.web!=d.panes[other].page.room.web {
+            let web=d.panes[other].page.room.web.clone()
+            let action=d.panes[other].web.action.clone()
+            d.panes[k].split.web_action=action
+            d.panes[k].split.right[0].room.web=web
+            d.panes[k].split.right[0].forget_all()
+            d.panes[k].dirty=true
         }
     }
 }
@@ -150,7 +162,7 @@ fn Pane.focus_reader(mut p: Pane,right: bool) {
 }
 
 fn Pane.right_command(p: Pane,tag: i32) -> bool {
-    p.split.focused && (tag==COPY || tag==COPY_SOURCE || tag==COPY_RICH || tag==COPY_HTML || tag==COPY_LINK || tag==LOOK_UP || (tag>=FOLLOW_LINK && tag<=VIEW_IMAGE) || tag==ALL ||
+    p.split.focused && (tag==COPY || tag==COPY_SOURCE || tag==COPY_RICH || tag==COPY_HTML || tag==COPY_LINK || tag==LOOK_UP || tag==SHOW_LINK_FILE || (tag>=FOLLOW_LINK && tag<=VIEW_IMAGE) || tag==ALL ||
         tag==FIND || tag==FIND_SELECTED || tag==REGEX || tag==NEXT || tag==PREVIOUS ||
         tag==FOLD || tag==FOLD_ALL || tag==UNFOLD || tag==UNFOLD_ALL || tag==PASTE || tag==TOP || tag==BOTTOM || tag==SECTION)
 }

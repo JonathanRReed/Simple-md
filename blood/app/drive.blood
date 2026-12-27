@@ -53,6 +53,20 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             if !shown { std.sys.Stdio.eprintln("First frame failed $line"); return 1 }
             continue
         }
+        if what=="web-idle" {
+            let until=ui.WindowHost.now_ns()+17_000_000_000
+            loop {
+                let _=round(id,mut papers,jobs,news,io,0)
+                let d=std.hot.box_take<Desk>(id)
+                let pending=d.panes[d.driver_pane()].web.pending
+                std.hot.box_put<Desk>(id,move d)
+                if !pending { break }
+                if ui.WindowHost.now_ns()>until { return 1 }
+                Mac.pump(0.01)
+            }
+            settle(id,mut papers,jobs,news,io)
+            continue
+        }
         if what=="reader-idle" {
             let until=ui.WindowHost.now_ns()+380_000_000
             while ui.WindowHost.now_ns()<until { Mac.pump(0.01) }
@@ -166,6 +180,7 @@ fn Pane.waits(p: Pane) -> bool {
 }
 
 fn Desk.waits(d: Desk) -> bool {
+    if d.office.pin_probes!=0 { return true }
     for p in d.panes { if p.waits() { return true } }
     false
 }
@@ -236,9 +251,9 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.event(mut papers, host, event(3, 0, at.x, at.y), jobs)
             if drag { d.event(mut papers, host, event(5, 0, at.x, at.y), jobs) }
         }
-        "click" | "shift-click" | "command-click" | "option-click" => {
+        "click" | "shift-click" | "command-click" | "control-click" | "middle-click" | "option-click" => {
             let times = std.num.max(n.to_u32(), 1)
-            let keys: u32 = match what { "command-click" => 1, "shift-click" => 2, "option-click" => 4, _ => 0 }
+            let keys: u32 = match what { "command-click" => 1, "control-click" => 8, "middle-click" => 2<<16, "shift-click" => 2, "option-click" => 4, _ => 0 }
             for i in 1..times + 1 {
                 d.event(mut papers, host, event(4, keys | (i << 18), at.x, at.y), jobs)
                 d.event(mut papers, host, event(5, keys, at.x, at.y), jobs)
@@ -366,6 +381,77 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let raw=live.shown.plain(0,live.shown.here())
             return raw==rest
         }
+        "image-link" => {
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            let c=papers[i].content()
+            let source=source_string(c,0,c.len())
+            if !source.starts_with("![]($rest") || !source.ends_with(")Keep") { return false }
+            std.sys.Stdio.eprintln("Image link $source")
+            return true
+        }
+        "image-board" | "image-panel" => {
+            if !d.office.headless || d.office.guard=="" || !allowed(d.office,rest) { return false }
+            return Mac.test_image(rest,if what=="image-panel" { 1 } else { 0 })!=0
+        }
+        "image-drop" => {
+            if !d.office.headless || d.office.guard=="" || !allowed(d.office,rest) { return false }
+            d.panes[k].drop_image(rest)
+            return true
+        }
+        "web-off" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            d.office.settings.prefs.select(21,0)
+            return true
+        }
+        "web-output" => {
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            let p: view Pane=d.panes[k]
+            let html=make_html(papers[i].syntax(),papers[i].content(),folder_of(p.path),p.page.facts.includes(),p.page.room.web)
+            let pdf=make_pdf(papers[i].syntax(),papers[i].content(),folder_of(p.path),0,"Test",p.page.facts.includes(),p.page.room.web)
+            let expected=rest=="loaded"
+            if html.is_empty() || pdf.is_empty() { return false }
+            let source=std.text.from_utf8_lossy(html)
+            let paper=std.text.from_utf8_lossy(pdf)
+            return source.contains("data:image/png;base64,")==expected && paper.contains("/Subtype /Image")==expected
+        }
+        "web-states" => {
+            let states=""
+            for entry in d.panes[k].page.room.web { states.push("${entry.state}") }
+            if states!=rest { std.sys.Stdio.eprintln("Picture states $states"); return false }
+            return true
+        }
+        "web-right" => {
+            let p: view Pane=d.panes[k]
+            if p.split.right.is_empty() { return false }
+            if rest=="loaded" { return p.split.right[0].room.web.len()==1 && p.split.right[0].room.web[0].state==1 && !p.stage.images.is_empty() }
+            for b in p.buttons {
+                if b.act is .LoadRight && p.split.web_action==rest { at.x=b.at.x+8.0; at.y=b.at.y+8.0; return true }
+            }
+            return false
+        }
+        "web-button" => {
+            for button in d.panes[k].buttons {
+                if button.act is .LoadPictures && d.panes[k].web.action==rest {
+                    at.x=button.at.x+12.0
+                    at.y=button.at.y+10.0
+                    return true
+                }
+            }
+            return false
+        }
+        "copy-web-address" => {
+            if !d.office.headless || d.panes[k].stage.seen.shots.len()!=1 { return false }
+            let shot=d.panes[k].stage.seen.shots[0].clone()
+            d.office.asked=(d.panes[k].id,"",shot.path,shot.at.x,shot.at.y)
+            d.command(papers,IMAGE_ADDRESS,host,jobs)
+            return true
+        }
+        "web-image" => {
+            for shot in d.panes[k].stage.seen.shots {
+                if shot.path.starts_with("web:") && d.panes[k].photos.loaded(shot.path) { return !d.panes[k].stage.images.is_empty() }
+            }
+            return false
+        }
         "no-image" => return d.panes[k].stage.seen.shots.is_empty() && d.panes[k].stage.images.is_empty()
         "inside-image" => {
             let p: view Pane=d.panes[k]
@@ -465,6 +551,17 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "reveal" => return d.panes[k].revealed==(n!=0.0)
         "zen" => return d.panes[k].zen == (n != 0.0)
+        "press-task" | "focused-task" => {
+            let id=0u64
+            for v in d.panes[k].page.voices() {
+                if v.task is .Some(_) && v.label==rest { id=v.id; break }
+            }
+            if id==0 { return false }
+            if what=="focused-task" { return d.panes[k].task_focus==id }
+            d.panes[k].voices.push(id)
+            d.event(mut papers,host,ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_PRESS,a:id.to_i32(),b:(id>>32).to_i32(),t_ns:0 },jobs)
+            return true
+        }
         "control" => {
             let p: view Pane = d.panes[k]
             for v in p.page.voices() {
@@ -532,6 +629,18 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return what=="info-lacks"
         }
         "review" => return d.panes[k].locked==(n!=0.0)
+        "feed-limits" => {
+            let f: view Feed=d.office.feed
+            return f.largest>0 && f.largest<=32768 && f.shortest!=std.u64.MAX && f.shortest>=125_000_000
+        }
+        "feed" => {
+            let f: view Feed=d.office.feed
+            return f.shown==n.to_u64() && f.done==(m!=0.0)
+        }
+        "wait-source" => {
+            let p: view Pane=d.panes[k]
+            return d.office.wait_batch && !d.office.quitting && p.wait_tab && p.editor.client!=0 && !p.editor.live && !p.editor.split
+        }
         "tail-on" => return d.panes[k].following
         "in-read" => return d.panes[k].editor.client==0 && d.panes[k].ready
         "note-exact" => return d.panes[k].note.body==rest
@@ -809,6 +918,33 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return rows==rest
         }
+        "link-worker" => {
+            // Hold one actual submission until the selected tab or text changes.
+            if !d.office.headless || d.office.guard=="" { return false }
+            let held:std.sync.Channel<Job>=std.sync.Channel.new(1)
+            if rest=="closed" { std.sync.Channel.close(held) }
+            d.panes[k].start_links(papers,held)
+            if rest=="closed" {
+                std.sync.Channel.release(move held)
+                return d.panes[k].picker.kind==0
+            }
+            let work=held.try_recv()
+            std.sync.Channel.close(held)
+            std.sync.Channel.release(move held)
+            let .Ok(.Links { pane,turn,.. })=work else { return false }
+            if rest=="switch" {
+                if d.panes.len()<2 || k==0 { return false }
+                d.select_tab(0)
+            } else if rest=="edit" {
+                let i=paper_of(papers,pane) ?? { return false }
+                if d.panes[k].editor.client==0 || papers[i].writing.is_empty() { return false }
+                let _=d.panes[k].planned(mut papers[i].writing[0],.Bold,ui.WindowHost.now_ns()/1_000_000)
+            }
+            let reply=news(pane,turn,"")
+            reply.report=.Some(Report { items:[Choice { title:"old.md",hint:"File" }] })
+            let _=d.panes[k].take(mut d.office,mut papers,move reply)
+            return d.panes[k].picker.kind==0 && d.panes[0].picker.kind==0
+        }
         "link-state" => {
             let p: view Picker = d.panes[k].picker
             if rest == "disabled" { return !d.menu_for(k).links }
@@ -876,6 +1012,92 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 if marks[i].1!=0 || (i!=0 && marks[i].0<=marks[i-1].0) { return false }
             }
             return true
+        }
+        "sleeping-pins" => {
+            let names=""
+            for j in d.tab_indices(host) {
+                if d.panes[j].sleeping_pin {
+                    if d.panes[j].ready || paper_of(papers,d.panes[j].id) is .Some(_) { return false }
+                    if names!="" { names.push("|") }
+                    names.push(name_of(d.panes[j].path))
+                }
+            }
+            return names==rest
+        }
+        "selected-control" => {
+            for control in d.panes[k].controls() { if control.selected && control.label==rest { return true } }
+            return false
+        }
+        "retry-pin" => {
+            let p: view Pane=d.panes[k]
+            if !p.pinned || p.open_problem is .None { return false }
+            for b in p.buttons {
+                if b.act is .Open { path } && path==p.path && b.at.h==40.0 {
+                    at.x=b.at.x+20.0
+                    at.y=b.at.y+16.0
+                    return true
+                }
+            }
+            return false
+        }
+        "context-target" => {
+            if !d.office.headless { return false }
+            let p: view Pane=d.panes[k]
+            let target=menu_target(p.page.room.folder,b)
+            if a=="blocked" { return target is .Blocked }
+            if a=="follow" { return target is .Follow }
+            d.office.asked=(p.id,b.clone(),"",0.0,0.0)
+            if a=="show" && target is .Reveal(_) { d.command(papers,SHOW_LINK_FILE,host,jobs); return true }
+            if a=="tab" && target is .Follow { d.command(papers,OPEN_LINK_TAB,host,jobs); return true }
+            return false
+        }
+        "open-failure" => {
+            let p: view Pane=d.panes[k]
+            if !p.words.0.contains(name_of(p.path)) || p.words.1=="" { return false }
+            for b in p.buttons {
+                if b.act is .OpenProblem { forget } {
+                    at.x=b.at.x+18.0
+                    at.y=b.at.y+12.0
+                    return rest==(if forget { "Remove from Recents" } else { "OK" })
+                }
+            }
+            return false
+        }
+        "folder-section" | "folder-choice" => {
+            let p: view Picker=d.panes[k].picker
+            if p.kind!=TAB_LIST { return false }
+            let rows=p.folder_rows(p.frame(d.panes[k].w,d.panes[k].h,d.panes[k].top))
+            if rest=="none" { return rows.is_empty() }
+            if rows.is_empty() { return false }
+            let names=""
+            for row in rows {
+                if row.path=="" || (what=="folder-choice" && row.title==rest) {
+                    at.x=row.at.x+12.0
+                    at.y=row.at.y+14.0
+                    if row.path!="" { return true }
+                } else {
+                    if names!="" { names.push("|") }
+                    names.push(row.title)
+                }
+            }
+            return what=="folder-section" && (if p.section.closed { rest=="closed" } else { rest==names })
+        }
+        "picker-row" => {
+            let p: view Picker=d.panes[k].picker
+            let r=p.frame(d.panes[k].w,d.panes[k].h,d.panes[k].top)
+            for i in p.first(r)..p.rows.len() {
+                if p.items[p.rows[i]].title==rest {
+                    at.x=r.x+32.0
+                    at.y=r.y+p.head()+32.0*(i-p.first(r)).to_f32()+16.0
+                    return at.y<r.y+r.h
+                }
+            }
+            return false
+        }
+        "picker-query" => return d.panes[k].picker.query==rest
+        "picker-label" => {
+            for word in d.panes[k].stage.said { if word.text==rest { return true } }
+            return false
         }
         "choices" | "hints" => {
             let p: view Picker = d.panes[k].picker

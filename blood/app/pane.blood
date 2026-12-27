@@ -15,6 +15,11 @@ fn Paper.syntax(p: Paper) -> view markdown.Tree from { p } {
 }
 
 pub struct Pane {
+    task_focus: u64 = 0
+    wait_tab: bool = false
+    sleeping_pin: bool = false
+    dropped_images: Vec<str> = []
+    web: WebNote = WebNote {}
     reader_focus: bool = false
     reader_accent: u32 = 0
     spell_menu: Option<SpellingMenu> = .None
@@ -61,6 +66,8 @@ pub struct Pane {
     pub goal: Option<(u64, f32)>
     pub anchor: str
     /// Words instead of a page: a title and a line.
+    open_problem: Option<Trouble> = .None
+    opening_since: u64 = 0
     pub words: (str, str)
     pub stage: Stage
     pub photos: Photos
@@ -134,7 +141,7 @@ pub struct Stop { authorized: bool, pub path: str, pub place: u64, pub down: f32
 @derive(Copy)
 pub enum Drag { Nothing, RailDrag { start: f32, moved: bool }, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
 
-pub enum Act { New, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern }
+pub enum Act { OpenProblem { forget:bool }, LoadPictures, LoadRight, New, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern }
 
 pub struct Press { pub at: page.Rect, pub act: Act }
 
@@ -244,6 +251,18 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         p.draw_path(all)
         if reading_bar(p.page.offset(),p.page.most(),p.left(),down,p.page.width) is .Some(bar) {
             p.stage.quad(plain(bar,all,page.solid(p.theme.link,255),0,0.0),true)
+        }
+    }
+    if p.ready && (p.picker.kind==0 || p.picker.docked) && !p.find.open && (p.editor.client==0 || p.editor.live || p.editor.split) {
+        for right in [false,true] {
+            let title=if right { p.split.web_action.clone() } else { p.web.action.clone() }
+            if title=="" { continue }
+            let edge=if right || p.split.right.is_empty() || p.stacked() { p.w } else { p.column() }
+            let y=down+if right { p.second_y() } else { 0.0 }
+            let r=box(edge-132.0,y+8.0,116.0,28.0)
+            p.stage.quad(plain(r,all,page.solid(p.theme.code_back,255),page.solid(p.theme.rule,255),7.0),true)
+            let _=p.stage.say(title,r.x+12.0,r.y+18.0,13.0,500,page.solid(p.theme.link,255),r,true)
+            p.buttons.push(Press { at:r,act:if right { .LoadRight } else { .LoadPictures } })
         }
     }
     if p.ready && p.editor.client==0 && p.note.body!="" { p.draw_note(all) }

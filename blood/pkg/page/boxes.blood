@@ -98,16 +98,31 @@ priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, 
     if hidden_picture(address,t.dark) {
         return Boxed { at, w: 0.0, up: 0.0, down: 0.0, pic: .None, chip: 0, chip_w: 0.0, formula: .None }
     }
-    let blocked = is_far(address) || !picture_limit(address)
+    let web = web_address(address)
+    let state: u32 = 0
+    let token: u64 = 0
+    if web {
+        for entry in room.web {
+            if entry.url==address { state=entry.state; token=entry.token; break }
+        }
+    }
+    if web && token==0 && room.web.len()==200 && !room.web.is_empty() && room.web[0].token!=0 { state=8 }
+    let blocked = (is_far(address) && state!=1) || !address_limit(address)
     if !blocked && address.len() > 0 {
         let relative = if address.starts_with("/") { address[1..address.len()].clone() } else { address.clone() }
-        let path = path_of(room.folder, relative)
-        let inside = room.folder.starts_with("/") && room.folder != "/" && path.starts_with("${room.folder}/")
+        let rooted=address.starts_with("/")
+        let (project,astro)=if rooted || relative.starts_with("../") { Shaper.picture_root(room.folder) } else { ("",false) }
+        let root=if rooted && astro { "$project/public" } else { room.folder.clone() }
+        let path=path_of(root,relative)
+        let grant=if !rooted && project!="" { project.clone() } else { root.clone() }
+        let inside=grant.starts_with("/") && grant!="/" && path.starts_with("$grant/")
         blocked = !inside || path.contains("\u{0}") || is_far(relative)
-        if !blocked {
+        // Never canonicalize the document-controlled public directory through a link.
+        if !blocked && project=="" {
             let real = Shaper.real_folder(room.folder)
             if real != "" { path = "$real${path[room.folder.len()..path.len()]}" }
         }
+        if web && state==1 { blocked=false; path="web:$token" }
         let size = if blocked { Size {} } else { Shaper.picture(path) }
         if size.w<0.0 { blocked=true }
         if size.w > 0.0 && size.h > 0.0 {
@@ -134,7 +149,7 @@ priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, 
     // A quiet chip with the words that stand for the picture, or where it is.
     let small = Style { size: 12.0 * z, line: 16.0 * z, weight: 400, ink: solid(t.muted, OPAQUE), bits: 0, face: 1, tabular: false, track: 0.0 }
     let said = alt.trim()
-    let reason = if blocked { "Blocked picture" } else { "Missing picture" }
+    let reason = if web { web_label(address,state,token) } else if blocked { "Blocked picture" } else { "Missing picture" }
     let caption = if said=="" { "" } else { short(said,if alone { 60 } else { 36 }) }
     let words = if caption=="" { reason } else { "$reason · $caption" }
     let before = out.labels.len()
@@ -206,4 +221,31 @@ pub fn Page.formula_source(p:Page,at:u64) -> str {
 
 pub fn hidden_picture(address: str, dark: bool) -> bool {
     address.ends_with(if dark { "#gh-light-mode-only" } else { "#gh-dark-mode-only" })
+}
+
+pub fn web_address(url: str) -> bool {
+    if url.len()<7 || (url.byte(0)!=104 && url.byte(0)!=72) { return false }
+    let lower=url.lower()
+    lower.starts_with("https://") || lower.starts_with("http://")
+}
+
+priv fn web_label(url: str, state: u32, token: u64) -> str {
+    let start: u64 = if url.byte(5)==58 { 8 } else { 7 }
+    let end=start
+    while end<url.len() && url.byte(end)!=47 && url.byte(end)!=63 && url.byte(end)!=35 {
+        if url.byte(end)==64 { start=end+1 }
+        end+=1
+    }
+    let host=short(url[start..end].clone(),42)
+    let reason=match state {
+        2 => "Blocked"
+        3 => "Too many redirects"
+        4 => "Too large"
+        5 => "Could not load"
+        6 => "Timed out"
+        7 => "Unsupported picture"
+        8 => "Picture limit"
+        _ => if token!=0 { "Loading…" } else if url.byte(4)==58 { "Requires HTTPS" } else { "" }
+    }
+    if reason=="" { host } else { "$host · $reason" }
 }

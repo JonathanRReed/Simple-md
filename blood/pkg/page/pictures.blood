@@ -65,7 +65,7 @@ fn picture_choice(sources: [PictureSource], fallback: str, dark: bool, width: f3
     fallback.clone()
 }
 
-fn picture_limit(address: str) -> bool {
+pub fn address_limit(address: str) -> bool {
     if address.len()<=8192 { return true }
     let count: u64 = 0
     for i in 0..address.len() {

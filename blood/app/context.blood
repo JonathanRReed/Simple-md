@@ -33,7 +33,15 @@ fn Pane.context_action(mut p: Pane,mut o: Office,papers: Vec<Paper>,tag: i32,job
     needs { ui.WindowHost,Mac,page.Shaper } {
     let (id,link,path,x,y)=o.asked
     if id!=p.reader_id() || !p.ready { return }
-    if tag==FOLLOW_LINK && link!="" { return p.follow(mut o,papers,link,0,jobs) }
+    if tag==FOLLOW_LINK || tag==SHOW_LINK_FILE {
+        let target=menu_target(p.page.room.folder,link)
+        if tag==FOLLOW_LINK && target is .Follow { return p.follow(mut o,papers,link,0,jobs) }
+        if tag==SHOW_LINK_FILE && target is .Reveal(file) {
+            if o.testing || o.headless { o.copied="reveal $file" }
+            else { Mac.reveal(file) }
+        }
+        return
+    }
     if tag==LOOK_UP {
         let i=paper_of(papers,id) ?? { return }
         let word=""
@@ -50,6 +58,12 @@ fn Pane.context_action(mut p: Pane,mut o: Office,papers: Vec<Paper>,tag: i32,job
     }
     if path=="" || !p.photos.loaded(path) { return }
     if tag==VIEW_IMAGE { p.mouse=(x-p.left(),y); return p.view_picture() }
+    if tag==IMAGE_ADDRESS && path.starts_with("web:") {
+        for pic in p.page.room.web {
+            if pic.state==1 && "web:${pic.token}"==path { return p.put_away(mut o,pic.url) }
+        }
+        return
+    }
     if !path.starts_with("/") { return }
     if tag==REVEAL_IMAGE {
         if o.testing || o.headless { o.copied="reveal $path" }
@@ -59,4 +73,26 @@ fn Pane.context_action(mut p: Pane,mut o: Office,papers: Vec<Paper>,tag: i32,job
         let n=Mac.file_url(path,mut buf)
         if n!=0 { p.put_away(mut o,std.text.from_utf8_lossy(buf.view_of()[0..n])) }
     }
+}
+
+const SHOW_LINK_FILE:i32=298
+
+enum MenuTarget { Blocked, Follow, Reveal(str) }
+
+fn menu_target(folder:str, link:str) -> MenuTarget needs { Mac,page.Shaper } {
+    if link=="" || !page.address_limit(link) { return .Blocked }
+    for b in std.bytes.of_str(unescaped(link)) { if b<32 || b==127 { return .Blocked } }
+    if external_link(link) { return .Follow }
+    let (file,_)=cut(link,35)
+    let raw=unescaped(file)
+    if !folder.starts_with("/") || raw=="" || raw.starts_with("/") || raw.contains(":") || raw.contains("\\") { return .Blocked }
+    let base=page.Shaper.real_folder(folder)
+    if base=="" || base=="/" { return .Blocked }
+    let (project,_)=page.Shaper.picture_root(base)
+    let root=if project=="" { base.clone() } else { project.clone() }
+    let sub=if root==base { "" } else { base[root.len()+1..base.len()].clone() }
+    let relative=project_path(sub,raw) ?? { return .Blocked }
+    let kind=Mac.context_target(root,relative)
+    if kind==0 { return .Blocked }
+    if kind==1 && local_note(link) is .Some(_) { .Follow } else { .Reveal("$root/$relative") }
 }

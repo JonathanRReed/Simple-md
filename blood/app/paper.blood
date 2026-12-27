@@ -71,7 +71,7 @@ priv fn paper_chart(block: Option<page.Laid>,theme: page.Theme,width: f32,height
     .Some(PaperChart { width:size.w*scale,height:size.h*scale,top,image:move image })
 }
 
-fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32, name: str, imports: Vec<page.Include>) -> Vec<u8> needs { Mac, page.Shaper } {
+fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32, name: str, imports: Vec<page.Include>, web: Vec<page.WebPicture> = []) -> Vec<u8> needs { Mac, page.Shaper } {
     let country: [u8;2] = [0;2]
     let n_region = Mac.country(mut country)
     let letter = uses_letter(size,std.text.from_utf8_lossy(country[0..n_region]))
@@ -85,6 +85,7 @@ fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32, name
     let width = w - 86.4
     let height = h - 86.4
     let p = page.paper(tree,now,folder,width,height)
+    p.room.web=web.clone()
     p.facts.fill(imports)
     let anchors: Map<str,bool> = Map.new()
     let has_h1=false
@@ -173,8 +174,8 @@ fn Pane.output(mut p: Pane, o: Office, paper: Paper, tag: i32) needs { Mac, page
 
 priv fn Pane.export_once(mut p: Pane, o: Office, paper: Paper, tag: i32) -> str needs { Mac, page.Shaper, ui.WindowHost, store.Disk } {
     let _ = Mac.progress(if tag==PRINT { 2 } else { 1 })
-    let bytes = if tag == HTML { make_html(paper.syntax(),paper.content(),folder_of(p.path),p.page.facts.includes()) }
-        else { make_pdf(paper.syntax(),paper.content(),folder_of(p.path),o.settings.prefs.paper,name_of(p.path),p.page.facts.includes()) }
+    let bytes = if tag == HTML { make_html(paper.syntax(),paper.content(),folder_of(p.path),p.page.facts.includes(),p.page.room.web) }
+        else { make_pdf(paper.syntax(),paper.content(),folder_of(p.path),o.settings.prefs.paper,name_of(p.path),p.page.facts.includes(),p.page.room.web) }
     if Mac.progress(3) != 0 { return "Preparing the document took longer than 15 seconds." }
     if bytes.is_empty() { return "Could not prepare the document. Check the size of its pictures." }
     if tag == PRINT {

@@ -149,13 +149,13 @@ priv fn document_language(tree: markdown.Tree, now: text.Content) -> str needs {
     HtmlImages.language(fallback)
 }
 
-fn html_document(tree: markdown.Tree, now: text.Content, folder: str,imports: Vec<page.Include>) -> Vec<u8> needs { HtmlImages, page.Shaper } {
+fn html_document(tree: markdown.Tree, now: text.Content, folder: str,imports: Vec<page.Include>, web: Vec<page.WebPicture> = []) -> Vec<u8> needs { HtmlImages, page.Shaper } {
     let title = page.Summary.new()
     while !title.done { title.step(tree,now) }
     let name = escaped(title.title_of(""))
     let out = "<!doctype html><html lang=\"${escaped(document_language(tree,now))}\"><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>$name</title>"
     out.push("<style>body{color-scheme:light;background:white;color:#242426;font:19px/1.68 Charter,Georgia,serif;max-width:58ch;margin:2em auto;padding:0 24px;overflow-wrap:anywhere}h1,h2,h3,h4,h5,h6{line-height:1.25}a{color:#315cc5}li.task{list-style:none}li.task>p:first-child{display:inline}pre,code{background:#f2f2f4;font:14px/1.55 monospace}pre{padding:1em;white-space:pre-wrap}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dedee2;text-align:left;padding:.4em}th{border-color:#65656b}</style></head><body>")
-    let article=html_article(tree,now,folder,imports,false)
+    let article=html_article(tree,now,folder,imports,false,web)
     if article=="" { return [] }
     out.push(article)
     out.push("</body></html>")
@@ -220,10 +220,11 @@ priv fn containers(mut out: str, before: [page.Frame], after: [page.Frame], fact
     }
 }
 
-fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<page.Include>,copy: bool) -> str needs { HtmlImages,page.Shaper } {
+fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<page.Include>,copy: bool, web: Vec<page.WebPicture> = []) -> str needs { HtmlImages,page.Shaper } {
     let out="<article>"
     let ids=markdown.HtmlAnchors.new()
     let p = page.paper(tree,now,folder,735.0,900.0)
+    p.room.web=web.clone()
     p.facts.fill(imports)
     if !copy && now.len() > 0 {
         tree.tokens(0,1) { t => if t.kind == markdown.FRONT { p.facts.flipped.push(t.from) } }

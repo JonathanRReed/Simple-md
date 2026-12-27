@@ -111,7 +111,15 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
     let action = y+if home { 48.0 } else { 64.0 }
     let half = (w-PANEL)*0.5
     if home { p.start_action(box(x,action,half,40.0),"New","⌘N","square.and.pencil",.New) }
-    p.start_action(box(if home { x+half+PANEL } else { x },action,half,40.0),"Open…","⌘O","folder",.Panel)
+    if !home && p.pinned && !p.checking && p.open_problem is .Some(_) {
+        p.start_action(box(x,action,half,40.0),"Retry","","arrow.clockwise",.Open { path:p.path.clone() })
+    } else { p.start_action(box(if home { x+half+PANEL } else { x },action,half,40.0),"Open…","⌘O","folder",.Panel) }
+    if !home && p.open_problem is .Some(why) {
+        let known=for item in recent { if item.path==p.path { break true } } else { false }
+        let forget=why==.Missing && known
+        p.start_action(box(x+half+PANEL,action,half,40.0),if forget { "Remove from Recents" } else { "OK" },"",
+            if forget { "minus.circle" } else { "checkmark" },.OpenProblem { forget })
+    }
     if rows==0 {
         if home { let _ = p.stage.say("Drop a Markdown file here to read it.",x,action+72.0,LABEL,400,muted,all,false) }
         return
@@ -157,7 +165,7 @@ fn Stage.side_head(mut s: Stage, t: page.Theme, r: page.Rect, kind: i32, focus: 
     } else { for i in 0..2u64 {
         let option = box(r.x+INSET+i.to_f32()*width,r.y+STEP,width,ROW)
         let on = files == (i==0)
-        if on { s.quad(plain(option,r,page.solid(t.back,255),0,CORNER),true) }
+        if on { s.quad(plain(option,r,page.solid(t.back,255),if t.family==3 { page.solid(t.link,255) } else { 0 },CORNER),true) }
         let label = if i==0 { "Files" } else { "Outline" }
         let x = option.x+std.f32.floor((width-s.measure_hint(label,ink))*0.5)
         let _ = s.say(label,x,option.y+21.0,CAPTION,400,if on { ink } else { muted },option,true)

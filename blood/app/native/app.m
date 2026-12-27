@@ -159,7 +159,10 @@ static BOOL drop(NSView *me, SEL what, id<NSDraggingInfo> info) {
             continue;
         }
         NSString *ext = u.pathExtension;
-        if (ext.length && [[UTType typeWithFilenameExtension:ext] conformsToType:UTTypeImage]) continue;
+        if (ext.length && [[UTType typeWithFilenameExtension:ext] conformsToType:UTTypeImage]) {
+            add(8,2,host_of(me.window),u.path);
+            continue;
+        }
         add(8,0,host_of(me.window),u.path);
     }
     return urls.count > 0;
@@ -189,6 +192,7 @@ void sm_start(uint32_t testing) {
 }
 
 uint32_t sm_increase_contrast(void) {
+    if (privateFind && getenv("SIMPLEMD_BLOOD_EDIT_ONLY") && getenv("SIMPLEMD_BLOOD_TEST_CONTRAST")) return 1;
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
 }
 
@@ -308,6 +312,22 @@ static NSView *titleStrip(NSWindow *w) {
 }
 
 static NSMenuItem *find_item(NSMenu *m, int32_t tag);
+// Probe stored pins without opening their documents or blocking the first frame.
+void sm_probe_pin(uint64_t host,int32_t index,const uint8_t *raw,size_t n) {
+    @autoreleasepool {
+        NSString *path=text_of(raw,n);
+        static NSOperationQueue *queue;
+        if (!queue) { queue=[NSOperationQueue new]; queue.maxConcurrentOperationCount=4; }
+        [queue addOperationWithBlock:^{
+            int fd=open(path.fileSystemRepresentation,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOCTTY);
+            struct stat st;
+            BOOL ok=fd>=0 && !fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_size<=64*1024*1024;
+            if (fd>=0) close(fd);
+            add(16,index,host,ok ? path : nil);
+        }];
+    }
+}
+
 #include "tabs.inc"
 
 void sm_zen(uint64_t host, uint32_t enabled) {
@@ -997,18 +1017,25 @@ uint64_t sm_table_html(uint8_t *out, size_t cap) {
     }
 }
 
+#include "assets.inc"
 uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap) {
     @autoreleasepool {
         NSString *path;
         NSString *base = text_of(folder,n);
-        if (testBoard) { path = panelPath; panelPath = nil; }
+        if (privateFind) { path = panelPath; panelPath = nil; }
         else {
             NSOpenPanel *panel = NSOpenPanel.openPanel;
+            NSMutableArray *types=[NSMutableArray new];
+            for (NSString *ext in assetTypes()) {
+                UTType *type=[UTType typeWithFilenameExtension:ext];
+                if (type) [types addObject:type];
+            }
+            panel.allowedContentTypes=types;
             if (n) panel.directoryURL = [NSURL fileURLWithPath:base isDirectory:YES];
             if ([panel runModal] != NSModalResponseOK) return 0;
             path = panel.URL.path;
         }
-        if (![@[@"png",@"jpg",@"jpeg",@"gif",@"webp",@"heic",@"tiff"] containsObject:path.pathExtension.lowercaseString]) return 0;
+        if (!path || ![assetTypes() containsObject:path.pathExtension.lowercaseString]) return 0;
         NSData *data = [path dataUsingEncoding:NSUTF8StringEncoding];
         if (!data.length || data.length > cap) return 0;
         memcpy(out,data.bytes,data.length);
@@ -1017,6 +1044,26 @@ uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap
 }
 
 #include "review.inc"
+#include "web.inc"
+
+// Install the app's read-only providers before CLI, headless and window startup.
+extern void smt_image_sources(NSData *(*)(NSString *,BOOL *),
+                              uint64_t (*)(const uint8_t *,size_t,uint8_t *,size_t));
+static uint64_t pictureRoot(const uint8_t *folder,size_t len,uint8_t *out,size_t cap) {
+    uint64_t n=sm_project(folder,len,out,cap);
+    if (n>1 && !out[0]) {
+        // A package manifest alone is not a grant to embed sibling files.
+        @autoreleasepool {
+            NSString *git=[text_of(out+1,n-1) stringByAppendingPathComponent:@".git"];
+            struct stat info;
+            if (lstat(git.fileSystemRepresentation,&info) || !(S_ISDIR(info.st_mode) || S_ISREG(info.st_mode))) return 0;
+        }
+    }
+    return n;
+}
+__attribute__((constructor)) static void installImageSources(void) {
+    smt_image_sources(sm_picture_data,pictureRoot);
+}
 #include "paper.inc"
 #include "links.inc"
 

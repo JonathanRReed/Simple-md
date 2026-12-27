@@ -4,6 +4,8 @@ Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private abs
 
 | Key | Values |
 | --- | --- |
+| image-folder | Relative folder for pasted and imported pictures. Defaults to `assets` beside the note. |
+| remote-images | Defaults to false. Set to true to load HTTPS pictures automatically. Websites can then see when you open a note. |
 | appearance | system, light, dark |
 | theme-light, theme-dark | editorial, github, solarized or contrast with the matching -light or -dark suffix |
 | reading-style | editorial, github |
@@ -27,8 +29,9 @@ Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private abs
 | sidebar-collapsed | true or false, default false |
 | paper-size | auto, a4, letter |
 | open-in | tab or window |
+| folder-files-collapsed | Defaults to false. Collapse or expand the folder beneath sidebar tabs. |
 | folder-files, autosave | true or false, yes or no, on or off |
-| open-quickly-scope | repo or everywhere |
+| open-quickly-scope | `repo` searches the project. `everywhere` adds open folders and Spotlight. The picker remembers changes for the window. |
 
 Editorial starts with Charter at 19 px, a line height of 1.68 and a width of 58 characters. GitHub keeps its fixed typography. Switching back restores the saved choices. The command palette offers Charter and System plus widths of 48, 58 and 100 characters. Use More to choose separate writing and code fonts. Settings lists installed text families and keeps a quoted name if the family is missing. Quote other names in the config, for example `writing-font-family = "New York"`. Unknown unquoted names produce a warning.
 
@@ -44,7 +47,15 @@ Command+Shift+P opens the command palette. Start typing to search commands, file
 
 Ordinary opens use tabs by default. Command+Shift+B toggles Files in This Folder. In Read, drag the left edge of the sidebar to resize it. Select Outline to browse headings. Files shows up to 300 Markdown files around the current file and refreshes when the folder changes. Command+Option+[ and Command+Option+] step through the folder. An editor or pinned tab stays open. Drop a folder to choose a file in it.
 
-Command+Shift+O opens Open Quickly. Return opens a tab or focuses an existing one. In Read, Command+Return puts the result beside the current file. Open Quickly builds an in-memory list on the first query. The repo setting searches the nearest marked project or the document folder. Everywhere adds other open documents' projects, up to 32 roots. The walk shares a budget of 20,000 directory entries, goes six levels deep and skips hidden entries, symlinks, app bundles and node_modules. It does not query Spotlight or honor Git ignore files.
+Command+Shift+O opens Open Quickly. Return opens a tab or focuses an existing one. In Read, Command+Return puts the result beside the current file. Tab moves focus to the scope button. Return switches between Project and Everywhere for this window.
+
+Project searches the nearest marked project or document folder. When Git and a local index are available, the results include tracked files and untracked files outside the ignore rules. The fallback visits up to 20,000 entries, goes six levels deep and skips hidden entries, links, app bundles and node_modules. Everywhere also checks projects in other tabs and asks Spotlight for Markdown files under your home folder.
+
+## Pictures
+
+Load pictures allows HTTPS requests for the current note until its tab closes. The setting enables them for all notes. Print and export can use pictures already loaded in the tab. Closing the tab or turning off the setting clears the downloaded data.
+
+Pasting a PNG or inserting an outside picture creates a file in the image folder beside the note. A picture already in the note folder or its Git or Astro project keeps its place. For Astro, set the folder to `public` or a folder beneath it for root-relative links.
 
 ## Editing config
 
@@ -56,10 +67,10 @@ A config symlink must resolve to an existing regular file with one link and fewe
 
 The worker uses the current buffer. Filter results by target and press Return to jump. Only a directly opened file supplies a base. A .git entry, package.json or a supported site config can extend the base to the project. The walk stops at home and volume boundaries. Without a marker, links stay inside the document folder. No document or site code runs.
 
-Astro paths try Markdown and MDX collections, pages and index files. Public images use the public directory. Dynamic routes remain incomplete. Symlinks and mount crossings are refused. The limits are 256 KiB of source, 200 targets, 8192 bytes per address and 16 fragment files. The worker checks a 1.5 second budget between targets. The picker stops waiting after 2.5 seconds. Unicode can reach the byte limits earlier. HTML and Markdown anchors can still collide.
+Astro paths try Markdown and MDX collections, pages and index files. Public images use the public directory. Dynamic routes remain incomplete. Symlinks and mount crossings are refused. The limits are 262,144 UTF-16 units of source, 200 targets, 8,192 UTF-16 units per address and 16 fragment files. The worker checks a 1.5 second budget between targets. The picker stops waiting after 2.5 seconds. Unicode can reach the byte limits earlier. HTML and Markdown anchors can still collide.
 
 ## Checks and limits
 
 Run config and links with app/alone test -k. Run window proofs with tools/proofs APP preferences.py project-links settings.py links nearby picker typography in the Mac queue. The frame proof checks the palette, sidebar, accessibility labels and Document Info.
 
-Fractional font sizes, image destinations, Vim and login launch remain open. Blood deliberately skips the old app's default remote image fetch and updater.
+Fractional font sizes, Vim and login launch remain open. Blood deliberately skips the old app's default remote image fetch and updater.

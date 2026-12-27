@@ -81,6 +81,7 @@ pub layer Even(state: std.sync.Shared<std.sync.Mutex<EvenState>>): Shaper {
         while b < text.len() && !is_gap(text[b]) { b += 1 }
         (a.to_u32(), b.to_u32())
     }
+    fn picture_root(folder: str) -> (str,bool) { ("",false) }
     fn real_folder(folder: str) -> str { folder.clone() }
     /// `40x30.png` is a picture of that size, everything else isn't one.
     fn picture(path: str) -> Size {

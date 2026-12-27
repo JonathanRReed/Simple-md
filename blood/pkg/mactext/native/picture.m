@@ -9,8 +9,19 @@
 #include <unistd.h>
 
 // More pixels than this are not decoded: a small file can claim billions.
+static NSData *(*webData)(NSString *,BOOL *);
+static uint64_t (*projectRoot)(const uint8_t *,size_t,uint8_t *,size_t);
+void smt_image_sources(NSData *(*read)(NSString *,BOOL *),
+                       uint64_t (*project)(const uint8_t *,size_t,uint8_t *,size_t)) {
+    webData=read;
+    projectRoot=project;
+}
 #define MOST_PIXELS 150e6
 #define MOST_SVG_BYTES (8u << 20)
+
+uint64_t smt_picture_root(const uint8_t *folder,uint64_t n,uint8_t *out,uint64_t cap) {
+    return projectRoot ? projectRoot(folder,n,out,cap) : 0;
+}
 
 // The user may have opened a note through a linked folder. That link is theirs. A link below
 // the folder is the document's, and pictureData refuses it.
@@ -29,6 +40,7 @@ uint64_t smt_real_folder(const uint8_t *folder, uint64_t len, uint8_t *out, uint
 static NSData *pictureData(const uint8_t *path, uint64_t len, float *out, BOOL *svg) {
     NSString *file = [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding];
     if (!file.length || memchr(path,0,len)) return nil;
+    if ([file hasPrefix:@"web:"]) return webData ? webData(file,svg) : nil;
     *svg = [file.pathExtension.lowercaseString isEqual:@"svg"];
     int fd = open(file.fileSystemRepresentation,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW_ANY|O_NOCTTY);
     if (fd < 0) {
@@ -79,6 +91,19 @@ uint32_t smt_picture_size(const uint8_t *path, uint64_t len, float *out) {
     }
 }
 
+// Share the same static AppKit rasterizer with PDF and HTML export.
+bool smt_draw_svg(NSData *data, CGContextRef c, uint32_t w, uint32_t h) {
+    if (!data.length || data.length>=MOST_SVG_BYTES) return false;
+    NSImage *image = [[NSImage alloc] initWithData:data];
+    if (!image || !(image.size.width>0 && image.size.height>0) ||
+        image.size.width*image.size.height>MOST_PIXELS) return false;
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:NO];
+    [image drawInRect:NSMakeRect(0, 0, w, h)];
+    [NSGraphicsContext restoreGraphicsState];
+    return true;
+}
+
 // Fills `out` with w x h pixels, RGBA, not premultiplied when `straight` is set.
 uint32_t smt_picture_pixels(const uint8_t *path, uint64_t len, uint32_t w, uint32_t h, uint8_t *out, uint64_t cap) {
     if (!w || !h || (uint64_t)w * h * 4 > cap) return 0;
@@ -95,14 +120,7 @@ uint32_t smt_picture_pixels(const uint8_t *path, uint64_t len, uint32_t w, uint3
         CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
         bool done = false;
         if (svg) {
-            NSImage *image = [[NSImage alloc] initWithData:data];
-            if (image) {
-                [NSGraphicsContext saveGraphicsState];
-                NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:NO];
-                [image drawInRect:NSMakeRect(0, 0, w, h)];
-                [NSGraphicsContext restoreGraphicsState];
-                done = true;
-            }
+            done = smt_draw_svg(data,c,w,h);
         } else {
             CGImageSourceRef s = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
             NSDictionary *how = @{(id)kCGImageSourceCreateThumbnailFromImageAlways: @YES, (id)kCGImageSourceCreateThumbnailWithTransform: @YES,

@@ -98,6 +98,8 @@ pub service Shaper {
     fn word(text: [u8], at: u32) -> (u32, u32)
     /// Where a folder really is, when a symlink leads to it. Empty when it isn't there.
     fn real_folder(folder: str) -> str
+    /// The project folder and whether Astro owns its public directory.
+    fn picture_root(folder: str) -> (str,bool)
     /// How large a local picture is, from its first bytes. Zero when it can't be shown.
     fn picture(path: str) -> Size
 }

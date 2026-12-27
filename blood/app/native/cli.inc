@@ -55,3 +55,16 @@ uint32_t sm_publish_export(const uint8_t *input, size_t a, const uint8_t *out, s
     if (dir >= 0) { fsync(dir); close(dir); }
     return 0;
 }
+
+// Poll instead of blocking a worker that has to join when the tab closes.
+#include <poll.h>
+int32_t sm_stdin_chunk(uint8_t *out,size_t cap) {
+    struct pollfd p={.fd=STDIN_FILENO,.events=POLLIN};
+    int ready=poll(&p,1,0);
+    if (!ready || (ready<0 && errno==EINTR)) return 0;
+    if (ready<0) return -2;
+    ssize_t n=read(STDIN_FILENO,out,MIN(cap,32768));
+    if (n<0 && (errno==EINTR || errno==EAGAIN)) return 0;
+    if (n<0) return -2;
+    return n ? (int32_t)n : -1;
+}

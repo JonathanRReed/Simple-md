@@ -119,7 +119,7 @@ static SmPreferences *preferences;
         name=((NSPopUpButton *)sender).titleOfSelectedItem;
         if ([name isEqual:@"System"]) name=@"system-ui";
     }
-    add(9,(int32_t)sender.tag,(uint64_t)settingValue(sender),name);
+    add(9,sender.tag==20 ? 21 : (int32_t)sender.tag,(uint64_t)settingValue(sender),name);
 }
 - (void)fitControls {
     NSScrollView *scroll = _window.contentView.subviews.firstObject;
@@ -198,7 +198,7 @@ static SmPreferences *preferences;
     NSArray *labels = @[@"Appearance",@"Light theme",@"Dark theme",@"Reading style",@"Size",
         @"Wrap source lines",@"Line numbers",@"Check spelling",@"Edit in",@"Paper size",
         @"Font",@"Line height",@"Column width",@"Open files in",@"Files in this folder",
-        @"Autosave",@"Open Quickly",@"Always show document info",@"Writing font",@"Code font"];
+        @"Autosave",@"Open Quickly",@"Always show document info",@"Writing font",@"Code font",@"Always load remote pictures"];
     NSArray *themes = @[@"Editorial",@"GitHub",@"Solarized",@"Contrast"];
     NSMutableArray *prose=[@[@"Charter",@"System",@"Georgia",@"Times New Roman",@"Helvetica"] mutableCopy];
     NSMutableArray *code=[@[@"ui-monospace",@"Menlo",@"Monaco",@"Courier New",@"Courier"] mutableCopy];
@@ -210,7 +210,7 @@ static SmPreferences *preferences;
     NSDictionary *choices = @{@0:@[@"System",@"Light",@"Dark"],@1:themes,@2:themes,@3:@[@"Editorial",@"GitHub"],
         @8:@[@"Live Preview",@"Side by Side",@"Source"],@9:@[@"Automatic",@"A4",@"Letter"],
         @10:prose,@18:prose,@19:code,
-        @13:@[@"Tabs",@"Windows"],@16:@[@"This project",@"All open folders"]};
+        @13:@[@"Tabs",@"Windows"],@16:@[@"This project",@"Everywhere"]};
     NSMutableArray *fields = [NSMutableArray array];
     _values = [NSMutableDictionary dictionary];
     NSStackView *body = [NSStackView stackViewWithViews:@[]];
@@ -251,8 +251,8 @@ static SmPreferences *preferences;
     [body addArrangedSubview:_notice];
     _groups = groups;
     for (NSStackView *group in _groups) [body addArrangedSubview:group];
-    const int section[] = {1,1,1,1,2,3,3,3,3,0,2,2,2,0,0,3,0,0,2,2};
-    for (NSNumber *key in @[@0,@1,@2,@3,@10,@4,@11,@12,@8,@15,@5,@18,@19,@6,@7,@17,@13,@14,@16,@9]) {
+    const int section[] = {1,1,1,1,2,3,3,3,3,0,2,2,2,0,0,3,0,0,2,2,0};
+    for (NSNumber *key in @[@0,@1,@2,@3,@10,@4,@11,@12,@8,@15,@5,@18,@19,@6,@7,@17,@13,@14,@16,@9,@20]) {
         NSInteger i=key.integerValue;
         NSStackView *group = _groups[section[i]];
         NSControl *field;
@@ -285,6 +285,12 @@ static SmPreferences *preferences;
         [fields addObject:field];
         [row addArrangedSubview:field];
         [group addArrangedSubview:row];
+        if (i==20) {
+            NSTextField *warning = [NSTextField labelWithString:@"Websites can see when you open a note with their pictures."];
+            warning.textColor = NSColor.secondaryLabelColor;
+            warning.font = [NSFont systemFontOfSize:12];
+            [group addArrangedSubview:warning];
+        }
         if (i==12) {
             _sample = [NSTextField wrappingLabelWithString:@""];
             [_sample.heightAnchor constraintEqualToConstant:76].active=YES;

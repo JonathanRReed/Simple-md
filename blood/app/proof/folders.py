@@ -22,20 +22,19 @@ with tempfile.TemporaryDirectory() as tmp:
     steps = root/"steps"
     steps.write_text(f"""open {last}
 cmd B
-choices {tail}
+choices {tail}|Open Quickly…
 type 10000
 choices Trail 10000.md
 cmd B
 invoke 181
-front-file Trail 1.md
+front-file Trail 10000.md
+notice-is That’s the end of this list.
 tabs count 1
+invoke 182
+front-file Trail 9999.md
 menu 30
 front-file Trail 10000.md
 menu 31
-front-file Trail 1.md
-invoke 182
-front-file Trail 10000.md
-menu 182
 front-file Trail 9999.md
 menu 35
 type 999
