@@ -160,7 +160,10 @@ fn draw_shape(mut d: Drawing,n: mermaid.FlowNode,r: mermaid.Rect,st: mermaid.Sty
         }
         _ => polygon(mut d,r,n.shape,c,border)
     }
-    for k in first..d.scene.strokes.len() { d.scene.strokes[k].width = sw }
+    for k in first..d.scene.strokes.len() {
+        d.scene.strokes[k].width = sw
+        if n.style.dashed ?? false { d.scene.strokes[k].dash_period = 6.0 }
+    }
 }
 
 // Compare the longer side in a 3:2 viewport, penalizing lost text size.
@@ -307,6 +310,12 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             }
             continue
         }
+        let frame = st.cluster_fill
+        if d.color_groups {
+            let tint = series_color(i,luminance(st.surface)<0.3)
+            tint.a = 0.14
+            frame = over_page(tint,st.surface)
+        }
         if g.state || d.kind.starts_with("C4") || d.kind=="architecture-beta" {
             let depth: u64 = 0
             let parent = sub.parent
@@ -318,13 +327,13 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             wash.a = std.num.min(0.85,0.40+0.12*depth.to_f32())
             let border = sub.style.stroke ?? st.cluster_border
             box(mut d,r.x,r.y,r.w,r.h,border,10.0)
-            box(mut d,r.x+1.0,r.y+1.0,r.w-2.0,r.h-2.0,sub.style.fill ?? over_page(wash,st.surface),9.0)
+            box(mut d,r.x+1.0,r.y+1.0,r.w-2.0,r.h-2.0,sub.style.fill ?? (if d.color_groups { frame } else { over_page(wash,st.surface) }),9.0)
             if !t.lines.is_empty() {
                 let y = area.bottom()+8.0
                 rule(mut d,r.x,y,r.right(),y,border,false)
             }
         } else {
-            box(mut d,r.x,r.y,r.w,r.h,sub.style.fill ?? st.cluster_fill,6.0)
+            box(mut d,r.x,r.y,r.w,r.h,sub.style.fill ?? frame,6.0)
             outline(mut d,r.x,r.y,r.w,r.h,sub.style.stroke ?? st.cluster_border)
         }
         text_runs(mut d.scene,t,area,i.to_u32(),st.font_pt,st.text,false)

@@ -1,0 +1,92 @@
+namespace diagram
+
+// Read scalar settings only. Never forward CSS, callbacks or URLs to a renderer.
+fn settings(mut a: Source,t: str) -> bool {
+    if t.starts_with("title:") { return false }
+    let common = true
+    for pair in t.replace("{",",").replace("}",",").split(",") {
+        if !pair.contains(":") { continue }
+        let key = before(pair,":").replace("'","").replace("\"","")
+        let v = after(pair,":").replace("'","").replace("\"","")
+        if key=="init" || key=="initialize" || key=="config" || key=="themeVariables" { continue }
+        match key {
+            "theme" | "look" | "background" | "primaryColor" | "primaryTextColor" | "primaryBorderColor" |
+            "secondaryColor" | "secondaryTextColor" | "secondaryBorderColor" | "tertiaryColor" |
+            "tertiaryBorderColor" | "textColor" | "lineColor" | "clusterBkg" | "clusterBorder" |
+            "mainBkg" | "nodeBorder" | "nodeTextColor" | "edgeLabelBackground" | "actorBkg" |
+            "actorBorder" | "actorTextColor" | "signalColor" | "signalTextColor" | "noteBkgColor" |
+            "noteBorderColor" | "noteTextColor" | "fontSize" | "strokeWidth" | "nodeSpacing" |
+            "rankSpacing" => a.options.insert(key,v)
+            _ => common = false
+        }
+    }
+    common
+}
+
+priv fn palette(mut st: mermaid.Style,colors: [u32]) {
+    st.surface = color.from_rgba_u32(colors[0])
+    st.text = color.from_rgba_u32(colors[1])
+    st.node_fill = color.from_rgba_u32(colors[2])
+    st.node_border = color.from_rgba_u32(colors[3])
+    st.line = color.from_rgba_u32(colors[4])
+    st.cluster_fill = color.from_rgba_u32(colors[5])
+    st.cluster_border = color.from_rgba_u32(colors[6])
+    st.muted = st.line
+    st.label_bg = st.surface
+    st.surface_border = st.cluster_border
+}
+
+fn configure(mut st: mermaid.Style,mut d: Drawing,a: Source) {
+    if a.options.is_empty() { return }
+    let name = a.options.get("theme") ?? ""
+    d.color_groups = name.ends_with("-color")
+    d.edge_background = d.color_groups || a.options.contains("edgeLabelBackground")
+    match name {
+        "default" | "classic" => palette(mut st,[0xffffffff,0x333333ff,0xececffff,0x9370dbff,0x333333ff,0xffffdeff,0xaaaa33ff])
+        "forest" => palette(mut st,[0xffffffff,0x172615ff,0xcdffb2ff,0x6eaa49ff,0x355934ff,0xf3ffedff,0x74a05aff])
+        "neutral" => palette(mut st,[0xffffffff,0x222222ff,0xeeeeeeff,0x999999ff,0x444444ff,0xf8f8f8ff,0xaaaaaaff])
+        "base" => palette(mut st,[0xffffffff,0x333333ff,0xfff4ddff,0xd4bb87ff,0x333333ff,0xf9ffecff,0xa6b381ff])
+        "dark" | "classic-dark" => palette(mut st,[0x333333ff,0xeeeeeeff,0x1f2020ff,0xccccccff,0xd3d3d3ff,0x3b3d40ff,0x989a9cff])
+        "neo" | "redux" | "redux-color" => palette(mut st,[0xffffffff,0x202938ff,0xeaf1ffff,0x6788beff,0x485a72ff,0xf5f8fdff,0xa6bad8ff])
+        "neo-dark" | "redux-dark" | "redux-dark-color" => palette(mut st,[0x161b26ff,0xecf1ffff,0x273955ff,0x87adf3ff,0xa3b5daff,0x202939ff,0x566f96ff])
+        _ => {}
+    }
+    for key in ["background","primaryColor","mainBkg","textColor","primaryTextColor","nodeTextColor","primaryBorderColor","nodeBorder","lineColor","tertiaryColor","clusterBkg","tertiaryBorderColor","clusterBorder","edgeLabelBackground","secondaryColor","secondaryBorderColor","secondaryTextColor","noteBkgColor","noteBorderColor","noteTextColor","actorBkg","actorBorder","actorTextColor","signalColor","signalTextColor"] {
+        let .Some(raw) = a.options.lookup(key) else { continue }
+        let .Some(c) = css_color(raw) else { continue }
+        match key {
+            "background" => { st.surface = c
+                st.label_bg = c }
+            "primaryColor" | "mainBkg" => st.node_fill = c
+            "textColor" | "primaryTextColor" | "nodeTextColor" => st.text = c
+            "primaryBorderColor" | "nodeBorder" => st.node_border = c
+            "lineColor" => st.line = c
+            "tertiaryColor" | "clusterBkg" => st.cluster_fill = c
+            "tertiaryBorderColor" | "clusterBorder" => st.cluster_border = c
+            "edgeLabelBackground" => st.label_bg = c
+            "secondaryColor" | "noteBkgColor" => d.note.fill = .Some(c)
+            "secondaryBorderColor" | "noteBorderColor" => d.note.stroke = .Some(c)
+            "secondaryTextColor" | "noteTextColor" => d.note.text_color = .Some(c)
+            "actorBkg" => d.actor.fill = .Some(c)
+            "actorBorder" => d.actor.stroke = .Some(c)
+            "actorTextColor" => d.actor.text_color = .Some(c)
+            "signalColor" => if d.kind=="sequenceDiagram" { st.line = c }
+            "signalTextColor" => d.signal = .Some(c)
+            _ => {}
+        }
+    }
+    for key in ["nodeSpacing","rankSpacing","fontSize","strokeWidth"] {
+        let .Some(raw) = a.options.lookup(key) else { continue }
+        let .Some(v) = number(before(raw,"px")) else { continue }
+        let n = std.num.clamp(v,8.0,180.0).to_f32()
+        if key=="nodeSpacing" { st.node_spacing = n }
+        if key=="rankSpacing" { st.rank_spacing = n }
+        if key=="strokeWidth" { st.stroke_width = std.num.clamp(v,0.25,12.0).to_f32() }
+        if key=="fontSize" { st.font_pt = std.num.min(n,32.0)
+            st.edge_font_pt = st.font_pt }
+    }
+    if !name.is_empty() || a.options.contains("background") {
+        d.background = .Some(st.surface)
+        box(mut d,0.0,0.0,1.0,1.0,st.surface,0.0)
+    }
+}

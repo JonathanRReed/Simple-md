@@ -15,7 +15,10 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
             problem(mut d,1,"cannot separate diagram lines and labels")
         }
     }
-    if d.error.is_empty() && d.scene.fills.is_empty() && d.scene.strokes.is_empty() && d.scene.labels.is_empty() {
+    if d.background is .Some(bg) && !d.scene.fills.is_empty() {
+        d.scene.fills[0] = .Rect { x:0.0,y:0.0,w:d.scene.width,h:d.scene.height,color:bg,radius:0.0,corners:.Rounded,layer:0 }
+    }
+    if d.error.is_empty() && d.scene.fills.len()==(if d.background is .Some(_) { 1u64 } else { 0 }) && d.scene.strokes.is_empty() && d.scene.labels.is_empty() {
         problem(mut d,1,"expected diagram content")
     }
     d
@@ -35,11 +38,11 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
     }
     st.font_pt = std.num.max(11.0,st.font_pt)
     st.edge_font_pt = st.font_pt
-    d.font_pt = st.font_pt
     if st.padding==20.0 { st.padding = 14.0 }
     if st.node_spacing==36.0 { st.node_spacing = 24.0 }
     if st.rank_spacing==44.0 { st.rank_spacing = 36.0 }
-    configure(mut st,d)
+    configure(mut st,mut d,a)
+    d.font_pt = st.font_pt
     st.limits.max_nodes = 600
     st.limits.max_edges = 1500
     let regions_chart = d.kind=="wardley-beta" || d.kind=="railroad-ebnf-beta" || d.kind=="venn-beta" || d.kind=="cynefin-beta"
@@ -195,6 +198,7 @@ fn annotate(mut d: Drawing,a: Source,st: mermaid.Style,src: str,graph: Graph) {
         if l.group==std.u32.MAX {
             l.group = std.u32.MAX
         } else if l.is_edge_label && g>=base+s.nodes.len() { let i = g-base-s.nodes.len()
+            if d.edge_background { bg = st.label_bg }
             if graph.edge_ink.lookup(i) is .Some(style) { explicit = style.text_color }
             at = if i<a.edge_labels.len() { a.edge_labels[i] } else { edge_at(a,i) } }
         else if g>=base && g<base+s.nodes.len() && s.kind!=mermaid.DiagramKind.Sequence {

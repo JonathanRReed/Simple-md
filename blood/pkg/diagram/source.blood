@@ -19,6 +19,12 @@ pub struct Item {
 }
 
 pub struct Drawing {
+    color_groups: bool = false
+    edge_background: bool = false
+    background: Option<color.Rgba> = .None
+    actor: mermaid.NodeStyle = mermaid.NodeStyle {}
+    note: mermaid.NodeStyle = mermaid.NodeStyle {}
+    signal: Option<color.Rgba> = .None
     pub kind: str = ""
     pub title: str = ""
     pub description: str = ""
@@ -46,6 +52,7 @@ struct Row {
 }
 
 struct Source {
+    options: Map<str,str> = Map.new()
     rows: Vec<Row> = []
     sites: Map<str,Range> = Map.new()
     members: Map<str,Range> = Map.new()
@@ -106,12 +113,10 @@ fn tokenize(src: str, mut d: Drawing) -> Source {
         if front {
             if !raw.starts_with(" ") && !raw.starts_with("\t") { prose = t.starts_with("description:") }
             if prose { continue }
-            // The page chooses its own light or dark palette.
-            if t=="config:" || t.starts_with("theme:") { continue }
         }
         if t.starts_with("%%{") && has_end && src[at.start..src.len()].contains("}%%") { directive = true }
         if directive || front {
-            d.items.push(Item { at, role: "config", text: t.clone() })
+            if !settings(mut a,t) { d.items.push(Item { at, role: "config", text: t.clone() }) }
             if t.contains("}%%") { directive = false }
             continue
         }
@@ -164,42 +169,16 @@ fn links(mut g: Graph,a: Source) {
         let spec = after(row.text," ")
         let ids = part(spec)
         let style = paint(before(after(spec," "),";"))
-        if ids=="default" { fallback = move style
+        if ids=="default" { fallback = mermaid.NodeStyle.merge(fallback,style)
             continue }
         for id in ids.split(",") {
             let n = std.num.parse_u64(id) ?? { continue }
-            if n<g.edges.len() { g.edge_ink.insert(n,style.clone()) }
+            if n<g.edges.len() { let old = g.edge_ink.get(n) ?? mermaid.NodeStyle {}
+                g.edge_ink.insert(n,mermaid.NodeStyle.merge(old,style)) }
         }
     }
     for i in 0..g.edges.len() {
         let style = g.edge_ink.get(i) ?? mermaid.NodeStyle {}
         g.edge_ink.insert(i,mermaid.NodeStyle.merge(fallback,style))
-    }
-}
-
-fn configure(mut st: mermaid.Style,d: Drawing) {
-    for item in d.items {
-        if item.role!="config" { continue }
-        let s = item.text.replace("\"","").replace("'","").replace(" ","")
-        for name in ["primaryColor","primaryTextColor","primaryBorderColor","lineColor","clusterBkg","clusterBorder","textColor","mainBkg","nodeBorder"] {
-            let value = before(before(after(s,"$name:"),","),"}")
-            let .Some(c) = css_color(value) else { continue }
-            if name=="primaryColor" || name=="mainBkg" { st.node_fill = c }
-            if name=="primaryTextColor" || name=="textColor" { st.text = c }
-            if name=="primaryBorderColor" || name=="nodeBorder" { st.node_border = c }
-            if name=="lineColor" { st.line = c }
-            if name=="clusterBkg" { st.cluster_fill = c }
-            if name=="clusterBorder" { st.cluster_border = c }
-        }
-        for name in ["nodeSpacing","rankSpacing","fontSize"] {
-            let raw = before(before(after(s,"$name:"),","),"}")
-            if number(before(raw,"px")) is .Some(v) {
-                let n = std.num.clamp(v,8.0,180.0).to_f32()
-                if name=="nodeSpacing" { st.node_spacing = n }
-                if name=="rankSpacing" { st.rank_spacing = n }
-                if name=="fontSize" { st.font_pt = std.num.min(n,32.0)
-                    st.edge_font_pt = st.font_pt }
-            }
-        }
     }
 }

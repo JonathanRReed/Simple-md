@@ -1,0 +1,33 @@
+namespace diagram
+
+test "diagram.theme selects canvas and source overrides in both appearances" {
+    for name in ["base","forest","neutral","default","dark"] {
+        let src = "---\nconfig:\n  theme: $name\n  themeVariables:\n    primaryColor: '#124578'\n---\nflowchart LR\nA --> B"
+        for style in [mermaid.Style.dark(),mermaid.Style.light()] {
+            let d = render(src,style,mermaid.HeadlessMeasure {})
+            assert(d.error.is_empty())
+            let .Rect { w,h,color:bg,.. } = d.scene.fills[0] else { assert(false)
+                return }
+            assert(w==d.scene.width && h==d.scene.height && (luminance(bg)<0.25)==(name=="dark"))
+            let .Rect { color:fill,.. } = d.scene.fills[2] else { assert(false)
+                return }
+            assert(fill==color.from_rgba_u32(0x124578ff))
+        }
+    }
+    let d = example("%%{init: {'theme':'dark', 'themeVariables': {'background':'#102030','fontSize':'19px'}}}%%\nflowchart TD\nA")
+    assert(d.background==.Some(color.from_rgba_u32(0x102030ff)) && d.font_pt==19.0)
+    assert(example("flowchart TD\nA").background is .None)
+}
+
+test "diagram.style properties cascade independently" {
+    let d = example("flowchart LR\nA:::hot --> B\nclassDef hot fill:rgb(255,0,0)\nclassDef hot stroke:blue\nstyle A stroke-width:4px\nstyle A color:white\nlinkStyle default stroke:red\nlinkStyle 0 stroke-width:3px\nlinkStyle 0 stroke-dasharray:4")
+    assert(d.error.is_empty())
+    let a = d.scene.nodes[0].style
+    assert(a.fill==css_color("red") && a.stroke==css_color("blue") && a.stroke_width==.Some(4.0))
+    assert(a.text_color==css_color("white"))
+    let seen = false
+    for s in d.scene.strokes {
+        if s.width==3.0 && s.dash_period>0.0 && css_color("red")==.Some(s.color) { seen = true }
+    }
+    assert(seen)
+}
