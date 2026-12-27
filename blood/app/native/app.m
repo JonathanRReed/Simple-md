@@ -37,13 +37,14 @@ static NSMutableArray<SmItem *> *orders;
 static SmTarget *target;
 static NSMenu *menu; // The one that items are added to.
 static NSMenu *recent;
-static NSPasteboard *testBoard;
+static NSPasteboard *testBoard, *testFindBoard;
+static BOOL privateFind;
 static __weak NSWindow *testWindow;
 static BOOL screensAsleep;
 static NSString *panelPath;
 static BOOL panelApproved, replacementConfirmed;
 static NSInteger popupTag;
-static void releaseBoard(void) { @autoreleasepool { [testBoard releaseGlobally]; } }
+static void releaseBoard(void) { @autoreleasepool { [testBoard releaseGlobally]; [testFindBoard releaseGlobally]; } }
 static NSWindow *current(void) { return testBoard ? testWindow : NSApp.keyWindow; }
 static NSMutableDictionary<NSNumber *, NSArray *> *watches;
 
@@ -167,9 +168,10 @@ static BOOL drop(NSView *me, SEL what, id<NSDraggingInfo> info) {
 void sm_start(uint32_t testing) {
     @autoreleasepool {
         blood_ui_prepare_documents(testing == 1);
+        privateFind = testing != 0;
+        if (privateFind) atexit(releaseBoard);
         if (testing == 1) {
             testBoard = [NSPasteboard pasteboardWithUniqueName];
-            atexit(releaseBoard);
             // Catch even a brief activation between scripted steps.
             [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification
                 object:nil queue:nil usingBlock:^(NSNotification *note) {

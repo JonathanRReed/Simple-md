@@ -132,7 +132,7 @@ pub fn Page.reveal(mut p: Page, tree: markdown.Tree, now: text.Content, place: u
     p.go(tree, now, place, p.height * 0.3)
 }
 
-/// The first match at or behind the top of the view.
+/// Start on a visible line. A later match beyond the viewport wraps to the first.
 pub fn Page.match_near(p: Page) -> u64 {
     let (at, _) = p.reading()
     let lo: u64 = 0
@@ -141,7 +141,22 @@ pub fn Page.match_near(p: Page) -> u64 {
         let mid = (lo + hi) / 2
         if p.matches[mid].from < at { lo = mid + 1 } else { hi = mid }
     }
-    if lo < p.matches.len() { lo } else { 0 }
+    if lo>=p.matches.len() || lo==0 { return 0 }
+    let hit=p.matches[lo].from
+    let y= -p.into
+    for k in p.slot(p.first)..p.blocks.len() {
+        let b: view Block=p.blocks[k]
+        if y>=p.height { break }
+        if hit>=b.place && hit<b.place+p.block_len(b) {
+            let at=b.laid.shown.place_of(b.from+(hit-b.place))
+            for row in b.laid.rows {
+                if at>=row.from && at<=row.to && y+row.top<p.height && y+row.top+row.height>0.0 { return lo }
+            }
+            break
+        }
+        y+=b.laid.height
+    }
+    0
 }
 
 /// One block for a host pattern matcher. Match offsets are UTF-8 offsets

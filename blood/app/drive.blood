@@ -328,6 +328,8 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return false
         }
+        "find-query" => return d.panes[k].find.query==rest
+        "find-board" => return find_seed("")==rest
         "find-error" => return d.panes[k].find.problem == rest
         "info-has" => {
             for line in d.panes[k].stage.said { if line.text.contains(rest) { return true } }

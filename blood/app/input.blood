@@ -1103,7 +1103,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         let i=paper_of(papers,p.reader_id()) ?? { return }
         return p.copy_reader(mut o,papers[i].syntax(),papers[i].content(),tag)
     }
-    if o.logs != "" && (tag == SOURCE || tag == EDIT || tag == LIVE || tag == SIDE || (p.editor.active && tag >= EDIT && tag != INFO) || (p.editor.client != 0 && (tag == FIND || tag == NEXT || tag == PREVIOUS || tag == ALL || tag == PASTE || tag == COPY || tag == COPY_SOURCE))) {
+    if o.logs != "" && (tag == SOURCE || tag == EDIT || tag == LIVE || tag == SIDE || (p.editor.active && tag >= EDIT && tag != INFO) || (p.editor.client != 0 && (tag == FIND_SELECTED || tag == FIND || tag == NEXT || tag == PREVIOUS || tag == ALL || tag == PASTE || tag == COPY || tag == COPY_SOURCE))) {
         p.editor.commands.push(tag)
         return
     }
@@ -1148,7 +1148,16 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         OUTLINE => p.toggle_outline(papers)
         FIND | FIND_SELECTED => {
             p.outline.focus = false
-            if p.page.chosen() is .Some(r) { if r.1 - r.0 < 200 && (tag == FIND_SELECTED || p.find.query == "") { p.find.query = first_line(p.page.plain(papers[i].syntax(), now, r.0, r.1)) } }
+            let selected=if p.page.chosen() is .Some(r) { p.page.plain(papers[i].syntax(),now,r.0,r.1) } else { "" }
+            if tag==FIND_SELECTED {
+                if Mac.find_write(selected)==0 { p.tell("Could not copy the selection to Find.") }
+                return
+            }
+            let multi=if p.page.chosen() is .Some(r) {
+                now.point_at(p.page.source_of(r.0)).line!=now.point_at(p.page.source_of(r.1).saturating_sub(1)).line
+            } else { false }
+            let seed=find_seed(if multi { "" } else { selected.clone() })
+            if seed!="" && seed!=p.find.query { p.find.query=seed; p.find.closed_reader=0 }
             if !p.find.open {
                 // The text stays where it is; the bar comes over it.
                 p.page.height -= FIND_BAR
