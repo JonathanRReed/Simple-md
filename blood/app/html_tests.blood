@@ -1,0 +1,21 @@
+namespace app
+
+priv layer NoImages: HtmlImages {
+    fn png(_path: str, _width: f32, _height: f32) -> str { "" }
+}
+
+test "portable HTML uses the supplied shaper and image service" {
+    let source = "# Example\n\n![moon](moon.png)\n\nSee https://example.com/?a&#61;1"
+    let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree = markdown.parse(source,markdown.Options.github())
+    defer tree.close()
+    let state = std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state), NoImages } {
+        let html = std.text.from_utf8_lossy(html_document(tree,doc.text(),"/example",[]))
+        assert html.contains("<h1 id=\"example\">Example</h1>")
+        assert html.contains("aria-label=\"moon\"") && !html.contains("<img ")
+        assert html.contains("href=\"https://example.com/?a=1\"")
+    }
+}

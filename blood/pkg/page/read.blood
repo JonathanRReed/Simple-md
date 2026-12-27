@@ -51,6 +51,7 @@ priv struct Reader {
     gap_from: u64
     gap_len: u64
     keep: bool
+    picture: bool = false
     day: str
     night: str
 }
@@ -421,7 +422,7 @@ priv fn picture_of(t: Tag, day: str, night: str) -> Thing {
     let width = t.get("width")
     let part = if width.trim().ends_with("%") { number_in(width) / 100.0 } else { 0.0 }
     let address = if day.len() > 0 { day.clone() } else { t.get("src") }
-    Thing.Picture { address, night: night.clone(), alt: t.get("alt"), width: if part > 0.0 { 0.0 } else { number_in(width) }, height: number_in(t.get("height")), part }
+    Thing.Picture { address, night: if night == "" && day != "" { t.get("src") } else { night.clone() }, alt: t.get("alt"), width: if part > 0.0 { 0.0 } else { number_in(width) }, height: number_in(t.get("height")), part }
 }
 
 priv fn first_source(set: str) -> str {
@@ -444,14 +445,17 @@ priv fn inline_tag(mut r: Reader, t: Tag, from: u64, len: u64) -> bool {
         return true
     }
     if t.name == "picture" {
+        r.picture = !t.close
         r.day = ""
         r.night = ""
         return true
     }
     if t.name == "source" {
-        let media = t.get("media").lower()
+        if !r.picture || t.close { return true }
+        let media = t.get("media").lower().replace(" ","").replace("\t","")
         let address = first_source(t.get("srcset"))
-        if media.contains("dark") { r.night = address } else if media.contains("light") { r.day = address }
+        if r.night == "" && (media == "" || media.contains("(prefers-color-scheme:dark)")) { r.night = address.clone() }
+        if r.day == "" && (media == "" || media.contains("(prefers-color-scheme:light)")) { r.day = address }
         return true
     }
     if t.name == "q" {

@@ -2,6 +2,7 @@
 namespace app
 
 pub struct RenderJob {
+    quiet: bool = false
     pub file: str
     pub out: str
     pub width: f32 = 900.0
@@ -32,6 +33,10 @@ pub fn folder_of(path: str) -> str {
 
 pub fn render_page(job: RenderJob) -> u8 needs { Bell, ui.WindowHost, mactext.Native, ChartInk, mactext.Pixels, page.Shaper, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let bytes = std.sys.Fs.read(job.file)?
+    render_bytes(job,move bytes)?
+}
+
+pub fn render_bytes(job: RenderJob, move bytes: Vec<u8>) -> u8 needs { Bell, ui.WindowHost, mactext.Native, ChartInk, mactext.Pixels, page.Shaper, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let sh = ui.Window.open(job.width, job.height, "SimpleMD Blood", if job.dark { .Dark } else { .Light }, .Headless {})
     defer sh.close()
     if !sh.is_open() { return 2 }
@@ -147,6 +152,6 @@ pub fn render_page(job: RenderJob) -> u8 needs { Bell, ui.WindowHost, mactext.Na
     let t4 = std.sys.Clock.now()
     photos.close(host)
     let ok = sh.screenshot(job.out)
-    std.sys.Stdio.eprintln("parse ${(t1 - t0) / 1000} survey ${(t2 - t1) / 1000} layout ${(t3 - t2) / 1000} draw ${(t4 - t3) / 1000} us, blocks ${p.made} of ${p.index.count}, height ${p.index.height}, texts ${mactext.Native.live()}")
+    if !job.quiet { std.sys.Stdio.eprintln("parse ${(t1 - t0) / 1000} survey ${(t2 - t1) / 1000} layout ${(t3 - t2) / 1000} draw ${(t4 - t3) / 1000} us, blocks ${p.made} of ${p.index.count}, height ${p.index.height}, texts ${mactext.Native.live()}") }
     if ok { 0 } else { 6 }
 }

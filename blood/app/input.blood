@@ -104,10 +104,8 @@ pub fn Pane.work(mut p: Pane, paper: Paper, papers: Vec<Paper>, now: u64) -> boo
 priv fn anchor_in(paper: Paper, name: str) -> Option<u64> {
     let source = paper.content().bytes(0, paper.content().len())
     let want = name.lower()
-    for h in paper.syntax().headings_in(source) { if h.anchor == want { return .Some(h.from) } }
-    for form in ["id=\"$name\"", "name=\"$name\""] {
-        let i = std.bytes.find(source, 0, source.len(), std.bytes.of_str(form))
-        if i < source.len() { return .Some(i) }
+    for f in paper.syntax().fragments(source) {
+        if f.name == name || (f.heading && f.name == want) { return .Some(f.at) }
     }
     .None
 }
@@ -470,7 +468,7 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
 }
 
 priv fn Pane.can_edit_reading(p: Pane,o: Office) -> bool {
-    if !p.ready || p.part || p.locked || p.damaged || p.missing || p.checking || p.split.routing { return false }
+    if p.stdin_name!="" || !p.ready || p.part || p.locked || p.damaged || p.missing || p.checking || p.split.routing { return false }
     if !p.editor.commands.is_empty() || o.logs=="" || !p.editor.authorized { return false }
     if p.identity is .Some(id) { return id.writable!=0 && id.links==1 }
     p.path==""
@@ -620,6 +618,7 @@ fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u
         p.dirty = true
         return
     }
+    if p.stdin_name != "" { return p.tell("Standard input has no folder.") }
     // Any other scheme is never opened: `javascript:`, `file:` and the like.
     let d_ = std.bytes.of_str(url)
     let colon = std.bytes.find_byte(d_, 0, d_.len(), ':')

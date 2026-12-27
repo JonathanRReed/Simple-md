@@ -2,25 +2,27 @@
 /// tags and attributes never go into the output.
 namespace app
 
+service HtmlImages {
+    fn png(path: str, width: f32, height: f32) -> str
+}
+
 priv fn escaped(s: str) -> str {
     s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;")
 }
 
-priv fn image_html(l: page.Laid, at: u32, alt: str) -> str needs { Mac } {
+priv fn image_html(l: page.Laid, at: u32, alt: str) -> str needs { HtmlImages } {
     let label = escaped(alt)
     for pic in l.pics {
         if pic.at != at { continue }
-        let n = Mac.encode_picture(pic.path,pic.w,pic.h)
-        if n == 0 { break }
-        let data = Vec.filled<u8>(n,0)
-        Mac.png_bytes(mut data)
-        return "<img alt=\"$label\" src=\"data:image/png;base64,${std.text.from_utf8_lossy(data)}\"/>"
+        let data = HtmlImages.png(pic.path,pic.w,pic.h)
+        if data == "" { break }
+        return "<img alt=\"$label\" src=\"data:image/png;base64,$data\"/>"
     }
     let caption=if label=="" { "Picture unavailable" } else { label }
     "<span role=\"img\" aria-label=\"$caption\" style=\"display:inline-block;font:12px sans-serif;padding:3px 6px;border:1px solid #dedee2;border-radius:4px\">$caption</span>"
 }
 
-priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32) needs { Mac } {
+priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32) needs { HtmlImages } {
     let s: view page.Shown = l.shown
     let at = from
     let i: u64 = 0
@@ -29,7 +31,8 @@ priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32) needs { Mac 
         while i < s.items.len() && s.items[i].at < at { i += 1 }
         if i < s.items.len() && s.items[i].at == at {
             match s.items[i].thing.clone() {
-                .Picture { alt, .. } => {
+                .Picture { address, alt, .. } => {
+                    if page.hidden_picture(address,false) { at += 3; continue }
                     let image=image_html(l,at,alt)
                     let link=s.look_at(at).link.to_u64()
                     if link>0 && link<=s.links.len() && external_link(s.links[link-1].url) {
@@ -90,7 +93,7 @@ priv fn alignment(align: u8) -> str {
     else { "" }
 }
 
-priv fn table_html(mut out: str, l: page.Laid, cells: [page.Cell], columns: u32, first: bool, last: bool) needs { Mac } {
+priv fn table_html(mut out: str, l: page.Laid, cells: [page.Cell], columns: u32, first: bool, last: bool) needs { HtmlImages } {
     if columns == 0 { return }
     if first { out.push("<table>") }
     for i in 0..cells.len() {
@@ -107,23 +110,26 @@ priv fn table_html(mut out: str, l: page.Laid, cells: [page.Cell], columns: u32,
     if last { out.push("</table>") }
 }
 
-fn make_html(tree: markdown.Tree, now: text.Content, folder: str,imports: Vec<page.Include>) -> Vec<u8> needs { Mac, page.Shaper } {
+fn html_document(tree: markdown.Tree, now: text.Content, folder: str,imports: Vec<page.Include>) -> Vec<u8> needs { HtmlImages, page.Shaper } {
     let title = page.Summary.new()
     while !title.done { title.step(tree,now) }
     let name = escaped(title.title_of(""))
     let out = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>$name</title>"
     out.push("<style>body{color-scheme:light;background:white;color:#242426;font:19px/1.68 Charter,Georgia,serif;max-width:58ch;margin:2em auto;padding:0 24px;overflow-wrap:anywhere}h1,h2,h3,h4,h5,h6{line-height:1.25}a{color:#315cc5}pre,code{background:#f2f2f4;font:14px/1.55 monospace}pre{padding:1em;white-space:pre-wrap}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dedee2;text-align:left;padding:.4em}th{border-color:#65656b}</style></head><body>")
-    let article=article_html(tree,now,folder,imports,false)
+    let article=html_article(tree,now,folder,imports,false)
     if article=="" { return [] }
     out.push(article)
     out.push("</body></html>")
     std.bytes.of_str(out)
 }
 
-fn article_html(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<page.Include>,copy: bool) -> str needs { Mac,page.Shaper } {
+fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<page.Include>,copy: bool) -> str needs { HtmlImages,page.Shaper } {
     let out="<article>"
     let p = page.paper(tree,now,folder,735.0,900.0)
     p.facts.fill(imports)
+    if !copy && now.len() > 0 {
+        tree.tokens(0,1) { t => if t.kind == markdown.FRONT { p.facts.flipped.push(t.from) } }
+    }
     while p.next_block(tree,now) is .Some(l) {
         defer l.drop()
         if l.quote {
@@ -160,6 +166,7 @@ fn article_html(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
                     if last { out.push("</code></pre>") }
                 }
                 .Diagram { .. } => out.push("<pre>${escaped(l.shown.plain(piece.from,piece.to))}</pre>")
+                .Front { cells, open, first, last } => if open { table_html(mut out,l,cells,2,first,last) } else { inline_html(mut out,l,piece.from,piece.to) }
                 .Table { columns, cells, first, last } => table_html(mut out,l,cells,columns,first,last)
                 .Rule => out.push("<hr/>")
                 .Summary { .. } => {

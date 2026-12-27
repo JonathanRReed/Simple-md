@@ -1,0 +1,58 @@
+#!/bin/sh
+# Run from blood through mac-slot. Compile only the command line export graph.
+set -eu
+: "${MAC_SLOT_HELD:?run through mac-slot}"
+root=$(cd "$(dirname "$0")/.." && pwd)
+cache=${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}/cache/alone
+cd "$root"
+uptime
+app/alone check app
+cd "$cache/$(printf %s "$root/app" | shasum | cut -c1-12)"
+trap 'rm -rf cross; cp "$root/app/main.blood" app/main.blood' EXIT
+# Keep all formats reachable without compiling the interactive event loop.
+cat >app/main.blood <<'EOF'
+namespace app
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, mactext.Native, ChartInk, mactext.Pixels, mactext.CoreText, Mac, Bell, store.Native, store.Mac } {
+        if Mac.launch() == 2 { return 2 }
+        let buf: [u8;4096] = [0;4096]
+        let n = Mac.cwd(mut buf)
+        if n == 0 { return 1 }
+        let job = Export {}
+        let error = parse_export(std.os.args(),std.text.from_utf8_lossy(buf[0..n]),mut job)
+        if error != "" { return diagnostic(error,2) }
+        return export_file(job)
+    }
+}
+EOF
+for target in aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+    rm -rf cross
+    echo "$target"
+    "$root/bloodw" build app.main --target "$target" --emit ir -o cross
+    export target
+    printf '%s\n' cross/*.ll | xargs -P2 -n1 sh -ec '
+        grep -q "^target triple = \"$target\"" "$0"
+        clang -Wno-override-module -target "$target" -c "$0" -o "$0.o"'
+    file cross/0004-entry.ll.o
+    python3 -B - <<'PY'
+from pathlib import Path
+import re
+files = list(Path("cross").glob("*.ll"))
+defined, called = set(), set()
+for path in files:
+    assert Path(str(path)+".o").stat().st_size
+    for line in path.open():
+        if line.startswith("define "):
+            defined.update(re.findall(r'@([^ (]+)\(',line))
+        elif "call " in line or "invoke " in line:
+            called.update(re.findall(r'@([^ (]+)\(',line))
+print("HTML entry", [n for n in defined if "html_document" in n])
+for part in ("markdown_", "page_", "diagram_", "app_"):
+    assert any(name.startswith("blood$"+part) for name in defined), part
+print(len(files), "objects")
+external = sorted(name for name in called-defined if not name.startswith("llvm."))
+print("External symbols", *external)
+assert any("html_document" in name for name in defined), sorted(name for name in defined if "html" in name)[:12]
+PY
+    uptime
+done

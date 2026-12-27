@@ -133,6 +133,10 @@ fn Pane.output(mut p: Pane, o: Office, paper: Paper, tag: i32) needs { Mac, page
 /// Proof mode prints the reader's copy text for independent PDF readback.
 fn render_output(file: str, out: str, html: bool) -> u8 needs { Bell, Mac, page.Shaper, store.Disk, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
     let bytes = std.sys.Fs.read(file)?
+    output_bytes(file,out,html,true,move bytes)?
+}
+
+fn output_bytes(file: str, out: str, html: bool, plain: bool, move bytes: Vec<u8>) -> u8 needs { Bell, Mac, page.Shaper, store.Disk, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
     let doc = text.Document.open(move bytes,text.Options {}) catch { _ => { std.sys.Stdio.eprintln("Could not open $file."); return 2 } }
     defer doc.close()
     let tree = markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.for_path(file))
@@ -140,7 +144,7 @@ fn render_output(file: str, out: str, html: bool) -> u8 needs { Bell, Mac, page.
     let p = page.paper(tree,doc.text(),folder_of(file),520.0,700.0)
     resolve_imports(mut p)
     let data = if html { make_html(tree,doc.text(),folder_of(file),p.facts.includes()) } else {
-        std.sys.Stdio.write_out(p.plain(tree,doc.text(),0,p.index.bytes))?
+        if plain { std.sys.Stdio.write_out(p.plain(tree,doc.text(),0,p.index.bytes))? }
         make_pdf(tree,doc.text(),folder_of(file),0,p.facts.includes())
     }
     if data.is_empty() { return 3 }

@@ -415,7 +415,7 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
     let y = r.y+p.head()
     if p.rows.is_empty() { let _ = s.say(if p.kind == CHECK_LINKS && p.loading { "Checking local links…" }
         else if p.loading { "Reading folder…" }
-        else if p.kind == CHECK_LINKS && p.incomplete { "Some links could not be checked" }
+        else if p.kind == CHECK_LINKS && p.incomplete { "Some targets were outside the project, unreadable or over the limit." }
         else if p.kind == CHECK_LINKS && p.items.is_empty() { "No broken local links" }
         else if p.kind==PALETTE || p.kind==QUICK { "No matches. Try fewer letters." } else { "No matches" },r.x+18.0,y+21.0,14.0,400,muted,r,true) }
     let grouped = p.kind==PALETTE && r.w>=440.0

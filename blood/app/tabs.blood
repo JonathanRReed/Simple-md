@@ -34,7 +34,7 @@ fn Pane.resume(mut p: Pane) needs { Mac } {
     p.selected = true
     p.dirty = true
     if !p.tab_changed { Mac.select_tab(p.host,p.id) }
-    let title = if p.path != "" { p.summary.title_of(name_of(p.path)) } else { "Untitled" }
+    let title = if p.path != "" { p.summary.title_of(name_of(p.path)) } else if p.stdin_name != "" { p.stdin_name.clone() } else { "Untitled" }
     Mac.title(p.host,title,p.path)
 }
 
@@ -92,7 +92,7 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
         for j in group {
             let other: view Pane=d.panes[j]
             let flags = if other.editor.edited { 1u32 } else { 0u32 }
-            Mac.tab(host,other.id,other.path,flags | if other.pinned { 2 } else { 0 })
+            Mac.tab(host,other.id,if other.stdin_name != "" { other.stdin_name.clone() } else { other.path.clone() },flags | if other.pinned { 2 } else { 0 })
         }
         let top = Mac.top(host)
         if d.panes[k].needs_fit || top != d.panes[k].top {

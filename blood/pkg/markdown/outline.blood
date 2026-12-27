@@ -165,3 +165,24 @@ priv fn unique_anchor(mut names: Anchors, base: str) -> str {
     names.seen.insert(name.clone(), 0)
     name
 }
+
+/// Claim author IDs and already-numbered heading slugs in document order.
+/// An earlier author ID may itself occupy a numbered slug.
+pub struct Fragment { pub name: str, pub at: u64, pub heading: bool }
+
+pub fn Tree.fragments(t: Tree, text: [u8]) -> Vec<Fragment> {
+    let out: Vec<Fragment> = []
+    for h in t.headings_in(text) { out.push(Fragment { name: h.anchor.clone(), at: h.from, heading: true }) }
+    for node in t.html_nodes(text) {
+        if node.kind != HTML_ELEMENT { continue }
+        for a in node.attributes {
+            if a.value != "" && (a.name == "id" || (node.name == "a" && a.name == "name")) {
+                out.push(Fragment { name: a.value.clone(), at: node.at.from, heading: false })
+            }
+        }
+    }
+    out.sort_by_key { f => f.at }
+    let names = Anchors { seen: Map.new() }
+    for f in mut out { f.name = unique_anchor(mut names,f.name.clone()) }
+    out
+}
