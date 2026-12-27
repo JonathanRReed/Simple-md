@@ -37,7 +37,7 @@ fn Pane.drop_pictures(mut p: Pane) needs { Mac } {
 }
 
 fn Pane.allow_pictures(mut p: Pane) {
-    if p.web.action=="" || p.split.focused { return }
+    if p.web.action=="" { return }
     p.web.allowed=true
     p.web.retry=true
     p.dirty=true
@@ -93,7 +93,7 @@ fn Pane.web_step(mut p: Pane, paper: Paper, automatic: bool) -> bool needs { Mac
     }
     let changed=provide { WebRequests } { p.web.update(mut p.page.room.web) }
     if changed { p.page.forget_all(); p.dirty=true }
-    p.web.pending
+    p.web.pending || changed
 }
 
 fn WebNote.update(mut note: WebNote, mut pics: Vec<page.WebPicture>) -> bool needs { PictureRequests,page.Shaper } {

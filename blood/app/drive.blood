@@ -420,6 +420,15 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if states!=rest { std.sys.Stdio.eprintln("Picture states $states"); return false }
             return true
         }
+        "web-right" => {
+            let p: view Pane=d.panes[k]
+            if p.split.right.is_empty() { return false }
+            if rest=="loaded" { return p.split.right[0].room.web.len()==1 && p.split.right[0].room.web[0].state==1 && !p.stage.images.is_empty() }
+            for b in p.buttons {
+                if b.act is .LoadRight && p.split.web_action==rest { at.x=b.at.x+8.0; at.y=b.at.y+8.0; return true }
+            }
+            return false
+        }
         "web-button" => {
             for button in d.panes[k].buttons {
                 if button.act is .LoadPictures && d.panes[k].web.action==rest {

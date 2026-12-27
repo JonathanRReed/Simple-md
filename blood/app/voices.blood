@@ -85,6 +85,7 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
     if p.picker.kind==0 {
         for b in p.buttons {
             let label = match b.act {
+                .LoadRight => p.split.web_action.clone()
                 .LoadPictures => p.web.action.clone()
                 .New => "New"
                 .Panel => "Open"

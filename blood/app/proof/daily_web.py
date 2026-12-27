@@ -104,8 +104,10 @@ with tempfile.TemporaryDirectory() as tmp:
         other.write_text(f"![Other]({base}/other)")
         run("scope",["/tab"],f"menu 295\nweb-idle\nweb-states 1\nopen {other}\nweb-states 0\nmenu 103\nweb-states 1\nmenu 101\nmenu 38\nweb-states 0")
         assert [p for p,_ in requests]==["/large","/tab"],requests
+        run("split",["/right"],f"open {other}\nmenu 92\nweb-button Load pictures\nweb-right Load pictures\nclick\nreader-idle\nreader-idle\nweb-right loaded\nweb-states 0\nshot {build}/web-split.png")
+        assert [p for p,_ in requests]==["/large","/tab","/right"],requests
         run("pool",[f"/pool{i}" for i in range(4)],"menu 295\nweb-idle\nweb-button Try Again")
-        assert len(requests)==6
+        assert len(requests)==7
         sys.exit()
     if "--timeout" in sys.argv:
         start=time.monotonic()

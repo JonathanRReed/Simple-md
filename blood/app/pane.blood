@@ -139,7 +139,7 @@ pub struct Stop { authorized: bool, pub path: str, pub place: u64, pub down: f32
 @derive(Copy)
 pub enum Drag { Nothing, RailDrag { start: f32, moved: bool }, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
 
-pub enum Act { LoadPictures, New, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern }
+pub enum Act { LoadPictures, LoadRight, New, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern }
 
 pub struct Press { pub at: page.Rect, pub act: Act }
 
@@ -251,11 +251,17 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
             p.stage.quad(plain(bar,all,page.solid(p.theme.link,255),0,0.0),true)
         }
     }
-    if p.ready && p.web.action!="" && p.picker.kind==0 && !p.find.open && !p.split.focused && (p.editor.client==0 || p.editor.live || p.editor.split) {
-        let r=box(p.w-132.0,down+8.0,116.0,28.0)
-        p.stage.quad(plain(r,all,page.solid(p.theme.code_back,255),page.solid(p.theme.rule,255),7.0),true)
-        let _=p.stage.say(p.web.action,r.x+12.0,r.y+18.0,13.0,500,page.solid(p.theme.link,255),r,true)
-        p.buttons.push(Press { at:r,act:.LoadPictures })
+    if p.ready && p.picker.kind==0 && !p.find.open && (p.editor.client==0 || p.editor.live || p.editor.split) {
+        for right in [false,true] {
+            let title=if right { p.split.web_action.clone() } else { p.web.action.clone() }
+            if title=="" { continue }
+            let edge=if right || p.split.right.is_empty() || p.stacked() { p.w } else { p.column() }
+            let y=down+if right { p.second_y() } else { 0.0 }
+            let r=box(edge-132.0,y+8.0,116.0,28.0)
+            p.stage.quad(plain(r,all,page.solid(p.theme.code_back,255),page.solid(p.theme.rule,255),7.0),true)
+            let _=p.stage.say(title,r.x+12.0,r.y+18.0,13.0,500,page.solid(p.theme.link,255),r,true)
+            p.buttons.push(Press { at:r,act:if right { .LoadRight } else { .LoadPictures } })
+        }
     }
     if p.ready && p.editor.client==0 && p.note.body!="" { p.draw_note(all) }
     if p.ready && p.outline.open { p.draw_outline() }

@@ -169,11 +169,11 @@ priv fn Desk.open_link_tab(mut d: Desk,k: u64,host: u64,jobs: std.sync.Channel<J
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
     if ev.kind==4 || ev.kind==7 { d.panes[k].task_focus=0 }
-    if ev.kind==4 && d.panes[k].web.action!="" {
+    if ev.kind==4 && (d.panes[k].web.action!="" || d.panes[k].split.web_action!="") {
         for button in d.panes[k].buttons {
-            if button.act is .LoadPictures && button.at.holds(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) {
-                return d.panes[k].allow_pictures()
-            }
+            if !button.at.holds(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) { continue }
+            if button.act is .LoadPictures { return d.panes[k].allow_pictures() }
+            if button.act is .LoadRight && d.pane_of(d.panes[k].split.id,0) is .Some(j) { return d.panes[j].allow_pictures() }
         }
     }
     if ev.kind==4 && d.panes[k].reader_focus { d.panes[k].reader_focus=false; d.panes[k].dirty=true }
@@ -610,6 +610,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
                 p.read(o.settings, path, jobs)
             }
             .New => p.editor.commands.push(SOURCE)
+            .LoadRight => ()
             .LoadPictures => p.allow_pictures()
             .Panel => Mac.open_panel()
             .Next => p.step(papers, true)
@@ -1124,7 +1125,13 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         }
         if tag == SORT_TABLE && d.panes[k].editor.client == 0 { return d.pick(k,tag,papers) }
         if tag == PICTURE { return d.panes[k].view_picture() }
-        if tag == LOAD_PICTURES { return d.panes[k].allow_pictures() }
+        if tag == LOAD_PICTURES {
+            if d.panes[k].split.focused {
+                if d.pane_of(d.panes[k].split.id,0) is .Some(j) { d.panes[j].allow_pictures() }
+                return
+            }
+            return d.panes[k].allow_pictures()
+        }
         if tag == PALETTE || tag == QUICK || tag == SIBLINGS || tag == TASKS { return d.pick(k, tag, papers) }
     }
     match tag {
