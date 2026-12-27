@@ -83,7 +83,7 @@ map_checks('partly','app/proof/tab_layout.py','TAB-116','View toggles a searchab
 map_checks('partly','app/proof/tab_layout.py','TAB-13 TAB-131','and `blood/app/proof/outline-zen` check pointer and keyboard reveal and Escape. Exact timing needs a clock check.')
 map_checks('partly','app/proof/tab_daily.py','TAB-129','The native menu targets an inactive tab and disables Copy Path on untitled tabs. Move and Duplicate need file tests.')
 works('app/proof/native_controls.py','TAB-119 FIND-13 FIND-34 NAV-14 NAV-23 NAV-24')
-map_checks('partly','app/proof/native_controls.py','TAB-139','Both split shortcuts run. The sidebar shortcut needs a dispatch check.')
+works('app/proof/native_controls.py','TAB-139 TAB-104 APP-29 APP-30 APP-75 APP-14')
 map_checks('works','app/proof/native_controls.py','NAV-13','The outline menu and shortcut copy the chosen heading without adding buttons to the page.')
 map_checks('partly','app/proof/native_controls.py','NAV-57','Repository paths escape spaces, %, # and ?. The fragment length limit needs a separate check.')
 map_checks('partly','app/proof/native_controls.py','FIND-36','Invalid and oversized patterns have distinct messages. Timeout and internal failure need checks.')
@@ -97,6 +97,8 @@ map_checks('partly','app/proof/nav_controls.py','NAV-49 NAV-50','The wheel, back
 map_checks('partly','app/proof/nav_controls.py','NAV-55','Rounded progress passes. Empty and large editor cases need checks.')
 works('pkg/page/fence_languages_tests.blood','SRC-56 SRC-57 SRC-58 SRC-60')
 map_checks('partly','pkg/page/fence_languages_tests.blood','SRC-59','All aliases color tokens. F# uses the OCaml lexer and needs a dedicated syntax check.')
+map_checks('works','app/proof/commands.py','TAB-54 TAB-55 TAB-56 TAB-57 TAB-58 TAB-60 TAB-61 TAB-62','checks the AppKit selector and shortcut without changing other windows.')
+map_checks('partly','app/proof/commands.py','FMT-122','Both items are in View. Their default values need a separate test.')
 for book in ['READER','EDITOR']:
     doc = f'pkg/page/{book}.md'
     for key,state in re.findall(r'^\| ([A-Z0-9]+-\d+) \| (works|partly|missing) \|', (root/doc).read_text(),re.M):
