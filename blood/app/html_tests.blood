@@ -58,3 +58,10 @@ test "HTML keeps empty rows and authored cells without layout padding" {
     let html = article_for("<table><tr><td>a</td><td></td></tr><tr></tr><tr><td>b</td></tr></table>")?
     assert html.contains("<table><tr><td>a</td><td></td></tr><tr></tr><tr><td>b</td></tr></table>")
 }
+
+test "HTML footnotes link both ways for repeated references" {
+    let html = article_for("A[^x] B[^x] C[^y]\n\n[^x]: First\n[^y]: Second")?
+    assert html.contains("id=\"ref:1\" href=\"#note:1\"><sup>1</sup></a>")
+    assert html.contains("id=\"note:1\"><p>First</p>") && html.contains("href=\"#ref:1\"") && html.contains("href=\"#ref:7\"")
+    assert html.contains("</li><li id=\"note:2\"><p>Second</p>")
+}

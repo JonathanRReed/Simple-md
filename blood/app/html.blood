@@ -39,9 +39,12 @@ priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32, pre: bool) n
         if active != look.link {
             if active != 0 { out.push("</a>"); active = 0 }
             if look.link > 0 && look.link.to_u64() <= s.links.len() {
-                let url = s.links[look.link.to_u64()-1].url.clone()
-                if external_link(url) {
-                    out.push("<a rel=\"noreferrer\" href=\"${escaped(url)}\">")
+                let link: view page.Link = s.links[look.link.to_u64()-1]
+                if link.note > 0 {
+                    out.push("<a data-footnote-ref id=\"ref:${s.source_of(at,false)}\" href=\"#note:${link.note}\">")
+                    active = look.link
+                } else if external_link(link.url) {
+                    out.push("<a rel=\"noreferrer\" href=\"${escaped(link.url)}\">")
                     active = look.link
                 }
             }
@@ -68,6 +71,8 @@ priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32, pre: bool) n
         if look.bits & page.CAPTION != 0 { words = "<small>$words</small>" }
         if look.bits & page.KBD != 0 { words = "<kbd>$words</kbd>" }
         if !pre && look.bits & page.CODE != 0 { words = "<code>$words</code>" }
+        if look.bits & page.SUP != 0 { words = "<sup>$words</sup>" }
+        if look.bits & page.SUB != 0 { words = "<sub>$words</sub>" }
         if look.bits & page.BOLD != 0 { words = "<strong>$words</strong>" }
         if look.bits & page.ITALIC != 0 { words = "<em>$words</em>" }
         if look.bits & page.STRIKE != 0 { words = "<s>$words</s>" }
@@ -130,8 +135,9 @@ fn html_document(tree: markdown.Tree, now: text.Content, folder: str,imports: Ve
 
 /// Keep containers open across paragraphs, code slices and nested lists.
 /// Compare consecutive visible blocks, since paper skips empty layouts.
-priv fn containers(mut out: str, before: [page.Frame], after: [page.Frame]) {
+priv fn containers(mut out: str, before: [page.Frame], after: [page.Frame], facts: page.Facts) {
     let shared = page.shared_frames(before,after)
+    let sibling_notes = shared < before.len() && shared < after.len() && before[shared].kind == markdown.FOOTNOTE && after[shared].kind == markdown.FOOTNOTE
     let i = before.len()
     while i > shared {
         i -= 1
@@ -141,7 +147,19 @@ priv fn containers(mut out: str, before: [page.Frame], after: [page.Frame]) {
             markdown.ITEM => out.push("</li>")
             markdown.QUOTE => out.push("</blockquote>")
             markdown.MDX_TAG => out.push("</aside>")
-            markdown.FOOTNOTE => out.push("</li></ol>")
+            markdown.FOOTNOTE => {
+                let count: u64 = 0
+                if f.number > 0 && f.number <= facts.order.len() {
+                    for ref in facts.refs {
+                        if ref.key != facts.order[f.number-1] { continue }
+                        count += 1
+                        out.push("<a data-footnote-backref href=\"#ref:${ref.at}\" aria-label=\"Back to reference $count\">↩</a>")
+                        if count == 64 { break }
+                    }
+                }
+                out.push("</li>")
+                if !sibling_notes { out.push("</ol></section>") }
+            }
             _ => ()
         }
     }
@@ -164,7 +182,10 @@ priv fn containers(mut out: str, before: [page.Frame], after: [page.Frame]) {
             }
             markdown.QUOTE => out.push("<blockquote>")
             markdown.MDX_TAG => out.push("<aside style=\"border-left:3px solid #986128;padding-left:1em\">")
-            markdown.FOOTNOTE => out.push("<ol start=\"${f.number}\"><li>")
+            markdown.FOOTNOTE => {
+                if !sibling_notes { out.push("<section aria-label=\"Footnotes\"><ol>") }
+                out.push("<li id=\"note:${f.number}\">")
+            }
             _ => ()
         }
     }
@@ -180,7 +201,7 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
     let frames: Vec<page.Frame> = []
     while p.next_block(tree,now) is .Some(l) {
         defer l.drop()
-        containers(mut out,frames,l.print_frames)
+        containers(mut out,frames,l.print_frames,p.facts)
         frames = std.mem.take(mut l.print_frames)
         if l.callout!="" { out.push("<strong>${escaped(l.callout)}</strong><br/>") }
         if l.shown.cards { out.push("<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14em),1fr));gap:1em\">") }
@@ -243,7 +264,7 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
         if copy { continue }
         for tag in l.shown.tags { out.push("<details><summary>…</summary><code>${escaped(tag)}</code></details>") }
     }
-    containers(mut out,frames,[])
+    containers(mut out,frames,[],p.facts)
     out.push("</article>")
     out
 }
