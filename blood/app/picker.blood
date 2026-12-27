@@ -189,6 +189,7 @@ fn Picker.filter(mut p: Picker) {
     let scores: Vec<u64> = []
     for x in p.items {
         if (p.kind==QUICK || p.kind==PALETTE) && q=="" && p.scanned && scores.len()>=p.initial { break }
+        if p.kind==SIBLINGS && x.tag==QUICK && q!="" { scores.push(9); continue }
         let score = rank(x.title, q)
         // Loose letters would match almost any long folder path.
         if score==9 && !x.path.is_empty() {
@@ -449,6 +450,10 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
     }
     if enter && picker.selected < picker.rows.len() {
         let item: view Choice = picker.items[picker.rows[picker.selected]]
+        if picker.kind==SIBLINGS && item.tag==QUICK {
+            d.panes[k].dismiss_picker()
+            return d.pick(k,QUICK,papers)
+        }
         if picker.kind==TAB_LIST {
             d.panes[k].dismiss_picker()
             if d.pane_of(item.host,0) is .Some(j) {
@@ -722,7 +727,7 @@ fn Picker.begin_folder_refresh(mut p: Picker) {
     p.incoming_files.clear()
 }
 
-fn Picker.finish_folder(mut p: Picker, ok: bool) -> bool {
+fn Picker.finish_folder(mut p: Picker, ok: bool, more: bool=false) -> bool {
     p.loading=false
     let files=std.mem.take(mut p.incoming_files)
     if !ok { return p.direction==0 && !p.items.is_empty() }
@@ -731,6 +736,7 @@ fn Picker.finish_folder(mut p: Picker, ok: bool) -> bool {
         p.known=Map.new()
     }
     for file in files { p.file(file,0) }
+    if more { p.items.push(Choice { title:"Open Quickly…",hint:"",tag:QUICK }) }
     p.filter()
     true
 }

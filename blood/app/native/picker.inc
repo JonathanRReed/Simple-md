@@ -111,6 +111,10 @@ void sm_siblings(uint64_t host, int32_t turn, int32_t direction, const uint8_t *
                 while (index < count && [names[index] localizedStandardCompare:currentName] == NSOrderedAscending) index++;
             }
             if (direction == 1 || direction == -1) {
+                if (count>300 && ((direction<0 && index==0) || (direction>0 && index+listed>=count))) {
+                    add(15,turn,host,@"That’s the end of this list.");
+                    return;
+                }
                 NSString *next = nil;
                 if (count > (NSUInteger)listed) {
                     NSUInteger i = direction < 0 ? index + count - 1 : index + listed;
@@ -126,7 +130,7 @@ void sm_siblings(uint64_t host, int32_t turn, int32_t direction, const uint8_t *
                 if ([names[i] hasSuffix:@"/"] && ![path hasSuffix:@"/"]) path=[path stringByAppendingString:@"/"];
                 add(6,turn,host,path);
             }
-            add(6, turn, host, nil);
+            add(direction==0 && count>300 ? 19 : 6, turn, host, nil);
         });
     }
 }

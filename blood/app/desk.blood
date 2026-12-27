@@ -561,7 +561,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                     else { d.neighbor(k,path,false,papers,jobs) }
                 }
             }
-            6 => if d.pane_of(o.host,0) is .Some(k) {
+            6 | 19 => if d.pane_of(o.host,0) is .Some(k) {
                 if d.panes[k].choice!=o.tag { continue }
                 if d.panes[k].picker.kind==TAB_LIST {
                     if path!="" { d.panes[k].picker.section.entries.push(path.clone()) }
@@ -570,8 +570,8 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                     if path != "" { d.panes[k].picker.incoming_files.push(path.clone()) }
                     else {
                         let p = std.mem.replace(mut d.panes[k].picker,Picker {})
-                        let _=p.finish_folder(true)
-                        if p.docked || p.rows.len() == 300 {
+                        let _=p.finish_folder(true,o.kind==19)
+                        if p.docked || o.kind==19 {
                             for i in 0..p.rows.len() { if p.items[p.rows[i]].path == d.panes[k].path { p.selected = i } }
                         }
                         d.panes[k].picker = move p

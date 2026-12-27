@@ -6,6 +6,7 @@ import sys
 import tempfile
 
 assert os.environ["MAC_SLOT_HELD"]
+build=Path(__file__).resolve().parents[2]/"build"
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp).resolve()
     steps=root/"steps"
@@ -56,7 +57,16 @@ with tempfile.TemporaryDirectory() as tmp:
     run("Note2.md","menu 35","type Target","choices Target.md|Target.md","hints 123456|f","key 27 0",
         "menu 35","type River","choices River.md|Riverbed.md")
     for i in range(1,402): (files/f"Trail {i}.md").write_text(str(i))
-    run("Trail 201.md","menu 37","choices "+"|".join(f"Trail {i}.md" for i in range(51,351)))
-    run("Trail 401.md","menu 37","choices "+"|".join(f"Trail {i}.md" for i in range(102,402)))
+    if "--before" in sys.argv:
+        run("Trail 401.md","menu 37","key 63275 0",f"shot {build}/folder-tail-before.png")
+        sys.exit()
+    run("Trail 201.md","menu 37","choices "+"|".join(f"Trail {i}.md" for i in range(51,351))+"|Open Quickly…")
+    run("Trail 401.md","menu 37","choices "+"|".join(f"Trail {i}.md" for i in range(102,402))+"|Open Quickly…",
+        "key 63275 0",f"shot {build}/folder-tail-after.png","key 13 0","type Trail 20.md","key 13 0","source-bytes 20")
+    run("Trail 401.md","menu 181","notice-is That’s the end of this list.","source-bytes 401","menu 182","source-bytes 400")
+    run("Note2.md","menu 182","notice-is That’s the end of this list.","source-bytes Note2.md")
+    (files/"alone").mkdir()
+    (files/"alone/One.md").write_text("One")
+    run("alone/One.md","menu 181","notice-is No other Markdown files in this folder.","source-bytes One")
     run("Note2.md","menu 35","type Trail","choices "+"|".join(f"Trail {i}.md" for i in range(1,201)))
     print("Fallback depth, excluded trees and both result limits passed")
