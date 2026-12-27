@@ -37,6 +37,7 @@ works('app/proof/github.py','GH-05 GH-06 GH-07 GH-26 GH-32')
 works('app/proof/github_articles.py','GH-08 GH-10 GH-11')
 partly('app/proof/github.py','GH-09 GH-12')
 map_checks('partly','app/proof/mdx_output.py','MDX-24 MDX-29',', `blood/pkg/page/mdx_tests.blood`')
+works('app/proof/find_highlights.py','FIND-26 FIND-32')
 works('app/proof/find_read.py','FIND-04 FIND-07 FIND-09 FIND-11 FIND-20 FIND-21 FIND-22 FIND-23 FIND-24 FIND-29 FIND-30')
 works('app/proof/patterns','FIND-12 FIND-14 FIND-27 FIND-40')
 map_checks('works','app/proof/source_native.py','FIND-16','replaces the current match and checks undo.')
@@ -109,8 +110,10 @@ map_checks('works','app/proof/side_keys.py','SIDE-03 SIDE-04 SIDE-05 SIDE-09','B
 works('app/proof/clipboard_parity.py','SRC-40')
 works('app/proof/daily_edges.py','SRC-32 SRC-45 PERF-85 LIVE-03 LIVE-18 MDX-16 MDX-17')
 works('app/proof/daily_navigation.py','TAB-127 NAV-25 FIND-31 READ-103')
-partly('app/proof/daily_navigation.py','TAB-138',
-       'Arrows, Control+P, Control+N, Enter and Escape pass. The shortcut needs native dispatch.')
+works('app/proof/daily_metadata.py','READ-91')
+works('app/proof/daily_shortcuts.py','READ-60')
+map_checks('works','app/proof/daily_navigation.py','TAB-138',
+           'and `blood/app/proof/daily_shortcuts.py` check keyboard navigation and native palette dispatch.')
 partly('app/proof/daily_navigation.py','NAV-11 NAV-12',
        'Hover shows a relative destination in Read. Keyboard focus and split preview need checks.')
 map_checks('partly','app/proof/daily_edges.py','VIM-04','Insert mode continues lists. Other Markdown bindings still need checks.')
