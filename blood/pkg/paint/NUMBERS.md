@@ -71,6 +71,96 @@ tab, represented URL and edited flag. It never changes system preferences.
 These checks cannot establish physical presentation, spoken VoiceOver
 output, input through a real candidate window or the feel of a drag.
 
+### One window compared with native tabs
+
+On the M4 Pro at 69e2145, each generated file began with its own heading
+followed by `spikes/page/sample.md`. The driver checked the selected ID,
+represented path and a submission with words after every open. It visited
+each of the 90 ordered pairs three times. It sampled task footprint after
+2.2 seconds at rest, then every ten switches. The 100-file run showed and
+submitted every document before the rest interval. No timing measures
+the physical display.
+
+| Renderer | Load for 10 / 100 | 10 at rest MiB | 100 at rest MiB | 10 peak sample MiB | Submit median / p95 ms | Fence p95 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| CPU | 21.16 / 20.49 | 53.77 | 76.11 | 90.77 | 3.53 / 9.10 | 9.10 |
+| Metal | 21.23 / 20.13 | 64.24 | 85.19 | 201.61 | 4.85 / 9.22 | 9.63 |
+
+Both renderers met the rest limits of 80 and 120 MiB. Neither met
+4 ms at p95. Selection alone, including window metadata, took 0.89 ms
+at the median and 6.23 at p95 on CPU. On Metal it took 1.01 and 5.17.
+The [native tab comparison](#ten-native-tabs) includes the Metal fence
+and ran under a lighter load.
+
+The first instrumented build allocated a second full-size overlay when
+the bar appeared. The shell now keeps the bar above the page and its
+footer without an overlay drawable. The first 100-tab test timed out
+during open 71. The driver now waits for a completed page on every open
+without waiting for prefetch to go quiet between documents.
+
+### Resize and startup with the tab bar
+
+Three sweeps per renderer requested 120 sizes each at 120 Hz, with
+60 paragraphs of generated text. Load ranged from 18.18 to 20.13.
+CPU missed 17, 30 and 9 deadlines. The p95 values were 10.39, 10.97
+and 10.04 ms. Metal missed 114, 57 and 106 through its fence. Its
+p95 values were 66.05, 15.22 and 51.52 ms. A late request counts
+the time it spent waiting for a previous request.
+
+The worst CPU step took 18.41 ms. It began 0.68 ms late and spent
+1.08 ms in the resize call. The next 15.32 ms passed before entering
+the renderer. Command preparation took 0.02 ms, buffer acquisition
+0.26, painting 0.88, layer changes 0.13 and the explicit transaction
+flush through renderer return 0.002. The pool acquires one writable
+buffer at a time.
+
+Ten starts per variant alternated order at load 16.79 to 18.55.
+The reader opened `spikes/page/sample.md`. The test bundles used
+private identifiers, no Finder extensions and the reader's Info.plist,
+with document types removed only in the first bundle control.
+The menus and titled variants each change one thing in the typed floor.
+The floor draws a sentence. All rows use the same inactive launch
+policy. Each cell gives a separate median in milliseconds.
+
+| Variant | Spawn through readable | Shared application | Window creation |
+| --- | ---: | ---: | ---: |
+| Bare AppKit | 121.80 | 79.36 | 23.23 |
+| With PDFKit, CoreText and ImageIO links | 121.73 | 73.01 | 25.17 |
+| Bundle without document types | 129.83 | 89.57 | 23.00 |
+| Bundle with document types | 139.74 | 96.77 | 23.06 |
+| With a File menu before launch | 171.65 | 97.64 | 29.75 |
+| With title and window controls | 168.83 | 92.04 | 47.07 |
+| CPU executable | 169.07 | 62.54 | 40.04 |
+| CPU bundle | 205.82 | 81.86 | 45.76 |
+| Metal executable | 175.33 | 67.08 | 32.81 |
+
+The CPU executable missed the 20 ms gap to bare AppKit. The CPU
+bundle also missed against the titled bundle. CPU submission took
+29.65 ms, including 12.45 in preparation, 1.29 drawing and 15.95
+from before the flush to renderer return. Menu construction already
+follows the first submission. The spread of the samples limits what
+we can attribute to the frameworks and document types.
+
+### Reproduce the tab round
+
+Run each command in the Mac queue from `blood`. Use the release
+executable built by `app/alone` for APP. The life probe records an
+extra timestamp after the AppKit poll starting at 856a546.
+
+```sh
+READER_PAINT=prepare python3 -B app/proof/measure.py
+tools/proofs "$PWD/build/measure" tab_pairs.py
+START_COUNT=10 STARTS="floor linked bundle typed menus titled probe reader metal" tools/proofs "$PWD/build/measure" starts.py
+python3 -B app/proof/editor_measure.py life
+tools/proofs "$PWD/build/life" resize.py
+for mode in cpu metal; do
+    SIMPLEMD_BLOOD_DRAW=$mode tools/proofs "$APP" tabs.py
+    SIMPLEMD_BLOOD_DRAW=$mode tools/proofs "$APP"
+done
+SIMPLEMD_BLOOD_DRAW=cpu python3 -B app/proof/editor_measure.py mixed 50000 28013 28151 28277 29021
+SIMPLEMD_BLOOD_DRAW=cpu python3 -B app/proof/editor_measure.py kills 1000 39043
+```
+
 ## Third round
 
 Metal is still the default. The document app chooses in
