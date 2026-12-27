@@ -32,10 +32,10 @@ menu 47
 cmd q
 quit?
 """)
-    env = dict(os.environ,TMPDIR=tmp,SIMPLEMD_BLOOD_HOME=str(root/"home"),SIMPLEMD_BLOOD_EDIT_ONLY=tmp)
+    env = dict(os.environ,TMPDIR=str(root),SIMPLEMD_BLOOD_HOME=str(root/"home"),SIMPLEMD_BLOOD_EDIT_ONLY=str(root))
     result = subprocess.run([sys.argv[1],"--window-drive",steps],env=env,timeout=15,capture_output=True,text=True)
     assert result.returncode==0,result.stderr[-700:]
-    files = [Path(s[10:].removesuffix(" in "+tmp)) for s in result.stderr.splitlines() if s.startswith("prepared: ")]
+    files = [Path(s[10:].removesuffix(" in "+str(root))).resolve() for s in result.stderr.splitlines() if s.startswith("prepared: ")]
     assert len(files)==5,result.stderr[-700:]
     assert all(f.parent.parent==root for f in files),files
     assert [f.name for f in files]==["Ferry _ West_ _____."+ext for ext in ("html","pdf","html")]+["😀"*60+".html","Untitled.html"],files
