@@ -18,11 +18,20 @@ priv fn read_math(mut x: Inline, d: [u8], i: u64, first: u64) -> u64 {
     }
     if size == 2 && i == first { return from }
     let end = from
+    let currency = false
+    let ticks = 0u64
+    let link = false
     while end < d.len() && d[end] != '$' {
         if is_eol(d[end]) { return from }
+        if d[end]=='`' { ticks+=1 }
+        if d[end]==']' && peek(d,end+1)=='(' { link=true }
+        if d[end]=='\\' && peek(d,end+1)=='$' { currency=true }
         end += if d[end] == '\\' && (size == 1 || peek(d, end + 1) != '$') { 2 } else { 1 }
     }
     if end >= d.len() || is_white(d[end - 1]) || (size == 2 && peek(d, end + 1) != '$') { return from }
+    // A price in a destination or code span cannot close an earlier
+    // currency amount as TeX. Keep ordinary formulas and code math intact.
+    if currency && (link || ticks>=2) { return from }
     let after = peek(d, end + size)
     if is_word(after) || after == '$' { return from }
     add_math(mut x, i, from, end, end + size)
