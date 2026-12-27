@@ -136,8 +136,8 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
     for (NSNumber *number in @[@117,@118,@5,@74,@75,@39,@104,@184,@185,tab.pinned ? @192 : @101]) {
         NSInteger tag = number.integerValue;
         NSMenuItem *base = find_item(NSApp.mainMenu,(int32_t)tag);
-        if (!base) continue;
-        NSString *label = tag==39 ? (tab.pinned ? @"Unpin Tab" : @"Pin Tab") : base.title;
+        if (!base && tag!=101) continue;
+        NSString *label = tag==39 ? (tab.pinned ? @"Unpin Tab" : @"Pin Tab") : tag==101 ? @"Close Tab" : base.title;
         NSMenuItem *item = [menu addItemWithTitle:label action:@selector(tabAction:) keyEquivalent:@""];
         item.tag = tag;
         item.target = self;
