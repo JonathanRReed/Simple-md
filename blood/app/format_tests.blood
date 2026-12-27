@@ -49,3 +49,26 @@ test "View owns both Source layout commands and the default wraps without number
     }
     assert count==2
 }
+
+test "task lists visit a linear number of syntax tokens and change each box once" {
+    let previous=0u64
+    for count in [500u64,1000,2000] {
+        let raw=""
+        for _ in 0..(count/2) { raw.push("- [ ] open\n- [x] done\n") }
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let reads=0u64
+        let plan=scan_tasks(tree,doc.text(),0,count-1,false,mut reads)
+        assert plan.changes.len()==count
+        for i in 0..count {
+            let change=plan.changes[i]
+            assert change.from==i*11+3 && change.to==i*11+4
+            assert change.text==if i%2==0 { "x" } else { " " }
+        }
+        assert reads>=count && reads<count*40
+        if previous>0 { assert reads*10<previous*22 }
+        previous=reads
+    }
+}

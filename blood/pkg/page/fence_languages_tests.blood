@@ -48,3 +48,33 @@ test "Source colors each fence alias in both appearances" {
         assert !failed
     }
 }
+
+test "F sharp aliases distinguish bindings, strings and line comments" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let rules: Option<code.Rules> = .None
+        for name in ["F#","fsharp","fs"] {
+            let raw="```$name\nlet answer = \"// not a comment\" // actual\n```\n"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            for dark in [false,true] {
+                let theme=Theme.make(dark,1.0)
+                let span=doc.text().line_span(1)
+                let runs=source_runs(tree,doc.text(),theme,span,0,mut rules)
+                assert runs[0].to==3 && runs[0].rgba==solid(theme.keyword,255)
+                let string=false
+                let comment=false
+                let start=0u32
+                for run in runs {
+                    if start<=14 && run.to>14 { string=run.rgba==solid(theme.string_ink,255) }
+                    if start<=32 && run.to.to_u64()==span.to-span.from { comment=run.rgba==solid(theme.comment,255) }
+                    start=run.to
+                }
+                assert string && comment
+            }
+        }
+    }
+}

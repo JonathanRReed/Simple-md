@@ -147,10 +147,16 @@ fn unwrap_style(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: i32) -> O
 // A list marker can interrupt the parser's paragraph before the closing
 // display delimiter. Exclude those marks from the command in one pass.
 fn task_changes(tree: markdown.Tree,c: text.Content,first: u64,last: u64,click: bool = false) -> session.Plan {
+    let reads=0u64
+    scan_tasks(tree,c,first,last,click,mut reads)
+}
+
+fn scan_tasks(tree: markdown.Tree,c: text.Content,first: u64,last: u64,click: bool,mut reads: u64) -> session.Plan {
     let plan=session.Plan {}
     let skip=mdx_exclusions(tree,c,click)
     let next=0u64
     tree.tokens(c.line_start(first),c.line_span(last).to) { token =>
+        reads+=1
         if token.kind!=markdown.TASK_BOX { return }
         while next<skip.len() && skip[next].to<=token.from { next+=1 }
         if next<skip.len() && skip[next].from<=token.from { return }
@@ -166,6 +172,7 @@ fn task_changes(tree: markdown.Tree,c: text.Content,first: u64,last: u64,click: 
     let index=0u64
     let keep: Vec<text.Change>=[]
     for i in start..c.line_count() {
+        reads+=1
         let line=line_value(c,i)
         if line.trim()=="" { open=false }
         if line.trim()=="$$$$" && !protected_line(tree,c.line_span(i)) {

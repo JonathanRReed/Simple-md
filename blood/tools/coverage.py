@@ -21,6 +21,13 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/format_tests.blood','FMT-81')
+works('pkg/page/fence_languages_tests.blood','SRC-59')
+works('app/proof/daily_formulas.py','CFG-85')
+map_checks('works','pkg/page/theme_tests.blood','MDX-13',
+           'Both reading styles use the alert, syntax and background pairs checked by app/proof/themes.py for all eight palettes.')
+map_checks('works','app/proof/daily_link_focus.py','NAV-11 NAV-12',
+           'Read focus, hover restoration, Split and Live. app/links_tests.blood checks decoded folder-relative paths and retained fragments.')
 works('app/proof/daily_context.py','CLIP-19 CLIP-47 CLIP-48')
 partly('app/proof/daily_context.py','CLIP-20','The private board records the reveal request. Finder is not opened.')
 partly('app/proof/daily_context.py','CLIP-22','The private board records the selection. The system definition panel is not opened.')
@@ -220,7 +227,6 @@ map_checks('works','app/proof/selection_keys.py','FIND-28','and `blood/app/proof
 map_checks('partly','app/proof/selection_keys.py','SRC-46','Review mode folds in Read. The source editor remains unavailable under lock.')
 works('app/proof/nav_controls.py','NAV-48 NAV-54 NAV-56')
 works('pkg/page/fence_languages_tests.blood','SRC-56 SRC-57 SRC-58 SRC-60')
-map_checks('partly','pkg/page/fence_languages_tests.blood','SRC-59','All aliases color tokens. F# uses the OCaml lexer and needs a dedicated syntax check.')
 map_checks('works','app/proof/commands.py','TAB-54 TAB-55 TAB-56 TAB-57 TAB-58 TAB-60 TAB-61 TAB-62','checks the AppKit selector and shortcut without changing other windows.')
 works('app/proof/nav_controls.py','NAV-05')
 map_checks('works','app/proof/nav_controls.py','NAV-49 NAV-50','The rail uses native wheel deltas and supports proportional jumps, scrubbing and Escape to cancel.')
@@ -232,11 +238,9 @@ works('app/proof/daily_metadata.py','READ-91')
 works('app/proof/daily_shortcuts.py','READ-60')
 map_checks('works','app/proof/daily_navigation.py','TAB-138',
            'and `blood/app/proof/daily_shortcuts.py` check keyboard navigation and native palette dispatch.')
-partly('app/proof/daily_navigation.py','NAV-11 NAV-12',
-       'Hover shows a relative destination in Read. Keyboard focus and split preview need checks.')
 works('app/proof/native_controls.py','FMT-18 FMT-33')
 works('app/proof/routes.py','APP-15 APP-16')
-map_checks('partly','app/proof/themes.py','NAV-26 NAV-47 MDX-13','Eight palettes pass contrast checks. Rendered labels and forced colors need verification.')
+map_checks('partly','app/proof/themes.py','NAV-26 NAV-47','Eight palettes pass contrast checks. Rendered labels and forced colors need verification.')
 works('app/proof/native_controls.py','FIND-33')
 map_checks('works','app/live_tests.blood','PERF-35','compares the incremental token stream against a fresh parse after seeded edits and undo.')
 for book in ['READER','EDITOR']:
@@ -268,7 +272,7 @@ partly('app/proof/hostile.py','READ-71 READ-72')
 works('pkg/page/summary_tests.blood','READ-49')
 
 partly('pkg/diagram/diagram_tests.blood','READ-107')
-partly('pkg/markdown/extras_tests.blood','GH-18 GH-21 CFG-85')
+partly('pkg/markdown/extras_tests.blood','GH-18 GH-21')
 works('pkg/markdown/extras_tests.blood','GH-02')
 works('pkg/session/commands_tests.blood','SPELL-02 SPELL-04 SPELL-05')
 

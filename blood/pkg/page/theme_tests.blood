@@ -117,3 +117,44 @@ test "reading styles preserve quote, heading and table type" {
         }
     }
 }
+
+// themes.py checks these exact foreground/background pairs against WCAG
+// and verifies the generated palettes. Check both layout paths use them.
+test "alert titles and MDX ink use the tested palette in both reading styles" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="> [!NOTE]\n> North\n\n> [!TIP]\n> South\n\n> [!IMPORTANT]\n> East\n\n> [!WARNING]\n> West\n\n> [!CAUTION]\n> Center"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        for family in 0u32..4 {
+            for dark in [false,true] {
+                for github in [false,true] {
+                    let t=Theme.styled(dark,1.0,Appearance { family,github })
+                    let colors=palette(family,dark)
+                    let syntax=t.syntax()
+                    assert t.ink==colors.ink && t.back==colors.back && t.code_back==colors.code_back
+                    assert syntax.keyword==colors.keyword && syntax.string==colors.string_ink
+                    assert syntax.comment==colors.comment && syntax.name==colors.name && syntax.parameter==colors.type_ink
+                    let accents=[colors.number,colors.string_ink,colors.name,colors.type_ink,colors.keyword]
+                    let read=read_document(tree,doc.text(),t.measures(900.0))
+                    let p=Page.open(move read,t,"/",900.0,1300.0,1.0)
+                    defer p.forget_all()
+                    while !p.settle(tree,doc.text()) {}
+                    assert p.blocks.len()==5
+                    for i in 0u64..5 {
+                        let l: view Laid=p.blocks[i].laid
+                        let ink=solid(mix(colors.ink,accents[i],35),OPAQUE)
+                        let fill=solid(mix(accents[i],colors.back,8),OPAQUE)
+                        assert l.icons.len()==1 && l.icons[0].rgba==ink
+                        let found=false
+                        for m in l.marks { if m.fill==fill { found=true } }
+                        assert found
+                    }
+                }
+            }
+        }
+    }
+}
