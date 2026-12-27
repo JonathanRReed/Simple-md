@@ -1,0 +1,31 @@
+namespace page
+
+test "reader voices name task switches and announce the sorted column" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="- [ ] Check **pier**\n- [x] Board\n\n| Pier | Time |\n|---|---|\n| South | 2 |\n| North | 1 |"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        for expected in ["Time","Time, ascending","Time, descending","Time"] {
+            assert p.settle(tree,doc.text())
+            let labels: Vec<str>=[]
+            let tasks=0u64
+            for v in p.voices() {
+                if v.role==Role.Cell { labels.push(v.label.clone()) }
+                if v.pressed is .Some(on) {
+                    assert v.label==if on { "Board" } else { "Check pier" }
+                    tasks+=if on { 2u64 } else { 1u64 }
+                }
+            }
+            assert tasks==3
+            assert labels.len()==6 && labels[0]=="Pier" && labels[1]==expected
+            let table=p.table_choice() ?? { assert false; return }
+            p.cycle(Column { at:table.at,index:1 })
+        }
+    }
+}

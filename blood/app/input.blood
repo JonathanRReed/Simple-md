@@ -156,6 +156,14 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         if id==std.u64.MAX-1 {
             return d.pick_event(k,papers,ui.engine.HostEvent { kind:7,mods:0,a:13,b:0,t_ns:ev.t_ns },jobs)
         }
+        if id<FIRST_CONTROL && d.panes[k].picker.kind==0 && d.panes[k].editor.client==0 {
+            for v in d.panes[k].page.voices() {
+                if v.id==id && v.task is .Some(start) {
+                    return d.panes[k].toggle_read_task(d.office,papers,start,start)
+                }
+            }
+            return
+        }
         if id>=FIRST_CONTROL {
             let controls = d.panes[k].controls()
             let i = id-FIRST_CONTROL
@@ -963,18 +971,22 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
     }
 }
 
+fn Pane.toggle_read_task(mut p: Pane, o: Office, papers: Vec<Paper>, start: u64, end: u64) {
+    if !p.can_edit_reading(o) { return }
+    let i=paper_of(papers,p.id) ?? { return }
+    let at=page.selected_task(papers[i].syntax(),papers[i].content(),start,end) ?? { return }
+    p.editor.at=.Some(at)
+    p.editor.commands.push(SOURCE)
+    p.editor.commands.push(TASK)
+    p.editor.commands.push(EDIT)
+}
+
 fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     if tag==TASK && p.editor.client==0 {
-        if !p.can_edit_reading(o) { return }
         let pair=p.page.picked ?? { return }
-        let i=paper_of(papers,p.id) ?? { return }
         let start=p.page.source_of(std.num.min(pair.0,pair.1))
         let end=p.page.source_of(std.num.max(pair.0,pair.1))
-        let at=page.selected_task(papers[i].syntax(),papers[i].content(),start,end) ?? { return }
-        p.editor.at=.Some(at)
-        p.editor.commands.push(SOURCE)
-        p.editor.commands.push(TASK)
-        p.editor.commands.push(EDIT)
+        p.toggle_read_task(o,papers,start,end)
         return
     }
     if tag == SECTION || tag == OUTLINE_SECTION {
