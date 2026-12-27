@@ -92,6 +92,8 @@ def blocks():
         yield "A paragraph"+nl+"«»"+nl+"next",157,"A paragraph"+nl*2+"---«»"+nl*2+"next"
         yield "«»***"+nl+"next",157,"***"+nl*2+"---«»"+nl*2+"next"
         yield "9. Outside"+nl+">   «one"+nl+">   two"+nl+"»8. Outside",154,"9. Outside"+nl+"«>   1. one"+nl+">   2. two»"+nl+"8. Outside"
+        for width in (5,40):
+            yield "«A"+nl*2+"B»"+nl+"="*width+nl+"Body",148,"«## A"+nl*2+"## B»"+nl+"Body"
         yield "«Title»"+nl+"-----"+nl+"next"+nl,149,"### «Title»"+nl+"next"+nl
         yield "«Title"+nl+"=====»",146,"«Title»"
         yield "«Title"+nl+"====="+nl*2+"Body text"+nl+"»",148,"«## Title"+nl*2+"## Body text»"+nl

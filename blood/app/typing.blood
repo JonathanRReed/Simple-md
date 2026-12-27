@@ -984,8 +984,14 @@ priv fn format_selection(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: 
         }
     }
     if first!=last && !plan.changes.is_empty() {
-        let end = c.line_span(last).to
-        for change in plan.changes { end=end-(change.to-change.from)+change.text.len() }
+        // A heading edit may consume a Setext underline beyond the selection.
+        // Only the removed bytes inside the selection move its end.
+        let boundary=c.line_span(last).to
+        let end=boundary
+        for change in plan.changes {
+            if change.from>boundary { break }
+            end=end-(std.num.min(change.to,boundary)-change.from)+change.text.len()
+        }
         plan.after=.Some(text.Selection { anchor:c.line_start(first),head:end })
     }
     move plan
