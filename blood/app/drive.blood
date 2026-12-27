@@ -374,6 +374,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let expected = p.editor.source.top
             return p.page.index.holding(anchor).i == p.page.index.holding(expected).i
         }
+        "window-size" => return d.panes[k].w==n.to_f32() && d.panes[k].h==m.to_f32()
         "config-watch" => {
             let retry=d.office.settings.retry
             let now=ui.WindowHost.now_ns()/1_000_000

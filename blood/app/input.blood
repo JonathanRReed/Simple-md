@@ -933,6 +933,12 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         SPELL => { d.office.settings.prefs.spelling = !d.office.settings.prefs.spelling; return }
         CLEAR_RECENT => {
             d.office.settings.recent.clear()
+            for p in mut d.panes {
+                if !p.ready && p.path=="" {
+                    p.start_row=std.u64.MAX
+                    p.dirty=true
+                }
+            }
             return d.list_recent()
         }
         EDITORIAL | GITHUB | SOLARIZED | CONTRAST => {

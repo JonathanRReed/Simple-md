@@ -27,7 +27,7 @@ def partly(source, ids):
 
 works('app/config_tests.blood','CFG-04 CFG-05 CFG-06 CFG-07 CFG-08 CFG-09 CFG-11 CFG-12 CFG-25 CFG-26 CFG-27 CFG-40 CFG-41 CFG-64 CFG-72')
 works('app/proof/settings.py','CFG-10 CFG-15 CFG-21 CFG-22 CFG-28 CFG-30 CFG-58 CFG-63')
-partly('app/proof/settings.py','CFG-01 CFG-03 CFG-17 CFG-46 CFG-47 CFG-134 CFG-135 CFG-138 CFG-147 CFG-148')
+partly('app/proof/settings.py','CFG-01 CFG-03 CFG-17 CFG-46 CFG-47 CFG-135 CFG-138 CFG-147 CFG-148')
 partly('app/proof/typography','CFG-115')
 partly('app/proof/themes.py','CFG-108')
 works('app/proof/links','LINK-02 LINK-03 LINK-04')
@@ -137,6 +137,16 @@ partly('app/proof/settings_keys.py','CFG-119')
 for key in 'CFG-119'.split():
     proofs[key] = proofs[key][0], proofs[key][1] + ' Escape returns from the native Settings window. No outside click test.'
 works('app/proof/profile_read.py','APP-14')
+works('app/proof/window_state.py','SEC-40')
+partly('app/proof/window_state.py','APP-66')
+for key in 'APP-66'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Restores valid dimensions. Starts at 900 by 820. Off-screen placement needs a native check.'
+partly('app/proof/window_state.py','CFG-134')
+for key in 'CFG-134'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Checks saved zoom, geometry and section isolation. No default-app dismissal.'
+partly('app/proof/clear_history.py','APP-16')
+for key in 'APP-16'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Clears visible and persisted recent files. Open Quickly needs a separate check.'
 counts = Counter()
 missing = Counter()
 unmapped = []
