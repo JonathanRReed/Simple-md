@@ -84,6 +84,8 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
         let host = d.panes[k].host
         let count = 0u64
         for other in d.panes { if other.host == host { count += 1 } }
+        let single = count == 1
+        if single != d.panes[k].single { d.panes[k].single = single; d.panes[k].dirty = true }
         Mac.tabs(host,count,d.panes[k].id,d.panes[k].theme.back,d.panes[k].theme.ink)
         for other in d.panes {
             if other.host != host { continue }

@@ -28,7 +28,7 @@ static SmPreferences *preferences;
     NSArray *labels = @[@"Appearance", @"Light theme", @"Dark theme", @"Reading style",
         @"Reading size", @"Wrap source lines", @"Line numbers", @"Check spelling",
         @"Edit in", @"Paper size", @"Reading font", @"Line height", @"Column width",
-        @"Open files in", @"Files in this folder", @"Autosave", @"Open Quickly"];
+        @"Open files in", @"Files in this folder", @"Autosave", @"Open Quickly", @"Always show document info"];
     NSArray *themes = @[@"Editorial", @"GitHub", @"Solarized", @"High Contrast"];
     NSArray *toggle = @[@"Off", @"On"];
     NSMutableArray *sizes = [NSMutableArray array];
@@ -39,7 +39,7 @@ static SmPreferences *preferences;
     NSArray *options = @[@[@"System", @"Light", @"Dark"], themes, themes, @[@"Editorial", @"GitHub"],
         sizes, toggle, toggle, toggle, @[@"Live Preview", @"Side by Side", @"Source"],
         @[@"Automatic", @"A4", @"Letter"], @[@"Charter", @"System", @"Georgia", @"Times New Roman", @"Helvetica"],
-        heights, widths, @[@"Tabs", @"Windows"], toggle, toggle, @[@"This project", @"All open folders"]];
+        heights, widths, @[@"Tabs", @"Windows"], toggle, toggle, @[@"This project", @"All open folders"], toggle];
     NSMutableArray *fields = [NSMutableArray array], *rows = [NSMutableArray array];
     for (NSUInteger i = 0; i < labels.count; ++i) {
         NSPopUpButton *button = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
@@ -51,17 +51,17 @@ static SmPreferences *preferences;
         [button.widthAnchor constraintEqualToConstant:208].active = YES;
         [fields addObject:button];
     }
-    for (NSNumber *index in @[@0,@1,@2,@3,@10,@4,@11,@12,@8,@5,@6,@7,@15,@13,@14,@16,@9]) {
+    for (NSNumber *index in @[@0,@1,@2,@3,@10,@4,@11,@12,@17,@8,@5,@6,@7,@15,@13,@14,@16,@9]) {
         NSUInteger i = index.unsignedIntegerValue;
         [rows addObject:@[[NSTextField labelWithString:labels[i]], fields[i]]];
     }
     _fields = fields;
     NSGridView *grid = [NSGridView gridViewWithViews:rows];
     grid.rowAlignment = NSGridRowAlignmentFirstBaseline;
-    grid.rowSpacing = 6;
+    grid.rowSpacing = 4;
     grid.columnSpacing = 16;
     [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
-    for (NSNumber *row in @[@3,@8,@13]) [grid rowAtIndex:row.integerValue].topPadding = 8;
+    for (NSNumber *row in @[@3,@9,@14]) [grid rowAtIndex:row.integerValue].topPadding = 8;
     for (NSUInteger i = 0; i < rows.count; i++) {
         NSView *button = rows[i][1];
         button.nextKeyView = rows[(i+1)%rows.count][1];

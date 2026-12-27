@@ -9,8 +9,7 @@ cat <<STEPS
 open $tmp/note.md
 size 800 600
 typography 19 1
-to 653 585
-click
+menu 9
 typography 21 1
 cmd =
 typography 21 1.1

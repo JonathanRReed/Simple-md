@@ -1,0 +1,40 @@
+/// Sizes in points for window controls. Document type follows the reader's preferences.
+namespace app
+
+const STEP: f32 = 4.0
+const ROW: f32 = 32.0
+const INSET: f32 = 8.0
+const CORNER: f32 = 8.0
+const PANEL: f32 = 12.0
+const CAPTION: f32 = 12.0
+const LABEL: f32 = 14.0
+const FIELD: f32 = 16.0
+const TITLE: f32 = 24.0
+const ICON: u8 = 5
+const FOOTER: f32 = 32.0
+
+fn frame_color(t: page.Theme) -> u32 { page.mix(t.ink,t.back,5) }
+
+fn Pane.info_visible(p: Pane) -> bool {
+    if p.zen && !p.revealed { return false }
+    if p.keep_info || p.info || (p.mouse.0 >= p.w-300.0 && p.mouse.1 >= p.h-FOOTER) { return true }
+    if p.page.picked is .Some(sel) { return sel.0 != sel.1 }
+    false
+}
+
+fn Pane.draw_info(mut p: Pane) needs { page.Shaper } {
+    let label = if p.summary.words == 1 { "1 word" } else { "${p.summary.words} words" }
+    let time = "${reading_minutes(p.summary.words)} min"
+    let tasks = if p.summary.tasks.is_empty() { "" } else { "${p.summary.checked}/${p.summary.tasks.len()} tasks" }
+    let ink = page.solid(p.theme.muted,255)
+    let link = page.solid(p.theme.link,255)
+    let width = p.stage.measure_hint(label,ink)+p.stage.measure_hint(time,ink)+p.stage.measure_hint(tasks,link)
+    let w = std.num.min(p.w-INSET*2.0,width+if tasks=="" { 40.0 } else { 56.0 })
+    let r = box(p.w-w-INSET,p.h-FOOTER,w,ROW-STEP)
+    let bar = if p.keep_info { box(0.0,p.h-FOOTER,p.w,FOOTER) } else { r }
+    p.stage.quad(plain(bar,bar,page.solid(p.theme.back,255),if p.info { ink } else { 0 },if p.keep_info { 0.0 } else { CORNER }),true)
+    let x = r.x+PANEL
+    for text in [label,time,tasks.clone()] {
+        x += p.stage.say(text,x,r.y+18.0,CAPTION,400,if text==tasks { link } else { ink },r,true)+16.0
+    }
+}

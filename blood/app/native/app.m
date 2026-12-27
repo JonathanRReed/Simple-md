@@ -228,7 +228,9 @@ void sm_attach(uint64_t host) {
             [NSApp addObserver:target forKeyPath:@"effectiveAppearance" options:0 context:NULL];
         }
         [v registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
-        w.titleVisibility = NSWindowTitleVisible;
+        w.titleVisibility = NSWindowTitleHidden;
+        w.titlebarAppearsTransparent = YES;
+        w.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
         w.tabbingMode = NSWindowTabbingModeDisallowed;
         w.excludedFromWindowsMenu = YES;
     }
@@ -290,7 +292,7 @@ static NSView *titleStrip(NSWindow *w) {
 void sm_zen(uint64_t host, uint32_t enabled) {
     NSWindow *w = window_of(host);
     if (!w) return;
-    w.titleVisibility = enabled ? NSWindowTitleHidden : NSWindowTitleVisible;
+
     titleStrip(w).hidden = enabled;
     tabsFor(w).hidden = enabled || tabsFor(w).count<2;
 }
@@ -299,12 +301,7 @@ void sm_zen(uint64_t host, uint32_t enabled) {
 float sm_top(uint64_t host) {
     NSWindow *w = window_of(host);
     if (!w || titleStrip(w).hidden) return 0;
-    SmTabs *bar = tabsFor(w);
-    CGFloat top = titleHeight(w);
-    if (bar.count<2) return top;
-    CGFloat y = NSHeight(w.contentView.bounds)-top-28;
-    if (NSMinY(bar.frame)!=y) [bar setFrameOrigin:NSMakePoint(0,y)];
-    return top+28;
+    return titleHeight(w);
 }
 
 void sm_frame(uint64_t host, float *f, size_t n) {
@@ -626,7 +623,7 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
                 strip.frame.size.height,sm_top(host),tabsFor(w).count,strip.hidden);
             return strip && strip.hidden == hidden && tabsFor(w).count == 2 &&
                 !w.contentView.hidden && (sm_top(host) == 0) == hidden &&
-                (w.titleVisibility == NSWindowTitleHidden) == hidden &&
+                w.titleVisibility == NSWindowTitleHidden &&
                 [w standardWindowButton:NSWindowCloseButton].hiddenOrHasHiddenAncestor == hidden;
         } else if ([step isEqual:@"find-option"]) {
             SmSearch *bar = barFor(host);

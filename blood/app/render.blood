@@ -54,7 +54,7 @@ pub fn render_page(job: RenderJob) -> u8 needs { Bell, ui.WindowHost, mactext.Na
     let width = if job.side || job.beside != "" { job.width*0.5 } else { job.width }
     let read = page.read_document(tree, doc.text(), theme.measures(width - theme.side * 2.0))
     let t2 = std.sys.Clock.now()
-    let height = if job.caret is .None && !job.side { std.num.max(40.0,job.height-FOOTER) } else { job.height }
+    let height = job.height
     let p = page.Page.open(move read, move theme, folder_of(job.file), width, height, scale)
     resolve_imports(mut p)
     defer p.forget_all()
@@ -132,11 +132,6 @@ pub fn render_page(job: RenderJob) -> u8 needs { Bell, ui.WindowHost, mactext.Na
             let d = pixels_of(w.path, w.w, w.h)
             photos.put(host, w.path, w.w, w.h, d)
         }
-    }
-    if job.caret is .None && !job.side && !showing {
-        let summary = page.Summary.new()
-        while !summary.done { summary.step(tree,doc.text()) }
-        footer(mut s,summary,p.theme,job.width,job.height)
     }
     if job.picker != 0 {
         let picker = Picker { kind: job.picker, query: job.query.clone() }

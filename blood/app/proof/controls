@@ -17,8 +17,7 @@ NOTE
 cat >"$tmp/steps" <<STEPS
 open $tmp/note.md
 size 800 600
-to 21 584
-click
+menu 34
 state
 menu 34
 wrapped 0

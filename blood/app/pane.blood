@@ -51,6 +51,9 @@ pub struct Pane {
     pub words: (str, str)
     pub stage: Stage
     pub photos: Photos
+    single: bool = true
+    info: bool = false
+    keep_info: bool = false
     choice: i32 = 0
     picker: Picker = Picker {}
     outline: Outline = Outline {}
@@ -125,10 +128,9 @@ pub fn new_pane(id: u64, sh: ui.Window, w: f32, h: f32, move theme: page.Theme) 
 /// Where the page starts below the edge of the window.
 pub fn Pane.down(p: Pane) -> f32 { p.top + if p.editor.search { 64.0 } else if p.find.open { FIND_BAR } else { 0.0 } }
 
-const FOOTER: f32 = 32.0
 
 pub fn Pane.room(p: Pane) -> f32 {
-    let footer = if !p.zen && p.editor.client == 0 { FOOTER } else { 0.0 }
+    let footer = if !p.zen && p.keep_info && p.editor.client == 0 { FOOTER } else { 0.0 }
     std.num.max(p.h - p.down() - footer, 40.0)
 }
 
@@ -173,6 +175,16 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         for r in p.split.right { p.stage.right_page(r,mut p.photos,p.scale,down,p.page.width,all,p.split.focused) }
         if p.page.offset() > 8.0 { p.stage.quad(plain(box(0.0, down - 0.5, p.w, 0.5), all, page.solid(p.theme.rule, 255), 0, 0.0), true) }
     } else { p.draw_words(recent, all) }
+    if p.top > 0.0 {
+        let strip = box(0.0,0.0,p.w,p.top)
+        p.stage.quad(plain(strip,strip,page.solid(frame_color(p.theme),255),0,0.0),true)
+        if p.single && p.path != "" {
+            let title = name_of(p.path)
+            let width = p.stage.measure_hint(title,ink)
+            let x = std.num.max(84.0,std.f32.floor((p.w-width)*0.5))
+            let _ = p.stage.say(title,x,std.f32.floor(p.top*0.5)+4.0,CAPTION,400,ink,box(x,0.0,p.w-x-84.0,p.top),true)
+        }
+    }
     if p.ready && p.outline.open { p.draw_outline() }
     if p.find.open { p.draw_find(all, ink, muted) }
     let chip = if p.toast != "" { p.toast.clone() } else { p.hover.clone() }
@@ -184,14 +196,14 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         p.stage.quads.truncate(base)
         p.stage.quad(plain(box(12.0, y, std.num.min(w + 18.0, p.w - 24.0), 24.0), all, page.solid(p.theme.code_back, 255), page.solid(p.theme.rule, 255), 6.0), true)
     }
-    if p.editor.status != "" {
+    if p.editor.status != "" && (p.editor.status != "Saved" || p.editor.vim.enabled) {
         let bar = box(0.0, p.h - 24.0, p.w, 24.0)
         p.stage.quad(plain(bar, all, page.solid(p.theme.back, 255), 0, 0.0), true)
         let status = if p.editor.vim.enabled && p.editor.client!=0 { "${p.editor.vim.status()}    ${p.editor.status}" } else { p.editor.status.clone() }
         let _ = p.stage.say(status, 16.0, p.h - 8.0, 12.0, 400, muted, bar, true)
     }
-    if (!p.zen || p.revealed) && p.ready && p.editor.client == 0 && p.summary.done && p.editor.status == "" && chip == "" {
-        footer(mut p.stage,p.summary,p.theme,p.w,p.h)
+    if p.info_visible() && p.ready && p.editor.client == 0 && p.summary.done && p.editor.status == "" && chip == "" {
+        p.draw_info()
     }
     if p.ready && p.editor.client == 0 && (p.locked || p.following || p.paused_tail || p.page.changed is .Some(_)) {
         if chip == "" && p.editor.status == "" {
@@ -300,45 +312,6 @@ pub fn words_for(t: Trouble, path: str) -> (str, str) {
 }
 
 fn reading_minutes(words: u64) -> u64 { std.num.max(1,(words+229)/230) }
-
-fn footer(mut s: Stage, info: page.Summary, t: page.Theme, w: f32, h: f32) needs { page.Shaper } {
-    let label = if info.words == 1 { "1 word" } else { "${info.words} words" }
-    let width: f32 = if info.tasks.is_empty() { 118.0 } else { 222.0 }
-    let bar = box(0.0,h-FOOTER,w,FOOTER)
-    s.quad(plain(bar,bar,page.solid(t.back,255),0,0.0),true)
-    s.quad(plain(box(0.0,bar.y,w,0.5),bar,page.solid(t.rule,255),0,0.0),true)
-    let at = box(w-width-10.0,h-27.0,width,24.0)
-    s.symbol("list.bullet",16.0,h-22.0,14.0,page.solid(t.link,255),bar,5,true)
-    let left = at.x - 100.0
-    if left > 350.0 {
-        let minutes = reading_minutes(info.words)
-        let _ = s.say("$minutes min",left-80.0,at.y+16.0,12.0,400,page.solid(t.muted,255),box(left-80.0,at.y,78.0,24.0),true)
-    }
-    if left >= 44.0 {
-        let link = page.solid(t.link,255)
-        let ink = page.solid(t.muted,255)
-        if !t.github && t.reading_size > 10 { s.symbol("minus",left+7.0,at.y+6.0,12.0,link,bar,5,true) }
-        let _ = s.say("${t.reading_size}px",left+31.0,at.y+16.0,12.0,500,ink,bar,true)
-        if !t.github && t.reading_size < 40 { s.symbol("plus",left+75.0,at.y+6.0,12.0,link,bar,5,true) }
-    }
-    let _ = s.say(label,at.x+10.0,at.y+16.0,12.0,400,page.solid(t.muted,255),at,true)
-    if !info.tasks.is_empty() {
-        let _ = s.say("${info.checked}/${info.tasks.len()} tasks",at.x+116.0,at.y+16.0,12.0,500,page.solid(t.link,255),at,true)
-    }
-}
-
-fn Pane.outline_button(p: Pane, x: f32, y: f32) -> bool {
-    p.summary.done && p.editor.status == "" && p.toast == "" && p.hover == "" && box(8.0,p.h-29.0,30.0,28.0).holds(x,y)
-}
-
-fn Pane.size_button(p: Pane, x: f32, y: f32) -> i32 {
-    if !p.summary.done || p.theme.github || p.editor.status != "" || p.toast != "" || p.hover != "" { return 0 }
-    let left = p.w - if p.summary.tasks.is_empty() { 228.0 } else { 332.0 }
-    if left < 44.0 { return 0 }
-    if p.theme.reading_size > 10 && box(left,p.h-27.0,26.0,24.0).holds(x,y) { return SMALL_TEXT }
-    if p.theme.reading_size < 40 && box(left+68.0,p.h-27.0,26.0,24.0).holds(x,y) { return BIG_TEXT }
-    0
-}
 
 fn Pane.follow_left(p: Pane) -> f32 { if p.locked { 142.0 } else { 46.0 } }
 

@@ -165,6 +165,11 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         d.panes[k].editor.input.push(ev)
         return
     }
+    if d.panes[k].info && (ev.kind==4 || (ev.kind==7 && ev.a==27)) {
+        d.panes[k].info = false
+        d.panes[k].dirty = true
+        if ev.kind==7 { return }
+    }
     if ev.kind==7 && ev.a==27 && d.panes[k].zen && !d.panes[k].find.open {
         return d.command(papers,ZEN,host,jobs)
     }
@@ -181,13 +186,8 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     if ev.kind == 4 && (!d.panes[k].zen || d.panes[k].revealed) && d.panes[k].ready && d.panes[k].editor.client == 0 && y >= d.panes[k].h-FOOTER {
         let review = d.panes[k].review_button(x)
         if review != 0 && (ev.mods >> 16) & 3 == 0 { return d.command(papers,review,host,jobs) }
-        if d.panes[k].outline_button(x,y) && (ev.mods >> 16) & 3 == 0 {
-            return d.panes[k].toggle_outline(papers)
-        }
-        let tag = d.panes[k].size_button(x,y)
-        if tag != 0 && (ev.mods >> 16) & 3 == 0 { return d.command(papers,tag,host,jobs) }
-        if d.panes[k].has_task_button(x,y) { d.pick(k,TASKS,papers) }
-        return
+        if d.panes[k].has_task_button(x,y) { d.pick(k,TASKS,papers); return }
+        if d.panes[k].keep_info { return }
     }
     if ev.kind>=3 && ev.kind<=8 {
         let right = d.panes[k].right_event(ev,x,y)
@@ -299,7 +299,9 @@ pub fn Pane.look_for(mut p: Pane) {
 }
 
 fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } {
+    let visible = p.info_visible()
     p.mouse = (x, y)
+    if visible != p.info_visible() { p.dirty = true }
     if p.outline.open { p.dirty = true }
     let down = p.down()
     let shape: u32 = 0
@@ -894,7 +896,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         let i=paper_of(papers,p.reader_id()) ?? { return }
         return p.copy_reader(mut o,papers[i].syntax(),papers[i].content(),tag)
     }
-    if o.logs != "" && (tag == SOURCE || tag == EDIT || tag == LIVE || tag == SIDE || (p.editor.active && tag >= EDIT) || (p.editor.client != 0 && (tag == FIND || tag == NEXT || tag == PREVIOUS || tag == ALL || tag == PASTE || tag == COPY || tag == COPY_SOURCE))) {
+    if o.logs != "" && (tag == SOURCE || tag == EDIT || tag == LIVE || tag == SIDE || (p.editor.active && tag >= EDIT && tag != INFO) || (p.editor.client != 0 && (tag == FIND || tag == NEXT || tag == PREVIOUS || tag == ALL || tag == PASTE || tag == COPY || tag == COPY_SOURCE))) {
         p.editor.commands.push(tag)
         return
     }
@@ -930,6 +932,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
                 p.look_for()
             }
         }
+        INFO => { p.info = !p.info; p.dirty = true }
         OUTLINE => p.toggle_outline(papers)
         FIND | FIND_SELECTED => {
             p.outline.focus = false
@@ -969,7 +972,7 @@ fn Pane.travel(mut p: Pane, mut o: Office, papers: Vec<Paper>, back: bool, jobs:
 }
 
 fn Pane.has_task_button(p: Pane, x: f32, y: f32) -> bool {
-    p.ready && p.summary.done && !p.summary.tasks.is_empty() && p.editor.client == 0 &&
+    p.info_visible() && p.ready && p.summary.done && !p.summary.tasks.is_empty() && p.editor.client == 0 &&
         p.editor.status == "" && !p.outline.open && p.toast == "" && p.hover == "" &&
         box(p.w-126.0,p.h-32.0,116.0,24.0).holds(x,y)
 }

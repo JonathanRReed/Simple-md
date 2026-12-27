@@ -61,6 +61,7 @@ pub const GITHUB_STYLE: i32 = 48
 pub const BACK: i32 = 30
 pub const FORWARD: i32 = 31
 pub const OUTLINE: i32 = 34
+const INFO: i32 = 186
 pub const TOP: i32 = 32
 pub const BOTTOM: i32 = 33
 
@@ -281,6 +282,7 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(PREVIOUS, "Find Previous", "g", CMD | SHIFT)
     book.item(FIND_SELECTED, "Use Selection for Find", "e", CMD | ALT)
     book.menu("View", 3, 0)
+    book.item(INFO, "Document Info", "I", CMD | SHIFT)
     book.item(PALETTE, "Command Palette…", "P", CMD | SHIFT)
     if editable {
         book.item(EDIT, "Read or Edit", "e", CMD)
@@ -317,8 +319,8 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(SMALLER, "Zoom Out", "-", CMD)
     book.item(ACTUAL, "Actual Size", "0", CMD)
     book.item(0, "", "", 0)
-    book.item(SMALL_TEXT, "Decrease Reading Size", "", 0)
-    book.item(BIG_TEXT, "Increase Reading Size", "", 0)
+    book.item(SMALL_TEXT, "Decrease Reading Size", "-", CMD | ALT)
+    book.item(BIG_TEXT, "Increase Reading Size", "=", CMD | ALT)
     book.item(GITHUB_STYLE, "GitHub Style", "", 0)
     book.item(0, "", "", 0)
     book.item(EDITORIAL, "Editorial Colors", "", 0)
@@ -391,7 +393,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if was == now { return }
     let first = was.theme == 9
     if first || was.folders != now.folders { for t in [SIBLINGS,NEXT_FILE,PREV_FILE] { Mac.state(t,if now.folders { 1 } else { 0 },0) } }
-    if first || was.page != now.page { for t in [RELOAD, REVEAL, ALL, FIND, OUTLINE, TOP, BOTTOM] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
+    if first || was.page != now.page { for t in [INFO, RELOAD, REVEAL, ALL, FIND, OUTLINE, TOP, BOTTOM] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
     if first || was.picked != now.picked { for t in [COPY, COPY_SOURCE, COPY_RICH, COPY_HTML, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
     for tag in ROW_ABOVE..=PLAIN_PASTE { Mac.state(tag,if now.editing { 1 } else { 0 },0) }

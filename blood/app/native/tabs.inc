@@ -134,8 +134,7 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
 }
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
-    [self.paper setFill]; NSRectFill(self.bounds);
-    [[self.ink colorWithAlphaComponent:0.09] setFill]; NSRectFillUsingOperation(self.bounds,NSCompositingOperationSourceOver);
+
     NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
     style.lineBreakMode = NSLineBreakByTruncatingMiddle;
     style.alignment = NSTextAlignmentCenter;
@@ -150,7 +149,7 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
         tab.accessibilityFrameInParentSpace = r;
         if (i==self.selected || i==self.hover) {
             [self.paper setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,1,1) xRadius:6 yRadius:6] fill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,2,1) xRadius:8 yRadius:8] fill];
         }
         [shortName(self,tab) drawInRect:NSInsetRect(r,25,6) withAttributes:attrs];
         if (i==self.hover) [@"×" drawInRect:NSMakeRect(x+3,4,22,20) withAttributes:attrs];
@@ -193,10 +192,12 @@ void sm_tabs(uint64_t host, uint64_t count, uint64_t selected, uint32_t back, ui
         bar.hidden = count<2 || titleStrip(w).hidden;
         if (count<2) [bar removeFromSuperview];
         else if (!bar.superview) {
-            NSView *parent = w.contentView;
-            bar.frame = NSMakeRect(0,NSHeight(parent.bounds)-titleHeight(w)-28,NSWidth(parent.bounds),28);
+            NSView *parent = titleStrip(w) ?: w.contentView;
+            CGFloat inset = NSMaxX([parent convertRect:[w standardWindowButton:NSWindowZoomButton].bounds
+                                                  fromView:[w standardWindowButton:NSWindowZoomButton]]) + 12;
+            bar.frame = NSMakeRect(inset,round((NSHeight(parent.bounds)-28)/2),MAX(1,NSWidth(parent.bounds)-inset-8),28);
             bar.autoresizingMask = NSViewWidthSizable|NSViewMinYMargin;
-            [parent addSubview:bar];
+            [parent addSubview:bar positioned:NSWindowAbove relativeTo:nil];
         }
     }
 }

@@ -218,6 +218,7 @@ fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac,
         for p in mut d.panes {
             if (!prefs.folders && p.picker.kind == SIBLINGS) ||
                 (prefs.everywhere != before.everywhere && p.picker.kind == QUICK) { p.dismiss_picker() }
+            p.keep_info = prefs.keep_info
             p.editor.source.wrap = prefs.wrap
             p.editor.source.numbers = prefs.numbers
             if p.editor.spelling != prefs.spelling {
@@ -236,7 +237,7 @@ fn Settings.show(s: Settings, open: bool) needs { Mac } {
     let p = s.prefs
     Mac.preferences(toggle(open),[p.theme,p.light,p.dark,toggle(p.github),p.reading_size-10,
         toggle(p.wrap),toggle(p.numbers),toggle(p.spelling),p.mode,p.paper,
-        p.face,p.height-100,p.width-40,toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere)],s.issue)
+        p.face,p.height-100,p.width-40,toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere),toggle(p.keep_info)],s.issue)
 }
 
 fn Preferences.select(mut p: Preferences, field: i32, option: u64) {
@@ -258,6 +259,7 @@ fn Preferences.select(mut p: Preferences, field: i32, option: u64) {
         13 => p.window = n == 1
         14 => p.folders = n == 1
         15 => p.autosave = n == 1
+        17 => p.keep_info = n == 1
         16 => p.everywhere = n == 1
         _ => ()
     }

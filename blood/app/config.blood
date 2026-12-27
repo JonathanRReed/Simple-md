@@ -12,6 +12,7 @@ struct Preferences {
     height: u32 = 168
     width: u32 = 58
     window: bool = false
+    keep_info: bool = false
     folders: bool = true
     autosave: bool = true
     everywhere: bool = false
@@ -40,8 +41,8 @@ priv const LOOKS: [str;3] = ["system","light","dark"]
 priv const MODES: [str;3] = ["live","split","source"]
 priv const PAPER_SIZES: [str;3] = ["auto","a4","letter"]
 priv const FONTS: [str;5] = ["charter","system-ui","georgia","times new roman","helvetica"]
-priv const KEYS: [str;19] = ["appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
-    "reading-font-family","reading-line-height","content-width","open-in","folder-files","autosave","open-quickly-scope","preview-divider","vim"]
+priv const KEYS: [str;20] = ["appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
+    "reading-font-family","reading-line-height","content-width","open-in","folder-files","autosave","open-quickly-scope","preview-divider","vim","show-document-info"]
 
 priv fn choice(value: str, names: [str]) -> Option<u32> {
     for i in 0..names.len() { if names[i] == value { return .Some(i.to_u32()) } }
@@ -100,6 +101,7 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             if v != "repo" && v != "everywhere" { return "Expected repo or everywhere." }
             p.everywhere = v == "everywhere"
         }
+        "show-document-info" => p.keep_info = flag(v) ?? { return "Expected true or false for $key." }
         "folder-files" => p.folders = flag(v) ?? { return "Expected true or false for $key." }
         "autosave" => p.autosave = flag(v) ?? { return "Expected true or false for $key." }
         "palette" => {
@@ -139,6 +141,7 @@ priv fn Preferences.value(p: Preferences, key: str) -> str {
         "reading-line-height" => "${p.height/100}.${p.height/10%10}${p.height%10}"
         "content-width" => "${p.width}"
         "open-in" => if p.window { "window" } else { "tab" }
+        "show-document-info" => "${p.keep_info}"
         "folder-files" => "${p.folders}"
         "autosave" => "${p.autosave}"
         "open-quickly-scope" => if p.everywhere { "everywhere" } else { "repo" }

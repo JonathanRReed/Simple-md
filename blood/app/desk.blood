@@ -76,6 +76,7 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
     if d.pane_of(0,beside) is .Some(i) {
         let p = new_pane(id,d.panes[i].sh,d.panes[i].w,d.panes[i].h,move theme)
         p.selected = false
+        p.keep_info = d.office.settings.prefs.keep_info
         p.words = ("Read something", "Open a Markdown file or drop one here.")
         d.panes.push(p)
         d.select_tab(d.panes.len()-1)
@@ -92,6 +93,7 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
     }
     p.words = ("Read something", "Open a Markdown file or drop one here.")
     p.top = Mac.top(p.host)
+    p.keep_info = d.office.settings.prefs.keep_info
     d.panes.push(p)
     if beside != 0 || d.office.testing { Mac.front(d.panes[d.panes.len() - 1].host) }
     id

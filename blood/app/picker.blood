@@ -61,6 +61,7 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
             continue
         }
         if (t == MARK_SEEN && !state.changed) || (t == PIN && !state.saved) { continue }
+        if t == INFO { if state.reader { p.items.push(Choice { title:e.label.clone(), hint:e.hint(), tag:t }) }; continue }
         if t == SMALL_TEXT && (state.github || state.size <= 10) { continue }
         if t == BIG_TEXT && (state.github || state.size >= 40) { continue }
         if t == PICTURE && !state.reader && !state.preview { continue }
