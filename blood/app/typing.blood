@@ -404,8 +404,10 @@ fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now:
             return
         }
     }
-    if alt && (key==0xF700 || key==0xF701) {
-        if cmd || !p.editor.others.is_empty() { return }
+    // Keep the ordinary row-boundary movement when the line cannot
+    // move, and let the multi-cursor handler move each range separately.
+    if alt && (key==0xF700 || key==0xF701) && p.editor.others.is_empty() {
+        if cmd { return }
         let a=std.num.min(sel.anchor,head)
         let b=std.num.max(sel.anchor,head)
         let first=s.text().point_at(a).line
@@ -418,8 +420,8 @@ fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now:
             let size=s.text().line_span(last).to-origin
             plan.after=.Some(text.Selection { anchor:moved+std.num.min(sel.anchor-origin,size),head:moved+std.num.min(head-origin,size) })
             let _=p.execute_plan(mut s,move plan,now)
+            return
         }
-        return
     }
     let del = key == 127 || key == 0xF728
     let row = p.editor.source.row(head)

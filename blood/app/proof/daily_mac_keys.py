@@ -29,6 +29,10 @@ steps += [f"writing-select {at} {at}", "key 13 0", f"carets {last},{last}",
           source(note.replace("two","two\n- ")), "key 27 0", "vim-mode NORMAL", "menu 167"]
 cases.append(("guard", [note], steps))
 cases += [
+    ("boundaries",["abXc d"],["menu 51","writing-select 2 3","key 63232 4","carets 0,0",
+        "writing-select 2 3","key 63233 4","carets 6,6",source("abXc d")]),
+    ("multi",["abXc d\nabXc d"],["menu 51","writing-select 2 3","menu 164","key 63232 4","carets 0,0 7,7",
+        "key 63233 4","carets 6,6 13,13",source("abXc d\nabXc d")]),
     ("selection", ["a\r\n猫\r\nend"], ["menu 51", "writing-select 3 8", "key 63233 4",
         source("a\r\nend\r\n猫"), "carets 8,11", "menu 54", source("a\r\n猫\r\nend")]),
     ("list", ["- one\n- two"], ["menu 51", "menu 167", "type x", source(" one\n- two"),
