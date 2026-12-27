@@ -71,7 +71,8 @@ test "Live preserves footnotes before and after the edited paragraph and rebases
         for b in p.blocks {
             for hit in b.laid.hits { if hit.what is .Back { at } { targets.push(at) } }
         }
-        assert targets==[5u64,raw.find("Last")?+5,at+1]
+        // The label returns to the first mention. Each arrow returns to its own mention.
+        assert targets==[5u64,5,raw.find("Last")?+5,at+1,at+1]
         assert p.mention_of(2)==.Some(at+1)
         assert p.source_of(p.note_at(1) ?? { assert false; return })==raw.find("[^a]:")?
         assert p.source_of(p.note_at(2) ?? { assert false; return })==raw.find("[^b]:")?+1

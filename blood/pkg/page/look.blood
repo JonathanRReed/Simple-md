@@ -12,6 +12,7 @@ pub const MARKED: u32 = 128
 pub const UNDER: u32 = 256
 pub const MUTED: u32 = 512
 pub const CAPTION: u32 = 1024
+pub const NOTE_LABEL: u32 = 2048
 
 /// The shown bytes up to `to` look alike.
 @derive(Copy, Eq)
@@ -98,6 +99,7 @@ pub struct Piece {
 struct Detail { at: u32, source: str }
 struct Expression { at: u32, to: u32, source: str }
 pub struct Shown {
+    note_marker: str = ""
     expressions: Vec<Expression> = []
     details: Vec<Detail> = []
     group: u64 = 0

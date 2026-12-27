@@ -21,6 +21,7 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('pkg/page/live_tests.blood','LIVE-32 READ-90')
 partly('pkg/page/live_work_tests.blood','LIVE-14',
        'End-of-word insertions before a note rebuild only the edited paragraph and match a fresh parse. HTML regions and MDX still use broader refreshes.')
 partly('pkg/page/live_work_tests.blood','LIVE-16',

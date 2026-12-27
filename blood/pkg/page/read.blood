@@ -52,6 +52,7 @@ priv struct Reader {
     gap_len: u64
     keep: bool
     picture: bool = false
+    writing: bool = false
     sources: Vec<PictureSource>
 }
 
@@ -390,6 +391,16 @@ priv fn foot_ref(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
     for n in facts.notes { if n.key == key { known = true } }
     let number: u64 = 0
     if known { for i in 0..facts.order.len() { if facts.order[i] == key { number = i + 1 } } }
+    if r.writing && !alt_open(r) {
+        fill_gap(mut r,d)
+        let link=if number==0 { 0u32 } else { begin_link(mut r) }
+        r.out.add(d,t.from,d.len(),Look { to:0,bits:CAPTION | SUP | NOTE_LABEL,link })
+        if link!=0 {
+            end_link(mut r,link,"","")
+            r.out.links[link.to_u64()-1].note=number
+        }
+        return
+    }
     if number == 0 || alt_open(r) {
         show(mut r, d, t.from, d.len())
         return
@@ -509,6 +520,7 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
 
 priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, first: bool, writing: bool) -> Shown {
     let r = new_reader(tree.options)
+    r.writing=writing
     if tree.options.mdx && leaf.kind==markdown.HEADING && facts.components.headings.get_view(from) is .Some(number) {
         r.out.step = number.to_owned()
         if !facts.components.compact { r.out.add("$number. ",from,0,Look { to:0,bits:BOLD }) }

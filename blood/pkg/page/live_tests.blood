@@ -180,3 +180,51 @@ test "Live table links use the document destination and the multiline title insi
         }
     }
 }
+
+test "Live keeps the footnote label in both positions and Read retains its numbers" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for name in ["n","long-name"] {
+            let raw="See [^$name].\n\n[^$name]: word\n\nEnd"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            let original=p.theme.clone()
+            p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+            while !p.settle(tree,doc.text()) {}
+            let shown: view Shown=p.blocks[0].laid.shown
+            assert shown.plain(0,shown.here())=="See [^$name]."
+            assert shown.look_at(4).bits & NOTE_LABEL!=0 && shown.links[0].note==1
+            let found=false
+            for block in p.blocks {
+                let laid: view Laid=block.laid
+                if laid.shown.note_marker=="[^$name]:" {
+                    assert laid.labels[0].width>0.0 && laid.labels[0].base==laid.rows[0].base
+                    assert laid.labels[0].size==p.theme.size*0.82
+                    found=true
+                }
+            }
+            assert found
+            p.change(tree,doc.text(),move original,560.0,700.0)
+            while !p.settle(tree,doc.text()) {}
+            let read: view Shown=p.blocks[0].laid.shown
+            assert read.plain(0,read.here())=="See 1."
+        }
+    }
+}
+
+test "Live marks unresolved references without inventing a destination" {
+    let raw="Text[^long-name] here.\n\nEnd"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.github())
+    defer tree.close()
+    let leaf=markdown.Token { from:0,to:0,kind:markdown.PARA,value:0 }
+    let shown=read_block(tree,doc.text(),Facts.new(),leaf,0,raw.len(),true,code.rules(),code.light(),true)
+    assert shown.plain(0,shown.here())=="Text[^long-name] here."
+    assert shown.links.is_empty() && shown.look_at(4).bits & NOTE_LABEL!=0
+}
