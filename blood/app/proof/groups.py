@@ -2,10 +2,15 @@
 from collections import Counter
 from pathlib import Path
 import re
+import subprocess
+import sys
 
 root = Path(__file__).resolve().parents[3]
 doc = (root/"blood/FEATURES.md").read_text()
-old = re.findall(r"^\| ([A-Z0-9]+-\d+) .*Blood: No mapped proof \| missing \|$",doc,re.M)
+# Per-ID proofs change the current state, but membership in the original
+# inventory still follows the baseline coverage map.
+old = subprocess.check_output([sys.executable, root/"blood/tools/coverage.py",
+                               "--baseline-ids"], text=True).splitlines()
 assert len(old) == len(set(old)) == 1510
 section = doc.split("## Groups for the 1,510",1)[1].split("\n## ",1)[0]
 groups = Counter()

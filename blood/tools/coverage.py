@@ -72,6 +72,7 @@ partly('pkg/page/NUMBERS.md','PERF-01 PERF-02 PERF-03 PERF-08')
 
 counts = Counter()
 missing = Counter()
+unmapped = []
 seen = set()
 lines = path.read_text().splitlines()
 for i,line in enumerate(lines):
@@ -90,12 +91,16 @@ for i,line in enumerate(lines):
         state,why = 'missing','No Vim command interpreter'
     else:
         state,why = 'missing','No mapped proof'
+        unmapped.append(key)
         missing[key.split('-')[0]] += 1
     counts[state] += 1
     lines[i] = f'| {key} | {description} | {old} | {plan}<br>Blood: {why} | {state} |'
 assert not proofs.keys()-seen, proofs.keys()-seen
 assert len(seen)==1813
 result = '\n'.join(lines)+'\n'
+if '--baseline-ids' in sys.argv:
+    print(*unmapped, sep='\n')
+    sys.exit(0)
 if '--write' in sys.argv:
     path.write_text(result)
 elif result!=path.read_text():
