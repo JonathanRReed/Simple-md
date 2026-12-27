@@ -456,6 +456,7 @@ fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now:
 }
 
 /// What the text client holds more or less than the document after a refusal, in UTF-16.
+@derive(Eq)
 struct Extra { more: u64 = 0, less: u64 = 0 }
 
 fn Extra.drop(mut e: Extra, value: str, gone: u64) {
@@ -471,7 +472,8 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
         // AppKit may commit an input method even with raw keys enabled.
         // Restore the current document instead of turning that commit into an edit.
         let pending=std.mem.take(mut c.pending)
-        let units=s.text().sum().utf16()
+        let units=s.text().sum().utf16()+p.editor.extra.more-p.editor.extra.less
+        p.editor.extra=Extra {}
         for part in pending {
             if !part.refused { units=units-part.range.len+ui.edit_utf16(part.value,0,part.value.len(),part.value.len()).to_u64() }
         }
@@ -487,7 +489,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
         " .!?,\"'".contains(c.pending[0].value)
     let assist = s.tree().options.mdx && single
     if !p.editor.others.is_empty() && activity {
-        if single && !c.pending[0].refused && c.pending[0].range==client_range(s.text(),s.place.selection) {
+        if single && !c.pending[0].refused && p.editor.extra==(Extra {}) && c.pending[0].range==client_range(s.text(),s.place.selection) {
             // Cocoa already applied the primary edit. Restore its range before
             // mirroring the single transaction covering all selections.
             let change = c.pending[0].clone()
@@ -505,12 +507,12 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
     p.editor.preedit = provisional
     p.editor.marked = c.mark
     let pending = std.mem.take(mut c.pending)
-    let failed = false
-    let extra = Extra {}
+    // Until the client has the document's text again, its positions mean nothing here.
+    let failed = p.editor.extra != (Extra {})
     let kept = p.editor.recovery.len()
     for change in pending {
         if failed || change.refused {
-            if !change.refused { extra.drop(change.value,change.range.len) }
+            if !change.refused { p.editor.extra.drop(change.value,change.range.len) }
             p.editor.recovery.push(change.value.clone())
             continue
         }
@@ -518,7 +520,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
         let b = s.text().from_utf16(change.range.at + change.range.len)
         if client_range(s.text(), text.Selection { anchor: a, head: b }) != change.range {
             failed = true
-            extra.drop(change.value,change.range.len)
+            p.editor.extra.drop(change.value,change.range.len)
             p.editor.recovery.push(change.value.clone())
             continue
         }
@@ -562,7 +564,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
         let update = s.apply(move action, now) catch { e => {
             p.tell("Input refused: $e")
             failed = true
-            extra.drop(change.value,change.range.len)
+            p.editor.extra.drop(change.value,change.range.len)
             p.editor.recovery.push(change.value.clone())
             continue
         } }
@@ -570,7 +572,8 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
     }
     if failed && c.mark.at == ui.MAC_NONE {
         // Give the client the document's text again, so the next words land where the caret is.
-        assert c.external(ui.MacRange { at:0,len:s.text().sum().utf16()+extra.more-extra.less },source_string(s.text(),0,s.text().len()),client_range(s.text(),s.place.selection),0)
+        assert c.external(ui.MacRange { at:0,len:s.text().sum().utf16()+p.editor.extra.more-p.editor.extra.less },source_string(s.text(),0,s.text().len()),client_range(s.text(),s.place.selection),0)
+        p.editor.extra = Extra {}
     }
     if c.mark.at == ui.MAC_NONE && c.selection != client_range(s.text(), s.place.selection) {
         p.editor.others.clear()

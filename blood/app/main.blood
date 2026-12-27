@@ -151,6 +151,7 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         for p in mut end.panes { p.closing = true }
         end.sweep(mut papers)
         Vec.drain_with(move papers) { move p => if (try p.close()) is .Err(_) { code = 1 } }
+        if code == 0 { Mac.leave_after(5) }
         io.finish()
         if std.tasks.Task.join_ok(move saver) is .Err(_) { code = 1 }
         if std.tasks.Task.join_ok(move other) is .Err(_) { code = 1 }

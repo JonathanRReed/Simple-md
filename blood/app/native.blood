@@ -122,6 +122,8 @@ pub extern service Mac {
     fn moved(id: i32, old: [u8], device: u64, inode: u64, mut out: [u8]) -> u64 = "sm_moved"
     fn watch(id: i32, path: [u8]) = "sm_watch"
     fn unwatch(id: i32) = "sm_unwatch"
+    /// Ends the process if a worker is still stuck in a disk that does not answer.
+    fn leave_after(seconds: u32) = "sm_leave_after"
     /// `live` in `desk.blood`, for the host to call.
     @c_symbol("sm_live")
     fn live() -> std.ffi.CFn<ui.LiveEventCAbi>

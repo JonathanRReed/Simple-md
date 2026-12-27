@@ -48,6 +48,7 @@ struct Editor {
     source: page.Source = page.Source.new()
     input: Vec<ui.engine.HostEvent> = []
     commands: Vec<i32> = []
+    extra: Extra = Extra {}
     at: Option<u64> = .None
     status: str = ""
     drag: bool = false

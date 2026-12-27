@@ -517,6 +517,12 @@ void sm_unwatch(int32_t id) {
 
 static char DirectName;
 
+// Every document is closed by now. Only a read or a comparison can still be waiting.
+void sm_leave_after(uint32_t seconds) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)seconds*NSEC_PER_SEC),
+        dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{ _exit(0); });
+}
+
 // The old name must be gone and both the descriptor and new name must
 // refer to the exact inode the reader opened. Never follow a backup to Trash.
 uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64_t ino, uint8_t *out, size_t cap) {

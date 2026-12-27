@@ -95,6 +95,7 @@ linear struct Write {
 struct Receipt {
     ticket: u64
     named: bool
+    action: FileAction = .Save
     duplicate: str
     source: u64
     state: u64
@@ -247,7 +248,7 @@ fn write(move job: Write) -> Receipt needs { store.Disk } {
         }
         .Err(e) => error = .Some(move e)
     }
-    Receipt { ticket, named, duplicate, source: shot.source, state: shot.state, base: move base, prior: move prior, notice: move notice, error: move error }
+    Receipt { ticket, named, action, duplicate, source: shot.source, state: shot.state, base: move base, prior: move prior, notice: move notice, error: move error }
 }
 
 pub fn Workers.save_files(w: Workers) needs { store.Disk } {
@@ -303,7 +304,7 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
         s.checking = false
         s.check = 0
     }
-    let Receipt { state, base, notice, error, duplicate, named, .. } = move r
+    let Receipt { state, base, notice, error, duplicate, named, action, .. } = move r
     s.base = move base
     s.started = .None
     s.failure = move error
@@ -317,8 +318,14 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
         s.backoff = 2000
         s.notice = move notice
         s.incoming = .None
-        if named { s.settled() }
         if s.base is .Some(f) { s.path = f.path.clone() }
+        if named && action == .Save {
+            s.settled()
+            // The same Save As chosen twice is now an ordinary save.
+            for request in mut s.requests {
+                if request.action == .Save && request.path == s.path { request = Request { path: "" } }
+            }
+        }
     }
     s.offer()
     if s.failed_destination() { s.failure = s.destination.blocked.clone() }

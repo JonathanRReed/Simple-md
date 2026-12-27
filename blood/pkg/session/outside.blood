@@ -168,6 +168,13 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
 /// The user's choice always refers to the bytes actually offered. store.save
 /// compares that baseline again before replacing anything.
 pub fn Session.choose(mut s: Session, disk: bool, now: u64) -> Option<Update> needs { store.Disk } fails { store.Problem } {
+    let update = s.adopt(disk,now)?
+    // Undoing this choice puts the question back.
+    if disk { s.taken = .Some(s.doc.state()) }
+    move update
+}
+
+fn Session.adopt(mut s: Session, disk: bool, now: u64) -> Option<Update> needs { store.Disk } fails { store.Problem } {
     if s.checking || s.started is .Some(_) || s.alternate is .Some(_) { fail .Busy }
     let .Some(f) = s.incoming else { fail .Sequence }
     let update: Option<Update> = .None
@@ -200,7 +207,8 @@ pub fn Session.choose(mut s: Session, disk: bool, now: u64) -> Option<Update> ne
         update = apply_file(mut s, move action, now, .Some(bom)) catch { _ => fail .Encoding }
         s.doc.mark_saved(s.doc.state())
     } else { s.doc.mark_saved(std.u64.MAX) }
-    s.settled()
+    s.held = false
+    if !disk { s.taken = .None }
     s.failure = .None
     s.missing = false
     s.destination.blocked = .None
@@ -221,8 +229,11 @@ pub fn Session.revert(mut s: Session, now: u64) -> Option<Update> needs { store.
     let f = store.open(s.path)?
     if f.resolved != base.resolved || f.id.links != 1 { fail .ReadOnly }
     if f.bytes.contains(0) || !std.bytes.is_valid_utf8(f.bytes) { fail .Encoding }
+    let other = f.id.inode != base.id.inode && store.Disk.elsewhere(base)
     s.incoming = .Some(move f)
-    s.choose(true,now)?
+    let update = s.adopt(true,now)?
+    if other { s.taken = .Some(s.doc.state()) }
+    move update
 }
 
 /// Only direct, singly linked files can follow an external rename.
