@@ -124,6 +124,9 @@ void sm_compose(uint64_t host) {
         soak.install(app,stage,patch)
     exe = stage/"probe"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
+    if sys.argv[1:2] == ["prepare"]:
+        shutil.copy(exe,root/"build/typing")
+        sys.exit(0)
     if faults:
         paint_faults.run(exe)
         sys.exit(0)

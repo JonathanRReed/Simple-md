@@ -37,7 +37,7 @@ with candidate(mirror) as stage:
         for f in files''')
     patch("app/main.blood","let papers =", "Bell.mark(1)\n        let papers =")
     patch("app/main.blood","code = drive(", "code = measure(")
-    for before,step in [("let store.File",3),("let facts = doc",4),("tell(News { pane, turn, path: path.clone(), doc: .Some(move doc), tree: move tree",5),("let tree = markdown.parse_all",13),("let read: Option<page.Reading>",14)]:
+    for before,step in [("let store.File",3),("let shot = doc.snapshot",4),("tell(News { pane, turn, path: path.clone(), doc: .Some(move doc), tree: move tree",5),("let tree = markdown.parse_all",13),("let read: Option<page.Reading>",14)]:
         patch("app/work.blood",before, f"Bell.mark({step})\n    "+before)
     for before,step in [("ensure_app_initialized(tstr);",15),("s->metal = document_mode ? document_renderer() : ui_metal_create((__bridge",16)]:
         patch("pkg/ui/mac/shell_mac.m",before, f"sm_mark({step}); "+before)
@@ -90,6 +90,17 @@ with candidate(mirror) as stage:
         paint_rows(mut probe,4,1,0,[paint.Item { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }],[],1)""")
             subprocess.run([root/"tools/target-objects","--instrument"],cwd=stage,check=True)
             raise SystemExit(0)
+    if os.getenv("LOOK_MEMORY"):
+        # Keep the window and surface sizes fixed. Change only the space
+        # reserved for the previous tab strip and footer in the test copy.
+        patch("app/native/app.m","return titleHeight(w);",
+              'return titleHeight(w)+(getenv("LOOK_OLD_ROOM") ? 32+(tabsFor(w).count>=2 ? 28 : 0) : 0);')
+        patch("app/measure.blood","if !trial && i==0", "if i==0")
+        patch("app/measure.blood","if trial && path.lines().len()==10", "if !trial && path.lines().len()==10")
+        patch("pkg/ui/mac/paint.inc","pool->shown=b;", """pool->shown=b;
+    size_t bytes=0;
+    for(int j=0;j<3;j++) if(pool->slots[j].surface) bytes+=IOSurfaceGetAllocSize(pool->slots[j].surface);
+    fprintf(stderr,"buffers %zu\\n",bytes);""")
     exe = stage/"probe"
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
     if trial=="only":
