@@ -15,7 +15,7 @@ fn gallery(shots: [page.Shot], photos: Photos, charts: Map<str,page.Chart>, x: f
             continue
         }
         if selected { g.selected = g.items.len() }
-        g.items.push(Choice { title: name_of(shot.path), hint: "", path: shot.path.clone(), at: g.items.len() })
+        g.items.push(Choice { title: name_of(shot.path), hint: shot.alt.clone(), path: shot.path.clone(), at: g.items.len() })
     }
     g
 }
@@ -71,15 +71,17 @@ fn Picker.picture(mut g: Picker, mut s: Stage, mut photos: Photos, t: page.Theme
     let item: view Choice = g.items[g.selected]
     let ink = page.solid(t.ink,255)
     let n = g.items.len()
-    let title = if n > 1 { "${g.selected+1} / $n    ${item.title}" } else { item.title.clone() }
+    let diagram = page.is_chart(item.path)
+    let size = if diagram { item.diagram_size } else { page.Shaper.picture(item.path) }
+    let title = if n > 1 { "${g.selected+1} / $n    " } else { "" }
+    if !diagram { title.push("${size.w.to_u32()} × ${size.h.to_u32()}    ") }
+    title.push(if item.hint == "" { item.title } else { item.hint })
     let _ = s.say(title,20.0,top+27.0,14.0,500,ink,box(0.0,top,all.w-56.0,42.0),true)
     s.symbol("xmark",all.w-33.0,top+13.0,15.0,ink,all,5,true)
     if n > 1 {
         s.symbol("chevron.left",16.0,all.h*0.5,16.0,ink,all,5,true)
         s.symbol("chevron.right",all.w-32.0,all.h*0.5,16.0,ink,all,5,true)
     }
-    let diagram = page.is_chart(item.path)
-    let size = if diagram { item.diagram_size } else { page.Shaper.picture(item.path) }
     if diagram {
         for i in 0u64..3 {
             let area = copy_area(all.w,all.h,i)

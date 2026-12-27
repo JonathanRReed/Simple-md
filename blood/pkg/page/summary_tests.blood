@@ -140,3 +140,20 @@ test "outline section keeps CR and CRLF after BOM and rejects stale positions" {
         assert heading_section(tree,c,c.line_start(4))==.Some("# Ferry")
     }
 }
+
+test "reader counts exclude YAML selections and reference destinations" {
+    let raw="---\ntitle: Ignore\n---\n\n[Hello][site] world\n\n[site]: https://example.test"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.github())
+    defer tree.close()
+    let chosen=Summary.selection(tree,5,16)
+    chosen.step(tree,doc.text())
+    assert chosen.words==0 && chosen.characters==0
+    let body=summarize(raw)
+    assert body.words==2 && body.characters==11
+    assert summarize("Hi 👋🏽 there").characters==11
+    assert summarize("𝒜 and 𝒷").characters==7
+    assert summarize("---\ntitle: \"\"\n---\n# Heading").title_of("x.md")=="Heading"
+    assert summarize("---\ntitle: unfinished\n# Heading").title_of("x.md")=="Heading"
+}

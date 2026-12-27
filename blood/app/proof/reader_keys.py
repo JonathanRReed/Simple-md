@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 
+assert os.environ["MAC_SLOT_HELD"]
 root = Path(__file__).resolve().parents[2]
 with tempfile.TemporaryDirectory() as folder:
     base = Path(folder).resolve()
@@ -26,10 +27,18 @@ with tempfile.TemporaryDirectory() as folder:
     locked.chmod(0o444)
     steps = base/"steps"
     steps.write_text(f"""open {note}
+size 900 640
 scroll -30
 say
 key 13 4
 picture moon.png
+info-has 160 × 80    Moon
+picture-zoom 0
+to 450 320
+click
+picture-zoom 100
+click
+picture-zoom 0
 key 49 0
 picture-zoom 100
 key 45 0
@@ -74,6 +83,14 @@ note-is The north pier.
 key 13 0
 note-is closed
 say
+open {note}
+key 63273 0
+menu 84
+menu 49
+picture moon.png
+to 350 12
+click
+picture closed
 open {locked}
 at Still
 click 2
