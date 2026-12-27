@@ -21,6 +21,12 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+partly('app/proof/daily_tabs.py','TAB-65','Group close keeps pins and surviving tabs in order. Cancellation requires the unsaved-document workflow.')
+partly('app/proof/daily_tabs.py','TAB-110','A lone document cannot split with itself. Two documents can split, but activating the second tab replaces the primary pane.')
+partly('app/proof/daily_tabs.py','TAB-113','Last Tab toggles and drops a closed target. Switching only the focused reader does not update that history.')
+partly('app/proof/mode_place.py','SIDE-12','120 mode transitions preserve position. Back navigation after a late image layout is untested.')
+partly('app/proof/daily_menu.py','FMT-121','Native pin, review and link labels match. The reference also checks an updater label outside this build.')
+partly('app/proof/daily_menu.py','FMT-123','All three editor layouts, Read and review lock are checked. Locked Source folding cannot be exercised because review lock prevents entering Source.')
 works('app/proof/installed_fonts.py','CFG-105 CFG-106')
 partly('app/proof/installed_fonts.py','CFG-131','System choices survive a failed listing. The 15-second cutoff, 16 MiB limit and locale ordering are not individually forced.')
 map_checks('works','app/proof/type_roles.py','CFG-128 CFG-129',
@@ -73,8 +79,6 @@ works('app/proof/daily_motions.py','VIM-13')
 works('app/proof/daily_gallery.py','READ-117')
 map_checks('works','app/proof/daily_gallery.py','READ-118',
            'Failed decode keeps the texture. app/notes_tests.blood checks the pixel cap and retry policy.')
-map_checks('works','app/proof/daily_menu.py','FMT-121 FMT-123',
-           'AppKit menu labels and command state in Read, review lock and all three editor layouts. The updater is outside this build.')
 map_checks('works','app/proof/daily_palette.py','A11Y-01 A11Y-15',
            'Palette and Open Quickly render on the first frame and retain typing after Tab and Shift-Tab. `blood/app/proof/daily_shortcuts.py` checks the palette shortcut.')
 works('app/proof/native_controls.py','TAB-89')
@@ -229,7 +233,6 @@ works('app/proof/vim-window','VIM-01 VIM-03 VIM-06 VIM-07 VIM-26')
 map_checks('works','app/proof/vim.py','VIM-02','and `blood/app/proof/vim.tsv`')
 map_checks('partly','app/proof/vim.py','VIM-11 VIM-22','and `blood/app/proof/vim.tsv`')
 
-map_checks('missing','app/proof/mode_place.py','SIDE-12','checks mode changes. Back after late layout remains open.')
 works('app/proof/tab_panes.py','TAB-26')
 works('app/proof/tab_layout.py','TAB-10 TAB-117')
 map_checks('works','app/proof/tab_layout.py','TAB-11 TAB-12','The sidebar shares the Files and Outline width limits and resets to their default on double click.')
