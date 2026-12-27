@@ -644,7 +644,12 @@ priv fn color_code(now: text.Content, d: std.bytes.Bytes, language: str, leaf: m
         let state = code.start()
         let tokens: Vec<code.Token> = []
         if from > leaf.from {
-            let before = now.bytes(std.num.max(leaf.from, from.saturating_sub(SLICE * 2)), from)
+            // The opening Markdown fence belongs to the host document.
+            // Feeding it to the inner scanner starts a spurious nested fence.
+            let start=if lang==code.MARKDOWN || lang==code.MDX {
+                std.num.min(from,now.line_start(now.point_at(leaf.from).line+1))
+            } else { leaf.from }
+            let before = now.bytes(std.num.max(start, from.saturating_sub(SLICE * 2)), from)
             each_line(before) { line, base => code.line(rules, lang, mut state, line, base, mut tokens) }
             tokens.clear()
         }

@@ -1,0 +1,50 @@
+namespace page
+
+test "Source colors each fence alias in both appearances" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let failed=false
+        let rules: Option<code.Rules> = .None
+        for (names,line) in [
+            ("JavaScript ecmascript js node mjs cjs JSX TypeScript ts mts cts TSX","const x = 42"),
+            ("HTML xhtml htm XML rss wsdl xsd svg xsl Vue","<p class=\"x\">ok</p>"),
+            ("CSS SCSS Sass LESS less","body { color: #123456; }"),
+            ("JSON json5 jsonc","{\"n\": 42}"),
+            ("YAML yml","name: true"),
+            ("TOML Properties ini properties dotenv env cfg conf","PORT=42"),
+            ("Markdown md mdx","[Heading](#part)"),
+            ("SQL postgresql postgres mysql sqlite plsql mssql","SELECT 42"),
+            ("Python py py3","return True"),
+            ("Rust rs Go golang C C++ cpp c++ cc cxx Java PHP C# csharp cs Kotlin kt kts Scala Objective-C objective-c objc Objective-C++ objective-c++ objc++ Dart Swift","return 42"),
+            ("Ruby rb rake jruby","def example"),
+            ("Shell bash sh zsh shellscript","echo \"hello\""),
+            ("console","$$ echo \"hello\""),
+            ("PowerShell ps ps1 pwsh","$$name = 42"),
+            ("Diff patch","+added"),
+            ("Dockerfile docker","FROM alpine"),
+            ("Protobuf proto","message Test { string x = 1; }"),
+            ("Lua Haskell hs Clojure clj cljs Erlang erl OCaml ml F# fsharp fs R rscript Julia jl Perl pl Groovy","x = \"hello\""),
+            ("CMake","set(NAME \"hello\")"),
+            ("LaTeX tex","\\alpha + 2"),
+            ("Nginx","listen 80;"),
+            ("WebAssembly wasm wat wast","(i32.const 42)")
+        ] {
+            for name in names.split(" ") {
+                let raw="```$name\n$line\n```\n"
+                let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+                defer doc.close()
+                let tree=markdown.parse(raw,markdown.Options.github())
+                defer tree.close()
+                for dark in [false,true] {
+                    let theme=Theme.make(dark,1.0)
+                    let runs=source_runs(tree,doc.text(),theme,doc.text().line_span(1),0,mut rules)
+                    let colored=false
+                    for run in runs { if run.rgba!=solid(theme.ink,255) { colored=true } }
+                    if !colored { std.sys.Stdio.eprintln("No color for $name"); failed=true }
+                }
+            }
+        }
+        assert !failed
+    }
+}
